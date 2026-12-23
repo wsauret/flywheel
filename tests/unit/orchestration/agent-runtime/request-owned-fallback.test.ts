@@ -228,7 +228,6 @@ async function fixture(scenario: Scenario) {
     sessionEventStore: asAsyncEventReadSurface(store), sessionEventReader: asAsyncEventReadSurface(store), sessionEventWriter: writer,
     auditObserver: (fact) => { audit.push(fact); order.push(`audit:${fact.type}`) },
     usageProfile: { profileId: "default", authorityIncarnation: "test-authority", acquireAuthority: async () => ({ profileId: "default", authorityIncarnation: "test-authority", append: (entry) => {
-      if (entry.attribution.kind !== "candidate") throw new Error("Expected candidate usage attribution")
       usage.push(entry); order.push(`usage:${entry.attribution.providerId}`); return { kind: "appended" }
     }, release: async () => {} }) },
     onEvent: (event) => { bridge.onEvent(event); events.push(event); output.dispatchRuntimeEvent(event); snapshots.push(JSON.stringify(output.getBlocks())) },
@@ -323,7 +322,6 @@ function assertAccounting(f: Awaited<ReturnType<typeof fixture>>, measured: bool
     ? new Set(f.wires.map((entry) => entry.account)).size
     : Number(wire.account.slice("account-".length)) + 1
   expect(f.usage.map((entry) => {
-    if (entry.attribution.kind !== "candidate") throw new Error("Expected candidate usage attribution")
     if (entry.coverage === "unmeasured") throw new Error("Expected measured usage")
     return { provider: entry.attribution.providerId, input: entry.tokens.input, output: entry.tokens.output }
   })).toEqual(

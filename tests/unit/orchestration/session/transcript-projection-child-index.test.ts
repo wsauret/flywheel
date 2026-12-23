@@ -172,9 +172,9 @@ describe("SessionTranscriptProjection child indexes", () => {
     appendSessionFact(memberId, { type: "tool.input.completed", version: 1, actor: "agent", payload: {
       toolUseId: "step-read", toolName: "read", input: { path: "a" }, inputBytes: 2, inputSha256: "sha", inputPreview: "{}", executionMode: "foreground", traceKind: "tool", childHasOwnViewport: false,
     } })
-    appendSessionFact(memberId, { type: "model.usage.measured", version: 5, actor: "provider", payload: {
-      attemptId: "00000000-0000-4000-8000-000000000001", occurredAt: "2026-09-02T00:00:00.000Z", profileId: "profile", attribution: { kind: "unattributed" }, spendMode: "direct_api",
-      credentialLineage: "10000000-0000-4000-8000-000000000001", model: "test", tokens: { input: 1_000, output: 200, cacheRead: 0, cacheWrite: 0, reasoning: 0 },
+    appendSessionFact(memberId, { type: "model.usage.measured", version: 6, actor: "provider", payload: {
+      attemptId: "00000000-0000-4000-8000-000000000001", occurredAt: "2026-09-02T00:00:00.000Z", profileId: "profile", attribution: { kind: "candidate", providerId: "provider" }, spendMode: "direct_api",
+      credentialLineage: "10000000-0000-4000-8000-000000000001", model: "test", coverage: "complete", tokens: { input: 1_000, output: 200, cacheRead: 0, cacheWrite: 0, reasoning: 0 },
       classification: "real_spend", price: { kind: "unavailable", reason: "missing-rate-card" }, currency: "USD", budgetStreamId: "step",
     } })
     // The parent's builder still holds the launch's card in flight.

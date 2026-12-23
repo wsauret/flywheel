@@ -547,14 +547,12 @@ function createHeadlessRunTally(): HeadlessRunTally {
         return
       }
       if (fact.type === "model.usage.recorded") {
-        const id = "attemptId" in fact.payload ? fact.payload.attemptId : fact.payload.requestId
-        observeTokens(id, {
+        observeTokens(fact.payload.attemptId, {
           input: fact.payload.inputTokens,
           output: fact.payload.outputTokens,
           cacheRead: fact.payload.cacheReadInputTokens,
           reasoning: fact.payload.reasoningTokens,
         })
-        if ("deltaCostUsd" in fact.payload) observeCost(id, fact.payload.deltaCostUsd)
         return
       }
       if (fact.type !== "tool_surface.selected" || seenSurfaces.has(fact.payload.toolSurfaceHash)) return

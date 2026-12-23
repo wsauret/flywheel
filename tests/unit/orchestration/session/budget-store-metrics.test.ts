@@ -26,7 +26,7 @@ describe("SessionBudgetStore metrics", () => {
     budgetStore.dispose();
   });
 
-  it("preserves unavailable v5 prices while retaining known cost and tokens", async () => {
+  it("preserves unavailable prices while retaining known cost and tokens", async () => {
     const budgetStore = makeSessionBudgetStore(makeTmpDir(), newSessionId());
     await budgetStore.recordRuntimeEvent(committedUsageEvent({ attemptId: "00000000-0000-4000-8000-000000000010", classification: "real_spend", price: { kind: "priced", estimatedUsd: 0.4, rateCard: { inputPerMillionUsd: 1 }, provenance: "live" }, inputTokens: 20, outputTokens: 8 }));
     await budgetStore.recordRuntimeEvent(committedUsageEvent({ attemptId: "00000000-0000-4000-8000-000000000011", classification: "real_spend", price: { kind: "unavailable", reason: "missing-rate-card" }, inputTokens: 30, outputTokens: 9 }));

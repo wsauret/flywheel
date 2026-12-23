@@ -4,6 +4,7 @@ import { join } from "node:path"
 import { createSqliteEventStore } from "../../../../../../src/infra/substrate/store/sqlite-event-store"
 import type { LocalSqliteEventStore } from "../../../../../../src/infra/substrate/store/event-store-types"
 import { resolveEventStoreDbFile } from "../../../../../../src/infra/platform/files/paths"
+import { hashSystemPrompt, hashToolSurface } from "../../../../../../src/orchestration/session/diagnostics/provider-request-audit-hash"
 import type { ProviderRequestAuditFact } from "../../../../../../src/orchestration/session/runtime-facts/provider-request-audit-facts"
 import type { SessionRuntimeFact } from "../../../../../../src/orchestration/session/runtime-facts/session-runtime-event-types"
 import type { SubagentRunFact } from "../../../../../../src/orchestration/modules/subagents/facts"
@@ -17,8 +18,7 @@ interface UsageInput {
   cacheReadInputTokens: number
   cacheCreationInputTokens?: number
   reasoningTokens?: number
-  deltaCostUsd: number
-  stepId?: string
+  workflowAttemptId?: string
   parentToolUseId?: string
 }
 
@@ -81,43 +81,44 @@ export function appendPrompt(
 ): void {
   appendFact(store, sessionId, {
     type: "prompt.assembled",
-    version: 2,
+    version: 5,
     actor: "flywheel",
     payload: {
       requestId,
-      conversationId,
+      identity: { providerSessionKey: conversationId, conversationId },
       turn,
       promptKind: parentToolUseId ? "subagent" : "worker",
-      systemPromptHash: `system-${requestId}`,
-      toolSurfaceHash: `tools-${requestId}`,
+      systemPromptHash: hashSystemPrompt("test system prompt"),
+      toolSurfaceHash: hashToolSurface([], []),
       systemPrompt: "test system prompt",
       promptSha256: "a".repeat(64),
       messageCount: 1,
       estimatedContextTokens: 100,
+      attemptStaticTokens: 10,
       contextWindow: 200_000,
-      ...(parentToolUseId ? { parentToolUseId } : { treePointer: { conversationId, leafEntryId: "leaf-1" } }),
+      ...(parentToolUseId ? { parentToolUseId } : { treeLeafEntryId: "leaf-1" }),
     },
   }, timestamp)
   appendFact(store, sessionId, {
     type: "tool_surface.selected",
-    version: 2,
+    version: 5,
     actor: "flywheel",
     payload: {
       requestId,
-      conversationId,
+      identity: { providerSessionKey: conversationId, conversationId },
       turn,
-      toolSurfaceHash: `tools-${requestId}`,
+      toolSurfaceHash: hashToolSurface([], []),
       tools: [],
       omittedTools: [],
     },
   }, timestamp + 1)
   appendFact(store, sessionId, {
     type: "model.requested",
-    version: 2,
+    version: 6,
     actor: "flywheel",
     payload: {
       requestId,
-      conversationId,
+      identity: { providerSessionKey: conversationId, conversationId },
       turn,
       model: "test-model",
       accessProvider: "anthropic_api",
@@ -139,11 +140,11 @@ export function appendResponse(
   const outcome = input.outcome ?? "ok"
   appendFact(store, sessionId, {
     type: "model.response_received",
-    version: 1,
+    version: 3,
     actor: "provider",
     payload: {
       requestId,
-      conversationId,
+      identity: { providerSessionKey: conversationId, conversationId },
       turn,
       outcome,
       durationMs: input.durationMs,
@@ -163,20 +164,21 @@ export function appendUsage(
 ): void {
   appendFact(store, sessionId, {
     type: "model.usage.recorded",
-    version: 1,
+    version: 5,
     actor: "provider",
     payload: {
       requestId,
-      conversationId,
+      identity: { providerSessionKey: conversationId, conversationId },
       turn,
+      attemptId: requestId,
+      coverage: "complete",
       inputTokens: input.inputTokens,
       outputTokens: input.outputTokens,
       cacheReadInputTokens: input.cacheReadInputTokens,
       cacheCreationInputTokens: input.cacheCreationInputTokens ?? 0,
       reasoningTokens: input.reasoningTokens ?? 0,
       promptTokens: input.inputTokens + input.cacheReadInputTokens + (input.cacheCreationInputTokens ?? 0),
-      deltaCostUsd: input.deltaCostUsd,
-      ...(input.stepId ? { stepId: input.stepId } : {}),
+      ...(input.workflowAttemptId ? { workflowAttemptId: input.workflowAttemptId } : {}),
       ...(input.parentToolUseId ? { parentToolUseId: input.parentToolUseId } : {}),
     },
   }, timestamp)
@@ -280,13 +282,12 @@ export function appendParentSubagentScenario(store: LocalSqliteEventStore, sessi
   appendSingleStepStarted(store, sessionId)
   appendPrompt(store, sessionId, "req-parent", "conv-worker", 1, 1_300)
   appendUsage(store, sessionId, "req-parent", "conv-worker", 1, 1_400, {
-    stepId: "step-1",
+    workflowAttemptId: "step-1",
     inputTokens: 100,
     outputTokens: 20,
     cacheReadInputTokens: 50,
     cacheCreationInputTokens: 10,
     reasoningTokens: 5,
-    deltaCostUsd: 0.1,
   })
   appendResponse(store, sessionId, "req-parent", "conv-worker", 1, 1_410, { durationMs: 200 })
   appendSubagentTool(store, sessionId)
@@ -297,7 +298,6 @@ export function appendParentSubagentScenario(store: LocalSqliteEventStore, sessi
     outputTokens: 10,
     cacheReadInputTokens: 20,
     reasoningTokens: 2,
-    deltaCostUsd: 0.04,
   })
   appendResponse(store, sessionId, "req-child", "conv-child", 1, 1_610, { durationMs: 80 })
   appendChildTool(store, sessionId)

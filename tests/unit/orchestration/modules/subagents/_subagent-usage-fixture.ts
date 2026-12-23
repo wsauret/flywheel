@@ -6,7 +6,7 @@ export function appendUsage(store: LocalSqliteEventStore, sessionId: string, inp
     aggregateId: `session:${sessionId}`,
     sessionId,
     type: "model.usage.measured",
-    version: 5,
+    version: 6,
     actor: "provider",
     timestamp: Date.now(),
     payload: {
@@ -16,7 +16,7 @@ export function appendUsage(store: LocalSqliteEventStore, sessionId: string, inp
       attribution: { kind: "candidate", providerId: "openai_api" },
       spendMode: "direct_api",
       credentialLineage: randomUUID(),
-      model: "gpt-5",
+      model: "gpt-5", coverage: "complete",
       tokens: { input, output, cacheRead: 0, cacheWrite: 0, reasoning: 0 },
       classification: "real_spend",
       price: { kind: "priced", estimatedUsd: cost, rateCard: {}, provenance: "test" },

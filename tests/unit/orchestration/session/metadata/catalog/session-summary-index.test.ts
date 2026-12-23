@@ -6,7 +6,7 @@ import { dbFile, readyBudget, recorded, sourceFor, streamSummaryFact, removeInde
 import { CorruptEventRowError, type AsyncEventReadSurface, type StoredFact } from "../../../../../../src/infra/substrate/store/event-store-types.js"
 import { acquireSessionSummaryIndex } from "../../../../../../src/orchestration/session/metadata/catalog/session-summary-index.js"
 import { generationStatistics, initialGenerationEvidence, reduceGenerationEvidence } from "../../../../../../src/orchestration/session/metadata/catalog/session-generation-statistics.js"
-import { sessionSummaryFact, usageCumulativeFact, usageV4Fact } from "../../../../../fixtures/session-summary-history.js"
+import { sessionSummaryFact, usageFact } from "../../../../../fixtures/session-summary-history.js"
 
 afterEach(removeIndexDirectories)
 
@@ -17,7 +17,7 @@ interface SummaryIndexRef {
 describe("session summary index", () => {
   test("warm reads finish startup once and detect an independent write on the next head probe", async () => {
     const file = dbFile()
-    const facts = [usageV4Fact(1, "a", "one")]
+    const facts = [usageFact(1, "a", "one")]
     const history = sourceFor(facts)
     await readyBudget(file, facts, "a")
     const log = spyOn(DebugLog, "record").mockImplementation(() => {})
@@ -31,7 +31,7 @@ describe("session summary index", () => {
       expect(log).toHaveBeenCalledTimes(2)
 
       expect((await index.readImmediate(["a"])).summaries.get("a")?.budget?.totalCost).toBe(2)
-      history.append(usageV4Fact(2, "a", "two", 3))
+      history.append(usageFact(2, "a", "two", 3))
       expect((await index.readImmediate(["a"])).status).toBe("loading")
       await index.replay()
       expect((await index.readImmediate(["a"])).summaries.get("a")?.budget?.totalCost).toBe(5)
@@ -43,7 +43,7 @@ describe("session summary index", () => {
 
   test("waits for malformed budget data to rebuild before reporting startup ready", async () => {
     const file = dbFile()
-    const facts = [usageV4Fact(1, "a", "one")]
+    const facts = [usageFact(1, "a", "one")]
     await readyBudget(file, facts, "a")
     const tamper = new Database(file)
     tamper.query("update session_summary_local set budget_json = '{' where session_id = 'a'").run()
@@ -68,7 +68,7 @@ describe("session summary index", () => {
     const yielded = Promise.withResolvers<void>()
     const resume = Promise.withResolvers<void>()
     const index = acquireSessionSummaryIndex(dbFile(), sourceFor([
-      usageV4Fact(1, "a", "one"), usageV4Fact(2, "a", "two"),
+      usageFact(1, "a", "one"), usageFact(2, "a", "two"),
     ], 1).source, { yieldToNextTask: () => { yielded.resolve(); return resume.promise } })
     try {
       const replay = index.replay()
@@ -94,7 +94,7 @@ describe("session summary index", () => {
     const wallClock = spyOn(performance, "now").mockImplementation(() => wallMs)
     const cpuStart = { user: 10_000, system: 2_000 }
     const cpuClock = spyOn(process, "threadCpuUsage").mockReturnValueOnce(cpuStart).mockReturnValue({ user: 3_000, system: 2_000 })
-    const history = sourceFor([usageV4Fact(1, "a", "one")])
+    const history = sourceFor([usageFact(1, "a", "one")])
     const offCpuMs = 20
     const source: AsyncEventReadSurface = {
       ...history.source,
@@ -120,7 +120,7 @@ describe("session summary index", () => {
 
   test("keeps a failed replay recoverable", async () => {
     const log = spyOn(DebugLog, "record").mockImplementation(() => {})
-    const history = sourceFor([usageV4Fact(1, "a", "one")])
+    const history = sourceFor([usageFact(1, "a", "one")])
     let fail = true
     const index = acquireSessionSummaryIndex(dbFile(), {
       ...history.source,
@@ -163,7 +163,7 @@ describe("session summary index", () => {
     const yielded = Promise.withResolvers<void>()
     const resume = Promise.withResolvers<void>()
     const index = acquireSessionSummaryIndex(dbFile(), sourceFor([
-      usageV4Fact(1, "a", "one"), usageV4Fact(2, "a", "two"),
+      usageFact(1, "a", "one"), usageFact(2, "a", "two"),
     ], 1).source, { yieldToNextTask: () => { yielded.resolve(); return resume.promise } })
     try {
       const replay = index.replay()
@@ -183,13 +183,13 @@ describe("session summary index", () => {
   })
   test("independent index owners resolve watermark and write-lock contention without blocking their thread", async () => {
     const file = dbFile()
-    const history = sourceFor([usageV4Fact(1, "a", "one")], 1)
+    const history = sourceFor([usageFact(1, "a", "one")], 1)
     const first = acquireSessionSummaryIndex(file, history.source)
     const second = acquireSessionSummaryIndex(file, history.source, { shared: false })
     const other = new Database(file)
     try {
       await Promise.all([first.replay(), second.replay()])
-      history.append(usageV4Fact(2, "a", "two"))
+      history.append(usageFact(2, "a", "two"))
       // Another Worker's page holds the index's write lock (ARCH-SUBSTRATE-018).
       other.exec("PRAGMA busy_timeout = 0; BEGIN IMMEDIATE")
       const replay = second.replay()
@@ -205,7 +205,7 @@ describe("session summary index", () => {
 
   test("folds from the stored rows after another owner moves the watermark between its pages", async () => {
     const file = dbFile()
-    const facts = [usageV4Fact(1, "a", "one"), usageV4Fact(2, "a", "two"), usageV4Fact(3, "a", "three")]
+    const facts = [usageFact(1, "a", "one"), usageFact(2, "a", "two"), usageFact(3, "a", "three")]
     const history = sourceFor(facts, 1).source
     const other = acquireSessionSummaryIndex(file, sourceFor(facts.slice(0, 2), 1).source, { shared: false })
     let reads = 0
@@ -231,7 +231,7 @@ describe("session summary index", () => {
   })
 
   test("waits through a second replay when relevant facts arrive during the first replay", async () => {
-    const history = sourceFor([usageV4Fact(1, "a", "one"), usageV4Fact(2, "a", "two")], 1)
+    const history = sourceFor([usageFact(1, "a", "one"), usageFact(2, "a", "two")], 1)
     const firstPageStarted = Promise.withResolvers<void>()
     const releaseFirstPage = Promise.withResolvers<void>()
     let reads = 0
@@ -251,7 +251,7 @@ describe("session summary index", () => {
     try {
       const waiting = index.waitForTotals(["a"])
       await firstPageStarted.promise
-      history.append(usageV4Fact(3, "a", "three"))
+      history.append(usageFact(3, "a", "three"))
       releaseFirstPage.resolve()
 
       const result = await waiting
@@ -266,7 +266,7 @@ describe("session summary index", () => {
   })
 
   test("a replay asked for during a running replay covers the facts committed before it was asked for", async () => {
-    const history = sourceFor([usageV4Fact(1, "a", "one")])
+    const history = sourceFor([usageFact(1, "a", "one")])
     const pageStarted = Promise.withResolvers<void>()
     const releasePage = Promise.withResolvers<void>()
     let reads = 0
@@ -285,7 +285,7 @@ describe("session summary index", () => {
     try {
       const running = index.replay()
       await pageStarted.promise
-      history.append(usageV4Fact(2, "a", "two", 3))
+      history.append(usageFact(2, "a", "two", 3))
       const later = index.replay()
       releasePage.resolve()
       await Promise.all([running, later])
@@ -300,7 +300,7 @@ describe("session summary index", () => {
   })
 
   test("cancellation ends a totals wait after its accepted page commits", async () => {
-    const history = sourceFor([usageV4Fact(1, "a", "one"), usageV4Fact(2, "a", "two")], 1)
+    const history = sourceFor([usageFact(1, "a", "one"), usageFact(2, "a", "two")], 1)
     const firstPageStarted = Promise.withResolvers<void>()
     const releaseFirstPage = Promise.withResolvers<void>()
     const controlled: AsyncEventReadSurface = {
@@ -326,7 +326,7 @@ describe("session summary index", () => {
   })
 
   test("yields between single-page catch-ups so cancellation can run", async () => {
-    const history = sourceFor([usageV4Fact(1, "a", "one")])
+    const history = sourceFor([usageFact(1, "a", "one")])
     let appended = false
     let yields = 0
     const source: AsyncEventReadSurface = {
@@ -336,7 +336,7 @@ describe("session summary index", () => {
         const page = await history.source.readPage(...args)
         if (!appended) {
           appended = true
-          history.append(usageV4Fact(2, "a", "two"))
+          history.append(usageFact(2, "a", "two"))
         }
         return page
       },
@@ -358,7 +358,7 @@ describe("session summary index", () => {
       aggregateId: "session:a",
       seq: 1,
       type: "model.usage.measured",
-      version: 4,
+      version: 6,
       timestamp: 1,
       actor: "provider",
       sessionId: "a",
@@ -391,7 +391,7 @@ describe("session summary index", () => {
 
   test("keeps semantic identities only in the usage table", async () => {
     const file = dbFile()
-    const facts = Array.from({ length: 100 }, (_, index) => usageV4Fact(index + 1, "a", `semantic-${index}`))
+    const facts = Array.from({ length: 100 }, (_, index) => usageFact(index + 1, "a", `semantic-${index}`))
     const index = acquireSessionSummaryIndex(file, sourceFor(facts, 20).source)
     try {
       await index.replay()
@@ -420,7 +420,7 @@ describe("session summary index", () => {
   })
 
   test("commits an accepted page before cancellation and resumes at its watermark", async () => {
-    const facts = [usageV4Fact(1, "a", "one"), usageV4Fact(2, "a", "two"), usageV4Fact(3, "a", "three")]
+    const facts = [usageFact(1, "a", "one"), usageFact(2, "a", "two"), usageFact(3, "a", "three")]
     const base = sourceFor(facts, 1).source
     const file = dbFile()
     const firstRef: SummaryIndexRef = {}
@@ -459,7 +459,7 @@ describe("session summary index", () => {
     const sabotage = new Database(file)
     sabotage.exec("create trigger fail_summary_commit before update on session_summary_watermark begin select raise(abort, 'simulated crash'); end")
     sabotage.close()
-    history.append(usageV4Fact(1, "a", "one"))
+    history.append(usageFact(1, "a", "one"))
     await expect(first.replay()).rejects.toThrow("simulated crash")
     await first.dispose()
 
@@ -485,7 +485,7 @@ describe("session summary index", () => {
       "update session_summary_watermark set position = 99",
     ]) {
       const file = dbFile()
-      const history = sourceFor([usageV4Fact(1, "a", "one")])
+      const history = sourceFor([usageFact(1, "a", "one")])
       const first = acquireSessionSummaryIndex(file, history.source)
       await first.replay()
       await first.dispose()
@@ -506,7 +506,7 @@ describe("session summary index", () => {
 
   test("rebuilds a same-generation schema mismatch", async () => {
     const file = dbFile()
-    const history = sourceFor([usageV4Fact(1, "a", "one")])
+    const history = sourceFor([usageFact(1, "a", "one")])
     const first = acquireSessionSummaryIndex(file, history.source)
     await first.replay()
     await first.dispose()
@@ -527,16 +527,16 @@ describe("session summary index", () => {
       streamSummaryFact(1, "own", recorded(100, 1000)),
       streamSummaryFact(2, "own", recorded(100, 9000)),
       streamSummaryFact(3, "own", recorded(0, 0)),
-      streamSummaryFact(4, "own", { kind: "unavailable", reason: "historical" }),
+      streamSummaryFact(4, "own", { kind: "unavailable", reason: "tokenizer-preparation-failed" }),
       streamSummaryFact(5, "instant", recorded(40, 0)),
       streamSummaryFact(6, "unmeasured", { kind: "unavailable", reason: "tokenizer-preparation-failed" }),
       // A retired workflow representation moves its usage to the residual
       // aggregate, but its own speed stays with its own session.
       streamSummaryFact(7, "run", recorded(30, 1000)),
       { ...streamSummaryFact(8, "run", recorded(500, 1)), aggregateId: "workflow:run" },
-      usageV4Fact(9, "run", "residual-request"),
+      usageFact(9, "run", "residual-request"),
       sessionSummaryFact(10, "run", "session.representation.retired", 1, { migrationId: "workflow-agent-session-ownership", aggregateId: "workflow:run", recovery: [] }),
-      usageV4Fact(11, "broken", "broken-request"),
+      usageFact(11, "broken", "broken-request"),
       new CorruptEventRowError({
         aggregateId: "session:broken", seq: 1, type: "model.stream.summary.recorded", version: 3, timestamp: 12,
         actor: "flywheel", sessionId: "broken", eventId: "corrupt-12", position: 12, rawPayload: "{",
@@ -562,18 +562,16 @@ describe("session summary index", () => {
 
   test("rebuilds generation 14 totals and marks only the retired usage budget unavailable", async () => {
     const file = dbFile()
-    const other = usageV4Fact(2, "other", "one")
-    // Seed the total that generation 14 derived from the cumulative usage row.
-    const cached = await readyBudget(file, [usageCumulativeFact(1, "old", 1), other], "old")
-    expect(cached?.budget?.totalTokens).toBe(11)
+    const settled = usageFact(1, "old", "old-request")
+    const other = usageFact(2, "other", "one")
+    const cached = await readyBudget(file, [settled, other], "old")
+    expect(cached?.budget?.totalTokens).toBe(110)
     const previous = new Database(file)
     previous.exec("pragma user_version = 14")
     previous.close()
 
-    const usage = sessionSummaryFact(1, "old", "model.usage.measured", 1, {
-      totalCostUsd: 1, inputTokens: 10, outputTokens: 1, cacheReadTokens: 0, cacheCreateTokens: 0, reasoningTokens: 0,
-    })
-    const index = acquireSessionSummaryIndex(file, sourceFor([usage, other]).source)
+    // A damaged tree in a retired format can stay in the store.
+    const index = acquireSessionSummaryIndex(file, sourceFor([{ ...settled, version: 5 }, other]).source)
     try {
       const read = await index.waitForTotals(["old", "other"])
       expect(read.summaries.get("old")?.budget).toBeUndefined()
@@ -586,7 +584,7 @@ describe("session summary index", () => {
 
   test("rebuilds an older index whose rows had no speed", async () => {
     const file = dbFile()
-    const history = sourceFor([usageV4Fact(1, "a", "one"), streamSummaryFact(2, "a", recorded(50, 1000))])
+    const history = sourceFor([usageFact(1, "a", "one"), streamSummaryFact(2, "a", recorded(50, 1000))])
     const first = acquireSessionSummaryIndex(file, history.source)
     await first.replay()
     await first.dispose()

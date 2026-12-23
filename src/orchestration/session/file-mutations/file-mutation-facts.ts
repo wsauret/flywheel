@@ -53,38 +53,13 @@ const FileMutationEvidenceSchema = Schema.Struct({
   parentToolUseId: Schema.optionalKey(Schema.String),
 })
 
-const FileChangedFactSchema = defineFact({
-  type: "file.changed",
-  version: 1,
-  actor: Schema.Literal("flywheel"),
-  payload: Schema.Struct({
-    path: Schema.String,
-    displayPath: Schema.String,
-    changeKind: FileChangeKindSchema,
-    before: Schema.NullOr(ContentPolicySchema),
-    after: Schema.NullOr(ContentPolicySchema),
-    diff: Schema.optionalKey(ContentPolicySchema),
-    lineStats: Schema.optionalKey(LineStatsSchema),
-    toolUseId: Schema.optionalKey(Schema.String),
-    modelRequestId: Schema.optionalKey(Schema.String),
-    parentToolUseId: Schema.optionalKey(Schema.String),
-  }),
-})
-
-const FileChangedCurrentFactSchema = defineFact({
-  type: "file.changed",
-  version: 2,
-  actor: Schema.Literal("flywheel"),
-  payload: FileMutationEvidenceSchema,
-})
-
 const FileMutationOriginEvidenceSchema = Schema.Struct({
   ...FileMutationContentSchema.fields,
   operationId: Schema.NonEmptyString,
   origin: FileMutationOriginSchema,
 })
 
-const FileChangedAccessFactSchema = defineFact({
+const FileChangedFactSchema = defineFact({
   type: "file.changed",
   version: 4,
   actor: Schema.Literal("flywheel"),
@@ -145,8 +120,6 @@ const FileMutationSettledFactSchema = defineFact({
 
 export const FileMutationFactSchemas = [
   FileChangedFactSchema,
-  FileChangedCurrentFactSchema,
-  FileChangedAccessFactSchema,
   FileMutationReferenceArtifactFactSchema,
   FileMutationPreparedFactSchema,
   FileMutationPreparedOriginFactSchema,

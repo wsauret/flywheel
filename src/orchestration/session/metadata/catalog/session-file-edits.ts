@@ -16,7 +16,7 @@ interface Endpoint { readonly bytes: number; readonly sha256: string }
 export interface Change {
   /** The workspace position of the fact, which orders the facts of every session. */
   readonly position: number
-  readonly mutationId?: string
+  readonly mutationId: string
   readonly toolUseId?: string
   /** The container call of a nested tool call, which is the call its conversation records. */
   readonly parentToolUseId?: string
@@ -44,15 +44,12 @@ function createSessionFileEdits(reader: AsyncEventStateReadSurface, sessionId: s
   const toolDiffs = new Map<string, DiffSource>()
 
   function addChange(event: StoredFact, fact: Extract<FileMutationFact, { type: "file.changed" }>): void {
-    const payload = fact.payload
-    const origin = "origin" in payload ? payload.origin : undefined
-    const toolUseId = origin?.kind === "tool_call" ? origin.toolUseId : "toolUseId" in payload ? payload.toolUseId : undefined
-    const parentToolUseId = origin?.kind === "tool_call" ? origin.parentToolUseId : "parentToolUseId" in payload ? payload.parentToolUseId : undefined
+    const { payload } = fact
+    const { toolUseId, parentToolUseId } = payload.origin.kind === "tool_call" ? payload.origin : {}
     const change: Change = Object.freeze({
-      position: event.position, displayPath: payload.displayPath,
+      position: event.position, mutationId: payload.mutationId, displayPath: payload.displayPath,
       before: payload.before && { bytes: payload.before.bytes, sha256: payload.before.sha256 },
       after: payload.after && { bytes: payload.after.bytes, sha256: payload.after.sha256 },
-      ...("mutationId" in payload ? { mutationId: payload.mutationId } : {}),
       ...(toolUseId !== undefined ? { toolUseId } : {}),
       ...(parentToolUseId !== undefined ? { parentToolUseId } : {}),
     })
@@ -173,7 +170,7 @@ function createSessionFileEdits(reader: AsyncEventStateReadSurface, sessionId: s
 
   /** The runtime's own diff wins over the tool's. */
   async function patchSourceFor(change: Change): Promise<RetainedPatchSource> {
-    const runtime = change.mutationId === undefined ? undefined : runtimeDiffs.get(change.mutationId)
+    const runtime = runtimeDiffs.get(change.mutationId)
     const tool = change.toolUseId === undefined ? undefined : toolDiffs.get(change.toolUseId)
     const source = runtime ?? tool
     return source ? await readDiff(source, change) : { kind: "unretained" }

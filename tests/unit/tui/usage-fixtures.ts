@@ -27,7 +27,7 @@ export const usageSpend: UsageSpendResult = {
   sources: [
     { sourceId: "chatgpt:work", providerId: "chatgpt", label: "ChatGPT Work", active: true, kind: "subscription", spendModes: ["included"], attempts: 2, unmeasuredAttempts: 0, partialAttempts: 0, cacheComplete: true, tokens: usageTokens(2100), estimatedBilledUsd: 0, includedValueUsd: 21, priceUnavailable: false, models: [usageModel("gpt-5", 1200, 0, 12), usageModel("gpt-4.1", 900, 0, 9)] },
     { sourceId: "api:openai", providerId: "openai", label: "OpenAI API", active: true, kind: "metered", spendModes: ["direct_api"], attempts: 4, unmeasuredAttempts: 0, partialAttempts: 0, cacheComplete: true, tokens: usageTokens(1600), estimatedBilledUsd: 4.6, includedValueUsd: 0, priceUnavailable: true, models: [usageModel("gpt-5-mini", 700, 1.25), usageModel("o3", 500, 2.5, 0, true), usageModel("gpt-4o", 300, 0.75), usageModel("legacy", 100, 0.1)] },
-    { sourceId: "legacy:inactive", label: "Legacy lineage", active: false, kind: "unattributed", spendModes: [], attempts: 1, unmeasuredAttempts: 0, partialAttempts: 0, cacheComplete: true, tokens: usageTokens(100), estimatedBilledUsd: 1.25, includedValueUsd: 0, priceUnavailable: false, models: [usageModel("unknown", 100, 1.25)] },
+    { sourceId: "legacy:inactive", providerId: "openai", label: "Legacy lineage", active: false, kind: "metered", spendModes: [], attempts: 1, unmeasuredAttempts: 0, partialAttempts: 0, cacheComplete: true, tokens: usageTokens(100), estimatedBilledUsd: 1.25, includedValueUsd: 0, priceUnavailable: false, models: [usageModel("unknown", 100, 1.25)] },
   ],
 }
 

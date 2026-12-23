@@ -4,7 +4,7 @@ import { durableOwnerAggregate, type DurableOwner } from "../../../infra/substra
 import type { AsyncEventReadSurface, StoredFact } from "../../../infra/substrate/store/event-store-types.js"
 import { computeContextPercent, type BudgetMetrics, type ContextUtilization } from "./budget-store-types.js"
 import { parseSessionRuntimeFact, type SessionRuntimeFact } from "./session-runtime-event-types.js"
-import { currentUsageMeasurement } from "../../../infra/substrate/runtime-facts/runtime-fact-types.js"
+import type { UsageMeasurement } from "../../../infra/substrate/runtime-facts/runtime-fact-types.js"
 
 // `type` (not `interface`) so the shape carries the implicit index signature
 // `createEventProjection` requires of a projection state.
@@ -25,27 +25,26 @@ export type BudgetProjectionState = {
   // The trigger of the next automatic reset that the latest context
   // measurement stated; absent when it stated none.
   compactionTriggerTokens?: number
-  // Last-seen cumulative counter per runner stream. The session runner,
-  // subagents, and background reviews have distinct keys, so interleaved
-  // readings never corrupt each other's baselines.
-  streamBaselines: StringMap<StreamBaseline>
+  // The last cumulative totals that the session's runner reported. Only that
+  // runner records turn totals here: a subagent records its own under its own
+  // session, and a review or side call records committed entries alone.
+  runnerBaseline: RunnerBaseline
   // Committed usage entries are deltas and deduplicate independently of the
-  // historical cumulative runner streams.
+  // runner's cumulative totals.
   settledUsageEntryIds: StringMap<true>
-  // A committed entry is the accounting authority for the matching terminal
-  // stream. Terminal facts do not carry budgetStreamId, so parentage is the join.
-  committedUsageStreams: StringMap<true>
+  // Committed entries are the accounting authority, so once the session has
+  // one, the runner's turn totals add nothing.
+  hasCommittedUsage: boolean
 }
 
-type StreamBaseline = {
+type RunnerBaseline = {
   cost: number
   billedCost: number
   inputTokens: number
   outputTokens: number
 }
 
-const SESSION_STREAM = ""
-const ZERO_BASELINE: StreamBaseline = { cost: 0, billedCost: 0, inputTokens: 0, outputTokens: 0 }
+const ZERO_BASELINE: RunnerBaseline = { cost: 0, billedCost: 0, inputTokens: 0, outputTokens: 0 }
 
 export function createBudgetProjection(
   reader: AsyncEventReadSurface,
@@ -61,7 +60,7 @@ export function createBudgetProjection(
   }))
 }
 
-/** A fold that changes the states it drafts in place. A draft copies each id
+/** A fold that changes the states it drafts in place. A draft copies the id
  *  set once, at its first committed usage entry, so a pushed fact of another
  *  type copies nothing. A caller keeps a draft private until it stops
  *  reducing into it. */
@@ -115,9 +114,9 @@ export function initialBudgetProjectionState(): BudgetProjectionState {
     invocationsUsed: 0,
     contextPromptTokens: 0,
     contextWindow: 0,
-    streamBaselines: {},
+    runnerBaseline: ZERO_BASELINE,
     settledUsageEntryIds: {},
-    committedUsageStreams: {},
+    hasCommittedUsage: false,
   }
 }
 
@@ -132,18 +131,15 @@ export function reduceBudgetFact(state: BudgetProjectionState, fact: SessionRunt
   return foldBudgetFact(state, fact, undefined)
 }
 
-/** `drafted` holds the id sets that the caller's projection draft owns: a
- *  committed usage entry joins those in place and copies any other set once.
- *  Copying them for each entry instead is quadratic over the entries of a
+/** `drafted` holds the id set that the caller's projection draft owns: a
+ *  committed usage entry joins it in place and copies any other set once.
+ *  Copying it for each entry instead is quadratic over the entries of a
  *  session. Without `drafted`, the fold never changes `state`. */
 function foldBudgetFact(state: BudgetProjectionState, fact: SessionRuntimeFact, drafted: WeakSet<object> | undefined): BudgetProjectionState {
   switch (fact.type) {
     case "budget.process.started":
-      // A restarted worker-runtime process restarts the session runner's cumulative
-      // counters. Subagent streams key by unique dispatch ids and never span
-      // a restart, so only the session stream's baseline resets; wiping a
-      // still-running subagent's baseline would re-count its whole run.
-      return { ...state, streamBaselines: { ...state.streamBaselines, [SESSION_STREAM]: ZERO_BASELINE } }
+      // A restarted worker-runtime process restarts the runner's cumulative counters.
+      return { ...state, runnerBaseline: ZERO_BASELINE }
     case "budget.invocation.recorded":
       return { ...state, invocationsUsed: state.invocationsUsed + fact.payload.count }
     case "model.context.measured":
@@ -153,21 +149,12 @@ function foldBudgetFact(state: BudgetProjectionState, fact: SessionRuntimeFact, 
       if (fact.payload.parentToolUseId) return state
       return reduceContextMeasured(state, fact.payload.promptTokens, fact.payload.contextWindow, fact.payload.compactionTriggerTokens)
     case "model.usage.measured":
-      if (fact.version === 4 || fact.version === 5 || fact.version === 6) return foldCommittedUsageEntry(state, committedUsageEntry(fact), drafted)
-      return foldCumulativeReading(state, usageStreamKey(fact), {
-        cost: fact.payload.totalCostUsd,
-        billedCost: fact.payload.billedCostUsd,
-        inputTokens: fact.payload.inputTokens,
-        outputTokens: fact.payload.outputTokens,
-      })
+      return foldCommittedUsageEntry(state, committedUsageEntry(fact.payload), drafted)
     case "model.turn.completed": {
-      // Terminal reading of the session runner's own cumulative counter; the
-      // per-usage readings above normally leave this a no-op reconciliation.
-      const streamKey = fact.payload.parentToolUseId ?? SESSION_STREAM
-      if (Object.hasOwn(state.committedUsageStreams, streamKey)) return state
+      if (state.hasCommittedUsage) return state
       const inputTokens = readUsageField(fact.payload.usage, "input_tokens")
       const outputTokens = readUsageField(fact.payload.usage, "output_tokens")
-      return foldCumulativeReading(state, streamKey, {
+      return foldCumulativeReading(state, {
         ...(typeof fact.payload.totalCostUsd === "number" ? { cost: fact.payload.totalCostUsd } : {}),
         ...(typeof fact.payload.billedCostUsd === "number" ? { billedCost: fact.payload.billedCostUsd } : {}),
         ...(inputTokens !== null ? { inputTokens } : {}),
@@ -181,7 +168,6 @@ function foldBudgetFact(state: BudgetProjectionState, fact: SessionRuntimeFact, 
 
 interface CommittedUsageEntry {
   id: string
-  streamKey: string
   cost: number | null
   billedCost: number | null
   inputTokens: number
@@ -190,22 +176,13 @@ interface CommittedUsageEntry {
   unmeasured: boolean
 }
 
-function committedUsageEntry(fact: Extract<SessionRuntimeFact, { type: "model.usage.measured"; version: 4 | 5 | 6 }>): CommittedUsageEntry {
-  const streamKey = fact.payload.parentToolUseId ?? SESSION_STREAM
-  if (fact.version === 4) {
-    const { payload } = fact
-    return {
-      id: payload.usageEntryId, streamKey, cost: payload.costUsdDelta, billedCost: payload.billedCostUsdDelta,
-      inputTokens: payload.inputTokensDelta, outputTokens: payload.outputTokensDelta, priceUnavailable: false, unmeasured: false,
-    }
-  }
-  const entry = currentUsageMeasurement(fact)
+function committedUsageEntry(entry: UsageMeasurement): CommittedUsageEntry {
   if (entry.coverage === "unmeasured") {
-    return { id: entry.attemptId, streamKey, cost: null, billedCost: null, inputTokens: 0, outputTokens: 0, priceUnavailable: false, unmeasured: true }
+    return { id: entry.attemptId, cost: null, billedCost: null, inputTokens: 0, outputTokens: 0, priceUnavailable: false, unmeasured: true }
   }
   const cost = entry.price.kind === "unavailable" ? null : entry.price.estimatedUsd
   return {
-    id: entry.attemptId, streamKey, cost, billedCost: cost === null ? null : entry.classification === "real_spend" ? cost : 0,
+    id: entry.attemptId, cost, billedCost: cost === null ? null : entry.classification === "real_spend" ? cost : 0,
     inputTokens: entry.tokens.input, outputTokens: entry.tokens.output, priceUnavailable: cost === null, unmeasured: false,
   }
 }
@@ -213,9 +190,7 @@ function committedUsageEntry(fact: Extract<SessionRuntimeFact, { type: "model.us
 function foldCommittedUsageEntry(state: BudgetProjectionState, entry: CommittedUsageEntry, drafted: WeakSet<object> | undefined): BudgetProjectionState {
   if (Object.hasOwn(state.settledUsageEntryIds, entry.id)) return state
   const settledUsageEntryIds = draftedSet(state.settledUsageEntryIds, drafted)
-  const committedUsageStreams = draftedSet(state.committedUsageStreams, drafted)
   settledUsageEntryIds[entry.id] = true
-  committedUsageStreams[entry.streamKey] = true
   return {
     ...state,
     totalCost: state.totalCost + (entry.cost ?? 0),
@@ -225,7 +200,7 @@ function foldCommittedUsageEntry(state: BudgetProjectionState, entry: CommittedU
     totalOutputTokens: state.totalOutputTokens + entry.outputTokens,
     unmeasuredRequests: state.unmeasuredRequests + (entry.unmeasured ? 1 : 0),
     settledUsageEntryIds,
-    committedUsageStreams,
+    hasCommittedUsage: true,
   }
 }
 
@@ -253,15 +228,10 @@ interface CumulativeReading {
   outputTokens?: number
 }
 
-function usageStreamKey(fact: Extract<ReturnType<typeof parseSessionRuntimeFact>, { type: "model.usage.measured" }>): string {
-  if (fact.version === 3 && fact.payload.budgetStreamId) return `budget:${fact.payload.budgetStreamId}`
-  return fact.payload.parentToolUseId ?? SESSION_STREAM
-}
-
-// One runner stream reports monotonically growing run totals; session totals
-// advance by the delta against that stream's own baseline.
-function foldCumulativeReading(state: BudgetProjectionState, streamKey: string, reading: CumulativeReading): BudgetProjectionState {
-  const baseline = state.streamBaselines[streamKey] ?? ZERO_BASELINE
+// The runner reports monotonically growing run totals; session totals advance
+// by the delta against its last reading.
+function foldCumulativeReading(state: BudgetProjectionState, reading: CumulativeReading): BudgetProjectionState {
+  const baseline = state.runnerBaseline
   let next = state
   let nextBaseline = baseline
 
@@ -285,7 +255,7 @@ function foldCumulativeReading(state: BudgetProjectionState, streamKey: string, 
     nextBaseline = { ...nextBaseline, inputTokens: rawInput, outputTokens: rawOutput }
   }
   if (nextBaseline === baseline) return next
-  return { ...next, streamBaselines: { ...state.streamBaselines, [streamKey]: nextBaseline } }
+  return { ...next, runnerBaseline: nextBaseline }
 }
 
 // Cumulative counters reset to 0 when the provider process restarts; a drop

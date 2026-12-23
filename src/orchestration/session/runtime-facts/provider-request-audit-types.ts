@@ -37,24 +37,6 @@ export function providerRequestStreamKey(identity: ProviderRequestIdentity): str
   return `provider-session:${identity.providerSessionKey}`
 }
 
-export function providerRequestIdentityFromPayload(
-  payload: {
-    readonly identity?: ProviderRequestIdentity
-    readonly conversationId?: string
-    readonly cacheKey?: string
-    readonly treePointer?: { readonly conversationId: string }
-  },
-): ProviderRequestIdentity {
-  if (payload.identity) return payload.identity
-  if (payload.conversationId) {
-    return {
-      providerSessionKey: payload.cacheKey ?? payload.conversationId,
-      ...(payload.treePointer ? { conversationId: payload.treePointer.conversationId } : {}),
-    }
-  }
-  throw new Error("provider request audit fact has no request identity")
-}
-
 const AuditOpenAIOptionsSchema = Schema.Struct({
   parallel_tool_calls: Schema.optionalKey(Schema.Boolean), text_verbosity: Schema.optionalKey(Schema.String),
   reasoning_summary: Schema.optionalKey(Schema.String), speed: Schema.optionalKey(Schema.String), service_tier: Schema.optionalKey(Schema.String),
@@ -93,23 +75,13 @@ export function providerRequestAuditOptions(options: ProviderRequestOptions | un
   })
 }
 
-export const HistoricalProviderRequestToolSchema = Schema.Struct({
-  name: Schema.String,
-  description: Schema.String,
-  input_schema: UnknownRecordSchema,
-})
+/** A tool with the presentation that the serving route gave it. */
 export const ProviderRequestToolSchema = Schema.Struct({
   name: NonEmptyString,
   registrationId: NonEmptyString,
   executableId: NonEmptyString,
   description: Schema.String,
   input_schema: UnknownRecordSchema,
-  kind: Schema.optionalKey(Schema.Union([Schema.Literal("function"), Schema.Literal("custom")])),
-  inputFormatSha256: Schema.optionalKey(NonEmptyString),
-})
-/** A tool as version 5 of the tool surface records it: with the presentation that the serving route gave it. */
-export const PresentedProviderRequestToolSchema = Schema.Struct({
-  ...ProviderRequestToolSchema.fields,
   kind: Schema.Literals(["function", "custom"]),
   inputFormatSha256: LowercaseSha256,
 })
@@ -141,9 +113,25 @@ const ProviderStreamInterDeltaSummarySchema = Schema.Struct({
   ge10s: NonNegativeInt,
 })
 
-export const HistoricalProviderStreamSummarySchema = Schema.Struct({
+const GenerationMeasurementSchema = Schema.Union([
+  Schema.Struct({
+    kind: Schema.Literal("recorded"),
+    basis: Schema.Literal("O200kBase"),
+    outputTokens: NonNegativeInt,
+    durationMs: NonNegativeNumber,
+    measuredBlocks: NonNegativeInt,
+    excludedBlocks: NonNegativeInt,
+  }),
+  Schema.Struct({
+    kind: Schema.Literal("unavailable"),
+    reason: Schema.Literal("tokenizer-preparation-failed"),
+  }),
+])
+export type GenerationMeasurement = typeof GenerationMeasurementSchema.Type
+
+export const ProviderStreamSummarySchema = Schema.Struct({
   requestId: Schema.String,
-  conversationId: Schema.String,
+  identity: ProviderRequestIdentitySchema,
   turn: PositiveInt,
   rawEventCount: NonNegativeInt,
   startedAt: Schema.optionalKey(Schema.Number),
@@ -170,54 +158,6 @@ export const HistoricalProviderStreamSummarySchema = Schema.Struct({
     transition: Schema.String,
     count: NonNegativeInt,
   })),
-})
-export const ProviderStreamSummaryV2Schema = Schema.Struct({
-  requestId: Schema.String,
-  identity: ProviderRequestIdentitySchema,
-  turn: PositiveInt,
-  rawEventCount: NonNegativeInt,
-  startedAt: Schema.optionalKey(Schema.Number),
-  completedAt: Schema.optionalKey(Schema.Number),
-  durationMs: Schema.optionalKey(NonNegativeNumber),
-  outcome: Schema.optionalKey(ProviderRequestOutcomeSchema),
-  lastEventKind: Schema.optionalKey(Schema.String),
-  countsBySource: Schema.Record(Schema.String, NonNegativeInt),
-  countsByKind: Schema.Record(Schema.String, NonNegativeInt),
-  firstVisibleDeltaMs: Schema.optionalKey(NonNegativeNumber),
-  loopLagMs: Schema.optionalKey(NonNegativeNumber),
-  interDelta: ProviderStreamInterDeltaSummarySchema,
-  watchdog: Schema.Struct({
-    thinkingStallCount: NonNegativeInt,
-    maxStallMs: Schema.optionalKey(NonNegativeNumber),
-  }),
-  recovery: Schema.Struct({
-    streamRetryCount: NonNegativeInt,
-    reasoningDisabledRetryCount: NonNegativeInt,
-  }),
-  bigGapTransitions: Schema.Array(Schema.Struct({
-    transition: Schema.String,
-    count: NonNegativeInt,
-  })),
-})
-
-const GenerationMeasurementSchema = Schema.Union([
-  Schema.Struct({
-    kind: Schema.Literal("recorded"),
-    basis: Schema.Literal("O200kBase"),
-    outputTokens: NonNegativeInt,
-    durationMs: NonNegativeNumber,
-    measuredBlocks: NonNegativeInt,
-    excludedBlocks: NonNegativeInt,
-  }),
-  Schema.Struct({
-    kind: Schema.Literal("unavailable"),
-    reason: Schema.Literals(["historical", "tokenizer-preparation-failed"]),
-  }),
-])
-export type GenerationMeasurement = typeof GenerationMeasurementSchema.Type
-
-export const ProviderStreamSummarySchema = Schema.Struct({
-  ...ProviderStreamSummaryV2Schema.fields,
   generation: GenerationMeasurementSchema,
 })
 
@@ -241,10 +181,10 @@ export const ProviderRequestErrorSchema = Schema.Struct({
 // to recover the exact model-visible history (historical-fold), so message
 // bytes are never copied into the audit fact. Subagent requests omit this;
 // their run facts carry inspectability.
-export const ProviderRequestTreePointerSchema = Schema.Struct({
-  conversationId: NonEmptyString,
-  leafEntryId: Schema.NullOr(NonEmptyString),
-})
+interface ProviderRequestTreePointer {
+  readonly conversationId: string
+  readonly leafEntryId: string | null
+}
 
 // Historical requests hashed the masked prompt. Only reconstruction needs the recorded decisions.
 export const PromptStaleMaskingSchema = Schema.Struct({
@@ -272,11 +212,9 @@ export const PromptHistoryLoweringSchema = Schema.Struct({
   })),
 })
 
-export type ProviderRequestAuditTool = typeof PresentedProviderRequestToolSchema.Type
-export type HistoricalProviderRequestAuditTool = typeof HistoricalProviderRequestToolSchema.Type | typeof ProviderRequestToolSchema.Type
+export type ProviderRequestAuditTool = typeof ProviderRequestToolSchema.Type
 export type ProviderRequestAuditOmittedTool = typeof ProviderRequestOmittedToolSchema.Type
 export type ProviderRequestOutcome = typeof ProviderRequestOutcomeSchema.Type
-type ProviderRequestTreePointer = typeof ProviderRequestTreePointerSchema.Type
 export type PromptStaleMasking = typeof PromptStaleMaskingSchema.Type
 export type PromptToolHistoryProjection = typeof PromptToolHistoryProjectionSchema.Type
 export type PromptHistoryLowering = typeof PromptHistoryLoweringSchema.Type
@@ -423,13 +361,11 @@ export interface ProviderRequestAuditEntry {
   requestId: string
   identity: ProviderRequestIdentity
   turn: number
-  /** Version of the durable request identity contract. */
-  auditVersion?: 1 | 2 | 3 | 4 | 5 | 6
   /** Time the durable request intent was committed, before provider I/O. */
   preparedAt?: number
   /** Time provider I/O was observed to begin. Absent means dispatch is ambiguous or did not occur. */
   dispatchedAt?: number
-  /** Historical `model.requested` facts are prepared until dispatch evidence follows. */
+  /** A request is prepared until dispatch evidence follows. */
   dispatchState?: "prepared" | "dispatched"
   /** Terminal evidence is absent after a crash or failed terminal write. */
   completionState?: "unknown" | "terminal"
@@ -442,7 +378,7 @@ export interface ProviderRequestAuditEntry {
     messageCount: number
     estimatedContextTokens: number
     /** Exact static cost of the final attempt prompt and provider definitions. */
-    attemptStaticTokens?: number
+    attemptStaticTokens: number
     contextWindow: number
     promptSha256: string
     systemPromptHash: string
@@ -457,7 +393,7 @@ export interface ProviderRequestAuditEntry {
   /** Present exactly for a request to an image model, which has no prompt, tool surface, or stream. */
   image?: ImageRequestAudit
   toolSurface?: {
-    readonly tools: readonly (ProviderRequestAuditTool | HistoricalProviderRequestAuditTool)[]
+    readonly tools: readonly ProviderRequestAuditTool[]
     readonly omittedTools: readonly ProviderRequestAuditOmittedTool[]
   }
   request?: {
@@ -483,16 +419,15 @@ export interface ProviderRequestAuditEntry {
       message: string
       diagnostic?: ProviderErrorDiagnostic
     }
-    /** What a transport added to the request. Absent for a direct request and for a response recorded before
-     *  version 3 of `model.response_received`, which reads as not recorded. */
+    /** What a transport added to the request. Absent for a direct request. */
     transportContext?: ProviderTransportContext
   }
   usage?: {
     recordedAt?: number
     workflowAttemptId?: string
     parentToolUseId?: string
-    /** How complete the provider's report was. Facts before version 5 of `model.usage.recorded` were complete.
-     *  An unmeasured request has null tokens; a detail the provider did not report is null. */
+    /** How complete the provider's report was. An unmeasured request has null tokens; a detail the provider did not
+     *  report is null. */
     coverage: "complete" | "partial" | "unmeasured"
     inputTokens: number | null
     outputTokens: number | null
@@ -500,8 +435,7 @@ export interface ProviderRequestAuditEntry {
     cacheCreationInputTokens: number | null
     reasoningTokens: number | null
     promptTokens: number | null
-    deltaCostUsd?: number
-    attemptId?: string
+    attemptId: string
   }
   stream?: ProviderStreamSummary
 }

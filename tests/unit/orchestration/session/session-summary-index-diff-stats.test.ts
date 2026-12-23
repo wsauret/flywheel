@@ -12,11 +12,13 @@ const SHA = "a".repeat(64)
 
 /** A `file.changed` of mutation `mutation-<position>`. */
 function changedFact(position: number, changeKind: "created" | "modified" | "deleted", extra: { readonly lineStats?: DiffStatSummary } = {}): StoredFact {
-  return sessionSummaryFact(position, "a", "file.changed", 2, {
+  return sessionSummaryFact(position, "a", "file.changed", 4, {
     mutationId: `mutation-${position}`, path: `/repo/file-${position}.ts`, displayPath: `file-${position}.ts`, changeKind,
     before: changeKind === "created" ? null : { bytes: 1, sha256: SHA, preview: "" },
     after: changeKind === "deleted" ? null : { bytes: 1, sha256: SHA, preview: "" },
-    toolUseId: "tool", ...extra,
+    operationId: "tool", origin: { kind: "tool_call", toolUseId: "tool" },
+    beforeAccess: changeKind === "created" ? null : { kind: "posix", mode: 0o644 }, afterAccess: changeKind === "deleted" ? null : { kind: "posix", mode: 0o644 },
+    ...extra,
   })
 }
 

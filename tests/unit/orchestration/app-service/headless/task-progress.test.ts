@@ -30,7 +30,7 @@ describe("createTaskProgressWriter", () => {
       })
       emit("model.usage.measured", {
         sessionId: "session",
-        data: { usage_entry: { attemptId: "00000000-0000-4000-8000-000000000001", occurredAt: "2026-09-02T00:00:00.000Z", profileId: "test", attribution: { kind: "unattributed" }, spendMode: "direct_api", credentialLineage: "10000000-0000-4000-8000-000000000001", model: "test", tokens: { input: 10, output: 20, cacheRead: 5, cacheWrite: 0, reasoning: 0 }, classification: "real_spend", price: { kind: "priced", estimatedUsd: 0.1, rateCard: {}, provenance: "test" }, currency: "USD", coverage: "complete" }, budget_stream_id: "session" },
+        data: { usage_entry: { attemptId: "00000000-0000-4000-8000-000000000001", occurredAt: "2026-09-02T00:00:00.000Z", profileId: "test", attribution: { kind: "candidate", providerId: "provider" }, spendMode: "direct_api", credentialLineage: "10000000-0000-4000-8000-000000000001", model: "test", tokens: { input: 10, output: 20, cacheRead: 5, cacheWrite: 0, reasoning: 0 }, classification: "real_spend", price: { kind: "priced", estimatedUsd: 0.1, rateCard: {}, provenance: "test" }, currency: "USD", coverage: "complete" }, budget_stream_id: "session" },
       })
       emit("agent.error.observed", { sessionId: "session", data: { message: "provider failed ".repeat(1_000) } })
       emit("model.turn.completed", { sessionId: "session", data: {} })
@@ -85,7 +85,7 @@ describe("createTaskProgressWriter", () => {
   test("prints settled usage and failed provider requests that never reach the bus", () => {
     const lines: string[] = []
     const progress = createTaskProgressWriter((line) => lines.push(line.replace(/^\[\+\d+s\] /, "")))
-    const entry = { attemptId: "00000000-0000-4000-8000-000000000002", occurredAt: "2026-09-02T00:00:00.000Z", profileId: "test", attribution: { kind: "unattributed" }, spendMode: "direct_api", credentialLineage: "10000000-0000-4000-8000-000000000001", model: "test", tokens: { input: 10, output: 7, cacheRead: 3, cacheWrite: 0, reasoning: 0 }, classification: "real_spend", price: { kind: "priced", estimatedUsd: 0.1, rateCard: {}, provenance: "test" }, currency: "USD", coverage: "complete" } as const
+    const entry = { attemptId: "00000000-0000-4000-8000-000000000002", occurredAt: "2026-09-02T00:00:00.000Z", profileId: "test", attribution: { kind: "candidate", providerId: "provider" }, spendMode: "direct_api", credentialLineage: "10000000-0000-4000-8000-000000000001", model: "test", tokens: { input: 10, output: 7, cacheRead: 3, cacheWrite: 0, reasoning: 0 }, classification: "real_spend", price: { kind: "priced", estimatedUsd: 0.1, rateCard: {}, provenance: "test" }, currency: "USD", coverage: "complete" } as const
     progress.usage(entry)
     progress.usage(entry)
     progress.audit({

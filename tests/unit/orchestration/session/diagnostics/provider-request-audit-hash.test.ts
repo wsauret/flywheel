@@ -9,6 +9,8 @@ function tool(input_schema: { [key: string]: unknown }) {
     name: "search",
     registrationId: "search.native",
     executableId: "search",
+    kind: "function" as const,
+    inputFormatSha256: "a".repeat(64),
     description: "Search",
     input_schema,
   }
@@ -82,7 +84,7 @@ describe("provider request audit hashes", () => {
   })
 
   test("tool surface hash includes presentation kind and exact format hash", () => {
-    const functionTool = { ...tool(schema), kind: "function" as const, inputFormatSha256: "a".repeat(64) };
+    const functionTool = tool(schema);
     const customTool = { ...functionTool, kind: "custom" as const };
     const otherGrammar = { ...customTool, inputFormatSha256: "b".repeat(64) };
 

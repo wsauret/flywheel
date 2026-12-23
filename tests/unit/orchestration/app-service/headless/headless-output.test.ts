@@ -39,7 +39,7 @@ function memorySink(blockFirst = false) {
 
 describe("headless output contract", () => {
   it("normalizes measured chat usage without producer-only fields", () => {
-    const usage = normalizeHeadlessEvent({ id: "usage-event-1", type: "model.usage.measured", sessionId: "session-1", timestamp: 42, data: { usage_entry: { attemptId: "00000000-0000-4000-8000-000000000001", occurredAt: "2026-09-02T00:00:00.000Z", profileId: "test", attribution: { kind: "unattributed" }, spendMode: "direct_api", credentialLineage: "10000000-0000-4000-8000-000000000001", model: "test", tokens: { input: 11, output: 7, cacheRead: 5, cacheWrite: 0, reasoning: 0 }, classification: "real_spend", price: { kind: "priced", estimatedUsd: 0.1, rateCard: {}, provenance: "test" }, currency: "USD", coverage: "complete" }, budget_stream_id: "session-1" } })
+    const usage = normalizeHeadlessEvent({ id: "usage-event-1", type: "model.usage.measured", sessionId: "session-1", timestamp: 42, data: { usage_entry: { attemptId: "00000000-0000-4000-8000-000000000001", occurredAt: "2026-09-02T00:00:00.000Z", profileId: "test", attribution: { kind: "candidate", providerId: "provider" }, spendMode: "direct_api", credentialLineage: "10000000-0000-4000-8000-000000000001", model: "test", tokens: { input: 11, output: 7, cacheRead: 5, cacheWrite: 0, reasoning: 0 }, classification: "real_spend", price: { kind: "priced", estimatedUsd: 0.1, rateCard: {}, provenance: "test" }, currency: "USD", coverage: "complete" }, budget_stream_id: "session-1" } })
     expect(usage).toEqual({ kind: "chat.usage", version: 4, sessionId: "session-1", timestamp: 42, inputTokens: 11, outputTokens: 7, cacheReadTokens: 5 })
   })
 

@@ -1,6 +1,6 @@
 import { Schema } from "effect";
 import { MutationDiffSchema } from "../file-mutations/mutation-diff.js";
-import { ModelUsagePayloadV3, ModelUsagePayloadV4, ModelUsagePayloadV5, ModelUsagePayloadV6 } from "./usage-measured-payloads.js";
+import { MeasuredUsageEntrySchema, UnmeasuredUsageEntrySchema } from "../../providers/llm/usage/usage-entry.js";
 import { evidenceResultPayload, evidenceOutputPayload, nestedContentWithinCap } from "./runtime-mutation-evidence.js";
 import { NotAppliedFilesSchema } from "../file-mutations/not-applied-files.js";
 import { ToolContentReferenceSchema, type ToolContentReference } from "./tool-content.js";
@@ -343,33 +343,20 @@ const ModelContextMeasured = defineRuntimeFact({
   }),
 });
 
-const ModelUsageMeasuredV3 = defineRuntimeFact({
-  type: "model.usage.measured",
-  version: 3,
-  actor: "provider",
-  payload: ModelUsagePayloadV3,
-});
+const UsageMeasuredStreamFields = {
+  parentToolUseId: Schema.optionalKey(Schema.String),
+  budgetStreamId: Schema.NonEmptyString,
+} as const;
 
-const ModelUsageMeasuredV4 = defineRuntimeFact({
-  type: "model.usage.measured",
-  version: 4,
-  actor: "provider",
-  payload: ModelUsagePayloadV4,
-});
-
-/** Remove after 2027-04-30. An entry written before coverage existed. */
-const ModelUsageMeasuredV5 = defineRuntimeFact({
-  type: "model.usage.measured",
-  version: 5,
-  actor: "provider",
-  payload: ModelUsagePayloadV5,
-});
-
-const ModelUsageMeasuredV6 = defineRuntimeFact({
+/** The settled entry of one provider attempt. */
+const ModelUsageMeasured = defineRuntimeFact({
   type: "model.usage.measured",
   version: 6,
   actor: "provider",
-  payload: ModelUsagePayloadV6,
+  payload: Schema.Union([
+    Schema.Struct({ ...MeasuredUsageEntrySchema.fields, ...UsageMeasuredStreamFields }),
+    Schema.Struct({ ...UnmeasuredUsageEntrySchema.fields, ...UsageMeasuredStreamFields }),
+  ]),
 });
 
 const BudgetProcessStarted = defineRuntimeFact({
@@ -474,10 +461,7 @@ export const SESSION_RUNTIME_FACT_DEFINITIONS = [
   ToolResultAcknowledged,
   ToolValidationFailed,
   ModelContextMeasured,
-  ModelUsageMeasuredV3,
-  ModelUsageMeasuredV4,
-  ModelUsageMeasuredV5,
-  ModelUsageMeasuredV6,
+  ModelUsageMeasured,
   BudgetProcessStarted,
   BudgetInvocationRecorded,
   AgentRateLimitObserved,
@@ -501,12 +485,4 @@ export type SessionRuntimeFact = SessionRuntimeFactDefinition extends infer D
 /** A runtime invocation of any recorded version, as readers replay it. */
 export type RecordedRuntimeInvocation = Extract<SessionRuntimeFact, { type: "tool.runtime_invocation.recorded" }>["payload"];
 
-/** A `model.usage.measured` fact that carries one settled attempt's entry. */
-export type SettledUsageMeasuredFact = Extract<SessionRuntimeFact, { type: "model.usage.measured"; version: 5 | 6 }>;
-export type UsageMeasurement = Extract<SessionRuntimeFact, { type: "model.usage.measured"; version: 6 }>["payload"];
-
-/** The current-shape entry of a settled usage fact. Version 5 predates coverage, and every v5 entry held the
- *  provider's final report, so it reads as complete. Remove the v5 conversion after 2027-04-30. */
-export function currentUsageMeasurement(fact: SettledUsageMeasuredFact): UsageMeasurement {
-  return fact.version === 6 ? fact.payload : { ...fact.payload, coverage: "complete" };
-}
+export type UsageMeasurement = Extract<SessionRuntimeFact, { type: "model.usage.measured" }>["payload"];

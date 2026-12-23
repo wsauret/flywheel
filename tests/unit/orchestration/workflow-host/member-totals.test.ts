@@ -8,7 +8,7 @@ import { createSqliteEventStore } from "../../../../src/infra/substrate/store/sq
 import { advanceWorkflowMemberTotals, readHeldWorkflowMemberTotals, readWorkflowMemberDurations, readWorkflowMemberEvidence, readWorkflowMemberTotals, readWorkflowTotalsAggregates, readWorkflowUsage } from "../../../../src/orchestration/workflow-host/member-totals.js"
 import { temporaryDirectories } from "../../../helpers/directories.js"
 import { countStateRequests, factsRead } from "../../../helpers/state-requests.js"
-import { createdFact, memberCreated, sessionSummaryFact, usageV4Fact } from "../../../fixtures/session-summary-history.js"
+import { createdFact, memberCreated, sessionSummaryFact, usageFact } from "../../../fixtures/session-summary-history.js"
 
 const temporary = temporaryDirectories()
 const opened: { close(): void }[] = []
@@ -48,7 +48,7 @@ function workflowWithMembers(members: number) {
   append(store, createdFact(0, "chat", "chat"))
   for (let index = 0; index < members; index++) {
     append(store, memberCreated(`m${index}`, "wf", "chat"))
-    append(store, usageV4Fact(0, `m${index}`, `m${index}-initial`))
+    append(store, usageFact(0, `m${index}`, `m${index}-initial`))
   }
   return store
 }
@@ -69,15 +69,15 @@ function workflowsWithActivity(interleave: boolean) {
   const fact = (id: string, type: string, payload: StoredFact["payload"], timestamp = 1) => () => store.append({ aggregateId: `session:${id}`, sessionId: id, type, version: 1, actor: type === "session.duration.recorded" ? "flywheel" : "agent", timestamp, payload })
   const call = (id: string, toolUseId: string) => fact(id, "tool.input.completed", { toolUseId, toolName: "read", input: {}, inputBytes: 2, inputSha256: "sha", inputPreview: "{}", executionMode: "foreground", traceKind: "tool", childHasOwnViewport: false })
   const steps = members.map(({ id }, index) => [
-    () => append(store, usageV4Fact(0, id, `${id}-first`, index + 1)),
+    () => append(store, usageFact(0, id, `${id}-first`, index + 1)),
     call(id, `${id}-call`),
     ...(id === "t1" ? [call(id, "t1-unreadable-call")] : []),
-    ...(id === "u1" ? [() => append(store, usageV4Fact(0, id, "u1-unreadable-usage"))] : []),
+    ...(id === "u1" ? [() => append(store, usageFact(0, id, "u1-unreadable-usage"))] : []),
     fact(id, "model.requested", {}, 100 + index),
     fact(id, "session.duration.recorded", { accumulatedActiveMs: 1_000 * (index + 1) }),
-    () => append(store, usageV4Fact(0, id, `${id}-second`, 10)),
+    () => append(store, usageFact(0, id, `${id}-second`, 10)),
     ...(id === "t0" ? [call(id, "t0-unreadable-call")] : []),
-    ...(id === "u0" ? [() => append(store, usageV4Fact(0, id, "u0-unreadable-usage"))] : []),
+    ...(id === "u0" ? [() => append(store, usageFact(0, id, "u0-unreadable-usage"))] : []),
     fact(id, "session.duration.recorded", { accumulatedActiveMs: 5_000 * (index + 1) }),
   ])
   const rounds = Math.max(...steps.map((owned) => owned.length))
@@ -85,7 +85,7 @@ function workflowsWithActivity(interleave: boolean) {
   else for (const owned of steps) for (const step of owned) step()
   const db = new Database(file)
   try {
-    db.run("UPDATE event SET payload = '{' WHERE json_extract(payload, '$.toolUseId') LIKE '%unreadable%' OR json_extract(payload, '$.usageEntryId') LIKE '%unreadable%'")
+    db.run("UPDATE event SET payload = '{' WHERE json_extract(payload, '$.toolUseId') LIKE '%unreadable%' OR json_extract(payload, '$.budgetStreamId') LIKE '%unreadable%'")
   } finally { db.close() }
   return store
 }
@@ -164,17 +164,17 @@ describe("readWorkflowUsage", () => {
       try {
         for (let index = 0; index < workflows; index++) {
           append(store, memberCreated(`held-${index}`, `wf-${index}`, "chat"))
-          append(store, usageV4Fact(0, `held-${index}`, `initial-${index}`))
+          append(store, usageFact(0, `held-${index}`, `initial-${index}`))
         }
         const counted = countingReader(asAsyncEventReadSurface(store))
         for (let index = 0; index < workflows; index++) await readWorkflowUsage(counted.reader, `wf-${index}`)
         counted.rows.length = 0
         counted.contentModes.length = 0
-        append(store, usageV4Fact(0, "m0", "unrelated"))
+        append(store, usageFact(0, "m0", "unrelated"))
         for (let index = 0; index < workflows; index++) await readWorkflowUsage(counted.reader, `wf-${index}`)
         store.append({ aggregateId: "session:m0", sessionId: "m0", type: "model.requested", version: 1, actor: "agent", timestamp: 1000, payload: {} })
         for (let index = 0; index < workflows; index++) await readWorkflowUsage(counted.reader, `wf-${index}`)
-        append(store, usageV4Fact(0, "held-0", "changed"))
+        append(store, usageFact(0, "held-0", "changed"))
         for (let index = 0; index < workflows; index++) {
           const usage = await readWorkflowUsage(counted.reader, `wf-${index}`)
           expect(usage.display.totalCost).toBe(index === 0 ? 4 : 2)
@@ -194,7 +194,7 @@ describe("readWorkflowUsage", () => {
       const counted = countingReader(asAsyncEventReadSurface(store))
       expect(await readHeldWorkflowMemberTotals(counted.reader, "wf")).toBeUndefined()
       append(store, memberCreated("m3", "wf", "chat"))
-      append(store, usageV4Fact(0, "m3", "late"))
+      append(store, usageFact(0, "m3", "late"))
       expect(await advanceWorkflowMemberTotals(counted.reader)).toEqual([])
       expect(counted.reads).toEqual([])
       expect((await readWorkflowUsage(counted.reader, "wf")).display.totalCost).toBe(8)
@@ -208,7 +208,7 @@ describe("readWorkflowUsage", () => {
       const reader = asAsyncEventReadSurface(store)
       await readWorkflowUsage(reader, "wf")
       await readWorkflowUsage(reader, "other-wf")
-      append(store, usageV4Fact(0, "m0", "changed"))
+      append(store, usageFact(0, "m0", "changed"))
       expect((await readWorkflowUsage(reader, "wf")).display.totalCost).toBe(4)
       expect(await advanceWorkflowMemberTotals(reader)).toEqual(["wf"])
       expect(await advanceWorkflowMemberTotals(reader)).toEqual([])
@@ -223,29 +223,29 @@ describe("readWorkflowUsage", () => {
       append(store, createdFact(0, "chat", "chat"))
       for (const id of ["damaged", "healthy"]) {
         append(store, memberCreated(id, `wf-${id}`, "chat"))
-        append(store, usageV4Fact(0, id, "initial"))
+        append(store, usageFact(0, id, "initial"))
       }
       const counted = countingReader(asAsyncEventReadSurface(store))
       for (const id of ["damaged", "healthy"]) await readWorkflowUsage(counted.reader, `wf-${id}`)
-      append(store, usageV4Fact(0, "damaged", "before-damage"))
-      append(store, usageV4Fact(0, "damaged", "unreadable"))
+      append(store, usageFact(0, "damaged", "before-damage"))
+      append(store, usageFact(0, "damaged", "unreadable"))
       const db = new Database(file)
       try {
         db.run("UPDATE event SET payload = ? WHERE aggregate_id = ? AND type = ? AND position = (SELECT MAX(position) FROM event)", [payload, "session:damaged", "model.usage.measured"])
       } finally { db.close() }
-      append(store, usageV4Fact(0, "healthy", "changed", 7))
+      append(store, usageFact(0, "healthy", "changed", 7))
       expect((await readWorkflowUsage(counted.reader, "wf-healthy")).display.totalCost).toBe(9)
       await expect(readWorkflowUsage(counted.reader, "wf-damaged")).rejects.toThrow()
       expect(await advanceWorkflowMemberTotals(counted.reader)).toEqual(["wf-healthy"])
       counted.rows.length = 0
-      append(store, usageV4Fact(0, "healthy", "later", 3))
+      append(store, usageFact(0, "healthy", "later", 3))
       expect((await readWorkflowUsage(counted.reader, "wf-healthy")).display.totalCost).toBe(12)
       expect(counted.rows).toHaveLength(1)
       await expect(readWorkflowMemberTotals(counted.reader, "wf-damaged")).rejects.toThrow()
       // Deleting another member rebuilds the damaged workflow, which rereads its unreadable row.
       append(store, memberCreated("damaged-2", "wf-damaged", "chat"))
       store.append({ aggregateId: "session:damaged-2", sessionId: "damaged-2", type: "session.deleted", version: 1, actor: "flywheel", timestamp: 1, payload: { lastUpdated: "2026-01-01T00:00:00.000Z" } })
-      append(store, usageV4Fact(0, "healthy", "after-rebuild", 5))
+      append(store, usageFact(0, "healthy", "after-rebuild", 5))
       expect((await readWorkflowUsage(counted.reader, "wf-healthy")).display.totalCost).toBe(17)
       await expect(readWorkflowUsage(counted.reader, "wf-damaged")).rejects.toThrow()
     } finally { store.close() }
@@ -259,7 +259,7 @@ describe("readWorkflowUsage", () => {
         counter.take()
         const perAdvance: unknown[] = []
         for (let change = 0; change < 10; change++) {
-          append(store, usageV4Fact(0, `m${change % members}`, `change-${change}`))
+          append(store, usageFact(0, `m${change % members}`, `change-${change}`))
           const usage = await readWorkflowUsage(counter.reader, "wf")
           perAdvance.push(counter.take().map(({ method, query, facts }) => ({ method, query, facts })))
           expect(usage.display.totalCost).toBe((members + change + 1) * 2)
@@ -286,9 +286,9 @@ describe("readWorkflowUsage", () => {
       const advanced = asAsyncEventReadSurface(store)
       await readWorkflowMemberTotals(advanced, "wf")
       const steps = [
-        () => { call("m0", "a"); append(store, usageV4Fact(0, "outsider", "o1", 11)); call("m2", "b") },
-        () => { append(store, usageV4Fact(0, "m1", "u1", 5)); call("outsider", "c"); duration("m0", 1_000) },
-        () => { duration("m2", 2_000); append(store, usageV4Fact(0, "m0", "u2", 3)); call("m1", "d"); duration("outsider", 9_000) },
+        () => { call("m0", "a"); append(store, usageFact(0, "outsider", "o1", 11)); call("m2", "b") },
+        () => { append(store, usageFact(0, "m1", "u1", 5)); call("outsider", "c"); duration("m0", 1_000) },
+        () => { duration("m2", 2_000); append(store, usageFact(0, "m0", "u2", 3)); call("m1", "d"); duration("outsider", 9_000) },
       ]
       for (const step of steps) {
         step()
@@ -312,7 +312,7 @@ describe("readWorkflowUsage", () => {
       const reader = asAsyncEventReadSurface(store)
       expect((await readWorkflowUsage(reader, "wf")).policy.totalCost).toBe(4)
       append(store, memberCreated("late", "wf", "chat"))
-      append(store, usageV4Fact(0, "late", "late-initial", 5))
+      append(store, usageFact(0, "late", "late-initial", 5))
       expect(await readWorkflowUsage(reader, "wf")).toMatchObject({ policy: { totalCost: 9 }, display: { totalCost: 9 } })
       store.append({ aggregateId: "session:late", sessionId: "late", type: "session.deleted", version: 1, actor: "flywheel", timestamp: 1, payload: { lastUpdated: "2026-01-01T00:00:00.000Z" } })
       expect(await readWorkflowUsage(reader, "wf")).toMatchObject({ policy: { totalCost: 4 }, display: { totalCost: 4 } })

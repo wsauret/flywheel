@@ -10,10 +10,7 @@ const UsageAttemptFields = {
   attemptId: Uuid,
   occurredAt: Schema.String,
   profileId: AuthProfileIdSchema,
-  attribution: Schema.Union([
-    Schema.Struct({ kind: Schema.Literal("candidate"), providerId: Schema.NonEmptyString, instanceId: Schema.optional(Schema.NonEmptyString) }),
-    Schema.Struct({ kind: Schema.Literal("unattributed") }),
-  ]),
+  attribution: Schema.Struct({ kind: Schema.Literal("candidate"), providerId: Schema.NonEmptyString, instanceId: Schema.optional(Schema.NonEmptyString) }),
   spendMode: Schema.Literals(["included", "prepaid", "automatic", "direct_api", "aggregator"]),
   credentialLineage: Uuid,
   model: Schema.NonEmptyString,
@@ -51,22 +48,13 @@ export const UsageEntrySchema = Schema.Union([MeasuredUsageEntrySchema, Unmeasur
 export type UsageEntry = typeof UsageEntrySchema.Type;
 export type MeasuredUsageEntry = typeof MeasuredUsageEntrySchema.Type;
 
-// Remove after 2027-04-30. Entries written before coverage existed: every one held the provider's final report,
-// with numeric cache reads. `model.usage.measured` v5 facts carry this shape.
-export const UncoveredUsageEntrySchema = Schema.Struct({
-  ...UsageAttemptFields,
-  tokens: Schema.Struct({ input: NonNegativeInteger, output: NonNegativeInteger, cacheRead: NonNegativeInteger, cacheWrite: NonNegativeInteger, reasoning: NonNegativeInteger }),
-  price: UsagePriceSchema,
-  currency: Schema.Literal("USD"),
-});
-
 /** Strictly validates a Flywheel-owned ledger entry and canonicalizes its UTC instant. */
 export function decodeUsageEntry(value: unknown): UsageEntry {
   const entry = Schema.decodeUnknownSync(UsageEntrySchema, { onExcessProperty: "error" })(value);
   const timestamp = new Date(entry.occurredAt);
   if (!Number.isFinite(timestamp.getTime()) || timestamp.toISOString() !== entry.occurredAt) throw new Error("Usage entry occurredAt must be a canonical UTC timestamp");
   if (entry.classification === "subscription_equivalent" && entry.spendMode !== "included") throw new Error("Only included usage can be subscription equivalent");
-  if (entry.classification === "subscription_equivalent" && (entry.attribution.kind !== "candidate" || entry.attribution.instanceId === undefined)) throw new Error("Subscription-equivalent usage requires an exact provider instance");
+  if (entry.classification === "subscription_equivalent" && entry.attribution.instanceId === undefined) throw new Error("Subscription-equivalent usage requires an exact provider instance");
   if (entry.classification === "real_spend" && entry.spendMode === "included") throw new Error("Included usage must be subscription equivalent");
   return entry;
 }

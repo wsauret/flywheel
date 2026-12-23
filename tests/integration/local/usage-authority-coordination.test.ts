@@ -11,7 +11,7 @@ afterEach(() => { for (const root of roots.splice(0)) rmSync(root, { recursive: 
 const usage: UsageEntry = {
   attemptId: "00000000-0000-4000-8000-000000000001", occurredAt: "2025-01-01T00:00:00.000Z", profileId: "default",
   currency: "USD", coverage: "complete",
-  attribution: { kind: "unattributed" }, spendMode: "direct_api", credentialLineage: "00000000-0000-4000-8000-000000000002",
+  attribution: { kind: "candidate", providerId: "provider" }, spendMode: "direct_api", credentialLineage: "00000000-0000-4000-8000-000000000002",
   model: "model", tokens: { input: 1, output: 2, cacheRead: 0, cacheWrite: 0, reasoning: 0 }, classification: "real_spend",
   price: { kind: "unavailable", reason: "catalog_missing" },
 };

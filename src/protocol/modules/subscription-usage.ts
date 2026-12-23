@@ -136,7 +136,6 @@ interface UsageSpendSourceBase extends UsageCoverageCounts {
 export type UsageSpendSource =
   | (UsageSpendSourceBase & { readonly kind: "subscription"; readonly providerId: string })
   | (UsageSpendSourceBase & { readonly kind: "metered"; readonly providerId: string })
-  | (UsageSpendSourceBase & { readonly kind: "unattributed" })
 
 export interface UsageSpendResult extends UsageProtocolMetadata, UsagePeriodMetadata {
   readonly range: UsageHistoryRange
@@ -387,7 +386,6 @@ const UsageSpendSourceBaseSchema = Schema.Struct({ sourceId: Schema.NonEmptyStri
 const UsageSpendSourceSchema = Schema.Union([
   UsageSpendSourceBaseSchema.pipe(Schema.fieldsAssign({ kind: Schema.Literal("subscription"), providerId: Schema.NonEmptyString })),
   UsageSpendSourceBaseSchema.pipe(Schema.fieldsAssign({ kind: Schema.Literal("metered"), providerId: Schema.NonEmptyString })),
-  UsageSpendSourceBaseSchema.pipe(Schema.fieldsAssign({ kind: Schema.Literal("unattributed") })),
 ])
 const UsageSpendResultSchema: Schema.Codec<UsageSpendResult> = UsageProtocolMetadataSchema.pipe(Schema.fieldsAssign(UsagePeriodMetadataSchema.fields), Schema.fieldsAssign({ kind: Schema.Literal("usage.spend"), range: Schema.Literals(USAGE_HISTORY_RANGES), estimatedBilledUsd: NonNegativeFinite, includedValueUsd: NonNegativeFinite, sources: Schema.Array(UsageSpendSourceSchema) }))
 

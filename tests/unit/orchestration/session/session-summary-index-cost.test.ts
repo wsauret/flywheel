@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test"
 import { acquireSessionSummaryIndex, sessionSummaryFactTypes } from "../../../../src/orchestration/session/metadata/catalog/session-summary-index.js"
 import type { StoredFact } from "../../../../src/infra/substrate/store/event-store-types.js"
-import { usageV4Fact } from "../../../fixtures/session-summary-history.js"
+import { usageFact } from "../../../fixtures/session-summary-history.js"
 import { countStateRequests, factsRead } from "../../../helpers/state-requests.js"
 import { dbFile, recorded, retired, removeIndexDirectories, sourceFor, streamSummaryFact } from "./_summary-index-fixtures.js"
 
@@ -37,7 +37,7 @@ describe("session summary index read cost", () => {
   test("a current index reads no retired representations and probes each summary fact type once per replay, whatever the retirement count", async () => {
     async function costOfCurrentReplays(retirements: number) {
       const facts = Array.from({ length: retirements }, (_, index) => retired(index + 1, `retired-${index}`))
-      facts.push(usageV4Fact(retirements + 1, "a", "one"))
+      facts.push(usageFact(retirements + 1, "a", "one"))
       const history = sourceFor(facts, 10_000)
       const counter = countStateRequests(history.source)
       const index = acquireSessionSummaryIndex(dbFile(), counter.reader, { shared: false })
@@ -60,7 +60,7 @@ describe("session summary index read cost", () => {
   })
 
   test("a retirement after the watermark rebuilds the index once under the residual aggregate", async () => {
-    const history = sourceFor([usageV4Fact(1, "run", "one")], 10)
+    const history = sourceFor([usageFact(1, "run", "one")], 10)
     const counter = countStateRequests(history.source)
     const index = acquireSessionSummaryIndex(dbFile(), counter.reader, { shared: false })
     try {

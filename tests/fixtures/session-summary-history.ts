@@ -209,55 +209,22 @@ export function linkedFact(position: number, parentSessionId: string, childSessi
   })
 }
 
-export function usageV4Fact(position: number, sessionId: string, semanticId: string, cost = 2): StoredFact {
-  return sessionSummaryFact(position, sessionId, "model.usage.measured", 4, {
-    usageEntryId: semanticId,
-    costUsdDelta: cost,
-    billedCostUsdDelta: cost,
-    inputTokensDelta: 100,
-    outputTokensDelta: 10,
-    cacheReadTokensDelta: 0,
-    cacheCreateTokensDelta: 0,
-    reasoningTokensDelta: 0,
-    budgetStreamId: `stream-${semanticId}`,
-  })
-}
-
-export function usageV5Fact(position: number, sessionId: string, sequence: number, cost = 3): StoredFact {
-  const hex = sequence.toString(16).padStart(12, "0")
-  const attemptId = `00000000-0000-4000-8000-${hex}`
-  return sessionSummaryFact(position, sessionId, "model.usage.measured", 5, {
-    attemptId,
+/** One settled request. `request` names it: the same name is the same attempt. */
+export function usageFact(position: number, sessionId: string, request: string, cost = 2): StoredFact {
+  return sessionSummaryFact(position, sessionId, "model.usage.measured", 6, {
+    attemptId: `00000000-0000-4000-8000-${Bun.hash(request).toString(16).padStart(16, "0").slice(4)}`,
     occurredAt: "2026-01-01T00:00:00.000Z",
     profileId: "profile",
     attribution: { kind: "candidate", providerId: "provider", instanceId: "instance" },
     spendMode: "direct_api",
     credentialLineage: "00000000-0000-4000-8000-000000000001",
     model: "model",
-    tokens: { input: 20, output: 5, cacheRead: 0, cacheWrite: 0, reasoning: 0 },
+    coverage: "complete",
+    tokens: { input: 100, output: 10, cacheRead: 0, cacheWrite: 0, reasoning: 0 },
     classification: "real_spend",
     price: { kind: "priced", estimatedUsd: cost, rateCard: {}, provenance: "fixture" },
     currency: "USD",
-    budgetStreamId: `stream-${attemptId}`,
-  })
-}
-
-/** One settled request as the current release records it. */
-export function usageV6Fact(position: number, sessionId: string, sequence: number, cost = 3): StoredFact {
-  const fact = usageV5Fact(position, sessionId, sequence, cost)
-  return { ...fact, version: 6, payload: { ...fact.payload, coverage: "complete" } }
-}
-
-export function usageCumulativeFact(position: number, sessionId: string, cost: number): StoredFact {
-  return sessionSummaryFact(position, sessionId, "model.usage.measured", 3, {
-    totalCostUsd: cost,
-    billedCostUsd: cost,
-    inputTokens: cost * 10,
-    outputTokens: cost,
-    cacheReadTokens: 0,
-    cacheCreateTokens: 0,
-    reasoningTokens: 0,
-    budgetStreamId: "legacy-stream",
+    budgetStreamId: `stream-${request}`,
   })
 }
 
@@ -289,14 +256,14 @@ function* generateLargeSessionSummaryHistory(): Generator<StoredFact> {
   for (let index = 1; index < LARGE_SESSION_SUMMARY_HISTORY.sessions; index++) {
     const sessionId = `session-${index}`
     yield linkedFact(position++, `session-${fixtureParentIndex(index)}`, sessionId)
-    yield usageV6Fact(position++, sessionId, index - 1, 1)
+    yield usageFact(position++, sessionId, `request-${index - 1}`, 1)
     yield currentCreatedFact(position++, index)
   }
   for (let index = LARGE_SESSION_SUMMARY_HISTORY.sessions - 1; index < LARGE_SESSION_SUMMARY_HISTORY.semanticUsageIds; index++) {
-    yield usageV6Fact(position++, `session-${index % LARGE_SESSION_SUMMARY_HISTORY.sessions}`, index, 1)
+    yield usageFact(position++, `session-${index % LARGE_SESSION_SUMMARY_HISTORY.sessions}`, `request-${index}`, 1)
   }
   for (let index = 0; index < LARGE_SESSION_SUMMARY_HISTORY.semanticUsageIds; index++) {
-    yield usageV6Fact(position++, `session-${index % LARGE_SESSION_SUMMARY_HISTORY.sessions}`, index, 1)
+    yield usageFact(position++, `session-${index % LARGE_SESSION_SUMMARY_HISTORY.sessions}`, `request-${index}`, 1)
   }
   while (position <= LARGE_SESSION_SUMMARY_HISTORY.relevantFacts - 2) {
     const sessionId = `session-${position % LARGE_SESSION_SUMMARY_HISTORY.sessions}`
@@ -330,12 +297,17 @@ function summaryFillerFact(position: number, sessionId: string): StoredFact {
         accumulatedActiveMs: position % 100_000,
       })
     default:
-      return sessionSummaryFact(position, sessionId, "file.changed", 1, {
+      return sessionSummaryFact(position, sessionId, "file.changed", 4, {
+        mutationId: `mutation-${position}`,
+        operationId: "tool",
+        origin: { kind: "tool_call", toolUseId: "tool" },
         path: `${sessionId}.ts`,
         displayPath: `${sessionId}.ts`,
         changeKind: "modified",
         before: null,
         after: null,
+        beforeAccess: null,
+        afterAccess: null,
         lineStats: { added: 1, modified: 1, removed: 1 },
       })
   }

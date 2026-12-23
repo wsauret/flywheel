@@ -534,7 +534,7 @@ function foldSummaryEvent(db: Database, local: ReplayLocalSummaries, storedEvent
     foldChildLink(db, event, owner)
     return
   }
-  if (event.type === "model.usage.measured" && (event.version === 4 || event.version === 5 || event.version === 6)) {
+  if (event.type === "model.usage.measured") {
     foldSemanticUsage(db, local, event)
     return
   }
@@ -546,9 +546,9 @@ function foldSummaryEvent(db: Database, local: ReplayLocalSummaries, storedEvent
     if (scope === "budget") {
       const budget = reduceBudgetEvent(current.budget, event)
       local.write(event.sessionId, { ...current, budget })
-      // A cumulative reading or a terminal reconciliation adds to the local
-      // total; the same delta is this session's direct usage, so its
-      // ancestors count exactly what its own summary shows.
+      // A terminal reconciliation adds to the local total; the same delta is
+      // this session's direct usage, so its ancestors count exactly what its
+      // own summary shows.
       const usage = usageAdded(current.budget, budget)
       if (usage) {
         addDirectUsage(db, event.sessionId, usage)
@@ -594,9 +594,8 @@ function foldGeneration(db: Database, local: ReplayLocalSummaries, event: Stored
 function foldSemanticUsage(db: Database, local: ReplayLocalSummaries, event: StoredFact): void {
   try {
     const fact = parseSessionRuntimeFact({ type: event.type, version: event.version, actor: event.actor, payload: event.payload })
-    if (fact.type !== "model.usage.measured" || (fact.version !== 4 && fact.version !== 5 && fact.version !== 6)) return
-    const semanticId = fact.version === 4 ? fact.payload.usageEntryId : fact.payload.attemptId
-    if (!insertSemanticUsage(db, event.sessionId, semanticId)) return
+    if (fact.type !== "model.usage.measured") return
+    if (!insertSemanticUsage(db, event.sessionId, fact.payload.attemptId)) return
     const empty = initialBudgetProjectionState()
     const leaf = usageAdded(empty, reduceBudgetFact(empty, fact))
     if (!hasSummaryError(db, event.sessionId, "budget")) {

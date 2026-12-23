@@ -257,11 +257,11 @@ describe("usage authority", () => {
   const ledgerEntries: UsageEntry[] = [
     entry({ attemptId: "00000000-0000-4000-8000-000000000101", occurredAt: "2025-01-15T10:00:00.000Z" }),
     entry({ attemptId: "00000000-0000-4000-8000-000000000102", occurredAt: "2025-01-15T10:45:00.000Z", price: { kind: "priced", estimatedUsd: 0.5, rateCard: {}, provenance: "live" } }),
-    entry({ attemptId: "00000000-0000-4000-8000-000000000103", occurredAt: "2025-01-15T11:15:00.000Z", attribution: { kind: "unattributed" }, price: { kind: "unavailable", reason: "no rate card" } }),
-    entry({ attemptId: "00000000-0000-4000-8000-000000000104", occurredAt: "2025-01-15T11:20:00.000Z", attribution: { kind: "unattributed" }, price: { kind: "priced", estimatedUsd: 0.125, rateCard: {}, provenance: "live" } }),
+    entry({ attemptId: "00000000-0000-4000-8000-000000000103", occurredAt: "2025-01-15T11:15:00.000Z", attribution: { kind: "candidate", providerId: "provider" }, price: { kind: "unavailable", reason: "no rate card" } }),
+    entry({ attemptId: "00000000-0000-4000-8000-000000000104", occurredAt: "2025-01-15T11:20:00.000Z", attribution: { kind: "candidate", providerId: "provider" }, price: { kind: "priced", estimatedUsd: 0.125, rateCard: {}, provenance: "live" } }),
     entry({ attemptId: "00000000-0000-4000-8000-000000000105", occurredAt: "2025-01-15T12:30:00.000Z", attribution: { kind: "candidate", providerId: "chatgpt", instanceId: "account-a" }, spendMode: "included", classification: "subscription_equivalent" }),
     entry({ attemptId: "00000000-0000-4000-8000-000000000106", occurredAt: "2025-01-15T13:59:59.999Z", tokens: { input: 7, output: 3, cacheRead: 0, cacheWrite: 0, reasoning: 4 } }),
-    entry({ attemptId: "00000000-0000-4000-8000-000000000107", occurredAt: "2025-01-15T14:00:00.000Z", attribution: { kind: "unattributed" }, price: { kind: "unavailable", reason: "no rate card" } }),
+    entry({ attemptId: "00000000-0000-4000-8000-000000000107", occurredAt: "2025-01-15T14:00:00.000Z", attribution: { kind: "candidate", providerId: "provider" }, price: { kind: "unavailable", reason: "no rate card" } }),
     // Plain addition makes 0.1 + 0.1 + 0.1 + 0.005 into 0.30500000000000005, which shows a cent less than the compensated sum().
     ...([["108", "10:05", 0.1], ["109", "10:15", 0.1], ["110", "10:25", 0.1], ["111", "10:35", 0.005], ["112", "11:40", 0.1], ["113", "11:50", 0.005], ["114", "13:10", 0.1]] as const).map(([id, time, estimatedUsd]) =>
       entry({ attemptId: `00000000-0000-4000-8000-000000000${id}`, occurredAt: `2025-01-15T${time}:00.000Z`, model: "claude-haiku-4", price: { kind: "priced", estimatedUsd, rateCard: {}, provenance: "live" } })),
@@ -278,7 +278,7 @@ describe("usage authority", () => {
   ];
 
   interface ExpectedGroup {
-    hourStartMs?: number; attributionKind: string; providerId?: string; instanceId?: string; spendMode: string; credentialLineage: string; model: string; classification: string;
+    hourStartMs?: number; providerId: string; instanceId?: string; spendMode: string; credentialLineage: string; model: string; classification: string;
     attempts: number; unmeasuredAttempts: number; partialAttempts: number; cacheComplete: boolean;
     inputTokens: number; outputTokens: number; cacheReadTokens: number; cacheWriteTokens: number; reasoningTokens: number; estimatedUsd: number; priceUnavailable: boolean;
   }
@@ -291,10 +291,8 @@ describe("usage authority", () => {
     for (const item of entries) {
       const occurredMs = Date.parse(item.occurredAt);
       if (occurredMs < startMs || occurredMs >= endMs) continue;
-      const attribution = item.attribution.kind === "candidate"
-        ? { providerId: item.attribution.providerId, ...(item.attribution.instanceId === undefined ? {} : { instanceId: item.attribution.instanceId }) }
-        : {};
-      const key = { ...(hourly ? { hourStartMs: Math.floor(occurredMs / HOUR_MS) * HOUR_MS } : {}), attributionKind: item.attribution.kind, ...attribution, spendMode: item.spendMode, credentialLineage: item.credentialLineage, model: item.model, classification: item.classification };
+      const { providerId, instanceId } = item.attribution;
+      const key = { ...(hourly ? { hourStartMs: Math.floor(occurredMs / HOUR_MS) * HOUR_MS } : {}), providerId, ...(instanceId === undefined ? {} : { instanceId }), spendMode: item.spendMode, credentialLineage: item.credentialLineage, model: item.model, classification: item.classification };
       const id = JSON.stringify(key);
       const found = groups.get(id) ?? { group: { ...key, attempts: 0, unmeasuredAttempts: 0, partialAttempts: 0, cacheComplete: true, inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, reasoningTokens: 0, priceUnavailable: false }, attemptIds: [] };
       found.attemptIds.push(item.attemptId);
@@ -318,7 +316,7 @@ describe("usage authority", () => {
     return byKey(expected);
   }
   function byKey(groups: readonly ExpectedGroup[]): ExpectedGroup[] {
-    const key = (group: ExpectedGroup) => JSON.stringify([group.hourStartMs, group.attributionKind, group.providerId, group.instanceId, group.spendMode, group.model]);
+    const key = (group: ExpectedGroup) => JSON.stringify([group.hourStartMs, group.providerId, group.instanceId, group.spendMode, group.model]);
     return groups.toSorted((left, right) => key(left).localeCompare(key(right)));
   }
   function expectReadsMatch(store: ReturnType<typeof createUsageAuthority>, entries: readonly UsageEntry[]) {

@@ -8,6 +8,7 @@ import { loadAgentInputProjection } from "../../../../src/orchestration/session/
 import { readOutputSequence, type OutputSequenceDeps } from "../../../../src/orchestration/app-service/projections/output/output-sequence.js"
 import { removeOwnerPid } from "../../../../src/orchestration/session/pid-lock.js"
 import { loadSubagentRunsFromEvents, SUBAGENT_RUN_FACT_TYPES } from "../../../../src/orchestration/modules/subagents/history/subagent-run-projection.js"
+import { hashSystemPrompt, hashToolSurface } from "../../../../src/orchestration/session/diagnostics/provider-request-audit-hash.js"
 import { createSessionFactWriter } from "../../../../src/orchestration/session/persistence/session-fact-writer.js"
 import { mapRuntimeEventToSessionRuntimeFacts } from "../../../../src/infra/substrate/runtime-facts/runtime-fact-mapper.js"
 import type { SessionStore } from "../../../../src/orchestration/session-store/types.js"
@@ -469,39 +470,41 @@ describe("RuntimeSupervisor re-activation seeds prior history into the shell", (
     await ctx.store.append({
       aggregateId,
       type: "prompt.assembled",
-      version: 2,
+      version: 5,
       timestamp: 8,
       actor: "flywheel",
       sessionId,
       payload: {
         requestId: modelRequestId,
-        conversationId: "provider-runtime-conversation",
+        identity: { providerSessionKey: "provider-runtime-conversation", conversationId: "provider-runtime-conversation" },
         turn: 1,
         promptKind: "chat",
-        systemPromptHash: "system-before-crash",
+        systemPromptHash: hashSystemPrompt("test system prompt"),
         systemPrompt: "test system prompt",
-        toolSurfaceHash: "tools-before-crash",
+        toolSurfaceHash: hashToolSurface([], []),
         promptSha256: "a".repeat(64),
         messageCount: 2,
         estimatedContextTokens: 100,
+        attemptStaticTokens: 10,
         contextWindow: 100_000,
-        treePointer: { conversationId: "provider-runtime-conversation", leafEntryId: "leaf-before-crash" },
+        treeLeafEntryId: "leaf-before-crash",
       },
     })
     await ctx.store.append({
       aggregateId,
       type: "model.requested",
-      version: 1,
+      version: 6,
       timestamp: 9,
       actor: "flywheel",
       sessionId,
       payload: {
         requestId: modelRequestId,
-        conversationId: "provider-runtime-conversation",
+        identity: { providerSessionKey: "provider-runtime-conversation", conversationId: "provider-runtime-conversation" },
         turn: 1,
         model: "test-model",
         accessProvider: "test",
         modelFamily: "test",
+        interactionProfileId: "default",
       },
     })
     await ctx.store.append({

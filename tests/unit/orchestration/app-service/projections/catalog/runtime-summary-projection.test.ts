@@ -56,7 +56,7 @@ function usage(sessionId: string): StoredFact {
     aggregateId: `session:${sessionId}`,
     sessionId,
     type: "model.usage.measured",
-    version: 5,
+    version: 6,
     timestamp: 1,
     actor: "flywheel",
     payload: {},

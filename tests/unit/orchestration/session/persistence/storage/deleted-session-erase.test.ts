@@ -17,7 +17,7 @@ import { workflowAdoption, sessionAdoption, cleanupTmpRoot, finalizeTestSessionD
 import { createSubagentParentRuns } from "../../../../../../src/orchestration/modules/subagents/history/parent-runs.js"
 import { buildSubagentCompleted } from "../../../../../../src/orchestration/modules/subagents/history/subagent-run-fact-writers.js"
 import { migrateCompletions, migrateRunRecords } from "../../../../../../src/orchestration/modules/subagents/migrations/run-records.js"
-import { usageEvent } from "../../_budget-store-fixtures.js"
+import { appendUsage } from "../../../modules/subagents/_subagent-usage-fixture.js"
 
 afterEach(cleanupTmpRoot)
 
@@ -43,7 +43,7 @@ async function project() {
     const workflow = await publishTestWorkflow(manager, { id: `${chat}-workflow`, launchedFrom: { parentSessionId: chat, conversationId: `${chat}-conversation`, toolUseId: `${chat}-launch` } })
     const member = await startTestWorkflowMember(manager, store, workflow)
     if (!await runs.update(workflow, (run) => ({ ...run, label: "Renamed" }))) throw new Error("the workflow was not renamed")
-    for (const sessionId of [chat, subagent, member, member, member]) store.append({ aggregateId: `session:${sessionId}`, sessionId, timestamp: 1, ...usageEvent(0.5, 10, 5) })
+    for (const sessionId of [chat, subagent, member, member, member]) appendUsage(store, sessionId, 10, 5, 0.5)
     return { chat, subagent, workflow, member }
   }
   const doomed = await family("doomed")
@@ -275,7 +275,7 @@ describe("the erase of deleted chats", () => {
       return queries.mock.calls.map(([sql]) => String(sql))
     }
     const small = planned()
-    for (let index = 0; index < 50; index++) p.store.append({ aggregateId: `session:${p.kept.chat}`, sessionId: p.kept.chat, timestamp: 1, ...usageEvent(0.5, 10, 5) })
+    for (let index = 0; index < 50; index++) appendUsage(p.store, p.kept.chat, 10, 5, 0.5)
     expect(planned()).toEqual(small)
     // Each read seeks an index. The one read without a key takes the store's newest row.
     const scans = query(p.dbPath, (db) => [...new Set(small)].filter((sql) =>

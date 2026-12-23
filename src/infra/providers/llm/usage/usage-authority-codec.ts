@@ -13,8 +13,8 @@ const CREATE_USAGE_LEDGER = `
     attempt_id text primary key,
     occurred_at_ms integer not null check (occurred_at_ms >= 0),
     profile_id text not null check (length(profile_id) > 0),
-    attribution_kind text not null check (attribution_kind in ('candidate', 'unattributed')),
-    provider_id text,
+    attribution_kind text not null check (attribution_kind = 'candidate'),
+    provider_id text not null,
     instance_id text,
     spend_mode text not null check (spend_mode in ('included', 'prepaid', 'automatic', 'direct_api', 'aggregator')),
     credential_lineage text not null check (length(credential_lineage) > 0),
@@ -30,7 +30,6 @@ const CREATE_USAGE_LEDGER = `
     entry_json text not null check (length(entry_json) > 0),
     coverage text not null default 'complete',
     cache_read_unreported integer not null default 0,
-    check ((attribution_kind = 'candidate' and provider_id is not null) or (attribution_kind = 'unattributed' and provider_id is null and instance_id is null)),
     check ((price_available = 1 and estimated_usd is not null) or (price_available = 0 and estimated_usd is null))
   )
 `;
@@ -144,9 +143,8 @@ export interface RawUsageLedgerEntry { readonly entry_json: string }
 
 /** Serializes one validated entry in the stable byte order used for idempotent attempt comparison. */
 export function canonicalUsageEntry(entry: UsageEntry): string {
-  const attribution = entry.attribution.kind === "candidate"
-    ? { kind: entry.attribution.kind, providerId: entry.attribution.providerId, ...(entry.attribution.instanceId === undefined ? {} : { instanceId: entry.attribution.instanceId }) }
-    : { kind: entry.attribution.kind };
+  const { kind, providerId, instanceId } = entry.attribution;
+  const attribution = { kind, providerId, ...(instanceId === undefined ? {} : { instanceId }) };
   const identity = { attemptId: entry.attemptId, occurredAt: entry.occurredAt, profileId: entry.profileId };
   const serving = { attribution, spendMode: entry.spendMode, credentialLineage: entry.credentialLineage, model: entry.model };
   if (entry.coverage === "unmeasured") return JSON.stringify({ ...identity, ...serving, classification: entry.classification, coverage: entry.coverage });
@@ -165,8 +163,7 @@ export function usageLedgerRow(entry: UsageEntry, ledgerProfileId: string) {
   const measured = entry.coverage === "unmeasured" ? undefined : entry;
   return {
     $attempt: entry.attemptId, $occurred: Date.parse(entry.occurredAt), $profile: ledgerProfileId, $attribution: entry.attribution.kind,
-    $provider: entry.attribution.kind === "candidate" ? entry.attribution.providerId : null,
-    $instance: entry.attribution.kind === "candidate" ? entry.attribution.instanceId ?? null : null,
+    $provider: entry.attribution.providerId, $instance: entry.attribution.instanceId ?? null,
     $mode: entry.spendMode, $lineage: entry.credentialLineage, $model: entry.model, $classification: entry.classification,
     $input: measured?.tokens.input ?? 0, $output: measured?.tokens.output ?? 0, $cacheRead: measured?.tokens.cacheRead ?? 0,
     $cacheWrite: measured?.tokens.cacheWrite ?? 0, $reasoning: measured?.tokens.reasoning ?? 0,

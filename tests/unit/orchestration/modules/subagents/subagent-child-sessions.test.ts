@@ -283,11 +283,11 @@ test("direct child publishes later output to its retained session subscription",
     expect(JSON.stringify(harness.sessionStore.get(root.sessionId)?.outputBlocks())).not.toContain(nestedCall.id)
     emitContextUpdate(options.onEvent, { promptTokens: 250, contextWindow: 1000 }, "test-tool-use")
     await options.sessionEventWriter!.record({
-      type: "model.usage.measured", version: 5, actor: "provider",
+      type: "model.usage.measured", version: 6, actor: "provider",
       payload: {
         attemptId: randomUUID(), occurredAt: new Date().toISOString(), profileId: "profile-a",
         attribution: { kind: "candidate", providerId: "openai_api" }, spendMode: "direct_api",
-        credentialLineage: randomUUID(), model: "gpt-5",
+        credentialLineage: randomUUID(), model: "gpt-5", coverage: "complete",
         tokens: { input: 600, output: 50, cacheRead: 0, cacheWrite: 0, reasoning: 0 },
         classification: "real_spend", price: { kind: "priced", estimatedUsd: 0.5, rateCard: {}, provenance: "test" },
         currency: "USD", budgetStreamId: child,

@@ -8,7 +8,7 @@ import type { SessionDurationProjectionState } from "../../runtime-facts/session
 
 // The index is derived state: raise the generation whenever the fold changes
 // what it derives, so an index of another generation rebuilds from the log.
-const SESSION_SUMMARY_INDEX_GENERATION = 15
+const SESSION_SUMMARY_INDEX_GENERATION = 16
 
 export type SessionSummaryScope = "budget" | "duration" | "diffStats" | "descendants" | "generation"
 
@@ -52,13 +52,13 @@ const BudgetProjectionStateSchema = Schema.Struct({
   contextPromptTokens: NonNegativeInt,
   contextWindow: NonNegativeInt,
   compactionTriggerTokens: Schema.optionalKey(NonNegativeInt),
-  streamBaselines: Schema.Record(Schema.String, Schema.Struct({
+  runnerBaseline: Schema.Struct({
     cost: NonNegativeNumber,
     billedCost: NonNegativeNumber,
     inputTokens: NonNegativeInt,
     outputTokens: NonNegativeInt,
-  })),
-  committedUsageStreams: Schema.Record(Schema.String, Schema.Literal(true)),
+  }),
+  hasCommittedUsage: Schema.Boolean,
 })
 const decodeBudgetProjectionState = Schema.decodeUnknownSync(BudgetProjectionStateSchema, { onExcessProperty: "error" })
 
@@ -205,8 +205,8 @@ export function writeStoredSessionSummary(db: Database, sessionId: string, summa
       contextPromptTokens: summary.budget.contextPromptTokens,
       contextWindow: summary.budget.contextWindow,
       compactionTriggerTokens: summary.budget.compactionTriggerTokens,
-      streamBaselines: summary.budget.streamBaselines,
-      committedUsageStreams: summary.budget.committedUsageStreams,
+      runnerBaseline: summary.budget.runnerBaseline,
+      hasCommittedUsage: summary.budget.hasCommittedUsage,
     }),
     summary.duration.accumulatedActiveMs,
     summary.diffStats.stats?.added ?? null,
@@ -218,7 +218,7 @@ export function writeStoredSessionSummary(db: Database, sessionId: string, summa
   )
 }
 
-/** Claims one canonical V4/V5 usage identity before any totals are changed. */
+/** Claims one usage attempt before any totals are changed. */
 export function insertSemanticUsage(db: Database, sessionId: string, semanticId: string): boolean {
   return db.query("insert or ignore into session_summary_usage (session_id, semantic_id) values (?, ?)").run(sessionId, semanticId).changes === 1
 }

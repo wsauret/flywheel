@@ -1,6 +1,5 @@
 import { describe, expect, test } from "bun:test"
 import { loadStepEfficiencyFromEvents } from "../../../../../../src/orchestration/modules/development/diagnostics/step-efficiency-projection"
-import { loadProviderRequestAuditFromEvents } from "../../../../../../src/orchestration/session/diagnostics/provider-request-audit-projection"
 import {
   appendFact,
   appendParentSubagentScenario,
@@ -10,7 +9,6 @@ import {
   appendStepStatus,
   appendSubagentCompleted,
   appendSubagentTool,
-  appendUsage,
   queueCreated,
   withEfficiencyStore,
 } from "./_step-efficiency-fixtures"
@@ -20,58 +18,6 @@ function entriesFor(store: Parameters<Parameters<typeof withEfficiencyStore>[1]>
 }
 
 describe("step efficiency projection", () => {
-  test("aggregates v3 tokens but only measured historical cost", () => {
-    const sessionId = "session-efficiency-mixed-usage"
-    withEfficiencyStore(sessionId, (store) => {
-      appendSingleStepStarted(store, sessionId)
-      appendPrompt(store, sessionId, "req-historical", "conv-worker", 1, 1_300)
-      appendUsage(store, sessionId, "req-historical", "conv-worker", 1, 1_400, {
-        stepId: "step-1",
-        inputTokens: 100,
-        outputTokens: 20,
-        cacheReadInputTokens: 50,
-        deltaCostUsd: 0.1,
-      })
-      appendPrompt(store, sessionId, "req-current", "conv-worker", 2, 1_500)
-      appendFact(store, sessionId, {
-        type: "model.usage.recorded",
-        version: 3,
-        actor: "provider",
-        payload: {
-          requestId: "req-current",
-          attemptId: "attempt-current-7",
-          identity: { providerSessionKey: "conv-worker", conversationId: "conv-worker" },
-          turn: 2,
-          stepId: "step-1",
-          inputTokens: 40,
-          outputTokens: 10,
-          cacheReadInputTokens: 20,
-          cacheCreationInputTokens: 5,
-          reasoningTokens: 2,
-          promptTokens: 65,
-        },
-      }, 1_600)
-      appendStepStatus(store, sessionId, "completed", 2_000)
-
-      const [entry] = entriesFor(store, sessionId)
-      expect(entry).toMatchObject({
-        inputTokens: 140,
-        outputTokens: 30,
-        cacheReadInputTokens: 70,
-        cacheCreationInputTokens: 5,
-        reasoningTokens: 2,
-        promptTokens: 215,
-        costUsd: 0.1,
-        parentWorkerCostUsd: 0.1,
-        subagentCostUsd: 0,
-      })
-      const currentUsage = loadProviderRequestAuditFromEvents(store.read({ aggregateId: `session:${sessionId}` }))
-        .find((request) => request.requestId === "req-current")?.usage
-      expect(currentUsage?.attemptId).toBe("attempt-current-7")
-      expect(currentUsage).not.toHaveProperty("deltaCostUsd")
-    })
-  })
-
   test("counts output recovery breadcrumbs by truncation cause", () => {
     const sessionId = "session-efficiency-output-recovery"
     withEfficiencyStore(sessionId, (store) => {
@@ -128,11 +74,11 @@ describe("step efficiency projection", () => {
       appendPrompt(store, sessionId, "req-parent", "conv-worker", 1, 1_300)
       appendFact(store, sessionId, {
         type: "model.stream.summary.recorded",
-        version: 1,
+        version: 3,
         actor: "flywheel",
         payload: {
           requestId: "req-parent",
-          conversationId: "conv-worker",
+          identity: { providerSessionKey: "conv-worker", conversationId: "conv-worker" },
           turn: 1,
           rawEventCount: 10,
           startedAt: 1_350,
@@ -143,6 +89,7 @@ describe("step efficiency projection", () => {
           watchdog: { thinkingStallCount: 2, maxStallMs: 120_000 },
           recovery: { streamRetryCount: 1, reasoningDisabledRetryCount: 1 },
           bigGapTransitions: [],
+          generation: { kind: "unavailable", reason: "tokenizer-preparation-failed" },
         },
       }, 1_510)
       appendStepStatus(store, sessionId, "completed", 2_000)
@@ -155,7 +102,7 @@ describe("step efficiency projection", () => {
     })
   })
 
-  test("separates parent and subagent costs across the full step and an inclusive interval", () => {
+  test("separates parent and subagent work across the full step and an inclusive interval", () => {
     const sessionId = "session-efficiency-subagent"
     withEfficiencyStore(sessionId, (store) => {
       appendParentSubagentScenario(store, sessionId)
@@ -181,8 +128,6 @@ describe("step efficiency projection", () => {
         cacheCreationInputTokens: 10,
         reasoningTokens: 7,
         promptTokens: 210,
-        costUsd: 0.14,
-        parentWorkerCostUsd: 0.1,
         subagentCostUsd: 0.04,
         toolCallCount: 2,
         toolCompletedCount: 2,
@@ -203,9 +148,7 @@ describe("step efficiency projection", () => {
         inputTokens: 130,
         outputTokens: 30,
         cacheReadInputTokens: 70,
-        costUsd: 0.14,
-        parentWorkerCostUsd: 0.1,
-        subagentCostUsd: 0.04,
+        subagentCostUsd: 0,
         toolCallCount: 1,
         subagentCount: 0,
       })
@@ -233,7 +176,7 @@ describe("step efficiency projection", () => {
       const entries = entriesFor(store, sessionId)
       expect(entries).toMatchObject([
         { attemptId: "step-1", status: "failed", durationMs: 500, modelRequests: 1, successfulModelRequests: 0,
-          failedModelRequests: 1, modelLatencyMs: 150, inputTokens: 0, outputTokens: 0, costUsd: 0 },
+          failedModelRequests: 1, modelLatencyMs: 150, inputTokens: 0, outputTokens: 0 },
         { attemptId: "step-2", modelRequests: 1, failedModelRequests: 0, modelLatencyMs: 100 },
       ])
     })
@@ -258,8 +201,6 @@ describe("step efficiency projection", () => {
         outputTokens: 10,
         cacheReadInputTokens: 20,
         reasoningTokens: 2,
-        costUsd: 0.04,
-        parentWorkerCostUsd: 0,
         subagentCostUsd: 0.04,
         subagentCount: 1,
         subagentDurationMs: 300,

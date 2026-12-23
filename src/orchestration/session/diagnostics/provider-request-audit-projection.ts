@@ -1,20 +1,18 @@
-import { reduceEvents } from "../../../infra/substrate/projection/event-projection.js"
+import { parseProjectionFact, reduceEvents } from "../../../infra/substrate/projection/event-projection.js"
 import type { StoredFact } from "../../../infra/substrate/store/event-store-types.js"
 import { InvariantViolation } from "../../../infra/guards/invariant.js"
-import { canonicalProviderStreamSummary, readProviderRequestAuditFact, type ProviderRequestAuditFact } from "../runtime-facts/provider-request-audit-facts.js"
+import { parseProviderRequestAuditFact } from "../runtime-facts/provider-request-audit-facts.js"
 import { hashSystemPrompt, hashToolSurface } from "./provider-request-audit-hash.js"
 import {
   type ProviderRequestAuditEntry,
   providerRequestIdentityKey,
-  providerRequestIdentityFromPayload,
   type ProviderRequestIdentity,
   type ProviderRequestAuditOmittedTool,
-  type HistoricalProviderRequestAuditTool,
   type ProviderRequestAuditTool,
 } from "../runtime-facts/provider-request-audit-types.js"
 
 interface ResolvedToolSurface {
-  tools: readonly (ProviderRequestAuditTool | HistoricalProviderRequestAuditTool)[]
+  tools: readonly ProviderRequestAuditTool[]
   omittedTools: readonly ProviderRequestAuditOmittedTool[]
 }
 
@@ -25,7 +23,6 @@ type ProviderRequestAuditState = {
   // output. The fold never scans the array (no findIndex).
   byRequestId: Map<string, ProviderRequestAuditEntry>
   order: string[]
-  historicalIdentityByRequestId: Map<string, string>
   // Last full tool surface seen per `${conversationId}:${toolSurfaceHash}`, so a
   // hash-only `tool_surface.selected` resolves back to the body that was stored
   // once for that hash within the conversation.
@@ -37,10 +34,6 @@ type ProviderRequestAuditState = {
   terminalEvents: Map<string, StoredFact>
   usageEvents: Map<string, StoredFact>
   systemPromptBodies: Set<string>
-  strictRequestIds: Set<string>
-  promptVersions: Map<string, number>
-  toolSurfaceVersions: Map<string, number>
-  requestVersions: Map<string, number>
 }
 
 export const PROVIDER_REQUEST_AUDIT_FACT_TYPES = [
@@ -62,8 +55,7 @@ export function loadProviderRequestAuditFromEvents(
     reduce: reduceProviderRequestAuditEvent,
     factTypes: PROVIDER_REQUEST_AUDIT_FACT_TYPES,
   })
-  validateStrictRequestEvidence(state)
-  for (const [requestId, requestEvent] of state.requestEvents) validateVersionBundle(state, requestId, requestEvent)
+  validateRequestEvidence(state)
   return state.order.map((requestId) => requireEntry(state, requestId))
 }
 
@@ -71,7 +63,6 @@ function initialState(): ProviderRequestAuditState {
   return {
     byRequestId: new Map(),
     order: [],
-    historicalIdentityByRequestId: new Map(),
     toolSurfaceByHash: new Map(),
     promptEvents: new Map(),
     toolSurfaceEvents: new Map(),
@@ -80,80 +71,40 @@ function initialState(): ProviderRequestAuditState {
     terminalEvents: new Map(),
     usageEvents: new Map(),
     systemPromptBodies: new Set(),
-    strictRequestIds: new Set(),
-    promptVersions: new Map(),
-    toolSurfaceVersions: new Map(),
-    requestVersions: new Map(),
   }
-}
-
-function foldRequestIdentity(
-  state: ProviderRequestAuditState,
-  event: StoredFact,
-  fact: ProviderRequestAuditFact,
-): ProviderRequestIdentity {
-  const payloadIdentity = providerRequestIdentityFromPayload(fact.payload)
-  const existingEntry = state.byRequestId.get(fact.payload.requestId)
-  const hasCurrentIdentity = "identity" in fact.payload
-  if (!hasCurrentIdentity) {
-    const historicalIdentity = state.historicalIdentityByRequestId.get(fact.payload.requestId)
-    if (historicalIdentity && historicalIdentity !== fact.payload.conversationId) {
-      throw auditViolation("schema-mismatch", event, `historical request identity does not match requestId ${fact.payload.requestId}`)
-    }
-    state.historicalIdentityByRequestId.set(fact.payload.requestId, fact.payload.conversationId)
-  }
-  const historicalCacheKey = !hasCurrentIdentity && fact.type === "model.requested"
-    ? fact.payload.cacheKey
-    : undefined
-  const conversationId = payloadIdentity.conversationId ?? existingEntry?.identity.conversationId
-  const identity: ProviderRequestIdentity = {
-    providerSessionKey: historicalCacheKey ?? (hasCurrentIdentity
-      ? payloadIdentity.providerSessionKey
-      : existingEntry?.identity.providerSessionKey ?? payloadIdentity.providerSessionKey),
-    ...(conversationId ? { conversationId } : {}),
-  }
-  if (historicalCacheKey && existingEntry) existingEntry.identity = identity
-  return identity
 }
 
 function reduceProviderRequestAuditEvent(
   state: ProviderRequestAuditState,
   event: StoredFact,
 ): ProviderRequestAuditState {
-  const fact = readProviderRequestAuditFact(event)
-  const identity = foldRequestIdentity(state, event, fact)
+  const fact = parseProjectionFact(event, parseProviderRequestAuditFact)
+  const { identity } = fact.payload
   const identityKey = providerRequestIdentityKey(identity)
 
   switch (fact.type) {
     case "prompt.assembled": {
       rejectDuplicate(state.promptEvents, fact.payload.requestId, event)
       validateIdentity(state, event, fact.payload.requestId, identity, fact.payload.turn)
-      if ((fact.version === 2 || fact.version === 3) && fact.payload.treePointer && identity.conversationId
-        && fact.payload.treePointer.conversationId !== identity.conversationId) {
-        throw auditViolation("schema-mismatch", event, `tree pointer conversation does not match requestId ${fact.payload.requestId}`)
-      }
-      if ((fact.version === 3 || fact.version === 4 || fact.version === 5) && fact.payload.systemPrompt !== undefined && hashSystemPrompt(fact.payload.systemPrompt) !== fact.payload.systemPromptHash) {
+      if (fact.payload.systemPrompt !== undefined && hashSystemPrompt(fact.payload.systemPrompt) !== fact.payload.systemPromptHash) {
         throw auditViolation("schema-mismatch", event, `system prompt body does not match hash ${fact.payload.systemPromptHash}`)
       }
-      if ((fact.version === 4 || fact.version === 5) && fact.payload.treeLeafEntryId !== undefined && !identity.conversationId) {
+      if (fact.payload.treeLeafEntryId !== undefined && !identity.conversationId) {
         throw auditViolation("schema-mismatch", event, `tree leaf has no durable conversation owner for requestId ${fact.payload.requestId}`)
       }
       state.promptEvents.set(fact.payload.requestId, event)
-      state.promptVersions.set(fact.payload.requestId, fact.version)
       if (fact.payload.systemPrompt !== undefined) state.systemPromptBodies.add(`${identityKey}:${fact.payload.systemPromptHash}`)
       const conversationId = identity.conversationId
-      const treePointer = fact.version === 4 || fact.version === 5
-        ? (conversationId && fact.payload.treeLeafEntryId !== undefined
-            ? { conversationId, leafEntryId: fact.payload.treeLeafEntryId }
-            : undefined)
-        : fact.payload.treePointer
+      const treePointer = conversationId && fact.payload.treeLeafEntryId !== undefined
+        ? { conversationId, leafEntryId: fact.payload.treeLeafEntryId }
+        : undefined
       return upsertRequest(state, fact.payload.requestId, identity, fact.payload.turn, (entry) => {
         entry.prompt = {
           promptKind: fact.payload.promptKind,
-          ...(fact.version === 5 && fact.payload.requestPurpose ? { requestPurpose: fact.payload.requestPurpose } : {}),
+          ...(fact.payload.requestPurpose ? { requestPurpose: fact.payload.requestPurpose } : {}),
           messageCount: fact.payload.messageCount,
           estimatedContextTokens: fact.payload.estimatedContextTokens,
-          ...(fact.version === 3 || fact.version === 4 || fact.version === 5 ? { attemptStaticTokens: fact.payload.attemptStaticTokens } : {}),
+          attemptStaticTokens: fact.payload.attemptStaticTokens,
           contextWindow: fact.payload.contextWindow,
           promptSha256: fact.payload.promptSha256,
           systemPromptHash: fact.payload.systemPromptHash,
@@ -161,8 +112,8 @@ function reduceProviderRequestAuditEvent(
           ...(treePointer ? { treePointer } : {}),
           ...(fact.payload.parentToolUseId ? { parentToolUseId: fact.payload.parentToolUseId } : {}),
           ...(fact.payload.staleMasking ? { staleMasking: fact.payload.staleMasking } : {}),
-          ...(fact.version === 5 && fact.payload.toolHistoryProjection ? { toolHistoryProjection: fact.payload.toolHistoryProjection } : {}),
-          ...(fact.version === 5 && fact.payload.historyLowering ? { historyLowering: fact.payload.historyLowering } : {}),
+          ...(fact.payload.toolHistoryProjection ? { toolHistoryProjection: fact.payload.toolHistoryProjection } : {}),
+          ...(fact.payload.historyLowering ? { historyLowering: fact.payload.historyLowering } : {}),
         }
         applyToolSurface(state, entry, identityKey, fact.payload.toolSurfaceHash)
       })
@@ -170,11 +121,10 @@ function reduceProviderRequestAuditEvent(
     case "tool_surface.selected": {
       requireProducer(state, event, fact.payload.requestId, identity, fact.payload.turn, "prompt.assembled")
       rejectDuplicate(state.toolSurfaceEvents, fact.payload.requestId, event)
-      if ((fact.version === 3 || fact.version === 4 || fact.version === 5) && hashToolSurface(fact.payload.tools, fact.payload.omittedTools) !== fact.payload.toolSurfaceHash) {
+      if (hashToolSurface(fact.payload.tools, fact.payload.omittedTools) !== fact.payload.toolSurfaceHash) {
         throw auditViolation("schema-mismatch", event, `tool surface body does not match hash ${fact.payload.toolSurfaceHash}`)
       }
       state.toolSurfaceEvents.set(fact.payload.requestId, event)
-      state.toolSurfaceVersions.set(fact.payload.requestId, fact.version)
       const key = `${identityKey}:${fact.payload.toolSurfaceHash}`
       state.toolSurfaceByHash.set(key, {
         tools: Object.freeze(fact.payload.tools.map((tool) => Object.freeze({ ...tool }))),
@@ -192,19 +142,16 @@ function reduceProviderRequestAuditEvent(
       requireProducer(state, event, fact.payload.requestId, identity, fact.payload.turn, "prompt.assembled")
       rejectDuplicate(state.requestEvents, fact.payload.requestId, event)
       state.requestEvents.set(fact.payload.requestId, event)
-      state.requestVersions.set(fact.payload.requestId, fact.version)
-      if (fact.version !== 1 && fact.version !== 2) state.strictRequestIds.add(fact.payload.requestId)
       return upsertRequest(state, fact.payload.requestId, identity, fact.payload.turn, (entry) => {
         entry.preparedAt = event.timestamp
         entry.dispatchState = "prepared"
-        entry.auditVersion = fact.version
         entry.request = {
           model: fact.payload.model,
           accessProvider: fact.payload.accessProvider,
           modelFamily: fact.payload.modelFamily,
-          ...(fact.version !== 1 ? { interactionProfileId: fact.payload.interactionProfileId } : {}),
-          ...(fact.version === 4 || fact.version === 5 || fact.version === 6 ? { accessProviderCandidate: fact.payload.accessProviderCandidate } : {}),
-          ...((fact.version === 4 || fact.version === 5 || fact.version === 6) && fact.payload.catalogProvenance !== undefined ? { catalogProvenance: fact.payload.catalogProvenance } : {}),
+          interactionProfileId: fact.payload.interactionProfileId,
+          accessProviderCandidate: fact.payload.accessProviderCandidate,
+          ...(fact.payload.catalogProvenance !== undefined ? { catalogProvenance: fact.payload.catalogProvenance } : {}),
           reasoningEffort: fact.payload.reasoningEffort,
           cacheRetention: fact.payload.cacheRetention,
           cacheKey: fact.payload.cacheKey,
@@ -248,7 +195,7 @@ function reduceProviderRequestAuditEvent(
           stopReason: fact.payload.stopReason,
           responseId: fact.payload.responseId,
           error: fact.payload.error ? { ...fact.payload.error } : undefined,
-          ...(fact.version === 3 && fact.payload.transportContext ? { transportContext: fact.payload.transportContext } : {}),
+          ...(fact.payload.transportContext ? { transportContext: fact.payload.transportContext } : {}),
         }
       })
     case "model.usage.recorded": {
@@ -260,25 +207,23 @@ function reduceProviderRequestAuditEvent(
       return upsertRequest(state, fact.payload.requestId, identity, fact.payload.turn, (entry) => {
         entry.usage = {
           recordedAt: event.timestamp,
-          ...(fact.version === 3 || fact.version === 4 || fact.version === 5 ? { attemptId: fact.payload.attemptId } : {}),
-          ...workflowAttemptOf(fact.payload),
+          attemptId: fact.payload.attemptId,
+          ...(fact.payload.workflowAttemptId ? { workflowAttemptId: fact.payload.workflowAttemptId } : {}),
           ...(fact.payload.parentToolUseId ? { parentToolUseId: fact.payload.parentToolUseId } : {}),
-          // Remove the pre-v5 reading after 2027-04-30: every earlier fact held the provider's final report.
-          coverage: fact.version === 5 ? fact.payload.coverage : "complete",
+          coverage: fact.payload.coverage,
           inputTokens: fact.payload.inputTokens,
           outputTokens: fact.payload.outputTokens,
           cacheReadInputTokens: fact.payload.cacheReadInputTokens,
           cacheCreationInputTokens: fact.payload.cacheCreationInputTokens,
           reasoningTokens: fact.payload.reasoningTokens,
           promptTokens: fact.payload.promptTokens,
-          ...(fact.version === 1 || fact.version === 2 ? { deltaCostUsd: fact.payload.deltaCostUsd } : {}),
         }
       })
     }
     case "model.stream.summary.recorded":
       requireProducer(state, event, fact.payload.requestId, identity, fact.payload.turn, "prompt.assembled")
       return upsertRequest(state, fact.payload.requestId, identity, fact.payload.turn, (entry) => {
-        entry.stream = canonicalProviderStreamSummary(fact, identity)
+        entry.stream = fact.payload
       })
   }
 }
@@ -326,32 +271,19 @@ function requireEntry(state: ProviderRequestAuditState, requestId: string): Prov
   return entry
 }
 
-function validateStrictRequestEvidence(state: ProviderRequestAuditState): void {
-  for (const requestId of state.strictRequestIds) {
+/** Every text request resolves to a stored system prompt and tool surface. An image request has neither. */
+function validateRequestEvidence(state: ProviderRequestAuditState): void {
+  for (const [requestId, requestEvent] of state.requestEvents) {
     const entry = requireEntry(state, requestId)
+    if (entry.image) continue
     const prompt = entry.prompt
-    const requestEvent = state.requestEvents.get(requestId)
-    if (!prompt || !requestEvent) throw new Error(`strict provider request ${requestId} lost preparation evidence`)
+    if (!prompt) throw new Error(`provider request ${requestId} lost preparation evidence`)
     if (!state.systemPromptBodies.has(`${providerRequestIdentityKey(entry.identity)}:${prompt.systemPromptHash}`)) {
       throw auditViolation("missing-producer-event", requestEvent, `no stored system prompt body for requestId ${requestId}`)
     }
     if (!entry.toolSurface) {
       throw auditViolation("missing-producer-event", requestEvent, `no stored tool surface body for requestId ${requestId}`)
     }
-  }
-}
-
-function validateVersionBundle(state: ProviderRequestAuditState, requestId: string, requestEvent: StoredFact): void {
-  const promptVersion = state.promptVersions.get(requestId)
-  const requestVersion = state.requestVersions.get(requestId)
-  const toolVersion = state.toolSurfaceVersions.get(requestId)
-  const strictHistorical = promptVersion === 3 || requestVersion === 3 || requestVersion === 4 || toolVersion === 3
-  if (strictHistorical && (promptVersion !== 3 || (requestVersion !== 3 && requestVersion !== 4) || (toolVersion !== undefined && toolVersion !== 3))) {
-    throw auditViolation("schema-mismatch", requestEvent, `mixed provider request fact versions for requestId ${requestId}`)
-  }
-  const current = promptVersion === 4 || promptVersion === 5 || requestVersion === 5 || requestVersion === 6 || toolVersion === 4 || toolVersion === 5
-  if (current && ((promptVersion !== 4 && promptVersion !== 5) || (requestVersion !== 5 && requestVersion !== 6) || (toolVersion !== undefined && toolVersion !== 4 && toolVersion !== 5))) {
-    throw auditViolation("schema-mismatch", requestEvent, `mixed provider request fact versions for requestId ${requestId}`)
   }
 }
 
@@ -378,7 +310,6 @@ function validateIdentity(state: ProviderRequestAuditState, event: StoredFact, r
   }
 }
 
-
 function rejectDuplicate(events: Map<string, StoredFact>, requestId: string, event: StoredFact): void {
   if (events.has(requestId)) throw auditViolation("duplicate-event", event, `duplicate ${event.type} for requestId ${requestId}`)
 }
@@ -389,11 +320,4 @@ function auditViolation(
   detail: string,
 ): InvariantViolation {
   return new InvariantViolation({ kind, eventType: event.type, eventPosition: event.position, aggregateId: event.aggregateId, detail })
-}
-
-/** The workflow attempt of a usage fact: `workflowAttemptId` from version
- *  4, `stepId` before it. Remove the `stepId` reader after 2027-04-30. */
-function workflowAttemptOf(payload: { readonly workflowAttemptId?: string } | { readonly stepId?: string }): { readonly workflowAttemptId?: string } {
-  const workflowAttemptId = "workflowAttemptId" in payload ? payload.workflowAttemptId : "stepId" in payload ? payload.stepId : undefined
-  return workflowAttemptId ? { workflowAttemptId } : {}
 }

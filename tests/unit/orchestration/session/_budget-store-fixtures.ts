@@ -86,31 +86,6 @@ export function resultNoCost(): RuntimeEvent {
   };
 }
 
-/** Build a v3 cumulative historical usage fact for one runner stream. */
-export function usageEvent(
-  costUsd: number,
-  inputTokens = 0,
-  outputTokens = 0,
-  parentToolUseId?: string,
-  billedUsd = costUsd,
-) {
-  return {
-    type: "model.usage.measured" as const,
-    version: 3 as const,
-    actor: "provider" as const,
-    payload: {
-      totalCostUsd: costUsd,
-      billedCostUsd: billedUsd,
-      inputTokens,
-      outputTokens,
-      cacheReadTokens: 0,
-      cacheCreateTokens: 0,
-      reasoningTokens: 0,
-      ...(parentToolUseId ? { parentToolUseId } : {}),
-    },
-  };
-}
-
 export function committedUsageEvent(options: { attemptId: string; classification: "real_spend" | "subscription_equivalent"; price: { kind: "priced"; estimatedUsd: number; rateCard: { [key: string]: number }; provenance: "live" } | { kind: "unavailable"; reason: string }; inputTokens?: number; outputTokens?: number; cacheWrite1h?: number }): RuntimeEvent {
   return {
     type: "model.usage.measured",

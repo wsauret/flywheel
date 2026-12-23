@@ -145,7 +145,7 @@ function usageEvent(costUsd: number, inputTokens: number, outputTokens: number, 
       attemptId: `00000000-0000-4000-8000-${sequence.toString().padStart(12, "0")}`,
       occurredAt: "2026-09-02T00:00:00.000Z",
       profileId: "persona-test",
-      attribution: { kind: "unattributed" },
+      attribution: { kind: "candidate", providerId: "provider" },
       spendMode: "direct_api",
       credentialLineage: "10000000-0000-4000-8000-000000000001",
       model: "model-a",
@@ -242,7 +242,7 @@ describe("persona cell accounting", () => {
     expect(failure.accounting.accounting.estimatedUsd).toEqual({ kind: "observed", value: 0.07 });
     expect(failure.accounting.accounting.billedUsd).toEqual({ kind: "observed", value: 0.07 });
     expect(failure.accounting.accounting.tokens).toEqual({ kind: "observed", value: 460 });
-    expect(failure.accounting.accounting.providers.kind).toBe("unavailable");
+    expect(failure.accounting.accounting.providers).toEqual({ kind: "observed", value: ["provider"] });
   });
 
   it("keeps the partial usage of a run that was cancelled mid-stream", async () => {
@@ -262,6 +262,6 @@ describe("persona cell accounting", () => {
     expect(failure.terminal).toEqual({ kind: "cancelled" });
     expect(failure.accounting.accounting.estimatedUsd).toEqual({ kind: "observed", value: 0.011 });
     expect(failure.accounting.accounting.tokens).toEqual({ kind: "observed", value: 100 });
-    expect(failure.accounting.accounting.providers.kind).toBe("unavailable");
+    expect(failure.accounting.accounting.providers).toEqual({ kind: "observed", value: ["provider"] });
   });
 });

@@ -36,7 +36,7 @@ function requestUsage(entry: UsageEntry): RequestUsage {
   const served = {
     coverage: entry.coverage,
     billing: entry.spendMode,
-    provider: entry.attribution.kind === "candidate" ? entry.attribution.providerId : undefined,
+    provider: entry.attribution.providerId,
     model: entry.model,
   }
   if (entry.coverage === "unmeasured") return { ...served, input: 0, cached: 0, cacheWrite: 0, output: 0, reasoning: 0, estimatedCostUsd: undefined }

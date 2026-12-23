@@ -32,11 +32,15 @@ function appendFileChanged(store: LocalSqliteEventStore, sessionId: string, disp
   store.append({
     aggregateId: `session:${sessionId}`,
     type: "file.changed",
-    version: 1,
+    version: 4,
     timestamp: Date.now(),
     actor: "flywheel",
     sessionId,
-    payload: { path: `/workspace/${displayPath}`, displayPath, changeKind: "modified", before: endpoint, after: endpoint },
+    payload: {
+      mutationId: `mutation-${displayPath}`, operationId: "tool", origin: { kind: "tool_call", toolUseId: "tool" },
+      path: `/workspace/${displayPath}`, displayPath, changeKind: "modified", before: endpoint, after: endpoint,
+      beforeAccess: { kind: "posix", mode: 0o644 }, afterAccess: { kind: "posix", mode: 0o644 },
+    },
   });
 }
 

@@ -1,7 +1,8 @@
 import { searchEvents, type EventSearchQuery } from "../../../infra/substrate/store/search/event-search.js"
 import type { StoredFact } from "../../../infra/substrate/store/event-store-types.js"
 import { formatDuration } from "../../../protocol/client/format.js"
-import { canonicalProviderStreamSummary, readProviderRequestAuditFact } from "../runtime-facts/provider-request-audit-facts.js"
+import { parseProjectionFact } from "../../../infra/substrate/projection/event-projection.js"
+import { parseProviderRequestAuditFact } from "../runtime-facts/provider-request-audit-facts.js"
 import type { ProviderStreamSummary } from "../runtime-facts/provider-request-audit-types.js"
 
 // Analyzes durable stream telemetry summaries. Debug-log rows never enter this
@@ -153,7 +154,9 @@ export function analyzeStreamGaps(scope: Pick<EventSearchQuery, "baseDir" | "ses
   })
   if (!result.storeFound) return emptyReport(result.dbPath)
 
-  const summaries = result.matches.flatMap((row) => row.source === "store" ? [parseSummaryFact(row.fact)] : [])
+  // Versions 1 and 2 are only in chats that the project's open deleted for
+  // their format (ARCH-SUBSTRATE-052). Their rows stay until the idle erase.
+  const summaries = result.matches.flatMap((row) => row.source === "store" && row.fact.version > 2 ? [parseSummaryFact(row.fact)] : [])
   const warmups: number[] = []
   const warmupBuckets = new Map<Provider, number[]>()
   const interDelta = createStatsAccumulator()
@@ -214,16 +217,15 @@ function addWarmup(
   warmupBuckets.set(provider, bucket)
 }
 
-// Decode one stored row through the family's historical reader. A shape that
-// neither the strict decode nor a reviewed salvage rule reads is a writer bug,
-// so the reader surfaces it as an InvariantViolation rather than letting the
-// analyzer silently drop the row (ARCH-BOUNDARIES-004, ARCH-SUBSTRATE-012).
+// A row that the strict decode refuses is a writer bug, so the reader surfaces
+// it as an InvariantViolation rather than letting the analyzer silently drop
+// the row (ARCH-BOUNDARIES-004, ARCH-SUBSTRATE-012).
 function parseSummaryFact(event: StoredFact): ProviderStreamSummary {
-  const fact = readProviderRequestAuditFact(event)
+  const fact = parseProjectionFact(event, parseProviderRequestAuditFact)
   if (fact.type !== STREAM_SUMMARY_TYPE) {
     throw new Error(`expected ${STREAM_SUMMARY_TYPE} fact, got ${fact.type}`)
   }
-  return canonicalProviderStreamSummary(fact)
+  return fact.payload
 }
 
 function detectProvider(countsByKind: StringMap<number>): Provider {

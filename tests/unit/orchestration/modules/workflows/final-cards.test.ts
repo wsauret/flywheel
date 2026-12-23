@@ -21,7 +21,7 @@ import { EPISODE_EVIDENCE_FACT_TYPES } from "../../../../../src/orchestration/se
 import { WorkflowSessionFactSchema } from "../../../../../src/workflows/vm/facts/session-facts.js"
 import { temporaryDirectories } from "../../../../helpers/directories.js"
 import { countStateRequests } from "../../../../helpers/state-requests.js"
-import { memberCreated, usageV4Fact } from "../../../../fixtures/session-summary-history.js"
+import { memberCreated, usageFact } from "../../../../fixtures/session-summary-history.js"
 import { terminalWorkflowFacts } from "../../session/_child-session-reconciliation-fixtures.js"
 
 const tmp = temporaryDirectories()
@@ -60,7 +60,7 @@ describe("final workflow cards", () => {
         facts: terminalWorkflowFacts("Review", "completed").map((fact) => Schema.decodeUnknownSync(WorkflowSessionFactSchema)(fact)),
       })
       for (const member of [`${workflowId}-a`, `${workflowId}-b`]) {
-        for (const { position: _position, id: _id, seq: _seq, ...fact } of [memberCreated(member, workflowId, workflowId), usageV4Fact(0, member, `${member}-usage`)]) store.append(fact)
+        for (const { position: _position, id: _id, seq: _seq, ...fact } of [memberCreated(member, workflowId, workflowId), usageFact(0, member, `${member}-usage`)]) store.append(fact)
         store.append({
           aggregateId: `session:${member}`, sessionId: member, timestamp: 1, actor: "agent", type: "tool.input.completed", version: 1,
           payload: { toolUseId: `${member}-call`, toolName: "read", input: {}, inputBytes: 2, inputSha256: "sha", inputPreview: "{}", executionMode: "foreground", traceKind: "tool", childHasOwnViewport: false },
@@ -239,7 +239,7 @@ describe("final workflow cards", () => {
       launchedFrom: { parentSessionId: parent, conversationId: "final-parent-conversation", workflowDefinitionId: "workflow", toolUseId, description: "Review" },
       facts: terminalWorkflowFacts("Review", "paused").map((fact) => Schema.decodeUnknownSync(WorkflowSessionFactSchema)(fact)),
     })
-    for (const { position: _position, id: _id, seq: _seq, ...fact } of [memberCreated(`${workflowId}-a`, workflowId, workflowId), usageV4Fact(0, `${workflowId}-a`, "usage")]) store.append(fact)
+    for (const { position: _position, id: _id, seq: _seq, ...fact } of [memberCreated(`${workflowId}-a`, workflowId, workflowId), usageFact(0, `${workflowId}-a`, "usage")]) store.append(fact)
     // A Cancel commits before its teardown moves the workflow.
     expect(await recordChildWorkflowStop({ reader, projectionReader: reader, writer, parentSessionId: parent, toolUseId, childSessionId: workflowId, workflowDefinitionId: "workflow", stoppedBy: "person" })).toBe(true)
     const summaries = createWorkflowToolSummaryReader(reader, parent)

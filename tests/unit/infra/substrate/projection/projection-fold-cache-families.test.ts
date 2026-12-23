@@ -16,6 +16,7 @@ import { readTerminalHandoff } from "../../../../../src/workflows/vm/recovery/wo
 import { buildHandoffWrittenFact } from "../../../../../src/workflows/output-contract/facts.js"
 import { initializedWorkflowFacts, initializedWorkflowRoot, recoveredWorkflowRoot } from "../../../../helpers/workflow-root-fixtures.js"
 import { temporaryDirectories } from "../../../../helpers/directories.js"
+import { usageFact } from "../../../../fixtures/session-summary-history.js"
 import { createStoredSession } from "../../../orchestration/session/_session-metadata-test-helpers.js"
 import { minimalSession } from "../../../orchestration/session/_session-manager-fixtures.js"
 
@@ -77,8 +78,7 @@ function sessionFact(sessionId: string, type: string, version: number, actor: st
   clock += 1
   return { aggregateId: `session:${sessionId}`, sessionId, type, version, actor, timestamp: clock, payload }
 }
-const usage = (cost: number) => sessionFact("chat", "model.usage.measured", 3, "provider",
-  { totalCostUsd: cost, billedCostUsd: cost, inputTokens: 10, outputTokens: 5, cacheReadTokens: 0, cacheCreateTokens: 0, reasoningTokens: 0 })
+const usage = (cost: number) => sessionFact("chat", "model.usage.measured", 6, "provider", usageFact(0, "chat", `request-${cost}`, cost).payload)
 const toolCall = (toolUseId: string) => [
   sessionFact("chat", "tool.input.completed", 1, "agent", { toolUseId, toolName: "read", modelRequestId: "request", input: { path: "a" }, inputBytes: 12, inputSha256: "sha", inputPreview: "{}", executionMode: "foreground", traceKind: "tool", childHasOwnViewport: false }),
   sessionFact("chat", "tool.execution_output.recorded", 1, "flywheel", { toolUseId, output: "tail", modelRequestId: "request" }),

@@ -123,7 +123,7 @@ describe("durable execution evidence", () => {
       append(store, "child", "model.response_received", 3, { requestId: "failed", identity: { providerSessionKey: "child", conversationId: "child" }, turn: 1, outcome: "stream_error", durationMs: 5, error: { tag: "ProviderError", message: "private error" } }, "provider");
       request(store, "grandchild", measuredId);
       append(store, "grandchild", "model.request.dispatched", 2, { requestId: measuredId, identity: { providerSessionKey: "grandchild", conversationId: "grandchild" }, turn: 1 }, "provider");
-      append(store, "grandchild", "model.usage.recorded", 3, { requestId: measuredId, attemptId: measuredId, identity: { providerSessionKey: "grandchild", conversationId: "grandchild" }, turn: 1, stepId: "implement", inputTokens: 10, outputTokens: 5, cacheReadInputTokens: 2, cacheCreationInputTokens: 1, reasoningTokens: 3, promptTokens: 13 }, "provider");
+      append(store, "grandchild", "model.usage.recorded", 5, { requestId: measuredId, attemptId: measuredId, identity: { providerSessionKey: "grandchild", conversationId: "grandchild" }, turn: 1, workflowAttemptId: "implement", coverage: "complete", inputTokens: 10, outputTokens: 5, cacheReadInputTokens: 2, cacheCreationInputTokens: 1, reasoningTokens: 3, promptTokens: 13 }, "provider");
       append(store, "grandchild", "model.usage.measured", 6, { ...usage(measuredId), budgetStreamId: "budget" }, "provider");
       append(store, "grandchild", "model.usage.measured", 6, { ...usage(unmatchedId), budgetStreamId: "budget" }, "provider");
       // A newer build's usage fact: this build cannot read it, so it warns and counts nothing for it.

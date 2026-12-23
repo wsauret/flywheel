@@ -5,7 +5,7 @@ import * as os from "node:os"
 import * as path from "node:path"
 import { configureSqliteEventStore } from "../../../src/infra/substrate/store/sqlite-event-store-core.js"
 import { terminateWorker } from "../../../src/infra/process/workers/worker-termination.js"
-import { usageV4Fact } from "../../fixtures/session-summary-history.js"
+import { usageFact } from "../../fixtures/session-summary-history.js"
 
 const directories: string[] = []
 afterEach(() => {
@@ -17,7 +17,7 @@ test("two Workers commit one shared summary prefix exactly once", async () => {
   directories.push(directory)
   const eventDbFile = path.join(directory, "flywheel.sqlite")
   const summaryDbFile = path.join(directory, "session-summary.sqlite")
-  const fact = usageV4Fact(1, "session-a", "request-a")
+  const fact = usageFact(1, "session-a", "request-a")
   const db = new Database(eventDbFile, { create: true })
   try {
     configureSqliteEventStore(db)

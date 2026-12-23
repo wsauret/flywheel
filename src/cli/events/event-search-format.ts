@@ -210,7 +210,6 @@ function summarizeModelUsage(payload: Payload): string {
     `cacheRead=${numberField(payload, "cacheReadInputTokens")}`,
     `cacheCreate=${numberField(payload, "cacheCreationInputTokens")}`,
     `reasoning=${numberField(payload, "reasoningTokens")}`,
-    `deltaCost=${numberValue(payload.deltaCostUsd)?.toFixed(6) ?? "?"}`,
   ].filter(Boolean).join(" ")
 }
 
@@ -356,11 +355,11 @@ function summarizeContextMeasured(payload: Payload): string {
 
 function summarizeUsageMeasured(payload: Payload): string {
   const stream = stringField(payload, "parentToolUseId")
-  // Version 6 adds coverage, and an unmeasured entry has no tokens.
+  // An unmeasured entry has no tokens.
   const tokens = asRecord(payload.tokens)
   return [
     `usage attempt=${stringField(payload, "attemptId")}`,
-    `coverage=${stringField(payload, "coverage") || "complete"}`,
+    stringField(payload, "coverage") ? `coverage=${stringField(payload, "coverage")}` : "",
     tokens ? `in=${numberField(tokens, "input")} out=${numberField(tokens, "output")} cacheRead=${numberField(tokens, "cacheRead")}` : "",
     stream ? `stream=${stream}` : "",
   ].filter(Boolean).join(" ")

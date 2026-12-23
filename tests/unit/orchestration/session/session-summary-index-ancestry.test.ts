@@ -9,9 +9,7 @@ import {
   createdFact,
   linkedFact,
   sessionSummaryFact,
-  usageCumulativeFact,
-  usageV4Fact,
-  usageV5Fact,
+  usageFact,
 } from "../../../fixtures/session-summary-history.js"
 
 afterEach(removeIndexDirectories)
@@ -60,11 +58,11 @@ describe("session summary ancestry", () => {
       linkedFact(4, "root", "member"),
       createdFact(5, "nested", "subagent", "member"),
       linkedFact(6, "member", "nested"),
-      usageV4Fact(7, "member", "member-request", 3),
-      usageV4Fact(8, "nested", "nested-request", 5),
-      { ...usageV4Fact(9, "run", "review-request", 7), aggregateId: "workflow:run" },
-      { ...usageV4Fact(10, "run", "review-request", 7), aggregateId: "workflow:run" },
-      usageV4Fact(11, "run", "historical-residual-request", 11),
+      usageFact(7, "member", "member-request", 3),
+      usageFact(8, "nested", "nested-request", 5),
+      { ...usageFact(9, "run", "review-request", 7), aggregateId: "workflow:run" },
+      { ...usageFact(10, "run", "review-request", 7), aggregateId: "workflow:run" },
+      usageFact(11, "run", "historical-residual-request", 11),
       sessionSummaryFact(12, "run", "session.representation.retired", 1, { migrationId: "workflow-agent-session-ownership", aggregateId: "workflow:run", recovery: [] }),
     ]
     const summary = await readyBudget(dbFile(), facts, "root")
@@ -76,35 +74,6 @@ describe("session summary ancestry", () => {
       expect(usage.policy.totalCost).toBe(21)
       expect(usage.display.totalCost).toBe(26)
     } finally { store.close() }
-  })
-
-  test("counts previous-shape cumulative usage streams of a workflow aggregate and a subagent once under the launching chat", async () => {
-    const registered = sessionSummaryFact(2, "run", "workflow.run.registered", 1, {
-      settings: { workflowDefinitionId: "demo", label: "Run", createdAt: "2026-01-01T00:00:00.000Z", lastUpdated: "2026-01-01T00:00:00.000Z", roleAssignments: { defaults: {}, overrides: {} } },
-      request: "Work", launchedFrom: { parentSessionId: "root", conversationId: "root-conversation", toolUseId: "launch" },
-    })
-    const onRun = (fact: StoredFact): StoredFact => ({ ...fact, aggregateId: "workflow:run" })
-    const facts = [
-      createdFact(1, "root", "chat"),
-      onRun(registered),
-      createdFact(3, "agent", "subagent", "root"),
-      linkedFact(4, "root", "agent"),
-      onRun(usageCumulativeFact(5, "run", 1)),
-      onRun(usageCumulativeFact(6, "run", 3)),
-      usageCumulativeFact(7, "agent", 2),
-      usageCumulativeFact(8, "agent", 5),
-      usageCumulativeFact(9, "root", 2),
-    ]
-    const index = acquireSessionSummaryIndex(dbFile(), sourceFor(facts).source)
-    try {
-      await index.replay()
-      const { summaries } = await index.readImmediate(["root", "workflow:run", "agent"])
-      expect(summaries.get("workflow:run")?.budget).toMatchObject({ totalCost: 3, totalTokens: 33 })
-      expect(summaries.get("agent")?.budget).toMatchObject({ totalCost: 5, totalTokens: 55 })
-      expect(summaries.get("root")?.budget).toMatchObject({ totalCost: 10, totalTokens: 110 })
-    } finally {
-      await index.dispose()
-    }
   })
 
   test("counts a descendant's terminal-only cumulative usage once under its parent", async () => {
@@ -130,22 +99,22 @@ describe("session summary ancestry", () => {
     }
   })
 
-  test("keeps a descendant's v5 usage unchanged by its same-stream terminal reconciliation", async () => {
+  test("keeps a descendant's settled usage unchanged by its same-stream terminal reconciliation", async () => {
     const facts = [
       createdFact(1, "root", "chat"),
       createdFact(2, "child", "subagent", "root"),
       linkedFact(3, "root", "child"),
-      usageV5Fact(4, "child", 1, 3),
+      usageFact(4, "child", "request", 3),
       sessionSummaryFact(5, "child", "model.turn.completed", 1, {
-        isError: false, totalCostUsd: 3, billedCostUsd: 3, usage: { input_tokens: 20, output_tokens: 5 },
+        isError: false, totalCostUsd: 3, billedCostUsd: 3, usage: { input_tokens: 100, output_tokens: 10 },
       }),
     ]
     const index = acquireSessionSummaryIndex(dbFile(), sourceFor(facts).source)
     try {
       await index.replay()
       const { summaries } = await index.readImmediate(["root", "child"])
-      expect(summaries.get("child")?.budget).toMatchObject({ totalCost: 3, totalTokens: 25 })
-      expect(summaries.get("root")?.budget).toMatchObject({ totalCost: 3, totalTokens: 25 })
+      expect(summaries.get("child")?.budget).toMatchObject({ totalCost: 3, totalTokens: 110 })
+      expect(summaries.get("root")?.budget).toMatchObject({ totalCost: 3, totalTokens: 110 })
     } finally {
       await index.dispose()
     }
@@ -156,8 +125,8 @@ describe("session summary ancestry", () => {
       createdFact(1, "root", "chat"),
       createdFact(2, "child", "subagent", "root"),
       linkedFact(3, "root", "child"),
-      usageV4Fact(4, "root", "root-usage", 2),
-      sessionSummaryFact(5, "child", "model.usage.measured", 3, {}),
+      usageFact(4, "root", "root-usage", 2),
+      sessionSummaryFact(5, "child", "model.usage.measured", 6, {}),
     ]
     const index = acquireSessionSummaryIndex(dbFile(), sourceFor(facts).source)
     try {
@@ -172,22 +141,21 @@ describe("session summary ancestry", () => {
     }
   })
 
-  test("preserves mixed V3-V5 local reducer state and materializes nested subagent totals once", async () => {
+  test("keeps local reducer state and materializes nested subagent totals once", async () => {
     const facts = [
       createdFact(1, "root", "chat"),
       linkedFact(2, "root", "middle"),
-      usageV4Fact(3, "leaf", "leaf-v4", 4),
-      usageV5Fact(4, "leaf", 1, 5),
+      usageFact(3, "leaf", "leaf-1", 4),
+      usageFact(4, "leaf", "leaf-2", 5),
       linkedFact(5, "middle", "leaf"),
       createdFact(6, "leaf", "subagent", "middle"),
       createdFact(7, "middle", "subagent", "root"),
-      usageV4Fact(8, "leaf", "leaf-v4", 4),
-      usageCumulativeFact(11, "root", 3),
-      usageV4Fact(12, "root", "root-v4", 4),
-      usageV5Fact(13, "root", 2, 5),
+      usageFact(8, "leaf", "leaf-1", 4),
+      usageFact(12, "root", "root-1", 4),
+      usageFact(13, "root", "root-2", 5),
       sessionSummaryFact(14, "root", "model.context.measured", 1, { promptTokens: 250, contextWindow: 1_000 }),
       sessionSummaryFact(15, "root", "session.duration.recorded", 1, { accumulatedActiveMs: 4_000 }),
-      sessionSummaryFact(16, "root", "file.changed", 1, { path: "x.ts", displayPath: "x.ts", changeKind: "modified", before: null, after: null, toolUseId: "tool", lineStats: { added: 3, modified: 2, removed: 1 } }),
+      sessionSummaryFact(16, "root", "file.changed", 4, { mutationId: "mutation", operationId: "tool", origin: { kind: "tool_call", toolUseId: "tool" }, path: "x.ts", displayPath: "x.ts", changeKind: "modified", before: null, after: null, beforeAccess: null, afterAccess: null, lineStats: { added: 3, modified: 2, removed: 1 } }),
     ]
     const file = dbFile()
     const index = acquireSessionSummaryIndex(file, sourceFor(facts, 3).source)
@@ -197,7 +165,7 @@ describe("session summary ancestry", () => {
       const result = await index.readImmediate(["root"])
       expect(result.status).toBe("ready")
       expect(result.summaries.get("root")).toMatchObject({
-        budget: { totalCost: 21, totalTokens: 303, contextPromptTokens: 250, contextPercent: 25 },
+        budget: { totalCost: 18, totalTokens: 440, contextPromptTokens: 250, contextPercent: 25 },
         duration: { accumulatedActiveMs: 4_000 },
         diffStats: { added: 3, modified: 2, removed: 1 },
       })
@@ -209,14 +177,14 @@ describe("session summary ancestry", () => {
   test("admits workflow and subagent ancestry and ignores duplicate, unlink, and deletion history", async () => {
     const facts = [
       createdFact(1, "root", "chat"),
-      usageV4Fact(2, "late", "late", 2),
+      usageFact(2, "late", "late", 2),
       linkedFact(3, "root", "late"),
       linkedFact(4, "root", "late"),
       createdFact(5, "late", "subagent", "root"),
-      usageV4Fact(6, "workflow", "workflow", 7),
+      usageFact(6, "workflow", "workflow", 7),
       createdFact(7, "workflow", "workflow", "root"),
       linkedFact(8, "root", "workflow"),
-      usageV4Fact(9, "chat", "chat", 11),
+      usageFact(9, "chat", "chat", 11),
       createdFact(10, "chat", "chat", "root"),
       linkedFact(11, "root", "chat"),
       sessionSummaryFact(12, "root", "session.child.unlinked", 1, { childSessionId: "late", lastUpdated: "2026-01-01T00:00:00.000Z" }),
@@ -226,17 +194,17 @@ describe("session summary ancestry", () => {
   })
 
   test("deduplicates late adoption paths and subsequent requests across reopen and rebuild", async () => {
-    const unavailable = usageV5Fact(6, "leaf", 99, 0)
+    const unavailable = usageFact(6, "leaf", "unpriced", 0)
     const history = sourceFor([
       createdFact(1, "root", "chat"),
       createdFact(2, "workflow", "workflow", "root"),
       createdFact(3, "agent", "subagent", "root"),
       createdFact(4, "leaf", "subagent", "workflow"),
-      usageV4Fact(5, "leaf", "first", 7),
+      usageFact(5, "leaf", "first", 7),
       { ...unavailable, payload: { ...unavailable.payload, price: { kind: "unavailable", reason: "No rate" } } },
       adoptedFact(7, "workflow", "agent"),
       linkedFact(8, "agent", "workflow"),
-      usageV4Fact(9, "leaf", "second", 3),
+      usageFact(9, "leaf", "second", 3),
     ])
     const file = dbFile()
     for (let pass = 0; pass < 3; pass++) {
@@ -262,31 +230,31 @@ describe("session summary ancestry", () => {
     const facts = [
       createdFact(1, "root", "chat"),
       createdFact(2, "a", "subagent", "root"),
-      usageV4Fact(3, "a", "a", 1),
+      usageFact(3, "a", "a", 1),
       createdFact(4, "b", "subagent", "a"),
-      usageV4Fact(5, "b", "b", 2),
+      usageFact(5, "b", "b", 2),
       // A subtree that has usage before it joins the tree: the edge to x
       // arrives before x's kind, so x becomes counted on its creation.
-      usageV4Fact(6, "y", "y", 4),
+      usageFact(6, "y", "y", 4),
       linkedFact(7, "x", "y"),
       createdFact(8, "y", "subagent", "x"),
-      usageV4Fact(9, "x", "x", 8),
+      usageFact(9, "x", "x", 8),
       linkedFact(10, "b", "x"),
       createdFact(11, "x", "subagent", "b"),
       createdFact(12, "c", "workflow", "b"),
-      usageV4Fact(13, "c", "c", 16),
+      usageFact(13, "c", "c", 16),
       createdFact(14, "d", "subagent", "c"),
-      usageV4Fact(15, "d", "d-1", 32),
+      usageFact(15, "d", "d-1", 32),
       createdFact(16, "e", "chat", "a"),
-      usageV4Fact(17, "e", "e", 64),
+      usageFact(17, "e", "e", 64),
       // Two more parents for c: a new adopter, and a, which already reaches
       // c through b. Neither may count c's subtree twice.
       createdFact(18, "adopter", "chat"),
       linkedFact(19, "adopter", "c"),
       linkedFact(20, "a", "c"),
-      usageV4Fact(21, "d", "d-2", 128),
-      usageV4Fact(22, "y", "y-2", 256),
-      usageV4Fact(23, "f", "f", 512),
+      usageFact(21, "d", "d-2", 128),
+      usageFact(22, "y", "y-2", 256),
+      usageFact(23, "f", "f", 512),
       createdFact(24, "f", "subagent", "d"),
     ]
     const file = dbFile()
@@ -328,12 +296,12 @@ describe("session summary ancestry", () => {
     const facts = [
       createdFact(1, "root", "chat"),
       createdFact(2, "workflow", "workflow", "root"),
-      usageV4Fact(3, "workflow", "first", 2),
+      usageFact(3, "workflow", "first", 2),
       corruptRow(4, "workflow", "session.ownership.adopted"),
       adoptedFact(5, "workflow", "adopter", 2),
       createdFact(6, "adopter", "chat"),
       linkedFact(7, "adopter", "workflow"),
-      usageV4Fact(8, "workflow", "second", 3),
+      usageFact(8, "workflow", "second", 3),
     ]
     const index = acquireSessionSummaryIndex(dbFile(), sourceFor(facts).source)
     try {
@@ -355,8 +323,8 @@ describe("session summary ancestry", () => {
       createdFact(3, "agent", "subagent", "workflow"),
       createdFact(4, "sibling", "subagent", "root"),
       ...([["workflow", 20], ["agent", 3], ["sibling", 5]] as const).map(([id, input], i) => {
-        const fact = usageV4Fact(5 + i, id, `usage-${i}`)
-        return { ...fact, payload: { ...fact.payload, inputTokensDelta: input, outputTokensDelta: 0 } }
+        const fact = usageFact(5 + i, id, `usage-${i}`)
+        return { ...fact, payload: { ...fact.payload, tokens: { input, output: 0, cacheRead: 0, cacheWrite: 0, reasoning: 0 } } }
       }),
       sessionSummaryFact(8, "root", "model.context.measured", 1, { promptTokens: 9, contextWindow: 100 }),
     ]
@@ -365,7 +333,7 @@ describe("session summary ancestry", () => {
   })
 
   test("propagates an earlier malformed usage error after late kind and edge metadata", async () => {
-    const malformed = sessionSummaryFact(1, "child", "model.usage.measured", 4, {})
+    const malformed = sessionSummaryFact(1, "child", "model.usage.measured", 6, {})
     const facts = [malformed, createdFact(2, "child", "workflow", "root"), linkedFact(3, "root", "child"), createdFact(4, "root", "chat"),
       adoptedFact(5, "child", "adopter"), linkedFact(6, "adopter", "child"),
     ]
@@ -386,15 +354,15 @@ describe("session summary ancestry", () => {
     const intermediate = (unreadable: StoredFact | CorruptEventRowError) => [
       createdFact(1, "root", "chat"),
       createdFact(2, "workflow", "workflow", "root"),
-      usageV4Fact(3, "workflow", "first", 2),
+      usageFact(3, "workflow", "first", 2),
       unreadable,
-      usageV4Fact(5, "workflow", "second", 3),
+      usageFact(5, "workflow", "second", 3),
     ]
     const linkedChild = (unreadable: StoredFact | CorruptEventRowError) => [
       createdFact(1, "root", "chat"),
       unreadable,
       linkedFact(3, "root", "child"),
-      usageV4Fact(4, "child", "first", 2),
+      usageFact(4, "child", "first", 2),
     ]
     for (const facts of [
       intermediate(sessionSummaryFact(4, "workflow", "session.child.linked", 1, {})),

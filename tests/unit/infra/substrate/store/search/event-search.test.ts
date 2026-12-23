@@ -457,13 +457,13 @@ function appendStreamSummary(store: ReturnType<typeof createSqliteEventStore>, s
   store.append({
     aggregateId: `provider_request_audit:${sessionId}`,
     type: "model.stream.summary.recorded",
-    version: 1,
+    version: 3,
     timestamp: 4200,
     actor: "flywheel",
     sessionId,
     payload: {
       requestId: "request-1",
-      conversationId: "conversation-1",
+      identity: { providerSessionKey: "conversation-1" },
       turn: 1,
       rawEventCount: 10,
       firstVisibleDeltaMs: 500,
@@ -506,13 +506,13 @@ function appendModelResponse(
   store.append({
     aggregateId: `provider_request_audit:${sessionId}`,
     type: "model.response_received",
-    version: 1,
+    version: 3,
     timestamp,
     actor: "provider",
     sessionId,
     payload: {
       requestId: `req-${timestamp}`,
-      conversationId: "conversation-1",
+      identity: { providerSessionKey: "conversation-1" },
       turn: 1,
       outcome,
       durationMs: 25,

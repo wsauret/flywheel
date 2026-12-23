@@ -63,9 +63,6 @@ describe("runtime definition authority", () => {
     expect(historical.map(({ type, version }) => `${type}@${version}`)).toEqual([
       "tool.input.completed@1",
       "tool.execution_output.recorded@1",
-      "model.usage.measured@3",
-      "model.usage.measured@4",
-      "model.usage.measured@5",
     ])
     expect(nonRuntime.map(({ type }) => type)).toContain("session.duration.recorded")
     const currentRuntimeFacts = SESSION_RUNTIME_FACT_DEFINITIONS.filter((definition) =>
@@ -362,84 +359,8 @@ describe("tool.result.recorded routed through parseProjectionFact", () => {
   })
 })
 
-describe("model.usage.measured billed split invariant", () => {
-  test("rejects a fact whose billed portion exceeds the total", () => {
-    expect(() =>
-      parseSessionRuntimeFact({
-        type: "model.usage.measured",
-        version: 3,
-        actor: "provider",
-        payload: {
-          totalCostUsd: 0.01,
-          billedCostUsd: 0.02,
-          inputTokens: 1,
-          outputTokens: 1,
-          cacheReadTokens: 0,
-          cacheCreateTokens: 0,
-          reasoningTokens: 0,
-        },
-      }),
-    ).toThrow(/billedCostUsd must not exceed totalCostUsd/)
-  })
-})
-
-describe("model.usage.measured versions", () => {
-  const payload = {
-    totalCostUsd: 0.01,
-    inputTokens: 1,
-    outputTokens: 1,
-    cacheReadTokens: 0,
-    cacheCreateTokens: 0,
-    reasoningTokens: 0,
-  };
-
-  test("requires billedCostUsd on v3 facts", () => {
-    expect(() => parseSessionRuntimeFact({
-      type: "model.usage.measured",
-      version: 3,
-      actor: "provider",
-      payload,
-    })).toThrow();
-
-    expect(parseSessionRuntimeFact({
-      type: "model.usage.measured",
-      version: 3,
-      actor: "provider",
-      payload: { ...payload, billedCostUsd: 0 },
-    }).version).toBe(3);
-  });
-
-  test("validates fully attributed v5 session mirrors", () => {
-    const committed = {
-      attemptId: "00000000-0000-4000-8000-000000000001",
-      occurredAt: "2025-01-15T12:00:00.000Z",
-      profileId: "profile-a",
-      attribution: { kind: "candidate" as const, providerId: "openai_api" },
-      spendMode: "direct_api" as const,
-      credentialLineage: "00000000-0000-4000-8000-000000000002",
-      model: "gpt-5",
-      tokens: { input: 1, output: 2, cacheRead: 3, cacheWrite: 4, reasoning: 5 },
-      classification: "real_spend" as const,
-      price: { kind: "priced" as const, estimatedUsd: 0.01, rateCard: { input: 2.5 }, provenance: "models.dev" },
-      currency: "USD" as const,
-      budgetStreamId: "session:one",
-    };
-
-    expect(parseSessionRuntimeFact({
-      type: "model.usage.measured",
-      version: 5,
-      actor: "provider",
-      payload: committed,
-    }).version).toBe(5);
-    expect(() => parseSessionRuntimeFact({
-      type: "model.usage.measured",
-      version: 5,
-      actor: "provider",
-      payload: { ...committed, profileId: "" },
-    })).toThrow();
-  });
-
-  test("maps committed runtime entries to v6 and preserves full attribution", () => {
+describe("model.usage.measured", () => {
+  test("maps a committed runtime entry with its full attribution and refuses one without its profile", () => {
     const usageEntry = {
       attemptId: "00000000-0000-4000-8000-000000000001",
       occurredAt: "2025-01-15T12:00:00.000Z",
@@ -464,5 +385,6 @@ describe("model.usage.measured versions", () => {
       actor: "provider",
       payload: { ...usageEntry, budgetStreamId: "learning-review:review-1" },
     });
+    expect(() => parseSessionRuntimeFact({ ...fact, payload: { ...fact?.payload, profileId: "" } })).toThrow();
   });
 });

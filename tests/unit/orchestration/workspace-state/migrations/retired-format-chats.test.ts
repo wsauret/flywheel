@@ -12,6 +12,7 @@ import { asAsyncEventReadSurface, asAsyncEventWriter } from "../../../../../src/
 import { retiredFactVersions } from "../../../../../src/infra/substrate/store/fact-retention-registry.js"
 import { createSqliteEventStore } from "../../../../../src/infra/substrate/store/sqlite-event-store.js"
 import { installedConversationDeletionFacts, workflowRunReader, workflowRunWriter } from "../../../../../src/orchestration/module-contract/module-catalog.js"
+import { createSessionStatsReader } from "../../../../../src/orchestration/modules/subscription-usage/session-stats.js"
 import { tryOpenConversationTree } from "../../../../../src/orchestration/session/conversation/tree/conversation-tree-handle.js"
 import { deliverSessionInput } from "../../../../../src/orchestration/session/control/messaging/session-input-delivery.js"
 import { QUEUED_BACKGROUND_NOTIFICATION_IN_FLIGHT_KIND } from "../../../../../src/orchestration/session/conversation/queued-background-notifications.js"
@@ -24,7 +25,7 @@ import { RETIRED_FORMAT_PASS_ID, deleteRetiredFormatChats } from "../../../../..
 import { prepareWorkspaceState } from "../../../../../src/orchestration/workspace-state/workspace-state.js"
 import { testDirectories } from "../../../../helpers/directories.js"
 import { recoverProject } from "../../../../helpers/project-recovery.js"
-import { usageV6Fact } from "../../../../fixtures/session-summary-history.js"
+import { usageFact } from "../../../../fixtures/session-summary-history.js"
 import { cleanupTmpRoot, finalizeTestSessionDeletion, makeDepsWithStore, makeTmpDir, publishTestSubagent, publishTestWorkflow, startTestWorkflowMember } from "../../session/_session-manager-fixtures.js"
 
 afterEach(cleanupTmpRoot)
@@ -67,6 +68,13 @@ function query<T>(dbPath: string, run: (db: Database) => T): T {
   try { return run(db) } finally { db.close() }
 }
 
+/** Versions that no reader decodes. Their chats are deleted at open, and their rows stay until the idle erase. */
+const UNREAD_VERSIONS: readonly (readonly [type: string, versions: readonly number[]])[] = [
+  ["model.usage.measured", [3, 4, 5]], ["prompt.assembled", [2, 3, 4]], ["tool_surface.selected", [2, 3, 4]], ["model.requested", [1, 2, 3, 4, 5]],
+  ["model.request.dispatched", [1]], ["model.response_received", [1, 2]], ["model.usage.recorded", [1, 2, 3, 4]], ["model.stream.summary.recorded", [1, 2]],
+  ["file.changed", [1, 2, 3]],
+]
+
 /** Appends a row of `type` in `version` to a session, with a payload that no reader of any build decodes. */
 function appendRow(store: ReturnType<typeof createSqliteEventStore>, sessionId: string, type: string, version: number): void {
   store.append({ aggregateId: `session:${sessionId}`, sessionId, type, version, timestamp: 1, actor: "provider", payload: {} })
@@ -82,7 +90,7 @@ const resultVersions = (dbPath: string) => Object.fromEntries(query(dbPath, (db)
 ).all().map(({ id, version }) => [id, version])))
 
 function appendCurrentUsage(store: ReturnType<typeof createSqliteEventStore>, sessionId: string, sequence: number): void {
-  const { position: _position, id: _id, seq: _seq, ...fact } = usageV6Fact(1, sessionId, sequence)
+  const { position: _position, id: _id, seq: _seq, ...fact } = usageFact(1, sessionId, `request-${sequence}`)
   store.append(fact)
 }
 
@@ -342,7 +350,7 @@ describe("deleting chats in a retired format at open", () => {
     query(p.dbPath, (db) => db.query("update event set payload = '{' where type = 'session.representation.retired'").run())
     const index = acquireSessionSummaryIndex(resolveSessionSummaryDbFile(p.root), asAsyncEventReadSurface(p.store), { shared: false })
     try {
-      expect((await index.waitForTotals([p.kept.chat])).summaries.get(p.kept.chat)?.budget?.totalCost).toBe(3)
+      expect((await index.waitForTotals([p.kept.chat])).summaries.get(p.kept.chat)?.budget?.totalCost).toBe(2)
     } finally { await index.dispose() }
     const catalog = await createSessionManager(makeDepsWithStore(p.root).deps).listMetadata()
     expect(catalog.errors).toEqual([])
@@ -359,7 +367,7 @@ describe("deleting chats in a retired format at open", () => {
     await runs.update(p.old.workflow, (run) => ({ ...run, label: "Renamed" }))
     appendCurrentUsage(p.store, p.kept.nested, 0)
     appendCurrentUsage(p.store, p.old.nested, 1)
-    appendRow(p.store, p.old.member, "model.usage.measured", 5)
+    for (const [type, versions] of UNREAD_VERSIONS) for (const version of versions) appendRow(p.store, p.old.member, type, version)
     p.store.append({ aggregateId: `session:${p.old.subagent}`, sessionId: p.old.subagent, timestamp: 1, type: "session.label.updated", version: 1, actor: "flywheel", payload: { label: "later" } })
     retireCreation(p.dbPath, [p.old.chat, p.old.subagent, p.old.nested, p.old.member])
     query(p.dbPath, (db) => {
@@ -388,9 +396,10 @@ describe("deleting chats in a retired format at open", () => {
     try {
       const totals = (await summary.waitForTotals([p.kept.chat])).summaries.get(p.kept.chat)
       expect(totals?.errors).toEqual({})
-      expect(totals?.budget?.totalCost).toBe(3)
+      expect(totals?.budget?.totalCost).toBe(2)
       expect(query(resolveSessionSummaryDbFile(p.root), (db) => db.query("select session_id from session_summary_usage").all())).toEqual([{ session_id: p.kept.nested }])
     } finally { await summary.dispose() }
+    expect(await createSessionStatsReader(reader)(p.kept.chat)).toMatchObject({ totals: { attempts: 1, estimatedBilledUsd: 2 } })
     const search = acquireConversationSearchIndex(resolveConversationSearchDbFile(p.root), reader, installedConversationDeletionFacts())
     try {
       const index = await search.through(store.currentPosition())

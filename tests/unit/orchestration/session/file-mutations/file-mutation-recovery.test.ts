@@ -421,31 +421,6 @@ describe("file mutation recovery", () => {
     })
   })
 
-  it("replays historical version 1 file.changed facts", async () => {
-    await withStore(async ({ store, sessionId }) => {
-      store.append({
-        aggregateId: `session:${sessionId}`,
-        type: "file.changed",
-        version: 1,
-        timestamp: 1,
-        actor: "flywheel",
-        sessionId,
-        payload: {
-          path: "/historical.txt",
-          displayPath: "historical.txt",
-          changeKind: "modified",
-          before: null,
-          after: { bytes: 3, sha256: "a".repeat(64), preview: "old" },
-          toolUseId: "legacy-tool",
-        },
-      })
-
-      const changed = mutationFacts(store, sessionId).filter((fact) => fact.type === "file.changed")
-      expect(changed).toHaveLength(1)
-      expect(changed[0] && "mutationId" in changed[0].payload).toBe(false)
-    })
-  })
-
   it("skips an unreadable in-flight cell instead of failing the whole load", async () => {
     await withStore(async ({ root, store, writer, sessionId }) => {
       const path = join(root, "readable.txt")

@@ -33,12 +33,12 @@ function request(position: number, requestId: string, conversationId: string): S
       modelFamily: "openai",
       interactionProfileId: "default",
     }),
-    version: 5,
+    version: 6,
   }
 }
 
 function fileChange(position: number, displayPath: string, toolUseId: string): StoredFact {
-  return fact(position, "s1", "file.changed", { path: `/abs/${displayPath}`, displayPath, changeKind: "modified", before: null, after: null, toolUseId })
+  return { ...fact(position, "s1", "file.changed", { mutationId: `mutation-${toolUseId}-${displayPath}`, operationId: toolUseId, origin: { kind: "tool_call", toolUseId }, path: `/abs/${displayPath}`, displayPath, changeKind: "modified", before: null, after: null, beforeAccess: null, afterAccess: null }), version: 4 }
 }
 
 const scope = { sessionId: "s1", conversationId: "c1", isAnswered: () => false }

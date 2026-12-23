@@ -33,7 +33,7 @@ async function endRunWithoutResult(): Promise<ReturnType<typeof createConversati
     requestId: "request-1",
     identity: { providerSessionKey: ctx.conversationId, conversationId: ctx.conversationId },
     turn: 1, model: "test-model", accessProvider: "openai_api", modelFamily: "openai", interactionProfileId: "default",
-  }, 5);
+  }, 6);
   recordSessionFact("tool.input.completed", { toolUseId: "t1", toolName: "search", modelRequestId: "request-1", input: {} });
   await writer.enqueueMessage(assistantToolUseMessage("t1"));
   await writer.flushSavePoint(new Set(["t1"]));

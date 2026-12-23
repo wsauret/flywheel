@@ -10,7 +10,6 @@ import {
   resultEvent,
   resultNoCost,
   resultNoUsage,
-  usageEvent,
 } from "./_budget-store-fixtures";
 import { createBudgetProjection } from "../../../../src/orchestration/session/runtime-facts/budget-projection";
 
@@ -23,7 +22,7 @@ afterEach(() => {
 // ---------------------------------------------------------------------------
 
 describe("SessionBudgetStore — accumulation", () => {
-  const terminalUsage = (cost: number, billedCost: number, input: number, output: number, parentToolUseId?: string) => ({
+  const terminalUsage = (cost: number, billedCost: number, input: number, output: number) => ({
     type: "model.turn.completed" as const,
     version: 1 as const,
     actor: "provider" as const,
@@ -32,31 +31,12 @@ describe("SessionBudgetStore — accumulation", () => {
       totalCostUsd: cost,
       billedCostUsd: billedCost,
       usage: { input_tokens: input, output_tokens: output },
-      ...(parentToolUseId ? { parentToolUseId } : {}),
     },
   });
 
-  const committedV4 = (usageEntryId: string, parentToolUseId?: string) => ({
+  const committed = (attemptId: string) => ({
     type: "model.usage.measured" as const,
-    version: 4 as const,
-    actor: "provider" as const,
-    payload: {
-      usageEntryId,
-      costUsdDelta: 0.04,
-      billedCostUsdDelta: 0.03,
-      inputTokensDelta: 100,
-      outputTokensDelta: 20,
-      cacheReadTokensDelta: 0,
-      cacheCreateTokensDelta: 0,
-      reasoningTokensDelta: 0,
-      ...(parentToolUseId ? { parentToolUseId } : {}),
-      budgetStreamId: "session:committed",
-    },
-  });
-
-  const committedV5 = (attemptId: string, parentToolUseId?: string) => ({
-    type: "model.usage.measured" as const,
-    version: 5 as const,
+    version: 6 as const,
     actor: "provider" as const,
     payload: {
       attemptId,
@@ -66,46 +46,42 @@ describe("SessionBudgetStore — accumulation", () => {
       spendMode: "direct_api" as const,
       credentialLineage: "00000000-0000-4000-8000-000000000002",
       model: "gpt-5",
+      coverage: "complete" as const,
       tokens: { input: 100, output: 20, cacheRead: 0, cacheWrite: 0, reasoning: 0 },
       classification: "real_spend" as const,
       price: { kind: "priced" as const, estimatedUsd: 0.04, rateCard: {}, provenance: "test" },
       currency: "USD" as const,
-      ...(parentToolUseId ? { parentToolUseId } : {}),
       budgetStreamId: "session:committed",
     },
   });
 
-  it("tracks interleaved streams and resets only the parent baseline on restart", async () => {
+  it("adds only the growth of cumulative turn totals and counts from zero after a restart", async () => {
     const baseDir = makeTmpDir();
     const sessionId = newSessionId();
     const stores = makeSessionStores(baseDir, sessionId);
-    await stores.record(usageEvent(0.01, 100, 10));
-    await stores.record(usageEvent(0.02, 200, 20, "toolu_child_a"));
-    await stores.record(usageEvent(0.05, 500, 50, "toolu_child_b"));
-    await stores.record(usageEvent(0.04, 400, 40, "toolu_child_a"));
-    await stores.record(usageEvent(0.02, 200, 20));
+    await stores.record(terminalUsage(0.01, 0.01, 100, 10));
+    await stores.record(terminalUsage(0.02, 0.02, 200, 20));
     const projection = createBudgetProjection(stores.projectionReader, sessionId);
     const state = await projection.replay();
-    expect(state.totalCost).toBeCloseTo(0.11, 10);
-    expect(state.totalInputTokens + state.totalOutputTokens).toBe(1210);
+    expect(state.totalCost).toBeCloseTo(0.02, 10);
+    expect(state.totalInputTokens + state.totalOutputTokens).toBe(220);
 
     await stores.record({ type: "budget.process.started", version: 1, actor: "flywheel", payload: {} });
     // Cost drops, but the token reading rises, so a counter drop cannot mask a missed reset.
-    await stores.record(usageEvent(0.01, 300, 30));
-    await stores.record(usageEvent(0.08, 600, 60, "toolu_child_a"));
+    await stores.record(terminalUsage(0.01, 0.01, 300, 30));
     const restarted = await projection.replay();
-    expect(restarted.totalCost).toBeCloseTo(0.16, 10);
-    expect(restarted.totalInputTokens + restarted.totalOutputTokens).toBe(1760);
+    expect(restarted.totalCost).toBeCloseTo(0.03, 10);
+    expect(restarted.totalInputTokens + restarted.totalOutputTokens).toBe(550);
     stores.writer.dispose();
     stores.close();
   });
 
-  it("splits billed cost from subscription usage without double counting the final result", async () => {
+  it("splits billed cost from subscription usage without double counting a repeated reading", async () => {
     const baseDir = makeTmpDir();
     const sessionId = newSessionId();
     const stores = makeSessionStores(baseDir, sessionId);
-    await stores.record(usageEvent(0.05, 100, 50, undefined, 0));
-    await stores.record(usageEvent(0.08, 200, 100, undefined, 0.03));
+    await stores.record(terminalUsage(0.05, 0, 100, 50));
+    await stores.record(terminalUsage(0.08, 0.03, 200, 100));
     await stores.record(terminalUsage(0.08, 0.03, 200, 100));
     const state = await createBudgetProjection(stores.projectionReader, sessionId).replay();
     expect(state.totalCost).toBeCloseTo(0.08, 10);
@@ -116,32 +92,13 @@ describe("SessionBudgetStore — accumulation", () => {
     stores.close();
   });
 
-  it("accumulates an interleaved Learning Review stream without corrupting foreground cost", async () => {
+  it("does not reset billed cumulative state for a terminal fact without billed cost", async () => {
     const baseDir = makeTmpDir();
     const sessionId = newSessionId();
     const stores = makeSessionStores(baseDir, sessionId);
-
-    for (const fact of [
-      { type: "model.usage.measured", version: 3, actor: "provider", payload: { totalCostUsd: 0.02, billedCostUsd: 0.01, inputTokens: 100, outputTokens: 20, cacheReadTokens: 0, cacheCreateTokens: 0, reasoningTokens: 0 } },
-      { type: "model.usage.measured", version: 3, actor: "provider", payload: { totalCostUsd: 0.03, billedCostUsd: 0.03, inputTokens: 200, outputTokens: 30, cacheReadTokens: 0, cacheCreateTokens: 0, reasoningTokens: 0, budgetStreamId: "learning-review:review-1" } },
-      { type: "model.usage.measured", version: 3, actor: "provider", payload: { totalCostUsd: 0.05, billedCostUsd: 0.02, inputTokens: 250, outputTokens: 50, cacheReadTokens: 0, cacheCreateTokens: 0, reasoningTokens: 0 } },
-      { type: "model.usage.measured", version: 3, actor: "provider", payload: { totalCostUsd: 0.07, billedCostUsd: 0.07, inputTokens: 500, outputTokens: 70, cacheReadTokens: 0, cacheCreateTokens: 0, reasoningTokens: 0, budgetStreamId: "learning-review:review-1" } },
-    ] as const) await stores.record(fact);
-
-    const state = await createBudgetProjection(stores.projectionReader, sessionId).replay();
-    expect(state.totalCost).toBeCloseTo(0.12, 10);
-    expect(state.totalBilledCost).toBeCloseTo(0.09, 10);
-    stores.writer.dispose();
-    stores.close();
-  });
-
-  it("does not reset billed cumulative state for a legacy terminal fact", async () => {
-    const baseDir = makeTmpDir();
-    const sessionId = newSessionId();
-    const stores = makeSessionStores(baseDir, sessionId);
-    await stores.record(usageEvent(0.03, 100, 40));
+    await stores.record(terminalUsage(0.03, 0.03, 100, 40));
     await stores.record({ type: "model.turn.completed", version: 1, actor: "provider", payload: { isError: false, totalCostUsd: 0.03, usage: { input_tokens: 100, output_tokens: 40 } } });
-    await stores.record(usageEvent(0.04, 120, 50));
+    await stores.record(terminalUsage(0.04, 0.04, 120, 50));
     const state = await createBudgetProjection(stores.projectionReader, sessionId).replay();
     expect(state.totalCost).toBeCloseTo(0.04, 10);
     expect(state.totalBilledCost).toBeCloseTo(0.04, 10);
@@ -151,45 +108,13 @@ describe("SessionBudgetStore — accumulation", () => {
     stores.close();
   });
 
-  it("applies committed authority only to its matching terminal stream", async () => {
-    const baseDir = makeTmpDir();
-    const committedParentSessionId = newSessionId();
-    const committedParentStores = makeSessionStores(baseDir, committedParentSessionId);
-    await committedParentStores.record(committedV4("usage-entry-2"));
-    await committedParentStores.record(committedV4("usage-entry-2"));
-    await committedParentStores.record(terminalUsage(0.04, 0.03, 100, 20));
-    await committedParentStores.record(terminalUsage(0.02, 0.02, 30, 5, "toolu_legacy"));
-
-    const committedParentState = await createBudgetProjection(committedParentStores.projectionReader, committedParentSessionId).replay();
-    expect(committedParentState.totalCost).toBeCloseTo(0.06, 10);
-    expect(committedParentState.totalBilledCost).toBeCloseTo(0.05, 10);
-    expect(committedParentState.totalInputTokens).toBe(130);
-    expect(committedParentState.totalOutputTokens).toBe(25);
-    committedParentStores.writer.dispose();
-    committedParentStores.close();
-
-    const legacyParentSessionId = newSessionId();
-    const legacyParentStores = makeSessionStores(baseDir, legacyParentSessionId);
-    await legacyParentStores.record(terminalUsage(0.02, 0.02, 30, 5));
-    await legacyParentStores.record(committedV5("00000000-0000-4000-8000-000000000021", "toolu_committed"));
-    await legacyParentStores.record(terminalUsage(0.04, 0.04, 100, 20, "toolu_committed"));
-
-    const legacyParentState = await createBudgetProjection(legacyParentStores.projectionReader, legacyParentSessionId).replay();
-    expect(legacyParentState.totalCost).toBeCloseTo(0.06, 10);
-    expect(legacyParentState.totalBilledCost).toBeCloseTo(0.06, 10);
-    expect(legacyParentState.totalInputTokens).toBe(130);
-    expect(legacyParentState.totalOutputTokens).toBe(25);
-    legacyParentStores.writer.dispose();
-    legacyParentStores.close();
-  });
-
-  it("adds each committed usage entry once without cumulative baselines", async () => {
+  it("adds each committed usage entry once without a cumulative baseline", async () => {
     const baseDir = makeTmpDir();
     const sessionId = newSessionId();
     const stores = makeSessionStores(baseDir, sessionId);
     const entry = (attemptId: string, price: { kind: "priced"; estimatedUsd: number; rateCard: { [key: string]: number }; provenance: string } | { kind: "unavailable"; reason: string }, classification: "real_spend" | "subscription_equivalent", input: number, output: number) => ({
       type: "model.usage.measured" as const,
-      version: 5 as const,
+      version: 6 as const,
       actor: "provider" as const,
       payload: {
         attemptId,
@@ -199,6 +124,7 @@ describe("SessionBudgetStore — accumulation", () => {
         spendMode: classification === "subscription_equivalent" ? "included" as const : "direct_api" as const,
         credentialLineage: "00000000-0000-4000-8000-000000000002",
         model: "gpt-5",
+        coverage: "complete" as const,
         tokens: { input, output, cacheRead: 0, cacheWrite: 0, reasoning: 0 },
         classification,
         price,
@@ -216,7 +142,7 @@ describe("SessionBudgetStore — accumulation", () => {
     expect(state.totalBilledCost).toBe(0);
     expect(state.totalInputTokens).toBe(130);
     expect(state.totalOutputTokens).toBe(24);
-    expect(state.streamBaselines).toEqual({});
+    expect(state.runnerBaseline).toEqual({ cost: 0, billedCost: 0, inputTokens: 0, outputTokens: 0 });
     expect(state.settledUsageEntryIds).toEqual({
       "00000000-0000-4000-8000-000000000010": true,
       "00000000-0000-4000-8000-000000000011": true,
@@ -225,12 +151,12 @@ describe("SessionBudgetStore — accumulation", () => {
     stores.close();
   });
 
-  it("counts a committed turn once and copies published usage sets only when more entries settle", async () => {
+  it("counts a committed turn once and copies the published usage set only when more entries settle", async () => {
     const baseDir = makeTmpDir();
     const sessionId = newSessionId();
     const stores = makeSessionStores(baseDir, sessionId);
     const projection = createBudgetProjection(stores.projectionReader, sessionId);
-    await stores.record(committedV5("00000000-0000-4000-8000-000000000030"));
+    await stores.record(committed("00000000-0000-4000-8000-000000000030"));
     await stores.record(terminalUsage(0.04, 0.04, 100, 20));
     const earlier = await projection.replay();
     expect(earlier.totalCost).toBeCloseTo(0.04, 10);
@@ -238,26 +164,22 @@ describe("SessionBudgetStore — accumulation", () => {
     expect(earlier.totalInputTokens).toBe(100);
     expect(earlier.totalOutputTokens).toBe(20);
 
-    await stores.record(terminalUsage(0.01, 0.01, 100, 50, "toolu_uncommitted"));
+    await stores.record(terminalUsage(0.05, 0.05, 200, 70));
     const terminal = await projection.replay();
-    expect(terminal.totalCost).toBeCloseTo(0.05, 10);
-    expect(earlier.totalCost).toBeCloseTo(0.04, 10);
+    expect(terminal.totalCost).toBeCloseTo(0.04, 10);
     expect(terminal.settledUsageEntryIds).toBe(earlier.settledUsageEntryIds);
-    expect(terminal.committedUsageStreams).toBe(earlier.committedUsageStreams);
 
-    await stores.record(committedV5("00000000-0000-4000-8000-000000000031", "toolu_child"));
-    await stores.record(committedV4("usage-entry-later"));
+    await stores.record(committed("00000000-0000-4000-8000-000000000031"));
+    await stores.record(committed("00000000-0000-4000-8000-000000000032"));
     const later = await projection.replay();
 
     expect(earlier.settledUsageEntryIds).toEqual({ "00000000-0000-4000-8000-000000000030": true });
-    expect(earlier.committedUsageStreams).toEqual({ "": true });
     expect(later.settledUsageEntryIds).toEqual({
       "00000000-0000-4000-8000-000000000030": true,
       "00000000-0000-4000-8000-000000000031": true,
-      "usage-entry-later": true,
+      "00000000-0000-4000-8000-000000000032": true,
     });
-    expect(later.committedUsageStreams).toEqual({ "": true, toolu_child: true });
-    expect(later.totalInputTokens).toBe(400);
+    expect(later.totalInputTokens).toBe(300);
     stores.writer.dispose();
     stores.close();
   });

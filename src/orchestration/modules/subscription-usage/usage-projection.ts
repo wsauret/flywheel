@@ -90,7 +90,7 @@ interface MutableSummary {
 interface MutableSourceSummary extends MutableSummary {
   readonly sourceId: string
   readonly kind: UsageSpendSource["kind"]
-  readonly providerId: string | undefined
+  readonly providerId: string
   readonly label: string
   readonly active: boolean
   readonly spendModes: Set<UsageLedgerGroup["spendMode"]>
@@ -156,14 +156,7 @@ function activeSubscriptions(profileId: string, { current, metered, providerDisp
 }
 
 function entrySource(entry: UsageLedgerGroup, profileId: string, active: ReadonlyMap<string, ActiveUsageSource>, providerDisplayName: (providerId: string) => string): Pick<MutableSourceSummary, "sourceId" | "kind" | "providerId" | "label" | "active"> {
-  if (entry.attributionKind === "unattributed") {
-    const activeSource = active.get(entry.credentialLineage)
-    return activeSource?.kind === "metered"
-      ? { sourceId: activeSource.sourceId, kind: "metered", providerId: activeSource.providerId, label: activeSource.label, active: true }
-      : { sourceId: entry.credentialLineage, kind: "unattributed", providerId: undefined, label: "Unattributed usage", active: false }
-  }
-  const providerId = entry.providerId
-  if (providerId === undefined) throw new Error("Candidate Usage group requires a provider")
+  const { providerId } = entry
   if (entry.instanceId !== undefined) {
     const sourceId = subscriptionSpendAccountCorrelationId(profileId, providerId, entry.instanceId)
     const activeSource = active.get(sourceId)
@@ -204,15 +197,12 @@ export function projectUsageSpend(input: UsageSourceInputs & {
     addGroup(model, entry)
   }
   const sources: UsageSpendSource[] = [...summaries.values()].map((summary): UsageSpendSource => {
-    const common = {
-      sourceId: summary.sourceId, label: summary.label, active: summary.active, spendModes: [...summary.spendModes].toSorted(), attempts: summary.attempts,
+    return {
+      kind: summary.kind, providerId: summary.providerId, sourceId: summary.sourceId, label: summary.label, active: summary.active, spendModes: [...summary.spendModes].toSorted(), attempts: summary.attempts,
       unmeasuredAttempts: summary.unmeasuredAttempts, partialAttempts: summary.partialAttempts, cacheComplete: summary.cacheComplete,
       tokens: tokens(summary), estimatedBilledUsd: summary.estimatedBilledUsd, includedValueUsd: summary.includedValueUsd,
       priceUnavailable: summary.priceUnavailable, models: sortModels(summary.models),
     }
-    if (summary.kind === "unattributed") return { ...common, kind: "unattributed" }
-    if (summary.providerId === undefined) throw new Error("Attributed Usage source requires a provider")
-    return { ...common, kind: summary.kind, providerId: summary.providerId }
   }).toSorted((left, right) => Number(right.active) - Number(left.active) || left.label.localeCompare(right.label) || left.sourceId.localeCompare(right.sourceId))
   return {
     kind: "usage.spend", ...input.metadata, ...period(input.range, input.entries, input.trackingStart, input.incomplete),
@@ -290,13 +280,11 @@ export function projectUsageAccounts(input: UsageSourceInputs & {
   return { kind: "usage.accounts", ...metadata, sources }
 }
 
-/** Spend by hour for every source the ledger attributed in the range, keyed
- *  by source id. Unattributed spend belongs to no source and is not here. */
+/** Spend by hour for every source of the range, keyed by source id. */
 function spendPointsBySource(spend: UsageHourlySpend, profileId: string, active: ReadonlyMap<string, ActiveUsageSource>, providerDisplayName: (providerId: string) => string): ReadonlyMap<string, readonly UsageSpendPoint[]> {
   const hours = new Map<string, Map<number, { billedUsd: number; includedUsd: number }>>()
   for (const group of spend.groups) {
     const source = entrySource(group, profileId, active, providerDisplayName)
-    if (source.kind === "unattributed") continue
     let bySource = hours.get(source.sourceId)
     if (bySource === undefined) { bySource = new Map(); hours.set(source.sourceId, bySource) }
     let hour = bySource.get(group.hourStartMs)

@@ -28,7 +28,7 @@ export interface UsageAuthorityOptions { readonly profileDir?: string; readonly 
  *  attempts whose report ended early, so their tokens are lower bounds; `cacheComplete` is false when a measured
  *  attempt did not report cache reads. */
 interface UsageCoverage { readonly attempts: number; readonly unmeasuredAttempts: number; readonly partialAttempts: number; readonly cacheComplete: boolean }
-export interface UsageLedgerGroup extends UsageCoverage { readonly attributionKind: "candidate" | "unattributed"; readonly providerId?: string; readonly instanceId?: string; readonly spendMode: UsageEntry["spendMode"]; readonly credentialLineage: string; readonly model: string; readonly classification: UsageEntry["classification"]; readonly inputTokens: number; readonly outputTokens: number; readonly cacheReadTokens: number; readonly cacheWriteTokens: number; readonly reasoningTokens: number; readonly estimatedUsd: number; readonly priceUnavailable: boolean }
+export interface UsageLedgerGroup extends UsageCoverage { readonly providerId: string; readonly instanceId?: string; readonly spendMode: UsageEntry["spendMode"]; readonly credentialLineage: string; readonly model: string; readonly classification: UsageEntry["classification"]; readonly inputTokens: number; readonly outputTokens: number; readonly cacheReadTokens: number; readonly cacheWriteTokens: number; readonly reasoningTokens: number; readonly estimatedUsd: number; readonly priceUnavailable: boolean }
 export interface UsageRangeEntries { readonly start: string; readonly end: string; readonly groups: readonly UsageLedgerGroup[] }
 /** A ledger group cut by the hour its attempts occurred in, for spend over time. */
 type UsageHourlySpendGroup = UsageLedgerGroup & { readonly hourStartMs: number }
@@ -66,7 +66,7 @@ export interface UsageAuthority extends Omit<SubscriptionUsageStore, "dbFile" | 
 
 
 type LedgerCoverageRow = { attempts: number; unmeasured_attempts: number; partial_attempts: number; cache_read_unreported_attempts: number }
-type LedgerGroupRow = LedgerCoverageRow & { attribution_kind: "candidate" | "unattributed"; provider_id: string | null; instance_id: string | null; spend_mode: UsageEntry["spendMode"]; credential_lineage: string; model: string; classification: UsageEntry["classification"]; input_tokens: number; output_tokens: number; cache_read_tokens: number; cache_write_tokens: number; reasoning_tokens: number; estimated_usd: number; price_unavailable: number ; hour_start_ms: number }
+type LedgerGroupRow = LedgerCoverageRow & { provider_id: string; instance_id: string | null; spend_mode: UsageEntry["spendMode"]; credential_lineage: string; model: string; classification: UsageEntry["classification"]; input_tokens: number; output_tokens: number; cache_read_tokens: number; cache_write_tokens: number; reasoning_tokens: number; estimated_usd: number; price_unavailable: number ; hour_start_ms: number }
 
 /** The grouped ledger read behind `rangeEntries` and `hourlySpend`: one SQL
  *  text, with the hour bucket added to the select and the grouping when
@@ -76,14 +76,14 @@ function ledgerCoverage(row: LedgerCoverageRow): UsageCoverage {
 }
 
 function ledgerGroup(row: LedgerGroupRow): UsageLedgerGroup {
-  return { attributionKind: row.attribution_kind, ...(row.provider_id === null ? {} : { providerId: row.provider_id }), ...(row.instance_id === null ? {} : { instanceId: row.instance_id }), spendMode: row.spend_mode, credentialLineage: row.credential_lineage, model: row.model, classification: row.classification, ...ledgerCoverage(row), inputTokens: row.input_tokens, outputTokens: row.output_tokens, cacheReadTokens: row.cache_read_tokens, cacheWriteTokens: row.cache_write_tokens, reasoningTokens: row.reasoning_tokens, estimatedUsd: row.estimated_usd, priceUnavailable: row.price_unavailable === 1 }
+  return { providerId: row.provider_id, ...(row.instance_id === null ? {} : { instanceId: row.instance_id }), spendMode: row.spend_mode, credentialLineage: row.credential_lineage, model: row.model, classification: row.classification, ...ledgerCoverage(row), inputTokens: row.input_tokens, outputTokens: row.output_tokens, cacheReadTokens: row.cache_read_tokens, cacheWriteTokens: row.cache_write_tokens, reasoningTokens: row.reasoning_tokens, estimatedUsd: row.estimated_usd, priceUnavailable: row.price_unavailable === 1 }
 }
 
 const HOUR_MS = 3_600_000;
 // A type alias, because bun:sqlite bindings need the implicit index signature an interface lacks.
 type LedgerGroupBindings = { readonly $profile: string; readonly $start: number; readonly $end: number; readonly $wholeStart: number; readonly $wholeEnd: number }
 const LEDGER_FLAGS = ledgerRowFlags("usage_ledger");
-const RAW_LEDGER_PART = `select attribution_kind, provider_id, instance_id, spend_mode, credential_lineage, model, classification, (occurred_at_ms / ${HOUR_MS}) * ${HOUR_MS} hour_start_ms, 1 attempts, ${LEDGER_FLAGS.unmeasured} unmeasured_attempts, ${LEDGER_FLAGS.partial} partial_attempts, ${LEDGER_FLAGS.cacheReadUnreported} cache_read_unreported_attempts, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, reasoning_tokens, coalesce(estimated_usd, 0) estimated_usd, ${LEDGER_FLAGS.priceUnavailable} price_unavailable from usage_ledger where profile_id = $profile`;
+const RAW_LEDGER_PART = `select provider_id, instance_id, spend_mode, credential_lineage, model, classification, (occurred_at_ms / ${HOUR_MS}) * ${HOUR_MS} hour_start_ms, 1 attempts, ${LEDGER_FLAGS.unmeasured} unmeasured_attempts, ${LEDGER_FLAGS.partial} partial_attempts, ${LEDGER_FLAGS.cacheReadUnreported} cache_read_unreported_attempts, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, reasoning_tokens, coalesce(estimated_usd, 0) estimated_usd, ${LEDGER_FLAGS.priceUnavailable} price_unavailable from usage_ledger where profile_id = $profile`;
 
 /** Whole hours inside the range come from the hourly summary and the partial
  *  hour at each edge from the ledger, so the cost follows the hours in the
@@ -97,17 +97,17 @@ function ledgerGroups(db: Database, profileId: string, bounds: { readonly startM
   // An empty whole span at the range end makes the leading ledger part cover the whole range.
   const whole = wholeStartMs > wholeEndMs ? { startMs: bounds.endMs, endMs: bounds.endMs } : { startMs: wholeStartMs, endMs: wholeEndMs };
   return db.query<LedgerGroupRow, LedgerGroupBindings>(`with whole as (
-    select attribution_kind, nullif(provider_id, '') provider_id, nullif(instance_id, '') instance_id, spend_mode, credential_lineage, model, classification, hour_start_ms, attempts, unmeasured_attempts, partial_attempts, cache_read_unreported_attempts, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, reasoning_tokens, estimated_usd, estimated_usd_compensation, price_unavailable
+    select provider_id, nullif(instance_id, '') instance_id, spend_mode, credential_lineage, model, classification, hour_start_ms, attempts, unmeasured_attempts, partial_attempts, cache_read_unreported_attempts, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, reasoning_tokens, estimated_usd, estimated_usd_compensation, price_unavailable
       from ${USAGE_LEDGER_HOURLY} where profile_id = $profile and hour_start_ms >= $wholeStart and hour_start_ms < $wholeEnd
   ), parts as (
-    select attribution_kind, provider_id, instance_id, spend_mode, credential_lineage, model, classification, hour_start_ms, attempts, unmeasured_attempts, partial_attempts, cache_read_unreported_attempts, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, reasoning_tokens, estimated_usd, price_unavailable from whole
-    union all select attribution_kind, provider_id, instance_id, spend_mode, credential_lineage, model, classification, hour_start_ms, 0, 0, 0, 0, 0, 0, 0, 0, 0, estimated_usd_compensation, 0 from whole
+    select provider_id, instance_id, spend_mode, credential_lineage, model, classification, hour_start_ms, attempts, unmeasured_attempts, partial_attempts, cache_read_unreported_attempts, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, reasoning_tokens, estimated_usd, price_unavailable from whole
+    union all select provider_id, instance_id, spend_mode, credential_lineage, model, classification, hour_start_ms, 0, 0, 0, 0, 0, 0, 0, 0, 0, estimated_usd_compensation, 0 from whole
     union all ${RAW_LEDGER_PART} and occurred_at_ms >= $start and occurred_at_ms < $wholeStart
     union all ${RAW_LEDGER_PART} and occurred_at_ms >= $wholeEnd and occurred_at_ms < $end
   )
-  select attribution_kind, provider_id, instance_id, spend_mode, credential_lineage, model, classification, sum(attempts) attempts, sum(unmeasured_attempts) unmeasured_attempts, sum(partial_attempts) partial_attempts, sum(cache_read_unreported_attempts) cache_read_unreported_attempts, sum(input_tokens) input_tokens, sum(output_tokens) output_tokens, sum(cache_read_tokens) cache_read_tokens, sum(cache_write_tokens) cache_write_tokens, sum(reasoning_tokens) reasoning_tokens, sum(estimated_usd) estimated_usd, max(price_unavailable) price_unavailable${hourSelect}
-  from parts group by attribution_kind, provider_id, instance_id, spend_mode, credential_lineage, model, classification${hourSelect}
-  order by attribution_kind, provider_id, instance_id, credential_lineage, model, classification, spend_mode${hourSelect}`).all({ $profile: profileId, $start: bounds.startMs, $end: bounds.endMs, $wholeStart: whole.startMs, $wholeEnd: whole.endMs });
+  select provider_id, instance_id, spend_mode, credential_lineage, model, classification, sum(attempts) attempts, sum(unmeasured_attempts) unmeasured_attempts, sum(partial_attempts) partial_attempts, sum(cache_read_unreported_attempts) cache_read_unreported_attempts, sum(input_tokens) input_tokens, sum(output_tokens) output_tokens, sum(cache_read_tokens) cache_read_tokens, sum(cache_write_tokens) cache_write_tokens, sum(reasoning_tokens) reasoning_tokens, sum(estimated_usd) estimated_usd, max(price_unavailable) price_unavailable${hourSelect}
+  from parts group by provider_id, instance_id, spend_mode, credential_lineage, model, classification${hourSelect}
+  order by provider_id, instance_id, credential_lineage, model, classification, spend_mode${hourSelect}`).all({ $profile: profileId, $start: bounds.startMs, $end: bounds.endMs, $wholeStart: whole.startMs, $wholeEnd: whole.endMs });
 }
 
 /** Moves the content of a database whose protocol is older than this build reads to a file beside it, and leaves

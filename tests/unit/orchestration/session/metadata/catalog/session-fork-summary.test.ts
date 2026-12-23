@@ -31,8 +31,8 @@ describe("readForks", () => {
           const existing = ids[change % sessions]
           if (!existing) throw new Error("Missing existing fork target")
           store.append({
-            aggregateId: `session:${existing}`, sessionId: existing, type: "model.usage.recorded", version: 1, actor: "provider", timestamp: change + 2,
-            payload: { requestId: `r${change}`, conversationId: `conv-${existing}`, turn: change + 1, stepId: `step-${change}`, inputTokens: 10, outputTokens: 5, cacheReadInputTokens: 3, cacheCreationInputTokens: 2, reasoningTokens: 1, promptTokens: 15, deltaCostUsd: 0.02 },
+            aggregateId: `session:${existing}`, sessionId: existing, type: "model.usage.recorded", version: 5, actor: "provider", timestamp: change + 2,
+            payload: { requestId: `r${change}`, attemptId: `r${change}`, identity: { providerSessionKey: `conv-${existing}` }, turn: change + 1, coverage: "complete", inputTokens: 10, outputTokens: 5, cacheReadInputTokens: 3, cacheCreationInputTokens: 2, reasoningTokens: 1, promptTokens: 15 },
           })
           take()
           let indexedEntries = 0

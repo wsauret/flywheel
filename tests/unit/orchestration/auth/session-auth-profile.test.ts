@@ -178,14 +178,21 @@ describe("session auth profile authority", () => {
     expect(store.read({ aggregateId: "session:saved" })).toEqual(before)
   })
 
-  test("captures a legacy session profile once and projects it", async () => {
+  test("captures a legacy session profile at its first admission and keeps it after the default changes", async () => {
     const root = makeTmpDir()
     const store = createSqliteEventStore(resolveEventStoreDbFile(root))
     stores.push(store)
     const metadata = createSessionMetadataStore({ reader: asAsyncEventReadSurface(store), writer: asAsyncEventWriter(store) })
     await metadata.create(minimalSession({ lastUpdated: T1 }), "legacy")
 
-    expect(await metadata.captureAuthProfileIfAbsent("legacy", "default")).toBe(true)
+    const availableProfiles = [{ id: "default", displayName: "Default" }, { id: "work", displayName: "Work" }]
+    for (const currentDefault of ["default", "work"]) {
+      expect(await ensureSessionAuthProfile({
+        manager: metadata, sessionId: "legacy",
+        authProfiles: { inspect: () => auth({ id: currentDefault, persistedId: currentDefault, availableProfiles }) },
+        materialize: async () => { throw new Error("Unexpected retirement") },
+      })).toEqual({ persistedId: "default", effectiveId: "default" })
+    }
     expect(await metadata.captureAuthProfileIfAbsent("legacy", "other")).toBe(false)
     expect((await metadata.readOrThrow("legacy")).authProfileId).toBe("default")
     expect(store.read({ aggregateId: "session:legacy", types: ["session.auth.profile.selected"] })).toHaveLength(1)

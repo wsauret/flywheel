@@ -20,25 +20,25 @@ function fixture() {
     events.push({ aggregateId: `session:${sessionId}`, sessionId, type, version, actor, payload, position, seq: position - 1, id: String(position), timestamp: position })
   }
   function requested(n: number, model = "first", effort?: string, sessionId = "own") {
-    append("model.requested", 5, "flywheel", {
+    append("model.requested", 6, "flywheel", {
       requestId: uuid(n), identity: { providerSessionKey: sessionId }, turn: 1, model,
       accessProvider: "openai", modelFamily: "gpt", interactionProfileId: "default",
       ...(effort === undefined ? {} : { reasoningEffort: effort }),
     }, sessionId)
   }
-  function summary(n: number, generation: GenerationMeasurement, version = 3, sessionId = "own") {
-    append("model.stream.summary.recorded", version, "flywheel", {
-      requestId: uuid(n), ...(version === 1 ? { conversationId: sessionId } : { identity: { providerSessionKey: sessionId } }),
+  function summary(n: number, generation: GenerationMeasurement, sessionId = "own") {
+    append("model.stream.summary.recorded", 3, "flywheel", {
+      requestId: uuid(n), identity: { providerSessionKey: sessionId },
       turn: 1, rawEventCount: 2, countsBySource: {}, countsByKind: {},
       interDelta: { count: 0, meanMs: 0, p50Ms: 0, p90Ms: 0, p99Ms: 0, maxMs: 0, ge1s: 0, ge2s: 0, ge5s: 0, ge10s: 0 },
       watchdog: { thinkingStallCount: 0 }, recovery: { streamRetryCount: 0, reasoningDisabledRetryCount: 0 },
-      bigGapTransitions: [], ...(version === 3 ? { generation } : {}),
+      bigGapTransitions: [], generation,
     }, sessionId)
   }
   function usage(n: number) {
-    append("model.usage.measured", 5, "provider", {
+    append("model.usage.measured", 6, "provider", {
       attemptId: uuid(n), occurredAt: "2025-01-01T00:00:00.000Z", profileId: "profile",
-      attribution: { kind: "unattributed" }, spendMode: "direct_api", credentialLineage: uuid(100), model: "later-setting",
+      attribution: { kind: "candidate", providerId: "provider" }, spendMode: "direct_api", credentialLineage: uuid(100), model: "later-setting", coverage: "complete",
       tokens: { input: 10, output: 20, cacheRead: 0, cacheWrite: 0, reasoning: 0 },
       classification: "real_spend", price: { kind: "unavailable", reason: "No rate" }, currency: "USD", budgetStreamId: "runner",
     })
@@ -58,7 +58,7 @@ test("own statistics pool unequal durations and preserve request effort", () => 
   f.requested(4, "second")
   f.summary(4, measured(5000))
   f.requested(5, "foreign", "medium", "child")
-  f.summary(5, measured(1), 3, "child")
+  f.summary(5, measured(1), "child")
   const first = f.read("own")
   expect(first.models).toMatchObject([
     { model: "first", reasoningEffort: "high", measuredRequests: 1, averageTokensPerSecond: 50 },
@@ -93,36 +93,31 @@ test("settled usage without a summary reports missing coverage once; attribution
   expect((f.read("own")).totals).toMatchObject({ averageTokensPerSecond: 20, measuredRequests: 2, unmeasuredRequests: 0 })
 })
 
-test("historical and zero-duration requests keep measured speed and honest unavailable coverage without backfill", () => {
+test("unmeasured and zero-duration requests keep measured speed and honest unavailable coverage", () => {
   const f = fixture()
+  const unavailable = { kind: "unavailable", reason: "tokenizer-preparation-failed" } as const
   f.requested(1)
   f.summary(1, measured(1000))
-  for (const version of [1, 2]) {
-    f.requested(version + 1)
-    f.summary(version + 1, { kind: "unavailable", reason: "historical" }, version)
-  }
-  f.requested(4)
-  f.summary(4, { kind: "recorded", basis: "O200kBase", outputTokens: 0, durationMs: 0, measuredBlocks: 0, excludedBlocks: 2 })
-  const before = JSON.stringify(f.events)
+  f.requested(2)
+  f.summary(2, unavailable)
+  f.requested(3)
+  f.summary(3, { kind: "recorded", basis: "O200kBase", outputTokens: 0, durationMs: 0, measuredBlocks: 0, excludedBlocks: 2 })
   expect(f.read("own")).toMatchObject({
     coverageComplete: false,
-    totals: { averageTokensPerSecond: 100, measuredRequests: 1, unmeasuredRequests: 3, excludedBlocks: 2 },
+    totals: { averageTokensPerSecond: 100, measuredRequests: 1, unmeasuredRequests: 2, excludedBlocks: 2 },
   })
-  expect(JSON.stringify(f.events)).toBe(before)
-  f.summary(5, { kind: "unavailable", reason: "historical" }, 1, "summary-only")
+  f.summary(4, unavailable, "summary-only")
   expect(f.read("summary-only")).toMatchObject({
     coverageComplete: false, models: [], totals: { averageTokensPerSecond: null, unmeasuredRequests: 1 },
   })
-  f.append("model.usage.measured", 4, "provider", {
-    usageEntryId: "legacy", costUsdDelta: 3, billedCostUsdDelta: 1, inputTokensDelta: 5,
-    outputTokensDelta: 2, cacheReadTokensDelta: 1, cacheCreateTokensDelta: 2, reasoningTokensDelta: 1, budgetStreamId: "runner",
-  }, "legacy")
-  expect(f.read("legacy")).toMatchObject({ coverageComplete: false, totals: { averageTokensPerSecond: null, measuredRequests: 0, unmeasuredRequests: 0 } })
-  // A newer build's usage fact names nothing this build can read: coverage is incomplete and a warning says why.
+  // A usage fact of a retired version or of a newer build names nothing this build can read, so coverage is
+  // incomplete. Only the newer build's fact warns: the deletion of old chats accounts for the other.
   const warn = spyOn(Log.create({ service: "durable-usage" }), "warn").mockImplementation(() => {})
   try {
-    f.append("model.usage.measured", 98, "provider", { attemptId: uuid(9) }, "newer")
-    expect(f.read("newer")).toMatchObject({ coverageComplete: false, totals: { measuredRequests: 0, unmeasuredRequests: 0 } })
+    for (const [sessionId, version] of [["retired", 5], ["newer", 98]] as const) {
+      f.append("model.usage.measured", version, "provider", { attemptId: uuid(9) }, sessionId)
+      expect(f.read(sessionId)).toMatchObject({ coverageComplete: false, totals: { measuredRequests: 0, unmeasuredRequests: 0 } })
+    }
     expect(warn.mock.calls.map(([, fields]) => fields)).toEqual([{ version: 98, sessionId: "newer" }])
   } finally {
     warn.mockRestore()
@@ -136,25 +131,4 @@ test("single-chunk-only and preparation-unavailable requests have no fabricated 
   f.requested(2)
   f.summary(2, { kind: "unavailable", reason: "tokenizer-preparation-failed" })
   expect(f.read("own")).toMatchObject({ coverageComplete: false, totals: { outputTokens: 0, durationMs: 0, averageTokensPerSecond: null, unmeasuredRequests: 2, excludedBlocks: 1 } })
-})
-
-test("a request that a build of 2026-08-31 recorded without its provider session key reads with its attribution", () => {
-  const f = fixture()
-  const identity = { conversationId: "conversation" }
-  f.append("model.requested", 5, "flywheel", {
-    requestId: uuid(1), identity, turn: 1, model: "first", accessProvider: "openai", modelFamily: "gpt",
-    interactionProfileId: "default", reasoningEffort: "medium", cacheRetention: "short", cacheKey: "cache",
-  })
-  f.append("model.stream.summary.recorded", 2, "flywheel", {
-    requestId: uuid(1), identity, turn: 1, rawEventCount: 2, countsBySource: {}, countsByKind: {},
-    interDelta: { count: 0, meanMs: 0, p50Ms: 0, p90Ms: 0, p99Ms: 0, maxMs: 0, ge1s: 0, ge2s: 0, ge5s: 0, ge10s: 0 },
-    watchdog: { thinkingStallCount: 0 }, recovery: { streamRetryCount: 0, reasoningDisabledRetryCount: 0 }, bigGapTransitions: [],
-  })
-  const before = JSON.stringify(f.events)
-
-  expect(f.read("own")).toMatchObject({
-    coverageComplete: false,
-    models: [{ model: "first", reasoningEffort: "medium", unmeasuredRequests: 1 }],
-  })
-  expect(JSON.stringify(f.events)).toBe(before)
 })

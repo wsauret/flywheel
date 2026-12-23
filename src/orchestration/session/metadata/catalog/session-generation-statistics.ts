@@ -1,6 +1,7 @@
 import type { StoredFact } from "../../../../infra/substrate/store/event-store-types.js"
 import type { GenerationStatistics } from "../../../../protocol/session/generation-statistics.js"
-import { canonicalProviderStreamSummary, readProviderRequestAuditFact } from "../../runtime-facts/provider-request-audit-facts.js"
+import { parseProjectionFact } from "../../../../infra/substrate/projection/event-projection.js"
+import { parseProviderRequestAuditFact } from "../../runtime-facts/provider-request-audit-facts.js"
 import type { GenerationMeasurement } from "../../runtime-facts/provider-request-audit-types.js"
 import { settledUsageMeasurement } from "../../runtime-facts/durable-usage.js"
 
@@ -16,7 +17,7 @@ interface Request {
 /** One session's compact request evidence, as `reduceGenerationEvidence` folds it. */
 export interface GenerationEvidence {
   requests: { [requestId: string]: Request }
-  /** A usage fact named no attempt: an older version without an entry, or a version this build does not know. */
+  /** A usage fact has a version that this build does not read, so its attempt is unknown. */
   usageWithoutAttempt: boolean
 }
 
@@ -53,9 +54,9 @@ export function tokensPerSecond(outputTokens: number, durationMs: number): numbe
  *  `model.stream.summary.recorded` fact states. Throws when the fact cannot
  *  be read. */
 export function readStreamSummaryGeneration(event: StoredFact) {
-  const fact = readProviderRequestAuditFact(event)
+  const fact = parseProjectionFact(event, parseProviderRequestAuditFact)
   if (fact.type !== "model.stream.summary.recorded") throw new Error(`${event.type} fact ${event.id} is not a stream summary`)
-  const { requestId, generation } = canonicalProviderStreamSummary(fact)
+  const { requestId, generation } = fact.payload
   return { requestId, generation }
 }
 
@@ -97,7 +98,7 @@ export function reduceGenerationEvidence(state: GenerationEvidence, event: Store
     state.requests[requestId] = { ...state.requests[requestId], generation }
     return state
   }
-  const fact = readProviderRequestAuditFact(event)
+  const fact = parseProjectionFact(event, parseProviderRequestAuditFact)
   if (fact.type === "model.image.requested") state.requests[fact.payload.requestId] = { ...state.requests[fact.payload.requestId], image: true }
   if (fact.type === "model.requested") {
     const { requestId, model, reasoningEffort } = fact.payload

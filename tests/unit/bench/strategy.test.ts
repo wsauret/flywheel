@@ -75,7 +75,7 @@ function usageEvent(model: string, value: number, sequence: number) {
       attemptId: `00000000-0000-4000-8000-${sequence.toString().padStart(12, "0")}`,
       occurredAt: "2026-09-02T00:00:00.000Z",
       profileId: "strategy-profile",
-      attribution: { kind: "unattributed" },
+      attribution: { kind: "candidate", providerId: "provider" },
       spendMode: "direct_api",
       credentialLineage: "10000000-0000-4000-8000-000000000001",
       model,

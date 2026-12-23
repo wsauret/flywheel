@@ -1,10 +1,9 @@
 import { asAsyncEventReadSurface, type EventStoreReadSurface, type StoredFact } from "../../../infra/substrate/store/event-store-types.js"
-import { readProviderRequestAuditFact } from "../../session/runtime-facts/provider-request-audit-facts.js"
+import { parseProjectionFact } from "../../../infra/substrate/projection/event-projection.js"
+import { parseProviderRequestAuditFact } from "../../session/runtime-facts/provider-request-audit-facts.js"
 import { hashAgentPrompt, hashSystemPrompt, hashToolSurface } from "../../session/diagnostics/provider-request-audit-hash.js"
 import {
-  providerRequestIdentityFromPayload,
   providerRequestIdentityKey,
-  type HistoricalProviderRequestAuditTool,
   type ProviderRequestAuditEntry,
   type ProviderRequestAuditTool,
   type ProviderRequestIdentity,
@@ -26,7 +25,7 @@ interface ReconstructedProviderRequestPrompt {
   kind: "reconstructed"
   systemPrompt: string
   messages: unknown[]
-  tools: readonly (ProviderRequestAuditTool | HistoricalProviderRequestAuditTool)[]
+  tools: readonly ProviderRequestAuditTool[]
   computedSha256: string
   /** True when the reconstructed prompt's sha256 equals the stored
    *  `promptSha256`. A recorded chat/worker request whose first-of-turn prompt
@@ -50,7 +49,7 @@ interface UnavailableProviderRequestPrompt {
   /** The recorded identity of the assembled prompt. */
   promptSha256: string
   systemPrompt: string
-  tools: readonly (ProviderRequestAuditTool | HistoricalProviderRequestAuditTool)[]
+  tools: readonly ProviderRequestAuditTool[]
 }
 
 export type ProviderRequestPromptReconstruction =
@@ -107,7 +106,7 @@ export async function reconstructProviderRequestPrompt(
     // reported, never thrown: the audit states what the store holds.
     return { kind: "reconstructed", systemPrompt, messages: [], tools, computedSha256: "", verified: false, unverifiedReason: errorMessage(error) }
   }
-  const toolNames = new Map(tools.flatMap((tool) => "executableId" in tool ? [[tool.executableId, tool.name] as const] : []))
+  const toolNames = new Map(tools.map((tool) => [tool.executableId, tool.name] as const))
   const verify = (history: ConversationMessage[]): ReconstructedProviderRequestPrompt => {
     const canonicalMessages = applyHistoryLowering(lowerToolHistoryById(
       applyContentSubstitutions(history),
@@ -155,7 +154,7 @@ async function foldBranchToLeaf(
 function requestPosition(sessionEvents: readonly StoredFact[], requestId: string): number {
   for (const event of sessionEvents) {
     if (event.type !== "prompt.assembled") continue
-    const fact = readProviderRequestAuditFact(event)
+    const fact = parseProjectionFact(event, parseProviderRequestAuditFact)
     if (fact.type === "prompt.assembled" && fact.payload.requestId === requestId) return event.position
   }
   throw new Error(`provider request ${requestId} has no prompt.assembled fact`)
@@ -172,9 +171,9 @@ function resolveSystemPrompt(
 ): string {
   for (const event of sessionEvents) {
     if (event.type !== "prompt.assembled") continue
-    const fact = readProviderRequestAuditFact(event)
+    const fact = parseProjectionFact(event, parseProviderRequestAuditFact)
     if (fact.type !== "prompt.assembled") continue
-    if (providerRequestIdentityKey(providerRequestIdentityFromPayload(fact.payload)) !== providerRequestIdentityKey(identity)) continue
+    if (providerRequestIdentityKey(fact.payload.identity) !== providerRequestIdentityKey(identity)) continue
     if (fact.payload.systemPromptHash !== systemPromptHash) continue
     if (fact.payload.systemPrompt !== undefined) return fact.payload.systemPrompt
   }

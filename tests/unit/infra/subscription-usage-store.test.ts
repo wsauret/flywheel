@@ -410,7 +410,7 @@ describe("subscription usage authority", () => {
     const { store } = makeStore(now);
     const ledger = new Database(store.dbFile);
     initializeUsageLedger(ledger);
-    ledger.query("insert into usage_ledger (attempt_id, occurred_at_ms, profile_id, attribution_kind, provider_id, instance_id, spend_mode, credential_lineage, model, classification, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, reasoning_tokens, price_available, estimated_usd, entry_json) values ('old-attempt', 0, 'profile', 'unattributed', null, null, 'direct_api', 'credential', 'model', 'real_spend', 0, 0, 0, 0, 0, 0, null, '{}')").run();
+    ledger.query("insert into usage_ledger (attempt_id, occurred_at_ms, profile_id, attribution_kind, provider_id, instance_id, spend_mode, credential_lineage, model, classification, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, reasoning_tokens, price_available, estimated_usd, entry_json) values ('old-attempt', 0, 'profile', 'candidate', 'provider', null, 'direct_api', 'credential', 'model', 'real_spend', 0, 0, 0, 0, 0, 0, null, '{}')").run();
     ledger.close();
     const old = now - 90 * 24 * HOUR_MS - HOUR_MS;
     store.record(report(old, 90));

@@ -97,7 +97,7 @@ describe("runtime session protocol contract", () => {
       f.stored.emit(store.read({ aggregateId: "session:parent", types: ["tool.result.recorded"] }))
       await client.query({ type: "sessionDetailSnapshot", sessionIds: [childId] })
       expect(patches).toHaveLength(count)
-      f.stored.emit([{ id: "tokens", seq: 0, position: 1000, aggregateId: `session:${childId}`, sessionId: childId, actor: "flywheel", timestamp: 2, type: "model.usage.measured", version: 5, payload: {} }])
+      f.stored.emit([{ id: "tokens", seq: 0, position: 1000, aggregateId: `session:${childId}`, sessionId: childId, actor: "flywheel", timestamp: 2, type: "model.usage.measured", version: 6, payload: {} }])
       await client.query({ type: "sessionDetailSnapshot", sessionIds: [childId] })
       expect(patches).toHaveLength(count)
       f.metadata.delete(childId)

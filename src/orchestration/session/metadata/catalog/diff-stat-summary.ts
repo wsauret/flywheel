@@ -12,8 +12,8 @@ export interface DiffStatSummary {
   readonly removed: number
 }
 
-/** A session's diff stat, and the mutation whose historical `file.changed`
- *  `lineStats` the fold counted last. */
+/** A session's diff stat, and the mutation whose `file.changed` `lineStats`
+ *  the fold counted last. */
 export interface DiffStatState {
   readonly stats: DiffStatSummary | null
   readonly lineStatsMutationId: string | null
@@ -31,12 +31,12 @@ export function carriesDiffStats(row: { readonly type: string; readonly version:
  *  column.
  *
  *  Each mutation counts once. The `file.artifact.recorded` v4 evidence of an
- *  applied edit holds its added and removed lines. Writers before 2026-11-16
- *  also set `lineStats` on the `file.changed` of a created file, and sessions
- *  recorded before v4 evidence have only those. A writer records a change and
- *  its v4 artifact together, change first, so the artifact of the mutation
- *  whose `lineStats` the fold counted last is already counted, and such a
- *  session keeps the counts that it showed before. */
+ *  applied edit holds its added and removed lines. Releases through v0.1.3
+ *  also set `lineStats` on the `file.changed` of a created file, which counts
+ *  every line where the evidence counts only the retained ones. A writer
+ *  records a change and its artifact together, change first, so the artifact
+ *  of the mutation whose `lineStats` the fold counted last is already
+ *  counted. */
 export function foldDiffStatEvent(current: DiffStatState, event: StoredFact): DiffStatState {
   if (!carriesDiffStats(event)) return current
   const fact = parseProjectionFact(event, parseFileMutationFact)
@@ -44,7 +44,7 @@ export function foldDiffStatEvent(current: DiffStatState, event: StoredFact): Di
     if (!fact.payload.lineStats) return current
     return {
       stats: add(current.stats, fact.payload.lineStats),
-      lineStatsMutationId: fact.version === 1 ? null : fact.payload.mutationId,
+      lineStatsMutationId: fact.payload.mutationId,
     }
   }
   if (fact.type !== "file.artifact.recorded") return current

@@ -13,14 +13,14 @@ const current: CurrentUsageObservationSet = { ...metadata, accounts: [] }
 const key: MeteredUsageSource = { kind: "metered", sourceId: "lineage-1", providerId: "anthropic", label: "Anthropic", spendMode: "direct_api" }
 
 function group(hourStartMs: number, estimatedUsd: number, classification: "real_spend" | "subscription_equivalent"): UsageHourlySpend["groups"][number] {
-  return { hourStartMs, attributionKind: "unattributed", credentialLineage: "lineage-1", spendMode: "direct_api", model: "claude", classification, attempts: 1, unmeasuredAttempts: 0, partialAttempts: 0, cacheComplete: true, inputTokens: 1, outputTokens: 1, cacheReadTokens: 0, cacheWriteTokens: 0, reasoningTokens: 0, estimatedUsd, priceUnavailable: false }
+  return { hourStartMs, providerId: "anthropic", credentialLineage: "lineage-1", spendMode: "direct_api", model: "claude", classification, attempts: 1, unmeasuredAttempts: 0, partialAttempts: 0, cacheComplete: true, inputTokens: 1, outputTokens: 1, cacheReadTokens: 0, cacheWriteTokens: 0, reasoningTokens: 0, estimatedUsd, priceUnavailable: false }
 }
 
 describe("projectUsageHistory", () => {
   test("keeps hourly billed and covered spend separate for a key and a metered account", () => {
     const sourceId = subscriptionSpendAccountCorrelationId("p", "claude", "uuid-enterprise")
     const account: MeteredUsageSource = { kind: "metered", sourceId, providerId: "claude", label: "Anthropic Sub", spendMode: "direct_api", identity: "enterprise@example.com" }
-    const attributed = { ...group(HOUR, 2, "real_spend"), attributionKind: "candidate" as const, providerId: "claude", instanceId: "uuid-enterprise", credentialLineage: "uuid-enterprise" }
+    const attributed = { ...group(HOUR, 2, "real_spend"), providerId: "claude", instanceId: "uuid-enterprise", credentialLineage: "uuid-enterprise" }
     const hourly: UsageHourlySpend = { start: "", end: "", groups: [
       group(HOUR, 0.25, "real_spend"), attributed, group(HOUR, 0.5, "real_spend"), group(2 * HOUR, 1, "subscription_equivalent"),
     ] }

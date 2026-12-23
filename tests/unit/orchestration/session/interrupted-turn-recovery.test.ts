@@ -51,12 +51,12 @@ async function reopenContextStore(): Promise<ConversationTree> {
   return reopened;
 }
 
-function recordSessionFact(type: string, payload: { readonly [key: string]: unknown }): void {
+function recordSessionFact(type: string, payload: { readonly [key: string]: unknown }, version = 1): void {
   ctx.store.append({
     aggregateId: `session:${ctx.sessionId}`,
     sessionId: ctx.sessionId,
     type,
-    version: type === "tool.result.recorded" ? 3 : 1,
+    version,
     timestamp: Date.now(),
     actor: "flywheel",
     payload,
@@ -72,7 +72,7 @@ function recordRequest(conversationId = ctx.conversationId): string {
     aggregateId: `session:${ctx.sessionId}`,
     sessionId: ctx.sessionId,
     type: "model.requested",
-    version: 5,
+    version: 6,
     timestamp: Date.now(),
     actor: "flywheel",
     payload: {
@@ -93,11 +93,11 @@ function recordToolCall(toolName: string, toolUseId: string, modelRequestId = re
 }
 
 function recordToolResult(toolUseId: string): void {
-  recordSessionFact("tool.result.recorded", { toolUseId, outcome: "ok" });
+  recordSessionFact("tool.result.recorded", { toolUseId, outcome: "ok" }, 3);
 }
 
 function recordFileChange(displayPath: string, toolUseId: string): void {
-  recordSessionFact("file.changed", { path: `/abs/${displayPath}`, displayPath, changeKind: "modified", before: null, after: null, toolUseId });
+  recordSessionFact("file.changed", { mutationId: `mutation-${toolUseId}-${displayPath}`, operationId: toolUseId, origin: { kind: "tool_call", toolUseId }, path: `/abs/${displayPath}`, displayPath, changeKind: "modified", before: null, after: null, beforeAccess: null, afterAccess: null }, 4);
 }
 
 describe("a turn a dead process left unfinished", () => {
@@ -169,7 +169,7 @@ describe("a turn a dead process left unfinished", () => {
     await writer.flushSavePoint(new Set(["t1", "t2"]));
     recordSessionFact("tool.input.completed", { toolUseId: "t1#1", toolName: "edit_file", modelRequestId: requestId, parentToolUseId: "t1", input: {} });
     recordFileChange("src/parser.ts", "t1#1");
-    recordSessionFact("tool.result.recorded", { toolUseId: "t1#1", parentToolUseId: "t1", outcome: "ok" });
+    recordSessionFact("tool.result.recorded", { toolUseId: "t1#1", parentToolUseId: "t1", outcome: "ok" }, 3);
     recordToolResult("t1");
     recordToolResult("t2");
     await writer.enqueueMessage(toolResultMessage("t1", "edited"));
@@ -196,7 +196,7 @@ describe("a turn a dead process left unfinished", () => {
     };
     const first = submit("parent", 1);
     recordFileChange("first.ts", first);
-    recordSessionFact("tool.result.recorded", { toolUseId: first, parentToolUseId: "parent", modelRequestId: request, outcome: "ok" });
+    recordSessionFact("tool.result.recorded", { toolUseId: first, parentToolUseId: "parent", modelRequestId: request, outcome: "ok" }, 3);
     await writer.enqueueMessage({ kind: "assistant", content: [{ type: "tool_use", id: "parent", name: "code", input: {} }] });
     await writer.flushSavePoint(new Set(["parent"]));
     submit("sibling", 1, recordRequest("another-step"));

@@ -1,9 +1,10 @@
 import { parseProjectionFact } from "../../../infra/substrate/projection/event-projection.js";
 import type { StoredFact } from "../../../infra/substrate/store/event-store-types.js";
+import { isRetiredFactVersion } from "../../../infra/substrate/store/fact-retention-registry.js";
 import type { UsageEntry } from "../../../infra/providers/llm/usage/usage-entry.js";
 import { Log } from "../../../infra/diagnostics/log.js";
 import { parseSessionRuntimeFact } from "../../../infra/substrate/runtime-facts/runtime-fact-parser.js";
-import { currentUsageMeasurement, SESSION_RUNTIME_FACT_DEFINITIONS, type UsageMeasurement } from "../../../infra/substrate/runtime-facts/runtime-fact-types.js";
+import { SESSION_RUNTIME_FACT_DEFINITIONS, type UsageMeasurement } from "../../../infra/substrate/runtime-facts/runtime-fact-types.js";
 
 const log = Log.create({ service: "durable-usage" });
 
@@ -12,21 +13,19 @@ const KNOWN_USAGE_MEASURED_VERSIONS: ReadonlySet<number> = new Set(
 );
 const warnedUnknownVersions = new Set<number>();
 
-/** Reads one `model.usage.measured` fact as the settled measurement of one attempt. Version 5 entries predate
- *  coverage and read as complete. Versions 4 and earlier carry no entry and return undefined. A version that this
- *  build does not know, which a newer build wrote, also returns undefined, with one warning per version for each
- *  process. Invalid facts of a known version throw. */
+/** Reads one `model.usage.measured` fact as the settled measurement of one attempt. A version that this build does
+ *  not know returns undefined. One that a newer build wrote gives one warning per version for each process; a retired
+ *  one gives none, because the deletion of old chats accounts for it. Invalid facts of a known version throw. */
 export function settledUsageMeasurement(event: StoredFact): UsageMeasurement | undefined {
   if (!KNOWN_USAGE_MEASURED_VERSIONS.has(event.version)) {
-    if (!warnedUnknownVersions.has(event.version)) {
+    if (!isRetiredFactVersion(event.type, event.version) && !warnedUnknownVersions.has(event.version)) {
       warnedUnknownVersions.add(event.version);
       log.warn("usage fact version is unknown to this build; its usage is not counted", { version: event.version, sessionId: event.sessionId });
     }
     return undefined;
   }
   const fact = parseProjectionFact(event, parseSessionRuntimeFact);
-  if (fact.type !== "model.usage.measured" || (fact.version !== 5 && fact.version !== 6)) return undefined;
-  return currentUsageMeasurement(fact);
+  return fact.type === "model.usage.measured" ? fact.payload : undefined;
 }
 
 /** Returns canonical committed UsageEntry records in fact order, read through `settledUsageMeasurement`. */

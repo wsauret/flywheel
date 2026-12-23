@@ -32,6 +32,7 @@ function entry(overrides: {
       promptKind: "chat",
       messageCount: overrides.messageCount ?? overrides.turn,
       estimatedContextTokens: overrides.promptTokens,
+      attemptStaticTokens: 10,
       contextWindow: 200_000,
       promptSha256: `prompt-sha-${overrides.requestId}`,
       systemPromptHash: overrides.systemPromptHash ?? "sys-hash-stable",
@@ -55,7 +56,7 @@ function entry(overrides: {
       cacheCreationInputTokens: overrides.promptTokens - overrides.cacheReadInputTokens,
       reasoningTokens: 0,
       promptTokens: overrides.promptTokens,
-      deltaCostUsd: 0.01,
+      attemptId: overrides.requestId,
     },
   }
 }

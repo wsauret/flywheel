@@ -50,10 +50,11 @@ export function storedEvents() {
 export function fileChanged(sessionId: string): StoredFact {
   return {
     id: "file-change", position: 1, seq: 0, timestamp: 1, actor: "flywheel",
-    aggregateId: `session:${sessionId}`, sessionId, type: "file.changed", version: 2,
+    aggregateId: `session:${sessionId}`, sessionId, type: "file.changed", version: 4,
     payload: {
       mutationId: "mutation-1", path: "/workspace/file.ts", displayPath: "file.ts",
-      changeKind: "modified", before: null, after: null, toolUseId: "tool-1",
+      changeKind: "modified", before: null, after: null, beforeAccess: null, afterAccess: null,
+      operationId: "tool-1", origin: { kind: "tool_call", toolUseId: "tool-1" },
       lineStats: { added: 1, modified: 2, removed: 3 },
     },
   }

@@ -36,11 +36,11 @@ function fixture() {
     return String(position)
   }
   function usage(sessionId: string, n: number, classification: "real_spend" | "subscription_equivalent" = "real_spend", price: UsageEntry["price"] = { kind: "priced", estimatedUsd: n, rateCard: {}, provenance: "test" }) {
-    append(sessionId, "model.usage.measured", 5, "provider", {
+    append(sessionId, "model.usage.measured", 6, "provider", {
       attemptId: uuid(n), occurredAt: "2025-01-01T00:00:00.000Z", profileId: "profile",
-      attribution: classification === "real_spend" ? { kind: "unattributed" } : { kind: "candidate", providerId: "provider", instanceId: "account" },
+      attribution: classification === "real_spend" ? { kind: "candidate", providerId: "provider" } : { kind: "candidate", providerId: "provider", instanceId: "account" },
       spendMode: classification === "real_spend" ? "direct_api" : "included",
-      credentialLineage: uuid(100), model: n === 3 ? "second" : "first",
+      credentialLineage: uuid(100), model: n === 3 ? "second" : "first", coverage: "complete",
       tokens: { input: n, output: 2, cacheRead: 3, cacheWrite: 4, reasoning: 1 },
       classification, price, currency: "USD", budgetStreamId: "runner",
     })
@@ -50,7 +50,7 @@ function fixture() {
     append(sessionId, "tool.result.recorded", 2, "flywheel", { toolUseId: `call-${n}`, outcome, contentPreview: "recorded output" })
   }
   function generation(sessionId: string, n: number, model: string, reasoningEffort: string | undefined, durationMs: number) {
-    append(sessionId, "model.requested", 5, "flywheel", {
+    append(sessionId, "model.requested", 6, "flywheel", {
       requestId: uuid(n), identity: { providerSessionKey: sessionId }, turn: 1,
       model, accessProvider: "openai", modelFamily: "gpt", interactionProfileId: "default",
       ...(reasoningEffort === undefined ? {} : { reasoningEffort }),
@@ -108,11 +108,11 @@ describe("session statistics", () => {
     expect((await f.stats("root")).tools[0]).toMatchObject({ name: "workflow", calls: 1, errors: 0 })
   })
 
-  test("counts unmeasured and partial requests beside v5 and v6 entries and adds only reported tokens", async () => {
+  test("counts unmeasured and partial requests beside a complete one and adds only reported tokens", async () => {
     const f = fixture()
     f.usage("root", 1)
     const attempt = {
-      occurredAt: "2025-01-01T00:00:00.000Z", profileId: "profile", attribution: { kind: "unattributed" }, spendMode: "direct_api",
+      occurredAt: "2025-01-01T00:00:00.000Z", profileId: "profile", attribution: { kind: "candidate", providerId: "provider" }, spendMode: "direct_api",
       credentialLineage: uuid(90), model: "first", classification: "real_spend", budgetStreamId: "runner",
     }
     f.append("root", "model.usage.measured", 6, "provider", { ...attempt, attemptId: uuid(2), coverage: "unmeasured" })
@@ -125,41 +125,20 @@ describe("session statistics", () => {
     expect(stats.totals.tokens.input).toBe(8)
   })
 
-  test("labels cumulative historical usage without an exact cache breakdown", async () => {
-    const f = fixture()
-    f.append("old", "model.usage.measured", 3, "provider", {
-      totalCostUsd: 2, billedCostUsd: 1, inputTokens: 50, outputTokens: 10,
-      cacheReadTokens: 0, cacheCreateTokens: 0, reasoningTokens: 0,
-    })
-    expect(await f.stats("old")).toMatchObject({
-      partial: true, totals: { cacheComplete: false, tokens: { input: 50, output: 10 }, estimatedBilledUsd: 1 },
-    })
-  })
-
-  test.each(["terminal", "process restart"] as const)("matches summary totals for historical subagent usage: %s", async (scenario) => {
+  test.each(["one reading", "process restart"] as const)("matches summary totals for a subagent that recorded only cumulative turn totals: %s", async (scenario) => {
     const f = fixture()
     f.child("child", "root")
-    if (scenario === "terminal") {
-      f.append("child", "model.turn.completed", 1, "provider", {
-        isError: false, totalCostUsd: 5, billedCostUsd: 5, usage: { input_tokens: 50, output_tokens: 5 },
-      })
-    } else {
-      const payload = {
-        totalCostUsd: 3, billedCostUsd: 3, inputTokens: 30, outputTokens: 3,
-        cacheReadTokens: 0, cacheCreateTokens: 0, reasoningTokens: 0,
-      }
-      f.append("child", "model.usage.measured", 3, "provider", payload)
-      f.append("child", "budget.process.started", 1, "flywheel", {})
-      f.append("child", "model.usage.measured", 3, "provider", payload)
-    }
+    const turn = () => f.append("child", "model.turn.completed", 1, "provider", {
+      isError: false, totalCostUsd: 3, billedCostUsd: 3, usage: { input_tokens: 30, output_tokens: 3 },
+    })
+    turn()
+    if (scenario === "process restart") f.append("child", "budget.process.started", 1, "flywheel", {})
+    turn()
     const summary = await readyBudget(dbFile(), f.events, "root")
     const stats = await f.stats("root")
     assert.ok(summary?.budget)
     expect(summary?.errors).toEqual({})
-    expect(summary?.budget).toMatchObject({
-      totalCost: scenario === "terminal" ? 5 : 6,
-      totalTokens: scenario === "terminal" ? 55 : 66,
-    })
+    expect(summary?.budget).toMatchObject(scenario === "one reading" ? { totalCost: 3, totalTokens: 33 } : { totalCost: 6, totalTokens: 66 })
     expect(stats.totals.estimatedBilledUsd + stats.totals.includedValueUsd).toBe(summary.budget.totalCost)
     expect(stats.totals.tokens.total).toBe(summary.budget.totalTokens)
     expect(stats).toMatchObject({ partial: true, totals: { cacheComplete: false }, descendantCount: 1, models: [] })
@@ -306,19 +285,9 @@ describe("session statistics", () => {
     expect(few.map(([, facts]) => facts)).toEqual([0, 1, 4])
   })
 
-  test("returns zero for an empty session and flags historical details as partial", async () => {
+  test("returns zero for an empty session", async () => {
     const f = fixture()
     f.append("empty", "budget.process.started", 1, "flywheel", {})
     expect(await f.stats("empty")).toMatchObject({ partial: false, descendantCount: 0, totals: { attempts: 0 }, tools: [] })
-    f.append("empty", "model.usage.measured", 4, "provider", {
-      usageEntryId: "historical", costUsdDelta: 3, billedCostUsdDelta: 1,
-      inputTokensDelta: 5, outputTokensDelta: 2, cacheReadTokensDelta: 1, cacheCreateTokensDelta: 2,
-      reasoningTokensDelta: 1, budgetStreamId: "runner",
-    })
-    const historical = await f.stats("empty")
-    expect(historical).toMatchObject({ partial: true, totals: { attempts: 1, estimatedBilledUsd: 1, includedValueUsd: 2 }, models: [] })
-    expect(historical.generation).toMatchObject({
-      coverageComplete: false, totals: { averageTokensPerSecond: null, measuredRequests: 0, unmeasuredRequests: 0 },
-    })
   })
 })

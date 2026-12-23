@@ -33,7 +33,7 @@ export function campaignToolExclusionEvidence(jsonl: string, evidence: Execution
       const surface = entries.get(request.requestId)?.toolSurface;
       if (!surface) throw new Error(`Tool surface evidence is unavailable for ${session.sessionId}/${request.requestId}`);
       const tools = surface.tools.map(tool => {
-        const owner = "registrationId" in tool ? registry.get(tool.registrationId)?.tool : undefined;
+        const owner = registry.get(tool.registrationId)?.tool;
         if (owner === undefined) throw new Error(`Tool registration evidence is unavailable for ${session.sessionId}/${request.requestId}/${tool.name}`);
         return owner;
       });

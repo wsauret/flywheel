@@ -138,18 +138,7 @@ describe("durable file access evidence", () => {
     expect(() => parseFileMutationFact({ ...fact, payload: { ...fact.payload, afterAccess: { kind: "win32", daclBase64: "", extra: true } } })).toThrow()
   })
 
-  it("keeps historical fact shapes unchanged without inventing access", () => {
-    const content = { path: "/file", displayPath: "file", changeKind: "created", before: null, after: { bytes: 1, sha256: "a".repeat(64), preview: "a" } }
-    const payloads = [
-      { ...content, toolUseId: "tool" },
-      { ...content, mutationId: "mutation", toolUseId: "tool" },
-    ]
-    for (const [index, payload] of payloads.entries()) {
-      const input = { type: "file.changed", version: index + 1, actor: "flywheel", payload }
-      expect<unknown>(parseFileMutationFact(input)).toEqual(input)
-      expect(parseFileMutationFact(input).payload).not.toHaveProperty("beforeAccess")
-      expect(() => parseFileMutationFact({ ...input, payload: { ...payload, beforeAccess: null, afterAccess: { kind: "posix", mode: 0o644 } } })).toThrow()
-    }
+  it("keeps a recorded mode that this build would not write", () => {
     expect(parseFileAccessProof({ kind: "posix", mode: 1e20, oldExtra: true })).toEqual({ kind: "posix", mode: 1e20 })
   })
 })

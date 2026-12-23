@@ -16,7 +16,7 @@ import {
   recordProviderStreamEvent,
   recordProviderStreamStarted,
 } from "../../../../src/orchestration/session/diagnostics/provider-request-audit-recorder"
-import { parseProviderRequestAuditFact, type ProviderRequestAuditFact } from "../../../../src/orchestration/session/runtime-facts/provider-request-audit-facts"
+import type { ProviderRequestAuditFact } from "../../../../src/orchestration/session/runtime-facts/provider-request-audit-facts"
 import { hashSystemPrompt, hashToolSurface } from "../../../../src/orchestration/session/diagnostics/provider-request-audit-hash"
 import { createProviderRequestAuditWriter } from "../../../../src/orchestration/agent-runtime/llm/provider-request-audit"
 import { auditTool, providerRequestFacts } from "./_provider-request-audit-fixtures"
@@ -322,20 +322,12 @@ test("records exact candidate attribution for bundled and static catalogs", asyn
   }
 });
 
-test("parses historical model.requested versions one through three", () => {
-  const base = { requestId: "req-old", conversationId: "conv-old", turn: 1, model: "model", accessProvider: "openai_api", modelFamily: "openai" };
-  expect(parseProviderRequestAuditFact({ type: "model.requested", version: 1, actor: "flywheel", payload: base }).version).toBe(1);
-  expect(parseProviderRequestAuditFact({ type: "model.requested", version: 2, actor: "flywheel", payload: { ...base, interactionProfileId: "default" } }).version).toBe(2);
-  expect(parseProviderRequestAuditFact({ type: "model.requested", version: 3, actor: "flywheel", payload: { ...base, interactionProfileId: "default" } }).version).toBe(3);
-});
-
-test("records a response with what a transport added as version 3, and still parses a version 2 response, which predates it", async () => {
+test("records a response with what a transport added", async () => {
   const response = { requestId: "req-old", identity: { providerSessionKey: "p", conversationId: "conv-old" }, turn: 1, outcome: "ok", durationMs: 1 } as const;
   const transportContext = { identity: "claude-engine", additions: [{ part: "header", kind: "anthropic-beta", value: "oauth-2025-04-20" }], hiddenRequests: [], notRecorded: [] } as const;
   const written: ProviderRequestAuditFact[] = [];
   await recordProviderResponse({ observe: (fact) => { written.push(fact); } }, { ...response, transportContext });
   expect(written).toEqual([expect.objectContaining({ type: "model.response_received", version: 3, payload: expect.objectContaining({ transportContext }) })]);
-  expect(parseProviderRequestAuditFact({ type: "model.response_received", version: 2, actor: "provider", payload: response }).version).toBe(2);
 });
 
 })

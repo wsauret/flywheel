@@ -8,7 +8,6 @@ import { sumUsageTokens, type UsageModelSummary, type UsageSessionStats, type Us
 import { BUDGET_FACT_TYPES, initialBudgetProjectionState, reduceBudgetEvent } from "../../session/runtime-facts/budget-projection.js"
 import { heldSessionLineage, sessionSubtree, type SessionLineage } from "../../session/metadata/catalog/session-subtree.js"
 import { parseSessionRuntimeFact } from "../../session/runtime-facts/session-runtime-event-types.js"
-import { currentUsageMeasurement } from "../../../infra/substrate/runtime-facts/runtime-fact-types.js"
 import { recordToolCallOutcome, TOOL_EXECUTION_FACT_TYPES, type ToolCallOutcome } from "../../session/runtime-facts/tool-execution-projection.js"
 import { GENERATION_EVIDENCE_FACT_TYPES, generationStatistics, initialGenerationEvidence, mergeGenerationStatistics, reduceGenerationEvidence, type GenerationEvidence } from "../../session/metadata/catalog/session-generation-statistics.js"
 
@@ -43,40 +42,24 @@ function reduceLeaf(initial: Leaf, event: StoredFact): Leaf {
   const budget = reduceBudgetEvent(previous, event)
   const state = { ...initial, budget }
   if (fact.type === "model.usage.measured") {
-    if (fact.version === 5 || fact.version === 6) {
-      const entry = currentUsageMeasurement(fact)
-      if (state.attemptIds[entry.attemptId]) return state
-      const contribution: UsageStatsSummary = entry.coverage === "unmeasured"
-        ? { ...zeroSummary(), unmeasuredAttempts: 1 }
-        : {
-            attempts: 1, unmeasuredAttempts: 0, partialAttempts: entry.coverage === "partial" ? 1 : 0, cacheComplete: entry.tokens.cacheRead !== null,
-            tokens: { ...entry.tokens, cacheRead: entry.tokens.cacheRead ?? 0, total: entry.tokens.input + entry.tokens.output },
-            estimatedBilledUsd: entry.classification === "real_spend" && entry.price.kind === "priced" ? entry.price.estimatedUsd : 0,
-            includedValueUsd: entry.classification === "subscription_equivalent" && entry.price.kind === "priced" ? entry.price.estimatedUsd : 0,
-            priceUnavailable: entry.price.kind === "unavailable",
-          }
-      return {
-        ...state, summary: addSummary(state.summary, contribution),
-        models: { ...state.models, [entry.model]: addSummary(state.models[entry.model] ?? zeroSummary(), contribution) },
-        attemptIds: { ...state.attemptIds, [entry.attemptId]: true },
-      }
-    }
-    if (fact.version === 4) {
-      const entry = fact.payload
-      if (state.attemptIds[entry.usageEntryId]) return state
-      const tokens = { input: entry.inputTokensDelta, output: entry.outputTokensDelta, cacheRead: entry.cacheReadTokensDelta, cacheWrite: entry.cacheCreateTokensDelta, reasoning: entry.reasoningTokensDelta, total: entry.inputTokensDelta + entry.outputTokensDelta }
-      return {
-        ...state, partial: true,
-        summary: addSummary(state.summary, {
-          attempts: 1, unmeasuredAttempts: 0, partialAttempts: 0, cacheComplete: true, tokens, estimatedBilledUsd: entry.billedCostUsdDelta ?? 0,
-          includedValueUsd: entry.costUsdDelta === null ? 0 : entry.costUsdDelta - (entry.billedCostUsdDelta ?? 0),
-          priceUnavailable: entry.costUsdDelta === null,
-        }),
-        attemptIds: { ...state.attemptIds, [entry.usageEntryId]: true },
-      }
+    const entry = fact.payload
+    if (state.attemptIds[entry.attemptId]) return state
+    const contribution: UsageStatsSummary = entry.coverage === "unmeasured"
+      ? { ...zeroSummary(), unmeasuredAttempts: 1 }
+      : {
+          attempts: 1, unmeasuredAttempts: 0, partialAttempts: entry.coverage === "partial" ? 1 : 0, cacheComplete: entry.tokens.cacheRead !== null,
+          tokens: { ...entry.tokens, cacheRead: entry.tokens.cacheRead ?? 0, total: entry.tokens.input + entry.tokens.output },
+          estimatedBilledUsd: entry.classification === "real_spend" && entry.price.kind === "priced" ? entry.price.estimatedUsd : 0,
+          includedValueUsd: entry.classification === "subscription_equivalent" && entry.price.kind === "priced" ? entry.price.estimatedUsd : 0,
+          priceUnavailable: entry.price.kind === "unavailable",
+        }
+    return {
+      ...state, summary: addSummary(state.summary, contribution),
+      models: { ...state.models, [entry.model]: addSummary(state.models[entry.model] ?? zeroSummary(), contribution) },
+      attemptIds: { ...state.attemptIds, [entry.attemptId]: true },
     }
   }
-  if (fact.type !== "model.usage.measured" && fact.type !== "model.turn.completed") return state
+  if (fact.type !== "model.turn.completed") return state
   const tokens = {
     input: budget.totalInputTokens - previous.totalInputTokens,
     output: budget.totalOutputTokens - previous.totalOutputTokens,
@@ -85,7 +68,7 @@ function reduceLeaf(initial: Leaf, event: StoredFact): Leaf {
   }
   const billed = budget.totalBilledCost - previous.totalBilledCost
   const included = budget.totalCost - previous.totalCost - billed
-  if (fact.type === "model.turn.completed" && tokens.input === 0 && tokens.output === 0 && billed === 0 && included === 0) return state
+  if (tokens.input === 0 && tokens.output === 0 && billed === 0 && included === 0) return state
   return {
     ...state, partial: true,
     summary: addSummary(state.summary, {
@@ -180,8 +163,8 @@ function summarize(sessionId: string, members: readonly Member[]): Omit<UsageSes
   }
 }
 
-/** Reads committed session facts only when queried. Historical usage without
- *  a model or exact attempt identity marks the result partial.
+/** Reads committed session facts only when queried. A turn total without
+ *  a committed attempt marks the result partial.
  *
  *  The stats surfaces poll every few seconds, and a chat can have hundreds of
  *  descendants, so a poll may not cost a read per descendant: holding one

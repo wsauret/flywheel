@@ -462,7 +462,7 @@ test("direct held-input commit recovers finalized results and interruption befor
     // The step's own request makes the call, which is what makes it this
     // conversation's work among the session's facts.
     store.append({
-      aggregateId: `session:${sessionId}`, sessionId, type: "model.requested", version: 5, actor: "flywheel", timestamp: Date.now(),
+      aggregateId: `session:${sessionId}`, sessionId, type: "model.requested", version: 6, actor: "flywheel", timestamp: Date.now(),
       payload: {
         requestId: "request-one", identity: { providerSessionKey: conversationId, conversationId }, turn: 1,
         model: "test-model", accessProvider: "openai_api", modelFamily: "openai", interactionProfileId: "default",

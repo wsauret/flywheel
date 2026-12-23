@@ -329,9 +329,11 @@ const FACT_FAMILY_GROUPS: readonly FactFamilyGroup[] = [
 /** The retired versions of each fact family. When a project opens, a chat
  *  that holds a row in one of them is deleted with its subagents and
  *  workflows, before any reader runs (ARCH-SUBSTRATE-052), so no reader has to
- *  know the version. A change that removes the reader of a version, and does
- *  not convert its rows at that open (ARCH-SUBSTRATE-051), adds the version
- *  here in the same unit. The list only grows: a store of any age can still
+ *  know the version. A change that removes the reader of a version adds the
+ *  version here in the same unit, unless it converts the rows at that open
+ *  (ARCH-SUBSTRATE-051) or every chat that can hold the version also holds a
+ *  listed one. Each added family makes the first open of a large store read
+ *  all its rows. The list only grows: a store of any age can still
  *  open. */
 const RETIRED_FACT_VERSIONS = {
   // Every chat that a release before v0.1.0 (2026-10-20) created.

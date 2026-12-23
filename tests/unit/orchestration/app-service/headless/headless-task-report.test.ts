@@ -10,36 +10,19 @@ import { makeWorkflowDeps } from "./_headless-run-fixtures.js";
 const directory = temporaryDirectories();
 const launcher = { spawnOwned: async () => { throw new Error("unused"); }, adoptOwned: async () => { throw new Error("unused"); }, open() { return this; }, close: async () => ({ settled: true as const }) };
 
-function usageFact(requestId: string, turn: number, tokens: { input: number; output: number; cacheRead: number; reasoning: number; cost: number }): ProviderRequestAuditFact {
-  return {
-    type: "model.usage.recorded",
-    version: 1,
-    actor: "provider",
-    payload: {
-      requestId,
-      conversationId: "conversation-1",
-      turn,
-      inputTokens: tokens.input,
-      outputTokens: tokens.output,
-      cacheReadInputTokens: tokens.cacheRead,
-      cacheCreationInputTokens: 0,
-      reasoningTokens: tokens.reasoning,
-      promptTokens: tokens.input + tokens.cacheRead,
-      deltaCostUsd: tokens.cost,
-    },
-  };
-}
+const identity = { providerSessionKey: "provider-1", conversationId: "conversation-1" };
 
-function currentUsageFact(requestId: string, attemptId: string, turn: number, tokens: { input: number; output: number; cacheRead: number; reasoning: number }): ProviderRequestAuditFact {
+function usageFact(requestId: string, attemptId: string, turn: number, tokens: { input: number; output: number; cacheRead: number; reasoning: number }): ProviderRequestAuditFact {
   return {
     type: "model.usage.recorded",
-    version: 3,
+    version: 5,
     actor: "provider",
     payload: {
       requestId,
       attemptId,
-      identity: { providerSessionKey: "provider-1", conversationId: "conversation-1" },
+      identity,
       turn,
+      coverage: "complete",
       inputTokens: tokens.input,
       outputTokens: tokens.output,
       cacheReadInputTokens: tokens.cacheRead,
@@ -53,14 +36,14 @@ function currentUsageFact(requestId: string, attemptId: string, turn: number, to
 function surfaceFact(requestId: string, turn: number, hash: string, names: readonly string[]): ProviderRequestAuditFact {
   return {
     type: "tool_surface.selected",
-    version: 3,
+    version: 5,
     actor: "flywheel",
     payload: {
       requestId,
-      conversationId: "conversation-1",
+      identity,
       turn,
       toolSurfaceHash: hash,
-      tools: names.map((name) => ({ name, registrationId: `${name}.native`, executableId: name, description: `${name} tool`, input_schema: {} })),
+      tools: names.map((name) => ({ name, registrationId: `${name}.native`, executableId: name, kind: "function", inputFormatSha256: "f".repeat(64), description: `${name} tool`, input_schema: {} })),
       omittedTools: [],
     },
   };
@@ -71,7 +54,7 @@ function dispatchedFact(requestId: string, turn: number): ProviderRequestAuditFa
     type: "model.request.dispatched",
     version: 2,
     actor: "provider",
-    payload: { requestId, identity: { providerSessionKey: "provider-1", conversationId: "conversation-1" }, turn },
+    payload: { requestId, identity, turn },
   };
 }
 
@@ -108,14 +91,16 @@ async function runReporting(audit: readonly ProviderRequestAuditFact[], committe
 }
 
 describe("headless run tally", () => {
-  test("rounds the two-turn total and counts current tokens and committed cost only once", async () => {
-    const committed = committedUsage("attempt-current-7", 0.2, { input: 40, output: 10, cacheRead: 20, reasoning: 2 });
+  test("rounds the two-turn total and counts each attempt's tokens and committed cost only once", async () => {
+    const first = { input: 100, output: 25, cacheRead: 50, reasoning: 5 };
+    const second = { input: 40, output: 10, cacheRead: 20, reasoning: 2 };
+    const committed = committedUsage("attempt-2", 0.2, second);
     const result = await runReporting([
-      dispatchedFact("request-historical", 1),
-      dispatchedFact("request-current", 2),
-      usageFact("request-historical", 1, { input: 100, output: 25, cacheRead: 50, reasoning: 5, cost: 0.1234561 }),
-      currentUsageFact("request-current", "attempt-current-7", 2, { input: 40, output: 10, cacheRead: 20, reasoning: 2 }),
-    ], [committed, committed]);
+      dispatchedFact("request-1", 1),
+      dispatchedFact("request-2", 2),
+      usageFact("request-1", "attempt-1", 1, first),
+      usageFact("request-2", "attempt-2", 2, second),
+    ], [committedUsage("attempt-1", 0.1234561, first), committed, committed]);
 
     expect(result.usage).toEqual({
       requests: 2,

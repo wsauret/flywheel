@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto"
-import type { HistoricalProviderRequestAuditTool, ProviderRequestAuditOmittedTool, ProviderRequestAuditTool } from "../runtime-facts/provider-request-audit-types.js"
+import type { ProviderRequestAuditOmittedTool, ProviderRequestAuditTool } from "../runtime-facts/provider-request-audit-types.js"
 
 // Canonical hashing for the provider-request audit. Computed identically at
 // write time and reconstruction time so a folded prompt can be verified
@@ -49,18 +49,12 @@ export function hashToolInputFormat(format: unknown): string {
   return sha256(canonicalJson(format))
 }
 
-function canonicalTool(tool: ProviderRequestAuditTool | HistoricalProviderRequestAuditTool): string {
-  const identity = "registrationId" in tool
-    ? `,"registrationId":${canonicalJson(tool.registrationId)},"executableId":${canonicalJson(tool.executableId)}`
-    : ""
-  const presentation = "kind" in tool && tool.kind !== undefined
-    ? `,"kind":${canonicalJson(tool.kind)},"inputFormatSha256":${canonicalJson(tool.inputFormatSha256)}`
-    : ""
-  return `{"name":${canonicalJson(tool.name)}${identity}${presentation},"description":${canonicalJson(tool.description)},"input_schema":${canonicalJson(tool.input_schema)}}`
+function canonicalTool(tool: ProviderRequestAuditTool): string {
+  return `{"name":${canonicalJson(tool.name)},"registrationId":${canonicalJson(tool.registrationId)},"executableId":${canonicalJson(tool.executableId)},"kind":${canonicalJson(tool.kind)},"inputFormatSha256":${canonicalJson(tool.inputFormatSha256)},"description":${canonicalJson(tool.description)},"input_schema":${canonicalJson(tool.input_schema)}}`
 }
 
 export function hashToolSurface(
-  tools: ReadonlyArray<ProviderRequestAuditTool | HistoricalProviderRequestAuditTool>,
+  tools: ReadonlyArray<ProviderRequestAuditTool>,
   omittedTools: ReadonlyArray<ProviderRequestAuditOmittedTool>,
 ): string {
   const toolsJson = `[${tools.map(canonicalTool).join(",")}]`
@@ -77,7 +71,7 @@ export function hashToolSurface(
 export function hashAgentPrompt(input: {
   systemPrompt: string
   messages: ReadonlyArray<unknown>
-  tools: ReadonlyArray<ProviderRequestAuditTool | HistoricalProviderRequestAuditTool>
+  tools: ReadonlyArray<ProviderRequestAuditTool>
 }): string {
   const toolsJson = `[${input.tools.map(canonicalTool).join(",")}]`
   return sha256(

@@ -406,7 +406,7 @@ Not: Deriving request accounting from provider observations.
 
 ## ARCH-PROVIDERS-055: Ledger entries attribute their source and aggregate by canonical source
 
-Each ledger entry records one provider attempt that may have been served. It carries its exact serving-candidate attribution or an explicit unattributed state, its spend mode, credential lineage, model, tokens, and price evidence. It classifies its value as subscription-equivalent or real spend. Each entry states its coverage as complete, partial with lower bounds, or unmeasured. A detail that the provider did not report is recorded as unreported, never as zero. A refusal before a response started has no entry. Aggregation groups by canonical source identity, so a credential replacement never splits one account window. Lineage stays for provenance only.
+Each ledger entry records one provider attempt that may have been served. It carries its exact serving-candidate attribution, its spend mode, credential lineage, model, tokens, and price evidence. It classifies its value as subscription-equivalent or real spend. Each entry states its coverage as complete, partial with lower bounds, or unmeasured. A detail that the provider did not report is recorded as unreported, never as zero. A refusal before a response started has no entry. Aggregation groups by canonical source identity, so a credential replacement never splits one account window. Lineage stays for provenance only.
 
 ## ARCH-PROVIDERS-076: Normalized output tokens include reasoning tokens
 

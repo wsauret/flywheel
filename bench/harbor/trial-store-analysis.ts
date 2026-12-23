@@ -75,7 +75,7 @@ function readRequestAudit(db: Database, readSurface: EventStoreReadSurface): Req
       // rename (the Claude engine's `mcp__runtime__` prefix); the adapter maps a
       // call back to the canonical name space before Flywheel records it, so a
       // tool input's provider tool name joins the tool's `executableId`.
-      const tools = new Set((entry.toolSurface?.tools ?? []).flatMap((tool) => "executableId" in tool ? [tool.executableId] : []))
+      const tools = new Set((entry.toolSurface?.tools ?? []).map((tool) => tool.executableId))
       requests.set(entry.requestId, { sessionId, entry, sessionEvents, tools })
     }
   }

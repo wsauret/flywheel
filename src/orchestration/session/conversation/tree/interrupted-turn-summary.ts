@@ -1,8 +1,7 @@
 import { parseProjectionFact } from "../../../../infra/substrate/projection/event-projection.js"
 import type { AsyncEventStateReadSurface, StoredFact } from "../../../../infra/substrate/store/event-store-types.js"
 import { parseFileMutationFact } from "../../file-mutations/file-mutation-facts.js"
-import { readProviderRequestAuditFact } from "../../runtime-facts/provider-request-audit-facts.js"
-import { providerRequestIdentityFromPayload } from "../../runtime-facts/provider-request-audit-types.js"
+import { parseProviderRequestAuditFact } from "../../runtime-facts/provider-request-audit-facts.js"
 import { parseStoredSessionRuntimeFact } from "../../runtime-facts/session-runtime-event-types.js"
 import { turnEndEntryId, type TurnEnd } from "../turn-end-record.js"
 
@@ -153,9 +152,9 @@ async function ownRequestIds(store: AsyncEventStateReadSurface, scope: Interrupt
       aggregateId: `session:${scope.sessionId}`, types: ["model.requested"], beforePosition, order: "desc", limit: REQUEST_PAGE_SIZE,
     })).facts)
     for (const event of page) {
-      const fact = readProviderRequestAuditFact(event)
+      const fact = parseProjectionFact(event, parseProviderRequestAuditFact)
       if (fact.type !== "model.requested" || !unresolved.delete(fact.payload.requestId)) continue
-      if (providerRequestIdentityFromPayload(fact.payload).conversationId === scope.conversationId) own.add(fact.payload.requestId)
+      if (fact.payload.identity.conversationId === scope.conversationId) own.add(fact.payload.requestId)
     }
     const oldest = page.at(-1)
     if (oldest === undefined || page.length < REQUEST_PAGE_SIZE) break
@@ -169,10 +168,8 @@ async function ownRequestIds(store: AsyncEventStateReadSurface, scope: Interrupt
 function changedFile(event: StoredFact): { readonly toolUseId: string; readonly path: string } | undefined {
   const fact = parseProjectionFact(event, parseFileMutationFact)
   if (fact.type !== "file.changed") return undefined
-  const toolUseId = fact.version === 1 || fact.version === 2
-    ? fact.payload.toolUseId
-    : fact.payload.origin.kind === "tool_call" ? fact.payload.origin.toolUseId : undefined
-  return toolUseId === undefined ? undefined : { toolUseId, path: fact.payload.displayPath }
+  const { origin, displayPath } = fact.payload
+  return origin.kind === "tool_call" ? { toolUseId: origin.toolUseId, path: displayPath } : undefined
 }
 
 function storedFacts(facts: readonly unknown[]): StoredFact[] {

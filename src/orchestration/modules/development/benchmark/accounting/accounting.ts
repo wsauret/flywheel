@@ -30,7 +30,6 @@ export interface BenchmarkAccounting {
 
 const NO_USAGE = "the benchmark reported no committed usage";
 const PRICE_INCOMPLETE = "the total is a lower bound, because these attempts have no complete estimated price";
-const PROVIDER_UNAVAILABLE = "at least one committed usage entry has no provider attribution";
 const USAGE_INCOMPLETE = "the total is a lower bound, because these served attempts reported no complete usage";
 
 function amount(value: number, missing: readonly string[], reason: string): BenchmarkAmount {
@@ -67,7 +66,6 @@ export function createBenchmarkAccounting(): BenchmarkAccounting {
 
       let estimatedUsd = 0;
       let billedUsd = 0;
-      let providerAvailable = true;
       let tokens = 0;
       let pricedEntryCount = 0;
       let unpricedEntryCount = 0;
@@ -78,8 +76,7 @@ export function createBenchmarkAccounting(): BenchmarkAccounting {
       const unpricedBilled: string[] = [];
       const providers = new Set<string>();
       for (const { entry } of entries.values()) {
-        if (entry.attribution.kind === "candidate") providers.add(entry.attribution.providerId);
-        else providerAvailable = false;
+        providers.add(entry.attribution.providerId);
         const priced = entry.coverage !== "unmeasured" && entry.price.kind === "priced" ? entry.price.estimatedUsd : undefined;
         // Output includes reasoning (ARCH-PROVIDERS-076), so reasoning adds nothing to the total.
         if (entry.coverage !== "unmeasured") tokens += entry.tokens.input + entry.tokens.output + (entry.tokens.cacheRead ?? 0) + entry.tokens.cacheWrite;
@@ -100,9 +97,7 @@ export function createBenchmarkAccounting(): BenchmarkAccounting {
         estimatedUsd: amount(estimatedUsd, unpricedEstimate, PRICE_INCOMPLETE),
         billedUsd: amount(billedUsd, unpricedBilled, PRICE_INCOMPLETE),
         tokens: amount(tokens, unmeasuredTokens, USAGE_INCOMPLETE),
-        providers: providerAvailable
-          ? { kind: "observed", value: [...providers].sort() }
-          : { kind: "unavailable", reason: PROVIDER_UNAVAILABLE },
+        providers: { kind: "observed", value: [...providers].sort() },
         pricedEntryCount,
         unpricedEntryCount,
       };

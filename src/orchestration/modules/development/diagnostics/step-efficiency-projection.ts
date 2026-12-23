@@ -36,8 +36,6 @@ export interface StepEfficiencyEntry {
   reasoningTokens: number
   promptTokens: number
   cacheHitRatio: number
-  costUsd: number
-  parentWorkerCostUsd: number
   subagentCostUsd: number
   toolCallCount: number
   toolCompletedCount: number
@@ -145,7 +143,7 @@ function applyProviderUsage(
     if (!entry) continue
     const parentToolUseId = usage.parentToolUseId ?? request.prompt?.parentToolUseId
     const childRun = parentToolUseId ? childRunByToolUseId.get(parentToolUseId) : undefined
-    addUsage(entry, usage, childRun !== undefined)
+    addUsage(entry, usage)
     if (childRun) subagentUsageCovered.add(childRun.runId)
   }
 }
@@ -226,8 +224,6 @@ function initialEntry(attempt: AttemptExecutionHistory["attempts"][number]): Ste
     reasoningTokens: 0,
     promptTokens: 0,
     cacheHitRatio: 0,
-    costUsd: 0,
-    parentWorkerCostUsd: 0,
     subagentCostUsd: 0,
     toolCallCount: 0,
     toolCompletedCount: 0,
@@ -282,7 +278,6 @@ function addModelResponse(
 function addUsage(
   entry: StepEfficiencyEntry,
   usage: NonNullable<ProviderRequestAuditEntry["usage"]>,
-  isSubagentRequest: boolean,
 ): void {
   // Sums of reported tokens only: an unmeasured request and an unreported detail add nothing.
   entry.inputTokens += usage.inputTokens ?? 0
@@ -291,11 +286,6 @@ function addUsage(
   entry.cacheCreationInputTokens += usage.cacheCreationInputTokens ?? 0
   entry.reasoningTokens += usage.reasoningTokens ?? 0
   entry.promptTokens += usage.promptTokens ?? 0
-  if (usage.deltaCostUsd !== undefined) {
-    entry.costUsd += usage.deltaCostUsd
-    if (isSubagentRequest) entry.subagentCostUsd += usage.deltaCostUsd
-    else entry.parentWorkerCostUsd += usage.deltaCostUsd
-  }
 }
 
 function addTool(entry: StepEfficiencyEntry, tool: ToolExecutionEntry): void {
@@ -327,6 +317,7 @@ function addSubagent(entry: StepEfficiencyEntry, subagent: ChildExecutionMetrics
   entry.subagentCount += 1
   if (subagent.status === "failed") entry.failedSubagentCount += 1
   entry.subagentDurationMs += subagent.durationMs ?? 0
+  entry.subagentCostUsd += subagent.totalCostUsd ?? 0
   if (!useCompletionUsageFallback) return
   entry.inputTokens += subagent.inputTokens ?? 0
   entry.outputTokens += subagent.outputTokens ?? 0
@@ -334,8 +325,6 @@ function addSubagent(entry: StepEfficiencyEntry, subagent: ChildExecutionMetrics
   entry.cacheCreationInputTokens += subagent.cacheCreationInputTokens ?? 0
   entry.reasoningTokens += subagent.reasoningTokens ?? 0
   entry.promptTokens += (subagent.inputTokens ?? 0) + (subagent.cacheReadInputTokens ?? 0) + (subagent.cacheCreationInputTokens ?? 0)
-  entry.costUsd += subagent.totalCostUsd ?? 0
-  entry.subagentCostUsd += subagent.totalCostUsd ?? 0
 }
 
 function finalizeEntry(entry: StepEfficiencyEntry): StepEfficiencyEntry {
@@ -367,8 +356,6 @@ export interface StepEfficiencySummary {
   cacheReadInputTokens: number
   cacheCreationInputTokens: number
   reasoningTokens: number
-  costUsd: number
-  parentWorkerCostUsd: number
   subagentCostUsd: number
   toolCallCount: number
   toolLatencyMs: number
@@ -394,8 +381,6 @@ export function summarizeStepEfficiency(entries: readonly StepEfficiencyEntry[])
     cacheReadInputTokens: summary.cacheReadInputTokens + entry.cacheReadInputTokens,
     cacheCreationInputTokens: summary.cacheCreationInputTokens + entry.cacheCreationInputTokens,
     reasoningTokens: summary.reasoningTokens + entry.reasoningTokens,
-    costUsd: summary.costUsd + entry.costUsd,
-    parentWorkerCostUsd: summary.parentWorkerCostUsd + entry.parentWorkerCostUsd,
     subagentCostUsd: summary.subagentCostUsd + entry.subagentCostUsd,
     toolCallCount: summary.toolCallCount + entry.toolCallCount,
     toolLatencyMs: summary.toolLatencyMs + entry.toolLatencyMs,
@@ -418,8 +403,6 @@ export function summarizeStepEfficiency(entries: readonly StepEfficiencyEntry[])
     cacheReadInputTokens: 0,
     cacheCreationInputTokens: 0,
     reasoningTokens: 0,
-    costUsd: 0,
-    parentWorkerCostUsd: 0,
     subagentCostUsd: 0,
     toolCallCount: 0,
     toolLatencyMs: 0,
@@ -438,7 +421,7 @@ export function hasStepActivity(entry: StepEfficiencyEntry): boolean {
   return entry.modelRequests > 0
     || entry.inputTokens > 0
     || entry.outputTokens > 0
-    || entry.costUsd > 0
+    || entry.subagentCostUsd > 0
     || entry.toolCallCount > 0
     || entry.subagentCount > 0
 }
