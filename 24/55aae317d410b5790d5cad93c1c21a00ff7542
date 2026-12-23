@@ -1,0 +1,32 @@
+bench/README.md
+  h_4b47e9e4a8b456 115,119,121,123,126,129,137,139,164,172
+bench/evals/coding_cases.json
+  h_4b47e9e4a8b456 2-39,75-112,154-190,262-296,371-421
+bench/evals/coding_checks/anko-default-function-arguments/check.go
+  h_4b47e9e4a8b456 1-163
+bench/evals/coding_checks/kea-atomic-signal-selectors/check.py
+  h_4b47e9e4a8b456 1-78
+bench/evals/coding_checks/koota-deferred-mutation-buffer/check.py
+  h_4b47e9e4a8b456 1-235
+bench/evals/coding_checks/koota-query-predicates/check.py
+  h_4b47e9e4a8b456 1-165
+bench/evals/coding_checks/termenv-preserve-ansi-resets/check_test.go
+  h_4b47e9e4a8b456 1-281
+bench/evals/suites/flywheel_report.py
+  h_4b47e9e4a8b456 8,353-354,359-361,366,378,475-476,515,797-800
+bench/evals/tests/test_coding.py
+  h_4b47e9e4a8b456 27,29,31,34,37,353-365,403-408
+bench/evals/tests/test_flywheel_report.py
+  h_4b47e9e4a8b456 352-396
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "2455aae317d410b5790d5cad93c1c21a00ff7542",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
