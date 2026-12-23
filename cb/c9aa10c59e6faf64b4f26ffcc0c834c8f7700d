@@ -1,0 +1,14 @@
+tests/unit/orchestration/session/transcript-projection-restore.test.ts
+  h_4b47e9e4a8b456 149-152,299-300
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "cbc9aa10c59e6faf64b4f26ffcc0c834c8f7700d",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
