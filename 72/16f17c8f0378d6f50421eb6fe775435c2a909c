@@ -1,0 +1,20 @@
+tests/unit/infra/async/debounced-writer.test.ts
+  h_4b47e9e4a8b456 105-107
+tests/unit/orchestration/chat/chat-controls.test.ts
+  h_4b47e9e4a8b456 463-465
+tests/unit/protocol/client/chat/transcript/transcript-store-history.test.ts
+  h_4b47e9e4a8b456 374-376
+tests/unit/tui/hooks/create-output-transcript-cache-failed-reads.test.ts
+  h_4b47e9e4a8b456 170-172
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "7216f17c8f0378d6f50421eb6fe775435c2a909c",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
