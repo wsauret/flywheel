@@ -1,5 +1,5 @@
-import type { CatalogCanonicalRow, CatalogLimits, NormalizedCatalog } from "../../model-catalog-rows.js";
-import { offeringTransport, validateCanonicalRows } from "../../model-catalog-rows.js";
+import type { CatalogCanonicalRow, CatalogLimits } from "../../model-catalog-rows.js";
+import { validateCanonicalRows } from "../../model-catalog-rows.js";
 import type { ProviderModelAccessOutcome, ProviderModelAccessOutcomes } from "../auth-context.js";
 import type { AuthProfileAccess } from "../store/auth-profile-store.js";
 import { type AccessProviderAccountIdentity, type AccountLineage, accessProviderAccountKey } from "../provider-account.js";
@@ -214,54 +214,21 @@ export async function deleteProviderModelCatalog(
   });
 }
 
-/** Converts version 5 before eligibility readers start, preserving rows, audit evidence, and refusals. Version 6 names the
- *  Chat Completions transport `chat-completions` (`validateSavedRows`). Remove the conversion after
- *  2027-05-20. */
-export async function adoptPreviousProviderModelCatalogs(access: AuthProfileAccess, limits: CatalogLimits): Promise<boolean> {
-  return access.withLock(() => {
-    let bytes: Buffer | undefined;
-    try {
-      bytes = access.readFile(FILE_NAME, Math.min(MAX_BYTES, limits.durableBytes));
-    } catch (error) {
-      if (!(error instanceof ContainedFileTooLargeError)) throw error;
-      log.warn("previous provider model catalog cache exceeds the size limit and is left unchanged");
-      return false;
-    }
-    if (!bytes) return false;
-    let version: unknown;
-    try {
-      const value: unknown = JSON.parse(bytes.toString("utf8"));
-      version = isObject(value) ? value.version : undefined;
-    } catch {
-      return false;
-    }
-    if (isRetiredVersion(version)) log.info("saved provider catalogs of an earlier release are read again from the providers", { version });
-    if (version !== 5) return false;
-    const document = decode(bytes, limits);
-    return document === undefined ? false : writeDocument(access, document, limits);
-  });
-}
-
-/** Versions that only releases before v0.1.0 wrote. */
-function isRetiredVersion(version: unknown): version is number {
-  return typeof version === "number" && version < 5;
-}
-
 function decode(bytes: Buffer | undefined, limits: CatalogLimits): CatalogDocument | undefined {
   if (!bytes) return { version: VERSION, accounts: [] };
   try {
     const value: unknown = JSON.parse(bytes.toString("utf8"));
     if (!isObject(value)) return undefined;
     // The catalog is a cache: a retired version holds nothing, and the next listing writes the file again.
-    if (isRetiredVersion(value.version)) return { version: VERSION, accounts: [] };
-    if (Object.keys(value).some((key) => key !== "version" && key !== "accounts") || (value.version !== 5 && value.version !== VERSION) || !Array.isArray(value.accounts) || value.accounts.length > MAX_ACCOUNTS) return undefined;
+    if (typeof value.version === "number" && value.version < VERSION) return { version: VERSION, accounts: [] };
+    if (Object.keys(value).some((key) => key !== "version" && key !== "accounts") || value.version !== VERSION || !Array.isArray(value.accounts) || value.accounts.length > MAX_ACCOUNTS) return undefined;
     const accounts: SavedProviderModelCatalog[] = [];
     const identities = new Set<string>();
     for (const raw of value.accounts) {
       if (!isObject(raw) || Object.keys(raw).some((key) => !["account", "lineage", "rows", "audit", "refusals"].includes(key)) || !boundedIdentity(raw.lineage) || !Array.isArray(raw.rows)) return undefined;
       const account = decodeAccount(raw.account);
       if (!account) return undefined;
-      const validated = validateSavedRows(raw.rows, value.version, limits);
+      const validated = validateCanonicalRows(raw.rows, limits);
       if (validated.kind !== "valid" || (validated.rows.length === 0 && raw.audit === undefined && raw.refusals === undefined)) return undefined;
       const audit = raw.audit === undefined ? undefined : decodeAudit(raw.audit);
       if (raw.audit !== undefined && audit === undefined) return undefined;
@@ -276,19 +243,6 @@ function decode(bytes: Buffer | undefined, limits: CatalogLimits): CatalogDocume
   } catch {
     return undefined;
   }
-}
-
-/** Validates the rows of one saved account. Before version 6 a row named the Chat Completions transport of its offerings
- *  `openai-completions`, and named it also for the xAI rows that the subscription serves over the Responses API. Such an
- *  offering reads as the transport that its models.dev metadata names, else as `chat-completions`; a row of another
- *  shape stays as written, for the row check to judge. Remove the conversion after 2027-05-20. */
-function validateSavedRows(rows: readonly unknown[], version: unknown, limits: CatalogLimits): NormalizedCatalog {
-  if (version === VERSION) return validateCanonicalRows(rows, limits);
-  return validateCanonicalRows(rows.map((row) => {
-    if (!isObject(row) || !Array.isArray(row.offerings)) return row;
-    const offerings: unknown[] = row.offerings;
-    return { ...row, offerings: offerings.map((offering) => isObject(offering) && offering.transport === "openai-completions" ? { ...offering, transport: offeringTransport(offering.metadata) ?? "chat-completions" } : offering) };
-  }), limits);
 }
 
 function decodeAudit(value: unknown): ProviderModelAudit | undefined {

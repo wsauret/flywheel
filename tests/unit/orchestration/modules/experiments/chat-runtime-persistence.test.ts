@@ -154,12 +154,10 @@ async function producePendingRun(target: Target): Promise<void> {
   expect(target.store.readInFlight("test", EXPERIMENT_OPERATION_KIND)).toHaveLength(1)
 }
 
-/** The literal hold payload that every release up to 0.1.3 wrote when a
- *  measurement began, as a process that ended mid-measurement left it. */
-async function seedShippedRunningHold(target: Target): Promise<void> {
+async function seedRunningHold(target: Target): Promise<void> {
   const putInFlight = target.writer.putInFlight
   if (!putInFlight) throw new Error("expected in-flight authority")
-  await putInFlight(EXPERIMENT_OPERATION_KIND, "run", { state: "running", command: "measure", cwd: target.directory })
+  await putInFlight(EXPERIMENT_OPERATION_KIND, "run", { state: "running" })
 }
 
 function reopen(target: Target): ExperimentsRuntime {
@@ -210,9 +208,9 @@ function experimentCommand(target: Target, runtime: ExperimentsRuntime | undefin
 
 const latestMode = (target: Target) => target.store.read({ aggregateId: "session:test", types: ["experiment.mode.changed"] }).at(-1)?.payload
 
-test("a previous-shape run marker blocks every restart entry point without mutation until clear discard", async () => {
+test("a running marker blocks every restart entry point without mutation until clear discard", async () => {
   const target = await fixture("test", null)
-  await seedShippedRunningHold(target)
+  await seedRunningHold(target)
   using warn = spyOn(Log.create({ service: "experiment-operation" }), "warn")
   const beforeCommands = target.commands.length
   const beforeFacts = target.store.countByAggregate("session:test")
@@ -279,7 +277,7 @@ test.each(["off", "clear"])("%s with no live runner retires a pending result wit
 
 test("a stop with no live runner keeps interrupted work until discard", async () => {
   const target = await fixture("test", null)
-  await seedShippedRunningHold(target)
+  await seedRunningHold(target)
   const command = experimentCommand(target, undefined)
 
   const kept = await command("clear")

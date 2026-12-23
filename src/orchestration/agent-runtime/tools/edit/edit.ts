@@ -1,13 +1,11 @@
-import { editInputEntries, parseStringEdits } from "../../../../infra/substrate/file-mutations/file-edit/edit-input.js";
+import { parseStringEdits } from "../../../../infra/substrate/file-mutations/file-edit/edit-input.js";
 import { planStringEdits } from "../../../../infra/substrate/file-mutations/file-edit/string-edit.js";
 import { canonicalMutationPath } from "../../../../infra/process/locks/file-mutation-queue.js";
-import { coerceToolInput, describeInputRepair } from "../input/coerce-input.js";
 import { publishToolFileEdits } from "./file-edit-tool-adapter.js";
 import { lineRangeOfByteSpans } from "../files/file-read-ledger.js";
 import { RetainedFileEditAuthority } from "../file-edits/retained-file-edit-host.js";
 import { resolveToolPath, sessionPathInput } from "../files/tool-paths.js";
 import { textCodeModeOutput, type RuntimeTool, type RuntimeToolInput, type ToolContext, type ToolResult } from "../types.js";
-import type { ToolInputRepair } from "../../llm/types.js";
 
 const EDIT_INPUT_SCHEMA = {
   type: "object",
@@ -30,31 +28,6 @@ const EDIT_INPUT_SCHEMA = {
   required: ["path", "edits"],
 } as const;
 
-/** The earlier single-edit schema, with the entry fields beside `path`. */
-const SINGLE_EDIT_SCHEMA = {
-  type: "object",
-  properties: { path: EDIT_INPUT_SCHEMA.properties.path, ...EDIT_INPUT_SCHEMA.properties.edits.items.properties },
-  required: ["path", "old_string", "new_string"],
-} as const;
-
-/** Reads a call in the single-edit shape, with old_string and new_string beside path, as the one
- *  entry of `edits`: models that saw the earlier schema still write it. Dispatch coerced the call
- *  against the `edits` schema, which does not declare the entry fields at the top level, so the
- *  call is coerced again against the single-edit schema first; its synonym and scalar repairs
- *  then apply as they did before. Remove after 2027-05-09 together with the single-edit branch
- *  of `editInputEntries`. */
-function singleEditAsEntry(input: Readonly<RuntimeToolInput>): { readonly input: RuntimeToolInput; readonly notice: string } | undefined {
-  if (input.edits !== undefined) return undefined;
-  const repairs: ToolInputRepair[] = [];
-  const coerced = coerceToolInput(input, SINGLE_EDIT_SCHEMA, (repair) => repairs.push(repair));
-  const [entry] = editInputEntries(coerced);
-  if (entry === undefined) return undefined;
-  const rest = Object.fromEntries(Object.entries(coerced).filter(([key]) => !Object.hasOwn(entry, key)));
-  const keys = Object.keys(entry).map((key) => `\`${key}\``).join(", ");
-  const lifted = `Note: ${keys} ${Object.keys(entry).length === 1 ? "was" : "were"} read as the one entry of \`edits\`.`;
-  return { input: { ...rest, edits: [entry] }, notice: [...repairs.map(describeInputRepair), lifted].join("\n") };
-}
-
 export const editDefinition: RuntimeTool = {
   name: "edit",
   action: "file_edit",
@@ -63,12 +36,7 @@ export const editDefinition: RuntimeTool = {
   codeMode: "shared",
   codeModeOutput: textCodeModeOutput,
   isConcurrencySafe: false,
-  prepareAdmission: async (input, context) => {
-    const lifted = singleEditAsEntry(input);
-    const { repair } = sessionPathInput(lifted?.input ?? input, context, "file");
-    if (lifted === undefined) return repair ? { repair } : {};
-    return { repair: repair ? { input: repair.input, notice: `${lifted.notice}\n${repair.notice}` } : lifted };
-  },
+  prepareAdmission: async (input, context) => sessionPathInput(input, context, "file"),
   reservedPaths: (input, executionCwd) => typeof input.path === "string" ? [canonicalMutationPath(resolveToolPath(executionCwd, input.path))] : [],
   async execute(input: RuntimeToolInput, context: ToolContext): Promise<ToolResult> {
     const path = input.path;

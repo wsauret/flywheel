@@ -46,8 +46,7 @@ const PROFILE = "Live";
 interface Scenario {
   readonly shipped?: string;
   readonly pinned?: string;
-  /** The Antigravity CLI version that the last release tag pinned, or null for a tag with no pin. */
-  readonly agyShipped?: string | null;
+  readonly agyShipped?: string;
   readonly quick?: boolean;
   /** The release login home that the readiness setting names. */
   readonly releaseLoginHome?: string;
@@ -69,9 +68,7 @@ function orchestrate(platform: string, arch: string, overrides: Partial<Readines
     if (command[1] === "show" && command[2] === "HEAD:bun.lock") return { exitCode: 0, stdout: lock(scenario.pinned ?? "0.3.296"), stderr: "" };
     if (command[1] === "show" && command[2] === `${RELEASE_TAG}:bun.lock`) return { exitCode: 0, stdout: lock(scenario.shipped ?? "0.3.296"), stderr: "" };
     if (command[1] === "show" && command[2] === `HEAD:${AGY_PIN}`) return { exitCode: 0, stdout: agyPin("1.5.14"), stderr: "" };
-    if (command[1] === "show" && command[2] === `${RELEASE_TAG}:${AGY_PIN}`) {
-      return scenario.agyShipped === null ? { exitCode: 128, stdout: "", stderr: `fatal: path '${AGY_PIN}' does not exist in '${RELEASE_TAG}'` } : { exitCode: 0, stdout: agyPin(scenario.agyShipped ?? "1.5.14"), stderr: "" };
-    }
+    if (command[1] === "show" && command[2] === `${RELEASE_TAG}:${AGY_PIN}`) return { exitCode: 0, stdout: agyPin(scenario.agyShipped ?? "1.5.14"), stderr: "" };
     return undefined;
   };
   const run: ReadinessDependencies["run"] = overrides.run ?? ((command) => {
@@ -344,8 +341,8 @@ describe("readiness orchestration", () => {
     expect(check(outcome, ANTIGRAVITY_QUALIFICATION)).toBeUndefined();
     expect(outcome.exitCode).toBe(0);
 
-    // A tag from before the pin shipped no Antigravity CLI. A host without the Linux containers owes only its no-api suite.
-    const windows = orchestrate("win32", "x64", {}, { agyShipped: null });
+    // A host without the Linux containers owes only its no-api suite.
+    const windows = orchestrate("win32", "x64", {}, { agyShipped: "1.5.13" });
     expect(windows.commands).toContainEqual([BUN, "run", "test:integration:no-api"]);
     expect(windows.commands.some((command) => command[0] === "/docker")).toBe(false);
     expect(windows.outcome.checks.some(({ name }) => name.includes(ANTIGRAVITY_QUALIFICATION))).toBe(false);

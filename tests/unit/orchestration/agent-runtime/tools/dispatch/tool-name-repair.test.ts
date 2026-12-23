@@ -95,15 +95,6 @@ describe("prepareToolCall name repair", () => {
     expect(bash.input).toEqual({ command: "ls" });
     expect(bash.call.inputRepairs).toEqual([{ kind: "dropped_null", path: "timeout" }, { kind: "dropped_key", path: "windowsHide" }]);
 
-    const edit = prepareToolCall({ id: "r2", name: "edit", input: { file_path: "a.ts", old_text: "x", new_string: "y" } }, realTools, admitEveryTool);
-    await preparedToolAdmission(edit, context);
-    expect(edit.validationResult).toBeUndefined();
-    expect(edit.input).toEqual({ path: "a.ts", edits: [{ old_string: "x", new_string: "y" }] });
-    expect(edit.repairNotice).toBe("Note: `file_path` was read as `path`.\nNote: `old_text` was read as `old_string`.\nNote: `old_string`, `new_string` were read as the one entry of `edits`.");
-    const replaceAll = prepareToolCall({ id: "r2b", name: "edit", input: { path: "a.ts", old_string: "x", new_string: "y", replace_all: "true" } }, realTools, admitEveryTool);
-    await preparedToolAdmission(replaceAll, context);
-    expect(replaceAll.validationResult).toBeUndefined();
-    expect(replaceAll.input).toEqual({ path: "a.ts", edits: [{ old_string: "x", new_string: "y", replace_all: true }] });
     const batch = prepareToolCall({ id: "r2c", name: "edit", input: { file_path: "a.ts", edits: [{ old_text: "x", new_string: "y" }] } }, realTools, admitEveryTool);
     await preparedToolAdmission(batch, context);
     expect(batch.input).toEqual({ path: "a.ts", edits: [{ old_string: "x", new_string: "y" }] });
@@ -142,7 +133,7 @@ describe("prepareToolCall name repair", () => {
       expect(prepared.input).toEqual(expected);
     }
     // Another tool's synonym is no synonym here.
-    const edit = prepareToolCall({ id: "s-edit", name: "edit", input: { path: "a.ts", old_string: "x", new_string: "y", timeout_seconds: 5 } }, realTools, admitEveryTool);
+    const edit = prepareToolCall({ id: "s-edit", name: "edit", input: { path: "a.ts", edits: [{ old_string: "x", new_string: "y" }], timeout_seconds: 5 } }, realTools, admitEveryTool);
     expect(edit.input).toMatchObject({ timeout_seconds: 5 });
   });
 });

@@ -43,22 +43,6 @@ const strict = { onExcessProperty: "error" } as const
 const decodeHold = Schema.decodeUnknownOption(OperationHoldSchema, strict)
 const encodeHold = Schema.decodeUnknownSync(OperationHoldSchema, strict)
 
-// Every release up to 0.1.3 wrote the measurement's hold with its command and
-// working directory, which no reader used: the charter's measure command and
-// the mode's work directory are facts. It means what `running` means.
-// Remove this conversion after 2027-05-08; a row of it then reads as an
-// unknown shape, which is interrupted too.
-const PreviousRunningHoldSchema = Schema.Struct({ state: Schema.Literal("running"), command: Schema.String, cwd: Schema.String })
-const decodePreviousRunningHold = Schema.decodeUnknownOption(PreviousRunningHoldSchema, strict)
-
-/** The hold a row holds, in its current shape, or `undefined` for a shape no
- *  release writes. Strict, so the previous shape takes its conversion. */
-function readHold(payload: unknown): OperationHold | undefined {
-  const current = decodeHold(payload)
-  if (current._tag === "Some") return current.value
-  return decodePreviousRunningHold(payload)._tag === "Some" ? { state: "running" } : undefined
-}
-
 // Every reader of an unchanged unknown row meets it again: a runner open, each
 // stop, and each interruption check. One row is one condition, keyed by its
 // bytes, so it records once and its repeats as one count per window.
@@ -80,12 +64,12 @@ function heldWork(rows: readonly InFlightRecord[]): HeldWork {
   const [row] = rows
   if (row === undefined) return { status: "none" }
   if (rows.length !== 1) return { status: "interrupted" }
-  const hold = readHold(row.payload)
-  if (hold === undefined) {
+  const hold = decodeHold(row.payload)
+  if (hold._tag === "None") {
     unknownHolds.observe(`${row.kind}:${row.key}:${Bun.hash(row.raw).toString(16)}`, row.raw.length)
     return { status: "interrupted" }
   }
-  return hold.state === "pending" ? { status: "pending", value: hold.result } : { status: "interrupted" }
+  return hold.value.state === "pending" ? { status: "pending", value: hold.value.result } : { status: "interrupted" }
 }
 
 /** The hold is durable exactly while the state is `running`, `pending`, or

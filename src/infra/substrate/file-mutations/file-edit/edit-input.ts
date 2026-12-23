@@ -11,15 +11,9 @@ function isEditInput(value: unknown): value is EditInput {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-/** The replacement entries of an edit call's input as the model wrote it, read the way dispatch
- *  reads them, so every reader of a recorded or streaming call sees the entries that execution
- *  applies. The input lists them under `edits`, as a list or as the JSON text of one, and an entry
- *  can itself be JSON text; both read through the same repair tier as tool arguments. A bare entry
- *  object under `edits` is the one entry of the list. Calls recorded before 2026-11-09 hold the
- *  single-edit shape, with `old_string`, `new_string`, and `replace_all` beside `path`, and a
- *  model can still write that shape, which the edit tool reads as one entry; this reads it as
- *  that one entry too. Remove the single-edit branch after 2027-05-09 only if the edit tool no
- *  longer accepts that shape. */
+/** Reads replacement entries for streaming validation and recorded diffs. The list under `edits`
+ *  and its entries can be JSON text. A bare object under `edits` counts as one entry.
+ *  Recorded diffs also need the single entry beside `path` in earlier calls. */
 export function editInputEntries(input: EditInput): readonly EditInput[] {
   const { edits } = input;
   if (edits !== undefined) {

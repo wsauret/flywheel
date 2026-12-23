@@ -11,9 +11,9 @@ import type { FrontendAttempt } from "../../../../src/protocol/session/workflow-
 /** Browser history in memory. A deferred one queues each traversal until
  *  `settle`, as a browser delivers its popstate after the tap's own work. A
  *  traversal past the first entry leaves the app. */
-function memoryNavigation(options: { readonly deferred?: boolean; readonly entries?: readonly unknown[] } = {}) {
-  const entries: unknown[] = options.entries === undefined ? [null] : [...options.entries]
-  let index = entries.length - 1
+function memoryNavigation(options: { readonly deferred?: boolean } = {}) {
+  const entries: unknown[] = [null]
+  let index = 0
   let left = false
   const queue: number[] = []
   const listeners = new Set<(event: { readonly state: unknown }) => void>()
@@ -463,10 +463,10 @@ test("a return to the list from a workflow's level ends where the person's lates
   const list = { flywheelScreen: "sessions" }
   // History as a browser keeps it: a traversal arrives after the tap's own
   // work, so everything in one tap happens while the return is under way.
-  const mount = (entries?: readonly unknown[], initial?: string, member?: string) => {
-    const memory = memoryNavigation({ deferred: true, entries })
+  const mount = (member?: string) => {
+    const memory = memoryNavigation({ deferred: true })
     return createRoot((dispose) => {
-      const [selected, setSelected] = createSignal<string | undefined>(initial)
+      const [selected, setSelected] = createSignal<string>()
       const [attempts, setAttempts] = createSignal(agent(member))
       const reading = () => ({ detail: undefined, view: { attemptsStatus: "loaded" as const, state: "running" as const, attempts: attempts(), tree: plainAgentTree(attempts()) }, live: [] })
       const select = (sessionId: string) => setSelected(sessionId)
@@ -477,7 +477,7 @@ test("a return to the list from a workflow's level ends where the person's lates
     })
   }
   const atAgent = () => {
-    const mounted = mount(undefined, undefined, "member")
+    const mounted = mount("member")
     mounted.stack.openChat("chat")
     mounted.agents.openAgent("run", "chat", target, "chat")
     mounted.memory.settle()
@@ -500,14 +500,6 @@ test("a return to the list from a workflow's level ends where the person's lates
     { name: "an open, then New chat", page: atAgent, tap: (page) => { page.stack.openChat("other"); page.setSelected(undefined); page.setSelected("new") }, selected: "new" },
     { name: "an open, then an open of the shown member", page: atAgent, tap: (page) => { page.stack.openChat("other"); page.stack.openChat("member") }, selected: "member" },
     { name: "an open, then a reading that names the agent's session", page: atUnknownAgent, tap: (page) => { page.stack.openChat("other"); page.learn("member") }, selected: "other" },
-    // The agent view as the released writers left it, with no depth, in a
-    // tab that a reload carried across the update.
-    {
-      name: "New chat from an agent entry written before entries stated their depth",
-      page: () => mount([list, { flywheelScreen: "chat", flywheelSession: "chat", flywheelPlace: undefined }, { flywheelScreen: "chat", flywheelSession: "member", flywheelPlace: { kind: "agent", workflowId: "run", chatSessionId: "chat", origin: "chat", target } }], "member", "member"),
-      tap: (page) => { page.setSelected(undefined); page.setSelected("new") },
-      selected: "new",
-    },
   ]
   for (const { name, page: open, tap, selected } of cases) {
     const page = open()

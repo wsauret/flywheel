@@ -169,11 +169,10 @@ describe("the observer", () => {
 });
 
 describe("an Antigravity CLI bump", () => {
-  test("is a pinned build that differs from the last release tag's, a pin that release did not have, or any pin before a first release", () => {
+  test("is a pinned build that differs from the last release tag's, or any pin before a first release", () => {
     expect(antigravityEngineBump(pin("1.5.15"), { tag: "v0.0.12", pinText: pin("1.5.14") })).toEqual({ bumped: true, detail: "the Antigravity CLI 1.5.14-1 in v0.0.12 is now 1.5.15-1" });
     expect(antigravityEngineBump(pin("1.5.14", "1.5.14-2"), { tag: "v0.0.12", pinText: pin("1.5.14") }).bumped).toBe(true);
     expect(antigravityEngineBump(pin("1.5.14"), { tag: "v0.0.12", pinText: pin("1.5.14") })).toEqual({ bumped: false, detail: "v0.0.12 already shipped the Antigravity CLI 1.5.14" });
-    expect(antigravityEngineBump(pin("1.5.14"), { tag: "v0.0.12", pinText: undefined })).toEqual({ bumped: true, detail: "v0.0.12 shipped no Antigravity CLI; this release adds 1.5.14" });
     expect(antigravityEngineBump(pin("1.5.14"), undefined)).toEqual({ bumped: true, detail: "no release tag precedes the Antigravity CLI 1.5.14" });
   });
 });

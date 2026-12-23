@@ -163,7 +163,6 @@ function reduceProviderRequestAuditEvent(
           ...(fact.payload.staleMasking ? { staleMasking: fact.payload.staleMasking } : {}),
           ...(fact.version === 5 && fact.payload.toolHistoryProjection ? { toolHistoryProjection: fact.payload.toolHistoryProjection } : {}),
           ...(fact.version === 5 && fact.payload.historyLowering ? { historyLowering: fact.payload.historyLowering } : {}),
-          ...((fact.version === 3 || fact.version === 4 || fact.version === 5) && fact.payload.requestContext ? { requestContext: fact.payload.requestContext } : {}),
         }
         applyToolSurface(state, entry, identityKey, fact.payload.toolSurfaceHash)
       })

@@ -41,7 +41,7 @@ export class StreamingEditValidator {
     private readonly tool: StreamingEditTool,
     private readonly readSnapshot: StreamingEditSnapshotReader,
   ) {
-    this.decoder = new TopLevelJsonStringDecoder(tool === "apply_patch" ? ["input"] : ["path", "edits", "edits.*.old_string", "old_string", "new_string", "replace_all"]);
+    this.decoder = new TopLevelJsonStringDecoder(tool === "apply_patch" ? ["input"] : ["path", "edits", "edits.*.old_string"]);
     if (tool === "apply_patch") {
       this.patch = new StreamingPatch();
       this.patchPlanner = new PatchPlanningCursor([]);
@@ -122,14 +122,13 @@ export class StreamingEditValidator {
 
   /** Matches each entry's old_string against one snapshot of the file as soon as both the path and
    *  that old_string close, so a missing match is advised while later entries still stream. Once the
-   *  input completes, plans the whole call, which alone decides uniqueness, overlap, and the result.
-   *  Reads either edit input shape. */
+   *  input completes, plans the whole call, which alone decides uniqueness, overlap, and the result. */
   private async appendString(completedFields: readonly string[], completedObject: boolean): Promise<StreamingEditValidationResult> {
     const decoder = this.decoder;
     if (!decoder) return UNAVAILABLE;
     for (const field of completedFields) {
       if (field === "path") this.pathSealed = true;
-      else if (field === "old_string" || declaredFieldName(field) === "edits.*.old_string") this.unmatchedOldStrings.push(field);
+      else if (declaredFieldName(field) === "edits.*.old_string") this.unmatchedOldStrings.push(field);
     }
     const path = decoder.field("path");
     if (this.pathSealed && typeof path === "string") {
@@ -141,8 +140,7 @@ export class StreamingEditValidator {
         try {
           matchStringEdit(contents, oldString);
         } catch (error) {
-          // Execution wraps the single-edit shape as entry 0, so its advice names that entry too.
-          const entry = /^edits\.(\d+)\./.exec(field)?.[1] ?? "0";
+          const entry = field.split(".")[1];
           throw error instanceof FileEditPlanError ? new FileEditPlanError(`edits[${entry}]: ${error.message}`) : error;
         }
       }

@@ -74,11 +74,6 @@ const DEPTH_KEY = "flywheelDepth"
 
 function depthOf(state: unknown): number {
   if (state instanceof Object && DEPTH_KEY in state && typeof state[DEPTH_KEY] === "number") return state[DEPTH_KEY]
-  // A level's entry written before entries stated their depth sits at least
-  // two above the list, which is exact for an agent from the chat's inline
-  // card and for the full-size card; a return that falls short of the list
-  // goes on from there. Remove after 2027-05-08, when no open tab holds one.
-  if (holdsLevel(state)) return 2
   return screenOf(state) === "chat" ? 1 : 0
 }
 
@@ -279,9 +274,6 @@ export function createScreenStack(
       case "list":
       case "back": at.to = "list"; return
       case "pop": {
-        // A return over entries written before entries stated their depth
-        // can land short, on a chat entry, and goes on.
-        if (screenOf(event.state) === "chat") { navigation.back(); return }
         const to = at.to
         returning = undefined
         if (to === "list") {

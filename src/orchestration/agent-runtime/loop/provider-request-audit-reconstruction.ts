@@ -113,13 +113,10 @@ export async function reconstructProviderRequestPrompt(
       applyContentSubstitutions(history),
       prompt.toolHistoryProjection?.loweredToolUseIds ?? [],
     ), prompt.historyLowering?.edits ?? [])
-    const presentedMessages = presentToolHistory(canonicalMessages, {
+    const messages = presentToolHistory(canonicalMessages, {
       ...FUNCTION_TOOL_PRESENTATION,
       wireName: (name) => toolNames.get(name) ?? name,
     })
-    const messages: unknown[] = prompt.requestContext === undefined
-      ? presentedMessages
-      : [...presentedMessages, { kind: "user", content: prompt.requestContext }]
     const computedSha256 = hashAgentPrompt({ systemPrompt, messages, tools })
     return { kind: "reconstructed", systemPrompt, messages, tools, computedSha256, verified: computedSha256 === prompt.promptSha256 }
   }

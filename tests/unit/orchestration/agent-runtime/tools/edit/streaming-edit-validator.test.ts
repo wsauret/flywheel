@@ -28,7 +28,7 @@ describe("StreamingEditValidator", () => {
       return { path, content: "one target two target" };
     };
     const validator = new StreamingEditValidator("edit", reader);
-    const json = JSON.stringify({ path: "a.txt", old_string: "target", new_string: "replacement", replace_all: true });
+    const json = JSON.stringify({ path: "a.txt", edits: [{ old_string: "target", new_string: "replacement", replace_all: true }] });
     const oldComplete = json.indexOf("target") + "target\"".length;
 
     expect(await validator.append(json.slice(0, oldComplete))).toEqual({ status: "clear" });
@@ -38,7 +38,7 @@ describe("StreamingEditValidator", () => {
 
   it("defers uniqueness until replace_all is authoritative", async () => {
     const validator = new StreamingEditValidator("edit", async path => ({ path, content: "x x" }));
-    const json = JSON.stringify({ path: "a", old_string: "x", new_string: "y", replace_all: false });
+    const json = JSON.stringify({ path: "a", edits: [{ old_string: "x", new_string: "y", replace_all: false }] });
     const beforeBoolean = json.lastIndexOf("false");
 
     expect(await validator.append(json.slice(0, beforeBoolean))).toEqual({ status: "clear" });
@@ -65,7 +65,6 @@ describe("StreamingEditValidator", () => {
 
   it.each([
     ["a binary file", "a\0b", { path: "a", edits: [{ old_string: "zzz", new_string: "y" }] }, "binary content cannot be edited"],
-    ["the single-edit shape", "alpha\n", { path: "a", old_string: "zzz", new_string: "y" }, "edits[0]: string edit refused: no match after escape-normalized tier; nearest lines: none"],
     ["an empty old_string", "alpha\n", { path: "a", edits: [{ old_string: "", new_string: "y" }] }, "edits[0]: old_string must not be empty"],
   ])("gives early advice for %s in the words of the planner", async (_, content, input, message) => {
     const validator = new StreamingEditValidator("edit", async path => ({ path, content }));
@@ -138,7 +137,7 @@ describe("StreamingEditValidator", () => {
   it("treats snapshot failures as unavailable and releases state on disposal", async () => {
     const validator = new StreamingEditValidator("edit", async () => { throw new Error("denied"); });
 
-    expect(await appendAll(validator, fragments({ path: "a", old_string: "x", new_string: "y" }))).toEqual({ status: "unavailable" });
+    expect(await appendAll(validator, fragments({ path: "a", edits: [{ old_string: "x", new_string: "y" }] }))).toEqual({ status: "unavailable" });
     validator.dispose();
     expect(validator.retainedBytes).toBe(0);
     expect(await validator.append("{}")).toEqual({ status: "unavailable" });

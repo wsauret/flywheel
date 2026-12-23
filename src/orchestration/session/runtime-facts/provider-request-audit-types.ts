@@ -462,7 +462,6 @@ export interface ProviderRequestAuditEntry {
     staleMasking?: PromptStaleMasking
     toolHistoryProjection?: PromptToolHistoryProjection
     historyLowering?: PromptHistoryLowering
-    requestContext?: string
   }
   /** Present exactly for a request to an image model, which has no prompt, tool surface, or stream. */
   image?: ImageRequestAudit

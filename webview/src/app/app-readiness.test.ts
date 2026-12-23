@@ -610,7 +610,7 @@ test("Provider setup opens once per load over an open project and explains the f
 })
 
 test("App opens the asking chat from a question notice over its full-size workflow card, and Back returns to the card", async () => {
-  const card = { flywheelScreen: "chat", flywheelSession: "chat", flywheelPlace: { kind: "card", workflowId: "run", chatSessionId: "chat" } }
+  const card = { flywheelScreen: "chat", flywheelSession: "chat", flywheelDepth: 2, flywheelPlace: { kind: "card", workflowId: "run", chatSessionId: "chat" } }
   const mounted = fixture.mountAppReadiness({ chat: true, moduleIds: ["workflows"], historyState: card })
   /** Whether the card covers the chat: its screen shows and the transcript hides. */
   const covered = () => {

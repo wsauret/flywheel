@@ -5,8 +5,6 @@ import * as os from "node:os";
 import * as path from "node:path";
 
 import { editDefinition } from "../../../../../../src/orchestration/agent-runtime/tools/edit/edit.js";
-import { executePreparedTool, prepareToolCall } from "../../../../../../src/orchestration/agent-runtime/tools/dispatch/tool-dispatch.js";
-import { admitEveryTool } from "../../../../../helpers/request-tool-surface.js";
 import { FileReadLedger } from "../../../../../../src/orchestration/agent-runtime/tools/files/file-read-ledger.js";
 import { readDefinition } from "../../../../../../src/orchestration/agent-runtime/tools/read/read.js";
 import { canonicalMutationPath, withMutationQueueKey } from "../../../../../../src/infra/process/locks/file-mutation-queue.js";
@@ -51,16 +49,6 @@ describe("edit tool", () => {
     expect(result.content).toStartWith("Updated file.txt\n@@ -1,4 +1,4 @@\n-alpha\n+ALPHA\n");
     expect(result.content).toContain("-omega\n+OMEGA");
     expect(String(result.content).match(/^Updated /gm)).toHaveLength(1);
-  });
-
-  it("runs a call in the single-edit shape through dispatch as one entry and says how it read it", async () => {
-    const target = path.join(tmpDir, "file.txt");
-    fs.writeFileSync(target, "before one before");
-    const prepared = prepareToolCall({ id: "old-shape", name: "edit", input: { path: "file.txt", old_string: "one", new_string: "two" } }, new Map([["edit", editDefinition]]), admitEveryTool);
-    const result = await executePreparedTool(prepared, makeContext({ executionCwd: tmpDir }));
-    expect(result.outcome).toBe("ok");
-    expect(String(result.content)).toStartWith("Note: `old_string`, `new_string` were read as the one entry of `edits`.\nUpdated file.txt");
-    expect(fs.readFileSync(target, "utf8")).toBe("before two before");
   });
 
   it.each([

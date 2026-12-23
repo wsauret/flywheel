@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { AuthProfileStore, openExistingAuthProfileDirectory, type AuthProfileAccess } from "../../../../../../src/infra/providers/auth/store/auth-profile-store.js";
-import { adoptPreviousProviderModelCatalogs, deleteProviderModelCatalog, liveModelRefusals, readSavedProviderModels, recordProviderModelAccess, recordProviderModelRefusal, writeProviderModelCatalog, writeProviderModelCandidates } from "../../../../../../src/infra/providers/auth/provider-models/provider-model-catalog-store.js";
+import { deleteProviderModelCatalog, liveModelRefusals, readSavedProviderModels, recordProviderModelAccess, recordProviderModelRefusal, writeProviderModelCatalog, writeProviderModelCandidates } from "../../../../../../src/infra/providers/auth/provider-models/provider-model-catalog-store.js";
 import type { AccessProviderDefinition } from "../../../../../../src/infra/providers/llm/access/access-provider.js";
 import type { CatalogCanonicalRow } from "../../../../../../src/infra/providers/model-catalog-rows.js";
 import { accessProviderRegistry } from "../../../../../../src/orchestration/config/models/access-provider-registry.js";
@@ -139,7 +139,7 @@ describe("provider model catalog store", () => {
     access.close();
   });
 
-  test.each([1, 2, 4])("counts a version %d document as empty, and the next listing replaces it", async (version) => {
+  test.each([1, 2, 4, 5])("counts a version %d document as empty, and the next listing replaces it", async (version) => {
     const access = await profile();
     access.writeFile("provider-model-catalogs.json", JSON.stringify({ version, accounts: [{ account, lineage, rows: [row] }] }));
     expect(readProviderModelCatalog(access, { account, lineage }, TEST_CATALOG_LIMITS)).toBeUndefined();
@@ -179,28 +179,6 @@ describe("provider model catalog store", () => {
     expect(readProviderModelAudit(access, { account: superGrok, lineage }, TEST_CATALOG_LIMITS)?.dueIds).toEqual([]);
     expect(await writeProviderModelCandidates(catalog(access), { account: superGrok, lineage }, [], [...ids, "grok-three"], TEST_CATALOG_LIMITS, true)).toBe(true);
     expect(readProviderModelAudit(access, { account: superGrok, lineage }, TEST_CATALOG_LIMITS)?.dueIds).toEqual(["grok-one", "grok-three", "grok-two"]);
-    access.close();
-  });
-
-  // Remove with the version 5 conversion after 2027-05-20.
-  test("converts a v5 document to v6, names its Chat Completions offerings chat-completions and its xAI offerings openai-responses, and keeps its audit and refusals", async () => {
-    const access = await profile();
-    const openRouter = { kind: "singleton", providerId: "openrouter" } as const;
-    const superGrok = { kind: "subscription", providerId: "supergrok", instanceId: "primary" } as const;
-    const audit = { candidateIds: ["deepseek-v4"], dueIds: [], outcomes: { "deepseek-v4": "completed" }, generation: 3 } as const;
-    const refusals = { "deepseek/deepseek-v4-pro": { kind: "model", at: 1_700_000_000_000 } } as const;
-    const chatRow: CatalogCanonicalRow = { modelId: "deepseek-v4", offerings: [{ wireModelId: "deepseek/deepseek-v4", metadata: null, dataUse: "standard", transport: "chat-completions" }] };
-    const savedChatRow = { ...chatRow, offerings: chatRow.offerings.map((offering) => ({ ...offering, transport: "openai-completions" })) };
-    // Earlier builds named the models.dev xAI rows, which the subscription serves over the Responses API, as Chat Completions rows.
-    const xaiRow: CatalogCanonicalRow = { modelId: "grok-ok", offerings: [{ wireModelId: "grok-ok", metadata: { transport: { npm: "@ai-sdk/xai" } }, dataUse: "standard", transport: "openai-responses" }] };
-    const savedXaiRow = { ...xaiRow, offerings: xaiRow.offerings.map((offering) => ({ ...offering, transport: "openai-completions" })) };
-    access.writeFile("provider-model-catalogs.json", JSON.stringify({ version: 5, accounts: [{ account, lineage, rows: [row] }, { account: openRouter, lineage, rows: [savedChatRow], audit, refusals }, { account: superGrok, lineage, rows: [savedXaiRow] }] }));
-    expect(await adoptPreviousProviderModelCatalogs(access, TEST_CATALOG_LIMITS)).toBe(true);
-    expect(JSON.parse(access.readFile("provider-model-catalogs.json", 8192)?.toString("utf8") ?? "{}")).toMatchObject({ version: 6 });
-    expect(readSavedProviderModels(access, { account: openRouter, lineage }, TEST_CATALOG_LIMITS)).toEqual({ rows: [chatRow], audit, refusals });
-    expect(readSavedProviderModels(access, { account: superGrok, lineage }, TEST_CATALOG_LIMITS)?.rows).toEqual([xaiRow]);
-    expect(readProviderModelCatalog(access, { account, lineage }, TEST_CATALOG_LIMITS)).toEqual([row]);
-    expect(await adoptPreviousProviderModelCatalogs(access, TEST_CATALOG_LIMITS)).toBe(false);
     access.close();
   });
 

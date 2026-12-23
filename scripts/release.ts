@@ -190,8 +190,7 @@ console.log(`release: ${engine.detail}`);
 if (engine.bumped) step("qualifying the Claude engine bump (bun run test:integration:all)", ["bun", "run", "test:integration:all"]);
 // A release that ships another Antigravity CLI than the last release owes its fake-host tier, which the no-api suite
 // holds, so a Claude engine bump's run above already covers it. It has no live tier yet.
-const shippedAntigravityPin = latestTag === undefined ? undefined : Bun.spawnSync(["git", "show", `${latestTag}:${ANTIGRAVITY_PIN_FILE}`], { cwd: ROOT, stdout: "pipe", stderr: "pipe", windowsHide: true });
-const antigravity = antigravityEngineBump(readFileSync(join(ROOT, ANTIGRAVITY_PIN_FILE), "utf8"), latestTag === undefined ? undefined : { tag: latestTag, pinText: shippedAntigravityPin?.exitCode === 0 ? shippedAntigravityPin.stdout.toString() : undefined });
+const antigravity = antigravityEngineBump(readFileSync(join(ROOT, ANTIGRAVITY_PIN_FILE), "utf8"), latestTag === undefined ? undefined : { tag: latestTag, pinText: captureCommandOutput(["git", "show", `${latestTag}:${ANTIGRAVITY_PIN_FILE}`]) });
 console.log(`release: ${antigravity.detail}`);
 if (antigravity.bumped && !engine.bumped) step("qualifying the Antigravity CLI bump (bun run test:integration:no-api)", ["bun", "run", "test:integration:no-api"]);
 

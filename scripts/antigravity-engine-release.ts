@@ -200,13 +200,10 @@ export async function recordAntigravityObservation(input: { readonly pinText: st
   return { text: `${JSON.stringify(observation, null, 2)}\n`, lines };
 }
 
-/** Whether the Antigravity CLI that `pinText` pins is new since the last release tag, whose pin `released` holds. A
- *  tag from before the pin existed has none, so every pin is new to it. Two pins of one version with another build
- *  are two artifacts, so the build decides. */
-export function antigravityEngineBump(pinText: string, released: { readonly tag: string; readonly pinText: string | undefined } | undefined): EngineBump {
+/** Compares builds because two pins of the same version can name different artifacts. */
+export function antigravityEngineBump(pinText: string, released: { readonly tag: string; readonly pinText: string } | undefined): EngineBump {
   const pin = parseAntigravityPin(pinText);
   if (released === undefined) return { bumped: true, detail: `no release tag precedes the Antigravity CLI ${pin.version}` };
-  if (released.pinText === undefined) return { bumped: true, detail: `${released.tag} shipped no Antigravity CLI; this release adds ${pin.version}` };
   const shipped = parseAntigravityPin(released.pinText);
   return shipped.build === pin.build
     ? { bumped: false, detail: `${released.tag} already shipped the Antigravity CLI ${pin.version}` }

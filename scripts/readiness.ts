@@ -143,11 +143,11 @@ function pinnedEngineBump(run: ReadinessDependencies["run"], tag: string | undef
 }
 
 /** Whether HEAD pins another Antigravity CLI than the last release tag, from the pins that git holds for both, or why
- *  that cannot be read. A tag whose tree has no pin shipped none. */
+ *  that cannot be read. */
 function pinnedAntigravityBump(run: ReadinessDependencies["run"], tag: string | undefined): EngineBump | Error {
   try {
-    const shipped = tag === undefined ? undefined : run(["git", "show", `${tag}:${PIN_FILE}`]);
-    return antigravityEngineBump(run(["git", "show", `HEAD:${PIN_FILE}`]).stdout, tag === undefined ? undefined : { tag, pinText: shipped?.exitCode === 0 ? shipped.stdout : undefined });
+    const released = tag === undefined ? undefined : { tag, pinText: run(["git", "show", `${tag}:${PIN_FILE}`]).stdout };
+    return antigravityEngineBump(run(["git", "show", `HEAD:${PIN_FILE}`]).stdout, released);
   } catch (error) {
     return new Error(`the pinned Antigravity CLI could not be read from ${PIN_FILE}: ${error instanceof Error ? error.message : String(error)}`);
   }

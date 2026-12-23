@@ -166,10 +166,8 @@ describe("dispatched subagent prompt inspectability", () => {
       expect(result.computedSha256).toBe(entry!.prompt!.promptSha256);
       expect(result.verified).toBe(true);
       expect(result.tools.map((t) => t.name)).toContain("read");
-      // The run's turn context is a recorded entry of the child's conversation, so the refold holds it and the audit
-      // records no request-only text beside it (ARCH-CONTEXT-042).
+      // The child's conversation records the turn context once (ARCH-CONTEXT-042).
       expect(result.messages.filter((message) => JSON.stringify(message).includes(TURN_CONTEXT))).toHaveLength(1);
-      expect(entry!.prompt!.requestContext).toBeUndefined();
       // The inherited intent is standing context in the session tier, so every
       // request, including the first after a reset, carries it; no message does.
       expect(JSON.stringify(result.messages)).not.toContain("# Inherited design intent");

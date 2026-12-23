@@ -3,12 +3,7 @@ import { AuthStoreMutationError, ensureCredentialLineages } from "./store/auth-s
 import { isCredentialCollection, type CredentialSlotClassifier } from "./store/auth-store-types.js";
 import { loadAuthStoreWithDiagnostics, type AuthStoreLoadResult } from "./store/auth-store.js";
 import { credentialIdOf, type ModelPreferenceSource, type CredentialProvider } from "./provider-account.js";
-import { adoptPreviousProviderModelCatalogs } from "./provider-models/provider-model-catalog-store.js";
 import { adoptProviderModelDefaults } from "./provider-models/provider-model-preference-store.js";
-import { DEFAULT_DYNAMIC_CATALOG_LIMITS } from "../model-catalog-rows.js";
-import { Log } from "../../diagnostics/log.js";
-
-const log = Log.create({ service: "auth-profile-normalization" });
 
 /** Accounts for preference migration, independent of module admission, key resolution and catalog availability. */
 export function configuredModelAccounts(directory: string, definitions: readonly CredentialProvider[], { store, conditions }: AuthStoreLoadResult, version: 1 | 4 = 4): ModelPreferenceSource[] {
@@ -35,7 +30,7 @@ export function configuredModelAccounts(directory: string, definitions: readonly
   return accounts;
 }
 
-/** Normalizes known credentials and saved catalogs under their existing locks.
+/** Normalizes known credentials and model preferences under their existing locks.
  * A strict credential refusal preserves all bytes and returns read-only; other
  * failures propagate. Pass the complete installed vocabulary and definitions,
  * never the enabled ones. */
@@ -49,9 +44,6 @@ export async function normalizeAuthProfile(directory: string, classifySlot: Cred
       return "read-only";
     }
     await adoptProviderModelDefaults(access, () => configuredModelAccounts(directory, definitions, loadAuthStoreWithDiagnostics(directory, installedIds, classifySlot, false)));
-    if (await adoptPreviousProviderModelCatalogs(access, DEFAULT_DYNAMIC_CATALOG_LIMITS)) {
-      log.info("adopted saved provider catalogs from a previous version", { directory });
-    }
     return "normalized";
   } finally {
     access.close();
