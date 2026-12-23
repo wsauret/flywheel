@@ -1,0 +1,86 @@
+tests/unit/infra/async/debounced-writer.test.ts
+  h_4b47e9e4a8b456 105-107
+tests/unit/orchestration/chat/chat-controls.test.ts
+  h_4b47e9e4a8b456 463-465
+tests/unit/protocol/client/chat/transcript/transcript-store-history.test.ts
+  h_4b47e9e4a8b456 374-376
+tests/unit/tui/hooks/create-output-transcript-cache-failed-reads.test.ts
+  h_4b47e9e4a8b456 170-172
+docs/architecture-intent/context.md
+  h_4b47e9e4a8b456 118
+docs/product-intent/agent-methods.md
+  h_4b47e9e4a8b456 177-180,675
+src/orchestration/agent-runtime/agent-loop-types.ts
+  h_4b47e9e4a8b456 152-153
+src/orchestration/agent-runtime/loop/agent-loop.ts
+  h_4b47e9e4a8b456 260-261
+src/orchestration/agent-runtime/loop/batch-observers.ts
+  h_4b47e9e4a8b456 4,77-90,92,94,98-106,109
+src/orchestration/agent-runtime/tools/bash/bash-guidance.ts
+  h_4b47e9e4a8b456 5,48
+src/orchestration/agent-runtime/types.ts
+  h_4b47e9e4a8b456 187
+src/orchestration/module-contract/module-catalog.ts
+  h_4b47e9e4a8b456 449
+src/orchestration/modules/code-mode/tool-text.ts
+  h_4b47e9e4a8b456 15,89-94
+src/orchestration/modules/workflows.ts
+  h_4b47e9e4a8b456 176
+src/orchestration/modules/workflows/cli/verify.ts
+  h_4b47e9e4a8b456 288
+src/orchestration/modules/workflows/definitions/skills/workflow-authoring/SKILL.md
+  h_4b47e9e4a8b456 229,256-257
+src/orchestration/modules/workflows/definitions/skills/workflow-authoring/examples/map-loop.workflow.yaml
+  h_4b47e9e4a8b456 102
+src/orchestration/modules/workflows/definitions/skills/workflow-authoring/references/reducers.md
+  h_4b47e9e4a8b456 47
+src/orchestration/workflow-host/execution/agent-callback.ts
+  h_4b47e9e4a8b456 23,110-111,282-283,297
+src/orchestration/workflow-host/execution/factory.ts
+  h_4b47e9e4a8b456 22,167-168
+src/orchestration/workflow-host/execution/injection-queue.ts
+  h_4b47e9e4a8b456 126-130
+src/orchestration/workflow-host/execution/loop-observers.ts
+  h_4b47e9e4a8b456 102-106
+src/workflows/context-bundle/attempt-artifacts.ts
+  h_4b47e9e4a8b456 2
+src/workflows/context-bundle/context.ts
+  h_4b47e9e4a8b456 21,23,100,258-259,267,271-272,279-287,289,296-297,305,325,341,547-549,551,554-555,584,587,589-590,600,606,610,627,630,633,640,656,670
+src/workflows/vm/recovery/workflow-completion.ts
+  h_4b47e9e4a8b456 25-29,100,197-200,229
+tests/unit/infra/module-regression.test.ts
+  h_4b47e9e4a8b456 35,39
+tests/unit/orchestration/agent-runtime/context/loop-planned-compaction.test.ts
+  h_4b47e9e4a8b456 322,327,342-343
+tests/unit/orchestration/agent-runtime/core/batch-observers.test.ts
+  h_4b47e9e4a8b456 8,112-160
+tests/unit/orchestration/module-contract/module-complete-off.test.ts
+  h_4b47e9e4a8b456 151
+tests/unit/orchestration/modules/code-mode/tool-text.test.ts
+  h_4b47e9e4a8b456 73
+tests/unit/orchestration/workflow-host/workflow-loop-observers.test.ts
+  h_4b47e9e4a8b456 36-56
+tests/unit/orchestration/workflow-host/workflow-runner.test.ts
+  h_4b47e9e4a8b456 548-551,557-568,571,575-576,591,593-605,610
+tests/unit/workflows/queue/attempt-artifacts.test.ts
+  h_4b47e9e4a8b456 6,14,335,337-351
+tests/unit/workflows/queue/context-accumulator-boundaries.test.ts
+  h_4b47e9e4a8b456 2,253-255,257-258,262,264-265,267-274,386
+tests/unit/workflows/vm/host/attempt-runner-prompt-parity.test.ts
+  h_4b47e9e4a8b456 101,129
+tests/unit/workflows/vm/recovery/workflow-completion.test.ts
+  h_4b47e9e4a8b456 2,5,464-509
+tests/unit/workflows/vm/selecting-joins.test.ts
+  h_4b47e9e4a8b456 274,349
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "b6ab38bb5876e2a84172048f60237c174a6ab99f",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
