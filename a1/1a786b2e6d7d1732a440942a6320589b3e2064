@@ -1,0 +1,54 @@
+webview/src/test-support/runtime-connection-fixture.ts
+  s_87a060f01c97fa::t_0100153a8ed54a 76
+src/protocol/client/host/editor-host.ts
+  s_87a060f01c97fa::t_72374d3a0cc9ea 64-65
+docs/architecture-intent/protocol.md
+  s_87a060f01c97fa::t_76af72f805cf78 121
+src/protocol/client/runtime/connection.ts
+  s_87a060f01c97fa::t_d11e8b9c5c46f8 154-159,227,367-375,617-621,735-736,889,899-904
+  s_87a060f01c97fa::t_2e90dd9c19b111 31-32
+webview/src/index.ts
+  s_87a060f01c97fa::t_bc3272fd7ff4f5 170
+vscode/src/webview/socket-bridge.ts
+  s_87a060f01c97fa::t_33e611343f4302 51
+src/orchestration/app-service/account/connections/account-socket-router.ts
+  s_87a060f01c97fa::t_c6fcc312a81afd 12,76-79,182-185,193-198
+webview/editor/main.tsx
+  s_87a060f01c97fa::t_5d58ea2ccd6e26 92
+webview/editor/post-message-socket.ts
+  s_87a060f01c97fa::t_7f5c1566b375f0 28-30,47-49
+webview/src/host.ts
+  s_87a060f01c97fa::t_b4b1f8bd40c7dc 160-162
+vscode/src/webview/socket-bridge.test.ts
+  s_87a060f01c97fa::t_6f4f960f360d2c 54-65
+tests/unit/orchestration/app-service/account/connections/account-socket-router.test.ts
+  s_87a060f01c97fa::t_7282e5b401692b 258-287
+vscode/src/runtime/connection/node-socket.ts
+  s_87a060f01c97fa::t_37548beab3878c 30-32,38,85-86
+tests/unit/protocol/client/runtime/connection-reattach.test.ts
+  s_87a060f01c97fa::t_125f372a94c46f 211-253
+src/orchestration/app-service/account/connections/socket-runtime-client.ts
+  s_87a060f01c97fa::t_3a0de099f711aa 74-77
+vscode/src/extension.ts
+  s_87a060f01c97fa::t_c02413aa1e2359 184
+src/protocol/client/runtime/lane-silence.ts
+  s_87a060f01c97fa::t_e23370846c1c73 1-33
+src/protocol/client/runtime/wake.ts
+  s_87a060f01c97fa::t_cca2a0830f48a2 1-25
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "a11a786b2e6d7d1732a440942a6320589b3e2064",
+  "prompts": {},
+  "sessions": {
+    "s_87a060f01c97fa": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "b3aae68a-2a75-4d19-8405-c16469cb4179",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
