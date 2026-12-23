@@ -1,0 +1,64 @@
+tests/unit/workflows/built-in-skills.test.ts
+  s_87a060f01c97fa::t_b9500c93a4db9b 226
+  s_87a060f01c97fa::t_b11b01b12eb683 223-224,227-234
+AGENTS.md
+  s_87a060f01c97fa::t_4093c018f7ef42 27
+tests/unit/orchestration/agent-runtime/request/prompt/commit-publication-prompt.test.ts
+  s_87a060f01c97fa::t_6f7d618446e463 71
+  s_87a060f01c97fa::t_f4ac19d00c6b85 66,72-73
+docs/product-intent/agent-methods.md
+  s_87a060f01c97fa::t_35a9984526daa1 131
+tests/fixtures/modules/baseline.json
+  s_87a060f01c97fa::t_54e83b9a48f23d 885
+src/infra/definitions/agent-assets/engineering-doctrine.md
+  s_87a060f01c97fa::t_a5fa3dfba86ff4 11
+  s_87a060f01c97fa::t_34b75c60313e79 12-13
+src/orchestration/modules/workflows/definitions/skills/workflow-authoring/references/implement-briefs.md
+  s_87a060f01c97fa::t_996f7ac5dc4401 36
+  s_87a060f01c97fa::t_b8fb18374bd630 37,60,97,120,128,132
+src/orchestration/modules/bash/definitions/skills/worktree-lifecycle/SKILL.md
+  s_87a060f01c97fa::t_f1f4d7cb8775b8 9,11,13,15,17,19,21,23-26,28,31,34,36-37
+  s_87a060f01c97fa::t_29f237be8c61a9 2,38,40,42,44-47,49,51,55
+src/orchestration/agent-runtime/tools/sessions/change-directory.ts
+  s_87a060f01c97fa::t_7ccbe8275b741e 15
+docs/architecture-intent/directories.md
+  s_87a060f01c97fa::t_ceee2e08e0d46c 87,89,93,95
+src/agent-skills/ship/SKILL.md
+  s_87a060f01c97fa::t_27207caaa6853f 9,18,23,25,38,40,42,44-46,55
+src/orchestration/agent-runtime/request/prompt/persona-tool-rules.ts
+  s_87a060f01c97fa::t_b51deb57ef127e 43
+src/orchestration/agent-runtime/request/prompt/system-prompt.ts
+  s_87a060f01c97fa::t_acafed06046775 104-107,223
+src/orchestration/agent-runtime/request/request-kernel.ts
+  s_87a060f01c97fa::t_6b757859e33f20 110
+src/orchestration/modules/subagents/execution/prompts.ts
+  s_87a060f01c97fa::t_7788f903ad46e6 29
+src/orchestration/modules/workflows/definitions/skills/workflow-authoring/examples/build-review-loop.workflow.yaml
+  s_87a060f01c97fa::t_7b574d85130ea4 53,60,146,154,201
+src/workflows/agents/personas/ship.md
+  s_87a060f01c97fa::t_eec605d757bbf3 18
+tests/unit/orchestration/agent-runtime/request/prompt/agent-prompt.test.ts
+  s_87a060f01c97fa::t_40a829141d9e02 253-270
+tests/unit/orchestration/agent-runtime/subagent/prompts.test.ts
+  s_87a060f01c97fa::t_08f7a2a852e774 63-64,96
+tests/unit/workflows/built-in-skill-capability-branches.test.ts
+  s_87a060f01c97fa::t_dd6c04cb2e9ca3 25
+tests/unit/workflows/workflow-authoring-skill.test.ts
+  s_87a060f01c97fa::t_4266d8ef2777e7 92,101
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "701c0a232c7605f4b85762e5c28eaa59056b9a10",
+  "prompts": {},
+  "sessions": {
+    "s_87a060f01c97fa": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "b3aae68a-2a75-4d19-8405-c16469cb4179",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
