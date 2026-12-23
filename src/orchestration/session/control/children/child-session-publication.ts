@@ -14,6 +14,7 @@ import { ConversationTreeStorage } from "../../conversation/tree/conversation-tr
 import { prepareChildExecutionOwner } from "./child-execution-owner.js"
 import type { SessionLaunchedFrom } from "../../metadata/catalog/session-catalog-types.js"
 import { sessionDisplayName, type RoleSettings as RoleAssignments, type Session } from "../../metadata/schemas.js"
+import { recordedExecutionCwd } from "../../metadata/session-execution-directory.js"
 import { buildSessionAuthProfileSelectedFact, buildSessionChildLinkedFact, buildSessionCreatedFact, buildSessionRolesSnapshottedFact } from "../../metadata/session-metadata-facts.js"
 import { buildSessionMetadataAppend, type createSessionMetadataStore } from "../../metadata/catalog/session-metadata-store.js"
 import { readInheritedCheckpointIntent, readRecordedInheritedIntent } from "../../conversation-records/conversation-checkpoint.js"
@@ -212,7 +213,7 @@ export function createChildSessionPublication(ports: ChildSessionPublicationPort
     const now = new Date().toISOString()
     const timestamp = Date.parse(now)
     const facts = workflowRunOwner().registration(input,
-      canonicalDirectory(input.executionCwd ?? parent.executionCwd ?? ports.executionCwd, "workflow execution directory"), now)
+      canonicalDirectory(input.executionCwd ?? recordedExecutionCwd(parent, ports.executionCwd), "workflow execution directory"), now)
     const childEvents: EventStoreAppend[] = facts.map((fact, index) => ({
       aggregateId: workflowAggregateId(input.id),
       type: fact.type,
@@ -271,7 +272,7 @@ export function createChildSessionPublication(ports: ChildSessionPublicationPort
       createdAt: now,
       activatedAt: now,
       lifecycleState: "active",
-      executionCwd: canonicalDirectory(input.executionCwd ?? parent.executionCwd ?? ports.executionCwd, "session execution directory"),
+      executionCwd: canonicalDirectory(input.executionCwd ?? recordedExecutionCwd(parent, ports.executionCwd), "session execution directory"),
       launchedFrom: {
         parentSessionId: input.launchedFrom.parentSessionId,
         toolUseId: input.launchedFrom.toolUseId,

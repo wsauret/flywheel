@@ -150,7 +150,7 @@ describe("the registered Resume route", () => {
         parent = await startTestWorkflowMember(harness.manager, harness.store, workflowId)
       }
       const parentMetadata = await harness.manager.read(parent)
-      if (!parentMetadata || parentMetadata.kind === "workflow") throw new Error("Expected a parent conversation")
+      if (!parentMetadata) throw new Error("Expected a parent conversation")
       const originalConversation = parentMetadata.conversationId
       if (parentKind === "advanced workflow") {
         const tree = createConversationTreeWriterController({ sessionId: parent, conversationId: originalConversation, projectRoot: harness.projectRoot, store: harness.reader, projectionReader: harness.reader, writer: harness.writer })

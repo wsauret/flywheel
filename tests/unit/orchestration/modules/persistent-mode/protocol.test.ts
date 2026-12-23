@@ -21,7 +21,6 @@ test("Persistent snapshots leave concurrent commits visible on the changed chat'
     manager: { read: async (id) => {
       if (id === "first") return pending.promise
       if (id === "step") return { kind: "workflow-agent" }
-      if (id === "workflow") return { kind: "workflow" }
       return null
     } },
     projectionReader: asAsyncEventReadSurface(store),
@@ -41,7 +40,6 @@ test("Persistent snapshots leave concurrent commits visible on the changed chat'
   })
   try {
     expect((await binding.read(client, "missing")).view).toBeNull()
-    expect((await binding.read(client, "workflow")).view).toBeNull()
     expect((await binding.read(client, "second")).view).toBe("auto")
     const snapshot = binding.read(client, "first")
     change("on")

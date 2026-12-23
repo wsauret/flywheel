@@ -4,7 +4,7 @@ import { createSqliteEventStore } from "../../../../src/infra/substrate/store/sq
 import { asAsyncEventReadSurface, type LocalSqliteEventStore } from "../../../../src/infra/substrate/store/event-store-types.js"
 import { resolveEventStoreDbFile } from "../../../../src/infra/platform/files/paths.js"
 import { createSessionMetadataProjection, sessionMetadataStateOf } from "../../../../src/orchestration/session/metadata/session-metadata-projection.js"
-import { buildSessionRolesSnapshottedFact, parseSessionMetadataFact } from "../../../../src/orchestration/session/metadata/session-metadata-facts.js"
+import { buildSessionRolesSnapshottedFact } from "../../../../src/orchestration/session/metadata/session-metadata-facts.js"
 import { SessionSchema, type RoleAssignments, type Session } from "../../../../src/orchestration/session/metadata/schemas.js"
 import { RoleSettingEntrySchema } from "../../../../src/infra/providers/role-settings.js"
 import { cleanupTmpRoot, makeTmpDir, minimalSession } from "./_session-manager-fixtures.js"
@@ -35,7 +35,7 @@ function append(store: LocalSqliteEventStore, id: string, type: string, payload:
 }
 
 function created(store: LocalSqliteEventStore, id: string, session: Session = minimalSession({ lastUpdated: T1 })): void {
-  append(store, id, "session.created", session, 3)
+  append(store, id, "session.created", session, 6)
 }
 
 describe("authored session settings", () => {
@@ -57,56 +57,10 @@ describe("authored session settings", () => {
     expect(sessionMetadataStateOf(await createSessionMetadataProjection(asAsyncEventReadSurface(store)).replay(), "authored").sessions.authored?.roleAssignments).toEqual(roles)
   })
 
-  it("converts flat version 2 entries into saved overrides, including a tier setting", async () => {
-    const store = openStore()
-    created(store, "history")
-    append(store, "history", "session.roles.snapshotted", { roles: { chat: { model: "mid", effort: "low" } }, lastUpdated: T2 }, 2)
-    const projection = createSessionMetadataProjection(asAsyncEventReadSurface(store))
-    expect(sessionMetadataStateOf(await projection.replay(), "history").sessions.history?.roleAssignments).toEqual({ defaults: {}, overrides: { chat: { model: "mid", effort: "low" } } })
-    expect(store.countByAggregate("session:history")).toBe(2)
-  })
-
-  it("drops generated defaults from old session.created snapshots but preserves overrides and fixed fields", async () => {
-    const store = openStore()
-    const historical = {
-      defaults: {
-        chat,
-        "brief.build.at.worker.effort": { model: "mid", effort: "high" },
-        "brief.build.at.writer.model": { model: "mid", effort: "high" },
-        "brief.build.at.judge": { model: "mid", effort: "high" },
-      },
-      overrides: { "workflow-agent": changed },
-    }
-    append(store, "history", "session.created", { ...minimalSession(), roleAssignments: historical }, 4)
-    created(store, "snapshot")
-    append(store, "snapshot", "session.roles.snapshotted", { roles: historical, lastUpdated: T2 }, 3)
-    const catalog = await createSessionMetadataProjection(asAsyncEventReadSurface(store)).replay()
-    const sessionOf = (id: string) => sessionMetadataStateOf(catalog, id).sessions[id]
-    expect(sessionOf("history")?.roleAssignments).toEqual({
-      defaults: {
-        "brief.build.at.worker.effort": { effort: "high" },
-        "brief.build.at.writer.model": { model: "mid" },
-        "brief.build.at.judge": { model: "mid", effort: "high" },
-      }, overrides: { "workflow-agent": changed },
-    })
-    expect(sessionOf("snapshot")?.roleAssignments).toEqual(sessionOf("history")?.roleAssignments)
-    expect(store.countByAggregate("session:snapshot")).toBe(2)
-  })
-
-  it("keeps old provider-bearing fact bytes readable but removes provider hints at recovery", async () => {
-    const legacy = { type: "session.roles.updated", version: 2, actor: "flywheel", payload: { roleId: "chat", assignment: { ...chat, provider: "openai" }, lastUpdated: T2 } } as const
-    expect(parseSessionMetadataFact(legacy)).toEqual(legacy)
-    const store = openStore()
-    created(store, "legacy")
-    append(store, "legacy", "session.roles.snapshotted", { roles: settings, lastUpdated: T1 }, 2)
-    append(store, "legacy", legacy.type, legacy.payload, legacy.version)
-    expect(sessionMetadataStateOf(await createSessionMetadataProjection(asAsyncEventReadSurface(store)).replay(), "legacy").sessions.legacy?.roleAssignments?.overrides.chat).toEqual(chat)
-  })
-
-  it("canonicalizes old role keys and model spelling without repair facts", async () => {
+  it("canonicalizes a model spelling without repair facts", async () => {
     const store = openStore()
     created(store, "normalized")
-    append(store, "normalized", "session.roles.snapshotted", { roles: { "step.build": { model: "claude-opus-5-5", effort: "high" } }, lastUpdated: T2 }, 2)
+    append(store, "normalized", "session.roles.snapshotted", { roles: { defaults: {}, overrides: { "brief.build": { model: "claude-opus-5-5", effort: "high" } } }, lastUpdated: T2 }, 4)
     expect(sessionMetadataStateOf(await createSessionMetadataProjection(asAsyncEventReadSurface(store)).replay(), "normalized").sessions.normalized?.roleAssignments?.overrides["brief.build"]?.model).toBe("claude-opus-5.5")
     expect(store.countByAggregate("session:normalized")).toBe(2)
   })

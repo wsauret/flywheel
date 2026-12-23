@@ -59,7 +59,7 @@ function appendCreated(sessionId: string) {
   store.append({
     aggregateId: `session:${sessionId}`,
     type: "session.created",
-    version: 3,
+    version: 6,
     timestamp: Date.now(),
     actor: "flywheel",
     sessionId,
@@ -89,11 +89,11 @@ function corruptPayload(sessionId: string, eventType: string) {
 describe("session-metadata-projection invariants", () => {
   test("registry matrix names every authoritative family and gives every leaf a disposition", () => {
     expect(() => assertTolerantReprojectionRegistryComplete()).not.toThrow()
-    expect(tolerantReprojectionFixtures.session_metadata.descriptors).toContainEqual({ type: "session.created", version: 5 })
+    expect(tolerantReprojectionFixtures.session_metadata.descriptors).toContainEqual({ type: "session.created", version: 6 })
     expect(tolerantReprojectionFixtures.chat_tree.descriptors).toContainEqual({ type: "chat.entries.appended", version: 1 })
     expect(tolerantReprojectionFixtures.decorations.descriptors).toContainEqual({ type: "tool.result.recorded", version: 3 })
     expect(tolerantReprojectionFixtures.workflow_control.descriptors).toContainEqual({ type: "workflow.control.committed", version: 2 })
-    expect(registeredPhaseOneWireTestNames).toHaveLength(14)
+    expect(registeredPhaseOneWireTestNames).toHaveLength(11)
   })
 
   // The metadata projection is workspace-wide, so corruption is captured as
@@ -223,7 +223,7 @@ describe("session-metadata-projection invariants", () => {
     appendCreated("first-1")
     appendCreated("second-1")
     store.append({
-      aggregateId: "session:first-1", type: "session.created", version: 3, timestamp: Date.now(),
+      aggregateId: "session:first-1", type: "session.created", version: 6, timestamp: Date.now(),
       actor: "flywheel", sessionId: "first-1", payload: { label: 42 },
     })
 
@@ -243,7 +243,7 @@ describe("session-metadata-projection invariants", () => {
       for (const id of ids) {
         appendCreated(id)
         store.append({
-          aggregateId: `session:${id}`, type: "session.created", version: 3, timestamp: Date.now(),
+          aggregateId: `session:${id}`, type: "session.created", version: 6, timestamp: Date.now(),
           actor: "flywheel", sessionId: id, payload: { label: 42 },
         })
       }

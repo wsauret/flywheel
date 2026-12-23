@@ -28,7 +28,7 @@ import { readCapacityWait } from "../capacity-wait-cell.js"
 import { isHostedWorkflow } from "../hosted-workflow-cell.js"
 import { messageDisposition, type DeliveryOutcome, type RecipientState } from "../../message-disposition.js"
 import { endReplyWaitsByMessage, observeSessionChanged } from "./reply-waits.js"
-import type { ReplayedSession, SessionMetadataReader } from "../../metadata/schemas.js"
+import type { Session, SessionMetadataReader } from "../../metadata/schemas.js"
 import { readToolExecutions } from "../../runtime-facts/tool-execution-projection.js"
 import { returnUnreadHumanInput } from "./composer-returns.js"
 
@@ -81,7 +81,7 @@ export async function deliverSessionInput(
   // answer. It is answered before any refusal, so a child that settled
   // since never refuses what it took, and it records nothing (ARCH-SESSIONS-030).
   const personKey = personMessageKey(input)
-  const place = recipient && recipient.kind !== "workflow" ? { sessionId: recipientSessionId, conversationId: recipient.conversationId, kind: recipient.kind } : undefined
+  const place = recipient ? { sessionId: recipientSessionId, conversationId: recipient.conversationId, kind: recipient.kind } : undefined
   const recorded = personKey === undefined || place === undefined ? undefined : await conversationPersonMessage(deps.projectionReader, place, personKey)
   const before = await recipientState(deps, recipientSessionId, recipient)
   if (recorded !== undefined) {
@@ -217,7 +217,7 @@ function receipt(sessionId: string, input: ChatInputLike, where: PersonMessageRe
 
 /** The state a message to `sessionId` would meet now, read without
  *  delivering anything. A live session reports its own state. */
-export async function readRecipientState(deps: Pick<SessionInputDeliveryDeps, "projectionReader">, sessionId: string, session: ReplayedSession | null): Promise<RecipientState> {
+export async function readRecipientState(deps: Pick<SessionInputDeliveryDeps, "projectionReader">, sessionId: string, session: Session | null): Promise<RecipientState> {
   const state = await recipientState(deps, sessionId, session)
   if (state !== "live") return state
   const control = liveSessionControl(deps.projectionReader, sessionId)
@@ -225,8 +225,7 @@ export async function readRecipientState(deps: Pick<SessionInputDeliveryDeps, "p
   return await control.state()
 }
 
-function destinationOf(recipient: ReplayedSession): QueuedUserInputDestination {
-  if (recipient.kind === "workflow") throw new Error("Historical workflow metadata is not a session input target")
+function destinationOf(recipient: Session): QueuedUserInputDestination {
   return { target: "conversation", conversationId: recipient.conversationId }
 }
 
@@ -235,7 +234,7 @@ function destinationOf(recipient: ReplayedSession): QueuedUserInputDestination {
 async function recipientState(
   deps: Pick<SessionInputDeliveryDeps, "projectionReader">,
   sessionId: string,
-  recipient: ReplayedSession | null,
+  recipient: Session | null,
 ): Promise<RecipientState | "live"> {
   if (!recipient) return await deps.projectionReader.aggregateSeq(`session:${sessionId}`) > 0 ? "deleted" : "not_found"
   const control: LiveSessionControl | undefined = liveSessionControl(deps.projectionReader, sessionId)
@@ -264,7 +263,6 @@ async function recipientState(
       if ((await readPendingTurnEnd(deps.projectionReader, recipient.conversationId))?.reason === "paused") return "interrupted"
       return recipient.lifecycleState === "inactive" ? "settled" : "at_rest"
     }
-    case "workflow": return "not_found"
   }
 }
 

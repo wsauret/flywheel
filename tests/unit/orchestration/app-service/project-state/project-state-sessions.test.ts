@@ -1,5 +1,6 @@
 import { createWorkflowController } from "../../../../../src/orchestration/workflow-host/lifecycle/controller.js"
 import { afterEach, describe, expect, test } from "bun:test"
+import { resolve } from "node:path"
 import { createProjectStateSessionManager, createProjectStateSessionsService, type ProjectStateSessionCommand } from "../../../../../src/orchestration/app-service/project-state/project-state-sessions.js"
 import { createSessionManager, ParentPublicationContendedError, type SessionManager, type SessionMetadataChange } from "../../../../../src/orchestration/session/manager.js"
 import { cleanupTmpRoot, makeDeps, makeTmpDir } from "../../session/_session-manager-fixtures.js"
@@ -14,6 +15,7 @@ import { contentEvidence } from "../../../../../src/infra/substrate/runtime-fact
 import { prepareSessionFactAppend } from "../../../../../src/orchestration/session/persistence/session-fact-writer.js"
 import { cleanupProjectRoots, createDeps, fixtureSource, modelLaunch } from "../../workflow-host/_workflow-controller-fixtures.js"
 
+const PROJECT = resolve("/scratch/project")
 const roles = { worker: { model: "claude-sonnet-4.5", effort: "high" } }
 const assignment = roles.worker
 const catalog = { sessions: [], errors: [] }
@@ -296,7 +298,7 @@ describe("project state session boundary", () => {
   test("preserves historical reads and degraded catalog details", async () => {
     const fake = fakeManager()
     fake.manager.read = async () => ({
-      kind: "chat", command: "chat", conversationId: "legacy", label: "Legacy", lastUpdated: "then", lifecycleState: "inactive",
+      kind: "chat", command: "chat", conversationId: "legacy", label: "Legacy", lastUpdated: "then", lifecycleState: "inactive", executionCwd: PROJECT,
     })
     fake.manager.listMetadata = async () => ({
       sessions: [{
@@ -308,7 +310,7 @@ describe("project state session boundary", () => {
     const { client } = connected(fake.manager)
 
     expect(await client.read("legacy")).toEqual({
-      kind: "chat", command: "chat", conversationId: "legacy", label: "Legacy", lastUpdated: "then", lifecycleState: "inactive",
+      kind: "chat", command: "chat", conversationId: "legacy", label: "Legacy", lastUpdated: "then", lifecycleState: "inactive", executionCwd: PROJECT,
     })
     expect(await client.listMetadata()).toEqual(await fake.manager.listMetadata())
   })
@@ -389,7 +391,7 @@ describe("project state session boundary", () => {
   test("never lets a write overtake a read issued before it, and a read after a write sees it", async () => {
     const fake = fakeManager()
     let label = "before"
-    fake.manager.read = async () => ({ kind: "chat", command: "chat", conversationId: "c", label, lastUpdated: "then", lifecycleState: "inactive" })
+    fake.manager.read = async () => ({ kind: "chat", command: "chat", conversationId: "c", label, lastUpdated: "then", lifecycleState: "inactive", executionCwd: PROJECT })
     fake.manager.updateLabel = async (_id, labels) => { label = labels.label ?? label; return true }
     const service = createProjectStateSessionsService(fake.manager)
     // The state Worker serves one request at a time, in the order they arrive.

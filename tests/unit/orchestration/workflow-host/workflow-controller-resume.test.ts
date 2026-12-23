@@ -30,7 +30,6 @@ import { resumeWithinDeadline } from "../../../../src/orchestration/session/cont
 import { createSessionAuthAdmission, createWorkflowAuthOwner } from "../../../../src/orchestration/auth/session-auth-profile.js"
 import { workflowRunOwner, workflowRunReader } from "../../../../src/orchestration/module-contract/module-catalog.js"
 import type { WorkflowHosts } from "../../../../src/orchestration/workflow-host/host-collection.js"
-import { createWorkflowDurationReader } from "../../../../src/orchestration/modules/workflows/runs/duration.js"
 
 afterEach(() => {
   cleanupProjectRoots()
@@ -400,10 +399,7 @@ phases:
           executionCwd,
           launchedFrom: await workflowParentBinding(manager, { workflowDefinitionId: prepared.workflowDefinitionId }),
         })
-        // The active time of the runs before this resume.
-        eventReader.append({ aggregateId: `session:${sessionId}`, sessionId, type: "session.duration.recorded", version: 1, timestamp: Date.now(), actor: "flywheel", payload: { accumulatedActiveMs: 4_000 } })
         const reader = asAsyncEventReadSurface(eventReader)
-        await workflowRunOwner().writer(reader, manager.commitWorkflow).update(sessionId, current => ({ ...current, historicalResidualAggregateId: `session:${sessionId}` }))
 
         const workflowHosts = createMockWorkflowHosts()
         const controller = createWorkflowController(createDeps({
@@ -419,8 +415,6 @@ phases:
         expect(result).toEqual({ kind: "resumed", sessionId })
         expect(workflowHosts._startCalls).toHaveLength(1)
         expect(workflowHosts._startCalls[0]?.sessionId).toBe(sessionId)
-        // The resumed clock continues from the recorded time, never from zero.
-        expect((await createWorkflowDurationReader(reader)(sessionId, false)).durationMs).toBe(4_000)
         expect(workflowHosts._startCalls[0]?.description).toBe("Resume Target")
         expect(workflowHosts._startCalls[0]?.executionCwd).toBe(realpathSync(executionCwd))
         expect(workflowHosts._startCalls[0]?.projectRoot).toBe(projectRoot)

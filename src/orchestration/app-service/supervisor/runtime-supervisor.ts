@@ -163,8 +163,7 @@ export function createRuntimeSupervisor(deps: RuntimeSupervisorDeps): RuntimeSup
     if ((await deps.manager.read(sessionId))?.lifecycleState === "inactive") await deps.manager.updateLifecycleState(sessionId, "active")
   }
   async function sessionKind(sessionId: string): Promise<SessionKind | undefined> {
-    const kind = deps.sessionStore.get(sessionId)?.kind ?? (await deps.manager.read(sessionId))?.kind
-    return kind === "workflow" ? undefined : kind
+    return deps.sessionStore.get(sessionId)?.kind ?? (await deps.manager.read(sessionId))?.kind
   }
   async function sendChat(sessionId: string, input: ChatInputLike): Promise<SendChatOutcome> {
     if (!isResidentChat(sessionId) && !(await activateChat(sessionId))) return { ok: false, reason: `Session ${sessionId} is no longer available` }

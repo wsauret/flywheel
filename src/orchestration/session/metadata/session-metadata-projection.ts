@@ -5,15 +5,16 @@ import { heldProjection } from "../../../infra/substrate/projection/projection-r
 import { CorruptEventRowError, type AsyncEventReadSurface, type AsyncEventStateReadSurface, type StoredFact } from "../../../infra/substrate/store/event-store-types.js"
 import { Log } from "../../../infra/diagnostics/log.js"
 import { isRetiredFactVersion } from "../../../infra/substrate/store/fact-retention-registry.js"
-import { canonicalRoleId, normalizeRoleAssignments } from "../../config/retired-config-names.js"
+import { normalizeRoleAssignments } from "../../config/retired-config-names.js"
 import { installedConversationDeletionFacts } from "../../module-contract/module-catalog.js"
-import { normalizeRoleAssignmentSnapshot, recoverRoleAssignmentSnapshot, type ReplayedSession, type RoleAssignmentSnapshot } from "./schemas.js"
-import { decodeSessionMetadataFactForReplay, type ReplayedSessionMetadataFact } from "./session-metadata-facts.js"
+import { normalizeRoleAssignmentSnapshot, type Session } from "./schemas.js"
+import { decodeSessionMetadataFactForReplay, type SessionMetadataFact } from "./session-metadata-facts.js"
 
 export type SessionMetadataProjectionState = {
-  sessions: StringMap<ReplayedSession>
-  /** Tombstoned ids. Later facts for these sessions are superseded leftovers,
-   *  not corruption, so the reducer drops them silently. */
+  sessions: StringMap<Session>
+  /** Ids whose session a deletion mark ended. Later facts for these sessions
+   *  are superseded leftovers, not corruption, so the reducer drops them
+   *  silently. */
   deleted: StringMap<true>
   /** Per-session corruption captured as state (reason by id) so one bad
    *  session cannot poison the workspace-wide projection. Errored sessions
@@ -38,18 +39,12 @@ const SESSION_METADATA_FACT_TYPES = [
   "session.child.unlinked",
   "session.ownership.adopted",
   "session.deleted",
-  "session.representation.retired",
-] as const
-const ACTIVE_SESSION_CANDIDATE_FACT_TYPES = [
-  "session.created",
-  "session.lifecycle.changed",
-  "session.deleted",
-  "session.representation.retired",
 ] as const
 
 const log = Log.create({ service: "session-metadata-projection" })
 
-/** Module markers end a session's former representation without a session deletion fact. */
+/** The facts that state a deletion. A module's mark also ends the session that
+ *  stored the workflow before v0.1.0, whose rows can outlive its deletion. */
 export function storedDeletionFacts() {
   const moduleTypes = installedConversationDeletionFacts()
   return { moduleTypes, types: ["session.deleted", ...moduleTypes] }
@@ -65,8 +60,8 @@ export function createSessionMetadataProjection(reader: AsyncEventReadSurface): 
       name: "session-metadata",
       factTypes: [...SESSION_METADATA_FACT_TYPES, ...moduleTypes],
       ...PER_SESSION_METADATA_FOLD,
-      // The final mark belongs to the replacement aggregate. It supersedes
-      // even an unreadable retirement of the old session representation.
+      // The mark belongs to the aggregate of the workflow run, never to the
+      // one of the session that stored the workflow before v0.1.0.
       reduce: (state, event) => moduleTypes.includes(event.type)
         ? foldSessionEntries(state, event.sessionId, (draft) => endSession(draft, event.sessionId))
         : PER_SESSION_METADATA_FOLD.reduce(state, event),
@@ -98,11 +93,10 @@ export function createSingleSessionMetadataProjection(
 
 /** The facts that place a session in the tree: its creation names its kind and
  *  the parent that launched it, an adoption moves it under another parent, and
- *  a deletion or retirement ends it. */
+ *  a deletion ends it. */
 const SESSION_PLACEMENT_FACT_TYPES = [
   "session.created",
   "session.ownership.adopted",
-  "session.representation.retired",
   "session.deleted",
 ] as const
 
@@ -151,24 +145,30 @@ export function createSessionPlacementProjection(reader: AsyncEventReadSurface):
  * catalog. The session reducer remains the lifecycle authority: callers must
  * confirm these ids through the targeted metadata reader. */
 export async function listActiveSessionCandidateIds(reader: AsyncEventReadSurface): Promise<readonly string[]> {
-  const projection = heldProjection(reader, "session-active-candidates", () => createEventProjection(reader, {
-    name: "session-active-candidates",
-    factTypes: ACTIVE_SESSION_CANDIDATE_FACT_TYPES,
-    initialState: (): ActiveSessionCandidateState => ({ candidates: {} }),
-    draft: (state): ActiveSessionCandidateState => ({ candidates: { ...state.candidates } }),
-    reduce: reduceActiveSessionCandidateEvent,
-    // A corrupt queried row cannot safely exclude a session. The targeted
-    // reducer read decides whether the candidate is actually active.
-    reduceCorruptRow: (state, corrupt) => {
-      state.candidates[corrupt.sessionId] = true
-      return state
-    },
-  }))
+  const projection = heldProjection(reader, "session-active-candidates", () => {
+    const { moduleTypes, types } = storedDeletionFacts()
+    return createEventProjection(reader, {
+      name: "session-active-candidates",
+      factTypes: ["session.created", "session.lifecycle.changed", ...types],
+      initialState: (): ActiveSessionCandidateState => ({ candidates: {} }),
+      draft: (state): ActiveSessionCandidateState => ({ candidates: { ...state.candidates } }),
+      reduce: (state, event) => {
+        setEntry(state.candidates, event.sessionId, !moduleTypes.includes(event.type) && canBeActive(state, event) ? true : undefined)
+        return state
+      },
+      // A corrupt queried row cannot safely exclude a session. The targeted
+      // reducer read decides whether the candidate is actually active.
+      reduceCorruptRow: (state, corrupt) => {
+        state.candidates[corrupt.sessionId] = true
+        return state
+      },
+    })
+  })
   return Object.keys((await projection.replay()).candidates)
 }
 
 /** Every readable session of `state`, the most recently updated first. */
-export function sessionsFromProjection(state: PerSessionMetadataState): Array<{ id: string; data: ReplayedSession }> {
+export function sessionsFromProjection(state: PerSessionMetadataState): Array<{ id: string; data: Session }> {
   return [...readableSessions(state)]
     .map(([id, data]) => ({ id, data, updatedAt: Date.parse(data.lastUpdated) }))
     .sort((a, b) => b.updatedAt - a.updatedAt)
@@ -176,8 +176,8 @@ export function sessionsFromProjection(state: PerSessionMetadataState): Array<{ 
 }
 
 /** Every readable session of `state`, in no stated order.
- *  @yields {[string, ReplayedSession]} The id of the session and its metadata. */
-export function* readableSessions(state: PerSessionMetadataState): Generator<[string, ReplayedSession]> {
+ *  @yields {[string, Session]} The id of the session and its metadata. */
+export function* readableSessions(state: PerSessionMetadataState): Generator<[string, Session]> {
   for (const [id, entries] of state.bySession) {
     const session = entries.sessions[id]
     if (session !== undefined) yield [id, session]
@@ -195,7 +195,7 @@ export function* sessionMetadataErrors(state: PerSessionMetadataState): Generato
 
 /** Recovers only fields that survive the strict metadata boundary. Every read
  * shares one advancing workspace fold. */
-export async function recoverSessionMetadata(reader: AsyncEventReadSurface, sessionId: string): Promise<ReplayedSession | null> {
+export async function recoverSessionMetadata(reader: AsyncEventReadSurface, sessionId: string): Promise<Session | null> {
   return sessionMetadataStateOf(await recoverableMetadataProjection(reader).replay(), sessionId).sessions[sessionId] ?? null
 }
 
@@ -211,7 +211,9 @@ function recoverableMetadataProjection(reader: AsyncEventReadSurface) {
 
 // Skips each fact that would error its session. A fact reads and changes only
 // its own session's entries, so it folds into a draft of those entries alone,
-// which replaces them only when the session stays readable.
+// which replaces them only when the session stays readable. No field survives
+// a creation in a retired version, so it ends its session here, and the rows
+// after it are not reported one by one as facts without a creation.
 function foldRecoverableSessionMetadata(
   events: readonly (StoredFact | CorruptEventRowError)[],
   state = initialState(),
@@ -219,6 +221,10 @@ function foldRecoverableSessionMetadata(
   for (const event of events) {
     if (event instanceof CorruptEventRowError) continue
     const id = event.sessionId
+    if (isRetiredFactVersion(event.type, event.version)) {
+      endSession(state, id)
+      continue
+    }
     const draft = reduceSessionMetadataEvent({
       sessions: entryOf(state.sessions, id),
       deleted: entryOf(state.deleted, id),
@@ -253,7 +259,7 @@ function draftState(state: SessionMetadataProjectionState): SessionMetadataProje
 // Total over arbitrary stored events: anything malformed lands in
 // `state.errors` instead of throwing, so one corrupt session cannot poison
 // the workspace-wide projection or block listing the rest. A creation or
-// profile row that no rule reads errors the session; an unreadable decoration
+// profile row that no version reads errors the session; an unreadable decoration
 // is reported and skipped, because the session it decorates is still the one
 // the preceding rows describe. It changes the state it is given, which is a
 // draft the caller owns, and only the entries of the fact's own session.
@@ -263,11 +269,11 @@ export function reduceSessionMetadataEvent(
 ): SessionMetadataProjectionState {
   const id = event.sessionId
   const identity = event.type === "session.created" || event.type === "session.auth.profile.selected"
-  let fact: ReplayedSessionMetadataFact | undefined
+  let fact: SessionMetadataFact | undefined
   try {
     fact = decodeStoredSessionMetadataFactForReplay(event)
   } catch (err) {
-    if (identity) return withError(state, id, errorMessage(err), !isRetiredFactVersion(event.type, event.version))
+    if (identity) return withError(state, id, errorMessage(err))
     if (state.errors[id] !== undefined || state.deleted[id]) return state
     log.warn("session metadata decoration skipped", { sessionId: id, eventType: event.type, eventId: event.id, reason: errorMessage(err) })
     return state
@@ -300,17 +306,10 @@ export function reduceSessionMetadataEvent(
       return putSession(state, id, { ...existing, ...fact.payload })
     case "session.chat_metadata.updated":
       if (!existing) return withoutProducer(state, event)
-      if (existing.kind === "workflow") {
-        return withError(state, id, `cannot apply chat metadata update to workflow session ${id}`)
-      }
       return putSession(state, id, { ...existing, ...fact.payload })
-    case "session.roles.snapshotted": {
+    case "session.roles.snapshotted":
       if (!existing) return withoutProducer(state, event)
-      const roles: RoleAssignmentSnapshot = fact.version === 4
-        ? normalizeRoleAssignmentSnapshot(fact.payload.roles)
-        : recoverRoleAssignmentSnapshot(fact.payload.roles)
-      return putSession(state, id, { ...existing, roleAssignments: roles, lastUpdated: fact.payload.lastUpdated })
-    }
+      return putSession(state, id, { ...existing, roleAssignments: normalizeRoleAssignmentSnapshot(fact.payload.roles), lastUpdated: fact.payload.lastUpdated })
     case "session.roles.updated":
       if (!existing) return withoutProducer(state, event)
       if (existing.roleAssignments === undefined) return withError(state, id, `role assignment update before snapshot for ${id}`)
@@ -331,8 +330,8 @@ export function reduceSessionMetadataEvent(
       return putSession(state, id, {
         ...existing,
         roleAssignments: {
-          defaults: omitKey(existing.roleAssignments.defaults, canonicalRoleId(fact.payload.roleId)),
-          overrides: omitKey(existing.roleAssignments.overrides, canonicalRoleId(fact.payload.roleId)),
+          defaults: omitKey(existing.roleAssignments.defaults, fact.payload.roleId),
+          overrides: omitKey(existing.roleAssignments.overrides, fact.payload.roleId),
         },
         lastUpdated: fact.payload.lastUpdated,
       })
@@ -356,7 +355,6 @@ export function reduceSessionMetadataEvent(
         },
         lastUpdated: fact.payload.lastUpdated,
       })
-    case "session.representation.retired":
     case "session.deleted":
       return endSession(state, id)
   }
@@ -369,45 +367,35 @@ function endSession(state: SessionMetadataProjectionState, id: string): SessionM
   return state
 }
 
-function reduceActiveSessionCandidateEvent(
-  state: ActiveSessionCandidateState,
-  event: StoredFact,
-): ActiveSessionCandidateState {
-  let fact: ReplayedSessionMetadataFact | undefined
+/** Whether the session of a creation, lifecycle, or deletion fact can be active
+ *  after it. No reader opens a session whose creation is in a retired version,
+ *  so it has no work to continue. Any other creation that does not read cannot
+ *  exclude its session, and a lifecycle change or deletion that does not read
+ *  leaves the earlier answer. */
+function canBeActive(state: ActiveSessionCandidateState, event: StoredFact): boolean {
+  if (isRetiredFactVersion(event.type, event.version)) return false
+  let fact: SessionMetadataFact | undefined
   try {
     fact = decodeStoredSessionMetadataFactForReplay(event)
   } catch {
-    if (event.type === "session.created") state.candidates[event.sessionId] = true
-    return state
+    fact = undefined
   }
-  if (!fact) {
-    if (event.type === "session.created") state.candidates[event.sessionId] = true
-    return state
-  }
-
-  if (fact.type === "session.deleted" || fact.type === "session.representation.retired") {
-    setEntry(state.candidates, event.sessionId, undefined)
-  } else if (
-    (fact.type === "session.created" || fact.type === "session.lifecycle.changed")
-    && fact.payload.lifecycleState === "active"
-  ) {
-    state.candidates[event.sessionId] = true
-  } else if (fact.type === "session.created" || fact.type === "session.lifecycle.changed") {
-    setEntry(state.candidates, event.sessionId, undefined)
-  }
-  return state
+  if (fact?.type === "session.created" || fact?.type === "session.lifecycle.changed") return fact.payload.lifecycleState === "active"
+  if (fact?.type === "session.deleted") return false
+  return event.type === "session.created" || state.candidates[event.sessionId] === true
 }
 
-function decodeStoredSessionMetadataFactForReplay(event: StoredFact): ReplayedSessionMetadataFact | undefined {
-  return parseProjectionFact(event, (value) => decodeSessionMetadataFactForReplay(value, event.timestamp))
+function decodeStoredSessionMetadataFactForReplay(event: StoredFact): SessionMetadataFact | undefined {
+  return parseProjectionFact(event, decodeSessionMetadataFactForReplay)
 }
 
-function putSession(state: SessionMetadataProjectionState, id: string, session: ReplayedSession): SessionMetadataProjectionState {
+function putSession(state: SessionMetadataProjectionState, id: string, session: Session): SessionMetadataProjectionState {
   state.sessions[id] = session
   return state
 }
 
-/** `report` is false for a row in a retired version, whose chat is deleted. */
+/** `report` is false for a creation in a retired version: its chat is normally
+ *  deleted, and a chat that stays shows the error in the catalog. */
 function withError(state: SessionMetadataProjectionState, id: string, reason: string, report = true): SessionMetadataProjectionState {
   if (report) log.warn("session metadata projection error", { sessionId: id, reason })
   setEntry(state.sessions, id, undefined)
@@ -429,22 +417,22 @@ function omitKey<V>(record: StringMap<V>, id: string): StringMap<V> {
 
 // A child that joins or leaves a session is not that session's own activity,
 // so its time stays: forking a chat must not show the source as just used.
-function linkChild(session: ReplayedSession, childSessionId: string): ReplayedSession {
+function linkChild(session: Session, childSessionId: string): Session {
   const children = session.childSessionIds ?? []
   if (children.includes(childSessionId)) return session
   return { ...session, childSessionIds: [...children, childSessionId] }
 }
 
-function unlinkChild(session: ReplayedSession, childSessionId: string): ReplayedSession {
+function unlinkChild(session: Session, childSessionId: string): Session {
   const children = session.childSessionIds ?? []
   if (!children.includes(childSessionId)) return session
   const nextChildren = children.filter((child) => child !== childSessionId)
-  const updated: ReplayedSession = { ...session, childSessionIds: nextChildren }
+  const updated: Session = { ...session, childSessionIds: nextChildren }
   if (nextChildren.length === 0) delete updated.childSessionIds
   return updated
 }
 
-function replayCreatedSession(session: ReplayedSession): ReplayedSession {
+function replayCreatedSession(session: Session): Session {
   return session.roleAssignments === undefined
     ? session
     : { ...session, roleAssignments: normalizeRoleAssignmentSnapshot(session.roleAssignments) }

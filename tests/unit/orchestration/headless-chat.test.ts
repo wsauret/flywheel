@@ -331,7 +331,7 @@ describe("headless chat settlement", () => {
     const reader = asAsyncEventReadSurface(context.store)
     const fixture = channelFixture((sessionIds) => runningChildSessionIds(reader, sessionIds), liveWorkOwners(reader))
     let cut = false
-    fixture.launch("root", "workflow", "workflow")
+    fixture.launch("root", "workflow", "aggregate")
     const admission = deferred<void>()
     fixture.admission(admission.promise)
     let ended = false
@@ -392,7 +392,7 @@ describe("headless chat settlement", () => {
     const fixture = channelFixture((sessionIds) => runningChildSessionIds(reader, sessionIds), liveWorkOwners(reader))
     const other = detail("other")
     fixture.views.set("other", { ...other, status: { ...other.status, activity: "generating" } })
-    fixture.launch("other", "workflow", "workflow")
+    fixture.launch("other", "workflow", "aggregate")
     const admission = deferred<void>()
     fixture.admission(admission.promise, "other")
     const unregister = registerLiveWorkflowControl(reader, {
@@ -414,7 +414,7 @@ describe("headless chat settlement", () => {
     const context = createSupervisorTestContext()
     const reader = asAsyncEventReadSurface(context.store)
     const fixture = channelFixture((sessionIds) => runningChildSessionIds(reader, sessionIds), liveWorkOwners(reader))
-    fixture.launch("root", "workflow", "workflow")
+    fixture.launch("root", "workflow", "aggregate")
     fixture.launch("workflow", "member", "workflow-agent")
     // The root chat launched the workflow, which stays its background work.
     const rootWork = createBackgroundWorkRegistry({ kind: "chat", enqueueNotification: () => {} })
@@ -492,10 +492,10 @@ describe("headless chat settlement", () => {
     const context = createSupervisorTestContext()
     const reader = asAsyncEventReadSurface(context.store)
     const fixture = channelFixture((sessionIds) => runningChildSessionIds(reader, sessionIds), liveWorkOwners(reader))
-    fixture.launch("root", "workflow", "workflow")
+    fixture.launch("root", "workflow", "aggregate")
     fixture.launch("workflow", "member", "workflow-agent")
     // A second workflow of the root runs on its own, waiting on no one.
-    fixture.launch("root", "independent", "workflow")
+    fixture.launch("root", "independent", "aggregate")
     const unregisterIndependent = registerLiveWorkflowControl(reader, {
       workflowId: "independent", kind: "workflow", state: async () => "between_steps",
       handBackMember: async (continueMember) => continueMember(), memberHost: async () => undefined,

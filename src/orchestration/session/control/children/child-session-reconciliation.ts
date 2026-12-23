@@ -20,7 +20,7 @@ import type { ToolOutcome } from "../../../../infra/substrate/runtime-facts/tool
 import { workflowCompletionContents } from "../../../../workflows/vm/recovery/workflow-completion.js"
 import { readChildCompletionConversation } from "./child-completion-conversation.js"
 import { createSessionPlacementProjection, createSingleSessionMetadataProjection, sessionMetadataStateOf } from "../../metadata/session-metadata-projection.js"
-import type { ReplayedSession } from "../../metadata/schemas.js"
+import type { Session } from "../../metadata/schemas.js"
 import { workflowRunReader } from "../../../module-contract/module-catalog.js"
 import type { WorkflowRunRecord } from "../../metadata/workflow-run-record.js"
 import { prepareSessionFactAppend } from "../../persistence/session-fact-writer.js"
@@ -67,7 +67,7 @@ interface ReconciliationContext extends ChildReconciliationReadContext {
 
 /** The fields of a child that the workspace placement fold keeps current,
  *  for each kind of session. Its label and lifecycle are not current there. */
-type ChildPlacement = ReplayedSession extends infer Session ? Session extends ReplayedSession ? Pick<Session, "kind" | "launchedFrom"> : never : never
+type ChildPlacement = Session extends infer Variant ? Variant extends Session ? Pick<Variant, "kind" | "launchedFrom"> : never : never
 
 export interface ChildSessionReconciliation {
   readonly reconciledCount: number
@@ -495,7 +495,7 @@ function subagentToolOutcome(run: ChildSessionRun): ToolOutcome {
 
 async function reconcileChild(
   context: ReconciliationContext,
-  parent: ReplayedSession,
+  parent: Session,
   childSessionId: string,
   child: WorkflowRunRecord,
   measurement: ReconciliationMeasurement,
@@ -666,12 +666,9 @@ function sweepAfterCommit(input: ReconcileChildSessionCompletionsInput): () => P
   return async () => { await reconcileChildSessionCompletions(input) }
 }
 
-// The metadata projection is the one reader of session rows (ARCH-SUBSTRATE-012): it
-// salvages every creation version a store can hold and errors the session
-// when an identity row is unreadable. Reconciliation runs on every activation,
-// so a stricter pass here would refuse every session written before the
-// current `session.created` version.
-async function readSession(context: Pick<ReconciliationContext, "input">, sessionId: string): Promise<ReplayedSession | null> {
+// The metadata projection is the one reader of session rows (ARCH-SUBSTRATE-012):
+// it errors the session when an identity row is unreadable.
+async function readSession(context: Pick<ReconciliationContext, "input">, sessionId: string): Promise<Session | null> {
   const state = await createSingleSessionMetadataProjection(context.input.projectionReader, sessionId).replay()
   if (state.deleted[sessionId] || state.errors[sessionId]) return null
   return state.sessions[sessionId] ?? null

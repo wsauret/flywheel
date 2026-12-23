@@ -1,5 +1,5 @@
 import { canonicalDirectory, directoryExists } from "../../../infra/platform/files/directory-authorities.js"
-import type { ReplayedSession, SessionMetadataReader } from "./schemas.js"
+import type { Session, SessionMetadataReader } from "./schemas.js"
 import { HashMap, Option, Schema } from "effect"
 import type { AsyncEventReadSurface, AsyncEventStateReadSurface } from "../../../infra/substrate/store/event-store-types.js"
 import { createEventProjection, parseProjectionFact, type EventProjection } from "../../../infra/substrate/projection/event-projection.js"
@@ -10,12 +10,16 @@ import { Log } from "../../../infra/diagnostics/log.js"
 
 const log = Log.create({ service: "session-execution-directory" })
 
+/** A session or a workflow run, as the record of the directory that its work
+ *  runs in. An agent of a workflow records none (`readDirectoryOwner`). */
+type DirectoryOwner = { readonly kind?: Session["kind"]; readonly executionCwd?: string }
+
 /** The directory an owner's paths mean (ARCH-DIRECTORIES-007): the execution
- *  directory its metadata records, else the project root (a legacy row, or a
+ *  directory it records, else the project root (a run that records none, or a
  *  session with no metadata). History reads it as recorded, whether or not it
  *  still exists, so a removed worktree never changes what a recorded relative
  *  path means. Pure: it reads no file system. */
-export function recordedExecutionCwd(owner: Pick<ReplayedSession, "executionCwd"> | null, projectRoot: string): string {
+export function recordedExecutionCwd(owner: DirectoryOwner | null, projectRoot: string): string {
   return owner?.executionCwd ?? projectRoot
 }
 
@@ -24,7 +28,7 @@ export function recordedExecutionCwd(owner: Pick<ReplayedSession, "executionCwd"
  *  the owner has no metadata, and when that directory no longer exists,
  *  because work never moves to a directory its owner did not record. */
 export function executionCwdFromSession(
-  owner: Pick<ReplayedSession, "executionCwd"> | null,
+  owner: DirectoryOwner | null,
   ownerId: string,
   projectRoot: string,
   current = recordedExecutionCwd(owner, projectRoot),
@@ -80,7 +84,7 @@ function executionDirectoryMoves(reader: AsyncEventReadSurface): EventProjection
 /** The directory that a session's next work runs in (ARCH-DIRECTORIES-009):
  *  the newest move of its conversation, else its recorded directory. It is a
  *  view derived from the conversation, which alone records a move. */
-export function currentExecutionCwd(owner: Pick<ReplayedSession, "executionCwd" | "kind"> & { readonly conversationId?: string } | null, projectRoot: string, moves: ExecutionDirectoryMoves): string {
+export function currentExecutionCwd(owner: DirectoryOwner & { readonly conversationId?: string } | null, projectRoot: string, moves: ExecutionDirectoryMoves): string {
   // Only a chat moves. A subagent that a fork seeded holds copies of its
   // parent's moves, and it runs where its launch put it.
   const moved = owner?.kind !== "chat" || owner.conversationId === undefined ? undefined : Option.getOrUndefined(HashMap.get(moves, owner.conversationId))
@@ -95,7 +99,7 @@ export async function readExecutionDirectoryMoves(reader: AsyncEventReadSurface)
 /** The durable metadata that owns a session's directory. An agent of a
  *  workflow records none: it runs in its workflow's directory, which it reads
  *  through its immutable membership. */
-async function readDirectoryOwner(session: ReplayedSession | null, reader?: AsyncEventStateReadSurface): Promise<Pick<ReplayedSession, "executionCwd"> | null> {
+async function readDirectoryOwner(session: Session | null, reader?: AsyncEventStateReadSurface): Promise<DirectoryOwner | null> {
   if (session?.kind !== "workflow-agent") return session
   if (!reader) throw new Error("Workflow execution directory authority is unavailable")
   return workflowRunReader(reader).read(session.workflowMembership.workflowId)
@@ -103,13 +107,13 @@ async function readDirectoryOwner(session: ReplayedSession | null, reader?: Asyn
 
 /** The recorded directory (`recordedExecutionCwd`) of a session whose
  *  metadata the caller already read, or `null` for a session with none. */
-export async function readRecordedExecutionCwd(session: ReplayedSession | null, projectRoot: string, reader: AsyncEventStateReadSurface): Promise<string> {
+export async function readRecordedExecutionCwd(session: Session | null, projectRoot: string, reader: AsyncEventStateReadSurface): Promise<string> {
   return recordedExecutionCwd(await readDirectoryOwner(session, reader), projectRoot)
 }
 
 /** The current directory (`currentExecutionCwd`) of a session whose metadata
  *  the caller already read. An agent of a workflow never moves. */
-export async function readCurrentExecutionCwd(session: ReplayedSession | null, projectRoot: string, reader: AsyncEventStateReadSurface): Promise<string> {
+export async function readCurrentExecutionCwd(session: Session | null, projectRoot: string, reader: AsyncEventStateReadSurface): Promise<string> {
   if (session?.kind !== "chat") return readRecordedExecutionCwd(session, projectRoot, reader)
   return currentExecutionCwd(session, projectRoot, await readExecutionDirectoryMoves(reader))
 }
@@ -117,7 +121,7 @@ export async function readCurrentExecutionCwd(session: ReplayedSession | null, p
 /** The refusal of new work in a session whose current directory is gone, or
  *  undefined when it exists. A refusal writes its one record, which names the
  *  session and the kind, never the directory. */
-export async function missingCurrentExecutionCwd(session: ReplayedSession | null, projectRoot: string, reader: AsyncEventStateReadSurface, ids: { readonly sessionId: string; readonly conversationId: string }): Promise<MissingExecutionDirectoryError | undefined> {
+export async function missingCurrentExecutionCwd(session: Session | null, projectRoot: string, reader: AsyncEventStateReadSurface, ids: { readonly sessionId: string; readonly conversationId: string }): Promise<MissingExecutionDirectoryError | undefined> {
   const directory = await readCurrentExecutionCwd(session, projectRoot, reader)
   if (directoryExists(directory)) return undefined
   recordMissingExecutionDirectoryRefusal(ids)
@@ -128,7 +132,7 @@ export async function missingCurrentExecutionCwd(session: ReplayedSession | null
  *  over its current directory. A current directory that is gone refuses the
  *  chat's work, as a send to a chat with no runner meets it, and the refusal
  *  writes its one record. */
-async function chatRunnerExecutionCwd(session: ReplayedSession | null, projectRoot: string, reader: AsyncEventReadSurface, ids: { readonly sessionId: string; readonly conversationId: string }): Promise<string> {
+async function chatRunnerExecutionCwd(session: Session | null, projectRoot: string, reader: AsyncEventReadSurface, ids: { readonly sessionId: string; readonly conversationId: string }): Promise<string> {
   try {
     return executionCwdFromSession(session, ids.sessionId, projectRoot, currentExecutionCwd(session, projectRoot, await readExecutionDirectoryMoves(reader)))
   } catch (error) {
@@ -142,7 +146,7 @@ async function chatRunnerExecutionCwd(session: ReplayedSession | null, projectRo
  *  project root, so a runner `forCommand` starts also while the chat's current
  *  directory is gone, in that directory's recorded path, and agent work then
  *  waits until the directory exists again. */
-export async function chatRunnerStartCwd(session: ReplayedSession | null, projectRoot: string, reader: AsyncEventStateReadSurface, ids: { readonly sessionId: string; readonly conversationId: string }, forCommand: boolean): Promise<{ readonly executionCwd: string; readonly agentDirectoryGone: boolean }> {
+export async function chatRunnerStartCwd(session: Session | null, projectRoot: string, reader: AsyncEventStateReadSurface, ids: { readonly sessionId: string; readonly conversationId: string }, forCommand: boolean): Promise<{ readonly executionCwd: string; readonly agentDirectoryGone: boolean }> {
   try {
     return { executionCwd: await chatRunnerExecutionCwd(session, projectRoot, reader, ids), agentDirectoryGone: false }
   } catch (error) {

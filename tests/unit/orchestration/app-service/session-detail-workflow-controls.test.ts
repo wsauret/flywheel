@@ -61,7 +61,7 @@ function state(store: LocalSqliteEventStore, status: "idle" | "running" | "pause
 }
 
 describe("workflow aggregate detail controls", () => {
-  test("counts old session duration once and bounds a crash-cut interval by member evidence, not recovery downtime", async () => {
+  test("bounds a crash-cut interval by member evidence, not recovery downtime", async () => {
     const root = tmp("workflow-duration-")
     const store = createSqliteEventStore(resolveEventStoreDbFile(root))
     const clock = spyOn(Date, "now").mockReturnValue(0)
@@ -69,14 +69,12 @@ describe("workflow aggregate detail controls", () => {
       const manager = createSessionManager({ projectRoot: root, executionCwd: root, store })
       const workflowId = await publishTestWorkflow(manager, { id: "duration" })
       const reader = asAsyncEventReadSurface(store)
-      store.append({ aggregateId: "session:old-workflow", sessionId: "old-workflow", type: "session.duration.recorded", version: 1, actor: "flywheel", timestamp: 0, payload: { accumulatedActiveMs: 500 } })
       clock.mockReturnValue(1000)
       const memberId = await startTestWorkflowMember(manager, store, workflowId)
-      await workflowRunWriter(reader, manager.commitWorkflow).update(workflowId, (run) => ({ ...run, historicalResidualAggregateId: "session:old-workflow" }))
       store.append({ aggregateId: `session:${memberId}`, sessionId: memberId, type: "model.requested", version: 1, actor: "agent", timestamp: 2000, payload: {} })
       const read = createWorkflowDurationReader(reader)
-      expect(await read(workflowId, true)).toEqual({ durationMs: 500, streamingStartedAt: 1000, activeIntervals: [] })
-      expect(await read(workflowId, false)).toEqual({ durationMs: 1500, streamingStartedAt: null, activeIntervals: [{ start: 1000, end: 2000 }] })
+      expect(await read(workflowId, true)).toEqual({ durationMs: 0, streamingStartedAt: 1000, activeIntervals: [] })
+      expect(await read(workflowId, false)).toEqual({ durationMs: 1000, streamingStartedAt: null, activeIntervals: [{ start: 1000, end: 2000 }] })
       const control = replayWorkflowControl(store.read({ aggregateId: `workflow:${workflowId}` }))
       const recovered = buildWorkflowControlRecoveredFact({
         supersededThroughSeq: store.aggregateSeq(`workflow:${workflowId}`),
@@ -86,29 +84,8 @@ describe("workflow aggregate detail controls", () => {
         control: { ...control, status: "paused", aggregateSeq: store.aggregateSeq(`workflow:${workflowId}`) + 1 },
       })
       store.append({ aggregateId: `workflow:${workflowId}`, sessionId: workflowId, timestamp: 100_000, ...recovered })
-      expect(await read(workflowId, false)).toEqual({ durationMs: 1500, streamingStartedAt: null, activeIntervals: [{ start: 1000, end: 2000 }] })
+      expect(await read(workflowId, false)).toEqual({ durationMs: 1000, streamingStartedAt: null, activeIntervals: [{ start: 1000, end: 2000 }] })
     } finally { clock.mockRestore(); store.close() }
-  })
-  test("keeps the converted era's intervals for its phases while the run's time counts the old session's time", async () => {
-    const scenario = canonicalScenarios.find(({ id }) => id === "linear-three-phase-completion")
-    if (!scenario) throw new Error("The scenario is missing")
-    const { events: history } = await runCanonicalScenario(scenario)
-    // A second between facts, so each interval of the old era has a length.
-    const rows: StoredFact[] = history.map((fact, index) => ({ ...fact, timestamp: (index + 1) * 1000 }))
-    const reader = asAsyncEventReadSurface(inMemoryEventReader(rows))
-    const before = await createWorkflowDurationReader(reader)(scenario.id, false)
-    expect(before.activeIntervals.length).toBeGreaterThan(0)
-    // The conversion registers the run after its control history and names
-    // the old session, whose recorded time the run's time counts.
-    const last = rows.at(-1)!
-    rows.push(
-      { id: "registered", aggregateId: `workflow:${scenario.id}`, sessionId: scenario.id, type: "workflow.run.registered", version: 1, actor: "flywheel", timestamp: last.timestamp + 3_600_000, seq: last.seq + 1, position: last.position + 1, payload: {
-        settings: { workflowDefinitionId: "fixture-workflow", label: "Converted", createdAt: "2026-10-17T00:00:00.000Z", lastUpdated: "2026-10-17T00:00:00.000Z", roleAssignments: { defaults: {}, overrides: {} }, historicalResidualAggregateId: "session:old-run" },
-        request: "Do the work", launchedFrom: { parentSessionId: "parent", conversationId: "parent-conversation", toolUseId: "launch" },
-      } },
-      { id: "old-duration", aggregateId: "session:old-run", sessionId: "old-run", type: "session.duration.recorded", version: 1, actor: "flywheel", timestamp: last.timestamp, seq: 0, position: last.position + 2, payload: { accumulatedActiveMs: 7_000 } },
-    )
-    expect(await createWorkflowDurationReader(reader)(scenario.id, false)).toEqual({ durationMs: 7_000, streamingStartedAt: null, activeIntervals: before.activeIntervals })
   })
   test("closes the run's interval at each whole-run cut, and reads its closed intervals again only when one closes", async () => {
     /** The run's time after `cuts` interrupts that each held the run for an

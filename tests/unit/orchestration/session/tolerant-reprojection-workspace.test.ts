@@ -23,36 +23,24 @@ describe("tolerant reprojection workspace", () => {
       const manager = createSessionManager({ projectRoot: root, executionCwd: root, store })
       const listed = await manager.listMetadata()
       const ids = listed.sessions.map(({ id }) => id)
-      expect(ids).toContain(tolerantWorkspaceSessions.legacyV1)
-      expect(ids).toContain(tolerantWorkspaceSessions.legacyV2)
       expect(ids).toContain(tolerantWorkspaceSessions.retiredField)
-      expect(ids).toContain(tolerantWorkspaceSessions.identityOnly)
       expect(ids).not.toContain(tolerantWorkspaceSessions.invalidJson)
       expect(ids).not.toContain(tolerantWorkspaceSessions.newerVersion)
       expect(ids).not.toContain(tolerantWorkspaceSessions.tombstone)
 
-      for (const id of [tolerantWorkspaceSessions.legacyV1, tolerantWorkspaceSessions.legacyV2, tolerantWorkspaceSessions.retiredField]) {
-        const session = await manager.read(id)
-        const conversationId = session && "conversationId" in session ? session.conversationId : undefined
-        if (!conversationId) throw new Error(`missing ${id} conversation`)
-        const tree = await tryOpenConversationTree({ conversationId, sessionId: id, store: asAsyncEventReadSurface(store), writer: asAsyncEventWriter(store) })
-        if (!tree) throw new Error(`missing ${id} tree`)
-        const append = await tree.appendMessages([{ kind: "user", content: `new-${id}` }])
-        await tree.dispose()
-        expect(append.kind).toBe("committed")
-      }
-
-      const identityBytes = readSessionPayloadBytes(fixture.dbFile).get(tolerantWorkspaceSessions.identityOnly)
-      expect((await manager.read(tolerantWorkspaceSessions.identityOnly))?.executionCwd).toBeUndefined()
-      expect(readSessionPayloadBytes(fixture.dbFile).get(tolerantWorkspaceSessions.identityOnly)).toEqual(identityBytes)
+      const id = tolerantWorkspaceSessions.retiredField
+      const conversationId = (await manager.read(id))?.conversationId
+      if (!conversationId) throw new Error(`missing ${id} conversation`)
+      const tree = await tryOpenConversationTree({ conversationId, sessionId: id, store: asAsyncEventReadSurface(store), writer: asAsyncEventWriter(store) })
+      if (!tree) throw new Error(`missing ${id} tree`)
+      const append = await tree.appendMessages([{ kind: "user", content: `new-${id}` }])
+      await tree.dispose()
+      expect(append.kind).toBe("committed")
 
       const projection = testSessionDetailProjection({ projectRoot: root, sessionStore: { get: () => undefined }, manager, reader: asAsyncEventReadSurface(store), projectionReader: asAsyncEventReadSurface(store) })
-      for (const id of [tolerantWorkspaceSessions.legacyV1, tolerantWorkspaceSessions.legacyV2, tolerantWorkspaceSessions.retiredField]) {
-        const range = await projection.outputRange(id, tail)
-        expect(range.kind).toBe("ok")
-        if (range.kind === "ok") expect(range.blocks.some((block) => block.kind === "userMessage" && block.content === `new-${id}`)).toBe(true)
-      }
-      const beforeRestart = await projection.outputRange(tolerantWorkspaceSessions.legacyV1, tail)
+      const beforeRestart = await projection.outputRange(id, tail)
+      expect(beforeRestart.kind).toBe("ok")
+      if (beforeRestart.kind === "ok") expect(beforeRestart.blocks.some((block) => block.kind === "userMessage" && block.content === `new-${id}`)).toBe(true)
       expect((await projection.sessionDetail(tolerantWorkspaceSessions.strictWorkflow)).view).toBeNull()
       const workflowDetail = await createWorkflowDetailReader({ reader: asAsyncEventReadSurface(store), projectRoot: root, manager })(tolerantWorkspaceSessions.strictWorkflow)
       expect(workflowDetail).toMatchObject({ readability: "unavailable" })
@@ -68,8 +56,7 @@ describe("tolerant reprojection workspace", () => {
       store = createSqliteEventStore(fixture.dbFile)
       const reopenedManager = createSessionManager({ projectRoot: root, executionCwd: root, store })
       const reopenedProjection = testSessionDetailProjection({ projectRoot: root, sessionStore: { get: () => undefined }, manager: reopenedManager, reader: asAsyncEventReadSurface(store), projectionReader: asAsyncEventReadSurface(store) })
-      expect(await reopenedProjection.outputRange(tolerantWorkspaceSessions.legacyV1, tail)).toEqual(beforeRestart)
-      expect((await reopenedManager.read(tolerantWorkspaceSessions.legacyV1))?.executionCwd).toBeUndefined()
+      expect(await reopenedProjection.outputRange(id, tail)).toEqual(beforeRestart)
       await reopenedProjection.dispose()
 
       const after = readSessionPayloadBytes(fixture.dbFile)
@@ -78,9 +65,8 @@ describe("tolerant reprojection workspace", () => {
       // ARCH-SUBSTRATE-013: unreadable session bytes are never retired, deleted, or replaced.
       expect(after.get(tolerantWorkspaceSessions.invalidJson)).toEqual([Buffer.from("{{invalid-json").toString("hex").toUpperCase()])
       expect(after.get(tolerantWorkspaceSessions.invalidJson)).toEqual(fixture.beforeBytes.get(tolerantWorkspaceSessions.invalidJson))
-      expect(after.get(tolerantWorkspaceSessions.legacyV1)?.[0]).toBe(fixture.beforeBytes.get(tolerantWorkspaceSessions.legacyV1)?.[0])
-      expect(after.get(tolerantWorkspaceSessions.identityOnly)).toEqual(identityBytes)
-      expect(store.read({ aggregateId: `session:${tolerantWorkspaceSessions.legacyV1}`, types: ["output.log.indexed", "output.block.indexed", "output.chunk.recorded"] })).toHaveLength(0)
+      expect(after.get(id)?.[0]).toBe(fixture.beforeBytes.get(id)?.[0])
+      expect(store.read({ aggregateId: `session:${id}`, types: ["output.log.indexed", "output.block.indexed", "output.chunk.recorded"] })).toHaveLength(0)
     } finally {
       store.close()
       rmSync(root, { recursive: true, force: true })

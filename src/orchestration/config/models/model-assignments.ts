@@ -18,7 +18,6 @@ import { isModelTierReference } from "../../../protocol/auth/model-tier-referenc
 import { type RoleModelCandidate, selectRoleModelDefault } from "./role-model-defaults.js";
 import { defaultRoleSlots, isBriefSlot, resolveSlotRole, slotLabel, roleSlot } from "./role-selection.js";
 import { parentRoleId, type ResolvedRole } from "../roles.js";
-import { canonicalRoleId } from "../retired-config-names.js";
 import { effectiveRoleAssignments, enabledModelsFromEligibility, previewSessionRoles } from "./session-role-resolver.js";
 import { profileRoleSettings } from "../env.js";
 import type { RoleResolutionOptions } from "./role-resolution.js";
@@ -110,15 +109,14 @@ function withoutExactAssignment(
 ): ModelConfigDeps {
   const { config } = deps;
   const profileId = deps.authProfileId?.();
-  const canonicalId = canonicalRoleId(roleId);
   const profile = profileId === undefined ? undefined : config.profiles[profileId];
   const session = deps.sessionRoleAssignments;
   return {
     ...deps,
     ...(profile && profileId !== undefined ? { config: { ...config, profiles: { ...config.profiles, [profileId]: {
-      ...profile, roles: Object.fromEntries(Object.entries(profile.roles).filter(([id]) => id !== canonicalId)),
+      ...profile, roles: Object.fromEntries(Object.entries(profile.roles).filter(([id]) => id !== roleId)),
     } } } } : {}),
-    ...(session ? { sessionRoleAssignments: { ...session, overrides: Object.fromEntries(Object.entries(session.overrides).filter(([id]) => canonicalRoleId(id) !== canonicalId)) } } : {}),
+    ...(session ? { sessionRoleAssignments: { ...session, overrides: Object.fromEntries(Object.entries(session.overrides).filter(([id]) => id !== roleId)) } } : {}),
   };
 }
 
@@ -297,7 +295,7 @@ export async function listEffortOptionsForSlot(
 function selectionRoleIds(slots: readonly ModelSelectionSlot[], personas: ModelConfigDeps["agentPersonas"]): Set<string> {
   const ids = new Set<string>();
   for (const slot of slots) {
-    ids.add(canonicalRoleId(slot.roleId));
+    ids.add(slot.roleId);
     const selector = parseBriefRoleId(slot.roleId);
     const parent = parentRoleId(selector?.personaRole ?? slot.roleId);
     if (parent) ids.add(parent);

@@ -6,7 +6,7 @@ import { workflowsProtocol } from "../../../../../src/protocol/modules/workflows
 import type { WorkflowController } from "../../../../../src/orchestration/workflow-host/lifecycle/controller.js"
 import { fakeManager, fakeSessionStore, workflowController, workflowProtocol } from "../app-service-doubles.js"
 import type { WorkflowTargets } from "../../../../../src/orchestration/session/control/messaging/workflow-addressing.js"
-import type { ReplayedSession } from "../../../../../src/orchestration/session/metadata/schemas.js"
+import type { Session } from "../../../../../src/orchestration/session/metadata/schemas.js"
 import type { WorkflowMembership } from "../../../../../src/infra/definitions/workflow/session-workflow-membership.js"
 import { runtimeDispatchResultSchema } from "../../../../../src/protocol/rpc/runtime-dispatch-result-schemas.js"
 import { initializedWorkflowFacts } from "../../../../helpers/workflow-root-fixtures.js"
@@ -117,7 +117,7 @@ describe("session.send", () => {
   // every launched workflow holds.
   test.each(["delivered", "retained"] as const)("a person's %s message to a workflow agent keeps its address and delivery confirmation", async (kind) => {
     const sent: { readonly workflowId: string; readonly input: ChatInputLike; readonly targets: WorkflowTargets | undefined }[] = []
-    const member = (workflowMembership: WorkflowMembership): ReplayedSession => ({
+    const member = (workflowMembership: WorkflowMembership): Session => ({
       kind: "workflow-agent", command: "workflow-agent", conversationId: "agent-conversation", label: "json", lifecycleState: "active",
       lastUpdated: "2026-10-18T00:00:00.000Z", launchedFrom: { parentSessionId: "chat", toolUseId: "launch" }, workflowMembership,
     })

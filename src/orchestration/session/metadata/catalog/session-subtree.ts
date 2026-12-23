@@ -52,7 +52,7 @@ function reduceLineage(state: LineageDraft, event: StoredFact): LineageDraft {
     return state
   }
   const fact = parseProjectionFact(event, (value) => {
-    const decoded = decodeSessionMetadataFactForReplay(value, event.timestamp)
+    const decoded = decodeSessionMetadataFactForReplay(value)
     if (!decoded) throw new Error("no registered version reads it")
     return decoded
   })

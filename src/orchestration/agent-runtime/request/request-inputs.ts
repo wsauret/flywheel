@@ -7,8 +7,8 @@
 
 import { liveExecutionCwd } from "../types.js";
 import { Effect, Scope } from "effect";
-import { conversationScratchDir } from "../../session/conversation-records/conversation-resources.js";
 import { ownedCommandRunner } from "../../../infra/owned-command.js";
+import { sessionScratchDir } from "../../../infra/platform/files/paths.js";
 import { loadEngineeringDoctrine, loadSystemPrompt } from "../../../infra/definitions/agent-assets/system-prompt.js";
 import { canonicalize } from "../../../infra/providers/canonical-name.js";
 import { REASONING_EFFORTS, type ReasoningEffort } from "../../../infra/providers/llm/models/models.js";
@@ -628,7 +628,7 @@ export async function openRequestInputs(input: RequestInputsSource, use: Request
           };
         },
       });
-      const scratchDir = conversationScratchDir(options.sessionDir, runtimeIdentity?.importedResources);
+      const scratchDir = options.sessionDir ? sessionScratchDir(options.sessionDir) : undefined;
       await moduleRuntimesFor(moduleSnapshot);
 
       const toolSurface = await createRequestToolSurface(

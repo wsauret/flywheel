@@ -198,7 +198,7 @@ export function createStatusProjection(deps: StatusProjectionDeps): StatusProjec
       if (changed.has(sessionId)) continue
       const entry = deps.sessionStore.get(sessionId)
       if (entry === undefined ? continuation.get(sessionId) !== true : !continuation.has(sessionId) && !readsContinuation(entryActivity(entry))) continue
-      if (type === "session.created" || type === "session.lifecycle.changed" || type === "session.deleted" || type === "session.representation.retired"
+      if (type === "session.created" || type === "session.lifecycle.changed" || type === "session.deleted"
         || fact.aggregateId === `workflow:${sessionId}` || childRunFacts.includes(type) || changesConversationContinuation(fact)) changed.add(sessionId)
     }
     for (const sessionId of changed) refresh(sessionId)

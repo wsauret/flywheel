@@ -82,12 +82,18 @@ describe("Workflow Agent and attempt-limit variables", () => {
   });
 
   it("names a role table key under its current id", () => {
-    const roles = profileRoleSettings({}, { FLYWHEEL_ROLES: JSON.stringify({ "step-agent": { model: "gpt-6.1-sol" }, "step.fly.implement": { effort: "high" } }) });
-    expect(roles).toEqual({ "workflow-agent": { model: "gpt-6.1-sol" }, "brief.fly.implement": { effort: "high" } });
+    const roles = profileRoleSettings({}, { FLYWHEEL_ROLES: JSON.stringify({
+      "step-agent": { model: "gpt-6.1-sol" }, shipper: { effort: "low" }, "skill-review": { effort: "medium" },
+      "step.fly.implement": { effort: "high" }, "step.fly.implement.agent.reviewer": { effort: "low" },
+    }) });
+    expect(roles).toEqual({
+      "workflow-agent": { model: "gpt-6.1-sol" }, ship: { effort: "low" }, "learning-review": { effort: "medium" },
+      "brief.fly.implement": { effort: "high" }, "brief.fly.implement.persona.reviewer": { effort: "low" },
+    });
     const mixed = profileRoleSettings({}, { FLYWHEEL_ROLES: JSON.stringify({
       "workflow-agent": { model: "gpt-6.1-sol" }, "step-agent": { model: "gpt-6-luna" },
     }) });
-    expect(mixed["workflow-agent"]?.model).toBe("gpt-6.1-sol");
+    expect(mixed).toEqual({ "workflow-agent": { model: "gpt-6.1-sol" } });
   });
 });
 

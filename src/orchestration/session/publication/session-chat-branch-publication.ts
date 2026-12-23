@@ -12,7 +12,7 @@ import {
   buildSessionRolesSnapshottedFact,
 } from "../metadata/session-metadata-facts.js"
 import { buildSessionMetadataAppend } from "../metadata/catalog/session-metadata-store.js"
-import type { ReplayedSession, Session } from "../metadata/schemas.js"
+import type { Session } from "../metadata/schemas.js"
 import { forkSessionTitles } from "../metadata/session-title.js"
 import { parseConversationCheckpointFact, type ConversationCheckpoint } from "../persistence/conversation-checkpoint-facts.js"
 import { conversationPromptFixedFact, type ConversationPromptBaseline } from "../conversation-records/conversation-prompt-baseline.js"
@@ -50,7 +50,7 @@ export async function forkCommandResults(
  * (`promptBaseline`, ARCH-CONTEXT-044), so it sends the bytes that its source sent. */
 export function prepareChatBranchPublication(input: {
   sourceSessionId: string
-  source: Extract<ReplayedSession, { kind: "chat" }>
+  source: Extract<Session, { kind: "chat" }>
   checkpoint: ConversationCheckpoint | undefined
   promptBaseline: ConversationPromptBaseline | undefined
   targetSessionId: string

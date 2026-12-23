@@ -341,7 +341,7 @@ describe("project recovery behind the writer lane", () => {
     for (const pastSessions of [3, 30]) {
       const { started, refolded } = await lifetime(pastSessions)
       expect([...started].filter(([, folds]) => folds > 1)).toEqual([])
-      expect(started.get("workspace session.created")).toBe(1)
+      expect(started.get("workspace session.created,session.ownership.adopted,session.deleted")).toBe(1)
       expect(refolded).toEqual([])
       foldCounts.push(started.size)
     }

@@ -125,7 +125,6 @@ describe("session summary index", () => {
     const index = acquireSessionSummaryIndex(dbFile(), {
       ...history.source,
       readPage: (...args) => {
-        if (args[0].types?.length === 1 && args[0].types[0] === "session.representation.retired") return history.source.readPage(...args)
         if (fail) return Promise.reject(new Error("read failed"))
         return history.source.readPage(...args)
       },
@@ -212,7 +211,6 @@ describe("session summary index", () => {
     const interleaved: AsyncEventReadSurface = {
       ...history,
       readPage: async (...args) => {
-        if (args[0].types?.length === 1 && args[0].types[0] === "session.representation.retired") return history.readPage(...args)
         // The other owner commits the second fact after this replay folded
         // the first one, so this replay's own copy of "a" is out of date.
         if (++reads === 2) await other.replay()
@@ -238,7 +236,6 @@ describe("session summary index", () => {
     const controlled: AsyncEventReadSurface = {
       ...history.source,
       readPage: async (...args) => {
-        if (args[0].types?.length === 1 && args[0].types[0] === "session.representation.retired") return history.source.readPage(...args)
         reads++
         if (reads === 1) {
           firstPageStarted.resolve()
@@ -273,7 +270,6 @@ describe("session summary index", () => {
     const controlled: AsyncEventReadSurface = {
       ...history.source,
       readPage: async (...args) => {
-        if (args[0].types?.length === 1 && args[0].types[0] === "session.representation.retired") return history.source.readPage(...args)
         if (++reads === 1) {
           pageStarted.resolve()
           await releasePage.promise
@@ -306,7 +302,6 @@ describe("session summary index", () => {
     const controlled: AsyncEventReadSurface = {
       ...history.source,
       readPage: async (...args) => {
-        if (args[0].types?.length === 1 && args[0].types[0] === "session.representation.retired") return history.source.readPage(...args)
         firstPageStarted.resolve()
         await releaseFirstPage.promise
         return history.source.readPage(...args)
@@ -332,7 +327,6 @@ describe("session summary index", () => {
     const source: AsyncEventReadSurface = {
       ...history.source,
       readPage: async (...args) => {
-        if (args[0].types?.length === 1 && args[0].types[0] === "session.representation.retired") return history.source.readPage(...args)
         const page = await history.source.readPage(...args)
         if (!appended) {
           appended = true
@@ -371,7 +365,6 @@ describe("session summary index", () => {
     const counted: AsyncEventReadSurface = {
       ...history.source,
       readPage: async (...args) => {
-        if (args[0].types?.length === 1 && args[0].types[0] === "session.representation.retired") return history.source.readPage(...args)
         reads++
         return history.source.readPage(...args)
       },
@@ -428,7 +421,6 @@ describe("session summary index", () => {
     const cancelling: AsyncEventReadSurface = {
       ...base,
       readPage: async (...args) => {
-        if (args[0].types?.length === 1 && args[0].types[0] === "session.representation.retired") return base.readPage(...args)
         const page = await base.readPage(...args)
         reads++
         firstRef.current?.cancel()
@@ -530,12 +522,9 @@ describe("session summary index", () => {
       streamSummaryFact(4, "own", { kind: "unavailable", reason: "tokenizer-preparation-failed" }),
       streamSummaryFact(5, "instant", recorded(40, 0)),
       streamSummaryFact(6, "unmeasured", { kind: "unavailable", reason: "tokenizer-preparation-failed" }),
-      // A retired workflow representation moves its usage to the residual
-      // aggregate, but its own speed stays with its own session.
+      // A stream that another aggregate recorded for the session never counts.
       streamSummaryFact(7, "run", recorded(30, 1000)),
       { ...streamSummaryFact(8, "run", recorded(500, 1)), aggregateId: "workflow:run" },
-      usageFact(9, "run", "residual-request"),
-      sessionSummaryFact(10, "run", "session.representation.retired", 1, { migrationId: "workflow-agent-session-ownership", aggregateId: "workflow:run", recovery: [] }),
       usageFact(11, "broken", "broken-request"),
       new CorruptEventRowError({
         aggregateId: "session:broken", seq: 1, type: "model.stream.summary.recorded", version: 3, timestamp: 12,

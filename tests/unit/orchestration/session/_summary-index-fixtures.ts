@@ -63,10 +63,6 @@ export async function readyBudget(file: string, facts: readonly HistoricalRow[],
   }
 }
 
-/** A retirement of session `sessionId`'s representation at `position`. */
-export const retired = (position: number, sessionId: string): StoredFact =>
-  sessionSummaryFact(position, sessionId, "session.representation.retired", 1, { migrationId: "workflow-agent-session-ownership", aggregateId: `workflow:${sessionId}`, recovery: [] })
-
 /** A recorded generation measurement. */
 export const recorded = (outputTokens: number, durationMs: number): GenerationMeasurement => ({
   kind: "recorded", basis: "O200kBase", outputTokens, durationMs, measuredBlocks: 1, excludedBlocks: 0,

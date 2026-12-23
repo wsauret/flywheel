@@ -31547,7 +31547,7 @@
       }
     },
     {
-      "id": "old-session-created-v1",
+      "id": "retired-field",
       "source": {
         "kind": "inline"
       },
@@ -31558,86 +31558,13 @@
         {
           "aggregateId": "session:sanitized-case-session-4",
           "type": "session.created",
-          "version": 1,
+          "version": 6,
           "timestamp": 1700000300000,
           "actor": "flywheel",
           "sessionId": "sanitized-case-session-4",
           "payload": {
             "command": "chat",
             "conversationId": "sanitized-case-conversation-4",
-            "kind": "chat",
-            "label": "Sanitized label",
-            "lifecycleState": "inactive"
-          }
-        }
-      ],
-      "requests": {
-        "history": {
-          "anchor": {
-            "kind": "tail"
-          },
-          "maxEntries": 12
-        },
-        "range": {
-          "anchor": {
-            "kind": "tail"
-          },
-          "maxBlocks": 12,
-          "maxBytes": 32768
-        }
-      },
-      "artifacts": {
-        "metadataOutcome": {
-          "kind": "success",
-          "metadata": {
-            "label": "Sanitized label",
-            "lastUpdated": "2023-11-14T22:18:20.000Z",
-            "lifecycleState": "inactive",
-            "kind": "chat",
-            "command": "chat",
-            "conversationId": "sanitized-case-conversation-4"
-          }
-        },
-        "range": {
-          "kind": "unavailable",
-          "consistencyToken": null,
-          "anchor": {
-            "kind": "tail"
-          },
-          "window": {
-            "startBlockIndex": null,
-            "endBlockIndex": null,
-            "hasBefore": false,
-            "hasAfter": false,
-            "contentBytes": 0
-          },
-          "unavailable": {
-            "title": "Session history unavailable",
-            "message": "This session is missing from the workspace catalog, so its conversation history cannot be read.",
-            "diagnostic": "session sanitized-case-session-4 has no metadata in the event store"
-          }
-        }
-      }
-    },
-    {
-      "id": "retired-field",
-      "source": {
-        "kind": "inline"
-      },
-      "kind": "chat",
-      "sessionId": "sanitized-case-session-5",
-      "conversationId": "sanitized-case-conversation-5",
-      "facts": [
-        {
-          "aggregateId": "session:sanitized-case-session-5",
-          "type": "session.created",
-          "version": 3,
-          "timestamp": 1700000400000,
-          "actor": "flywheel",
-          "sessionId": "sanitized-case-session-5",
-          "payload": {
-            "command": "chat",
-            "conversationId": "sanitized-case-conversation-5",
             "executionCwd": "/workspace/sanitized-project",
             "kind": "chat",
             "label": "Sanitized label",
@@ -31670,12 +31597,86 @@
             "label": "Sanitized label",
             "lastUpdated": "2023-11-14T22:13:20.000Z",
             "lifecycleState": "inactive",
+            "executionCwd": "/workspace/sanitized-project",
             "name": "Sanitized name",
+            "conversationId": "sanitized-case-conversation-4",
             "kind": "chat",
+            "command": "chat"
+          }
+        },
+        "range": {
+          "kind": "unavailable",
+          "consistencyToken": null,
+          "anchor": {
+            "kind": "tail"
+          },
+          "window": {
+            "startBlockIndex": null,
+            "endBlockIndex": null,
+            "hasBefore": false,
+            "hasAfter": false,
+            "contentBytes": 0
+          },
+          "unavailable": {
+            "title": "Session history unavailable",
+            "message": "This session is missing from the workspace catalog, so its conversation history cannot be read.",
+            "diagnostic": "session sanitized-case-session-4 has no metadata in the event store"
+          }
+        }
+      }
+    },
+    {
+      "id": "unknown-version",
+      "source": {
+        "kind": "inline"
+      },
+      "kind": "chat",
+      "sessionId": "sanitized-case-session-5",
+      "conversationId": "sanitized-case-conversation-5",
+      "facts": [
+        {
+          "aggregateId": "session:sanitized-case-session-5",
+          "type": "session.created",
+          "version": 0,
+          "timestamp": 1700000400000,
+          "actor": "flywheel",
+          "sessionId": "sanitized-case-session-5",
+          "payload": {
             "command": "chat",
             "conversationId": "sanitized-case-conversation-5",
-            "executionCwd": "/workspace/sanitized-project"
+            "executionCwd": "/workspace/sanitized-project",
+            "kind": "chat",
+            "label": "Sanitized label",
+            "lastUpdated": "2023-11-14T22:13:20.000Z",
+            "lifecycleState": "inactive",
+            "name": "Sanitized name"
           }
+        }
+      ],
+      "requests": {
+        "history": {
+          "anchor": {
+            "kind": "tail"
+          },
+          "maxEntries": 12
+        },
+        "range": {
+          "anchor": {
+            "kind": "tail"
+          },
+          "maxBlocks": 12,
+          "maxBytes": 32768
+        }
+      },
+      "artifacts": {
+        "metadataOutcome": {
+          "kind": "failure",
+          "entrypoint": "readSessionMetadata",
+          "errorKind": "metadata-unavailable",
+          "eventType": "session.created",
+          "aggregateId": "session:sanitized-case-session-5",
+          "position": 1,
+          "diagnostic": "Session metadata is unavailable because the persisted fact does not satisfy the registered projection contract."
         },
         "range": {
           "kind": "unavailable",
@@ -31699,30 +31700,22 @@
       }
     },
     {
-      "id": "unknown-version",
+      "id": "newer-version-fence",
       "source": {
         "kind": "inline"
       },
-      "kind": "chat",
+      "kind": "workflow",
       "sessionId": "sanitized-case-session-6",
-      "conversationId": "sanitized-case-conversation-6",
       "facts": [
         {
           "aggregateId": "session:sanitized-case-session-6",
           "type": "session.created",
-          "version": 0,
+          "version": 99,
           "timestamp": 1700000500000,
           "actor": "flywheel",
           "sessionId": "sanitized-case-session-6",
           "payload": {
-            "command": "chat",
-            "conversationId": "sanitized-case-conversation-6",
-            "executionCwd": "/workspace/sanitized-project",
-            "kind": "chat",
-            "label": "Sanitized label",
-            "lastUpdated": "2023-11-14T22:13:20.000Z",
-            "lifecycleState": "inactive",
-            "name": "Sanitized name"
+            "shape": "newer-binary"
           }
         }
       ],
@@ -31773,22 +31766,30 @@
       }
     },
     {
-      "id": "newer-version-fence",
+      "id": "corrupt-json-creation",
       "source": {
         "kind": "inline"
       },
-      "kind": "workflow",
+      "kind": "chat",
       "sessionId": "sanitized-case-session-7",
+      "conversationId": "sanitized-case-conversation-7",
       "facts": [
         {
           "aggregateId": "session:sanitized-case-session-7",
           "type": "session.created",
-          "version": 4,
+          "version": 6,
           "timestamp": 1700000600000,
           "actor": "flywheel",
           "sessionId": "sanitized-case-session-7",
           "payload": {
-            "shape": "newer-binary"
+            "command": "chat",
+            "conversationId": "sanitized-case-conversation-7",
+            "executionCwd": "/workspace/sanitized-project",
+            "kind": "chat",
+            "label": "Sanitized label",
+            "lastUpdated": "2023-11-14T22:13:20.000Z",
+            "lifecycleState": "inactive",
+            "name": "Sanitized name"
           }
         }
       ],
@@ -31839,7 +31840,7 @@
       }
     },
     {
-      "id": "corrupt-json-creation",
+      "id": "decoration-fact-failure",
       "source": {
         "kind": "inline"
       },
@@ -31850,7 +31851,7 @@
         {
           "aggregateId": "session:sanitized-case-session-8",
           "type": "session.created",
-          "version": 3,
+          "version": 6,
           "timestamp": 1700000700000,
           "actor": "flywheel",
           "sessionId": "sanitized-case-session-8",
@@ -31864,96 +31865,23 @@
             "lifecycleState": "inactive",
             "name": "Sanitized name"
           }
-        }
-      ],
-      "requests": {
-        "history": {
-          "anchor": {
-            "kind": "tail"
-          },
-          "maxEntries": 12
         },
-        "range": {
-          "anchor": {
-            "kind": "tail"
-          },
-          "maxBlocks": 12,
-          "maxBytes": 32768
-        }
-      },
-      "artifacts": {
-        "metadataOutcome": {
-          "kind": "failure",
-          "entrypoint": "readSessionMetadata",
-          "errorKind": "metadata-unavailable",
-          "eventType": "session.created",
+        {
           "aggregateId": "session:sanitized-case-session-8",
-          "position": 1,
-          "diagnostic": "Session metadata is unavailable because the persisted fact does not satisfy the registered projection contract."
-        },
-        "range": {
-          "kind": "unavailable",
-          "consistencyToken": null,
-          "anchor": {
-            "kind": "tail"
-          },
-          "window": {
-            "startBlockIndex": null,
-            "endBlockIndex": null,
-            "hasBefore": false,
-            "hasAfter": false,
-            "contentBytes": 0
-          },
-          "unavailable": {
-            "title": "Session history unavailable",
-            "message": "This session is missing from the workspace catalog, so its conversation history cannot be read.",
-            "diagnostic": "session sanitized-case-session-8 has no metadata in the event store"
-          }
-        }
-      }
-    },
-    {
-      "id": "decoration-fact-failure",
-      "source": {
-        "kind": "inline"
-      },
-      "kind": "workflow",
-      "sessionId": "sanitized-case-session-9",
-      "facts": [
-        {
-          "aggregateId": "session:sanitized-case-session-9",
-          "type": "session.created",
-          "version": 3,
-          "timestamp": 1700000800000,
-          "actor": "flywheel",
-          "sessionId": "sanitized-case-session-9",
-          "payload": {
-            "command": "workflow",
-            "executionCwd": "/workspace/sanitized-project",
-            "kind": "workflow",
-            "label": "Sanitized label",
-            "lastUpdated": "2023-11-14T22:13:20.000Z",
-            "lifecycleState": "inactive",
-            "name": "Sanitized name",
-            "workflowDefinitionId": "sanitized-workflow"
-          }
-        },
-        {
-          "aggregateId": "session:sanitized-case-session-9",
           "type": "tool.result.recorded",
-          "version": 1,
-          "timestamp": 1700000801000,
+          "version": 3,
+          "timestamp": 1700000701000,
           "actor": "flywheel",
-          "sessionId": "sanitized-case-session-9",
+          "sessionId": "sanitized-case-session-8",
           "payload": {}
         },
         {
-          "aggregateId": "session:sanitized-case-session-9",
+          "aggregateId": "session:sanitized-case-session-8",
           "type": "child_run.created",
           "version": 1,
-          "timestamp": 1700000802000,
+          "timestamp": 1700000702000,
           "actor": "flywheel",
-          "sessionId": "sanitized-case-session-9",
+          "sessionId": "sanitized-case-session-8",
           "payload": {}
         }
       ],
@@ -31995,28 +31923,28 @@
         "kind": "inline"
       },
       "kind": "chat",
-      "sessionId": "sanitized-case-session-10",
-      "conversationId": "sanitized-case-conversation-10",
+      "sessionId": "sanitized-case-session-9",
+      "conversationId": "sanitized-case-conversation-9",
       "facts": [
         {
-          "aggregateId": "session:sanitized-case-session-10",
+          "aggregateId": "session:sanitized-case-session-9",
           "type": "session.label.updated",
           "version": 1,
-          "timestamp": 1700000900000,
+          "timestamp": 1700000800000,
           "actor": "flywheel",
-          "sessionId": "sanitized-case-session-10",
+          "sessionId": "sanitized-case-session-9",
           "payload": {}
         },
         {
-          "aggregateId": "session:sanitized-case-session-10",
+          "aggregateId": "session:sanitized-case-session-9",
           "type": "session.created",
-          "version": 3,
-          "timestamp": 1700000901000,
+          "version": 6,
+          "timestamp": 1700000801000,
           "actor": "flywheel",
-          "sessionId": "sanitized-case-session-10",
+          "sessionId": "sanitized-case-session-9",
           "payload": {
             "command": "chat",
-            "conversationId": "sanitized-case-conversation-10",
+            "conversationId": "sanitized-case-conversation-9",
             "executionCwd": "/workspace/sanitized-project",
             "kind": "chat",
             "label": "Sanitized label",
@@ -32048,11 +31976,11 @@
             "label": "Sanitized label",
             "lastUpdated": "2023-11-14T22:13:21.000Z",
             "lifecycleState": "inactive",
+            "executionCwd": "/workspace/sanitized-project",
             "name": "Sanitized name",
+            "conversationId": "sanitized-case-conversation-9",
             "kind": "chat",
-            "command": "chat",
-            "conversationId": "sanitized-case-conversation-10",
-            "executionCwd": "/workspace/sanitized-project"
+            "command": "chat"
           }
         },
         "range": {
@@ -32071,7 +31999,7 @@
           "unavailable": {
             "title": "Session history unavailable",
             "message": "This session is missing from the workspace catalog, so its conversation history cannot be read.",
-            "diagnostic": "session sanitized-case-session-10 has no metadata in the event store"
+            "diagnostic": "session sanitized-case-session-9 has no metadata in the event store"
           }
         }
       }
@@ -32082,19 +32010,19 @@
         "kind": "inline"
       },
       "kind": "chat",
-      "sessionId": "sanitized-case-session-11",
-      "conversationId": "sanitized-case-conversation-11",
+      "sessionId": "sanitized-case-session-10",
+      "conversationId": "sanitized-case-conversation-10",
       "facts": [
         {
-          "aggregateId": "session:sanitized-case-session-11",
+          "aggregateId": "session:sanitized-case-session-10",
           "type": "session.created",
-          "version": 3,
-          "timestamp": 1700001000000,
+          "version": 6,
+          "timestamp": 1700000900000,
           "actor": "flywheel",
-          "sessionId": "sanitized-case-session-11",
+          "sessionId": "sanitized-case-session-10",
           "payload": {
             "command": "chat",
-            "conversationId": "sanitized-case-conversation-11",
+            "conversationId": "sanitized-case-conversation-10",
             "executionCwd": "/workspace/sanitized-project",
             "kind": "chat",
             "label": "Sanitized label",
@@ -32104,23 +32032,23 @@
           }
         },
         {
-          "aggregateId": "session:sanitized-case-session-11",
+          "aggregateId": "session:sanitized-case-session-10",
           "type": "session.deleted",
           "version": 1,
-          "timestamp": 1700001001000,
+          "timestamp": 1700000901000,
           "actor": "flywheel",
-          "sessionId": "sanitized-case-session-11",
+          "sessionId": "sanitized-case-session-10",
           "payload": {
             "lastUpdated": "2023-11-14T22:13:21.000Z"
           }
         },
         {
-          "aggregateId": "session:sanitized-case-session-11",
+          "aggregateId": "session:sanitized-case-session-10",
           "type": "session.label.updated",
           "version": 1,
-          "timestamp": 1700001002000,
+          "timestamp": 1700000902000,
           "actor": "flywheel",
-          "sessionId": "sanitized-case-session-11",
+          "sessionId": "sanitized-case-session-10",
           "payload": {}
         }
       ],
@@ -32145,7 +32073,7 @@
           "entrypoint": "readSessionMetadata",
           "errorKind": "metadata-unavailable",
           "eventType": "session.created",
-          "aggregateId": "session:sanitized-case-session-11",
+          "aggregateId": "session:sanitized-case-session-10",
           "position": 1,
           "diagnostic": "Session metadata is unavailable because the persisted fact does not satisfy the registered projection contract."
         },
@@ -32165,7 +32093,7 @@
           "unavailable": {
             "title": "Session history unavailable",
             "message": "This session is missing from the workspace catalog, so its conversation history cannot be read.",
-            "diagnostic": "session sanitized-case-session-11 has no metadata in the event store"
+            "diagnostic": "session sanitized-case-session-10 has no metadata in the event store"
           }
         }
       }

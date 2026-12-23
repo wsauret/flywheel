@@ -11,7 +11,7 @@ import { createSessionFactWriter, type SessionFactWriter } from "../../../sessio
 import type { SessionStore } from "../../../session-store/types.js"
 import type { CommandCatalogProjection } from "./command-catalog-projection.js"
 import { readChildSessionRunEvidence, subagentSessionActions, workflowMemberActive } from "../../../session/control/child-session-run-evidence.js"
-import type { ReplayedSession } from "../../../session/metadata/schemas.js"
+import type { Session } from "../../../session/metadata/schemas.js"
 import type { CommandSession } from "./command-host.js"
 import type { DefinitionAvailabilityOwner } from "../../../config/policy/definition-availability.js"
 import { skillMethod } from "./skill-method.js"
@@ -99,10 +99,9 @@ export function createCommandInvokeService(deps: CommandInvokeDeps): CommandInvo
     }
   }
 
-  async function editable(sessionId: string, session: ReplayedSession): Promise<boolean> {
+  async function editable(sessionId: string, session: Session): Promise<boolean> {
     switch (session.kind) {
       case "chat": return true
-      case "workflow": return false
       case "workflow-agent": return workflowMemberActive(deps.projectionReader, session)
       case "subagent": {
         const evidence = await readChildSessionRunEvidence(deps.projectionReader, sessionId)

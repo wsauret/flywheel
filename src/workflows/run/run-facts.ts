@@ -38,7 +38,8 @@ export const WorkflowRunSettingsSchema = Schema.Struct({
   executionCwd: Schema.optionalKey(Schema.String),
   authProfileId: Schema.optionalKey(AuthProfileIdSchema),
   roleAssignments: RoleAssignmentSnapshotSchema,
-  /** Immutable source scope for indivisible historical accounting and damaged units. */
+  /** What the conversion of a workflow that was stored as a session named. Nothing reads it, and the strict decode
+   *  accepts it. Compatibility: last written by v0.1.7. */
   historicalResidualAggregateId: Schema.optionalKey(Schema.NonEmptyString),
 })
 

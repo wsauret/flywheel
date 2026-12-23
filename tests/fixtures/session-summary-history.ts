@@ -168,11 +168,12 @@ export function sessionSummaryFact(
   }
 }
 
-export function createdFact(position: number, sessionId: string, kind: "chat" | "workflow" | "subagent", parentSessionId?: string): StoredFact {
-  return sessionSummaryFact(position, sessionId, "session.created", 1, {
+export function createdFact(position: number, sessionId: string, kind: "chat" | "subagent", parentSessionId?: string): StoredFact {
+  return sessionSummaryFact(position, sessionId, "session.created", 6, {
     kind,
     command: kind,
-    ...(kind === "workflow" ? { workflowDefinitionId: "fixture-workflow" } : { conversationId: `conversation-${sessionId}` }),
+    conversationId: `conversation-${sessionId}`,
+    executionCwd: resolve(tmpdir()),
     label: sessionId,
     lastUpdated: "2026-01-01T00:00:00.000Z",
     lifecycleState: "inactive",
@@ -186,7 +187,6 @@ export function memberCreated(sessionId: string, workflowId: string, parentSessi
   const fact = createdFact(0, sessionId, "subagent", parentSessionId)
   return {
     ...fact,
-    version: 6,
     payload: {
       label: sessionId,
       lastUpdated: "2026-01-01T00:00:00.000Z",
@@ -197,7 +197,6 @@ export function memberCreated(sessionId: string, workflowId: string, parentSessi
       kind: "workflow-agent",
       command: "workflow-agent",
       workflowMembership: { kind: "attempt", workflowId, attemptId: `attempt-${sessionId}` },
-      importedResources: { workflowId, conversationId: `agent-${sessionId}` },
     },
   }
 }

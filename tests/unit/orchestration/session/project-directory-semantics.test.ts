@@ -114,19 +114,19 @@ const SESSION_CREATED_AT = "2026-01-01T00:00:00.000Z"
 interface SessionCreatedPayload { [key: string]: unknown }
 
 
-function appendChatSession(store: LocalSqliteEventStore, sessionId: string, version: number, payload: SessionCreatedPayload): void {
+function appendChatSession(store: LocalSqliteEventStore, sessionId: string, payload: SessionCreatedPayload): void {
   store.append({
     aggregateId: `session:${sessionId}`,
     sessionId,
     type: "session.created",
-    version,
+    version: 6,
     actor: "flywheel",
     timestamp: 1,
     payload,
   })
 }
 
-function currentChat(executionCwd?: string): SessionCreatedPayload {
+function currentChat(executionCwd: string): SessionCreatedPayload {
   return {
     kind: "chat",
     command: "chat",
@@ -134,7 +134,7 @@ function currentChat(executionCwd?: string): SessionCreatedPayload {
     label: "Resolver",
     lastUpdated: SESSION_CREATED_AT,
     lifecycleState: "inactive",
-    ...(executionCwd === undefined ? {} : { executionCwd }),
+    executionCwd,
   }
 }
 
@@ -151,7 +151,7 @@ describe("a session created inside a nested package", () => {
       try {
         const manager = createSessionManager({ projectRoot: launch.projectRoot, executionCwd: launch.executionCwd, store: first })
         sessionId = await manager.createChat({ name: "Nested", conversationId })
-        expect((await manager.read(sessionId))?.executionCwd).toBe(repo.pkg)
+        expect(await manager.read(sessionId)).toMatchObject({ executionCwd: repo.pkg })
         expect((await manager.listMetadata()).sessions[0]?.executionCwd).toBe(repo.pkg)
         expect(existsSync(join(repo.root, ".flywheel", "flywheel.sqlite"))).toBe(true)
         expect(existsSync(join(repo.pkg, ".flywheel"))).toBe(false)
@@ -296,7 +296,7 @@ describe("session execution-directory resolution", () => {
     const repo = repository("flywheel-resolver-recorded-")
     const store = openProjectStore(selectStartupDirectories({ env: {}, cwd: repo.root, home: repo.home }))
     try {
-      appendChatSession(store, "recorded", 3, currentChat(repo.pkg))
+      appendChatSession(store, "recorded", currentChat(repo.pkg))
       const manager = createSessionManager({ projectRoot: repo.root, executionCwd: repo.root, store })
 
       expect(await requireSessionExecutionCwd(manager, "recorded", repo.root)).toBe(repo.pkg)
@@ -310,42 +310,6 @@ describe("session execution-directory resolution", () => {
       repo.cleanup()
     }
   })
-
-  it("uses the project root for identity-only metadata without writing a directory update", async () => {
-    const repo = repository("flywheel-resolver-identity-")
-    const store = openProjectStore(selectStartupDirectories({ env: {}, cwd: repo.root, home: repo.home }))
-    try {
-      appendChatSession(store, "identity", 3, currentChat())
-      const manager = createSessionManager({ projectRoot: repo.root, executionCwd: repo.root, store })
-
-      expect((await manager.read("identity"))?.executionCwd).toBeUndefined()
-      const before = store.currentPosition()
-      expect(await requireSessionExecutionCwd(manager, "identity", repo.root)).toBe(repo.root)
-      expect(store.currentPosition()).toBe(before)
-      expect(store.read({ aggregateId: "session:identity" }).map((event) => event.type)).toEqual(["session.created"])
-    } finally {
-      store.close()
-      repo.cleanup()
-    }
-  })
-
-  for (const version of [1, 2]) {
-    it(`uses the canonical project root for valid v${version} metadata`, async () => {
-      const repo = repository(`flywheel-resolver-v${version}-`)
-      const store = openProjectStore(selectStartupDirectories({ env: {}, cwd: repo.root, home: repo.home }))
-      try {
-        appendChatSession(store, `legacy-${version}`, version, currentChat())
-        const manager = createSessionManager({ projectRoot: repo.root, executionCwd: repo.root, store })
-
-        expect((await manager.read(`legacy-${version}`))?.executionCwd).toBeUndefined()
-
-        expect(await requireSessionExecutionCwd(manager, `legacy-${version}`, repo.root)).toBe(repo.root)
-      } finally {
-        store.close()
-        repo.cleanup()
-      }
-    })
-  }
 
   it("throws when no durable metadata exists", async () => {
     const repo = repository("flywheel-resolver-absent-")

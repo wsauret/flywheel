@@ -17,7 +17,6 @@ import { clampReasoningEffort, newestLaterModelVersion, supportsAdaptiveEffort }
 import { parseBriefRoleId, briefPersonaRoleId } from "../../../protocol/auth/brief-role-id.js";
 import { beginTierResolutionOperation, modelPriceTier, resolveModelForTierAcrossFamilies, type TierResolutionOptions } from "./model-tiers.js";
 import { modelTierForReference } from "../../../protocol/auth/model-tier-reference.js";
-import { canonicalRoleId } from "../retired-config-names.js";
 import { ROLE_MODEL_DEFAULTS, reachableRoleModelDefaults, roleModelDefault } from "./role-model-defaults.js";
 import { DEFAULT_ROLES, parentRoleId, TITLE_GENERATION_ROLE_ID, type RoleId, type ResolvedRole, type ResolvedRoles } from "../roles.js";
 import type { FlywheelConfig } from "../schema/schema.js";
@@ -286,13 +285,13 @@ export function resolveRoles(
 
 /** Every role the registries declare: the role metadata, the roles with a
  *  shipped model default, and the caller's additional roles (persona and
- *  brief roles), canonicalized. Role resolution resolves these and any role
+ *  brief roles). Role resolution resolves these and any role
  *  the configuration names. */
 export function registeredRoleIds(additionalRoleIds: Iterable<RoleId> = []): ReadonlySet<RoleId> {
   return new Set<RoleId>([
     ...Object.keys(DEFAULT_ROLES),
     ...Object.keys(ROLE_MODEL_DEFAULTS),
-    ...[...additionalRoleIds].map(canonicalRoleId),
+    ...additionalRoleIds,
   ]);
 }
 

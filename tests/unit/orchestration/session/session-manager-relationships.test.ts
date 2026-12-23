@@ -14,9 +14,6 @@ import { WorkflowParentRefusal } from "../../../../src/orchestration/session/con
 import { workflowRunReader, workflowRunWriter } from "../../../../src/orchestration/module-contract/module-catalog.js";
 import { recoveredWorkflowRoot } from "../../../helpers/workflow-root-fixtures";
 import { buildContextInputSeededFact } from "../../../../src/workflows/context-bundle/context-facts";
-import { decodeSessionMetadataFactForReplay } from "../../../../src/orchestration/session/metadata/session-metadata-facts";
-import { Schema } from "effect";
-import { SessionSchema } from "../../../../src/orchestration/session/metadata/schemas";
 import { workflowMembershipReader } from "../../../../src/orchestration/session/metadata/workflow-membership";
 import { replayDecodedWorkflow, transitionDecodedWorkflow } from "../../../../src/workflows/vm/control/transition";
 import { replayWorkflowControl } from "../../../../src/workflows/vm/recovery/fact-fold";
@@ -69,16 +66,6 @@ afterEach(() => {
 });
 
 describe("SessionManager workflow relationships", () => {
-  it("reads previous workflow containers from history but refuses them as current sessions", () => {
-    const payload = {
-      kind: "workflow", command: "workflow", workflowDefinitionId: "debug", label: "Debug",
-      lifecycleState: "inactive", executionCwd: canonicalDirectory(makeTmpDir(), "historical directory"),
-      lastUpdated: "2026-10-16T00:00:00.000Z", createdAt: "2026-10-16T00:00:00.000Z",
-    };
-    expect(decodeSessionMetadataFactForReplay({ type: "session.created", version: 5, actor: "flywheel", payload })).toMatchObject({ payload });
-    expect(() => Schema.decodeUnknownSync(SessionSchema)(payload)).toThrow();
-  });
-
   it("keeps aggregate settings, user labels, and original description across a recovered root", async () => {
     const baseDir = makeTmpDir();
     const { deps, store } = makeDepsWithStore(baseDir);

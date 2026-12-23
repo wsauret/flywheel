@@ -243,7 +243,7 @@ export function putSessionSummaryKind(db: Database, sessionId: string, kind: str
  *  chat, so it stays independent of its source. The summary fold, its live
  *  refresh, the statistics reader, and the lineage's subtree all use this one
  *  rule, so their totals cannot disagree. */
-const LAUNCHED_DESCENDANT_KINDS = ["subagent", "workflow", "workflow-agent", "aggregate"] as const
+const LAUNCHED_DESCENDANT_KINDS = ["subagent", "workflow-agent", "aggregate"] as const
 const LAUNCHED_DESCENDANT_KINDS_SQL = LAUNCHED_DESCENDANT_KINDS.map((kind) => `'${kind}'`).join(", ")
 
 export function isLaunchedDescendantKind(kind: string | undefined): boolean {

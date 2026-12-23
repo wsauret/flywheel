@@ -4,7 +4,7 @@ import type { AsyncEventStateReadSurface } from "../../../infra/substrate/store/
 
 import { buildFtsMatch, countTranscriptIndex, indexedToolUseId, rankConversationsByBestMessage, searchTranscriptIndex, typedWordIsPrefix, type TranscriptIndexHit } from "../../../infra/substrate/store/conversation-recall-search.js"
 import type { ChatSearchRequest, ChatSearchResult, FoundChat, TranscriptSearchHit, TranscriptSearchRequest, TranscriptSearchResult } from "../../../protocol/transcript/transcript-protocol-types.js"
-import type { ReplayedSession } from "../metadata/schemas.js"
+import type { Session } from "../metadata/schemas.js"
 import { contentSearchable } from "../../../protocol/client/session/chat-content-search.js"
 import { describeChats } from "./chat-descriptions.js"
 
@@ -34,7 +34,7 @@ export interface TranscriptSearchSession {
   readonly id: string
   readonly conversationId: string
   readonly name?: string
-  readonly kind: ReplayedSession["kind"]
+  readonly kind: Session["kind"]
   readonly createdAt?: string
   /** ISO time of its newest metadata change, such as a turn's lifecycle change. */
   readonly lastUpdated: string
@@ -48,15 +48,13 @@ interface TranscriptSearchDeps {
   readonly sessions: () => Promise<readonly TranscriptSearchSession[]>
 }
 
-/** The sessions of a metadata catalog that a search reads: every session with a conversation. */
-export function searchableSessions(sessions: readonly { readonly id: string; readonly data: ReplayedSession }[]): TranscriptSearchSession[] {
-  return sessions.flatMap(({ id, data }) => data.kind !== "workflow"
-    ? [{
-      id, conversationId: data.conversationId, kind: data.kind, lastUpdated: data.lastUpdated,
-      ...(data.name === undefined ? {} : { name: data.name }),
-      ...(data.createdAt === undefined ? {} : { createdAt: data.createdAt }),
-    }]
-    : [])
+/** The sessions of a metadata catalog, as a search reads them. */
+export function searchableSessions(sessions: readonly { readonly id: string; readonly data: Session }[]): TranscriptSearchSession[] {
+  return sessions.map(({ id, data }) => ({
+    id, conversationId: data.conversationId, kind: data.kind, lastUpdated: data.lastUpdated,
+    ...(data.name === undefined ? {} : { name: data.name }),
+    ...(data.createdAt === undefined ? {} : { createdAt: data.createdAt }),
+  }))
 }
 
 function hitRole(role: string): TranscriptSearchHit["role"] {

@@ -95,7 +95,7 @@ export function toSessionView(id: string, entry: SessionEntry, lifecycleState: S
 
 async function loadSessionView(sessionId: string, reader: AsyncEventStateReadSurface, projectionReader: AsyncEventStateReadSurface, writer?: AsyncEventWriter): Promise<SessionView | null> {
   const session = await readSessionMetadata(projectionReader, sessionId)
-  if (!session || session.kind === "workflow") return null
+  if (!session) return null
 
   // Durable output is served by the indexed range/index readers, not this view:
   // a reactivated chat's transcript re-hydrates through the transcript cache, and

@@ -2,7 +2,7 @@ import type { AsyncEventStateReadSurface, GuardedAppendResult, GuardedEventStore
 import { parseWorkflowSessionFact } from "../../../workflows/vm/facts/session-facts.js"
 import { workflowRunOwner } from "../../module-contract/module-catalog.js"
 import { workflowMembershipReader, type WorkflowMember } from "../metadata/workflow-membership.js"
-import type { ReplayedSession, RoleSettings, Session } from "../metadata/schemas.js"
+import type { Session, RoleSettings } from "../metadata/schemas.js"
 import { prepareChildExecutionOwner } from "../control/children/child-execution-owner.js"
 import { buildSessionChildLinkedFact, buildSessionCreatedFact, buildSessionRolesSnapshottedFact } from "../metadata/session-metadata-facts.js"
 import { buildSessionMetadataAppend } from "../metadata/catalog/session-metadata-store.js"
@@ -18,7 +18,7 @@ interface WorkflowPublicationPorts {
   readonly projectRoot: string
   readonly reader: AsyncEventStateReadSurface
   readonly allocateId: () => string
-  readonly read: (sessionId: string) => Promise<ReplayedSession | null>
+  readonly read: (sessionId: string) => Promise<Session | null>
   readonly blocksLaunch: (ownerId: string) => Promise<boolean>
   readonly append: (events: readonly GuardedEventStoreAppend[]) => Promise<GuardedAppendResult>
   readonly notifyChanged: (ids: readonly string[]) => void

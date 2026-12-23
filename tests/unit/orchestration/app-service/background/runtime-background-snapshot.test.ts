@@ -12,7 +12,6 @@ import { acquireSessionSummaryIndex } from "../../../../../src/orchestration/ses
 import { buildSessionCreatedFact } from "../../../../../src/orchestration/session/metadata/session-metadata-facts.js"
 import { createSessionMetadataProjection } from "../../../../../src/orchestration/session/metadata/session-metadata-projection.js"
 import { buildSessionMetadataAppend } from "../../../../../src/orchestration/session/metadata/catalog/session-metadata-store.js"
-import { historicalSessionCreatedFacts } from "../../../../fixtures/tolerant-reprojection-fixtures.js"
 import { temporaryDirectories } from "../../../../helpers/directories.js"
 import { entriesVisited } from "../../../../helpers/entries-visited.js"
 import { countStateRequests, factsRead } from "../../../../helpers/state-requests.js"
@@ -206,25 +205,6 @@ describe("createRuntimeBackgroundSnapshotProjector", () => {
       expect((await projector.waitForTotals()).rows.map((row) => row.id)).toEqual(["s2", "s1", "s0"])
     } finally {
       await workspace.close()
-    }
-  })
-
-  test("matches foreground resolved execution directories for v1, v2, and identity-only sessions", async () => {
-    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "runtime-background-metadata-parity-"))
-    const store = createSqliteEventStore(resolveEventStoreDbFile(tmpDir))
-    const index = acquireSessionSummaryIndex(resolveSessionSummaryDbFile(tmpDir), asAsyncEventReadSurface(store), { shared: false })
-    try {
-      store.appendBatch(historicalSessionCreatedFacts("background-parity"))
-      store.append({ aggregateId: "session:identity-only", sessionId: "identity-only", type: "session.created", version: 3, actor: "flywheel", timestamp: 3, payload: { kind: "chat", command: "chat", conversationId: "identity", label: "Identity", lastUpdated: "2026-01-01T00:00:00.000Z", lifecycleState: "inactive" } })
-      const foreground = (await createSessionManager({ projectRoot: tmpDir, executionCwd: tmpDir, store }).listMetadata()).sessions
-      const background = (await createRuntimeBackgroundSnapshotProjector(asAsyncEventReadSurface(store), index, tmpDir).waitForTotals()).rows
-      expect(background.map(({ id, executionCwd }) => ({ id, executionCwd }))).toEqual(
-        foreground.map(({ id, executionCwd }) => ({ id, executionCwd })),
-      )
-    } finally {
-      await index.dispose()
-      store.close()
-      fs.rmSync(tmpDir, { recursive: true, force: true })
     }
   })
 

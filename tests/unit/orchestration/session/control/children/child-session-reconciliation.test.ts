@@ -103,17 +103,6 @@ describe("child workflow completion reconciliation", () => {
     expect(parentTools(store).map((tool) => tool.resultOutcome)).toEqual(["ok"])
   })
 
-
-  test("reconciles a parent whose creation row predates the current session.created version", async () => {
-    const { store, writer, parentSessionId, toolUseId } = await setup("completed", "", { historicalParent: true })
-
-    expect(await reconcileChatLaunchedWorkflowCompletions({ parentSessionId, reader: store, writer })).toMatchObject({
-      reconciledCount: 1,
-      durableTerminalChildSessionIds: ["child"],
-    })
-    expect(parentTools(store).find((tool) => tool.toolUseId === toolUseId)?.status).toBe("completed")
-  })
-
   test("validates and folds unchanged parent prefixes once for multiple converged children", async () => {
     const { store, writer, parentSessionId, conversationId } = await setup("completed")
     await addWorkflowChild(store, tmpDir, parentSessionId, "child-2", "workflow-tool-2", "Implement the second reviewed change")

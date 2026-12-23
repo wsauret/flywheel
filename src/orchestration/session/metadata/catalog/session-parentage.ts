@@ -6,12 +6,11 @@ import { decodeSessionMetadataFactForReplay } from "../session-metadata-facts.js
 
 /** The facts that decide a session's launch parent and whether the catalog
  *  can read it: its creation names its kind and parent, an adoption moves it
- *  under another parent, a deletion or retirement ends it, and a creation or
- *  a row of these types that no rule reads removes it. */
+ *  under another parent, a deletion ends it, and a creation that no
+ *  registered version reads removes it. */
 export const SESSION_PARENTAGE_FACT_TYPES = [
   "session.created",
   "session.ownership.adopted",
-  "session.representation.retired",
   "session.deleted",
 ] as const
 
@@ -25,8 +24,8 @@ interface ParentageIndex {
 
 /** The launch tree of every session that is not a chat, as the session
  *  catalog's reducer places it, from the placement facts alone. Unlike the
- *  links of `heldSessionLineage`, which only grow, a deletion, retirement,
- *  or adoption moves a session out of its parent's children. The state is
+ *  links of `heldSessionLineage`, which only grow, a deletion or
+ *  adoption moves a session out of its parent's children. The state is
  *  persistent, so a fact changes O(log sessions) entries and a catch-up
  *  copies nothing else. Every build folds these facts the same, so a new
  *  build reuses the saved fold: change `foldVersion` with any change to this
@@ -35,7 +34,7 @@ export function sessionParentage(reader: AsyncEventReadSurface) {
   const projection = heldProjection(reader, "session-parentage", () => createEventProjection(reader, {
     name: "session-parentage",
     factTypes: SESSION_PARENTAGE_FACT_TYPES,
-    foldVersion: 2,
+    foldVersion: 3,
     initialState: (): ParentageIndex => ({ parents: HashMap.empty(), children: HashMap.empty() }),
     reduce: reduceParentage,
     reduceCorruptRow: (state, corrupt) => unplace(state, corrupt.sessionId),
@@ -55,10 +54,10 @@ export function sessionParentage(reader: AsyncEventReadSurface) {
 
 // Mirrors the catalog reducer's rules for these facts: a creation replaces
 // the session, an adoption that it can read moves a session that is not a
-// chat, and a deletion or retirement that it can read ends the session.
+// chat, and a deletion that it can read ends the session.
 function reduceParentage(state: ParentageIndex, event: StoredFact): ParentageIndex {
   const id = event.sessionId
-  const fact = decodeSessionMetadataFactForReplay({ type: event.type, version: event.version, actor: event.actor, payload: event.payload }, event.timestamp)
+  const fact = decodeSessionMetadataFactForReplay({ type: event.type, version: event.version, actor: event.actor, payload: event.payload })
   if (event.type === "session.created") {
     const session = fact?.type === "session.created" ? fact.payload : undefined
     const removed = unplace(state, id)

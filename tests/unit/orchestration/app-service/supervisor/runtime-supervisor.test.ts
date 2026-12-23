@@ -111,7 +111,7 @@ describe("RuntimeSupervisor", () => {
     await supervisor.ensureChatRunner(sessionId)
 
     expect(runnerCwd).toBe(executionCwd)
-    expect((await manager.read(sessionId))?.executionCwd).toBe(executionCwd)
+    expect(await manager.read(sessionId)).toMatchObject({ executionCwd })
     expect((await manager.read(sessionId))?.kind).toBe("chat")
     expect(executionCwd).not.toBe(realpathSync(ctx.baseDir))
   })

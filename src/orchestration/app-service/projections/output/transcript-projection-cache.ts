@@ -14,7 +14,7 @@ import { runsWorkflowClock } from "../../../session-store/activity.js"
 import { createAgentInputCursorReader, type AgentInputCursorReader } from "../../../session/agent-input/agent-input-projection.js"
 import { isAgentInFlight, type AgentGroupBlock, type AnyBlock, type ToolEntry } from "../../../../infra/substrate/events/output-blocks.js"
 import { singleLine } from "../../../../infra/substrate/output/tools/detail-helpers.js"
-import { sessionDisplayName, type ReplayedSession } from "../../../session/metadata/schemas.js"
+import { sessionDisplayName, type Session } from "../../../session/metadata/schemas.js"
 import { createChildExecutionCwdReader, readSessionMetadata } from "../../../session/metadata/catalog/session-metadata-store.js"
 import { projectToolUse, runFigures } from "../../../session/conversation/transcript/conversation-block-projection.js"
 import { rawToolUseId } from "../../../../protocol/transcript/block-identity.js"
@@ -27,13 +27,11 @@ import { errorMessage } from "../../../../infra/diagnostics/error-message.js"
 import { Log } from "../../../../infra/diagnostics/log.js"
 import { memoizeSuccess } from "../../../../infra/async/success-memo.js"
 import { ProjectionPageError } from "../../../../infra/substrate/projection/projection-pages.js"
-import { WORKFLOW_GLYPH } from "../../../../protocol/client/work/glyphs.js"
 import { messageSessionLabel } from "../../../../protocol/client/chat/message-sender.js"
 
-/** Formats a proven session type for a message row. Workflow types carry the shared workflow marker. */
-function messageSessionTypeLabel(type: string, workflow = false): string {
-  const label = type.charAt(0).toUpperCase() + type.slice(1)
-  return workflow ? `${WORKFLOW_GLYPH} ${label}` : label
+/** Formats a proven session type for a message row. */
+function messageSessionTypeLabel(type: string): string {
+  return type.charAt(0).toUpperCase() + type.slice(1)
 }
 
 const MAX_ENTRIES = 8
@@ -75,7 +73,7 @@ interface ProjectionUnit extends SessionNames {
 }
 
 interface NamedSession {
-  readonly session: ReplayedSession | null
+  readonly session: Session | null
 }
 
 interface TranscriptProjection {
@@ -451,7 +449,6 @@ export function createTranscriptProjectionCache(deps: TranscriptProjectionCacheD
     const name = sessionDisplayName({ id: namedSessionId, session })
     if (session.kind === "chat") return { name, typeLabel: messageSessionTypeLabel("chat") }
     if (session.kind === "workflow-agent") return { name }
-    if (session.kind === "workflow") return { name, typeLabel: messageSessionTypeLabel(session.workflowDefinitionId, true) }
     const { parentSessionId, toolUseId } = session.launchedFrom
     if (toolUseId === undefined) return { name: recorded }
     const summary = (await names.toolSummaries(parentSessionId)).summaries.get(toolUseId)

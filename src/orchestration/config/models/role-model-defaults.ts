@@ -2,7 +2,6 @@ import type { ModelFamily } from "../../../infra/providers/llm/models/model-fami
 import type { Effort } from "../../../infra/definitions/workflow/workflow-types.js";
 import { normalizeSelectableModelId } from "./model-compatibility.js";
 import type { RankedModelTier } from "./model-tiers.js";
-import { canonicalRoleId } from "../retired-config-names.js";
 
 interface RoleModelPreference {
   model: string;
@@ -79,9 +78,8 @@ export const ROLE_MODEL_DEFAULTS = {
 
 /** Unknown reviewer subtypes inherit Reviewer; all other dynamic seats inherit Workflow Agent. */
 export function roleModelDefault(roleId: string): RoleModelDefault {
-  const canonicalRole = canonicalRoleId(roleId);
-  return Object.entries(ROLE_MODEL_DEFAULTS).find(([id]) => id === canonicalRole)?.[1]
-    ?? (canonicalRole.startsWith("reviewer-") ? ROLE_MODEL_DEFAULTS.reviewer : ROLE_MODEL_DEFAULTS["workflow-agent"]);
+  return Object.entries(ROLE_MODEL_DEFAULTS).find(([id]) => id === roleId)?.[1]
+    ?? (roleId.startsWith("reviewer-") ? ROLE_MODEL_DEFAULTS.reviewer : ROLE_MODEL_DEFAULTS["workflow-agent"]);
 }
 
 /** The first preference in the family required by the caller. */

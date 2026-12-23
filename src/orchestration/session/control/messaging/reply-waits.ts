@@ -10,7 +10,7 @@ import { readUnreadSessionMessages } from "../../conversation/addressed-workflow
 import { dropReplyWait, holdReplyWait, isReplyWaitNoticeKey, readReplyWaits, REPLY_WAIT_IN_FLIGHT_KIND, replyWaitCellsOf, replyWaitNoticeKey, type ReplyWaitCell } from "../../conversation/reply-wait-cells.js"
 import { liveSessionControl, liveWorkflowControl, onLiveSessionRemoved, onLiveWorkChanged, type LiveWorkKey } from "../live-session-control.js"
 import type { RecipientState } from "../../message-disposition.js"
-import { sessionDisplayName, type ReplayedSession } from "../../metadata/schemas.js"
+import { sessionDisplayName, type Session } from "../../metadata/schemas.js"
 import type { ReplyWaitView } from "../../../../protocol/session/status-protocol-types.js"
 import type { PausedBy } from "../../../../infra/substrate/events/output-blocks.js"
 
@@ -413,7 +413,7 @@ async function storedOpenWaits(reader: AsyncEventStateReadSurface, waiterSession
 
 /** The name of `sessionId` as every surface shows it, or its id when its
  *  metadata is gone. */
-export async function sessionNameOf(read: (sessionId: string) => Promise<ReplayedSession | null>, sessionId: string): Promise<string> {
+export async function sessionNameOf(read: (sessionId: string) => Promise<Session | null>, sessionId: string): Promise<string> {
   const session = await read(sessionId)
   return session ? sessionDisplayName({ id: sessionId, session }) : sessionId
 }
@@ -423,7 +423,7 @@ export async function sessionNameOf(read: (sessionId: string) => Promise<Replaye
  *  from the waits the session stores, the one record of a wait, so a wait
  *  lists from the moment it opens to its end, also while no run holds it,
  *  as between an exit and the next runtime. */
-export async function readReplyWaitViews(reader: AsyncEventStateReadSurface, read: (sessionId: string) => Promise<ReplayedSession | null>, waiterSessionId: string): Promise<OpenReplyWaitView[]> {
+export async function readReplyWaitViews(reader: AsyncEventStateReadSurface, read: (sessionId: string) => Promise<Session | null>, waiterSessionId: string): Promise<OpenReplyWaitView[]> {
   const waits = await storedOpenWaits(reader, waiterSessionId)
   if (waits.length === 0) return []
   const parentSessionId = (await read(waiterSessionId))?.launchedFrom?.parentSessionId

@@ -79,7 +79,6 @@ const FACT_FAMILY_GROUPS: readonly FactFamilyGroup[] = [
     "chat.read.recorded": REPLACE_LATEST,
 
     // Conversation trees (ARCH-SESSIONS-047): append-only by design.
-    "session.representation.retired": OUTLIVES_SESSION,
     "chat.tree.created": HISTORY,
     "chat.entries.appended": HISTORY,
     "chat.reasoning.reported": HISTORY,
@@ -171,6 +170,8 @@ const FACT_FAMILY_GROUPS: readonly FactFamilyGroup[] = [
     "file.reviewed": RETIRED,
     "file.mutation.recovery_warned": RETIRED,
     "session.execution_cwd.updated": RETIRED,
+    // Marked a session whose workflow the conversion in v0.1.0 to v0.1.7 moved to a run.
+    "session.representation.retired": RETIRED,
     "workflow.step.started": RETIRED,
     "workflow.worker_boundary.recorded": RETIRED,
     // Ended a stream of cumulative usage readings; every usage entry is a delta now.

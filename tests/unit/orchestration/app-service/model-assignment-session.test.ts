@@ -15,8 +15,8 @@ import { availabilityOwner, managerDouble, type ManagerDouble } from "./model-as
 import { fakeModelsClient } from "../../../helpers/model-tier-fixtures.js"
 
 const DEFAULT_ROLES = {
-  chat: { model: "gpt-5.5", effort: "medium", provider: "openai_api" },
-  "workflow-agent": { model: "gpt-5.5", effort: "high", provider: "openai_api" },
+  chat: { model: "gpt-5.5", effort: "medium" },
+  "workflow-agent": { model: "gpt-5.5", effort: "high" },
 } satisfies RoleAssignments
 
 const FULL_AVAILABILITY = await availabilityOwner(["workflows", "skills", "subagents", "learning", "background-commands"])

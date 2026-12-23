@@ -33,7 +33,7 @@ export function workflowMembershipReader(reader: AsyncEventReadSurface) {
   const projection = heldProjection(reader, "workflow-membership", () => createEventProjection(reader, {
     name: "workflow-membership",
     factTypes: ["session.created", "session.deleted"],
-    foldVersion: 2,
+    foldVersion: 3,
     initialState: (): MembershipIndex => ({ workflows: new Map(), members: new Map() }),
     draft: (state) => ({ workflows: new Map(state.workflows), members: new Map(state.members) }),
     reduce: (state, event) => {

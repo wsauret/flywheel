@@ -135,7 +135,7 @@ export function composeWorkflowDetail(workflowId: string, parts: WorkflowDetailP
     readability: plan.executable ? "readable" : "unavailable",
     ...(rejection && !childCall?.stoppedBy ? { definitionDrift: publishedDefinitionDrift(rejection.workflowId, rejection.changes) } : {}),
     admittedActions, totals: publishedUsage(usage.display), policyUsage: publishedUsage(usage.policy),
-    attribution: run.historicalResidualAggregateId ? "partial" : "available",
+    attribution: "available",
   }
 }
 

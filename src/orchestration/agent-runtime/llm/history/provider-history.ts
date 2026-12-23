@@ -1,6 +1,6 @@
 import { isProgressUpdate } from "../../../../infra/providers/llm/anthropic-narration.js";
 import type { AccessProviderId } from "../../../../infra/providers/llm/access/access-provider.js";
-import { sessionMessageRecoveryNotice, type SessionInputProducer, type SessionMessageEnvelope } from "../../../../infra/substrate/events/chat-input.js";
+import type { SessionInputProducer, SessionMessageEnvelope } from "../../../../infra/substrate/events/chat-input.js";
 import type { ModelFamily } from "../../../../infra/providers/llm/models/model-family.js";
 import type { PromptHistoryLowering } from "../../../session/runtime-facts/provider-request-audit-types.js";
 import { IMAGE_REMOVED, imagesReplaced } from "./image-limit.js";
@@ -51,8 +51,6 @@ function sessionMessageClosing(envelope: SessionMessageEnvelope, sessionId: stri
  *  comes from the stored entry, so a stored message lowers to the same bytes
  *  in every request. */
 function sessionMessageText(producer: SessionInputProducer, text: string): string {
-  const gap = sessionMessageRecoveryNotice(producer);
-  if (gap) return `<session_message provenance="${producer.recovery?.reason}">\n${text}\n</session_message>\n${gap}`;
   const { envelope } = producer;
   if (!envelope) return text;
   return [
@@ -68,7 +66,7 @@ function sessionMessageText(producer: SessionInputProducer, text: string): strin
  *  that carries its envelope reads wrapped; every other message reads as stored. */
 function lowerUserMessage(message: Extract<ConversationMessage, { kind: "user" }>): ConversationMessage {
   const producer = message.producer;
-  if (producer?.kind !== "session" || (!producer.envelope && !producer.recovery)) return message;
+  if (producer?.kind !== "session" || !producer.envelope) return message;
   if (typeof message.content === "string") return { ...message, content: sessionMessageText(producer, message.content) };
   const text = message.content.flatMap((block) => block.type === "text" ? [block.text] : []).join("\n");
   return { ...message, content: [{ type: "text", text: sessionMessageText(producer, text) }, ...message.content.filter((block) => block.type !== "text")] };

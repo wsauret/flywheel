@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, spyOn, test } from "bun:test"
 import assert from "node:assert/strict"
+import { resolve } from "node:path"
 import { asAsyncEventReadSurface, CorruptEventRowError, type EventStoreAppend, type StoredFact } from "../../../../../src/infra/substrate/store/event-store-types.js"
 import { Log } from "../../../../../src/infra/diagnostics/log.js"
 import type { MeasuredUsageEntry as UsageEntry } from "../../../../../src/infra/providers/llm/usage/usage-entry.js"
@@ -7,6 +8,8 @@ import { inMemoryEventReader } from "../../../../helpers/in-memory-event-reader.
 import { countStateRequests, factsRead } from "../../../../helpers/state-requests.js"
 import { createSessionStatsReader } from "../../../../../src/orchestration/modules/subscription-usage/session-stats.js"
 import { dbFile, readyBudget, removeIndexDirectories } from "../../session/_summary-index-fixtures.js"
+
+const SCRATCH = resolve("/scratch")
 
 afterEach(removeIndexDirectories)
 
@@ -63,10 +66,10 @@ function fixture() {
     })
   }
   function child(sessionId: string, parentSessionId: string) {
-    append(sessionId, "session.created", 4, "flywheel", {
+    append(sessionId, "session.created", 6, "flywheel", {
       kind: "subagent", command: "subagent", conversationId: sessionId, label: sessionId,
       createdAt: "2025-01-01", lastUpdated: "2025-01-01", lifecycleState: "active",
-      executionCwd: "/scratch", launchedFrom: { parentSessionId, toolUseId: `launch-${sessionId}` },
+      executionCwd: SCRATCH, launchedFrom: { parentSessionId, toolUseId: `launch-${sessionId}` },
     })
   }
   /** A reader over the same store with a new identity, as when a workspace closes and opens again. */
@@ -146,12 +149,11 @@ describe("session statistics", () => {
 
   test("includes a launched workflow and its nested agent in descendant work, but never a fork", async () => {
     const f = fixture()
-    for (const [id, kind, parent] of [["workflow", "workflow", "root"], ["agent", "subagent", "workflow"], ["sibling", "subagent", "root"], ["fork", "chat", "root"], ["fork-agent", "subagent", "fork"]] as const) {
-      f.append(id, "session.created", 4, "flywheel", {
+    for (const [id, kind, parent] of [["workflow", "subagent", "root"], ["agent", "subagent", "workflow"], ["sibling", "subagent", "root"], ["fork", "chat", "root"], ["fork-agent", "subagent", "fork"]] as const) {
+      f.append(id, "session.created", 6, "flywheel", {
         kind, command: kind, conversationId: id, label: id,
-        ...(kind === "workflow" ? { workflowDefinitionId: "test" } : {}),
         createdAt: "2025-01-01", lastUpdated: "2025-01-01", lifecycleState: "active",
-        executionCwd: "/scratch", launchedFrom: { parentSessionId: parent, toolUseId: `launch-${id}` },
+        executionCwd: SCRATCH, launchedFrom: { parentSessionId: parent, toolUseId: `launch-${id}` },
       })
     }
     // A fork publishes a link from its source as well as its launch origin.
@@ -185,7 +187,7 @@ describe("session statistics", () => {
       f.child("child", "root")
       const link = f.append("root", "session.child.linked", 1, "flywheel", { childSessionId: 7 })
       const creation = f.append("lost", "session.created", 99, "flywheel", { kind: "subagent" })
-      const damaged = f.append("broken", "session.created", 4, "flywheel", {})
+      const damaged = f.append("broken", "session.created", 6, "flywheel", {})
       f.corrupt.add(damaged)
       f.usage("child", 2)
       expect(await f.stats("root")).toMatchObject({ descendantCount: 1, descendants: { tokens: { input: 2 } } })
@@ -195,7 +197,7 @@ describe("session statistics", () => {
       expect(warn.mock.calls).toEqual([
         ["session lineage fact skipped", { sessionId: "root", eventId: link, eventType: "session.child.linked", eventVersion: 1, position: Number(link), reason: "schema-mismatch" }],
         ["session lineage fact skipped", { sessionId: "lost", eventId: creation, eventType: "session.created", eventVersion: 99, position: Number(creation), reason: "schema-mismatch" }],
-        ["session lineage fact skipped", { sessionId: "broken", eventId: damaged, eventType: "session.created", eventVersion: 4, position: Number(damaged), reason: "corrupt-row" }],
+        ["session lineage fact skipped", { sessionId: "broken", eventId: damaged, eventType: "session.created", eventVersion: 6, position: Number(damaged), reason: "corrupt-row" }],
       ])
     } finally {
       warn.mockRestore()
@@ -206,10 +208,10 @@ describe("session statistics", () => {
     const f = fixture()
     f.append("root", "session.child.linked", 1, "flywheel", { childSessionId: "child", lastUpdated: "2025-01-01T00:00:00.000Z" })
     f.append("child", "session.child.linked", 1, "flywheel", { childSessionId: "grandchild", lastUpdated: "2025-01-01T00:00:00.000Z" })
-    for (const id of ["child", "grandchild"]) f.append(id, "session.created", 4, "flywheel", {
+    for (const id of ["child", "grandchild"]) f.append(id, "session.created", 6, "flywheel", {
       kind: "subagent", command: "subagent", conversationId: id, label: id,
       createdAt: "2025-01-01", lastUpdated: "2025-01-01", lifecycleState: "active",
-      executionCwd: "/scratch", launchedFrom: { parentSessionId: id === "child" ? "root" : "child", toolUseId: `launch-${id}` },
+      executionCwd: SCRATCH, launchedFrom: { parentSessionId: id === "child" ? "root" : "child", toolUseId: `launch-${id}` },
     })
     f.usage("root", 1)
     f.append("root", "model.turn.completed", 1, "provider", {

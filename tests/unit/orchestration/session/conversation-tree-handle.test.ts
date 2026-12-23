@@ -409,7 +409,7 @@ describe("model deliberation persistence", () => {
     // The catalog derives the current directory from the move; the recorded start stays.
     const [row] = (await mgr.listForIds([id])).sessions;
     expect(row?.executionCwd).toBe("/scratch/worktree");
-    expect((await mgr.read(id))?.executionCwd).toBe(realpathSync(baseDir));
+    expect(await mgr.read(id)).toMatchObject({ executionCwd: realpathSync(baseDir) });
   });
 
   it("keeps deliberation and canonical tool_use on an incomplete assistant message", async () => {

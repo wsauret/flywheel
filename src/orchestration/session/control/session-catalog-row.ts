@@ -1,7 +1,7 @@
 import type { ChildSessionRow, SessionCatalogRow, SessionRow, SessionDiffStats, WorkflowDefinitionDrift } from "../../../protocol/runtime/app-service-types.js"
 import { mergeCatalogRow } from "../../../protocol/client/session/known-totals.js"
 import type { DurableSessionCatalogRow, SessionLaunchedFrom } from "../metadata/catalog/session-catalog-types.js"
-import type { ReplayedSession } from "../metadata/schemas.js"
+import type { Session } from "../metadata/schemas.js"
 import { subagentRunOutcome, subagentSessionActions, subagentStoppedBy, type ChildSessionRunEvidence } from "./child-session-run-evidence.js"
 import { chatSessionActions, workflowSessionActions, workflowToolCall, type ChildCall } from "./chat-session-run-evidence.js"
 import type { ChatTurnEnd } from "../conversation/turn-end-record.js"
@@ -45,7 +45,7 @@ export interface SessionActionEvidence {
  *  and, when the launch names one, the tool call Stop terminates. A chat has
  *  none: its `launchedFrom` names the chat it was forked from, which is
  *  ancestry and not a parent (ARCH-SESSIONS-013). */
-export function parentIdentity({ kind, launchedFrom }: { readonly kind: ReplayedSession["kind"]; readonly launchedFrom?: SessionLaunchedFrom }): Pick<SessionRow, "parentSessionId" | "parentToolUseId"> {
+export function parentIdentity({ kind, launchedFrom }: { readonly kind: Session["kind"]; readonly launchedFrom?: SessionLaunchedFrom }): Pick<SessionRow, "parentSessionId" | "parentToolUseId"> {
   if (kind === "chat" || launchedFrom === undefined) return {}
   return {
     parentSessionId: launchedFrom.parentSessionId,
@@ -259,7 +259,7 @@ function statField(key: "totalCost" | "totalBilledCost" | "totalTokens" | "conte
 /** Converts one scoped metadata replay to the metadata-only catalog shape.
  *  The caller resolves the session's `executionCwd`, because an agent of a
  *  workflow reads its workflow's directory through membership. */
-export function durableCatalogRowFromSession(id: string, session: Exclude<ReplayedSession, { readonly kind: "workflow" }>, executionCwd: string): DurableSessionCatalogRow {
+export function durableCatalogRowFromSession(id: string, session: Session, executionCwd: string): DurableSessionCatalogRow {
   return {
     id,
     ...(session.name !== undefined ? { name: session.name } : {}),

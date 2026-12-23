@@ -1,5 +1,5 @@
 import type { ResolvedRoles } from "../../../config/roles.js"
-import type { RoleSettings, ReplayedSession, RoleAssignmentSnapshot } from "../../../session/metadata/schemas.js"
+import type { RoleSettings, Session, RoleAssignmentSnapshot } from "../../../session/metadata/schemas.js"
 import type { WorkflowMembership } from "../../../../infra/definitions/workflow/session-workflow-membership.js"
 import type { RoleAssignmentView, RuntimeRoleAssignments } from "../../../../protocol/auth/role-protocol-types.js"
 import { activeServingSeat } from "../../../../protocol/auth/active-serving-seat.js"
@@ -11,7 +11,7 @@ import { childServingSeat, roleSlot, type BriefScope } from "../../../config/mod
 
 /** Reads next-request policy without persisting resolved pairs. Missing sessions return null. */
 export function createRoleAssignmentReader(deps: {
-  readonly readSession: (sessionId: string) => Promise<(Pick<ReplayedSession, "kind" | "roleAssignments"> & { readonly workflowMembership?: WorkflowMembership }) | null>
+  readonly readSession: (sessionId: string) => Promise<(Pick<Session, "kind" | "roleAssignments"> & { readonly workflowMembership?: WorkflowMembership }) | null>
   readonly inheritedRoles: (workflowId: string) => Promise<RoleAssignmentSnapshot>
   readonly capture: (sessionId: string) => Promise<ProviderConnectionCapture>
   readonly personas: (sessionId: string) => Promise<AgentPersonas>

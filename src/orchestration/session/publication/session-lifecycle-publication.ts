@@ -4,7 +4,7 @@ import { ensureSessionDir } from "../../../infra/platform/files/paths.js"
 import { pruneSupersededWorkflowViewFacts } from "../../../workflows/view/view-store.js"
 import { removeOwnerPid, writeOwnerPid } from "../pid-lock.js"
 import { buildSessionMetadataAppend, type LifecycleTransitionResult } from "../metadata/catalog/session-metadata-store.js"
-import type { ReplayedSession } from "../metadata/schemas.js"
+import type { Session } from "../metadata/schemas.js"
 import type { SessionLifecycleState } from "../metadata/types.js"
 
 const log = Log.create({ service: "session.manager" })
@@ -19,7 +19,7 @@ interface SessionLifecyclePublicationDeps {
   readonly reader: AsyncEventStateReadSurface
   readonly writer: AsyncEventWriter
   readonly metadata: SessionLifecycleMetadata
-  readonly read: (id: string) => Promise<ReplayedSession | null>
+  readonly read: (id: string) => Promise<Session | null>
   readonly notifyChanged: (sessionIds: readonly string[]) => void
 }
 

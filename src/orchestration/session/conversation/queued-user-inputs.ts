@@ -4,7 +4,6 @@ import { SESSION_RELATIONS } from "../../../infra/substrate/events/chat-input-sc
 import { chatInputContent, normalizeChatInput, type ChatAttachment, type ChatInput, type ChatInputLike, type ChatInvocation, type SessionMessageEnvelope, type UserInputProducer } from "../../../infra/substrate/events/chat-input.js"
 import { Log } from "../../../infra/diagnostics/log.js"
 import type { ConversationMessage } from "../../../infra/providers/llm/conversation/conversation-message.js"
-import { recoverSessionMessageProducer, sessionMessageSources, type SessionMessageSources } from "../metadata/session-message-sources.js"
 import { isStoredAttachment, readStoredAttachment, stageStoredAttachments, type SessionContentTextReader } from "../../../infra/substrate/stored-images.js"
 import { coalesceRepeats } from "../../../infra/diagnostics/repeat-coalescer.js"
 import { errorMessage } from "../../../infra/diagnostics/error-message.js"
@@ -213,10 +212,9 @@ function nonEmpty(value: unknown): value is string {
 /** Read only workflow-owned cells in the store's insertion order, without consuming them. */
 export async function readWorkflowQueuedUserInputs(store: AsyncEventStateReadSurface, sessionId: string): Promise<Extract<QueuedUserInputCell, { target: "workflow" }>[]> {
   const inputs: Extract<QueuedUserInputCell, { target: "workflow" }>[] = []
-  const sources = await sessionMessageSources(store).replay()
   for (const row of await readHeldInputRows(store, sessionId, QUEUED_USER_INPUT_IN_FLIGHT_KIND)) {
     const input = decodeQueuedUserInputCell(row, sessionId)
-    if (input?.target === "workflow") inputs.push(recoveredInput(input, sources))
+    if (input?.target === "workflow") inputs.push(input)
   }
   return inputs
 }
@@ -226,10 +224,9 @@ export async function readWorkflowQueuedUserInputs(store: AsyncEventStateReadSur
  *  workflow. Settle and delete read this to return what nobody read. */
 export async function readUnreadMessages(store: AsyncEventStateReadSurface, sessionId: string): Promise<QueuedUserInputCell[]> {
   const cells: QueuedUserInputCell[] = []
-  const sources = await sessionMessageSources(store).replay()
   for (const row of await readHeldInputRows(store, sessionId, QUEUED_USER_INPUT_IN_FLIGHT_KIND)) {
     const cell = decodeQueuedUserInputCell(row, sessionId)
-    if (cell) cells.push(recoveredInput(cell, sources))
+    if (cell) cells.push(cell)
   }
   return cells
 }
@@ -274,10 +271,9 @@ export async function readConversationQueuedUserInputs(
   conversationId: string,
 ): Promise<Extract<QueuedUserInputCell, { target: "conversation" }>[]> {
   const inputs: Extract<QueuedUserInputCell, { target: "conversation" }>[] = []
-  const sources = await sessionMessageSources(store).replay()
   for (const row of await readHeldInputRows(store, sessionId, QUEUED_USER_INPUT_IN_FLIGHT_KIND)) {
     const input = decodeQueuedUserInputCell(row, sessionId)
-    if (input?.target === "conversation" && input.conversationId === conversationId) inputs.push(recoveredInput(input, sources))
+    if (input?.target === "conversation" && input.conversationId === conversationId) inputs.push(input)
   }
   return inputs
 }
@@ -321,11 +317,6 @@ const unreadableAttachments = coalesceRepeats<{ readonly sessionId: string; read
 /** The held cells of `kinds` in `sessionId`, with their attachments resolved. */
 async function readHeldInputRows(store: AsyncEventStateReadSurface, sessionId: string, kinds: string | readonly string[]): Promise<InFlightRecord[]> {
   return hydrateHeldAttachments(store, sessionId, await store.readInFlight(sessionId, kinds))
-}
-
-function recoveredInput<T extends QueuedUserInputCell>(input: T, sources: SessionMessageSources): T {
-  const producer = recoverSessionMessageProducer(input.producer, sources)
-  return { ...input, ...(producer ? { producer } : {}) }
 }
 
 function decodeAttachments(value: unknown): ChatAttachment[] {

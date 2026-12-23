@@ -54,7 +54,6 @@ afterEach(() => {
 describe("workflow resumable summaries", () => {
   it("excludes completed workflows from resume affordances", () => {
     expect(isWorkflowResumeCandidate({
-      kind: "workflow",
       lifecycleState: "inactive",
       workflowState: "completed",
     })).toBe(false)

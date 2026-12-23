@@ -9,10 +9,10 @@ import { roleCapture } from "../../../helpers/role-capture.js"
 import { createRuntimeUiBus } from "../../../../src/orchestration/app-service/projections/runtime-ui-bus.js"
 import { runRuntimeShutdownBarrier } from "../../../../src/orchestration/app-service/runtime/runtime-shutdown.js"
 import type { FrontendEvent } from "../../../../src/protocol/runtime/app-service-types.js"
-import type { ReplayedSession } from "../../../../src/orchestration/session/metadata/schemas.js"
+import type { Session } from "../../../../src/orchestration/session/metadata/schemas.js"
 import { fakeManager, fakeProjections, fakeSessionStore, runtimeSupervisor } from "./app-service-doubles.js"
 
-function chat(model: string): ReplayedSession {
+function chat(model: string): Session {
   return {
     label: "Chat",
     lastUpdated: "2026-08-31T00:00:00.000Z",

@@ -8,14 +8,7 @@ import type { SessionForkRecord } from "../session-fork-projection.js"
 import { readForks } from "./session-fork-summary.js"
 import { recoverSessionMetadata, sessionMetadataErrors, sessionsFromProjection, type PerSessionMetadataState } from "../session-metadata-projection.js"
 import type { SessionSummaryRead } from "./session-summary-index.js"
-import type { ReplayedSession } from "../schemas.js"
 import { currentExecutionCwd, type ExecutionDirectoryMoves } from "../session-execution-directory.js"
-
-type CurrentCatalogEntry = Omit<SessionMetadataCatalog["entries"][number], "data"> & { readonly data: Exclude<ReplayedSession, { readonly kind: "workflow" }> }
-
-function currentEntries(metadata: SessionMetadataCatalog): CurrentCatalogEntry[] {
-  return metadata.entries.flatMap((entry) => entry.data.kind === "workflow" ? [] : [{ ...entry, data: entry.data }])
-}
 
 /** Per-session derived maps consumed by the row builder. */
 export interface SessionCatalogStats {
@@ -62,7 +55,7 @@ export function buildDurableSessionCatalog(
   projectRoot: string,
   moves: ExecutionDirectoryMoves,
 ) {
-  const sessions = currentEntries(metadataResult).map((entry) => toDurableSessionCatalogRow(
+  const sessions = metadataResult.entries.map((entry) => toDurableSessionCatalogRow(
     entry,
     projectRoot,
     moves,
@@ -82,7 +75,7 @@ export function buildDurableSessionCatalog(
 
 export function buildDurableSessionMetadataCatalog(metadataResult: SessionMetadataCatalog, projectRoot: string, moves: ExecutionDirectoryMoves) {
   return {
-    sessions: currentEntries(metadataResult).map((entry) => toDurableSessionCatalogRow(entry, projectRoot, moves)),
+    sessions: metadataResult.entries.map((entry) => toDurableSessionCatalogRow(entry, projectRoot, moves)),
     errors: metadataResult.errors.map((err) => ({ ...err, scope: "metadata" as const })),
   }
 }
@@ -103,7 +96,7 @@ export async function sessionMetadataCatalogFromState(state: PerSessionMetadataS
 }
 
 function toDurableSessionCatalogRow(
-  entry: CurrentCatalogEntry,
+  entry: SessionMetadataCatalog["entries"][number],
   projectRoot: string,
   moves: ExecutionDirectoryMoves,
   budget?: { totalCost: number; totalBilledCost: number; priceUnavailable: boolean; totalTokens: number; contextPercent: number; contextPromptTokens: number; compactionTriggerTokens?: number },

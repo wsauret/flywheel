@@ -189,7 +189,7 @@ describe("durable execution evidence", () => {
       append(store, "empty", "session.child.linked", 1, { childSessionId: "missing-child", lastUpdated: "2026-10-13T00:00:00.000Z" });
       session(store, root, "deleted");
       append(store, "deleted", "session.deleted", 1, { lastUpdated: "2026-10-13T00:00:00.000Z" });
-      append(store, "corrupt", "session.created", 4, { kind: "invalid" });
+      append(store, "corrupt", "session.created", 6, { kind: "invalid" });
     } finally {
       store.close();
     }

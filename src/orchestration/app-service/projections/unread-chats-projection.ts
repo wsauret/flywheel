@@ -554,7 +554,7 @@ function foldEntries(chat: ChatRead, batch: readonly StoredConversationEntry[], 
 /** The conversation of a root chat that `fact`, a session's creation, names. */
 function rootChatConversation(fact: StoredFact): string | undefined {
   try {
-    const created = parseProjectionFact(fact, (value) => decodeSessionMetadataFactForReplay(value, fact.timestamp))
+    const created = parseProjectionFact(fact, (value) => decodeSessionMetadataFactForReplay(value))
     return created?.type === CREATED_FACT_TYPE && created.payload.kind === "chat" ? created.payload.conversationId : undefined
   } catch {
     return undefined

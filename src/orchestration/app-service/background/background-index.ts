@@ -37,7 +37,7 @@ import { awaitsContinuation } from "../../session/control/owed-work.js"
 import { keptCommandsOf, keptCommandsOfEach } from "../../session/command-handover.js"
 import { installedChildSessionHistory } from "../../session/control/module-session-operations.js"
 import type { ChildSessionRun } from "../../module-contract/module-seams.js"
-import type { ReplayedSession } from "../../session/metadata/schemas.js"
+import type { Session } from "../../session/metadata/schemas.js"
 import { decodeSessionMetadataFactForReplay } from "../../session/metadata/session-metadata-facts.js"
 import { readToolExecutions } from "../../session/runtime-facts/tool-execution-projection.js"
 import type { SessionLifecycleState } from "../../session/metadata/types.js"
@@ -60,7 +60,7 @@ const WORKFLOWS_AT_ONCE = 8
 export interface BackgroundIndexDeps {
   /** The project store, which holds the facts every row comes from. */
   readonly reader: AsyncEventStateReadSurface
-  readonly readSession: (sessionId: string) => Promise<ReplayedSession | null | undefined>
+  readonly readSession: (sessionId: string) => Promise<Session | null | undefined>
   /** The running background work of a session that a runner here holds. */
   readonly liveCommands: (sessionId: string) => readonly ActiveBackgroundCommandView[]
   /** The sessions a session waits on for a reply now, from its stored waits. */
@@ -154,7 +154,7 @@ const ACTIVE: ReadonlySet<BackgroundWorkStatus> = new Set(["running", "waiting_o
 /** The statuses of a child whose newest run ended and records how long it ran. */
 const FINISHED: ReadonlySet<BackgroundWorkStatus> = new Set(["completed", "partial", "failed", "stopped", "cancelled"])
 
-type SubagentSession = Extract<ReplayedSession, { kind: "subagent" }>
+type SubagentSession = Extract<Session, { kind: "subagent" }>
 /** The runs of one child, or why its run history does not read. */
 type ChildRuns = PromiseSettledResult<readonly ChildSessionRun[]>
 
@@ -218,7 +218,7 @@ export function createBackgroundIndex(deps: BackgroundIndexDeps): BackgroundInde
       const { facts } = await deps.reader.readSlice({ aggregateIds: chunk.map((id) => `session:${id}`), types: ["session.created"], limit: chunk.length }, true)
       for (const fact of facts) {
         if (fact instanceof CorruptEventRowError) continue
-        const created = decodeSessionMetadataFactForReplay(fact, fact.timestamp)
+        const created = decodeSessionMetadataFactForReplay(fact)
         if (created?.type === "session.created") kinds.set(fact.sessionId, created.payload.kind)
       }
     }

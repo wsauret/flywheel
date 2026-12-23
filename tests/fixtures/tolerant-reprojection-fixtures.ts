@@ -75,18 +75,11 @@ export const tolerantReprojectionFixtures = {
     failures: {
       "valid-current": { payloadBytes: currentSessionCreatedPayload, surfaces: surfaces("This surface does not consume session metadata.", { "strict-projection": executable("session_metadata valid-current strict-projection accepts the registered current wire") }) },
       "retired-excess-field": { payloadBytes: "{\"temporary\":true}", surfaces: surfaces("Retired excess fields are exercised only by the destructive retirement boundary.", { retirement: executable("session_metadata retired-excess-field retirement deletes the unrepairable session and recall rows") }) },
-      "unknown-older-version": { facts: [
-        { type: "session.created", version: 1, actor: "flywheel", payloadBytes: "{\"kind\":\"chat\",\"command\":\"chat\",\"conversationId\":\"legacy-conversation-1\",\"label\":\"legacy-1\",\"lifecycleState\":\"inactive\"}" },
-        { type: "session.created", version: 2, actor: "flywheel", payloadBytes: "{\"kind\":\"chat\",\"command\":\"chat\",\"conversationId\":\"legacy-conversation-2\",\"label\":\"legacy-2\",\"lifecycleState\":\"inactive\"}" },
-      ], surfaces: surfaces("This consumer does not load session catalog metadata.", {
-        "metadata-listing": executable("session_metadata unknown-older-version metadata-listing makes session.created@1 and @2 unavailable"),
-        "output-history": executable("session_metadata unknown-older-version output-history reports session.created@1 and @2 unavailable"),
-        "chat-reactivation": executable("session_metadata unknown-older-version chat-reactivation opens session.created@1 and @2 through project fallback"),
-      }) },
-      "newer-version": { fact: { type: "session.created", version: 4, actor: "flywheel", payloadBytes: "{\"shape\":\"newer-binary\"}" }, surfaces: surfaces("Only retirement classifies whether an unreadable newer wire can be deleted.", { retirement: executable("session_metadata newer-version retirement preserves the exact payload bytes") }) },
+      "unknown-older-version": { surfaces: allNotApplicable("The open of the project deletes a chat with a retired creation version before a reader runs.") },
+      "newer-version": { fact: { type: "session.created", version: 99, actor: "flywheel", payloadBytes: "{\"shape\":\"newer-binary\"}" }, surfaces: surfaces("Only retirement classifies whether an unreadable newer wire can be deleted.", { retirement: executable("session_metadata newer-version retirement preserves the exact payload bytes") }) },
       "invalid JSON": { payloadBytes: "{{{not-json", surfaces: surfaces("Only the metadata projection and strict event read consume this metadata row directly.", { "strict-projection": executable("session_metadata invalid JSON strict-projection captures a per-session error and strict read throws") }) },
       "mutation-before-creation": { surfaces: surfaces("Only the metadata reducer has a creation-order invariant.", { "strict-projection": executable("session_metadata mutation-before-creation strict-projection records the missing creation invariant") }) },
-      "chat-update-on-non-chat": { surfaces: allNotApplicable("No reviewed phase-1 production boundary writes a chat-only metadata mutation to a workflow session.") },
+      "chat-update-on-non-chat": { surfaces: allNotApplicable("Every session holds a conversation, so no metadata mutation is for a chat alone.") },
       "role-delta-before-snapshot": { surfaces: allNotApplicable("The current metadata reducer accepts role deltas without requiring an earlier snapshot, so no rejection contract exists.") },
       "tool-result-without-tool-use": { surfaces: allNotApplicable("Session metadata does not consume tool-result decoration facts.") },
     },
@@ -138,9 +131,6 @@ export const tolerantReprojectionFixtures = {
 export const registeredPhaseOneWireTestNames = [
   "session_metadata valid-current strict-projection accepts the registered current wire",
   "session_metadata retired-excess-field retirement deletes the unrepairable session and recall rows",
-  "session_metadata unknown-older-version metadata-listing makes session.created@1 and @2 unavailable",
-  "session_metadata unknown-older-version output-history reports session.created@1 and @2 unavailable",
-  "session_metadata unknown-older-version chat-reactivation opens session.created@1 and @2 through project fallback",
   "session_metadata newer-version retirement preserves the exact payload bytes",
   "session_metadata invalid JSON strict-projection captures a per-session error and strict read throws",
   "session_metadata mutation-before-creation strict-projection records the missing creation invariant",
@@ -154,11 +144,11 @@ export const registeredPhaseOneWireTestNames = [
 
 export const strictProjectionAgreementFixtures = {
   session_metadata: {
-    fixtureId: "strict-session-created-v5",
+    fixtureId: "strict-session-created-v6",
     equivalence: { kind: "equivalent" },
     fact: {
       type: "session.created",
-      version: 5,
+      version: 6,
       actor: "flywheel",
       payloadBytes: `{"kind":"chat","command":"chat","conversationId":"strict-conversation","label":"Strict session","name":"Strict session","lastUpdated":"2023-11-14T22:13:20.000Z","lifecycleState":"inactive","executionCwd":${jsonDir("strict-project")}}`,
     },
@@ -194,21 +184,19 @@ export const strictProjectionAgreementFixtures = {
 export type OutputSeamInlineFixtureId = keyof typeof outputSeamInlineFixtures
 
 const createdPayload = currentSessionCreatedPayload
-const legacyCreatedPayload = "{\"kind\":\"chat\",\"command\":\"chat\",\"conversationId\":\"inline-legacy-conversation\",\"label\":\"legacy\",\"lifecycleState\":\"inactive\"}"
 
 export const outputSeamInlineFixtures = {
-  "old-session-created-v1": { facts: [{ type: "session.created", version: 1, payloadBytes: legacyCreatedPayload }] },
-  "retired-field": { facts: [{ type: "session.created", version: 3, payloadBytes: createdPayload.replace(/}$/, ",\"temporary\":true}") }] },
+  "retired-field": { facts: [{ type: "session.created", version: 6, payloadBytes: createdPayload.replace(/}$/, ",\"temporary\":true}") }] },
   "unknown-version": { facts: [{ type: "session.created", version: 0, payloadBytes: createdPayload }] },
-  "newer-version-fence": { facts: [{ type: "session.created", version: 6, payloadBytes: "{\"shape\":\"newer-binary\"}" }] },
-  "corrupt-json-creation": { facts: [{ type: "session.created", version: 3, payloadBytes: createdPayload }], corruptPayloadBytes: tolerantReprojectionFixtures.session_metadata.failures["invalid JSON"].payloadBytes },
+  "newer-version-fence": { facts: [{ type: "session.created", version: 99, payloadBytes: "{\"shape\":\"newer-binary\"}" }] },
+  "corrupt-json-creation": { facts: [{ type: "session.created", version: 6, payloadBytes: createdPayload }], corruptPayloadBytes: tolerantReprojectionFixtures.session_metadata.failures["invalid JSON"].payloadBytes },
   "decoration-fact-failure": { facts: [
-    { type: "session.created", version: 3, payloadBytes: `{"kind":"workflow","command":"workflow","workflowDefinitionId":"sanitized-workflow","label":"Sanitized session","name":"Sanitized session","lastUpdated":"2023-11-14T22:13:20.000Z","lifecycleState":"inactive","executionCwd":${jsonDir("sanitized-project")}}` },
+    { type: "session.created", version: 6, payloadBytes: createdPayload },
     { type: "tool.result.recorded", version: 3, payloadBytes: "{}" },
     { type: "child_run.created", version: 1, payloadBytes: "{}" },
   ] },
-  "mutation-before-creation": { facts: [{ type: "session.label.updated", version: 1, payloadBytes: "{}" }, { type: "session.created", version: 3, payloadBytes: createdPayload }] },
-  "reconcile-tombstone": { facts: [{ type: "session.created", version: 3, payloadBytes: createdPayload }, { type: "session.deleted", version: 1, payloadBytes: "{\"lastUpdated\":\"2023-11-14T22:13:20.000Z\"}" }, { type: "session.label.updated", version: 1, payloadBytes: "{}" }] },
+  "mutation-before-creation": { facts: [{ type: "session.label.updated", version: 1, payloadBytes: "{}" }, { type: "session.created", version: 6, payloadBytes: createdPayload }] },
+  "reconcile-tombstone": { facts: [{ type: "session.created", version: 6, payloadBytes: createdPayload }, { type: "session.deleted", version: 1, payloadBytes: "{\"lastUpdated\":\"2023-11-14T22:13:20.000Z\"}" }, { type: "session.label.updated", version: 1, payloadBytes: "{}" }] },
 } as const satisfies Record<string, { readonly facts: readonly { readonly type: string; readonly version: number; readonly payloadBytes: string }[]; readonly corruptPayloadBytes?: string }>
 
 /** Mixed workspace evidence for catalog and detail recovery tests. The envelope
@@ -219,18 +207,6 @@ export const mixedSessionProjectionFixtures = {
   chatRoot: { type: "chat.tree.created", version: 1 },
   workflowRoot: { type: "workflow.control.initialized", version: 2 },
 } as const
-
-export function historicalSessionCreatedFacts(sessionId: string): readonly EventStoreAppend[] {
-  return tolerantReprojectionFixtures.session_metadata.failures["unknown-older-version"].facts.map((fact, index) => ({
-    aggregateId: `session:${sessionId}-${fact.version}`,
-    sessionId: `${sessionId}-${fact.version}`,
-    type: fact.type,
-    version: fact.version,
-    actor: fact.actor,
-    timestamp: index + 1,
-    payload: JSON.parse(fact.payloadBytes),
-  }))
-}
 
 export function assertTolerantReprojectionRegistryComplete(): void {
   const executableNames: string[] = []

@@ -154,7 +154,7 @@ describe("subagent private input at handoff", () => {
       expect(harness.store.readInFlight(parent, COMPOSER_RETURN_KIND)).toEqual([])
       expect((await readSubagentRuns(harness.reader, child)).at(-1)?.status).toBe("completed")
       const childMetadata = await harness.manager.read(child)
-      if (!childMetadata || childMetadata.kind === "workflow") throw new Error("Expected a child conversation")
+      if (!childMetadata) throw new Error("Expected a child conversation")
       for (const [sessionId, conversationId] of [[parent, parentConversation], [child, childMetadata.conversationId]] as const) {
         const tree = await tryOpenConversationTree({ sessionId, conversationId, store: harness.reader, writer: harness.writer })
         try { expect(JSON.stringify(await tree!.getBranch())).not.toContain("refused words") }

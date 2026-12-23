@@ -3,7 +3,7 @@ import { asAsyncEventReadSurface, asAsyncEventWriter, type LocalSqliteEventStore
 import { ensureSessionDir, resolveEventStoreDbFile } from "../../../../src/infra/platform/files/paths.js"
 import { deleteSessionArtifacts } from "../../../../src/orchestration/session/persistence/storage/session-artifacts.js"
 import { buildSessionMetadataAppend, createSessionMetadataStore } from "../../../../src/orchestration/session/metadata/catalog/session-metadata-store.js"
-import type { ReplayedSession, Session } from "../../../../src/orchestration/session/metadata/schemas.js"
+import type { Session } from "../../../../src/orchestration/session/metadata/schemas.js"
 
 export function makeMetadataStore(
   baseDir: string,
@@ -27,7 +27,7 @@ export async function createStoredSession(data: Session, baseDir: string, id?: s
   }
 }
 
-export async function readStoredSession(id: string, baseDir: string, store?: LocalSqliteEventStore): Promise<ReplayedSession | null> {
+export async function readStoredSession(id: string, baseDir: string, store?: LocalSqliteEventStore): Promise<Session | null> {
   const ownedStore = store ?? createSqliteEventStore(resolveEventStoreDbFile(baseDir))
   try {
     return await makeMetadataStore(baseDir, ownedStore).read(id)
@@ -36,7 +36,7 @@ export async function readStoredSession(id: string, baseDir: string, store?: Loc
   }
 }
 
-export async function listStoredSessions(baseDir: string, store?: LocalSqliteEventStore): Promise<readonly { id: string; data: ReplayedSession }[]> {
+export async function listStoredSessions(baseDir: string, store?: LocalSqliteEventStore): Promise<readonly { id: string; data: Session }[]> {
   const ownedStore = store ?? createSqliteEventStore(resolveEventStoreDbFile(baseDir))
   try {
     return (await makeMetadataStore(baseDir, ownedStore).list()).entries

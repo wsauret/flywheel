@@ -47,6 +47,7 @@ export const RETIRED_FACT_TYPES = [
   "file.mutation.recovery_warned",
   "file.reviewed",
   "session.execution_cwd.updated",
+  "session.representation.retired",
   "workflow.step.started",
   "workflow.worker_boundary.recorded",
   "budget.stream.completed",

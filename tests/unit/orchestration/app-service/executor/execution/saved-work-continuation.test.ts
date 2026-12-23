@@ -38,7 +38,7 @@ describe("continuation of saved work", () => {
 
   async function changeConversation(sessionId: string, change: (tree: ConversationTree) => Promise<void>): Promise<void> {
     const session = await readSessionMetadata(reader(), sessionId)
-    if (!session || session.kind === "workflow") throw new Error("Missing conversation owner")
+    if (!session) throw new Error("Missing conversation owner")
     const tree = await tryOpenConversationTree({ conversationId: session.conversationId, sessionId, store: reader(), writer: writer() })
     if (!tree) throw new Error("Missing conversation tree")
     try {

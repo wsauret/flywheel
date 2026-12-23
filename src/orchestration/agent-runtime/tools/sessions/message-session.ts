@@ -1,7 +1,7 @@
 import type { ReplyWaitTasks } from "../../../session/control/messaging/reply-waits.js";
 import { MESSAGE_SESSION_TOOL_NAME } from "../../../session/conversation/reply-wait-cells.js";
 import type { MessageSessionResult, SessionMessaging } from "../../../session/control/messaging/session-messaging.js";
-import type { ReplayedSession } from "../../../session/metadata/schemas.js";
+import type { Session } from "../../../session/metadata/schemas.js";
 import type { ContentBlock, ConversationMessage } from "../../../../infra/providers/llm/conversation/conversation-message.js";
 import type { AdvertisedTool, RuntimeTool, ToolResult } from "../types.js";
 import { parseWorkflowTargets } from "./workflow-targets.js";
@@ -165,7 +165,7 @@ function messageSessionResultText(result: MessageSessionResult, sentText: boolea
   }
 }
 
-function launchToolUseIdOf(recipient: Pick<ReplayedSession, "launchedFrom">, senderSessionId: string): string | undefined {
+function launchToolUseIdOf(recipient: Pick<Session, "launchedFrom">, senderSessionId: string): string | undefined {
   return recipient.launchedFrom?.parentSessionId === senderSessionId ? recipient.launchedFrom.toolUseId : undefined;
 }
 

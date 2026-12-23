@@ -51,52 +51,50 @@ const SESSION_FACT_TYPES = new Set(["session.created", "child_run.created", "sub
 export async function generateOutputSeamCorpus(reader: EventReader, manifest: CorpusManifest, temporaryRoot: string): Promise<OutputSeamCorpus> {
   const cases: CorpusCase[] = []
   for (const [caseIndex, selection] of manifest.cases.entries()) {
-    const extracted = resolveFacts(reader, selection)
-    const sourceSessionId = selection.source.kind === "extracted" ? selection.source.sessionId : extracted[0]?.sessionId ?? (() => { throw new Error(`Inline fixture ${selection.id} has no facts`) })()
-    const sourceConversationId = selection.source.kind === "extracted" ? selection.source.conversationId : inlineConversationId(extracted)
-    const aliases = buildAliases(extracted, sourceSessionId, sourceConversationId, caseIndex)
-    const facts = extracted.map((event, index) => sanitizeEvent(event, aliases, caseIndex, index))
-    const sessionId = aliasFor(aliases, sourceSessionId)
-    const conversationId = sourceConversationId ? aliasFor(aliases, sourceConversationId) : undefined
-    const requests = corpusRequests(selection.id)
-    const liveScript = selection.id === "chat-tool-outcomes" ? { queuedText: "sanitized queued message", interruptionText: "Sanitized stream interrupted" } : undefined
-    const corpusCase: CorpusCase = { id: selection.id, source: { kind: selection.source.kind }, kind: sourceConversationId ? "chat" : "workflow", sessionId, ...(conversationId ? { conversationId } : {}), facts, requests, ...(liveScript ? { liveScript } : {}), artifacts: {} }
-    const inlineFixture = selection.source.kind === "inline" ? outputSeamInlineFixtures[selection.source.fixtureId] : undefined
-    corpusCase.artifacts = await projectArtifacts(corpusCase, selection.artifacts, join(temporaryRoot, `case-${caseIndex + 1}`), inlineFixture && "corruptPayloadBytes" in inlineFixture && typeof inlineFixture.corruptPayloadBytes === "string" ? inlineFixture.corruptPayloadBytes : undefined)
-    cases.push(corpusCase)
+    cases.push(await sanitizedCase(selection.source.kind === "extracted" ? extractFacts(reader, selection.id, selection.source) : inlineFacts(selection.id, selection.source.fixtureId), selection, caseIndex, temporaryRoot))
   }
   return { version: manifest.version, generatedAt: "deterministic", cases }
 }
 
-/** Reprojects derived artifacts from the committed sanitized facts without
- * extracting or sanitizing source events again. An extracted case's facts
- * first take the conversions a project store runs when it opens, so a fact
- * version bump reaches the corpus the way it reaches a person's store. */
+async function sanitizedCase(events: readonly StoredFact[], selection: CorpusManifestCase, caseIndex: number, temporaryRoot: string): Promise<CorpusCase> {
+  const sourceSessionId = selection.source.kind === "extracted" ? selection.source.sessionId : events[0]?.sessionId ?? (() => { throw new Error(`Inline fixture ${selection.id} has no facts`) })()
+  const sourceConversationId = selection.source.kind === "extracted" ? selection.source.conversationId : inlineConversationId(events)
+  const aliases = buildAliases(events, sourceSessionId, sourceConversationId, caseIndex)
+  const facts = events.map((event, index) => sanitizeEvent(event, aliases, caseIndex, index))
+  const conversationId = sourceConversationId ? aliasFor(aliases, sourceConversationId) : undefined
+  const liveScript = selection.id === "chat-tool-outcomes" ? { queuedText: "sanitized queued message", interruptionText: "Sanitized stream interrupted" } : undefined
+  const corpusCase: CorpusCase = { id: selection.id, source: { kind: selection.source.kind }, kind: sourceConversationId ? "chat" : "workflow", sessionId: aliasFor(aliases, sourceSessionId), ...(conversationId ? { conversationId } : {}), facts, requests: corpusRequests(selection.id), ...(liveScript ? { liveScript } : {}), artifacts: {} }
+  const inlineFixture = selection.source.kind === "inline" ? outputSeamInlineFixtures[selection.source.fixtureId] : undefined
+  corpusCase.artifacts = await projectArtifacts(corpusCase, selection.artifacts, join(temporaryRoot, `case-${caseIndex + 1}`), inlineFixture && "corruptPayloadBytes" in inlineFixture && typeof inlineFixture.corruptPayloadBytes === "string" ? inlineFixture.corruptPayloadBytes : undefined)
+  return corpusCase
+}
+
+/** Regenerates the corpus of `manifest` without its source store. An inline
+ *  case comes from its fixture again. An extracted case keeps its committed
+ *  sanitized facts, which first take the conversions a project store runs when
+ *  it opens, so a fact version bump reaches the corpus the way it reaches a
+ *  person's store, and only its derived artifacts are projected again. */
 export async function refreshOutputSeamCorpus(corpus: OutputSeamCorpus, manifest: CorpusManifest, temporaryRoot: string): Promise<OutputSeamCorpus> {
   if (corpus.version !== manifest.version) throw new Error(`Corpus version ${corpus.version} does not match manifest version ${manifest.version}`)
-  if (corpus.cases.length !== manifest.cases.length) throw new Error("Corpus cases do not match manifest cases")
   const cases: CorpusCase[] = []
   for (const [caseIndex, selection] of manifest.cases.entries()) {
+    if (selection.source.kind === "inline") {
+      cases.push(await sanitizedCase(inlineFacts(selection.id, selection.source.fixtureId), selection, caseIndex, temporaryRoot))
+      continue
+    }
     const source = corpus.cases[caseIndex]
-    if (!source || source.id !== selection.id || source.source.kind !== selection.source.kind) throw new Error(`Corpus case ${caseIndex + 1} does not match manifest case ${selection.id}`)
-    const facts = source.source.kind === "extracted" ? convertedCorpusFacts(source, join(temporaryRoot, `conversion-${caseIndex + 1}`)) : source.facts
+    if (source?.id !== selection.id || source.source.kind !== "extracted") throw new Error(`Corpus case ${caseIndex + 1} does not match manifest case ${selection.id}`)
+    const facts = convertedCorpusFacts(source, join(temporaryRoot, `conversion-${caseIndex + 1}`))
     const corpusCase: CorpusCase = { ...source, facts, requests: corpusRequests(selection.id), artifacts: {} }
-    const inlineFixture = selection.source.kind === "inline" ? outputSeamInlineFixtures[selection.source.fixtureId] : undefined
-    const corruptPayloadBytes = inlineFixture && "corruptPayloadBytes" in inlineFixture && typeof inlineFixture.corruptPayloadBytes === "string" ? inlineFixture.corruptPayloadBytes : undefined
-    corpusCase.artifacts = object(preserveObjectOrder(
-      await projectArtifacts(corpusCase, selection.artifacts, join(temporaryRoot, `case-${caseIndex + 1}`), corruptPayloadBytes),
-      source.artifacts,
-    ))
+    corpusCase.artifacts = object(preserveObjectOrder(await projectArtifacts(corpusCase, selection.artifacts, join(temporaryRoot, `case-${caseIndex + 1}`)), source.artifacts))
     cases.push(corpusCase)
   }
   return { version: corpus.version, generatedAt: "deterministic", cases }
 }
 
 /** The case's facts after the stored-facts conversions, which a store runs
- *  when it opens. Inline cases keep their facts: each one is a deliberate
- *  historical or malformed shape. A case keeps only its own rows, each
- *  converted in place. A pass adds its own markers after them, and those are
- *  not the case's facts. */
+ *  when it opens. A case keeps only its own rows, each converted in place. A
+ *  pass adds its own markers after them, and those are not the case's facts. */
 function convertedCorpusFacts(corpusCase: CorpusCase, root: string): EventStoreAppend[] {
   const projectRoot = join(root, "project")
   const accountHome = join(root, "home")
@@ -202,8 +200,7 @@ function parseSource(value: SanitizableValue): CorpusSource {
 }
 function inlineFixtureId(value: string): OutputSeamInlineFixtureId {
   if (
-    value === "old-session-created-v1"
-    || value === "retired-field"
+    value === "retired-field"
     || value === "unknown-version"
     || value === "newer-version-fence"
     || value === "corrupt-json-creation"
@@ -214,10 +211,9 @@ function inlineFixtureId(value: string): OutputSeamInlineFixtureId {
   throw new Error("Invalid output-seam source")
 }
 
-function resolveFacts(reader: EventReader, selection: CorpusManifestCase): StoredFact[] {
-  if (selection.source.kind === "extracted") return extractFacts(reader, selection.id, selection.source)
-  const sessionId = `inline-session-${selection.id}`
-  return outputSeamInlineFixtures[selection.source.fixtureId].facts.map((fact, index) => ({ id: `inline-${selection.id}-${index}`, position: index + 1, seq: index + 1, aggregateId: `session:${sessionId}`, sessionId, type: fact.type, version: fact.version, actor: "flywheel", timestamp: index + 1, payload: object(JSON.parse(fact.payloadBytes)) }))
+function inlineFacts(id: string, fixtureId: OutputSeamInlineFixtureId): StoredFact[] {
+  const sessionId = `inline-session-${id}`
+  return outputSeamInlineFixtures[fixtureId].facts.map((fact, index) => ({ id: `inline-${id}-${index}`, position: index + 1, seq: index + 1, aggregateId: `session:${sessionId}`, sessionId, type: fact.type, version: fact.version, actor: "flywheel", timestamp: index + 1, payload: object(JSON.parse(fact.payloadBytes)) }))
 }
 function inlineConversationId(events: readonly StoredFact[]): string | undefined { const created = events.find((event) => event.type === "session.created"); return typeof created?.payload.conversationId === "string" ? created.payload.conversationId : undefined }
 

@@ -1,6 +1,6 @@
 import { familyRole } from "../../infra/definitions/agent-definition.js";
 import { parseBriefRoleId } from "../../protocol/auth/brief-role-id.js";
-import { canonicalRoleId, REMOVED_ROLE_IDS } from "./retired-config-names.js";
+import { REMOVED_ROLE_IDS } from "./retired-config-names.js";
 import type { ProviderRequestOptions } from "../../infra/providers/llm/access/provider-options.js";
 import { discoverAgentRoles } from "../../workflows/agents/agent-roles.js";
 import type { ProviderConnectionCapture } from "../agent-runtime/request/model-runtime-capture.js";
@@ -56,9 +56,9 @@ export function requireRole(roles: ResolvedRoles, id: RoleId): ResolvedRole {
 export const WORKFLOW_AGENT_ROLE_ID: RoleId = "workflow-agent";
 export const TOP_LEVEL_ROLE_IDS: readonly RoleId[] = ["chat", WORKFLOW_AGENT_ROLE_ID];
 
-/** The role whose setting and agent type cover `roleId`, in any spelling: its family role. */
+/** The role whose setting and agent type cover `roleId`: its family role. */
 export function parentRoleId(roleId: RoleId): RoleId | undefined {
-  return familyRole(canonicalRoleId(roleId));
+  return familyRole(roleId);
 }
 
 export const DEFAULT_ROLES = {
@@ -112,6 +112,6 @@ export function configRoleRetention(roleId: RoleId): "retained" | "retired" | "u
 }
 
 export function validateRoleIds(roleIds: Iterable<RoleId>, registeredBriefIds: ReadonlySet<string> = new Set()): string[] {
-  return Array.from(roleIds).filter((roleId) => !isKnownRoleId(canonicalRoleId(roleId), registeredBriefIds));
+  return Array.from(roleIds).filter((roleId) => !isKnownRoleId(roleId, registeredBriefIds));
 }
 

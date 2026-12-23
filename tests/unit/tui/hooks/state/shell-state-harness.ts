@@ -30,7 +30,7 @@ import type { GitView } from "../../../../../src/protocol/git/git-protocol-types
 import type { QuestionImageQuery } from "../../../../../src/protocol/session/question-protocol-types.js"
 import { runtimeQuery } from "../../../../helpers/runtime-dispatch.js"
 import type { SessionManager } from "../../../../../src/orchestration/session/manager"
-import type { ReplayedSession } from "../../../../../src/orchestration/session/metadata/schemas"
+import type { Session } from "../../../../../src/orchestration/session/metadata/schemas"
 import type { ChatRunner } from "../../../../../src/orchestration/chat/runner-types"
 import type { SessionStore } from "../../../../../src/orchestration/session-store/types"
 import { composeFirstPartyModules } from "../../../../../src/orchestration/module-contract/module-composition.js"
@@ -110,7 +110,7 @@ export function createMockChatRunner(sessionId: string): ChatRunner {
   }
 }
 
-type ChatSession = Extract<ReplayedSession, { readonly kind: "chat" }>
+type ChatSession = Extract<Session, { readonly kind: "chat" }>
 
 /** Durable session metadata per store, standing in for the SessionManager
  *  catalog. `executionCwd` has no authority other than this metadata, so the

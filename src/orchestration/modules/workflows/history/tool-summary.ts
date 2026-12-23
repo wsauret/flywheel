@@ -259,14 +259,14 @@ export function createWorkflowToolSummaryReader(reader: AsyncEventStateReadSurfa
     // completion fact settles it, also for a run whose completed control
     // a later runtime stop aborted.
     if (stoppedBy !== undefined || run.completed) {
-      const entry = await finals.card(childId, stoppedBy, run.run, head)
+      const entry = await finals.card(childId, stoppedBy, head)
       if (entry.kind === "proven") return { kind: "proven" as const, toolUseId, childId, summary: entry.summary }
       const launch = await recordsOf(childId, call)
       const summary: UntotalledSummary = {
         toolUseId, linkUri, status: stoppedBy === undefined ? "completed" : stoppedBy === "person" ? "stopped" : "cancelled", ownsSettlement: false,
         ...(launch === undefined ? {} : { label: launch.name }),
       }
-      return { kind: "final" as const, toolUseId, childId, card: { toolUseId, run, summary, final: { stop: stoppedBy } } satisfies CardEntry }
+      return { kind: "final" as const, toolUseId, childId, card: { toolUseId, summary, final: { stop: stoppedBy } } satisfies CardEntry }
     }
     const [evidence, memberships] = await Promise.all([readCardEvidence(childId, call), members.list(childId)])
     const { queue } = evidence
@@ -285,7 +285,7 @@ export function createWorkflowToolSummaryReader(reader: AsyncEventStateReadSurfa
       ownsSettlement: false,
       ...(evidence.launch === undefined ? {} : { label: evidence.launch.name }),
     }
-    const card: CardEntry = { toolUseId, run, summary, plan: planOf(evidence, memberships, cardState.status) }
+    const card: CardEntry = { toolUseId, summary, plan: planOf(evidence, memberships, cardState.status) }
     return { kind: "live" as const, toolUseId, childId, current, memberships, card }
   }
 
@@ -313,16 +313,15 @@ export function createWorkflowToolSummaryReader(reader: AsyncEventStateReadSurfa
     if (card?.final !== undefined) {
       const { final } = card
       return await memoizeSuccess(measurements, summary, async () => {
-        const built = await finals.build(childId, final.stop, card.run.run, (at) => computeFinal(childId, card, at))
+        const built = await finals.build(childId, final.stop, (at) => computeFinal(childId, card, at))
         // The entry moves no aggregate, so the next replay visits the card to state it.
         dirty.add(childId)
         return built
       })
     }
-    const run = card?.run ?? Option.getOrUndefined(HashMap.get(runs ?? HashMap.empty(), childId))
     const [measured, time] = await Promise.all([
       card === undefined ? summary : memoizeSuccess(measurements, summary, async () => totalled(childId, card, await readWorkflowMemberTotals(reader, childId))),
-      durationOf(childId, live, sourcesOf(childId, run)),
+      durationOf(childId, live, sourcesOf(childId)),
     ])
     return timedSummary(measured, time, live)
   }
@@ -333,15 +332,14 @@ export function createWorkflowToolSummaryReader(reader: AsyncEventStateReadSurfa
    *  read of its control. A final card is computed once, so none of these
    *  holds a fold of its own that would evict a live card's. */
   async function computeFinal(childId: string, card: CardEntry, at: number): Promise<ToolHistorySummary> {
-    const { run } = card
     const [evidence, memberships, folded, activity] = await Promise.all([
       readCardEvidence(childId, calls.get(card.toolUseId)),
       members.list(childId),
-      foldWorkflowMemberTotals(reader, childId, at, run.run),
+      foldWorkflowMemberTotals(reader, childId, at),
       readFinalActivity(reader, childId, at),
     ])
     const { totals } = folded
-    const time = await durationOf(childId, false, { activity, historicalResidualAggregateId: run.run.historicalResidualAggregateId, memberEvidence: async () => folded.evidence })
+    const time = await durationOf(childId, false, { activity, memberEvidence: async () => folded.evidence })
     const plan = planOf(evidence, memberships, card.summary.status)
     return timedSummary({ ...card.summary, ...(plan === undefined ? {} : { card: foldCard(plan, totals.durations.bySession, time) }), ...figuresOf(totals) }, time, false)
   }
@@ -351,15 +349,15 @@ export function createWorkflowToolSummaryReader(reader: AsyncEventStateReadSurfa
    *  card that a client does not fold itself is one whose run does not run,
    *  so its phases read the run's intervals with no open one. */
   async function totalled(childId: string, card: CardEntry, totals: WorkflowMemberTotals): Promise<ToolHistorySummary> {
-    const folded = card.plan === undefined ? undefined : foldCard(card.plan, totals.durations.bySession, await durationOf(childId, false, sourcesOf(childId, card.run)))
+    const folded = card.plan === undefined ? undefined : foldCard(card.plan, totals.durations.bySession, await durationOf(childId, false, sourcesOf(childId)))
     return { ...card.summary, ...(folded === undefined ? {} : { card: folded }), ...figuresOf(totals) }
   }
 
-  /** The activity and registration that this reader holds for a live card,
-   *  so its time opens no fold of its run alone. */
-  function sourcesOf(childId: string, run: ParentRun | undefined): WorkflowRunSources | undefined {
+  /** The activity that this reader holds for a live card, so its time opens
+   *  no fold of its run alone. */
+  function sourcesOf(childId: string): WorkflowRunSources | undefined {
     const activity = activities.get(childId)
-    return activity === undefined || run === undefined ? undefined : { activity, historicalResidualAggregateId: run.run.historicalResidualAggregateId }
+    return activity === undefined ? undefined : { activity }
   }
 }
 
@@ -409,10 +407,9 @@ interface CardPlan {
 }
 
 /** A card as its own evidence states it, before its members' totals and
- *  times, with its run and the plan that its card folds once those are read. */
+ *  times, with the plan that its card folds once those are read. */
 interface CardEntry {
   readonly toolUseId: string
-  readonly run: ParentRun
   readonly summary: UntotalledSummary
   /** A live card's plan. A final card's computation reads its own. */
   readonly plan?: CardPlan

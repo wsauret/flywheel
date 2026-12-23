@@ -1,7 +1,7 @@
 import { ChatInputObjectSchema } from "../../../infra/substrate/events/chat-input-schema.js"
 import { Schema } from "effect"
 import type { SessionManager, SessionMetadataChange } from "../../session/manager.js"
-import { ReplayedSessionSchema } from "../../session/metadata/schemas.js"
+import { SessionSchema } from "../../session/metadata/schemas.js"
 import { WorkflowMembershipSchema } from "../../../infra/definitions/workflow/session-workflow-membership.js"
 import { RoleSettingEntrySchema as RoleAssignmentEntrySchema, RoleSettingsSchema as RoleAssignmentsSchema } from "../../../infra/providers/role-settings.js"
 import { SessionLifecycleStateSchema } from "../../session/metadata/types.js"
@@ -250,7 +250,7 @@ const SessionReadResultSchema = Schema.Union([
   Schema.Struct({ kind: Schema.Literal("session.list-metadata.result"), value: CatalogSchema }),
   Schema.Struct({ kind: Schema.Literal("session.list-active.result"), value: CatalogSchema }),
   Schema.Struct({ kind: Schema.Literal("session.list-for-ids.result"), value: CatalogSchema }),
-  Schema.Struct({ kind: Schema.Literal("session.read.result"), value: Schema.NullOr(ReplayedSessionSchema) }),
+  Schema.Struct({ kind: Schema.Literal("session.read.result"), value: Schema.NullOr(SessionSchema) }),
 ])
 type SessionReadResult = typeof SessionReadResultSchema.Type
 /** One read of a batch: its result, or the failure that fails only its own callers. */

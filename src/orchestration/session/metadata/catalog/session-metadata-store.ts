@@ -7,7 +7,7 @@ import type { EventProjection } from "../../../../infra/substrate/projection/eve
 import { Log } from "../../../../infra/diagnostics/log.js"
 import { generateSessionId } from "../../../../infra/substrate/session-id.js"
 import { loggedOperation } from "../../../../infra/diagnostics/operation-log.js"
-import type { ReplayedSession, RoleSettingEntry as RoleAssignmentEntry, RoleSettings as RoleAssignments, RoleAssignmentSnapshot, Session } from "../schemas.js"
+import type { Session, RoleSettingEntry as RoleAssignmentEntry, RoleSettings as RoleAssignments, RoleAssignmentSnapshot } from "../schemas.js"
 import type { SessionMetadataCatalog } from "./session-catalog-types.js"
 import { sessionMetadataCatalogFromState } from "./session-catalog-read.js"
 import {
@@ -44,8 +44,8 @@ export type SessionLabelSource = "user" | "generated"
 interface SessionMetadataStore {
   allocateId(): string
   create(session: Session, id?: string, initialRoles?: RoleAssignments): Promise<string>
-  read(id: string): Promise<ReplayedSession | null>
-  readOrThrow(id: string): Promise<ReplayedSession>
+  read(id: string): Promise<Session | null>
+  readOrThrow(id: string): Promise<Session>
   list(): Promise<SessionMetadataCatalog>
   /** Catalog scoped to specific ids. Separate from list() because a scoped
    *  lookup must not build and sort every session in the workspace: the TUI
@@ -85,7 +85,7 @@ interface SessionMetadataStore {
 }
 
 /** A session's kind and the parent that launched it. */
-type SessionPlacement = Pick<ReplayedSession, "kind" | "launchedFrom">
+type SessionPlacement = Pick<Session, "kind" | "launchedFrom">
 
 /** Where sessions sit in the tree, for an owner that walks ancestors on every commit. */
 export interface SessionPlacements {
@@ -117,7 +117,7 @@ export function createSessionPlacements(reader: AsyncEventReadSurface): SessionP
  * quarantines the aggregate, the reviewed metadata recovery fold returns the
  * independently recoverable fields. Missing and unrecoverable sessions return
  * null. The read sees cross-process writes and never folds the workspace. */
-export async function readSessionMetadata(reader: AsyncEventStateReadSurface, id: string): Promise<ReplayedSession | null> {
+export async function readSessionMetadata(reader: AsyncEventStateReadSurface, id: string): Promise<Session | null> {
   return sessionFromMetadataState(reader, id, await createSingleSessionMetadataProjection(reader, id).replay())
 }
 
@@ -139,7 +139,7 @@ export function createChildExecutionCwdReader(reader: AsyncEventStateReadSurface
   }
 }
 
-async function sessionFromMetadataState(reader: AsyncEventReadSurface, id: string, state: SessionMetadataProjectionState): Promise<ReplayedSession | null> {
+async function sessionFromMetadataState(reader: AsyncEventReadSurface, id: string, state: SessionMetadataProjectionState): Promise<Session | null> {
   return state.sessions[id] ?? (state.errors[id] ? await recoverSessionMetadata(reader, id) : null)
 }
 
@@ -222,11 +222,11 @@ export function createSessionMetadataStore(deps: SessionMetadataStoreDeps): Sess
     return result
   }
 
-  async function read(id: string): Promise<ReplayedSession | null> {
+  async function read(id: string): Promise<Session | null> {
     return sessionFromMetadataState(deps.reader, id, await targetedState(id))
   }
 
-  async function readOrThrow(id: string): Promise<ReplayedSession> {
+  async function readOrThrow(id: string): Promise<Session> {
     const session = await read(id)
     if (!session) throw new Error(`Session not found: ${id}`)
     return session
@@ -335,7 +335,6 @@ export function createSessionMetadataStore(deps: SessionMetadataStoreDeps): Sess
   async function updateChatMetadata(id: string, patch: { providerConversationId?: string }): Promise<boolean> {
     const existing = await read(id)
     if (!existing) return false
-    if (existing.kind === "workflow") throw new Error(`Session is not a chat: ${id}`)
     const { providerConversationId } = patch
     if (!providerConversationId || existing.providerConversationId === providerConversationId) return false
     await appendFact(id, {

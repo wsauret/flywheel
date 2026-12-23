@@ -1,6 +1,6 @@
 import type { AsyncEventStateReadSurface } from "../../../infra/substrate/store/event-store-types.js"
 import type { SessionManager } from "../../session/manager.js"
-import type { ReplayedSession } from "../../session/metadata/schemas.js"
+import type { Session } from "../../session/metadata/schemas.js"
 import type { SessionStore } from "../../session-store/types.js"
 import { type SessionView, toSessionView } from "./session-view.js"
 import { projectSessionView } from "./frontend-projection.js"
@@ -108,7 +108,7 @@ export function createSessionDetailReader(deps: SessionDetailReaderDeps): (sessi
   async function projectedDetail(sessionId: string, continuationOwed: boolean): Promise<RuntimeSessionDetailView | null> {
     const { source } = deps
     const metadata = await deps.manager.read(sessionId)
-    if (!metadata || metadata.kind === "workflow") return null
+    if (!metadata) return null
     const executionCwd = await readCurrentExecutionCwd(metadata, deps.projectRoot, deps.reader)
     if (source.kind === "live") await source.summaries.admit([sessionId])
     // The status reads the waits the session stores, as the executor's status
@@ -133,20 +133,12 @@ function recovering<A extends unknown[], R>(read: (...args: A) => Promise<R>): (
   return (...args) => recoverProjectionPages(() => read(...args))
 }
 
-/** A workflow has no transcript of its own (PI-INTERACTION-051). */
-const WORKFLOW_HAS_NO_TRANSCRIPT: TranscriptUnavailable = {
-  title: "A workflow has no transcript",
-  message: "This workflow shows on its card in the parent chat, and each of its agents opens in its own view.",
-  diagnostic: "Workflow aggregates have no transcript. Read the ordinary output of an agent session.",
-}
-
 export function createSessionDetailProjection(deps: SessionDetailProjectionDeps): SessionDetailProjection {
   const { transcriptCache } = deps
   const sessionDetail = createSessionDetailReader({ ...deps, source: { kind: "live", sessionStore: deps.sessionStore, summaries: deps.summaries, processorHolds: deps.processorHolds } })
 
   async function readRange(sessionId: string, request: OutputRangeRequest): Promise<{ readonly sequence: OutputSequence | null; readonly range: HydratedOutputRange }> {
     const session = await deps.manager.read(sessionId)
-    if (session?.kind === "workflow") return { sequence: null, range: unavailableHydratedOutputRange(request.anchor, WORKFLOW_HAS_NO_TRANSCRIPT) }
     const sequence = await readOutputSequence(sessionId, session, deps)
     if (!sequence) return { sequence, range: unavailableHydratedOutputRange(request.anchor, sessionHistoryUnavailable(sessionId)) }
     const range = await hydrateDerivedOutputRange(sequence, request)
@@ -228,7 +220,7 @@ type ShellCalls = Pick<StatusView, "activeForegroundBashToolCallIds" | "processo
 
 function projectLiveHistorySessionView(
   view: SessionView,
-  metadata: ReplayedSession,
+  metadata: Session,
   executionCwd: string,
   shell: ShellCalls,
   totals: RuntimeSummaryView,
@@ -289,7 +281,7 @@ interface EvidenceReads {
  *  chat's turn end, or a workflow's control state and the turn end of its
  *  current agent, beside whether a successor owes it its continuation. Only the
  *  detail read serves it, so only it pays for it. */
-async function sessionActionEvidence({ reader, projectionReader }: EvidenceReads, sessionId: string, kind: ReplayedSession["kind"], conversationId: string | undefined, continuationOwed: boolean, metadata: ReplayedSession, running = false): Promise<SessionActionEvidence> {
+async function sessionActionEvidence({ reader, projectionReader }: EvidenceReads, sessionId: string, kind: Session["kind"], conversationId: string | undefined, continuationOwed: boolean, metadata: Session, running = false): Promise<SessionActionEvidence> {
   const wait = running ? undefined : await readCapacityWait(projectionReader, sessionId)
   const capacityNotice = wait === undefined ? undefined : capacityWaitNotice({ sessionId, agentName: kind === "chat" ? "Chat" : metadata.label || metadata.name || sessionId, atMs: wait.continuesAt, now: Date.now(), ...(wait.unserved === undefined ? {} : { unserved: wait.unserved }) })
   const owed = { ...(continuationOwed ? { continuationOwed } : {}), ...(capacityNotice ? { capacityNotice } : {}) }
@@ -305,7 +297,7 @@ async function sessionActionEvidence({ reader, projectionReader }: EvidenceReads
   return owed
 }
 
-async function projectDurableHistorySessionView(sessionId: string, session: Exclude<ReplayedSession, { kind: "workflow" }>, deps: SessionDetailReaderDeps, reads: EvidenceReads, executionCwd: string, continuationOwed: boolean, replyWaits: readonly OpenReplyWaitView[]): Promise<RuntimeSessionDetailView> {
+async function projectDurableHistorySessionView(sessionId: string, session: Session, deps: SessionDetailReaderDeps, reads: EvidenceReads, executionCwd: string, continuationOwed: boolean, replyWaits: readonly OpenReplyWaitView[]): Promise<RuntimeSessionDetailView> {
   const { source } = deps
   const runtimeSummary = source.kind === "live" ? source.summaries.view(sessionId) : undefined
   const indexed = source.kind === "background" ? await source.summaryIndex.readImmediate([sessionId]) : undefined

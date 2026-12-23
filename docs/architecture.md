@@ -460,7 +460,7 @@ Continuity across attempts comes from structured handoff facts and context proje
 
 Direct session messages reach only their recipient, including a parent's reply. Workflow-target direction retains whole, item, or named-agent coverage. Peer workflow information retains one-reader delivery; it is not direction. A workflow is not an answering agent and admits no reply wait. Typed work dependencies let parent waits account for workflow members without treating the workflow as a session.
 
-Each request has one durable accounting owner: its performing session or workflow auxiliary aggregate. Workflow token policy includes members and auxiliary usage, excluding nested subagents; display totals include descendants once. Unallocated historical usage remains an explicit residual. Workflow-agent identity and scratch guidance occupy the conversation prompt tier, preserving the shared stable/session prefix and first-request prefix hold.
+Each request has one durable accounting owner: its performing session or workflow auxiliary aggregate. Workflow token policy includes members and auxiliary usage, excluding nested subagents; display totals include descendants once. Workflow-agent identity and scratch guidance occupy the conversation prompt tier, preserving the shared stable/session prefix and first-request prefix hold.
 
 ## Skill Packages
 
@@ -561,7 +561,7 @@ Durable learning stores, package publication, reviews, and reconciliation -> `or
 Workflow host wiring and agent callbacks -> `orchestration/workflow-host/`
 Workflow run configuration, ownership contributions, and passive reads -> `orchestration/modules/workflows/`; run fact schemas -> `workflows/run/run-facts.ts`; workflow domains -> `protocol/modules/workflows.ts`
 Workflow membership and atomic member publication -> `orchestration/session/metadata/workflow-membership.ts` and `orchestration/session/publication/workflow-publication.ts`; membership shape -> `infra/definitions/workflow/session-workflow-membership.ts`
-Shared child execution resources and imported scratch resolution -> `orchestration/chat/children/child-execution-resources.ts` and `orchestration/session/conversation-records/conversation-resources.ts`
+Shared child execution resources -> `orchestration/chat/children/child-execution-resources.ts`
 Ordinary child conversation body -> `tui/child-viewer/child-session-body.tsx` and `webview/src/app/composer/conversation-body.tsx`; workflow header and navigation -> each client's workflows module home
 Runtime session store (runner pool and runtime projection) -> `orchestration/session-store/`
 Durable session facts and projections -> `orchestration/session/`

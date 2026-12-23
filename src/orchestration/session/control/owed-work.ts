@@ -47,7 +47,7 @@ export type OwedWork =
  *  continuation, or nothing. */
 export async function readOwedWork(reader: AsyncEventStateReadSurface, id: string): Promise<OwedWork | undefined> {
   const session = await readSessionMetadata(reader, id)
-  if (session === null || session.kind === "workflow") {
+  if (session === null) {
     return await workflowOwed(reader, id) ? { kind: "workflow", workflowId: id } : undefined
   }
   // An agent of a workflow continues inside its run, never on its own.
@@ -166,7 +166,7 @@ export async function interruptOwedWork(input: OwedInterrupt): Promise<boolean> 
   const { reader, id, by } = input
   await input.settle?.([id])
   const session = await readSessionMetadata(reader, id)
-  if (session === null || session.kind === "workflow") return await interruptOwedWorkflow(input)
+  if (session === null) return await interruptOwedWorkflow(input)
   const wait = await readCapacityWait(reader, id)
   if (wait === undefined && await readOwedWork(reader, id) === undefined) return false
   const answer = isRuntimeInterruption(by) ? undefined : await input.holder?.interruptExitCut(by)
@@ -247,7 +247,7 @@ export async function closeOwedWork(input: OwedWorkPorts & { readonly lanes: Key
   ])
   for (const id of candidates) {
     const session = await readSessionMetadata(reader, id)
-    if (session === null || session.kind === "workflow" || session.kind === "workflow-agent" || !await descendsFrom(reader, id, chatId)) continue
+    if (session === null || session.kind === "workflow-agent" || !await descendsFrom(reader, id, chatId)) continue
     const { conversationId, kind } = session
     await lanes.run(id, async () => {
       await input.settle?.([id])

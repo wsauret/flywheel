@@ -16,7 +16,7 @@ const log = Log.create({ service: "workflow-final-cards" })
  *  (this module, `tool-summary.ts`, and the member totals and measures it
  *  reads), or which aggregates `readWorkflowTotalsAggregates` names. An
  *  entry of another version is a miss, and the next save replaces it. */
-const FINAL_CARD_FORMAT = 2
+const FINAL_CARD_FORMAT = 3
 
 /** What the entry of a final card holds: the card as the full computation
  *  states it, and the Cancel of its launching call that it was built under. */
@@ -36,9 +36,6 @@ interface Built {
   readonly generation: number
 }
 
-/** The registration fields of a final child that place its totals. */
-interface FinalRun { readonly historicalResidualAggregateId?: string | undefined }
-
 /** The card of a final child that `createFinalCards().card` found: proven
  *  current, or none, which a build records. */
 type FinalCardLookup =
@@ -48,12 +45,11 @@ type FinalCardLookup =
 /** The derived entries of one parent's final workflow cards (completed or
  *  canceled, so no turn changes them again). An entry is the card that the
  *  full computation states, used only while the store proves it current:
- *  no fact of any aggregate that the card read (the workflow's, its
- *  residual history's, and each member's and descendant's session) landed
- *  after the position its build started from, no fact of them was
- *  rewritten, the entry's format version is this process's, and the
- *  launching call's Cancel is the one the entry was built under. Anything
- *  else is a miss, and the card is computed again.
+ *  no fact of any aggregate that the card read (the workflow's, and each
+ *  member's and descendant's session) landed after the position its build
+ *  started from, no fact of them was rewritten, the entry's format version
+ *  is this process's, and the launching call's Cancel is the one the entry
+ *  was built under. Anything else is a miss, and the card is computed again.
  *
  *  An entry is kept in this process and, where the reader has a projection
  *  fold cache, in it, so a cold start proves each entry with one evidence
@@ -87,7 +83,7 @@ export function createFinalCards(reader: AsyncEventStateReadSurface, watch: Aggr
      *  at `head` under the launching call's Cancel `stop`. A held entry
      *  costs nothing; an entry built since the last pass costs one
      *  evidence read; a stored entry is looked up once per child. */
-    async card(childId: string, stop: StoppedBy | undefined, run: FinalRun, head: number): Promise<FinalCardLookup> {
+    async card(childId: string, stop: StoppedBy | undefined, head: number): Promise<FinalCardLookup> {
       const stopped = stop ?? null
       const held = accepted.get(childId)
       if (held?.stop === stopped) return { kind: "proven", summary: held.summary }
@@ -105,7 +101,7 @@ export function createFinalCards(reader: AsyncEventStateReadSurface, watch: Aggr
       }
       if (looked.has(childId)) return { kind: "none" }
       looked.add(childId)
-      const scope = await readWorkflowTotalsAggregates(reader, childId, run)
+      const scope = await readWorkflowTotalsAggregates(reader, childId)
       const slot = foldCacheSlot(reader, entryKey(childId, scope), FINAL_CARD_FORMAT)
       const fold = slot?.load()
       if (slot === undefined || fold === undefined) return { kind: "none" }
@@ -121,14 +117,14 @@ export function createFinalCards(reader: AsyncEventStateReadSurface, watch: Aggr
      *  before the computation, so a fact of the scope that lands during it
      *  makes the entry stale, and a rewrite of the scope during it, or a
      *  member or descendant that joins it, records no entry. */
-    async build(childId: string, stop: StoppedBy | undefined, run: FinalRun, compute: (at: number) => Promise<ToolHistorySummary>): Promise<ToolHistorySummary> {
+    async build(childId: string, stop: StoppedBy | undefined, compute: (at: number) => Promise<ToolHistorySummary>): Promise<ToolHistorySummary> {
       const start = performance.now()
       const at = await reader.capturePosition()
-      const scope = await readWorkflowTotalsAggregates(reader, childId, run)
+      const scope = await readWorkflowTotalsAggregates(reader, childId)
       const before = await evidenceOf(scope, at)
       const summary = await compute(at)
       if (before === undefined) return summary
-      const [after, joined] = await Promise.all([evidenceOf(scope, at), readWorkflowTotalsAggregates(reader, childId, run)])
+      const [after, joined] = await Promise.all([evidenceOf(scope, at), readWorkflowTotalsAggregates(reader, childId)])
       const recorded = after !== undefined && after.generation === before.generation && sameAnchor(after.anchor, before.anchor) && sameScope(scope, joined)
       let saved = false
       if (recorded) {

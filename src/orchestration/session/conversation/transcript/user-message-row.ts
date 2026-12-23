@@ -1,5 +1,4 @@
 import { messageSenderOf, type AnyBlock } from "../../../../infra/substrate/events/output-blocks.js";
-import { sessionMessageRecoveryNotice } from "../../../../infra/substrate/events/chat-input.js";
 import type { MessageEntry } from "../conversation-entry-types.js";
 
 type PersistedContent = Extract<MessageEntry["message"], { kind: "user" }>["content"];
@@ -7,8 +6,6 @@ type PersistedContent = Extract<MessageEntry["message"], { kind: "user" }>["cont
 /** The row of a user message the person sees: its words, its images, and
  *  the sender of a message from another session. */
 export function userMessageRow(id: string, message: Extract<MessageEntry["message"], { kind: "user" }>, timestamp: number): AnyBlock {
-  const gap = sessionMessageRecoveryNotice(message.producer);
-  if (gap) return { kind: "system", id, message: `${gap}\n${contentText(message.content)}`, timestamp };
   const images = typeof message.content === "string" ? [] : message.content.flatMap((part) => part.type === "image" ? [{ mediaType: part.mediaType, data: part.data }] : []);
   const from = messageSenderOf(message.producer);
   return { kind: "userMessage", id, content: contentText(message.content), timestamp, pending: false, injected: false, ...(message.submissionIds?.length ? { submissionIds: message.submissionIds } : {}), ...(images.length ? { images } : {}), ...(from ? { from } : {}) };

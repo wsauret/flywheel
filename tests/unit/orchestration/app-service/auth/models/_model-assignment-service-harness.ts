@@ -19,8 +19,8 @@ import { AVAILABLE_MODELS, availabilityOwner, pickerEligibility, providerModelCa
 import { refusingEventWriter } from "../../../../../helpers/event-writer-doubles.js"
 
 export const DEFAULT_ROLES = {
-  chat: { model: "gpt-5.5", effort: "medium", provider: "openai_api" },
-  "workflow-agent": { model: "gpt-5.5", effort: "high", provider: "openai_api" },
+  chat: { model: "gpt-5.5", effort: "medium" },
+  "workflow-agent": { model: "gpt-5.5", effort: "high" },
 } satisfies RoleAssignments
 
 export const UNUSED_EVENT_READER = inMemoryEventReader([])

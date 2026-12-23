@@ -323,7 +323,7 @@ describe("defaults-and-session write scope", () => {
 
   test.each([true, false])("role effort supplies every picker option when eligible is %s", async (eligible) => {
     const manager = managerDouble()
-    manager.seed("chat-new", { ...DEFAULT_ROLES, chat: { model: "gpt-5.5", effort: "low", provider: "openai_api" } })
+    manager.seed("chat-new", { ...DEFAULT_ROLES, chat: { model: "gpt-5.5", effort: "low" } })
     const eligibility = pickerEligibility()
     if (!eligible) eligibility.delete("gpt-5.5")
     const { service } = await compoundService(manager, undefined, FULL_AVAILABILITY, eligibility)
@@ -550,7 +550,7 @@ describe("defaults-and-session write scope", () => {
       model: "gpt-5-mini",
       effort: "low", expected: SEEDED_CHAT,
     })
-    manager.seed("chat-new", { ...DEFAULT_ROLES, chat: { model: "gpt-5-mini", effort: "low", provider: "openai_api" } })
+    manager.seed("chat-new", { ...DEFAULT_ROLES, chat: { model: "gpt-5-mini", effort: "low" } })
 
     const result = await service.resetDefaults({
       scope: { kind: "defaults-and-session", sessionId: "chat-new" },

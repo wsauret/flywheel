@@ -13,9 +13,6 @@ import { createSessionManager } from "../../../../../../src/orchestration/sessio
 import { createSessionMessaging } from "../../../../../../src/orchestration/session/control/messaging/session-messaging"
 import { workflowParentBinding } from "../../../../../helpers/workflow-parent"
 import { validateWorkflowBootstrap } from "../../../../../../src/workflows/vm/recovery/bootstrap-validation"
-import { tryOpenConversationTree } from "../../../../../../src/orchestration/session/conversation/tree/conversation-tree-handle"
-import { branchBlocks } from "../../../../../helpers/branch-blocks"
-import { lowerProviderHistory } from "../../../../../../src/orchestration/agent-runtime/llm/history/provider-history"
 import { cleanupTmpRoot, makeDepsWithStore, makeTmpDir, publishTestSubagent, publishTestWorkflow, startTestWorkflowMember } from "../../_session-manager-fixtures"
 import { unusedChildSessionControl } from "../../../../../helpers/child-session-control.js"
 import { ADDRESSED_WORKFLOW_MESSAGE_IN_FLIGHT_KIND, readAddressedWorkflowMessages } from "../../../../../../src/orchestration/session/conversation/addressed-workflow-messages"
@@ -27,7 +24,6 @@ import { buildWorkflowControlInitializedFact } from "../../../../../../src/workf
 import { workflowAggregateId } from "../../../../../../src/workflows/run/run-facts"
 import { fourLaneControl, wideBindings } from "../../../../workflows/vm/_tree-fixtures"
 import { countStateRequests, factsRead } from "../../../../../helpers/state-requests"
-import { openAIResponsesTarget } from "../../../../../../src/orchestration/agent-runtime/llm/adapters/openai/openai-adapter-helpers.js";
 import { dispatchedToolContext } from "../../../../../helpers/dispatched-tool-context.js";
 
 afterEach(() => {
@@ -403,36 +399,6 @@ describe("duplicate messages", () => {
 })
 
 describe("addressed messages", () => {
-  test("historical sender recovery gives provider and display the same exact member or explicit non-replyable gap without changing stored bytes", async () => {
-    const { manager, reader, store } = project()
-    const workflow = await publishTestWorkflow(manager)
-    const member = await startTestWorkflowMember(manager, store, workflow)
-    const agent = await manager.read(member)
-    if (agent?.kind !== "workflow-agent") throw new Error("Expected a member")
-    store.append({ aggregateId: `session:${workflow}`, sessionId: workflow, timestamp: 1, type: "session.created", version: 5, actor: "flywheel",
-      payload: { kind: "workflow", command: "workflow", label: "Previous workflow", workflowDefinitionId: "fixture-workflow", lifecycleState: "inactive", executionCwd: "/scratch", lastUpdated: "2026-10-01T00:00:00.000Z" } })
-    const recipient = await manager.createChat({ name: "Recipient" })
-    const identity = await manager.read(recipient)
-    if (identity?.kind !== "chat") throw new Error("Expected a chat")
-    const messages = [agent.conversationId, "lost-generation"].map((conversationId, index) => ({
-      kind: "message" as const, id: `old-${index}`, parentId: index === 0 ? null : "old-0", timestamp: "2026-10-01T00:00:00.000Z",
-      message: { kind: "user" as const, content: "Which parser?", producer: { kind: "session" as const, sessionId: workflow, conversationId, toolUseId: `old-call-${index}`, hop: 0, envelope: { name: "Previous workflow", relation: "child" as const, waits: true } } },
-    }))
-    store.append({ aggregateId: `conversation:${identity.conversationId}`, sessionId: recipient, timestamp: 2, type: "chat.entries.appended", version: 7, actor: "flywheel", payload: { conversationId: identity.conversationId, entries: messages } })
-    const before = JSON.stringify(store.read({ aggregateId: `conversation:${identity.conversationId}` }))
-    const tree = await tryOpenConversationTree({ sessionId: recipient, conversationId: identity.conversationId, store: reader })
-    if (!tree) throw new Error("Expected the historical tree")
-    const providerHistory = lowerProviderHistory((await tree.buildContext()).messages, openAIResponsesTarget("openai_api", "test-model"))
-    const text = JSON.stringify(providerHistory)
-    expect(text).toContain(`using target \\"session\\" and to \\"${member}\\"`)
-    expect(text).toContain("The historical sender session cannot be resolved. No exact reply target is available.")
-    expect(text).not.toContain(`Reply with message_session using target \\"session\\" and to \\"${workflow}\\"`)
-    const blocks = branchBlocks(await tree.getBranch(), { executionCwd: "/scratch" })
-    expect(blocks).toMatchObject([{ kind: "userMessage", from: { sessionId: member } }, { kind: "system", message: expect.stringContaining("No exact reply target is available.") }])
-    expect(JSON.stringify(store.read({ aggregateId: `conversation:${identity.conversationId}` })) ).toBe(before)
-    tree.dispose()
-  })
-
   const group = "input-mapped:node:1"
   const lane = (ordinal: number, key: string) => ({ _tag: "item" as const, listNodeId: group, itemNodeId: `${group}:item:${ordinal}`, key })
 

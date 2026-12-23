@@ -12,7 +12,7 @@ import { readPendingTurnEnd } from "../chat-session-run-evidence.js"
 import { subagentRunCut } from "../child-continuation.js"
 import { installedChildSessionHistory } from "../module-session-operations.js"
 import type { ChildSessionControl } from "./child-session-control.js"
-import { sessionDisplayName, type ReplayedSession, type Session } from "../../metadata/schemas.js"
+import { sessionDisplayName, type Session } from "../../metadata/schemas.js"
 import type { WorkflowMembership } from "../../../../infra/definitions/workflow/session-workflow-membership.js"
 import { resolveWorkflowDeliveryAddress } from "./workflow-addressing.js"
 import type { WorkflowMessageAddress } from "../../../../workflows/context-bundle/context-facts.js"
@@ -57,7 +57,6 @@ export interface SessionIdentity {
   /** The session at the top of the parent chain: the chat whose tree holds this session, or the session itself. */
   readonly rootSessionId: string
   readonly workflowMembership?: WorkflowMembership
-  readonly importedResources?: { readonly workflowId: string }
 }
 
 /** The sending tool call. The runtime fills every field, so the model of the
@@ -109,7 +108,7 @@ export interface SessionMessaging {
      *  holds this message, when the parent may continue the child's latest
      *  cut (`parentMayContinue`). */
     readonly handBack?: boolean
-    readonly personWords: (recipient: Pick<ReplayedSession, "launchedFrom">) => string | undefined
+    readonly personWords: (recipient: Pick<Session, "launchedFrom">) => string | undefined
   }): Promise<MessageSessionResult>
   /** Ties one run of a session to the reply waits of the project (ARCH-SESSIONS-032).
    *  Before it resolves, the run registers again in `tasks` each
@@ -125,14 +124,14 @@ export interface SessionMessaging {
 
 /** The parent of a child session. A chat's `launchedFrom` names the chat it
  *  was forked from, which is not a parent. */
-function parentSessionIdOf(session: ReplayedSession): string | undefined {
+function parentSessionIdOf(session: Session): string | undefined {
   return session.kind === "chat" ? undefined : session.launchedFrom?.parentSessionId
 }
 
 /** A session with its id, which its replayed metadata does not carry. */
 interface IdentifiedSession {
   readonly id: string
-  readonly session: ReplayedSession
+  readonly session: Session
 }
 
 /** How `subject` relates to `viewer`: `parent` when `subject` is the parent
@@ -330,7 +329,7 @@ interface SessionRunWaits {
 }
 
 /** Whether `recipient` is a child that `senderSessionId` started. */
-function isOwnChild(recipient: ReplayedSession | null, senderSessionId: string): boolean {
+function isOwnChild(recipient: Session | null, senderSessionId: string): boolean {
   return recipient !== null && parentSessionIdOf(recipient) === senderSessionId
 }
 
@@ -348,7 +347,7 @@ export function createSessionMessaging(deps: SessionInputDeliveryDeps, children:
    *  message would carry a wait (`admitsWait`) and the end rules let it hold
    *  (`OpeningWait.accepted`), and it is refused where the addressee already
    *  waits on the sender for a reply. */
-  async function waitWithoutText(sender: SendingCall, to: string, tasks: ReplyWaitTasks, recipient: ReplayedSession | null, addressed: Addressed): Promise<MessageSessionResult> {
+  async function waitWithoutText(sender: SendingCall, to: string, tasks: ReplyWaitTasks, recipient: Session | null, addressed: Addressed): Promise<MessageSessionResult> {
     const outcome = messageDisposition({ state: await readRecipientState(deps, to, recipient), origin: "session", hop: 0, self: to === sender.sessionId })
     if (outcome.status === "refused") return { ...outcome, ...addressed }
     if (!admitsWait(outcome)) return { ...outcome, ...addressed, waiting: false }
@@ -472,7 +471,7 @@ export function createSessionMessaging(deps: SessionInputDeliveryDeps, children:
 
     async identity(sessionId) {
       const session = await deps.manager.read(sessionId)
-      if (!session || session.kind === "workflow") return undefined
+      if (!session) return undefined
       const parentId = parentSessionIdOf(session)
       const parent = parentId ? await deps.manager.read(parentId) : null
       return {
@@ -481,7 +480,6 @@ export function createSessionMessaging(deps: SessionInputDeliveryDeps, children:
         conversationId: session.conversationId,
         kind: session.kind,
         ...(session.kind === "workflow-agent" ? { workflowMembership: session.workflowMembership } : {}),
-        ...(session.kind === "workflow-agent" && session.importedResources ? { importedResources: { workflowId: session.importedResources.workflowId } } : {}),
         ...(parentId ? { parent: { sessionId: parentId, name: parent ? sessionDisplayName({ id: parentId, session: parent }) : parentId } } : {}),
       }
     },

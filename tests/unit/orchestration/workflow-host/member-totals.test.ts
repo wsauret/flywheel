@@ -384,7 +384,6 @@ function workflowTree(unrelated = 0) {
   appendAll(store, [
     createdFact(0, "chat", "chat"),
     ...["m0", "m1", "r0"].map((id) => memberCreated(id, "wf", "chat")),
-    sessionSummaryFact(0, "r0", "session.representation.retired", 1, { migrationId: "workflow-agent-session-ownership", aggregateId: "session:r0", recovery: [] }),
     createdFact(0, "s0", "subagent", "m0"),
     createdFact(0, "s00", "subagent", "s0"),
     createdFact(0, "r0s", "subagent", "r0"),
@@ -413,7 +412,7 @@ function workflowTree(unrelated = 0) {
 }
 const OWNERS = ["workflow:wf", ...["m0", "m1", "r0", "s0", "s00", "r0s", "adoptee"].map((id) => `session:${id}`)].sort()
 
-const sortedOwners = async (reader: AsyncEventStateReadSurface) => [...await readWorkflowTotalsAggregates(reader, "wf", {})].sort()
+const sortedOwners = async (reader: AsyncEventStateReadSurface) => [...await readWorkflowTotalsAggregates(reader, "wf")].sort()
 
 /** `cache`, and a wait until every fold that it was asked to save is written. */
 function savingCache(cache: ProjectionFoldCache) {

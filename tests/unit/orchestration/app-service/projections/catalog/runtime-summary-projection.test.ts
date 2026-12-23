@@ -4,7 +4,7 @@ import type { StoredFact } from "../../../../../../src/infra/substrate/store/eve
 import { createRuntimeSummaryProjection } from "../../../../../../src/orchestration/app-service/projections/catalog/runtime-summary-projection.js"
 import type { RuntimeBackgroundSummaryResult } from "../../../../../../src/protocol/rpc/runtime-protocol-schemas.js"
 import type { SessionCatalogRow } from "../../../../../../src/protocol/runtime/app-service-types.js"
-import type { ReplayedSession } from "../../../../../../src/orchestration/session/metadata/schemas.js"
+import type { Session } from "../../../../../../src/orchestration/session/metadata/schemas.js"
 
 function readyRow(id: string, totalTokens: number): Extract<SessionCatalogRow, { readonly totalsLoading: false }> {
   return {
@@ -208,7 +208,7 @@ describe("runtime summary projection", () => {
             lifecycleState: "inactive" as const,
             executionCwd: "/workspace",
           }
-          const session: ReplayedSession = id === "child"
+          const session: Session = id === "child"
             ? { ...common, kind: "subagent", command: "subagent", conversationId: "child-conversation", launchedFrom: { parentSessionId: "parent", toolUseId: "tool-1" } }
             : { ...common, kind: "chat", command: "chat", conversationId: "parent-conversation" }
           return session
@@ -244,7 +244,7 @@ describe("runtime summary projection", () => {
     const requests: string[][] = []
     const reads: string[] = []
     const common = { lastUpdated: "2026-01-01T00:00:00.000Z", lifecycleState: "inactive" as const, executionCwd: "/workspace" }
-    const sessions = new Map<string, ReplayedSession>([
+    const sessions = new Map<string, Session>([
       ["root", { ...common, label: "root", kind: "chat", command: "chat", conversationId: "root-conversation" }],
       ["child", { ...common, label: "child", kind: "subagent", command: "subagent", conversationId: "child-conversation", launchedFrom: { parentSessionId: "root", toolUseId: "tool-child" } }],
       ["grandchild", { ...common, label: "grandchild", kind: "subagent", command: "subagent", conversationId: "grandchild-conversation", launchedFrom: { parentSessionId: "child", toolUseId: "tool-grandchild" } }],
@@ -282,10 +282,10 @@ describe("runtime summary projection", () => {
     const placementCalls: string[] = []
     const requests: string[][] = []
     const common = { lastUpdated: "2026-01-01T00:00:00.000Z", lifecycleState: "inactive" as const, executionCwd: "/workspace" }
-    const sessions = new Map<string, ReplayedSession>([
+    const sessions = new Map<string, Session>([
       ["parent", { ...common, label: "parent", kind: "chat", command: "chat", conversationId: "parent-conversation" }],
       ["fork", { ...common, label: "fork", kind: "chat", command: "chat", conversationId: "fork-conversation", launchedFrom: { parentSessionId: "parent" } }],
-      ["workflow", { ...common, label: "workflow", kind: "workflow", command: "workflow", workflowDefinitionId: "fixture", launchedFrom: { parentSessionId: "parent", toolUseId: "tool-workflow" } }],
+      ["workflow", { ...common, label: "workflow", kind: "subagent", command: "subagent", conversationId: "workflow-conversation", launchedFrom: { parentSessionId: "parent", toolUseId: "tool-workflow" } }],
       ["agent", { ...common, label: "agent", kind: "subagent", command: "subagent", conversationId: "agent-conversation", launchedFrom: { parentSessionId: "workflow", toolUseId: "tool-agent" } }],
     ])
     let listener: ((events: readonly StoredFact[]) => void) | undefined

@@ -10,7 +10,7 @@ import { revisedCompletionEntryId, workflowNotificationLabel } from "./child-ses
 import { createConversationTreeProjection, type ConversationTreeProjectionState } from "../../conversation/conversation-projection.js"
 import { liveWorkflowControl } from "../live-session-control.js"
 import { childCallOf } from "../chat-session-run-evidence.js"
-import type { ReplayedSession } from "../../metadata/schemas.js"
+import type { Session } from "../../metadata/schemas.js"
 import { callsRuntimeInvocationTool } from "../../runtime-facts/tool-execution-projection.js"
 import type { ToolExecutionEntry } from "../../runtime-facts/tool-execution-types.js"
 
@@ -90,7 +90,7 @@ interface DeliveredCandidate {
 /** Reads only the changed workflow's advancing control, output, and parent-call evidence. */
 export async function completionCandidate(
   context: ChildReconciliationReadContext,
-  parent: ReplayedSession,
+  parent: Session,
   childSessionId: string,
   child: WorkflowRunRecord,
   measurement: { workflowAggregateReads: number },

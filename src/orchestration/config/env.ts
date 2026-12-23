@@ -36,7 +36,7 @@ function ensureRole(config: ConfigOverrides, roleId: string): MutableRoleConfig 
 
 interface EnvOverrideParseResult {
   overrides: ConfigOverrides;
-  /** The complete role table that `FLYWHEEL_ROLES` states, as authored. */
+  /** The complete role table that `FLYWHEEL_ROLES` states, each role under its current id. */
   roleTable?: { [roleId: string]: unknown };
   errors: string[];
 }
@@ -133,7 +133,12 @@ function parseRoleTable(value: string): { roleTable: { [roleId: string]: unknown
   if (Result.isFailure(decoded)) {
     return { error: "FLYWHEEL_ROLES must map role ids to objects with only model, effort, and provider_options" };
   }
-  const roleTable = Object.fromEntries(Object.entries(decoded.success).filter(([id]) => !REMOVED_ROLE_IDS.has(id)));
+  const authored = decoded.success;
+  // When the table names one role under both spellings, the current one wins.
+  const roleTable = Object.fromEntries(Object.entries(authored).flatMap(([id, role]) => {
+    const current = canonicalRoleId(id);
+    return REMOVED_ROLE_IDS.has(id) || (current !== id && Object.hasOwn(authored, current)) ? [] : [[current, role] as const];
+  }));
   const unknown = validateRoleIds(Object.keys(roleTable));
   if (unknown.length > 0) return { error: `FLYWHEEL_ROLES names unknown role id(s): ${unknown.join(", ")}` };
   return { roleTable };
@@ -160,14 +165,8 @@ export function applyEnvOverrides(env: { [K in string]: string | undefined }): E
 export function profileRoleSettings(roles: ProfileRoles = {}, env: { [key: string]: string | undefined } = process.env): ProfileRoles {
   const parsed = applyEnvOverrides(env);
   if (parsed.errors.length > 0) throw new Error(`Invalid environment overrides: ${parsed.errors.join(", ")}`);
-  const canonical = (table: { [key: string]: unknown }) => Object.fromEntries(Object.entries(table)
-    .filter(([id]) => id === canonicalRoleId(id) || !Object.hasOwn(table, canonicalRoleId(id)))
-    .map(([id, value]) => [canonicalRoleId(id), value]));
-  const base = { ...(parsed.roleTable === undefined ? roles : Schema.decodeUnknownSync(RoleTableSchema)(canonical(parsed.roleTable))) };
-  for (const [id, value] of Object.entries(parsed.overrides.roles ?? {})) {
-    const roleId = canonicalRoleId(id);
-    base[roleId] = { ...base[roleId], ...value };
-  }
+  const base = { ...(parsed.roleTable === undefined ? roles : Schema.decodeUnknownSync(RoleTableSchema)(parsed.roleTable)) };
+  for (const [id, value] of Object.entries(parsed.overrides.roles ?? {})) base[id] = { ...base[id], ...value };
   return Object.fromEntries(Object.entries(base).map(([id, role]) => [id, {
     ...role, ...(role.model === undefined ? {} : { model: canonicalModelId(role.model) }),
   }]));

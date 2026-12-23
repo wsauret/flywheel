@@ -12,9 +12,6 @@ import { createTranscriptProjectionCache } from "../../../../src/orchestration/a
 import { HydratedOutputBlockBodySchema, HydratedOutputGroupChildrenBatchSchema, HydratedOutputRangeSchema, OutputGroupChildrenRequestSchema, OutputRangeRequestSchema } from "../../../../src/protocol/transcript/transcript-protocol-schemas.js"
 import { createConversationTree, tryOpenConversationTree } from "../../../../src/orchestration/session/conversation/tree/conversation-tree-handle.js"
 import type { ChatSessionEntry } from "../../../helpers/session-entries.js"
-import type { WorkflowView, AttemptRow } from "../../../../src/workflows/view/types.js"
-import { plainAgentTree } from "../../../helpers/workflow-view.js"
-import { queueFactsForState } from "../../../../src/workflows/view/view-diff.js"
 import { entryRuntimeDefaults } from "../../../../src/orchestration/session-store/entry-defaults.js"
 
 async function openExistingTree(options: Parameters<typeof tryOpenConversationTree>[0]) {
@@ -25,8 +22,6 @@ async function openExistingTree(options: Parameters<typeof tryOpenConversationTr
 import { hydrateDerivedOutputRange, hydrateDerivedOutputBlockBody } from "../../../../src/orchestration/app-service/projections/output/transcript-queries.js"
 import { indexOutputBlocks } from "../../../../src/orchestration/session/conversation/transcript/branch-history-builder.js"
 import type { HydratedOutputGroupChildrenBatch } from "../../../../src/protocol/transcript/transcript-protocol-types.js"
-import { workflowControlInitializedEvent } from "../../workflows/vm/_workflow-control-fixtures.js"
-import { historicalSessionCreatedFacts } from "../../../fixtures/tolerant-reprojection-fixtures.js"
 import { testSessionDetailProjection } from "../../../helpers/session-detail-projection.js"
 
 function textBlock(index: number, content = `content-${index}`): AnyBlock {
@@ -79,17 +74,6 @@ describe("bounded output history protocol", () => {
     const missing = await hydrateDerivedOutputBlockBody(history, { blockId: "userMessage:retired" })
     expect(missing).toEqual({ blockId: "userMessage:retired", missing: true })
     expect(Schema.decodeUnknownSync(HydratedOutputBlockBodySchema)(missing, { onExcessProperty: "error" })).toEqual(missing)
-  })
-
-  it("session_metadata unknown-older-version output-history reports session.created@1 and @2 unavailable", async () => {
-    const { store, dir } = temporaryStore("flywheel-historical-output-")
-    store.appendBatch(historicalSessionCreatedFacts("legacy-output"))
-    const projection = detailProjection({ projectRoot: dir, store })
-    for (const version of [1, 2]) {
-      const range = await projection.outputRange(`legacy-output-${version}`, { anchor: { kind: "tail" }, maxBlocks: 1, maxBytes: 1024 })
-      expect(range.kind, `session.created@${version}`).toBe("unavailable")
-    }
-    await projection.dispose()
   })
 
   it("rejects obsolete step and ambiguous block anchors on otherwise valid range requests", () => {
@@ -325,26 +309,6 @@ describe("bounded output history protocol", () => {
     await projection.dispose()
   })
 
-  it("refuses a workflow's outputWindow and outputRange, because each agent's view reads that agent's conversation", async () => {
-    const { store } = temporaryStore("flywheel-derived-workflow-history-")
-    appendWorkflowQueue(store, "durable-workflow", "conv-workflow-step")
-    const tree = await createConversationTree({ conversationId: "conv-workflow-step", sessionId: "durable-workflow", store: asAsyncEventReadSurface(store), writer: asAsyncEventWriter(store) })
-    const appended = await tree.appendMessages([
-      { kind: "user", content: "worker prompt" },
-      { kind: "assistant", content: "workflow output from the tree" },
-    ])
-    if (appended.kind !== "committed") throw new Error("expected committed workflow tree entries")
-    tree.dispose()
-
-    const projection = detailProjection({ manager: { read: async () => workflowSession() }, store })
-    const request = { anchor: { kind: "tail" }, maxBlocks: 10, maxBytes: 1024 * 1024 } as const
-
-    const history = await projection.outputWindow("durable-workflow", request)
-    expect(history.totalBlocks).toBe(0)
-    expect(history.range).toMatchObject({ kind: "unavailable", unavailable: { title: "A workflow has no transcript" } })
-    expect(await projection.outputRange("durable-workflow", request)).toMatchObject({ kind: "unavailable", unavailable: { title: "A workflow has no transcript" } })
-  })
-
   it("serves an empty uncatalogued chat, then its live tail and cursor window even over budget", async () => {
     const blocks: AnyBlock[] = []
     const entry = chatEntry({ outputBlocks: () => blocks })
@@ -513,55 +477,5 @@ function durableSession() {
     kind: "chat" as const,
     command: "chat" as const,
     conversationId: "conv-durable",
-  }
-}
-
-function workflowSession() {
-  return {
-    label: "Workflow request",
-    lastUpdated: "2026-01-01T00:00:00.000Z",
-    lifecycleState: "inactive" as const,
-    executionCwd: FIXTURE_EXECUTION_CWD,
-    name: "Workflow request",
-    kind: "workflow" as const,
-    command: "workflow" as const,
-    workflowDefinitionId: "Workflow request",
-  }
-}
-
-function appendWorkflowQueue(store: LocalSqliteEventStore, sessionId: string, conversationId: string): void {
-  const queue: WorkflowView = {
-    attempts: [workflowStep(conversationId)],
-    tree: plainAgentTree([workflowStep(conversationId)]),
-    cursor: 1,
-    status: "completed",
-    mutationLog: [{ timestamp: 0, action: "status-change", actor: "flywheel", reason: "completed", attemptIds: ["step-1"] }],
-  }
-  store.append({
-    aggregateId: `session:${sessionId}`,
-    type: "session.created",
-    version: 3,
-    timestamp: 0,
-    actor: "flywheel",
-    sessionId,
-    payload: workflowSession(),
-  })
-  store.append(workflowControlInitializedEvent(sessionId, 0))
-  for (const fact of queueFactsForState(null, queue)) store.append({
-    aggregateId: `workflow:${sessionId}`, timestamp: 0, sessionId, ...fact,
-  })
-}
-
-function workflowStep(conversationId: string): AttemptRow {
-  return {
-    id: "step-1",
-    definitionId: "implement",
-    briefId: "implement",
-    workflowDefinitionId: "workflow",
-    name: "Implement",
-    status: "completed",
-    writes: [],
-    resumeRevertCount: 0,
-    lastConversationId: conversationId,
   }
 }

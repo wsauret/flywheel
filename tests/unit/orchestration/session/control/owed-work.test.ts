@@ -37,7 +37,7 @@ type Tree = NonNullable<Awaited<ReturnType<typeof tryOpenConversationTree>>>
 
 async function withConversation(project: Project, sessionId: string, write: (tree: Tree) => Promise<void>) {
   const session = await project.manager.read(sessionId)
-  if (!session || session.kind === "workflow") throw new Error(`No conversation for ${sessionId}`)
+  if (!session) throw new Error(`No conversation for ${sessionId}`)
   const tree = await tryOpenConversationTree({ store: project.reader, writer: project.writer, sessionId, conversationId: session.conversationId })
   if (!tree) throw new Error(`No conversation tree for ${sessionId}`)
   try { await write(tree) } finally { tree.dispose() }
@@ -116,27 +116,13 @@ test("an active subagent at an exit cut is owed continuation only for a created 
 })
 
 test("a workflow between attempts needs its host only when the exit left a hosted record and no whole-run cut", async () => {
-  const { reader, writer, manager, store } = fixture()
+  const { reader, writer, manager } = fixture()
   const launchedFrom = { parentSessionId: "parent", conversationId: "parent-conversation", workflowDefinitionId: "fixture-workflow", toolUseId: "launch" }
   await manager.createChat({ id: launchedFrom.parentSessionId, conversationId: launchedFrom.conversationId, name: "Parent", initialState: "inactive" })
   const workflowId = await publishTestWorkflow(manager, { id: "flow", launchedFrom })
   expect(await readOwedWork(reader, workflowId)).toBeUndefined()
   await putHostedWorkflow(writer, workflowId)
   expect(await readOwedWork(reader, workflowId)).toEqual({ kind: "workflow", workflowId })
-  // A damaged retirement leaves the legacy active metadata discoverable as
-  // well as the hosted record that the current workflow uses.
-  const timestamp = Date.now()
-  const lastUpdated = new Date(timestamp).toISOString()
-  store.append({
-    aggregateId: `session:${workflowId}`, sessionId: workflowId, actor: "flywheel", timestamp,
-    type: "session.created", version: 5,
-    payload: { kind: "workflow", command: "workflow", label: "Legacy workflow", lifecycleState: "active", createdAt: lastUpdated, lastUpdated, workflowDefinitionId: launchedFrom.workflowDefinitionId, launchedFrom },
-  })
-  store.append({
-    aggregateId: `session:${workflowId}`, sessionId: workflowId, actor: "flywheel", timestamp,
-    type: "session.representation.retired", version: 1,
-    payload: { migrationId: "workflow-agent-session-ownership", aggregateId: `workflow:${workflowId}`, recovery: "damaged" },
-  })
   const settled: string[][] = []
   expect(await listOwedWork(reader, async (ids) => { settled.push([...ids]) })).toEqual({
     owed: [{ kind: "workflow", workflowId }], unread: [],

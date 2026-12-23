@@ -2,7 +2,7 @@ import type { AsyncEventStateReadSurface, AsyncEventWriter } from "../../../../i
 import type { ParentNotificationDelivery } from "../../../module-contract/module-seams.js"
 import { settleInstalledSessionDeletion } from "../module-session-operations.js"
 import { wakeAfterSettlement, type ReturnedNotice } from "../messaging/session-input-delivery.js"
-import type { ReplayedSession } from "../../metadata/schemas.js"
+import type { Session } from "../../metadata/schemas.js"
 import { workflowRunOwner, workflowRunReader } from "../../../module-contract/module-catalog.js"
 import { workflowMembershipReader } from "../../metadata/workflow-membership.js"
 import { readWorkflowActivity } from "../../../../workflows/vm/recovery/control-status.js"
@@ -37,7 +37,7 @@ export interface ChildSessionDeletionPlan {
 interface ChildSessionDeletionStatePorts {
   readonly projectionReader: AsyncEventStateReadSurface
   readonly writer: AsyncEventWriter
-  read(sessionId: string): Promise<ReplayedSession | null>
+  read(sessionId: string): Promise<Session | null>
   isKnown(sessionId: string): Promise<boolean>
   deleteOne(sessionId: string): Promise<readonly ReturnedNotice[]>
   deleteWorkflow(workflowId: string): Promise<readonly ReturnedNotice[]>
@@ -49,7 +49,7 @@ interface ChildSessionDeletionSettlementPorts {
   readonly reader: AsyncEventStateReadSurface
   readonly projectionReader: AsyncEventStateReadSurface
   readonly writer: AsyncEventWriter
-  read(sessionId: string): Promise<ReplayedSession | null>
+  read(sessionId: string): Promise<Session | null>
   abort?: (sessionId: string) => Promise<void>
   readonly deliverNotification?: ParentNotificationDelivery
 }

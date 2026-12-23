@@ -2,7 +2,7 @@ import { CorruptEventRowError, type AsyncEventReadSurface, type StoredFact } fro
 import { Log } from "../../../infra/diagnostics/log.js"
 import { isChatInputEntry } from "../conversation/tree/conversation-message-entry.js"
 import { salvageConversationTreeFact } from "../conversation/conversation-facts.js"
-import type { ReplayedSession } from "../metadata/schemas.js"
+import type { Session } from "../metadata/schemas.js"
 
 const log = Log.create({ service: "empty-chat" })
 
@@ -18,7 +18,7 @@ const SCAN_PAGE_BATCHES = 8
  *  that failed is not durable, so it keeps nothing. A message on any branch
  *  counts, so a branch change never makes a chat with a message empty. A
  *  session that is gone, or that is not a chat, is not an empty chat. */
-export async function isEmptyChat(session: ReplayedSession | null, store: AsyncEventReadSurface): Promise<boolean> {
+export async function isEmptyChat(session: Session | null, store: AsyncEventReadSurface): Promise<boolean> {
   return session?.kind === "chat" && session.userNamed !== true && !await conversationHoldsUserMessage(store, session.conversationId)
 }
 

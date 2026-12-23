@@ -5,16 +5,6 @@ import type { CommittedWorkflowControl } from "../../control-facts/committed-con
 import { foldWorkflowControl } from "./fact-fold.js"
 import { parseWorkflowControlFact } from "../../control-facts/family.js"
 
-/** Where an active interval opened: at the first fact that left the run
- *  working, which is a root or proposal that left control executing, or the
- *  release of a run cut while control stayed so, and at the first such fact
- *  after the run's registration, which is where a run with residual history
- *  opens it. */
-export interface ActivityOpening {
-  readonly first: StoredFact
-  readonly afterRegistration?: StoredFact
-}
-
 /** An active interval, in milliseconds since the epoch. */
 export interface ActiveInterval {
   readonly start: number
@@ -25,7 +15,7 @@ export interface ActiveInterval {
  *  not fold cut at `beforePosition`. Its reader bounds it by the members'
  *  evidence, which this fold does not read. */
 interface ActivityCut {
-  readonly opening: ActivityOpening
+  readonly opening: StoredFact
   readonly beforePosition: number
 }
 
@@ -36,15 +26,16 @@ interface ActivityCut {
  *  settlement, never one entry per commit, and a closed interval is added
  *  once, when it closes. */
 export interface WorkflowControlActivity {
-  /** The intervals that a status change or a run cut closed, each measured
-   *  from its opening's `first`, in the order they closed. */
+  /** The intervals that a status change or a run cut closed, in the order
+   *  they closed. */
   readonly closed: readonly ActiveInterval[]
-  /** The milliseconds of `closed`, measured from `first` and from
-   *  `afterRegistration`. */
+  /** The milliseconds of `closed`. */
   readonly closedMs: number
-  readonly closedMsAfterRegistration: number
   readonly cuts: readonly ActivityCut[]
-  readonly open?: ActivityOpening
+  /** The fact that opened the running interval: the first that left the run
+   *  working, which is a root or proposal that left control executing, or the
+   *  release of a run cut while control stayed so. */
+  readonly open?: StoredFact
   /** Control's last known status was executing. */
   readonly active: boolean
   /** A whole-run interrupt is recorded, so the run does not work while
@@ -52,10 +43,9 @@ export interface WorkflowControlActivity {
   readonly held: boolean
   /** The newest readable fact, which is running-loop evidence too. */
   readonly latest?: StoredFact
-  readonly registeredAt?: number
 }
 
-const NO_ACTIVITY: WorkflowControlActivity = { closed: [], closedMs: 0, closedMsAfterRegistration: 0, cuts: [], active: false, held: false }
+const NO_ACTIVITY: WorkflowControlActivity = { closed: [], closedMs: 0, cuts: [], active: false, held: false }
 const ACTIVITY_TERMINAL_TYPES: ReadonlySet<string> = new Set(["workflow.control.committed", "workflow.definition_identity.adopted", "workflow.definition_identity.migrated"])
 
 function isRoot(fact: StoredFact): boolean {
@@ -78,20 +68,14 @@ function recordedCut(fact: StoredFact): { readonly timestamp: number } | null | 
   }
 }
 
-function opened(activity: WorkflowControlActivity, fact: StoredFact): WorkflowControlActivity {
-  const registered = activity.registeredAt !== undefined && fact.position > activity.registeredAt
-  return { ...activity, open: { first: fact, ...(registered ? { afterRegistration: fact } : {}) } }
-}
-
 function closedAt(activity: WorkflowControlActivity, at: number): WorkflowControlActivity {
   const { open, ...rest } = activity
   if (!open) return activity
-  const start = open.first.timestamp
+  const start = open.timestamp
   return {
     ...rest,
     closed: [...activity.closed, { start, end: Math.max(start, at) }],
     closedMs: activity.closedMs + Math.max(0, at - start),
-    closedMsAfterRegistration: activity.closedMsAfterRegistration + (open.afterRegistration ? Math.max(0, at - open.afterRegistration.timestamp) : 0),
   }
 }
 
@@ -99,13 +83,12 @@ function closedAt(activity: WorkflowControlActivity, at: number): WorkflowContro
  *  cut closes the open interval at the cut's time, and its release reopens
  *  one while control stays active. */
 export function observedActivity(activity: WorkflowControlActivity, fact: StoredFact): WorkflowControlActivity {
-  const registeredAt = activity.registeredAt ?? (fact.type === "workflow.run.registered" ? fact.position : undefined)
-  const observed = { ...activity, latest: fact, ...(registeredAt === undefined ? {} : { registeredAt }) }
+  const observed = { ...activity, latest: fact }
   const cut = recordedCut(fact)
   if (cut === undefined) return observed
   if (cut !== null) return closedAt({ ...observed, held: true }, cut.timestamp)
   const released = { ...observed, held: false }
-  return released.active && !released.open ? opened(released, fact) : released
+  return released.active && !released.open ? { ...released, open: fact } : released
 }
 
 /** The activity after `fact` left control as `control`. */
@@ -113,10 +96,7 @@ export function controlledActivity(activity: WorkflowControlActivity, fact: Stor
   const active = isActive(control)
   const next = active === activity.active ? activity : { ...activity, active }
   if (!active) return closedAt(next, fact.timestamp)
-  if (next.held) return next
-  if (!next.open) return opened(next, fact)
-  const registered = next.registeredAt !== undefined && fact.position > next.registeredAt
-  return registered && next.open.afterRegistration === undefined ? { ...next, open: { ...next.open, afterRegistration: fact } } : next
+  return next.held || next.open ? next : { ...next, open: fact }
 }
 
 /** Cuts the open interval at `beforePosition`. Control is unknown until a

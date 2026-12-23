@@ -1,4 +1,4 @@
-import type { ReplayedSession } from "../session/metadata/schemas.js"
+import type { Session } from "../session/metadata/schemas.js"
 import type { AuthProfileManager, AuthProfileResolution } from "./auth-profile-manager.js"
 import { Log } from "../../infra/diagnostics/log.js"
 import { resolveSessionAuthProfile as resolveScopedAuthProfile } from "./auth-profile-scope.js"
@@ -153,9 +153,9 @@ export function createSessionAuthAdmission<Prepared>(deps: SessionAuthAdmissionD
 }
 
 /** The session facts that decide where a session's profile comes from. */
-type SessionAuthRead = Pick<ReplayedSession, "authProfileId"> & (
+type SessionAuthRead = Pick<Session, "authProfileId"> & (
   | { readonly kind: "workflow-agent"; readonly workflowMembership: { readonly workflowId: string } }
-  | { readonly kind: Exclude<ReplayedSession["kind"], "workflow-agent"> }
+  | { readonly kind: Exclude<Session["kind"], "workflow-agent"> }
 )
 
 interface SessionAuthProfileManager {
@@ -182,7 +182,7 @@ class MissingAuthProfileError extends Error {
  * only authority allowed to override the profile used for this process.
  * Throws `MissingAuthProfileError` when the effective profile does not exist. */
 export function resolveSessionAuthProfile(
-  session: Pick<ReplayedSession, "authProfileId">,
+  session: Pick<Session, "authProfileId">,
   auth: Pick<AuthProfileResolution, "id" | "persistedId" | "source" | "availableProfiles" | "retirements">,
 ): SessionAuthProfileSelection {
   const selectedId = session.authProfileId ?? auth.persistedId

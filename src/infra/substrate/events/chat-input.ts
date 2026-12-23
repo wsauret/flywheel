@@ -50,8 +50,6 @@ export interface SessionInputProducer {
    *  a parent steered before session messages, or that a build before the
    *  message tool sent, has none and reads as plain text. */
   readonly envelope?: SessionMessageEnvelope
-  /** Derived historical identity gap. Never grants a workflow an agent reply address. */
-  readonly recovery?: { readonly workflowId: string; readonly reason: "unresolved" | "ambiguous" }
 }
 
 /** Who produced one accepted message: a person, or another session. */
@@ -72,13 +70,6 @@ interface LaunchProducer {
 
 /** Who produced one stored user-role message. */
 export type MessageProducer = UserInputProducer | LaunchProducer
-
-/** The same explicit identity gap is visible in provider context and transcript display. */
-export function sessionMessageRecoveryNotice(producer: MessageProducer | undefined): string | undefined {
-  return producer?.kind === "session" && producer.recovery
-    ? `Historical workflow message from ${producer.recovery.workflowId} (${producer.recovery.reason}). The historical sender session cannot be resolved. No exact reply target is available.`
-    : undefined
-}
 
 export interface ChatInput {
   readonly text: string

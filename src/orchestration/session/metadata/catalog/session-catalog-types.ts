@@ -1,7 +1,7 @@
 import type { SessionDiffStats } from "../../../../protocol/runtime/app-service-types.js"
 import type { SessionForkRecord } from "../session-fork-projection.js"
 import type { SessionLifecycleState } from "../types.js"
-import type { ReplayedSession } from "../schemas.js"
+import type { Session } from "../schemas.js"
 import type { WorkflowMembership } from "../../../../infra/definitions/workflow/session-workflow-membership.js"
 
 export interface SessionLaunchedFrom {
@@ -23,7 +23,7 @@ export interface DurableSessionCatalogError {
 export interface SessionMetadataCatalog {
   readonly entries: ReadonlyArray<{
     id: string
-    data: ReplayedSession
+    data: Session
     degraded?: true
     unavailableFields?: readonly string[]
   }>

@@ -454,7 +454,7 @@ describe("SessionManager.forkChat", () => {
 
     const target = await manager.read(await manager.forkChat(sourceSessionId))
 
-    expect(target?.executionCwd).toBe(worktree)
+    expect(target).toMatchObject({ executionCwd: worktree })
   })
 
   it("rejects missing sources, workflow aggregates, and ordinary workflow members", async () => {

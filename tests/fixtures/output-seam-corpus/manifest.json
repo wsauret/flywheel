@@ -47,12 +47,6 @@
       "artifacts": ["history", "range", "agentRange", "groupChildren", "toolBody"]
     },
     {
-      "id": "old-session-created-v1",
-      "source": { "kind": "inline", "fixtureId": "old-session-created-v1" },
-      "coverage": { "old-session-created-v1": ["metadataOutcome", "range"] },
-      "artifacts": ["metadataOutcome", "range"]
-    },
-    {
       "id": "retired-field",
       "source": { "kind": "inline", "fixtureId": "retired-field" },
       "coverage": { "retired-field": ["metadataOutcome", "range"] },

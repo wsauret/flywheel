@@ -11,7 +11,6 @@ import type { ConversationEntry, MessageEntry } from "./conversation-entry-types
 import { TURN_END_ID_PREFIX } from "./turn-end-record.js"
 import { admitEntries, chatTreeViolation, entryLink, type AdmissionFrontier, type EntryLink } from "./conversation-entry-admission.js"
 import { canChangeToolState, salvageConversationTreeFact, type ConversationTreeFact, type DegradedEntrySource, type ConversationTreeSalvageResult, type InlineConversationTreeFact, type SalvagedConversationEntry } from "./conversation-facts.js"
-import { sessionMessageSources, recoverSessionMessageProducer, type SessionMessageSources } from "../metadata/session-message-sources.js"
 import { BranchEvidence, type BranchSelection } from "./indexes/branch-evidence.js"
 import { ConversationContextIdentities } from "./indexes/context-identities.js"
 import { DegradedTranscriptSequence, type DegradedFrontier, type DegradedTranscriptRecord } from "./indexes/degraded-records.js"
@@ -150,7 +149,7 @@ export function createConversationTreeProjection(
 
 /** The saved fold's format. Change it with any change to the fold or to a
  *  collection it saves: a build of another version folds the history again. */
-const CONVERSATION_TREE_PAGES_VERSION = 3
+const CONVERSATION_TREE_PAGES_VERSION = 4
 
 /** The scalars of a saved fold. Its indexes live in named page collections. */
 interface ConversationTreeFrontier {
@@ -184,16 +183,13 @@ function treeFrontier(state: ConversationTreeProjectionState): ConversationTreeF
   }
 }
 
-/** The tree fold of one conversation. It holds the sender sources and the
- *  pages of its current fold. */
+/** The tree fold of one conversation. It holds the pages of its current fold. */
 function conversationTreeDefinition(reader: AsyncEventReadSurface, conversationId: string): Parameters<typeof createEventProjection<ConversationTreeProjectionState>>[1] {
-  let sources: SessionMessageSources
   let pages: ProjectionPages | undefined
   return {
     aggregateId: `conversation:${conversationId}`,
     factTypes: CHAT_TREE_FACT_TYPES,
     readsToolContent: true,
-    seed: async () => { sources = await sessionMessageSources(reader).replay(); return undefined },
     // A fold that starts again in memory has no pages.
     initialState: () => {
       pages = undefined
@@ -207,7 +203,7 @@ function conversationTreeDefinition(reader: AsyncEventReadSurface, conversationI
       },
       snapshot: treeFrontier,
     },
-    reduce: (state, event, content) => reduceConversationTreeEvent(state, event, content, sources, pages),
+    reduce: (state, event, content) => reduceConversationTreeEvent(state, event, content, pages),
     reduceCorruptRow: (state, corrupt) => {
       appendDegraded(state, corruptEventEnvelope(corrupt), { ordinal: 0 }, state.leafId, "decode_failure")
       return { ...state }
@@ -261,7 +257,6 @@ export async function readConversationSnapshot(
   upperPosition: number,
 ): Promise<ConversationTreeProjectionState> {
   let state = conversationTreeState(reader)
-  const sources = await sessionMessageSources(reader).replay()
   let afterPosition = 0
   while (true) {
     const page = await reader.readPage(
@@ -272,7 +267,7 @@ export async function readConversationSnapshot(
       if (fact instanceof CorruptEventRowError) {
         appendDegraded(state, corruptEventEnvelope(fact), { ordinal: 0 }, state.leafId, "decode_failure")
       } else {
-        state = reduceConversationTreeEvent(state, fact, page.toolContent, sources)
+        state = reduceConversationTreeEvent(state, fact, page.toolContent)
       }
     }
     if (page.continuationPosition === null) return state
@@ -299,7 +294,6 @@ function reduceConversationTreeEvent(
   state: ConversationTreeProjectionState,
   event: StoredFact,
   toolContent: ContentResolver,
-  sources: SessionMessageSources,
   pages?: ProjectionPages,
 ): ConversationTreeProjectionState {
   const decoded = salvageReplayEvent(event, toolContent)
@@ -311,7 +305,7 @@ function reduceConversationTreeEvent(
     if (event.aggregateId !== `conversation:${decoded.conversationId}`) {
       throw chatTreeViolation(event, "orphan-event", `fact targets conflicting conversation ${decoded.conversationId}`)
     }
-    return appendEntries(state, event, decoded.items, sources)
+    return appendEntries(state, event, decoded.items)
   }
   const fact = decoded.fact
   if (fact.type === "chat.tree.created") {
@@ -331,7 +325,7 @@ function reduceConversationTreeEvent(
 
   switch (fact.type) {
     case "chat.entries.appended":
-      return appendEntries(state, event, fact.payload.entries, sources)
+      return appendEntries(state, event, fact.payload.entries)
     case "chat.reasoning.reported": {
       const counted: StringMap<ConversationEntry> = {}
       for (const { entryId, reasoningTokens } of fact.payload.counts) {
@@ -475,7 +469,6 @@ function appendEntries(
   state: ConversationTreeProjectionState,
   event: StoredFact,
   items: readonly (ConversationEntry | SalvagedConversationEntry)[],
-  sources: SessionMessageSources,
 ): ConversationTreeProjectionState {
   const { admissions, frontier } = admitEntries(event, items, (id) => {
     const entry = state.entriesById[id]
@@ -496,11 +489,7 @@ function appendEntries(
       contextUpdates.push(record)
       continue
     }
-    let entry = admission.entry
-    if (entry.kind === "message" && entry.message.kind === "user") {
-      const producer = recoverSessionMessageProducer(entry.message.producer, sources)
-      if (producer !== entry.message.producer) entry = { ...entry, message: { ...entry.message, producer } }
-    }
+    const { entry } = admission
     entriesById[entry.id] = entry
     entrySourcesById[entry.id] = Object.freeze({ position: event.position, eventId: event.id, entryOrdinal: admission.ordinal })
     contextUpdates.push(entry)

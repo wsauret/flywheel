@@ -441,6 +441,6 @@ export function workflowSessionActions(lifecycleState: SessionLifecycleState, wo
     ]
   }
   if (toolCall?.read === false) return ["session.delete"]
-  const resumable = executable && (!failed || retry) && isWorkflowResumeCandidate({ kind: "workflow", lifecycleState, ...(workflowState ? { workflowState } : {}) })
+  const resumable = executable && (!failed || retry) && isWorkflowResumeCandidate({ lifecycleState, ...(workflowState ? { workflowState } : {}) })
   return [...(owed ? ["workflow.interrupt" as const] : []), ...message, ...(resumable ? ["workflow.resume" as const] : []), ...restart, ...cancel, "session.delete"]
 }

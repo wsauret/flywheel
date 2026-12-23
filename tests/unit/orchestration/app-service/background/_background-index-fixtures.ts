@@ -14,7 +14,7 @@ import { createBackgroundIndex } from "../../../../../src/orchestration/app-serv
 import { composeBackgroundIndex } from "../../../../../src/orchestration/app-service/background/background-index-publisher"
 import { buildDurableSubagentCreated, buildSubagentCompleted } from "../../../../../src/orchestration/modules/subagents/history/subagent-run-fact-writers"
 import { openReplyWait, readReplyWaitViews } from "../../../../../src/orchestration/session/control/messaging/reply-waits"
-import type { ReplayedSession } from "../../../../../src/orchestration/session/metadata/schemas"
+import type { Session } from "../../../../../src/orchestration/session/metadata/schemas"
 import { createSessionFactWriter } from "../../../../../src/orchestration/session/persistence/session-fact-writer"
 import type { ActiveBackgroundCommandView } from "../../../../../src/protocol/session/status-protocol-types"
 import { temporaryDirectories } from "../../../../helpers/directories"
@@ -63,12 +63,12 @@ function project(temporaryDirectory: (prefix: string) => string) {
   const gates = new Map<string, Promise<void>>()
   // A read of a session named here fails, as a busy or broken store does.
   const refusals = new Set<string>()
-  const readSession = async (sessionId: string): Promise<ReplayedSession | undefined> => {
+  const readSession = async (sessionId: string): Promise<Session | undefined> => {
     const read = readRecord(sessionId)
     await gates.get(sessionId)
     return await read
   }
-  const readRecord = async (sessionId: string): Promise<ReplayedSession | undefined> => {
+  const readRecord = async (sessionId: string): Promise<Session | undefined> => {
     sessionReads.push(sessionId)
     if (refusals.has(sessionId)) throw new Error(`the store refused the read of ${sessionId}`)
     const record = sessions.get(sessionId)
@@ -81,6 +81,7 @@ function project(temporaryDirectory: (prefix: string) => string) {
       createdAt,
       childSessionIds: [...(record.children ?? [])],
       conversationId: `conversation-${sessionId}`,
+      executionCwd: dir,
     }
     if (record.kind === "chat") return { ...shared, kind: "chat", command: "chat" }
     if (!record.parent) throw new Error(`the subagent record ${sessionId} names no parent`)

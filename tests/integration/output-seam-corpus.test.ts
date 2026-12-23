@@ -30,8 +30,8 @@ describe("committed output seam corpus", () => {
   it("attaches every required category to executable case artifacts", async () => {
     const manifest = parseOutputSeamManifest(await Bun.file(manifestPath).json())
     const corpus = parseOutputSeamCorpus(await Bun.file(corpusPath).json())
-    expect(corpus.cases).toHaveLength(11)
-    const required = ["failed-tool", "partial-tool", "esc-tombstone", "compaction", "tool-group", "tool-body-preview", "workflow-output", "bounded-seed-eviction", "queued-message-recall", "old-session-created-v1", "retired-field", "unknown-version", "newer-version-fence", "corrupt-json-creation", "decoration-fact-failure", "mutation-before-creation", "reconcile-tombstone"]
+    expect(corpus.cases).toHaveLength(10)
+    const required = ["failed-tool", "partial-tool", "esc-tombstone", "compaction", "tool-group", "tool-body-preview", "workflow-output", "bounded-seed-eviction", "queued-message-recall", "retired-field", "unknown-version", "newer-version-fence", "corrupt-json-creation", "decoration-fact-failure", "mutation-before-creation", "reconcile-tombstone"]
     const mapped = new Set<string>()
     for (const selection of manifest.cases) {
       const corpusCase = corpus.cases.find((item) => item.id === selection.id)
@@ -63,8 +63,8 @@ describe("committed output seam corpus", () => {
     const base = { id: "bad", coverage: {}, artifacts: [] }
     for (const source of [
       { kind: "inline" },
-      { kind: "mystery", fixtureId: "old-session-created-v1" },
-      { kind: "inline", fixtureId: "old-session-created-v1", sessionId: "mixed" },
+      { kind: "mystery", fixtureId: "unknown-version" },
+      { kind: "inline", fixtureId: "unknown-version", sessionId: "mixed" },
       { kind: "extracted", sessionId: "source", maxPosition: 1, fixtureId: "mixed" },
     ]) {
       expect(() => parseOutputSeamManifest({ version: 3, source: "test", cases: [{ ...base, source }] })).toThrow("Invalid output-seam source")
@@ -134,12 +134,12 @@ describe("output seam corpus generator entrypoint", () => {
       writeFileSync(outputPath, JSON.stringify({ ...before, cases: stale }))
 
       const first = runGenerator("--manifest", temporaryManifestPath, "--output", outputPath)
-      expect(first.stdout).toContain("refreshed 11 sanitized output-seam cases")
+      expect(first.stdout).toContain("refreshed 10 sanitized output-seam cases")
       const firstBytes = await Bun.file(outputPath).text()
       expect(firstBytes).toBe(committedBytes)
 
       const second = runGenerator("--manifest", temporaryManifestPath, "--output", outputPath)
-      expect(second.stdout).toContain("refreshed 11 sanitized output-seam cases")
+      expect(second.stdout).toContain("refreshed 10 sanitized output-seam cases")
       expect(await Bun.file(outputPath).text()).toBe(firstBytes)
     } finally { rmSync(root, { recursive: true, force: true }) }
   })

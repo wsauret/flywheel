@@ -2,13 +2,13 @@ import type { AnyBlock } from "../../../../../../src/infra/substrate/events/outp
 import type { EventStoreAppend } from "../../../../../../src/infra/substrate/store/event-store-types.js"
 import type { createSqliteEventStore } from "../../../../../../src/infra/substrate/store/sqlite-event-store.js"
 import { createSessionManager } from "../../../../../../src/orchestration/session/manager.js"
-import type { ReplayedSession } from "../../../../../../src/orchestration/session/metadata/schemas.js"
+import type { Session } from "../../../../../../src/orchestration/session/metadata/schemas.js"
 import { publishTestWorkflow, startTestWorkflowMember, succeedTestWorkflowMember } from "../../../session/_session-manager-fixtures.js"
 
 /** A chat whose transcript holds real cards, as its parent's builder left them. */
 export interface CardChat {
   readonly sessionId: string
-  readonly session: ReplayedSession
+  readonly session: Session
   /** One settled subagent call per card, each with a completed child that recorded its active time. */
   readonly subagentCards: readonly AnyBlock[]
   /** One card per completed workflow that the chat launched. */

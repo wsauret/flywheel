@@ -42,7 +42,7 @@ function adoptedFact(position: number, workflowId: string, parentId: string, ver
 describe("session summary ancestry", () => {
   test("counts direct member, nested child, and aggregate auxiliary usage once under the launching chat", async () => {
     const registered = sessionSummaryFact(2, "run", "workflow.run.registered", 1, {
-      settings: { workflowDefinitionId: "demo", label: "Run", createdAt: "2026-01-01T00:00:00.000Z", lastUpdated: "2026-01-01T00:00:00.000Z", roleAssignments: { defaults: {}, overrides: {} }, historicalResidualAggregateId: "session:run" },
+      settings: { workflowDefinitionId: "demo", label: "Run", createdAt: "2026-01-01T00:00:00.000Z", lastUpdated: "2026-01-01T00:00:00.000Z", roleAssignments: { defaults: {}, overrides: {} } },
       request: "Work", launchedFrom: { parentSessionId: "root", conversationId: "root-conversation", toolUseId: "launch" },
     })
     const member = sessionSummaryFact(3, "member", "session.created", 6, {
@@ -62,17 +62,15 @@ describe("session summary ancestry", () => {
       usageFact(8, "nested", "nested-request", 5),
       { ...usageFact(9, "run", "review-request", 7), aggregateId: "workflow:run" },
       { ...usageFact(10, "run", "review-request", 7), aggregateId: "workflow:run" },
-      usageFact(11, "run", "historical-residual-request", 11),
-      sessionSummaryFact(12, "run", "session.representation.retired", 1, { migrationId: "workflow-agent-session-ownership", aggregateId: "workflow:run", recovery: [] }),
     ]
     const summary = await readyBudget(dbFile(), facts, "root")
-    expect(summary?.budget?.totalCost).toBe(26)
+    expect(summary?.budget?.totalCost).toBe(15)
     const store = createSqliteEventStore(dbFile())
     try {
       store.appendBatch(facts)
       const usage = await readWorkflowUsage(asAsyncEventReadSurface(store), "run")
-      expect(usage.policy.totalCost).toBe(21)
-      expect(usage.display.totalCost).toBe(26)
+      expect(usage.policy.totalCost).toBe(10)
+      expect(usage.display.totalCost).toBe(15)
     } finally { store.close() }
   })
 
@@ -182,7 +180,7 @@ describe("session summary ancestry", () => {
       linkedFact(4, "root", "late"),
       createdFact(5, "late", "subagent", "root"),
       usageFact(6, "workflow", "workflow", 7),
-      createdFact(7, "workflow", "workflow", "root"),
+      createdFact(7, "workflow", "subagent", "root"),
       linkedFact(8, "root", "workflow"),
       usageFact(9, "chat", "chat", 11),
       createdFact(10, "chat", "chat", "root"),
@@ -197,7 +195,7 @@ describe("session summary ancestry", () => {
     const unavailable = usageFact(6, "leaf", "unpriced", 0)
     const history = sourceFor([
       createdFact(1, "root", "chat"),
-      createdFact(2, "workflow", "workflow", "root"),
+      createdFact(2, "workflow", "subagent", "root"),
       createdFact(3, "agent", "subagent", "root"),
       createdFact(4, "leaf", "subagent", "workflow"),
       usageFact(5, "leaf", "first", 7),
@@ -241,7 +239,7 @@ describe("session summary ancestry", () => {
       usageFact(9, "x", "x", 8),
       linkedFact(10, "b", "x"),
       createdFact(11, "x", "subagent", "b"),
-      createdFact(12, "c", "workflow", "b"),
+      createdFact(12, "c", "subagent", "b"),
       usageFact(13, "c", "c", 16),
       createdFact(14, "d", "subagent", "c"),
       usageFact(15, "d", "d-1", 32),
@@ -295,7 +293,7 @@ describe("session summary ancestry", () => {
   test("takes adoption ancestry only from the co-published link", async () => {
     const facts = [
       createdFact(1, "root", "chat"),
-      createdFact(2, "workflow", "workflow", "root"),
+      createdFact(2, "workflow", "subagent", "root"),
       usageFact(3, "workflow", "first", 2),
       corruptRow(4, "workflow", "session.ownership.adopted"),
       adoptedFact(5, "workflow", "adopter", 2),
@@ -319,7 +317,7 @@ describe("session summary ancestry", () => {
   test("counts E7 mixed descendant inputs while keeping root context local", async () => {
     const facts = [
       createdFact(1, "root", "chat"),
-      createdFact(2, "workflow", "workflow", "root"),
+      createdFact(2, "workflow", "subagent", "root"),
       createdFact(3, "agent", "subagent", "workflow"),
       createdFact(4, "sibling", "subagent", "root"),
       ...([["workflow", 20], ["agent", 3], ["sibling", 5]] as const).map(([id, input], i) => {
@@ -334,7 +332,7 @@ describe("session summary ancestry", () => {
 
   test("propagates an earlier malformed usage error after late kind and edge metadata", async () => {
     const malformed = sessionSummaryFact(1, "child", "model.usage.measured", 6, {})
-    const facts = [malformed, createdFact(2, "child", "workflow", "root"), linkedFact(3, "root", "child"), createdFact(4, "root", "chat"),
+    const facts = [malformed, createdFact(2, "child", "subagent", "root"), linkedFact(3, "root", "child"), createdFact(4, "root", "chat"),
       adoptedFact(5, "child", "adopter"), linkedFact(6, "adopter", "child"),
     ]
     const index = acquireSessionSummaryIndex(dbFile(), sourceFor(facts).source)
@@ -353,7 +351,7 @@ describe("session summary ancestry", () => {
   test("marks every ancestor unknown when a descendant's ancestry is unreadable", async () => {
     const intermediate = (unreadable: StoredFact | CorruptEventRowError) => [
       createdFact(1, "root", "chat"),
-      createdFact(2, "workflow", "workflow", "root"),
+      createdFact(2, "workflow", "subagent", "root"),
       usageFact(3, "workflow", "first", 2),
       unreadable,
       usageFact(5, "workflow", "second", 3),
@@ -367,7 +365,7 @@ describe("session summary ancestry", () => {
     for (const facts of [
       intermediate(sessionSummaryFact(4, "workflow", "session.child.linked", 1, {})),
       intermediate(corruptRow(4, "workflow", "session.child.linked")),
-      linkedChild(sessionSummaryFact(2, "child", "session.created", 1, {})),
+      linkedChild(sessionSummaryFact(2, "child", "session.created", 6, {})),
       linkedChild(corruptRow(2, "child", "session.created")),
     ]) {
       const root = await readyBudget(dbFile(), facts, "root")

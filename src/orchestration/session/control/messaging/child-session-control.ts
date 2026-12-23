@@ -4,7 +4,7 @@ import type { ChildControlAnswer, ChildStopAnswer, ChildSessionPorts, ChildSessi
 import type { ChildCut } from "../child-continuation.js"
 import { cancelChild, installedChildSession } from "../module-session-operations.js"
 import { observeSessionChanged, waitsReach } from "./reply-waits.js"
-import { sessionDisplayName, type ReplayedSession } from "../../metadata/schemas.js"
+import { sessionDisplayName, type Session } from "../../metadata/schemas.js"
 import { readRecipientState, type SessionInputDeliveryDeps } from "./session-input-delivery.js"
 import { listState, type RecipientState, type SessionListState } from "../../message-disposition.js"
 import { resolveWorkflowDeliveryAddress } from "./workflow-addressing.js"
@@ -91,7 +91,7 @@ export interface ChildSessionControlDeps extends Omit<ChildSessionPorts, "hosts"
   readonly interrupt: (sessionId: string, address?: WorkflowDeliveryAddress) => Promise<boolean>
 }
 
-type ChildSession = Extract<ReplayedSession, { kind: "subagent" }>
+type ChildSession = Extract<Session, { kind: "subagent" }>
 
 function childState(state: RecipientState, waitsOnParent: boolean): ChildState | undefined {
   const listed = listState(state)

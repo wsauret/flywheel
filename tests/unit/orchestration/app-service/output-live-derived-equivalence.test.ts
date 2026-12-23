@@ -50,7 +50,7 @@ const DECORATION_WORKER_TIME = "2026-01-01T00:00:00.000Z"
 function appendStrictDecorationFixtures(store: ReturnType<typeof createSqliteEventStore>, executionCwd: string): void {
   const base = { aggregateId: `session:${DECORATION_SESSION_ID}`, sessionId: DECORATION_SESSION_ID, actor: "flywheel" as const }
   const events = [
-    { ...base, timestamp: 1, type: "session.created", version: 5, payload: { kind: "workflow", command: "workflow", workflowDefinitionId: "workflow", label: "Request", name: "Request", lastUpdated: DECORATION_WORKER_TIME, executionCwd, lifecycleState: "inactive" } },
+    { ...base, timestamp: 1, type: "session.created", version: 6, payload: { kind: "chat", command: "chat", conversationId: "workflow-conversation", label: "Request", name: "Request", lastUpdated: DECORATION_WORKER_TIME, executionCwd, lifecycleState: "inactive" } },
     { ...base, timestamp: 2, type: "tool.result.recorded", version: 3, payload: { toolUseId: "tool", outcome: "ok", details: { diff: "-a\n+b", filetype: "text" } } },
     { ...base, timestamp: 3, type: "tool.execution_output.recorded", version: 1, payload: { toolUseId: "tool", output: "output" } },
     { ...base, timestamp: 3, type: "tool.result.recorded", version: 3, payload: { toolUseId: "current", outcome: "ok" } },

@@ -2,7 +2,6 @@ import { afterEach, describe, expect, it } from "bun:test"
 
 import { createSessionManager } from "../../../../src/orchestration/session/manager"
 import { cleanupTmpRoot, makeDepsWithStore, makeTmpDir } from "./_session-manager-fixtures"
-import { historicalSessionCreatedFacts } from "../../../fixtures/tolerant-reprojection-fixtures.js"
 
 afterEach(() => {
   cleanupTmpRoot()
@@ -66,7 +65,7 @@ describe("SessionManager.listForIds() metadata isolation", () => {
     store.append({
       aggregateId: "session:unreadable-creation",
       type: "session.created",
-      version: 4,
+      version: 6,
       timestamp: Date.now(),
       actor: "flywheel",
       sessionId: "unreadable-creation",
@@ -132,39 +131,6 @@ describe("SessionManager.listForIds() metadata isolation", () => {
     ])
   })
 
-  it("resolves v1 and v2 executionCwd only in the catalog and preserves creation bytes through updates and restart", async () => {
-    const baseDir = makeTmpDir()
-    const { deps, store } = makeDepsWithStore(baseDir)
-    store.appendBatch(historicalSessionCreatedFacts("legacy-durable"))
-    const manager = createSessionManager(deps)
-
-    const result = await manager.listForIds(["legacy-durable-1", "legacy-durable-2"])
-    expect(result.sessions.map((session) => session.id).sort()).toEqual(["legacy-durable-1", "legacy-durable-2"])
-    expect(result.sessions.every((session) => session.executionCwd === baseDir)).toBe(true)
-    expect(result.errors).toEqual([])
-
-    for (const version of [1, 2]) {
-      const id = `legacy-durable-${version}`
-      const before = metadataPayloadBytes(store, id)
-      await manager.updateLifecycleState(id, "active")
-      await manager.updateChatMetadata(id, { providerConversationId: `provider-thread-${version}` })
-      expect((await manager.read(id))?.executionCwd).toBeUndefined()
-      expect(metadataPayloadBytes(store, id)[0]).toBe(before[0])
-
-      const restarted = createSessionManager(deps)
-      expect((await restarted.read(id))?.executionCwd).toBeUndefined()
-      expect(metadataPayloadBytes(store, id)[0]).toBe(before[0])
-    }
-  })
-
-  it("keeps identity-only executionCwd absent in replayed metadata", async () => {
-    const baseDir = makeTmpDir()
-    const { deps, store } = makeDepsWithStore(baseDir)
-    store.append({ aggregateId: "session:identity-only", sessionId: "identity-only", type: "session.created", version: 3, actor: "flywheel", timestamp: 1, payload: { kind: "chat", command: "chat", conversationId: "identity-conversation", label: "Identity", lastUpdated: "2023-11-14T22:13:20.000Z", lifecycleState: "inactive" } })
-
-    expect((await createSessionManager(deps).read("identity-only"))?.executionCwd).toBeUndefined()
-  })
-
   it("reports and salvages requested corruption but ignores unrequested corrupt metadata", async () => {
     const baseDir = makeTmpDir()
     const { deps, store } = makeDepsWithStore(baseDir)
@@ -185,7 +151,7 @@ describe("SessionManager.listForIds() metadata isolation", () => {
     store.append({
       aggregateId: "session:unrelated-corrupt",
       type: "session.created",
-      version: 3,
+      version: 6,
       timestamp: Date.now(),
       actor: "flywheel",
       sessionId: "unrelated-corrupt",
@@ -254,7 +220,7 @@ describe("SessionManager.listForIds() metadata isolation", () => {
     store.append({
       aggregateId: "session:broken-session",
       type: "session.created",
-      version: 3,
+      version: 6,
       timestamp: Date.now(),
       actor: "flywheel",
       sessionId: "broken-session",
@@ -276,7 +242,3 @@ describe("SessionManager.listForIds() metadata isolation", () => {
   })
 
 })
-
-function metadataPayloadBytes(store: ReturnType<typeof makeDepsWithStore>["store"], sessionId: string): string[] {
-  return store.read({ aggregateId: `session:${sessionId}` }).map((event) => JSON.stringify(event.payload))
-}

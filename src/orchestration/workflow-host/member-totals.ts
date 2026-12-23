@@ -5,7 +5,6 @@ import { InvariantViolation } from "../../infra/guards/invariant.js"
 import { heldProjection } from "../../infra/substrate/projection/projection-registry.js"
 import { createOrderedLane } from "../../infra/async/ordered-lane.js"
 import { yieldToNextTask } from "../../infra/process/task-scheduling.js"
-import { workflowRunOwner } from "../module-contract/module-catalog.js"
 import { BUDGET_FACT_TYPES, draftedBudgetFold, initialBudgetProjectionState, reduceBudgetEvent, type BudgetProjectionState } from "../session/runtime-facts/budget-projection.js"
 import type { UsageTotals } from "../session/metadata/catalog/budget-summary.js"
 import { reduceSessionMetadataEvent } from "../session/metadata/session-metadata-projection.js"
@@ -114,8 +113,6 @@ async function workflowUsageSessions(reader: AsyncEventReadSurface, workflowId: 
   readonly all: ReadonlySet<string>
 }> {
   const members = new Set((await workflowMembershipReader(reader).list(workflowId)).map(({ sessionId }) => sessionId))
-  // A converted run's retired session can still be the launch parent of a
-  // child that no member conversation adopted; that child is a descendant.
   const reached = await sessionParentage(reader).descendants([workflowId, ...members])
   reached.delete(workflowId)
   return { members, all: reached }
@@ -252,7 +249,7 @@ function workflowMemberTotalsOwner(reader: AsyncEventReadSurface) {
             }
           }
         } else {
-          // Adoption can move a complete subtree. An adoption, retirement, or deletion
+          // Adoption can move a complete subtree. An adoption or deletion
           // is rare and rebuilds membership; ordinary usage never traverses workflows.
           const ids = event.type === "session.ownership.adopted" ? [...workflows.keys()] : [...(byParent.get(event.sessionId) ?? [])]
           for (const id of ids) {
@@ -327,38 +324,30 @@ function workflowMemberTotalsOwner(reader: AsyncEventReadSurface) {
   })
 }
 
-/** The part of a workflow's registration that places its totals: the
- *  residual history that a conversion left, if any. A reader that holds the
- *  registration passes it, so no fold of the run's own registration opens. */
-interface TotalsRun { readonly historicalResidualAggregateId?: string | undefined }
-
-/** The owners of a workflow's totals: the workflow and its residual history,
- *  which count toward policy, then every member and descendant session. */
-async function readMemberOwners(reader: AsyncEventReadSurface, workflowId: string, known: TotalsRun | undefined) {
-  const run = known ?? await workflowRunOwner().settings(reader).read(workflowId)
+/** The owners of a workflow's totals: the workflow, which counts toward
+ *  policy, then every member and descendant session. */
+async function readMemberOwners(reader: AsyncEventReadSurface, workflowId: string) {
   const { members, all } = await workflowUsageSessions(reader, workflowId)
-  const policyOwners = [durableOwnerAggregate({ kind: "workflow", workflowId }), ...(run?.historicalResidualAggregateId ? [run.historicalResidualAggregateId] : [])]
   const owners = [
-    ...policyOwners.map(aggregateId => ({ aggregateId, policy: true, session: false })),
+    { aggregateId: durableOwnerAggregate({ kind: "workflow", workflowId }), policy: true, session: false },
     ...[...all].map(sessionId => ({ aggregateId: `session:${sessionId}`, policy: members.has(sessionId), session: true })),
   ]
   return { owners, all }
 }
 
 /** Every aggregate whose facts a workflow's totals read at a seed: the
- *  workflow's own, its residual history's, and each member's and
- *  descendant's session. It reads only the membership and the launch tree,
- *  never an owner's history. */
-export async function readWorkflowTotalsAggregates(reader: AsyncEventReadSurface, workflowId: string, run: TotalsRun): Promise<readonly string[]> {
-  return (await readMemberOwners(reader, workflowId, run)).owners.map(({ aggregateId }) => aggregateId)
+ *  workflow's own, and each member's and descendant's session. It reads only
+ *  the membership and the launch tree, never an owner's history. */
+export async function readWorkflowTotalsAggregates(reader: AsyncEventReadSurface, workflowId: string): Promise<readonly string[]> {
+  return (await readMemberOwners(reader, workflowId)).owners.map(({ aggregateId }) => aggregateId)
 }
 
 /** A workflow's totals through `position`, and its direct members' newest
  *  running-loop evidence, folded once for a caller that keeps what it
  *  derives from them: the held fold never holds the workflow, so it neither
  *  grows by it nor routes its later facts. */
-export async function foldWorkflowMemberTotals(reader: AsyncEventReadSurface, workflowId: string, position: number, run: TotalsRun): Promise<{ readonly totals: WorkflowMemberTotals; readonly evidence: MemberEvidence | undefined }> {
-  const state = await seedWorkflowMembers(reader, workflowId, position, run)
+export async function foldWorkflowMemberTotals(reader: AsyncEventReadSurface, workflowId: string, position: number): Promise<{ readonly totals: WorkflowMemberTotals; readonly evidence: MemberEvidence | undefined }> {
+  const state = await seedWorkflowMembers(reader, workflowId, position)
   if (state.usageFailure) throw state.usageFailure
   return { totals: memberTotals(state), evidence: state.evidence?.maximum }
 }
@@ -370,8 +359,8 @@ export async function foldWorkflowMemberTotals(reader: AsyncEventReadSurface, wo
  *  read across owners sorts every remaining row again for each page. An
  *  owner's figures depend only on its own facts, so the reads may overlap;
  *  failures are taken in owner order, so one history gives one failure. */
-async function seedWorkflowMembers(reader: AsyncEventReadSurface, workflowId: string, position: number, run?: TotalsRun): Promise<WorkflowMemberState> {
-  const { owners, all } = await readMemberOwners(reader, workflowId, run)
+async function seedWorkflowMembers(reader: AsyncEventReadSurface, workflowId: string, position: number): Promise<WorkflowMemberState> {
+  const { owners, all } = await readMemberOwners(reader, workflowId)
   const state: WorkflowMemberState = { owners: new Map(), parents: new Set([workflowId, ...all]), policy: ZERO_USAGE, display: ZERO_USAGE, toolCount: 0, durations: new Map(), durationsVersion: ++durationsVersions, memberCount: 0 }
   for (const { aggregateId, policy, session } of owners) {
     const member = session && policy ? ++state.memberCount : undefined

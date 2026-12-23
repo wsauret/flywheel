@@ -6,7 +6,7 @@ import { createSessionManager } from "../../../../../../src/orchestration/sessio
 import { createWorkflowRunWriter } from "../../../../../../src/orchestration/modules/workflows/run-facts.js"
 import { cleanupTmpRoot, makeDepsWithStore, makeTmpDir, publishTestWorkflow } from "../../../session/_session-manager-fixtures.js"
 import type { SessionManager, SessionMetadataChange } from "../../../../../../src/orchestration/session/manager.js"
-import type { ReplayedSession } from "../../../../../../src/orchestration/session/metadata/schemas.js"
+import type { Session } from "../../../../../../src/orchestration/session/metadata/schemas.js"
 import { roleCapture } from "../../../../../helpers/role-capture.js"
 import { sessionServingLabel } from "../../../../../../src/protocol/auth/role-protocol-types.js"
 import { countStateRequests } from "../../../../../helpers/state-requests.js"
@@ -19,7 +19,7 @@ import { repoDefinitions } from "../../../../../helpers/project-definitions.js"
 import type { FrontendEvent } from "../../../../../../src/protocol/runtime/app-service-types.js"
 import { authStatusCursor } from "../../../../../../src/protocol/auth/auth-status-protocol-types.js"
 
-function chat(model: string): ReplayedSession {
+function chat(model: string): Session {
   return {
     label: "Chat",
     lastUpdated: "2026-08-31T00:00:00.000Z",
@@ -58,7 +58,7 @@ function composedProjection(deps: {
 
 describe("role protocol projection", () => {
   test("does not publish a delayed read after disposal", async () => {
-    const read = Promise.withResolvers<ReplayedSession | null>()
+    const read = Promise.withResolvers<Session | null>()
     const started = Promise.withResolvers<void>()
     let listener: ((change: SessionMetadataChange) => void) | undefined
     let held = false
@@ -85,7 +85,7 @@ describe("role protocol projection", () => {
     expect(listener).toBeUndefined()
   })
   test("publishes the current role snapshot for metadata changes and removals", async () => {
-    const sessions = new Map<string, ReplayedSession>([["session-1", chat("gpt-5")]])
+    const sessions = new Map<string, Session>([["session-1", chat("gpt-5")]])
     const listeners = new Set<(change: SessionMetadataChange) => void>()
     const published: RuntimeUiPatchInput[] = []
     const projection = composedProjection({

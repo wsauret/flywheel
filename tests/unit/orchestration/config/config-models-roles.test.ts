@@ -11,7 +11,6 @@ import { resolveRoles as resolveProfileRoles } from "../../../../src/orchestrati
 import { installedConfigSchema } from "../../../../src/orchestration/config/schema/schema.js";
 import { updateModelAssignments } from "../../../../src/orchestration/config/writer.js";
 import { effectiveRoleAssignments } from "../../../../src/orchestration/config/models/session-role-resolver.js";
-import { recoverRoleAssignmentSnapshot } from "../../../../src/orchestration/session/metadata/schemas.js";
 import { fakeModelInfos, fakeModelsClient, tierAvailableModels } from "../../../helpers/model-tier-fixtures.js";
 import { step, tierOptions as baseTierOptions, USER_DATA_ROOT, withTempDir, NO_CREDENTIALS } from "./_config-models-fixtures.js";
 import { fakeListingClient } from "../../../helpers/fake-listing-client.js";
@@ -146,8 +145,8 @@ describe("roles config parsing and resolution", () => {
 
   it("ignores a retired summary model in saved session overrides without losing other settings", () => {
     const chat = { model: "gpt-5-mini", effort: "low" };
-    const snapshot = recoverRoleAssignmentSnapshot({ chat, "subagent-summary": { model: "gpt-5.4", effort: "high" } });
-    expect(effectiveRoleAssignments(snapshot)).toEqual({ chat });
+    const overrides = { chat, "subagent-summary": { model: "gpt-5.4", effort: "high" } };
+    expect(effectiveRoleAssignments({ defaults: {}, overrides })).toEqual({ chat });
   });
 
   it("warns and prunes unknown roles while retaining valid roles on a deleted profile", async () => {

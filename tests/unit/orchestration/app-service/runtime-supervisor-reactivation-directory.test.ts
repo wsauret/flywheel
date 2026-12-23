@@ -7,7 +7,6 @@ import { createSessionManager } from "../../../../src/orchestration/session/mana
 import { createRuntimeSupervisor } from "../../../../src/orchestration/app-service/supervisor/runtime-supervisor.js"
 import { createSessionViewLoader } from "../../../../src/orchestration/app-service/projections/session-view.js"
 import { mockRunner, supervisorBaseDeps, createSupervisorTestContext, disposeSupervisorTestContext, supervisorConversationFixture, type SupervisorTestContext } from "../../../fixtures/runtime-supervisor-fixtures.js"
-import { historicalSessionCreatedFacts } from "../../../fixtures/tolerant-reprojection-fixtures.js"
 
 let ctx: SupervisorTestContext
 const { commitUserTurn } = supervisorConversationFixture(() => ctx)
@@ -20,48 +19,7 @@ afterEach(async () => {
   await disposeSupervisorTestContext(ctx)
 })
 
-describe("RuntimeSupervisor re-activation execution directory fallback", () => {
-  test("session_metadata historical chat activation opens session.created@1 and @2 through the project fallback without repair", async () => {
-    await ctx.store.appendBatch(historicalSessionCreatedFacts("legacy-reactivate"))
-    for (const version of [1, 2]) {
-      const sessionId = `legacy-reactivate-${version}`
-      const conversationId = `legacy-conversation-${version}`
-      await ctx.store.append({ aggregateId: `conversation:${conversationId}`, sessionId, type: "chat.tree.created", version: 1, actor: "flywheel", timestamp: 3 + version, payload: { conversationId, createdAt: "2023-11-14T22:13:20.000Z" } })
-      await commitUserTurn(sessionId)
-    }
-    const runnerCwds: string[] = []
-    const supervisor = createRuntimeSupervisor({
-      ...supervisorBaseDeps(ctx, ctx.sessionStore, { createRunner: async (deps) => { runnerCwds.push(deps.executionCwd); return mockRunner(deps.sessionId) } }),
-      sessionViewLoader: createSessionViewLoader({ reader: asAsyncEventReadSurface(ctx.store), projectionReader: asAsyncEventReadSurface(ctx.store) }),
-    })
-
-    expect(await supervisor.activateSession("legacy-reactivate-1")).toBe(true)
-    expect(await supervisor.activateSession("legacy-reactivate-2")).toBe(true)
-    expect(await supervisor.sendChat("legacy-reactivate-1", "new v1 turn")).toEqual({ ok: true })
-    expect(await supervisor.sendChat("legacy-reactivate-2", "new v2 turn")).toEqual({ ok: true })
-    expect(runnerCwds).toEqual([realpathSync(ctx.baseDir), realpathSync(ctx.baseDir)])
-    await supervisor.disposeAll()
-  })
-
-  test("identity-only metadata activates and cold-sends through the project fallback without repair", async () => {
-    const sessionId = "identity-only"
-    const conversationId = "identity-conversation"
-    await ctx.store.append({ aggregateId: `session:${sessionId}`, sessionId, type: "session.created", version: 3, actor: "flywheel", timestamp: 1, payload: { kind: "chat", command: "chat", conversationId, label: "Identity", lastUpdated: "2023-11-14T22:13:20.000Z", lifecycleState: "inactive" } })
-    await ctx.store.append({ aggregateId: `conversation:${conversationId}`, sessionId, type: "chat.tree.created", version: 1, actor: "flywheel", timestamp: 2, payload: { conversationId, createdAt: "2023-11-14T22:13:20.000Z" } })
-    await commitUserTurn(sessionId)
-    let runnerCwd: string | undefined
-    const supervisor = createRuntimeSupervisor({
-      ...supervisorBaseDeps(ctx, ctx.sessionStore, { createRunner: async (deps) => { runnerCwd = deps.executionCwd; return mockRunner(deps.sessionId) } }),
-      sessionViewLoader: createSessionViewLoader({ reader: asAsyncEventReadSurface(ctx.store), projectionReader: asAsyncEventReadSurface(ctx.store) }),
-    })
-
-    expect(await supervisor.activateSession(sessionId)).toBe(true)
-    expect(await supervisor.sendChat(sessionId, "new turn")).toEqual({ ok: true })
-    expect(runnerCwd).toBe(realpathSync(ctx.baseDir))
-    expect((await ctx.manager.read(sessionId))?.executionCwd).toBeUndefined()
-    await supervisor.disposeAll()
-  })
-
+describe("RuntimeSupervisor re-activation execution directory", () => {
   test("activation of a chat whose recorded directory is gone refuses its start with a notice that names the directory", async () => {
     // Work never moves into the project root (ARCH-DIRECTORIES-007): no
     // runner is created and no directory is repaired.

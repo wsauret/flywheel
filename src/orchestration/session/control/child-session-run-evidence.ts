@@ -3,7 +3,7 @@ import type { ChildRunStatus, ChildSessionRow, StoppedBy, SubagentSessionAction 
 import { installedChildSessionHistory } from "./module-session-operations.js"
 import type { ChildSessionRun } from "../../module-contract/module-seams.js"
 import { workflowRunReader } from "../../module-contract/module-catalog.js"
-import type { ReplayedSession } from "../metadata/schemas.js"
+import type { Session } from "../metadata/schemas.js"
 import type { SessionLifecycleState } from "../metadata/types.js"
 import { isFinalSubagentRun } from "./child-continuation.js"
 
@@ -22,7 +22,7 @@ export async function readChildSessionRunEvidence(reader: AsyncEventStateReadSur
 }
 
 /** A workflow agent accepts input only for the running attempt it serves now. */
-export async function workflowMemberActive(reader: AsyncEventStateReadSurface, session: Extract<ReplayedSession, { kind: "workflow-agent" }>): Promise<boolean> {
+export async function workflowMemberActive(reader: AsyncEventStateReadSurface, session: Extract<Session, { kind: "workflow-agent" }>): Promise<boolean> {
   const member = session.workflowMembership
   const attempt = await workflowRunReader(reader).readMemberAttempt(member.workflowId, { attemptId: member.attemptId, conversationId: session.conversationId })
   return attempt?.state._tag === "running" && attempt.conversationId === session.conversationId

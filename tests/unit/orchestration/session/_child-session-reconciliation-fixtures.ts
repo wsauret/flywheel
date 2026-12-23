@@ -5,7 +5,7 @@ import { createSessionFactWriter, prepareSessionFactAppend } from "../../../../s
 import { buildDurableSubagentCreated, buildSubagentCompleted, buildSubagentPaused, buildSubagentPrompted } from "../../../../src/orchestration/modules/subagents/history/subagent-run-fact-writers"
 import { createSessionManager, type SessionManager } from "../../../../src/orchestration/session/manager"
 import type { WorkflowPublication } from "../../../../src/orchestration/session/control/children/child-session-publication"
-import { createConversationTree, tryOpenConversationTree } from "../../../../src/orchestration/session/conversation/tree/conversation-tree-handle"
+import { tryOpenConversationTree } from "../../../../src/orchestration/session/conversation/tree/conversation-tree-handle"
 import { interruptedTurnEnd, interruptedTurnMessage, turnEndEntryId } from "../../../../src/orchestration/session/conversation/turn-end-record"
 import { redactMessage } from "../../../../src/orchestration/session/conversation/redact-message.js"
 import { initializedWorkflowFacts } from "../../../helpers/workflow-root-fixtures"
@@ -26,8 +26,6 @@ export function parentTools(store: LocalSqliteEventStore) {
 interface SetupOptions {
   readonly description?: string
   readonly taskInput?: { readonly summary?: string }
-  /** Publish the parent as a store written before `session.created` v4 would. */
-  readonly historicalParent?: true
   readonly runtimeOrigin?: true
   readonly survey?: Parameters<typeof completedSurveyFacts>[0]
   /** The source fields of the recorded call, or the historical top-level id. */
@@ -37,9 +35,7 @@ interface SetupOptions {
 export async function setupWorkflowParent(store: LocalSqliteEventStore, projectRoot: string, status: "completed" | "failed" | "paused", suffix: string, options: SetupOptions) {
   const writer = asAsyncEventWriter(store)
   const manager = createSessionManager({ projectRoot, executionCwd: projectRoot, store })
-  const parentSessionId = options.historicalParent
-    ? await createHistoricalChat(store, writer, `parent${suffix}`, `conversation${suffix}`, projectRoot)
-    : await manager.createChat({ id: `parent${suffix}`, conversationId: `conversation${suffix}`, name: "Parent" })
+  const parentSessionId = await manager.createChat({ id: `parent${suffix}`, conversationId: `conversation${suffix}`, name: "Parent" })
   const description = options.description ?? "Implement the reviewed change"
   const toolUseId = `workflow-tool${suffix}`
   const input = {
@@ -381,30 +377,4 @@ export function measuredReader(store: LocalSqliteEventStore, parentSessionId: st
     },
   }
   return { reader, rows }
-}
-
-/** The parent creation row as every store written before 2026-09-20 holds it:
- *  `session.created` v3 with the chat payload of that day. Reconciliation runs
- *  on every activation, so it must read this row or no older session opens.
- *  Remove with the v3 salvage rule after 2027-09-20. */
-export async function createHistoricalChat(store: LocalSqliteEventStore, writer: AsyncEventWriter, id: string, conversationId: string, executionCwd: string): Promise<string> {
-  const now = new Date().toISOString()
-  const tree = await createConversationTree({
-    conversationId,
-    sessionId: id,
-    now: () => now,
-    store: asAsyncEventReadSurface(store),
-    writer,
-  })
-  tree.dispose()
-  store.append({
-    aggregateId: `session:${id}`,
-    sessionId: id,
-    timestamp: Date.parse(now),
-    type: "session.created",
-    version: 3,
-    actor: "flywheel",
-    payload: { label: "Parent", lastUpdated: now, authProfileId: "Personal", lifecycleState: "active", executionCwd, name: "Parent", createdAt: now, activatedAt: now, kind: "chat", command: "chat", conversationId },
-  })
-  return id
 }

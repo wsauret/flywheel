@@ -1,5 +1,5 @@
 import type { AsyncEventStateReadSurface } from "../../../../infra/substrate/store/event-store-types.js"
-import type { ReplayedSession } from "../../../session/metadata/schemas.js"
+import type { Session } from "../../../session/metadata/schemas.js"
 import { readRecordedExecutionCwd } from "../../../session/metadata/session-execution-directory.js"
 import type { SessionStore } from "../../../session-store/types.js"
 import type { CommandKeeper } from "../../runtime/command-keeper.js"
@@ -32,10 +32,8 @@ export interface OutputSequenceDeps {
  * session's metadata once and passes it, or `null` for a session with none:
  * such a session has no durable transcript and reads from the project root.
  * An agent of a workflow reads paths in its workflow's recorded directory.
- * A workflow has no transcript, so it reads none. Every block that one
- * sequence reads is projected from the snapshot its history read took. */
-export async function readOutputSequence(sessionId: string, session: ReplayedSession | null, deps: OutputSequenceDeps): Promise<OutputSequence | null> {
-  if (session?.kind === "workflow") return null
+ * Every block that one sequence reads is projected from the snapshot its history read took. */
+export async function readOutputSequence(sessionId: string, session: Session | null, deps: OutputSequenceDeps): Promise<OutputSequence | null> {
   const executionCwd = await readRecordedExecutionCwd(session, deps.projectRoot, deps.projectionReader)
   const view = deps.transcriptCache.createSessionReader(sessionId, executionCwd, "session")
   const durable = session && await view.readConversation(session.conversationId)

@@ -8,10 +8,7 @@ import { installedWorkspaceMigrations } from "../../src/orchestration/module-con
 import { sessionHistoryMigrations } from "../../src/orchestration/workspace-state/migrations/session-history.js"
 
 export const tolerantWorkspaceSessions = {
-  legacyV1: "legacy-v1",
-  legacyV2: "legacy-v2",
   retiredField: "retired-field",
-  identityOnly: "identity-only",
   malformedTree: "malformed-tree",
   malformedDecorations: "malformed-decorations",
   invalidJson: "invalid-json",
@@ -36,25 +33,22 @@ export function createTolerantReprojectionWorkspace(directories: StartupDirector
     lastUpdated: NOW, lifecycleState: "inactive", executionCwd: directories.executionCwd, ...extra,
   })
   try {
-    append(tolerantWorkspaceSessions.legacyV1, "session.created", 1, { kind: "chat", command: "chat", conversationId: "legacy-v1-conversation", label: "legacy-v1", lifecycleState: "inactive" })
-    append(tolerantWorkspaceSessions.legacyV2, "session.created", 2, { kind: "chat", command: "chat", conversationId: "legacy-v2-conversation", label: "legacy-v2", lifecycleState: "inactive" })
-    append(tolerantWorkspaceSessions.retiredField, "session.created", 3, current(tolerantWorkspaceSessions.retiredField, { temporary: true }))
-    append(tolerantWorkspaceSessions.identityOnly, "session.created", 3, { kind: "chat", command: "chat", conversationId: "identity-only-conversation", label: "identity-only", lastUpdated: NOW, lifecycleState: "inactive" })
-    for (const id of [tolerantWorkspaceSessions.malformedTree, tolerantWorkspaceSessions.malformedDecorations]) append(id, "session.created", 3, current(id))
-    append(tolerantWorkspaceSessions.invalidJson, "session.created", 3, current(tolerantWorkspaceSessions.invalidJson))
-    append(tolerantWorkspaceSessions.newerVersion, "session.created", 5, { shape: "newer-binary", opaque: [1, 2, 3] })
-    append(tolerantWorkspaceSessions.tombstone, "session.created", 3, current(tolerantWorkspaceSessions.tombstone))
+    append(tolerantWorkspaceSessions.retiredField, "session.created", 6, current(tolerantWorkspaceSessions.retiredField, { temporary: true }))
+    for (const id of [tolerantWorkspaceSessions.malformedTree, tolerantWorkspaceSessions.malformedDecorations]) append(id, "session.created", 6, current(id))
+    append(tolerantWorkspaceSessions.invalidJson, "session.created", 6, current(tolerantWorkspaceSessions.invalidJson))
+    append(tolerantWorkspaceSessions.newerVersion, "session.created", 99, { shape: "newer-binary", opaque: [1, 2, 3] })
+    append(tolerantWorkspaceSessions.tombstone, "session.created", 6, current(tolerantWorkspaceSessions.tombstone))
     append(tolerantWorkspaceSessions.tombstone, "session.deleted", 1, { lastUpdated: NOW })
     store.append({
       aggregateId: `workflow:${tolerantWorkspaceSessions.strictWorkflow}`, sessionId: tolerantWorkspaceSessions.strictWorkflow, type: "workflow.run.registered", version: 1, actor: "flywheel", timestamp: Date.now(),
       payload: {
         settings: { workflowDefinitionId: "strict", label: "strict", name: "strict", createdAt: NOW, lastUpdated: NOW, executionCwd: directories.executionCwd, roleAssignments: { defaults: {}, overrides: {} } },
         request: "strict",
-        launchedFrom: { parentSessionId: tolerantWorkspaceSessions.identityOnly, conversationId: "identity-only-conversation", toolUseId: "launch-strict" },
+        launchedFrom: { parentSessionId: tolerantWorkspaceSessions.retiredField, conversationId: "retired-field-conversation", toolUseId: "launch-strict" },
       },
     })
 
-    for (const id of [tolerantWorkspaceSessions.legacyV1, tolerantWorkspaceSessions.legacyV2, tolerantWorkspaceSessions.retiredField, tolerantWorkspaceSessions.identityOnly, tolerantWorkspaceSessions.malformedTree, tolerantWorkspaceSessions.malformedDecorations]) {
+    for (const id of [tolerantWorkspaceSessions.retiredField, tolerantWorkspaceSessions.malformedTree, tolerantWorkspaceSessions.malformedDecorations]) {
       const conversationId = `${id}-conversation`
       append(id, "chat.tree.created", 1, { conversationId, createdAt: NOW }, `conversation:${conversationId}`)
       append(id, "chat.entries.appended", 1, { conversationId, entries: [{ kind: "message", id: `${id}-entry`, parentId: null, timestamp: NOW, message: { kind: "user", content: `readable-${id}` } }] }, `conversation:${conversationId}`)

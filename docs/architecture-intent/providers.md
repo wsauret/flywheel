@@ -461,7 +461,7 @@ Not: Predicting from usage readings or provider hints whether a limit can reset,
 
 ## ARCH-PROVIDERS-063: Usage is persisted once, where it was performed
 
-Request usage and cost persist only in the session or workflow auxiliary aggregate that performed the request, and roll up once: ancestor totals sum the direct totals of distinct eligible descendants, never intermediate subtree totals. Workflow budget policy counts its members and auxiliary usage but not nested subagents, while display totals include every descendant once. Historical usage without proven attribution stays an explicit residual, never reassigned, and unavailable prices, errors, and context-window observations stay visible and local to their session.
+Request usage and cost persist only in the session or workflow auxiliary aggregate that performed the request, and roll up once: ancestor totals sum the direct totals of distinct eligible descendants, never intermediate subtree totals. Workflow budget policy counts its members and auxiliary usage but not nested subagents, while display totals include every descendant once. Unavailable prices, errors, and context-window observations stay visible and local to their session.
 
 ## ARCH-PROVIDERS-064: Session statistics derive from session records and owning projections
 

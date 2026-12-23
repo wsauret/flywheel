@@ -66,8 +66,9 @@ export interface SessionTranscriptProjectionOptions {
  *  collapsed result measures the text as its contract formats it. 6: a call
  *  source holds its subagent card fields, and the calls that name each
  *  session are indexed. 7: a result with images is collapsed and states
- *  what names each. 8: settled completion notices render as system rows. */
-const DISPLAY_PAGES_VERSION = 8
+ *  what names each. 8: settled completion notices render as system rows.
+ *  9: a user message renders without a recovery notice row. */
+const DISPLAY_PAGES_VERSION = 9
 
 /** The inputs a display index has folded. A later read continues the index
  *  only from inputs that extend these. */

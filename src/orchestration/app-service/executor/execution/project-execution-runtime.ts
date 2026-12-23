@@ -629,7 +629,7 @@ async function composeRuntime(options: RuntimeCompositionOptions, scope: Runtime
       const host = workflowHosts.get(sessionId)
       if (host) return Boolean(await host.cut())
       const session = await manager.read(sessionId)
-      if (!session || session.kind === "workflow") return false
+      if (!session) return false
       const end = (await readChatTurnEnd(projectionReader, session.conversationId))?.end
       return sessionId === rootSessionId ? isResumableTurnEnd(end) : end?.reason === "paused"
     },

@@ -17,7 +17,7 @@ import type { KernelToolDeps } from "../agent-runtime/tools/kernel-tool-deps.js"
 import type { ExternalSkillChildGrant } from "../agent-runtime/tools/definitions/skill.js"
 import type { SessionFactWriter } from "../session/persistence/session-fact-writer.js"
 import type { ChatInput, ChatInputLike } from "../../infra/substrate/events/chat-input.js"
-import type { ReplayedSession, RoleSettings } from "../session/metadata/schemas.js"
+import type { Session, RoleSettings } from "../session/metadata/schemas.js"
 import type { SessionManager } from "../session/manager.js"
 import type { LiveChildControl } from "../session/control/live-session-control.js"
 import type { SessionListState } from "../session/message-disposition.js"
@@ -133,11 +133,11 @@ export interface ModuleRuntimeInvocationTool {
 
 /** Installed kind owner settles durable work before deletion removes its facts. */
 export interface ModuleSessionDeletion {
-  readonly kind: ReplayedSession["kind"]
+  readonly kind: Session["kind"]
   settle(input: {
     projectRoot: string
     sessionId: string
-    session: ReplayedSession
+    session: Session
     reader: AsyncEventStateReadSurface
     projectionReader: AsyncEventStateReadSurface
     writer: AsyncEventWriter
@@ -167,7 +167,7 @@ export interface ChildSessionPorts extends SessionStorePorts {
  *  binding. */
 export interface ChildSessionTarget extends ChildSessionPorts {
   readonly sessionId: string
-  readonly session: ReplayedSession
+  readonly session: Session
 }
 export interface WorkflowWorkTarget extends ChildSessionPorts {
   readonly workflowId: string

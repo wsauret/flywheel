@@ -1,7 +1,7 @@
 import { installedModules, workflowRunOwner, workflowRunReader, type FirstPartyModule } from "../../module-contract/module-catalog.js"
 import type { ChildSessionPorts, ChildStopAnswer, ModuleChildSession, ModuleChildSessionHistory, ModuleSessionDeletion } from "../../module-contract/module-seams.js"
 import type { SessionManager } from "../manager.js"
-import type { ReplayedSession } from "../metadata/schemas.js"
+import type { Session } from "../metadata/schemas.js"
 import { readToolExecution } from "../runtime-facts/tool-execution-projection.js"
 import { workflowMembershipReader } from "../metadata/workflow-membership.js"
 import type { WorkflowRunRecord } from "../metadata/workflow-run-record.js"
@@ -48,7 +48,7 @@ export function installedChildSession(kind: ModuleChildSession["kind"]): ModuleC
  *  call. */
 export interface LaunchedChild {
   readonly sessionId: string
-  readonly session: Extract<ReplayedSession, { kind: "subagent" | "workflow-agent" }>
+  readonly session: Extract<Session, { kind: "subagent" | "workflow-agent" }>
 }
 
 /** The current children of one parent, in link order, from the durable
@@ -70,7 +70,7 @@ export async function readLaunchedChildren(read: SessionManager["read"], parentS
 /** One child that a Cancel ends: a subagent session, or a workflow with its
  *  run record. */
 export type CancelTarget =
-  | { readonly kind: "subagent"; readonly sessionId: string; readonly session: ReplayedSession }
+  | { readonly kind: "subagent"; readonly sessionId: string; readonly session: Session }
   | { readonly kind: "workflow"; readonly workflowId: string; readonly run: WorkflowRunRecord }
 
 type CancelPorts = ChildSessionPorts & { readonly read: SessionManager["read"] }

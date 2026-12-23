@@ -4,7 +4,6 @@ import { asAsyncEventReadSurface, type AsyncEventStateReadSurface, type EventSto
 import { attachProjectionFoldCache, openProjectionFoldCache, type FoldSavePolicy, type ProjectionFoldCache } from "../../../../../src/infra/substrate/projection/projection-fold-cache.js"
 import { createSqliteEventStore } from "../../../../../src/infra/substrate/store/sqlite-event-store.js"
 import { createSessionMetadataProjection, createSessionPlacementProjection } from "../../../../../src/orchestration/session/metadata/session-metadata-projection.js"
-import { sessionMessageSources } from "../../../../../src/orchestration/session/metadata/session-message-sources.js"
 import { createBudgetProjection } from "../../../../../src/orchestration/session/runtime-facts/budget-projection.js"
 import { createToolExecutionProjection } from "../../../../../src/orchestration/session/runtime-facts/tool-execution-projection.js"
 import { loadAgentInputProjection } from "../../../../../src/orchestration/session/agent-input/agent-input-projection.js"
@@ -96,7 +95,6 @@ const member = (sessionId: string) => sessionFact(sessionId, "session.created", 
   launchedFrom: { parentSessionId: "parent", conversationId: "conversation-parent", toolUseId: `tool-${sessionId}` },
   conversationId: `agent-${sessionId}`, kind: "workflow-agent", command: "workflow-agent",
   workflowMembership: { kind: "attempt", workflowId: "wf", attemptId: `attempt-${sessionId}` },
-  importedResources: { workflowId: "wf", conversationId: `agent-${sessionId}` },
 })
 function workflowFact(draft: { readonly type: string; readonly version: number; readonly actor: string; readonly payload: StoredFact["payload"] }): EventStoreAppend {
   clock += 1
@@ -115,7 +113,6 @@ const families: Family[] = [
     read: (reader) => createSessionPlacementProjection(reader).replay(),
   },
   { name: "session metadata", seed: () => {}, read: (reader) => createSessionMetadataProjection(reader).replay() },
-  { name: "session message sources (Map and Set)", seed: () => {}, read: (reader) => sessionMessageSources(reader).replay() },
   {
     // Enough members that the fold spans several encoded slices.
     name: "workflow membership",
@@ -210,6 +207,6 @@ test("each cached family, restored and caught up, equals a full rebuild and read
   await savedAgain()
   historyReads.splice(0)
   const { reader: nextBuild } = processReader("build-b")
-  expect(await sessionMessageSources(nextBuild).replay()).toEqual(await sessionMessageSources(asAsyncEventReadSurface(store)).replay())
+  expect(await workflowMembershipReader(nextBuild).list("wf")).toEqual(await workflowMembershipReader(asAsyncEventReadSurface(store)).list("wf"))
   expect(historyReads).toEqual([])
 })
