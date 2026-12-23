@@ -77,45 +77,6 @@ export function createSubscriptionSpendConsentStore(options: { readonly profileI
   };
 }
 
-/** Moves the decisions of each `from` account to its `to` account, and returns how many moved. A decision keeps
- *  its subject, so it applies to the `to` account only while that account names the same subject. A `to` account
- *  that already holds a decision for a mode keeps its own. */
-export async function transferSubscriptionSpendDecisions(access: AuthProfileAccess, transfers: readonly { readonly from: SubscriptionAccountSlot; readonly to: SubscriptionAccountSlot }[]): Promise<number> {
-  return await access.withLock(() => {
-    const db = openAuthority(access);
-    if (db === undefined) return 0;
-    try {
-      const profileId = db.query<{ profile_id: string }, []>("select profile_id from authority").get()?.profile_id;
-      if (profileId === undefined) throw new SubscriptionSpendConsentCorruptError("subscription spend consent authority metadata is invalid");
-      const authority = readAuthority(db, profileId);
-      let moved = 0;
-      db.transaction(() => {
-        for (const { from, to } of transfers) {
-          const rows = db.query<StoredDecision & { readonly envelope_id: string }, [string, string]>("select envelope_id, provider_id, instance_id, subject_digest, mode, decision from decisions where provider_id = ? and instance_id = ?").all(from.providerId, from.instanceId);
-          for (const row of rows) {
-            if ((row.mode !== "prepaid" && row.mode !== "automatic") || (row.decision !== "accepted" && row.decision !== "declined")) throw new SubscriptionSpendConsentCorruptError("subscription spend consent decision is invalid");
-            const envelope = createSubscriptionSpendEnvelope(profileId, { ...to, subjectDigest: row.subject_digest }, row.mode);
-            db.query("delete from decisions where envelope_id = ?").run(row.envelope_id);
-            db.query("insert into decisions values ($id, $provider, $instance, $subject, $mode, $decision) on conflict(envelope_id) do nothing").run({ $id: envelope.id, $provider: envelope.providerId, $instance: envelope.instanceId, $subject: envelope.subjectDigest, $mode: envelope.mode, $decision: row.decision });
-            moved += 1;
-          }
-        }
-        if (moved > 0) db.query("update authority set revision = $revision where singleton = 1").run({ $revision: authority.revision + 1 });
-      }).immediate();
-      if (moved > 0) writeAuthority(access, db);
-      return moved;
-    } finally {
-      db.close();
-    }
-  });
-}
-
-/** The provider and account of a decision, without its subject. */
-interface SubscriptionAccountSlot {
-  readonly providerId: string;
-  readonly instanceId: string;
-}
-
 /** Opens the stored authority for a caller that holds the profile lock. Undefined when nothing is stored. */
 function openAuthority(access: AuthProfileAccess): Database | undefined {
   const bytes = access.readFile(SUBSCRIPTION_SPEND_CONSENT_FILE, MAX_BYTES);

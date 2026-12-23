@@ -1,7 +1,7 @@
 import { Schema, type Redacted } from "effect";
 import type { AuthContext, CapturedSubscriptionCredential, OAuthPersistencePolicy, ProviderConnection, RuntimeCredential, RuntimeOAuthCredential, SubscriptionCredentials } from "../../auth/auth-context.js";
 import type { CredentialLineages, CredentialSlotClassifier } from "../../auth/store/auth-store-types.js";
-import { credentialIdOf, type AccessProviderAccountIdentity, type AuthProfileConversion, type CredentialProvider, type CredentialProviderCli, type CredentialStrategy, type ExternalAccount } from "../../auth/provider-account.js";
+import { credentialIdOf, type AccessProviderAccountIdentity, type CredentialProvider, type CredentialProviderCli, type CredentialStrategy, type ExternalAccount } from "../../auth/provider-account.js";
 import type { ExternalUrlOpener } from "../../../substrate/output/notify/open-external-url.js";
 import type { LauncherScope } from "../../../process-supervisor.js";
 import type { CatalogDiscovery, ModelCatalogContribution } from "../catalog/model-catalog-resolution.js";
@@ -368,8 +368,6 @@ interface AccessProviderDefinitionBase {
   /** Configured providers use this predicate to keep their user-authored static membership. */
   readonly staticModelUnavailableReason?: (model: string) => string | undefined;
   readonly usage?: AccessProviderUsage;
-  /** Conversions of the state that this provider stored in an earlier shape, each with its removal date. */
-  readonly profileConversions?: readonly AuthProfileConversion[];
 }
 
 /** Whether a request may move between the accounts of one provider. Absent, it moves in account order when an account

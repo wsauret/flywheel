@@ -52,16 +52,13 @@ export type UsageEntry = typeof UsageEntrySchema.Type;
 export type MeasuredUsageEntry = typeof MeasuredUsageEntrySchema.Type;
 
 // Remove after 2027-04-30. Entries written before coverage existed: every one held the provider's final report,
-// with numeric cache reads. Ledger protocol 6 rows, `model.usage.measured` v5 facts, and settlement checkpoints
-// carry this shape.
-const UncoveredUsageEntryFields = {
+// with numeric cache reads. `model.usage.measured` v5 facts and settlement checkpoints carry this shape.
+export const UncoveredUsageEntrySchema = Schema.Struct({
   ...UsageAttemptFields,
   tokens: Schema.Struct({ input: NonNegativeInteger, output: NonNegativeInteger, cacheRead: NonNegativeInteger, cacheWrite: NonNegativeInteger, reasoning: NonNegativeInteger }),
   price: UsagePriceSchema,
-} as const;
-export const UncoveredUsageEntrySchema = Schema.Struct({ ...UncoveredUsageEntryFields, currency: Schema.Literal("USD") });
-/** The ledger v3 shape, which also lacked the currency. */
-const UsageEntryV3Schema = Schema.Struct(UncoveredUsageEntryFields);
+  currency: Schema.Literal("USD"),
+});
 
 /** Strictly validates a Flywheel-owned ledger entry and canonicalizes its UTC instant. */
 export function decodeUsageEntry(value: unknown): UsageEntry {
@@ -78,10 +75,4 @@ export function decodeUsageEntry(value: unknown): UsageEntry {
 export function migrateUncoveredUsageEntry(value: unknown): UsageEntry {
   const entry = Schema.decodeUnknownSync(UncoveredUsageEntrySchema, { onExcessProperty: "error" })(value);
   return decodeUsageEntry({ ...entry, coverage: "complete" });
-}
-
-/** Migrates one strictly valid intermediate v3 ledger entry to the current canonical shape. */
-export function migrateUsageEntryV3(value: unknown): UsageEntry {
-  const entry = Schema.decodeUnknownSync(UsageEntryV3Schema, { onExcessProperty: "error" })(value);
-  return migrateUncoveredUsageEntry({ ...entry, currency: "USD" });
 }

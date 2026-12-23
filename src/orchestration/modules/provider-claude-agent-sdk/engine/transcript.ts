@@ -1,7 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { mkdirSync, readdirSync, realpathSync, rmdirSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { uptime } from "node:os";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { DebugLog } from "../../../../infra/diagnostics/debug-log.js";
 import { errnoCode } from "../../../../infra/platform/files/system-error.js";
 import { acquireLockSync, releaseLock, tryAcquireLockSync } from "../../../../infra/process/locks/ownership-file-lock.js";
@@ -362,11 +361,6 @@ function sessionLockPath(configDir: string, sessionId: string): string {
   return join(directory, `${sessionId}.lock`);
 }
 
-/** When the running system booted, in epoch milliseconds. */
-function systemBootMs(): number {
-  return Date.now() - uptime() * 1000;
-}
-
 /**
  * Deletes the bridge sessions whose owner is proven gone: a rotation transcript, or a shared agent host's transcript
  * with its folder of agent files. The sweep reclaims a session only when it takes the session's lock (`lockSession`)
@@ -375,73 +369,48 @@ function systemBootMs(): number {
  * also when its owner ended before its engine wrote anything. The sweep reads no content, and a CLI session id never
  * matches, so the person's own `claude` sessions stay.
  */
-function sweepLeftBehind(configDir: string, project: string, files: TranscriptFiles, bootMs: number): void {
+export function sweepLeftBehindSessions(configDir: string, files: TranscriptFiles = transcriptFiles): void {
   const lockDirectory = join(configDir, SESSION_LOCKS_DIRECTORY);
   const projects = join(configDir, "projects");
-  // The locks are always real files, which `ownership-file-lock.ts` reads; `files` holds the engine's artifacts.
-  const locked = new Set(transcriptFiles.list(lockDirectory).flatMap((name) => bridgeSessionOf(name, ".lock")));
   let projectDirectories: readonly string[] | undefined;
-  for (const id of locked) {
-    const lock = tryAcquireLockSync(join(lockDirectory, `${id}.lock`));
+  // The locks are always real files, which `ownership-file-lock.ts` reads; `files` holds the engine's artifacts.
+  for (const name of transcriptFiles.list(lockDirectory)) {
+    const id = basename(name, ".lock");
+    if (id === name || !isBridgeSessionId(id)) continue;
+    const lock = tryAcquireLockSync(join(lockDirectory, name));
     if (lock.kind === "blocked") continue;
-    try {
-      // An owner that released its lock since the listing deleted its artifacts itself.
-      if (lock.reclaimed === undefined) continue;
-      projectDirectories ??= files.list(projects).map((slug) => join(projects, slug));
-      for (const directory of projectDirectories) reclaimSession(directory, id, "owner-gone", files);
-    } finally {
-      releaseLock(lock);
+    // An owner that released its lock since the listing deleted its artifacts itself.
+    if (lock.reclaimed !== undefined) {
+      try {
+        projectDirectories ??= files.list(projects).map((slug) => join(projects, slug));
+        for (const directory of projectDirectories) reclaimSession(directory, id, files);
+      } catch {
+        // Another process holds a file of the session (Windows EBUSY or EPERM). The session stays locked until this
+        // process ends, so that a later sweep removes the rest then.
+        DebugLog.record({ type: "provider.claude_sdk.engine.artifacts_reclaimed", payload: { sessionId: id, artifactsKept: true } });
+        continue;
+      }
     }
-  }
-  // Remove after 2027-02-01, when no build that writes artifacts without a lock (before 2026-11-01) can still run:
-  // then every session without a lock has an owner that is gone. Until then, a session without a lock is proven left
-  // behind only when it was last written before this boot, because an engine cannot outlive a reboot and writes its
-  // artifacts after its launch. A lockless session written since the boot stays, and the sweep takes no lock on it,
-  // so a sweep that crashes leaves no lock that a later sweep could read as the proof of a gone owner.
-  const lockless = new Set(files.list(project).flatMap((name) => [...bridgeSessionOf(name, ""), ...bridgeSessionOf(name, ".jsonl")]));
-  for (const id of lockless) {
-    if (locked.has(id)) continue;
-    const written = [join(project, `${id}.jsonl`), join(project, id), ...files.list(join(project, id, "subagents")).map((name) => join(project, id, "subagents", name))]
-      .flatMap((path) => files.modifiedMs(path) ?? []);
-    if (written.length === 0 || Math.max(...written) >= bootMs) continue;
-    const lock = tryAcquireLockSync(sessionLockPath(configDir, id));
-    if (lock.kind === "blocked") continue;
-    try {
-      reclaimSession(project, id, "written-before-boot", files);
-    } finally {
-      releaseLock(lock);
-    }
+    releaseLock(lock);
   }
 }
 
-/** The bridge session id that `name` carries before `suffix`, or none. */
-function bridgeSessionOf(name: string, suffix: string): string[] {
-  if (!name.endsWith(suffix)) return [];
-  const id = name.slice(0, name.length - suffix.length);
-  return isBridgeSessionId(id) ? [id] : [];
-}
-
-/** Deletes the artifacts of the session `id` in `project`, if it has any there, with one record of the proof. */
-function reclaimSession(project: string, id: string, proof: "owner-gone" | "written-before-boot", files: TranscriptFiles): void {
+/** Deletes the artifacts of the session `id` in `project`, if it has any there, with one record. */
+function reclaimSession(project: string, id: string, files: TranscriptFiles): void {
   const host = files.modifiedMs(join(project, id)) !== undefined;
   if (!host && files.modifiedMs(join(project, `${id}.jsonl`)) === undefined) return;
   files.remove(join(project, `${id}.jsonl`));
   if (host) files.remove(join(project, id));
-  DebugLog.record({ type: "provider.claude_sdk.engine.artifacts_reclaimed", payload: { sessionId: id, artifacts: host ? "host" : "transcript", proof } });
-}
-
-/** Deletes the bridge sessions left behind where the CLI keeps the sessions of `cwd` (`sweepLeftBehind`). */
-export function sweepLeftBehindSessions(configDir: string, cwd: string, files: TranscriptFiles = transcriptFiles, bootMs: number = systemBootMs()): void {
-  sweepLeftBehind(configDir, join(configDir, "projects", cliProjectSlug(files.realpath(cwd))), files, bootMs);
+  DebugLog.record({ type: "provider.claude_sdk.engine.artifacts_reclaimed", payload: { sessionId: id, artifacts: host ? "host" : "transcript" } });
 }
 
 /** Writes the transcript where the CLI looks for `sessionId`, after it deleted what was left behind there
- *  (`sweepLeftBehind`). The caller holds the session's lock (`lockSession`). */
-export function writeTranscript(configDir: string, cwd: string, sessionId: string, rows: readonly TranscriptRow[], files: TranscriptFiles = transcriptFiles, bootMs: number = systemBootMs()): WrittenTranscript {
+ *  (`sweepLeftBehindSessions`). The caller holds the session's lock (`lockSession`). */
+export function writeTranscript(configDir: string, cwd: string, sessionId: string, rows: readonly TranscriptRow[], files: TranscriptFiles = transcriptFiles): WrittenTranscript {
   const last = rows.at(-1);
   if (last === undefined) throw new Error("a rotation transcript needs at least one row");
   const project = join(configDir, "projects", cliProjectSlug(files.realpath(cwd)));
-  sweepLeftBehind(configDir, project, files, bootMs);
+  sweepLeftBehindSessions(configDir, files);
   const path = join(project, `${sessionId}.jsonl`);
   const created = files.write(path, `${rows.map((row) => JSON.stringify(row)).join("\n")}\n`);
   const transcripts = createdDirectories.get(project);

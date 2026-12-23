@@ -20,6 +20,10 @@ import { createOrderedLane } from "../../../infra/async/ordered-lane.js"
 import { credentialSlotClassifier } from "../../module-contract/module-catalog.js"
 import type { CredentialSlotClassifier } from "../../../infra/providers/auth/store/auth-store-types.js"
 import type { LauncherScope } from "../../../infra/process-supervisor.js"
+import { errorMessage } from "../../../infra/diagnostics/error-message.js"
+import { Log } from "../../../infra/diagnostics/log.js"
+
+const log = Log.create({ service: "subscription-usage-service" })
 const SUBSCRIPTION_USAGE_CHECK_INTERVAL_MS = 5 * 60 * 1_000
 const SUBSCRIPTION_USAGE_FRESHNESS_MS = 5 * 60 * 1_000
 const SUBSCRIPTION_USAGE_JITTER_FRACTION = 0.25
@@ -98,8 +102,12 @@ interface SubscriptionUsageServiceDeps {
 export interface SubscriptionUsageService {
   readonly generation: () => SubscriptionUsageProfileGeneration | undefined
   readonly snapshot: () => SubscriptionUsagePublishedSnapshot | undefined
-  /** The profile-service-owned durable authority, stable across refresh. Callers never dispose it. */
+  /** The profile-service-owned durable authority, stable across refresh. Callers never dispose it. Undefined while the
+   *  profile has no directory, and while its database does not open (ARCH-PROVIDERS-097). */
   readonly store: () => UsageAuthority | undefined
+  /** The durable authority for work that cannot go on without it. It opens a database again that did not open before,
+   *  such as one that another process had locked, and throws the reason when it still does not open. */
+  readonly requireStore: () => UsageAuthority
   /** The accounts of the current generation's providers as their owners hold them now: the auth store for a stored
    *  login, and the program for an external one. A paid-use decision is saved only for one of them. */
   readonly currentAccounts: () => readonly SubscriptionAccountIdentity[]
@@ -110,6 +118,7 @@ export interface SubscriptionUsageService {
   /** Replaces alert policy on the current generation without provider I/O. */
   readonly replaceThresholds: (thresholds: readonly number[]) => Promise<SubscriptionUsageProfileGeneration | undefined>
   /** Checks every captured account and publishes only after all accounts settle.
+   *  A check first opens a database again that did not open before.
    *  Without `forceRefresh`, a check does not read an account whose evidence is
    *  fresh, or whose last read failed less than one retry spacing ago. */
   readonly check: (options?: { readonly forceRefresh?: boolean }) => Promise<SubscriptionUsagePublishedSnapshot | undefined>
@@ -258,8 +267,7 @@ function stateForOutcome(
   return stateForFailure(account, message, snapshot)
 }
 
-function currentUsage(store: UsageAuthority | undefined, account: SubscriptionUsageAccount): CurrentUsage {
-  if (store === undefined) return { snapshot: undefined, error: "subscription usage store is unavailable" }
+function currentUsage(store: UsageAuthority, account: SubscriptionUsageAccount): CurrentUsage {
   try {
     return { snapshot: store.current(account), error: undefined }
   } catch {
@@ -278,6 +286,7 @@ export function createSubscriptionUsageService(deps: SubscriptionUsageServiceDep
   let closed = false
   let started = false
   let current: RuntimeGeneration | undefined
+  let store: UsageAuthority | undefined
   let thresholds = immutableThresholds(deps.thresholds())
   let published: SubscriptionUsagePublishedSnapshot | undefined
   const transitions = createOrderedLane()
@@ -380,13 +389,13 @@ export function createSubscriptionUsageService(deps: SubscriptionUsageServiceDep
       .get(captured.definition.id)
       ?.find((account) => account.instanceId === captured.view.instanceId)
 
-  const readAccount = async (generation: RuntimeGeneration, captured: CapturedAccount): Promise<SubscriptionUsageAccountState> => {
+  const readAccount = async (generation: RuntimeGeneration, captured: CapturedAccount, storeRefusal: string | undefined): Promise<SubscriptionUsageAccountState> => {
     const view = captured.view
     if (view.identity === undefined || view.identity.trim() === "") return { kind: "identity-unavailable", account: view }
     if (captured.reader === undefined) return { kind: "unsupported", account: view }
+    if (store === undefined) return { kind: "failure", account: view, message: `subscription usage store is unavailable${storeRefusal === undefined ? "" : `: ${storeRefusal}`}` }
     const accountRef: SubscriptionUsageAccount = { providerId: view.providerId, instanceId: view.instanceId, identity: view.identity }
     const before = currentUsage(store, accountRef)
-    if (store === undefined) return stateForFailure(view, before.error ?? "subscription usage store is unavailable", before.snapshot)
     let lease
     try {
       lease = await store.acquireFetch(accountRef, { signal: generation.abort.signal })
@@ -434,17 +443,19 @@ export function createSubscriptionUsageService(deps: SubscriptionUsageServiceDep
     ? isFresh(captured.state.snapshot, now(), freshnessMs)
     : captured.providerReadAtMs !== undefined && now() - captured.providerReadAtMs < SUBSCRIPTION_USAGE_FAILED_RETRY_MS
 
-  const checkAccount = (generation: RuntimeGeneration, captured: CapturedAccount, forceRefresh: boolean): Promise<void> => {
+  const checkAccount = (generation: RuntimeGeneration, captured: CapturedAccount, forceRefresh: boolean, storeRefusal: string | undefined): Promise<void> => {
     if (captured.inFlight !== undefined) return captured.inFlight
     if (!forceRefresh && settledRecently(captured)) return Promise.resolve()
-    const operation = readAccount(generation, captured).then((state) => { captured.state = state }).finally(() => { captured.inFlight = undefined })
+    const operation = readAccount(generation, captured, storeRefusal).then((state) => { captured.state = state }).finally(() => { captured.inFlight = undefined })
     captured.inFlight = operation
     return operation
   }
 
   const checkGeneration = async (generation: RuntimeGeneration, forceRefresh: boolean, accounts = generation.accounts): Promise<SubscriptionUsagePublishedSnapshot | undefined> => {
     if (closed || generation.closed || current !== generation) return undefined
-    await Promise.all(accounts.map((captured) => checkAccount(generation, captured, forceRefresh)))
+    // Once for the whole check, so a profile with no account recovers too.
+    const storeRefusal = openRefusal()
+    await Promise.all(accounts.map((captured) => checkAccount(generation, captured, forceRefresh, storeRefusal)))
     return publish(generation)
   }
 
@@ -502,10 +513,28 @@ export function createSubscriptionUsageService(deps: SubscriptionUsageServiceDep
     })
   }
 
+  const requireStore = (): UsageAuthority => {
+    if (store !== undefined) return store
+    if (closed || !existsSync(profile.directory)) throw new Error(`usage authority is unavailable for profile ${profile.id}`)
+    store = (deps.openStore ?? ((value) => createUsageAuthority({ profileDir: value.directory, profileId: value.id })))(profile)
+    return store
+  }
+
+  /** Opens the database of a profile that has a directory, unless it is open, and returns the reason when it does not
+   *  open. The database of one profile must not stop the project from opening, so only the work that needs it fails. */
+  const openRefusal = (): string | undefined => {
+    if (store !== undefined || !existsSync(profile.directory)) return undefined
+    try {
+      requireStore()
+      return undefined
+    } catch (error) {
+      return errorMessage(error)
+    }
+  }
+
   current = capture()
-  const store = existsSync(profile.directory)
-    ? (deps.openStore ?? ((value) => createUsageAuthority({ profileDir: value.directory, profileId: value.id })))(profile)
-    : undefined
+  const startRefusal = openRefusal()
+  if (startRefusal !== undefined) log.warn("the usage database of an auth profile did not open, so requests of that profile fail until it opens", { profileId: profile.id, error: startRefusal })
 
   return {
     generation: () => current?.descriptor,
@@ -518,6 +547,7 @@ export function createSubscriptionUsageService(deps: SubscriptionUsageServiceDep
         identity === undefined || identity.trim() === "" ? [] : [createSubscriptionAccountIdentity(providerId, instanceId, identity)]))
     },
     store: () => store,
+    requireStore,
     snapshot: () => published,
     metric: (providerId, instanceId, metricName) => {
       const generation = current

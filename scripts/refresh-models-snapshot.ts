@@ -9,7 +9,7 @@
 
 import { join } from "node:path";
 import { readBoundedModelsResponse } from "../src/infra/providers/llm/models/models.js";
-import { admitCurrentModelsDocument } from "../src/infra/providers/llm/models/models-document.js";
+import { admitModelsDocument } from "../src/infra/providers/llm/models/models-document.js";
 import { assertModelCatalog } from "./check-model-catalog.js";
 import { canonicalCatalogModelId, parseCanonicalModelGeneration } from "../src/infra/providers/model-id.js";
 import { isRecord } from "../src/infra/guards/record.js";
@@ -48,7 +48,7 @@ export function prepareBundledModelsSnapshot(bytes: Uint8Array): string {
     if (isRecord(provider) && isRecord(provider.models)) provider.models = filterModelMap(provider.models);
   }
   const text = JSON.stringify(document);
-  const admitted = admitCurrentModelsDocument(text);
+  const admitted = admitModelsDocument(text);
   assertModelCatalog(admitted);
   return text;
 }

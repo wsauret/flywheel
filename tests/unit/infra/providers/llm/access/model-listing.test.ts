@@ -32,7 +32,7 @@ const unusedFetch: NonNullable<AccessProviderDefinition["dynamicCatalog"]>["fetc
 function seedDelayedCredential(authDir: string, accounts?: readonly { readonly id: string; readonly lineageId: string }[]): void {
   writeFileSync(join(authDir, "auth.json"), JSON.stringify({
     delayed: accounts === undefined
-      ? { lineageId: LINEAGE, credential: { type: "api_key", key: "key" } }
+      ? { type: "api_key", key: "key", lineageId: LINEAGE }
       : accounts.map(({ id, lineageId }) => ({ id, identity: id, lineageId, credential: { type: "api_key", key: `key-${id}` } })),
   }));
 }

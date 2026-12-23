@@ -77,7 +77,7 @@ describe("the Google Antigravity provider module", () => {
     const definition = installedAccessProviderDefinitions().find((candidate) => candidate.id === PROVIDER)
     expect(definition).toMatchObject({ displayName: "Google Antigravity", billing: "subscription", accountRotation: "never", cli: { flag: "google-antigravity" }, dynamicCatalog: { membership: "first-party" } })
     if (definition === undefined || !isExternalLoginDefinition(definition)) throw new Error("the provider has no external login")
-    expect({ paidModes: "paidModes" in definition, usage: definition.usage, tokenLogin: definition.auth.tokenLogin, profileConversions: definition.profileConversions }).toEqual({ paidModes: false, usage: undefined, tokenLogin: undefined, profileConversions: undefined })
+    expect({ paidModes: "paidModes" in definition, usage: definition.usage, tokenLogin: definition.auth.tokenLogin }).toEqual({ paidModes: false, usage: undefined, tokenLogin: undefined })
 
     const on = composeFirstPartyModules(SHIPPED_MODULES, [])
     const off = composeFirstPartyModules(SHIPPED_MODULES, [ID])

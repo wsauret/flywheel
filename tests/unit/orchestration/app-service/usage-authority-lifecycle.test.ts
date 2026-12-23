@@ -60,6 +60,7 @@ function service(profile: SubscriptionUsageProfile, appended: string[], close: (
     generation: () => ({ generation: 1, profileId: profile.id, profileDirectory: profile.directory, providerIds: [], enabledModuleIds: [], readerProviderIds: [], accounts: [], thresholds: [], identity: profile.id }),
     snapshot: () => undefined,
     store: (): UsageAuthority => Object.assign(Object.create(null), authority),
+    requireStore: (): UsageAuthority => Object.assign(Object.create(null), authority),
     currentAccounts: () => [],
     metric: () => ({ kind: "unknown" }),
     refresh: async () => undefined,

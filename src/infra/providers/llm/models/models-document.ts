@@ -110,13 +110,12 @@ type RawModelMap = typeof RawModelMapSchema.Type;
 
 export interface AdmittedModelsDocument {
   readonly document: RawApi;
-  readonly modelMap: RawModelMap | null;
-  readonly relationshipAuthority: "model-map" | "legacy-provider-scan";
+  readonly modelMap: RawModelMap;
   readonly providerOrder: readonly string[];
   readonly provenance: ModelsDevCatalogProvenance;
 }
 
-/** Admits one complete models.dev document after enforcing its byte, schema,
+/** Admits one complete combined models.dev document after enforcing its byte, schema,
  * and plausibility contracts. Throws on invalid content. All runtime and
  * snapshot publication paths use this boundary before exposing document content. */
 export function admitModelsDocument(bytes: Uint8Array | string): AdmittedModelsDocument {
@@ -124,46 +123,18 @@ export function admitModelsDocument(bytes: Uint8Array | string): AdmittedModelsD
   if (encoded.byteLength === 0) throw new Error("models.dev document is empty");
   if (encoded.byteLength > MAX_MODELS_DOCUMENT_BYTES) throw new Error("models.dev document exceeds 8 MiB");
   const parsed: unknown = JSON.parse(new TextDecoder().decode(encoded));
-  if (isUnknownRecord(parsed) && ("models" in parsed || "providers" in parsed)) {
-    if (!Object.hasOwn(parsed, "models") || !Object.hasOwn(parsed, "providers") || Object.keys(parsed).some((key) => key !== "models" && key !== "providers")) {
-      throw new Error("models.dev combined document has an invalid envelope");
-    }
-    const combined = Schema.decodeUnknownSync(RawCombinedCatalogSchema)(parsed);
-    assertPlausibleDocument(combined.providers);
-    assertValidCosts(combined.providers);
-    assertValidModelCosts(combined.models);
-    if (Object.keys(combined.models).length === 0) throw new Error("models.dev model map is empty");
-    for (const [identity, model] of Object.entries(combined.models)) {
-      if (model.id !== identity) throw new Error("models.dev model map identity does not match its row");
-    }
-    return {
-      document: combined.providers,
-      modelMap: combined.models,
-      relationshipAuthority: "model-map",
-      providerOrder: Object.keys(combined.providers),
-      provenance: "live",
-    };
+  if (!isUnknownRecord(parsed) || !Object.hasOwn(parsed, "models") || !Object.hasOwn(parsed, "providers") || Object.keys(parsed).length !== 2) {
+    throw new Error("models.dev document is not a combined catalog");
   }
-  // Remove after 2026-12-17: provider-only api.json archives predate the
-  // combined model-map authority and remain readable until one fresh refresh.
-  const document = Schema.decodeUnknownSync(RawApiSchema)(parsed);
+  const { models: modelMap, providers: document } = Schema.decodeUnknownSync(RawCombinedCatalogSchema)(parsed);
   assertPlausibleDocument(document);
   assertValidCosts(document);
-  return {
-    document,
-    modelMap: null,
-    relationshipAuthority: "legacy-provider-scan",
-    providerOrder: Object.keys(document),
-    provenance: "live",
-  };
-}
-
-/** Admits the current combined models.dev shape. Live and newly bundled
- * publication reject legacy provider-only documents. Throws on invalid content. */
-export function admitCurrentModelsDocument(bytes: Uint8Array | string): AdmittedModelsDocument {
-  const admitted = admitModelsDocument(bytes);
-  if (admitted.relationshipAuthority !== "model-map") throw new Error("models.dev current document is not a combined catalog");
-  return admitted;
+  assertValidModelCosts(modelMap);
+  if (Object.keys(modelMap).length === 0) throw new Error("models.dev model map is empty");
+  for (const [identity, model] of Object.entries(modelMap)) {
+    if (model.id !== identity) throw new Error("models.dev model map identity does not match its row");
+  }
+  return { document, modelMap, providerOrder: Object.keys(document), provenance: "live" };
 }
 
 function assertPlausibleDocument(document: RawApi): void {

@@ -279,7 +279,7 @@ export function openAgentHost(config: AgentHostConfig): AgentHost {
       listeners.get(step.agentId)?.refused();
     },
   });
-  sweepLeftBehindSessions(config.configDir, config.cwd);
+  sweepLeftBehindSessions(config.configDir);
   // The host owns its session's folder from before its engine writes it until its close deleted it. A host that
   // cannot open releases the lock and its gate at once: its engine wrote nothing.
   const unlock = lockSession(config.configDir, sessionId);

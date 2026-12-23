@@ -428,6 +428,12 @@ Because: A session mirror that could precede its ledger entry lets budgets and p
 
 Every usage authority migration runs in place as one transaction that commits or rolls back whole, preserves the authority's incarnation and existing rows, and fails closed on foreign, malformed, or newer versions. Each successful provider report replaces its snapshot, history sample, threshold state, and revision in one transaction, and a failed report keeps the last successful evidence and updates only failure and freshness state. A schema change keeps every structure that an admitted older writer of the same version still writes, because running processes stay pinned to their build across updates.
 
+## ARCH-PROVIDERS-097: A refused Usage authority fails only the work that needs it
+
+A Usage authority of a protocol older than every accepted one is set aside whole beside its place, with one warning that names it, and a new one starts. A foreign, malformed, newer, locked, or damaged authority is refused and left unchanged. The refusal fails each request of that profile with its reason and never stops the project from opening. Later requests open the authority again, so a passing fault ends without a restart.
+Because: The accounting file of one profile must not decide whether a person can open a project.
+Not: Setting an authority aside after any failed read, because a full disk or a newer build looks the same.
+
 ## ARCH-PROVIDERS-058: Quota, spend, and provider history are distinct reads
 
 Exact-window account quota, explicit-range spend from the profile request ledger, and independently ranged provider-observation history are separate runtime reads, each with explicit unavailable states. No client treats one range as another's period or splices provider history into ledger accounting.

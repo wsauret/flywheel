@@ -174,7 +174,7 @@ export function createSubscriptionUsageStore(options: SubscriptionUsageStoreOpti
   }
 
   function initialize(opened: Database): void {
-    opened.transaction((): void => migrateSubscriptionUsageAuthority(opened, profileId)).immediate();
+    opened.transaction((): void => migrateSubscriptionUsageAuthority(opened, profileId, now())).immediate();
   }
 
   function assertSchema(opened: Database): void {

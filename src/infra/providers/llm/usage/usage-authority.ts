@@ -1,18 +1,19 @@
+import { createHash } from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { randomUUID } from "node:crypto";
 import { Database } from "bun:sqlite";
 import { Schema } from "effect";
 import { Log } from "../../../diagnostics/log.js";
 import { authProfileId } from "../../../platform/auth-profile-id.js";
+import { writeFileAtomic } from "../../../platform/files/atomic-write.js";
 import { applySqliteDurabilityPragmas } from "../../../platform/files/sqlite-durability.js";
 import { subscriptionUsageAuthorityDbFile } from "../../../platform/files/paths.js";
 import { createSubscriptionUsageStore, type SubscriptionUsageAccount, type SubscriptionUsageStore } from "./subscription-usage-store.js";
 import { decodeUsageEntry, type UsageEntry } from "./usage-entry.js";
 import { selectSubscriptionUsageResetCredit, SubscriptionUsageMetricSchema } from "./subscription-usage.js";
-import { CREATE_USAGE_LEDGER, CREATE_USAGE_LEDGER_HOURLY, CREATE_USAGE_LEDGER_HOURLY_BACKLOG, CREATE_USAGE_LEDGER_HOURLY_TRIGGER, CREATE_USAGE_QUOTA_INDEX, CREATE_USAGE_RANGE_INDEX, CREATE_USAGE_RESET_IN_FLIGHT, FOLD_USAGE_LEDGER_HOURLY_BACKLOG, ledgerRowFlags, type RawUsageLedgerEntry, RETIRED_USAGE_LEDGER_HOURLY, USAGE_AUTHORITY_PROTOCOL_VERSION, USAGE_LEDGER_HOURLY, USAGE_LEDGER_HOURLY_BACKLOG, usageRangeBounds } from "./usage-authority-codec.js";
-import { canonicalUsageEntry, currentLedgerEntryJson, ensureCanonicalLedger, INSERT_USAGE_LEDGER_ROW, usageLedgerRow } from "./usage-authority-migration.js";
-import { migrateSubscriptionUsageAuthority } from "./subscription-usage-store-migration.js";
+import { CREATE_USAGE_LEDGER, CREATE_USAGE_LEDGER_HOURLY, CREATE_USAGE_LEDGER_HOURLY_BACKLOG, CREATE_USAGE_LEDGER_HOURLY_TRIGGER, CREATE_USAGE_QUOTA_INDEX, CREATE_USAGE_RANGE_INDEX, FOLD_USAGE_LEDGER_HOURLY_BACKLOG, ledgerRowFlags, OLDEST_USAGE_AUTHORITY_PROTOCOL_VERSION, type RawUsageLedgerEntry, USAGE_LEDGER_HOURLY, USAGE_LEDGER_HOURLY_BACKLOG, usageRangeBounds } from "./usage-authority-codec.js";
+import { addMissingCoverageColumns, canonicalUsageEntry, INSERT_USAGE_LEDGER_ROW, usageLedgerRow } from "./usage-authority-migration.js";
+import { migrateSubscriptionUsageAuthority, statedUsageAuthority } from "./subscription-usage-store-migration.js";
 export type { SubscriptionUsageAccount, SubscriptionUsageAccountRef } from "./subscription-usage-store.js";
 
 const log = Log.create({ service: "usage-authority" });
@@ -65,7 +66,6 @@ export interface UsageAuthority extends Omit<SubscriptionUsageStore, "dbFile" | 
 
 
 
-/** Opens the profile-local usage authority and migrates its established database in one immediate transaction. */
 type LedgerCoverageRow = { attempts: number; unmeasured_attempts: number; partial_attempts: number; cache_read_unreported_attempts: number }
 type LedgerGroupRow = LedgerCoverageRow & { attribution_kind: "candidate" | "unattributed"; provider_id: string | null; instance_id: string | null; spend_mode: UsageEntry["spendMode"]; credential_lineage: string; model: string; classification: UsageEntry["classification"]; input_tokens: number; output_tokens: number; cache_read_tokens: number; cache_write_tokens: number; reasoning_tokens: number; estimated_usd: number; price_unavailable: number ; hour_start_ms: number }
 
@@ -115,6 +115,28 @@ function ledgerGroups(db: Database, profileId: string, bounds: { readonly startM
   order by attribution_kind, provider_id, instance_id, credential_lineage, model, classification, spend_mode${hourSelect}`).all({ $profile: profileId, $start: bounds.startMs, $end: bounds.endMs, $wholeStart: whole.startMs, $wholeEnd: whole.endMs });
 }
 
+/** Moves the content of a database whose protocol is older than this build reads to a file beside it, and leaves
+ *  `opened` empty for a new authority. Returns undefined for every other database. It runs inside the caller's immediate
+ *  transaction and copies the content instead of renaming the file: another process can hold the database and its
+ *  write-ahead log open, and a failure of the copy or of the transaction leaves the database as it was. The digest in the
+ *  file name keeps an earlier copy with other content, and lets a retry after such a failure write the same file again. */
+function setAsideOlderProtocol(opened: Database, dbFile: string, profileId: string): { readonly protocol: number; readonly file: string } | undefined {
+  const stated = statedUsageAuthority(opened);
+  if (stated?.profileId !== profileId || stated.protocolVersion >= OLDEST_USAGE_AUTHORITY_PROTOCOL_VERSION) return undefined;
+  const { dir, name, ext } = path.parse(dbFile);
+  const content = opened.serialize();
+  const digest = createHash("sha256").update(content).digest("hex").slice(0, 16);
+  const file = path.join(dir, `${name}.protocol-${stated.protocolVersion}.${digest}${ext}`);
+  writeFileAtomic(file, content, { mode: 0o600, durableDirectorySync: true });
+  // A dropped table takes its indexes and triggers with it.
+  for (const table of opened.query<{ name: string }, []>("select name from sqlite_master where type = 'table' and name not like 'sqlite_%'").all()) opened.exec(`drop table "${table.name}"`);
+  return { protocol: stated.protocolVersion, file };
+}
+
+/** Opens the usage authority of one profile, and creates or migrates its database in one immediate transaction. A
+ *  database of an older protocol than this build reads is set aside beside its place, with one warning that names it,
+ *  and a new one starts. Throws, and changes nothing, on a database of a newer protocol or of another profile, and when
+ *  the database is locked, damaged, or cannot be written. */
 export function createUsageAuthority(options: UsageAuthorityOptions): UsageAuthority {
   if (options.profileDir === undefined && options.dbFile === undefined) throw new Error("Usage authority requires profileDir or dbFile");
   const profileDir = options.profileDir === undefined ? path.dirname(options.dbFile ?? "") : path.resolve(options.profileDir);
@@ -128,32 +150,12 @@ export function createUsageAuthority(options: UsageAuthorityOptions): UsageAutho
       const opened = new Database(dbFile, { create: true });
       try {
       applySqliteDurabilityPragmas(opened, 250);
-      const capturedTrackingStart = new Date(now()).toISOString();
-      opened.transaction(() => {
-        const authority = opened.query<{ name: string }, []>("select name from sqlite_master where type = 'table' and name = 'subscription_usage_authority'").get();
-        let previousVersion: number | undefined;
-        let ledgerProfileId = profileId;
-        if (authority === null) {
-          opened.exec("create table subscription_usage_authority (id integer primary key check(id = 0), protocol_version integer not null, profile_id text not null, revision integer not null check(revision >= 0), tracking_start text not null, incarnation text not null check(length(incarnation) > 0))");
-          opened.query("insert into subscription_usage_authority values (0, $version, $profile, 0, $trackingStart, $incarnation)").run({ $version: USAGE_AUTHORITY_PROTOCOL_VERSION, $profile: profileId, $trackingStart: capturedTrackingStart, $incarnation: randomUUID() });
-        } else {
-          const columns = opened.query<{ name: string }, []>("pragma table_info(subscription_usage_authority)").all();
-          const existing = opened.query<{ protocol_version: number; profile_id: string }, []>("select protocol_version, profile_id from subscription_usage_authority where id = 0").get();
-          if (existing === null || ![2, 3, 4, 5, 6, USAGE_AUTHORITY_PROTOCOL_VERSION].includes(existing.protocol_version)) throw new Error("Usage authority metadata does not match the active profile");
-          previousVersion = existing.protocol_version;
-          ledgerProfileId = existing.profile_id;
-          if (!columns.some(({ name }) => name === "tracking_start") || !columns.some(({ name }) => name === "incarnation")) {
-            const prior = opened.query<{ id: number; profile_id: string; revision: number; tracking_start?: string; incarnation?: string }, []>("select * from subscription_usage_authority where id = 0").get();
-            if (prior === null) throw new Error("Usage authority metadata is malformed");
-            opened.exec("alter table subscription_usage_authority rename to subscription_usage_authority_legacy; create table subscription_usage_authority (id integer primary key check(id = 0), protocol_version integer not null, profile_id text not null, revision integer not null check(revision >= 0), tracking_start text not null, incarnation text not null check(length(incarnation) > 0))");
-            opened.query("insert into subscription_usage_authority values (0, $version, $profile, $revision, $trackingStart, $incarnation)").run({ $version: previousVersion, $profile: prior.profile_id, $revision: prior.revision, $trackingStart: prior.tracking_start ?? capturedTrackingStart, $incarnation: prior.incarnation ?? randomUUID() });
-            opened.exec("drop table subscription_usage_authority_legacy");
-          }
-        }
-        migrateSubscriptionUsageAuthority(opened, profileId);
-        for (const retired of RETIRED_USAGE_LEDGER_HOURLY) opened.exec(`drop trigger if exists ${retired}_insert; drop table if exists ${retired}`);
+      const openedAtMs = now();
+      const setAside = opened.transaction(() => {
+        const aside = setAsideOlderProtocol(opened, dbFile, profileId);
+        migrateSubscriptionUsageAuthority(opened, profileId, openedAtMs);
         opened.exec(CREATE_USAGE_LEDGER);
-        ensureCanonicalLedger(opened, ledgerProfileId, previousVersion);
+        addMissingCoverageColumns(opened);
         if (opened.query("select 1 from sqlite_master where type = 'table' and name = ?").get(USAGE_LEDGER_HOURLY) === null) {
           opened.exec(CREATE_USAGE_LEDGER_HOURLY);
           opened.exec(CREATE_USAGE_LEDGER_HOURLY_BACKLOG);
@@ -161,15 +163,11 @@ export function createUsageAuthority(options: UsageAuthorityOptions): UsageAutho
           opened.exec(`insert into ${USAGE_LEDGER_HOURLY_BACKLOG} select 0, 0, max(rowid) from usage_ledger having max(rowid) is not null`);
         }
         opened.exec(CREATE_USAGE_LEDGER_HOURLY_TRIGGER);
-        opened.exec("drop table if exists usage_in_flight");
         opened.exec(CREATE_USAGE_RANGE_INDEX);
         opened.exec(CREATE_USAGE_QUOTA_INDEX);
-        opened.exec(CREATE_USAGE_RESET_IN_FLIGHT);
-        opened.query("update subscription_usage_authority set protocol_version = $version where id = 0").run({ $version: USAGE_AUTHORITY_PROTOCOL_VERSION });
-        const required = ["subscription_usage_authority", "usage_ledger"];
-        const names = new Set(opened.query<{ name: string }, []>("select name from sqlite_master where type = 'table'").all().map(({ name }) => name));
-        if (required.some((name) => !names.has(name))) throw new Error("Usage authority schema migration did not settle");
+        return aside;
       }).immediate();
+      if (setAside !== undefined) log.warn("a usage database of an earlier release cannot be read, so it was set aside and a new one was started", { profileId, ...setAside });
       opened.exec("pragma busy_timeout = 100");
       const current = opened.query<{ profile_id: string; tracking_start: string; incarnation: string }, []>("select profile_id, tracking_start, incarnation from subscription_usage_authority where id = 0").get();
       if (current === null || typeof current.tracking_start !== "string" || typeof current.incarnation !== "string") throw new Error("Usage authority metadata is malformed");
@@ -226,7 +224,9 @@ export function createUsageAuthority(options: UsageAuthorityOptions): UsageAutho
     const json = canonicalUsageEntry(entry);
     const existing = opened.query<RawUsageLedgerEntry, [string]>("select entry_json from usage_ledger where attempt_id = ?").get(entry.attemptId);
     if (existing !== null) {
-      if (existing.entry_json === json || currentLedgerEntryJson(existing.entry_json) === json) return { kind: "duplicate" };
+      // An earlier release spelled the profile in its entries as its directory does, and a settlement that it left
+      // unfinished replays under the lowercase id. Compatibility: last written by v0.1.7.
+      if (existing.entry_json === json || canonicalUsageEntry(decodeUsageEntry(JSON.parse(existing.entry_json))) === json) return { kind: "duplicate" };
       throw new UsageEntryConflictError(entry.attemptId);
     }
     opened.query(INSERT_USAGE_LEDGER_ROW).run(usageLedgerRow(entry, ledgerProfileId));

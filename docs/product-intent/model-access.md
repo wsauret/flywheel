@@ -236,10 +236,6 @@ Deleting a profile first moves its saved sessions and workflows to a destination
 
 People can set prompt-cache retention for each API provider that supports a retention control. Without a setting, a provider that offers a choice of lifetime keeps a chat's cache for one hour and every other agent's for five minutes, and any other provider keeps its default. A policy applies from the next request to that provider, including a fallback request, and never changes subscription policies or an explicitly uncached request. A provider refusal identifies a selected model that cannot serve the requested policy. A provider-managed policy does not promise a fixed cache lifetime.
 
-## PI-MODEL-025: Accounts of the earlier native Anthropic Subscription provider move to the Anthropic Subscription provider
-
-When a person installs a release, each Claude account that the earlier native Anthropic Subscription provider stored moves to the Anthropic Subscription provider in the same profile. Its saved model choices and paid-use decisions move with it, and they apply again after the person logs in to that account once from Authentication. Flywheel then deletes the stored Claude sign-in tokens without using them or writing them to a log. Until that login, the Anthropic Subscription row shows its Log in button, not an error, and one notice for each profile names the accounts that need a login.
-
 ## PI-MODEL-026: Terminal API-key entry shows a character count
 
 When a person enters an API key at a terminal prompt, the terminal never shows the key, only a count of the characters received that stays current while they type, paste, or edit. When they press Enter, Flywheel confirms the key with the hint that the stored-key status shows, which is the last 4 characters behind a mask or "!command" for a command reference. A cancel leaves no key text on screen, and piped input gets no count or confirmation. The key never reaches a log, an error message, or the prompt's input history.

@@ -13,7 +13,7 @@ function writeAuthJson(dir: string, data: { [key: string]: unknown }): void {
   mkdirSync(dir, { recursive: true });
   writeFileSync(authJsonPath(dir), JSON.stringify(data, null, 2), "utf-8");
 }
-const metered = (credential: Credential) => ({ lineageId: crypto.randomUUID(), credential });
+const metered = (credential: Credential) => ({ ...credential, lineageId: crypto.randomUUID() });
 
 describe("loadAuthStore", () => {
   test("names a metered key by its masked tail and a helper by its indirection", () => {

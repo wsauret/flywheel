@@ -1,7 +1,3 @@
-import type { AuthProfileAccess } from "./store/auth-profile-store.js";
-import type { CredentialSlotClassifier } from "./store/auth-store-types.js";
-import type { NotificationOccurrence } from "../../substrate/events/notification-episode.js";
-
 /** How the terminal names a credential provider: the `flywheel auth login
  *  --<flag>` spelling and the provider's plain name, which the command line
  *  joins with the sign-in method that the provider's login flow declares. A
@@ -71,37 +67,10 @@ export interface CredentialProvider {
   readonly id: string;
   readonly billing: "subscription" | "metered";
   readonly auth: CredentialStrategy;
-  /** Conversions of the state that this provider stored in an earlier shape, each with its removal date. */
-  readonly profileConversions?: readonly AuthProfileConversion[];
 }
 
 /** A rejected credential identifies its provider for the old profile switch, but never authorizes an account. */
 export type ModelPreferenceSource = AccessProviderAccountIdentity | { readonly kind: "provider"; readonly providerId: string };
-
-/** What a profile conversion reads and writes: the profile, under whose locks it writes, the slot classifier, and
- *  the complete installed credential vocabulary that the store decodes with. */
-export interface AuthProfileConversionInput {
-  readonly access: AuthProfileAccess;
-  /** Includes disabled providers when a conversion moves choices before model discovery. */
-  readonly configuredAccounts: (version: 1 | 4) => readonly ModelPreferenceSource[];
-  readonly classifySlot: CredentialSlotClassifier;
-  readonly installedIds: readonly string[];
-  /** The notify seam (ARCH-STRUCTURE-034), where a conversion states a condition that the person must act on, such as an
-   *  account whose saved choices could not move. Absent where no person reads notifications, such as a headless
-   *  run, which states the condition in its log only. */
-  readonly notify?: (occurrence: NotificationOccurrence) => void;
-}
-
-/** A dated conversion of state that the provider stored in an auth profile in an earlier shape. Profile
- *  normalization runs every installed provider's conversions, also of a provider whose module is off. A
- *  `before-decode` conversion runs before the credential store is decoded, so it can take out an entry that the
- *  current decoder refuses. An `after-decode` conversion runs on a decoded store whose lineages are in place. */
-export interface AuthProfileConversion {
-  /** The retired credential slot still identifies a configured provider while conversion is deferred. */
-  readonly replacesProviderId?: string;
-  readonly phase: "before-decode" | "after-decode";
-  readonly convert: (profile: AuthProfileConversionInput) => Promise<void>;
-}
 
 /** Whether another program owns the provider's login. */
 export function isExternalLoginDefinition<Definition extends CredentialProvider>(definition: Definition): definition is Definition & { readonly auth: { readonly kind: "external" } } {

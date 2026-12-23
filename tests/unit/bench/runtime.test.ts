@@ -84,7 +84,7 @@ describe("benchmark process runtime", () => {
     const modelsClient = getSharedModelsClient(join(root, ".flywheel"));
     using _refresh = spyOn(modelsClient, "refresh").mockResolvedValue(undefined);
     const authSnapshot = join(privateStage(root), "auth.json");
-    writeFileSync(authSnapshot, JSON.stringify({ profile: "fixture", credentials: {} }), { mode: 0o600 });
+    writeFileSync(authSnapshot, JSON.stringify({ profile: "fixture", modelAccess: [], credentials: {} }), { mode: 0o600 });
     const includedChatGPT = { models: [COST_INFO.id], maxRequests: 1 };
     await using runtime = await createBenchmarkRuntime(root, { accountHome: root, authProfile: "fixture", authSnapshot, includedChatGPT });
     const has = await runtime.deps.planCapabilities({

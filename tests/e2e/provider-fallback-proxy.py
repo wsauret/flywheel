@@ -52,16 +52,17 @@ def model_row(model_id: str) -> dict[str, object]:
 
 def models_document() -> dict[str, object]:
     providers = {f"fixture-{index}": {"name": f"Fixture {index}", "models": {"fixture": model_row("fixture")}} for index in range(8)}
+    providers["anthropic"] = {"name": "Anthropic", "models": {"fixture": model_row("fixture")}}
     providers["openai"] = {"name": "OpenAI", "models": {"gpt-5.4": model_row("gpt-5.4")}}
     providers["openrouter"] = {"name": "OpenRouter", "models": {"openai/gpt-5.4": model_row("openai/gpt-5.4")}}
-    return providers
+    return {"models": {"openai/gpt-5.4": model_row("openai/gpt-5.4")}, "providers": providers}
 
 
 class ProviderFallbackFixture:
     def request(self, flow: http.HTTPFlow) -> None:
         host = flow.request.host
         path = flow.request.path.split("?", 1)[0]
-        if host == "models.dev" and path == "/api.json":
+        if host == "models.dev" and path == "/catalog.json":
             record("catalog", flow)
             flow.response = json_response(200, models_document())
             return

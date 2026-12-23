@@ -17,7 +17,6 @@ import { cliLaunch, engineHost, observationsOf, type ClaudeAgentSdkSeams } from 
 import { profileClaudeAccounts, loginClaudeAccount, logoutClaudeAccount, logoutProfileClaudeAccounts, type ClaudeProfile } from "./login/cli-login.js";
 import { drainAgentHosts, releaseLiveBridges, resumeLiveBridges } from "./engine/live-bridges.js";
 import { claudeLoginHealth, loginProblems } from "./login/login-status.js";
-import { prototypeLoginConversion, replacedSubscriptionConversion } from "./login/profile-conversions.js";
 import { CLAUDE_AGENT_SDK_CLI_FLAG, CLAUDE_AGENT_SDK_LABEL, CLAUDE_AGENT_SDK_LOGIN_COMMAND, CLAUDE_AGENT_SDK_MODULE_ID, CLAUDE_AGENT_SDK_PROVIDER_ID, LOGIN_PROGRAM_LABEL, TOKEN_LOGIN_VARIABLE } from "./names.js";
 import { claudeUsageReader } from "./usage-reader.js";
 import type { ExternalAccount } from "../../../infra/providers/auth/provider-account.js";
@@ -103,7 +102,6 @@ function providerDefinition(seams: ClaudeAgentSdkSeams) {
         configDir: (fingerprint) => mkdtempSync(join(privateTemporaryRoot(tmpdir(), "fw-claude"), `token-${fingerprint}-`)),
       },
     },
-    profileConversions: [replacedSubscriptionConversion(accounts), prototypeLoginConversion(accounts)],
   } as const satisfies AccessProviderDefinition;
 }
 

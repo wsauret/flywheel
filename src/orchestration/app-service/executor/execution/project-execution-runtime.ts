@@ -410,7 +410,6 @@ async function composeRuntime(options: RuntimeCompositionOptions, scope: Runtime
     capabilities,
     moduleSelection,
     bus,
-    notify,
     settledNotify,
     resolveKey,
     own: (name, resource, dispose) => scope.own(name, resource, dispose),

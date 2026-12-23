@@ -70,8 +70,7 @@ type AccessCredentialStore = typeof AccessCredentialStoreSchema.Type
 const SnapshotSchema = Schema.Struct({
   profile: Schema.String,
   credentials: AccessCredentialStoreSchema,
-  // Remove the absent-field compatibility path after 2027-04-15.
-  modelAccess: Schema.optional(ModelAccessSchema),
+  modelAccess: ModelAccessSchema,
   /** The tokens of each token login (`ExternalTokenLogin`), by provider id. Each token is its own account. */
   externalLogins: Schema.optional(Schema.Record(Schema.NonEmptyString, Schema.NonEmptyArray(Schema.Struct({ access: Schema.NonEmptyString })))),
 })
@@ -80,7 +79,7 @@ const SnapshotSchema = Schema.Struct({
 export interface HeadlessAuthSnapshot {
   readonly profile: string
   readonly credentials: AccessCredentialStore
-  readonly modelAccess?: readonly ProviderModelAccessSnapshot[]
+  readonly modelAccess: readonly ProviderModelAccessSnapshot[]
   /** The tokens of each token login, by provider id: one or more, each its own account. */
   readonly externalLogins?: ReadonlyMap<string, readonly Redacted.Redacted<string>[]>
 }
@@ -310,7 +309,7 @@ export function decodeHeadlessAuthSnapshot(content: string, providers: readonly 
     if (Object.keys(snapshot.credentials).some((provider) => !installed.has(provider))) throw new Error("unknown credential provider")
     validateAccessCredentialStore(snapshot.credentials, providers)
     const accounts = new Set<string>()
-    for (const entry of snapshot.modelAccess ?? []) {
+    for (const entry of snapshot.modelAccess) {
       const definition = providers.find(({ id }) => id === entry.account.providerId)
       if (definition?.dynamicCatalog?.probeAccess === undefined) throw new Error("unknown audited provider")
       const credential = snapshot.credentials[credentialIdOf(definition)]
@@ -329,8 +328,7 @@ export function decodeHeadlessAuthSnapshot(content: string, providers: readonly 
     const profile = requireAuthProfileId(snapshot.profile)
     requireOneAccountPerSubscription(snapshot.credentials)
     return {
-      profile, credentials: snapshot.credentials,
-      ...(snapshot.modelAccess === undefined ? {} : { modelAccess: snapshot.modelAccess }),
+      profile, credentials: snapshot.credentials, modelAccess: snapshot.modelAccess,
       ...(externalLogins === undefined ? {} : { externalLogins }),
     }
   } catch (error) {

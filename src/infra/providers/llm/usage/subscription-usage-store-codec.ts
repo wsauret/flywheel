@@ -159,11 +159,13 @@ export interface RawLease {
 }
 
 export const CREATE_AUTHORITY = `
-  create table if not exists subscription_usage_authority (
+  create table subscription_usage_authority (
     id integer primary key check (id = 0),
     protocol_version integer not null check (protocol_version > 0),
     profile_id text not null check (length(profile_id) > 0),
-    revision integer not null check (revision >= 0)
+    revision integer not null check (revision >= 0),
+    tracking_start text not null,
+    incarnation text not null check (length(incarnation) > 0)
   )
 `;
 
@@ -182,24 +184,6 @@ export const CREATE_SNAPSHOTS = `
     spend_sources_json text not null default '[]' check (length(spend_sources_json) > 0),
     reset_credits_json text not null default 'null' check (length(reset_credits_json) > 0),
     primary key (provider_id, instance_id, subject_digest)
-  )
-`;
-
-export const CREATE_CURRENT = `
-  create table if not exists subscription_usage_current (
-    provider_id text not null,
-    instance_id text not null,
-    subject_digest text not null,
-    label text,
-    metric_name text not null,
-    unit text not null,
-    used real,
-    "limit" real,
-    remaining real,
-    resets_on text,
-    observed_at integer not null check (observed_at >= 0),
-    reader_generation integer not null check (reader_generation >= 0),
-    primary key (provider_id, instance_id, subject_digest, metric_name)
   )
 `;
 
@@ -280,7 +264,6 @@ export const CREATE_LEASES = `
 export const REQUIRED_SCHEMA_TABLES = [
   "subscription_usage_authority",
   "subscription_usage_snapshots",
-  "subscription_usage_current",
   "subscription_usage_history",
   "subscription_usage_thresholds",
   "subscription_usage_alerts",
@@ -325,8 +308,7 @@ export function metricUsedFraction(metric: typeof SubscriptionUsageMetricSchema.
 
 function decodeMetrics(value: string, at: string): readonly typeof SubscriptionUsageMetricSchema.Type[] {
   try {
-    const metrics = Schema.decodeUnknownSync(StoredMetricsSchema, { onExcessProperty: "error" })(JSON.parse(value));
-    return metrics.map((metric) => metric.metricKey === "ai_credits" && metric.allowanceMode === undefined ? { ...metric, allowanceMode: "unclassified" as const } : metric);
+    return Schema.decodeUnknownSync(StoredMetricsSchema, { onExcessProperty: "error" })(JSON.parse(value));
   } catch (error) {
     throw new SubscriptionUsageCorruptError(at, errorMessage(error));
   }

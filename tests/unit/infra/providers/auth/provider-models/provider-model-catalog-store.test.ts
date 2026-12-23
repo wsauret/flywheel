@@ -3,13 +3,12 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { AuthProfileStore, openExistingAuthProfileDirectory, type AuthProfileAccess } from "../../../../../../src/infra/providers/auth/store/auth-profile-store.js";
-import { normalizeAuthProfile } from "../../../../../../src/infra/providers/auth/auth-profile-normalization.js";
 import { adoptPreviousProviderModelCatalogs, deleteProviderModelCatalog, liveModelRefusals, readSavedProviderModels, recordProviderModelAccess, recordProviderModelRefusal, writeProviderModelCatalog, writeProviderModelCandidates } from "../../../../../../src/infra/providers/auth/provider-models/provider-model-catalog-store.js";
 import type { AccessProviderDefinition } from "../../../../../../src/infra/providers/llm/access/access-provider.js";
 import type { CatalogCanonicalRow } from "../../../../../../src/infra/providers/model-catalog-rows.js";
 import { accessProviderRegistry } from "../../../../../../src/orchestration/config/models/access-provider-registry.js";
 import { credentialSlotClassifier } from "../../../../../../src/orchestration/module-contract/module-catalog.js";
-import { composeFirstPartyModules, installedCredentialProviderIds } from "../../../../../../src/orchestration/module-contract/module-composition.js";
+import { composeFirstPartyModules } from "../../../../../../src/orchestration/module-contract/module-composition.js";
 import { TEST_CATALOG_LIMITS } from "../../../../../helpers/model-catalog-fixtures.js";
 import { modelInfo } from "../../../../../helpers/model-tier-fixtures.js";
 import { catalogProfile } from "../../../../../helpers/catalog-profile.js";
@@ -43,7 +42,7 @@ function profile() {
   roots.push(root);
   return new AuthProfileStore(root).create("default").then((access) => {
     access.writeFile("auth.json", JSON.stringify({
-      openai_api: { lineageId: lineage, credential: { type: "api_key", key: "test-key" } },
+      openai_api: { type: "api_key", key: "test-key", lineageId: lineage },
       supergrok: [{ id: "primary", identity: "test-account", lineageId: lineage, credential: { type: "oauth", access: "test-token", expires: 2_000_000_000_000 } }],
     }));
     return access;
@@ -66,10 +65,10 @@ describe("provider model catalog store", () => {
     expect(encoded).not.toContain("test-key");
     expect(encoded).not.toContain("test-token");
 
-    access.writeFile("auth.json", JSON.stringify({ openai_api: { lineageId: newerLineage, credential: { type: "api_key", key: "test-key" } } }));
+    access.writeFile("auth.json", JSON.stringify({ openai_api: { type: "api_key", key: "test-key", lineageId: newerLineage } }));
     expect(await deleteProviderModelCatalog(catalog(access), { account, lineage }, TEST_CATALOG_LIMITS)).toBe(false);
     expect(readProviderModelCatalog(access, { account, lineage }, TEST_CATALOG_LIMITS)).toEqual([row]);
-    access.writeFile("auth.json", JSON.stringify({ openai_api: { lineageId: lineage, credential: { type: "api_key", key: "test-key" } } }));
+    access.writeFile("auth.json", JSON.stringify({ openai_api: { type: "api_key", key: "test-key", lineageId: lineage } }));
     expect(await deleteProviderModelCatalog(catalog(access), { account, lineage }, TEST_CATALOG_LIMITS)).toBe(true);
     expect(readProviderModelCatalog(access, { account, lineage }, TEST_CATALOG_LIMITS)).toBeUndefined();
     access.close();
@@ -106,9 +105,9 @@ describe("provider model catalog store", () => {
     const access = await profile();
     const documents = [
       "not json",
-      JSON.stringify({ version: 1, accounts: [{ account, lineage, rows: [{ modelId: "x", offerings: [{ wireModelId: "x", metadata: null, dataUse: "standard", resolvedMetadata: null }] }] }] }),
-      JSON.stringify({ version: 1, accounts: [{ account, lineage, rows: [{ modelId: "x", offerings: [{ wireModelId: "x", metadata: null, dataUse: "standard", resolvedMetadata: { id: "x" } }] }] }] }),
-      JSON.stringify({ version: 1, accounts: [{ account, lineage, rows: Array.from({ length: TEST_CATALOG_LIMITS.canonicalRows + 1 }, (_, index) => ({ modelId: `x-${index}`, offerings: [{ wireModelId: `x-${index}`, metadata: null, dataUse: "standard" }] })) }] }),
+      JSON.stringify({ version: 6, accounts: [{ account, lineage, rows: [{ modelId: "x", offerings: [{ wireModelId: "x", metadata: null, dataUse: "standard", resolvedMetadata: null }] }] }] }),
+      JSON.stringify({ version: 6, accounts: [{ account, lineage, rows: [{ modelId: "x", offerings: [{ wireModelId: "x", metadata: null, dataUse: "standard", resolvedMetadata: { id: "x" } }] }] }] }),
+      JSON.stringify({ version: 6, accounts: [{ account, lineage, rows: Array.from({ length: TEST_CATALOG_LIMITS.canonicalRows + 1 }, (_, index) => ({ modelId: `x-${index}`, offerings: [{ wireModelId: `x-${index}`, metadata: null, dataUse: "standard" }] })) }] }),
     ];
     for (const document of documents) {
       access.writeFile("provider-model-catalogs.json", document);
@@ -130,7 +129,7 @@ describe("provider model catalog store", () => {
 
   test("preserves a valid document that exceeds the contribution durable limit and rejects writes", async () => {
     const access = await profile();
-    const document = JSON.stringify({ version: 1, accounts: [{ account, lineage, rows: [row] }] });
+    const document = JSON.stringify({ version: 6, accounts: [{ account, lineage, rows: [row] }] });
     const limits = { ...TEST_CATALOG_LIMITS, durableBytes: Buffer.byteLength(document) - 1 };
     access.writeFile("provider-model-catalogs.json", document);
 
@@ -140,35 +139,13 @@ describe("provider model catalog store", () => {
     access.close();
   });
 
-  test("converts v1 without granting SuperGrok access and keeps ordinary rows", async () => {
+  test.each([1, 2, 4])("counts a version %d document as empty, and the next listing replaces it", async (version) => {
     const access = await profile();
-    const superGrok = { kind: "subscription", providerId: "supergrok", instanceId: "primary" } as const;
-    const oldSubscriptionRow: CatalogCanonicalRow = { modelId: "grok-4.6", offerings: [{ wireModelId: "grok-4.6", metadata: null, dataUse: "standard" }] };
-    access.writeFile("provider-model-catalogs.json", JSON.stringify({ version: 1, accounts: [
-      { account, lineage, rows: [row] },
-      { account: superGrok, lineage, rows: [oldSubscriptionRow] },
-    ] }));
-    expect(await adoptPreviousProviderModelCatalogs(access, TEST_CATALOG_LIMITS)).toBe(true);
+    access.writeFile("provider-model-catalogs.json", JSON.stringify({ version, accounts: [{ account, lineage, rows: [row] }] }));
+    expect(readProviderModelCatalog(access, { account, lineage }, TEST_CATALOG_LIMITS)).toBeUndefined();
+    expect(await writeProviderModelCatalog(catalog(access), { account, lineage }, [row], TEST_CATALOG_LIMITS)).toBe(true);
     expect(readProviderModelCatalog(access, { account, lineage }, TEST_CATALOG_LIMITS)).toEqual([row]);
-    expect(readProviderModelCatalog(access, { account: superGrok, lineage }, TEST_CATALOG_LIMITS)).toEqual([oldSubscriptionRow]);
-    expect(readProviderModelAudit(access, { account: superGrok, lineage }, TEST_CATALOG_LIMITS)).toBeUndefined();
-    expect(await adoptPreviousProviderModelCatalogs(access, TEST_CATALOG_LIMITS)).toBe(false);
-    access.close();
-  });
-
-  test("normalizes v2 before reading and preserves completed, refused, pending, and generation evidence", async () => {
-    const access = await profile();
-    const auditAccount = { kind: "subscription", providerId: "supergrok", instanceId: "primary" } as const;
-    const audit = { candidateIds: ["done", "pending", "refused"], dueIds: ["pending"], outcomes: { done: "completed", refused: "refused" }, generation: 7 } as const;
-    access.writeFile("provider-model-catalogs.json", JSON.stringify({ version: 2, accounts: [
-      { account, lineage, rows: [row] },
-      { account: auditAccount, lineage, rows: [], superGrok: audit },
-    ] }));
-    await normalizeAuthProfile(access.authDirectory, classifySlot, installedCredentialProviderIds(), definitions);
-    expect(readProviderModelCatalog(access, { account, lineage }, TEST_CATALOG_LIMITS)).toEqual([row]);
-    expect(readProviderModelAudit(access, { account: auditAccount, lineage }, TEST_CATALOG_LIMITS)).toEqual(audit);
     expect(JSON.parse(access.readFile("provider-model-catalogs.json", 4096)?.toString("utf8") ?? "{}")).toMatchObject({ version: 6 });
-    expect(await adoptPreviousProviderModelCatalogs(access, TEST_CATALOG_LIMITS)).toBe(false);
     access.close();
   });
 
@@ -202,20 +179,6 @@ describe("provider model catalog store", () => {
     expect(readProviderModelAudit(access, { account: superGrok, lineage }, TEST_CATALOG_LIMITS)?.dueIds).toEqual([]);
     expect(await writeProviderModelCandidates(catalog(access), { account: superGrok, lineage }, [], [...ids, "grok-three"], TEST_CATALOG_LIMITS, true)).toBe(true);
     expect(readProviderModelAudit(access, { account: superGrok, lineage }, TEST_CATALOG_LIMITS)?.dueIds).toEqual(["grok-one", "grok-three", "grok-two"]);
-    access.close();
-  });
-
-  // Remove with the version 4 conversion after 2027-04-08.
-  test("converts a v4 document to v6 and keeps its rows and audit evidence", async () => {
-    const access = await profile();
-    const superGrok = { kind: "subscription", providerId: "supergrok", instanceId: "primary" } as const;
-    const audit = { candidateIds: ["done", "pending"], dueIds: ["pending"], outcomes: { done: "completed" }, generation: 7 } as const;
-    access.writeFile("provider-model-catalogs.json", JSON.stringify({ version: 4, accounts: [{ account, lineage, rows: [row] }, { account: superGrok, lineage, rows: [], audit }] }));
-    expect(await adoptPreviousProviderModelCatalogs(access, TEST_CATALOG_LIMITS)).toBe(true);
-    expect(JSON.parse(access.readFile("provider-model-catalogs.json", 4096)?.toString("utf8") ?? "{}")).toMatchObject({ version: 6 });
-    expect(readSavedProviderModels(access, { account, lineage }, TEST_CATALOG_LIMITS)).toEqual({ rows: [row], audit: undefined, refusals: {} });
-    expect(readProviderModelAudit(access, { account: superGrok, lineage }, TEST_CATALOG_LIMITS)).toEqual(audit);
-    expect(await adoptPreviousProviderModelCatalogs(access, TEST_CATALOG_LIMITS)).toBe(false);
     access.close();
   });
 

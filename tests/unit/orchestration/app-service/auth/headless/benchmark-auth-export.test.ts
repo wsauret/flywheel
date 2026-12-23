@@ -38,11 +38,11 @@ describe("headless auth snapshot export", () => {
     const openAiLineage = crypto.randomUUID()
     access.writeFile("auth.json", JSON.stringify({
       anthropic_api: { type: "api_key", key: "!direct-host-key", lineageId: anthropicLineage },
-      openai_api: { lineageId: openAiLineage, credential: { type: "api_key", key: "!nested-host-key" } },
+      openai_api: { type: "api_key", key: "!nested-host-key", lineageId: openAiLineage },
       github_copilot: [
         { id: "account-a", identity: "alice@example.com", label: "Personal", lineageId: crypto.randomUUID(), credential: { type: "oauth", access: "oauth-a", refresh: "refresh-a", expires: 123 } },
       ],
-      google_vertex: { lineageId: vertexLineage, credential: { type: "api_key", key: "AQ.vertex-key" } },
+      google_vertex: { type: "api_key", key: "AQ.vertex-key", lineageId: vertexLineage },
       supergrok: [{ id: "grok-primary", identity: "person", lineageId: grokLineage, credential: { type: "oauth", access: "grok-token", refresh: "grok-refresh", expires: 123 } }],
       chatgpt: [{ id: "chatgpt-primary", identity: "chatgpt@example.com", lineageId: crypto.randomUUID(), credential: { type: "oauth", access: "chatgpt-token", refresh: "chatgpt-refresh", expires: 123, accountId: "account-id" } }],
     }))
@@ -116,7 +116,7 @@ describe("headless auth snapshot export", () => {
     access.writeFile("auth.json", JSON.stringify({
       openai_api: { type: "api_key", key: "!excluded-helper" },
       github_copilot: [{ id: "copilot", identity: "copilot@example.com", lineageId: crypto.randomUUID(), credential: { type: "oauth", access: "copilot-token", refresh: "copilot-refresh", expires: Date.now() + 10 * 3600_000 } }],
-      google_vertex: { lineageId: vertexLineage, credential: { type: "api_key", key: "AQ.vertex-key" } },
+      google_vertex: { type: "api_key", key: "AQ.vertex-key", lineageId: vertexLineage },
       // Short-lived and without a refresh that the test allows: a filter that kept SuperGrok would refuse the export.
       supergrok: [{ id: "grok-primary", identity: "person", lineageId: grokLineage, credential: { type: "oauth", access: "grok-token", refresh: "grok-refresh", expires: Date.now() + 60_000 } }],
       chatgpt: [{ id: "chatgpt-primary", identity: "chatgpt@example.com", lineageId: crypto.randomUUID(), credential: { type: "oauth", access: "chatgpt-token", refresh: "chatgpt-refresh", expires: Date.now() + 10 * 3600_000, accountId: "account-id" } }],

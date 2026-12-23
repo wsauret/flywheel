@@ -1,12 +1,12 @@
 import { afterEach, describe, expect, spyOn, test } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Database } from "bun:sqlite";
 import { createUsageAuthority, UsageEntryConflictError } from "../../../src/infra/providers/llm/usage/usage-authority.js";
 import type { MeasuredUsageEntry, UsageEntry } from "../../../src/infra/providers/llm/usage/usage-entry.js";
 import { subscriptionUsageAuthorityDbFile } from "../../../src/infra/platform/files/paths.js";
-import * as subscriptionUsageMigration from "../../../src/infra/providers/llm/usage/subscription-usage-store-migration.js";
+import { Log } from "../../../src/infra/diagnostics/log.js";
 
 const roots: string[] = [];
 afterEach(() => { for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true }); });
@@ -34,16 +34,15 @@ function unmeasured(attemptId: string, occurredAt: string): UsageEntry {
   return { ...attempt, coverage: "unmeasured" };
 }
 
-/** The protocol 6 ledger that every build before coverage wrote, with its hourly summary. */
+/** The protocol 6 ledger that every build before coverage wrote. */
 function writeProtocol6Ledger(file: string, entries: readonly MeasuredUsageEntry[]): void {
   const db = new Database(file, { create: true });
   db.exec("create table subscription_usage_authority (id integer primary key check(id = 0), protocol_version integer not null, profile_id text not null, revision integer not null, tracking_start text not null, incarnation text not null); insert into subscription_usage_authority values (0, 6, 'default', 1, '2025-01-01T00:00:00.000Z', '00000000-0000-4000-8000-0000000000aa')");
   db.exec("create table usage_ledger (attempt_id text primary key, occurred_at_ms integer not null, profile_id text not null, attribution_kind text not null, provider_id text, instance_id text, spend_mode text not null, credential_lineage text not null, model text not null, classification text not null, input_tokens integer not null, output_tokens integer not null, cache_read_tokens integer not null, cache_write_tokens integer not null, reasoning_tokens integer not null, price_available integer not null, estimated_usd real, entry_json text not null)");
-  db.exec("create index usage_ledger_range_idx on usage_ledger (profile_id, occurred_at_ms); create table usage_ledger_hourly_v1 (profile_id text); create trigger usage_ledger_hourly_v1_insert after insert on usage_ledger begin insert into usage_ledger_hourly_v1 values (new.profile_id); end");
+  db.exec("create index usage_ledger_range_idx on usage_ledger (profile_id, occurred_at_ms)");
   const insert = db.query("insert into usage_ledger values ($attempt,$occurred,$profile,'candidate',$provider,null,$mode,$lineage,$model,$classification,$input,$output,$cacheRead,$cacheWrite,$reasoning,$available,$usd,$json)");
   for (const prior of entries) {
     if (prior.attribution.kind !== "candidate" || prior.tokens.cacheRead === null) throw new Error("fixture needs a candidate with cache reads");
-    // The key order of the protocol 6 `canonicalUsageEntry`, which an appended checkpoint replay compares byte for byte.
     const uncovered = { attemptId: prior.attemptId, occurredAt: prior.occurredAt, profileId: prior.profileId, currency: prior.currency, attribution: prior.attribution, spendMode: prior.spendMode, credentialLineage: prior.credentialLineage, model: prior.model, tokens: prior.tokens, classification: prior.classification, price: prior.price };
     insert.run({ $attempt: prior.attemptId, $occurred: Date.parse(prior.occurredAt), $profile: prior.profileId, $provider: prior.attribution.providerId, $mode: prior.spendMode, $lineage: prior.credentialLineage, $model: prior.model, $classification: prior.classification, $input: prior.tokens.input, $output: prior.tokens.output, $cacheRead: prior.tokens.cacheRead, $cacheWrite: prior.tokens.cacheWrite, $reasoning: prior.tokens.reasoning, $available: prior.price.kind === "priced" ? 1 : 0, $usd: prior.price.kind === "priced" ? prior.price.estimatedUsd : null, $json: JSON.stringify(uncovered) });
   }
@@ -76,7 +75,7 @@ describe("usage authority", () => {
     store.dispose();
   });
 
-  test("preserves legacy rows and the immutable ledger while an older writer stays open", () => {
+  test("preserves the immutable ledger while an older writer stays open", () => {
     const { root, store } = authority();
     store.append(entry());
     const incarnation = store.incarnation();
@@ -87,19 +86,11 @@ describe("usage authority", () => {
       observedAtMs: Date.parse("2025-01-20T01:00:00.000Z"),
       metrics: [{ metricKey: "primary_window", label: "Primary window", scope: { kind: "account" }, rank: 0, timing: { kind: "unavailable" }, usedFraction: 0.5 }],
     } as const;
-    const key = store.accountKey(observation);
     const old = new Database(store.dbFile);
     const ledger = old.query<unknown, []>("select *, hex(entry_json) as entry_bytes from usage_ledger order by attempt_id");
     const ledgerBefore = ledger.all();
     expect(ledgerBefore).toHaveLength(1);
     expect(old.query<{ protocol_version: number }, []>("select protocol_version from subscription_usage_authority").get()?.protocol_version).toBe(7);
-    const deleteCurrent = old.query("delete from subscription_usage_current where provider_id = $provider and instance_id = $instance and subject_digest = $subject");
-    const insertCurrent = old.query("insert into subscription_usage_current (provider_id, instance_id, subject_digest, label, metric_name, unit, used, \"limit\", remaining, resets_on, observed_at, reader_generation) values ($provider, $instance, $subject, $label, $metric, $unit, $used, $limit, $remaining, $resetsOn, $observedAt, $generation)");
-    const accountBindings = { $provider: key.providerId, $instance: key.instanceId, $subject: key.subjectDigest };
-    const sentinel = { ...accountBindings, $label: "older writer", $metric: "primary_window", $unit: "count", $used: 20, $limit: 100, $remaining: 80, $resetsOn: "legacy-cycle", $observedAt: observation.observedAtMs - 1, $generation: 1 };
-    insertCurrent.run(sentinel);
-    const legacyRows = old.query<unknown, []>("select * from subscription_usage_current");
-    const before = legacyRows.all();
     store.dispose();
 
     const reopened = createUsageAuthority({ profileDir: root, profileId: "default", now: () => observation.observedAtMs });
@@ -109,23 +100,14 @@ describe("usage authority", () => {
       expect(reopened.trackingStart).toBe(trackingStart);
       expect(reopened.revision()).toBe(revision);
       expect(ledger.all()).toEqual(ledgerBefore);
-      expect(legacyRows.all()).toEqual(before);
       expect(reopened.current(observation)).toBeUndefined();
       expect(reopened.record(observation).kind).toBe("committed");
-      expect(legacyRows.all()).toEqual(before);
       expect(reopened.current(observation)?.metrics).toEqual(observation.metrics);
       expect(reopened.revision()).toBe(revision + 1);
 
-      old.transaction(() => {
-        old.query("update subscription_usage_snapshots set label = 'overlapping older report'").run();
-        expect(deleteCurrent.run(accountBindings).changes).toBe(1);
-        expect(insertCurrent.run({ ...sentinel, $remaining: 70 }).changes).toBe(1);
-      }).immediate();
+      old.query("update subscription_usage_snapshots set label = 'overlapping older report'").run();
       expect(reopened.current(observation)?.label).toBe("overlapping older report");
-      const afterOldWrite = legacyRows.all();
-      expect(afterOldWrite).toEqual([expect.objectContaining({ remaining: 70 })]);
       expect(reopened.record({ ...observation, observedAtMs: observation.observedAtMs + 1 }).kind).toBe("committed");
-      expect(legacyRows.all()).toEqual(afterOldWrite);
       expect(reopened.current(observation)?.label).toBeUndefined();
       expect(reopened.revision()).toBe(revision + 2);
       expect(ledger.all()).toEqual(ledgerBefore);
@@ -219,102 +201,79 @@ describe("usage authority", () => {
     expect(() => createUsageAuthority({ profileDir: root, profileId: "personal" })).toThrow("does not match the active profile");
   });
 
-  test("runs the subscription migration once when opening the composed authority", () => {
-    const migration = spyOn(subscriptionUsageMigration, "migrateSubscriptionUsageAuthority");
-    const root = mkdtempSync(join(tmpdir(), "usage-authority-single-migration-"));
+  function protocolRoot(): string {
+    const root = mkdtempSync(join(tmpdir(), "usage-authority-protocol-"));
     roots.push(root);
-    const store = createUsageAuthority({ profileDir: root, profileId: "default" });
-    store.dispose();
-    expect(migration).toHaveBeenCalledTimes(1);
-    migration.mockRestore();
-  });
+    return root;
+  }
 
-  test("migrates the established v2 file in place and preserves profile observations", () => {
-    const root = mkdtempSync(join(tmpdir(), "usage-authority-migration-"));
-    roots.push(root);
+  /** Writes a database that states `protocol`, with one observed account, in place of the one that `root` holds. */
+  function writeAuthority(root: string, protocol: number | string, { profileId = "default", revision = 7 } = {}): string {
     const file = subscriptionUsageAuthorityDbFile(root);
+    for (const suffix of ["", "-wal", "-shm"]) rmSync(file + suffix, { force: true });
     const db = new Database(file, { create: true });
-    db.exec("create table subscription_usage_authority (id integer primary key, protocol_version integer not null, profile_id text not null, revision integer not null); insert into subscription_usage_authority values (0, 2, 'default', 7); create table subscription_usage_snapshots (provider_id text, instance_id text, subject_digest text, primary key(provider_id, instance_id, subject_digest)); insert into subscription_usage_snapshots values ('p','i','s')");
+    db.exec("pragma journal_mode = wal; create table subscription_usage_authority (id integer primary key, protocol_version integer not null, profile_id text not null, revision integer not null); create table subscription_usage_snapshots (provider_id text, instance_id text, primary key(provider_id, instance_id)); create index snapshots_idx on subscription_usage_snapshots (instance_id); insert into subscription_usage_snapshots values ('p','i')");
+    db.query("insert into subscription_usage_authority values (0, ?, ?, ?)").run(protocol, profileId, revision);
     db.close();
-    const trackingStart = Date.parse("2025-03-04T05:06:07.000Z");
-    const store = createUsageAuthority({ profileDir: root, profileId: "default", now: () => trackingStart });
+    return file;
+  }
+
+  test.each(["default", "Work"])("sets a database of an older protocol, recorded under profile %s, aside with one warning that names it, and starts a new one", (recordedId) => {
+    const profileId = recordedId.toLowerCase();
+    const root = protocolRoot();
+    const file = writeAuthority(root, 5, { profileId: recordedId });
+    using warn = spyOn(Log.create({ service: "usage-authority" }), "warn").mockImplementation(() => {});
+
+    const store = createUsageAuthority({ profileDir: root, profileId });
+    expect(store.append(entry({ profileId }))).toEqual({ kind: "appended" });
     store.dispose();
-    const migrated = new Database(file);
-    expect(migrated.query<{ protocol_version: number; revision: number; tracking_start: string }, []>("select protocol_version, revision, tracking_start from subscription_usage_authority").get()).toEqual({ protocol_version: 7, revision: 7, tracking_start: "2025-03-04T05:06:07.000Z" });
-    expect(migrated.query<{ n: number }, []>("select count(*) as n from subscription_usage_snapshots").get()?.n).toBe(1);
-    expect(migrated.query<{ name: string }, []>("select name from sqlite_master where type = 'table' and name = 'usage_in_flight'").get()).toBeNull();
-    migrated.close();
-  });
-
-  test.each(["default", "Work"])("migrates the intermediate v3 ledger rows of profile %s and removes the dead in-flight table", (recordedId) => {
-    const root = mkdtempSync(join(tmpdir(), "usage-authority-v3-"));
-    roots.push(root);
-    const file = subscriptionUsageAuthorityDbFile(root);
-    const db = new Database(file, { create: true });
-    const priorEntry = entry({ profileId: recordedId });
-    const { currency: _currency, coverage: _coverage, ...v3Entry } = priorEntry;
-    db.exec(`create table subscription_usage_authority (id integer primary key, protocol_version integer not null, profile_id text not null, revision integer not null, tracking_start text not null); insert into subscription_usage_authority values (0, 3, '${recordedId}', 1, '2025-01-01T00:00:00.000Z'); create table usage_in_flight (attempt_id text primary key, owner text not null, lease_expires_at_ms integer not null)`);
-    db.exec(`create table usage_ledger (attempt_id text primary key, occurred_at_ms integer not null, profile_id text not null, classification text not null, input_tokens integer not null, output_tokens integer not null, cache_read_tokens integer not null, cache_write_tokens integer not null, reasoning_tokens integer not null, estimated_usd real, entry_json text not null)`);
-    db.query("insert into usage_ledger values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)").run(priorEntry.attemptId, Date.parse(priorEntry.occurredAt), priorEntry.profileId, priorEntry.classification, priorEntry.tokens.input, priorEntry.tokens.output, priorEntry.tokens.cacheRead, priorEntry.tokens.cacheWrite, priorEntry.tokens.reasoning, priorEntry.price.kind === "priced" ? priorEntry.price.estimatedUsd : null, JSON.stringify(v3Entry));
-    db.close();
-
-    const store = createUsageAuthority({ profileDir: root, profileId: recordedId.toLowerCase(), now: () => Date.parse("2025-01-20T00:00:00.000Z") });
-    expect(store.append(priorEntry)).toEqual({ kind: "duplicate" });
-    const incarnation = store.incarnation();
-    expect(incarnation).toMatch(/^[0-9a-f-]{36}$/);
-    expect(store.rangeEntries({ startMs: Date.parse("2025-01-01T00:00:00.000Z"), endMs: Date.parse("2025-02-01T00:00:00.000Z") }).groups).toEqual([expect.objectContaining({ attempts: 1, estimatedUsd: 0.25 })]);
-    store.dispose();
-
-    const migrated = new Database(file);
-    expect(migrated.query<{ protocol_version: number }, []>("select protocol_version from subscription_usage_authority").get()?.protocol_version).toBe(7);
-    expect(migrated.query<{ name: string }, []>("select name from sqlite_master where type = 'table' and name = 'usage_in_flight'").get()).toBeNull();
-    expect(JSON.parse(migrated.query<{ entry_json: string }, []>("select entry_json from usage_ledger").get()?.entry_json ?? "{}")).toMatchObject({ currency: "USD" });
-    migrated.close();
-    const reopened = createUsageAuthority({ profileDir: root, profileId: recordedId.toLowerCase() });
-    expect(reopened.incarnation()).toBe(incarnation);
+    const reopened = createUsageAuthority({ profileDir: root, profileId });
+    expect(reopened.append(entry({ profileId }))).toEqual({ kind: "duplicate" });
     reopened.dispose();
+
+    const asides = readdirSync(root).filter((name) => name.includes(".protocol-5.")).map((name) => join(root, name));
+    expect(asides).toHaveLength(1);
+    expect(warn.mock.calls).toEqual([["a usage database of an earlier release cannot be read, so it was set aside and a new one was started", { profileId, protocol: 5, file: asides[0] }]]);
+    const kept = new Database(asides[0]!);
+    expect(kept.query("select * from subscription_usage_authority").all()).toEqual([{ id: 0, protocol_version: 5, profile_id: recordedId, revision: 7 }]);
+    expect(kept.query("select * from subscription_usage_snapshots").all()).toEqual([{ provider_id: "p", instance_id: "i" }]);
+    kept.close();
+    const fresh = new Database(file);
+    expect(fresh.query("select count(*) rows from subscription_usage_snapshots").get()).toEqual({ rows: 0 });
+    fresh.close();
   });
 
-  test("migrates more than one page of v3 ledger rows", () => {
-    const root = mkdtempSync(join(tmpdir(), "usage-authority-v3-pages-"));
-    roots.push(root);
-    const file = subscriptionUsageAuthorityDbFile(root);
-    const db = new Database(file, { create: true });
-    db.exec("create table subscription_usage_authority (id integer primary key, protocol_version integer not null, profile_id text not null, revision integer not null, tracking_start text not null); insert into subscription_usage_authority values (0, 3, 'default', 1, '2025-01-01T00:00:00.000Z')");
-    db.exec("create table usage_ledger (attempt_id text primary key, occurred_at_ms integer not null, profile_id text not null, classification text not null, input_tokens integer not null, output_tokens integer not null, cache_read_tokens integer not null, cache_write_tokens integer not null, reasoning_tokens integer not null, estimated_usd real, entry_json text not null)");
-    const insert = db.query("insert into usage_ledger values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)");
-    for (let index = 0; index < 129; index++) {
-      const prior = entry({ attemptId: `00000000-0000-4000-8000-${index.toString().padStart(12, "0")}` });
-      const { currency: _currency, coverage: _coverage, ...v3Entry } = prior;
-      insert.run(prior.attemptId, Date.parse(prior.occurredAt), prior.profileId, prior.classification, prior.tokens.input, prior.tokens.output, prior.tokens.cacheRead, prior.tokens.cacheWrite, prior.tokens.reasoning, prior.price.kind === "priced" ? prior.price.estimatedUsd : null, JSON.stringify(v3Entry));
+  test("keeps the database that it set aside first when an earlier backup of the same protocol is restored", () => {
+    const root = protocolRoot();
+    using warn = spyOn(Log.create({ service: "usage-authority" }), "warn").mockImplementation(() => {});
+    for (const revision of [7, 3]) {
+      writeAuthority(root, 5, { revision });
+      createUsageAuthority({ profileDir: root, profileId: "default" }).dispose();
     }
-    db.close();
 
-    const store = createUsageAuthority({ profileDir: root, profileId: "default" });
-    store.dispose();
-    const migrated = new Database(file);
-    expect(migrated.query<{ count: number }, []>("select count(*) as count from usage_ledger where attribution_kind = 'candidate' and entry_json like '%\"currency\":\"USD\"%'").get()?.count).toBe(129);
-    migrated.close();
+    const revisions = warn.mock.calls.map(([, fields]) => {
+      const kept = new Database(String(fields?.file));
+      try {
+        return kept.query<{ revision: number }, []>("select revision from subscription_usage_authority").get()?.revision;
+      } finally {
+        kept.close();
+      }
+    });
+    expect(revisions).toEqual([7, 3]);
   });
 
-  test("rolls back the v3 ledger rebuild when a row is malformed", () => {
-    const root = mkdtempSync(join(tmpdir(), "usage-authority-v3-rollback-"));
-    roots.push(root);
-    const file = subscriptionUsageAuthorityDbFile(root);
-    const db = new Database(file, { create: true });
-    const prior = entry();
-    db.exec("create table subscription_usage_authority (id integer primary key, protocol_version integer not null, profile_id text not null, revision integer not null, tracking_start text not null); insert into subscription_usage_authority values (0, 3, 'default', 1, '2025-01-01T00:00:00.000Z')");
-    db.exec("create table usage_ledger (attempt_id text primary key, occurred_at_ms integer not null, profile_id text not null, classification text not null, input_tokens integer not null, output_tokens integer not null, cache_read_tokens integer not null, cache_write_tokens integer not null, reasoning_tokens integer not null, estimated_usd real, entry_json text not null)");
-    const { currency: _currency, coverage: _coverage, ...v3Entry } = prior;
-    db.query("insert into usage_ledger values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)").run(prior.attemptId, Date.parse(prior.occurredAt), prior.profileId, prior.classification, prior.tokens.input, prior.tokens.output, prior.tokens.cacheRead, prior.tokens.cacheWrite, prior.tokens.reasoning, 999, JSON.stringify(v3Entry));
-    db.close();
-
-    expect(() => createUsageAuthority({ profileDir: root, profileId: "default" })).toThrow("does not match its canonical entry");
-    const unchanged = new Database(file);
-    expect(unchanged.query<{ protocol_version: number }, []>("select protocol_version from subscription_usage_authority").get()?.protocol_version).toBe(3);
-    expect(unchanged.query<{ name: string }, []>("select name from pragma_table_info('usage_ledger') where name = 'attribution_kind'").get()).toBeNull();
-    expect(unchanged.query<{ estimated_usd: number }, []>("select estimated_usd from usage_ledger").get()?.estimated_usd).toBe(999);
-    unchanged.close();
+  test.each([
+    { name: "a newer protocol", protocol: 8, profileId: "default", reason: "protocol 8 is not one that this build reads" },
+    { name: "another profile", protocol: 5, profileId: "other", reason: "does not match the active profile" },
+    { name: "a protocol that is text", protocol: "invalid", profileId: "default", reason: "metadata is malformed" },
+    { name: "a fractional protocol between the accepted ones", protocol: 6.5, profileId: "default", reason: "metadata is malformed" },
+  ])("refuses a database of $name and leaves it as it was", ({ protocol, profileId, reason }) => {
+    const root = protocolRoot();
+    const file = writeAuthority(root, protocol, { profileId });
+    const before = readFileSync(file);
+    expect(() => createUsageAuthority({ profileDir: root, profileId: "default" })).toThrow(reason);
+    expect(readFileSync(file)).toEqual(before);
+    expect(readdirSync(root).filter((name) => name.includes("protocol-"))).toEqual([]);
   });
 
   const HOUR_MS = 3_600_000;
@@ -398,7 +357,7 @@ describe("usage authority", () => {
     }
   }
 
-  test("migrates a protocol 6 ledger without rewriting a row, to complete entries that a pre-upgrade checkpoint replays as duplicates", async () => {
+  test("migrates a protocol 6 ledger to complete entries without rewriting a row", async () => {
     const root = mkdtempSync(join(tmpdir(), "usage-authority-v6-"));
     roots.push(root);
     const file = subscriptionUsageAuthorityDbFile(root);
@@ -414,8 +373,6 @@ describe("usage authority", () => {
       const opened = new Database(file, { readonly: true });
       expect(storedRows(opened)).toEqual(before);
       opened.close();
-      // A settlement checkpoint written before the upgrade decodes to the same complete entry, so its replay is idempotent.
-      for (const prior of priors) expect(store.append(prior)).toEqual({ kind: "duplicate" });
       expect(store.append(unmeasured("00000000-0000-4000-8000-00000000000a", "2025-01-15T14:00:00.000Z"))).toEqual({ kind: "appended" });
       const range = { startMs: Date.parse("2025-01-01T00:00:00.000Z"), endMs: Date.parse("2025-02-01T00:00:00.000Z") };
       expect(store.rangeEntries(range).groups).toEqual([expect.objectContaining({ attempts: 2, unmeasuredAttempts: 1, partialAttempts: 0, cacheComplete: true, inputTokens: 20 })]);
@@ -434,7 +391,6 @@ describe("usage authority", () => {
     expect(migrated.query<{ protocol_version: number }, []>("select protocol_version from subscription_usage_authority").get()?.protocol_version).toBe(7);
     expect(migrated.query<{ coverage: string }, []>("select coverage from usage_ledger order by attempt_id").all().map(({ coverage }) => coverage)).toEqual(["complete", "complete", "unmeasured", "complete"]);
     expect(JSON.parse(migrated.query<{ entry_json: string }, []>("select entry_json from usage_ledger where attempt_id = '00000000-0000-4000-8000-00000000000b'").get()!.entry_json).tokens.cacheRead).toBeNull();
-    expect(migrated.query<{ name: string }, []>("select name from sqlite_master where name like 'usage_ledger_hourly_v1%'").all()).toEqual([]);
     expect(migrated.query<{ name: string }, []>("select name from sqlite_master where type = 'index' and tbl_name = 'usage_ledger' and name like 'usage_ledger_%_idx' order by name").all().map(({ name }) => name)).toEqual(["usage_ledger_quota_idx", "usage_ledger_range_idx"]);
     migrated.close();
   });

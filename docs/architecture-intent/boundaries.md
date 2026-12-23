@@ -24,7 +24,7 @@ Credentials, model preferences, saved provider catalogs, configuration keys, and
 
 ## ARCH-BOUNDARIES-006: Rebuildable caches convert first and never publish empty state
 
-A rebuildable cache converts a known previous shape in place before its first read. A cache that is unreadable and cheap to rebuild may be rebuilt, and the rebuild is recorded, but its owner never silently publishes empty state.
+A rebuildable cache converts a known previous shape in place before its first read. A cache that is unreadable and cheap to rebuild may be rebuilt, and the rebuild is recorded, but its owner never silently publishes empty state. A saved provider catalog of a version whose conversion was removed is such a cache: it counts as absent, and the next model listing writes it again.
 
 ## ARCH-BOUNDARIES-007: A workflow file is an external boundary
 

@@ -79,7 +79,7 @@ Flywheel runs the Claude engine through the Claude Agent SDK, so Anthropic's Com
 | No requests through plan credentials on the user's behalf. | Flywheel never sends a request with a Claude subscription credential. The engine sends each request under the login of the person who signed in. | `src/orchestration/modules/provider-claude-agent-sdk/engine/query-launcher.ts` (`pathToClaudeCodeExecutable`) |
 | No paying for, reselling, or intermediating usage. | Flywheel supplies no shared Claude account and has no billing of its own. Each request uses the account that the person signed in to, and Anthropic bills it under that account's agreement. A usage-only enterprise account uses its normal metered billing. | PI-MODEL-027, PI-MODEL-078 |
 
-Earlier releases had a Claude subscription provider that ran the sign-in itself. Flywheel no longer has it. When a person installs a release, a one-time conversion reads that provider's stored records, moves each account's settings to the engine route, and deletes the stored tokens. It never uses those tokens for a request. The person then signs in again through the engine. This is PI-MODEL-025, in `src/orchestration/modules/provider-claude-agent-sdk/login/profile-conversions.ts`.
+Before its first public Claude support, Flywheel had a Claude subscription provider that ran the sign-in itself. Flywheel no longer has it, and nothing reads the records that it stored.
 
 ### The engine's text in Flywheel's source
 

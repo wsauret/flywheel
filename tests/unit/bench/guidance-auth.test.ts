@@ -133,7 +133,7 @@ test("refuses missing and unsupported routes, empty profiles and invalid lifetim
 
 const selectedAccount = account("selected", 7200);
 const accessOnlyAccount = { ...selectedAccount, credential: { type: "oauth", access: selectedAccount.credential.access, expires: selectedAccount.credential.expires } };
-const benchmark = { profile: "benchmark", credentials: { chatgpt: [accessOnlyAccount] } };
+const benchmark = { profile: "benchmark", modelAccess: [], credentials: { chatgpt: [accessOnlyAccount] } };
 const twoGoAccounts = [
   goAccount,
   {
@@ -160,7 +160,7 @@ test.each([
   ["multiple subscription API key accounts", { ...benchmark, credentials: { opencode_go: twoGoAccounts } }, "opencode_go"],
   ["an additional provider beside subscription API key", { ...benchmark, credentials: { opencode_go: [goAccount], openai_api: apiKey("private-value") } }, "opencode_go"],
   ["an OAuth subscription API key account", { ...benchmark, credentials: { opencode_go: [accessOnlyAccount] } }, "opencode_go"],
-  ["multiple Claude logins", { profile: "benchmark", credentials: {}, externalLogins: { claude_agent_sdk: [{ access: "token-a" }, { access: "token-b" }] } }, "claude_agent_sdk"],
+  ["multiple Claude logins", { profile: "benchmark", modelAccess: [], credentials: {}, externalLogins: { claude_agent_sdk: [{ access: "token-a" }, { access: "token-b" }] } }, "claude_agent_sdk"],
 ])("refuses a worker snapshot with %s and does not disclose its contents", (_label, snapshot, provider) => {
   expect(() => validateGuidanceSnapshot(JSON.stringify(snapshot), provider)).toThrow(snapshotRefusal);
 });

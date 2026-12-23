@@ -1,13 +1,13 @@
 import { afterAll, afterEach, expect, spyOn, test } from "bun:test";
 import { DebugLog } from "../../../../../../src/infra/diagnostics/debug-log.js";
-import { admitCurrentModelsDocument } from "../../../../../../src/infra/providers/llm/models/models-document.js";
+import { admitModelsDocument } from "../../../../../../src/infra/providers/llm/models/models-document.js";
 import { runModelsDocumentJob, type ModelsDocumentAnswer } from "../../../../../../src/infra/providers/llm/models/models-document-job.js";
 import { combinedModelsDevJson } from "../../../../../helpers/model-catalog-fixtures.js";
 
 const originalWorker = globalThis.Worker;
 const workers: ControlledWorker[] = [];
 const bytes = new TextEncoder().encode(combinedModelsDevJson());
-const admitted = admitCurrentModelsDocument(bytes);
+const admitted = admitModelsDocument(bytes);
 const allocated = spyOn(DebugLog, "record");
 
 afterAll(() => allocated.mockRestore());

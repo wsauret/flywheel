@@ -29,7 +29,7 @@ const unusedFetch: NonNullable<AccessProviderDefinition["dynamicCatalog"]>["fetc
 
 function seedCredential(authDir: string): void {
   writeFileSync(join(authDir, "auth.json"), JSON.stringify({
-    delayed: { lineageId: LINEAGE, credential: { type: "api_key", key: "test-key" } },
+    delayed: { type: "api_key", key: "test-key", lineageId: LINEAGE },
   }));
 }
 

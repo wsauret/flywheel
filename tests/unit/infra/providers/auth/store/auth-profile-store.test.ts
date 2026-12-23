@@ -9,8 +9,6 @@ import { authDir } from "../../../../../../src/infra/platform/files/paths.js";
 import { temporaryDirectories } from "../../../../../helpers/directories.js";
 import { HOLDS_DIRECTORY_VALUES } from "../../../../../helpers/held-directory-values.js";
 
-const LEGACY_FILES = ["auth.json"] as const;
-const RETIRED_FILES = ["openai-models.json", "copilot-models.json"] as const;
 const temporaryDirectory = temporaryDirectories();
 describe("AuthProfileStore", () => {
   test.each([
@@ -202,95 +200,6 @@ describe("AuthProfileStore", () => {
       sync.mockRestore();
     }
     expect(JSON.parse(readFileSync(metadataPath, "utf8"))).toEqual({ displayName: "Committed Name" });
-  });
-
-  test("moves legacy auth into default and retires unattributed model catalogs", async () => {
-    const root = temporaryDirectory("auth-profile-store-");
-    const auth = join(root, "auth");
-    mkdirSync(auth, { recursive: true });
-    writeFileSync(join(auth, "auth.json"), Buffer.from([0, 0, 255]));
-    for (const name of RETIRED_FILES) writeFileSync(join(auth, name), "retired");
-    writeFileSync(join(auth, "mcp-credentials.json"), "mcp");
-
-    const profile = await new AuthProfileStore(root).open("default");
-    expect(profile).toBeDefined();
-    profile?.close();
-    expect(readFileSync(join(auth, "profiles", "default", "auth.json"))).toEqual(Buffer.from([0, 0, 255]));
-    expect(existsSync(join(auth, "auth.json"))).toBe(false);
-    for (const name of RETIRED_FILES) {
-      expect(existsSync(join(auth, name))).toBe(false);
-      expect(existsSync(join(auth, "profiles", "default", name))).toBe(false);
-    }
-    expect(readFileSync(join(auth, "mcp-credentials.json"), "utf8")).toBe("mcp");
-    expect(existsSync(join(auth, ".profile-operation.json"))).toBe(false);
-  });
-
-  test("rolls auth migration forward and retires model catalogs after interruption", async () => {
-    for (const failAt of LEGACY_FILES.flatMap((file) => [`before:${file}`, `after:${file}`] as const)) {
-      const root = temporaryDirectory("auth-profile-store-");
-      const auth = join(root, "auth");
-      mkdirSync(auth, { recursive: true });
-      writeFileSync(join(auth, "auth.json"), Buffer.from([0, 0, 255]));
-      for (const name of RETIRED_FILES) writeFileSync(join(auth, name), "retired");
-      let failed = false;
-      const interrupted = new AuthProfileStore(root, {
-        migrationFault: (stage) => {
-          if (!failed && stage === failAt) {
-            failed = true;
-            throw new Error(`injected ${stage}`);
-          }
-        },
-      });
-
-      await expect(interrupted.open("default")).rejects.toThrow(`injected ${failAt}`);
-      const recovered = await new AuthProfileStore(root).open("default");
-      recovered?.close();
-      expect(readFileSync(join(auth, "profiles", "default", "auth.json"))).toEqual(Buffer.from([0, 0, 255]));
-      expect(existsSync(join(auth, "auth.json"))).toBe(false);
-      for (const name of RETIRED_FILES) {
-        expect(existsSync(join(auth, name))).toBe(false);
-        expect(existsSync(join(auth, "profiles", "default", name))).toBe(false);
-      }
-      expect(existsSync(join(auth, ".profile-operation.json"))).toBe(false);
-    }
-  });
-
-  test("refuses an unrecognized legacy and profile conflict", async () => {
-    const root = temporaryDirectory("auth-profile-store-");
-    const auth = join(root, "auth");
-    mkdirSync(join(auth, "profiles", "default"), { recursive: true });
-    writeFileSync(join(auth, "auth.json"), "source");
-    writeFileSync(join(auth, "profiles", "default", "auth.json"), "destination");
-
-    await expect(new AuthProfileStore(root).open("default")).rejects.toThrow("unrecognized legacy profile migration conflict");
-    expect(readFileSync(join(auth, "auth.json"), "utf8")).toBe("source");
-    expect(readFileSync(join(auth, "profiles", "default", "auth.json"), "utf8")).toBe("destination");
-  });
-
-  test("recognized recovery removes a duplicate source only when its bytes equal the destination", async () => {
-    for (const [source, destination, succeeds] of [["same", "same", true], ["source", "destination", false]] as const) {
-      const root = temporaryDirectory("auth-profile-store-");
-      const auth = join(root, "auth");
-      mkdirSync(join(auth, "profiles", "default"), { recursive: true });
-      writeFileSync(join(auth, "auth.json"), source);
-      writeFileSync(join(auth, "profiles", "default", "auth.json"), destination);
-      writeFileSync(join(auth, ".profile-operation.json"), JSON.stringify({
-        kind: "legacy-profile-migration",
-        operationId: "legacy-to-default-v1",
-        from: "account-root",
-        to: "default",
-      }));
-
-      const access = new AuthProfileStore(root).open("default");
-      if (succeeds) {
-        (await access)?.close();
-        expect(existsSync(join(auth, "auth.json"))).toBe(false);
-      } else {
-        await expect(access).rejects.toThrow("legacy profile migration conflict");
-        expect(readFileSync(join(auth, "auth.json"), "utf8")).toBe(source);
-      }
-      expect(readFileSync(join(auth, "profiles", "default", "auth.json"), "utf8")).toBe(destination);
-    }
   });
 
   test("watches catalog metadata but ignores internal profile-lock notifications", async () => {

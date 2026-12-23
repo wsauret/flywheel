@@ -1,13 +1,11 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   createSubscriptionUsageStore,
   type SubscriptionUsageAccount,
 } from "../../../src/infra/providers/llm/usage/subscription-usage-store.js";
-import { Database } from "bun:sqlite";
-import { subscriptionUsageAuthorityDbFile } from "../../../src/infra/platform/files/paths.js";
 import type { SubscriptionUsageOutcome, SubscriptionUsageReport } from "../../../src/infra/providers/llm/usage/subscription-usage.js";
 
 const roots: string[] = [];
@@ -30,100 +28,7 @@ function success(observedAtMs: number, remaining: number): Extract<SubscriptionU
   return { kind: "success", report };
 }
 
-async function awaitChildren(children: Bun.Subprocess<"pipe", "pipe", "pipe">[]): Promise<Array<{ exitCode: number; stdout: string; stderr: string }>> {
-  const timeout = Bun.sleep(2_000).then(() => "timeout" as const);
-  const completed = Promise.all(children.map(async (child) => ({
-    exitCode: await child.exited,
-    stdout: await new Response(child.stdout).text(),
-    stderr: await new Response(child.stderr).text(),
-  })));
-  const result = await Promise.race([completed, timeout]);
-  if (result === "timeout") {
-    for (const child of children) child.kill(9);
-    await Promise.all(children.map((child) => child.exited));
-    throw new Error("subscription usage schema evolution children timed out");
-  }
-  return result;
-}
-
 describe("profile-local subscription usage coordination", () => {
-  test("serializes concurrent additive evolution of one old-shape v2 authority", async () => {
-    const root = mkdtempSync(join(tmpdir(), "subscription-usage-evolution-"));
-    roots.push(root);
-    const now = 1_700_000_000_000;
-    const seeded = createSubscriptionUsageStore({ profileDir: root, now: () => now });
-    seeded.record(success(now, 20).report, [90]);
-    seeded.record(success(now + 1, 10).report, [90]);
-    seeded.dispose();
-
-    const authorityFile = subscriptionUsageAuthorityDbFile(root);
-    const blocker = new Database(authorityFile);
-    blocker.exec("alter table subscription_usage_snapshots drop column spend_sources_json; alter table subscription_usage_history drop column spend_sources_json; alter table subscription_usage_alerts drop column project_root; alter table subscription_usage_alerts drop column account_label; alter table subscription_usage_alerts drop column metric_label; alter table subscription_usage_alerts drop column distinct_window; alter table subscription_usage_alerts drop column reset_at; begin immediate");
-
-    const storeUrl = new URL("../../../src/infra/providers/llm/usage/subscription-usage-store.ts", import.meta.url).href;
-    const childScript = `
-      const { createSubscriptionUsageStore } = await import(process.env.STORE_URL);
-      await Bun.write(process.env.READY_FILE, "ready");
-      await Bun.stdin.text();
-      const store = createSubscriptionUsageStore({ profileDir: process.env.PROFILE_DIR });
-      const current = store.current({ providerId: "github_copilot", instanceId: "account-a", identity: "example-user" });
-      store.dispose();
-      console.log(JSON.stringify({ opened: true, remaining: current?.metrics[0]?.remaining?.value, spendSources: current?.spendSources }));
-    `;
-    const children = Array.from({ length: 2 }, (_, index) => Bun.spawn({
-      cmd: [process.execPath, "--conditions=browser", "-e", childScript],
-      env: { ...process.env, PROFILE_DIR: root, READY_FILE: join(root, `child-${index}.ready`), STORE_URL: storeUrl },
-      stdin: "pipe",
-      stdout: "pipe",
-      stderr: "pipe",
-      windowsHide: true,
-    }));
-    const readinessDeadline = Date.now() + 1_000;
-    while (![0, 1].every((index) => existsSync(join(root, `child-${index}.ready`)))) {
-      if (Date.now() >= readinessDeadline) {
-        for (const child of children) child.kill(9);
-        await Promise.all(children.map((child) => child.exited));
-        throw new Error("subscription usage schema evolution children did not become ready");
-      }
-      await Bun.sleep(5);
-    }
-    for (const child of children) child.stdin.end();
-    await Bun.sleep(50);
-    blocker.exec("commit");
-    blocker.close();
-
-    const results = await awaitChildren(children);
-    expect(results.map(({ exitCode }) => exitCode)).toEqual([0, 0]);
-    for (const result of results) {
-      expect(result.stderr).toBe("");
-      expect(JSON.parse(result.stdout)).toEqual({ opened: true, remaining: 10, spendSources: [] });
-    }
-
-    const source = new Database(authorityFile);
-    for (const [table, column] of [
-      ["subscription_usage_snapshots", "spend_sources_json"],
-      ["subscription_usage_history", "spend_sources_json"],
-      ["subscription_usage_alerts", "project_root"],
-      ["subscription_usage_alerts", "account_label"],
-      ["subscription_usage_alerts", "metric_label"],
-      ["subscription_usage_alerts", "distinct_window"],
-      ["subscription_usage_alerts", "reset_at"],
-    ] as const) {
-      const columns = source.query<{ name: string }, []>(`pragma table_info(${table})`).all();
-      expect(columns.filter(({ name }) => name === column)).toHaveLength(1);
-    }
-    expect(source.query<{ spend_sources_json: string }, []>("select spend_sources_json from subscription_usage_snapshots").get()?.spend_sources_json).toBe("[]");
-    expect(source.query<{ spend_sources_json: string }, []>("select spend_sources_json from subscription_usage_history").get()?.spend_sources_json).toBe("[]");
-    expect(source.query<{ project_root: string | null }, []>("select project_root from subscription_usage_alerts").get()?.project_root).toBeNull();
-    expect(source.query<{ account_label: string | null; metric_label: string | null; distinct_window: number | null; reset_at: number | null }, []>("select account_label, metric_label, distinct_window, reset_at from subscription_usage_alerts").get()).toEqual({ account_label: null, metric_label: null, distinct_window: null, reset_at: null });
-    source.close();
-    expect(existsSync(join(root, "subscription-usage-authority-v3.sqlite"))).toBe(false);
-
-    const reopened = createSubscriptionUsageStore({ profileDir: root });
-    expect(reopened.current(account)?.metrics[0]?.remaining?.value).toBe(10);
-    reopened.dispose();
-  });
-
   test("joins same-process refreshes and performs one provider read", async () => {
     const root = mkdtempSync(join(tmpdir(), "subscription-usage-join-"));
     roots.push(root);

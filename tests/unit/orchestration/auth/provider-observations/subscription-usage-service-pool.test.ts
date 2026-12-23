@@ -15,6 +15,7 @@ function fakeService(profile: SubscriptionUsageProfile, closed: string[]): Subsc
     snapshot: () => undefined,
     currentAccounts: () => [],
     store: () => undefined,
+    requireStore: () => { throw new Error("usage authority is unavailable") },
     metric: () => ({ kind: "unknown" }),
     refresh: async () => undefined,
     replaceThresholds: async (next) => { thresholds = next; return undefined },

@@ -330,7 +330,7 @@ test("preserves contributor-only relationships through fresh, fallback, and save
   const access = await new AuthProfileStore(root).create("default");
   const authDir = access.authDirectory;
   const account = { kind: "singleton", providerId: "delayed" } as const;
-  writeFileSync(join(authDir, "auth.json"), JSON.stringify({ delayed: { lineageId: LINEAGE, credential: { type: "api_key", key: "key" } } }));
+  writeFileSync(join(authDir, "auth.json"), JSON.stringify({ delayed: { type: "api_key", key: "key", lineageId: LINEAGE } }));
   expect(await writeProviderModelCatalog(catalogProfile(access, [provider(unusedFetch)]), { account, lineage: LINEAGE }, [{
     modelId: "stale",
     offerings: [{ wireModelId: "provider/gpt-contributor", metadata: null, dataUse: "standard" }],

@@ -6,7 +6,7 @@ import { acquireLockIn, releaseLockIn } from "../../../process/locks/ownership-f
 import type { ContainedDirectory } from "../../../platform/files/descriptor-directory/descriptor-directory-contract.js";
 import { openContainedDirectory, openExistingContainedDirectory } from "../../../platform/files/descriptor-directory.js";
 import { lockedJsonRevision } from "./locked-json-store.js";
-import { AUTH_STORE_FILE } from "./auth-store-types.js";
+import { AUTH_STORE_FILE, MAX_AUTH_STORE_BYTES } from "./auth-store-types.js";
 import { AUTH_PROFILE_RETIREMENTS_FILE, readAuthProfileRetirements, retireAuthProfile, type AuthProfileRetirements } from "./auth-profile-retirements.js";
 import { ensurePrivateRootDirectory } from "../../../platform/files/private-path.js";
 import { authProfileDirectories, isAuthProfileDisplayName, requireAuthProfileDisplayName, requireAuthProfileId } from "../../../platform/files/paths.js";
@@ -17,23 +17,14 @@ const PROFILES_DIRECTORY = "profiles";
 const PROFILE_LOCKS_DIRECTORY = "profile-locks";
 const LOCK_FILE = ".profiles.lock";
 const STICKY_FILE = ".active-profile";
-const MANIFEST_FILE = ".profile-operation.json";
 const PROFILE_FILE = "profile.json";
 const MAX_MARKER_BYTES = 1024;
-const MAX_MANIFEST_BYTES = 16 * 1024;
 const MAX_PROFILE_BYTES = 16 * 1024;
-const LEGACY_PROFILE_FILES = [AUTH_STORE_FILE] as const;
-const LEGACY_MIGRATION_MANIFEST = { kind: "legacy-profile-migration", operationId: "legacy-to-default-v1", from: "account-root", to: "default" } as const;
-const RETIRED_PROFILE_FILES = ["openai-models.json", "copilot-models.json"] as const;
 const DEFAULT_PROFILE = "default";
-const MAX_LEGACY_FILE_BYTES = 16 * 1024 * 1024;
 const AUTHORITY_WATCH_DEBOUNCE_MS = 25;
 const AUTHORITY_WATCH_REVALIDATE_MS = 250;
 /** What a catalog inspection reads: the markers, the profile listing, and each listed profile's metadata. */
 const CATALOG_INSPECTION = heldDirectoryDerivation<AuthProfileInspection>([STICKY_FILE, AUTH_PROFILE_RETIREMENTS_FILE, PROFILES_DIRECTORY], { listed: listedProfileMetadata });
-
-type LegacyProfileFile = typeof LEGACY_PROFILE_FILES[number];
-type MigrationFaultStage = `before:${LegacyProfileFile}` | `after:${LegacyProfileFile}`;
 
 export interface AuthProfileDescriptor {
   readonly id: string;
@@ -50,11 +41,6 @@ export interface AuthProfileInspection {
 export function findLogicalAuthProfile(profiles: readonly AuthProfileDescriptor[], retirements: AuthProfileRetirements, id: string): AuthProfileDescriptor | undefined {
   return profiles.find((profile) => profile.id === id)
     ?? (id === DEFAULT_PROFILE && retirements[id] === undefined ? { id, displayName: "Default" } : undefined);
-}
-
-export interface AuthProfileStoreOptions {
-  /** Test seam for simulating process failure around durable migration moves. */
-  readonly migrationFault?: (stage: MigrationFaultStage) => void;
 }
 
 export interface ActiveProfileWatcherOptions {
@@ -163,12 +149,10 @@ export class AuthProfileStore {
   readonly #userDataRoot: string;
   /** The directory whose files `inspect` derives from. */
   readonly #catalogPath: string;
-  readonly #migrationFault: ((stage: MigrationFaultStage) => void) | undefined;
 
-  constructor(userDataRoot: string, options: AuthProfileStoreOptions = {}) {
+  constructor(userDataRoot: string) {
     this.#userDataRoot = userDataRoot;
     this.#catalogPath = resolve(userDataRoot, AUTH_DIRECTORY);
-    this.#migrationFault = options.migrationFault;
   }
 
   /** Observe catalog metadata publications, including creation of a missing auth directory.
@@ -240,7 +224,7 @@ export class AuthProfileStore {
     const access = openExistingAuthProfileDirectory(profileDirectory);
     const revision = (): string => {
       try {
-        return lockedJsonRevision(access.readFile(AUTH_STORE_FILE, MAX_LEGACY_FILE_BYTES));
+        return lockedJsonRevision(access.readFile(AUTH_STORE_FILE, MAX_AUTH_STORE_BYTES));
       } catch {
         return "unreadable";
       }
@@ -271,7 +255,6 @@ export class AuthProfileStore {
       const hold = await acquireLockIn(auth, LOCK_FILE);
       try {
         readAuthProfileRetirements(auth);
-        await this.#migrateLegacyFiles(auth);
         return await use(this.#operation(auth));
       } finally {
         releaseLockIn(auth, hold);
@@ -285,16 +268,13 @@ export class AuthProfileStore {
     const auth = this.#openAuth(false);
     if (auth === undefined) return [];
     try {
-      return await this.#withLock(auth, async () => {
-        await this.#migrateLegacyFiles(auth);
-        return this.#list(auth);
-      });
+      return await this.#withLock(auth, () => this.#list(auth));
     } finally {
       auth.close();
     }
   }
 
-  /** Read profile selection data without creating, locking, migrating, or changing permissions.
+  /** Read profile selection data without creating, locking, or changing permissions.
    *  Every session change inspects, so the result is held while a catalog watch confirms the auth directory. */
   inspect(): AuthProfileInspection {
     return CATALOG_INSPECTION.read(this.#catalogPath, () => this.#inspectNow());
@@ -368,62 +348,6 @@ export class AuthProfileStore {
             profile.close();
           }
         }).sort((left, right) => left.id.localeCompare(right.id));
-    } finally {
-      profiles.close();
-    }
-  }
-
-  async #migrateLegacyFiles(auth: ContainedDirectory): Promise<void> {
-    const manifestBytes = auth.readFile(MANIFEST_FILE, MAX_MANIFEST_BYTES);
-    const recovering = manifestBytes === undefined ? false : decodeLegacyManifest(manifestBytes);
-    const sources = LEGACY_PROFILE_FILES.filter((name) => auth.hasEntry(name));
-    const retiredAtRoot = RETIRED_PROFILE_FILES.some((name) => auth.hasEntry(name));
-    const profiles = auth.openChild(PROFILES_DIRECTORY, { privateDirectories: true });
-    try {
-      const existingDefault = profiles.openExistingChild(DEFAULT_PROFILE);
-      const retiredInProfile = existingDefault === undefined ? false : RETIRED_PROFILE_FILES.some((name) => existingDefault.hasEntry(name));
-      existingDefault?.close();
-      if (sources.length === 0 && !recovering && !retiredAtRoot && !retiredInProfile) return;
-
-      const defaultProfile = profiles.openChild(DEFAULT_PROFILE, { privateDirectories: true });
-      const locks = this.#profileLocks(auth);
-      const hold = await acquireLockIn(locks, profileLockName(DEFAULT_PROFILE));
-      try {
-        for (const name of RETIRED_PROFILE_FILES) {
-          auth.removeFile(name);
-          defaultProfile.removeFile(name);
-        }
-        if (!recovering && sources.some((name) => defaultProfile.hasEntry(name))) throw new Error("unrecognized legacy profile migration conflict");
-        if (sources.length === 0) {
-          auth.removeFile(MANIFEST_FILE);
-          return;
-        }
-        if (!recovering) {
-          const failure = auth.writeFile(MANIFEST_FILE, JSON.stringify(LEGACY_MIGRATION_MANIFEST));
-          if (failure !== undefined) throw failure;
-        }
-        for (const name of LEGACY_PROFILE_FILES) {
-          const source = auth.readFile(name, MAX_LEGACY_FILE_BYTES);
-          if (source === undefined) continue;
-          const destination = defaultProfile.readFile(name, MAX_LEGACY_FILE_BYTES);
-          if (destination !== undefined) {
-            if (!source.equals(destination)) throw new Error(`legacy profile migration conflict: ${name}`);
-            auth.removeFile(name);
-            continue;
-          }
-          this.#migrationFault?.(`before:${name}`);
-          auth.renameInto(name, defaultProfile, name);
-          this.#migrationFault?.(`after:${name}`);
-        }
-        auth.removeFile(MANIFEST_FILE);
-      } finally {
-        // The writes since the lock run without a yield, so one note after them is before any reader.
-        noteDirectoryChange(this.#catalogPath);
-        noteDirectoryChange(resolve(this.#catalogPath, PROFILES_DIRECTORY, DEFAULT_PROFILE));
-        releaseLockIn(locks, hold);
-        locks.close();
-        defaultProfile.close();
-      }
     } finally {
       profiles.close();
     }
@@ -667,17 +591,4 @@ function readProfileDescriptor(profile: ContainedDirectory, id: string, director
 function writeProfileMetadata(profile: ContainedDirectory, displayName: string): void {
   const failure = profile.writeFile(PROFILE_FILE, JSON.stringify({ displayName }));
   if (failure !== undefined) throw failure;
-}
-
-function decodeLegacyManifest(bytes: Buffer): true {
-  let value: unknown;
-  try {
-    value = JSON.parse(bytes.toString("utf8"));
-  } catch {
-    throw new Error("auth profile operation manifest is malformed");
-  }
-  if (typeof value !== "object" || value === null || Object.keys(value).length !== 4 || !("kind" in value) || !("operationId" in value) || !("from" in value) || !("to" in value) || value.kind !== LEGACY_MIGRATION_MANIFEST.kind || value.operationId !== LEGACY_MIGRATION_MANIFEST.operationId || value.from !== LEGACY_MIGRATION_MANIFEST.from || value.to !== LEGACY_MIGRATION_MANIFEST.to) {
-    throw new Error("auth profile operation manifest is malformed");
-  }
-  return true;
 }

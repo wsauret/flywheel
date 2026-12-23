@@ -1,6 +1,8 @@
 export const USAGE_AUTHORITY_PROTOCOL_VERSION = 7;
+/** The oldest protocol that this build brings to the current one. A database of an older protocol is set aside. */
+export const OLDEST_USAGE_AUTHORITY_PROTOCOL_VERSION = 6;
 
-/** The ledger columns that every protocol since 4 has. One row per settled attempt; the coverage columns below
+/** The ledger columns that every accepted protocol has. One row per settled attempt; the coverage columns below
  *  complete it. A measured attempt has its tokens and price availability; an unmeasured attempt has zero tokens and
  *  no price, and its coverage says the zeros are not a measurement. */
 export const CREATE_USAGE_LEDGER = `
@@ -65,8 +67,6 @@ export function ledgerRowFlags(row: string) {
  *  `cache_read_unreported_attempts` the measured ones whose provider did not
  *  report cache reads. */
 export const USAGE_LEDGER_HOURLY = "usage_ledger_hourly_v2";
-/** The summary names that earlier protocols kept, which a migration drops. */
-export const RETIRED_USAGE_LEDGER_HOURLY = ["usage_ledger_hourly_v1"] as const;
 export const CREATE_USAGE_LEDGER_HOURLY = `
   create table ${USAGE_LEDGER_HOURLY} (
     profile_id text not null, hour_start_ms integer not null, attribution_kind text not null, provider_id text not null, instance_id text not null,

@@ -1,5 +1,6 @@
-import { afterEach, describe, expect, test } from "bun:test"
+import { afterEach, describe, expect, spyOn, test } from "bun:test"
 import { Redacted } from "effect"
+import { Log } from "../../../../../src/infra/diagnostics/log.js"
 import type { SubscriptionUsageReader, SubscriptionUsageResetConsumer } from "../../../../../src/infra/providers/llm/usage/subscription-usage.js"
 import { createSubscriptionUsageStore } from "../../../../../src/infra/providers/llm/usage/subscription-usage-store.js"
 import { createUsageAuthority } from "../../../../../src/infra/providers/llm/usage/usage-authority.js"
@@ -152,6 +153,41 @@ describe("subscription usage service lifecycle", () => {
     expect(reads).toEqual(new Map([["first", 1], ["second", 2]]))
     expect(second?.accounts.map(({ kind }) => kind)).toEqual(["supported", "stale"])
     await service.settled()
+  })
+
+  test.each([
+    { name: "one account", definitions: [definition("chatgpt")] },
+    { name: "no account", definitions: [] },
+  ])("a usage database that does not open fails only the work that needs it, and the next check opens it again: $name", async ({ definitions }) => {
+    const directory = profile("refused-database")
+    writeAccounts(directory, definitions)
+    using warn = spyOn(Log.create({ service: "subscription-usage-service" }), "warn").mockImplementation(() => {})
+    let locked = true
+    const service = createSubscriptionUsageService({
+      profile: () => ({ id: "default", directory }),
+      registry: () => registry(definitions, new Map(definitions.map(({ id }) => [id, async () => ({ kind: "success" as const, report: report(id, 10_000) })]))),
+      thresholds: () => [],
+      now: () => 10_000,
+      openStore: ({ id, directory: profileDir }) => {
+        if (locked) throw new Error("database is locked")
+        return createUsageAuthority({ profileDir, profileId: id })
+      },
+    })
+    try {
+      expect(service.store()).toBeUndefined()
+      const refused = await service.check({ forceRefresh: true })
+      expect(refused?.accounts.map((state) => "message" in state ? state.message : state.kind)).toEqual(definitions.map(() => "subscription usage store is unavailable: database is locked"))
+      expect(() => service.requireStore()).toThrow("database is locked")
+      expect(warn.mock.calls).toEqual([["the usage database of an auth profile did not open, so requests of that profile fail until it opens", { profileId: "default", error: "database is locked" }]])
+
+      locked = false
+      const recovered = await service.check()
+      expect(service.store()).toBeDefined()
+      expect(recovered?.accounts.map(({ kind }) => kind)).toEqual(definitions.map(() => "supported"))
+    } finally {
+      service.closeAdmission()
+      await service.settled()
+    }
   })
 
   test("does not treat a fresh competing snapshot as generation proof", async () => {

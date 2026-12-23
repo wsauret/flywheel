@@ -87,9 +87,7 @@ export interface AuthRuntimeOptions {
   /** The store's post-commit broadcast. */
   readonly onStored: (listener: (events: readonly StoredFact[]) => void) => () => void
   readonly availability: Pick<DefinitionAvailabilityOwner, "snapshot">
-  /** The notify seam (ARCH-STRUCTURE-034), contained: a failure is logged by the seam's owner. */
-  readonly notify: (episode: NotificationEpisodeInput) => void
-  /** The same seam with its settlement: it rejects when a delivery is refused,
+  /** The notify seam (ARCH-STRUCTURE-034) with its settlement: it rejects when a delivery is refused,
    *  fails, or gets no answer, so auth attention is sent again until it lands. */
   readonly settledNotify: (episode: NotificationEpisodeInput) => Promise<void>
   readonly chatDefault: RuntimeChatDefault
@@ -271,7 +269,7 @@ export async function createAuthRuntime(options: AuthRuntimeOptions): Promise<Au
     // which this run neither reads nor normalizes.
     ...(snapshot ? connectionEligibilitySources(snapshot.connection, initialProfile.directory, options.moduleSelection, getSharedModelsClient(options.userDataRoot)) : {
       normalizeProfile: async (profile: { readonly id: string; readonly directory: string }) => {
-        const result = await normalizeAuthProfile(profile.directory, installedCredentialSlotClassifier(), installedCredentialProviderIds(), installedAccessProviderDefinitions(), (occurrence) => { options.notify({ type: "raise", profileId: profile.id, occurrence }) })
+        const result = await normalizeAuthProfile(profile.directory, installedCredentialSlotClassifier(), installedCredentialProviderIds(), installedAccessProviderDefinitions())
         if (result === "read-only") authConditions.observeNormalizationRefusal(profile.directory)
         return result
       },
@@ -307,16 +305,17 @@ export async function createAuthRuntime(options: AuthRuntimeOptions): Promise<Au
   }
   const acquireUsageSettlementAuthority = async (profile: { readonly profileDir: string; readonly profileId: string }) => {
     const lease = await subscriptionUsagePool.acquireSettlement({ id: profile.profileId, directory: profile.profileDir })
-    const authority = lease.service.store()
-    if (!authority) {
+    try {
+      const authority = lease.service.requireStore()
+      return {
+        profileId: authority.profileId,
+        authorityIncarnation: authority.incarnation(),
+        append: authority.append,
+        release: lease.release,
+      }
+    } catch (error) {
       await lease.release()
-      throw new Error(`usage authority is unavailable for profile ${profile.profileId}`)
-    }
-    return {
-      profileId: authority.profileId,
-      authorityIncarnation: authority.incarnation(),
-      append: authority.append,
-      release: lease.release,
+      throw error
     }
   }
   const refreshConsentView = async (profileId: string, profileDirectory: string, refreshEvidence = false): Promise<SubscriptionSpendConsentView> => {

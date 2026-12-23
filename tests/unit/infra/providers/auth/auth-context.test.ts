@@ -102,7 +102,7 @@ describe("resolveAuthContext", () => {
   it("carries provider-scoped malformed evidence without credential values", async () => {
     fs.writeFileSync(`${authDir}/auth.json`, JSON.stringify({
       anthropic_api: { type: "api_key" },
-      openai_api: { lineageId: crypto.randomUUID(), credential: { type: "api_key", key: "healthy-key" } },
+      openai_api: { type: "api_key", key: "healthy-key", lineageId: crypto.randomUUID() },
     }));
     const auth = await resolveAuthContext({
       authDir,

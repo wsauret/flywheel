@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { createModelsClient, customProviderModelInfo } from "../../../../../../src/infra/providers/llm/models/models.js";
 import { admitModelsDocument } from "../../../../../../src/infra/providers/llm/models/models-document.js";
 import { installCustomProviders } from "../../../../../helpers/custom-providers.js";
-import { combinedModelsDevDocument, modelsDevDocument, type MutableModelsDevProviders } from "../../../../../helpers/model-catalog-fixtures.js";
+import { combinedModelsDevDocument, combinedModelsDevProviders, modelsDevDocument, type MutableModelsDevProviders } from "../../../../../helpers/model-catalog-fixtures.js";
 
 const originalFetch = globalThis.fetch;
 let directory: string;
@@ -16,9 +16,10 @@ afterEach(() => {
   rmSync(directory, { recursive: true, force: true });
 });
 
-function legacyClient(sourceDocument: MutableModelsDevProviders) {
+/** A client that reads the providers of `sourceDocument` from its archive. */
+function archivedClient(sourceDocument: MutableModelsDevProviders) {
   const snapshot = join(directory, "models.json");
-  writeFileSync(snapshot, JSON.stringify(sourceDocument));
+  writeFileSync(snapshot, JSON.stringify(combinedModelsDevProviders(sourceDocument)));
   return createModelsClient(snapshot);
 }
 
@@ -28,7 +29,7 @@ test("relaxed collisions retain catalog order and do not replace later exact mat
     "claude-3.5-sonnet": { id: "claude-3.5-sonnet", cost: { input: 2, output: 10 } },
     "claude-3-5-sonnet": { id: "claude-3-5-sonnet", cost: { input: 9, output: 45 } },
   } };
-  const client = legacyClient(document);
+  const client = archivedClient(document);
 
   const rows = client.getProviderCatalog(["anthropic"], 10);
   expect(rows.find(({ wireModelId }) => wireModelId === "claude-3.5-sonnet")?.metadata.cost.input).toBe(2);
@@ -53,7 +54,7 @@ test("document admission retains consumed metadata and discards unrelated upstre
       },
     },
   };
-  expect(admitModelsDocument(JSON.stringify(document)).document.anthropic).toEqual({
+  expect(admitModelsDocument(JSON.stringify(combinedModelsDevProviders(document))).document.anthropic).toEqual({
     name: "Anthropic", models: {
       example: {
         id: "example", release_date: "2026-09-01", knowledge: "2026-01-31",
@@ -63,7 +64,7 @@ test("document admission retains consumed metadata and discards unrelated upstre
       },
     },
   });
-  expect(legacyClient(document).getProviderCatalog(["anthropic"], 10)[0]?.metadata).toMatchObject({
+  expect(archivedClient(document).getProviderCatalog(["anthropic"], 10)[0]?.metadata).toMatchObject({
     knowledgeCutoff: "2026-01-31",
     interleavedReasoningField: "reasoning_content",
   });
@@ -85,8 +86,8 @@ test("provider catalog preserves wire identity and resolves transport and canoni
     name: "OpenRouter",
     npm: "@openrouter/ai-sdk-provider",
     models: {
-      "x-ai/grok-4": {
-        id: "x-ai/grok-4",
+      "xai/grok-4": {
+        id: "xai/grok-4",
         provider: { npm: "@ai-sdk/openai-compatible" },
         cost: { input: 3, output: 9 },
       },
@@ -100,16 +101,16 @@ test("provider catalog preserves wire identity and resolves transport and canoni
     npm: "@ai-sdk/openai-compatible",
     models: { shared: { id: "shared", cost: { input: 5, output: 12 } } },
   };
-  const client = legacyClient(document);
+  const client = archivedClient(document);
   const rows = client.getProviderCatalog(["openrouter"], 10);
 
   expect(rows).toEqual([
     {
       providerId: "openrouter",
       providerName: "OpenRouter",
-      wireModelId: "x-ai/grok-4",
+      wireModelId: "xai/grok-4",
       dataUse: "standard",
-      metadata: expect.objectContaining({ id: "x-ai/grok-4", provider: "openrouter" }),
+      metadata: expect.objectContaining({ id: "xai/grok-4", provider: "openrouter" }),
       provenance: "last-known-good",
       canonical: { providerId: "xai", modelId: "grok-4" },
       transport: { npm: "@ai-sdk/openai-compatible" },
@@ -192,72 +193,5 @@ test("combined catalogs require exact namespaced identities but admit provider-o
     ["known", { providerId: "owner", modelId: "known" }],
     ["absent", { providerId: "owner", modelId: "absent" }],
     ["~moving", null],
-  ]);
-});
-
-test("indexes many provider namespaces while preserving the first source-order owner", async () => {
-  const document = modelsDevDocument();
-  const providers = Array.from({ length: 200 }, (_, index) => {
-    const id = `provider-${index}`;
-    document[id] = { id, name: id, models: { shared: { id: "shared" } } };
-    return id;
-  });
-  document.aggregator = {
-    id: "aggregator",
-    name: "Aggregator",
-    models: Object.fromEntries(providers.map((provider) => [`${provider}/shared`, { id: `${provider}/shared` }])),
-  };
-  const rows = legacyClient(document).getProviderCatalog(["aggregator"], providers.length);
-
-  expect(rows).toHaveLength(providers.length);
-  expect(rows.map((row) => row.canonical?.providerId)).toEqual(providers);
-});
-
-test("legacy relationships keep bare ids local and match canonical ids exactly in the named namespace", () => {
-  const document = modelsDevDocument();
-  document.alpha = { id: "alpha", name: "Alpha", npm: "@alpha/sdk", models: { shared: { id: "shared" }, renamed: { id: "renamed" } } };
-  document.beta = { id: "beta", name: "Beta", npm: "@beta/sdk", models: { shared: { id: "shared" } } };
-  document.openai = {
-    id: "openai",
-    name: "OpenAI",
-    npm: "@ai-sdk/openai",
-    models: {
-      "gpt-5.3-chat-latest": { id: "gpt-5.3-chat-latest" },
-      "gpt-5": { id: "gpt-5" },
-      "o1-pro": { id: "o1-pro" },
-      o1: { id: "o1" },
-    },
-  };
-  document.google = {
-    id: "google",
-    name: "Google",
-    npm: "@ai-sdk/google",
-    models: {
-      "gemini-2.5-flash-lite": { id: "gemini-2.5-flash-lite" },
-      "gemini-2.5-flash": { id: "gemini-2.5-flash" },
-    },
-  };
-  document.aggregator = {
-    id: "aggregator",
-    name: "Aggregator",
-    npm: "@ai-sdk/openai-compatible",
-    models: {
-      shared: { id: "shared" },
-      "alpha/renamed": { id: "alpha/renamed" },
-      "alpha/ReNamed": { id: "alpha/ReNamed" },
-      "openai/gpt-5": { id: "openai/gpt-5" },
-      "openai/o1": { id: "openai/o1" },
-      "google/gemini-2.5-flash": { id: "google/gemini-2.5-flash" },
-    },
-  };
-  const rows = legacyClient(document).getProviderCatalog(["aggregator"], 10);
-
-  expect(rows.map(({ wireModelId, canonical }) => [wireModelId, canonical])).toEqual([
-    ["shared", { providerId: "aggregator", modelId: "shared" }],
-    ["alpha/renamed", { providerId: "alpha", modelId: "renamed" }],
-    ["alpha/ReNamed", { providerId: "alpha", modelId: "renamed" }],
-    ["openai/gpt-5", { providerId: "openai", modelId: "gpt-5" }],
-    ["openai/o1", { providerId: "openai", modelId: "o1" }],
-    ["google/gemini-2.5-flash", { providerId: "google", modelId: "gemini-2.5-flash" }],
   ]);
 });

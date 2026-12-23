@@ -10,6 +10,10 @@ export function createInertSubscriptionUsageService(options: {
     generation: () => options.generation,
     snapshot: () => undefined,
     store: () => options.authority,
+    requireStore: () => {
+      if (options.authority === undefined) throw new Error("usage authority is unavailable");
+      return options.authority;
+    },
     currentAccounts: () => [],
     metric: () => ({ kind: "unknown" as const }),
     refresh: async () => options.generation,

@@ -54,10 +54,6 @@ export function modelsDevDocument(modelOverrides: { [field: string]: unknown } =
   return providers;
 }
 
-export function modelsDevJson(modelOverrides: { [field: string]: unknown } = {}): string {
-  return JSON.stringify(modelsDevDocument(modelOverrides));
-}
-
 export function combinedModelsDevDocument(modelOverrides: { [field: string]: unknown } = {}): MutableCombinedModelsDevDocument {
   return combinedModelsDevProviders(modelsDevDocument(modelOverrides));
 }
