@@ -56,9 +56,8 @@ export function ShellHeader(props: {
       <box width={tabsColumns()} overflow="hidden" flexShrink={1}>
         <TabsBar tabs={props.places.tabs} availableWidth={tabsColumns} theme={theme} onActivate={props.places.switchForeground} onNewTab={() => { void props.places.startChat() }} onReorder={props.places.reorderTab} />
       </box>
-      {/* The line stays when no reading fits, because dragging it back is how they return. */}
-      <Show when={props.header.layout().line}>
-        <ReadingsBar header={props.header} rowStart={HEADER_MARGIN} onAct={act} />
+      <Show when={props.header.drawn().length > 0}>
+        <ReadingsBar header={props.header} onAct={act} />
       </Show>
       <box width={HEADER_MARGIN} flexShrink={0} />
     </box>

@@ -158,7 +158,7 @@ describe("header work", () => {
       setElapsed(second * 1000)
       setBudget(readyBudget({ cost: second, billedCost: second }))
       setColumns(80 + second)
-      header.preview({ kind: "tabs", count: second % 4 })
+      header.preview(header.move("time", ["context", "money-spent"], second % 3))
       expect(header.drawn().length).toBeGreaterThan(0)
     }
     expect(requests()).toBe(atMount)

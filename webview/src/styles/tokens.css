@@ -86,6 +86,7 @@
   --fw-z-popover: 20;
   --fw-z-tooltip: 30;
   --fw-z-sheet: 40;
+  --fw-z-sheet-raised: 41;
   --fw-z-toast: 50;
   --fw-input-backdrop: var(--fw-input-backdrop-dark);
   --fw-input-backdrop-dark: blur(var(--fw-blur-light)) brightness(0.3);

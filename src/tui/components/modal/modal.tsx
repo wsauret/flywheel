@@ -28,10 +28,11 @@ export function useOverlay(): OverlayLayers {
 
 /** The transparent backdrop owns hit testing without repainting the transcript.
  *  Centered dialogs require explicit dismissal; anchored popovers also close
- *  on an outside click. */
-function Backdrop(props: ParentProps<{ clipboard: Clipboard; anchor: (() => { left: number; top: number }) | undefined; onDismiss: () => void }>) {
+ *  on a click on the backdrop, which starts under the uncovered rows. */
+function Backdrop(props: ParentProps<{ clipboard: Clipboard; anchor: (() => { left: number; top: number }) | undefined; uncoveredRows: number | undefined; onDismiss: () => void }>) {
   const dimensions = useTerminalSize()
   const copySelection = useCopySelection(untrack(() => props.clipboard))
+  const top = () => props.uncoveredRows ?? 0
 
   return (
     <box
@@ -40,18 +41,18 @@ function Backdrop(props: ParentProps<{ clipboard: Clipboard; anchor: (() => { le
         copySelection()
       }}
       width={dimensions().width}
-      height={dimensions().height}
+      height={Math.max(0, dimensions().height - top())}
       alignItems="center"
       justifyContent="center"
       position="absolute"
       zIndex={3000}
       left={0}
-      top={0}
+      top={top()}
     >
       <box
         position={props.anchor ? "absolute" : "relative"}
         left={props.anchor?.().left}
-        top={props.anchor?.().top}
+        top={props.anchor && props.anchor().top - top()}
         onMouseDown={(event) => event.stopPropagation()}
         onMouseUp={(event) => {
           copySelection()
@@ -83,7 +84,8 @@ export function ModalProvider(props: ParentProps) {
   // Everything under an open modal is background: a highlight made before the
   // modal opened must not stay lit behind the scrim, so opening any modal
   // entry drops the renderer's selection. New highlights cannot start outside
-  // the modal because the scrim wins the hit test.
+  // the modal because the scrim wins the hit test, and the rows that an entry
+  // leaves uncovered hold no selectable text.
   createEffect(() => {
     if (overlay.isOpen()) renderer.clearSelection()
   })
@@ -122,14 +124,14 @@ export function OverlayHost(props: { clipboard: Clipboard }) {
     <box position="absolute" zIndex={3000}>
       <For each={overlay.viewer.stack}>{(entry) =>
         <AttachmentImagesProvider value={{ visible: () => overlay.viewer.stack.at(-1) === entry && overlay.dialog.stack.length === 0, open: openImage }}>
-        <Backdrop clipboard={props.clipboard} anchor={entry.anchor} onDismiss={() => { if (overlay.viewer.stack.at(-1) === entry) overlay.viewer.pop() }}>
+        <Backdrop clipboard={props.clipboard} anchor={entry.anchor} uncoveredRows={entry.uncoveredRows} onDismiss={() => { if (overlay.viewer.stack.at(-1) === entry) overlay.viewer.pop() }}>
           {renderEntry(entry.element)}
         </Backdrop>
         </AttachmentImagesProvider>
       }</For>
       <Show when={overlay.dialog.stack.at(-1)} keyed>{(entry) =>
         <AttachmentImagesProvider value={{ visible: () => true, open: openImage }}>
-        <Backdrop clipboard={props.clipboard} anchor={entry.anchor} onDismiss={() => { if (overlay.dialog.stack.at(-1) === entry) overlay.dialog.pop() }}>
+        <Backdrop clipboard={props.clipboard} anchor={entry.anchor} uncoveredRows={entry.uncoveredRows} onDismiss={() => { if (overlay.dialog.stack.at(-1) === entry) overlay.dialog.pop() }}>
           {renderEntry(entry.element)}
         </Backdrop>
         </AttachmentImagesProvider>

@@ -16,6 +16,29 @@
 .sheet-scrim[data-suspended],
 .sheet-scrim[inert]:has(~ .sheet-scrim) { visibility: hidden; }
 
+/* A sheet over content that a pointer still moves. The dim is a layer of its
+   own here, because a scrim that is one stacking context cannot let that
+   content between its dim and its sheet. A dialog over the sheet makes the
+   scrim inert, and then it is one layer again. In a pane that is a stacking
+   context itself, the content stays under the dim and still moves. */
+.sheet-scrim.scrim-backdrop { background: none; animation: none; }
+.scrim-backdrop:not([inert]) { z-index: auto; }
+.scrim-backdrop::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: var(--fw-z-sheet);
+  background: var(--fw-scrim);
+  animation: dialog-scrim var(--fw-motion) var(--fw-ease);
+}
+.scrim-backdrop > .sheet { z-index: var(--fw-z-sheet-raised); }
+.client-content:has(~ .scrim-backdrop:not([inert])) .toolbar-reading-list {
+  z-index: var(--fw-z-sheet-raised);
+  background: var(--fw-bg);
+  border-radius: var(--fw-radius);
+}
+.client-content:has(.reading-held) ~ .scrim-backdrop { cursor: grabbing; }
+
 .sheet {
   --sheet-height: min(88cqh, 44rem);
   display: flex;
@@ -197,7 +220,7 @@
 .sheet-search:focus, .sheet-input:focus { outline: none; border-color: var(--fw-focus); }
 
 @keyframes sheet-rise { from { transform: translateY(12px); opacity: 0; } to { transform: none; opacity: 1; } }
-@media (prefers-reduced-motion: reduce) { .sheet { animation: none; } }
+@media (prefers-reduced-motion: reduce) { .sheet, .scrim-backdrop::before { animation: none; } }
 
 /* In-place setting controls. The row keeps the panel's grammar; the control
    sits where the value would, so a reading and its edit occupy one place. */

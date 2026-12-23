@@ -2,7 +2,7 @@ import { createRoot, createSignal, Show, type Component } from "solid-js"
 
 import { DEFAULT_HEADER } from "../../../../../src/protocol/client/session/header/header-choice.js"
 import type { InlineSettingAction, SettingOutcome } from "../../../client/settings-actions.js"
-import { createElement, insert, nodes, textContent, type FixtureEvent } from "../../../test-support/render-ownership-host-fixture.js"
+import { createElement, insert, nodes, resizeElements, textContent, type FixtureEvent } from "../../../test-support/render-ownership-host-fixture.js"
 import { settle } from "../../../test-support/session-connection-fixture.js"
 import { ClientContext } from "../../client-context.js"
 import { fakeClient, fakeClientActions, fakePanelSettings, fakeSessionSummary, fakeViewState } from "../../client-context-fixture.js"
@@ -33,6 +33,8 @@ export function mountHeaderEditor(header: readonly string[] = DEFAULT_HEADER, op
       actions: fakeClientActions({ applySetting: async (action) => { writes.push(action); return await (options.saved ?? { kind: "applied" }) } }),
     })
     insert(root, <ClientContext.Provider value={client}><Show when={options.withHeader}><HeaderReadings>Chat</HeaderReadings></Show><Show when={sheet()} keyed>{Surface => <Surface />}</Show></ClientContext.Provider>)
+    const fit = nodes(root).find((node) => node.properties.class === "toolbar-fit")
+    if (fit) { fit.properties.rectWidth = 1000; resizeElements() }
     client.openSurface("header")
     const headerNodes = () => nodes(root).find((node) => node.properties.class === "toolbar-reading-list")?.children
     const list = () => nodes(root).find((node) => node.properties.class === "header-rows")
@@ -56,6 +58,34 @@ export function mountHeaderEditor(header: readonly string[] = DEFAULT_HEADER, op
       placeholders: () => (headerNodes() ?? []).flatMap(nodes).filter((node) => String(node.properties.class).split(" ").includes("reading-muted")).map(textContent),
       open: () => client.openSurface("header"),
       close: () => client.closeSheet(),
+      isOpen: () => list() !== undefined,
+      headerOrders: () => headerNodes()?.map((node) => new Map(Object.entries(node.properties.style ?? {})).get("order")),
+      /** The pointer events of one gesture on the open editor's scrim, over a
+       *  header whose readings are 100 wide from 0 on and end in a control 20
+       *  wide. Each answers whether it kept the browser from moving the focus. */
+      scrim(pointerType: string) {
+        const scrim = nodes(root).find((node) => String(node.properties.class).includes("sheet-scrim"))
+        const readings = headerNodes() ?? []
+        const place = (node: FixtureNode | undefined, left: number, width: number) => {
+          if (node) node.getBoundingClientRect = () => ({ top: 0, bottom: 20, height: 20, width, left, right: left + width })
+        }
+        for (const [index, node] of readings.entries()) place(node, index * 100, 100)
+        place(nodes(root).find((node) => node.properties.class === "toolbar-readings"), 0, readings.length * 100 + 20)
+        const base = { pointerId: 3, pointerType, button: 0 }
+        return {
+          down(clientX: number, clientY = 10) {
+            let prevented = false
+            fire(scrim, "onPointerDown", { ...base, clientX, clientY })
+            fire(scrim, "onMouseDown", { button: 0, preventDefault() { prevented = true } })
+            return prevented
+          },
+          move: (clientX: number, clientY = 10) => fire(scrim, "onPointerMove", { ...base, clientX, clientY, buttons: 1 }),
+          up(clientX: number, clientY = 10) {
+            fire(scrim, "onPointerUp", { ...base, clientX, clientY })
+            fire(scrim, "onClick", { detail: 1 })
+          },
+        }
+      },
       text: () => textContent(root),
       button: (label: string) => nodes(root).find((node) => node.tag === "button" && textContent(node) === label),
       tabs: () => labelled("Tabs always shown: "),

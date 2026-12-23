@@ -49,18 +49,18 @@ function editorLines(header: EditedHeader): readonly EditorLine[] {
 
 const isControl = (line: EditorLine): line is ControlLine => line.kind !== "blank" && line.kind !== "heading"
 
-/** Opens the header editor under the header, which stays visible, previews
- *  every chosen reading, and follows each change: over Settings from its
- *  Header row, which passes `push`, and alone from the header command
- *  (PI-INTERACTION-232). */
+/** Opens the header editor under the header, which stays visible and open to
+ *  the mouse, previews every chosen reading, and follows each change: over
+ *  Settings from its Header row, which passes `push`, and alone from the
+ *  header command (PI-INTERACTION-232). */
 export function createHeaderEditor(deps: { readonly modal: Pick<ModalContext, "replace">; readonly header: EditedHeader }): (request: SurfaceRequest) => void {
   const { header } = deps
   const dimensions = useTerminalSize()
   const width = () => Math.min(MODAL_FRAME_WIDTHS.header, dimensions().width - 2)
   return ({ push = deps.modal.replace }) => {
-    // The selection names a line, so it stays with a reading that an edit moves.
-    const [selected, setSelected] = createSignal<string>()
     const lines = () => editorLines(header)
+    // The selection names a line, so it stays with a reading that an edit or a drag in the header moves.
+    const [selected, setSelected] = createSignal(lines()[firstSelectableRow(lines(), isControl)]?.key)
     const cursor = () => {
       const at = lines().findIndex((line) => line.key === selected())
       return at === -1 ? firstSelectableRow(lines(), isControl) : at
@@ -96,6 +96,7 @@ export function createHeaderEditor(deps: { readonly modal: Pick<ModalContext, "r
       <HeaderEditor header={header} lines={lines} cursor={cursor()} width={width()} onActivate={activate} onStep={step} onClose={() => handle.close()} />
     ), {
       anchor: () => ({ left: Math.max(0, dimensions().width - width() - 1), top: HEADER_ROWS }),
+      uncoveredRows: HEADER_ROWS,
       onKey: createListModalKeys({
         rows: lines, cursor, setCursor: (index) => setSelected(lines()[index]?.key), onSelect: activate, onClose: () => handle.close(), selectable: isControl,
         extra: (event) => {

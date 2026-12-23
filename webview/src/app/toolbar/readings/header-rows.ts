@@ -8,6 +8,7 @@ import type { HeaderStatistics } from "../../../../../src/protocol/protocol-modu
 import { pageDomainReader } from "../../../client/domains/module-domain-views.js"
 import type { ClientActions } from "../../../client/actions.js"
 import { sessionLocationOf, summaryOf, type ClientViewState, type SessionSummary } from "../../../client/session/view-state.js"
+import type { SheetBackdrop } from "../../sheets/sheet.js"
 
 const sameIds = (left: readonly string[], right: readonly string[]) => left.length === right.length && left.every((id, index) => id === right[index])
 
@@ -27,6 +28,9 @@ export interface HeaderRows {
   /** True while the header editor is open: then a chosen reading with nothing
    *  to say shows its placeholder (PI-INTERACTION-232). */
   readonly setEditing: (editing: boolean) => void
+  /** The readings as the header editor's scrim reaches them. The header writes
+   *  it while it is mounted. */
+  readonly backdrop: Signal<SheetBackdrop | undefined>
 }
 
 /** The header readings of the chat in front. A client creates them once, so
@@ -96,5 +100,5 @@ export function createHeaderRows({ state, actions }: { readonly state: Accessor<
       views: { surface: "webview", statistics: statistics(), directory, branch, read },
     })
   })
-  return { chat, rows, statistics, move, hidden: createSignal<readonly string[]>([]), setEditing }
+  return { chat, rows, statistics, move, hidden: createSignal<readonly string[]>([]), setEditing, backdrop: createSignal<SheetBackdrop>() }
 }
