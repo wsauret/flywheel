@@ -1,0 +1,188 @@
+bench/chat-ab/campaign-tool-evidence.ts
+  h_4b47e9e4a8b456 36
+bench/harbor/trial-store-analysis.ts
+  h_4b47e9e4a8b456 78
+docs/architecture-intent/providers.md
+  h_4b47e9e4a8b456 409
+docs/architecture.md
+  h_4b47e9e4a8b456 263
+src/cli/events/event-search-format.ts
+  h_4b47e9e4a8b456 358,362
+src/infra/providers/llm/usage/usage-authority-codec.ts
+  h_4b47e9e4a8b456 16-17,146-147,166
+src/infra/providers/llm/usage/usage-authority.ts
+  h_4b47e9e4a8b456 31,69,79,86,100,103-104,108-110
+src/infra/providers/llm/usage/usage-entry.ts
+  h_4b47e9e4a8b456 13,57
+src/infra/substrate/runtime-facts/runtime-fact-types.ts
+  h_4b47e9e4a8b456 3,346-349,351-352,356-359,464,488
+src/infra/substrate/store/fact-retention-registry.ts
+  h_4b47e9e4a8b456 332-336
+src/orchestration/agent-runtime/loop/provider-request-audit-reconstruction.ts
+  h_4b47e9e4a8b456 2-3,28,52,109,157,174,176
+src/orchestration/app-service/headless/run-headless-task.ts
+  h_4b47e9e4a8b456 550
+src/orchestration/modules/development/benchmark/accounting/accounting.ts
+  h_4b47e9e4a8b456 79,100
+src/orchestration/modules/development/cli/efficiency.ts
+  h_4b47e9e4a8b456 107,124
+src/orchestration/modules/development/diagnostics/step-efficiency-projection.ts
+  h_4b47e9e4a8b456 146,320,424
+src/orchestration/modules/development/minimal-agent/model.ts
+  h_4b47e9e4a8b456 39
+src/orchestration/modules/subscription-usage/session-stats.ts
+  h_4b47e9e4a8b456 45-59,62,71,166-167
+src/orchestration/modules/subscription-usage/usage-projection.ts
+  h_4b47e9e4a8b456 93,159,200-201,283
+src/orchestration/session/conversation/tree/interrupted-turn-summary.ts
+  h_4b47e9e4a8b456 4,155,157,171-172
+src/orchestration/session/diagnostics/execution-evidence.ts
+  h_4b47e9e4a8b456 85-86
+src/orchestration/session/diagnostics/provider-request-audit-hash.ts
+  h_4b47e9e4a8b456 2,52-53,57,74
+src/orchestration/session/diagnostics/provider-request-audit-projection.ts
+  h_4b47e9e4a8b456 1,4,15,58,81-82,89,92,98-100,104,107,115-116,124,152-154,198,210-211,213,226,274-276,278,280
+src/orchestration/session/diagnostics/provider-stream-gaps.ts
+  h_4b47e9e4a8b456 4-5,157-159,220-222,224,228
+src/orchestration/session/file-mutations/file-mutation-facts.ts
+  h_4b47e9e4a8b456 62
+src/orchestration/session/metadata/catalog/diff-stat-summary.ts
+  h_4b47e9e4a8b456 15-16,34-39,47
+src/orchestration/session/metadata/catalog/session-file-edits.ts
+  h_4b47e9e4a8b456 19,47-48,50,173
+src/orchestration/session/metadata/catalog/session-generation-statistics.ts
+  h_4b47e9e4a8b456 3-4,20,57,59,101
+src/orchestration/session/metadata/catalog/session-summary-index-sql.ts
+  h_4b47e9e4a8b456 11,55,60-61,208-209,221
+src/orchestration/session/metadata/catalog/session-summary-index.ts
+  h_4b47e9e4a8b456 537,549-551,597-598
+src/orchestration/session/runtime-facts/budget-projection.ts
+  h_4b47e9e4a8b456 7,28-31,33,35-37,40,47,63,117,119,134-136,141-142,152,154,157,179,181,185,203,231-234,258
+src/orchestration/session/runtime-facts/durable-usage.ts
+  h_4b47e9e4a8b456 3,7,16-18,21,28
+src/orchestration/session/runtime-facts/provider-request-audit-facts.ts
+  h_4b47e9e4a8b456 3,15-16,34-38,42,46-47,68,72,81,83,85,95,106-108,110-113
+src/orchestration/session/runtime-facts/provider-request-audit-types.ts
+  h_4b47e9e4a8b456 78,116-123,125-127,129-132,145-146,184-187,215,368,381,396,422,429-430,438
+tests/fixtures/session-summary-history.ts
+  h_4b47e9e4a8b456 212-215,222-223,227,259,263,266,300-303,309-310
+tests/integration/infra/session-summary-index-concurrency.test.ts
+  h_4b47e9e4a8b456 8,20
+tests/integration/local/usage-authority-coordination.test.ts
+  h_4b47e9e4a8b456 14
+tests/unit/bench/chat-routing-run.test.ts
+  h_4b47e9e4a8b456 166-167
+tests/unit/bench/persona-run-accounting.test.ts
+  h_4b47e9e4a8b456 148,245,265
+tests/unit/bench/strategy.test.ts
+  h_4b47e9e4a8b456 78
+tests/unit/infra/subscription-usage-store.test.ts
+  h_4b47e9e4a8b456 413
+tests/unit/infra/substrate/projection/projection-fold-cache-families.test.ts
+  h_4b47e9e4a8b456 19,81
+tests/unit/infra/substrate/runtime-facts-invariants.test.ts
+  h_4b47e9e4a8b456 362-363,388
+tests/unit/infra/substrate/store/search/event-search.test.ts
+  h_4b47e9e4a8b456 460,466,509,515
+tests/unit/infra/usage-authority.test.ts
+  h_4b47e9e4a8b456 260-261,264,281,294-295,319
+tests/unit/orchestration/agent-runtime/subagent/stream-filter.test.ts
+  h_4b47e9e4a8b456 85
+tests/unit/orchestration/app-service/_frontend-projection-fixtures.ts
+  h_4b47e9e4a8b456 53,56-57
+tests/unit/orchestration/app-service/headless/headless-output.test.ts
+  h_4b47e9e4a8b456 42
+tests/unit/orchestration/app-service/headless/headless-task-report.test.ts
+  h_4b47e9e4a8b456 13,15,18,23,25,39,43,46,57,94-97,99-103
+tests/unit/orchestration/app-service/headless/task-progress.test.ts
+  h_4b47e9e4a8b456 33,88
+tests/unit/orchestration/app-service/projections/catalog/runtime-summary-projection.test.ts
+  h_4b47e9e4a8b456 59
+tests/unit/orchestration/app-service/runtime-session-contract.test.ts
+  h_4b47e9e4a8b456 100
+tests/unit/orchestration/app-service/runtime-supervisor-reactivation-seed.test.ts
+  h_4b47e9e4a8b456 11,473,479,482,484,488,490,496,502,507
+tests/unit/orchestration/auth/session-auth-profile.test.ts
+  h_4b47e9e4a8b456 181,188-195
+tests/unit/orchestration/modules/development/diagnostics/_step-efficiency-fixtures.ts
+  h_4b47e9e4a8b456 7,21,84,88,91-92,97,99,104,108,110,117,121,143,147,167,171,173-174,181,285
+tests/unit/orchestration/modules/development/diagnostics/step-efficiency-projection.test.ts
+  h_4b47e9e4a8b456 77,81,92,105,151,179
+tests/unit/orchestration/modules/learning/review/learning-review.test.ts
+  h_4b47e9e4a8b456 594
+tests/unit/orchestration/modules/subagents/_subagent-usage-fixture.ts
+  h_4b47e9e4a8b456 9,19
+tests/unit/orchestration/modules/subagents/subagent-child-sessions.test.ts
+  h_4b47e9e4a8b456 286,290
+tests/unit/orchestration/modules/subscription-usage/session-stats.test.ts
+  h_4b47e9e4a8b456 39,41,43,53,111,115,128,131-136,141,288
+tests/unit/orchestration/modules/subscription-usage/usage-projection-history.test.ts
+  h_4b47e9e4a8b456 16,23
+tests/unit/orchestration/modules/workflows/final-cards.test.ts
+  h_4b47e9e4a8b456 24,63,242
+tests/unit/orchestration/modules/workflows/tool-summary.test.ts
+  h_4b47e9e4a8b456 37,228
+tests/unit/orchestration/session/budget-store-accumulation.test.ts
+  h_4b47e9e4a8b456 25,37,39,49,58,62-63,66-67,71,73-74,79,83-84,95,99,101,111,117,127,145,154,159,167,169,172-173,180,182
+tests/unit/orchestration/session/budget-store-metrics.test.ts
+  h_4b47e9e4a8b456 29
+tests/unit/orchestration/session/cache-report-analysis.test.ts
+  h_4b47e9e4a8b456 35,59
+tests/unit/orchestration/session/diagnostics/execution-evidence.test.ts
+  h_4b47e9e4a8b456 126
+tests/unit/orchestration/session/diagnostics/provider-request-audit-hash.test.ts
+  h_4b47e9e4a8b456 12-13,87
+tests/unit/orchestration/session/diagnostics/provider-request-audit-projection.test.ts
+  h_4b47e9e4a8b456 9,11,28,30-31,59-60,76-77,79,83-84,86-87,95-97,99,101-103,105,113,137,159-161,165-167,170,174-177,179-180,185-188,198,209-213,218,230-238,240,243,247,250,252,256,263-267,269-270,274-282,285,298
+tests/unit/orchestration/session/ended-run-exchange.test.ts
+  h_4b47e9e4a8b456 36
+tests/unit/orchestration/session/file-mutations/file-mutation-access.test.ts
+  h_4b47e9e4a8b456 141
+tests/unit/orchestration/session/interrupted-turn-recovery.test.ts
+  h_4b47e9e4a8b456 54,59,75,96,100,172,199
+tests/unit/orchestration/session/interrupted-turn-summary.test.ts
+  h_4b47e9e4a8b456 36,41
+tests/unit/orchestration/session/metadata/catalog/session-fork-summary.test.ts
+  h_4b47e9e4a8b456 34-35
+tests/unit/orchestration/session/metadata/catalog/session-generation-statistics.test.ts
+  h_4b47e9e4a8b456 23,29-31,35,39,41,61,96,98,101-104,107,109,113-114,117-120
+tests/unit/orchestration/session/metadata/catalog/session-summary-index.test.ts
+  h_4b47e9e4a8b456 9,20,34,46,71,97,123,166,186,192,208,234,254,269,288,303,329,339,361,394,423,462,488,509,530,537,539,565-568,573-574,587
+tests/unit/orchestration/session/persistence/storage/deleted-session-erase.test.ts
+  h_4b47e9e4a8b456 20,46,278
+tests/unit/orchestration/session/provider-request-audit-identity.test.ts
+  h_4b47e9e4a8b456 27,46,67
+tests/unit/orchestration/session/provider-request-audit-store.test.ts
+  h_4b47e9e4a8b456 19,325
+tests/unit/orchestration/session/provider-stream-gaps.test.ts
+  h_4b47e9e4a8b456 26,30,36,44-45,60-62,77
+tests/unit/orchestration/session/session-summary-index-ancestry.test.ts
+  h_4b47e9e4a8b456 12,61-65,102,107,109,116-117,128-129,144,148-149,153-155,158,168,180,184,187,197,203,207,233,235,238,241,245,247,249,255-257,299,304,326-327,336,357,359,365
+tests/unit/orchestration/session/session-summary-index-cost.test.ts
+  h_4b47e9e4a8b456 4,40,63
+tests/unit/orchestration/session/session-summary-index-diff-stats.test.ts
+  h_4b47e9e4a8b456 15,19-21
+tests/unit/orchestration/session/transcript-projection-child-index.test.ts
+  h_4b47e9e4a8b456 175-177
+tests/unit/orchestration/workflow-host/attempt/command-evidence.test.ts
+  h_4b47e9e4a8b456 35,39-43
+tests/unit/orchestration/workflow-host/execution/recovery-input.test.ts
+  h_4b47e9e4a8b456 465
+tests/unit/orchestration/workflow-host/member-totals.test.ts
+  h_4b47e9e4a8b456 11,51,72,75,78,80,88,167,173,177,197,211,226,230-231,236,241,248,262,289-291,315
+tests/unit/orchestration/workspace-state/migrations/retired-format-chats.test.ts
+  h_4b47e9e4a8b456 15,28,71-77,93,353,370,399,402
+tests/unit/tui/usage-fixtures.ts
+  h_4b47e9e4a8b456 30
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "3d5e723612dd84f9fad79bed2471d2f2af6e1088",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
