@@ -1,0 +1,28 @@
+bench/ab-persona/bench.ts
+  h_4b47e9e4a8b456 25,150-199,201,283,289,299
+bench/ab-persona/strategy-bench.ts
+  h_4b47e9e4a8b456 23,441-442,449,454,485-486
+bench/harbor/harbor-jobs.ts
+  h_4b47e9e4a8b456 5,231-232,235-248
+scripts/status-line.ts
+  h_4b47e9e4a8b456 1-42
+scripts/validation-lane.ts
+  h_4b47e9e4a8b456 23,67-70,73,76,101-104,112
+tests/unit/bench/cli.test.ts
+  h_4b47e9e4a8b456 3-5,33-46
+tests/unit/scripts/status-line.test.ts
+  h_4b47e9e4a8b456 1-27
+tests/unit/scripts/validation-lane.test.ts
+  h_4b47e9e4a8b456 4,6,22,29,35,40-41,51-52,54
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "84768d543756775d2288bcffd2eb33e82266b4a6",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
