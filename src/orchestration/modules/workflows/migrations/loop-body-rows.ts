@@ -30,8 +30,7 @@ export const LOOP_BODY_ROWS_QUEUE_UPGRADES: readonly FactUpgrade[] = [
  *  they did before.
  *
  *  This pass runs after the step-row-content-id pass and before every pass
- *  that reads queue rows through the current strict parsers: the
- *  definition-identity chain rewrites the same rows.
+ *  that reads queue rows through the current strict parsers.
  *  Remove after 2027-04-30. */
 export function migrateLoopBodyRows(dbFile: string): FactMigrationResult {
   return migrateFactVersions(dbFile, LOOP_BODY_ROWS_MIGRATION_ID, [

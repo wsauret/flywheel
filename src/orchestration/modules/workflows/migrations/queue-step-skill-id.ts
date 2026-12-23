@@ -24,11 +24,7 @@ export const QUEUE_STEP_SKILL_ID_UPGRADES: readonly FactUpgrade[] = [
  *  procedure, and copying it into `skillId` states nothing the row did not
  *  already say. A row written after the member was added already carries it and
  *  keeps the recorded value. The rebuild chain then moves the value to
- *  `contentId`, the member the current step shape names the seat by.
- *
- *  This pass runs before the definition-identity chain, because the chain's
- *  catalog adoption rewrites the same queue rows and every workflow reader parses
- *  them strictly. */
+ *  `contentId`, the member the current step shape names the seat by. */
 export function migrateQueueStepSkillId(dbFile: string): FactMigrationResult {
   return migrateFactVersions(dbFile, QUEUE_STEP_SKILL_ID_MIGRATION_ID, QUEUE_STEP_SKILL_ID_UPGRADES)
 }

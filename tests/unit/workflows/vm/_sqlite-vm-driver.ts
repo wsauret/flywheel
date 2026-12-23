@@ -10,7 +10,7 @@ import { resolveWorkflowAgents, type ResolvedAgent } from "../../../../src/workf
 import { hashContent } from "../../../../src/workflows/provenance/definition-hash.js"
 import { buildWorkflowCompilationFacts } from "../../../../src/workflows/definitions/definition-provenance-fact-writers.js"
 import { readRunDefinitionLineage } from "../../../../src/workflows/run/definition-provenance-projection.js"
-import { loadHandoffsFromEvents } from "../../../../src/workflows/output-contract/projection.js"
+import { handoffRecords } from "../../../helpers/handoff-records.js"
 import { accumulatorStateFromProjection, createWorkflowContextProjection } from "../../../../src/workflows/context-bundle/context-projection.js"
 import { buildContextAccumulatedFact, buildContextInputSeededFact } from "../../../../src/workflows/context-bundle/context-facts.js"
 import { createWorkflowContextStore, type WorkflowContextStore } from "../../../../src/workflows/context-bundle/context-store.js"
@@ -172,7 +172,7 @@ export class SqliteVmDriver {
   }
 
   handoffs() {
-    return loadHandoffsFromEvents(this.events())
+    return handoffRecords(this.events())
   }
 
   /** The definition lineage that the run recorded, as its reader reads it from the store. */
@@ -379,7 +379,7 @@ export class SqliteVmDriver {
       return {
         control: replayWorkflowControl(events),
         queue: loadQueueFromEvents(events),
-        handoffs: loadHandoffsFromEvents(events),
+        handoffs: handoffRecords(events),
       }
     } finally {
       fresh.close()

@@ -35,7 +35,7 @@ export interface MetricPair {
 
 /** Reduces three matched runs as median_i(candidate_i / baseline_i), or
  * median_i(candidate_i - baseline_i). Never subtract variant medians or take the worst pair.
- * Each active heap sample is its run's single post-GC observation; upgrade heap remains a peak. */
+ * Each active heap sample is its run's single post-GC observation. */
 export function assertPairedBudgets(pairs: readonly MetricPair[], budgets: Budgets): BudgetViolation[] {
   if (!Object.values(budgets).some(budget => budget.paired)) return []
   if (pairs.length !== 3) throw new Error("paired evidence requires exactly three pairs")

@@ -37,14 +37,6 @@ interface ReleaseMemorySample {
   readonly timestampMs: number
   readonly heapUsed: number
   readonly rss: number
-  readonly phase?: string
-}
-
-const phaseObservers = new Set<(phase: string) => void>()
-
-/** Captures a synchronous boundary which a timer cannot observe. Ordinary launches do no work. */
-export function observeReleaseMemoryPhase(phase: string): void {
-  for (const observe of phaseObservers) observe(phase)
 }
 
 /** Measurement-only evidence. The serving owner writes one file on disposal, never a diagnostic stream. */
@@ -84,7 +76,6 @@ export function startReleaseMemorySampler(options: {
   const capacity = options.capacity ?? 4096
   const cadenceMs = 100
   const samples: ReleaseMemorySample[] = []
-  const phases: ReleaseMemorySample[] = []
   let cursor = 0
   let disposed = false
   const observe = () => {
@@ -94,11 +85,6 @@ export function startReleaseMemorySampler(options: {
     cursor = (cursor + 1) % capacity
   }
   observe()
-  const observePhase = (phase: string) => {
-    const { heapUsed, rss } = memory()
-    phases.push({ timestampMs: now(), heapUsed, rss, phase })
-  }
-  phaseObservers.add(observePhase)
   const stop = (options.schedule ?? ((tick, cadence) => {
     const timer = setInterval(tick, cadence)
     timer.unref()
@@ -109,9 +95,8 @@ export function startReleaseMemorySampler(options: {
       if (disposed) return
       disposed = true
       stop()
-      phaseObservers.delete(observePhase)
       const ordered = samples.length < capacity ? samples : [...samples.slice(cursor), ...samples.slice(0, cursor)]
-      const evidence = { runId, role: options.role, pid, cadenceMs, samples: [...ordered, ...phases].sort((a, b) => a.timestampMs - b.timestampMs) }
+      const evidence = { runId, role: options.role, pid, cadenceMs, samples: ordered }
       const path = join(directory, `${options.role}-${pid}.json`)
       const sink = options.sink ?? ((file, value) => writeFileSync(file, `${JSON.stringify(value)}\n`))
       sink(path, evidence)

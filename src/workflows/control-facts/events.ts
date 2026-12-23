@@ -181,8 +181,8 @@ const ProposalEventArmsAfterRecover = [
 // Replay-only history with no removal date. A build before 2026-10-03 ran a
 // person's follow-up request in the workflow conversation, and only
 // encodings 13 and earlier hold one: encoding 14 came after the last producer.
-// Completed workflows stay viewable (PI-INTERACTION-022), and the adoption
-// migration leaves an unprovable follow-up with its bytes, so a recorded
+// Completed workflows stay viewable (PI-INTERACTION-022), and the conversion
+// in v0.1.0 to v0.1.7 left an unprovable follow-up with its bytes, so a recorded
 // follow-up run replays for the life of the store (ARCH-WORKFLOWS-032).
 const FollowUpRunEventArms = [
   Schema.Struct({
@@ -329,8 +329,6 @@ export function holdsCurrentEvent(encoding: WorkflowProposalEncoding): encoding 
   return encoding === CURRENT_PROPOSAL_ENCODING;
 }
 
-export type FollowUpTransferEvent = typeof FollowUpTransferEventSchema.Type;
-export type FollowUpTransferInput = Omit<FollowUpTransferEvent, "type">;
 type FollowUpRunEvent = typeof FollowUpRunEventSchema.Type;
 /** A follow-up run event as replay reads it: a request of committed
  *  version 2 keeps its historical identity. */
@@ -339,7 +337,3 @@ type ReplayedFollowUpRunEvent =
   | (Omit<Extract<FollowUpRunEvent, { type: "FOLLOW_UP_REQUESTED" }>, "identity"> & { readonly identity: FollowUpIdentity });
 export type DecodedWorkflowProposalEvent = WorkflowProposalEvent | ReplayedFollowUpRunEvent;
 export type DecodedWorkflowEvent = WorkflowEvent | ReplayedFollowUpRunEvent;
-
-export function parseFollowUpTransferEvent(value: unknown): FollowUpTransferEvent {
-  return Schema.decodeUnknownSync(FollowUpTransferEventSchema, { onExcessProperty: "error" })(value);
-}

@@ -12,7 +12,7 @@ const DateTimeStringSchema = Schema.String.check(
 )
 
 // Remove after 2027-10-17. Version 5 workflow containers remain readable only
-// for registered conversion and already-admitted deletion recovery.
+// for history replay and for the deletion of a chat that still links one.
 const SessionCreatedV5Schema = defineFact({
   type: "session.created", version: 5, actor: Schema.Literal("flywheel"), payload: ReplayedSessionSchema,
 })
@@ -274,19 +274,6 @@ export type SessionMetadataFact = typeof SessionMetadataFactSchema.Type
 
 export function parseSessionMetadataFact(value: unknown): SessionMetadataFact {
   return Schema.decodeUnknownSync(SessionMetadataFactSchema, { onExcessProperty: "error" })(value)
-}
-
-/** Recover only the original v3 workflow creation request. publishWorkflow
- * writes the exact description to label; later label facts have no task authority. */
-export function recoverWorkflowCreationRequest(value: unknown): string | null {
-  try {
-    const fact = parseSessionMetadataFact(value)
-    return fact.type === "session.created" && fact.payload.kind === "workflow" ? fact.payload.label : null
-  } catch {
-    if (!isRecord(value) || value.type !== "session.created" || value.version !== 3 || value.actor !== "flywheel" || !isRecord(value.payload)) return null
-    return value.payload.kind === "workflow" && value.payload.command === "workflow" && typeof value.payload.workflowDefinitionId === "string" && typeof value.payload.label === "string"
-      ? value.payload.label : null
-  }
 }
 
 /** What the catalog reducer consumes: every current fact as written, and a

@@ -2,27 +2,27 @@ import { contentEvidence } from "../../../src/infra/substrate/runtime-facts/cont
 import type { EventStoreAppend } from "../../../src/infra/substrate/store/event-store-types.js"
 
 /**
- * Serializes the startup workload captured from publishWorkflow and its
- * historical writer on 2026-10-17. These versioned payloads must not follow
- * current workflow schemas: the pinned baseline must read the same workload.
+ * Serializes one workflow launch as every release since v0.1.0 records it: the
+ * parent's call and a registered run. These versioned payloads must not follow
+ * current workflow schemas: the published baseline must read the same workload.
  * The caller supplies the workspace path and publication wall clock.
  */
 export function historicalWorkflowPublicationFacts(input: {
-  readonly childSessionId: string
+  readonly workflowId: string
   readonly parentSessionId: string
+  readonly parentConversationId: string
   readonly description: string
   readonly projectRoot: string
   readonly timestamp: number
   readonly completed: boolean
 }): readonly EventStoreAppend[] {
-  const { childSessionId, parentSessionId, description, projectRoot, timestamp, completed } = input
+  const { workflowId, parentSessionId, parentConversationId, description, projectRoot, timestamp, completed } = input
   const now = new Date(timestamp).toISOString()
-  const toolUseId = `workflow-${childSessionId}`
+  const toolUseId = `workflow-${workflowId}`
   const toolInput = { workflow_definition_id: "implement", description }
   const inputPreview = JSON.stringify(toolInput)
   const evidence = contentEvidence(inputPreview)
-  const child = { sessionId: childSessionId, timestamp, actor: "flywheel" }
-  const workflow = { ...child, aggregateId: `workflow:${childSessionId}` }
+  const workflow = { aggregateId: `workflow:${workflowId}`, sessionId: workflowId, timestamp, actor: "flywheel" }
   return [
     {
       aggregateId: `session:${parentSessionId}`, sessionId: parentSessionId, timestamp, actor: "agent",
@@ -35,17 +35,15 @@ export function historicalWorkflowPublicationFacts(input: {
       },
     },
     {
-      ...child, aggregateId: `session:${childSessionId}`, type: "session.created", version: 3,
+      ...workflow, type: "workflow.run.registered", version: 1,
       payload: {
-        label: description, lastUpdated: now, lifecycleState: "active", executionCwd: projectRoot,
-        name: description, createdAt: now, activatedAt: now,
-        launchedFrom: { parentSessionId, workflowDefinitionId: "implement", description, toolCallId: toolUseId },
-        kind: "workflow", command: "workflow", workflowDefinitionId: "implement",
+        settings: {
+          workflowDefinitionId: "implement", executionCwd: projectRoot, label: description, name: description,
+          createdAt: now, lastUpdated: now, roleAssignments: { defaults: {}, overrides: {} },
+        },
+        request: description,
+        launchedFrom: { parentSessionId, conversationId: parentConversationId, toolUseId, workflowDefinitionId: "implement", description },
       },
-    },
-    {
-      ...child, aggregateId: `session:${childSessionId}`, type: "session.roles.snapshotted", version: 4,
-      payload: { roles: { defaults: {}, overrides: {} }, lastUpdated: now },
     },
     {
       ...workflow, type: "context.input.seeded", version: 1,
@@ -87,7 +85,7 @@ export function historicalWorkflowPublicationFacts(input: {
             maxAttempts: 50, maxMutationsPerAttempt: 3, maxInserts: 20, insertsUsed: 0,
             attemptMutationsUsed: [{ attemptId: "workflow:node:1:attempt:1", used: 0 }],
           },
-          status: completed ? "completed" : "ready", followUp: null, aggregateSeq: 4,
+          status: completed ? "completed" : "ready", followUp: null, aggregateSeq: 5,
         },
       },
     },
@@ -122,11 +120,6 @@ export function historicalWorkflowPublicationFacts(input: {
           currentAgentNodeId: "workflow:node:1",
         },
       },
-    },
-    {
-      aggregateId: `session:${parentSessionId}`, sessionId: parentSessionId, timestamp, actor: "flywheel",
-      type: "session.child.linked", version: 1,
-      payload: { childSessionId, lastUpdated: now },
     },
   ]
 }

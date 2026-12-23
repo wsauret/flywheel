@@ -20,7 +20,6 @@ import { reconcileChildSessionCompletions } from "../../../../../../src/orchestr
 import { recordChildWorkflowStop } from "../../../../../../src/orchestration/session/control/children/child-workflow-result"
 import { PERSON_STOP_INSTRUCTION } from "../../../../../../src/infra/substrate/runtime-facts/tool-outcome"
 import { QUEUED_BACKGROUND_NOTIFICATION_IN_FLIGHT_KIND } from "../../../../../../src/orchestration/session/conversation/queued-background-notifications"
-import { convertWorkflowAgentSessions } from "../../../../../../src/orchestration/modules/workflows/migrations/workflow-agent-sessions"
 import { routeChildResultNotices } from "../../../../../../src/orchestration/session/control/children/child-reconciliation-fault"
 
 let tmpDir: string
@@ -392,12 +391,11 @@ describe("child workflow completion reconciliation", () => {
   // result is history, so an unchanged run is not corrected or announced
   // again in the words that list every step.
   test("keeps a result and entry in the terminal-only words of an unchanged run, with no correction and no second completion", async () => {
-    const { store, writer, parentSessionId, conversationId, toolUseId } = await setup("completed", "", { historicalWorkflow: true })
+    const { store, writer, parentSessionId, conversationId, toolUseId } = await setup("completed")
     const terminalOnly = "Workflow completed: \"Reviewed change\" (session child). 1/1 steps finished. Review the terminal result and continue the original request."
     await recordTerminalResult(store, parentSessionId, toolUseId, terminalOnly)
     await recordCompletionEntry(store, writer, parentSessionId, conversationId, "child", terminalOnly, { replyRequired: true })
     const entriesBefore = store.read({ aggregateId: `conversation:${conversationId}`, types: ["chat.entries.appended"] }).length
-    expect(convertWorkflowAgentSessions(resolveEventStoreDbFile(tmpDir)).converted).toBe(1)
 
     expect(await reconcileChatLaunchedWorkflowCompletions({ parentSessionId, reader: store, writer })).toEqual({
       reconciledCount: 0,

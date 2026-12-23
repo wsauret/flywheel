@@ -4,17 +4,10 @@ import { join } from "node:path"
 import type { EventPayload } from "../../../../../src/infra/substrate/store/event-store-types.js"
 import { createSqliteEventStore } from "../../../../../src/infra/substrate/store/sqlite-event-store.js"
 import { migrateRetiredSelfReview } from "../../../../../src/orchestration/modules/workflows/migrations/retired-self-review.js"
-import { migrateWorkflowDefinitionIdentityRetiredSelfReview } from "../../../../../src/orchestration/modules/workflows/migrations/workflow-definition-identity-retired-self-review.js"
-import { hashDefinition } from "../../../../../src/workflows/provenance/definition-hash.js"
 import { parseDefinitionProvenanceFact } from "../../../../../src/workflows/provenance/definition-provenance-facts.js"
 import { parseWorkflowQueueFact } from "../../../../../src/workflows/view/view-facts.js"
-import { replayWorkflowControl } from "../../../../../src/workflows/vm/recovery/fact-fold.js"
-import { isLegacyDefinitionIdentity } from "../../../../../src/workflows/control-facts/definition-identity.js"
 import { workflowAggregateId } from "../../../../../src/workflows/run/run-facts.js"
-import { buildWorkflowControlInitializedFact } from "../../../../../src/workflows/control-facts/family.js"
 import { temporaryDirectories } from "../../../../helpers/directories.js"
-import { testSkill, testSkillRevision } from "../../../../helpers/skill-fixtures.js"
-import { compilePreCutover, preCutoverBindingRecord } from "./_pre-cutover-control.js"
 
 const temporary = temporaryDirectories()
 const SESSION = "paused-session"
@@ -101,60 +94,6 @@ describe("migrateRetiredSelfReview", () => {
   })
 })
 
-describe("migrateWorkflowDefinitionIdentityRetiredSelfReview", () => {
-  it("lets a paused workflow adopt binding hashes without the retired key and keeps real drift", () => {
-    const { dbFile, compiled } = seedPausedWorkflow({ retiredKeyOn: "work", driftedOn: "follow" })
-
-    expect(migrateWorkflowDefinitionIdentityRetiredSelfReview(dbFile)).toEqual({ adopted: [workflowAggregateId(SESSION)] })
-
-    const replayed = replay(dbFile).definitionIdentity
-    if (!isLegacyDefinitionIdentity(replayed)) throw new Error("The pass adopts a pre-cutover identity")
-    const adopted = replayed.bindings
-    const current = new Map(compiled.definitionIdentity.bindings.map(({ bindingId, sha256 }) => [bindingId, sha256]))
-    expect(adopted.find(({ bindingId }) => bindingId === "work")?.sha256).toBe(current.get("work"))
-    expect(adopted.find(({ bindingId }) => bindingId === "follow")?.sha256).not.toBe(current.get("follow"))
-    expect(migrateWorkflowDefinitionIdentityRetiredSelfReview(dbFile)).toEqual({ adopted: [] })
-  })
-
-  it("adopts nothing for a workflow whose recorded hashes never named the retired key", () => {
-    const { dbFile } = seedPausedWorkflow({})
-
-    expect(migrateWorkflowDefinitionIdentityRetiredSelfReview(dbFile)).toEqual({ adopted: [] })
-    expect(readRows(dbFile).some(({ type }) => type === "workflow.definition_identity.migrated")).toBe(false)
-  })
-})
-
-/** A paused workflow as the build before the removal launched it, after the
- *  fact pass removed the key from its binding snapshots: the snapshots are
- *  current, but the recorded identity still hashes `retiredKeyOn` with the key
- *  and `driftedOn` with an unrelated change. */
-function seedPausedWorkflow(options: { readonly retiredKeyOn?: string; readonly driftedOn?: string }) {
-  const skills = testSkillRevision([testSkill("work"), testSkill("follow")])
-  const authored = { work: { skill: "work", writes: [] }, follow: { skill: "follow", writes: [] } }
-  const compiled = compilePreCutover(authored, skills, new Map())
-  const records = new Map(Object.entries(authored).map(([id, binding]) => [id, preCutoverBindingRecord(id, binding)]))
-  const recordedHash = (bindingId: string, sha256: string): string => {
-    const record = records.get(bindingId)
-    if (bindingId === options.retiredKeyOn) return hashDefinition({ ...record, selfReview: false }).sha256
-    if (bindingId === options.driftedOn) return hashDefinition({ ...record, name: "Renamed since launch" }).sha256
-    return sha256
-  }
-  const snapshots: SeededRow[] = [...records].map(([id, definition]) => ({ type: "definition.loaded", version: 6, payload: { kind: "binding", id, definition } }))
-  const control = {
-    ...compiled,
-    status: "paused" as const,
-    // The root's builder counts itself, so this is the sequence before it.
-    aggregateSeq: snapshots.length,
-    definitionIdentity: {
-      ...compiled.definitionIdentity,
-      bindings: compiled.definitionIdentity.bindings.map((binding) => ({ ...binding, sha256: recordedHash(binding.bindingId, binding.sha256) })),
-    },
-  }
-  const root = buildWorkflowControlInitializedFact(control)
-  const dbFile = seed([...snapshots, { type: root.type, version: root.version, payload: root.payload }])
-  return { dbFile, compiled }
-}
-
 function compiledPayload(steps: readonly unknown[]) {
   return {
     workflowDefinitionId: "flow",
@@ -190,15 +129,6 @@ function seed(rows: readonly SeededRow[]): string {
     store.close()
   }
   return dbFile
-}
-
-function replay(dbFile: string) {
-  const store = createSqliteEventStore(dbFile)
-  try {
-    return replayWorkflowControl(store.readTolerant({ aggregateId: workflowAggregateId(SESSION) }))
-  } finally {
-    store.close()
-  }
 }
 
 interface Row {

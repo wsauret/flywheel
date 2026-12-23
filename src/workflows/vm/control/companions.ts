@@ -11,7 +11,7 @@ import type { Attempt } from "../../control-facts/graph-types.js";
 import { itemScopeOf, lastBodyNode, writesRepeatEntry } from "../transitions/list-transitions.js";
 import { isJoinNode, joinOf, roundsOutput, type JoinNode } from "../graph/node-outputs.js";
 import { composeWorkflowProposal } from "./proposal-composition.js";
-import { restateWorkflowView, workflowViewForProposal } from "../view/view-flatten.js";
+import { workflowViewForProposal } from "../view/view-flatten.js";
 import { parseWorkflowSessionFact, type WorkflowSessionFact } from "../facts/session-facts.js";
 
 export interface WorkflowCompanionInput {
@@ -210,16 +210,4 @@ export function composeWorkflowCompanions(
   input: WorkflowCompanionInput,
 ): WorkflowTransitionResult {
   return composeWorkflowProposal(proposal, workflowCompanionsForProposal(proposal, input));
-}
-
-/** Compose the queue companions of a commit that changes no attempt, such as
- *  a follow-up transfer: the current queue restated from the proposed
- *  control. A workflow with no queue view has nothing to restate. */
-export function composeControlRestatement(
-  proposal: WorkflowTransitionResult,
-  queue: WorkflowView | null,
-): WorkflowTransitionResult {
-  const pending = proposal.state.context.pending;
-  if (!queue || !pending) return proposal;
-  return composeWorkflowProposal(proposal, queueFactsForState(queue, restateWorkflowView(queue, pending.proposedCommitted)));
 }

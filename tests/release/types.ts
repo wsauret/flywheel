@@ -1,20 +1,5 @@
 import type { MetricValues } from "./lib/metrics.js"
 
-/** Paired first-open evidence. Only the candidate has ownership-conversion work. */
-export interface WorkflowAgentMigrationMetrics {
-  readonly firstFrameMs: number
-  readonly firstOpenReadyMs: number
-  readonly conversionMs?: number
-  readonly summaryRebuildMs: number
-  readonly peakHeapMiB: number
-  readonly peakRssMiB: number
-  readonly secondOpenReadyMs: number
-  readonly convertedWorkflows: number
-  readonly convertedGenerations: number
-  readonly residualGapCount: number
-  readonly secondOpenConvertedWorkflows: number
-}
-
 /** Candidate-only account-service evidence. Baselines predate the account service and never produce these metrics. */
 export const ACCOUNT_SERVICE_REQUIRED_METRICS = [
   "accountService.zeroProjectRssMb",

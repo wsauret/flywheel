@@ -5,7 +5,6 @@ import { statSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { Equal, HashMap, HashSet, Option } from "effect"
 import { createEventProjection } from "../../../../../src/infra/substrate/projection/event-projection.js"
-import { transferEventOwnership } from "../../../../../src/infra/substrate/facts/event-owner-transfer.js"
 import { asAsyncEventReadSurface, type AsyncEventReadSurface, type EventStoreAppend, type FactQuery, type StoredFact } from "../../../../../src/infra/substrate/store/event-store-types.js"
 import { attachProjectionFoldCache, openProjectionFoldCache, type FoldCacheSlot, type FoldSavePolicy } from "../../../../../src/infra/substrate/projection/projection-fold-cache.js"
 import { heldProjection } from "../../../../../src/infra/substrate/projection/projection-registry.js"
@@ -186,20 +185,6 @@ const rewrites: RewriteCase[] = [
   {
     name: "the deletion of the aggregate",
     rewrite: (store) => { store.deleteAggregate("tally:a") },
-    keeps: false,
-  },
-  {
-    name: "an owner transfer into the aggregate",
-    setup: (store) => { store.append(fact("tally:b", 9_000)) },
-    rewrite: (_store, storePath) => {
-      const db = new Database(storePath)
-      try {
-        const moved = db.query<{ position: number }, []>("select position from event where aggregate_id = 'tally:b'").all().map((row) => row.position)
-        db.exec("begin immediate")
-        transferEventOwnership(db, moved, "s", "tally:a")
-        db.exec("commit")
-      } finally { db.close() }
-    },
     keeps: false,
   },
   {

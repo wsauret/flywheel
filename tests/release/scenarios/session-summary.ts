@@ -91,44 +91,6 @@ async function productionFreshnessP95(projectRoot: string): Promise<number> {
   return percentile(durations, 95)
 }
 
-/** Returns why the late adoption total is wrong, or undefined when it is
- *  right. A chat that the migration created to adopt a workflow counts only
- *  that workflow's subtree. The conversion retires the workflow session, so
- *  the subtree's total lives on its `workflow:<id>` aggregate. The adopter's
- *  total comes from the recompute that a new ancestry edge starts after the
- *  usage, and the aggregate's total comes from the incremental fold of the
- *  same requests, so the two must agree. */
-async function adoptedTotalMismatch(projectRoot: string): Promise<string | undefined> {
-  const events = new Database(resolveEventStoreDbFile(projectRoot), { readonly: true })
-  let adoption: { workflow: string; adopter: string } | null
-  try {
-    adoption = events.query<{ workflow: string; adopter: string }, []>(`
-      select session_id as workflow, json_extract(payload, '$.parentSessionId') as adopter from event
-      where type = 'session.ownership.adopted' and json_extract(payload, '$.parentSessionId') not like 'session-%'
-      order by position limit 1`).get()
-  } finally {
-    events.close()
-  }
-  if (!adoption) return "the migration created no adopting chat"
-  const reader = openReadonlyEventReader(resolveEventStoreDbFile(projectRoot))
-  const index = acquireSessionSummaryIndex(resolveSessionSummaryDbFile(projectRoot), asAsyncEventReadSurface(reader), { shared: false })
-  try {
-    const aggregate = `workflow:${adoption.workflow}`
-    const result = await index.readImmediate([adoption.adopter, aggregate])
-    if (result.status !== "ready") return "adoption totals were not ready after the rebuild"
-    const adopter = result.summaries.get(adoption.adopter)?.budget
-    const workflow = result.summaries.get(aggregate)?.budget
-    if (!adopter || !workflow || workflow.totalCost <= 0
-      || adopter.totalCost !== workflow.totalCost || adopter.totalTokens !== workflow.totalTokens) {
-      return `adopting chat totals ${JSON.stringify(adopter)} differ from workflow ${adoption.workflow} totals ${JSON.stringify(workflow)}`
-    }
-    return undefined
-  } finally {
-    await index.dispose()
-    reader.close()
-  }
-}
-
 function warmOpenRows(projectRoot: string): WarmOpenResult {
   const started = performance.now()
   const db = new Database(resolveSessionSummaryDbFile(projectRoot), { readonly: true })
@@ -204,8 +166,6 @@ export async function runSessionSummaryScenario(context: ScenarioContext): Promi
     const migratedDb = new Database(resolveEventStoreDbFile(context.workDir), { readonly: true })
     let rebuildTarget: number
     try {
-      const adopted = migratedDb.query<{ count: number }, []>("select count(*) as count from event where type = 'session.ownership.adopted'").get()
-      if (adopted?.count !== LARGE_SESSION_SUMMARY_HISTORY.workflows) throw new Error(`migration adopted ${adopted?.count} workflows, expected ${LARGE_SESSION_SUMMARY_HISTORY.workflows}`)
       const tail = migratedDb.query<{ position: number }, []>("select max(position) as position from event").get()
       if (!tail) throw new Error("migration left no event watermark")
       rebuildTarget = tail.position
@@ -257,8 +217,6 @@ export async function runSessionSummaryScenario(context: ScenarioContext): Promi
       return typeof through === "number" && through >= rebuildTarget ? true : undefined
     })
     metrics["sessionSummary.totalRebuildMs"] = performance.now() - rebuildStarted
-    const adoptionMismatch = await adoptedTotalMismatch(context.workDir)
-    if (adoptionMismatch) throw new Error(adoptionMismatch)
 
     const warmDetailDurations: number[] = []
     for (let index = 0; index < 5; index++) {
@@ -278,9 +236,9 @@ export async function runSessionSummaryScenario(context: ScenarioContext): Promi
     }
     metrics["sessionSummary.searchWarmP95Ms"] = percentile(warmSearchDurations, 95)
 
-    // Both child kinds remain in the summary index, but only chats enter navigation.
+    // Subagents remain in the summary index, but only chats enter navigation.
     const snapshot = await runtimeClient.query({ type: "snapshot" })
-    if (snapshot.rows.length !== LARGE_SESSION_SUMMARY_HISTORY.listedSessions) throw new Error(`warm snapshot returned ${snapshot.rows.length} rows; the catalog lists ${LARGE_SESSION_SUMMARY_HISTORY.listedSessions}: the fixture's chats and ${LARGE_SESSION_SUMMARY_HISTORY.adoptingChats} adopting chats`)
+    if (snapshot.rows.length !== LARGE_SESSION_SUMMARY_HISTORY.listedSessions) throw new Error(`warm snapshot returned ${snapshot.rows.length} rows; the catalog lists the fixture's ${LARGE_SESSION_SUMMARY_HISTORY.listedSessions} chats`)
     const warmRows = warmOpenRows(context.workDir)
     metrics["sessionSummary.warmOpen633RowsMs"] = warmRows.elapsedMs
     if (warmRows.rows !== LARGE_SESSION_SUMMARY_HISTORY.sessions) throw new Error(`warm summary open returned ${warmRows.rows} rows`)

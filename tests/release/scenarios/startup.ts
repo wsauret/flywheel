@@ -5,7 +5,7 @@
  * side never contaminates them. The runner decides whether the workspace is
  * empty (S1) or the generated large store (S2).
  */
-import { existsSync, readFileSync, writeFileSync } from "node:fs"
+import { writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { firstFrameMs, newChatReadyMs, phaseElapsedMs, readBootPhases, SESSION_LIST_READY_PHASE, sessionListReadyMs } from "../lib/boot-trace.js"
 import type { MetricValues } from "../lib/metrics.js"
@@ -22,7 +22,7 @@ async function waitForSessionListPhase(stderrFile: string, timeoutMs: number): P
   }
 }
 
-export async function runStartupScenario(context: ScenarioContext, metricPrefix: string, observationTimeoutMs?: number): Promise<ScenarioResult> {
+export async function runStartupScenario(context: ScenarioContext, metricPrefix: string): Promise<ScenarioResult> {
   const stderrFile = join(context.evidenceDir, "stderr.log")
   const app = launchApp({
     server: context.tmuxServer,
@@ -38,11 +38,8 @@ export async function runStartupScenario(context: ScenarioContext, metricPrefix:
     try {
       const ready = await context.timeline.time("ready", () => app.pollPane(
         "ready prompt and welcome card",
-        (pane) => {
-          if (observationTimeoutMs !== undefined && existsSync(stderrFile) && readFileSync(stderrFile, "utf8").includes("runtime event lane silent past deadline")) throw new Error("runtime event lane failed before chat readiness")
-          return pane.includes(READY_MARKER) && pane.includes(INTRO_TITLE_MARKER)
-        },
-        observationTimeoutMs ?? READY_TIMEOUT_MS,
+        (pane) => pane.includes(READY_MARKER) && pane.includes(INTRO_TITLE_MARKER),
+        READY_TIMEOUT_MS,
         50,
       ))
       writeFileSync(join(context.evidenceDir, "ready-pane.log"), ready.capture)
@@ -50,7 +47,7 @@ export async function runStartupScenario(context: ScenarioContext, metricPrefix:
       failures.push(`${metricPrefix}: ${String(error)}`)
     }
     if (metricPrefix === "startup.large") {
-      const observationMs = observationTimeoutMs ?? (context.measurementRole === "candidate" ? READY_TIMEOUT_MS : BASELINE_SESSION_LIST_OBSERVATION_MS)
+      const observationMs = context.measurementRole === "candidate" ? READY_TIMEOUT_MS : BASELINE_SESSION_LIST_OBSERVATION_MS
       await context.timeline.time("session-list", () => waitForSessionListPhase(stderrFile, observationMs))
     }
   } finally {

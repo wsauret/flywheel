@@ -72,14 +72,14 @@ const WorkflowRunCutUpdatedSchema = defineFact({
 export const WorkflowRunFactSchemas = [
   WorkflowRunRegisteredSchema, WorkflowRunSettingsUpdatedSchema, WorkflowRunAdoptedSchema, WorkflowRunDeletedSchema, WorkflowRunCutUpdatedSchema,
 ] as const
-/** Run facts share the workflow aggregate with control history but belong to
- * no control epoch, so they never prove or replace a control root. A run that
- * the agent-session conversion registered from a workflow written before
- * control facts existed holds only these facts. */
 export const WORKFLOW_RUN_FACT_FOLDERS: readonly FactFolder[] = [
   { type: "workflow.run.registered", path: ["settings", "executionCwd"] },
   { type: "workflow.run.settings.updated", path: ["settings", "executionCwd"] },
 ]
+/** Run facts share the workflow aggregate with control history but belong to
+ * no control epoch, so they never prove or replace a control root. A run that
+ * v0.1.0 to v0.1.7 registered for a workflow from before control facts
+ * existed holds only these facts. */
 export const WORKFLOW_RUN_FACT_TYPES = factTypes(WorkflowRunFactSchemas)
 const WorkflowRunFactSchema = Schema.Union(WorkflowRunFactSchemas)
 export type WorkflowRunFact = typeof WorkflowRunFactSchema.Type

@@ -17,8 +17,7 @@ const WORKFLOW_VM_VERSION = "2" as const
 
 /** Content identity of one workflow-local binding, as builds before the
  *  brief cutover recorded it: the canonical binding record, which named a
- *  skill and a handoff type. History only; the identity migration of the
- *  brief cutover converts it. Remove after 2027-04-30. */
+ *  skill and a handoff type. History only. Remove after 2027-04-30. */
 const BindingIdentitySchema = Schema.Struct({
   bindingId: IdSchema,
   sha256: Sha256Schema,
@@ -116,9 +115,8 @@ const WholeWorkflowDefinitionIdentitySchema = Schema.Struct({
   workflowSha256: Sha256Schema,
 })
 
-/** The identity of every build before the brief cutover. History; the
- *  identity migration of the brief cutover converts it. Remove after
- *  2027-04-30. */
+/** The identity of every build before the brief cutover. History only.
+ *  Remove after 2027-04-30. */
 const BindingDefinitionIdentitySchema = Schema.Struct({
   ...LegacyIdentityFields,
   graphSha256: Sha256Schema,
@@ -188,19 +186,16 @@ export function isContentOnlyIdentityChange(
 }
 
 /** A session committed before definition identity covered composed context can
- *  omit `skills` or `personas`. The workspace migration normalizes only those
- *  absent members to empty arrays in place. Later migrations remain responsible
- *  for their own legacy members, so the ordered chain reaches one strict shape
- *  without a runtime fallback. */
+ *  omit `skills` or `personas`. Releases up to v0.1.7 normalized those absent
+ *  members to empty arrays. History only. */
 export const DEFINITION_IDENTITY_CONTEXT_MIGRATION_ID = "workflow-definition-identity-context-v1"
 const DEFINITION_IDENTITY_CONTEXT_MIGRATION_REASON =
   "Control was staged before definition identity covered composed skills and reachable personas; the normalized session adopts the selected definition when it still exists."
 
 /** The unification cutover replaced the retired step definitions that a
- *  workflow identity recorded with its bindings and bound skill packages. A
- *  session staged before the cutover adopts the new identity only when the
- *  selected skill and its workflow binding exactly reconstruct each recorded
- *  snapshot of a retired step definition. */
+ *  workflow identity recorded with its bindings and bound skill packages.
+ *  Releases up to v0.1.7 renamed those recorded members in place and kept the
+ *  recorded ids and hashes. History only. */
 export const DEFINITION_IDENTITY_UNIFIED_CATALOG_MIGRATION_ID = "workflow-definition-identity-unified-catalog-v1"
 const DEFINITION_IDENTITY_UNIFIED_CATALOG_MIGRATION_REASON =
   "Control was staged while a workflow identity recorded step definitions; the session adopts the binding-and-skill identity because the selected skills and bindings reconstruct every recorded step snapshot exactly." // stored reason text
@@ -215,38 +210,37 @@ const DEFINITION_IDENTITY_RENAME_MIGRATION_REASON =
   "Control was staged before the implementation-first rename; the session adopts the renamed identity because the recorded ids map onto the workflow, bindings, skills, handoff types, and personas the current definition names."
 
 /** The dependency-only implementation specification joined the `fly.` family
- * after its other workflow-owned consumers. The pass also recognizes `planning`
- * so a store can upgrade directly from any earlier release. */
+ * after its other workflow-owned consumers. */
 const DEFINITION_IDENTITY_SKILL_NAMESPACE_RENAME_MIGRATION_ID =
   "workflow-definition-identity-skill-namespace-rename-v2"
 const DEFINITION_IDENTITY_SKILL_NAMESPACE_RENAME_MIGRATION_REASON =
   "Control was staged before the implementation specification skill joined the fly namespace; the session adopts the renamed identity because every recorded id maps onto the current definition."
 
-export const DEFINITION_IDENTITY_GRAPH_MIGRATION_ID = "workflow-definition-identity-graph-v1"
+const DEFINITION_IDENTITY_GRAPH_MIGRATION_ID = "workflow-definition-identity-graph-v1"
 const DEFINITION_IDENTITY_GRAPH_MIGRATION_REASON =
   "Control recorded whole-workflow provenance before structural graph compatibility became distinct; the session adopts the graph identity derived from its recorded workflow snapshot."
 
-export const DEFINITION_IDENTITY_RETIRED_SELF_REVIEW_MIGRATION_ID = "workflow-definition-identity-retired-self-review-v1"
+const DEFINITION_IDENTITY_RETIRED_SELF_REVIEW_MIGRATION_ID = "workflow-definition-identity-retired-self-review-v1"
 const DEFINITION_IDENTITY_RETIRED_SELF_REVIEW_MIGRATION_REASON =
   "Control recorded binding hashes over the retired self-review policy; the session adopts the hash of each binding without it because the recorded hash equals the recorded binding with only a self-review value added."
 
-export const DEFINITION_IDENTITY_RETIRED_CHILD_ASK_USER_MIGRATION_ID = "workflow-definition-identity-retired-child-ask-user-v1"
+const DEFINITION_IDENTITY_RETIRED_CHILD_ASK_USER_MIGRATION_ID = "workflow-definition-identity-retired-child-ask-user-v1"
 const DEFINITION_IDENTITY_RETIRED_CHILD_ASK_USER_MIGRATION_REASON =
   "Control recorded binding hashes over the retired ask_user tool scope and the spec handoff revision that told a step to ask the person; the session adopts the hash of each binding without the scope and the spec handoff revision that tells a step to message its parent, because those are the only differences."
 
-export const DEFINITION_IDENTITY_RETIRED_BLOCKED_MIGRATION_ID = "workflow-definition-identity-retired-blocked-v1"
+const DEFINITION_IDENTITY_RETIRED_BLOCKED_MIGRATION_ID = "workflow-definition-identity-retired-blocked-v1"
 const DEFINITION_IDENTITY_RETIRED_BLOCKED_MIGRATION_REASON =
   "Control recorded the work and spec handoff revisions that let a step stop blocked and the implementer and ship personas that reported blockers; the session adopts the revisions and persona bodies that tell a step to message its parent, because those are the only differences." // stored reason text
 
-export const DEFINITION_IDENTITY_PERSONA_SHELL_MIGRATION_ID = "workflow-definition-identity-persona-shell-v1"
+const DEFINITION_IDENTITY_PERSONA_SHELL_MIGRATION_ID = "workflow-definition-identity-persona-shell-v1"
 const DEFINITION_IDENTITY_PERSONA_SHELL_MIGRATION_REASON =
   "Control recorded personas whose tool list lost bash to the exec shell variant that shares its identity; the session adopts the same personas with bash restored, because the tool list is the only difference."
 
-export const DEFINITION_IDENTITY_COMMAND_CITATION_MIGRATION_ID = "workflow-definition-identity-command-citation-v1"
+const DEFINITION_IDENTITY_COMMAND_CITATION_MIGRATION_ID = "workflow-definition-identity-command-citation-v1"
 const DEFINITION_IDENTITY_COMMAND_CITATION_MIGRATION_REASON =
   "Control recorded the handoff revisions that asked a step to copy each cited command; the session adopts the revisions that record the command from the cited call, because that text and its check are the only differences." // stored reason text
 
-export const DEFINITION_IDENTITY_RUNTIME_WORDING_MIGRATION_ID = "workflow-definition-identity-runtime-wording-v1"
+const DEFINITION_IDENTITY_RUNTIME_WORDING_MIGRATION_ID = "workflow-definition-identity-runtime-wording-v1"
 const DEFINITION_IDENTITY_RUNTIME_WORDING_MIGRATION_REASON =
   "Control recorded the handoff revisions whose text named the product; the session adopts the revisions that say \"the runtime\" instead, because that wording is the only difference."
 

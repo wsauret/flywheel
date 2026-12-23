@@ -535,7 +535,7 @@ async function returnUnreadMessages(
     const hold = heldBackgroundNotificationPut(destination, text, returnedNoticeKey(input.recipientSessionId, group))
     await store.writer.putInFlight(group.senderSessionId, hold.kind, hold.key, hold.payload)
     const notification = heldBackgroundNotification(destination, text, hold.key)
-    if (options.retire) for (const cell of group.cells) await dropQueuedUserInput(store.writer, input.recipientSessionId, cell.key, cell.retainedGap)
+    if (options.retire) for (const cell of group.cells) await dropQueuedUserInput(store.writer, input.recipientSessionId, cell.key)
     logReturned(input, group)
     held.push({ senderSessionId: group.senderSessionId, notification, destination })
   }

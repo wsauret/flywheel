@@ -1,19 +1,15 @@
-/** The pre-rename workflow aggregate this suite migrates: control staged after
+/** The pre-rename workflow aggregate that the history suite reads: control staged after
  *  the unified skill catalog and before the implementation-first rename, so its
  *  recorded identity is a binding-and-skill identity whose every id is a name the
  *  rename retired.
  *
- *  The fixture states the retired ids itself instead of inverting the migration's
- *  table, so a wrong table in the pass shows up as a failing test rather than as
- *  two mistakes that cancel. Display names, node ids, and attempt ids are what
- *  the pre-rename build minted: a workflow id renamed the minted prefix with it,
- *  and the pass leaves those ids exactly as recorded. */
+ *  Display names, node ids, and attempt ids are what the pre-rename build
+ *  minted: a workflow id renamed the minted prefix with it. */
 
 import { Schema } from "effect"
 import type { EventPayload } from "../../../../../src/infra/substrate/store/event-store-types.js"
 import { isRecord } from "../../../../../src/infra/guards/record.js"
 import { createSqliteEventStore } from "../../../../../src/infra/substrate/store/sqlite-event-store.js"
-import { FIXTURE_EXECUTION_CWD } from "../../../../helpers/directories.js"
 import type { CommittedWorkflowControl } from "../../../../../src/workflows/control-facts/committed-control.js"
 import { DefinitionIdentitySchema, type LegacyDefinitionIdentity } from "../../../../../src/workflows/control-facts/definition-identity.js"
 import { WorkflowControlV10Schema } from "../../../../../src/workflows/control-facts/historical-codecs.js"
@@ -27,7 +23,7 @@ import {
   legacyIdentity,
   processRoot,
   withAuthoredFollowUp,
-  withSettledFirstAttempt,
+  WORKFLOW_ID,
   type SeededFact,
 } from "./_legacy-workflow-aggregate.js"
 
@@ -75,7 +71,7 @@ const RETIRED_BY_MEMBER: ReadonlyMap<string, (recorded: string) => string> = new
   ["step", retiredBindingId],
   ["skillId", retiredSkillId],
   // A queue step names its seat by `contentId` once the step-row-content-id
-  // pass, which runs before the identity chain, has rewritten it.
+  // pass has rewritten it.
   ["contentId", retiredSkillId],
   // The flattened view names the seat `briefId` before the companions write
   // it as the `contentId` of a version 9 row.
@@ -134,12 +130,7 @@ function retiredIdentity(identity: LegacyDefinitionIdentity): LegacyDefinitionId
   }
 }
 
-
-
-export interface PreRenameSeedOptions {
-  /** Workflow whose current definitions the fixture retires. */
-  readonly workflowId?: string
-  readonly status?: "ready" | "paused"
+interface PreRenameSeedOptions {
   /** Record the queue and context companions of a run under the retired ids. */
   readonly companions?: boolean
   /** Author an unconditional follow-up on the first position, which is the
@@ -149,14 +140,6 @@ export interface PreRenameSeedOptions {
    *  the frozen `rename` history, which needs `authoredFollowUp` and
    *  `companions` and no other change to the control. */
   readonly controlHistory?: boolean
-  /** Settle the first attempt and move the frontier on. */
-  readonly settledFirstAttempt?: boolean
-  /** Omit the context identity members, as a pre-context-migration store does. */
-  readonly omitContextMembers?: boolean
-  /** Omit the handoff contract revision, as every identity before that member existed did. */
-  readonly omitHandoffContractRevision?: boolean
-  /** Record a durable session whose workflow id the resume path resolves. */
-  readonly sessionMetadata?: boolean
   /** Change the recorded identity after it is retired, to stage drift the rename
    *  table cannot explain. */
   readonly rewriteIdentity?: (identity: LegacyDefinitionIdentity) => LegacyDefinitionIdentity
@@ -173,26 +156,17 @@ export function seedPreRenameAggregate(
   sessionId: string,
   options: PreRenameSeedOptions = {},
 ): CommittedWorkflowControl | null {
-  const workflowId = options.workflowId ?? "implement"
-  const bindings = boundSkills(processRoot, workflowId)
-  const compiled = compiledControl(processRoot, workflowId)
-  const withFollowUp = options.authoredFollowUp ? withAuthoredFollowUp(compiled) : compiled
-  const staged = options.settledFirstAttempt ? withSettledFirstAttempt(withFollowUp) : withFollowUp
+  const bindings = boundSkills(processRoot, WORKFLOW_ID)
+  const compiled = compiledControl(processRoot, WORKFLOW_ID)
+  const staged = options.authoredFollowUp ? withAuthoredFollowUp(compiled) : compiled
   const retiredStaged = retiredIdentity(legacyIdentity(staged.definitionIdentity))
   const control: PrePhaseControl = { ...decodeControl(JSON.parse(retiredJson(staged))), definitionIdentity: retiredStaged }
   const identity = options.rewriteIdentity?.(retiredStaged) ?? retiredStaged
-  const handoffRegistry = options.omitHandoffContractRevision
-    ? identity.handoffRegistry.map(({ contractRevision: _contractRevision, ...entry }) => entry)
-    : identity.handoffRegistry
-  const persistedIdentity = { ...identity, handoffRegistry }
-  const { skills, personas, ...withoutContextMembers } = persistedIdentity
-  const recordedIdentity = options.omitContextMembers ? withoutContextMembers : persistedIdentity
-  const companions = options.companions ? companionFacts(flattenWorkflowView(normalizeWorkflowControlV10(staged), bindings), workflowId) : []
+  const companions = options.companions ? companionFacts(flattenWorkflowView(normalizeWorkflowControlV10(staged), bindings), WORKFLOW_ID) : []
   const aggregateSeq = companions.length + 1
-  const status = options.status ?? control.status
   // The frozen history was driven from the control the row records, under its
   // retired ids and sequence.
-  if (options.controlHistory && !(options.authoredFollowUp && options.companions && !options.settledFirstAttempt && workflowId === "implement" && status === "ready")) {
+  if (options.controlHistory && !(options.authoredFollowUp && options.companions && control.status === "ready")) {
     throw new Error("The frozen rename history holds the ready implement control with companions and an authored follow-up only")
   }
   const history = options.controlHistory ? prePhaseHistory("rename", identity) : null
@@ -216,7 +190,7 @@ export function seedPreRenameAggregate(
       timestamp: 1,
       actor: "flywheel",
       sessionId,
-      payload: { control: { ...control, issues: [], seals: [], definitionIdentity: recordedIdentity, status, aggregateSeq } },
+      payload: { control: { ...control, issues: [], seals: [], definitionIdentity: identity, aggregateSeq } },
     })
     for (const fact of history?.facts ?? []) {
       store.append({
@@ -227,25 +201,6 @@ export function seedPreRenameAggregate(
         actor: "flywheel",
         sessionId,
         payload: fact.payload,
-      })
-    }
-    if (options.sessionMetadata) {
-      store.append({
-        aggregateId: `session:${sessionId}`,
-        type: "session.created",
-        version: 3,
-        timestamp: 1,
-        actor: "flywheel",
-        sessionId,
-        payload: {
-          kind: "workflow",
-          command: "workflow",
-          workflowDefinitionId: retiredWorkflowId(workflowId),
-          label: "Implement the staged spec",
-          lastUpdated: new Date(1).toISOString(),
-          executionCwd: FIXTURE_EXECUTION_CWD,
-          lifecycleState: "inactive",
-        },
       })
     }
   } finally {

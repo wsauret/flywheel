@@ -204,7 +204,7 @@ function storedRow(row: CommandHandoverRow): CommandHandoverRow & { readonly han
 /** Reads one stored row strictly as version 1: exactly its keys, each of its
  *  type, keyed by its process id under its own session. Anything else is a
  *  row this release cannot read. */
-export function decodeCommandHandover(record: InFlightRecord, sessionId: string): CommandHandoverRow | undefined {
+function decodeCommandHandover(record: InFlightRecord, sessionId: string): CommandHandoverRow | undefined {
   const value = record.payload
   if (value.version !== 1 || !Object.keys(value).every((key) => KNOWN_KEYS.has(key))) return undefined
   const text = (key: string): string | undefined => {

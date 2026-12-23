@@ -10,7 +10,6 @@ import { createReadQueue, type ReadQueue } from "../../../../infra/substrate/pro
 import { admitPrivateDatabaseFiles, ensurePrivateDirectoryUnder, ensurePrivateFile } from "../../../../infra/platform/files/private-path.js"
 import { applySqliteBusyTimeout, applySqliteDurabilityPragmas, isSqliteBusyError } from "../../../../infra/platform/files/sqlite-durability.js"
 import { createStartupTimeline } from "../../../../infra/diagnostics/startup-timeline.js"
-import { observeReleaseMemoryPhase, startReleaseMemorySampler } from "../../../../infra/diagnostics/startup-trace.js"
 import { yieldToNextTask as defaultYieldToNextTask } from "../../../../infra/process/task-scheduling.js"
 import { budgetSummaryFromState, type BudgetSummary, type UsageTotals } from "./budget-summary.js"
 import { BUDGET_FACT_TYPES, initialBudgetProjectionState, reduceBudgetEvent, reduceBudgetFact, type BudgetProjectionState } from "../../runtime-facts/budget-projection.js"
@@ -231,13 +230,9 @@ function createSessionSummaryIndex(dbFile: string, source: AsyncEventReadSurface
   let reader: Database | undefined
   const timeline = createStartupTimeline({ owner: "session-summary-index", stages: ["open", "sourceHeads", "validatedWatermark", "readPage", "transaction", "yield", "readyRead"], context: { dbFile, pid: String(process.pid) } })
   let initial = true
-  const measurement = startReleaseMemorySampler({ role: "session-summary" })
-  let measuringRebuild = false
   const finishInitial = (outcome: "ready" | "failed" | "incomplete") => {
     if (!initial) return
     initial = false
-    if (measuringRebuild) observeReleaseMemoryPhase("summary.end")
-    measurement?.dispose()
     timeline.finish(outcome)
   }
 
@@ -334,10 +329,6 @@ function createSessionSummaryIndex(dbFile: string, source: AsyncEventReadSurface
       await commitPage(db, () => { rebuildSessionSummarySchema(db); return 0 })
       position = 0
     }
-    if (initial && !measuringRebuild) {
-      measuringRebuild = true
-      observeReleaseMemoryPhase("summary.begin")
-    }
     const local = createReplayLocalSummaries(db)
     while (position < upper && !cancelled()) {
       // Wall time includes the intervals that the OS runs other work on this
@@ -376,7 +367,6 @@ function createSessionSummaryIndex(dbFile: string, source: AsyncEventReadSurface
         throw error
       }
       position = committed.position
-      if (initial) observeReleaseMemoryPhase("summary.page")
       const taskCpu = process.threadCpuUsage(taskCpuStarted)
       DebugLog.record({
         type: "session.summary.page",

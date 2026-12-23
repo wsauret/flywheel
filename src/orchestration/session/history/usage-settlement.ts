@@ -58,7 +58,7 @@ function decodeDraft(value: unknown): UsageSettlementDraft {
 
 /** Reads current or retained settlement cells without settling or charging them, converting older shapes.
  *  Throws on unreadable evidence. */
-export function decodeUsageSettlementCheckpoint(stored: unknown): UsageSettlementCheckpoint {
+function decodeUsageSettlementCheckpoint(stored: unknown): UsageSettlementCheckpoint {
   let value = stored
   // Remove after 2027-04-30. Earlier checkpoints named the workflow attempt stepId.
   if (isRecord(stored) && "stepId" in stored) {

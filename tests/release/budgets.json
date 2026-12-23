@@ -66,7 +66,5 @@
   "parallelWorkflowAgents.launchStateRequestsPerMember": { "ceiling": 1.2, "paired": "ratio" },
   "parallelWorkflowAgents.statusDeliveryP95Ms": { "ceiling": 1.2, "paired": "ratio" },
   "parallelWorkflowAgents.activeHeapMb": { "ceiling": 10, "paired": "difference" },
-  "parallelWorkflowAgents.statusSnapshotP95Ms": { "ceiling": 150 },
-  "workflowAgentMigration.firstOpenReadyMs": { "ceiling": 1.2, "paired": "ratio" },
-  "workflowAgentMigration.peakHeapMiB": { "ceiling": 64, "paired": "difference" }
+  "parallelWorkflowAgents.statusSnapshotP95Ms": { "ceiling": 150 }
 }

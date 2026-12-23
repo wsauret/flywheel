@@ -27,9 +27,7 @@ export const RETIRED_CHILD_ASK_USER_QUEUE_UPGRADES: readonly FactUpgrade[] = [
  *
  *  Representation only. The key granted a step a tool that no step has now,
  *  so no reader can act on it and dropping it states nothing new about the
- *  run. A session's definition identity still pins the hashes it recorded;
- *  the retired-child-ask-user identity migration, not this pass, is what lets
- *  a paused workflow adopt bindings without the key.
+ *  run. A session's definition identity still pins the hashes it recorded.
  *
  *  A row that is unreadable for another reason keeps its bytes and its
  *  version, as the retired-self-review pass keeps one, so readers report it as

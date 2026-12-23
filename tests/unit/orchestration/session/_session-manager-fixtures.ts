@@ -26,14 +26,13 @@ import { composeWorkflowCompanions } from "../../../../src/workflows/vm/control/
 import { loadQueueFromEvents } from "../../../../src/workflows/vm/recovery/workflow-view.js";
 import { WorkflowDefinitionSchema, type WorkflowDefinition } from "../../../../src/workflows/schema/workflow-schema.js";
 
-/** Commits one control transition with the companion facts the runtime publishes. */
-export async function advanceTestWorkflow(manager: SessionManager, store: EventStoreReadSurface, workflowId: string, event: Parameters<typeof transitionDecodedWorkflow>[1]): Promise<void> {
+/** Commits one control transition with the companion facts the runtime publishes.
+ *  One clock read stamps the commit, as in the runtime, so durations derived
+ *  across its facts never depend on when each was mapped. */
+export async function advanceTestWorkflow(manager: SessionManager, store: EventStoreReadSurface, workflowId: string, event: Parameters<typeof transitionDecodedWorkflow>[1], timestamp = Date.now()): Promise<void> {
   const bindings = testResolvedAgents([testResolvedAgent(TEST_BINDING_ID, TEST_SKILL, { name: TEST_SKILL.name })]);
   const facts = store.read({ aggregateId: `workflow:${workflowId}` });
   const control = replayWorkflowControl(facts);
-  // One clock read per commit, as the runtime stamps one commit, so durations
-  // derived across its facts never depend on when each was mapped.
-  const timestamp = Date.now();
   const result = composeWorkflowCompanions(transitionDecodedWorkflow(replayDecodedWorkflow(control), event), {
     queue: loadQueueFromEvents(facts), resolvedAgents: bindings, timestamp, addenda: [],
   });
