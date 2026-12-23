@@ -83,8 +83,6 @@ function isCanonicalRow(value: unknown): value is CatalogCanonicalRow {
       || (offering.transport !== undefined && !isOfferingTransport(offering.transport))
       || (offering.routeKind !== undefined && offering.routeKind !== "free")
       || (offering.dataUse !== "standard" && offering.dataUse !== "contributor")
-      // Remove after 2026-12-22: older version-1 durable rows omitted
-      // resolvedMetadata; models.dev enrichment reconstructs their gaps.
       || (offering.resolvedMetadata !== undefined && !isModelInfo(offering.resolvedMetadata))) return false;
     const routeIdentity = `${offering.dataUse}:${offering.routeKind ?? "default"}`;
     if (routeIdentities.has(routeIdentity)) return false;

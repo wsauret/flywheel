@@ -161,7 +161,8 @@ const DEFINITION_IDENTITY_LEAN_PERSONA_TEXT_MIGRATION_REASON =
 
 /** The description of the reviewer-uat persona took the trigger that the `code-review` skill states, in place of one
  *  that the skill contradicts.
- *  Resume records this adoption through `withUatReviewTrigger`. Remove after 2027-06-19. */
+ *  Resume records this adoption through `withUatReviewTrigger`. The id outlives that proof, because replay decodes
+ *  each recorded adoption. */
 export const DEFINITION_IDENTITY_UAT_REVIEW_TRIGGER_MIGRATION_ID = "workflow-definition-identity-uat-review-trigger-v1"
 const DEFINITION_IDENTITY_UAT_REVIEW_TRIGGER_MIGRATION_REASON =
   "Control recorded a reviewer-uat persona whose description named a trigger that the code-review skill contradicts; the session adopts the same persona with the trigger that the skill states, because the current definitions prove that sentence is the only difference."

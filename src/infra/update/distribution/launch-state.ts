@@ -91,10 +91,7 @@ export type LaunchState = typeof LaunchStateSchema.Type
 export type LaunchUnsent = typeof Unsent.Type
 
 /** The messages a launch state hands over unanswered, none when the field
- *  is absent. This reads the shape that builds before 2026-10-22 write,
- *  which has no `outbox` field. After 2027-04-22 no successor reads a file
- *  of such a build; absence then means only that nothing waited, and the
- *  older-shape test in `launch-state.test.ts` can go. */
+ *  is absent. */
 export function launchOutbox(state: LaunchState): readonly LaunchUnsent[] {
   return state.outbox ?? []
 }

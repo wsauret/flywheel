@@ -68,7 +68,7 @@ interface FamilyTierCatalog {
 }
 
 const MODEL_TIER_ORDER: readonly RankedModelTier[] = ["powerful", "mid", "cheap"];
-// Chat Completions ranks with OpenAI: it was part of the openai family until 2026-11-20, so a tie between the two
+// Chat Completions ranks with OpenAI: it was part of the openai family before 2026-11-20, so a tie between the two
 // falls through to price and name, as it did then, and a saved selection resolves to the same model.
 const MODEL_FAMILY_RANK = { anthropic: 0, openai: 1, "chat-completions": 1, google: 2 } as const satisfies { readonly [family in ModelFamily]: number };
 const MODEL_FAMILY_ORDER: readonly ModelFamily[] = ["anthropic", "openai", "chat-completions", "google"];

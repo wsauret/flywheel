@@ -31,9 +31,9 @@ const AGENT_APPENDIX = `${AGENT_APPENDIX_BEFORE_2_1_332}\n- You must treat infor
 const ENGINE_INSTRUCTIONS = `${AGENT_IDENTITY}${AGENT_APPENDIX}`;
 
 /** The engine's system text that builds before engine 2.1.332 recorded. An agent that such a build started keeps this
- *  entry in its history: its framing reads as `agent-host` (`historicalEngineFraming`), the hosted view takes it out
- *  as the engine's text (`hostedView`), and the agent's next dispatch records the current text once. Remove this
- *  conversion after 2027-05-30. */
+ *  entry in its history: the hosted view takes it out as the engine's text (`hostedView`), and the agent's next
+ *  dispatch records the current text once.
+ *  Compatibility: last written by v0.1.4. */
 const ENGINE_INSTRUCTIONS_BEFORE_2_1_332 = `${AGENT_IDENTITY}${AGENT_APPENDIX_BEFORE_2_1_332}`;
 
 const isEngineInstructions = (text: string) => text === ENGINE_INSTRUCTIONS || text === ENGINE_INSTRUCTIONS_BEFORE_2_1_332;
@@ -79,17 +79,6 @@ function openingMessageTiers({ stable, session, conversation }: SystemPromptTier
 const hostEntry = (content: string): SystemOriginMessage => ({ kind: "user", origin: "system", content, framing: "agent-host" });
 
 const isEntry = (text: string) => (message: ConversationMessage) => message.kind === "user" && message.origin === "system" && message.content === text;
-
-/** The framing of an entry that `createHostedAgentEntries` of an earlier build wrote with no label (before
- *  2026-10-26) or with the `claude` label (before 2026-10-27): the engine's system text, a dispatch wrapper, and a
- *  conversation tier read as `agent-host`. Builds before 2026-10-26 wrote the tier entry in the same dispatch as the
- *  engine's system text and right before it, so that neighbour identifies it; the tier text itself varies by agent.
- *  Remove this conversion after 2027-04-27. */
-export function historicalEngineFraming(content: string, next: ConversationMessage | undefined): "agent-host" | undefined {
-  if (isEngineInstructions(content) || content === DISPATCH_TEXT) return "agent-host";
-  const tier = content.startsWith("<system-reminder>\n") && content.endsWith("\n</system-reminder>");
-  return tier && next !== undefined && [ENGINE_INSTRUCTIONS, ENGINE_INSTRUCTIONS_BEFORE_2_1_332].some((text) => isEntry(text)(next)) ? "agent-host" : undefined;
-}
 
 /**
  * The request entries of a hosted agent's client: the engine's own text when the request starts or resumes the agent

@@ -90,8 +90,8 @@ interface SavedKeyAccount {
 const discoveries = new Map<string, Promise<string>>();
 
 /** The key's project. A key saved before 2026-11-19 holds none: its first use finds it and saves it under the same
- *  lineage, so the key keeps its saved model access and needs no new login (PI-UPDATES-003). Remove this conversion
- *  after 2027-05-19, when a key without a project is treated as one to add again. */
+ *  lineage, so the key keeps its saved model access and needs no new login (PI-UPDATES-003). This conversion has no
+ *  end, because a person must add an unused key again without it. */
 function vertexProject(credential: RuntimeApiKeyCredential, account: SavedKeyAccount, signal?: AbortSignal): Promise<string> {
   if (credential.project !== undefined) return Promise.resolve(credential.project);
   const { lineage } = account;

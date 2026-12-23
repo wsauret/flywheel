@@ -17,8 +17,7 @@ import { applyHistoryLowering, planHistoryLowering } from "../../../../../src/or
 import { openAIResponsesTarget } from "../../../../../src/orchestration/agent-runtime/llm/adapters/openai/openai-adapter-helpers"
 import { anthropicHistoryTarget } from "../../../../../src/orchestration/agent-runtime/llm/adapters/anthropic/anthropic-adapter-helpers"
 import type { ProviderRequestAuditEntry } from "../../../../../src/orchestration/session/runtime-facts/provider-request-audit-types"
-import { DISPATCH_TEXT } from "../../../../../src/orchestration/modules/provider-claude-agent-sdk/agent-host/engine-text"
-import { conversationTierEntry, ENGINE_INSTRUCTIONS } from "../../../../helpers/hosted-engine-text.js"
+import { ENGINE_INSTRUCTIONS } from "../../../../helpers/hosted-engine-text.js"
 
 let tmpDir: string
 
@@ -341,41 +340,6 @@ describe("provider-request-audit reconstruction (historical-fold)", () => {
     expect(result.messages).toEqual([...sent])
     expect(result.verified).toBe(true)
     expect(entry!.prompt?.promptSha256).toBe(result.computedSha256)
-    store.close()
-  })
-
-  test("an audit recorded over unlabeled hidden entries still verifies after the reader labels them", async () => {
-    const sessionId = "recon-unlabeled"
-    const conversationId = "conv-recon-unlabeled"
-    const store = createSqliteEventStore(resolveEventStoreDbFile(tmpDir))
-    const tree = await createConversationTree({ conversationId, sessionId, store: asAsyncEventReadSurface(store), writer: asAsyncEventWriter(store) })
-    // The messages as that build stored and sent them: no entry carried framing.
-    const sent = [
-      { kind: "user", content: "Do the work." },
-      { kind: "user", origin: "system", content: "<system-reminder>\nThe model that answers is Opus 5.5, with the model ID claude-opus-5-5.\n</system-reminder>" },
-      { kind: "user", origin: "system", content: conversationTierEntry("# Scratchpad Directory\n\nUse the scratchpad.") },
-      { kind: "user", origin: "system", content: ENGINE_INSTRUCTIONS },
-      { kind: "user", origin: "system", content: DISPATCH_TEXT },
-    ] as const
-    for (const message of sent) await tree.appendMessage(message)
-    const leafEntryId = await tree.getLeafId()
-    const read = buildSessionContext(await tree.getBranch()).messages
-    await tree.dispose()
-    expect(read.map((message) => message.kind === "user" ? message.framing : undefined)).toEqual([undefined, "claude", "agent-host", "agent-host", "agent-host"])
-    await appendProviderRequestFacts(store, sessionId, {
-      identity: { providerSessionKey: conversationId, conversationId }, turn: 1, promptKind: "chat",
-      systemPrompt: "sys", messages: [...sent], messageCount: sent.length,
-      estimatedContextTokens: 10, contextWindow: 200_000, tools, omittedTools: [],
-      attemptStaticTokens: 1, interactionProfileId: "default",
-      model: "claude", accessProvider: "anthropic_api", modelFamily: "anthropic",
-      treeLeafEntryId: leafEntryId,
-    })
-
-    const sessionEvents = store.read({ aggregateId: `session:${sessionId}` })
-    const entry = loadProviderRequestAuditFromEvents(sessionEvents)[0]
-    const result = await reconstructProviderRequestPrompt({ entry: entry!, store, sessionEvents })
-    if (result.kind !== "reconstructed") throw new Error(`expected a reconstruction, got ${result.kind}`)
-    expect(result.verified).toBe(true)
     store.close()
   })
 

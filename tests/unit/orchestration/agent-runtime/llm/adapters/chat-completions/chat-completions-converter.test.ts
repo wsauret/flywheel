@@ -19,9 +19,6 @@ import type { ConversationMessage } from "../../../../../../../src/infra/provide
 
 const PNG = { type: "image" as const, mediaType: "image/png", data: "AAA" };
 
-/** A Chat Completions turn as builds before 2026-11-20 stored it, with the OpenAI Responses API and provider; builds
- *  before 2026-10-27 also stored no access provider (`replayOf` in provider-history.ts). */
-const LEGACY_CHAT_TURN = { api: "openai-responses", provider: "openai", model: "test-model" } as const;
 /** A Chat Completions turn as the adapter stamps it now. */
 const CHAT_TURN = { accessProvider: "openrouter", api: "chat-completions", provider: "chat-completions", model: "test-model" } as const;
 
@@ -161,7 +158,7 @@ describe("assistant messages", () => {
       { kind: "toolResult", toolUseId: "c1", content: [{ type: "text", text: "one" }] },
       {
         kind: "assistant",
-        ...LEGACY_CHAT_TURN,
+        ...CHAT_TURN, accessProvider: "opencode_go",
         content: [
           { type: "thinking", thinking: "next step", signature: "reasoning_content" },
           { type: "tool_use", id: "c2", name: "bash", input: {} },
@@ -185,7 +182,7 @@ describe("assistant messages", () => {
       { kind: "user", content: "go" },
       { kind: "assistant", content: [] },
       { kind: "user", content: "still there?" },
-      { kind: "assistant", ...LEGACY_CHAT_TURN, accessProvider: "openrouter", content: [{ type: "thinking", thinking: "interrupted thought", signature: "reasoning" }] },
+      { kind: "assistant", ...CHAT_TURN, content: [{ type: "thinking", thinking: "interrupted thought", signature: "reasoning" }] },
       { kind: "user", content: "continue" },
     ];
 

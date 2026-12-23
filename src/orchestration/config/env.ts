@@ -89,22 +89,11 @@ type EnvSetters = { readonly [K in string]: EnvSetter };
 const ENV_MAP = {
   FLYWHEEL_CHAT_MODEL: setString((c, val) => { ensureRole(c, "chat").model = val }),
   FLYWHEEL_CHAT_EFFORT: setEffort((c, val) => { ensureRole(c, "chat").effort = val }),
-  // Retired spellings of the Workflow Agent variables, set before the current
-  // ones so the current spelling wins when both are set. Remove after
-  // 2027-04-30.
-  FLYWHEEL_STEP_AGENT_MODEL: setString((c, val) => { ensureRole(c, WORKFLOW_AGENT_ROLE_ID).model = val }),
-  FLYWHEEL_WORKER_MODEL: setString((c, val) => { ensureRole(c, WORKFLOW_AGENT_ROLE_ID).model = val }),
-  FLYWHEEL_STEP_AGENT_EFFORT: setEffort((c, val) => { ensureRole(c, WORKFLOW_AGENT_ROLE_ID).effort = val }),
-  FLYWHEEL_WORKER_EFFORT: setEffort((c, val) => { ensureRole(c, WORKFLOW_AGENT_ROLE_ID).effort = val }),
   FLYWHEEL_WORKFLOW_AGENT_MODEL: setString((c, val) => { ensureRole(c, WORKFLOW_AGENT_ROLE_ID).model = val }),
   FLYWHEEL_WORKFLOW_AGENT_EFFORT: setEffort((c, val) => { ensureRole(c, WORKFLOW_AGENT_ROLE_ID).effort = val }),
   FLYWHEEL_BUDGET_MAX_INVOCATIONS: setInt((c, val) => { ensureConfigSection(c, "budget", () => ({})).max_invocations = val }),
   FLYWHEEL_BUDGET_MAX_TOKENS: setInt((c, val) => { ensureConfigSection(c, "budget", () => ({})).max_tokens = val }),
   FLYWHEEL_BUDGET_MAX_WALL_CLOCK_MINUTES: setInt((c, val) => { ensureConfigSection(c, "budget", () => ({})).max_wall_clock_minutes = val }),
-  // Retired spellings of FLYWHEEL_WORKFLOW_MAX_ATTEMPTS, set before it so the
-  // current spelling wins when both are set. Remove after 2027-04-30.
-  FLYWHEEL_QUEUE_MAX_STEPS: setInt((c, val) => { ensureConfigSection(c, "workflow", () => ({})).max_attempts = val }),
-  FLYWHEEL_WORKFLOW_MAX_STEPS: setInt((c, val) => { ensureConfigSection(c, "workflow", () => ({})).max_attempts = val }),
   FLYWHEEL_WORKFLOW_MAX_ATTEMPTS: setInt((c, val) => { ensureConfigSection(c, "workflow", () => ({})).max_attempts = val }),
   FLYWHEEL_PROACTIVE_COMPACTION_THRESHOLD: setInt((c, val) => { c.proactive_compaction_threshold = val }),
   // Named for what the user turns off, stored as what the runtime reads.

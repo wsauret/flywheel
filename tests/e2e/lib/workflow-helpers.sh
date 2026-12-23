@@ -184,9 +184,9 @@ setup_sandbox_and_tui() {
   append_flywheel_env FLYWHEEL_OPENAI_EMAIL
   append_flywheel_env FLYWHEEL_CHAT_MODEL
   append_flywheel_env FLYWHEEL_CHAT_EFFORT
-  append_flywheel_env FLYWHEEL_WORKER_MODEL
-  append_flywheel_env FLYWHEEL_WORKER_EFFORT
-  append_flywheel_env FLYWHEEL_QUEUE_MAX_STEPS
+  append_flywheel_env FLYWHEEL_WORKFLOW_AGENT_MODEL
+  append_flywheel_env FLYWHEEL_WORKFLOW_AGENT_EFFORT
+  append_flywheel_env FLYWHEEL_WORKFLOW_MAX_ATTEMPTS
   append_flywheel_env FLYWHEEL_LOG_LEVEL
   launch_cmd="$launch_cmd && $(shell_quote "$project_dir/bin/flywheel")"
   tmux new-session -d -s "$TMUX_SESSION" -x 200 -y 50 \

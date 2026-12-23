@@ -29,8 +29,8 @@ afterEach(() => {
 })
 
 describe("WorkflowController", () => {
-  describe("removed workflows", () => {
-    it("preserves historical sessions but refuses resume without their definition", async () => {
+  describe("a run without a recorded definition", () => {
+    it("refuses to resume and stays readable", async () => {
       const workflowHosts = createMockWorkflowHosts()
       const manager = createMockManager()
       await manager.publishWorkflow({
@@ -41,11 +41,11 @@ describe("WorkflowController", () => {
       const controller = createWorkflowController(deps)
       await expect(controller.resumeWorkflow("legacy-workflow")).resolves.toEqual({
         kind: "unavailable",
-        message: "resuming the implement-and-review workflow is unavailable: the implement-and-review workflow is retired and no longer runs; its history stays viewable",
+        message: "resuming the implement-and-review workflow is unavailable: the run recorded no definition of workflow implement-and-review",
       })
-      expect(await controller.sendWorkflow("legacy-workflow", "Continue")).toEqual({ kind: "resume_failed", sessionId: "legacy-workflow", message: "resuming the implement-and-review workflow is unavailable: the implement-and-review workflow is retired and no longer runs; its history stays viewable" })
-      expect(await controller.resumeLaunch("legacy-workflow")).toEqual({ ok: false, error: "resuming the implement-and-review workflow is unavailable: the implement-and-review workflow is retired and no longer runs; its history stays viewable" })
-      expect(await controller.restartWorkflow("legacy-workflow")).toEqual({ kind: "failed", message: "restarting the implement-and-review workflow is unavailable: the implement-and-review workflow is retired and no longer runs; its history stays viewable" })
+      expect(await controller.sendWorkflow("legacy-workflow", "Continue")).toEqual({ kind: "resume_failed", sessionId: "legacy-workflow", message: "resuming the implement-and-review workflow is unavailable: the run recorded no definition of workflow implement-and-review" })
+      expect(await controller.resumeLaunch("legacy-workflow")).toEqual({ ok: false, error: "resuming the implement-and-review workflow is unavailable: the run recorded no definition of workflow implement-and-review" })
+      expect(await controller.restartWorkflow("legacy-workflow")).toEqual({ kind: "failed", message: "restarting the implement-and-review workflow is unavailable: the run recorded no definition of workflow implement-and-review" })
       expect(workflowHosts._startCalls).toHaveLength(0)
       expect(await workflowRunReader(deps.projectionReader).read("legacy-workflow")).toMatchObject({ workflowDefinitionId: "implement-and-review" })
     })

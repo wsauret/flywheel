@@ -150,17 +150,6 @@ describe("token estimation", () => {
     expect(estimateConversationTokens([{ ...readable, reasoningTokens: 1 }], replaying)).toBe(estimateConversationTokens([readable], replaying));
   });
 
-  // Remove with the conversion of Chat Completions turns stamped as OpenAI Responses turns after 2027-05-20.
-  test("counts the reported reasoning of a Chat Completions turn that an earlier build stamped as an OpenAI Responses turn only when it names its access provider", () => {
-    const policy = tokenCountingPolicy("deepseek-v4", "chat-completions", undefined, { accessProvider: "deepseek", model: "deepseek-v4" });
-    const toolUse = { type: "tool_use", id: "tool", name: "record_answer", input: { answer: "42" } } as const;
-    const visible: ConversationMessage = { kind: "assistant", accessProvider: "deepseek", provider: "openai", api: "openai-responses", model: "deepseek-v4", content: [{ type: "thinking", thinking: "", signature: "reasoning_content" }, toolUse] };
-    const { accessProvider: _accessProvider, ...unattributed } = visible;
-
-    expect(estimateConversationTokens([{ ...visible, reasoningTokens: 1_000 }], policy)).toBe(estimateConversationTokens([visible], policy) + 1_000);
-    expect(estimateConversationTokens([{ ...unattributed, reasoningTokens: 1_000 }], policy)).toBe(estimateConversationTokens([unattributed], policy));
-  });
-
   test("counts reported reasoning in the current turn always and in earlier turns only for a model that keeps them", () => {
     const toolUse = { type: "tool_use", id: "tool", name: "record_answer", input: { answer: "42" } } as const;
     const request: ConversationMessage = { kind: "user", content: "think it through" };

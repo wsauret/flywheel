@@ -107,8 +107,8 @@ export async function requestProjectCreation(request: ProjectCreationRequest): P
 /** Asks a paired machine which project `placementId`, an id of a release
  *  before 2026-11-25, names, and resolves to that project's current id, or
  *  to undefined when the machine records no such project. The question
- *  travels sealed, so the relay never sees the earlier id again. Remove
- *  after 2027-05-25, with `placement.resolve`. */
+ *  travels sealed, so the relay never sees the earlier id again.
+ *  Compatibility: last written by v0.1.4. */
 export async function resolveLegacyPlacement(address: MachineChannelAddress, placementId: string): Promise<string | undefined> {
   return await machineExchange<string | undefined>(address, { type: "placement.resolve", placementId }, "The machine stopped answering.", (text, settle) => {
     settle(Effect.succeed(decodeJsonFrame(decodePlacementResolved, text).placementId))

@@ -45,8 +45,8 @@ describe("config env role overrides", () => {
     const env = {
       FLYWHEEL_CHAT_MODEL: "claude-fable-5-1",
       FLYWHEEL_CHAT_EFFORT: "adaptive",
-      FLYWHEEL_WORKER_MODEL: "gpt-6-1-sol",
-      FLYWHEEL_WORKER_EFFORT: "low",
+      FLYWHEEL_WORKFLOW_AGENT_MODEL: "gpt-6-1-sol",
+      FLYWHEEL_WORKFLOW_AGENT_EFFORT: "low",
       FLYWHEEL_PROACTIVE_COMPACTION_THRESHOLD: "300000",
     };
     const { config } = loadConfig(undefined, env);
@@ -59,26 +59,9 @@ describe("config env role overrides", () => {
   });
 });
 
-// Remove with the retired variable spellings after 2027-04-30.
-describe("Workflow Agent and attempt-limit variables", () => {
-  it("writes the Workflow Agent from the current and every retired spelling", () => {
-    for (const [model, effort] of [["FLYWHEEL_WORKFLOW_AGENT_MODEL", "FLYWHEEL_WORKFLOW_AGENT_EFFORT"], ["FLYWHEEL_STEP_AGENT_MODEL", "FLYWHEEL_STEP_AGENT_EFFORT"], ["FLYWHEEL_WORKER_MODEL", "FLYWHEEL_WORKER_EFFORT"]] as const) {
-      const result = applyEnvOverrides({ [model]: "gpt-5.5", [effort]: "low" });
-      expect(result.errors).toEqual([]);
-      expect(result.overrides.roles).toEqual({ "workflow-agent": { model: "gpt-5.5", effort: "low" } });
-    }
-  });
-
-  it("keeps the current spelling when a retired one is also set", () => {
-    const result = applyEnvOverrides({ FLYWHEEL_STEP_AGENT_MODEL: "gpt-5.4", FLYWHEEL_WORKER_EFFORT: "high", FLYWHEEL_WORKFLOW_AGENT_MODEL: "gpt-5.5", FLYWHEEL_WORKFLOW_AGENT_EFFORT: "low" });
-    expect(result.overrides.roles).toEqual({ "workflow-agent": { model: "gpt-5.5", effort: "low" } });
-  });
-
-  it("writes workflow.max_attempts from the current and both retired spellings, and the current one wins", () => {
-    for (const name of ["FLYWHEEL_WORKFLOW_MAX_ATTEMPTS", "FLYWHEEL_WORKFLOW_MAX_STEPS", "FLYWHEEL_QUEUE_MAX_STEPS"]) {
-      expect(loadConfig(undefined, { [name]: "80" }).config.workflow.max_attempts).toBe(80);
-    }
-    expect(loadConfig(undefined, { FLYWHEEL_WORKFLOW_MAX_STEPS: "80", FLYWHEEL_WORKFLOW_MAX_ATTEMPTS: "12" }).config.workflow.max_attempts).toBe(12);
+describe("role table and attempt-limit variables", () => {
+  it("writes workflow.max_attempts from its variable", () => {
+    expect(loadConfig(undefined, { FLYWHEEL_WORKFLOW_MAX_ATTEMPTS: "80" }).config.workflow.max_attempts).toBe(80);
   });
 
   it("names a role table key under its current id", () => {

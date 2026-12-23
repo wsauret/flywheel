@@ -146,8 +146,8 @@ export async function openTerminalRelayClient(userDataRoot: string): Promise<Rel
 
 /** Moves the terminal's state for a project, its log and prompt history,
  *  from the id a release before 2026-11-25 gave the project to its current
- *  id, unless state under the current id exists already. Remove after
- *  2027-05-25, with `resolveLegacyPlacement`. */
+ *  id, unless state under the current id exists already. Goes with
+ *  `resolveLegacyPlacement`. Compatibility: last written by v0.1.4. */
 export async function moveRemoteProjectState(userDataRoot: string, from: RemoteSelection, to: RemoteSelection): Promise<void> {
   const source = remoteProjectStateRoot(userDataRoot, from.runtimeId, from.placementId)
   const target = remoteProjectStateRoot(userDataRoot, to.runtimeId, to.placementId)

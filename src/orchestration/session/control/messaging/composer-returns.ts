@@ -11,8 +11,8 @@ import { liveSessionControl } from "../live-session-control.js"
 
 const COMPOSER_RETURN_KIND = "chat.composer_return"
 /** Version 1 holds attachment bytes inline. A current writer uses it only
- *  for input without attachments; a cell of an earlier build is read until
- *  2027-06-01, when no such cell remains. */
+ *  for input without attachments; an earlier build stored attachments in it.
+ *  Compatibility: last written by v0.1.5. */
 const InlineCellSchema = Schema.Struct({ version: Schema.Literal(1), conversationId: Schema.NonEmptyString, ...ComposerReturnSchema.fields })
 /** Version 2 holds each attachment as a reference to its bytes in the
  *  parent's content tree, which the writer stages before the cell. */

@@ -6,8 +6,9 @@ import { TurnBudgetSchema } from "../../infra/definitions/turn-budget.js";
 const IdSchema = Schema.NonEmptyString;
 const NonNegativeIntSchema = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
 
-// Remove after 2027-05-29. The failure fields of encodings 14 and earlier,
-// which predate the budget-end mark.
+// The failure fields of encodings 14 and earlier, which predate the budget-end
+// mark. Replay proves the recorded bytes, so this reader stays
+// (ARCH-SUBSTRATE-051).
 const AttemptFailureV14Fields = {
   attemptId: IdSchema,
   reason: Schema.NonEmptyString,
@@ -82,8 +83,8 @@ const AttemptOutcomeSchema = Schema.Struct({
   toolUses: Schema.optionalKey(NonNegativeIntSchema),
 });
 
-// Remove after 2027-05-29. The start of encodings 14 and earlier, which
-// recorded no turn budget.
+// The start of encodings 14 and earlier, which recorded no turn budget. Replay
+// proves the recorded bytes, so this reader stays (ARCH-SUBSTRATE-051).
 const AttemptStartedV14Schema = Schema.Struct({
   type: Schema.Literal("ATTEMPT_STARTED"),
   attemptId: IdSchema,
@@ -100,8 +101,8 @@ const AttemptStartedSchema = Schema.Struct({
   turnBudget: Schema.optionalKey(TurnBudgetSchema),
 });
 
-// Remove after 2027-05-29. The pause of encodings 14 and earlier, which
-// named no budget pause.
+// The pause of encodings 14 and earlier, which named no budget pause. Replay
+// proves the recorded bytes, so this reader stays (ARCH-SUBSTRATE-051).
 const PauseEventV14Schema = Schema.Struct({
   type: Schema.Literal("PAUSE"),
   reason: Schema.NonEmptyString,
@@ -148,7 +149,8 @@ const AbortEventSchema = Schema.Struct({
  *  default applies. `liftBudget` names the limits that are spent when an
  *  explicit Resume continues a budget pause, which no longer pause the run
  *  (PI-AGENT-041). */
-// Remove after 2027-05-29. The Resume of encoding 14, which set no budget.
+// The Resume of encoding 14, which set no budget. Replay proves the recorded
+// bytes, so this reader stays (ARCH-SUBSTRATE-051).
 const ResumeEventV14Schema = Schema.Struct({
   type: Schema.Literal("RESUME"),
   readers: Schema.Record(IdSchema, Schema.Struct({ reads: Schema.Array(IdSchema), transient: Schema.Boolean })),
@@ -182,8 +184,9 @@ export const WorkflowProposalEventSchema = Schema.Union([
   TurnBudgetSetEventSchema,
 ]);
 
-// Remove after 2027-05-29. Proposals of encoding 14 predate turn budgets:
-// their starts, failures, and Resumes carry none.
+// Proposals of encoding 14 predate turn budgets: their starts, failures, and
+// Resumes carry none. Replay proves the recorded bytes, so this reader stays
+// (ARCH-SUBSTRATE-051).
 export const WorkflowProposalEventV14Schema = Schema.Union([
   ...proposalEventArmsBeforeRecover(AttemptStartedV14Schema, AttemptOutcomeSchema, AttemptFailureV14Schema, PauseEventV14Schema),
   ResumeEventV14Schema,

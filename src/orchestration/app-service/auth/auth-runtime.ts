@@ -254,7 +254,6 @@ export async function createAuthRuntime(options: AuthRuntimeOptions): Promise<Au
     prepare: providerModels.prepare,
     publish: (state) => {
       providerModels.publish(state)
-      // Remove after 2027-01-24 with migrateLegacyModelSpellings.
       void migrateLegacyModelSpellings({ userDataRoot: options.userDataRoot }, legacyModelSpellingCatalog(state, options.userDataRoot))
         .then((result) => {
           if (!result.ok) log.warn("former model spellings in flywheel.toml were not converted", { error: errorMessage(result.error) })

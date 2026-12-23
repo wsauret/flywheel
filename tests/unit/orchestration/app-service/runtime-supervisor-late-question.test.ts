@@ -1,6 +1,6 @@
 // A question that an earlier build left behind a later entry (ANS-4,
 // PI-INTERACTION-185): its answer or skip still reaches the agent and
-// continues the chat. Remove with the conversion after 2027-05-24.
+// continues the chat. Remove with the conversion.
 import { describe, expect, setDefaultTimeout, test } from "bun:test"
 import { asAsyncEventReadSurface } from "../../../../src/infra/substrate/store/event-store-types.js"
 import { loadAgentInputProjection } from "../../../../src/orchestration/session/agent-input/agent-input-projection.js"
@@ -18,7 +18,7 @@ setDefaultTimeout(30_000)
  *  ask while its question waited. The current write gate refuses that, so the
  *  fixture writes below it, as the earlier build did, and then corrects it,
  *  as the history correction pass does at the next start (ARCH-SUBSTRATE-048).
- *  Remove with the conversion after 2027-05-24. */
+ *  Remove with the conversion. */
 async function appendAfterAsk(chat: Chat, text: string): Promise<void> {
   const storage = await ConversationTreeStorage.open({ conversationId: chat.conversationId, sessionId: chat.sessionId, store: asAsyncEventReadSurface(chat.ctx.store), writer: chat.writer })
   try {

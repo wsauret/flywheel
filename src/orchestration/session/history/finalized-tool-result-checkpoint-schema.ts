@@ -6,8 +6,8 @@ import { StoredImagePartSchema } from "../../../infra/substrate/stored-images.js
 import { ToolStateReferenceSchema } from "../../../infra/substrate/session-content-schema.js";
 
 /** Version 2 holds image bytes inline. A current writer uses it only for a
- *  result without images; recovery reads an inline image in it until
- *  2027-06-01, when no cell of an earlier build remains. */
+ *  result without images; an earlier build stored images in it.
+ *  Compatibility: last written by v0.1.5. */
 export const FinalizedToolResultCheckpointSchema = Schema.Struct({
   version: Schema.Literal(2),
   conversationId: Schema.String,

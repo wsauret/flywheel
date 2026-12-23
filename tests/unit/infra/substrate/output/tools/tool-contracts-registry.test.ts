@@ -21,7 +21,6 @@ describe("workflow call headers", () => {
     ["skill", { action: "resource", skill_id: "tldr", path: "references/rules.txt" }, "Read Skill Resource", "rules.txt"],
     ["bash", { command: "cat /project/src/model-access.md | head -20" }, "Bash", "cat src/model-access.md | head -20"],
     ["recall", { query: "the card" }, "Recall", '"the card"'],
-    ["exec", { command: "git add -- a.py b.py && git commit -m 'fix: x'" }, "Bash", "git add -- a.py b.py && git commit -m 'fix: x'"],
     ["web", { search_query: [{ q: "dbt unit tests" }] }, "Web", 'Search "dbt unit tests"'],
     ["web", { open: [{ ref_id: "https://docs.example.com/guide?x=1" }] }, "Web", "Open docs.example.com/guide"],
     ["mcp__example__lookup", { id: "P-10" }, "MCP example", "P-10"],

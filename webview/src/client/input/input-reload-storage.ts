@@ -52,7 +52,8 @@ export function browserInputReloadStorage(scope: string | (() => string)): Input
 /** Moves this tab's checkpoint from one scope to another, as its scope
  *  names the same place by a new id, unless the new scope holds one already.
  *  The phone names a project by an id that releases before 2026-11-25 gave
- *  it; remove after 2027-05-25, with `resolveLegacyPlacement`. */
+ *  it, so this goes with `resolveLegacyPlacement`.
+ *  Compatibility: last written by v0.1.4. */
 export async function moveBrowserInputReload(from: string, to: string): Promise<void> {
   const db = await openCheckpoints()
   try {

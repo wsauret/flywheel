@@ -111,8 +111,9 @@ function readRecord(folder: string, name: string): ReadRecord | undefined {
         const fields = new Map<string, unknown>(Object.entries(value))
         const holder = decodeHolderFields(pid, { v: fields.get("v"), start: fields.get("start"), boot: fields.get("boot") })
         // A release before 2026-11-29 writes no `shares` field: its owner rewrites the login's hook for its own gate,
-        // so it needs sole use of the login, and its record reads as one that does not share. Remove this reading
-        // after 2027-05-29, when a record without the field is of an unknown shape.
+        // so it needs sole use of the login, and its record reads as one that does not share. A record without the
+        // field never becomes an unknown shape, because no sweep removes one and it blocks the login.
+        // Compatibility: last written by v0.1.4.
         const shares = fields.get("shares") === true
         return { kind: "record", name, holder, shares, pendingOpens, sessions }
       }

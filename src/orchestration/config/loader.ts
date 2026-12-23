@@ -171,7 +171,8 @@ function normalizeCapabilityModules(raw: UnknownObject, warnings: string[], guid
 
 /** The account-wide `auto_delete_session_days` made every project's sweep
  *  delete; each project now states its own value. It grants nothing while it
- *  waits for `retireAccountAutoDelete` to remove it. Remove after 2027-06-10. */
+ *  waits for `retireAccountAutoDelete` to remove it.
+ *  Compatibility: last written by v0.1.5. */
 function stripRetiredAccountAutoDelete(raw: UnknownObject): void {
   delete raw["auto_delete_session_days"]; // retired setting
 }

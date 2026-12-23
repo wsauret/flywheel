@@ -58,7 +58,7 @@ type MigrationSources = (version: 1 | 4) => readonly ModelPreferenceSource[];
 type MigrationAccounts = Accounts | MigrationSources;
 
 /** Converts the old profile switch before a login can change which providers it applies to.
- *  Remove with the v4 reader after 2027-12-13. */
+ *  Goes with the v4 reader. Compatibility: last written by v0.1.6. */
 export async function adoptProviderModelDefaults(access: AuthProfileAccess, configuredAccounts: () => readonly ModelPreferenceSource[]): Promise<void> {
   const candidate = readPreferenceFile(access);
   if (!candidate || parsePreferenceFile(candidate).version !== 4) return;
@@ -233,7 +233,8 @@ function decodeDocument(file: PreferenceFile, value: UnknownObject, offeringInde
       }
       return { manualProviders, accounts };
     }
-    // Remove versions 2 and 3 after 2027-09-19, and version 4 after 2027-12-13.
+    // Only the unversioned file holds versions 1 to 4. Versions 1 to 3 go with version 4 and not earlier, because a
+    // refused file ends every turn of its profile. Compatibility: last written by v0.1.6.
     if (version !== 2 && version !== 3 && version !== 4 && version !== 5) throw malformedPreferences(file);
     const keys = ["version", "accounts"];
     if (legacyOff) {
@@ -286,13 +287,12 @@ function decodeDelta(value: unknown, allowAccount: boolean, offeringIndex?: Grou
   return convertDelta(delta, offeringIndex);
 }
 
-/** Converts saved choices to the models that own them. A saved choice under an offering's wire spelling converts to
- *  the model that owns that offering: earlier releases saved snapshot-dated wires, and releases before 2026-10-24
- *  saved each OpenCode Go wire, free wires such as beam-free included, as its own model. A free wire was always
- *  served free, so a free wire that is now a free route of a model with a paid wire keeps that meaning: enabling it
- *  enables the model and makes the account prefer free routes, and disabling it never disabled the paid route, so
- *  that choice is dropped. Both conversions share this code: remove it, snapshot-dated and free wires alike, after
- *  2027-01-24. */
+/** Converts saved choices to the models that own them (PI-MODEL-047). A saved choice under an offering's wire spelling
+ *  converts to the model that owns that offering. This is not compatibility code: a wire names its own model until
+ *  models.dev records the snapshot behind it, free wires such as beam-free included, so every build saves choices that
+ *  a later catalog names differently. A free wire was always served free, so a free wire that is now a free route of a
+ *  model with a paid wire keeps that meaning: enabling it enables the model and makes the account prefer free routes,
+ *  and disabling it never disabled the paid route, so that choice is dropped. */
 function convertDelta(delta: ProviderModelDeltas, offeringIndex: GroupedOfferingIndex | undefined): ConvertedDelta {
   const choices = new Map<string, { readonly state: "enabled" | "disabled"; readonly canonical: boolean }>();
   let preferFreeRoutes = false;

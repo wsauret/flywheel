@@ -208,7 +208,7 @@ const DIAGNOSTICS: ReadonlyMap<string, DiagnosticDeclaration> = new Map([
   // behind later entries, which the settlement delivered as its own entry:
   // the session, the question's tool call, the outcome, and how many entries
   // followed the ask; no content. It fires at most once per question, and the
-  // path goes away with its conversion after 2027-05-24.
+  // path goes away with its conversion. Compatibility: last written by v0.1.4.
   ["question.settlement.delivered_late", { tier: "info" }],
   // One record per deleted chat; passes without deletions stay at DEBUG.
   ["session.auto_delete.deleted", { tier: "info" }],

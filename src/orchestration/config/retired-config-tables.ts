@@ -174,7 +174,6 @@ function reportUnconverted(source: string, error: unknown): void {
 
 const RETIRED_AUTO_DELETE_KEY = "auto_delete_session_days";
 
-// Remove after 2027-06-10, when the account-wide automatic deletion of unused chats leaves the compatibility window.
 /** `source` without the retired account-wide `auto_delete_session_days`,
  *  which made the sweep of every project delete. Every project is then off
  *  until the person turns it on in that project (PI-INTERACTION-065); no
@@ -182,7 +181,7 @@ const RETIRED_AUTO_DELETE_KEY = "auto_delete_session_days";
  *  no reader acts on it meanwhile. Only the root assignment goes: a key of the
  *  same name in another table stays. `days` is what the removed value turned
  *  on, 0 for a value that turned nothing on. Undefined when `source` states no
- *  such key or does not parse. */
+ *  such key or does not parse. Compatibility: last written by v0.1.5. */
 export function withoutAccountAutoDelete(source: string): { readonly days: number; readonly text: string } | undefined {
   const parsed = parseTable(source);
   if (parsed === undefined || !Object.hasOwn(parsed, RETIRED_AUTO_DELETE_KEY)) return undefined;

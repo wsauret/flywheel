@@ -87,7 +87,6 @@ export const McpConfigSchema = Schema.Struct({
     Schema.withDecodingDefaultTypeKey(Effect.succeed({})),
     Schema.annotate({ exampleKey: "local tool-3" }),
   ), "MCP servers keyed by user-defined name."),
-  // Remove no earlier than 2027-04-06: existing account files omit project choices.
   projects: described(Schema.Record(Schema.String, McpProjectSchema).pipe(
     Schema.withDecodingDefaultTypeKey(Effect.succeed({})),
     Schema.annotate({ exampleKey: "/workspace/project" }),

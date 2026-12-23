@@ -25,7 +25,7 @@ export const subscriptionUsageConfigSection = {
   owner: "Subscription usage",
   applications: [{ mode: "live", path: [] }],
   protocolExposure: "ui-safe",
-  // Remove after 2027-12-13, when account-wide thresholds leave the compatibility window.
+  // The account-wide thresholds. Compatibility: last written by v0.1.6.
   retiredAccountSetting: {
     key: "alert_thresholds",
     toProfileValue(raw) {

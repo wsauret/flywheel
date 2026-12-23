@@ -45,7 +45,7 @@ function readEarlierRow(stored: InFlightRecord, id: string) {
  *  authorized only a person's Resume goes, because Resume needs none. The new
  *  state lands before the row goes, so an exit between the two converts the
  *  row again. A row that this build cannot read is reported and left in place.
- *  Remove after 2027-06-21. */
+ *  Compatibility: last written by v0.1.7. */
 export async function convertContinuationRows(input: {
   readonly reader: AsyncEventStateReadSurface
   readonly writer: AsyncEventWriter

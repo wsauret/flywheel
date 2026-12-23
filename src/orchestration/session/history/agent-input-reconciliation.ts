@@ -194,7 +194,7 @@ export type LateQuestionSettlement =
  *  already has one: the answer then lands as its tool result. A retry finds
  *  the entry or its hold and adds nothing.
  *  Since the hold, no build leaves a waiting question behind other entries.
- *  Remove after 2027-05-24. */
+ *  Compatibility: last written by v0.1.4. */
 export async function settleLateQuestion(
   options: ReconcileAgentInputOptions,
   interaction: Extract<AgentInputEntry, { kind: "pending" }>,

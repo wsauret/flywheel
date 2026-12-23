@@ -115,12 +115,12 @@ export function seedConfigDefaults(options: UpdateModelSelectionOptions): Config
 }
 
 /** Rewrites role pins saved under the former spelling of a current catalog
- *  model, given each catalog model with the wire ids of its offerings.
- *  Releases before 2026-10-24 named each OpenCode Go model by its wire, so a
- *  free wire such as beam-free was its own model. The model is now the
- *  snapshot that models.dev records, and the free wire is one of its routes.
+ *  model, given each catalog model with the wire ids of its offerings
+ *  (PI-MODEL-047). This is not compatibility code: a wire names its own model
+ *  until models.dev records the snapshot behind it, so every build saves pins
+ *  that a later catalog names differently.
  *  A pin converts to the model, not to its free route: which route serves
- *  it follows the account's free-route toggle. Remove after 2027-01-24.
+ *  it follows the account's free-route toggle.
  *  A saved model converts only when it is not a current catalog model and is
  *  the former spelling of exactly one.
  *  A model with no wire ids still counts as current, so the caller can name

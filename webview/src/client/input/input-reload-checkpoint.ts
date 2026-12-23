@@ -54,7 +54,8 @@ const InputReloadCheckpointSchema = Schema.Struct({
   version: Schema.Literal(1),
   scope: Schema.String,
   /** Before 2026-12-13 only the selected place was saved. Restore it through
-   *  the normal selection path when absent. Remove this exception after 2027-06-13. */
+   *  the normal selection path when absent.
+   *  Compatibility: last written by v0.1.6. */
   places: Schema.optional(Schema.Array(Schema.NonEmptyString)),
   composer: Schema.optional(ComposerCheckpointSchema),
   reading: Schema.optional(ReadingStateSchema),
