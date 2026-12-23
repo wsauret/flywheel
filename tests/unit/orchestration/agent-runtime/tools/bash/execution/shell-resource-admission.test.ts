@@ -102,7 +102,9 @@ describe("shell container processor claims", () => {
     try {
       await claimed(claims, "owned:capped");
       claims.applyHolds([{ token: "owned:capped", ahead: 3 }]);
-      expect((await execution).content).toContain("It waits for processor time, with 3 commands ahead of it.");
+      const { content } = await execution;
+      expect(content).toContain("It waits for processor time, with 3 commands ahead of it.");
+      expect(content).not.toContain("Do you expect it to take this long?");
     } finally {
       exit.resolve(EXITED);
       await execution;

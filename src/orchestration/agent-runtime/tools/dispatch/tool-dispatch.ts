@@ -34,8 +34,10 @@ const log = Log.create({ service: "tool-dispatch" });
 // Generic inactivity watchdog for tools without their own bounded timeout
 // (RuntimeTool.unboundedDuration opts out). Bounded tools must finish or
 // report live execution output before this interval elapses; each report
-// resets the timer so legitimately busy tools are not killed as hung.
-const TOOL_WATCHDOG_MS = 120_000;
+// resets the timer so legitimately busy tools are not killed as hung. The
+// interval is as long as a shell command holds its turn by default
+// (PI-AGENT-175).
+const TOOL_WATCHDOG_MS = 240_000;
 /** A tool call that runs this long is one a person notices as a wait, so its
  *  completion records at the default level. */
 const SLOW_TOOL_CALL_MS = 60_000;

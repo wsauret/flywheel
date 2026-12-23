@@ -24,7 +24,7 @@ export function messageSessionLabel(name: string, typeLabel?: string): string {
 
 /** Client-only view adapter for the shared tool disclosure. The original message remains a userMessage in history and
  *  on the wire. The entry keeps the number of the message's images, whose previews its open body shows. */
-export function messageDisclosureEntry(block: Pick<UserMessageBlock, "id" | "content" | "timestamp"> & { readonly imageCount?: number }, from: FrontendMessageSender): ToolEntry & { readonly imageCount?: number } {
+export function messageDisclosureEntry(block: Pick<UserMessageBlock, "id" | "content" | "timestamp"> & { readonly imageCount?: number }, from: FrontendMessageSender): ToolEntry {
   return {
     ...(block.imageCount === undefined ? {} : { imageCount: block.imageCount }),
     kind: "tool", id: block.id, name: "message_session", action: "ui_meta", status: "completed", timestamp: block.timestamp,

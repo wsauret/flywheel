@@ -106,6 +106,9 @@ export interface ProtocolMutation<Type extends string, Fields extends Schema.Str
    *  before dispatch when the chat has no message yet, because activation
    *  loads a runner only from history. */
   readonly blankChat?: "adopt"
+  /** `connection` marks a mutation that a client also sends by itself on each
+   *  new connection, so receiving one does not show that a person acted. */
+  readonly repeats?: "connection"
 }
 
 /** Only a mutation whose request names a session can adopt its blank chat. */

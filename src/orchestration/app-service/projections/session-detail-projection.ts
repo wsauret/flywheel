@@ -42,6 +42,7 @@ import { displayedReplyWait } from "../../../protocol/client/work/session-contro
 import type { RuntimeSummaryProjection } from "./catalog/runtime-summary-projection.js"
 import { budgetViewFromRuntimeSummary, type RuntimeSummaryView } from "./catalog/runtime-summary-read.js"
 import type { SessionRow } from "../../../protocol/runtime/app-service-types.js"
+import { readCheckpointedImages } from "../../session/history/checkpointed-images.js"
 import { recoverProjectionPages } from "../../../infra/substrate/projection/projection-pages.js"
 
 export interface SessionDetailProjection {
@@ -186,9 +187,17 @@ export function createSessionDetailProjection(deps: SessionDetailProjectionDeps)
     // square of its length. The search runs from the tail, where the block a
     // live client asks for sits, and the last occurrence wins, as it does in
     // `indexOutputBlocks`.
-    const live = deps.sessionStore.get(sessionId)?.outputBlocks().findLast((block) => blockIdentity(block) === request.blockId)
-    if (live) return hydrateDerivedOutputBlockBody(indexOutputBlocks([await transcriptCache.projector(sessionId)(live)]), request)
-    const sequence = await readOutputSequence(sessionId, await deps.manager.read(sessionId), deps)
+    const entry = deps.sessionStore.get(sessionId)
+    const live = entry?.outputBlocks().findLast((block) => blockIdentity(block) === request.blockId)
+    const readSequence = async () => readOutputSequence(sessionId, await deps.manager.read(sessionId), deps)
+    if (entry && live) {
+      // The commit of a result to the conversation retires its checkpoint in one append, so the
+      // checkpoint is read first: a result is then in it or in the history read after it.
+      const readImages = async (blockId: string) => await readCheckpointedImages(deps.reader, sessionId, entry.conversationId, blockId)
+        ?? await (await readSequence())?.readImages?.(blockId) ?? []
+      return hydrateDerivedOutputBlockBody({ ...indexOutputBlocks([await transcriptCache.projector(sessionId)(live)]), readImages }, request)
+    }
+    const sequence = await readSequence()
     if (!sequence) throw new Error(`Session ${sessionId} has no readable history: it is not in the workspace session catalog.`)
     return hydrateDerivedOutputBlockBody(sequence, request)
   }

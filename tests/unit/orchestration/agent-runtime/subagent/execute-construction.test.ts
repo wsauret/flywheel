@@ -4,6 +4,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { mkdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 
+import { noAccountRequests } from "../../../../helpers/account-requests.js";
 import { temporaryDirectories } from "../../../../helpers/directories.js";
 import { createSubagentDispatch } from "../../../../../src/orchestration/modules/subagents/execution/tool.js";
 import { buildSubagentTask } from "../../../../../src/orchestration/modules/subagents/execution/prompts.js";
@@ -134,7 +135,7 @@ describe("subagent tool — execute runner construction", () => {
         },
         subagentSessions: makeDeps().subagentSessions,
         toolGrant: ["read", "subagent"],
-        runtimeSurfaces: { background: createBackgroundExecutionOwner(createBackgroundWorkRegistry({ kind: "chat", enqueueNotification: () => {} })) },
+        runtimeSurfaces: { accountRequests: noAccountRequests, background: createBackgroundExecutionOwner(createBackgroundWorkRegistry({ kind: "chat", enqueueNotification: () => {} })) },
         moduleSelection: () => modules, captureRuntimeConfig: testRuntimeConfigCapture, awaitModelAccessSettled: async () => {},
         resolveEnvSnapshot,
       };

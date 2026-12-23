@@ -40,7 +40,7 @@ export interface KernelToolDeps {
   /** Startup-selected account data root (ARCH-DIRECTORIES-001). The account-global skill
    *  store every skill surface of this turn resolves against lives under it. */
   readonly userDataRoot: string;
-  /** Fresh session-profile eligibility for read-only model inspection, never the request's pinned capture. */
+  /** Fresh session-profile accounts and eligibility for model inspection and line rankers, never the request's pinned capture. */
   readonly captureProviderConnection?: CaptureProviderConnection;
   readonly checkpoint?: ConversationCheckpointOwner;
   readonly handoff?: { readonly schema?: HandoffToolSchema };

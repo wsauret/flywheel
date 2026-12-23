@@ -328,7 +328,6 @@ export async function pruneSupersededFactsThrough(
     options.onPending?.(pending)
     for (const plan of plans) {
       for (let offset = 0; offset < plan.rows.length; offset += SUPERSEDED_STEP_ROWS) {
-        if (offset > 0) await Bun.sleep(PRUNE_CHUNK_PAUSE_MS)
         signal.throwIfAborted()
         const rows = plan.rows.slice(offset, offset + SUPERSEDED_STEP_ROWS)
         const deleted = await deleteStep({ eventType: plan.type, positions: rows.map((row) => row.position) })
@@ -399,7 +398,7 @@ export const INCREMENTAL_VACUUM_STEP_PAGES = 256
  *  `pages` free pages to the end of the file and truncates them, and answers
  *  how many pages it freed. A store that is not in incremental auto-vacuum
  *  mode frees nothing: only a full VACUUM changes the mode, and only the
- *  Reclaim storage run does one (ARCH-RUNTIME-083). The file shrinks on disk only
+ *  Reclaim storage run does one (ARCH-RUNTIME-091). The file shrinks on disk only
  *  when the WAL checkpoints, so the step that empties the free list
  *  checkpoints. */
 export function incrementalVacuumStep(dbPath: string, pages: number): number {
@@ -427,8 +426,8 @@ const AUTO_VACUUM_INCREMENTAL = 2
 /** How large a store is and what the Reclaim storage command can give back.
  *  `reclaimableBytes` is the free pages, the payload of the retired families,
  *  and `supersededBytes`, the payload of the superseded rows the last plan
- *  counted and no prune has deleted yet. `liveBytes` is what a full VACUUM
- *  copies. */
+ *  counted and no prune has deleted yet. Deleted chats that are not erased yet
+ *  count as live. `liveBytes` is what a full VACUUM copies. */
 export interface StoreUsage {
   readonly storeBytes: number
   readonly reclaimableBytes: number
@@ -594,7 +593,7 @@ function emptySupersededPrune(dbPath: string): SupersededFactPruneResult {
   return { storeFound: false, dbPath, deletedByType: [], rowsDeleted: 0, payloadBytesDeleted: 0, contentRowsDeleted: 0, contentBytesDeleted: 0 }
 }
 
-function tableExists(db: Database, name: string): boolean {
+export function tableExists(db: Database, name: string): boolean {
   return db.query<{ name: string }, [string]>("select name from sqlite_master where type = 'table' and name = ?1").get(name) !== null
 }
 

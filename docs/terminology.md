@@ -21,6 +21,8 @@ Each entry: the canonical term, its definition, and the synonyms it retires. Ret
 - **catalog**: a published read-only list projected for display. Retires as collective nouns: roster, specs, descriptors.
 - **migration**: a versioned rewrite of historical facts or files that isolates failure per session and never rewrites or deletes bytes it cannot parse.
 - **content row**: one row of the session-scoped `tool_content` table, holding the canonical bytes of one distinct large tool text, keyed by session id and sha256. It commits in the same atomic append as the first fact that references it and is deleted with its session.
+- **deletion marker**: the one fact that records the deletion of a session or a workflow run (`session.deleted`, `workflow.run.deleted`). It stays for the life of the store, so the id is never used again. Synonym in code comments: tombstone.
+- **erase**: the permanent delete of a deleted session's other facts from the event store, which idle reclaim and Reclaim storage do. Deleting a session records its deletion marker and removes the session from every client; the erase comes later. A prune deletes rows that newer rows replaced, never a session.
 - **tool-content reference**: the `{ sha256, bytes, preview }` shape a durable fact or chat entry stores in place of large inline tool text. Resolving a reference to its sha256-verified exact text at a durable read seam is **hydration**; the word is distinct from fold and replay and does not revive the retired rehydrate.
 
 ### Workflow
@@ -101,6 +103,8 @@ Each entry: the canonical term, its definition, and the synonyms it retires. Ret
 - **subagent**: a delegated child agent. It runs one brief, and each try is an attempt, which stored data names a run (`childRunId`). Dispatch is only the verb for starting one; facts consolidate under the `subagent` domain. Retires: task as the unit noun, subagent run as a separate concept name.
 - **model family**: the API dialect (`anthropic | openai | google`). One type; duplicates retire.
 - **access provider**: the credentialed route to models (billing identity). Its id is a branded type.
+- **image model**: a model that makes pictures, such as `gpt-image-2`. It is no agent model: it has no tier, effort, or role, and no model picker lists it. A made image is a picture in prose for a person.
+- **image route**: what a provider declares beside its client factory when its accounts can make pictures: the image model, its limits, and one wire attempt. TypeScript stem `ImageRoute`. The routes that name one image model stand in for each other.
 - **provider account**: one canonical credential account identity. A singleton account is the provider identity; a subscription account is provider identity plus its stable internal instance identity. Protocol views represent a subscription account with an opaque profile-bound account correlation ID and never expose the instance identity.
 - **external login**: an access provider's login that another program owns, such as the Claude CLI's login for the Anthropic Subscription provider, or the Antigravity CLI's login for the Google Antigravity provider (`flywheel auth login --google-antigravity`). The program runs the sign-in, stores the token, and refreshes it. Flywheel stores no token: it finds each account from a token-free account record, which can be the program's or Flywheel's own, and that account's stable id is its instance identity. A separate home of the same OS account can hold a token-free reference to a profile login in the account's normal Flywheel home. Login and logout run the program's own commands for owned logins; Disconnect of a reference removes only the reference.
 - **provider-model preference**: one profile-local explicit enable or explicit disable delta for a model under one exact provider account. Version-2 persistence keys these deltas by canonical account identity. Retires: provider-wide preference.
@@ -171,6 +175,7 @@ Each entry: the canonical term, its definition, and the synonyms it retires. Ret
 - **capability**: an admission grant that scopes what a context may do (capability access, capability grant). This is the word's only meaning. The guardian's byte token is the guardian token; service ports are ports.
 - **gate**: a seam that can refuse an operation, always qualified (module gate, concurrency gate). Locks are not gates.
 - **hook**: an owner-typed module seam callback (observer and gate are the two hook kinds). Solid reactive helpers are not hooks in type names; `use-*` files export reactive accessors and `create-*` files export factories.
+- **line ranker**: the module contribution that scores each line of one shell command's output by how well it matches what the agent looks for. The shell chooses the kept lines from the scores (ARCH-TOOLS-072). Contribution domain `lineRankers`, TypeScript stem `LineRanker`.
 - **MCP server**: an external tool provider. The manager's port types are ports, not capabilities.
 
 ### Observability

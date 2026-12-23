@@ -94,8 +94,9 @@ const SkillLoadedFactSchema = defineFact({
   payload: Schema.Struct({ name: Schema.String }),
 })
 
-// Rebuildable prefix cache for skill-load telemetry. The tool-input facts remain
-// authoritative; this snapshot only lets readers fold the unseen suffix.
+// Counted prefix of skill-load telemetry, so readers fold only the unseen
+// suffix. It cannot be rebuilt: the erase of a deleted chat takes the tool-input
+// facts that it counted.
 const SkillLoadsSnapshottedFactSchema = defineFact({
   type: "skill.loads.snapshotted",
   version: 1,

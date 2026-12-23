@@ -8,7 +8,7 @@ interface Props {
 
 const { title, description } = Astro.props;
 const canonicalUrl = new URL(Astro.url.pathname, Astro.site ?? Astro.url.origin);
-// A 1200x630 crop of /media/hero.png, the size that link previews show in full.
+// 1200x630, the size that link previews show in full.
 const socialImageUrl = new URL("/media/og.png", Astro.site ?? Astro.url.origin);
 ---
 
@@ -27,12 +27,16 @@ const socialImageUrl = new URL("/media/og.png", Astro.site ?? Astro.url.origin);
     <meta property="og:image" content={socialImageUrl} />
     <meta property="og:image:width" content="1200" />
     <meta property="og:image:height" content="630" />
-    <meta property="og:image:alt" content="The Flywheel terminal UI running a review workflow: five reviewer agents check a change at the same time" />
+    <meta property="og:image:alt" content="Flywheel: your subscriptions, one coding team. A watercolor harbor town on a round green hill above a calm bay" />
     <meta name="twitter:card" content="summary_large_image" />
     <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
-    <link rel="preload" href="/fonts/schibsted-grotesk-latin.woff2" as="font" type="font/woff2" crossorigin />
+    <link rel="preload" href="/fonts/fraunces-soft-latin.woff2" as="font" type="font/woff2" crossorigin />
     <link rel="preload" href="/fonts/wix-madefor-text-latin.woff2" as="font" type="font/woff2" crossorigin />
     <link rel="preload" href="/fonts/monaspace-argon.woff2" as="font" type="font/woff2" crossorigin />
+    <script is:inline>
+      // Set before the first paint, so that no finished picture shows before its drawing starts.
+      if (!matchMedia("(prefers-reduced-motion: reduce)").matches) document.documentElement.classList.add("sketching");
+    </script>
   </head>
   <body>
     <slot />

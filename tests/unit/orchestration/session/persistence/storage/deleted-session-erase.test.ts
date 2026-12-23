@@ -1,0 +1,263 @@
+import { afterEach, describe, expect, spyOn, test } from "bun:test"
+import { Database } from "bun:sqlite"
+import { writeFileSync } from "node:fs"
+import { join } from "node:path"
+
+import { resolveEventStoreDbFile } from "../../../../../../src/infra/platform/files/paths.js"
+import { asAsyncEventReadSurface, type LocalSqliteEventStore } from "../../../../../../src/infra/substrate/store/event-store-types.js"
+import { projectPapercutBacklog, PAPERCUT_FACT_TYPES } from "../../../../../../src/orchestration/modules/papercuts/backlog.js"
+import { createWorkflowRunReader } from "../../../../../../src/orchestration/modules/workflows/runs/run-record.js"
+import { workflowRunWriter } from "../../../../../../src/orchestration/module-contract/module-catalog.js"
+import { createSessionManager } from "../../../../../../src/orchestration/session/manager.js"
+import { buildSessionMetadataAppend } from "../../../../../../src/orchestration/session/metadata/catalog/session-metadata-store.js"
+import { heldSessionLineage, sessionSubtree } from "../../../../../../src/orchestration/session/metadata/catalog/session-subtree.js"
+import { buildSessionChildLinkedFact, buildSessionChildUnlinkedFact, buildSessionOwnershipAdoptedFact } from "../../../../../../src/orchestration/session/metadata/session-metadata-facts.js"
+import { eraseDeletedSessions, eraseDeletedSessionsStep, planDeletedSessionErase } from "../../../../../../src/orchestration/session/persistence/storage/deleted-session-erase.js"
+import { cleanupTmpRoot, finalizeTestSessionDeletion, makeDepsWithStore, makeTmpDir, publishTestSubagent, publishTestWorkflow, startTestWorkflowMember } from "../../_session-manager-fixtures.js"
+import { usageEvent } from "../../_budget-store-fixtures.js"
+
+afterEach(cleanupTmpRoot)
+
+interface Row {
+  readonly position: number
+  readonly aggregateId: string
+  readonly sessionId: string
+  readonly type: string
+}
+
+/** A project with one chat that a case deletes and one that it keeps. Each
+ *  owns a subagent and a started, renamed workflow, and the deleted chat's
+ *  subagent owns another. An independent fork of the deleted chat stays too. */
+async function project() {
+  const root = makeTmpDir()
+  const dbPath = resolveEventStoreDbFile(root)
+  const { deps, store } = makeDepsWithStore(root)
+  const manager = createSessionManager(deps)
+  const runs = workflowRunWriter(deps.projectionReader, manager.commitWorkflow)
+  const family = async (chat: string) => {
+    await manager.createChat({ id: chat, conversationId: `${chat}-conversation`, name: chat })
+    const subagent = await publishTestSubagent(manager, root, `${chat}-subagent`, chat)
+    const workflow = await publishTestWorkflow(manager, { id: `${chat}-workflow`, launchedFrom: { parentSessionId: chat, conversationId: `${chat}-conversation`, toolUseId: `${chat}-launch` } })
+    const member = await startTestWorkflowMember(manager, store, workflow)
+    if (!await runs.update(workflow, (run) => ({ ...run, label: "Renamed" }))) throw new Error("the workflow was not renamed")
+    for (const sessionId of [chat, subagent, member, member, member]) store.append({ aggregateId: `session:${sessionId}`, sessionId, timestamp: 1, ...usageEvent(0.5, 10, 5) })
+    return { chat, subagent, workflow, member }
+  }
+  const doomed = await family("doomed")
+  const nested = await publishTestSubagent(manager, root, "doomed-nested", doomed.subagent)
+  const kept = await family("kept")
+  const fork = await manager.createChatFromContext(doomed.chat, [{ kind: "user", content: "independent fork" }])
+  const papercut = (sessionId: string) => {
+    store.append({
+      aggregateId: `session:${sessionId}`, sessionId, timestamp: 1, type: "papercut.recorded", version: 1, actor: "agent",
+      payload: { observation: `papercut of ${sessionId}`, category: "defect", conversationId: `${sessionId}-conversation`, modelRequestId: "request", toolUseId: `${sessionId}-papercut` },
+    })
+    const recorded = store.read({ aggregateId: `session:${sessionId}`, types: ["papercut.recorded"] }).at(-1)
+    if (!recorded) throw new Error("the papercut was not recorded")
+    return recorded.id
+  }
+  // The deleted chat wrote a memory, leaves one papercut open, and disposes one of the kept chat.
+  store.append({ aggregateId: `session:${doomed.chat}`, sessionId: doomed.chat, timestamp: 1, type: "memory.written", version: 1, actor: "agent", payload: {} })
+  papercut(doomed.chat)
+  store.append({
+    aggregateId: "project:papercuts", sessionId: doomed.chat, timestamp: 1, type: "papercut.disposed", version: 1, actor: "agent",
+    payload: { recordedFactId: papercut(kept.chat), disposition: "fixed", disposingSessionId: doomed.chat },
+  })
+  return { root, dbPath, store, manager, doomed: { ...doomed, nested }, kept, fork, doomedIds: [...Object.values(doomed), nested] }
+}
+
+function query<T>(dbPath: string, read: (db: Database) => T): T {
+  const db = new Database(dbPath)
+  try {
+    return read(db)
+  } finally {
+    db.close()
+  }
+}
+
+const rows = (dbPath: string): readonly Row[] => query(dbPath, (db) => db.query<Row, []>(
+  "select position, aggregate_id as aggregateId, session_id as sessionId, type from event order by position",
+).all())
+const sequences = (dbPath: string) => query(dbPath, (db) => db.query("select aggregate_id, seq from event_sequence order by aggregate_id").all())
+const heldBySessions = (dbPath: string, table: "tool_content" | "in_flight", ids: readonly string[]) => query(dbPath, (db) => db.query<{ n: number }, { $ids: string }>(
+  `select count(*) as n from ${table} where session_id in (select value from json_each($ids))`,
+).get({ $ids: JSON.stringify(ids) })?.n)
+
+/** What the project's readers answer, each folded from the start of the store:
+ *  a projection is held for its read surface, so every call makes a new one. */
+async function readers(store: LocalSqliteEventStore, root: string, chat: string, fork: string) {
+  const reader = { ...asAsyncEventReadSurface(store) }
+  const catalog = await createSessionManager({ projectRoot: root, executionCwd: root, store, projectionReader: reader }).listMetadata()
+  const runs = createWorkflowRunReader(reader)
+  return {
+    sessions: catalog.sessions.map(({ id }) => id).sort(),
+    errors: catalog.errors,
+    workflows: await runs.list(),
+    chatWorkflows: (await runs.listForParent(chat)).map(({ workflowId }) => workflowId),
+    papercuts: projectPapercutBacklog(store.read({ types: PAPERCUT_FACT_TYPES })).live.map(({ observation }) => observation),
+    subtree: sessionSubtree(await heldSessionLineage(reader).replay(), chat),
+    fork: store.read({ types: ["chat.entries.appended"] }).filter(({ sessionId }) => sessionId === fork).map(({ payload }) => payload),
+  }
+}
+
+describe("the erase of deleted chats", () => {
+  test("takes every row of a deleted chat and its owned work but the kept families, and every reader answers the same between any two rows", async () => {
+    const p = await project()
+    await finalizeTestSessionDeletion(p.manager, p.doomed.chat)
+    // A write that settles after the deletion can leave content and a held cell.
+    query(p.dbPath, (db) => {
+      db.query("insert into tool_content (session_id, sha256, content, bytes) values ($id, 'late', 'text', 4)").run({ $id: p.doomed.subagent })
+      db.query("insert into in_flight (session_id, kind, key, payload) values ($id, 'late', 'cell', '{}')").run({ $id: p.doomed.subagent })
+    })
+    const isDoomed = (row: Row) => p.doomedIds.includes(row.sessionId)
+    const before = { rows: rows(p.dbPath), sequences: sequences(p.dbPath), read: await readers(p.store, p.root, p.kept.chat, p.fork) }
+    expect(before.read).toMatchObject({ errors: [], chatWorkflows: [p.kept.workflow], papercuts: ["papercut of doomed"], sessions: [p.kept.chat, p.kept.member, p.kept.subagent, p.fork].sort() })
+    expect(before.read.fork).toHaveLength(1)
+
+    let steps = 0
+    const result = await eraseDeletedSessions(p.root, async (ids) => {
+      const erased = eraseDeletedSessionsStep(p.dbPath, ids, 0)
+      steps++
+      expect(await readers(p.store, p.root, p.kept.chat, p.fork)).toEqual(before.read)
+      return erased
+    })
+
+    const after = rows(p.dbPath)
+    expect(after.filter((row) => !isDoomed(row))).toEqual(before.rows.filter((row) => !isDoomed(row)))
+    const markers = ["session.deleted", "workflow.run.deleted"]
+    expect(after.filter(isDoomed)).toEqual(before.rows.filter((row) => isDoomed(row) && [...markers, ...PAPERCUT_FACT_TYPES, "memory.written"].includes(row.type)))
+    expect(new Set(after.filter((row) => isDoomed(row) && markers.includes(row.type)).map(({ sessionId }) => sessionId))).toEqual(new Set(p.doomedIds))
+    expect(heldBySessions(p.dbPath, "tool_content", p.doomedIds)).toBe(0)
+    expect(heldBySessions(p.dbPath, "in_flight", p.doomedIds)).toBe(0)
+    expect(sequences(p.dbPath)).toEqual(before.sequences)
+    // The one more row is the content row.
+    expect(result).toEqual({ sessionsErased: p.doomedIds.length, rowsErased: before.rows.length - after.length + 1 })
+    expect(steps).toBeGreaterThan(p.doomedIds.length * 2)
+    expect(await eraseDeletedSessions(p.root, (ids) => eraseDeletedSessionsStep(p.dbPath, ids))).toEqual({ sessionsErased: 0, rowsErased: 0 })
+  })
+
+  test("a subagent and a workflow deleted alone keep every row until their chat is deleted", async () => {
+    const p = await project()
+    await finalizeTestSessionDeletion(p.manager, p.doomed.subagent)
+    await finalizeTestSessionDeletion(p.manager, p.doomed.workflow)
+    const before = rows(p.dbPath)
+    const counted = await readers(p.store, p.root, p.doomed.chat, p.fork)
+
+    expect(planDeletedSessionErase(p.root)).toEqual([])
+    for (const id of [p.doomed.subagent, p.doomed.nested, p.doomed.workflow, p.doomed.member]) {
+      expect(() => eraseDeletedSessionsStep(p.dbPath, [id])).toThrow("not deleted with its owning chat")
+    }
+    expect(rows(p.dbPath)).toEqual(before)
+    // The chat's totals add up the sessions of this tree, so it holds the deleted ones.
+    expect(counted.subtree).toEqual(expect.arrayContaining([p.doomed.chat, p.doomed.subagent, p.doomed.nested]))
+
+    await finalizeTestSessionDeletion(p.manager, p.doomed.chat)
+    expect(new Set(planDeletedSessionErase(p.root))).toEqual(new Set(p.doomedIds))
+  })
+
+  test("an adopted subagent and an adopted workflow follow the chat that adopted them, not the one that launched them", async () => {
+    const p = await project()
+    const { chat, subagent, nested, workflow, member } = p.doomed
+    const now = new Date(2).toISOString()
+    p.store.appendBatch([
+      buildSessionMetadataAppend(subagent, buildSessionOwnershipAdoptedFact(p.kept.chat, `${p.kept.chat}-conversation`, "adopt-subagent", now)),
+      buildSessionMetadataAppend(p.kept.chat, buildSessionChildLinkedFact(subagent, now)),
+      buildSessionMetadataAppend(chat, buildSessionChildUnlinkedFact(subagent, now)),
+    ])
+    expect(await p.manager.adoptWorkflow({ workflowId: workflow, launchedFrom: { parentSessionId: p.kept.chat, conversationId: `${p.kept.chat}-conversation`, toolUseId: "adopt-workflow" } })).toBe(true)
+    for (const id of [workflow, subagent, chat]) await finalizeTestSessionDeletion(p.manager, id)
+
+    expect(planDeletedSessionErase(p.root)).toEqual([chat])
+    for (const id of [subagent, nested, workflow, member]) {
+      expect(() => eraseDeletedSessionsStep(p.dbPath, [id])).toThrow(`Session ${id} is not deleted with its owning chat`)
+    }
+
+    await finalizeTestSessionDeletion(p.manager, p.kept.chat)
+    expect(new Set(planDeletedSessionErase(p.root))).toEqual(new Set([...p.doomedIds, ...Object.values(p.kept)]))
+  })
+
+  test("a step refuses a living session that its caller names beside a deleted one, and changes nothing", async () => {
+    const p = await project()
+    await finalizeTestSessionDeletion(p.manager, p.doomed.chat)
+    const before = rows(p.dbPath)
+    for (const living of [p.kept.chat, p.kept.subagent, p.kept.workflow, p.kept.member, p.fork]) {
+      expect(() => eraseDeletedSessionsStep(p.dbPath, [p.doomed.chat, living])).toThrow(`Session ${living} is not deleted with its owning chat`)
+    }
+    expect(rows(p.dbPath)).toEqual(before)
+  })
+
+  test("a withdrawn erase stops before its next step with the newest rows gone, and a later one finishes from the store", async () => {
+    const p = await project()
+    await finalizeTestSessionDeletion(p.manager, p.doomed.chat)
+    const before = rows(p.dbPath)
+    const withdrawal = new AbortController()
+    let steps = 0
+    await expect(eraseDeletedSessions(p.root, (ids) => {
+      if (++steps === 3) withdrawal.abort(new Error("work started"))
+      return eraseDeletedSessionsStep(p.dbPath, ids, 0)
+    }, withdrawal.signal)).rejects.toThrow("work started")
+    expect(steps).toBe(3)
+    const left = rows(p.dbPath)
+    const positions = new Set(left.map(({ position }) => position))
+    const gone = before.filter(({ position }) => !positions.has(position))
+    expect(gone).toHaveLength(3)
+    expect(new Set(gone.map(({ sessionId }) => sessionId)).size).toBe(1)
+    const rest = left.filter(({ sessionId, type }) => sessionId === gone[0]?.sessionId && type !== "session.deleted")
+    expect(Math.max(...rest.map(({ position }) => position))).toBeLessThan(gone[0]?.position ?? 0)
+
+    await eraseDeletedSessions(p.root, (ids) => eraseDeletedSessionsStep(p.dbPath, ids))
+    expect(planDeletedSessionErase(p.root)).toEqual([])
+    expect(rows(p.dbPath).some((row) => row.type === "session.created" && p.doomedIds.includes(row.sessionId))).toBe(false)
+  })
+
+  test.each([
+    ["a checkout of Flywheel's own source keeps deleted chats", true, JSON.stringify({ name: "flywheel-tui" })],
+    ["a project whose package file does not parse keeps deleted chats", true, "<<<<<<< ours"],
+    ["a project of another package erases deleted chats", false, JSON.stringify({ name: "other" })],
+  ])("%s", async (_case, keeps, packageFile) => {
+    const p = await project()
+    await finalizeTestSessionDeletion(p.manager, p.doomed.chat)
+    writeFileSync(join(p.root, "package.json"), packageFile)
+    expect(planDeletedSessionErase(p.root).length === 0).toBe(keeps)
+  })
+
+  test("the store's newest row stays until another write follows it, so the store's position never moves back", async () => {
+    // A workflow of a release before run registration stands alone, and its queue marker follows its deletion marker.
+    const root = makeTmpDir()
+    const dbPath = resolveEventStoreDbFile(root)
+    const { deps, store } = makeDepsWithStore(root)
+    store.append({
+      aggregateId: "session:old", sessionId: "old", timestamp: 1, type: "session.created", version: 5, actor: "flywheel",
+      payload: { label: "Old", name: "Old", kind: "workflow", command: "workflow", workflowDefinitionId: "legacy", executionCwd: root, lifecycleState: "inactive", lastUpdated: new Date(1).toISOString() },
+    })
+    store.append({ aggregateId: "workflow:old", sessionId: "old", timestamp: 1, type: "queue.created", version: 9, actor: "flywheel", payload: { queue: { steps: [], cursor: 0, status: "running", mutationLog: [] } } })
+    const manager = createSessionManager(deps)
+    await finalizeTestSessionDeletion(manager, "old")
+    expect(rows(dbPath).at(-1)?.type).toBe("queue.deleted")
+
+    expect(planDeletedSessionErase(root)).toEqual([])
+    expect(eraseDeletedSessionsStep(dbPath, ["old"])).toBe(0)
+
+    await manager.createChat({ id: "next", name: "next" })
+    expect(planDeletedSessionErase(root)).toEqual(["old"])
+    await eraseDeletedSessions(root, (ids) => eraseDeletedSessionsStep(dbPath, ids))
+    expect(rows(dbPath).filter(({ sessionId }) => sessionId === "old").map(({ type }) => type)).toEqual(["session.deleted"])
+  })
+
+  test("the plan's reads follow the deleted sessions, not the history of the living ones", async () => {
+    const p = await project()
+    await finalizeTestSessionDeletion(p.manager, p.doomed.chat)
+    const planned = () => {
+      using queries = spyOn(Database.prototype, "query")
+      planDeletedSessionErase(p.root)
+      return queries.mock.calls.map(([sql]) => String(sql))
+    }
+    const small = planned()
+    for (let index = 0; index < 50; index++) p.store.append({ aggregateId: `session:${p.kept.chat}`, sessionId: p.kept.chat, timestamp: 1, ...usageEvent(0.5, 10, 5) })
+    expect(planned()).toEqual(small)
+    // Each read seeks an index. The one read without a key takes the store's newest row.
+    const scans = query(p.dbPath, (db) => [...new Set(small)].filter((sql) =>
+      db.query<{ detail: string }, []>(`explain query plan ${sql}`).all().some(({ detail }) => /^SCAN event\b/.test(detail))))
+    expect(scans).toEqual([expect.stringContaining("order by position desc limit 1")])
+  })
+})

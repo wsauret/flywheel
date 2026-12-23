@@ -1,5 +1,7 @@
 import { describe, expect, test } from "bun:test"
 import { Database } from "bun:sqlite"
+import { writeFileSync } from "node:fs"
+import { join } from "node:path"
 import type { DebugLogRecordInput } from "../../../../src/infra/diagnostics/debug-log.js"
 import { Log } from "../../../../src/infra/diagnostics/log.js"
 import { resolveEventStoreDbFile } from "../../../../src/infra/platform/files/paths.js"
@@ -7,6 +9,9 @@ import { hasRequestIndex } from "../../../../src/infra/substrate/store/sqlite-ev
 import { readStoreUsage } from "../../../../src/orchestration/session/persistence/storage/event-store-maintenance.js"
 import { reclaimStoreExclusively, sqliteTemporaryDirectory, vacuumSpaceRefusal, vacuumSpaceShortfall } from "../../../../src/orchestration/workspace-state/store-reclaim.js"
 import { prepareWorkspaceState } from "../../../../src/orchestration/workspace-state/workspace-state.js"
+import { withEventStore } from "../../../../src/infra/substrate/store/with-event-store.js"
+import { createSessionManager } from "../../../../src/orchestration/session/manager.js"
+import { finalizeTestSessionDeletion } from "../session/_session-manager-fixtures.js"
 import { canonicalTestDirectory, temporaryDirectories, testDirectories } from "../../../helpers/directories.js"
 
 const temporary = temporaryDirectories()
@@ -69,5 +74,27 @@ describe("Reclaim storage", () => {
     if (outcome.kind !== "reclaimed") throw new Error("not reclaimed")
     expect(outcome.afterBytes).toBeLessThan(outcome.beforeBytes / 2)
     expect(readStoreUsage(dbPath, 0)?.incremental).toBe(true)
+  })
+
+  test.each([
+    ["erases the deleted chats of a project", "other", ["session.deleted"]],
+    ["keeps the deleted chats of a checkout of Flywheel's own source", "flywheel-tui", undefined],
+  ])("%s", async (_case, packageName, left) => {
+    const projectRoot = canonicalTestDirectory(temporary("flywheel-store-reclaim-"))
+    writeFileSync(join(projectRoot, "package.json"), JSON.stringify({ name: packageName }))
+    prepareWorkspaceState(testDirectories(projectRoot)).generation.release()
+    const rowsOf = (sessionId: string) => withEventStore(projectRoot, (store) => store.read({}).filter((fact) => fact.sessionId === sessionId).map(({ type }) => type))
+    await withEventStore(projectRoot, async (store) => {
+      const manager = createSessionManager({ projectRoot, executionCwd: projectRoot, store })
+      for (const id of ["gone", "kept"]) await manager.createChat({ id, conversationId: `${id}-conversation`, name: id })
+      await finalizeTestSessionDeletion(manager, "gone")
+    })
+    const before = { gone: await rowsOf("gone"), kept: await rowsOf("kept") }
+
+    const outcome = await reclaimStoreExclusively(projectRoot)
+
+    expect(await rowsOf("gone")).toEqual(left ?? before.gone)
+    expect(await rowsOf("kept")).toEqual(before.kept)
+    expect(outcome).toMatchObject({ kind: "reclaimed", rowsDeleted: left === undefined ? 0 : before.gone.length - left.length })
   })
 })

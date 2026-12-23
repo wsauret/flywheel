@@ -25,6 +25,9 @@ interface ProjectMaintenanceJob {
   /** Told the store's usage once the job's work is done, and by idle
    *  reclaim also as its superseded plan is read and deleted. */
   readonly onUsage?: (usage: StoreUsage) => void
+  /** Told that the job did all its work, before it settles. A job that was
+   *  withdrawn or failed settles without it. */
+  readonly onFinished?: () => void
   /** Idle reclaim's superseded-prune bounds from the project's last runs,
    *  and the listener told each family's new bound as the run finishes it. */
   readonly plannedThrough?: SupersededPlanBounds
@@ -46,7 +49,7 @@ interface ProjectMaintenance {
 
 export interface MaintenanceQueue {
   project(job: ProjectMaintenanceJob): ProjectMaintenance
-  /** Runs the Reclaim storage command's prune and full VACUUM of a project
+  /** Runs the Reclaim storage command's erase, prune, and full VACUUM of a project
    *  the account has closed, in the queue's turn, and answers its outcome. */
   reclaim(directories: StartupDirectories): Promise<StorageReclaimOutcome>
   /** Admits no job from now on and joins the job that runs. Each project
@@ -149,6 +152,7 @@ async function runMaintenanceWorkerJob(options: MaintenanceQueueOptions, job: Wo
     if (record) DebugLog.record(record)
     const frame = workerResultFrame(event.data)
     if (frame?.flywheel === "maintenance.usage" && job.kind !== "reclaim") job.onUsage?.(frame.usage)
+    if (frame?.flywheel === "maintenance.finished" && job.kind !== "reclaim") job.onFinished?.()
     if (frame?.flywheel === "maintenance.reclaimed" && job.kind === "reclaim") job.onReclaimed(frame.outcome)
     if (frame?.flywheel === "maintenance.planned" && job.kind !== "reclaim") job.onPlanned?.(frame.eventType, frame.through)
   })
@@ -197,10 +201,11 @@ async function runMaintenanceWorkerJob(options: MaintenanceQueueOptions, job: Wo
   }
 }
 
-/** A usage, plan-bound, or reclaim frame of the Worker, read structurally: the Worker is
+/** A usage, plan-bound, finish, or reclaim frame of the Worker, read structurally: the Worker is
  *  the same build, so its frames carry the shapes its init names. */
-function workerResultFrame(data: unknown): Extract<RuntimeMaintenanceWorkerFrame, { flywheel: "maintenance.usage" | "maintenance.reclaimed" | "maintenance.planned" }> | undefined {
+function workerResultFrame(data: unknown): Extract<RuntimeMaintenanceWorkerFrame, { flywheel: "maintenance.usage" | "maintenance.finished" | "maintenance.reclaimed" | "maintenance.planned" }> | undefined {
   if (typeof data !== "object" || data === null || !("flywheel" in data)) return undefined
+  if (data.flywheel === "maintenance.finished") return { flywheel: "maintenance.finished" }
   if (data.flywheel === "maintenance.planned" && "eventType" in data && typeof data.eventType === "string" && "through" in data && typeof data.through === "number") {
     return { flywheel: "maintenance.planned", eventType: data.eventType, through: data.through }
   }

@@ -17,6 +17,8 @@ import { canonicalTestDirectory } from "../../../../helpers/directories.js";
 import { withEventStore } from "../../../../../src/infra/substrate/store/with-event-store.js";
 import { asAsyncEventReadSurface, asAsyncEventWriter } from "../../../../../src/infra/substrate/store/event-store-types.js";
 import { Database } from "bun:sqlite";
+import { createSessionManager } from "../../../../../src/orchestration/session/manager.js";
+import { finalizeTestSessionDeletion } from "../../session/_session-manager-fixtures.js";
 
 const created: string[] = [];
 
@@ -55,7 +57,7 @@ function maintainedProject(holdCheckpoints: Promise<void>, kind: "startup" | "id
       },
     },
   });
-  const served = { opened: 0, stopped: 0 };
+  const served = { opened: 0, stopped: 0, finished: 0 };
   const reported: StoreUsage[] = [];
   const planned: { [eventType: string]: number } = {};
   const job = {
@@ -63,6 +65,7 @@ function maintainedProject(holdCheckpoints: Promise<void>, kind: "startup" | "id
     directories,
     onUsage: (usage: StoreUsage) => { reported.push(usage) },
     onPlanned: (eventType: string, through: number) => { planned[eventType] = through },
+    onFinished: () => { served.finished++ },
     serveState: (port: MessagePort) => {
       served.opened++;
       const stop = serveProjectStateChannel(project.state, createMessagePortProcessEndpoint({ port, decode: (value) => value }), { kind: "maintenance", projectId: directories.projectRoot });
@@ -127,6 +130,42 @@ describe("the idle reclaim job", () => {
   }, WORKER_BOOT_TEST_TIMEOUT_MS);
 });
 
+describe("the idle reclaim job after a chat was deleted", () => {
+  test.each([
+    ["erases the chat through the writer before it prunes and vacuums", "other", ["maintenance.erase-deleted", "maintenance.prune-superseded", "maintenance.incremental-vacuum"]],
+    ["in a checkout of Flywheel's own source keeps the chat, and still prunes and vacuums", "flywheel-tui", ["maintenance.prune-superseded", "maintenance.incremental-vacuum"]],
+  ])("%s", async (_case, packageName, steps) => {
+    const project = maintainedProject(Promise.resolve(), "idle-reclaim");
+    const { projectRoot } = project.job.directories;
+    writeFileSync(join(projectRoot, "package.json"), JSON.stringify({ name: packageName }));
+    const manager = createSessionManager({ projectRoot, executionCwd: projectRoot, store: project.store, writer: asAsyncEventWriter(project.store) });
+    await manager.createChat({ id: "gone", conversationId: "gone-conversation", name: "gone" });
+    await finalizeTestSessionDeletion(manager, "gone");
+    for (const output of ["tail", "settled"]) {
+      await project.store.append({ aggregateId: "session:s", type: "tool.execution_output.recorded", version: 1, timestamp: 1, actor: "flywheel", sessionId: "s", payload: { toolUseId: "call", output } });
+    }
+    const gone = () => project.store.read({}).filter(({ sessionId }) => sessionId === "gone").map(({ type }) => type);
+    const before = gone();
+    const maintenance = createMaintenanceQueue({ workerUrl: WORKER_URL, guardian: idleGuardian });
+    try {
+      const records = await forwardedRecords(async () => {
+        const handle = maintenance.project(project.job);
+        handle.admit();
+        await handle.settled;
+        await maintenance.dispose();
+      });
+      const erases = packageName === "other";
+      expect([...new Set(project.requests)]).toEqual(steps);
+      expect(gone()).toEqual(erases ? ["session.deleted"] : before);
+      const done = records.map(payloadOf).filter(({ message }) => message === "idle store reclaim done");
+      expect(done).toEqual([expect.objectContaining({ sessionsErased: erases ? 1 : 0, rowsErased: erases ? before.length - 1 : 0, rowsDeleted: 1 })]);
+      expect(project.served.finished).toBe(1);
+    } finally {
+      await project.close();
+    }
+  }, WORKER_BOOT_TEST_TIMEOUT_MS);
+});
+
 describe("the startup maintenance job", () => {
   test("Maintenance steps run one at a time in order", async () => {
     const hold = Promise.withResolvers<void>();
@@ -150,14 +189,14 @@ describe("the startup maintenance job", () => {
       expect(done.indexOf("startup event-store maintenance done")).toBeGreaterThanOrEqual(0);
       expect(done.indexOf("startup event-store maintenance done")).toBeLessThan(done.indexOf("idle scratch sweep done"));
       expect(done).not.toContain("startup maintenance settlement failed");
-      expect(project.served).toEqual({ opened: 1, stopped: 1 });
+      expect(project.served).toEqual({ opened: 1, stopped: 1, finished: 1 });
     } finally {
       hold.resolve();
       await project.close();
     }
   }, WORKER_BOOT_TEST_TIMEOUT_MS);
 
-  test("a job withdrawn during a step runs no later step and reports no failure", async () => {
+  test("a job withdrawn during a step runs no later step and reports neither a finish nor a failure", async () => {
     const hold = Promise.withResolvers<void>();
     const project = maintainedProject(hold.promise);
     const maintenance = createMaintenanceQueue({ workerUrl: WORKER_URL, guardian: idleGuardian });
@@ -174,7 +213,7 @@ describe("the startup maintenance job", () => {
       expect(project.requests).toEqual(["maintenance.finalized-checkpoints"]);
       expect(messages(records)).not.toContain("startup event-store maintenance done");
       expect(workFailures(records)).toEqual([]);
-      expect(project.served).toEqual({ opened: 1, stopped: 1 });
+      expect(project.served).toEqual({ opened: 1, stopped: 1, finished: 0 });
     } finally {
       hold.resolve();
       await project.close();

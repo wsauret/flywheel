@@ -14,6 +14,7 @@ import { makeOptions } from "../../_runner-options.js"
 import { definitionAvailabilityOf } from "../../../../../../src/orchestration/config/policy/definition-availability.js"
 import { composeFirstPartyModules } from "../../../../../../src/orchestration/module-contract/module-composition.js"
 import type { FirstPartyModuleComposition } from "../../../../../../src/orchestration/module-contract/module-catalog.js"
+import { noAccountRequests } from "../../../../../helpers/account-requests.js"
 import { repoDefinitions } from "../../../../../helpers/project-definitions.js"
 import { codeModeServices } from "../../../../../helpers/code-mode-worker.js"
 import { composeModuleServices } from "../../../../../../src/infra/definitions/modules/module-service.js"
@@ -154,7 +155,7 @@ describe("capability checks", () => {
           ...("capabilityAccess" in entry ? { capabilityAccess: entry.capabilityAccess } : {}),
           ...("treeRootSessionId" in entry ? { treeRootSessionId: entry.treeRootSessionId } : {}),
           captureRuntimeConfig: testRuntimeConfigCapture, awaitModelAccessSettled: async () => {},
-          runtimeSurfaces: {}, moduleSelection: () => live,
+          runtimeSurfaces: { accountRequests: noAccountRequests }, moduleSelection: () => live,
         }
         const source = runSource(options)
         const opening = await planRunCapabilities(source)
@@ -184,7 +185,7 @@ describe("capability checks", () => {
     } satisfies Partial<RunnableAgentOptions>
     const backgroundOwner = () => createBackgroundExecutionOwner(createBackgroundWorkRegistry({ kind: "chat", enqueueNotification: () => {} }))
     const parentSurfaces: RunnableAgentOptions["runtimeSurfaces"] = {
-      startWorkflow: async () => ({ error: "no launch happens in this test" }), workflowMode: () => "on",
+      accountRequests: noAccountRequests, startWorkflow: async () => ({ error: "no launch happens in this test" }), workflowMode: () => "on",
       moduleServices: composeModuleServices([["code-mode", codeModeService()]]),
       background: backgroundOwner(),
     }

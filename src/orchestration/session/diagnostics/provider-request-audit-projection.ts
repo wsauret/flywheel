@@ -63,6 +63,7 @@ export const PROVIDER_REQUEST_AUDIT_FACT_TYPES = [
   "prompt.assembled",
   "tool_surface.selected",
   "model.requested",
+  "model.image.requested",
   "model.request.dispatched",
   "context.application.recorded",
   "context.transformer.applied",
@@ -296,6 +297,17 @@ function reduceProviderRequestAuditEvent(
           cacheKey: fact.payload.cacheKey,
           providerOptions: fact.payload.providerOptions,
         }
+      })
+    case "model.image.requested":
+      rejectDuplicate(state.requestEvents, fact.payload.requestId, event)
+      validateIdentity(state, event, fact.payload.requestId, identity, fact.payload.turn)
+      state.requestEvents.set(fact.payload.requestId, event)
+      return upsertRequest(state, fact.payload.requestId, identity, fact.payload.turn, (entry) => {
+        const { size, references, model, modelFamily, accessProvider, accessProviderCandidate } = fact.payload
+        entry.preparedAt = event.timestamp
+        entry.dispatchState = "prepared"
+        entry.request = { model, modelFamily, accessProvider, accessProviderCandidate }
+        entry.image = { ...(size === undefined ? {} : { size }), references }
       })
     case "model.request.dispatched":
       requireProducer(state, event, fact.payload.requestId, identity, fact.payload.turn, "model.requested")

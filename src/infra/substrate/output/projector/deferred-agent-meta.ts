@@ -1,9 +1,7 @@
 import { subagentDisplayLabel } from "../tools/detail-helpers.js";
 import { workflowCallSource, workflowSourceLabel } from "../tools/workflow-call-source.js";
 import { textField, type JsonFields } from "../tools/json-field.js";
-import type { AgentGroupBlock } from "../../events/output-blocks.js";
-
-export const INITIALIZING_DESCRIPTION = "Initializing…";
+import { INITIALIZING_DESCRIPTION, type AgentGroupBlock } from "../../events/output-blocks.js";
 
 /** A workflow card's one title: the run's own summary, which each launch
  *  writes fresh, so a reused workflow file never lends the run its old

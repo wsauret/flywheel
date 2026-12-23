@@ -1,0 +1,18 @@
+---
+import Sketch from "./Sketch.astro";
+
+interface Props {
+  /* The base name of the border illustration, which `scripts/prepare-sketch.ts` cut into a top and a bottom half. */
+  name: string;
+}
+
+const { name } = Astro.props;
+---
+
+<div class="framed">
+  <div class="framed-sheet">
+    <slot />
+  </div>
+  <Sketch class="frame-top" name={`${name}-top`} alt="" width={1400} height={522} />
+  <Sketch class="frame-bottom" name={`${name}-bottom`} alt="" width={1400} height={522} />
+</div>
