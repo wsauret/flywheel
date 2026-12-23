@@ -39,21 +39,18 @@ interface ReconstructedProviderRequestPrompt {
   unverifiedReason?: string
 }
 
-/** A recorded request whose bytes cannot be recovered from durable facts. The
+/** A recorded request whose messages cannot be recovered from durable facts. The
  *  evidence that IS recorded is still reported, so inspection states exactly
  *  what the substrate holds instead of implying a stronger audit than the
  *  request's save-point boundary provides (ARCH-CONTEXT-005, ARCH-CONTEXT-007). */
 interface UnavailableProviderRequestPrompt {
   kind: "unavailable"
-  reason: "no-durable-messages" | "system-prompt-body-missing" | "tool-surface-body-missing"
+  reason: "no-durable-messages"
   detail: string
-  /** The recorded identity of the assembled prompt. Always present: it is part
-   *  of the Tier-1 Ref. */
+  /** The recorded identity of the assembled prompt. */
   promptSha256: string
-  /** Recorded system-prompt body, or null when that body is what is missing. */
-  systemPrompt: string | null
-  /** Recorded tool surface, or null when that body is what is missing. */
-  tools: readonly (ProviderRequestAuditTool | HistoricalProviderRequestAuditTool)[] | null
+  systemPrompt: string
+  tools: readonly (ProviderRequestAuditTool | HistoricalProviderRequestAuditTool)[]
 }
 
 export type ProviderRequestPromptReconstruction =
@@ -74,49 +71,31 @@ interface ReconstructDeps {
  * fold: fold the `conversation:<conversationId>` tree up to the recorded leaf
  * entry and assemble it through the same `buildSessionContext` path the runtime
  * used, then combine with the referenced system prompt and tool surface and
- * verify against the stored `promptSha256`.
+ * verify against the stored `promptSha256`. Throws when a referenced body or
+ * conversation entry is missing or does not match its hash.
  */
 export async function reconstructProviderRequestPrompt(
   deps: ReconstructDeps,
 ): Promise<ProviderRequestPromptReconstruction> {
   const { entry } = deps
-  const strict = entry.auditVersion !== undefined && entry.auditVersion >= 3
   const prompt = entry.prompt
   if (!prompt) throw new Error(`provider request ${entry.requestId} has no prompt Ref to reconstruct`)
   const systemPrompt = resolveSystemPrompt(deps.sessionEvents, entry.identity, prompt.systemPromptHash)
-  const tools = entry.toolSurface?.tools ?? null
-  const unavailable = (
-    reason: UnavailableProviderRequestPrompt["reason"],
-    detail: string,
-  ): UnavailableProviderRequestPrompt => ({
-    kind: "unavailable",
-    reason,
-    detail,
-    promptSha256: prompt.promptSha256,
-    systemPrompt,
-    tools,
-  })
+  if (hashSystemPrompt(systemPrompt) !== prompt.systemPromptHash) throw new Error(`system prompt body does not match hash ${prompt.systemPromptHash}`)
+  if (!entry.toolSurface) throw new Error(`no stored tool surface for hash ${prompt.toolSurfaceHash}`)
+  const { tools, omittedTools } = entry.toolSurface
+  if (hashToolSurface(tools, omittedTools) !== prompt.toolSurfaceHash) throw new Error(`tool surface body does not match hash ${prompt.toolSurfaceHash}`)
 
   const treePointer = prompt.treePointer
   if (!treePointer) {
-    return unavailable(
-      "no-durable-messages",
-      `provider request ${entry.requestId} used a non-durable conversation, so its message bytes are not recoverable`,
-    )
-  }
-  if (systemPrompt === null) {
-    const detail = `no stored system prompt body for hash ${prompt.systemPromptHash} in conversation ${treePointer.conversationId}`
-    if (strict) throw new Error(detail)
-    return unavailable("system-prompt-body-missing", `${detail}; the first-seen body write did not persist`)
-  }
-  if (tools === null) {
-    const detail = `no stored tool surface for hash ${prompt.toolSurfaceHash} in conversation ${treePointer.conversationId}`
-    if (strict) throw new Error(detail)
-    return unavailable("tool-surface-body-missing", `${detail}; the first-seen body write did not persist`)
-  }
-  if (strict) {
-    if (hashSystemPrompt(systemPrompt) !== prompt.systemPromptHash) throw new Error(`system prompt body does not match hash ${prompt.systemPromptHash}`)
-    if (hashToolSurface(tools, entry.toolSurface?.omittedTools ?? []) !== prompt.toolSurfaceHash) throw new Error(`tool surface body does not match hash ${prompt.toolSurfaceHash}`)
+    return {
+      kind: "unavailable",
+      reason: "no-durable-messages",
+      detail: `provider request ${entry.requestId} used a non-durable conversation, so its message bytes are not recoverable`,
+      promptSha256: prompt.promptSha256,
+      systemPrompt,
+      tools,
+    }
   }
 
   const branch = await foldBranchToLeaf(deps.store, treePointer.conversationId, treePointer.leafEntryId, requestPosition(deps.sessionEvents, entry.requestId))
@@ -175,27 +154,25 @@ async function foldBranchToLeaf(
 
 /** The position of the request's `prompt.assembled` fact, which its
  *  conversation's facts at that moment precede. Matched by request id, because
- *  every request of one conversation shares its identity. The head of the
- *  store when the fact is missing, which an earlier build could leave. */
+ *  every request of one conversation shares its identity. */
 function requestPosition(sessionEvents: readonly StoredFact[], requestId: string): number {
   for (const event of sessionEvents) {
     if (event.type !== "prompt.assembled") continue
     const fact = readProviderRequestAuditFact(event)
     if (fact.type === "prompt.assembled" && fact.payload.requestId === requestId) return event.position
   }
-  return Number.MAX_SAFE_INTEGER
+  throw new Error(`provider request ${requestId} has no prompt.assembled fact`)
 }
 
 /** The system prompt body is stored once per distinct hash within a
  *  conversation (within-conversation dedup). Finds the first `prompt.assembled`
  *  fact in this conversation that carried the body for `systemPromptHash`,
- *  scanning the session events the caller already loaded. Null means the body
- *  is not in the log: the write that carried it did not persist. */
+ *  scanning the session events the caller already loaded. */
 function resolveSystemPrompt(
   sessionEvents: readonly StoredFact[],
   identity: ProviderRequestIdentity,
   systemPromptHash: string,
-): string | null {
+): string {
   for (const event of sessionEvents) {
     if (event.type !== "prompt.assembled") continue
     const fact = readProviderRequestAuditFact(event)
@@ -204,5 +181,5 @@ function resolveSystemPrompt(
     if (fact.payload.systemPromptHash !== systemPromptHash) continue
     if (fact.payload.systemPrompt !== undefined) return fact.payload.systemPrompt
   }
-  return null
+  throw new Error(`no stored system prompt body for hash ${systemPromptHash}`)
 }

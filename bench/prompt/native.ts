@@ -116,7 +116,7 @@ export async function evaluation(catalog: BenchmarkCatalog, plan: BenchmarkPlan,
     const [record] = await store.loadScores();
     const [attempt] = await store.loadJudgeAttempts();
     if (run?.mode !== "reviewer" || record?.kind !== "review-score" || record.error !== null ||
-        record.score.unsupportedSevereFindingCount === undefined || !attempt || judgeDurationMs === undefined) {
+        !attempt || judgeDurationMs === undefined) {
       throw new Error("Missing review score or accounting");
     }
     const { caught, uncertain, unsupportedSevereFindingCount } = record.score;

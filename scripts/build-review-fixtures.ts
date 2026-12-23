@@ -4,6 +4,7 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { homedir, hostname, tmpdir, userInfo } from "node:os";
 import { basename, dirname, join, posix, resolve } from "node:path";
+import { parseArgs } from "node:util";
 import { Schema } from "effect";
 import { exposurePatterns, exposures, publishedDiffLines, type PrivateIdentity } from "./review-fixture-publication.js";
 import { harnessLintFile, loadHarnessLint, type HarnessLint } from "../src/orchestration/modules/development/benchmark/records/harness-names.js";
@@ -17,16 +18,11 @@ import { harnessLintFile, loadHarnessLint, type HarnessLint } from "../src/orche
 // the store or the repository, and two runs over the same inputs write the
 // same bytes.
 //
-// Usage: bun run scripts/build-review-fixtures.ts --out <empty directory> [--store <flywheel.sqlite>] [--archive <pre-public checkout>]
+// Usage: bun run scripts/build-review-fixtures.ts --out <empty directory> [--store <flywheel.sqlite>]
 //
-// Restore mode (`--archive`) also rebuilds the reviews recorded before the
-// public history, from the pre-public checkout, which it reads through
-// `git show` only. Such a fixture pins the first public commit and carries
-// `base.patch`, which turns that commit's version of the changed files into
-// the review's base. In every fixture, lines that name another coding agent
-// are rewritten before the diffs are made, with the terms of the maintainer's
-// private harness-name lint. Restore mode needs that lint; without it a
-// recorded fixture keeps its lines as recorded.
+// Lines that name another coding agent are rewritten before the diffs are made,
+// with the terms of the maintainer's private harness-name lint; without that
+// lint a fixture keeps its lines as recorded.
 //
 // Before it writes a fixture, the builder proves that its patches rebuild the
 // reviewed state on the pinned commit, and refuses one that would publish a
@@ -269,11 +265,11 @@ function git(args: readonly string[], cwd = REPO) {
 }
 
 const blobs = new Map<string, string | undefined>();
-/** The content of `path` at `commit` of the repository at `repo`. */
-function blob(repo: string, commit: string, path: string): string | undefined {
+/** The content of `path` at `commit`. */
+function blob(commit: string, path: string): string | undefined {
   const key = `${commit}:${path}`;
   if (!blobs.has(key)) {
-    const shown = git(["show", key], repo);
+    const shown = git(["show", key]);
     blobs.set(key, shown.code === 0 ? shown.stdout : undefined);
   }
   return blobs.get(key);
@@ -281,24 +277,18 @@ function blob(repo: string, commit: string, path: string): string | undefined {
 
 interface Commit { ms: number; sha: string }
 
-/** The history that a review's files are rebuilt from. A `recorded` review ran
- *  in this repository's public history; a `restore` review ran before it, in
- *  the pre-public checkout, and is rebuilt on the first public commit. */
-interface Era {
-  repo: string;
-  variant: "recorded" | "restore";
+/** The history that a review's files are rebuilt from. */
+interface History {
   commits: Commit[];
   byPath: Map<string, Commit[]>;
 }
 
-/** First-parent history of HEAD in `repo`, oldest first, and per path the
- *  commits that touch it. It reads through `git show` only, which never
- *  writes, so the pre-public checkout stays as it is. */
-function history(repo: string, variant: Era["variant"]): Era {
+/** First-parent history of HEAD, oldest first, and per path the commits that touch it. */
+function readHistory(): History {
   const commits: Commit[] = [];
   const byPath = new Map<string, Commit[]>();
   let current: Commit | undefined;
-  for (const line of git(["show", "--do-walk", "--first-parent", "--no-renames", "--name-only", "--format=C %H %ct", "HEAD"], repo).stdout.split("\n")) {
+  for (const line of git(["show", "--do-walk", "--first-parent", "--no-renames", "--name-only", "--format=C %H %ct", "HEAD"]).stdout.split("\n")) {
     if (line.startsWith("C ")) {
       const [, sha, seconds] = line.split(" ");
       current = { sha: sha!, ms: Number(seconds) * 1000 };
@@ -310,7 +300,7 @@ function history(repo: string, variant: Era["variant"]): Era {
   const order = (a: Commit, b: Commit) => a.ms - b.ms || a.sha.localeCompare(b.sha);
   commits.sort(order);
   for (const list of byPath.values()) list.sort(order);
-  return { repo, variant, commits, byPath };
+  return { commits, byPath };
 }
 
 /** A git diff from `before` to `after` of one path, with `a/` and `b/` names. */
@@ -340,15 +330,12 @@ interface ReviewRun { id: string; session: string; parent: string; cwd: string; 
 const optionalString = Schema.optionalKey(Schema.String);
 const Hash = Schema.optionalKey(Schema.NullOr(Schema.Struct({ sha256: Schema.String })));
 const decodeCreated = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Struct({
-  childRunId: Schema.String, childSessionId: optionalString, parentSessionId: optionalString, executionCwd: optionalString,
-  persona: Schema.optionalKey(Schema.Struct({ name: Schema.String })), agentType: optionalString,
-  model: optionalString, effort: optionalString, description: optionalString,
+  childRunId: Schema.String, childSessionId: Schema.String, parentSessionId: Schema.String, executionCwd: Schema.String,
+  persona: Schema.Struct({ name: Schema.String }), model: optionalString, effort: optionalString, description: Schema.String,
 })));
 const decodePrompted = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Struct({ childRunId: Schema.String, prompt: Schema.String })));
 const decodeCompleted = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Struct({ childRunId: Schema.String, status: Schema.String, result: optionalString })));
-// A file change recorded before mutation IDs existed (before 2026-08-15) has
-// no retained patch, so it keeps its place in the hash chain and never reverses.
-const decodeChanged = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Struct({ path: Schema.String, mutationId: optionalString, before: Hash, after: Hash })));
+const decodeChanged = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Struct({ path: Schema.String, mutationId: Schema.String, before: Hash, after: Hash })));
 const decodeArtifact = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Struct({
   mutationId: optionalString, artifactKind: Schema.String,
   evidence: Schema.optionalKey(Schema.Struct({ patch: Schema.optionalKey(Schema.Struct({ kind: Schema.String, reference: Schema.optionalKey(Schema.Struct({ root: Schema.String })) })) })),
@@ -365,14 +352,12 @@ function loadStore(store: string, since: number) {
   const parents = new Map<string, string>();
   for (const row of rows("child_run.created")) {
     const payload = decodeCreated(row.payload);
-    const child = payload.childSessionId ?? "";
-    const parent = payload.parentSessionId ?? "";
-    if (child) parents.set(child, parent);
-    const persona = payload.persona?.name ?? payload.agentType ?? "";
+    parents.set(payload.childSessionId, payload.parentSessionId);
+    const persona = payload.persona.name;
     if (!persona.startsWith("reviewer-code")) continue;
     runs.set(payload.childRunId, {
-      id: payload.childRunId, session: child, parent, cwd: payload.executionCwd ?? "", persona,
-      model: payload.model ?? "", effort: payload.effort ?? "", title: payload.description ?? "",
+      id: payload.childRunId, session: payload.childSessionId, parent: payload.parentSessionId, cwd: payload.executionCwd, persona,
+      model: payload.model ?? "", effort: payload.effort ?? "", title: payload.description,
       start: row.timestamp, end: Number.POSITIVE_INFINITY, prompt: "", result: "",
     });
   }
@@ -394,7 +379,7 @@ function loadStore(store: string, since: number) {
     const before = payload.before?.sha256;
     const after = payload.after?.sha256;
     mutations.set(relative, [...mutations.get(relative) ?? [], {
-      ms: row.timestamp, session: row.session_id, mutationId: payload.mutationId ?? "",
+      ms: row.timestamp, session: row.session_id, mutationId: payload.mutationId,
       ...(before ? { before } : {}), ...(after ? { after } : {}),
     }]);
   }
@@ -426,21 +411,21 @@ type FileState =
 /** The content of `path` in the working tree at `ms`, proven by hashes: the
  *  first commit after `ms` that touches the path, with the recorded mutations
  *  between `ms` and that commit reversed one by one. */
-function stateAt(store: Store, era: Era, base: Commit, path: string, ms: number): FileState {
-  const anchor = era.byPath.get(path)?.find((commit) => commit.ms > Math.floor(ms / 1000) * 1000);
+function stateAt(store: Store, history: History, base: Commit, path: string, ms: number): FileState {
+  const anchor = history.byPath.get(path)?.find((commit) => commit.ms > Math.floor(ms / 1000) * 1000);
   const recorded = store.mutations.get(path) ?? [];
   if (!anchor) {
     // Never committed after the review: the reviewer saw the base version only
     // if the last recorded mutation before the review left exactly that.
     const last = recorded.filter((mutation) => mutation.ms <= ms).at(-1);
-    const baseContent = blob(era.repo, base.sha, path);
+    const baseContent = blob(base.sha, path);
     if (last && last.after !== sha256(baseContent)) return { status: "refused", path, reason: "uncommitted change at review start" };
     return { status: "rebuilt", path, content: baseContent, reversed: 0 };
   }
   const upTo = recorded.filter((mutation) => mutation.ms <= anchor.ms + COMMIT_SLACK_MS);
   const last = upTo.at(-1);
   if (!last) return { status: "refused", path, reason: "committed change with no recorded mutation" };
-  let content = blob(era.repo, anchor.sha, path);
+  let content = blob(anchor.sha, path);
   const after = upTo.filter((mutation) => mutation.ms > ms);
   if (last.after !== sha256(content)) return { status: "refused", path, reason: "anchor commit does not match the last recorded mutation" };
   for (const mutation of after.toReversed()) {
@@ -501,15 +486,14 @@ interface Fix { path: string; mutation: string; hunk: string }
 /** One reviewed change as a fixture shows it: the files the recorded reviewer
  *  saw, rebuilt, and what the fixture's patches make of them. */
 interface Group {
-  era: Era;
   base: Commit;
   runs: ReviewRun[];
   files: Map<string, Extract<FileState, { status: "rebuilt" }>>;
   /** The reviewed content of each file as the fixture holds it, after the scrub. */
   reviewed: Map<string, string | undefined>;
   diff: string;
-  /** The patch from the pinned commit to the review's scrubbed base of these
-   *  files; for a recorded change, empty unless the scrub rewrote the base. */
+  /** The patch from the base commit to the scrubbed base of these files; empty
+   *  unless the scrub rewrote the base. */
   basePatch: string;
   /** Per file, the reviewed-content lines that `diff` adds. */
   added: Map<string, Set<number>>;
@@ -547,7 +531,7 @@ function validateFinding(finding: Finding, run: ReviewRun, group: Group, store: 
     const touching = lineageChanges(sequence)
       .filter((change) => change.start <= location.end + OVERLAP_LINES && change.end >= location.start - OVERLAP_LINES);
     if (touching.length === 0) { failures.add("fix does not touch the cited lines"); continue; }
-    const baseContent = blob(group.era.repo, group.base.sha, location.path) ?? "";
+    const baseContent = blob(group.base.sha, location.path) ?? "";
     const fresh = touching.filter((change) => change.added === "" || !baseContent.includes(change.added));
     if (fresh.length === 0) { failures.add("fix already present in the base"); continue; }
     fix.push(...fresh.map((change) => ({ path: location.path, mutation: change.mutationId, hunk: change.hunk })));
@@ -562,7 +546,6 @@ function validateFinding(finding: Finding, run: ReviewRun, group: Group, store: 
 interface Built {
   id: string;
   kind: "defect" | "control";
-  variant: Era["variant"];
   files: ReadonlyMap<string, string>;
   labels: Label["defect"][];
 }
@@ -572,33 +555,23 @@ type Outcome = Map<string, string[]>;
 
 /** What a build reads besides the store. */
 interface Sources {
-  /** The public history, then the pre-public history when restore mode reads one. */
-  eras: readonly Era[];
-  /** The first public commit, which every restored fixture pins. */
-  pin: string;
+  history: History;
   /** Rewrites the lines that name another coding agent; unchanged text when
-   *  the checkout has no harness-name lint, which only recorded fixtures allow. */
+   *  the checkout has no harness-name lint. */
   scrub: (text: string) => { text: string; lines: number };
   lint?: HarnessLint;
   exposure: ReadonlyMap<string, RegExp>;
 }
 
-/** The public commit that a fixture of `base` pins: the base itself for a
- *  recorded change, the first public commit for a restored one. */
-function pinOf(sources: Sources, era: Era, base: Commit): string {
-  return era.variant === "restore" ? sources.pin : base.sha;
-}
-
 /** The fixture's view of rebuilt files. It scrubs the base and the reviewed
  *  content before it diffs them, so both patches stay valid, and diffs the
- *  pinned commit to that scrubbed base as `base.patch`. For a recorded change
- *  `base.patch` is empty unless the scrub rewrote a line of the base. */
-async function fixtureView(sources: Sources, era: Era, base: Commit, files: Group["files"]): Promise<Omit<Group, "era" | "base" | "runs" | "files"> | string> {
-  const pin = pinOf(sources, era, base);
+ *  base commit to that scrubbed base as `base.patch`, which is empty unless the
+ *  scrub rewrote a line of the base. */
+async function fixtureView(sources: Sources, base: Commit, files: Group["files"]): Promise<Omit<Group, "base" | "runs" | "files"> | string> {
   const view = { reviewed: new Map<string, string | undefined>(), diff: "", basePatch: "", added: new Map<string, Set<number>>(), scrubbed: new Map<string, number>() };
   const scrub = (text: string | undefined) => text === undefined ? { text, lines: 0 } : sources.scrub(text);
   for (const [path, state] of files) {
-    const baseContent = blob(era.repo, base.sha, path);
+    const baseContent = blob(base.sha, path);
     const before = scrub(baseContent);
     const after = scrub(state.content);
     const breaks = (original: string | undefined, scrubbed: ReturnType<typeof scrub>) => scrubbed.lines > 0 && parses(path, original) && !parses(path, scrubbed.text);
@@ -607,7 +580,7 @@ async function fixtureView(sources: Sources, era: Era, base: Commit, files: Grou
     view.reviewed.set(path, after.text);
     view.added.set(path, addedLines(change));
     view.diff += change;
-    view.basePatch += await fileDiff(path, blob(REPO, pin, path), before.text);
+    view.basePatch += await fileDiff(path, baseContent, before.text);
     if (before.lines + after.lines > 0) view.scrubbed.set(path, before.lines + after.lines);
   }
   return view;
@@ -636,9 +609,9 @@ function treePaths(pin: string): ReadonlySet<string> {
 
 /** The relative imports of the fixture's reviewed scripts, as `path: specifier`,
  *  that name no file of the sandbox tree: the pinned tree with the fixture's
- *  files as reviewed. A restored file can import a module that the newer
- *  pinned tree renamed, which a reviewer can see but the review did not.
- *  Type-only imports are not counted, because the transpiler drops them. */
+ *  files as reviewed. A reviewed file can import a module that was not
+ *  committed yet and that the prompt did not name. Type-only
+ *  imports are not counted, because the transpiler drops them. */
 function unresolvedImports(pin: string, reviewed: Group["reviewed"]): string[] {
   const exists = (path: string) => reviewed.has(path) ? reviewed.get(path) !== undefined : treePaths(pin).has(path);
   const unresolved: string[] = [];
@@ -666,7 +639,7 @@ async function rebuilds(pin: string, group: Group): Promise<boolean> {
     // Its own repository, so git apply resolves paths from the tree's root.
     git(["init", "-q"], tree);
     for (const path of group.files.keys()) {
-      const content = blob(REPO, pin, path);
+      const content = blob(pin, path);
       if (content === undefined) continue;
       await mkdir(dirname(join(tree, path)), { recursive: true });
       await writeFile(join(tree, path), content);
@@ -690,7 +663,7 @@ const publicLineSets = new Map<string, ReadonlySet<string>>();
 /** The lines of `path` at the public commit `pin`. */
 function publicLines(pin: string, path: string): ReadonlySet<string> {
   const key = `${pin}:${path}`;
-  if (!publicLineSets.has(key)) publicLineSets.set(key, new Set(blob(REPO, pin, path)?.split("\n")));
+  if (!publicLineSets.has(key)) publicLineSets.set(key, new Set(blob(pin, path)?.split("\n")));
   return publicLineSets.get(key)!;
 }
 
@@ -736,20 +709,19 @@ async function rebuildGroups(store: Store, sources: Sources, record: (reason: st
     const named = namedPaths(store, run.prompt);
     const refusal = promptRefusal(run.prompt, named);
     if (refusal) { record(refusal, [run]); continue; }
-    const era = sources.eras.find((candidate) => (candidate.commits[0]?.ms ?? Number.POSITIVE_INFINITY) <= run.start);
-    const base = era?.commits.filter((commit) => commit.ms <= run.start).at(-1);
-    if (!era || !base) { record("review predates the repository", [run]); continue; }
+    const base = sources.history.commits.filter((commit) => commit.ms <= run.start).at(-1);
+    if (!base) { record("review predates the repository", [run]); continue; }
     const during = named.some((path) => (store.mutations.get(path) ?? []).some((mutation) => mutation.ms > run.start && mutation.ms <= run.end));
     if (during) { record("edit during the review window", [run]); continue; }
-    const states = named.map((path) => stateAt(store, era, base, path, run.start));
+    const states = named.map((path) => stateAt(store, sources.history, base, path, run.start));
     const failed = states.find((state) => state.status === "refused");
     if (failed?.status === "refused") { record(failed.reason, [run]); continue; }
     const files = new Map(states.flatMap((state) => state.status === "rebuilt" ? [[state.path, state] as const] : []));
-    const view = await fixtureView(sources, era, base, files);
+    const view = await fixtureView(sources, base, files);
     if (typeof view === "string") { record(view, [run]); continue; }
     if (!view.diff) { record("empty reviewed diff", [run]); continue; }
-    const key = `${era.variant}\u0000${base.sha}\u0000${sha256(view.diff)}`;
-    const group = groups.get(key) ?? { era, base, runs: [], files, ...view };
+    const key = `${base.sha}\u0000${sha256(view.diff)}`;
+    const group = groups.get(key) ?? { base, runs: [], files, ...view };
     group.runs.push(run);
     groups.set(key, group);
   }
@@ -776,7 +748,7 @@ async function build(store: Store, sources: Sources, outcome: Outcome): Promise<
       const team = lineage(store, run.parent);
       for (const [path, mutations] of store.mutations) {
         // A path the history never committed, such as a session's scratch file, is not part of the change.
-        if (!group.files.has(path) && group.era.byPath.has(path) && mutations.some((mutation) => team.has(mutation.session) && mutation.ms > run.end && mutation.ms <= committed)) residue.add(path);
+        if (!group.files.has(path) && sources.history.byPath.has(path) && mutations.some((mutation) => team.has(mutation.session) && mutation.ms > run.end && mutation.ms <= committed)) residue.add(path);
       }
       const drafted = [];
       for (const finding of findings.filter((item) => item.severity !== "P3")) {
@@ -828,8 +800,7 @@ async function build(store: Store, sources: Sources, outcome: Outcome): Promise<
  *  when its patches do not rebuild the reviewed state on the pinned commit. */
 async function publish(candidate: Candidate, others: readonly Candidate[], sources: Sources): Promise<Built | Map<string, number> | undefined> {
   const { group, first, kind, labels } = candidate;
-  const variant = group.era.variant;
-  const pin = pinOf(sources, group.era, group.base);
+  const pin = group.base.sha;
   if (!await rebuilds(pin, group)) return undefined;
   const id = `review-${first.id}`;
   // Recorded text names this checkout and a session's scratch directory by
@@ -839,14 +810,14 @@ async function publish(candidate: Candidate, others: readonly Candidate[], sourc
   const manifest = publicText(canonicalJson({ title: first.title || `Reviewed change ${first.id}`, review_prompt_hint: "", defects: labels }));
   const scrubbedLines = { ...Object.fromEntries(group.scrubbed), ...prompt.lines > 0 ? { "prompt.md": prompt.lines } : {}, ...manifest.lines > 0 ? { "manifest.json": manifest.lines } : {} };
   const files = new Map([
-    ["source.json", canonicalJson({ commit: pin, variant })],
+    ["source.json", canonicalJson({ commit: pin, variant: "recorded" })],
     ...group.basePatch ? [["base.patch", group.basePatch] as const] : [],
     ["diff.patch", group.diff],
     ["prompt.md", prompt.text],
     ["manifest.json", manifest.text],
     ["PROVENANCE.json", publicText(canonicalJson({
-      variant,
-      base: group.base.sha,
+      variant: "recorded",
+      base: pin,
       files: [...group.files.values()].map((state) => ({ path: state.path, anchor: state.anchor?.sha ?? null, reversedMutations: state.reversed })),
       runs: candidate.runs,
       scrubbedLines,
@@ -856,28 +827,22 @@ async function publish(candidate: Candidate, others: readonly Candidate[], sourc
     })).text],
   ]);
   const found = await publicationExposures(sources, pin, files);
-  return found.size > 0 ? found : { id, kind, variant, labels, files };
+  return found.size > 0 ? found : { id, kind, labels, files };
 }
 
 if (import.meta.main) {
-  const args = process.argv.slice(2);
-  const option = (name: string): string | undefined => {
-    const index = args.indexOf(name);
-    return index === -1 ? undefined : args[index + 1];
-  };
-  const out = option("--out");
-  if (!out) throw new Error("Usage: bun run scripts/build-review-fixtures.ts --out <empty directory> [--store <flywheel.sqlite>] [--archive <pre-public checkout>]");
+  const { values } = parseArgs({ options: { out: { type: "string" }, store: { type: "string" } } });
+  const { out } = values;
+  if (!out) throw new Error("Usage: bun run scripts/build-review-fixtures.ts --out <empty directory> [--store <flywheel.sqlite>]");
   if (existsSync(out) && readdirSync(out).length > 0) throw new Error(`${out} is not empty; give an empty or new directory`);
-  const archive = option("--archive");
   const lint = await loadHarnessLint(REPO, harnessLintFile(REPO));
-  if (archive !== undefined && !lint) throw new Error("Restore mode rewrites the names of other coding agents with the terms of private/scripts/check-harness-names.ts, which this checkout does not have");
-  const eras = [history(REPO, "recorded"), ...archive === undefined ? [] : [history(resolve(archive), "restore")]];
-  const [pin] = eras[0]!.commits;
-  if (!pin) throw new Error("Cannot read the repository's first commit");
-  const store = loadStore(option("--store") ?? join(REPO, ".flywheel", "flywheel.sqlite"), eras.at(-1)!.commits[0]!.ms);
+  const history = readHistory();
+  const [first] = history.commits;
+  if (!first) throw new Error("Cannot read the repository's first commit");
+  const store = loadStore(values.store ?? join(REPO, ".flywheel", "flywheel.sqlite"), first.ms);
   const outcome: Outcome = new Map();
   try {
-    const sources: Sources = { eras, pin: pin.sha, scrub: (text) => lint ? lint.scrub(text, (term) => `peerAgent${term + 1}`) : { text, lines: 0 }, ...lint ? { lint } : {}, exposure: exposurePatterns(privateIdentity(archive)) };
+    const sources: Sources = { history, scrub: (text) => lint ? lint.scrub(text, (term) => `peerAgent${term + 1}`) : { text, lines: 0 }, ...lint ? { lint } : {}, exposure: exposurePatterns(privateIdentity()) };
     const { built, refused } = await build(store, sources, outcome);
     for (const fixture of built) {
       await mkdir(join(out, fixture.id), { recursive: true });
@@ -886,7 +851,7 @@ if (import.meta.main) {
     process.stdout.write(canonicalJson({
       reviews: store.runs.length,
       outcome: Object.fromEntries([...outcome].sort(([a], [b]) => a.localeCompare(b)).map(([reason, runs]) => [reason, { count: runs.length, runs }])),
-      fixtures: built.map((fixture) => ({ id: fixture.id, kind: fixture.kind, variant: fixture.variant, labels: fixture.labels.map(({ id, title, files, finder }) => ({ id, title, files, finder })) })),
+      fixtures: built.map((fixture) => ({ id: fixture.id, kind: fixture.kind, labels: fixture.labels.map(({ id, title, files, finder }) => ({ id, title, files, finder })) })),
       refused: refused.map((refusal) => ({ id: refusal.id, exposures: Object.fromEntries(refusal.exposures) })),
     }));
   } finally {
@@ -896,7 +861,7 @@ if (import.meta.main) {
 
 /** This machine's private details, which no fixture may publish: read from
  *  the environment, never written into this public script. */
-function privateIdentity(archive: string | undefined): PrivateIdentity {
+function privateIdentity(): PrivateIdentity {
   const profiles = join(homedir(), ".flywheel", "auth", "profiles");
   const remote = (repo: string) => /([^/:]+)\/([^/]+?)(?:\.git)?$/.exec(git(["remote", "get-url", "origin"], repo).stdout.trim());
   const origin = remote(REPO);
@@ -912,7 +877,6 @@ function privateIdentity(archive: string | undefined): PrivateIdentity {
       process.env.FLYWHEEL_LIVE_AUTH_PROFILE ?? "", process.env.FLYWHEEL_AUTH_PROFILE ?? "",
     ],
     repositories: [
-      ...archive === undefined ? [] : [basename(resolve(archive))],
       ...origin && origin[2] !== basename(REPO) ? [`${origin[1]}/${basename(REPO)}`] : [],
       ...companion ? [companion[2]!] : [],
     ],

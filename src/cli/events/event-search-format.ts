@@ -527,10 +527,10 @@ function formatUnavailable(
     result.detail,
     "",
     "systemPrompt:",
-    result.systemPrompt ?? "(not durably recorded)",
+    result.systemPrompt,
     "",
-    `tools (${result.tools?.length ?? 0}):`,
-    result.tools ? JSON.stringify(result.tools, null, 2) : "(not durably recorded)",
+    `tools (${result.tools.length}):`,
+    JSON.stringify(result.tools, null, 2),
   ].join("\n")
 }
 

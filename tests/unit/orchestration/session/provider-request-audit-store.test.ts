@@ -17,9 +17,7 @@ import {
   recordProviderStreamStarted,
   recordProviderUsage,
 } from "../../../../src/orchestration/session/diagnostics/provider-request-audit-recorder"
-import { parseProviderRequestAuditFact, readProviderRequestAuditFact, type ProviderRequestAuditFact } from "../../../../src/orchestration/session/runtime-facts/provider-request-audit-facts"
-import { loadProviderRequestAuditFromEvents } from "../../../../src/orchestration/session/diagnostics/provider-request-audit-projection"
-import { InvariantViolation } from "../../../../src/infra/guards/invariant"
+import { parseProviderRequestAuditFact, type ProviderRequestAuditFact } from "../../../../src/orchestration/session/runtime-facts/provider-request-audit-facts"
 import { hashSystemPrompt, hashToolSurface } from "../../../../src/orchestration/session/diagnostics/provider-request-audit-hash"
 import { createProviderRequestAuditWriter } from "../../../../src/orchestration/agent-runtime/llm/provider-request-audit"
 import { providerRequestFacts } from "./_provider-request-audit-fixtures"
@@ -352,48 +350,6 @@ test("parses historical model.requested versions one through three", () => {
   expect(parseProviderRequestAuditFact({ type: "model.requested", version: 2, actor: "flywheel", payload: { ...base, interactionProfileId: "default" } }).version).toBe(2);
   expect(parseProviderRequestAuditFact({ type: "model.requested", version: 3, actor: "flywheel", payload: { ...base, interactionProfileId: "default" } }).version).toBe(3);
 });
-
-test("reads the retired gpt-6-luna profile ids that earlier builds recorded, and writes the default profile", async () => {
-  const retiredGeneration = [5, 6].join(".")
-  const facts = await providerRequestFacts({
-    ...requestBase, turn: 1, model: "gpt-6-luna", interactionProfileId: "default", messages: [],
-  })
-  const written = facts.find((fact) => fact.type === "model.requested")
-  if (!written || written.type !== "model.requested") throw new Error("Expected request evidence")
-  expect(written).toMatchObject({ version: 6, payload: { interactionProfileId: "default" } })
-  for (const [suffix, neutral] of [["", "luna-native-v1"], ["-shell", "luna-shell-v1"]] as const) {
-    const legacy = `gpt-${retiredGeneration}-luna${suffix}-v1`
-    // A v6 fact that a build before 2026-10-30 wrote for gpt-6-luna.
-    const current = { ...written, payload: { ...written.payload, interactionProfileId: neutral } }
-    expect(parseProviderRequestAuditFact(current).payload).toMatchObject({ interactionProfileId: neutral })
-    expect(() => parseProviderRequestAuditFact({ ...current, payload: { ...current.payload, interactionProfileId: legacy } })).toThrow('at ["payload"]["interactionProfileId"]')
-    const stored = facts.map((fact, position) => ({
-      ...(fact.type === "model.requested" ? { ...fact, payload: { ...fact.payload, interactionProfileId: neutral } } : fact),
-      id: `event-${position}`, aggregateId: "session:test", sessionId: "test", seq: position + 1,
-      timestamp: position, position: position + 1,
-    }))
-    expect(loadProviderRequestAuditFromEvents(stored)[0]?.request?.interactionProfileId).toBe(neutral)
-    const storedRequest = stored.find((fact) => fact.type === "model.requested")
-    if (!storedRequest) throw new Error("Expected stored request evidence")
-    for (const version of [2, 3, 4, 5]) {
-      const historical = {
-        ...storedRequest, version,
-        payload: {
-          requestId: "profile-request", turn: 1, model: "gpt-6-luna", accessProvider: "openai_api", modelFamily: "openai",
-          ...(version === 5 ? { identity: { providerSessionKey: "conv-1", conversationId: "conv-1" } } : { conversationId: "conv-1" }),
-          ...(version === 4 ? { accessProviderCandidate: { kind: "singleton", providerId: "openai_api", spendMode: "direct_api" } } : {}),
-          interactionProfileId: legacy,
-        },
-      }
-      const before = JSON.stringify(historical)
-      expect(readProviderRequestAuditFact(historical).payload).toMatchObject({ interactionProfileId: neutral })
-      expect(JSON.stringify(historical)).toBe(before)
-      for (const unknown of ["unknown", "gpt-6-other-v1", `${legacy}-extra`, "gpt-future-luna-v1"]) {
-        expect(() => readProviderRequestAuditFact({ ...historical, payload: { ...historical.payload, interactionProfileId: unknown } })).toThrow(InvariantViolation)
-      }
-    }
-  }
-})
 
 test("records a response with what a transport added as version 3, and still parses a version 2 response, which predates it", async () => {
   const response = { requestId: "req-old", identity: { providerSessionKey: "p", conversationId: "conv-old" }, turn: 1, outcome: "ok", durationMs: 1 } as const;

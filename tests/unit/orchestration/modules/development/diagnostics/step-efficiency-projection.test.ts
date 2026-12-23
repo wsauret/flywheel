@@ -8,7 +8,6 @@ import {
   appendResponse,
   appendSingleStepStarted,
   appendStepStatus,
-  appendStreamEvent,
   appendSubagentCompleted,
   appendSubagentTool,
   appendUsage,
@@ -118,39 +117,6 @@ describe("step efficiency projection", () => {
         outputRecoveryCount: 1,
         semanticOutputRecoveryCount: 1,
         byteOutputRecoveryCount: 0,
-      })
-    })
-  })
-
-  test("counts thinking-stall escape-hatch telemetry", () => {
-    const sessionId = "session-efficiency-thinking-stall"
-    withEfficiencyStore(sessionId, (store) => {
-      appendSingleStepStarted(store, sessionId)
-      appendPrompt(store, sessionId, "req-parent", "conv-worker", 1, 1_300)
-      appendStreamEvent(store, sessionId, {
-        requestId: "req-parent",
-        conversationId: "conv-worker",
-        turn: 1,
-        sequence: 1,
-        source: "watchdog",
-        kind: "thinking_stall",
-        metadata: { elapsedMs: 120_000, summaryChars: 42 },
-      }, 1_450)
-      appendStreamEvent(store, sessionId, {
-        requestId: "req-parent",
-        conversationId: "conv-worker",
-        turn: 1,
-        sequence: 2,
-        source: "normalized",
-        kind: "stream_attempt_start",
-        metadata: { disableReasoning: true },
-      }, 1_460)
-      appendStepStatus(store, sessionId, "completed", 2_000)
-
-      const [entry] = entriesFor(store, sessionId)
-      expect(entry).toMatchObject({
-        thinkingStallCount: 1,
-        thinkingStallRecoveryCount: 1,
       })
     })
   })

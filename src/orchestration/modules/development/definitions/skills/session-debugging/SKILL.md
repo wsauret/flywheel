@@ -13,7 +13,7 @@ Read evidence; never change it. A diagnostic record holds ids, sizes, hashes, an
 
 `flywheel events search` (in the source tree, `bun run events:search`) reads two sources as one timestamp-merged timeline:
 
-- Durable facts in `.flywheel/flywheel.sqlite`. They answer replay and projection questions. Provider request audit facts (`prompt.assembled`, `tool_surface.selected`, `model.requested`, `model.image.requested`, `model.request.dispatched`, `model.response_received`, `model.usage.recorded`, `context.application.recorded`, `context.transformer.applied`, `model.stream.summary.recorded`) are durable. `model.stream.summary.recorded` keeps the aggregate timing and thinking-stall evidence.
+- Durable facts in `.flywheel/flywheel.sqlite`. They answer replay and projection questions. Provider request audit facts (`prompt.assembled`, `tool_surface.selected`, `model.requested`, `model.image.requested`, `model.request.dispatched`, `model.response_received`, `model.usage.recorded`, `model.stream.summary.recorded`) are durable. `model.stream.summary.recorded` keeps the aggregate timing and thinking-stall evidence.
 - Diagnostic records in the current `.flywheel/log/*.jsonl` files, including `Log.*` calls as `log.<level>` records. They answer "what did the runtime observe" within log retention. Raw stream telemetry is in `model.stream.*` records: provider-wire observations (`source=provider`, including Anthropic `ping` heartbeats), watchdog stalls and timeouts (`source=watchdog`), and normalized milestones (`source=normalized`).
 
 The account service writes its own log under `~/.flywheel/log/`, not the project's. Search both directories when a question crosses the account and a project, such as a launch, an executor exit, or a web client report.

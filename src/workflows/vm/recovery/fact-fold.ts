@@ -34,15 +34,14 @@ const workflowFamilyPrefixes = [...new Set(WORKFLOW_SESSION_FACT_DESCRIPTORS
 const OTHER_FAMILY = "other-family"
 
 /** A fact that no proposal batch carries: workflow usage and run facts, the
- *  memory and improvement audit that the memory tool and the inspiration
- *  reconciler record, the definition drift rejection that replay records
- *  before it refuses, and every fact of another family. Its own transaction
+ *  memory audit that the memory tool records, the definition drift rejection
+ *  that replay records before it refuses, and every fact of another family. Its own transaction
  *  lands between batches, so it advances the aggregate sequence before the
  *  next proposal folds, and that proposal's identity stays its committed one. */
 function isIndependentCompanion(type: WorkflowCompanionEnvelope["type"] | WorkflowControlFact["type"]): boolean {
   return type === OTHER_FAMILY
     || type.startsWith("budget.") || type.startsWith("workflow.run.") || type === "model.usage.measured"
-    || type.startsWith("memory.") || type.startsWith("improvement.") || type === "definition.drift_rejected"
+    || type.startsWith("memory.") || type === "definition.drift_rejected"
 }
 
 /** Read a committed insertion refusal from the current recovery generation. Returns undefined when no refusal exists; malformed current facts throw. */

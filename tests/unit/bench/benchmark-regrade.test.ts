@@ -12,7 +12,6 @@ import { temporaryDirectories } from "../../helpers/directories.js";
 const directory = temporaryDirectories();
 const JUDGE = { model: "judge-a", effort: "xhigh" };
 const SOURCE_SECTION = "diff --git a/value.py b/value.py\n--- a/value.py\n+++ b/value.py\n@@ -1 +1 @@\n-value = 1\n+value = 2\n";
-const CACHE_SECTION = "diff --git a/pkg/__pycache__/value.cpython-312.pyc b/pkg/__pycache__/value.cpython-312.pyc\nnew file mode 100644\nBinary files /dev/null and b/pkg/__pycache__/value.cpython-312.pyc differ\n";
 
 /** A Bun JUnit report in which `fixes` passes and `keeps` fails. */
 const JUNIT = `<testsuites><testsuite name="acceptance/value.test.ts" file="acceptance/value.test.ts"><testcase name="fixes" classname="" file="acceptance/value.test.ts" /><testcase name="keeps" classname="" file="acceptance/value.test.ts"><failure type="AssertionError" /></testcase></testsuite></testsuites>`;
@@ -46,12 +45,12 @@ function cell(task: ImplementTask, taskIdentity: string, candidateIdentity = tas
   return {
     kind: "cell", variant: "model-a@high", model: "model-a", effort: "high", task: task.id, taskIdentity, repeat: 0, durationMs: 1,
     accounting: unavailableJudgeAccounting("synthetic"),
-    output: { kind: "implementation", candidateIdentity, summary: "done", diff: `${SOURCE_SECTION}${CACHE_SECTION}`, linesAdded: 1, linesRemoved: 1, filesTouched: 2, acceptancePassed: 0, acceptanceFailed: 1, acceptanceTotal: 1 },
+    output: { kind: "implementation", candidateIdentity, summary: "done", diff: SOURCE_SECTION, linesAdded: 1, linesRemoved: 1, filesTouched: 1, acceptancePassed: 0, acceptanceFailed: 1, acceptanceTotal: 1 },
   };
 }
 
 describe("benchmark regrade", () => {
-  it("grades stored diffs without their bytecode caches under each changed grader, once, beside the recorded scores", async () => {
+  it("grades stored diffs under each changed grader, once, beside the recorded scores", async () => {
     const catalog = createBenchmarkCatalog(project());
     const tasks = await catalog.implementTasks();
     const [native, plan] = ["native-task", "plan-task"].map((id) => tasks.find((task) => task.id === id)!);

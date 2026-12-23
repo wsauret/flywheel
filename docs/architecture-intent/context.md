@@ -18,7 +18,7 @@ Hooks, automatic checks, background tasks, and runtime coordination can attach e
 
 ## ARCH-CONTEXT-004: Provenance travels with selection
 
-A selected source carries provenance that identifies what supplied it and which version or content identity was used, so two different files, package revisions, definitions, tool surfaces, facts, or settings stay distinguishable. Bulk prompt content is content-addressed and deduplicated per conversation. Retained context transformer records stay readable as history.
+A selected source carries provenance that identifies what supplied it and which version or content identity was used, so two different files, package revisions, definitions, tool surfaces, facts, or settings stay distinguishable. Bulk prompt content is content-addressed and deduplicated per conversation.
 Not: storing every full prompt independently, which makes storage grow quadratically with repeated conversation prefixes.
 
 ## ARCH-CONTEXT-005: Durability claims match the boundary
@@ -33,7 +33,7 @@ One audit identity covers one provider request, and every retry and provider fal
 
 ## ARCH-CONTEXT-007: Reconstruction is verification
 
-Request reconstruction rebuilds the prompt from the unchanged durable conversation and recorded transformations, and checks the result against the recorded identity. A mismatch is a failed verification. A missing conversation, source body, or transformation record produces an unavailable result that names the gap.
+Request reconstruction rebuilds the prompt from the unchanged durable conversation and recorded transformations, and checks the result against the recorded identity. A mismatch is a failed verification. A request that used no durable conversation produces an unavailable result that names the gap. A missing source body or conversation entry is an error that names it.
 
 ## ARCH-CONTEXT-008: A transport that changes a request states its changes
 

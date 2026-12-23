@@ -1,16 +1,10 @@
-import { createHash } from "node:crypto"
 import type { AccessProviderCandidate, AccessProviderCatalogProvenance } from "../../../infra/providers/llm/access/access-provider.js"
 import { Schema } from "effect"
 import { ProviderErrorDiagnosticSchema, type ProviderErrorDiagnostic } from "../../../infra/providers/llm/errors/provider-error-diagnostic.js"
 import type { ProviderRequestOptions } from "../../../infra/providers/llm/access/provider-options.js"
 
-/** The ids of the interaction profiles that a request is served with (`resolveModelInteractionProfile`). */
-export const MODEL_INTERACTION_PROFILE_IDS = Object.freeze(["default"] as const)
-export type ModelInteractionProfileId = (typeof MODEL_INTERACTION_PROFILE_IDS)[number]
-/** Profile ids that only recorded requests hold: builds before 2026-10-30 served gpt-6-luna through them. */
-export const RETIRED_INTERACTION_PROFILE_IDS = Object.freeze(["luna-native-v1", "luna-shell-v1"] as const)
-/** The interaction profile a recorded request names: a current id, or a retired one an older build wrote. */
-type RecordedInteractionProfileId = ModelInteractionProfileId | (typeof RETIRED_INTERACTION_PROFILE_IDS)[number]
+/** The id of an interaction profile that a request is served with (`resolveModelInteractionProfile`). */
+export type ModelInteractionProfileId = "default"
 
 // Shared sub-schemas for the provider-request audit fact payloads
 // (provider-request-audit-events.ts). The projection state
@@ -127,13 +121,6 @@ export const ProviderRequestOutcomeSchema = Schema.Union([
   Schema.Literal("fatal_error"),
 ])
 
-export const ProviderStreamTelemetrySourceSchema = Schema.Union([
-  Schema.Literal("provider"),
-  Schema.Literal("normalized"),
-  Schema.Literal("watchdog"),
-  Schema.Literal("request"),
-])
-
 const ProviderStreamInterDeltaSummarySchema = Schema.Struct({
   count: NonNegativeInt,
   meanMs: NonNegativeNumber,
@@ -160,8 +147,7 @@ export const HistoricalProviderStreamSummarySchema = Schema.Struct({
   countsBySource: Schema.Record(Schema.String, NonNegativeInt),
   countsByKind: Schema.Record(Schema.String, NonNegativeInt),
   firstVisibleDeltaMs: Schema.optionalKey(NonNegativeNumber),
-  /** Peak main-thread event-loop lag observed during the stream (live
-   *  recording only; maintenance-derived summaries omit it). Attributes a
+  /** Peak main-thread event-loop lag observed during the stream. Attributes a
    *  silent stream to loop starvation vs the wire in events:search. */
   loopLagMs: Schema.optionalKey(NonNegativeNumber),
   interDelta: ProviderStreamInterDeltaSummarySchema,
@@ -176,11 +162,6 @@ export const HistoricalProviderStreamSummarySchema = Schema.Struct({
   bigGapTransitions: Schema.Array(Schema.Struct({
     transition: Schema.String,
     count: NonNegativeInt,
-  })),
-  prunedRawEvents: Schema.optionalKey(Schema.Struct({
-    cutoffTimestamp: Schema.Number,
-    firstPosition: NonNegativeInt,
-    lastPosition: NonNegativeInt,
   })),
 })
 export const ProviderStreamSummaryV2Schema = Schema.Struct({
@@ -209,11 +190,6 @@ export const ProviderStreamSummaryV2Schema = Schema.Struct({
   bigGapTransitions: Schema.Array(Schema.Struct({
     transition: Schema.String,
     count: NonNegativeInt,
-  })),
-  prunedRawEvents: Schema.optionalKey(Schema.Struct({
-    cutoffTimestamp: Schema.Number,
-    firstPosition: NonNegativeInt,
-    lastPosition: NonNegativeInt,
   })),
 })
 
@@ -298,7 +274,7 @@ export type PromptStaleMasking = typeof PromptStaleMaskingSchema.Type
 export type PromptToolHistoryProjection = typeof PromptToolHistoryProjectionSchema.Type
 export type PromptHistoryLowering = typeof PromptHistoryLoweringSchema.Type
 
-type ProviderStreamTelemetrySource = typeof ProviderStreamTelemetrySourceSchema.Type
+type ProviderStreamTelemetrySource = "provider" | "normalized" | "watchdog" | "request"
 export type ProviderStreamSummary = typeof ProviderStreamSummarySchema.Type
 
 /** One part that a transport between Flywheel's adapter and the service, such as an agent engine, added to a request
@@ -341,23 +317,6 @@ export const ProviderTransportContextSchema = Schema.Struct({
 export type ProviderTransportContext = typeof ProviderTransportContextSchema.Type
 export type ProviderTransportAddition = typeof ProviderTransportAdditionSchema.Type
 export type ProviderTransportHiddenRequest = typeof ProviderTransportHiddenRequestSchema.Type
-
-/** One module transformer application as a `context.transformer.applied` fact
- *  recorded it. Builds before 2026-11-16 wrote these facts; the current build
- *  writes none and only folds retained history. */
-export interface RecordedTransformerApplication {
-  readonly applicationId: string
-  readonly transformerId: string
-  readonly seam: string
-  readonly order: number
-  readonly outcome: "applied" | "error"
-  readonly inputHash: string
-  readonly outputHash: string
-}
-
-export function digestProviderRequestContextApplications(applications: readonly RecordedTransformerApplication[]): string {
-  return createHash("sha256").update(JSON.stringify(applications)).digest("hex")
-}
 
 export interface ProviderRequestAuditRequestInput {
   requestId: string
@@ -464,16 +423,6 @@ export interface ProviderStreamTelemetryCompletedInput {
   stallCount: number
 }
 
-interface ProviderStreamTelemetryEvent {
-  sequence: number
-  timestamp: number
-  source: ProviderStreamTelemetrySource
-  kind: string
-  elapsedMs: number
-  sincePreviousMs: number
-  metadata: StringMap<unknown>
-}
-
 // Tier-1 Ref: the small, always-stored handle to a provider request. The
 // projection ALWAYS returns this shape; it never reconstructs message bytes.
 // Heavy bulk (messages, system prompt, tool surface) is referenced by the tree
@@ -514,7 +463,6 @@ export interface ProviderRequestAuditEntry {
     toolHistoryProjection?: PromptToolHistoryProjection
     historyLowering?: PromptHistoryLowering
     requestContext?: string
-    contextApplicationId?: string
   }
   /** Present exactly for a request to an image model, which has no prompt, tool surface, or stream. */
   image?: ImageRequestAudit
@@ -522,14 +470,14 @@ export interface ProviderRequestAuditEntry {
     readonly tools: readonly (ProviderRequestAuditTool | HistoricalProviderRequestAuditTool)[]
     readonly omittedTools: readonly ProviderRequestAuditOmittedTool[]
   }
-  contextApplications?: RecordedTransformerApplication[]
   request?: {
     model: string
     accessProvider: string
     modelFamily: string
     accessProviderCandidate?: AccessProviderCandidate
     catalogProvenance?: AccessProviderCatalogProvenance
-    interactionProfileId?: RecordedInteractionProfileId
+    /** The id as recorded; a profile that an earlier build served keeps its own id. */
+    interactionProfileId?: string
     reasoningEffort?: string
     cacheRetention?: string
     cacheKey?: string
@@ -565,15 +513,6 @@ export interface ProviderRequestAuditEntry {
     deltaCostUsd?: number
     attemptId?: string
   }
-  stream?: {
-    startedAt?: number
-    completedAt?: number
-    durationMs?: number
-    eventCount?: number
-    outcome?: ProviderRequestOutcome
-    lastEventKind?: string
-    events: ProviderStreamTelemetryEvent[]
-    summary?: ProviderStreamSummary
-  }
+  stream?: ProviderStreamSummary
 }
 interface StringMap<T> { [key: string]: T }

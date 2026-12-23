@@ -4,15 +4,13 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   implementCandidate,
-  openReadOnlyRunEvidence,
   type AttemptRecord,
-  type JudgeAttemptRecord,
+  type ImplementRunRecord,
   type ResearchRunRecord,
   type RunConfig,
 } from "../../../src/orchestration/modules/development/benchmark/scoring/run-store.js";
 import { buildImplementRawResults } from "../../../src/orchestration/modules/development/benchmark/scoring/implement-scoring.js";
 import { createPersonaStore } from "../../../src/orchestration/modules/development/benchmark/persona/persona-store.js";
-import { writeSplitLedger } from "../../helpers/split-ledger.js";
 
 const ACCOUNTING = {
   estimatedUsd: { kind: "observed", value: 0.01 },
@@ -34,7 +32,7 @@ const CONFIG: RunConfig = {
   taskIdentity: "tasks",
   personaGuidanceIdentity: "guidance",
   judgeIdentity: "judge",
-  scoringVersion: "persona-v2",
+  scoringVersion: "persona-v3",
 };
 
 const RUN: ResearchRunRecord = {
@@ -50,18 +48,6 @@ const RUN: ResearchRunRecord = {
   durationMs: 1000,
   summary: "answer",
 };
-
-/** Two seats of one cell, so a pair score names two completed runs. */
-const PAIR_CONFIG: RunConfig = {
-  ...CONFIG,
-  variants: [{ id: "a", model: "model-a", effort: "medium" }, { id: "b", model: "model-b", effort: "medium" }],
-};
-const PAIR_RUNS: readonly ResearchRunRecord[] = PAIR_CONFIG.variants.map((variant) => ({
-  ...RUN,
-  variant: variant.id,
-  model: variant.model,
-  effort: variant.effort,
-}));
 
 let root: string | undefined;
 
@@ -93,17 +79,6 @@ const ATTEMPT: AttemptRecord = {
   accounting: ACCOUNTING,
 };
 
-const JUDGE_ATTEMPT: JudgeAttemptRecord = {
-  kind: "judge-attempt",
-  attemptId: "1f0f9c2e-0000-4000-8000-000000000003",
-  at: "2026-07-31T00-00-09-000Z",
-  persona: "explorer",
-  mode: "research",
-  score: { kind: "pair-score", task: "session-disposal", repeat: 0, slotA: "a", slotB: "b" },
-  terminal: "completed",
-  accounting: ACCOUNTING,
-};
-
 describe("persona benchmark run store", () => {
   it("retains one versioned ledger, accepts changed profiles, and discloses changed inherited roles", async () => {
     const location = await storeLocation();
@@ -129,19 +104,6 @@ describe("persona benchmark run store", () => {
     expect(await Bun.file(join(location.directory, "events.jsonl")).text()).toBe(`${bytes}{"kind":`);
   });
 
-  it("refuses historical persona resume without modifying the historical config", async () => {
-    const location = await storeLocation();
-    await writeSplitLedger(location.directory, CONFIG);
-    const path = join(location.directory, "run-config.json");
-    const evidence = await openReadOnlyRunEvidence(location);
-    expect(await evidence.loadAttempts()).toEqual([]);
-    expect(await evidence.loadJudgeAttempts()).toEqual([]);
-    const bytes = await Bun.file(path).text();
-    await expect(createPersonaStore(location)).rejects.toThrow("Historical persona results are read-only");
-    expect(await Bun.file(path).text()).toBe(bytes);
-    expect(await readdir(location.directory)).toEqual(["run-config.json"]);
-  });
-
   it("rejects an invalid typed write before appending bytes", async () => {
     const store = await createPersonaStore(await storeLocation(), CONFIG, [RUN.task]);
     await expect(store.appendRun({ ...RUN, accounting: { ...RUN.accounting, tokens: { kind: "observed", value: 1.5 } } })).rejects.toThrow(/tokens/);
@@ -149,39 +111,18 @@ describe("persona benchmark run store", () => {
   });
 });
 
-describe("read-only persona benchmark evidence", () => {
-  it("reads a historical timeout alongside the completed pair, judge attempts and verdict", async () => {
+describe("stored persona campaign records", () => {
+  it("preserves original native grading, and the counts of a run graded before the check tags, through reload and raw reporting", async () => {
     const location = await storeLocation();
-    const score = {
-      kind: "pair-score",
-      mode: "research",
-      persona: "explorer",
-      error: null,
-      verdict: { task: RUN.task, repeat: 0, slotA: "a", slotB: "b", winner: "a", rationale: "better" },
-    } as const;
-    const cancelled = { ...JUDGE_ATTEMPT, attemptId: "b", terminal: "cancelled", accounting: { ...JUDGE_ATTEMPT.accounting, estimatedUsd: { kind: "unavailable", reason: "the judge call reported no provider usage" } } } as const;
-    const timeout = { ...ATTEMPT, variant: "a", model: "model-a" };
-    await writeSplitLedger(location.directory, PAIR_CONFIG, { runs: PAIR_RUNS, attempts: [timeout], scores: [score], judgeAttempts: [JUDGE_ATTEMPT, cancelled] });
-    const evidence = await openReadOnlyRunEvidence(location);
-    expect(await evidence.loadConfig()).toEqual(PAIR_CONFIG);
-    expect(await evidence.loadAttempts()).toEqual([timeout]);
-    expect(await evidence.loadRuns()).toEqual([...PAIR_RUNS]);
-    expect(await evidence.loadScores()).toEqual([score]);
-    expect(await evidence.loadJudgeAttempts()).toEqual([JUDGE_ATTEMPT, cancelled]);
-  });
-
-  it("reads old implementation rows and preserves original native grading through reload and raw reporting", async () => {
-    const location = await storeLocation();
-    const old = {
-      ...RUN, mode: "implement" as const, diff: "", linesAdded: 0, linesRemoved: 0, filesTouched: 0,
-      acceptancePassed: 0, acceptanceFailed: 1, acceptanceTotal: 1,
-    };
+    const fields = { ...RUN, mode: "implement" as const, diff: "", linesAdded: 0, linesRemoved: 0, filesTouched: 0 };
     const nativeGrade = '{"checks":{"original.test_bug":false},"evidence":{"original.test_bug":"FAIL","grade":false}}\n';
-    const { acceptancePassed: _passed, acceptanceFailed: _failed, acceptanceTotal: _total, ...fields } = old;
-    const current = { ...fields, repeat: 1, nativeGrade, grade: { essential: { passed: 0, total: 1 }, broken: 0, edge: { passed: 0, total: 0 } } };
-    await writeSplitLedger(location.directory, { ...CONFIG, mode: "implement", repeats: 2 }, { runs: [old, current] });
-    const rows = await (await openReadOnlyRunEvidence(location)).loadRuns();
-    expect(rows).toEqual([old, current]);
+    const counted: ImplementRunRecord = { ...fields, acceptancePassed: 0, acceptanceFailed: 1, acceptanceTotal: 1 };
+    const graded: ImplementRunRecord = { ...fields, repeat: 1, nativeGrade, grade: { essential: { passed: 0, total: 1 }, broken: 0, edge: { passed: 0, total: 0 } } };
+    const store = await createPersonaStore(location, { ...CONFIG, mode: "implement", repeats: 2 }, [RUN.task]);
+    await store.appendRun(counted);
+    await store.appendRun(graded);
+    const rows = await (await createPersonaStore(location)).loadRuns();
+    expect(rows).toEqual([counted, graded]);
     const row = rows[1];
     if (row?.mode !== "implement") throw new Error("expected implementation row");
     const candidate = implementCandidate(row);
@@ -189,115 +130,19 @@ describe("read-only persona benchmark evidence", () => {
     expect(buildImplementRawResults([candidate], [], [])[0]?.nativeGrade).toBe(nativeGrade);
   });
 
-  it("rejects duplicate attempt IDs after strict loading", async () => {
+  it.each<readonly [string, unknown, RegExp]>([
+    ["an undeclared field", { ...RUN, provider: "openai_api" }, /provider/],
+    ["a cost that is a bare number rather than an observation", { ...ATTEMPT, accounting: { ...ATTEMPT.accounting, estimatedUsd: 0 } }, /estimatedUsd/],
+    ["a terminal reason that is a bare string", { ...ATTEMPT, terminal: "timed-out" }, /terminal/],
+    ["a score that holds an error", {
+      kind: "pair-score", mode: "research", persona: "explorer", error: "Judge response did not contain JSON",
+      verdict: { task: RUN.task, repeat: 0, slotA: "a", slotB: "b", winner: "tie", rationale: "failed" },
+    }, /error/],
+  ])("rejects a stored record with %s", async (_name, record, message) => {
     const location = await storeLocation();
-    await writeSplitLedger(location.directory, CONFIG, { attempts: [ATTEMPT, ATTEMPT] });
-    await expect((await openReadOnlyRunEvidence(location)).loadAttempts()).rejects.toThrow(/Duplicate.*attempt/i);
-  });
-
-  it("rejects a stored run carrying a legacy provider field", async () => {
-    const location = await storeLocation();
-    await writeSplitLedger(location.directory, CONFIG, { runs: [{ ...RUN, provider: "openai_api" }] });
-    await expect((await openReadOnlyRunEvidence(location)).loadRuns()).rejects.toThrow(/provider/);
-  });
-
-  it("rejects failed settlements in the successful score ledger", async () => {
-    const location = await storeLocation();
-    await writeSplitLedger(location.directory, PAIR_CONFIG, {
-      runs: PAIR_RUNS,
-      scores: [{
-        kind: "pair-score",
-        mode: "research",
-        persona: "explorer",
-        error: "Judge response did not contain JSON",
-        verdict: { task: RUN.task, repeat: 0, slotA: "a", slotB: "b", winner: "tie", rationale: "failed" },
-      }],
-    });
-    await expect((await openReadOnlyRunEvidence(location)).loadScores()).rejects.toThrow(/error/);
-  });
-
-  it("fails on a malformed attempts log rather than under-counting it", async () => {
-    const location = await storeLocation();
-    await writeSplitLedger(location.directory, CONFIG);
-    await Bun.write(join(location.directory, "attempts.jsonl"), `${JSON.stringify(ATTEMPT)}\n{"kind":"agent-run-attempt"`);
-    await expect((await openReadOnlyRunEvidence(location)).loadAttempts()).rejects.toThrow(/attempts.jsonl:2 is not valid JSON/);
-  });
-
-  it("rejects an attempt whose cost is a bare number rather than an observation", async () => {
-    const location = await storeLocation();
-    await writeSplitLedger(location.directory, CONFIG, { attempts: [{ ...ATTEMPT, accounting: { ...ATTEMPT.accounting, estimatedUsd: 0 } }] });
-    await expect((await openReadOnlyRunEvidence(location)).loadAttempts()).rejects.toThrow(/estimatedUsd/);
-  });
-
-  it("rejects an attempt whose terminal reason is a bare string", async () => {
-    const location = await storeLocation();
-    await writeSplitLedger(location.directory, CONFIG, { attempts: [{ ...ATTEMPT, terminal: "timed-out" }] });
-    await expect((await openReadOnlyRunEvidence(location)).loadAttempts()).rejects.toThrow(/terminal/);
-  });
-
-  it("rejects duplicate and foreign ledger identities after strict decoding", async () => {
-    const location = await storeLocation();
-    await writeSplitLedger(location.directory, CONFIG, { runs: [RUN, RUN] });
-    const evidence = await openReadOnlyRunEvidence(location);
-    await expect(evidence.loadRuns()).rejects.toThrow(/Duplicate completed/);
-
-    const secondLocation = { resultsRoot: root!, directory: join(root!, "foreign") };
-    await writeSplitLedger(secondLocation.directory, CONFIG, { attempts: [{ ...ATTEMPT, persona: "implementer" }] });
-    const foreignEvidence = await openReadOnlyRunEvidence(secondLocation);
-    await expect(foreignEvidence.loadAttempts()).rejects.toThrow(/persona|campaign/i);
-  });
-
-  it("rejects single-seat and pair judging without the exact completed run cells", async () => {
-    const location = await storeLocation();
-    const reviewerConfig: RunConfig = { ...CONFIG, persona: "reviewer-code-quality", mode: "reviewer" };
-    await writeSplitLedger(location.directory, reviewerConfig, {
-      judgeAttempts: [{
-        ...JUDGE_ATTEMPT,
-        persona: reviewerConfig.persona,
-        mode: reviewerConfig.mode,
-        score: { kind: "review-score", variant: RUN.variant, task: "configured-but-missing", repeat: 0 },
-      }],
-    });
-    const evidence = await openReadOnlyRunEvidence(location);
-    await expect(evidence.loadJudgeAttempts()).rejects.toThrow(/completed.*cell/i);
-
-    const pairLocation = { resultsRoot: root!, directory: join(root!, "self-pair") };
-    await writeSplitLedger(pairLocation.directory, CONFIG, {
-      runs: [RUN],
-      judgeAttempts: [{
-        ...JUDGE_ATTEMPT,
-        score: { kind: "pair-score", task: RUN.task, repeat: RUN.repeat, slotA: RUN.variant, slotB: RUN.variant },
-      }],
-    });
-    await expect((await openReadOnlyRunEvidence(pairLocation)).loadJudgeAttempts()).rejects.toThrow(/distinct completed.*cells|self-pair/i);
-
-    const missingLocation = { resultsRoot: root!, directory: join(root!, "missing-pair") };
-    await writeSplitLedger(missingLocation.directory, {
-      ...CONFIG,
-      variants: [...CONFIG.variants, { id: "configured", model: "model", effort: "low" }],
-    }, {
-      runs: [RUN],
-      judgeAttempts: [{
-        ...JUDGE_ATTEMPT,
-        score: { kind: "pair-score", task: RUN.task, repeat: RUN.repeat, slotA: RUN.variant, slotB: "configured" },
-      }],
-    });
-    await expect((await openReadOnlyRunEvidence(missingLocation)).loadJudgeAttempts()).rejects.toThrow(/distinct completed.*cells/i);
-  });
-
-  it("restricts source score kinds to the campaign mode", async () => {
-    const location = await storeLocation();
-    await writeSplitLedger(location.directory, CONFIG, {
-      runs: [RUN],
-      scores: [{
-        kind: "review-score",
-        mode: "reviewer",
-        persona: CONFIG.persona,
-        error: null,
-        score: { variant: RUN.variant, task: RUN.task, repeat: RUN.repeat, caught: [], uncertain: [], unsupportedFindingCount: 0 },
-      }],
-    });
-    await expect((await openReadOnlyRunEvidence(location)).loadScores()).rejects.toThrow(/score kind|campaign mode|persona or mode/i);
+    const { directory } = await createPersonaStore(location, CONFIG, [RUN.task]);
+    await Bun.write(join(directory, "events.jsonl"), `${JSON.stringify(record)}\n`);
+    await expect(createPersonaStore(location)).rejects.toThrow(message);
   });
 });
 
@@ -305,9 +150,19 @@ describe("persona benchmark results directory creation", () => {
   it("refuses a missing results directory without creating it", async () => {
     const location = await storeLocation();
 
-    await expect(openReadOnlyRunEvidence(location)).rejects.toThrow(/is missing/);
     await expect(createPersonaStore(location)).rejects.toThrow(/is missing/);
     await expect(readdir(location.directory)).rejects.toThrow(/ENOENT/);
+  });
+
+  it("refuses a results directory without a campaign manifest and leaves it unchanged", async () => {
+    const location = await storeLocation();
+    const config = join(location.directory, "run-config.json");
+    const bytes = '{"kind":"benchmark-config"}\n';
+    await Bun.write(config, bytes);
+
+    await expect(createPersonaStore(location)).rejects.toThrow(/No campaign at/);
+    expect(await Bun.file(config).text()).toBe(bytes);
+    expect(await readdir(location.directory)).toEqual(["run-config.json"]);
   });
 });
 
@@ -319,8 +174,7 @@ describe("persona benchmark results containment", () => {
       await symlink(outside, location.directory);
       await expect(createPersonaStore(location, CONFIG, [RUN.task])).rejects.toThrow(/resolves through the symlink/);
       expect(await Bun.file(join(outside, "campaign.json")).exists()).toBe(false);
-      await Bun.write(join(outside, "run-config.json"), `${JSON.stringify(CONFIG)}\n`);
-      await expect(openReadOnlyRunEvidence(location)).rejects.toThrow(/resolves through the symlink/);
+      await expect(createPersonaStore(location)).rejects.toThrow(/resolves through the symlink/);
     } finally {
       await rm(outside, { recursive: true, force: true });
     }

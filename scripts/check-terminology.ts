@@ -119,8 +119,6 @@ const STORED_STEP_KEY_READERS: readonly string[] = [
   "src/workflows/output-contract/facts.ts",
   // The context v1 to v5 decoders.
   "src/workflows/context-bundle/context-facts.ts",
-  // The improvement v1 decoder.
-  "src/workflows/learning/improvements/improvement-facts.ts",
   // The attempt facts of view v1.
   "src/workflows/view/view-facts.ts",
   // The view tree v3 and the rows v9.
@@ -395,8 +393,7 @@ const RETIRED_TERMS: readonly RetiredTerm[] = [
     [/\bsteps?\b/i, "phase, agent, attempt, or brief (pick the word by the value)"],
     // The view tree v3 stores `stages` and `stageIds`.
     [/\bstages?\b/i, "a phase of a stream", ["src/workflows/view/schemas.ts"]],
-    // An improvement lane is a proposal route, not the agents of one item.
-    [/\blanes?\b/i, "item, or the agents of one item", ["src/workflows/learning/improvements/"]],
+    [/\blanes?\b/i, "item, or the agents of one item"],
     [/\bmap (entry|over)\b/i, "a phase over a list"],
     [/\bleaf\b/i, "agent"],
     [/\bconcurrent span\b/i, "a phase of named agents, or a stream"],

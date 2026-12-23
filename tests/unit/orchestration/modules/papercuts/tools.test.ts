@@ -151,7 +151,7 @@ describe("papercut disposition tool", () => {
       additionalProperties: false,
     })
 
-    expect(await papercutDisposeDefinition.execute({ recorded_fact_id: target.id, disposition: "promoted" }, runtime)).toEqual({
+    expect(await papercutDisposeDefinition.execute({ recorded_fact_id: target.id, disposition: "deferred" }, runtime)).toEqual({
       content: "Papercut disposition input was invalid. Tell the user that the runtime could not persist the papercut operation.",
       outcome: "error",
     })
@@ -200,7 +200,7 @@ describe("papercut disposition writer", () => {
 
     const results = await Promise.all([
       writer.dispose({ recordedFactId: first.id, disposition: "fixed", disposingSessionId: "fixer-1" }),
-      writer.dispose({ recordedFactId: second.id, disposition: "promoted", disposingSessionId: "fixer-2" }),
+      writer.dispose({ recordedFactId: second.id, disposition: "dismissed", disposingSessionId: "fixer-2" }),
     ])
 
     expect(results).toEqual([{ kind: "disposed" }, { kind: "disposed" }])

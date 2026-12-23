@@ -1,5 +1,4 @@
 import { createChatLearningReview, learningChatHost } from "./learning/review/chat-review.js";
-import { ImprovementFactSchemas } from "../../workflows/learning/improvements/improvement-facts.js";
 import { MemoryFactSchemas } from "../../workflows/learning/memory/memory-facts.js";
 import { SkillFactSchemas } from "../../workflows/skills/skill-facts.js";
 import { createMemoryStoreConfig, memorySnapshotHasBlocks, renderMemorySnapshot } from "./learning/memory-store.js";
@@ -180,8 +179,8 @@ export const learningModule = {
   id: "learning",
   dependencies: [],
   runtime: { handle: learningRuntime, create: createLearningRuntime },
-  // Memory, skill, and improvement families, defined in `src/workflows/`.
-  facts: { prefixes: ["memory.", "skill.", "improvement."], sessionSchemas: () => [...ImprovementFactSchemas, ...MemoryFactSchemas, ...SkillFactSchemas] as const },
+  // Memory and skill families, defined in `src/workflows/`.
+  facts: { prefixes: ["memory.", "skill."], sessionSchemas: () => [...MemoryFactSchemas, ...SkillFactSchemas] as const },
   definitionReconciliation: { run: async (input) => { await (await import("./learning/definition-reconciliation.js")).reconcileLearningDefinitions(input) } },
   maintenance: async (input) => (await import("./learning/maintenance/maintenance.js")).maintainLearning(input),
   workspaceMigrations: [

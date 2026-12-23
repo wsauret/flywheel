@@ -177,12 +177,12 @@ describe("events search --reconstruct", () => {
       detail: "a subagent conversation is not a durable tree",
       promptSha256: "bbb",
       systemPrompt: "assembled subagent system prompt",
-      tools: null,
+      tools,
     }, { json: false })
 
     expect(text).toContain("reconstruction=unavailable reason=no-durable-messages")
     expect(text).toContain("assembled subagent system prompt")
-    expect(text).toContain("(not durably recorded)")
+    expect(text).toContain(`tools (${tools.length}):`)
     expect(text).not.toContain("verified=")
   })
 })

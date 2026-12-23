@@ -35,6 +35,14 @@ export const RETIRED_FACT_TYPES = [
   // Dead registration: nothing emits it and every renderer maps it to null.
   "agent.waiting_on_subagents.recorded",
   "session.stats.snapshotted",
+  // One manifest of context transformers per provider request.
+  "context.application.recorded",
+  "context.transformer.applied",
+  // The removed improvement lane.
+  "improvement.proposed",
+  "improvement.vetted",
+  "improvement.committed",
+  "improvement.inspiration.recorded",
 ] as const
 
 interface EventTypeMaintenanceSummary {

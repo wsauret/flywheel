@@ -58,7 +58,7 @@ Promotion changes the scope of a package and leaves one authoritative location; 
 
 ## ARCH-LEARNING-012: Bundled skills have no learning-mutation route
 
-Bundled skills are immutable canonical corpus that changes only through ordinary repository development and review. No learning review, cleanup classification, improvement observation, papercut, recommendation, or notification authorizes, queues, suggests, or publishes a bundled-skill change. Definition-improvement observations stay evidence about workflows and briefs under their own authority and are not a learning write path.
+Bundled skills are immutable canonical corpus that changes only through ordinary repository development and review. No learning review, cleanup classification, papercut, recommendation, or notification authorizes, queues, suggests, or publishes a bundled-skill change.
 
 Because: Any such route would imply that immutable canonical content can be mutated.
 Not: Routing bundled-skill improvements through learning signals.

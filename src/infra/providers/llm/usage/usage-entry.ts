@@ -70,9 +70,3 @@ export function decodeUsageEntry(value: unknown): UsageEntry {
   if (entry.classification === "real_spend" && entry.spendMode === "included") throw new Error("Included usage must be subscription equivalent");
   return entry;
 }
-
-/** Converts one strictly valid entry written before coverage existed to a complete entry. Remove after 2027-04-30. */
-export function migrateUncoveredUsageEntry(value: unknown): UsageEntry {
-  const entry = Schema.decodeUnknownSync(UncoveredUsageEntrySchema, { onExcessProperty: "error" })(value);
-  return decodeUsageEntry({ ...entry, coverage: "complete" });
-}

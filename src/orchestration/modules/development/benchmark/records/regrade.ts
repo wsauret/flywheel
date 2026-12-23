@@ -6,12 +6,6 @@ import type { BenchmarkCatalog, ImplementTask } from "../catalog.js";
 import { captureImplementation, gradeNativeImplementation, provisionTaskSandbox } from "../implement-task/implement-task.js";
 import { runCheckedSandboxCommand } from "../sandbox-command.js";
 
-/** Drop the sections of a captured patch that change a Python bytecode cache. Captures before 2026-11-13 included
- *  them; captureImplementation now excludes them, and git refuses to apply their binary diffs. */
-function withoutBytecodeCaches(diff: string): string {
-  return diff.split(/(?=^diff --git )/m).filter((section) => !/^diff --git a\/(?:\S*\/)?__pycache__\//.test(section)).join("");
-}
-
 /** Grade a stored diff with the task's current grader. A native adapter grades the patch in its own fresh workspace.
  *  A plan task rebuilds its sandbox, applies the diff, and runs its hidden acceptance tests through the same capture
  *  as a campaign. */
@@ -50,7 +44,7 @@ export async function regradeRecords(catalog: BenchmarkCatalog, run: OwnedComman
         current++;
         continue;
       }
-      const grade = await gradeStoredDiff(catalog.projectRoot, task, withoutBytecodeCaches(cell.output.diff), run);
+      const grade = await gradeStoredDiff(catalog.projectRoot, task, cell.output.diff, run);
       const line: GradeLine = { kind: "grade", graderIdentity: task.graderIdentity, variant: cell.variant, task: cell.task, repeat: cell.repeat, grade };
       await appendCampaignRecords(campaign.file, campaign.header, { grades: [line] });
       graded++;

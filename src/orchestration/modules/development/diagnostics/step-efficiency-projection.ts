@@ -318,22 +318,9 @@ function addStreamTelemetry(
   interval: StepEfficiencyInterval,
 ): void {
   const stream = request.stream
-  if (!stream) return
-  const rawEvents = stream.events
-  if (rawEvents.length > 0) {
-    for (const event of rawEvents) {
-      if (!inInterval(event.timestamp, interval)) continue
-      if (event.source === "watchdog" && event.kind === "thinking_stall") entry.thinkingStallCount += 1
-      if (event.source === "normalized" && event.kind === "stream_attempt_start" && event.metadata.disableReasoning === true) {
-        entry.thinkingStallRecoveryCount += 1
-      }
-    }
-    return
-  }
-
-  if (!stream.summary || !inInterval(stream.summary.completedAt ?? stream.summary.startedAt, interval)) return
-  entry.thinkingStallCount += stream.summary.watchdog.thinkingStallCount
-  entry.thinkingStallRecoveryCount += stream.summary.recovery.reasoningDisabledRetryCount
+  if (!stream || !inInterval(stream.completedAt ?? stream.startedAt, interval)) return
+  entry.thinkingStallCount += stream.watchdog.thinkingStallCount
+  entry.thinkingStallRecoveryCount += stream.recovery.reasoningDisabledRetryCount
 }
 
 function addSubagent(entry: StepEfficiencyEntry, subagent: ChildExecutionMetrics, useCompletionUsageFallback: boolean): void {

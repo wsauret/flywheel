@@ -321,11 +321,7 @@ export async function runPersonaBenchmark(plan: BenchmarkPlan, deps: PersonaBenc
   if (stored && stored.scoringVersion !== campaignScoringVersion) {
     throw new Error(`These results were scored under ${stored.scoringVersion} and this harness scores under ${campaignScoringVersion}; start a new campaign (the old report stays readable with --report)`);
   }
-  if (campaignJudges(plan)) {
-    if (!judge) throw new Error("This benchmark needs a judge, but no judge model resolved; pin one with --judge model:effort");
-    // A campaign created before 2026-11-10 recorded no judge, so its scores cannot be shown to come from this one.
-    if (stored && !stored.judge) throw new Error("These results predate the recorded benchmark judge, so new scores could mix judges; start a new campaign (the old report stays readable with --report)");
-  }
+  if (campaignJudges(plan) && !judge) throw new Error("This benchmark needs a judge, but no judge model resolved; pin one with --judge model:effort");
   if (stored?.judge && (stored.judge.model !== judge?.model || stored.judge.effort !== judge.effort)) {
     throw new Error(`These results were judged by ${stored.judge.model}:${stored.judge.effort}, but this run's judge resolved to ${judge ? `${judge.model}:${judge.effort}` : "none"}; start a new campaign`);
   }

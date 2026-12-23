@@ -12,11 +12,9 @@ import { extractToolContentFact } from "../../src/infra/substrate/runtime-facts/
 import { emitToolInputComplete } from "../../src/orchestration/agent-runtime/runner/emit.js";
 import type { ProviderRequestAuditFact } from "../../src/orchestration/session/runtime-facts/provider-request-audit-facts.js";
 import { recordProviderRequest, recordProviderRequestDispatched, recordProviderResponse, type ConversationDedup } from "../../src/orchestration/session/diagnostics/provider-request-audit-recorder.js";
-import type { ProviderRequestAuditEntry, ProviderRequestAuditTool, ProviderRequestOutcome } from "../../src/orchestration/session/runtime-facts/provider-request-audit-types.js";
+import type { ModelInteractionProfileId, ProviderRequestAuditTool, ProviderRequestOutcome } from "../../src/orchestration/session/runtime-facts/provider-request-audit-types.js";
 
-/** The interaction profile a recorded request names, current or retired. */
-type RecordedInteractionProfileId = NonNullable<NonNullable<ProviderRequestAuditEntry["request"]>["interactionProfileId"]>;
-const profile = "default" satisfies RecordedInteractionProfileId;
+const profile = "default" satisfies ModelInteractionProfileId;
 export const sourceDigest = "a".repeat(64);
 const profileDigest = "b".repeat(64);
 const systemPrompt = "benchmark prompt";
@@ -57,7 +55,7 @@ export interface EvidenceOptions {
   /** Rewrites or drops one audit fact the real recorder built; undefined drops it. */
   auditFact?: (fact: ProviderRequestAuditFact) => AuditRow | undefined
   /** A profile that an earlier build recorded, in place of the expected one. */
-  requestProfile?: RecordedInteractionProfileId
+  requestProfile?: string
   /** The tool call as the dispatcher hands it to the recorder: the canonical
    *  name, and the name the model wrote when the dispatcher repaired it. */
   toolCall?: { name: string; repairedFrom?: string }
