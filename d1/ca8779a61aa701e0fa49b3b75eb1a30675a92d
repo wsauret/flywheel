@@ -1,0 +1,18 @@
+src/orchestration/modules/code-mode/script/runtime.ts
+  h_4b47e9e4a8b456 58-60,62
+tests/unit/orchestration/modules/code-mode/code.test.ts
+  h_4b47e9e4a8b456 192,196
+tests/unit/orchestration/modules/code-mode/script/runtime.test.ts
+  h_4b47e9e4a8b456 128-129
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "d1ca8779a61aa701e0fa49b3b75eb1a30675a92d",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
