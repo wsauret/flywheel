@@ -85,20 +85,23 @@ describe("Stencil Spotlight ranker", () => {
   });
 
   test("gives up on a late answer and pauses", async () => {
-    const { requests, rankers } = service([hanging], { deadlineMs: 20 });
+    // The deadline can also pass before the request leaves, so the scores, not the count of requests, show the pause.
+    const { rankers } = service([hanging, () => ranked()], { deadlineMs: 20 });
     const rank = rankers(holding("sk-omp-key"));
     expect(await rank(INPUT)).toBeUndefined();
     expect(await rank(INPUT)).toBeUndefined();
-    expect(requests).toHaveLength(1);
   });
 
   test("a later failure does not shorten the wait that the service named", async () => {
-    let refuse = (): void => {};
-    const { requests, rankers } = service([() => new Promise((resolve) => { refuse = () => resolve(new Response("", { status: 503 })); }), () => new Response("", { status: 429, headers: { "retry-after": "1800" } })]);
+    const arrived = Promise.withResolvers<void>();
+    const refusal = Promise.withResolvers<Response>();
+    const { requests, rankers } = service([() => { arrived.resolve(); return refusal.promise; }, () => new Response("", { status: 429, headers: { "retry-after": "1800" } })]);
     const rank = rankers(holding("sk-omp-shared"));
     const first = rank(INPUT);
+    // Each request reads its headers from disk first, so requests that overlap can reach the service in either order.
+    await arrived.promise;
     await rank(INPUT);
-    refuse();
+    refusal.resolve(new Response("", { status: 503 }));
     await first;
     setSystemTime(new Date(START.getTime() + 120_000));
     await rank(INPUT);
