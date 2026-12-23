@@ -8,6 +8,7 @@ import { createSqliteEventStore } from "../../../../../src/infra/substrate/store
 import { createSessionDetailReader } from "../../../../../src/orchestration/app-service/projections/session-detail-projection.js"
 import { createProjectControlClient } from "../../../../../src/orchestration/app-service/account/projects/project-control-client.js"
 import { fixture } from "../_project-control-client-fixture.js"
+import { projectSessionCatalogRow } from "../../../../../src/orchestration/session/control/session-catalog-row.js"
 import { durableRow } from "../_frontend-projection-fixtures.js"
 import { buildDurableSubagentCreated, buildSubagentPaused } from "../../../../../src/orchestration/modules/subagents/history/subagent-run-fact-writers.js"
 import { createConversationTree, tryOpenConversationTree } from "../../../../../src/orchestration/session/conversation/tree/conversation-tree-handle.js"
@@ -17,7 +18,7 @@ import { buildSessionMetadataAppend } from "../../../../../src/orchestration/ses
 import { buildSessionCreatedFact } from "../../../../../src/orchestration/session/metadata/session-metadata-facts.js"
 import { prepareSessionFactAppend } from "../../../../../src/orchestration/session/persistence/session-fact-writer.js"
 import type { ChatSessionEntry } from "../../../../helpers/session-entries.js"
-import type { SessionSummaryIndex } from "../../../../../src/orchestration/session/metadata/catalog/session-summary-index.js"
+import type { SessionSummaryIndex } from "../../../../../src/orchestration/session/metadata/catalog/summary-index/session-summary-index.js"
 import type { SessionManager } from "../../../../../src/orchestration/session/manager.js"
 import { isInterruptible, offeredSessionControls } from "../../../../../src/protocol/client/work/session-controls.js"
 import { SessionCatalogRowSchema } from "../../../../../src/protocol/session/session-catalog-protocol-schemas.js"
@@ -197,7 +198,7 @@ describe("history query status projection", () => {
       ...f.options.history,
       sessionDetail: ({ sessionId }: { sessionId: string }) => history.sessionDetail(sessionId),
       // The account answers a budget batch from the background summary that states the same totals.
-      sessionSummaryImmediate: async () => ({ rows: [row], errors: [], totalsLoading: loading, generationSpeeds: { "chat-1": 18.2 } }),
+      sessionSummaryImmediate: async () => ({ rows: [loading ? projectSessionCatalogRow(durableRow("chat-1")) : row], errors: [], totalsLoading: loading, generationSpeeds: { "chat-1": 18.2 } }),
     } }
     const client = createProjectControlClient(options)
     try {
@@ -318,6 +319,15 @@ describe("history query status projection", () => {
       },
     })
     expect(pending.view?.row.totalCost).toBeUndefined()
+
+    const lastKnown = { totalCost: 1, totalBilledCost: 0.5, priceUnavailable: false, totalTokens: 42, contextPercent: 20, contextPromptTokens: 200 }
+    const rebuilding = backgroundDetail("inactive", async () => ({ status: "loading", throughPosition: 0, summaries: new Map([["chat-1", { updating: true as const, budget: lastKnown, duration: { accumulatedActiveMs: 7 }, errors: {} }]]) }))
+    expect(await rebuilding.sessionDetail("chat-1")).toMatchObject({
+      view: {
+        budget: { totalsLoading: false, totalsUpdating: true, cost: 1, tokens: 42 },
+        row: { totalsLoading: false, totalsUpdating: true, ...lastKnown, durationMs: 7 },
+      },
+    })
 
     const failedBudget = backgroundDetail("inactive", async (sessionIds) => ({
       status: "ready",

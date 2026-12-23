@@ -81,8 +81,8 @@ const attemptStateSchema = <Failed extends Schema.Struct.Fields>(failed: Failed)
   Schema.TaggedStruct("failed", failed),
   Schema.TaggedStruct("skipped", { reason: Schema.String }),
 ]);
-// Remove after 2027-05-29. The attempt state of control version 12, which
-// predates the budget-end mark.
+// The attempt state of control version 12, which predates the budget-end mark.
+// Replay proves the recorded bytes, so this reader stays (ARCH-SUBSTRATE-051).
 const AttemptStateV12Schema = attemptStateSchema({ reason: Schema.String });
 // `budgetEnded` marks a failure after the run ended at its turn budget,
 // which a Resume reopens with no budget (PI-AGENT-019).
@@ -362,8 +362,9 @@ export const AttemptSchema = Schema.Struct({
   turnBudget: Schema.optionalKey(TurnBudgetSchema),
 });
 
-// Remove after 2027-05-29. The attempt of control version 12, which predates
-// turn budgets and the budget-end mark.
+// The attempt of control version 12, which predates turn budgets and the
+// budget-end mark. Replay proves the recorded bytes, so this reader stays
+// (ARCH-SUBSTRATE-051).
 const { turnBudget: _turnBudget, ...AttemptV12Fields } = AttemptSchema.fields;
 export const AttemptV12Schema = Schema.Struct({ ...AttemptV12Fields, state: AttemptStateV12Schema });
 
@@ -438,8 +439,9 @@ const workflowGraphSchema = <Reducer extends JoinGrammar, Settlement extends Set
 
 export const WorkflowGraphSchema = workflowGraphSchema(JoinReducerSchema, JoinSettlementSchema);
 
-// Remove after 2027-06-02. The graph of control version 13 and earlier,
-// whose pinned joins predate seeds and records.
+// The graph of control version 13 and earlier, whose pinned joins predate seeds
+// and records. Replay proves the recorded bytes, so this reader stays
+// (ARCH-SUBSTRATE-051).
 export const WorkflowGraphV13Schema = workflowGraphSchema(JoinReducerV13Schema, ReducerSummarySchema);
 
 /** One graph change of a list expansion, which `group.expanded@3` records

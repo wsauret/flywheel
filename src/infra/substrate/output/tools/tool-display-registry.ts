@@ -88,8 +88,6 @@ const BUILT_IN: readonly ToolDisplay[] = [
 
 const displays = new Map<string, ToolDisplay>([
   ...BUILT_IN.map((display): [string, ToolDisplay] => [canonicalize(display.name), display]),
-  // Remove after 2027-10-30: transcripts that builds before 2026-10-30 wrote for gpt-6-luna hold `exec` shell calls.
-  ["exec", bashDisplay],
   ["apply_patch", editDisplay],
 ]);
 const fallbacks = new Map<string, ToolDisplay>();

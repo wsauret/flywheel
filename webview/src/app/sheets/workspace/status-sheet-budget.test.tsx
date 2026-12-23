@@ -2,6 +2,7 @@ import assert from "node:assert/strict"
 import { test } from "node:test"
 
 import { loadBudgetRenderFixture } from "../../../test-support/budget-render-test-loader.js"
+import { textContent } from "../../../test-support/render-ownership-host-fixture.js"
 
 test("Status Session and Spend follow the reactive selected budget", async () => {
   const fixture = await loadBudgetRenderFixture()
@@ -41,6 +42,22 @@ test("Status Session and Spend follow the reactive selected budget", async () =>
     assert.equal(mounted.spendValue()?.properties["aria-busy"], undefined)
     assert.match(mounted.spendValueText(), /12,345 tokens/)
     assert.equal(mounted.stableControl(), stable)
+    const spend = mounted.spendValue()
+    const known = { ...empty, totalTokens: 10, contextPromptTokens: 5, cost: 1, contextPercent: 5 }
+    mounted.setBudget({ ...known, totalsUpdating: true })
+    for (const [label, mark] of [["Session", "totals updating"], ["Context", "updating"], ["Spend", "updating"]] as const) {
+      const marked = mounted.row(label)
+      assert.ok(marked)
+      assert.ok(textContent(marked).startsWith(`${label}${mark}`))
+    }
+    mounted.copy("Spend")
+    assert.deepEqual(mounted.copies, ["10 tokens · $1.00 · updating"])
+    assert.match(mounted.sessionDetailText(), /10 tokens$/)
+    assert.equal(mounted.spendValueText(), "10 tokens · $1.00")
+    mounted.setBudget(known)
+    assert.doesNotMatch(mounted.text(), /updating/)
+    assert.equal(mounted.spendValue(), spend)
+    assert.equal(mounted.row("Context"), context)
     const restart = mounted.row("Restart")
     mounted.selectChild()
     await mounted.settle()

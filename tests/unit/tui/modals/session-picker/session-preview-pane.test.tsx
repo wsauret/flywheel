@@ -242,6 +242,14 @@ describe("SessionPreviewPane", () => {
     expect(frame).toContain("$0.50 · ~$0.75 · price unavailable")
   })
 
+  it("cuts last known totals before the mark that says they are recalculated", async () => {
+    const frame = await renderPreview(
+      { status: "ready", blocks: [], streamingToolText: {} },
+      { id: "s1", kind: "chat", title: "Chat", lifecycleState: "inactive", notices: [], inputMode: { kind: "chat" }, lastUpdated: "2026-01-01T00:00:00.000Z", executionCwd: "/repo", totalsLoading: false, totalsUpdating: true, totalCost: 1.25, totalBilledCost: 0.5, priceUnavailable: false, totalTokens: 100, contextPercent: 10, contextPromptTokens: 50, durationMs: 1_000 },
+    )
+    expect(frame).toContain("1.0s · $0.50 · ~$0.75 · 100 tokens · … · totals updating │")
+  })
+
   it("leaves unknown historical statistics blank", async () => {
     const frame = await renderPreview(
       { status: "ready", blocks: [], streamingToolText: {} },

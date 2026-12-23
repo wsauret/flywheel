@@ -82,13 +82,13 @@ describe("loadConfig: file read errors", () => {
 describe("loadConfig: environment validation", () => {
   it("names the invalid variable in a typed validation error", () => {
     try {
-      loadConfig(undefined, { FLYWHEEL_QUEUE_MAX_STEPS: "12.5" });
+      loadConfig(undefined, { FLYWHEEL_WORKFLOW_MAX_ATTEMPTS: "12.5" });
       expect.unreachable();
     } catch (err) {
       expect(isConfigLoadError(err)).toBe(true);
       if (!isConfigLoadError(err)) throw err;
       expect(err.code).toBe("VALIDATION");
-      expect(err.message).toContain("Invalid environment overrides: FLYWHEEL_QUEUE_MAX_STEPS must be an integer");
+      expect(err.message).toContain("Invalid environment overrides: FLYWHEEL_WORKFLOW_MAX_ATTEMPTS must be an integer");
     }
   });
 });

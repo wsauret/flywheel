@@ -4,6 +4,7 @@ import { compactionTrigger, contextGaugeCopy } from "../../chat/context-compacti
 import { formatClock, formatCost } from "../../format.js"
 
 const LOADING = "totals loading"
+const UPDATING = "totals updating"
 const PRICE_UNAVAILABLE = "price unavailable"
 
 type ReadyTotals = Omit<Extract<BudgetView, { readonly totalsLoading: false }>, "tokens">
@@ -11,6 +12,7 @@ type ReadyTotals = Omit<Extract<BudgetView, { readonly totalsLoading: false }>, 
 /** A session row's recorded totals, which stand in until its live totals land. */
 type RecordedTotals = { readonly totalsLoading: true } | {
   readonly totalsLoading: false
+  readonly totalsUpdating?: true
   readonly totalCost: number
   readonly totalBilledCost: number
   readonly priceUnavailable: boolean
@@ -20,25 +22,28 @@ type RecordedTotals = { readonly totalsLoading: true } | {
 }
 
 /** Joins a session's live totals with its row's recorded ones. Live values
- *  win, and totals that load on either side mark the readings as loading. */
+ *  win, and the readings load only while neither side knows the totals. The
+ *  updating mark belongs to the totals whose numbers show, so an updating row
+ *  never marks exact live totals, and an exact row never unmarks updating ones. */
 export function headerStatistics(source: {
   readonly budget: { readonly totalsLoading: true } | ReadyTotals | undefined
   readonly row?: RecordedTotals | undefined
   readonly elapsedMs: number
+  readonly elapsedUpdating: boolean
   /** Undefined until the configuration arrives. */
   readonly compactionThreshold: number | undefined
 }): HeaderStatistics {
-  const { budget, row, elapsedMs, compactionThreshold } = source
+  const { budget, row, elapsedMs, elapsedUpdating, compactionThreshold } = source
   const live = budget?.totalsLoading === false ? budget : undefined
   const recorded = row?.totalsLoading === false ? row : undefined
-  const loading = budget?.totalsLoading === true || row?.totalsLoading === true
   const totals = live ?? recorded
   const cost = live?.cost ?? recorded?.totalCost ?? 0
   return {
-    loading, elapsedMs, cost,
+    loading: totals === undefined && (budget !== undefined || row !== undefined),
+    updating: totals?.totalsUpdating === true, elapsedMs, elapsedUpdating, cost,
     billedCost: live?.billedCost ?? recorded?.totalBilledCost ?? 0,
     priceUnavailable: totals?.priceUnavailable ?? false,
-    context: loading || totals === undefined || compactionThreshold === undefined ? undefined : {
+    context: totals === undefined || compactionThreshold === undefined ? undefined : {
       contextPercent: totals.contextPercent, contextPromptTokens: totals.contextPromptTokens, compactionThreshold,
       compactionTriggerTokens: live?.compactionTriggerTokens ?? recorded?.compactionTriggerTokens,
     },
@@ -50,6 +55,10 @@ const nothing = (reason: string, placeholder: string): HeaderReadingValue => ({ 
 
 const plain = (text: string) => ({ parts: [{ text }], words: text })
 
+/** Marks a last known value while the runtime recalculates it (PI-INTERACTION-237). */
+const recalculated = (reading: HeaderReadingValue, updating: boolean): HeaderReadingValue =>
+  updating ? { ...reading, words: `${reading.words}, ${UPDATING}`, state: UPDATING } : reading
+
 function contextValue({ surface, statistics }: HeaderViews): HeaderReadingValue {
   if (statistics === undefined) return nothing("nothing in context yet", "0% ctx")
   const { context } = statistics
@@ -59,7 +68,8 @@ function contextValue({ surface, statistics }: HeaderViews): HeaderReadingValue 
   const used = surface === "terminal" && context.compactionThreshold === 0 && compactionTrigger(context) === 0
     ? `${(context.contextPromptTokens / 1000).toFixed(1)}k`
     : `${Math.round(contextGaugeCopy(context).used * 100)}%`
-  return { parts: [{ text: `${used} ctx` }], words: used.endsWith("k") ? `${used} tokens` : used, action: { kind: "context" } }
+  const words = used.endsWith("k") ? `${used} tokens` : used
+  return recalculated({ parts: [{ text: `${used} ctx` }], words, action: { kind: "context" } }, statistics.updating)
 }
 
 /** One amount of the session's cost, as its reading and the breakdown of the
@@ -105,21 +115,22 @@ export function totalValueCopy(statistics: HeaderStatistics | undefined): TotalV
   }
 }
 
-/** A cost reading. Every cost reading carries the remarks about the session's
- *  totals, because each can be the only one that the person chose. `action`
- *  is what choosing it does once there is something to open. */
+/** A cost reading. Every cost reading carries the remark and the state of the
+ *  session's totals, because each can be the only one that the person chose.
+ *  `action` is what choosing it does once there is something to open. */
 function costValue(statistics: HeaderStatistics | undefined, cost: CostAmount, none: string, action: HeaderReadingAction | undefined): HeaderReadingValue {
-  const zero = nothing(none, zeroText(cost))
   const unknown = `${cost.mark}$…`
-  if (statistics === undefined) return zero
+  if (statistics === undefined) return nothing(none, zeroText(cost))
   const opens = action === undefined ? {} : { action }
-  if (statistics.loading) return { ...nothing(LOADING, unknown), remark: LOADING, ...opens }
+  if (statistics.loading) return { ...nothing(LOADING, unknown), state: LOADING, ...opens }
+  const { priceUnavailable, updating } = statistics
   const text = cost.text(statistics)
-  if (statistics.priceUnavailable) {
-    const known = text ? { ...plain(text), words: `${text}, ${PRICE_UNAVAILABLE}` } : nothing(PRICE_UNAVAILABLE, unknown)
-    return { ...known, remark: PRICE_UNAVAILABLE, ...opens }
-  }
-  return text ? { ...plain(text), ...opens } : zero
+  const reading = text ? plain(text) : nothing(none, priceUnavailable ? unknown : zeroText(cost))
+  const priced: HeaderReadingValue = priceUnavailable
+    // Without a price, no amount does not mean that nothing was spent.
+    ? { ...reading, words: text ? `${text}, ${PRICE_UNAVAILABLE}` : PRICE_UNAVAILABLE, remarks: [PRICE_UNAVAILABLE] }
+    : reading
+  return recalculated(text || priceUnavailable || updating ? { ...priced, ...opens } : priced, updating)
 }
 
 /** The session readings that the kernel contributes to every client's header. */
@@ -133,15 +144,17 @@ export const KERNEL_HEADER_READINGS = [
   },
   {
     id: "time", label: "Time",
-    select: ({ statistics }) => statistics !== undefined && statistics.elapsedMs >= 1000 ? plain(formatClock(statistics.elapsedMs)) : nothing("no work yet", formatClock(0)),
+    select: ({ statistics }) => statistics !== undefined && statistics.elapsedMs >= 1000
+      ? recalculated(plain(formatClock(statistics.elapsedMs)), statistics.elapsedUpdating)
+      : nothing("no work yet", formatClock(0)),
   },
   {
     id: "token-speed", label: "Token speed",
     select: ({ statistics, hostCommand }) => {
       const average = statistics?.averageGenerationTokensPerSecond
-      if (average === undefined) return nothing("not measured yet", "… tok/s")
+      if (statistics === undefined || average === undefined) return nothing("not measured yet", "… tok/s")
       const action = hostCommand("sessionStatistics")
-      return { ...plain(`${Math.round(average)} tok/s`), ...(action === undefined ? {} : { action }) }
+      return recalculated({ ...plain(`${Math.round(average)} tok/s`), ...(action === undefined ? {} : { action }) }, statistics.updating)
     },
   },
   {

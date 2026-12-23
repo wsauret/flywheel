@@ -23,7 +23,7 @@ import type { RecallInput, RecallResult } from "../../../protocol/transcript/con
 import { createTranscriptSearch, searchableSessions } from "../../session/conversation-records/transcript-search.js"
 import type { ChatSearchRequest, ChatSearchResult, TranscriptSearchRequest, TranscriptSearchResult } from "../../../protocol/transcript/transcript-protocol-types.js"
 import { createSessionMetadataProjection, sessionsFromProjection } from "../../session/metadata/session-metadata-projection.js"
-import { acquireSessionSummaryIndex, type SessionSummaryIndex } from "../../session/metadata/catalog/session-summary-index.js"
+import { acquireSessionSummaryIndex, type SessionSummaryIndex, type TotalsWanted } from "../../session/metadata/catalog/summary-index/session-summary-index.js"
 import { createRuntimeBackgroundProjectMap, createRuntimeBackgroundProjectOperations } from "./runtime-background-projects.js"
 import type { RuntimeBackgroundSummaryResult } from "../../../protocol/rpc/runtime-protocol-schemas.js"
 
@@ -31,6 +31,9 @@ export interface RuntimeBackgroundWorkerInit {
   readonly flywheel: "background.init"
   readonly logBase: string
   readonly logLevel: Log.Level
+  /** Whether this Worker replays the whole history when a project's session
+   *  summary index must be rebuilt. */
+  readonly rebuildsSummaries: boolean
 }
 
 const log = Log.create({ service: "runtime-background" })
@@ -47,7 +50,7 @@ interface RuntimeBackgroundProject {
   readonly projectRoot: string
   readonly snapshot: () => Promise<RuntimeBackgroundSummaryResult>
   readonly sessionSummaryImmediate: (sessionIds: readonly string[]) => Promise<RuntimeBackgroundSummaryResult>
-  readonly waitForTotals: (sessionIds: readonly string[]) => Promise<RuntimeBackgroundSummaryResult>
+  readonly waitForTotals: (sessionIds: readonly string[], wanted: TotalsWanted) => Promise<RuntimeBackgroundSummaryResult>
   readonly sessionDetail: (sessionId: string) => Promise<RuntimeSessionDetailResult>
   readonly moduleSnapshot: (domain: ProtocolBackgroundDomain, sessionId: string) => Promise<ProtocolBackgroundSnapshot<ProtocolBackgroundDomain>>
   readonly recall: (conversationId: string, contract: RecallInput) => Promise<RecallResult>
@@ -56,20 +59,19 @@ interface RuntimeBackgroundProject {
   readonly close: () => Promise<void>
 }
 
-function openRuntimeBackgroundProject(projectRoot: string): RuntimeBackgroundProject {
+function openRuntimeBackgroundProject(projectRoot: string, rebuildsSummaries: boolean): RuntimeBackgroundProject {
   const reader = openReadonlyEventReader(openWorkspaceState(projectRoot))
   let conversationIndex: ConversationSearchIndex | null = null
   let summaryIndex: SessionSummaryIndex | null = null
   const operations = createRuntimeBackgroundProjectOperations()
   const projectionReader = asAsyncEventReadSurface(reader)
   const summaries = (): SessionSummaryIndex => {
-    summaryIndex ??= acquireSessionSummaryIndex(resolveSessionSummaryDbFile(projectRoot), projectionReader)
+    summaryIndex ??= acquireSessionSummaryIndex(resolveSessionSummaryDbFile(projectRoot), projectionReader, { rebuilds: rebuildsSummaries })
     return summaryIndex
   }
   const summaryReads = {
     readImmediate: (sessionIds: readonly string[]) => summaries().readImmediate(sessionIds),
-    read: (sessionIds: readonly string[]) => summaries().read(sessionIds),
-    waitForTotals: (sessionIds: readonly string[]) => summaries().waitForTotals(sessionIds),
+    waitForTotals: (sessionIds: readonly string[], wanted: TotalsWanted) => summaries().waitForTotals(sessionIds, wanted),
   }
   // The history never serves a transcript: the executor answers every
   // transcript read (ARCH-RUNTIME-016). A detail reads no transcript, so this reader
@@ -103,7 +105,7 @@ function openRuntimeBackgroundProject(projectRoot: string): RuntimeBackgroundPro
     projectRoot,
     snapshot: () => operations.run(() => snapshotProjector.readImmediate()),
     sessionSummaryImmediate: (sessionIds) => operations.run(() => snapshotProjector.readImmediate(sessionIds)),
-    waitForTotals: (sessionIds) => operations.run(() => snapshotProjector.waitForTotals(sessionIds)),
+    waitForTotals: (sessionIds, wanted) => operations.run(() => snapshotProjector.waitForTotals(sessionIds, wanted)),
     sessionDetail: (sessionId) => operations.run(() => sessionDetail(sessionId)),
     moduleSnapshot: (domain, sessionId) => operations.run(async () => Schema.encodeUnknownSync(protocolBackgroundSchema(domain))(await moduleSnapshotFor(domain, sessionId))),
     recall: (conversationId, contract) => operations.run(() =>
@@ -128,7 +130,7 @@ function openRuntimeBackgroundProject(projectRoot: string): RuntimeBackgroundPro
 
 export async function runRuntimeBackgroundWorker(worker: WorkerSelf, init: RuntimeBackgroundWorkerInit): Promise<void> {
   await Log.init({ dir: init.logBase, level: init.logLevel })
-  const projects = createRuntimeBackgroundProjectMap(openRuntimeBackgroundProject)
+  const projects = createRuntimeBackgroundProjectMap((projectRoot) => openRuntimeBackgroundProject(projectRoot, init.rebuildsSummaries))
   let shutdown: Promise<void> | undefined
   const close = (): Promise<void> => {
     shutdown ??= projects.dispose().then(() => Log.closeGlobal())
@@ -146,7 +148,7 @@ export async function runRuntimeBackgroundWorker(worker: WorkerSelf, init: Runti
       Layer.provide(RuntimeBackgroundRpc.toLayer(Effect.succeed(RuntimeBackgroundRpc.of({
         RuntimeBackgroundSnapshot: ({ projectRoot }) => fromPromise(projects.get(projectRoot).snapshot),
         RuntimeBackgroundSessionSummaryImmediate: ({ projectRoot, sessionIds }) => fromPromise(() => projects.get(projectRoot).sessionSummaryImmediate(sessionIds)),
-        RuntimeBackgroundWaitForTotals: ({ projectRoot, sessionIds }) => fromPromise(() => projects.get(projectRoot).waitForTotals(sessionIds)),
+        RuntimeBackgroundWaitForTotals: ({ projectRoot, sessionIds, wanted }) => fromPromise(() => projects.get(projectRoot).waitForTotals(sessionIds, wanted)),
         RuntimeBackgroundSessionDetail: ({ projectRoot, sessionId }) => fromPromise(() => projects.get(projectRoot).sessionDetail(sessionId)),
         // Encoded with the domain's own background codec, so the wire carries
         // exactly the declared shape.

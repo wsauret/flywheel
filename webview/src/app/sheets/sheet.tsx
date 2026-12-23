@@ -124,7 +124,8 @@ export function Sheet(props: {
  *  sheet and a setting in the panel look like the same kind of thing. */
 export function SheetRow(props: {
   readonly label: JSX.Element
-  /** What a settings row applies to, after its name, when that is not every project. */
+  /** One short remark after the name: what a settings row applies to when that
+   *  is not every project, or that the row's numbers are being recalculated. */
   readonly mark?: string | undefined
   readonly value?: JSX.Element
   readonly detail?: JSX.Element

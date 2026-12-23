@@ -38,6 +38,7 @@ const SessionCatalogRowMetadataSchema = Schema.Struct({
 const SessionCatalogLoadingRowSchema = SessionCatalogRowMetadataSchema.pipe(Schema.fieldsAssign({ totalsLoading: Schema.Literal(true) }))
 const SessionCatalogReadyRowSchema = SessionCatalogRowMetadataSchema.pipe(Schema.fieldsAssign({
   totalsLoading: Schema.Literal(false),
+  totalsUpdating: Schema.optionalKey(Schema.Literal(true)),
   totalCost: Schema.Number,
   totalBilledCost: Schema.Number,
   priceUnavailable: Schema.Boolean,

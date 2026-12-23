@@ -12,6 +12,9 @@ export interface BudgetSummary {
   compactionTriggerTokens?: number
 }
 
+/** A session's totals as every surface shows them. */
+export type SessionTotals = Omit<BudgetSummary, "outputTokens">
+
 export interface UsageTotals {
   readonly totalCost: number
   readonly totalBilledCost: number

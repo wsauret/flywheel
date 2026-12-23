@@ -67,7 +67,6 @@ const ExperimentRunRecordedFactSchema = defineFact({
     asi: Schema.optionalKey(UnknownRecordSchema),
     confidence: Schema.NullOr(Schema.Finite),
     durationMs: Schema.NullOr(Schema.Finite),
-    // Runs recorded before 2026-12-04 omit proxy and simplification; they decode unchanged. Remove this note after 2027-06-04.
     proxy: Schema.optionalKey(ProxyValueSchema),
     simplification: Schema.optionalKey(Schema.Literal(true)),
   }),

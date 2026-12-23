@@ -84,7 +84,8 @@ export function createBudgetProtocolProjection(deps: BudgetProtocolProjectionDep
 
 function sameBudget(a: BudgetView, b: BudgetView): boolean {
   if (a.totalsLoading || b.totalsLoading) return a.totalsLoading === b.totalsLoading
-  return a.tokens === b.tokens
+  return a.totalsUpdating === b.totalsUpdating
+    && a.tokens === b.tokens
     && a.cost === b.cost
     && a.billedCost === b.billedCost
     && a.priceUnavailable === b.priceUnavailable

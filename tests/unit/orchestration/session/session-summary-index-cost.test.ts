@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test"
-import { acquireSessionSummaryIndex, sessionSummaryFactTypes } from "../../../../src/orchestration/session/metadata/catalog/session-summary-index.js"
+import { acquireSessionSummaryIndex } from "../../../../src/orchestration/session/metadata/catalog/summary-index/session-summary-index.js"
+import { sessionSummaryFactTypes } from "../../../../src/orchestration/session/metadata/catalog/summary-index/session-summary-fold.js"
 import type { StoredFact } from "../../../../src/infra/substrate/store/event-store-types.js"
 import { sessionSummaryFact, usageFact } from "../../../fixtures/session-summary-history.js"
 import { countStateRequests, factsRead } from "../../../helpers/state-requests.js"

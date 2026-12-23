@@ -244,7 +244,7 @@ async function composeRuntime(options: RuntimeCompositionOptions, scope: Runtime
   // Construct the lazy lane before the executor kernel so every foreground
   // summary view shares it. Construction does not start its Worker.
   const backgroundClient = scope.own(
-    "background-process-client", createProcessBackgroundClient({ workerUrl: options.workerUrl, logBase: projectRoot }), (owned) => owned.dispose(),
+    "background-process-client", createProcessBackgroundClient({ workerUrl: options.workerUrl, logBase: projectRoot, rebuildsSummaries: false }), (owned) => owned.dispose(),
   )
   const backgroundLane = scope.own("background-lane", createRuntimeBackgroundLane(projectRoot, {
     createClient: (laneCwd) => backgroundClient.acquire(laneCwd),

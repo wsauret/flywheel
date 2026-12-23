@@ -77,6 +77,7 @@
     "lint:files": "bun run scripts/check-file-sizes.ts",
     "lint:filenames": "bun run scripts/check-filenames.ts",
     "lint:terminal-io": "bun run scripts/check-terminal-io.ts",
+    "lint:removal-dates": "bun run scripts/check-compatibility.ts --removal-dates",
     "lint:safety": "bun run scripts/check-safety-comments.ts",
     "lint:lockfile": "bun install --frozen-lockfile --dry-run",
     "lint:boundaries": "bun run check:boundaries",

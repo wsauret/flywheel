@@ -213,7 +213,7 @@ async function withControlRuntime(
     resources.defer(() => launcher.dispose())
     const registry = createAccountProjectRegistry({ userDataRoot: directories.userDataRoot })
     resources.defer(() => registry.dispose())
-    const background = createProcessBackgroundClient({ workerUrl: runtimeWorkerUrl(), logBase: directories.accountHome })
+    const background = createProcessBackgroundClient({ workerUrl: runtimeWorkerUrl(), logBase: directories.accountHome, rebuildsSummaries: true })
     resources.defer(() => background.dispose())
     const runtime = await createProjectControlRuntime({
       directories, launcher, registry, version: "test", workerUrl: runtimeWorkerUrl(),
@@ -634,7 +634,7 @@ test(process.platform === "win32" ? "a message sent after a forced Windows exit 
   const account = await recordAccountLog(join(root, "account-log"))
   const launcher = await createCliLauncher()
   const registry = createAccountProjectRegistry({ userDataRoot: directories.userDataRoot })
-  const background = createProcessBackgroundClient({ workerUrl: runtimeWorkerUrl(), logBase: directories.accountHome })
+  const background = createProcessBackgroundClient({ workerUrl: runtimeWorkerUrl(), logBase: directories.accountHome, rebuildsSummaries: true })
   const runtime = await createProjectControlRuntime({
     directories, launcher, registry, version: "test", workerUrl: runtimeWorkerUrl(),
     createBackgroundClient: (projectRoot) => background.acquire(projectRoot),

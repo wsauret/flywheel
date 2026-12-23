@@ -5,9 +5,11 @@ import { createStartupTimeline } from "../../../../infra/diagnostics/startup-tim
 import type { SessionCatalogError } from "../../../../protocol/runtime/app-service-types.js"
 import type { RuntimeBackgroundSummaryResult } from "../../../../protocol/rpc/runtime-protocol-schemas.js"
 import type { SessionPlacements } from "../../../session/metadata/catalog/session-metadata-store.js"
-import { GENERATION_FACT_TYPE, sessionSummaryFactTypes } from "../../../session/metadata/catalog/session-summary-index.js"
-import { isLaunchedDescendantKind } from "../../../session/metadata/catalog/session-summary-index-sql.js"
-import { readySummaryView, type RuntimeSummarySource, type RuntimeSummaryView } from "./runtime-summary-read.js"
+import { GENERATION_FACT_TYPE, sessionSummaryFactTypes } from "../../../session/metadata/catalog/summary-index/session-summary-fold.js"
+import { isLaunchedDescendantKind } from "../../../session/metadata/catalog/summary-index/session-summary-index-sql.js"
+import type { TotalsWanted } from "../../../session/metadata/catalog/summary-index/session-summary-index.js"
+import { replacesTotals } from "../../../session/control/session-catalog-row.js"
+import { readySummaryView, withheldTotals, type ReadySummaryView, type RuntimeSummarySource, type RuntimeSummaryView } from "./runtime-summary-read.js"
 import type { WorkflowPlacements } from "../../../module-contract/module-seams.js"
 import { workflowAggregateId } from "../../../../workflows/run/run-facts.js"
 
@@ -24,8 +26,8 @@ export interface RuntimeSummaryProjection {
    * views: the reader records why, and the next admission retries. A
    * subscriber that throws is recorded here and does not stop the others. */
   admit(sessionIds: readonly string[]): Promise<void>
-  /** Returns the last complete summary while refresh runs, or loading when no
-   * complete summary has arrived. Does not wait for the background index. */
+  /** Returns the last complete summary while refresh runs. Until one has
+   * arrived, returns the last known totals marked as updating, or loading. Does not wait for the background index. */
   view(sessionId: string): RuntimeSummaryView
   /** Subscribes to complete replacements and immediately reports summaries
    * already ready, so deferred consumers cannot miss settlement. */
@@ -43,9 +45,38 @@ export interface RuntimeSummaryProjectionDeps {
   /** Where sessions sit in the tree: usage in a counted descendant counts in its ancestors. */
   readonly sessionPlacements: SessionPlacements
   readonly onStored: (listener: (events: readonly StoredFact[]) => void) => () => void
+  /** The sessions where a person is present, whose totals `show` gets first. */
+  readonly present?: () => ReadonlySet<string>
 }
 
 const log = Log.create({ service: "runtime-summary" })
+
+/** Reads what waits, one batch at a time. A session asked for while a batch
+ *  runs waits for the next one, so a burst of commits costs at most one more
+ *  read. `take` chooses the batch, and `read` contains its own failures. */
+function createBatches(take: (waiting: ReadonlySet<string>) => readonly string[], read: (sessionIds: readonly string[]) => Promise<void>) {
+  const waiting = new Set<string>()
+  let running: Promise<void> | undefined
+  async function run(): Promise<void> {
+    while (waiting.size > 0) {
+      const batch = take(waiting)
+      for (const sessionId of batch) waiting.delete(sessionId)
+      await read(batch)
+    }
+    running = undefined
+  }
+  return {
+    add(sessionIds: readonly string[]): void {
+      for (const sessionId of sessionIds) waiting.add(sessionId)
+      running ??= Promise.resolve().then(run)
+    },
+    drop: (sessionId: string): void => { waiting.delete(sessionId) },
+    clear: (): void => { waiting.clear() },
+    running: () => running,
+  }
+}
+
+const everyOne = (waiting: ReadonlySet<string>): readonly string[] => [...waiting]
 
 /** Coordinates the shared summary index for foreground views. This projection
  * owns only held process-local replacements. It has no timer or durable state. */
@@ -53,24 +84,32 @@ export function createRuntimeSummaryProjection(deps: RuntimeSummaryProjectionDep
   /** The catalog owner's view of summary-owned errors: those of the last
    *  complete summary, empty while none has arrived. */
   errors(sessionId: string): readonly SessionCatalogError[]
+  /** The exact totals of a session, once a read stated them. */
+  exact(sessionId: string): ReadySummaryView | undefined
+  /** A client shows these sessions. Each gets exact totals also while the
+   *  index rebuilds, one session at a time: the one where a person is present
+   *  first, then the others in the order they were shown. They stay current
+   *  with new facts until `hide`. */
+  show(sessionIds: readonly string[]): void
+  /** No client shows the session any more. */
+  hide(sessionId: string): void
   /** Resolves once the held summaries of these sessions state every fact that
    *  was stored before the call, and their subscribers have heard them. It
-   *  joins the one refresh task and waits through a replay, so only an owner
-   *  that reports settled totals uses it; a view that must answer at once
-   *  reads `view`. When the last read of a session fails, it rejects with
-   *  that read's error, and the held summaries stay as they were. */
+   *  waits through a replay, so only an owner that reports settled totals uses
+   *  it; a view that must answer at once reads `view`. When the read fails, it
+   *  rejects with that error, and the held summaries stay as they were. */
   current(sessionIds: readonly string[]): Promise<void>
 } {
   const relevantFactTypes: ReadonlySet<string> = new Set(sessionSummaryFactTypes())
   const held = new Map<string, RuntimeSummaryView>()
   const heldErrors = new Map<string, readonly SessionCatalogError[]>()
   const listeners = new Set<(sessionIds: readonly string[]) => void>()
-  const pending = new Set<string>()
-  const active = new Set<string>()
-  let refresh: Promise<void> | undefined
-  // The error of each session's last refresh, while that refresh failed.
-  // Only `current` reports it; every other reader keeps the held summaries.
-  const refreshFailures = new Map<string, unknown>()
+  // The sessions that clients show.
+  const shown = new Set<string>()
+  // When the read of each session's held exact totals began. Reads overlap,
+  // and one that began earlier can state older totals.
+  const exactSince = new Map<string, number>()
+  let readsBegun = 0
   let disposed = false
   const timeline = createStartupTimeline({ owner: "runtime-summary-hydration", stages: ["immediateRead", "totalsWait", "publication"], context: { ...deps.context, pid: String(process.pid) } })
   let initial: { requested: Set<string>; ready: Set<string>; failures: number; requests: number; superseded: number } | undefined
@@ -102,25 +141,43 @@ export function createRuntimeSummaryProjection(deps: RuntimeSummaryProjectionDep
     }
   }
 
-  const apply = (result: RuntimeBackgroundSummaryResult, requested: readonly string[]): void => {
+  const exact = (sessionId: string): ReadySummaryView | undefined => {
+    const known = held.get(sessionId)
+    return known === undefined || known.totalsLoading || known.row.totalsUpdating ? undefined : known
+  }
+  const hold = (sessionIds: readonly string[]): void => {
+    for (const sessionId of sessionIds) if (!held.has(sessionId)) held.set(sessionId, { totalsLoading: true })
+  }
+
+  const apply = (result: RuntimeBackgroundSummaryResult, requested: readonly string[], begun: number): void => {
+    if (disposed) return
     const rows = new Map(result.rows.map((row) => [row.id, row] as const))
+    const withheld = withheldTotals(result)
     const changed: string[] = []
     for (const sessionId of requested) {
-      // A commit received after this read started owns the next replacement.
-      // Keep the held state instead of briefly publishing this older result.
-      if (!held.has(sessionId) || pending.has(sessionId)) {
+      const known = held.get(sessionId)
+      const row = rows.get(sessionId)
+      if (!known || !row) continue
+      if (begun < (exactSince.get(sessionId) ?? 0)) {
         if (initial?.requested.has(sessionId)) initial.superseded++
         continue
       }
-      const row = rows.get(sessionId)
-      if (!row || row.totalsLoading) continue
-      const next = readySummaryView(result, row)
+      // Damage found by the exact reading takes the last known totals away.
+      const damaged = row.totalsLoading && withheld.has(sessionId) && !known.totalsLoading && known.row.totalsUpdating === true
+      if (!damaged && !replacesTotals(known.totalsLoading ? known : known.row, row)) continue
+      // While a read is loading, an exact row in it can be behind the store,
+      // so it fills a gap and never takes the place of another exact one.
+      if (result.totalsLoading && exact(sessionId)) continue
+      const next: RuntimeSummaryView = row.totalsLoading ? { totalsLoading: true } : readySummaryView(result, row)
+      if (!row.totalsLoading && !row.totalsUpdating) {
+        if (!result.totalsLoading) exactSince.set(sessionId, begun)
+        if (initial?.requested.has(sessionId)) initial.ready.add(sessionId)
+      }
       const errors = result.errors.filter((error) => error.sessionId === sessionId && SUMMARY_ERROR_SCOPES.has(error.scope))
-      if (JSON.stringify([held.get(sessionId), heldErrors.get(sessionId) ?? []]) === JSON.stringify([next, errors])) continue
+      if (JSON.stringify([known, heldErrors.get(sessionId) ?? []]) === JSON.stringify([next, errors])) continue
       held.set(sessionId, next)
       heldErrors.set(sessionId, errors)
       changed.push(sessionId)
-      if (initial?.requested.has(sessionId)) initial.ready.add(sessionId)
     }
     const endPublication = initial ? timeline.begin("publication") : undefined
     publish(changed)
@@ -128,54 +185,43 @@ export function createRuntimeSummaryProjection(deps: RuntimeSummaryProjectionDep
     finishInitial()
   }
 
-  const requestRefresh = (sessionIds: readonly string[], force = false, settleKnownLoading = false): Promise<void> => {
-    if (disposed) return Promise.resolve()
-    if (initial) initial.requests++
-    for (const sessionId of sessionIds) {
-      if (held.has(sessionId) && (force || !active.has(sessionId))) pending.add(sessionId)
-    }
-    if (refresh || pending.size === 0) return refresh ?? Promise.resolve()
-    let requested: readonly string[] = []
-    refresh = Promise.resolve().then(async () => {
-      requested = [...pending]
-      pending.clear()
-      for (const sessionId of requested) active.add(sessionId)
-      if (!settleKnownLoading) {
-        const end = initial ? timeline.begin("immediateRead") : undefined
-        let immediate: RuntimeBackgroundSummaryResult
-        try {
-          immediate = await deps.background.sessionSummaryImmediate(requested)
-          end?.("ready", { sessions: requested.length })
-        } catch (error) {
-          end?.("failed", { sessions: requested.length })
-          throw error
-        }
-        apply(immediate, requested)
-        if (!immediate.totalsLoading) return
-      }
-      const end = initial ? timeline.begin("totalsWait") : undefined
-      let result: RuntimeBackgroundSummaryResult
-      try {
-        result = await deps.background.waitForTotals(requested)
-        end?.("ready", { sessions: requested.length })
-      } catch (error) {
-        end?.("failed", { sessions: requested.length })
-        throw error
-      }
-      apply(result, requested)
-    }).then(() => {
-      for (const sessionId of requested) refreshFailures.delete(sessionId)
-    }, (error: unknown) => {
-      // Preserve the last complete totals, or initial loading. Admission retries.
-      for (const sessionId of requested) refreshFailures.set(sessionId, error)
+  /** Reads the totals of these sessions once, publishes what the read
+   *  states, and names the sessions that still wait for exact totals. */
+  const read = async (stage: "immediateRead" | "totalsWait", sessionIds: readonly string[], ask: () => Promise<RuntimeBackgroundSummaryResult>): Promise<readonly string[]> => {
+    const end = initial ? timeline.begin(stage) : undefined
+    const begun = ++readsBegun
+    let result: RuntimeBackgroundSummaryResult
+    try {
+      result = await ask()
+      end?.("ready", { sessions: sessionIds.length })
+    } catch (error) {
+      end?.("failed", { sessions: sessionIds.length })
       if (initial) initial.failures++
-    }).finally(() => {
-      active.clear()
-      refresh = undefined
-      if (pending.size > 0) void requestRefresh([...pending])
-    })
-    return refresh
+      throw error
+    }
+    apply(result, sessionIds, begun)
+    if (!result.totalsLoading) return []
+    const withheld = withheldTotals(result)
+    const waiting = new Set(result.rows.flatMap((row) => row.totalsLoading && withheld.has(row.id) ? [] : [row.id]))
+    return sessionIds.filter((sessionId) => waiting.has(sessionId))
   }
+  const readImmediate = (sessionIds: readonly string[]) => read("immediateRead", sessionIds, () => deps.background.sessionSummaryImmediate(sessionIds))
+  const waitForTotals = (sessionIds: readonly string[], wanted: TotalsWanted) => read("totalsWait", sessionIds, () => deps.background.waitForTotals(sessionIds, wanted))
+
+  // Each of these keeps the held totals when its read fails: the reader
+  // recorded why, and the next admission or stored fact asks again.
+  const rebuilt = createBatches(everyOne, async (sessionIds) => { await waitForTotals(sessionIds, "rebuilt").catch(() => {}) })
+  const refreshed = createBatches(everyOne, async (sessionIds) => { rebuilt.add(await readImmediate(sessionIds).catch(() => [])) })
+  // One session at a time. The one in front goes first, but never twice in a
+  // row while another waits, so a chat that keeps working holds back no other.
+  let lastOpen: string | undefined
+  const open = createBatches((waiting) => {
+    const present = deps.present?.()
+    const others = [...waiting].filter((sessionId) => sessionId !== lastOpen)
+    lastOpen = others.find((sessionId) => present?.has(sessionId)) ?? others[0] ?? lastOpen
+    return lastOpen === undefined ? [] : [lastOpen]
+  }, async (sessionIds) => { await waitForTotals(sessionIds, "now").catch(() => { rebuilt.add(sessionIds) }) })
+  const lanes = [refreshed, open, rebuilt]
 
   const unsubscribeStored = deps.onStored((events) => {
     deps.sessionPlacements.observe(events)
@@ -211,19 +257,18 @@ export function createRuntimeSummaryProjection(deps: RuntimeSummaryProjectionDep
           session = await deps.sessionPlacements.placement(parentSessionId)
         }
       }
+      if (disposed) return
+      if (initial) initial.requests++
       const heldAffected = [...affected].filter((sessionId) => held.has(sessionId))
-      void requestRefresh(heldAffected, true)
+      open.add(heldAffected.filter((sessionId) => shown.has(sessionId)))
+      refreshed.add(heldAffected.filter((sessionId) => !shown.has(sessionId)))
     })().catch(() => {
       // Preserve held totals. The next admission retries.
     })
   })
 
   const settled = async (): Promise<void> => {
-    for (;;) {
-      const current = refresh
-      if (!current) return
-      await current
-    }
+    while (lanes.some((lane) => lane.running())) await Promise.all(lanes.map((lane) => lane.running()))
   }
 
   return {
@@ -231,46 +276,29 @@ export function createRuntimeSummaryProjection(deps: RuntimeSummaryProjectionDep
       if (!initial && !initialFinished) {
         initial = { requested: new Set(sessionIds), ready: new Set(), failures: 0, requests: 0, superseded: 0 }
       }
-      for (const sessionId of sessionIds) {
-        if (!held.has(sessionId)) held.set(sessionId, { totalsLoading: true })
-      }
-      const end = initial ? timeline.begin("immediateRead") : undefined
-      let immediate: RuntimeBackgroundSummaryResult
-      try {
-        immediate = await deps.background.sessionSummaryImmediate(sessionIds)
-        end?.("ready", { sessions: sessionIds.length })
-      } catch {
-        // Preserve the last complete totals, or initial loading. The reader
-        // recorded the failure; the next admission retries.
-        end?.("failed", { sessions: sessionIds.length })
-        if (initial) initial.failures++
-        return
-      }
-      apply(immediate, sessionIds)
-      if (immediate.totalsLoading) {
-        for (const sessionId of sessionIds) pending.add(sessionId)
-        void requestRefresh(sessionIds, false, true)
-      }
+      hold(sessionIds)
+      const waiting = await readImmediate(sessionIds).catch(() => [])
+      if (disposed || waiting.length === 0) return
+      if (initial) initial.requests++
+      rebuilt.add(waiting)
+    },
+    show(sessionIds) {
+      hold(sessionIds)
+      for (const sessionId of sessionIds) shown.add(sessionId)
+      open.add(sessionIds.filter((sessionId) => exact(sessionId) === undefined))
+    },
+    hide(sessionId) {
+      shown.delete(sessionId)
+      open.drop(sessionId)
     },
     async current(sessionIds) {
-      for (const sessionId of sessionIds) {
-        if (!held.has(sessionId)) held.set(sessionId, { totalsLoading: true })
-      }
-      void requestRefresh(sessionIds, true)
-      // A refresh already in flight can have read before the last stored
-      // fact; the one it queues behind itself reads after this call.
-      await settled()
-      for (const sessionId of sessionIds) {
-        if (refreshFailures.has(sessionId)) throw refreshFailures.get(sessionId)
-      }
+      hold(sessionIds)
+      await waitForTotals(sessionIds, "now")
     },
+    exact,
     view(sessionId) {
-      let current = held.get(sessionId)
-      if (!current) {
-        current = { totalsLoading: true }
-        held.set(sessionId, current)
-      }
-      return current
+      hold([sessionId])
+      return held.get(sessionId) ?? { totalsLoading: true }
     },
     errors(sessionId) {
       return heldErrors.get(sessionId) ?? []
@@ -288,11 +316,11 @@ export function createRuntimeSummaryProjection(deps: RuntimeSummaryProjectionDep
       disposed = true
       unsubscribeStored()
       listeners.clear()
-      pending.clear()
-      active.clear()
+      for (const lane of lanes) lane.clear()
+      shown.clear()
       held.clear()
       heldErrors.clear()
-      refreshFailures.clear()
+      exactSince.clear()
     },
   }
 }

@@ -3,7 +3,7 @@ import { dbFile, sourceFor, removeIndexDirectories } from "./_summary-index-fixt
 import { CorruptEventRowError, type StoredFact } from "../../../../src/infra/substrate/store/event-store-types.js"
 import type { MutationFileEvidence } from "../../../../src/infra/substrate/file-mutations/mutation-evidence.js"
 import type { DiffStatSummary } from "../../../../src/orchestration/session/metadata/catalog/diff-stat-summary.js"
-import { acquireSessionSummaryIndex } from "../../../../src/orchestration/session/metadata/catalog/session-summary-index.js"
+import { acquireSessionSummaryIndex } from "../../../../src/orchestration/session/metadata/catalog/summary-index/session-summary-index.js"
 import { sessionSummaryFact } from "../../../fixtures/session-summary-history.js"
 
 afterEach(removeIndexDirectories)

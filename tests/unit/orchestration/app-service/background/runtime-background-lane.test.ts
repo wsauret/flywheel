@@ -18,7 +18,7 @@ import { createRuntimeBackgroundSnapshotProjector } from "../../../../../src/orc
 import { createSessionDetailReader } from "../../../../../src/orchestration/app-service/projections/session-detail-projection.js"
 import { createSessionManager } from "../../../../../src/orchestration/session/manager.js"
 import { readSessionMetadata } from "../../../../../src/orchestration/session/metadata/catalog/session-metadata-store.js"
-import { acquireSessionSummaryIndex } from "../../../../../src/orchestration/session/metadata/catalog/session-summary-index.js"
+import { acquireSessionSummaryIndex } from "../../../../../src/orchestration/session/metadata/catalog/summary-index/session-summary-index.js"
 import { temporaryDirectories } from "../../../../helpers/directories.js"
 import { countStateRequests } from "../../../../helpers/state-requests.js"
 
@@ -95,7 +95,7 @@ describe("runtime background Worker lane", () => {
       return { views: result?.views ?? [], requests: counter.take() }
     }
     try {
-      await projector.waitForTotals(sessionIds)
+      await projector.waitForTotals(sessionIds, "rebuilt")
       // The held metadata and fork projections fold once, on the first read.
       await budgets(sessionIds)
       const few = await budgets(sessionIds.slice(0, 3))
@@ -111,15 +111,16 @@ describe("runtime background Worker lane", () => {
     }
   })
 
-  test("a budget batch states a withheld total as failed, a replaying index as loading, and an unlisted session as absent", async () => {
+  test("a budget batch states a withheld total as failed, a total not read yet as loading, and an unlisted session as absent", async () => {
     const row = { kind: "chat" as const, title: "chat", lifecycleState: "inactive" as const, notices: [], inputMode: { kind: "chat" as const }, lastUpdated: "2026-01-01T00:00:00.000Z", executionCwd: "/cwd" }
     const ready = { ...row, id: "ready", totalsLoading: false as const, totalCost: 1, totalBilledCost: 0.5, priceUnavailable: false, totalTokens: 42, contextPercent: 20, contextPromptTokens: 200, durationMs: 10 }
     const withheld = { ...row, id: "withheld", totalsLoading: true as const }
+    const waiting = { ...row, id: "waiting", totalsLoading: true as const }
     let replaying = false
     const lane = createRuntimeBackgroundLane("/cwd", {
       createClient: () => backgroundClient({
         sessionSummaryImmediate: async () => ({
-          rows: [ready, withheld],
+          rows: replaying ? [{ ...ready, totalsUpdating: true as const }, withheld, waiting] : [ready, withheld],
           errors: [{ sessionId: "withheld", scope: "budget", reason: "damaged usage" }],
           totalsLoading: replaying,
           generationSpeeds: { ready: 18.2 },
@@ -134,7 +135,8 @@ describe("runtime background Worker lane", () => {
         { sessionId: "unlisted", view: null },
       ])
       replaying = true
-      expect((await serveRuntimeBackgroundQuery(lane, request, 0))?.views.map(({ view }) => view)).toEqual([{ totalsLoading: true }, { totalsLoading: true }, null])
+      const rebuilding = await serveRuntimeBackgroundQuery(lane, { ...request, sessionIds: [...request.sessionIds, "waiting"] }, 0)
+      expect(rebuilding?.views.map(({ view }) => view)).toEqual([expect.objectContaining({ totalsLoading: false, totalsUpdating: true, cost: 1 }), null, null, { totalsLoading: true }])
     } finally {
       await lane.dispose()
     }
@@ -254,14 +256,18 @@ describe("runtime background Worker lane", () => {
   })
 
   test("summary RPCs strictly roundtrip requested rows, scoped errors, and loading state", () => {
-    const payload = { projectRoot: "/project", sessionIds: ["session-a"] }
+    const requested = { projectRoot: "/project", sessionIds: ["session-a"] }
     const result = {
       rows: [],
       errors: [{ sessionId: "session-a", scope: "budget" as const, reason: "damaged usage" }],
       totalsLoading: true,
       generationSpeeds: { "session-a": 12.5 },
     }
-    for (const name of ["RuntimeBackgroundSessionSummaryImmediate", "RuntimeBackgroundWaitForTotals"] as const) {
+    for (const [name, payload] of [
+      ["RuntimeBackgroundSessionSummaryImmediate", requested],
+      ["RuntimeBackgroundWaitForTotals", { ...requested, wanted: "now" }],
+      ["RuntimeBackgroundWaitForTotals", { ...requested, wanted: "rebuilt" }],
+    ] as const) {
       const rpc = RuntimeBackgroundRpc.requests.get(name)!
       expect(Schema.decodeUnknownSync(rpc.payloadSchema, served(rpc))(payload)).toEqual(payload)
       expect(Schema.decodeUnknownSync(rpc.successSchema, served(rpc))(result)).toEqual(result)
@@ -285,7 +291,7 @@ describe("runtime background Worker lane", () => {
     })
 
     await expect(lane.sessionSummaryImmediate(["session-a"])).rejects.toBeInstanceOf(RuntimeCallTimeout)
-    const waiting = lane.waitForTotals(["session-a"])
+    const waiting = lane.waitForTotals(["session-a"], "rebuilt")
     await Promise.resolve()
     expect(timerCalls).toBe(1)
     held.resolve({ rows: [], errors: [], totalsLoading: false, generationSpeeds: {} })

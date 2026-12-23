@@ -1,5 +1,5 @@
 import type { AsyncEventStateReadSurface } from "../../../../infra/substrate/store/event-store-types.js"
-import type { BudgetSummary } from "./budget-summary.js"
+import type { SessionTotals } from "./budget-summary.js"
 import type { DiffStatSummary } from "./diff-stat-summary.js"
 import type { SessionDiffStats } from "../../../../protocol/runtime/app-service-types.js"
 import type { DurableSessionCatalogError, DurableSessionCatalogRow, SessionMetadataCatalog } from "./session-catalog-types.js"
@@ -7,12 +7,14 @@ import type { SessionDurationProjectionState } from "../../runtime-facts/session
 import type { SessionForkRecord } from "../session-fork-projection.js"
 import { readForks } from "./session-fork-summary.js"
 import { recoverSessionMetadata, sessionMetadataErrors, sessionsFromProjection, type PerSessionMetadataState } from "../session-metadata-projection.js"
-import type { SessionSummaryRead } from "./session-summary-index.js"
+import type { SessionSummaryRead } from "./summary-index/session-summary-index.js"
 import { currentExecutionCwd, type ExecutionDirectoryMoves } from "../session-execution-directory.js"
 
 /** Per-session derived maps consumed by the row builder. */
 export interface SessionCatalogStats {
-  budget: Map<string, BudgetSummary>
+  budget: Map<string, SessionTotals>
+  /** The sessions whose totals are the last known ones. */
+  updating: Set<string>
   durations: Map<string, SessionDurationProjectionState>
   diffStats: Map<string, DiffStatSummary>
   forks: { [sessionId: string]: SessionForkRecord }
@@ -25,28 +27,28 @@ export async function sessionCatalogStatsFromSummary(
   sessionIds: readonly string[],
   projectionReader: AsyncEventStateReadSurface,
 ): Promise<SessionCatalogStats> {
-  const budget = new Map<string, BudgetSummary>()
+  const budget = new Map<string, SessionTotals>()
+  const updating = new Set<string>()
   const durations = new Map<string, SessionDurationProjectionState>()
   const diffStats = new Map<string, DiffStatSummary>()
   const errors: DurableSessionCatalogError[] = []
-  if (result.status === "ready") {
-    for (const sessionId of sessionIds) {
-      const summary = result.summaries.get(sessionId)
-      if (!summary) continue
-      if (summary.budget) budget.set(sessionId, summary.budget)
-      if (summary.duration) durations.set(sessionId, summary.duration)
-      if (summary.diffStats) diffStats.set(sessionId, summary.diffStats)
-      // The wire has no generation scope, so its reason names the reading:
-      // the totals beside it stand, and only the speed is withheld.
-      const generation = summary.errors.generation === undefined ? undefined : `generation speed: ${summary.errors.generation}`
-      const budgetReasons = [summary.errors.budget, summary.errors.descendants, generation].filter((reason): reason is string => reason !== undefined)
-      if (budgetReasons.length > 0) errors.push({ sessionId, scope: "budget", reason: budgetReasons.join("; ") })
-      if (summary.errors.duration) errors.push({ sessionId, scope: "duration", reason: summary.errors.duration })
-      if (summary.errors.diffStats) errors.push({ sessionId, scope: "diffStats", reason: summary.errors.diffStats })
-    }
+  for (const sessionId of sessionIds) {
+    const summary = result.summaries.get(sessionId)
+    if (!summary) continue
+    if (summary.budget) budget.set(sessionId, summary.budget)
+    if (summary.updating) updating.add(sessionId)
+    if (summary.duration) durations.set(sessionId, summary.duration)
+    if (summary.diffStats) diffStats.set(sessionId, summary.diffStats)
+    // The wire has no generation scope, so its reason names the reading:
+    // the totals beside it stand, and only the speed is withheld.
+    const generation = summary.errors.generation === undefined ? undefined : `generation speed: ${summary.errors.generation}`
+    const budgetReasons = [summary.errors.budget, summary.errors.descendants, generation].filter((reason): reason is string => reason !== undefined)
+    if (budgetReasons.length > 0) errors.push({ sessionId, scope: "budget", reason: budgetReasons.join("; ") })
+    if (summary.errors.duration) errors.push({ sessionId, scope: "duration", reason: summary.errors.duration })
+    if (summary.errors.diffStats) errors.push({ sessionId, scope: "diffStats", reason: summary.errors.diffStats })
   }
   const forkResult = await readForks(sessionIds, projectionReader)
-  return { budget, durations, diffStats, forks: forkResult.forks, errors: [...errors, ...forkResult.errors] }
+  return { budget, updating, durations, diffStats, forks: forkResult.forks, errors: [...errors, ...forkResult.errors] }
 }
 
 export function buildDurableSessionCatalog(
@@ -60,6 +62,7 @@ export function buildDurableSessionCatalog(
     projectRoot,
     moves,
     stats.budget.get(entry.id),
+    stats.updating.has(entry.id),
     stats.durations.get(entry.id),
     stats.diffStats.get(entry.id),
     stats.forks[entry.id],
@@ -99,7 +102,8 @@ function toDurableSessionCatalogRow(
   entry: SessionMetadataCatalog["entries"][number],
   projectRoot: string,
   moves: ExecutionDirectoryMoves,
-  budget?: { totalCost: number; totalBilledCost: number; priceUnavailable: boolean; totalTokens: number; contextPercent: number; contextPromptTokens: number; compactionTriggerTokens?: number },
+  budget?: SessionTotals,
+  updating = false,
   duration?: { accumulatedActiveMs: number },
   diffStats?: SessionDiffStats,
   fork?: SessionForkRecord,
@@ -119,6 +123,7 @@ function toDurableSessionCatalogRow(
     // list): a zero here is a placeholder pretending to be data, and it
     // clobbers background-warmed stats when the row is republished.
     ...(budget ? { totalCost: budget.totalCost, totalBilledCost: budget.totalBilledCost, priceUnavailable: budget.priceUnavailable, totalTokens: budget.totalTokens, contextPercent: budget.contextPercent, contextPromptTokens: budget.contextPromptTokens, ...(budget.compactionTriggerTokens === undefined ? {} : { compactionTriggerTokens: budget.compactionTriggerTokens }) } : {}),
+    ...(updating ? { totalsUpdating: true as const } : {}),
     ...(duration ? { durationMs: duration.accumulatedActiveMs } : {}),
     ...(diffStats ? { diffStats } : {}),
     lastUpdated: session.lastUpdated,

@@ -94,7 +94,7 @@ export function budgetMetricsFromProjection(state: BudgetProjectionState): Budge
   }
 }
 
-export function contextUtilizationFromProjection(state: BudgetProjectionState): ContextUtilization {
+export function contextUtilizationFromProjection(state: Pick<BudgetProjectionState, "contextPromptTokens" | "contextWindow" | "compactionTriggerTokens">): ContextUtilization {
   return {
     promptTokens: state.contextPromptTokens,
     contextWindow: state.contextWindow,

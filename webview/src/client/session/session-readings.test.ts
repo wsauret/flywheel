@@ -21,7 +21,7 @@ function status(activity: StatusView["activity"]): StatusView {
   return { activity, activityStartedAt: 0, settledOutputPosition: activity === "idle" ? 0 : null, connectionState: "connected", activeSubagentCount: 0, waitingOnBackgroundWork: false, activeBackgroundCommands: [], activeForegroundBashToolCallIds: [], processorHeldToolCallIds: [], startedAt: 0, streamingStartedAt: null, accumulatedActiveMs: 0, compactionStartedAt: null, replyWaits: [] }
 }
 
-function budget(tokens: number, averageGenerationTokensPerSecond?: number): BudgetView {
+function budget(tokens: number, averageGenerationTokensPerSecond?: number): Extract<BudgetView, { readonly totalsLoading: false }> {
   return { totalsLoading: false, tokens, contextPromptTokens: tokens / 2, cost: 1.25, billedCost: 0.5, priceUnavailable: true, contextPercent: 10, ...(averageGenerationTokensPerSecond === undefined ? {} : { averageGenerationTokensPerSecond }) }
 }
 
@@ -606,6 +606,14 @@ test("a loading budget keeps the known one until a complete replacement, across 
     await settle()
     assert.equal(totalTokens(session.budget), 400)
     assert.equal(generationSpeed(session.budget), 31.25)
+
+    // It then sends the last totals it saved, which can be older than the held ones.
+    link.patch("budget", "a", 21, 20, { kind: "budget.updated", budget: { ...budget(300), totalsUpdating: true } })
+    assert.equal(totalTokens(session.budget), 400)
+    assert.equal(session.budget?.totalsLoading === false && session.budget.totalsUpdating, true)
+    link.patch("budget", "a", 22, 21, { kind: "budget.updated", budget: budget(410, 31.25) })
+    assert.equal(totalTokens(session.budget), 410)
+    assert.equal(session.budget !== undefined && "totalsUpdating" in session.budget, false)
     await session.select("b")
     await settle()
     assert.equal(generationSpeed(session.budget), undefined)

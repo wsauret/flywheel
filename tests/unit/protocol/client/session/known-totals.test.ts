@@ -40,6 +40,18 @@ describe("mergeCatalogRow", () => {
     expect(mergeCatalogRow(loading(), zero)).toBe(zero)
     expect(mergeCatalogRow(initial, zero)).toBe(zero)
   })
+
+  it("an updating row marks the totals the client knows and takes none of its own", () => {
+    const { diffStats: _unknown, ...known } = ready()
+    const saved: SessionCatalogRow = { ...ready("Renamed"), totalsUpdating: true, totalCost: 0.75, totalTokens: 300, compactionTriggerTokens: 900 }
+    const marked = mergeCatalogRow(known, saved)
+    expect(marked).toEqual({ ...known, title: "Renamed", totalsUpdating: true })
+    expect(mergeCatalogRow(marked, loading("Again"))).toEqual({ ...known, title: "Again", totalsUpdating: true })
+    const exact = ready("Exact")
+    expect(mergeCatalogRow(marked, exact)).toBe(exact)
+    expect(mergeCatalogRow(undefined, saved)).toBe(saved)
+    expect(mergeCatalogRow(loading(), saved)).toBe(saved)
+  })
 })
 
 describe("mergeBudgetView", () => {
@@ -56,5 +68,16 @@ describe("mergeBudgetView", () => {
     const zero: BudgetView = { ...known, tokens: 0, cost: 0, billedCost: 0, contextPercent: 0, contextPromptTokens: 0 }
     expect(mergeBudgetView(known, zero)).toBe(zero)
     expect(mergeBudgetView(loadingBudget, known)).toBe(known)
+  })
+
+  it("an updating budget marks the known one until an exact one replaces it", () => {
+    const saved: BudgetView = { ...known, totalsUpdating: true, tokens: 300, cost: 0.75 }
+    const marked = mergeBudgetView(known, saved)
+    expect(marked).toEqual({ ...known, totalsUpdating: true })
+    expect(mergeBudgetView(marked, saved)).toBe(marked)
+    expect(mergeBudgetView(marked, loadingBudget)).toBe(marked)
+    expect(mergeBudgetView(marked, known)).toBe(known)
+    expect(mergeBudgetView(undefined, saved)).toBe(saved)
+    expect(mergeBudgetView(loadingBudget, saved)).toBe(saved)
   })
 })

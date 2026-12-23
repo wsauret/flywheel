@@ -21,6 +21,10 @@ Not: A status field, shadow record, or per-session file that is written independ
 Workflow state, session summaries, accumulated context, budgets, metrics, and inspection surfaces are projections over their owning facts. Snapshots, indexes, materialized views, persisted folds, and caches may accelerate reads, but stay rebuildable and non-authoritative. Each records the fact prefix or content identity and the code identity or format version that built it. When it cannot prove those inputs current, it is a miss, never a conversion or a warning. A stored representation that cannot be rebuilt from its declared inputs is an authority and is governed as one. Inspection surfaces read projections and keep links to their source facts.
 Not: Treating rendered output, indexes, snapshots, or runtime caches as authority because they are recorded.
 
+## ARCH-SUBSTRATE-054: A cache that rebuilds may keep its last output on display
+
+A cache that is a miss and must rebuild may keep showing its last output, marked as updating, until the rebuilt value replaces it. No fold, decision, or later cache reads that output.
+
 ## ARCH-SUBSTRATE-004: External systems of record keep their authority
 
 An external system of record remains the authority for its own values. Flywheel records what it observed and the transitions it attempted, and never presents a recorded observation as the owned current value.
@@ -136,6 +140,11 @@ A read that the executor answers from its local window of committed facts is nev
 ## ARCH-SUBSTRATE-020: Search and summary indexes and the fold cache are separate derived databases
 
 The session-summary index, the conversation full-text index, and the projection fold cache are separate rebuildable databases derived from primary facts, which remain the only authority, and each belongs to its store's state generation. None adds an index to the primary store or work to the primary append path. The one exception is the primary store's request-id lookup index, which an existing store builds only while closed and exclusively owned. Index replay is bounded, yields between pages, and never blocks the reads that their Worker serves, and malformed history degrades only its own session's scope.
+
+## ARCH-SUBSTRATE-053: A summary rebuild has one owner, which serves open sessions first
+
+While the session-summary index rebuilds, the account's history Worker alone replays the whole history. It also answers for open sessions, the one in front first, without a wait for that replay. The same fold runs over only the facts of that session and its counted descendants, so its totals equal those of the finished index. These scoped totals are held in memory, advance with new facts, and end with the rebuild. An executor folds a session itself only when its own result needs exact totals.
+Not: A second durable write path that marks single sessions complete.
 
 ## ARCH-SUBSTRATE-021: An oversized durable request is a local persistence refusal
 

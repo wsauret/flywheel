@@ -12,8 +12,8 @@ export function inputScopeOf(selection: RemoteSelection | undefined): string {
 /** Moves the phone's state for a project, the draft and queued messages kept
  *  for a reload and the dismissal of the notifications offer, from the id a
  *  release before 2026-11-25 gave the project to its current id. State kept
- *  under the current id stays. Remove after 2027-05-25, with
- *  `resolveLegacyPlacement`. */
+ *  under the current id stays. Goes with `resolveLegacyPlacement`.
+ *  Compatibility: last written by v0.1.4. */
 export async function movePhoneSelectionState(from: RemoteSelection, to: RemoteSelection): Promise<void> {
   try {
     const dismissed = localStorage.getItem(pushGuideDismissalKey(from))

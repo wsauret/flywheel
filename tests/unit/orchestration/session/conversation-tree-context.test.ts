@@ -5,15 +5,12 @@ import * as path from "node:path";
 import { createSqliteEventStore } from "../../../../src/infra/substrate/store/sqlite-event-store";
 import { asAsyncEventReadSurface, asAsyncEventWriter, type LocalSqliteEventStore } from "../../../../src/infra/substrate/store/event-store-types";
 import { resolveEventStoreDbFile } from "../../../../src/infra/platform/files/paths";
-import { createModelReminders } from "../../../../src/orchestration/agent-runtime/llm/history/runtime-reminders";
-import { ENGINE_INSTRUCTIONS_BEFORE_2_1_332 } from "../../../helpers/hosted-engine-text.js";
 import { buildSessionContext, validateBranchExtensionWork } from "../../../../src/orchestration/session/conversation/tree/conversation-tree-context";
 import { runToCompletion } from "../../../../src/infra/process/task-scheduling";
 import type { ConversationEntry } from "../../../../src/orchestration/session/conversation/conversation-entry-types";
 import { ConversationTree } from "../../../../src/orchestration/session/conversation/tree/conversation-tree";
 import { ConversationTreeStorage } from "../../../../src/orchestration/session/conversation/tree/conversation-tree-storage";
 import { compaction, message, nextTimestamp, resetTimestamps } from "./_conversation-tree-entries";
-import { SHELL_CAPABILITIES } from "../../../helpers/prompt-capabilities.js";
 
 let baseDir: string;
 let store: LocalSqliteEventStore;
@@ -38,7 +35,7 @@ afterEach(() => {
 });
 
 describe("ConversationTree.appendMessage", () => {
-  it("persists incomplete only when an assistant message is marked incomplete, and every label of a user entry, also a model reminder's of an earlier build", async () => {
+  it("persists incomplete only when an assistant message is marked incomplete, and every label of a user entry", async () => {
     const tree = await openTree();
     await tree.appendMessage({ kind: "user", content: "start" });
     const partialId = await tree.appendMessage({
@@ -62,14 +59,6 @@ describe("ConversationTree.appendMessage", () => {
     expect("incomplete" in next.message).toBe(false);
     expect(next.message).toMatchObject({ kind: "user", replyRequired: true, runtimeNotice: true, framing: "claude" });
     expect((await tree.buildContext()).messages.at(-1)).toMatchObject({ kind: "user", replyRequired: true, runtimeNotice: true, framing: "claude" });
-    const reminder = "<system-reminder>\nThe model that answers is Opus 5.5, with the model ID claude-opus-5-5.\n</system-reminder>";
-    await tree.appendMessage({ kind: "user", content: reminder, origin: "system" });
-    expect((await tree.buildContext()).messages.slice(-2)).toEqual([{ kind: "user", content: "next", origin: "system", replyRequired: true, runtimeNotice: true, framing: "claude" }, { kind: "user", content: reminder, origin: "system", framing: "claude" }]);
-    // A build before 2026-10-27 labeled the shared host's engine text `claude`, which reads as the host's; a model
-    // reminder right before it keeps its Claude framing.
-    await tree.appendMessage({ kind: "user", content: reminder, origin: "system", framing: "claude" });
-    await tree.appendMessage({ kind: "user", content: ENGINE_INSTRUCTIONS_BEFORE_2_1_332, origin: "system", framing: "claude" });
-    expect((await tree.buildContext()).messages.slice(-2)).toEqual([{ kind: "user", content: reminder, origin: "system", framing: "claude" }, { kind: "user", content: ENGINE_INSTRUCTIONS_BEFORE_2_1_332, origin: "system", framing: "agent-host" }]);
   });
 
   it("keeps the turn-context label, and reads an unlabeled system entry of an earlier build unchanged", async () => {
@@ -81,32 +70,6 @@ describe("ConversationTree.appendMessage", () => {
     expect((await tree.buildContext()).messages.slice(-2)).toEqual([
       { kind: "user", content: "Earlier guidance.", origin: "system" },
       { kind: "user", content: "Turn guidance.", origin: "system", framing: "turn-context" },
-    ]);
-  });
-
-  it("keeps the reminder label of an environment or date reminder, and gives it to one that a build before 2026-11-01 wrote without it", async () => {
-    const tree = await openTree();
-    const date = "<system-reminder>\nCurrent local date: 2026-10-30.\n</system-reminder>\n";
-    const environment = String(createModelReminders("fixture-model", 200_000)([{ kind: "user", origin: "human", content: "Start." }], "/work/two", SHELL_CAPABILITIES)[0]?.content);
-    const entries = [
-      { kind: "user", content: "Start.", origin: "human" },
-      { kind: "user", content: date, origin: "system", framing: "reminder" },
-      // The shape that earlier builds wrote: the same reminders with no label.
-      { kind: "user", content: date, origin: "system" },
-      { kind: "user", content: environment, origin: "system" },
-      // A person's text, and a background notification, with a reminder's bytes stay input.
-      { kind: "user", content: date, origin: "human" },
-      { kind: "user", content: date, origin: "system", replyRequired: true },
-    ] as const;
-    for (const entry of entries) await tree.appendMessage(entry);
-
-    expect((await tree.buildContext()).messages).toEqual([
-      { kind: "user", content: "Start.", origin: "human" },
-      { kind: "user", content: date, origin: "system", framing: "reminder" },
-      { kind: "user", content: date, origin: "system", framing: "reminder" },
-      { kind: "user", content: environment, origin: "system", framing: "reminder" },
-      { kind: "user", content: date, origin: "human" },
-      { kind: "user", content: date, origin: "system", replyRequired: true },
     ]);
   });
 

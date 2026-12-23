@@ -3,7 +3,7 @@ import { createComputed, createEffect, createMemo, createSignal, on, onCleanup, 
 import { changeHeaderChoice, type HeaderChange } from "../../../../../src/protocol/client/session/header/header-choice.js"
 import { composeHeader } from "../../../../../src/protocol/client/session/header/header-composition.js"
 import { headerStatistics } from "../../../../../src/protocol/client/session/header/session-readings.js"
-import { sessionActiveMs, sessionHeaderElapsedMs } from "../../../../../src/protocol/client/work/session-time.js"
+import { sessionActiveMs, sessionHeaderTime } from "../../../../../src/protocol/client/work/session-time.js"
 import type { HeaderStatistics } from "../../../../../src/protocol/protocol-module.js"
 import { pageDomainReader } from "../../../client/domains/module-domain-views.js"
 import type { ClientActions } from "../../../client/actions.js"
@@ -85,7 +85,7 @@ export function createHeaderRows({ state, actions }: { readonly state: Accessor<
     if (!budget.totalsLoading && budget.totalTokens === 0 && budget.cost === 0 && blocks.length === 0) return undefined
     return headerStatistics({
       budget,
-      elapsedMs: sessionHeaderElapsedMs(chat(), sessionActiveMs(activeTime, now())),
+      ...sessionHeaderTime(chat(), sessionActiveMs(activeTime, now())),
       compactionThreshold: budget.compactionThreshold,
     })
   })

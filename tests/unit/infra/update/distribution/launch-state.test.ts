@@ -41,7 +41,7 @@ describe("launch state", () => {
     expect(takeLaunchState(writeLaunchState(scratch(), agent), state.projectRoot)).toEqual({ kind: "restore", state: agent })
   })
 
-  test("restores waiting messages from a private single-use file and treats an older v3 file as an empty outbox", () => {
+  test("restores waiting messages from a private single-use file, and none from a file without an outbox", () => {
     const waiting: LaunchState = { ...state, outbox: [
       { sessionId: "session-b", id: "submission-1", input: { text: "first [Image #1]", attachments: [{ marker: "[Image #1]", mediaType: "image/png", data: "iVBORw0KGgo=" }], submissionIds: ["submission-1"] }, timestamp: 10 },
       { sessionId: "session-b", id: "submission-2", input: { text: "second", invocation: { label: "Review", args: "second" }, submissionIds: ["submission-2"] }, timestamp: 11 },
@@ -52,11 +52,7 @@ describe("launch state", () => {
     if (process.platform !== "win32") expect(statSync(path).mode & 0o777).toBe(0o600)
     expect(takeLaunchState(path, state.projectRoot)).toEqual({ kind: "restore", state: waiting })
     expect(existsSync(path)).toBe(false)
-    // The previous shape of version 3 has no outbox field.
-    const previous = join(dir, "previous-v3.json")
-    writeFileSync(previous, JSON.stringify(state))
-    const taken = takeLaunchState(previous, state.projectRoot)
-    expect(taken).toEqual({ kind: "restore", state })
+    const taken = takeLaunchState(writeLaunchState(dir, state), state.projectRoot)
     expect(taken.kind === "restore" ? launchOutbox(taken.state) : undefined).toEqual([])
   })
 

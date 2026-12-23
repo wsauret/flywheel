@@ -281,11 +281,11 @@ export async function readConversationQueuedUserInputs(
 /** The rows with the stored attachments of each held cell resolved to their
  *  bytes, so every decoder reads the inline form; `raw` keeps the stored
  *  bytes, which a guarded swap compares. A cell written before attachments
- *  were stored holds them inline and passes unchanged; current writers
- *  store references, and the inline form is read until 2027-06-01, when no
- *  held cell of an earlier build remains. A cell whose attachment content
- *  is missing or corrupt is left out with a warning and stays in place, so
- *  it never blocks the other cells of the session (ARCH-SUBSTRATE-013). */
+ *  were stored holds them inline and passes unchanged. A cell whose
+ *  attachment content is missing or corrupt is left out with a warning and
+ *  stays in place, so it never blocks the other cells of the session
+ *  (ARCH-SUBSTRATE-013).
+ *  Compatibility: last written by v0.1.5. */
 export async function hydrateHeldAttachments(
   reader: SessionContentTextReader,
   sessionId: string,

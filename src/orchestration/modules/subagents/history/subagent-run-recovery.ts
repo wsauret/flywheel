@@ -31,8 +31,8 @@ export async function recoverStaleSubagentRuns(input: SessionHistoryRecoveryInpu
           if (entry.kind !== "message" || entry.displayOnly) continue
           if (entry.message.kind === "user") break
           if (entry.message.kind !== "toolResult" || entry.message.isError || entry.message.interrupted || entry.message.blocked || !calls.has(entry.message.toolUseId)) continue
-          // Remove after 2027-04-22: older successful handoffs can retain
-          // explicitly human queued cells instead of returning them.
+          // A crash between the recorded handoff and the end of its settlement
+          // can leave a person's queued messages unreturned.
           await returnUnreadHumanInput({ reader: input.projectionReader, writer: input.writer }, { sessionId: input.sessionId, name: latest.description }, cells)
           if (latest.status === "created") await input.writer.append(prepareSessionFactAppend(input.sessionId, buildSubagentCompleted({
             childRunId: latest.childRunId, status: "completed", isError: false, content: JSON.stringify(calls.get(entry.message.toolUseId)), durationMs: 0,

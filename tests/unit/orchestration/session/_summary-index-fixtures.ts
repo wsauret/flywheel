@@ -2,11 +2,13 @@ import * as fs from "node:fs"
 import * as os from "node:os"
 import * as path from "node:path"
 import { CorruptEventRowError, type AsyncEventReadSurface, type StoredFact } from "../../../../src/infra/substrate/store/event-store-types.js"
-import { acquireSessionSummaryIndex } from "../../../../src/orchestration/session/metadata/catalog/session-summary-index.js"
+import { acquireSessionSummaryIndex } from "../../../../src/orchestration/session/metadata/catalog/summary-index/session-summary-index.js"
 import type { GenerationMeasurement } from "../../../../src/orchestration/session/runtime-facts/provider-request-audit-types.js"
 import { sessionSummaryFact } from "../../../fixtures/session-summary-history.js"
 
 type HistoricalRow = StoredFact | CorruptEventRowError
+
+const aggregateOf = (fact: HistoricalRow): string => fact instanceof CorruptEventRowError ? fact.row.aggregateId : fact.aggregateId
 
 const directories: string[] = []
 
@@ -34,7 +36,9 @@ export function sourceFor(initialFacts: readonly HistoricalRow[], pageSize = 2) 
       const available = facts.filter((fact) =>
         fact.position > after
         && fact.position <= ceiling
-        && (query.types === undefined || query.types.includes(fact instanceof CorruptEventRowError ? fact.row.type : fact.type)))
+        && (query.types === undefined || query.types.includes(fact instanceof CorruptEventRowError ? fact.row.type : fact.type))
+        && (query.aggregateId === undefined || query.aggregateId === aggregateOf(fact))
+        && (query.aggregateIds === undefined || query.aggregateIds.includes(aggregateOf(fact))))
       const page = available.slice(0, pageSize)
       return {
         facts: page,

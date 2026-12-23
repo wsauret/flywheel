@@ -20,7 +20,12 @@ export function sessionActiveMs(status: Pick<StatusView, "accumulatedActiveMs" |
 
 /** The time a header shows for a session: the duration its row recorded
  *  once no runner holds it, which outlasts the runner's status, and its
- *  active time otherwise. */
-export function sessionHeaderElapsedMs(row: { readonly lifecycleState?: string; readonly durationMs?: number } | undefined, activeMs: number): number {
-  return row?.lifecycleState === "inactive" ? row.durationMs ?? activeMs : activeMs
+ *  active time otherwise. Only a recorded duration belongs to the row's
+ *  totals, so only it updates with them (PI-INTERACTION-237). */
+export function sessionHeaderTime(
+  row: { readonly lifecycleState?: string; readonly durationMs?: number; readonly totalsUpdating?: true | undefined } | undefined, activeMs: number,
+): { readonly elapsedMs: number; readonly elapsedUpdating: boolean } {
+  return row?.lifecycleState === "inactive" && row.durationMs !== undefined
+    ? { elapsedMs: row.durationMs, elapsedUpdating: row.totalsUpdating === true }
+    : { elapsedMs: activeMs, elapsedUpdating: false }
 }

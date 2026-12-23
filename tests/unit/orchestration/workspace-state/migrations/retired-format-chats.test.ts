@@ -18,7 +18,7 @@ import { deliverSessionInput } from "../../../../../src/orchestration/session/co
 import { QUEUED_BACKGROUND_NOTIFICATION_IN_FLIGHT_KIND } from "../../../../../src/orchestration/session/conversation/queued-background-notifications.js"
 import { createSessionManager } from "../../../../../src/orchestration/session/manager.js"
 import { sessionParentage } from "../../../../../src/orchestration/session/metadata/catalog/session-parentage.js"
-import { acquireSessionSummaryIndex } from "../../../../../src/orchestration/session/metadata/catalog/session-summary-index.js"
+import { acquireSessionSummaryIndex } from "../../../../../src/orchestration/session/metadata/catalog/summary-index/session-summary-index.js"
 import { eraseDeletedSessions, eraseDeletedSessionsStep, planDeletedSessionErase } from "../../../../../src/orchestration/session/persistence/storage/deleted-session-erase.js"
 import { RETIRED_FORMAT_PASS_ID, deleteRetiredFormatChats } from "../../../../../src/orchestration/workspace-state/migrations/retired-format-chats.js"
 import { prepareWorkspaceState } from "../../../../../src/orchestration/workspace-state/workspace-state.js"
@@ -393,7 +393,7 @@ describe("deleting chats in a retired format at open", () => {
 
     const summary = acquireSessionSummaryIndex(resolveSessionSummaryDbFile(p.root), reader, { shared: false })
     try {
-      const totals = (await summary.waitForTotals([p.kept.chat])).summaries.get(p.kept.chat)
+      const totals = (await summary.waitForTotals([p.kept.chat], "rebuilt")).summaries.get(p.kept.chat)
       expect(totals?.errors).toEqual({})
       expect(totals?.budget?.totalCost).toBe(2)
       expect(query(resolveSessionSummaryDbFile(p.root), (db) => db.query("select session_id from session_summary_usage").all())).toEqual([{ session_id: p.kept.nested }])

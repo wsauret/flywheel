@@ -60,8 +60,8 @@ const REMINDER_STAGES: ReadonlySet<unknown> = new Set<WorktreeReminderStage>(["n
 
 /** Reads one row strictly as version 2, or as version 1, which a build before
  *  the published reminder wrote with a boolean `reminded`: a worktree that it
- *  named can still be named once as published. Remove the version 1 read after
- *  2027-06-09. Answers undefined for any other shape. */
+ *  named can still be named once as published. Answers undefined for any other
+ *  shape. Compatibility: last written by v0.1.5. */
 function decodeWorktrees(payload: { readonly [key: string]: unknown }, conversationId: string): readonly CreatedWorktree[] | undefined {
   const { version, worktrees } = payload;
   if ((version !== 1 && version !== 2) || payload.conversationId !== conversationId || !Array.isArray(worktrees) || Object.keys(payload).length !== 3) return undefined;

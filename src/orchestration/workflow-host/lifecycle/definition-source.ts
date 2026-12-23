@@ -14,8 +14,8 @@ import type { WorkflowDefinitionResolution, WorkflowDefinitionResolver } from ".
 /** The definition an existing run executes. A run that a workflow file
  *  started rebuilds its definition from the record its launch committed: the
  *  inline briefs and contracts are in the record. A record that the current
- *  grammar does not decode, and any other run, refuses execution but keeps
- *  its history viewable. */
+ *  grammar does not decode, and a run without a record, refuses execution but
+ *  keeps its history viewable. */
 export function runDefinition(input: {
   readonly reader: AsyncEventReadSurface
   readonly sessionId: string
@@ -23,8 +23,7 @@ export function runDefinition(input: {
 }): WorkflowDefinitionResolver {
   return async (): Promise<WorkflowDefinitionResolution> => {
     const recorded = (await readRunDefinitionLineage(input.reader, input.sessionId)).definitions[`workflow:${input.workflowDefinitionId}`]
-    // Past named runs retain their history, not launch authority. Remove after 2027-04-30.
-    if (recorded?.provenance?.layer !== "session") return { ok: false, reason: `the ${input.workflowDefinitionId} workflow is retired and no longer runs; its history stays viewable` }
+    if (recorded?.provenance === undefined) return { ok: false, reason: `the run recorded no definition of workflow ${input.workflowDefinitionId}` }
     try {
       return { ok: true, workflow: recordedWorkflow(recorded.definition, recorded.provenance) }
     } catch (error) {

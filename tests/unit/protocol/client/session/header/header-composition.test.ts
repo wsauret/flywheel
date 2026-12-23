@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test"
 import { changeHeaderChoice, DEFAULT_HEADER } from "../../../../../../src/protocol/client/session/header/header-choice.js"
 import { composeHeader, countThatFit, headerChoiceSummary, headerRowWords, type HeaderRow } from "../../../../../../src/protocol/client/session/header/header-composition.js"
 import { headerStatistics, totalValueCopy } from "../../../../../../src/protocol/client/session/header/session-readings.js"
+import { sessionHeaderTime } from "../../../../../../src/protocol/client/work/session-time.js"
 import { defineProtocolModule, type HeaderViews } from "../../../../../../src/protocol/protocol-module.js"
 import type { BudgetView } from "../../../../../../src/protocol/session/budget-protocol-types.js"
 
@@ -11,7 +12,7 @@ const unused = { ...used, cost: 0, billedCost: 0, contextPercent: 0, contextProm
 function views(source: Partial<Parameters<typeof headerStatistics>[0]> = {}, fields: Partial<HeaderViews> = {}): Omit<HeaderViews, "hostCommand"> {
   return {
     surface: "terminal", directory: "/repo", branch: "main", read: () => undefined,
-    statistics: headerStatistics({ budget: used, elapsedMs: 189_000, compactionThreshold: 270_000, ...source }),
+    statistics: headerStatistics({ budget: used, elapsedMs: 189_000, elapsedUpdating: false, compactionThreshold: 270_000, ...source }),
     ...fields,
   }
 }
@@ -64,16 +65,16 @@ describe("header readings", () => {
   })
 
   test("a placeholder never shows an unknown cost as zero, and a remark stands in for the placeholder of its own reading", () => {
-    const loading = views({ row: { totalsLoading: true } })
-    expect(text(compose(DEFAULT_HEADER, loading, undefined, true).chosen)).toBe("… ctx · $… · totals loading · 3m 09s · 18 tok/s")
+    const loading = views({ budget: { totalsLoading: true } })
+    expect(text(compose(DEFAULT_HEADER, loading, undefined, true).chosen)).toBe("… ctx · totals loading · ~$… · 3m 09s · … tok/s")
     const unpriced = views({ budget: { ...unused, priceUnavailable: true }, elapsedMs: 0 })
     expect(text(compose(DEFAULT_HEADER, unpriced, undefined, true).chosen)).toBe("0% ctx · $… · price unavailable · 00s · … tok/s")
     expect(text(compose(["subscription-value", "money-spent"], unpriced, undefined, true).chosen)).toBe("~$… · price unavailable")
   })
 
-  test("the header marks loading totals once and keeps the time and the speed that it knows", () => {
-    const loading = views({ row: { totalsLoading: true } })
-    expect(text(compose(DEFAULT_HEADER, loading).chosen)).toBe("… ctx · totals loading · 3m 09s · 18 tok/s")
+  test("the header marks loading totals once and keeps the time that it knows", () => {
+    const loading = views({ budget: { totalsLoading: true } })
+    expect(text(compose(DEFAULT_HEADER, loading).chosen)).toBe("… ctx · totals loading · 3m 09s")
     for (const only of ["money-spent", "subscription-value"]) expect(text(compose([only], loading).chosen)).toBe("totals loading")
   })
 
@@ -83,6 +84,38 @@ describe("header readings", () => {
     expect(text(compose(["subscription-value", "money-spent"], incomplete).chosen)).toBe("~$32.57 · $5.65 · price unavailable")
     expect(text(compose(["money-spent"], incomplete).chosen)).toBe("$5.65 · price unavailable")
     expect(row(compose([], incomplete).others, "money-spent").words).toBe("$5.65, price unavailable")
+  })
+
+  test("recalculated totals keep their numbers and are marked once, on the first reading that shows one", () => {
+    const updating = views({ budget: { ...used, totalsUpdating: true } })
+    expect(text(compose(DEFAULT_HEADER, updating).chosen)).toBe("24% ctx · totals updating · $5.65 · ~$32.57 · 3m 09s · 18 tok/s")
+    const { others } = compose([], updating)
+    expect(["context", "money-spent", "time", "token-speed"].map((id) => row(others, id))).toMatchObject([
+      { words: "24%, totals updating", action: { kind: "context" } }, { words: "$5.65, totals updating" }, { words: "3m 09s" }, { words: "18 tok/s, totals updating" },
+    ])
+    expect(row(compose(["total-value"], updating).chosen, "total-value").action).toEqual({ kind: "total-value" })
+    const unpriced = views({ budget: { ...used, totalsUpdating: true, priceUnavailable: true } })
+    expect(text(compose(DEFAULT_HEADER, unpriced).chosen)).toBe("24% ctx · totals updating · $5.65 · ~$32.57 · price unavailable · 3m 09s · 18 tok/s")
+    expect(row(compose([], unpriced).others, "money-spent").words).toBe("$5.65, price unavailable, totals updating")
+    expect(text(compose(["context"], updating).chosen)).toBe("24% ctx · totals updating")
+    expect(text(compose(["money-spent", "context"], unpriced).chosen)).toBe("$5.65 · price unavailable · totals updating · 24% ctx")
+    const zero = views({ budget: { ...unused, totalsUpdating: true }, elapsedMs: 0 })
+    expect(text(compose(DEFAULT_HEADER, zero).chosen)).toBe("0% ctx · totals updating")
+    expect(text(compose(["money-spent", "subscription-value"], zero, undefined, true).chosen)).toBe("totals updating · ~$0.00")
+    expect(row(compose([], zero).others, "money-spent").words).toBe("nothing spent yet, totals updating")
+  })
+
+  test("the time carries the updating mark only when it is a recorded one, and the speed whenever its totals do", () => {
+    const shown = (choice: readonly string[], recorded: Parameters<typeof sessionHeaderTime>[0], budget: BudgetView = { ...used, totalsUpdating: true }) =>
+      text(compose(choice, views({ budget, ...sessionHeaderTime(recorded, 60_000) })).chosen)
+    const stopped = { lifecycleState: "inactive", durationMs: 189_000, totalsUpdating: true } as const
+    expect(shown(["time"], stopped)).toBe("3m 09s · totals updating")
+    expect(shown(["time"], { ...stopped, totalsUpdating: undefined })).toBe("3m 09s")
+    expect(shown(["time"], { ...stopped, lifecycleState: "active" })).toBe("1m 00s")
+    expect(shown(["time"], { lifecycleState: "inactive", totalsUpdating: true })).toBe("1m 00s")
+    expect(shown(["token-speed"], stopped)).toBe("18 tok/s · totals updating")
+    expect(shown(["token-speed"], stopped, used)).toBe("18 tok/s")
+    expect(shown(["time", "token-speed", "context"], stopped)).toBe("3m 09s · totals updating · 18 tok/s · 24% ctx")
   })
 
   test("total value adds both amounts, and marks the sum as an estimate only when part of it is subscription value", () => {
@@ -97,9 +130,9 @@ describe("header readings", () => {
 
   test("total value shares the remarks of the other costs, and opens nothing until its amounts are known", () => {
     const costs = ["money-spent", "subscription-value", "total-value"]
-    const loading = views({ row: { totalsLoading: true } })
+    const loading = views({ budget: { totalsLoading: true } })
     expect(text(compose(costs, loading).chosen)).toBe("totals loading")
-    expect(text(compose(["total-value", "money-spent"], loading, undefined, true).chosen)).toBe("$… · totals loading")
+    expect(text(compose(["total-value", "money-spent"], loading, undefined, true).chosen)).toBe("totals loading · $…")
     expect(row(compose(costs, loading).chosen, "total-value").action).toBeUndefined()
     const incomplete = views({ budget: { ...used, priceUnavailable: true } })
     expect(text(compose(costs, incomplete).chosen)).toBe("$5.65 · ~$32.57 · ~$38.22 · price unavailable")
@@ -126,6 +159,22 @@ describe("header readings", () => {
     const recorded = { totalsLoading: false, totalCost: 9.65, totalBilledCost: 0, priceUnavailable: false, contextPercent: 64, contextPromptTokens: 172_800 } as const
     expect(text(compose(DEFAULT_HEADER, views({ budget: undefined, row: recorded })).chosen)).toBe("64% ctx · ~$9.65 · 3m 09s")
     expect(text(compose(DEFAULT_HEADER, views({ row: recorded })).chosen)).toContain("$5.65")
+  })
+
+  test("the updating mark follows the totals whose numbers show", () => {
+    const recorded = { totalsLoading: false, totalCost: 9.65, totalBilledCost: 0, priceUnavailable: false, contextPercent: 64, contextPromptTokens: 172_800 } as const
+    const shown = (source: Parameters<typeof views>[0]) => text(compose(["subscription-value"], views(source)).chosen)
+    expect(shown({ row: { ...recorded, totalsUpdating: true } })).toBe("~$32.57")
+    expect(shown({ budget: { ...used, totalsUpdating: true }, row: recorded })).toBe("~$32.57 · totals updating")
+    expect(shown({ budget: undefined, row: { ...recorded, totalsUpdating: true } })).toBe("~$9.65 · totals updating")
+    expect(shown({ budget: { ...used, totalsUpdating: true }, row: { totalsLoading: true } })).toBe("~$32.57 · totals updating")
+  })
+
+  test("known totals stay while the other source of them loads", () => {
+    const recorded = { totalsLoading: false, totalCost: 9.65, totalBilledCost: 0, priceUnavailable: false, contextPercent: 64, contextPromptTokens: 172_800 } as const
+    expect(text(compose(DEFAULT_HEADER, views({ row: { totalsLoading: true } })).chosen)).toBe("24% ctx · $5.65 · ~$32.57 · 3m 09s · 18 tok/s")
+    expect(text(compose(DEFAULT_HEADER, views({ budget: { totalsLoading: true }, row: recorded })).chosen)).toBe("64% ctx · ~$9.65 · 3m 09s")
+    expect(text(compose(DEFAULT_HEADER, views({ budget: undefined, row: { totalsLoading: true } })).chosen)).toBe("… ctx · totals loading · 3m 09s")
   })
 
   test("context measures against the published trigger, reads as a size with compaction off, and waits for the threshold", () => {

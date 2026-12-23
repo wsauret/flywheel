@@ -6,7 +6,7 @@ import { accountServeRecordPath, accountServeSocketPath, accountServeTokenPath, 
 import { asAsyncEventReadSurface } from "../../../src/infra/substrate/store/event-store-types.js"
 import { openReadonlyEventReader } from "../../../src/infra/substrate/store/sqlite-event-store.js"
 import { createSocketRuntimeClient } from "../../../src/orchestration/app-service/account/connections/socket-runtime-client.js"
-import { acquireSessionSummaryIndex } from "../../../src/orchestration/session/metadata/catalog/session-summary-index.js"
+import { acquireSessionSummaryIndex } from "../../../src/orchestration/session/metadata/catalog/summary-index/session-summary-index.js"
 import { encodeAccountAttach } from "../../../src/protocol/runtime/account-attach.js"
 import {
   LARGE_SESSION_SUMMARY_HISTORY,

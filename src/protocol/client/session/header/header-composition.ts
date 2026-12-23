@@ -70,15 +70,17 @@ export function composeHeader(selection: HeaderSelection & { readonly views: Omi
   const select = ({ id, label, select: read }: HeaderReading) => ({ id, label, ...read(views) })
   const values = chosen.map(select)
   return {
-    chosen: values.map(({ remark, placeholder, ...row }, index): HeaderRow => {
-      if (remark !== undefined && values.findLastIndex((value) => value.remark === remark) === index) {
-        return { ...row, parts: [...row.parts, { text: row.parts.length === 0 ? remark : `· ${remark}` }] }
-      }
+    chosen: values.map(({ remarks = [], state, placeholder, ...row }, index): HeaderRow => {
+      const stated = [
+        ...remarks.filter((remark) => values.findLastIndex((value) => value.remarks?.includes(remark)) === index),
+        ...(state !== undefined && values.findIndex((value) => value.state === state) === index ? [state] : []),
+      ].join(" · ")
+      if (stated !== "") return { ...row, parts: [...row.parts, { text: row.parts.length === 0 ? stated : `· ${stated}` }] }
       if (!selection.editing || row.parts.length > 0 || placeholder === undefined) return row
       return { ...row, parts: [{ text: placeholder, tone: "muted" }] }
     }),
     others: others.map((reading): HeaderRow => {
-      const { remark: _remark, placeholder: _placeholder, ...row } = select(reading)
+      const { remarks: _remarks, state: _state, placeholder: _placeholder, ...row } = select(reading)
       return row
     }),
   }

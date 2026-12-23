@@ -99,6 +99,9 @@ export function StatusSheet(props: { readonly docked?: boolean; readonly onClose
     ].filter((part) => part !== undefined).join(" · ")
   }
   const sessionFactsBusy = () => scopedBudget()?.totalsLoading === true
+  // The mark stands beside each row's name, where it comes and goes without
+  // wrapping the numbers onto another line and moving the rows below.
+  const updating = () => { const budget = scopedBudget(); return budget?.totalsLoading === false && budget.totalsUpdating === true }
   const roleFacts = () => {
     const roles = assignments()
     if (!roles) return undefined
@@ -111,16 +114,16 @@ export function StatusSheet(props: { readonly docked?: boolean; readonly onClose
         <div class="sheet-section">This chat</div>
         <Show when={state().sessionId} fallback={<SheetRow label="No chat selected" />}>
           {(sessionId) => (
-            <StatusRow label="Session" detail={sessionFacts()} value={sessionId().slice(0, 8)} detailBusy={sessionFactsBusy()} copy={sessionId()} />
+            <StatusRow label="Session" mark={updating() ? "totals updating" : undefined} detail={sessionFacts()} value={sessionId().slice(0, 8)} detailBusy={sessionFactsBusy()} copy={sessionId()} />
           )}
         </Show>
         <Show when={state().settings?.seatModel}>{(model) => <StatusRow label="Model" value={model()} onClick={() => client.openSheet("model")} />}</Show>
         <Show when={roleFacts()}>{(roles) => <StatusRow label="Roles" detail={roles()} onClick={() => client.openSheet("models")} />}</Show>
         <Show when={scopedBudget()}>
-          {(budget) => <StatusRow label="Context" value={contextReading(budget())} valueBusy={budget().totalsLoading} />}
+          {(budget) => <StatusRow label="Context" mark={updating() ? "updating" : undefined} value={contextReading(budget())} valueBusy={budget().totalsLoading} />}
         </Show>
         <Show when={spend()}>
-          {(reading) => <StatusRow label="Spend" value={reading().value} detail={reading().detail} valueBusy={reading().busy} />}
+          {(reading) => <StatusRow label="Spend" mark={updating() ? "updating" : undefined} value={reading().value} detail={reading().detail} valueBusy={reading().busy} />}
         </Show>
         <Show when={state().executionCwd}>{(cwd) => <StatusRow label="Working directory" detail={cwd()} />}</Show>
 
@@ -171,7 +174,7 @@ type StatusRowProps = Omit<ComponentProps<typeof SheetRow>, "label" | "value" | 
 function StatusRow(props: StatusRowProps) {
   const client = useClient()
   const [reading, row] = splitProps(props, ["value", "detail", "detailClass", "copy", "onClick"])
-  const text = () => reading.copy ?? [reading.value, reading.detail].filter(Boolean).join(" · ")
+  const text = () => reading.copy ?? [reading.value, reading.detail, row.mark].filter(Boolean).join(" · ")
   const copy = async () => {
     const write = client.host.capabilities.writeClipboardText
     if (!write) return client.report("warning", "Clipboard access is not available.")

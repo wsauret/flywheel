@@ -3,6 +3,7 @@ import type { RuntimeSessionCursorIdentity, RuntimeSessionViewsResult, RuntimeUi
 export type BudgetView =
   | {
     readonly totalsLoading: true
+    readonly totalsUpdating?: never
     readonly tokens?: never
     readonly cost?: never
     readonly billedCost?: never
@@ -14,6 +15,10 @@ export type BudgetView =
   }
   | {
     readonly totalsLoading: false
+    /** Present while these are the session's last known totals and the runtime
+     *  recalculates them (PI-INTERACTION-237). A runtime older than this field
+     *  never sends it. */
+    readonly totalsUpdating?: true
     readonly tokens: number
     readonly cost: number
     /** Metered (API-key) portion of `cost`; the remainder is

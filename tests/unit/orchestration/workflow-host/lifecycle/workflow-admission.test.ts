@@ -245,18 +245,17 @@ describe("the definition of a run that already launched", () => {
       store.close()
     }
   }
-  const definition = (layer: "project" | "session") => loadedWorkflow({
+  const definition = loadedWorkflow({
     id: "audit", name: "Audit", phases: [{ phase: "scope", name: "Scope", brief: "State the scope.", writes: [] }],
-    provenance: { layer, filePath: "audit.workflow.yaml", id: "audit" },
+    provenance: { layer: "session", filePath: "audit.workflow.yaml", id: "audit" },
   })
 
-  test("comes from the record of a workflow file, and a run of a named workflow only stays viewable", async () => {
-    expect(await resolved(definition("session"))).toMatchObject({ ok: true, workflow: { id: "audit" } })
-    expect(await resolved(definition("project"))).toEqual({ ok: false, reason: "the audit workflow is retired and no longer runs; its history stays viewable" })
+  test("comes from the record of a workflow file", async () => {
+    expect(await resolved(definition)).toMatchObject({ ok: true, workflow: { id: "audit" } })
   })
 
   test("refuses to resume when the recorded definition does not resolve", async () => {
-    const result = await resolved(definition("session"), (fact) => fact.type === "definition.loaded" && fact.payload.kind === "workflow"
+    const result = await resolved(definition, (fact) => fact.type === "definition.loaded" && fact.payload.kind === "workflow"
       ? { ...fact, payload: { ...fact.payload, definition: { ...fact.payload.definition, phases: [{ phase: "scope", runs: "missing" }] } } }
       : fact)
     expect(result).toEqual({ ok: false, reason: expect.stringMatching(/^the recorded definition of workflow audit cannot be read: /u) })

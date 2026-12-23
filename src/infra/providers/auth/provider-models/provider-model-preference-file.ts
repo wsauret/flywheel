@@ -6,7 +6,7 @@ const VERSION = 5;
 const CURRENT = `model-preferences-v${VERSION}.json`;
 const MAX_BYTES = 1024 * 1024;
 
-// Earlier builds still own the unversioned file. Remove that import after 2027-12-13.
+// Earlier builds still own the unversioned file. Compatibility: last written by v0.1.6.
 export const PROVIDER_MODEL_PREFERENCE_FILES = [CURRENT, "model-preferences.json"] as const;
 
 /** An admission refusal with a safe local remedy. The bytes never enter the error. */

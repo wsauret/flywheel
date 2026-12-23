@@ -1,6 +1,6 @@
 import type { RuntimeQueryResult, SessionRow } from "../../../../protocol/runtime/app-service-types.js"
 import { sessionDetailCursor, type RuntimeSessionDetailView } from "../../../../protocol/session/session-detail-protocol-types.js"
-import type { RuntimeUiPatch } from "../../../../protocol/runtime/runtime-ui-protocol-types.js"
+import type { RuntimeUiPatchInput } from "../../../../protocol/runtime/runtime-ui-protocol-types.js"
 import { isInterruptible } from "../../../../protocol/client/work/session-controls.js"
 import type { StatusView } from "../../../../protocol/session/status-protocol-types.js"
 import { errorMessage } from "../../../../infra/diagnostics/error-message.js"
@@ -35,13 +35,9 @@ type DetailHold = "shown" | "read"
 
 const HOLD_BITS = { shown: 1, read: 2 } as const satisfies { readonly [hold in DetailHold]: number }
 
-/** Where the one wait for the totals of a row that shows them loading
- *  stands: it runs, or it settled and the row still loaded after it. */
-type TotalsWait = "waiting" | "waited"
-
-/** Why a held session is read only at the backoff: its read failed, or its
- *  row kept its totals loading after the wait for them settled. */
-type RetryCause = "read_failed" | "totals_loading"
+/** Whether a row still waits for exact totals: it shows them loading, or it
+ *  shows the last known ones while they are recalculated (PI-INTERACTION-237). */
+const awaitsTotals = (row: SessionRow | null): boolean => row !== null && (row.totalsLoading || row.totalsUpdating === true)
 
 /** Says when a session's admitted actions, read once from its detail, are
  *  stale. The status stream draws the line: a session that stops being
@@ -89,12 +85,12 @@ export interface SessionDetailPublisher {
   drop(holder: DetailHolder): void
   /** The metadata of `sessionIds` changed: each one held is read again. */
   refresh(sessionIds: Iterable<string>): void
-  /** An executor patch. What a held session admits changes when what an
-   *  Interrupt can cut changes, its notices change with its provider
-   *  connection, a workflow's row carries its progress, and a row read while
-   *  its totals loaded lacks them, so an edge of any of these reads it
-   *  again. */
-  apply(patch: RuntimeUiPatch): void
+  /** A patch of the executor, or the budget that the account computed. What a
+   *  held session admits changes when what an Interrupt can cut changes, its
+   *  notices change with its provider connection, a workflow's row carries its
+   *  progress, and a row read before its exact totals lacks them, so an edge of
+   *  any of these reads it again. */
+  apply(patch: RuntimeUiPatchInput): void
   /** The session was deleted: its holders receive the null row. */
   remove(sessionId: string): void
   /** A new executor generation: every held session is read again. */
@@ -116,6 +112,9 @@ export function createSessionDetailPublisher(deps: {
   state: Pick<ProjectStateClient, "onStored">
   bus: RuntimeUiBus
   read: (sessionId: string) => Promise<RuntimeQueryResult<{ type: "sessionDetail"; sessionId: string }>>
+  /** The view with the exact totals that the account knows now, which can be
+   *  newer than the read. */
+  withTotals: (view: RuntimeSessionDetailView) => RuntimeSessionDetailView
   own: (work: Promise<void>) => void
   closing: () => boolean
   /** Each row read for a held session; null when the session is gone. */
@@ -126,9 +125,6 @@ export function createSessionDetailPublisher(deps: {
   /** The wait before held reads that failed are tried again, after
    *  `failures` failed reads in a row. */
   retryDelayMs?: (failures: number) => number
-  /** Settles once the session's totals are ready, such as after the summary
-   *  index rebuilds, so a row read while they load is read again then. */
-  totalsReady?: (sessionId: string) => Promise<void>
 }): SessionDetailPublisher {
   // Each holder of a held session, with the bits of the holds it has.
   const holders = new Map<string, Map<DetailHolder, number>>()
@@ -160,14 +156,13 @@ export function createSessionDetailPublisher(deps: {
   // `flywheel events search` reads the fact at the logged position.
   const unreadableResultVersions = new Set<string>()
   const pending = new Set<string>()
-  // Held sessions whose last read failed or kept its totals loading. Only
-  // the retry timer reads them again, so a read that keeps failing, such as
-  // a history read past its deadline under load, runs at the backoff and
-  // never at the fact rate.
-  const retrying = new Map<string, RetryCause>()
-  // Held sessions whose last read row showed its totals loading, with the
-  // one wait for their totals that this loading episode allows.
-  const loadingTotals = new Map<string, TotalsWait>()
+  // Held sessions whose last read failed. Only the retry timer reads them
+  // again, so a read that keeps failing, such as a history read past its
+  // deadline under load, runs at the backoff and never at the fact rate.
+  const retrying = new Set<string>()
+  // Held sessions whose last read row lacked exact totals. The budget that
+  // states them reads the row again.
+  const lackingTotals = new Set<string>()
   const retryDelayMs = deps.retryDelayMs ?? restartBackoffMs
   const owners = installedSessionAdmission()
   let queued = false
@@ -206,56 +201,33 @@ export function createSessionDetailPublisher(deps: {
     published.delete(sessionId)
     launches.delete(sessionId)
     pending.delete(sessionId)
-    loadingTotals.delete(sessionId)
+    lackingTotals.delete(sessionId)
     if (retrying.delete(sessionId) && retrying.size === 0) failures = 0
     deps.onReleased?.(sessionId)
     releaseUnheldAuth(sessionId)
   }
 
-  function accept(sessionId: string, view: RuntimeSessionDetailView | null): void {
+  /** Takes one read and answers the view as its holders receive it. */
+  function accept(sessionId: string, read: RuntimeSessionDetailView | null): RuntimeSessionDetailView | null {
+    const view = read && deps.withTotals(read)
+    if (!holders.has(sessionId)) return view
     const row = view?.row ?? null
     launches.set(sessionId, row?.parentSessionId !== undefined && row.parentToolUseId !== undefined ? launchKey(row.parentSessionId, row.parentToolUseId) : null)
-    if (row?.totalsLoading && loadingTotals.get(sessionId) === "waited") {
-      retry(sessionId, "totals_loading")
-    } else {
-      if (retrying.delete(sessionId) && retrying.size === 0) recovered()
-      if (row?.totalsLoading) awaitTotals(sessionId)
-      else loadingTotals.delete(sessionId)
-    }
+    if (retrying.delete(sessionId) && retrying.size === 0) recovered()
+    if (awaitsTotals(row)) lackingTotals.add(sessionId)
+    else lackingTotals.delete(sessionId)
     deps.onRead?.(sessionId, row)
     const key = detailKey(row)
     const prior = published.get(sessionId)
     published.set(sessionId, key)
     if (prior !== undefined && prior !== key) deps.bus.publish({ cursor: sessionDetailCursor(sessionId), payload: { kind: "session_detail.changed", row } })
-  }
-
-  /** Totals are an input of the row that no fact announces. A row read
-   *  while they load is read again once the summary index is ready, which
-   *  serves a session the history reads, and again when the executor
-   *  reports them, which serves a session it holds (`apply`). A loading
-   *  episode waits once. A row that still loads after that wait, such as
-   *  one whose budget summary failed, goes to the backoff of a failed read,
-   *  so it is read again at that rate and never in a loop. A wait that
-   *  fails leaves the row loading until another change reads it; the
-   *  summary reader records why. */
-  function awaitTotals(sessionId: string): void {
-    if (loadingTotals.has(sessionId)) return
-    loadingTotals.set(sessionId, "waiting")
-    if (!deps.totalsReady) return
-    const settle = () => {
-      if (loadingTotals.get(sessionId) !== "waiting") return
-      loadingTotals.set(sessionId, "waited")
-      refresh([sessionId])
-    }
-    deps.own(deps.totalsReady(sessionId).then(settle, () => {}))
+    return view
   }
 
   /** A row whose read failed waits for its backoff, because another read
-   *  would fail the same way. A row whose totals stay loading still reads
-   *  on a real change, such as a rename or a turn end, because only its
-   *  totals are late. */
+   *  would fail the same way. */
   function refresh(sessionIds: Iterable<string>): void {
-    for (const id of sessionIds) if (holders.has(id) && retrying.get(id) !== "read_failed") pending.add(id)
+    for (const id of sessionIds) if (holders.has(id) && !retrying.has(id)) pending.add(id)
     pump()
   }
 
@@ -284,24 +256,23 @@ export function createSessionDetailPublisher(deps: {
     try {
       result = await deps.read(sessionId)
     } catch (error) {
-      if (!deps.closing() && holders.has(sessionId)) retry(sessionId, "read_failed", error)
+      if (!deps.closing() && holders.has(sessionId)) retry(sessionId, error)
       return
     }
-    if (!deps.closing() && holders.has(sessionId)) accept(sessionId, result.view)
+    if (!deps.closing()) accept(sessionId, result.view)
   }
 
-  /** Keeps the change of a session whose read failed, or whose row kept its
-   *  totals loading after they were ready, and reads it again after the
-   *  backoff even when nothing else changes. One record covers a run of
-   *  failures; the read that recovers reports how many failed. */
-  function retry(sessionId: string, cause: RetryCause, error?: unknown): void {
-    retrying.set(sessionId, cause)
+  /** Keeps the change of a session whose read failed, and reads it again
+   *  after the backoff even when nothing else changes. One record covers a run
+   *  of failures; the read that recovers reports how many failed. */
+  function retry(sessionId: string, error: unknown): void {
+    retrying.add(sessionId)
     failures += 1
-    if (failures === 1) log.warn("a held session's detail read failed; it is read again after a backoff", { sessionId, cause, ...(error === undefined ? {} : { error: errorMessage(error) }) })
+    if (failures === 1) log.warn("a held session's detail read failed; it is read again after a backoff", { sessionId, error: errorMessage(error) })
     if (retryTimer !== undefined) return
     retryTimer = setTimeout(() => {
       retryTimer = undefined
-      for (const id of retrying.keys()) pending.add(id)
+      for (const id of retrying) pending.add(id)
       pump()
     }, retryDelayMs(failures))
     retryTimer.unref?.()
@@ -373,10 +344,10 @@ export function createSessionDetailPublisher(deps: {
     snapshot(holder, sessionIds, ready) {
       for (const sessionId of sessionIds) take(holder, sessionId, "read")
       return ready().then(() => serialize(async () => {
-        const views = await Promise.all(sessionIds.map(async (sessionId) => ({ sessionId, view: (await deps.read(sessionId)).view })))
+        const reads = await Promise.all(sessionIds.map(async (sessionId) => ({ sessionId, view: (await deps.read(sessionId)).view })))
         // A patch for a newer row is published before the position this
         // snapshot answers: the earlier holders apply it, this one drops it.
-        for (const { sessionId, view } of views) if (holders.has(sessionId)) accept(sessionId, view)
+        const views = reads.map(({ sessionId, view }) => ({ sessionId, view: accept(sessionId, view) }))
         return { views, snapshotPosition: deps.bus.snapshotPosition(runtimeReadAnchor("sessionDetailSnapshot")) }
       }))
     },
@@ -402,20 +373,13 @@ export function createSessionDetailPublisher(deps: {
         return
       } else if (payload.kind === "budget.updated") {
         // Later totals reach clients through the budget domain; only the
-        // first totals of a row that shows them loading read it. They are
-        // the input that a row at the backoff for its totals lacks, so they
-        // read it before the backoff ends.
-        if (payload.budget.totalsLoading || !loadingTotals.has(cursor.sessionId)) return
-        if (retrying.get(cursor.sessionId) === "totals_loading") {
-          pending.add(cursor.sessionId)
-          pump()
-          return
-        }
+        // first exact totals of a row that lacks them read it.
+        if (payload.budget.totalsLoading || payload.budget.totalsUpdating || !lackingTotals.has(cursor.sessionId)) return
       } else return
       refresh([cursor.sessionId])
     },
     remove(sessionId) {
-      deps.own(serialize(async () => { if (holders.has(sessionId)) accept(sessionId, null) }))
+      deps.own(serialize(async () => { accept(sessionId, null) }))
     },
     reset() {
       // A new generation reports every status again, and every held
@@ -456,7 +420,7 @@ function detailKey(row: SessionRow | null): string {
     childSessionIds: row.childSessionIds, degraded: row.degraded,
     unavailableFields: row.unavailableFields, activity: row.activity,
     inputMode: row.inputMode, admittedActions: row.admittedActions,
-    totalsLoading: row.totalsLoading, totalTokens: row.totalTokens, totalCost: row.totalCost,
+    totalsLoading: row.totalsLoading, totalsUpdating: row.totalsUpdating, totalTokens: row.totalTokens, totalCost: row.totalCost,
     totalBilledCost: row.totalBilledCost, priceUnavailable: row.priceUnavailable,
     contextPercent: row.contextPercent, contextPromptTokens: row.contextPromptTokens, compactionTriggerTokens: row.compactionTriggerTokens, durationMs: row.durationMs,
   })

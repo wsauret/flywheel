@@ -23,7 +23,6 @@ const PendingExperimentResultSchema = Schema.Struct({
   durationMs: Schema.Number,
   measuredTree: Schema.String,
   resultTree: Schema.String,
-  // Holds written before 2026-12-04 omit proxy; they decode unchanged. Remove this note after 2027-06-04.
   proxy: Schema.optionalKey(Schema.Struct({ identity: Schema.String, value: Schema.Finite })),
 })
 type PendingExperimentResult = typeof PendingExperimentResultSchema.Type

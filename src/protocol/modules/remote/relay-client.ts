@@ -57,8 +57,8 @@ export interface RelayClientOptions {
    *  kept across a page reload, from the id a release before 2026-11-25 gave
    *  the project to its current id. The client calls it once per conversion,
    *  before it stores the new selection; the old state can be absent. A
-   *  failure leaves that state behind, and the conversion goes on. Remove
-   *  after 2027-05-25, with `resolveLegacyPlacement`. */
+   *  failure leaves that state behind, and the conversion goes on. Goes with
+   *  `resolveLegacyPlacement`. Compatibility: last written by v0.1.4. */
   readonly moveSelectionState?: (from: RemoteSelection, to: RemoteSelection) => Promise<void>
 }
 
@@ -207,8 +207,8 @@ export async function createRelayClient(store: DeviceStore, { moveSelectionState
     })
   }
 
-  // Remove after 2027-05-25, with `resolveLegacyPlacement`: what each
-  // machine answered for an earlier id, and the question asked now.
+  // What each machine answered for an earlier id, and the question asked now.
+  // Goes with `resolveLegacyPlacement`. Compatibility: last written by v0.1.4.
   const earlierIds = new Map<string, string | undefined>()
   let asking: EarlierIdQuestion | undefined
 

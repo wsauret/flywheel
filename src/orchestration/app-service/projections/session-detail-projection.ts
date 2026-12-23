@@ -27,7 +27,7 @@ import type {
   TranscriptFindRequest,
   TranscriptFindResult,
 } from "../../../protocol/transcript/transcript-protocol-types.js"
-import type { SessionSummaryIndex } from "../../session/metadata/catalog/session-summary-index.js"
+import type { SessionSummaryIndex } from "../../session/metadata/catalog/summary-index/session-summary-index.js"
 import { durableCatalogRowFromSession, parentIdentity, projectSessionCatalogRow, replaceCatalogTotals, type SessionActionEvidence } from "../../session/control/session-catalog-row.js"
 import { readChildSessionRunEvidence, workflowMemberActive } from "../../session/control/child-session-run-evidence.js"
 import { readChatTurnEnd } from "../../session/control/chat-session-run-evidence.js"
@@ -301,7 +301,7 @@ async function projectDurableHistorySessionView(sessionId: string, session: Sess
   const { source } = deps
   const runtimeSummary = source.kind === "live" ? source.summaries.view(sessionId) : undefined
   const indexed = source.kind === "background" ? await source.summaryIndex.readImmediate([sessionId]) : undefined
-  const summary = indexed?.status === "ready" ? indexed.summaries.get(sessionId) : undefined
+  const summary = indexed?.summaries.get(sessionId)
   if (indexed?.status === "ready" && !summary) throw new Error(`Session summary index omitted requested session ${sessionId}`)
   const runtimeReady = runtimeSummary?.totalsLoading === false ? runtimeSummary : undefined
   const runtimeReadyRow = runtimeReady?.row
@@ -310,7 +310,8 @@ async function projectDurableHistorySessionView(sessionId: string, session: Sess
   const diffStats = runtimeReadyRow?.diffStats ?? summary?.diffStats
   const speed = runtimeReady?.averageGenerationTokensPerSecond ?? summary?.averageGenerationTokensPerSecond
   const accumulatedActiveMs = duration?.accumulatedActiveMs ?? 0
-  const totalsLoading = runtimeSummary?.totalsLoading === true || indexed?.status === "loading"
+  const totalsLoading = runtimeSummary?.totalsLoading === true || (indexed?.status === "loading" && !summary)
+  const updating = runtimeReadyRow?.totalsUpdating ?? summary?.updating ? { totalsUpdating: true as const } : {}
   // A generation error withholds only the speed, so it leaves the budget standing.
   const budgetFailed = summary?.errors.budget !== undefined || summary?.errors.descendants !== undefined
   let budgetView: RuntimeSessionDetailView["budget"] = null
@@ -318,7 +319,7 @@ async function projectDurableHistorySessionView(sessionId: string, session: Sess
     budgetView = budgetViewFromRuntimeSummary({ totalsLoading: true })
   } else if (!budgetFailed) {
     if (!budget) throw new Error(`Session summary index omitted budget for ${sessionId}`)
-    budgetView = budgetViewFromRuntimeSummary({ totalsLoading: false, row: budget, ...(speed === undefined ? {} : { averageGenerationTokensPerSecond: speed }) })
+    budgetView = budgetViewFromRuntimeSummary({ totalsLoading: false, row: { ...budget, ...updating }, ...(speed === undefined ? {} : { averageGenerationTokensPerSecond: speed }) })
   }
   const startedAt = session.createdAt ? new Date(session.createdAt).getTime() : Date.now()
   const catalogMetadata = durableCatalogRowFromSession(sessionId, session, executionCwd)
@@ -326,6 +327,7 @@ async function projectDurableHistorySessionView(sessionId: string, session: Sess
     ? catalogMetadata
     : {
       ...catalogMetadata,
+      ...updating,
       totalTokens: budget.totalTokens,
       totalCost: budget.totalCost,
       totalBilledCost: budget.totalBilledCost,

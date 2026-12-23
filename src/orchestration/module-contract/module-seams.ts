@@ -399,14 +399,7 @@ export interface SessionHistoryRecoveryInput extends SessionStorePorts {
 export interface ModuleSessionHistory {
   createToolSummaryReader?(reader: AsyncEventStateReadSurface, sessionId: string): SessionToolSummaryReader
   recover?(input: SessionHistoryRecoveryInput): Promise<void>
-  /** The request framing of a hidden entry that an earlier build of the module wrote into the conversation without
-   *  its current label. The conversation reader applies it to the messages that it returns, never to the stored bytes. */
-  readonly framing?: ModuleHistoricalFraming
 }
-
-/** `content` is the text of a system-origin user entry that is unlabeled or labeled `claude`, and `next` the message
- *  after it in the reconstructed history. Undefined keeps the entry's label. */
-export type ModuleHistoricalFraming = (content: string, next: ConversationMessage | undefined) => NonNullable<Extract<ConversationMessage, { kind: "user" }>["framing"]> | undefined
 
 export type ModuleSessionFact = {
   readonly type: string

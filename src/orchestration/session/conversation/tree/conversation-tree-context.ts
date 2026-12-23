@@ -2,9 +2,6 @@ import { runToCompletion } from "../../../../infra/process/task-scheduling.js";
 import { type ContentBlock, type ConversationMessage, trailingAlternatingMessage, conversationRole } from "../../../../infra/providers/llm/conversation/conversation-message.js";
 import type { CompactionEntry, MessageEntry, ConversationEntry } from "../conversation-entry-types.js";
 import type { DegradedTranscriptRecord } from "../indexes/degraded-records.js";
-import { parseRuntimeReminder } from "../../../../infra/providers/llm/runtime-reminder-format.js";
-import { installedModules } from "../../../module-contract/module-catalog.js";
-import type { ModuleHistoricalFraming } from "../../../module-contract/module-seams.js";
 
 // Cooperative history work in this file yields once per branch entry or
 // provider message, because branch length is the dimension that grows without
@@ -36,7 +33,7 @@ export function persistedToConversationMessage(message: PersistedMessage): Conve
         ...(message.submissionIds?.length ? { submissionIds: message.submissionIds } : {}),
         ...(message.replyRequired === true ? { replyRequired: true } : {}),
         ...(message.runtimeNotice === true ? { runtimeNotice: true } : {}),
-        ...(message.framing ? { framing: message.framing === "conversation-tier" ? conversationTierFraming(message.content) : message.framing } : {}),
+        ...(message.framing ? { framing: message.framing } : {}),
       };
     case "assistant":
       return {
@@ -66,47 +63,6 @@ export function persistedToConversationMessage(message: PersistedMessage): Conve
     case "system":
       return { kind: "system", content: message.content, ...("contentRepair" in message ? { contentRepair: message.contentRepair } : {}) };
   }
-}
-
-/** The framing of an entry that a build before 2026-10-27 labeled `conversation-tier`: a hosted agent's system tier,
- *  which the shared host wrapped as a system reminder, or else its tool notice. Remove after 2027-04-27. */
-function conversationTierFraming(content: Extract<PersistedMessage, { kind: "user" }>["content"]): "agent-host" | "tool-notice" {
-  return typeof content === "string" && content.startsWith("<system-reminder>\n") ? "agent-host" : "tool-notice";
-}
-
-/**
- * Labels the request framing of hidden entries that earlier builds wrote without it or with a label they no longer
- * carry, in the messages that the reader returns; the stored bytes keep their shape. Recognized Claude reminders read as
- * `claude` and `reminder` here (`historicalReminderFraming`), and each installed module labels the entries that it wrote
- * (`ModuleHistoricalFraming`): builds before 2026-10-26 wrote them without a label, and builds before 2026-10-27 wrote
- * the shared engine host's text as `claude`. So a request that the host does not serve and a fork leave them out.
- * Remove this conversion after 2027-04-27.
- * @yields {void} A boundary between two messages, where the runner can give the task queue a turn.
- */
-function* labelHistoricalFraming(messages: ConversationMessage[]): Generator<void, ConversationMessage[]> {
-  let modules: readonly ModuleHistoricalFraming[] | undefined;
-  for (const [index, message] of messages.entries()) {
-    yield;
-    if (message.kind !== "user" || message.origin !== "system" || (message.framing !== undefined && message.framing !== "claude") || typeof message.content !== "string") continue;
-    let framing: ReturnType<ModuleHistoricalFraming> = historicalReminderFraming(message, message.content);
-    modules ??= installedModules().flatMap((module) => module.sessionHistory?.framing ?? []);
-    for (const read of modules) framing ??= read(message.content, messages[index + 1]);
-    framing ??= message.framing;
-    if (framing !== message.framing) messages[index] = { ...message, ...(framing ? { framing } : {}) };
-  }
-  return messages;
-}
-
-/** The framing of a Claude reminder that an earlier build wrote: `claude` for the model reminder, and `reminder` for
- *  an environment or date reminder, which builds before 2026-11-01 wrote with no label. Only an entry that the
- *  runtime wrote with no other label can be such a reminder: a background notification (`replyRequired`), a runtime
- *  notice, or another session's message is input whatever its bytes. Remove the `reminder` conversion after
- *  2027-05-01. */
-function historicalReminderFraming(message: Extract<ConversationMessage, { kind: "user" }>, content: string): "claude" | "reminder" | undefined {
-  const kind = parseRuntimeReminder(content)?.kind;
-  if (kind === "model") return "claude";
-  if (kind === undefined || message.framing !== undefined || message.producer !== undefined || message.runtimeNotice === true || message.replyRequired === true) return undefined;
-  return "reminder";
 }
 
 export interface SessionContext {
@@ -212,10 +168,6 @@ export interface BuildSessionContextOptions {
  * (ARCH-SUBSTRATE-048).
  * @yields {void} A boundary between two entries or messages, where the runner can give the task queue a turn. */
 export function* reconstructRawSessionMessages(branch: readonly (ConversationEntry | DegradedTranscriptRecord)[]): Generator<void, ConversationMessage[]> {
-  return yield* labelHistoricalFraming(yield* assembleRawSessionMessages(branch));
-}
-
-function* assembleRawSessionMessages(branch: readonly (ConversationEntry | DegradedTranscriptRecord)[]): Generator<void, ConversationMessage[]> {
   const compaction = yield* findLatestCompaction(branch);
   const messages: ConversationMessage[] = [];
 

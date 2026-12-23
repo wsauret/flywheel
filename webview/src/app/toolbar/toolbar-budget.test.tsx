@@ -25,6 +25,8 @@ const ready = {
   cost: 1.25, billedCost: 0.5, priceUnavailable: false, contextPercent: 25, compactionThreshold: 100_000,
 }
 
+const stopped = fixture.stoppedSession(65_000)
+
 test("the header shows the chosen readings in order, and each keeps its control through live totals", async () => {
   const mounted = fixture.mountToolbarBudget()
   try {
@@ -42,6 +44,13 @@ test("the header shows the chosen readings in order, and each keeps its control 
     assert.deepEqual(mounted.texts(), ["4%", "$0.75", "~$0.50", "3m 09s", "25 tok/s"])
     assert.deepEqual(mounted.readings(), before)
     assert.equal(mounted.stableControl(), stable)
+    mounted.setBudget({ ...ready, billedCost: 0.75, averageGenerationTokensPerSecond: 24.56, totalsUpdating: true })
+    assert.deepEqual(mounted.texts(), ["4% · totals updating", "$0.75", "~$0.50", "3m 09s", "25 tok/s"])
+    assert.equal(mounted.contextButton()?.properties["aria-label"], "Context usage 4%, totals updating. 96% of context remaining until auto-compact.")
+    assert.deepEqual(mounted.readings(), before)
+    mounted.setBudget({ ...ready, billedCost: 0.75, averageGenerationTokensPerSecond: 24.56 })
+    assert.deepEqual(mounted.texts(), ["4%", "$0.75", "~$0.50", "3m 09s", "25 tok/s"])
+    assert.deepEqual(mounted.readings(), before)
     const time = mounted.reading("Time")
     assert.equal(time?.properties["aria-disabled"], true)
     assert.equal(time?.properties.tabindex, -1)
@@ -51,6 +60,13 @@ test("the header shows the chosen readings in order, and each keeps its control 
     assert.deepEqual(mounted.invoked, ["stats", "stats", "stats"])
     mounted.setHeader(["time", "context"])
     assert.deepEqual(mounted.texts(), ["3m 09s", "4%"])
+    mounted.setBudget({ ...ready, billedCost: 0.75, totalsUpdating: true })
+    assert.deepEqual(mounted.texts(), ["3m 09s", "4% · totals updating"], "a time from the live clock has no mark")
+    mounted.setFrame({ sessions: [{ ...stopped, totalsUpdating: true }] })
+    assert.deepEqual(mounted.texts(), ["1m 05s · totals updating", "4%"], "a recorded time has it")
+    mounted.setFrame({ sessions: [stopped] })
+    mounted.setBudget({ ...ready, billedCost: 0.75 })
+    assert.deepEqual(mounted.texts(), ["1m 05s", "4%"])
     assert.equal(mounted.reading("Time"), time, "a new order moves the control and keeps it")
     mounted.setHeader([])
     assert.deepEqual(mounted.texts(), [])
@@ -133,6 +149,11 @@ test("readings that do not fit go behind one control from the first that does no
     mounted.press(mounted.popoverOwner(), "Escape")
     assert.equal(mounted.popover("Context"), undefined)
     assert.equal(mounted.more()?.properties.focused, true)
+    mounted.setRoom(200)
+    mounted.setBudget({ ...ready, averageGenerationTokensPerSecond: 18, totalsUpdating: true })
+    mounted.setRoom(201)
+    assert.deepEqual(mounted.texts(), ["4% · totals updating", "$0.50"], "the mark stays with the numbers on screen")
+    mounted.setBudget({ ...ready, averageGenerationTokensPerSecond: 18 })
     mounted.setRoom(1000)
     assert.equal(mounted.texts().length, 4)
     assert.equal(mounted.isOut(mounted.more()), true)

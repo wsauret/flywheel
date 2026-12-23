@@ -8,6 +8,7 @@ import type { SessionCatalogRow } from "../../../protocol/runtime/app-service-ty
 import type { DiffColorMode } from "../../../orchestration/config/schema/schema.js"
 import { TranscriptRows } from "../../transcript/output-blocks/transcript-rows.js"
 import { useTheme } from "../../context/theme.js"
+import { displayWidth, truncateToWidth } from "../../terminal/text.js"
 import { ScrollPreserveProvider } from "../../context/transcript/scroll-preserve.js"
 import { BlockDisclosureProvider, createBlockDisclosureChannel } from "../../context/transcript/block-disclosure.js"
 import type { SessionPreviewReader, SessionPreviewState } from "./use-session-preview.js"
@@ -33,7 +34,7 @@ export function SessionPreviewPane(props: SessionPreviewPaneProps): JSX.Element 
   const bodyHeight = createMemo(() => Math.max(1, Math.floor(props.height) - 4))
   const selectedSessionId = createMemo(() => props.session?.id ?? props.preview.sessionId)
   const header = createMemo(() => previewHeader(props.preview.status))
-  const stats = createMemo(() => props.session ? sessionStats(props.session) : "No session selected")
+  const stats = createMemo(() => props.session ? sessionStats(props.session, props.width - 4) : "No session selected")
   const borderColor = createMemo(() => props.preview.status === "loading" ? theme.primary : theme.borderSubtle)
 
   return (
@@ -154,14 +155,20 @@ function previewHeader(status: SessionPreviewState["status"]): string {
   return "Session Preview"
 }
 
-function sessionStats(session: SessionCatalogRow): string {
+const UPDATING_MARK = " · totals updating"
+
+/** The statistics line of `session` for a pane with `width` columns of text. */
+function sessionStats(session: SessionCatalogRow, width: number): string {
   if (session.totalsLoading) return ""
   const parts: string[] = []
   parts.push(formatDuration(session.durationMs))
   const cost = formatCostSplit(session.totalCost, session.totalBilledCost)
   if (cost) parts.push(`${cost}${session.priceUnavailable ? " · price unavailable" : ""}`)
   parts.push(`${formatTokens(session.totalTokens)} tokens`, `${formatContextPercent(session.contextPercent)} ctx`)
-  return parts.join(" · ")
+  const totals = parts.join(" · ")
+  if (!session.totalsUpdating) return totals
+  // A narrow pane cuts the totals before the mark, so no total shows as exact.
+  return `${truncateToWidth(totals, width - displayWidth(UPDATING_MARK), "…")}${UPDATING_MARK}`
 }
 
 function formatContextPercent(percent: number): string {

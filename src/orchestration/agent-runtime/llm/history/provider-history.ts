@@ -109,27 +109,14 @@ function readsFraming(message: Extract<ConversationMessage, { kind: "user" }>, t
 }
 
 /** Which native deliberation of `message` the target replays: all of it when the exact access provider, API, and
- *  model produced it and the target reads native history, or a historical Chat Completions turn's own
- *  (`isLegacyChatCompletionsTurn`), none otherwise. */
+ *  model produced it and the target reads native history, none otherwise. */
 function replayOf(message: AssistantMessage, target: ReplayIdentity): DeliberationReplay {
-  if (target.readsHistoryAsText === true) return "none";
-  if (isSameProviderReplay(message, target)) return "all";
-  if (isLegacyChatCompletionsTurn(message, target)) return message.accessProvider === undefined ? "chat-completions" : "all";
-  return "none";
+  return target.readsHistoryAsText !== true && isSameProviderReplay(message, target) ? "all" : "none";
 }
 
-/** Builds before 2026-11-20 stamped a Chat Completions turn with the OpenAI Responses family and API, so a request to
- *  the same model on Chat Completions reads such a turn from its own access provider, or from none, as its own: it
- *  replays all of a turn that names its access provider, as those builds did, and of an unattributed turn what they
- *  replayed of one. Remove this conversion after 2027-05-20. */
-function isLegacyChatCompletionsTurn(message: AssistantMessage, target: ReplayIdentity): boolean {
-  return target.api === "chat-completions" && message.api === "openai-responses" && message.provider === "openai"
-    && message.model === target.model && (message.accessProvider === undefined || message.accessProvider === target.accessProvider);
-}
-
-/** Which native deliberation a request replays of one assistant turn: all of it, the reasoning text and tool-call
- *  reasoning of a historical chat-completions turn, or none, which sends only its progress updates, as text. */
-export type DeliberationReplay = "all" | "chat-completions" | "none";
+/** Which native deliberation a request replays of one assistant turn: all of it, or none, which sends only its
+ *  progress updates, as text. */
+export type DeliberationReplay = "all" | "none";
 
 /** A request-local change to the normal replay rules after the serving route rejects its history. */
 export type HistoryRepair = "omit-replayed-thinking";
@@ -200,13 +187,12 @@ export function planHistoryLowering(history: readonly ConversationMessage[], tar
     const replay = replays[at];
     if (message.kind !== "assistant" || typeof message.content === "string" || (replay === "all" && !repair)) return [];
     return message.content.flatMap((part, block): HistoryLoweringEdit[] => {
-      if (part.type === "thinking" && replay !== "chat-completions") {
+      if (part.type === "thinking") {
         const reason = replay === "all" ? "thinking-prefix-mismatch" : "foreign-deliberation";
         return [{ at, block, reason: isProgressUpdate(part) ? "progress-as-text" : reason }];
       }
       if (replay === "all") return [];
       if (part.type === "reasoning") return [{ at, block, reason: "foreign-deliberation" }];
-      if (replay === "chat-completions") return [];
       return part.type === "tool_use" && part.thoughtSignature !== undefined ? [{ at, block, reason: "foreign-thought-signature" }] : [];
     });
   });

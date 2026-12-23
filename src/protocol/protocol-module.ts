@@ -153,9 +153,14 @@ export type DomainReader = <D extends AnyProtocolDomain>(domain: D) => ProtocolD
 /** What the usage readings of a header read. `headerStatistics` in the client
  *  core builds it from a session's totals. */
 export interface HeaderStatistics {
-  /** True while the session's totals load, also when some of them are known. */
+  /** True while no total of the session is known and some still load. */
   readonly loading: boolean
+  /** True while the numbers are the session's last known totals and the
+   *  runtime recalculates them (PI-INTERACTION-237). */
+  readonly updating: boolean
   readonly elapsedMs: number
+  /** `updating` for the time, which can come from a live clock instead. */
+  readonly elapsedUpdating: boolean
   readonly cost: number
   readonly billedCost: number
   readonly priceUnavailable: boolean
@@ -203,9 +208,14 @@ export interface HeaderReadingValue {
   readonly placeholder?: string
   /** The reading in words, or the reason that `parts` is empty. */
   readonly words: string
-  /** A remark that several readings share. The header states it once, after the
-   *  last chosen reading that carries it. */
-  readonly remark?: string
+  /** Remarks that several readings share. The header states each one once,
+   *  after the last chosen reading that carries it. */
+  readonly remarks?: readonly string[]
+  /** What happens to the reading's value now, such as totals that are
+   *  recalculated. The header states it once, on the first chosen reading that
+   *  carries it. Readings give way from the end (PI-INTERACTION-233), so no
+   *  such value ever shows without its state. */
+  readonly state?: string
   readonly action?: HeaderReadingAction
 }
 

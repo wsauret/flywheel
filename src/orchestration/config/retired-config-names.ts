@@ -1,13 +1,9 @@
 import { canonicalModelId } from "../../infra/providers/model-id.js";
 import type { RoleSettings } from "../session/metadata/schemas.js";
 
-/** Roles with no successor. Ignore old assignments until normal stale-role pruning. */
-export const REMOVED_ROLE_IDS: ReadonlySet<string> = new Set([
-  // Remove the compaction conversion after 2027-04-01.
-  "compactor", "summarizer",
-  // Subagent work logs no longer use a model. Remove after 2027-06-12.
-  "subagent-summary",
-]);
+/** Roles with no successor. Ignore old assignments until normal stale-role pruning.
+ *  Compatibility: last written by v0.1.5. */
+export const REMOVED_ROLE_IDS: ReadonlySet<string> = new Set(["compactor", "summarizer", "subagent-summary"]);
 
 const RENAMED_ROLE_IDS: ReadonlyMap<string, string> = new Map([
   ["step-worker", "workflow-agent"],

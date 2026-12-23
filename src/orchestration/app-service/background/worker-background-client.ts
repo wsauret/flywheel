@@ -11,6 +11,7 @@ import type { RuntimeSessionDetailQuery, RuntimeSessionDetailResult } from "../.
 import { RuntimeBackgroundRpc, type RuntimeBackgroundSummaryResult } from "../../../protocol/rpc/runtime-protocol-schemas.js"
 import { stringRequestId } from "../../../protocol/rpc/rpc-request-id.js"
 import { protocolBackgroundSchema, type ProtocolBackgroundDomain, type ProtocolBackgroundSnapshot } from "../../../protocol/modules.js"
+import type { TotalsWanted } from "../../session/metadata/catalog/summary-index/session-summary-index.js"
 import type { RuntimeBackgroundWorkerInit } from "./runtime-background-worker.js"
 import type { RecallInput, RecallResult } from "../../../protocol/transcript/conversation-recall.js"
 import type { ChatSearchRequest, ChatSearchResult, TranscriptSearchRequest, TranscriptSearchResult } from "../../../protocol/transcript/transcript-protocol-types.js"
@@ -29,7 +30,7 @@ export interface RuntimeBackgroundClient {
   warm(): Promise<void>
   snapshot(): Promise<RuntimeBackgroundSummaryResult>
   sessionSummaryImmediate(sessionIds: readonly string[]): Promise<RuntimeBackgroundSummaryResult>
-  waitForTotals(sessionIds: readonly string[]): Promise<RuntimeBackgroundSummaryResult>
+  waitForTotals(sessionIds: readonly string[], wanted: TotalsWanted): Promise<RuntimeBackgroundSummaryResult>
   sessionDetail(query: RuntimeSessionDetailQuery): Promise<RuntimeSessionDetailResult>
   moduleSnapshot<Domain extends ProtocolBackgroundDomain>(domain: Domain, sessionId: string): Promise<ProtocolBackgroundSnapshot<Domain>>
   recall(conversationId: string, contract: RecallInput): Promise<RecallResult>
@@ -49,6 +50,10 @@ export interface WorkerBackgroundProcessClient {
 interface ProcessBackgroundClientOptions {
   readonly workerUrl: string
   readonly logBase: string
+  /** Whether this process owns the rebuild of a project's session summary
+   *  index: the account's history does, and an executor does not
+   *  (ARCH-SUBSTRATE-053). */
+  readonly rebuildsSummaries: boolean
 }
 
 /** Owns one bounded Worker allocator for the account process and lends
@@ -84,6 +89,7 @@ export function createProcessBackgroundClient(options: ProcessBackgroundClientOp
       flywheel: "background.init",
       logBase: options.logBase,
       logLevel: Log.envLevel() ?? "INFO",
+      rebuildsSummaries: options.rebuildsSummaries,
     }
     worker.postMessage(init, [])
   }
@@ -133,7 +139,7 @@ export function createProcessBackgroundClient(options: ProcessBackgroundClientOp
         warm: () => projectCall(() => Effect.void),
         snapshot: () => projectCall((client) => client.RuntimeBackgroundSnapshot({ projectRoot })),
         sessionSummaryImmediate: (sessionIds) => projectCall((client) => client.RuntimeBackgroundSessionSummaryImmediate({ projectRoot, sessionIds })),
-        waitForTotals: (sessionIds) => projectCall((client) => client.RuntimeBackgroundWaitForTotals({ projectRoot, sessionIds })),
+        waitForTotals: (sessionIds, wanted) => projectCall((client) => client.RuntimeBackgroundWaitForTotals({ projectRoot, sessionIds, wanted })),
         sessionDetail: ({ sessionId }) => projectCall((client) => client.RuntimeBackgroundSessionDetail({ projectRoot, sessionId })),
         moduleSnapshot: (domain, sessionId) => projectCall((client) => client.RuntimeBackgroundModuleSnapshot({ projectRoot, domain, sessionId }).pipe(Effect.flatMap(Schema.decodeUnknownEffect(protocolBackgroundSchema(domain))))),
         recall: (conversationId, contract) => projectCall((client) => client.RuntimeBackgroundRecall({ projectRoot, conversationId, contract })),

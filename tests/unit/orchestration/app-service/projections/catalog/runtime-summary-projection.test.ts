@@ -450,11 +450,11 @@ describe("runtime summary projection", () => {
     let unreadable = false
     const projection = createRuntimeSummaryProjection({
       background: {
-        sessionSummaryImmediate: async (ids) => {
+        sessionSummaryImmediate: async (ids) => readyResult(ids, 10),
+        waitForTotals: async (ids) => {
           if (unreadable) throw new Error("summary read timed out")
           return readyResult(ids, 10)
         },
-        waitForTotals: async (ids) => readyResult(ids, 10),
       },
       sessionPlacements: { placement: async () => null, observe: () => {} },
       onStored: () => () => {},
@@ -464,6 +464,78 @@ describe("runtime summary projection", () => {
     await expect(projection.current(["held"])).rejects.toThrow("summary read timed out")
     expect(projection.view("held")).toEqual({ totalsLoading: false, row: readyRow("held", 10) })
     projection.dispose()
+  })
+
+  test("last known totals show as updating, a listing gets its exact ones when the rebuild ends, and a result that needs them gets them at once", async () => {
+    const updating = (ids: readonly string[]): RuntimeBackgroundSummaryResult => ({ rows: ids.map((id) => ({ ...readyRow(id, 5), totalsUpdating: true as const })), errors: [], totalsLoading: true, generationSpeeds: {} })
+    const waits: { readonly ids: readonly string[]; readonly wanted: string; readonly done: PromiseWithResolvers<RuntimeBackgroundSummaryResult> }[] = []
+    const published: string[][] = []
+    const projection = createRuntimeSummaryProjection({
+      background: {
+        sessionSummaryImmediate: async (ids) => updating(ids),
+        waitForTotals: (ids, wanted) => { const wait = { ids, wanted, done: Promise.withResolvers<RuntimeBackgroundSummaryResult>() }; waits.push(wait); return wait.done.promise },
+      },
+      sessionPlacements: { placement: async () => null, observe: () => {} },
+      onStored: () => () => {},
+    })
+    projection.subscribe((ids) => { published.push([...ids]) })
+    const settle = async () => { for (let turn = 0; turn < 5; turn++) await Bun.sleep(0) }
+    try {
+      await projection.admit(["one", "two", "three"])
+      expect(projection.view("one")).toEqual({ totalsLoading: false, row: { ...readyRow("one", 5), totalsUpdating: true } })
+      // An admission of one session, such as a budget or a detail, waits as a listing does.
+      await projection.admit(["front"])
+      const settledTurn = projection.current(["front"])
+      await settle()
+      expect(waits.map(({ ids, wanted }) => [ids, wanted])).toEqual([[["one", "two", "three"], "rebuilt"], [["front"], "now"]])
+      published.length = 0
+      waits[1]?.done.resolve(readyResult(["front"], 40))
+      await settledTurn
+      expect(projection.view("front")).toEqual({ totalsLoading: false, row: readyRow("front", 40) })
+
+      // A refresh never takes exact totals back to the last known ones.
+      await projection.admit(["front"])
+      expect(projection.view("front")).toEqual({ totalsLoading: false, row: readyRow("front", 40) })
+      expect(published).toEqual([["front"]])
+      expect(projection.view("one")).toMatchObject({ row: { totalsUpdating: true } })
+      // The rebuild finds damage in one of them, whose last known totals go.
+      waits[0]?.done.resolve({ ...readyResult(["one", "two"], 41), rows: [...readyResult(["one", "two"], 41).rows, ...loadingResult(["three"]).rows], errors: [{ sessionId: "three", scope: "budget", reason: "damaged usage" }] })
+      await settle()
+      expect(projection.view("one")).toEqual({ totalsLoading: false, row: readyRow("one", 41) })
+      expect(projection.view("three")).toEqual({ totalsLoading: true })
+      expect(projection.errors("three")).toEqual([{ sessionId: "three", scope: "budget", reason: "damaged usage" }])
+    } finally {
+      for (const { ids, done } of waits) done.resolve(readyResult(ids))
+      projection.dispose()
+    }
+  })
+
+  test("a read that began earlier and ends later never takes totals back", async () => {
+    const reads: PromiseWithResolvers<RuntimeBackgroundSummaryResult>[] = []
+    const projection = createRuntimeSummaryProjection({
+      background: {
+        sessionSummaryImmediate: () => { const read = Promise.withResolvers<RuntimeBackgroundSummaryResult>(); reads.push(read); return read.promise },
+        waitForTotals: async (ids) => readyResult(ids, 40),
+      },
+      sessionPlacements: { placement: async () => null, observe: () => {} },
+      onStored: () => () => {},
+    })
+    try {
+      const listing = projection.admit(["one", "two"])
+      await projection.current(["one"])
+      reads[0]?.resolve(readyResult(["one", "two"], 10))
+      await listing
+      expect(projection.view("one")).toEqual({ totalsLoading: false, row: readyRow("one", 40) })
+      expect(projection.view("two")).toEqual({ totalsLoading: false, row: readyRow("two", 10) })
+      // While the index rebuilds, an immediate read states the totals of the
+      // last fold, also when a newer fold runs.
+      const listed = projection.admit(["one"])
+      reads[1]?.resolve({ ...readyResult(["one"], 20), totalsLoading: true })
+      await listed
+      expect(projection.view("one")).toEqual({ totalsLoading: false, row: readyRow("one", 40) })
+    } finally {
+      projection.dispose()
+    }
   })
 
   test("the next public admission observes an independent writer without a local stored event", async () => {

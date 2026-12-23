@@ -36,8 +36,9 @@ const WorkflowControlStatusSchema = Schema.Union([
 export const BudgetLimitKindSchema = Schema.Literals(["invocations", "tokens", "cost", "wall_clock"]);
 export type BudgetLimitKind = typeof BudgetLimitKindSchema.Type;
 
-// Remove after 2027-05-29. Version 12 predates turn budgets: its attempts
-// carry no turn budget and no budget-end mark, and it holds no budget pause.
+// Version 12 predates turn budgets: its attempts carry no turn budget and no
+// budget-end mark, and it holds no budget pause. Replay proves the recorded bytes,
+// so this reader stays (ARCH-SUBSTRATE-051).
 export const WorkflowControlV12Schema = Schema.Struct({
   definitionIdentity: DefinitionIdentitySchema,
   workflowName: IdSchema,
@@ -51,8 +52,9 @@ export const WorkflowControlV12Schema = Schema.Struct({
   aggregateSeq: NonNegativeIntSchema,
 });
 
-// Remove after 2027-06-02. Version 13 predates the `quote` field type in
-// the output contracts that its joins pin, and join seeds.
+// Version 13 predates the `quote` field type in the output contracts that its
+// joins pin, and join seeds. Replay proves the recorded bytes, so this
+// reader stays (ARCH-SUBSTRATE-051).
 export const WorkflowControlV13Schema = Schema.Struct({
   ...WorkflowControlV12Schema.fields,
   attempts: Schema.Array(AttemptSchema),

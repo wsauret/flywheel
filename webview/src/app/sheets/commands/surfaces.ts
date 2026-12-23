@@ -109,7 +109,9 @@ const COMMAND_READINGS = {
     if (budget === undefined) return undefined
     if (budget.totalsLoading) return { text: "totals loading", busy: true }
     const reading = compactionReading(budget.contextPromptTokens, compactionTrigger(budget))
-    return { text: reading === null ? `${Math.round(budget.contextPercent)}% of window used` : `${reading.remainingPercent}% left` }
+    if (reading !== null) return { text: `${reading.remainingPercent}% left${budget.totalsUpdating ? " · updating" : ""}` }
+    // The mark takes the place of "of window", so a narrow row keeps its one line.
+    return { text: `${Math.round(budget.contextPercent)}% ${budget.totalsUpdating ? "used · updating" : "of window used"}` }
   },
 } satisfies { readonly [K in CommandReadingKind]: (client: ClientContextValue) => CommandReading | undefined }
 

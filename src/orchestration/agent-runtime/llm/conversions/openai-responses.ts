@@ -124,8 +124,9 @@ function convertToolUseBlock(
 ): OpenAIResponseInputItem {
   const itemId = replayNativeIds && isDifferentModel ? undefined : ids.itemId;
   if (ids.wireKind === "custom") {
-    // A `code` call recorded before 2026-12-12 took its script as `{ source }`; it replays as that raw source, so the
-    // model does not see its own earlier call as JSON text that the custom grammar would accept. Remove after 2027-06-12.
+    // An earlier `code` call took its script as `{ source }`; it replays as that raw source, so the model does not see
+    // its own earlier call as JSON text that the custom grammar would accept.
+    // Compatibility: last written by v0.1.5.
     const input = typeof block.input.input === "string" ? block.input.input
       : typeof block.input.source === "string" ? block.input.source
       : JSON.stringify(block.input);

@@ -64,18 +64,19 @@ export function statusRows(input: StatusRowsInput): readonly StatusRow[] {
   })
   if (input.modelLabel) rows.push({ label: "Model", value: input.modelLabel })
   const budget = input.budget
+  const updating = budget?.totalsUpdating ? " · totals updating" : ""
   rows.push({
     label: "Context",
     value: budget?.totalsLoading ? "totals loading"
-      : budget && budget.contextPromptTokens > 0
-      ? `${Math.min(100, Math.round(budget.contextPercent))}% of window · ${formatTokens(budget.contextPromptTokens)} prompt tokens`
-      : "no usage yet",
+      : `${budget && budget.contextPromptTokens > 0
+        ? `${Math.min(100, Math.round(budget.contextPercent))}% of window · ${formatTokens(budget.contextPromptTokens)} prompt tokens`
+        : "no usage yet"}${updating}`,
   }, {
     label: "Usage",
     value: budget?.totalsLoading ? "totals loading"
-      : budget && budget.tokens > 0
-      ? `${formatTokens(budget.tokens)} tokens · ${formatCostSplit(budget.cost, budget.billedCost)}${budget.priceUnavailable ? " · price unavailable" : ""}`
-      : "no usage yet",
+      : `${budget && budget.tokens > 0
+        ? `${formatTokens(budget.tokens)} tokens · ${formatCostSplit(budget.cost, budget.billedCost)}${budget.priceUnavailable ? " · price unavailable" : ""}`
+        : "no usage yet"}${updating}`,
   }, { label: "Sessions", value: `${input.activeSessionCount} open · ${input.sessionCount} total` }, { label: "Project Root", value: input.projectRoot })
   if (input.executionCwd) rows.push({ label: "Working Directory", value: input.executionCwd })
   rows.push({ label: "Version", value: `Flywheel ${input.appVersion} · Bun ${Bun.version}` })

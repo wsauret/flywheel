@@ -253,9 +253,7 @@ function entrySchemas<P extends Schema.Codec<typeof CurrentProducerSchema.Type, 
     submissionIds: Schema.optionalKey(Schema.Array(Schema.NonEmptyString)),
     replyRequired: Schema.optionalKey(Schema.Literal(true)),
     runtimeNotice: Schema.optionalKey(Schema.Literal(true)),
-    // `conversation-tier` is the label that builds before 2026-10-27 wrote on a hosted agent's tier entries and tool
-    // notice. The reader converts it (`persistedToConversationMessage`); remove it after 2027-04-27.
-    framing: Schema.optionalKey(Schema.Literals(["claude", "model", "agent-host", "tool-notice", "reminder", "turn-context", "conversation-tier"])),
+    framing: Schema.optionalKey(Schema.Literals(["claude", "model", "agent-host", "tool-notice", "reminder", "turn-context"])),
   };
   const UserAgentMessageSchema = Schema.Struct({ ...userMessageFields, content: PersistedContentSchema });
   const StoredUserAgentMessageSchema = Schema.Struct({ ...userMessageFields, content: StoredImageContentSchema });

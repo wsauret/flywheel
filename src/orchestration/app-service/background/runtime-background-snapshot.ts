@@ -4,14 +4,14 @@ import type { RuntimeBackgroundSummaryResult } from "../../../protocol/rpc/runti
 import { buildDurableSessionCatalog, sessionCatalogStatsFromSummary, sessionMetadataCatalogFromState } from "../../session/metadata/catalog/session-catalog-read.js"
 import { projectSessionCatalogRow } from "../../session/control/session-catalog-row.js"
 import { createSessionMetadataProjection, sessionMetadataStateOf } from "../../session/metadata/session-metadata-projection.js"
-import type { SessionSummaryIndex } from "../../session/metadata/catalog/session-summary-index.js"
+import type { SessionSummaryIndex, SessionSummaryRead, TotalsWanted } from "../../session/metadata/catalog/summary-index/session-summary-index.js"
 import { readExecutionDirectoryMoves } from "../../session/metadata/session-execution-directory.js"
 
 export interface RuntimeBackgroundSnapshotProjector {
   /** Returns metadata immediately and omits every scalar total until the index is current. */
   readImmediate(sessionIds?: readonly string[]): Promise<RuntimeBackgroundSummaryResult>
-  /** Joins the index replay owned by this Worker project, then rereads exact rows. */
-  waitForTotals(sessionIds?: readonly string[]): Promise<RuntimeBackgroundSummaryResult>
+  /** Resolves once every requested row has exact totals. `wanted` says what it waits for while the index rebuilds. */
+  waitForTotals(sessionIds: readonly string[] | undefined, wanted: TotalsWanted): Promise<RuntimeBackgroundSummaryResult>
 }
 
 /** Builds cold catalog rows from metadata plus the one rebuildable summary
@@ -25,7 +25,7 @@ export function createRuntimeBackgroundSnapshotProjector(
   const metadata = createSessionMetadataProjection(reader)
 
   async function project(
-    read: SessionSummaryIndex["readImmediate"] | SessionSummaryIndex["waitForTotals"],
+    read: (sessionIds: readonly string[]) => Promise<SessionSummaryRead>,
     requested?: readonly string[],
   ): Promise<RuntimeBackgroundSummaryResult> {
     const state = await metadata.replay()
@@ -56,7 +56,7 @@ export function createRuntimeBackgroundSnapshotProjector(
   }
 
   return {
-    readImmediate: (sessionIds) => project(summaries.readImmediate.bind(summaries), sessionIds),
-    waitForTotals: (sessionIds) => project(summaries.waitForTotals.bind(summaries), sessionIds),
+    readImmediate: (sessionIds) => project((ids) => summaries.readImmediate(ids), sessionIds),
+    waitForTotals: (sessionIds, wanted) => project((ids) => summaries.waitForTotals(ids, wanted), sessionIds),
   }
 }

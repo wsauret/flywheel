@@ -159,7 +159,6 @@ function createCommandScope(run: OwnedCommandRunner, signal?: AbortSignal): Comm
 
 function parseStoredVariant(variant: BenchmarkVariant): BenchmarkPlan["variants"][number] {
   if (variant.model === undefined && variant.effort === undefined && variant.id === "profile") return { id: "profile" };
-  // Remove after 2027-10-16: previous campaigns retain their concrete seats as authored run settings.
   const parsed = parseVariant(`${variant.model}:${variant.effort}`);
   if (parsed.id !== variant.id) throw new Error(`Run config variant ID ${variant.id} does not match ${parsed.id}`);
   return parsed;

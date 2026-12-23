@@ -176,6 +176,13 @@ describe("createSessionCatalog (TUI protocol cache)", () => {
         expect(read("chat-1")?.shortTitle).toBeUndefined()
         expect(read("chat-1")).toEqual(readyCatalogRow("chat-1", "Updated", { diffStats }))
 
+        const marks: (true | undefined)[] = []
+        createEffect(() => { marks.push(read("chat-1")?.totalsUpdating) })
+        fake.update({ ...readyCatalogRow("chat-1", "Updated", { totalCost: 0.75 }), totalsUpdating: true })
+        expect(read("chat-1")?.totalCost).toBe(1.25)
+        fake.update(readyCatalogRow("chat-1", "Updated", { diffStats }))
+        expect(marks).toEqual([undefined, true, undefined])
+
         fake.update(readyCatalogRow("chat-1", "First", {
           totalCost: 2.5, totalTokens: 900, durationMs: 12000, contextPercent: 20,
           diffStats: { added: 4, modified: 5, removed: 6 },

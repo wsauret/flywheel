@@ -38,8 +38,9 @@ export function foldOwnership(known: StoredOwnership | undefined, row: Ownership
 
 /** Advances the summary reader's exclusion over new marks only. A child
  *  deleted alone still contributes to its living chat. Once its owner also
- *  settles, release the waiting subtree without reading those rows again. */
-export function createSettledDeletions(source: AsyncEventReadSurface, types: readonly string[]): (upper: number) => Promise<ReadonlySet<string>> {
+ *  settles, release the waiting subtree without reading those rows again.
+ *  `betweenPages` runs after each page, so its caller can let other work run. */
+export function createSettledDeletions(source: AsyncEventReadSurface, types: readonly string[], betweenPages: () => Promise<void>): (upper: number) => Promise<ReadonlySet<string>> {
   const settled = new Set<string>()
   const waiting = new Map<string, Set<string>>()
   let through = 0
@@ -65,6 +66,7 @@ export function createSettledDeletions(source: AsyncEventReadSurface, types: rea
         waiting.delete(id)
       }
       through = page.continuationPosition ?? upper
+      if (through < upper) await betweenPages()
     }
     return settled
   }

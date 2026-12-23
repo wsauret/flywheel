@@ -4,7 +4,7 @@ import { contextGaugeCopy, type ContextGaugeCopy } from "../../../protocol/clien
 import { changeHeaderChoice, DEFAULT_HEADER_TABS, type HeaderChange } from "../../../protocol/client/session/header/header-choice.js"
 import { composeHeader, type HeaderRow } from "../../../protocol/client/session/header/header-composition.js"
 import { headerStatistics, totalValueCopy, type TotalValueCopy } from "../../../protocol/client/session/header/session-readings.js"
-import { sessionHeaderElapsedMs } from "../../../protocol/client/work/session-time.js"
+import { sessionHeaderTime } from "../../../protocol/client/work/session-time.js"
 import type { HeaderStatistics } from "../../../protocol/protocol-module.js"
 import { layoutHeader, READING_DOT, READING_PADDING, type HeaderLayout } from "../../components/chrome/header-layout.js"
 import { readingColumns } from "../../components/chrome/reading-text.js"
@@ -72,11 +72,10 @@ function applyEdit(values: HeaderValues, edit: HeaderEdit): HeaderValues {
   return edit.kind === "tabs" ? { ...values, tabs: edit.count } : { ...values, choice: changeHeaderChoice(values.choice, edit) }
 }
 
-function statisticsOf(session: HeaderSession, compactionThreshold: number | undefined, elapsedMs: () => number): HeaderStatistics {
-  return headerStatistics({ budget: session.budget(), row: session.summary() ?? undefined, elapsedMs: elapsedMs(), compactionThreshold })
+function statisticsOf(session: HeaderSession, compactionThreshold: number | undefined): HeaderStatistics {
+  const row = session.summary() ?? undefined
+  return headerStatistics({ budget: session.budget(), row, ...sessionHeaderTime(row, session.elapsed()), compactionThreshold })
 }
-
-const elapsedOf = (session: HeaderSession): number => sessionHeaderElapsedMs(session.summary() ?? undefined, session.elapsed())
 
 /** The one owner of the terminal header: what the person chose, what each
  *  reading says for the chat in front, and what fits. The header draws it and
@@ -129,7 +128,7 @@ export function createHeaderDisplay(deps: HeaderDisplayDeps): HeaderDisplay {
     const budget = foreground.budget()
     const recordedUsage = budget !== undefined && !budget.totalsLoading && (budget.tokens > 0 || budget.cost > 0)
     if (!recordedUsage && isEmptyNewChat(signals.foregroundSummary(), id === undefined ? undefined : signals.outputView(id))) return undefined
-    return statisticsOf(foreground, signals.display.compactionThreshold, () => elapsedOf(foreground))
+    return statisticsOf(foreground, signals.display.compactionThreshold)
   })
   const contextCopy = createMemo(() => {
     const context = statistics()?.context
@@ -182,10 +181,9 @@ export function createHeaderDisplay(deps: HeaderDisplayDeps): HeaderDisplay {
     editing,
     setEditing,
     readingsOf: (session) => {
-      const threshold = signals.display.compactionThreshold
-      const loading = session.budget()?.totalsLoading === true || session.summary()?.totalsLoading === true
+      const read = statisticsOf(session, signals.display.compactionThreshold)
       // While an agent's totals load, its time is not known either.
-      return compose(session.sessionId, statisticsOf(session, threshold, () => loading ? 0 : elapsedOf(session)), false).chosen
+      return compose(session.sessionId, read.loading ? { ...read, elapsedMs: 0 } : read, false).chosen
     },
   }
 }

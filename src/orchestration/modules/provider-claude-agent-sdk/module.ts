@@ -11,7 +11,6 @@ import type { ModuleServiceInstance, PortableModuleServices } from "../../app-se
 import type { FirstPartyModule } from "../../module-contract/module-catalog.js";
 import { SEVEN_DAY_METRIC } from "./account-usage.js";
 import { artifactPromptFragment, artifactRuntime, artifactToolDeclaration, createArtifactRuntime } from "./artifact/artifact-module.js";
-import { historicalEngineFraming } from "./agent-host/engine-text.js";
 import { claudeSdkDynamicCatalog } from "./catalog.js";
 import { cliLaunch, engineHost, observationsOf, type ClaudeAgentSdkSeams } from "./cli-launch.js";
 import { profileClaudeAccounts, loginClaudeAccount, logoutClaudeAccount, logoutProfileClaudeAccounts, type ClaudeProfile } from "./login/cli-login.js";
@@ -180,7 +179,6 @@ export function createClaudeAgentSdkModule(seams: ClaudeAgentSdkSeams = {}) {
         description: "Claude through its bundled engine, with a login for each profile",
       } },
     ],
-    sessionHistory: { framing: historicalEngineFraming },
   } as const satisfies FirstPartyModule;
 }
 

@@ -66,6 +66,15 @@ test("the intro branch follows the open session's directory and falls back only 
   assert.equal(buildViewState(session({ projectRoot: "/project", git: { directories: { ...git.directories, "/linked/package": { branch: "switched" } } }, executionCwd: "/linked/package" })).branch, "switched")
 })
 
+test("a row whose totals only stop updating publishes a new summary", () => {
+  const project = createViewProjection()
+  const updating = project(session({ sessions: [{ ...row("a"), totalsUpdating: true }] })).sessions[0]
+  assert.equal(updating?.totalsUpdating, true)
+  const exact = project(session({ sessions: [row("a")] })).sessions[0]
+  assert.notEqual(exact, updating)
+  assert.equal(exact?.totalsUpdating, undefined)
+})
+
 test("view summaries treat totals loading as replacement state", () => {
   const base = {
     id: "session-a", kind: "chat" as const, title: "Session A", lifecycleState: "inactive" as const,

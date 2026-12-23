@@ -221,6 +221,10 @@ export function PreviewSheet(props: { id: string; actions: SessionRowActions; di
   const needs = createMemo(() => client.state().needsYou)
   const unread = createMemo(() => needs().unread.has(id) || needs().rows.some(row => row.sessionId === id && row.kind === "stopped"))
   const control = createRunControl(id)
+  const updating = () => control.detail()?.totalsUpdating === true
+  // Once shown, the mark keeps its room until the sheet closes, so exact
+  // totals never move the steps that the person reads below it.
+  const marked = createMemo<boolean>((was) => was || updating(), false)
   const [blocks, setBlocks] = createSignal<readonly FrontendOutputBlock[]>([])
   const showThinking = createMemo(() => client.state().settings?.showThinking === true)
   const visible = createMemo(() => showThinking() ? blocks() : blocks().filter((block) => block.kind !== "thinking"))
@@ -254,7 +258,7 @@ export function PreviewSheet(props: { id: string; actions: SessionRowActions; di
     return <Sheet title={row().title} onClose={dismiss} footer={footer}>
       <div class="peek-head">
         <Show when={row().subtitle}>{line => <div class="peek-desc">{line()}</div>}</Show>
-        <div class="peek-stats"><span>{previewStats(control.detail())}</span><SessionDiff session={row()} /></div>
+        <div class="peek-stats"><span>{previewStats(control.detail())}</span><Show when={marked()}><span style={{ visibility: updating() ? "visible" : "hidden" }}>totals updating</span></Show><SessionDiff session={row()} /></div>
       </div>
       <div class="peek-steps" tabIndex={0} ref={element => { output = element }} aria-label="Latest steps">
         <Key each={visible()} by={blockIdentity}>{block => <PreviewStep block={block()} />}</Key>
