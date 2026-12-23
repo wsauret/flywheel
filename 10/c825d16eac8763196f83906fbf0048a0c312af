@@ -1,0 +1,228 @@
+docs/architecture-intent/learning.md
+  h_4b47e9e4a8b456 118
+docs/architecture-intent/runtime.md
+  h_4b47e9e4a8b456 324
+docs/product-intent/agent-methods.md
+  h_4b47e9e4a8b456 119
+docs/product-intent/model-access.md
+  h_4b47e9e4a8b456 47,329
+docs/product-intent/updates.md
+  h_4b47e9e4a8b456 105,107
+docs/terminology.md
+  h_4b47e9e4a8b456 156
+scripts/check-terminology.ts
+  h_4b47e9e4a8b456 268,277,310
+src/cli/project-preparation.ts
+  h_4b47e9e4a8b456 7-8,12,15,19
+src/infra/providers/model-id.ts
+  h_4b47e9e4a8b456 24
+src/orchestration/app-service/executor/execution/project-execution-runtime.ts
+  h_4b47e9e4a8b456 1,233-236,241-243,388
+src/orchestration/auth/auth-profile-manager.ts
+  h_4b47e9e4a8b456 12
+src/orchestration/config/loader.ts
+  h_4b47e9e4a8b456 9,12,15,78,115,120,158-160,164,195,219,400,403-404,407,409-410,412,421-422
+src/orchestration/config/models/model-assignments.ts
+  h_4b47e9e4a8b456 119
+src/orchestration/config/models/role-resolution.ts
+  h_4b47e9e4a8b456 21,309-310
+src/orchestration/config/models/session-role-resolver.ts
+  h_4b47e9e4a8b456 2,147
+src/orchestration/config/module-descriptor.ts
+  h_4b47e9e4a8b456 1,30,63-64,73,80,101-102,113-116,128,134,142,152,155,158,161,163-164,167,170-171,176,179,183
+src/orchestration/config/policy/module-policy.ts
+  h_4b47e9e4a8b456 19,21,23,62,90-93,95,99-102,107-109,115,158,181
+src/orchestration/config/policy/module-selection-writer.ts
+  h_4b47e9e4a8b456 1-3,7,51,56-58
+src/orchestration/config/retired-config-names.ts
+  h_4b47e9e4a8b456 4-10,30-31
+src/orchestration/config/retired-config-tables.ts
+  h_4b47e9e4a8b456 3,7,11,13-16,19,28-32,35-47,49-50,52,57-61,81-174,187
+src/orchestration/config/roles.ts
+  h_4b47e9e4a8b456 96,108-109,111,115
+src/orchestration/config/runtime-config-owner.ts
+  h_4b47e9e4a8b456 15,244,418,422,441,466,468-471
+src/orchestration/config/schema/config-reference.ts
+  h_4b47e9e4a8b456 70
+src/orchestration/config/schema/setting-definitions.ts
+  h_4b47e9e4a8b456 1,206
+src/orchestration/config/writer.ts
+  h_4b47e9e4a8b456 3,7,117-125,131,199,202,216,279,323,325,359,362
+src/orchestration/module-contract/module-catalog.ts
+  h_4b47e9e4a8b456 697-700,703
+src/orchestration/module-contract/module-seams.ts
+  h_4b47e9e4a8b456 232
+src/orchestration/modules.ts
+  h_4b47e9e4a8b456 2-3,5
+src/orchestration/modules/learning.ts
+  h_4b47e9e4a8b456 8,119-122,185,192
+src/orchestration/modules/learning/cli/memory.ts
+  h_4b47e9e4a8b456 15,63-64
+src/orchestration/modules/learning/cli/skills.ts
+  h_4b47e9e4a8b456 79-80,84-86
+src/orchestration/modules/learning/definition-reconciliation.ts
+  h_4b47e9e4a8b456 1,5,17,21-24
+src/orchestration/modules/learning/maintenance/maintenance.ts
+  h_4b47e9e4a8b456 42-43
+src/orchestration/modules/learning/maintenance/skill-corpus-cleanup-state.ts
+  h_4b47e9e4a8b456 201,233
+src/orchestration/modules/learning/memory-store.ts
+  h_4b47e9e4a8b456 16,33,72,145,152,162,170-171,173,183,186,189,244,254-258,268,289,304
+src/orchestration/modules/learning/memory-write.ts
+  h_4b47e9e4a8b456 8,17,36-37,51-58,86
+src/orchestration/modules/learning/migrations/markdown-memory.ts
+  h_4b47e9e4a8b456 1-18,20-23,29-38,40-55,57,61-72,74-79
+src/orchestration/modules/learning/migrations/memory-written.ts
+  h_4b47e9e4a8b456 11,14-18,20,24-27,29-35,37
+src/orchestration/modules/learning/skills/global-skill-mutation-protocol.ts
+  h_4b47e9e4a8b456 1,4,8-9,69,111,129,138,146,151-152,184,210,224
+src/orchestration/modules/learning/skills/global-skill-mutation.ts
+  h_4b47e9e4a8b456 1-2,6,8,11-12,44,64,85-86,94-95,97,104,106
+src/orchestration/modules/learning/skills/learning-journal.ts
+  h_4b47e9e4a8b456 86-87,182,241-242,304,309-313,315-316,421
+src/orchestration/modules/learning/skills/skill-load-stats.ts
+  h_4b47e9e4a8b456 36-37,233,246
+src/orchestration/modules/learning/skills/skill-mutation-plan.ts
+  h_4b47e9e4a8b456 6-7,9-15,140-142,407-408,559,587-589,731,748-749
+src/orchestration/modules/learning/skills/skill-operation-manifest.ts
+  h_4b47e9e4a8b456 1,3-5,50,55,57-60,86-89,93,111-113,115-117,175-176,179-181,187-192,198,229-231,238,292,297,299-300,304,322,329,331-332,335,369-370,399-400,405,407-409,422,425-426,434-435,448,451
+src/orchestration/modules/learning/skills/skill-store-types.ts
+  h_4b47e9e4a8b456 108,112-113
+src/orchestration/modules/learning/skills/skill-store.ts
+  h_4b47e9e4a8b456 14-17,116-117,121,124-126
+src/orchestration/modules/learning/tools/skill-manage.ts
+  h_4b47e9e4a8b456 20,85,143-144
+src/orchestration/modules/remote/cli/account/settings-adoption.ts
+  h_4b47e9e4a8b456 5-6,53-55,106
+src/orchestration/session/agent-input/agent-input-decision.ts
+  h_4b47e9e4a8b456 3-9,11-13,64,109
+src/orchestration/workflow-host/lifecycle/controller.ts
+  h_4b47e9e4a8b456 243
+src/protocol/settings/themes.ts
+  h_4b47e9e4a8b456 89,91
+src/workflows/definitions/retired-bindings.ts
+  h_4b47e9e4a8b456 26-38
+src/workflows/docs/configuration.md
+  h_4b47e9e4a8b456 1525
+src/workflows/docs/custom-providers.md
+  h_4b47e9e4a8b456 115
+src/workflows/learning/memory/memory-fact-writers.ts
+  h_4b47e9e4a8b456 5,27
+src/workflows/learning/memory/memory-facts.ts
+  h_4b47e9e4a8b456 21-25
+src/workflows/skills/skill-facts.ts
+  h_4b47e9e4a8b456 3,11-12,43-54,132,143-145,148,152,179-180,236-237,249,261
+src/workflows/skills/skills.ts
+  h_4b47e9e4a8b456 44
+tests/fixtures/flywheel.toml
+  h_4b47e9e4a8b456 1
+tests/fixtures/modules/baseline.json
+  h_4b47e9e4a8b456 1565-1567,1582
+tests/helpers/global-skill-operations.ts
+  h_4b47e9e4a8b456 1-2,4-5,7-8,11-12,17-18,22,24-29,45-49,52-54,76-79,82-83,92-96,98-116,122
+tests/integration/local/diagnostics-volume-budget.test.ts
+  h_4b47e9e4a8b456 123
+tests/integration/local/skill-operation-manifest-boundaries.test.ts
+  h_4b47e9e4a8b456 3,6,24,30
+tests/integration/local/terminal-reexecution.test.ts
+  h_4b47e9e4a8b456 97
+tests/integration/local/windows-startup-smoke.test.ts
+  h_4b47e9e4a8b456 26,35
+tests/integration/orchestration/config-watch.test.ts
+  h_4b47e9e4a8b456 12,161
+tests/integration/orchestration/modules.test.ts
+  h_4b47e9e4a8b456 27,257-259,318,328,423,438,446,478,491
+tests/integration/orchestration/modules/learning/definition-reconciliation.test.ts
+  h_4b47e9e4a8b456 3,6,208,210-212,225,230,232-234,245
+tests/integration/orchestration/modules/learning/global-skill-consent-process.test.ts
+  h_4b47e9e4a8b456 1,3-5,32,34,61,63-68,86,90,93,107
+tests/release/lib/isolated-serve.ts
+  h_4b47e9e4a8b456 70
+tests/unit/cli/module-nouns.test.ts
+  h_4b47e9e4a8b456 202-203,222-223
+tests/unit/cli/skills-cli.test.ts
+  h_4b47e9e4a8b456 378,383,410,427,440,452,465,477
+tests/unit/cli/workflow-verify.test.ts
+  h_4b47e9e4a8b456 224
+tests/unit/infra/module-baseline-generator.ts
+  h_4b47e9e4a8b456 129
+tests/unit/infra/providers/model-id.test.ts
+  h_4b47e9e4a8b456 2
+tests/unit/orchestration/agent-runtime/tools/bash/tools-bash-background.test.ts
+  h_4b47e9e4a8b456 373,379,387,429,470
+tests/unit/orchestration/app-service/auth/models/model-assignment-service.test.ts
+  h_4b47e9e4a8b456 13,231-232,253,298,301,426-427,432,434
+tests/unit/orchestration/app-service/background/runtime-maintenance-worker.test.ts
+  h_4b47e9e4a8b456 52,235,242,254,282,315,328,341
+tests/unit/orchestration/app-service/executor/project-executor-client.test.ts
+  h_4b47e9e4a8b456 541
+tests/unit/orchestration/app-service/projections/module-projection.test.ts
+  h_4b47e9e4a8b456 10,50,64
+tests/unit/orchestration/app-service/runtime-composition-capabilities.test.ts
+  h_4b47e9e4a8b456 45,50
+tests/unit/orchestration/config/config-env.test.ts
+  h_4b47e9e4a8b456 98,100
+tests/unit/orchestration/config/config-error-handling.test.ts
+  h_4b47e9e4a8b456 59,156-157,159,200,202,208,213
+tests/unit/orchestration/config/config-models-roles.test.ts
+  h_4b47e9e4a8b456 12,170,284,303,310,316,321
+tests/unit/orchestration/config/config-module-settings-persistence.test.ts
+  h_4b47e9e4a8b456 5,14-17,45,48-49,76,87,91,95,135,146,156-158,170,182-183,194-195,207,209,213,221,233-234,247-248,258,264,269
+tests/unit/orchestration/config/config-settings-persistence.test.ts
+  h_4b47e9e4a8b456 9-10,62-65,78,93,153-205,235,269-270,273,275,280
+tests/unit/orchestration/config/config.test.ts
+  h_4b47e9e4a8b456 328-329
+tests/unit/orchestration/config/model-assignment-reset.test.ts
+  h_4b47e9e4a8b456 30,33,37,53
+tests/unit/orchestration/config/model-assignment-save.test.ts
+  h_4b47e9e4a8b456 35,37
+tests/unit/orchestration/config/model-brief-pruning.test.ts
+  h_4b47e9e4a8b456 84,87-89,91,94,124,134,137-138,140
+tests/unit/orchestration/config/policy/module-policy.test.ts
+  h_4b47e9e4a8b456 226-227
+tests/unit/orchestration/config/runtime-config-one-shot.test.ts
+  h_4b47e9e4a8b456 1,10-12,23-29,31-33,36,38-88,90-94
+tests/unit/orchestration/config/runtime-config-owner.test.ts
+  h_4b47e9e4a8b456 9-11,27,29-31,34,36-42,44-47,49,51,54,56-65,67-72,74-75,79,81,95,102,107,109,136-160,164,166,168,388
+tests/unit/orchestration/config/schema/config-reference.test.ts
+  h_4b47e9e4a8b456 53
+tests/unit/orchestration/module-contract/module-lifecycles.test.ts
+  h_4b47e9e4a8b456 5,85,88,91-94,101
+tests/unit/orchestration/modules/learning/maintenance/skill-corpus-cleanup-host.test.ts
+  h_4b47e9e4a8b456 29
+tests/unit/orchestration/modules/learning/maintenance/skill-corpus-cleanup-state.test.ts
+  h_4b47e9e4a8b456 5
+tests/unit/orchestration/modules/learning/migrations/markdown-memory.test.ts
+  h_4b47e9e4a8b456 1-109
+tests/unit/orchestration/modules/learning/skills/global-skill-consent-recovery.test.ts
+  h_4b47e9e4a8b456 1,3-6,15,30,43,52-53,75,85,87,121,139-141,158-159,161,169-170,173,175,184-185,192,199-200,205,215,219,234,236,238,241,245,249,252-258,261-262,264,269,274-276,278,285-287,297,305,316-317,327,334-335,346,352-353,367-376,379,383-390,392,396,398,406-407,410,412
+tests/unit/orchestration/modules/learning/skills/global-skill-promotion-recovery.test.ts
+  h_4b47e9e4a8b456 8-10,68,92-94,119-120,122,130-131,134,136,146-147,155,161-162,167,178-179,182,194-195,201
+tests/unit/orchestration/modules/learning/skills/learning-journal.test.ts
+  h_4b47e9e4a8b456 23,164,171,224-225,229,234
+tests/unit/orchestration/modules/learning/skills/skill-operation-manifest.test.ts
+  h_4b47e9e4a8b456 1-2,5,14,16,42,48,69,94,101,112-113,115-122,126,128-129,135-140,145-152,157,160,171,173-174,186,191
+tests/unit/orchestration/modules/remote/settings-adoption.test.ts
+  h_4b47e9e4a8b456 32,73,81
+tests/unit/orchestration/modules/workspace-migrations.test.ts
+  h_4b47e9e4a8b456 34
+tests/unit/orchestration/session/agent-input/agent-input-decision.test.ts
+  h_4b47e9e4a8b456 101,171
+tests/unit/orchestration/workspace-state/migrations/memory-written-migration.test.ts
+  h_4b47e9e4a8b456 22,24,28,33-34,38,49-50,60,100,104,122,140,146,152
+tests/unit/tui/hooks/state/runtime/create-runtime-startup-status.test.ts
+  h_4b47e9e4a8b456 35-36
+webview/src/app/sheets/settings/appearance.test.ts
+  h_4b47e9e4a8b456 4,10,14,20-22,27
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "10c825d16eac8763196f83906fbf0048a0c312af",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
