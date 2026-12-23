@@ -2,7 +2,7 @@ import { chmod, mkdir, mkdtemp, readFile, realpath, rm, stat, utimes, writeFile 
 import { basename, dirname, join, resolve } from "node:path"
 import { homedir } from "node:os"
 import { fileURLToPath } from "node:url"
-import { existsSync, realpathSync, utimesSync } from "node:fs"
+import { existsSync, realpathSync, utimesSync, writeFileSync } from "node:fs"
 import { createHash } from "node:crypto"
 import { Schema } from "effect"
 import { copyActiveBuild } from "../../tests/helpers/placed-build.js"
@@ -12,7 +12,7 @@ import { openContainedDirectory, openExistingContainedDirectory } from "../../sr
 import { authDir, requireAuthProfileId } from "../../src/infra/platform/files/paths.js"
 import { osAccount } from "../../src/infra/platform/os-account.js"
 import { resolveInstalledBinary } from "./installed-binary.js"
-import { attachApp, INSTALLED_LAUNCH_EXCLUDED_ENV, killTmuxSession, launchApp, PanePollError, startSessionReaper, type PollOutcome, type TmuxApp } from "./tmux-driver.js"
+import { attachApp, INSTALLED_LAUNCH_EXCLUDED_ENV, killTmuxSession, launchApp, PanePollError, openWindow, startSessionReaper, type PollOutcome, type TmuxApp, type WindowOptions } from "./tmux-driver.js"
 import { writeClaudeLoginReferences } from "../../src/orchestration/modules/provider-claude-agent-sdk/login/cli-login.js"
 import { shellRestrictionEnvironment } from "../../src/orchestration/agent-runtime/tools/bash/shell-restriction.js"
 
@@ -26,6 +26,8 @@ export interface TuiUatOptions {
   /** Overrides launch defaults. Set FLYWHEEL_TEST_SUPPRESS_AUTO_DIALOGS to "0" only when testing automatic auth or paid-use dialogs. */
   nonSecretEnv?: { readonly [name: string]: string }
   cloneAuth?: boolean
+  /** Fills the isolated account and its projects before the first launch, for a run that needs a state of its own. */
+  prepareAccount?: (sandbox: TuiUatSandbox) => void | Promise<void>
   /** HOME that owns the tested installation, including custom FLYWHEEL_INSTALLED_BINARY launchers. Defaults to the current account HOME. Only its immutable build is staged. */
   installationHome?: string
   /** Idle time without an active command. Defaults to twenty minutes. */
@@ -48,7 +50,12 @@ export interface TuiUatSandbox {
  *  in the keychain directory of the login account, whatever HOME the launch
  *  redirects, no `security` tool, and no keychain service lookups. No shell
  *  starts Google Chrome either, whose start without a login keychain offers to
- *  reset it; a browser check belongs to the driver outside the sandbox. */
+ *  reset it; a browser check belongs to the driver outside the sandbox.
+ *
+ *  The apps on the desktop belong to the person too, and a model that wants to
+ *  look at a file has opened one. So no shell runs `osascript` or `open`, starts
+ *  an installed app, asks the system to launch one, or sends an Apple event. The
+ *  command line tools inside Xcode, such as its python3, still run. */
 function acceptanceShellRules(): string {
   const keychains = join(realpathSync(osAccount().home), "Library", "Keychains")
   const services = ["com.apple.SecurityServer", "com.apple.securityd.xpc", "com.apple.securityd.general", "com.apple.security.agent", "com.apple.security.kcsharing"]
@@ -57,6 +64,10 @@ function acceptanceShellRules(): string {
     `(deny file-read* file-write* (subpath ${JSON.stringify(keychains)}))`,
     '(deny process-exec (literal "/usr/bin/security"))',
     '(deny process-exec (regex #"/Google Chrome\\.app/Contents/MacOS/Google Chrome$"))',
+    '(deny process-exec (literal "/usr/bin/osascript") (literal "/usr/bin/open"))',
+    '(deny process-exec (regex #"/Applications/.*\\.app/Contents/MacOS/"))',
+    '(allow process-exec (regex #"\\.app/Contents/Developer/Library/"))',
+    "(deny lsopen) (deny appleevent-send)",
     `(deny mach-lookup ${services.map((name) => `(global-name ${JSON.stringify(name)})`).join(" ")})`,
   ].join(" ")
 }
@@ -88,7 +99,11 @@ export interface TuiUatApp extends TmuxApp {
   captureHistoryArtifact(name: string): Promise<string>
   /** Wait for a loaded selected row, activate it, and return the matched pane. */
   activateSelectedRow(expectedText: string, timeoutMs?: number): Promise<PollOutcome>
+  /** Open a window with a plain shell in the isolated account, where `flywheel` starts the installed client. */
+  openShell(options: ShellOptions): TmuxApp
 }
+
+export type ShellOptions = Pick<WindowOptions, "window" | "columns" | "rows" | "colors" | "workDir">
 
 async function captureCommandOutput(command: string[], cwd?: string): Promise<string> {
   const child = Bun.spawn(command, { cwd, stdout: "pipe", stderr: "pipe", windowsHide: true })
@@ -223,6 +238,7 @@ export async function prepareTuiUatSandbox(options: TuiUatOptions): Promise<TuiU
     await mkdir(userDataRoot, { recursive: true, mode: 0o700 })
     if (options.config !== undefined) await writeFile(join(userDataRoot, "flywheel.toml"), options.config, { mode: 0o600 })
     const authProfile = options.cloneAuth === false ? undefined : await cloneEffectiveAuth(options, home)
+    await options.prepareAccount?.(sandbox)
     return { ...sandbox, authProfile }
   } catch (error) {
     await rm(home, { recursive: true, force: true })
@@ -246,7 +262,9 @@ const sessionStateSchema = Schema.Struct({
   binaryPath: Schema.String,
   idleTimeoutMs: idleTimeoutSchema,
   authProfile: Schema.optionalKey(Schema.String),
+  nonSecretEnv: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
 })
+type SessionState = typeof sessionStateSchema.Type
 const STATE_FILE = "session.json"
 const ACTIVITY_FILE = "activity"
 
@@ -274,8 +292,37 @@ async function keepActive<T>(root: string, idleTimeoutMs: number, command: () =>
   }
 }
 
-function decorateApp(app: TmuxApp, sandbox: TuiUatSandbox, sessionName: string, idleTimeoutMs: number): TuiUatApp {
-  const pollPane: TmuxApp["pollPane"] = (...args) => keepActive(sandbox.root, idleTimeoutMs, () => app.pollPane(...args))
+/** Waiting and typing in any window of the session count as activity. */
+function keepWindowActive(app: TmuxApp, root: string, idleTimeoutMs: number): TmuxApp {
+  return {
+    ...app,
+    pollPane: (...args) => keepActive(root, idleTimeoutMs, () => app.pollPane(...args)),
+    submit: () => keepActive(root, idleTimeoutMs, () => app.submit()),
+    sendText: (text) => keepActive(root, idleTimeoutMs, () => app.sendText(text)),
+  }
+}
+
+function openShell(sandbox: TuiUatSandbox, sessionName: string, state: SessionState, options: ShellOptions): TmuxApp {
+  const startup = join(sandbox.root, `${artifactName(options.window)}.bashrc`)
+  const quote = (value: string) => `'${value.replaceAll("'", `'\\''`)}'`
+  writeFileSync(startup, [
+    "PS1='\\w $ '",
+    "unset HISTFILE",
+    `flywheel() { ${quote(state.binaryPath)} "$@" 2>>${quote(sandbox.stderrFile)}; }`,
+  ].join("\n"))
+  return openWindow({
+    ...options,
+    server: sandbox.tmuxServer,
+    sessionName,
+    binaryPath: "/bin/bash",
+    args: ["--noprofile", "--rcfile", startup, "-i"],
+    home: sandbox.home,
+    env: { ...sandboxEnvironment(sandbox, state.nonSecretEnv), BASH_SILENCE_DEPRECATION_WARNING: "1" },
+  })
+}
+
+function decorateApp(bare: TmuxApp, sandbox: TuiUatSandbox, sessionName: string, state: SessionState): TuiUatApp {
+  const app = keepWindowActive(bare, sandbox.root, state.idleTimeoutMs)
   const captureArtifact = async (name: string): Promise<string> => {
     const path = join(sandbox.evidence, artifactName(name))
     await writeFile(path, app.capture())
@@ -287,14 +334,13 @@ function decorateApp(app: TmuxApp, sandbox: TuiUatSandbox, sessionName: string, 
     return path
   }
   const activateSelectedRow = async (expectedText: string, timeoutMs = 15_000): Promise<PollOutcome> => {
-    const outcome = await pollPane(`selected row ${expectedText}`, (pane) => selectedRowIsLoaded(pane, expectedText), timeoutMs, 50)
+    const outcome = await app.pollPane(`selected row ${expectedText}`, (pane) => selectedRowIsLoaded(pane, expectedText), timeoutMs, 50)
     app.sendKeys("Enter")
     return outcome
   }
   return {
-    ...app, sandbox, sessionName, captureArtifact, captureHistoryArtifact, activateSelectedRow, pollPane,
-    submit: () => keepActive(sandbox.root, idleTimeoutMs, () => app.submit()),
-    sendText: (text) => keepActive(sandbox.root, idleTimeoutMs, () => app.sendText(text)),
+    ...app, sandbox, sessionName, captureArtifact, captureHistoryArtifact, activateSelectedRow,
+    openShell: (options) => keepWindowActive(openShell(sandbox, sessionName, state, options), sandbox.root, state.idleTimeoutMs),
   }
 }
 
@@ -321,9 +367,14 @@ export async function startTuiUat(options: TuiUatOptions): Promise<TuiUatApp> {
       stderrFile: sandbox.stderrFile,
       env,
     })
-    await writeFile(join(sandbox.root, STATE_FILE), JSON.stringify({ binaryPath, idleTimeoutMs, authProfile: sandbox.authProfile }), { mode: 0o600 })
+    const state: SessionState = {
+      binaryPath, idleTimeoutMs,
+      ...(sandbox.authProfile === undefined ? {} : { authProfile: sandbox.authProfile }),
+      ...(options.nonSecretEnv === undefined ? {} : { nonSecretEnv: options.nonSecretEnv }),
+    }
+    await writeFile(join(sandbox.root, STATE_FILE), JSON.stringify(state), { mode: 0o600 })
     await writeFile(join(sandbox.root, ACTIVITY_FILE), "", { mode: 0o600 })
-    const running = decorateApp(app, sandbox, sessionName, idleTimeoutMs)
+    const running = decorateApp(app, sandbox, sessionName, state)
     startSessionReaper(sandbox.tmuxServer, sessionName, [process.execPath, fileURLToPath(new URL("tui.ts", import.meta.url)), "_reap", sandbox.root])
     // The composer can paint before the service accepts the harness identity.
     // Only that service can record a hub in this fresh sandbox.
@@ -377,7 +428,7 @@ export async function startTuiUat(options: TuiUatOptions): Promise<TuiUatApp> {
 export async function attachTuiUat(root: string): Promise<TuiUatApp> {
   const state = await readSession(root)
   await utimes(join(state.sandbox.root, ACTIVITY_FILE), new Date(), new Date())
-  return decorateApp(attachApp(state.sandbox.tmuxServer, state.sessionName, state.sandbox.home), state.sandbox, state.sessionName, state.idleTimeoutMs)
+  return decorateApp(attachApp(state.sandbox.tmuxServer, state.sessionName, state.sandbox.home), state.sandbox, state.sessionName, state)
 }
 
 /** Stop only this sandbox's process tree, remove its HOME and credentials, then end the owning tmux session. Evidence and the isolated project remain. */

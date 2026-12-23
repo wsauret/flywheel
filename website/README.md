@@ -14,13 +14,42 @@ The scripts run Astro under Bun, so Node is not necessary. `bun run --cwd websit
 
 ## Pictures
 
-Each illustration is an ordinary image in `public/art/`, and `src/scripts/sketch.ts` draws it in pencil and then in watercolor when it scrolls into view. The drawing needs a second file, `<name>.plan.webp`, that says when the pencil and the wash reach each pixel. To add or replace a picture, run the preparation script on the finished artwork, and then place it with `Sketch.astro`, or with `Framed.astro` for a border around a board:
+Each illustration is an ordinary image in `public/art/`, and `src/scripts/sketch.ts` draws it in pencil and then in watercolor when it scrolls into view. The drawing needs a second file, `<name>.plan.webp`, that says when the pencil and the wash reach each pixel. To add or replace a picture, run the preparation script on the finished artwork, and then place it with `Sketch.astro`, or with `Framed.astro` for a border around a recorded screen:
 
 ```bash
 bun website/scripts/prepare-sketch.ts artwork.png night 1800           # a picture
-bun website/scripts/prepare-sketch.ts border.png frame-night-top 1400 top        # a border: run it once for each half
-bun website/scripts/prepare-sketch.ts border.png frame-night-bottom 1400 bottom
+bun website/scripts/prepare-sketch.ts border.png frame-quota-top 1400 top        # a border: run it once for each half
+bun website/scripts/prepare-sketch.ts border.png frame-quota-bottom 1400 bottom
 ```
+
+## Recordings
+
+Every picture of Flywheel on the home page is a capture of the installed client. No picture is drawn by hand. A terminal screen is data in `public/recordings/`: the rows of the terminal with their colors, and for a clip also the time of each change. `Recording.astro` draws the still frame when the site is built, and `src/scripts/recordings.ts` plays the clip in the browser. Each screen has a second recording, `<name>-narrow.json`, that comes from a terminal of phone width. The browser and phone pictures are `public/media/web.webp` and `public/media/phone.webp`.
+
+Make the recordings again when the client changes something that they show, such as the workflow card, a dialog, a theme, or the web client. Do not edit the data by hand. Commit the new files after you look at each of them on the page, in a wide window and in a phone window.
+
+The command runs on macOS and needs `tmux`, `openssl`, and `agent-browser`. Install the client from your checkout first, because the command records the installed build:
+
+```bash
+bun run install:local
+bun run record:website                  # all screens that spend nothing
+bun run record:website usage themes     # only the named screens
+```
+
+These screens show an invented account. The client runs in an isolated home and cannot reach the internet, because a local server answers as the model. `scripts/website/shop-story.ts` holds the accounts, the older chats, and the answers, and `scripts/website/still-scenes.ts` holds the steps and the part of the screen that each picture shows.
+
+The clip at the top of the page, the clip that quits and returns, and the browser and phone pictures come from one run with real models. A new run spends quota or money of the auth profile that you name:
+
+```bash
+bun run record:website live --take <folder> --auth-profile <name>   # record a new run, then write its files
+bun run record:website live --take <folder>                         # write the files again from the same run
+```
+
+The agents of a live run work on your own computer. The command turns the computer tool off, and the shell rules of `scripts/uat/harness.ts` keep the agents from starting or controlling your desktop apps. The films stop when the workflow completes, so they do not show the last answer of the chat.
+
+The folder keeps the full films. Do not commit it. A new run needs a folder that holds no take, so that it never replaces the films of an earlier run. When you change how a clip is cut or sped up in `scripts/website/live-scene.ts`, write the files again from the same folder. Then read the texts beside the clips and below them on the page, because they describe what that run shows.
+
+The command does not write a file that shows your user name, your home path, your host name, a sandbox path, a pairing link, or an email address outside `example.com`. It prints what it found. It reads only text, so look at the browser and phone pictures yourself before you commit them.
 
 ## Deployment
 

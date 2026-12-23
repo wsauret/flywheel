@@ -16,5 +16,7 @@
   "include": ["tests/**/*.ts", "tests/**/*.tsx", "scripts/**/*.ts", "private/scripts/**/*.ts", "src/**/*.d.ts", "bench/shared/native-persona-launcher.ts", "bench/shared/native-persona-worker.ts"],
   // These fixtures are deliberate lint violations, which
   // tests/integration/oxlint-solid-bridge.test.ts lints; they are not meant to compile.
-  "exclude": ["node_modules", "tests/fixtures/oxlint-solid-*.tsx"]
+  // The sample shop of the website recordings holds planted defects, and each
+  // folder is only a part of that project.
+  "exclude": ["node_modules", "tests/fixtures/oxlint-solid-*.tsx", "scripts/website/shop"]
 }

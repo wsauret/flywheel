@@ -1,0 +1,29 @@
+---
+import { readFileSync } from "node:fs";
+import type { Recording as RecordingData } from "../scripts/terminal.ts";
+import Recording from "./Recording.astro";
+
+/* The recordings `theme-<id>` show one chat at one moment. Without scripts, the first theme stands alone. */
+const themes = [
+  { id: "system", label: "Follow the terminal" },
+  { id: "flywheel", label: "Flywheel" },
+  { id: "rosepine", label: "Rosé Pine" },
+  { id: "gruvbox", label: "Gruvbox" },
+  { id: "solarized", label: "Solarized" },
+  { id: "matrix", label: "Matrix" },
+].map((theme) => {
+  const { background }: RecordingData = JSON.parse(readFileSync(`public/recordings/theme-${theme.id}.json`, "utf8"));
+  return { ...theme, background };
+});
+---
+
+<div class="theme-picker">
+  {/* The buttons are in the first layout, because showing them later would move the page. */}
+  <noscript><style is:inline>.theme-buttons { display: none !important; }</style></noscript>
+  <div class="theme-buttons" role="group" aria-label="Theme">
+    {themes.map(({ id, label, background }, index) => (
+      <button type="button" data-theme={id} aria-pressed={index === 0 ? "true" : "false"}><i style={`background:${background}`}></i>{label}</button>
+    ))}
+  </div>
+  <Recording name={`theme-${themes[0]?.id}`} title="flywheel" alt="A Flywheel chat in the terminal. The agent changed the order export, ran the tests, and reports the result." />
+</div>

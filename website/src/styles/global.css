@@ -43,13 +43,21 @@
   unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF;
 }
 
-/* Static regular face only: the site never sets bold on mono text. */
 @font-face {
   font-family: "Monaspace Argon";
   font-style: normal;
   font-weight: 400;
   font-display: swap;
   src: url("/fonts/monaspace-argon.woff2") format("woff2");
+}
+
+/* The recorded terminals have bold text. Safari makes a synthesized bold wider than its cells, which breaks the columns. */
+@font-face {
+  font-family: "Monaspace Argon";
+  font-style: normal;
+  font-weight: 700;
+  font-display: swap;
+  src: url("/fonts/monaspace-argon-bold.woff2") format("woff2");
 }
 
 :root {
@@ -65,11 +73,9 @@
   --ink-dim: oklch(0.42 0.025 235);
   /* At 0.5, small text keeps more than 5:1 contrast on --sheet; WCAG AA needs 4.5:1. */
   --ink-faint: oklch(0.5 0.022 235);
-  /* signals: sea-holly blue is the one accent; rust only for waiting, green only for pass marks */
+  /* sea-holly blue is the one accent */
   --signal: oklch(0.47 0.15 262);
   --signal-ink: oklch(0.99 0.004 262);
-  --wait: oklch(0.5 0.13 45);
-  --ok: oklch(0.48 0.09 150);
   /* space: 4pt scale */
   --space-xs: 8px; --space-sm: 12px; --space-md: 24px;
   --space-lg: 48px; --space-xl: 96px;
@@ -104,7 +110,6 @@ img { display: block; max-width: 100%; height: auto; }
 }
 
 .shell { max-width: 1240px; margin: 0 auto; padding: 0 var(--gutter); }
-.mono { font-family: var(--mono); font-size: var(--t-mono); }
 
 header { border-bottom: 1px solid var(--rule-soft); position: sticky; top: 0; z-index: 10; background: var(--sheet); }
 .nav { display: flex; align-items: center; gap: var(--space-md); height: var(--nav-height); }
@@ -167,63 +172,53 @@ h1 .dim { color: var(--ink-dim); }
 .sketching:not(.sketch-loaded) .sketch img { animation: show-picture 1s 12s forwards; }
 @keyframes show-picture { to { opacity: 1; } }
 .sketch-wide { max-width: 1240px; margin: 0 auto var(--space-md); }
-/* A board inside a painted border. The frame is at least as tall as the painting, and a taller board makes it grow.
-   An empty spacer in the same grid cell holds that least height, because Safari centers a tall board wrongly under
-   `aspect-ratio`. The board lies above the paint, and its soft paper edge lets leaves fade out before the words. */
+/* A screen inside a painted border. The frame is at least as tall as the painting, and a taller screen makes it grow.
+   An empty spacer in the same grid cell holds that least height, because Safari centers a tall screen wrongly under
+   `aspect-ratio`. The screen lies above the paint. */
 .framed { container-type: inline-size; position: relative; margin-inline: max(-7%, -1 * var(--gutter)); }
-.framed-sheet { display: grid; align-items: center; padding: 11cqw 17cqw 17.5cqw; }
+.framed-sheet { display: grid; align-items: center; padding: 9cqw 11cqw 13cqw; }
 .framed-sheet::before { content: ""; grid-area: 1 / 1; height: 38cqw; }
-.framed-sheet > .board { grid-area: 1 / 1; min-width: 0; position: relative; z-index: 1; border: 0; background: var(--sheet); box-shadow: 0 0 14px 12px var(--sheet); overflow: visible; }
-.framed .board > * { padding-inline: 0; }
-/* Each half keeps its own shape at 37.3cqw. It stretches by up to a third to meet the other half around a taller board. */
+.framed-sheet > .recording { grid-area: 1 / 1; min-width: 0; position: relative; z-index: 1; border-color: var(--rule-soft); }
+/* Each half keeps its own shape at 37.3cqw. It stretches by up to a third to meet the other half around a taller screen. */
 .sketch:is(.frame-top, .frame-bottom) { position: absolute; left: 0; width: 100%; height: clamp(37.3cqw, 56%, 49cqw); pointer-events: none; }
 .sketch:is(.frame-top, .frame-bottom) > * { height: 100%; }
 .frame-top { top: 0; }
 .frame-bottom { bottom: 0; }
 .with-spot { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: clamp(24px, 4vw, 64px); align-items: center; }
-.with-spot.flip .sketch { order: -1; }
 @media (max-width: 880px) {
   .with-spot { grid-template-columns: 1fr; }
-  .with-spot.flip .sketch { order: 0; }
+  .with-spot .sketch { order: 1; }
 }
 
 /* Chapters */
 .chapter { padding: clamp(32px, 4vw, 60px) 0; }
 .chapter-grid { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); gap: clamp(32px, 5vw, 80px); align-items: center; }
+.chapter-grid.flip { grid-template-columns: minmax(0, 7fr) minmax(0, 5fr); }
+.chapter-grid .recording { margin-top: var(--space-md); }
+.framed .recording { margin-top: 0; }
 h2 { font-family: var(--display); font-weight: 600; font-size: var(--t-h2); line-height: 1.08; letter-spacing: -0.02em; }
 .chapter p.body { margin-top: var(--space-md); color: var(--ink-dim); max-width: 46ch; }
-.checks { margin-top: var(--space-md); list-style: none; display: grid; gap: 14px; }
-.checks li { display: flex; gap: 12px; align-items: baseline; color: var(--ink-dim); font-size: 15.5px; }
-.checks svg { flex-shrink: 0; color: var(--ok); transform: translateY(2px); }
+/* What a chapter says beyond its one or two sentences */
+.fine { margin-top: var(--space-md); max-width: 70ch; font-size: 15px; color: var(--ink-dim); }
+.fine summary { width: max-content; color: var(--ink); text-decoration: underline; text-decoration-color: var(--signal); text-underline-offset: 3px; cursor: pointer; }
+.fine > :not(summary) { margin-top: var(--space-sm); }
+.fine ul { padding-left: 18px; }
+.fine li + li { margin-top: var(--space-xs); }
+.fine b { color: var(--ink); }
 
-/* Provider routing board */
-.board { border: 1px solid var(--rule); border-radius: var(--r-panel); background: var(--card); overflow: hidden; }
-.body + .board { margin-top: var(--space-md); }
-.board-head { display: flex; justify-content: space-between; gap: var(--space-md); padding: 12px 16px; border-bottom: 1px solid var(--rule-soft); font-family: var(--mono); font-size: 12px; color: var(--ink-faint); }
-.board-head b { color: var(--ink); font-weight: 400; }
-.zone { padding: 14px 16px 16px; }
-.zone + .zone { border-top: 1px solid var(--rule-soft); }
-.zone-label { display: flex; align-items: center; gap: 10px; font-family: var(--mono); font-size: 11.5px; letter-spacing: 0.1em; text-transform: uppercase; color: var(--ink-faint); }
-.zone-label .no { display: grid; place-items: center; width: 18px; height: 18px; border: 1px solid var(--rule); border-radius: 50%; color: var(--signal); font-size: 10px; }
-.prow { display: flex; align-items: center; gap: 12px; padding: 11px 0 0; }
-.board-head > span + span, .lrow .det, .prow .accounts, .chip { white-space: nowrap; }
-.prow .name { font-weight: 600; font-size: 15px; min-width: 148px; }
-.prow .accounts { margin-left: auto; font-family: var(--mono); font-size: 11.5px; color: var(--ink-faint); }
-.prow .accounts .cap { color: var(--ink-faint); text-decoration: line-through; }
-.prow .accounts .live { color: var(--signal); }
-.chips { display: flex; gap: 6px; flex-wrap: wrap; margin-left: auto; }
-.chip { font-family: var(--mono); font-size: 11px; color: var(--ink-dim); border: 1px solid var(--rule); border-radius: var(--r-ctl); padding: 3px 10px; }
-.chip.on { color: var(--signal); border-color: currentColor; }
-.prow.dim .name, .prow.dim .chips .chip { color: var(--ink-faint); }
-.board-foot { padding: 12px 16px; border-top: 1px solid var(--rule-soft); font-family: var(--mono); font-size: 11.5px; color: var(--ink-faint); display: flex; align-items: center; gap: 8px; }
-.board-foot .tick { color: var(--signal); }
+/* Figures of the published comparison */
+.figures { display: flex; gap: var(--space-md); margin-top: var(--space-md); }
+.figures div { display: flex; flex-direction: column-reverse; justify-content: flex-end; flex: 1; }
+.figures dd { font-family: var(--display); font-weight: 600; font-size: 30px; line-height: 1.2; white-space: nowrap; }
+.figures dt { font-size: 13.5px; line-height: 1.4; color: var(--ink-dim); }
 
 footer { border-top: 1px solid var(--rule-soft); padding: var(--space-md) 0 var(--space-lg); font-size: 13px; color: var(--ink-faint); display: flex; gap: 24px; flex-wrap: wrap; }
 footer a { color: var(--ink-dim); } footer a:hover { color: var(--ink); }
 
 @media (max-width: 880px) {
   .nav-links { display: none; }
-  .chapter-grid { grid-template-columns: 1fr; }
+  .chapter-grid, .chapter-grid.flip { grid-template-columns: 1fr; }
+  .chapter-grid.flip > .framed { order: 1; }
   .install-head .support { display: none; }
   .install-body code { white-space: pre-wrap; word-break: break-all; line-height: 1.7; }
 }
@@ -241,56 +236,55 @@ footer a { color: var(--ink-dim); } footer a:hover { color: var(--ink); }
 @media (max-width: 880px) {
   .nav-menu { display: block; }
 }
-/* Composed chapters and the closing install section */
-.lrow { display: flex; align-items: baseline; gap: 14px; font-family: var(--mono); font-size: 12px; padding: 11px 0 0; }
-.lrow .t { color: var(--ink-faint); flex-shrink: 0; }
-.lrow .ev { color: var(--ink); min-width: 110px; }
-.lrow .det { color: var(--ink-dim); margin-left: auto; text-align: right; }
-.board-foot a { color: var(--ink-dim); }
-.board-foot a:hover { color: var(--ink); }
+/* The closing install section */
 .install-final .install { margin-top: var(--space-md); }
 .matrix { margin-top: var(--space-sm); font-family: var(--mono); font-size: var(--t-mono); color: var(--ink-faint); }
 .matrix-note { margin-top: 4px; font-size: 13px; color: var(--ink-faint); }
 
-/* On a phone every row keeps its two columns: the text is smaller, and the longest values have a short form. The
-   boards also stay low enough for the two halves of the frame to meet: no footer, and less space between rows. */
-.short { display: none; }
-@media (max-width: 480px) {
-  .long { display: none; }
-  .short { display: inline; }
-  .board-foot { display: none; }
-  .board-head, .lrow, .prow .accounts { font-size: 11px; }
-  .board-head { padding-block: 6px 8px; }
-  .zone { padding-block: 8px; }
-  .lrow, .prow { padding-top: 7px; }
-  .framed-sheet { padding: 10cqw 14cqw 16cqw; }
-  .board-head, .lrow, .prow { gap: 8px; }
-  .lrow .ev, .prow .name { min-width: 0; }
-  .prow .name { font-size: 14px; }
-}
-
-/* Ledger states, full-width chapters, devices, and fact lists */
-.lrow .ev.ok { color: var(--ok); }
-.lrow .ev.wait { color: var(--wait); }
-.chips.start { margin-left: 0; }
-.chapter code, .privacy code, .matrix-note code { font-family: var(--mono); font-size: 0.86em; color: var(--ink); }
+/* Full-width chapters, devices, and small chapters side by side */
+.chapter code, .privacy code { font-family: var(--mono); font-size: 0.86em; color: var(--ink); }
 .chapter-head { max-width: 760px; }
 .chapter-head p.body { max-width: 62ch; }
 .devices { margin-top: var(--space-lg); display: grid; grid-template-columns: minmax(0, 1fr) clamp(180px, 22%, 260px); gap: clamp(20px, 3vw, 40px); align-items: end; }
 .phone { border: 1px solid var(--rule); border-radius: 36px; padding: 10px; background: var(--card); box-shadow: 0 24px 48px -32px oklch(0.35 0.04 240 / 0.55); }
 .phone img { border-radius: 27px; }
-.facts { margin-top: var(--space-lg); list-style: none; display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: var(--space-md); color: var(--ink-dim); font-size: 15px; }
-.facts b { display: block; color: var(--ink); font-weight: 700; font-size: 15.5px; margin-bottom: 4px; }
-.facts a, .privacy a, .hero-comparison a { color: var(--ink); text-decoration: underline; text-decoration-color: var(--signal); text-underline-offset: 3px; }
-.themes { margin-top: var(--space-lg); border-radius: var(--r-panel); }
-.facts.pairs { grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: clamp(32px, 5vw, 80px); }
+.fine a, .privacy a, .hero-comparison a { color: var(--ink); text-decoration: underline; text-decoration-color: var(--signal); text-underline-offset: 3px; }
+.spots { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: clamp(24px, 3vw, 48px); }
+.spots h2 { font-size: 24px; line-height: 1.15; margin-top: var(--space-sm); }
+.spots p.body { margin-top: var(--space-xs); font-size: 15.5px; }
 .privacy { margin-top: var(--space-md); max-width: 70ch; font-size: 13.5px; color: var(--ink-faint); }
 
-@media (max-width: 700px) {
-  .facts.pairs { grid-template-columns: 1fr; }
+@media (max-width: 880px) {
+  .devices, .spots { grid-template-columns: 1fr; }
+  .phone { width: min(260px, 70%); margin: 0 auto; }
 }
 
-@media (max-width: 880px) {
-  .devices { grid-template-columns: 1fr; }
-  .phone { width: min(260px, 70%); margin: 0 auto; }
+/* Recorded terminals. The font is sized so that the recorded columns fill the frame exactly. */
+.terminal { container-type: inline-size; overflow: hidden; background: var(--ground); }
+.terminal::before, .terminal::after { content: ""; display: block; height: 1.4cqw; }
+.terminal > div { --cell: calc(100cqw / var(--columns)); --row: calc(var(--cell) * 1.94); height: var(--row); font: calc(var(--cell) / 0.62)/var(--row) var(--mono); font-feature-settings: "calt" 0, "liga" 0; white-space: pre; }
+/* Full-height boxes, so that filled rows and box lines join. */
+.terminal span, .terminal .cell, .terminal .solid { display: inline-block; height: var(--row); vertical-align: top; }
+.terminal .cell { width: var(--cell); overflow: hidden; font-style: normal; text-align: center; }
+.terminal .solid { background: currentColor; }
+.terminal.narrow { display: none; }
+/* A still screen below the words of a chapter has the smaller column, where the text of the wide capture is too small. */
+@media (min-width: 881px) and (max-width: 1180px) {
+  .chapter-grid > * > .recording > .wide { display: none; }
+  .chapter-grid > * > .recording > .narrow { display: block; }
+}
+.recording .frame-bar { position: relative; }
+.recording button { position: absolute; right: 8px; top: 50%; translate: 0 -50%; padding: 4px 10px; font: inherit; color: var(--ink-dim); background: none; border: 0; cursor: pointer; }
+.recording-progress { height: 3px; background: var(--signal); scale: 0 1; transform-origin: left; }
+.theme-picker { margin-top: var(--space-lg); }
+.theme-buttons { display: flex; flex-wrap: wrap; justify-content: center; gap: var(--space-xs); margin-bottom: var(--space-md); }
+.theme-buttons button { display: flex; align-items: center; gap: var(--space-xs); padding: 8px 14px; font: inherit; font-size: var(--t-small); color: var(--ink-dim); background: var(--card); border: 1px solid var(--rule); border-radius: var(--r-ctl); cursor: pointer; }
+.theme-buttons button[aria-pressed="true"] { color: var(--ink); border-color: var(--signal); box-shadow: inset 0 0 0 1px var(--signal); }
+.theme-buttons i { width: 14px; height: 14px; border: 1px solid var(--rule); border-radius: 50%; }
+@media (max-width: 700px) {
+  .terminal.wide { display: none; }
+  .terminal.narrow { display: block; }
+  /* A screen takes the whole width of a phone, so that its text stays large enough to read. */
+  .stage > .recording, .theme-picker > .recording { margin-inline: calc(-1 * var(--gutter)); border-inline: 0; border-radius: 0; }
+  .framed-sheet { padding-inline: 4cqw; }
 }

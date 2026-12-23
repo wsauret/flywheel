@@ -20,8 +20,11 @@ describe("built site output", () => {
     const sectionIds = [...html.matchAll(/<section\b[^>]*\sid="([^"]+)"/g)].map((match) => match[1]);
     expect(sectionIds).toEqual([
       "workflows", "subscriptions", "durable", "recall", "models", "surfaces",
-      "blocked", "learning", "remote-setup", "profiles", "more", "themes", "get-started",
+      "blocked", "profiles", "themes", "get-started",
     ]);
+    const chapters = [...html.matchAll(/\shref="#([^"]+)"/g)].map((match) => match[1]);
+    expect(chapters).toContain("remote-setup");
+    expect(ids).toEqual(expect.arrayContaining(chapters));
     expect(html).toContain('<link rel="canonical" href="https://flywl.sh/">');
     expect(html).toMatch(/<meta property="og:title" content="[^"]+">/);
     expect(html).toContain("Apache 2.0");
@@ -46,7 +49,7 @@ describe("built site output", () => {
     expect(summary).toContain("22 wins, 11 losses, and 11 ties");
     expect(summary).toContain("blinded judging");
     expect(summary).toContain("with standalone subagents off");
-    const comparator = html.match(/<b>Flywheel vs\. ([^<]+)<\/b>/)?.[1];
+    const comparator = html.match(/>Flywheel vs\. ([^,<]+),/)?.[1];
     expect(comparator).toBeDefined();
     expect(summary).toContain(`than ${comparator}`);
     expect(summary).toContain('href="https://github.com/wsauret/flywheel/blob/main/bench/findings/workflow-audit-results.md#2026-10-23-parity-run"');
@@ -61,6 +64,16 @@ describe("built site output", () => {
     expect(paths.size).toBeGreaterThan(0);
     for (const path of paths) {
       expect(await Bun.file(new URL(`../dist${path}`, import.meta.url)).exists(), `${path} must exist in website/dist`).toBe(true);
+    }
+  });
+
+  test("shows every recorded screen before JavaScript runs, and has the data that the script loads", async () => {
+    const screens = [...html.matchAll(/data-recording="([^"]+)"[^>]*>([\s\S]*?)<\/div>/g)];
+    const themes = [...html.matchAll(/data-theme="([^"]+)"/g)].map((match) => `theme-${match[1]}`);
+    expect(themes.length).toBeGreaterThanOrEqual(5);
+    for (const [, name, firstRow] of screens) expect(firstRow, `${name} must have rows`).toContain("<span");
+    for (const name of [...screens.map((match) => match[1]), ...themes, ...themes.map((theme) => `${theme}-narrow`)]) {
+      expect(await Bun.file(new URL(`../dist/recordings/${name}.json`, import.meta.url)).exists(), `${name}.json must exist in website/dist`).toBe(true);
     }
   });
 

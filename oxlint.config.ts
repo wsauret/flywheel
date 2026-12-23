@@ -188,6 +188,8 @@ const reactivatedCorrectnessRules = {
 
 export default defineConfig({
   extends: [core],
+  // The sample shop of the website recordings holds planted defects for a review to find.
+  ignorePatterns: ["scripts/website/shop/**"],
   jsPlugins: [
     "eslint-plugin-solid",
     { name: "flywheel", specifier: "./scripts/oxlint-plugin-flywheel.js" },

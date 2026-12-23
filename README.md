@@ -85,8 +85,8 @@ Use `/model` to see eligible providers, known prices, and supported effort. Set 
 ## One live session on every screen
 
 <p align="center">
-  <img src="website/public/media/web.png" alt="The Flywheel browser client showing the Link Fixes review" width="71%">
-  <img src="website/public/media/phone.png" alt="The Flywheel phone client showing a question with answer choices" width="20.4%">
+  <img src="website/public/media/web.webp" alt="The Flywheel browser client showing a branch review with agents at work" width="71%">
+  <img src="website/public/media/phone.webp" alt="The Flywheel phone client showing the same chat at the same moment" width="20.4%">
 </p>
 
 Start in the terminal, check a review in the browser, and answer a question from your phone.

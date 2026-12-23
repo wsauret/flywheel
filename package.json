@@ -34,6 +34,7 @@
     "test:experiment-integrity": "bun test tests/unit/orchestration/modules/experiments/tools/init-experiment.test.ts tests/unit/orchestration/modules/experiments/tools/run-experiment.test.ts tests/unit/orchestration/modules/experiments/tools/log-experiment.test.ts tests/unit/orchestration/modules/experiments/state/state-reconstruction.test.ts tests/unit/orchestration/modules/experiments/state/projection.test.ts tests/unit/orchestration/modules/experiments/operation-owner.test.ts tests/unit/orchestration/modules/experiments/git/git-settlement.test.ts tests/unit/orchestration/modules/experiments/git/git-operations.test.ts tests/unit/orchestration/modules/experiments/experiment-command.test.ts tests/unit/orchestration/modules/experiments/chat-runtime-persistence.test.ts tests/integration/orchestration/modules/experiments/git-operations.test.ts",
     "test:uat": "bun test tests/unit/scripts/uat/harness.test.ts && bun test tests/integration/scripts/uat",
     "uat:tui": "bun run scripts/uat/tui.ts",
+    "record:website": "bun --env-file=.env.test run scripts/website/record.ts",
     "test:release": "bun run tests/release/run.ts",
     "test:e2e:tui-chat": "bash tests/e2e/tui-chat.sh",
     "test:all": "bun run test && bun run test:integration:all",

@@ -5,7 +5,7 @@ import { join } from "node:path"
 import { osAccount } from "../../../../src/infra/platform/os-account.js"
 import { resolveTuiUatAuthProfile, sandboxEnvironment, searchTuiUatEvents } from "../../../../scripts/uat/harness.js"
 import { AuthProfileStore } from "../../../../src/infra/providers/auth/store/auth-profile-store.js"
-import { attachApp, encodeSgrMouse, killTmuxSession, launchApp, launchCommand, PanePollError, startSessionReaper, tmuxCommand } from "../../../../scripts/uat/tmux-driver.js"
+import { attachApp, encodeSgrMouse, killTmuxSession, launchApp, launchCommand, openWindow, PanePollError, startSessionReaper, tmuxCommand } from "../../../../scripts/uat/tmux-driver.js"
 import { releaseHarnessRuntimeOptions } from "../../../../src/cli/account-service/serve.js"
 import { runWeb } from "../../../../src/cli/commands/web.js"
 import { temporaryDirectories } from "../../../helpers/directories.js"
@@ -189,6 +189,27 @@ describe("TUI UAT driver", () => {
       )
     } finally {
       stop.mockRestore()
+      spawn.mockRestore()
+    }
+  })
+
+  it("sizes and colors a window in the call that starts its program, and then addresses that window", () => {
+    const spawn = spyOn(childProcess, "spawnSync").mockReturnValue({ pid: 1, output: [], stdout: "", stderr: "", status: 0, signal: null })
+    try {
+      const shell = openWindow({
+        server: "/run/tmux", sessionName: "uat", window: "stills", columns: 54, rows: 30, binaryPath: "/bin/bash", workDir: "/run/project",
+        colors: { background: "#fffdf5", foreground: "#100f0f", palette: ["#000000", "#ff0000"] },
+      })
+      const started = spawn.mock.calls[0]?.[1]?.join(" ") ?? ""
+      expect(started).toContain("new-window -d -t uat -n stills")
+      expect(started).toContain("; resize-window -t uat:stills -x 54 -y 30 ;")
+      expect(started).toContain("window-style bg=#fffdf5,fg=#100f0f")
+      expect(started).toEndWith("pane-colours[1] #ff0000")
+      // A shell shows its own errors on the screen.
+      expect(started).not.toContain("2>")
+      shell.sendKeys("Enter")
+      expect(spawn.mock.calls[1]?.[1]).toEqual(tmuxCommand("/run/tmux", ["send-keys", "-t", "uat:stills", "Enter"]).argv)
+    } finally {
       spawn.mockRestore()
     }
   })

@@ -6,18 +6,39 @@ import { stopHarnessProcesses } from "../../tests/helpers/real-process-fixture.j
 const PANE_WIDTH = "160"
 const PANE_HEIGHT = "40"
 
-export interface LaunchOptions {
+interface ProgramOptions {
   /** Socket of the private tmux server that holds the session. See `tmuxCommand`. */
   server: string
   sessionName: string
   binaryPath: string
   workDir: string
-  stderrFile: string
+  /** Absent for a program whose stderr belongs on the screen, such as a shell. */
+  stderrFile?: string
   home?: string
   projectRoot?: string
   env?: { [name: string]: string }
   /** Command-line arguments after the binary, such as `--remote`. */
   args?: readonly string[]
+}
+
+export interface LaunchOptions extends ProgramOptions {
+  stderrFile: string
+}
+
+/** A second window of the session, with a size and terminal colors of its own. */
+export interface WindowOptions extends ProgramOptions {
+  window: string
+  columns: number
+  rows: number
+  /** The colors that the terminal reports to its program. Absent leaves tmux's own. */
+  colors?: TerminalColors
+}
+
+export interface TerminalColors {
+  background: string
+  foreground: string
+  /** The sixteen ANSI colors, in their order. */
+  palette: readonly string[]
 }
 
 export interface PollOutcome {
@@ -38,6 +59,9 @@ export interface TmuxApp {
   hasPane(): boolean
   capture(): string
   captureHistory(): string
+  /** The pane with its SGR styles and with the spaces at the ends of its rows. */
+  captureStyled(): string
+  resize(columns: number, rows: number): void
   sendKeys(...keys: string[]): void
   sendLiteral(text: string): void
   submit(): Promise<void>
@@ -133,7 +157,7 @@ export const INSTALLED_LAUNCH_EXCLUDED_ENV = ["BUN_BE_BUN", "FLYWHEEL_NATIVE_DIR
  *  the line to a POSIX shell; psmux, which provides tmux on Windows, hands it
  *  to PowerShell, which redirects a native program's stderr to a file byte for
  *  byte. */
-export function launchCommand(options: LaunchOptions, platform: NodeJS.Platform = process.platform): string {
+export function launchCommand(options: ProgramOptions, platform: NodeJS.Platform = process.platform): string {
   const env = {
     FLYWHEEL_TEST_SUPPRESS_AUTO_DIALOGS: process.env.FLYWHEEL_TEST_SUPPRESS_AUTO_DIALOGS ?? "1",
     ...options.env,
@@ -147,18 +171,38 @@ export function launchCommand(options: LaunchOptions, platform: NodeJS.Platform 
       ...INSTALLED_LAUNCH_EXCLUDED_ENV.map((key) => `$env:${key}=$null;`),
       ...Object.entries(env).map(([key, value]) => `$env:${key}=${powershellQuote(value)};`),
     ].join(" ")
-    return `${assignments} & ${[options.binaryPath, ...options.args ?? []].map(powershellQuote).join(" ")} 2> ${powershellQuote(options.stderrFile)}`
+    return `${assignments} & ${[options.binaryPath, ...options.args ?? []].map(powershellQuote).join(" ")}${options.stderrFile === undefined ? "" : ` 2> ${powershellQuote(options.stderrFile)}`}`
   }
   const envPrefix = [
     ...INSTALLED_LAUNCH_EXCLUDED_ENV.map((key) => `-u ${key}`),
     ...Object.entries(env).map(([key, value]) => `${key}=${shellQuote(value)}`),
   ].join(" ")
-  return `env ${envPrefix} ${[options.binaryPath, ...options.args ?? []].map(shellQuote).join(" ")} 2>${shellQuote(options.stderrFile)}`
+  return `env ${envPrefix} ${[options.binaryPath, ...options.args ?? []].map(shellQuote).join(" ")}${options.stderrFile === undefined ? "" : ` 2>${shellQuote(options.stderrFile)}`}`
 }
 
 export function launchApp(options: LaunchOptions): TmuxApp {
   tmux(options.server, ["new-session", "-d", "-s", options.sessionName, "-n", "app", "-x", PANE_WIDTH, "-y", PANE_HEIGHT, "-c", options.workDir, launchCommand(options)])
   return attachApp(options.server, options.sessionName, options.home ?? options.workDir)
+}
+
+/** Open a window beside the app. Its program starts in the same way, and `dispose` of the app ends both.
+ *
+ *  tmux runs the whole sequence before it reads what the program prints, so the
+ *  window has its size and colors when the program asks for them. psmux, which
+ *  provides tmux on Windows, takes no sequence, so Windows has no such window. */
+export function openWindow(options: WindowOptions): TmuxApp {
+  const { server, sessionName, window, columns, rows, colors, workDir } = options
+  const target = `${sessionName}:${window}`
+  const setOption = (name: string, value: string) => [";", "set-option", "-w", "-t", target, name, value]
+  tmux(server, [
+    "new-window", "-d", "-t", sessionName, "-n", window, "-c", workDir, launchCommand(options),
+    ";", "resize-window", "-t", target, "-x", String(columns), "-y", String(rows),
+    ...(colors === undefined ? [] : [
+      ...setOption("window-style", `bg=${colors.background},fg=${colors.foreground}`),
+      ...colors.palette.flatMap((color, index) => setOption(`pane-colours[${index}]`, color)),
+    ]),
+  ])
+  return attachApp(server, sessionName, options.home ?? workDir, window)
 }
 
 /** Start an owned companion. Killing the session also ends this process. */
@@ -173,11 +217,11 @@ export function killTmuxSession(server: string, sessionName: string): void {
 }
 
 /** Attach without recreating the session or changing its selected window. */
-export function attachApp(server: string, sessionName: string, home: string): TmuxApp {
+export function attachApp(server: string, sessionName: string, home: string, window = "app"): TmuxApp {
   let disposed = false
-  const target = `${sessionName}:app`
+  const target = `${sessionName}:${window}`
 
-  const hasPane = (): boolean => tmux(server, ["list-panes", "-s", "-t", sessionName, "-F", "#{window_name}"]).trim().split("\n").includes("app")
+  const hasPane = (): boolean => tmux(server, ["list-panes", "-s", "-t", sessionName, "-F", "#{window_name}"]).trim().split("\n").includes(window)
   // tmux applies a synchronized frame to the grid as its bytes arrive, and
   // capture-pane reads the grid, so a capture inside the frame shows its new
   // top over the old bottom. The flag and the grid come from one invocation so
@@ -186,16 +230,21 @@ export function attachApp(server: string, sessionName: string, home: string): Tm
   // format expands it to an empty line, which reads as not synchronized.
   // psmux 3.3.8, which provides tmux on Windows, expands the flag to an empty
   // line and prints a `;` sequence as message text, so Windows captures alone.
-  const capture = (): string => {
-    if (process.platform === "win32") return tmux(server, ["capture-pane", "-p", "-t", target])
+  const grid = (...options: string[]): string => {
+    if (process.platform === "win32") return tmux(server, ["capture-pane", "-p", ...options, "-t", target])
     for (;;) {
-      const output = tmux(server, ["display-message", "-p", "-t", target, "#{synchronized_output_flag}", ";", "capture-pane", "-p", "-t", target])
+      const output = tmux(server, ["display-message", "-p", "-t", target, "#{synchronized_output_flag}", ";", "capture-pane", "-p", ...options, "-t", target])
       const newline = output.indexOf("\n")
       if (output.slice(0, newline) !== "1") return output.slice(newline + 1)
       Bun.sleepSync(5)
     }
   }
+  const capture = (): string => grid()
+  const captureStyled = (): string => grid("-e", "-N")
   const captureHistory = (): string => tmux(server, ["capture-pane", "-p", "-S", "-", "-t", target])
+  const resize = (columns: number, rows: number): void => {
+    tmux(server, ["resize-window", "-t", target, "-x", String(columns), "-y", String(rows)])
+  }
   const sendKeys = (...keys: string[]): void => {
     tmux(server, ["send-keys", "-t", target, ...keys])
   }
@@ -262,6 +311,6 @@ export function attachApp(server: string, sessionName: string, home: string): Tm
     if (!keepSession) killTmuxSession(server, sessionName)
   }
 
-  return { hasPane, capture, captureHistory, sendKeys, sendLiteral, submit, sendText, mouse, click, clickText, hover, pollPane, dispose }
+  return { hasPane, capture, captureHistory, captureStyled, resize, sendKeys, sendLiteral, submit, sendText, mouse, click, clickText, hover, pollPane, dispose }
 }
 

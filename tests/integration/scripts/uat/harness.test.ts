@@ -50,6 +50,33 @@ describe("TUI UAT sandbox", () => {
     }
   })
 
+  it.if(process.platform === "darwin")("keeps shell children away from the desktop of the person", async () => {
+    const root = await mkdtemp(join(tmpdir(), "flywheel-uat-desktop-"))
+    try {
+      const install = async (...folders: string[]) => {
+        const folder = join(root, "Applications", ...folders, "Contents", "MacOS")
+        await mkdir(folder, { recursive: true })
+        await writeFile(join(folder, "Sample"), "#!/bin/sh\nprintf launched\n", { mode: 0o700 })
+        return join(folder, "Sample")
+      }
+      const app = await install("Sample.app")
+      const appInFolder = await install("Utilities", "Sample.app")
+      // Xcode keeps the python3 of the command line in an app of its own frameworks.
+      const commandLineTool = await install("Xcode.app", "Contents", "Developer", "Library", "Frameworks", "Python.app")
+      const restriction = harnessShellRestriction(sandboxEnvironment({ root }))
+      const run = (...cmd: string[]) => Bun.spawnSync(restrictedArgv(restriction, ["/bin/sh", "-c", '"$@"', "probe", ...cmd]), { windowsHide: true })
+      // Each of these is harmless when the restriction fails: none opens a window.
+      for (const command of [["/usr/bin/osascript", "-e", "return 1"], ["/usr/bin/open", "-h"], [app], [appInFolder]]) {
+        const { exitCode, stderr } = run(...command)
+        expect({ command: command[0], exitCode, refused: stderr.toString().includes("Operation not permitted") }).toEqual({ command: command[0], exitCode: 126, refused: true })
+      }
+      expect(run("/usr/bin/git", "--version").exitCode).toBe(0)
+      expect(run(commandLineTool).stdout.toString()).toBe("launched")
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+
   it("prepares one canonical project and clones the effective profile without changing its source", async () => {
     const scratchRoot = await mkdtemp(join(tmpdir(), "flywheel-uat-test-"))
     const sourceHome = join(scratchRoot, "source-home")

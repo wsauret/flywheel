@@ -1,0 +1,29 @@
+---
+import { readFileSync } from "node:fs";
+import { type Recording, rowHtml, rowsAt } from "../scripts/terminal.ts";
+
+interface Props {
+  /* The file name in `public/recordings/`. `<name>-narrow` is the same screen in a terminal of phone width. */
+  name: string;
+  title: string;
+  /* What the screen shows, for a visitor who cannot see it. */
+  alt: string;
+}
+
+const { name, title, alt } = Astro.props;
+const screens = [{ file: name, width: "wide" }, { file: `${name}-narrow`, width: "narrow" }].map(({ file, width }) => {
+  const recording: Recording = JSON.parse(readFileSync(`public/recordings/${file}.json`, "utf8"));
+  return { file, width, recording, rows: rowsAt(recording, recording.still).map((line) => rowHtml(recording, line)) };
+});
+const plays = screens.some(({ recording }) => recording.duration > 0);
+---
+
+<figure class:list={["frame", "recording", { plays }]} role={plays ? "group" : "img"} aria-label={alt}>
+  <figcaption class="frame-bar">{title}{plays && <button type="button" hidden>Pause</button>}</figcaption>
+  {screens.map(({ file, width, recording, rows }) => (
+    <div class:list={["terminal", width]} style={`--columns: ${recording.columns}; --ground: ${recording.background}`} data-recording={file} aria-hidden="true">
+      {rows.map((row) => <div set:html={row} />)}
+    </div>
+  ))}
+  {plays && <div class="recording-progress"></div>}
+</figure>

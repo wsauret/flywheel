@@ -1,0 +1,58 @@
+/** Records the installed client for the home page. website/README.md says when to run it. */
+import "../shipped-modules.js"
+import { mkdtempSync, rmSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join, resolve } from "node:path"
+import { parseArgs } from "node:util"
+import { publishTake, recordTake } from "./live-scene.js"
+import { publisher } from "./publish.js"
+import { captureStills, STILL_NAMES } from "./still-scenes.js"
+
+const HELP = `Records the installed Flywheel client for the home page.
+
+bun run record:website [${STILL_NAMES.join("|")}] ...
+  Captures the named screens, or all of them, from an invented account with a
+  scripted model. It spends nothing.
+
+bun run record:website live --take <folder> [--auth-profile <name>]
+  Writes the clips and the browser pictures from the films in the folder. With
+  an auth profile, it first records a new run with real models into the folder,
+  which spends quota or money of that profile.
+`
+
+async function main(): Promise<void> {
+  const { values, positionals: names } = parseArgs({
+    allowPositionals: true,
+    options: { "take": { type: "string" }, "auth-profile": { type: "string" }, "help": { type: "boolean" } },
+  })
+  if (values.help) {
+    console.log(HELP)
+    return
+  }
+  const unknown = names.filter((name) => name !== "live" && !STILL_NAMES.includes(name))
+  if (unknown.length > 0) throw new Error(`unknown scene ${unknown.join(", ")}\n\n${HELP}`)
+  const { take, "auth-profile": profile } = values
+  if (names.includes("live") !== (take !== undefined) || (profile !== undefined && take === undefined)) throw new Error(`the scene live needs --take, and no other scene takes it\n\n${HELP}`)
+
+  const repository = resolve(import.meta.dir, "../..")
+  const publish = publisher(repository)
+  // The sandboxes hold a copied sign-in while they run, and the harness removes it. This removes the rest.
+  const scratchRoot = mkdtempSync(join(tmpdir(), "flywheel-website-"))
+  try {
+    const stills = names.length === 0 ? STILL_NAMES : names.filter((name) => name !== "live")
+    if (stills.length > 0) await captureStills({ names: stills, scratchRoot, repository, publish })
+    if (take === undefined) return
+    if (profile !== undefined) {
+      console.log(`The scene live runs about 20 agents with real models on the auth profile ${profile}. It spends quota or money of that profile.`)
+      await recordTake(resolve(take), { scratchRoot, sourceProjectRoot: repository, idleTimeoutMs: 90 * 60_000, nonSecretEnv: { FLYWHEEL_AUTH_PROFILE: profile } })
+    }
+    await publishTake(resolve(take), repository, publish)
+  } finally {
+    rmSync(scratchRoot, { recursive: true, force: true })
+  }
+}
+
+main().catch((error: unknown) => {
+  console.error(error instanceof Error ? error.message : String(error))
+  process.exitCode = 1
+})

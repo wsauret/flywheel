@@ -31,6 +31,8 @@ function fakeApp(): driver.TmuxApp {
     hasPane: () => true,
     capture: () => "visible pane",
     captureHistory: () => "full history",
+    captureStyled: () => "visible pane",
+    resize: () => {},
     sendKeys: () => {},
     sendLiteral: () => {},
     submit: async () => {},
