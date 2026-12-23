@@ -1,0 +1,52 @@
+docs/architecture-intent/runtime.md
+  h_4b47e9e4a8b456 422
+scripts/capability-terms.ts
+  h_4b47e9e4a8b456 598
+scripts/check-terminology.ts
+  h_4b47e9e4a8b456 64,88
+src/cli/events/event-maintain.ts
+  h_4b47e9e4a8b456 78,89,101,196,293
+src/cli/project-preparation.ts
+  h_4b47e9e4a8b456 6
+src/cli/subcommands.ts
+  h_4b47e9e4a8b456 104
+src/orchestration/module-contract/module-catalog.ts
+  h_4b47e9e4a8b456 34
+src/orchestration/module-contract/module-seams.ts
+  h_4b47e9e4a8b456 295,299
+src/orchestration/workspace-state/workspace-state.ts
+  h_4b47e9e4a8b456 30
+src/workflows/definitions/installer.ts
+  h_4b47e9e4a8b456 2
+src/workflows/provenance/definition-provenance-facts.ts
+  h_4b47e9e4a8b456 210,271,279-280
+src/workflows/view/view-facts.ts
+  h_4b47e9e4a8b456 20,114,213
+src/workflows/view/view-projection.ts
+  h_4b47e9e4a8b456 189
+tests/integration/workspace-state-concurrency.test.ts
+  h_4b47e9e4a8b456 4,14,28
+tests/unit/cli/events/event-maintain-project-root.test.ts
+  h_4b47e9e4a8b456 116-140
+tests/unit/cli/project-preparation.test.ts
+  h_4b47e9e4a8b456 9,20
+tests/unit/cli/workflow-verify.test.ts
+  h_4b47e9e4a8b456 2-4,6,22,34,39,41-46,48,97-115
+tests/unit/orchestration/modules/workspace-migrations.test.ts
+  h_4b47e9e4a8b456 3,6,8-10,14-15
+tests/unit/orchestration/workspace-state/workspace-state.test.ts
+  h_4b47e9e4a8b456 26,165-181,194,251,287
+tests/unit/workflows/definitions/installer.test.ts
+  h_4b47e9e4a8b456 91,98-112,116
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "b1cad350fa26dac0c5ea2198061338105474b7e3",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
