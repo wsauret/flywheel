@@ -132,8 +132,6 @@ describe("the agent view of one agent", () => {
     const single = frontendView(startNext(phaseControl(false)), phaseBindings(false))
     const only = workflowAgentModel(single, workflowAgentMove(single, undefined, 1)!)!
     expect(workflowAgentLine(only, undefined, 0)).toEqual({ phase: only.phaseId, how: [], facts: [{ kind: "state", text: "running" }] })
-    // The follow-up conversation is no agent.
-    expect(workflowAgentLine(undefined, undefined, 0)).toEqual({ name: "follow-up", how: [], facts: [] })
   })
 
   it("drops the parts of a narrow line in its order, and keeps every dropped part that fits once a later part is gone", () => {

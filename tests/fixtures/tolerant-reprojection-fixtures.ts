@@ -27,7 +27,7 @@ const AUTHORITATIVE_FACT_FAMILIES = {
   session_metadata: factDescriptors(SessionMetadataFactSchemas),
   chat_tree: factDescriptors(ConversationTreeFactSchemas),
   decorations: [
-    ...factDescriptors(SessionRuntimeFactSchemas).filter(({ type }) => type === "tool.result.recorded" || type === "tool.execution_output.recorded" || type === "workflow.worker_boundary.recorded" || type === "workflow.step.started"),
+    ...factDescriptors(SessionRuntimeFactSchemas).filter(({ type }) => type === "tool.result.recorded" || type === "tool.execution_output.recorded"),
     ...factDescriptors(SubagentRunFactSchemas),
   ],
   workflow_control: WORKFLOW_CONTROL_FACT_TYPES.map((type) => ({ type, version: workflowControlVersions.get(type) ?? 1 })),
@@ -206,7 +206,6 @@ export const outputSeamInlineFixtures = {
     { type: "session.created", version: 3, payloadBytes: `{"kind":"workflow","command":"workflow","workflowDefinitionId":"sanitized-workflow","label":"Sanitized session","name":"Sanitized session","lastUpdated":"2023-11-14T22:13:20.000Z","lifecycleState":"inactive","executionCwd":${jsonDir("sanitized-project")}}` },
     { type: "tool.result.recorded", version: 1, payloadBytes: "{}" },
     { type: "child_run.created", version: 1, payloadBytes: "{}" },
-    { type: "workflow.step.started", version: 1, payloadBytes: "{}" },
   ] },
   "mutation-before-creation": { facts: [{ type: "session.label.updated", version: 1, payloadBytes: "{}" }, { type: "session.created", version: 3, payloadBytes: createdPayload }] },
   "reconcile-tombstone": { facts: [{ type: "session.created", version: 3, payloadBytes: createdPayload }, { type: "session.deleted", version: 1, payloadBytes: "{\"lastUpdated\":\"2023-11-14T22:13:20.000Z\"}" }, { type: "session.label.updated", version: 1, payloadBytes: "{}" }] },

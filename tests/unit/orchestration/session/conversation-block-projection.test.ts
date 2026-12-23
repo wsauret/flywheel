@@ -556,13 +556,11 @@ describe("tree -> output blocks re-projection", () => {
     }
   })
 
-  it("includes displayOnly entries and skips topology and leaf bookkeeping entries", () => {
+  it("includes displayOnly entries and skips leaf bookkeeping entries", () => {
     const diagnostic = entry({ kind: "system", content: "provider hiccup" }, { displayOnly: true })
     seq += 1
-    const topology: ConversationEntry = { id: `e${seq}`, parentId: diagnostic.id, timestamp: T0, kind: "session_info" }
-    seq += 1
-    const leaf: ConversationEntry = { id: `e${seq}`, parentId: topology.id, timestamp: T0, kind: "leaf", targetId: diagnostic.id }
-    const blocks = project([diagnostic, topology, leaf])
+    const leaf: ConversationEntry = { id: `e${seq}`, parentId: diagnostic.id, timestamp: T0, kind: "leaf", targetId: diagnostic.id }
+    const blocks = project([diagnostic, leaf])
 
     expect(blocks).toEqual([
       { kind: "system", id: diagnostic.id, message: "provider hiccup", timestamp: Date.parse(T0) },

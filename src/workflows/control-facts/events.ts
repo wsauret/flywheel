@@ -54,8 +54,8 @@ const AttemptFailureV14Schema = attemptFailureSchema(AttemptFailureV14Fields);
 const AttemptFailureSchema = attemptFailureSchema(AttemptFailureFields);
 
 // The reassessment vocabulary. A change of control from before phases holds
-// graph version 3 shapes in every encoding, so a reassessment that a stored
-// workflow recorded and one that a history arm proposes read the same way.
+// the same shape in every encoding, so a reassessment that a stored workflow
+// recorded and one that a history arm proposes read the same way.
 // The item changes edit the remaining items of a repeat over items, by item
 // id, in order; only encoding 10 and later hold them.
 const ItemChangeFields = { repeatNodeId: IdSchema, reason: Schema.NonEmptyString };
@@ -167,16 +167,10 @@ const proposalEventArmsBeforeRecover = <Started extends Schema.Top, Outcome exte
   pause,
 ] as const;
 
-const ProposalEventArmsAfterRecover = [
-  Schema.Struct({
-    type: Schema.Literal("ABORT"),
-    reason: Schema.NonEmptyString,
-  }),
-  Schema.Struct({
-    type: Schema.Literal("REASSESSMENT_PROPOSED"),
-    proposal: ReassessmentProposalSchema,
-  }),
-] as const;
+const AbortEventSchema = Schema.Struct({
+  type: Schema.Literal("ABORT"),
+  reason: Schema.NonEmptyString,
+});
 
 // Replay-only history with no removal date. A build before 2026-10-03 ran a
 // person's follow-up request in the workflow conversation, and only
@@ -252,7 +246,7 @@ export const WorkflowProposalEventSchema = Schema.Union([
   ...proposalEventArmsBeforeRecover(AttemptStartedSchema, AttemptOutcomeSchema, AttemptFailureSchema, PauseEventSchema),
   ResumeEventSchema,
   RecoverEventSchema,
-  ...ProposalEventArmsAfterRecover,
+  AbortEventSchema,
   FollowUpTransferEventSchema,
   TurnBudgetSetEventSchema,
 ]);
@@ -263,7 +257,7 @@ export const WorkflowProposalEventV14Schema = Schema.Union([
   ...proposalEventArmsBeforeRecover(AttemptStartedV14Schema, AttemptOutcomeSchema, AttemptFailureV14Schema, PauseEventV14Schema),
   ResumeEventV14Schema,
   RecoverEventSchema,
-  ...ProposalEventArmsAfterRecover,
+  AbortEventSchema,
   FollowUpTransferEventSchema,
 ]);
 
@@ -279,9 +273,8 @@ export const WorkflowProposalEventV13Schema = Schema.Union([
   ...proposalEventArmsBeforeRecover(AttemptStartedV14Schema, AttemptOutcomeV13Schema, AttemptFailureV14Schema, PauseEventV14Schema),
   SharedEventArmsV3[7],
   SharedEventArmsV3[8],
-  ProposalEventArmsAfterRecover[0],
+  AbortEventSchema,
   ...FollowUpRunEventArms,
-  ProposalEventArmsAfterRecover[1],
   FollowUpTransferEventSchema,
 ]);
 

@@ -62,15 +62,13 @@ interface WorkflowCardTheme {
 }
 
 /** What a selection of a card line does: open an agent's view, expand or
- *  fold a phase, list every agent of a phase in place, or open the
- *  follow-up conversation. */
+ *  fold a phase, or list every agent of a phase in place. */
 export type WorkflowCardAction =
   | { readonly kind: "agent"; readonly agentNodeId: string; readonly state: WorkflowAgentState }
   /** Opens the run's model settings at the record of an agent that has not started. */
   | { readonly kind: "configure"; readonly agentNodeId: string }
   | { readonly kind: "phase"; readonly key: string }
   | { readonly kind: "counted"; readonly key: string }
-  | { readonly kind: "followUp" }
 
 /** One line of the card as the terminal draws it, styled for whether the
  *  pointer is over it. */
@@ -305,7 +303,6 @@ function workflowCardRows(input: WorkflowCardInput): readonly WorkflowCardRow[] 
       case "agent": rows.push(framed(agentRow(line, layout, input))); break
       case "counted": rows.push(framed(countedRow(line, layout, theme))); break
       case "bar": break
-      case "followUp": break
     }
   }
   rows.push({ key: "bottom", content: () => [stFg(border)(`╰${"─".repeat(width - 2)}╯`)] })
@@ -362,14 +359,13 @@ function narrowRows(lines: readonly WorkflowCardLine[], input: WorkflowCardInput
 }
 
 /** What the full-size card reads beyond the inline card's input: the
- *  outline that it folded, whose seats and operations its lines name, the
- *  selected line, and whether the run opened a follow-up conversation. */
+ *  outline that it folded, whose seats and operations its lines name, and
+ *  the selected line. */
 export interface WorkflowFullCardInput extends Omit<WorkflowCardInput, "hovered"> {
   readonly outline: WorkflowOutline
   /** Read as each line draws, so a new selection redraws the lines and
    *  folds nothing again. */
   readonly selected: () => string | undefined
-  readonly followUp: boolean
 }
 
 /** The rows of the full-size card, and its plan bar, which stays at the
@@ -386,7 +382,7 @@ export interface WorkflowFullCardRows {
  *  the mark and the raised background. The plan bar is separate, because
  *  the viewer pins it under the lines it scrolls. */
 export function workflowFullCardRows(input: WorkflowFullCardInput): WorkflowFullCardRows {
-  const lines = workflowCardLines(input.card, { status: input.status, live: input.live, outline: input.outline, followUp: input.followUp, ...(input.choices === undefined ? {} : { choices: input.choices }) })
+  const lines = workflowCardLines(input.card, { status: input.status, live: input.live, outline: input.outline, ...(input.choices === undefined ? {} : { choices: input.choices }) })
   const { theme } = input
   const inner = Math.max(24, input.width)
   const slots = CHIT_SLOTS.terminalFull
@@ -453,9 +449,6 @@ export function workflowFullCardRows(input: WorkflowFullCardInput): WorkflowFull
         rows.push({ ...row, phaseKey: line.phaseKey, content: (hovered) => marked(row.key, row.content(hovered)) })
         break
       }
-      case "followUp":
-        rows.push({ key: "followUp", action: { kind: "followUp" }, content: (hovered) => marked("followUp", [stFg(hovered ? theme.textBright : theme.textMuted)("↳ follow-up")]) })
-        break
       case "bar":
         bar = { key: "bar", content: () => fitChunks([stFg(theme.text)(" ".repeat(MARK_WIDTH)), ...barChunks(line, slots.plan, false, inner - MARK_WIDTH, theme)], inner) }
         break

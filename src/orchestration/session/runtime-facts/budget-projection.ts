@@ -49,10 +49,9 @@ const ZERO_BASELINE: StreamBaseline = { cost: 0, billedCost: 0, inputTokens: 0, 
 
 export function createBudgetProjection(
   reader: AsyncEventReadSurface,
-  owner: string | DurableOwner | { readonly kind: "historical-residual"; readonly aggregateId: string },
+  owner: string | DurableOwner,
 ): EventProjection<BudgetProjectionState> {
-  const aggregateId = typeof owner !== "string" && owner.kind === "historical-residual" ? owner.aggregateId
-    : durableOwnerAggregate(typeof owner === "string" ? { kind: "session", sessionId: owner } : owner)
+  const aggregateId = durableOwnerAggregate(typeof owner === "string" ? { kind: "session", sessionId: owner } : owner)
   return heldProjection(reader, `budget:${aggregateId}`, () => createEventProjection(reader, {
     aggregateId,
     factTypes: BUDGET_FACT_TYPES,
@@ -168,7 +167,7 @@ function foldBudgetFact(state: BudgetProjectionState, fact: SessionRuntimeFact, 
       if (fact.version === 4 || fact.version === 5 || fact.version === 6) return foldCommittedUsageEntry(state, committedUsageEntry(fact), drafted)
       return foldCumulativeReading(state, usageStreamKey(fact), {
         cost: fact.payload.totalCostUsd,
-        billedCost: fact.version === 1 ? fact.payload.billedCostUsd ?? 0 : fact.payload.billedCostUsd,
+        billedCost: fact.payload.billedCostUsd,
         inputTokens: fact.payload.inputTokens,
         outputTokens: fact.payload.outputTokens,
       })

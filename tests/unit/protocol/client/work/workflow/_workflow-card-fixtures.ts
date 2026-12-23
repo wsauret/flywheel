@@ -54,7 +54,6 @@ export function fanoutView(fixture: FanoutFixture): LoadedWorkflowView {
       ...(item === undefined ? {} : { item }),
     })
     if (attempt !== undefined) attempts.push({
-      history: [],
       id: attempt, definitionId, briefId: definitionId, name: definitionId, status: state.disposition === "completed" ? "completed" : state.disposition === "failed" ? "failed" : state.disposition === "pending" ? "pending" : "running",
       startedAt: state.startedAt! * 1000, ...(state.completedAt === undefined ? {} : { completedAt: state.completedAt * 1000 }),
     })

@@ -89,11 +89,11 @@ describe("session summary ancestry", () => {
       onRun(registered),
       createdFact(3, "agent", "subagent", "root"),
       linkedFact(4, "root", "agent"),
-      onRun(usageCumulativeFact(5, "run", 3, 1)),
-      onRun(usageCumulativeFact(6, "run", 3, 3)),
-      usageCumulativeFact(7, "agent", 3, 2),
-      usageCumulativeFact(8, "agent", 3, 5),
-      usageCumulativeFact(9, "root", 3, 2),
+      onRun(usageCumulativeFact(5, "run", 1)),
+      onRun(usageCumulativeFact(6, "run", 3)),
+      usageCumulativeFact(7, "agent", 2),
+      usageCumulativeFact(8, "agent", 5),
+      usageCumulativeFact(9, "root", 2),
     ]
     const index = acquireSessionSummaryIndex(dbFile(), sourceFor(facts).source)
     try {
@@ -172,7 +172,7 @@ describe("session summary ancestry", () => {
     }
   })
 
-  test("preserves mixed V1-V5 local reducer state and materializes nested subagent totals once", async () => {
+  test("preserves mixed V3-V5 local reducer state and materializes nested subagent totals once", async () => {
     const facts = [
       createdFact(1, "root", "chat"),
       linkedFact(2, "root", "middle"),
@@ -182,9 +182,7 @@ describe("session summary ancestry", () => {
       createdFact(6, "leaf", "subagent", "middle"),
       createdFact(7, "middle", "subagent", "root"),
       usageV4Fact(8, "leaf", "leaf-v4", 4),
-      usageCumulativeFact(9, "root", 1, 1),
-      usageCumulativeFact(10, "root", 2, 2),
-      usageCumulativeFact(11, "root", 3, 3),
+      usageCumulativeFact(11, "root", 3),
       usageV4Fact(12, "root", "root-v4", 4),
       usageV5Fact(13, "root", 2, 5),
       sessionSummaryFact(14, "root", "model.context.measured", 1, { promptTokens: 250, contextWindow: 1_000 }),
@@ -199,7 +197,7 @@ describe("session summary ancestry", () => {
       const result = await index.readImmediate(["root"])
       expect(result.status).toBe("ready")
       expect(result.summaries.get("root")).toMatchObject({
-        budget: { totalCost: 23, totalTokens: 325, contextPromptTokens: 250, contextPercent: 25 },
+        budget: { totalCost: 21, totalTokens: 303, contextPromptTokens: 250, contextPercent: 25 },
         duration: { accumulatedActiveMs: 4_000 },
         diffStats: { added: 3, modified: 2, removed: 1 },
       })

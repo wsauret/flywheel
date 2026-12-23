@@ -3,7 +3,7 @@ import type { CommittedWorkflowControl } from "./committed-control.js";
 import type { Attempt, ExpansionChange, LogicalNode, RetryControl, WorkflowOwnership } from "./graph-types.js";
 import type {
   AllRequiredJoinV3, AttemptV3, AttemptV8, ControlV10, ControlV3, ControlV4, ControlV5, ControlV6, ControlV7, ControlV8, ControlV9,
-  ExpansionChangeV8, GraphChangeV5, GraphV3, GraphV4, GraphV8, HistoricalWorkflowControlV2, LogicalNodeV3, LogicalNodeV8, OwnershipV3, OwnershipV8,
+  ExpansionChangeV8, GraphChangeV5, GraphV3, GraphV4, GraphV8, HistoricalWorkflowControlV2, LogicalNodeV8, OwnershipV3, OwnershipV8,
 } from "./historical-codecs.js";
 import { collectOutput } from "../reducers/collect.js";
 import { coverageOutput } from "../reducers/coverage.js";
@@ -86,12 +86,6 @@ function normalizeLogicalNodeV8(node: LogicalNodeV8): LogicalNode {
 
 type ListPhase = Extract<LogicalNode, { readonly kind: "list" }>["phases"][number];
 
-/** Map one logical node of graph version 3 to the node of control version
- *  11. Every node kind of version 3 is also a kind of version 8. */
-export function normalizeLogicalNodeV3(node: LogicalNodeV3): LogicalNode {
-  return normalizeLogicalNodeV8({ ...node, ownership: normalizeOwnershipV3(node.ownership) });
-}
-
 /** Map the provenance of an attempt of graph version 8: a `while` round and
  *  a `for` item each name their round, a `then` follow-up keeps its history
  *  tag, and a branch's stage names its item. */
@@ -118,7 +112,7 @@ function normalizeAttemptV8(attempt: AttemptV8): Attempt {
  *  edge states, and the current join is the fan-in of a list only. No
  *  producer wrote one, so the edges keep the stored meaning. An edge that the
  *  graph already states is not repeated. */
-export function allRequiredJoinEdges(
+function allRequiredJoinEdges(
   dependencies: GraphV8["dependencies"],
   joins: readonly (AllRequiredJoinV3)[],
 ): GraphV8["dependencies"] {

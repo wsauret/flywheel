@@ -54,6 +54,10 @@ describe("appendEntries FTS", () => {
   it("does not index in primary append and catches up without deleting identities", async () => {
     const storage = await createStorage()
     await storage.appendEntries([makeMessageEntry(null, "a0000001")])
+    store.append({
+      aggregateId: `conversation:${conversationId}`, sessionId, type: "chat.entries.appended", version: 4, actor: "flywheel", timestamp: Date.now(),
+      payload: { conversationId, entries: [makeMessageEntry("a0000001", "retired")] },
+    })
     const query = spyOn(Database.prototype, "query")
     try {
       const outcome = await storage.appendEntries([makeMessageEntry("a0000001", "a0000002")])

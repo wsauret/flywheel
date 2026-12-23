@@ -375,7 +375,6 @@ describe("model interaction profile provider boundary", () => {
         return { requestId: "request-1", turn: input.turn }
       },
       recordResponse() {},
-      recordUsage() {},
       recordStreamStarted() {},
       recordStreamEvent() {},
       recordStreamCompleted() {},

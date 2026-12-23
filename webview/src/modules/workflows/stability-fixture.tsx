@@ -232,7 +232,7 @@ export function mountQuestionOwnership() {
 export function mountWorkflowIdentity(inline = false) {
   return createRoot((disposeRoot) => {
     const root = createElement("root")
-    const attempt = { id: "one", sessionId: "worker", definitionId: "agent", briefId: "x", name: "One", status: "running" as const, history: [] }
+    const attempt = { id: "one", sessionId: "worker", definitionId: "agent", briefId: "x", name: "One", status: "running" as const }
     const [view, setView] = createSignal<LoadedWorkflowView>({ attempts: [attempt], attemptsStatus: "loaded", state: "running", tree: { nodes: [
       { id: "one:phase", kind: "phase", form: "single", phaseId: "agent", label: "One", parentId: null, disposition: "running" },
       { id: "one", kind: "agent", definitionId: "agent", label: "One", parentId: "one:phase", disposition: "running", attempts: 1, currentAttemptId: "one" },
@@ -254,7 +254,7 @@ export function mountWorkflowIdentity(inline = false) {
         get: () => reading,
         subscribe: (_id, listener) => { roleListeners.add(listener); listener(reading); return () => { roleListeners.delete(listener) } },
       },
-      get full() { return inline ? undefined : { outline: outline(), followUp: false, selected: () => undefined, onSelect() {} } },
+      get full() { return inline ? undefined : { outline: outline(), selected: () => undefined, onSelect() {} } },
       onAction(action) { actions.push(action) },
     }))
     const row = () => nodes(root).find((node) => String(node.properties.class).startsWith("workflow-card-phase state-running") && textContent(node).includes("survey"))
@@ -451,7 +451,7 @@ export function mountWorkflowAgent() {
       return clocks
     } })
     insert(root, createComponent(AgentHeader, {
-      host, place: () => ({ kind: "agent", workflowId: "workflow", chatSessionId: "chat", target: { kind: "agent", agentNodeId: "leaf", follow: true }, origin: "card" }), model,
+      host, place: () => ({ kind: "agent", workflowId: "workflow", chatSessionId: "chat", target: { agentNodeId: "leaf", follow: true }, origin: "card" }), model,
       reading: () => ({ detail: undefined, view: { attemptsStatus: "loaded", name: "Map Run", attempts: [], tree: { nodes: [] } }, live: live() }),
       back() {}, move() {}, history() {},
     }))

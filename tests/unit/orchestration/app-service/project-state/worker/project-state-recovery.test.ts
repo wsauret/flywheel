@@ -93,7 +93,6 @@ describe("project execution recovery after a generation closes", () => {
       { mutationId: first.mutationId, outcome: "indeterminate" },
     ])
     expect(store.read({ aggregateId: `session:${sessionId}`, types: ["file.changed", "file.artifact.recorded"] })).toEqual([])
-    expect(store.read({ aggregateId: `session:${sessionId}`, types: ["file.mutation.recovery_warned"] })).toEqual([])
     expect(readFileSync(firstPath, "utf8")).toBe("after")
     expect(existsSync(secondPath)).toBe(false)
     expect(warn.mock.calls).toEqual([[

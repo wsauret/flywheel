@@ -2,13 +2,13 @@ import type { CapabilityCheck } from "../../../../infra/definitions/capability-t
 import type { ConversationMessage } from "../../../../infra/providers/llm/conversation/conversation-message.js";
 
 type SystemReminder = Extract<ConversationMessage, { kind: "user" }> & { origin: "system" };
-export type TurnReminderStatement = "on" | "still" | "off";
+type TurnReminderStatement = "on" | "still" | "off";
 
 /** The text of one statement for the agent check of the request that states it (ARCH-CONTEXT-033). */
 export type TurnReminderText = (has: CapabilityCheck) => string;
 
 /** One module's standing mode for this request: its id and three statements, how many person turns pass before
- *  it is stated again, whether it holds now, and the content of statements of an earlier shape. */
+ *  it is stated again, and whether it holds now. */
 export interface TurnReminderState {
   readonly id: string;
   readonly on: TurnReminderText;
@@ -16,7 +16,6 @@ export interface TurnReminderState {
   readonly off: TurnReminderText;
   readonly every: number;
   readonly holds: boolean;
-  readonly retired?: { readonly [content: string]: TurnReminderStatement };
 }
 
 // The marker names the contribution and its statement, so a later release
@@ -31,8 +30,7 @@ const statement = (id: string, state: TurnReminderStatement, body: string): Syst
 function statementIn(message: ConversationMessage, state: TurnReminderState): TurnReminderStatement | undefined {
   if (message.kind !== "user" || message.origin !== "system" || typeof message.content !== "string") return undefined;
   const marked = MARKER.exec(message.content);
-  if (marked) return marked[1] === state.id && isStatement(marked[2]) ? marked[2] : undefined;
-  return state.retired?.[message.content];
+  return marked?.[1] === state.id && isStatement(marked[2]) ? marked[2] : undefined;
 }
 
 /** Whether `message` starts a person turn: a user message that the runtime did not write. */

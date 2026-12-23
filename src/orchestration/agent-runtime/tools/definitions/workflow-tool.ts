@@ -113,7 +113,7 @@ interface WorkflowToolDefinition<Result> {
 }
 
 function taskSummary(input: RuntimeToolInput): string | undefined {
-  return textField(input, "summary") ?? textField(input, "task_summary") ?? undefined;
+  return textField(input, "summary") ?? undefined;
 }
 
 export function decorateWorkflowToolCall<T extends { name: string; input: RuntimeToolInput }>(

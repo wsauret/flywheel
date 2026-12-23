@@ -65,8 +65,6 @@ export interface WorkflowCardViewerProps extends WorkflowRoleReadings {
   readonly onClose: () => void
   /** Opens an agent's view over this card. */
   readonly onOpenAgent: (target: WorkflowAgentTarget) => void
-  /** Opens the follow-up conversation over this card. */
-  readonly onOpenFollowUp: () => void
   /** Opens the run's model settings, at the record of the agent of
    *  `agentNodeId` when one is given. */
   readonly onOpenModels: (agentNodeId?: string) => void
@@ -131,7 +129,6 @@ export function WorkflowCardViewer(props: WorkflowCardViewerProps) {
       outline: folded,
       modelLabel,
       selected: () => selection.key(),
-      followUp: view()?.followUp === true,
     })
   })
   const keys = createMemo(() => rows().rows.map(({ key }) => key))
@@ -181,7 +178,6 @@ export function WorkflowCardViewer(props: WorkflowCardViewerProps) {
     switch (action.kind) {
       case "agent": props.onOpenAgent(workflowAgentOpenTarget(action)); return
       case "configure": props.onOpenModels(action.agentNodeId); return
-      case "followUp": props.onOpenFollowUp(); return
       case "phase":
       case "counted":
         setChoices(workflowCardChoice(choices(), action, card(), status()))

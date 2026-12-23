@@ -482,13 +482,12 @@ describe("the content of a workflow file", () => {
     expect((await loadPathWorkflow({ path: taken, sessionDir, revision, authority: fullAuthority() })).ok).toBe(true)
   })
 
-  it("refuses a brief, an output contract file, or a skill from outside the file, and names each key", async () => {
+  it("refuses a brief or an output contract from outside the file, and names each key", async () => {
     const { sessionDir, dir } = session()
     const contract = write(dir, "relative.workflow.yaml", SURVEY
       .replace("    output:\n      summary: The routes found.", "    output: bundled:contracts/survey.json")
       .replace("    brief: Fix it.\n", "    brief: Fix it.\n    output: contracts/fix.json\n"))
     const brief = write(dir, "local-brief.workflow.yaml", SURVEY.replace("    brief: Fix it.\n", "    runs: fix-local\n"))
-    const skill = write(dir, "skill.workflow.yaml", SURVEY.replace("    brief: Fix it.\n", "    runs: skill:fly.spec-create\n    output: { summary: The spec. }\n"))
 
     expect((await refusal({ path: contract, sessionDir })).diagnostics).toEqual([
       { file: "scratch/workflows/relative.workflow.yaml", entry: 'Phase "survey"', keyPath: "phases.0.output", message: '"bundled:contracts/survey.json" names a contract file; write the output contract inline' },
@@ -496,9 +495,6 @@ describe("the content of a workflow file", () => {
     ])
     expect((await refusal({ path: brief, sessionDir })).diagnostics).toEqual([
       { file: "scratch/workflows/local-brief.workflow.yaml", entry: 'Phase "fix"', keyPath: "phases.1.runs", message: 'runs brief "fix-local", which this file does not hold; write the brief inline, or run a brief that another phase of this file states' },
-    ])
-    expect((await refusal({ path: skill, sessionDir })).diagnostics).toEqual([
-      { file: "scratch/workflows/skill.workflow.yaml", entry: 'Phase "fix"', keyPath: "phases.1.runs", message: 'runs "skill:fly.spec-create"; a workflow no longer runs a skill as a brief; write the brief inline and add dependencies: [fly.spec-create]' },
     ])
   })
 })

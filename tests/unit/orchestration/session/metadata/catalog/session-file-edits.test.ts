@@ -16,21 +16,24 @@ function diff(paths: readonly string[], extra: Partial<MutationDiff> = {}): Muta
 function tool(position: number, toolUseId: string, mutation?: MutationDiff | { broken: true }) {
   return row(position, "tool.result.recorded", { toolUseId, outcome: "ok", ...(mutation ? { details: { mutation } } : {}) })
 }
-function artifact(position: number, mutationId: string, mutation: MutationDiff) {
-  return row(position, "file.artifact.recorded", { mutationId, artifactId: `art-${position}`, ownerKind: "runtime", ownerId: `op-${position}`, artifactKind: "mutation_diff", path: "/root/a", mutation }, 3)
-}
 const patchText = (retained: Awaited<ReturnType<Awaited<ReturnType<typeof getSessionFileEdits>>["retainedPatch"]>>) =>
   retained.kind === "patch" ? retained.unifiedDiff : undefined
 
 test("the runtime mutation_diff artifact wins over the tool diff, which still serves a change without one", async () => {
   const data = fixture([
-    edit(1, "/root/a", "x", "y"), artifact(2, "m-1", diff(["/root/a"], { files: [{ path: "/root/a", change: "modified", unifiedDiff: "RUNTIME" }] })), tool(3, "tool-1", diff(["/root/a"])),
+    edit(1, "/root/a", "x", "RUNTIME"), tool(3, "tool-1", diff(["/root/a"])),
     edit(4, "/root/b", "x", "y"), tool(5, "tool-4", diff(["/root/b", "/root/z"])),
     edit(6, "/root/c", "x", "y"),
   ])
+  const evidence = await buildMutationFileEvidence({
+    mutationId: "m-1", path: "/root/a", before: { kind: "text", text: "x" }, after: { kind: "text", text: "RUNTIME" },
+  }, data.stage)
+  data.rows.splice(1, 0, row(2, "file.artifact.recorded", {
+    mutationId: "m-1", artifactId: "art-2", ownerKind: "tool_call", ownerId: "tool-1", artifactKind: "mutation_diff", path: "/root/a", evidence,
+  }, 4))
   const edits = await getSessionFileEdits(data.projectionReader, "s")
   const change = (path: string) => edits.files().find(file => file.path === path)!.changes[0]!
-  expect(patchText(await edits.retainedPatch(change("/root/a")))).toBe("RUNTIME")
+  expect(patchText(await edits.retainedPatch(change("/root/a")))).toContain("+RUNTIME")
   expect(patchText(await edits.retainedPatch(change("/root/b")))).toBe("PATCH /root/b")
   expect(await edits.retainedPatch(change("/root/c"))).toEqual({ kind: "unretained" })
   expect(data.reader.toolContent.resolve).not.toHaveBeenCalled()

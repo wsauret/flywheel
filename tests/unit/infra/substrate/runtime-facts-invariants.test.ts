@@ -8,7 +8,6 @@ import { mapRuntimeEventToSessionRuntimeFacts } from "../../../../src/infra/subs
 import { parseSessionRuntimeFact } from "../../../../src/orchestration/session/runtime-facts/session-runtime-event-types"
 import { RUNTIME_EVENT_DEFINITIONS, RUNTIME_EVENT_TYPES } from "../../../../src/infra/substrate/runtime-facts/runtime-event-types"
 import { SESSION_RUNTIME_FACT_DEFINITIONS } from "../../../../src/infra/substrate/runtime-facts/runtime-fact-types"
-import { RETIRED_FACT_TYPES } from "../../../../src/orchestration/session/persistence/storage/event-store-maintenance.js"
 import { buildMutationDiffEvidence } from "../../../../src/infra/substrate/file-mutations/mutation-diff-evidence.js"
 import { sessionContentFixture } from "../../../helpers/session-content.js"
 
@@ -65,31 +64,22 @@ describe("runtime definition authority", () => {
       "tool.input.completed@1",
       "tool.result.recorded@1",
       "tool.execution_output.recorded@1",
-      "model.usage.measured@1",
-      "model.usage.measured@2",
       "model.usage.measured@3",
       "model.usage.measured@4",
       "model.usage.measured@5",
       "budget.stream.completed@1",
     ])
     expect(nonRuntime.map(({ type }) => type)).toContain("session.duration.recorded")
-    // Only historical rows hold a workflow's agent boundaries, because a
-    // workflow has no transcript that a live boundary would divide.
-    expect(nonRuntime.map(({ type }) => type)).toContain("workflow.worker_boundary.recorded")
     const currentRuntimeFacts = SESSION_RUNTIME_FACT_DEFINITIONS.filter((definition) =>
       runtimeTypes.has(definition.type) && definition.version === latestVersion.get(definition.type))
-    // Every current runtime fact definition is written by a mapper, durable
-    // or debug, or belongs to a retired family whose definition stays only so
-    // historical durable rows still parse.
     const mappedRuntimeTypes = RUNTIME_EVENT_DEFINITIONS
-      .filter((definition) => definition.durable !== undefined || definition.debug !== undefined)
+      .filter((definition) => definition.durable !== undefined)
       .map(({ type }) => type)
     const mapped: ReadonlySet<string> = new Set(mappedRuntimeTypes)
     const current: ReadonlySet<string> = new Set(currentRuntimeFacts.map(({ type }) => type))
-    const retired: ReadonlySet<string> = new Set(RETIRED_FACT_TYPES)
 
     expect([...mapped].filter((type) => !current.has(type))).toEqual([])
-    expect([...current].filter((type) => !mapped.has(type) && !retired.has(type))).toEqual([])
+    expect([...current].filter((type) => !mapped.has(type))).toEqual([])
   })
 })
 
@@ -379,7 +369,7 @@ describe("model.usage.measured billed split invariant", () => {
     expect(() =>
       parseSessionRuntimeFact({
         type: "model.usage.measured",
-        version: 1,
+        version: 3,
         actor: "provider",
         payload: {
           totalCostUsd: 0.01,
@@ -405,29 +395,20 @@ describe("model.usage.measured versions", () => {
     reasoningTokens: 0,
   };
 
-  test("accepts legacy v1 facts without billing provenance", () => {
-    expect(parseSessionRuntimeFact({
-      type: "model.usage.measured",
-      version: 1,
-      actor: "provider",
-      payload,
-    }).version).toBe(1);
-  });
-
-  test("requires billedCostUsd on v2 facts", () => {
+  test("requires billedCostUsd on v3 facts", () => {
     expect(() => parseSessionRuntimeFact({
       type: "model.usage.measured",
-      version: 2,
+      version: 3,
       actor: "provider",
       payload,
     })).toThrow();
 
     expect(parseSessionRuntimeFact({
       type: "model.usage.measured",
-      version: 2,
+      version: 3,
       actor: "provider",
       payload: { ...payload, billedCostUsd: 0 },
-    }).version).toBe(2);
+    }).version).toBe(3);
   });
 
   test("validates fully attributed v5 session mirrors", () => {

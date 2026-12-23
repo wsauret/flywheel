@@ -358,25 +358,6 @@ export function turnEndEntryId(end: TurnEnd, key: string): string {
   return `${TURN_END_ID_PREFIX}${reason}-${key}`
 }
 
-const HISTORICAL_COMPLETION_PREFIX = turnEndEntryId({ reason: "settled" }, "workflow-completion:")
-
-/** The entry under which the conversion in v0.1.0 to v0.1.7 recorded a
- *  completion that happened before the workflow had its current parent. No
- *  current code writes one. It is a settled record: the
- *  model sees the result in later turns, but the parent owes no answer to
- *  it, offers no Resume for it, and gets no wake.
- *  The reconciler reads this entry as the delivered completion. */
-export function historicalCompletionEntryId(childSessionId: string): string {
-  return `${HISTORICAL_COMPLETION_PREFIX}${childSessionId}`
-}
-
-/** Whether an entry is a stored historical completion. The adopted
- *  card states the same result, so the transcript shows the entry no row of
- *  its own, as it shows no row for a live completion. */
-export function isHistoricalCompletionEntry(entryId: string): boolean {
-  return entryId.startsWith(HISTORICAL_COMPLETION_PREFIX)
-}
-
 /** The id reason of a parent agent's interrupt (`turnEndEntryId`). */
 const AGENT_INTERRUPT_REASON = "paused-person-agent"
 
@@ -766,8 +747,7 @@ function cutBeforeResume(tail: readonly TurnEndEntry[], index: number): TurnEnd 
   return undefined
 }
 
-/** Entries that no restore walk reads: topology entries, notices, settled
- *  records. Recovery reads a historical label as a topology entry. */
+/** Entries that no restore walk reads: topology links, notices and settled records. */
 export function isSkippedByWalk(entry: TurnEndEntry): boolean {
   return entry.kind === "session_info" || entry.displayOnly === true || isSettledRecord(entry)
 }
@@ -859,8 +839,7 @@ function chatTurnEndDecision<Entry extends TurnEndEntry>(tail: readonly Entry[],
     produced ? unanswered : settled === undefined ? undefined : { turnEnd: { end: { reason: "settled" }, recorded: true }, entry: settled }
   for (let index = tail.length - 1; index >= 0; index -= 1) {
     const entry = tail[index]
-    if (!entry) continue
-    if (entry.kind === "session_info") continue
+    if (!entry || entry.kind === "session_info") continue
     if (entry.kind !== "message" || !entry.message) return nothingOlderWaits()
     const end = turnEndOfEntry(entry)
     if (end?.reason === "settled") {
@@ -934,7 +913,7 @@ export function isTurnContinuation(message: NonNullable<TurnEndEntry["message"]>
 
 /** The newest entry of a branch that says who cut its last turn, or nothing
  *  when the tail holds only entries this walk reads past. The walk reads
- *  past labels, notices, settled records, and user-role messages, such as a
+ *  past notices, settled records, and user-role messages, such as a
  *  person's message queued behind an interrupt, because none of them ran a
  *  model step after the cut. The entry is the cut's turn-end record, or an
  *  answer or another entry that shows that no recorded cut is pending

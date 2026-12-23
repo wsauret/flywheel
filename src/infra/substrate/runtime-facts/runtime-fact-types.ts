@@ -1,6 +1,6 @@
 import { Schema, SchemaTransformation } from "effect";
 import { MutationDiffSchema } from "../file-mutations/mutation-diff.js";
-import { ModelUsagePayloadV1, ModelUsagePayloadV2, ModelUsagePayloadV3, ModelUsagePayloadV4, ModelUsagePayloadV5, ModelUsagePayloadV6 } from "./usage-measured-payloads.js";
+import { ModelUsagePayloadV3, ModelUsagePayloadV4, ModelUsagePayloadV5, ModelUsagePayloadV6 } from "./usage-measured-payloads.js";
 import { evidenceResultPayload, evidenceOutputPayload, nestedContentWithinCap } from "./runtime-mutation-evidence.js";
 import { NotAppliedFilesSchema } from "../file-mutations/not-applied-files.js";
 import { ToolContentReferenceSchema, type ToolContentReference } from "./tool-content.js";
@@ -10,18 +10,13 @@ import { WorkflowLaunchAgentModelsSchema } from "../../definitions/workflow/work
 const UnknownRecordSchema = Schema.Record(Schema.String, Schema.Unknown);
 const NonNegativeInt = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
 const PositiveInt = Schema.Int.check(Schema.isGreaterThanOrEqualTo(1));
-const MessageContentSchema = Schema.optionalKey(Schema.Union([
-  Schema.String,
-  Schema.Array(Schema.Unknown),
-  UnknownRecordSchema,
-]));
 const ToolExecutionModeSchema = Schema.Union([Schema.Literal("foreground"), Schema.Literal("background")]);
 const ToolTraceKindSchema = Schema.Union([Schema.Literal("tool"), Schema.Literal("subagent")]);
 
-export interface RuntimeFactDefinition<
+interface RuntimeFactDefinition<
   T extends string = string,
   V extends number = number,
-  A extends "agent" | "flywheel" | "provider" | "workflow" = "agent" | "flywheel" | "provider" | "workflow",
+  A extends "agent" | "flywheel" | "provider" = "agent" | "flywheel" | "provider",
   P extends Schema.Decoder<unknown, never> = Schema.Decoder<unknown, never>,
 > {
   readonly type: T;
@@ -33,33 +28,11 @@ export interface RuntimeFactDefinition<
 function defineRuntimeFact<
   const T extends string,
   const V extends number,
-  const A extends "agent" | "flywheel" | "provider" | "workflow",
+  const A extends "agent" | "flywheel" | "provider",
   const P extends Schema.Decoder<unknown, never>,
 >(definition: RuntimeFactDefinition<T, V, A, P>): RuntimeFactDefinition<T, V, A, P> {
   return definition;
 }
-
-const ModelUserMessageRecorded = defineRuntimeFact({
-  type: "model.user_message.recorded",
-  version: 1,
-  actor: "agent",
-  payload: Schema.Struct({
-    content: MessageContentSchema,
-    origin: Schema.optionalKey(Schema.Union([Schema.Literal("user"), Schema.Literal("system")])),
-    parentToolUseId: Schema.optionalKey(Schema.String),
-  }),
-});
-
-const ModelAssistantMessageRecorded = defineRuntimeFact({
-  type: "model.assistant_message.recorded",
-  version: 1,
-  actor: "agent",
-  payload: Schema.Struct({
-    content: Schema.Array(Schema.Unknown),
-    usage: Schema.optionalKey(UnknownRecordSchema),
-    parentToolUseId: Schema.optionalKey(Schema.String),
-  }),
-});
 
 const ModelTurnCompleted = defineRuntimeFact({
   type: "model.turn.completed",
@@ -461,20 +434,6 @@ const ModelContextMeasured = defineRuntimeFact({
   }),
 });
 
-const ModelUsageMeasuredV1 = defineRuntimeFact({
-  type: "model.usage.measured",
-  version: 1,
-  actor: "provider",
-  payload: ModelUsagePayloadV1,
-});
-
-const ModelUsageMeasuredV2 = defineRuntimeFact({
-  type: "model.usage.measured",
-  version: 2,
-  actor: "provider",
-  payload: ModelUsagePayloadV2,
-});
-
 const ModelUsageMeasuredV3 = defineRuntimeFact({
   type: "model.usage.measured",
   version: 3,
@@ -555,37 +514,6 @@ const AgentRateLimitObserved = defineRuntimeFact({
 
 const GenericDataFactPayload = Schema.Struct({ data: UnknownRecordSchema });
 
-const DateTimeString = Schema.String.check(
-  Schema.makeFilter((value) => !Number.isNaN(Date.parse(value)) || "Expected ISO datetime string"),
-);
-
-/** The boundary of an agent's attempt that builds before 2026-10 wrote,
- *  when a workflow still had a transcript. No build writes it now and no
- *  reader reads it, but stored facts of it stay readable (HISTORY
- *  retention). */
-const WorkflowWorkerBoundaryDataSchema = Schema.Struct({
-  attemptId: Schema.String,
-  timestamp: DateTimeString,
-});
-
-/** Version 1 of the boundary, which builds before the agent lexicon wrote:
- *  `stepId` held the attempt id. `type` and `sessionId` are decode-only:
- *  NDJSON-era facts echoed the event identity into the payload. Remove after
- *  2027-04-30. */
-const WorkflowWorkerBoundaryDataV1Schema = Schema.Struct({
-  stepId: Schema.String,
-  timestamp: DateTimeString,
-  type: Schema.optionalKey(Schema.String),
-  sessionId: Schema.optionalKey(Schema.String),
-});
-
-/** Historical fact: the retired inline step tool wrote these. Nothing emits
- *  the type today; the registration survives so stored facts keep replaying
- *  their step boundaries into derived transcripts. */
-export const WorkflowStepStartedDataSchema = Schema.Struct({
-  label: Schema.String,
-});
-
 const BackgroundCommandFields = {
   toolUseId: Schema.NonEmptyString,
   processId: Schema.NonEmptyString,
@@ -636,8 +564,6 @@ const AgentErrorObserved = defineRuntimeFact({
 });
 
 export const SESSION_RUNTIME_FACT_DEFINITIONS = [
-  ModelUserMessageRecorded,
-  ModelAssistantMessageRecorded,
   ModelTurnCompleted,
   ToolInputCompletedV1,
   ToolInputCompletedV2,
@@ -654,8 +580,6 @@ export const SESSION_RUNTIME_FACT_DEFINITIONS = [
   ToolResultAcknowledged,
   ToolValidationFailed,
   ModelContextMeasured,
-  ModelUsageMeasuredV1,
-  ModelUsageMeasuredV2,
   ModelUsageMeasuredV3,
   ModelUsageMeasuredV4,
   ModelUsageMeasuredV5,
@@ -666,17 +590,6 @@ export const SESSION_RUNTIME_FACT_DEFINITIONS = [
   BudgetInvocationRecorded,
   AgentRateLimitObserved,
   AgentErrorObserved,
-  defineRuntimeFact({ type: "workflow.worker_boundary.recorded", version: 1, actor: "flywheel", payload: Schema.Struct({ data: WorkflowWorkerBoundaryDataV1Schema }) }),
-  defineRuntimeFact({ type: "workflow.worker_boundary.recorded", version: 2, actor: "flywheel", payload: Schema.Struct({ data: WorkflowWorkerBoundaryDataSchema }) }),
-  defineRuntimeFact({ type: "workflow.step.started", version: 1, actor: "workflow", payload: Schema.Struct({ data: WorkflowStepStartedDataSchema }) }),
-  defineRuntimeFact({ type: "agent.subagent_model.selected", version: 1, actor: "flywheel", payload: GenericDataFactPayload }),
-  defineRuntimeFact({ type: "agent.workflow_link.published", version: 1, actor: "flywheel", payload: GenericDataFactPayload }),
-  defineRuntimeFact({ type: "agent.subagent.dispatched", version: 1, actor: "flywheel", payload: GenericDataFactPayload }),
-  defineRuntimeFact({ type: "agent.subagent.queued", version: 1, actor: "flywheel", payload: GenericDataFactPayload }),
-  defineRuntimeFact({ type: "agent.waiting_on_subagents.recorded", version: 1, actor: "flywheel", payload: GenericDataFactPayload }),
-  // Historical only: the live wait_placeholder runtime event was retired (wait
-  // calls now execute and record ordinary results), but old facts must decode.
-  defineRuntimeFact({ type: "agent.wait_placeholder.dropped", version: 1, actor: "flywheel", payload: GenericDataFactPayload }),
   SessionDurationRecorded,
 ] as const;
 

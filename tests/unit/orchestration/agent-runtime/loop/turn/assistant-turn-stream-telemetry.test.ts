@@ -23,7 +23,6 @@ function recordingAudit(): RecordingAudit {
   const writer: ProviderRequestAuditWriter = {
     recordRequest: (input) => { recorded.push("model.requested"); return { requestId: input.requestId, turn: input.turn } },
     recordResponse() { recorded.push("model.response_received") },
-    recordUsage() { recorded.push("model.usage.recorded") },
     recordStreamStarted() { recorded.push("model.stream.started") },
     recordStreamEvent() { recorded.push("model.stream.event_observed") },
     recordStreamCompleted() { recorded.push("model.stream.completed") },
@@ -88,7 +87,6 @@ function budgetWriter() {
   const writer: ProviderRequestAuditWriter = {
     recordRequest: (input) => ({ requestId: "request-budget", turn: input.turn }),
     recordResponse() {},
-    recordUsage() {},
     recordStreamStarted() { order.push("started") },
     recordStreamEvent(_handle, input) { rawKinds.push(input.kind) },
     recordStreamCompleted() { order.push("completed") },

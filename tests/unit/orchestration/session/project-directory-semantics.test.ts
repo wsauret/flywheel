@@ -347,30 +347,6 @@ describe("session execution-directory resolution", () => {
     })
   }
 
-  it("records a historical execution-directory update", async () => {
-    const repo = repository("flywheel-resolver-updated-")
-    const store = openProjectStore(selectStartupDirectories({ env: {}, cwd: repo.root, home: repo.home }))
-    try {
-      appendChatSession(store, "updated", 1, currentChat())
-      store.append({
-        aggregateId: "session:updated",
-        sessionId: "updated",
-        type: "session.execution_cwd.updated",
-        version: 1,
-        actor: "flywheel",
-        timestamp: 2,
-        payload: { executionCwd: repo.pkg, lastUpdated: "2026-01-01T00:00:01.000Z" },
-      })
-      const manager = createSessionManager({ projectRoot: repo.root, executionCwd: repo.root, store })
-
-      expect((await manager.read("updated"))?.executionCwd).toBe(repo.pkg)
-      expect(await requireSessionExecutionCwd(manager, "updated", repo.root)).toBe(repo.pkg)
-    } finally {
-      store.close()
-      repo.cleanup()
-    }
-  })
-
   it("throws when no durable metadata exists", async () => {
     const repo = repository("flywheel-resolver-absent-")
     const store = openProjectStore(selectStartupDirectories({ env: {}, cwd: repo.root, home: repo.home }))

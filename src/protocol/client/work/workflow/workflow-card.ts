@@ -518,9 +518,6 @@ export type WorkflowCardLine =
     readonly operations?: number
   }
   | { readonly kind: "counted"; readonly phaseKey: string; readonly text: string }
-  /** The conversation that a build before 2026-10 opened after the run
-   *  completed, which the full-size card opens read-only. */
-  | { readonly kind: "followUp" }
   | ({ readonly kind: "bar" } & WorkflowCardBar)
 
 /** The states of a counted line in the order it names them, each with its
@@ -585,8 +582,7 @@ function phaseLine(phase: CardPhase, input: { readonly status: CardStatus; reado
 /** The lines both clients draw inside the card's box: one notice, the fold
  *  of earlier phases, one
  *  line for each phase with the agents it shows as a tree under it and its
- *  counted line, the fold of later phases, the follow-up conversation, and
- *  the plan bar. `live` is the workflow's `workflow_live` value, which names
+ *  counted line, the fold of later phases, and the plan bar. `live` is the workflow's `workflow_live` value, which names
  *  each running agent's newest call. The full-size card passes the
  *  `outline` that it folded, whose seats and operations its lines name. */
 export function workflowCardLines(card: WorkflowCard, input: {
@@ -595,7 +591,6 @@ export function workflowCardLines(card: WorkflowCard, input: {
   readonly notice?: string | undefined
   readonly choices?: WorkflowCardChoices
   readonly outline?: WorkflowOutline
-  readonly followUp?: boolean
 }): readonly WorkflowCardLine[] {
   const settled = workflowCardSettled(input.status)
   const cut = workflowCardCut(input.status)
@@ -632,7 +627,6 @@ export function workflowCardLines(card: WorkflowCard, input: {
     if (phase.agentsMore !== undefined) lines.push({ kind: "counted", phaseKey: phase.key, text: countedText(phase.agentsMore, input.status) })
   }
   if (card.after > 0) lines.push({ kind: "fold", text: `○ ${card.after} more`, tone: "muted" })
-  if (input.followUp === true) lines.push({ kind: "followUp" })
   lines.push({ kind: "bar", ...workflowCardBar(card, input.status) })
   return lines
 }

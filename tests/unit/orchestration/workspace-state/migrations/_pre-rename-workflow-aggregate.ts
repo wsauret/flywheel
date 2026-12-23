@@ -169,7 +169,7 @@ export function seedPreRenameAggregate(
   if (options.controlHistory && !(options.authoredFollowUp && options.companions && control.status === "ready")) {
     throw new Error("The frozen rename history holds the ready implement control with companions and an authored follow-up only")
   }
-  const history = options.controlHistory ? prePhaseHistory("rename", identity) : null
+  const history = options.controlHistory ? prePhaseHistory(identity) : null
   const store = createSqliteEventStore(dbFile)
   try {
     for (const fact of companions) {

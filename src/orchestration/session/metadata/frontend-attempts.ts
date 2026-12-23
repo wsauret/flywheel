@@ -21,15 +21,13 @@ function frontendAttempt(row: AttemptRow, personas: AgentPersonas | undefined, m
   // A reopened agent continues in its failed attempt's session, so the
   // session of an attempt is the one that holds the conversation it started in.
   const started = startedConversation(starts, row)
-  const current = members.find(({ membership, conversationId }) => membership.kind === "attempt" && conversationId === started)
-    ?? members.find(({ membership }) => membership.kind === "attempt" && membership.attemptId === row.id)
-  const history = members.filter(({ membership }) => membership.kind === "historical-generation" && membership.attemptId === row.id)
+  const current = members.find(({ conversationId }) => conversationId === started)
+    ?? members.find(({ membership }) => membership.attemptId === row.id)
   const agentNodeId = attemptNodeIdOf(row.id)
   return {
     id: row.id, definitionId: row.definitionId, briefId: row.briefId, name: row.name,
     ...(agentNodeId === null ? {} : { agentNodeId }),
     ...(current ? { sessionId: current.sessionId, conversationId: current.conversationId } : {}),
-    history: history.map(({ sessionId, conversationId }) => ({ sessionId, conversationId })),
     status: row.status,
     ...(persona === undefined ? {} : { persona }),
     ...(row.toolUses === undefined ? {} : { toolUses: row.toolUses }),

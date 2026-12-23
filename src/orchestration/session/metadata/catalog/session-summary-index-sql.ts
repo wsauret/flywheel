@@ -8,7 +8,7 @@ import type { SessionDurationProjectionState } from "../../runtime-facts/session
 
 // The index is derived state: raise the generation whenever the fold changes
 // what it derives, so an index of another generation rebuilds from the log.
-const SESSION_SUMMARY_INDEX_GENERATION = 14
+const SESSION_SUMMARY_INDEX_GENERATION = 15
 
 export type SessionSummaryScope = "budget" | "duration" | "diffStats" | "descendants" | "generation"
 

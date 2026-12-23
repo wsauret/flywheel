@@ -19,7 +19,7 @@ import { resolveCampaignSubject, type CampaignInvocationCapture } from "../../..
 import { chatLedger, type ChatCampaign } from "../../../../../../../bench/chat-ab/chat-store.js";
 import { campaignHeadlessOutcome } from "../../../../../../../bench/chat-ab/campaign-execution.js";
 import type { ConversationDedup } from "../../../../../../../src/orchestration/session/diagnostics/provider-request-audit-recorder.js";
-import { providerRequestFacts } from "../../../../session/_provider-request-audit-fixtures.js";
+import { auditTool, providerRequestFacts } from "../../../../session/_provider-request-audit-fixtures.js";
 
 const temporary = temporaryDirectories();
 const plan: RuntimeSessionModelPlanResult = {
@@ -59,7 +59,7 @@ async function toolAudit(offeredSession?: string): Promise<unknown[]> {
     const dedup: ConversationDedup = {};
     for (const row of session.requests) {
       const tools = (session.sessionId === offeredSession ? ["read", "subagent"] : ["read"]).map(name => ({
-        name: `mcp__runtime__${name}`, executableId: name, registrationId: name, description: "", input_schema: { type: "object" },
+        ...auditTool(name, ""), name: `mcp__runtime__${name}`,
       }));
       const facts = await providerRequestFacts({
         requestId: row.requestId, identity: row.identity, turn: 1, promptKind: "chat",

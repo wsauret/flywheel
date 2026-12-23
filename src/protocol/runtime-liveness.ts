@@ -352,8 +352,12 @@
  *  `githubStatusSnapshot` and patched by `github_status.changed`, holds what
  *  GitHub says about the branch of each held directory. An older peer rejects
  *  the fields, the writes, and the domain, and cannot open the surface.
+ *  Version 105: a workflow view no longer marks a follow-up conversation or
+ *  lists the earlier generations of an attempt as `history`, and a workflow
+ *  agent's membership is always an attempt. An older client rejects an
+ *  attempt without `history`.
  */
-export const RUNTIME_PROTOCOL_VERSION = 104
+export const RUNTIME_PROTOCOL_VERSION = 105
 
 const RUNTIME_EVENT_HEARTBEAT_INTERVAL_MS = 5_000
 

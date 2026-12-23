@@ -16,9 +16,8 @@ import { createOrderedLane, type OrderedLane } from "../../../../infra/async/ord
 import { Log } from "../../../../infra/diagnostics/log.js"
 import { containSessionReads } from "../../../../infra/substrate/session-read-containment.js"
 import { childSessionResultFact, isCompletionEntry, revisedCompletionEntryId, workflowCompletionEntryId } from "./child-session-completion.js"
-import { historicalCompletionEntryId } from "../../conversation/turn-end-record.js"
 import type { ToolOutcome } from "../../../../infra/substrate/runtime-facts/tool-outcome.js"
-import { terminalOnlyCompletionContent, workflowCompletionContents } from "../../../../workflows/vm/recovery/workflow-completion.js"
+import { workflowCompletionContents } from "../../../../workflows/vm/recovery/workflow-completion.js"
 import { readChildCompletionConversation } from "./child-completion-conversation.js"
 import { createSessionPlacementProjection, createSingleSessionMetadataProjection, sessionMetadataStateOf } from "../../metadata/session-metadata-projection.js"
 import type { ReplayedSession } from "../../metadata/schemas.js"
@@ -546,7 +545,7 @@ async function reconcileChild(
     // cannot inherit an earlier result merely because the old renderer hid
     // its changed join. Its revision also separates two outstanding holds.
     const recorded = candidate.unchangedSinceResult || (resultMissing && (existingBaseEntry || heldBase))
-      ? [words.current, words.previous, words.earlier, terminalOnlyCompletionContent(completion), terminalOnlyCompletionContent(completion, true)]
+      ? [words.current, words.previous]
       : []
     if (typeof heldBase?.payload.text === "string" && candidate.unchangedSinceResult) recorded.push(heldBase.payload.text)
     const message = recorded.find((text) => {
@@ -567,8 +566,7 @@ async function reconcileChild(
       return { wrote: false, durable: false }
     }
     const notificationHeld = held.some((row) => row.key === entryId)
-    const deliveredAsHistory = state.entriesById[historicalCompletionEntryId(childSessionId)] !== undefined
-    const durable = existingEntry !== undefined || deliveredAsHistory
+    const durable = existingEntry !== undefined
     if (!durable) context.index.pendingWorkflows.set(childSessionId, { conversationId: candidate.conversationId, key: entryId, sequence: candidate.terminal.aggregateSeq })
     const delivery = !durable && !notificationHeld ? { key: entryId, text: message } : null
     tree.dispose()
@@ -650,7 +648,7 @@ async function deliverSettledNotification(context: ReconciliationContext, candid
   const state = await tree.getState()
   const heldRows = await input.projectionReader.readInFlight(input.parentSessionId, QUEUED_BACKGROUND_NOTIFICATION_IN_FLIGHT_KIND)
   const entryId = settledNoticeKey(input.projectionReader, candidate, state, heldRows)
-  const existing = state.entriesById[entryId] ?? state.entriesById[historicalCompletionEntryId(candidate.childSessionId)]
+  const existing = state.entriesById[entryId]
   if (!existing) context.index.pendingWorkflows.set(candidate.childSessionId, { conversationId: candidate.conversationId, key: entryId })
   tree.dispose()
   const held = heldRows.some((row) => row.key === entryId)

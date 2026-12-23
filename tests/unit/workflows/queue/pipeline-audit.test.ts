@@ -20,7 +20,7 @@ interface ExpectedAttempts {
   [workflowId: string]: readonly ExpectedAttempt[];
 }
 const REQUEST = "SQLite VM acceptance";
-const COMMAND_RUN = { toolUseId: "tool-1", command: "bun run test", exitCode: 0, observation: "check passed" };
+const COMMAND_RUN = { toolUseId: "tool-1", command: "bun run test", exitCode: 0, observation: "check passed", cwd: "/repo", changedAfter: [] };
 const EVIDENCE = ["The traced boundary lacks the value."];
 
 /** The output each fixture agent returns, keyed by `<workflow>:<record>`. */

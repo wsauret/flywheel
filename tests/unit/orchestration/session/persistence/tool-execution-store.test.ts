@@ -148,12 +148,7 @@ describe("tool execution store", () => {
       prompt: "check it",
     }))
     const completed = await writer.record(toolCompletedFact("sub-1", "done"))
-    const ignored = await writer.record({
-      type: "model.assistant_message.recorded",
-      version: 1,
-      actor: "agent",
-      payload: { content: [] },
-    })
+    const ignored = await writer.record({ type: "agent.error.observed", version: 1, actor: "flywheel", payload: { data: {} } })
     if (!called || !completed || !ignored) throw new Error("expected stored events")
 
     await toolStore.applyStoredFact(called)

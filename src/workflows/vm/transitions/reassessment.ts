@@ -3,8 +3,7 @@ import type { CommittedWorkflowControl } from "../../control-facts/committed-con
 import type { HandoffIssue } from "../../output-contract/facts.js";
 import type { ReassessmentChange, ReassessmentProposal } from "../../control-facts/events.js";
 import { repeatRun, roundOfNodeId, type Attempt, type RepeatNode } from "../../control-facts/graph-types.js";
-import { initialAttempts, insertNode, replaceNode, withNodeState } from "../graph/graph-changes.js";
-import { allRequiredJoinEdges, normalizeLogicalNodeV3 } from "../../control-facts/historical-normalization.js";
+import { replaceNode, withNodeState } from "../graph/graph-changes.js";
 import { admitStructureChange, queuedAttempts } from "../graph/structural-admission.js";
 import type { ReassessmentPayload, RetiredReassessmentPayload } from "../../definitions/reassessment-contract.js";
 
@@ -60,15 +59,6 @@ function isCorrected(control: CommittedWorkflowControl, blocked: Attempt): boole
   );
 }
 
-function eligibleNodeTarget(control: CommittedWorkflowControl, nodeId: string): boolean {
-  const node = control.graph.nodes.find(({ id }) => id === nodeId);
-  if (!node || (node.state._tag !== "pending" && node.state._tag !== "ready")) return false;
-  return !control.attempts.some((attempt) =>
-    attempt.logicalNodeId === nodeId
-    && (attempt.state._tag === "running" || attempt.state._tag === "completed")
-  );
-}
-
 function acceptedChanges(
   control: CommittedWorkflowControl,
   changes: readonly ReassessmentChange[],
@@ -98,11 +88,6 @@ function acceptedChanges(
           )
         )
       );
-      case "cancel_node":
-      case "supersede_node": return eligibleNodeTarget(control, change.nodeId);
-      case "add_node":
-      case "add_dependency":
-      case "add_join": return true;
       default: return assertNever(change);
     }
   });
@@ -110,17 +95,12 @@ function acceptedChanges(
 
 function attemptsCreated(change: ReassessmentChange): number {
   switch (change.kind) {
-    case "add_node": return change.node.kind === "step" ? 1 : change.node.kind === "while" ? change.node.body.length : 0;
-    case "drop_item":
-    case "replace_item":
-    case "insert_item": return 0;
     case "replace":
     case "insert_after": return 1;
     case "skip":
-    case "add_dependency":
-    case "add_join":
-    case "cancel_node":
-    case "supersede_node": return 0;
+    case "drop_item":
+    case "replace_item":
+    case "insert_item": return 0;
   }
 }
 
@@ -162,17 +142,6 @@ function skipAttempt(control: CommittedWorkflowControl, attemptId: string, reaso
     ...control,
     attempts: control.attempts.map((attempt) =>
       attempt.id === attemptId && attempt.state._tag === "pending"
-        ? { ...attempt, state: { _tag: "skipped", reason } }
-        : attempt
-    ),
-  };
-}
-
-function skipNodeAttempts(control: CommittedWorkflowControl, nodeId: string, reason: string): CommittedWorkflowControl {
-  return {
-    ...control,
-    attempts: control.attempts.map((attempt) =>
-      attempt.logicalNodeId === nodeId && attempt.state._tag === "pending"
         ? { ...attempt, state: { _tag: "skipped", reason } }
         : attempt
     ),
@@ -231,8 +200,6 @@ function insertAttemptAfter(
   };
 }
 
-
-
 function charge(
   control: CommittedWorkflowControl,
   ownerAttempt: Attempt,
@@ -252,40 +219,16 @@ function charge(
   };
 }
 
-/** The node or attempt that one change acts on, when it names one. */
-interface ChangeTarget {
-  readonly nodeId?: string;
-  readonly attemptId?: string;
-}
-
-function changeTarget(change: ReassessmentChange): ChangeTarget {
-  switch (change.kind) {
-    case "skip":
-    case "replace":
-    case "insert_after": return { attemptId: change.targetAttemptId };
-    case "cancel_node":
-    case "supersede_node": return { nodeId: change.nodeId };
-    case "add_dependency": return { nodeId: change.dependency.nodeId };
-    case "add_join": return { nodeId: change.join.nodeId };
-    case "add_node":
-    case "drop_item":
-    case "replace_item":
-    case "insert_item": return {};
-  }
-}
-
 /** List expansion alone shapes a list: its items and agents come from the
  *  frozen manifest, and its join folds every slot. A repeat alone adds its
- *  rounds. So a graph change of a reassessment refuses a target that is a
- *  list, an item, or a repeat, or that one owns. */
+ *  rounds. So a reassessment refuses a target attempt that a list, an item,
+ *  or a round owns. */
 function refuseMapTargets(control: CommittedWorkflowControl, proposal: ReassessmentProposal, changes: readonly ReassessmentChange[]): void {
   for (const change of changes) {
-    const { nodeId, attemptId } = changeTarget(change);
-    const node = nodeId === undefined ? undefined : control.graph.nodes.find(({ id }) => id === nodeId);
-    const attempt = attemptId === undefined ? undefined : control.attempts.find(({ id }) => id === attemptId);
-    const owner = node?.ownership ?? attempt?.ownership;
-    if (node?.kind === "list" || node?.kind === "item" || node?.kind === "repeat" || owner?._tag === "list" || owner?._tag === "item" || owner?._tag === "round") {
-      throw new Error(`Reassessment "${proposal.proposalId}" rejected ${change.kind}: target "${nodeId ?? attemptId}" belongs to a list or a repeat, which only expansion and rounds change`);
+    if (!("targetAttemptId" in change)) continue;
+    const owner = control.attempts.find(({ id }) => id === change.targetAttemptId)?.ownership._tag;
+    if (owner === "list" || owner === "item" || owner === "round") {
+      throw new Error(`Reassessment "${proposal.proposalId}" rejected ${change.kind}: target "${change.targetAttemptId}" belongs to a list or a repeat, which only expansion and rounds change`);
     }
   }
 }
@@ -310,22 +253,6 @@ export function applyReassessment(
         proposed = settleNode(skipAttempt(proposed, target.id, change.reason), target.logicalNodeId);
         break;
       }
-      case "cancel_node":
-        proposed = replaceNode(proposed, change.nodeId, (node) => withNodeState(node, {
-          _tag: "cancelled",
-          reason: change.reason,
-          causedBy: [proposal.ownerNodeId],
-        }));
-        proposed = skipNodeAttempts(proposed, change.nodeId, change.reason);
-        break;
-      case "supersede_node":
-        proposed = replaceNode(proposed, change.nodeId, (node) => withNodeState(node, {
-          _tag: "superseded",
-          reason: change.reason,
-          replacementNodeId: change.replacementNodeId,
-        }));
-        proposed = skipNodeAttempts(proposed, change.nodeId, change.reason);
-        break;
       case "replace": {
         const target = proposed.attempts.find(({ id }) => id === change.targetAttemptId);
         if (!target) throw new Error(`Workflow invariant rejected missing reassessment target "${change.targetAttemptId}"`);
@@ -341,23 +268,10 @@ export function applyReassessment(
         insertionAnchors.set(change.afterAttemptId, inserted.id);
         break;
       }
-      case "add_node": {
-        const node = normalizeLogicalNodeV3(change.node);
-        proposed = insertNode(proposed, node, initialAttempts(node, change.forItem, { _tag: "reassessment" }));
-        break;
-      }
       case "drop_item":
       case "replace_item":
       case "insert_item":
         proposed = withItemChange(proposed, change);
-        break;
-      case "add_dependency":
-        proposed = { ...proposed, graph: { ...proposed.graph, dependencies: [...proposed.graph.dependencies, change.dependency] } };
-        break;
-      case "add_join":
-        // The frozen all-required join states dependency edges in the
-        // current graph; the current join folds a list only.
-        proposed = { ...proposed, graph: { ...proposed.graph, dependencies: allRequiredJoinEdges(proposed.graph.dependencies, [change.join]) } };
         break;
     }
   }

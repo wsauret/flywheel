@@ -45,7 +45,7 @@ export interface CorpusDecorationOutcome { kind: "success"; entrypoint: string; 
  *  the sanitizer rewrites real directories to it, and a replay resolves
  *  rendered paths from the session metadata that carries it. */
 export const SANITIZED_PROJECT_DIR = "/workspace/sanitized-project"
-const SESSION_FACT_TYPES = new Set(["session.created", "workflow.worker_boundary.recorded", "child_run.created", "subagent.prompted", "agent.subagent.dispatched", "agent.subagent_model.selected", "tool.input.completed", "tool.result.recorded", "subagent.completed"])
+const SESSION_FACT_TYPES = new Set(["session.created", "child_run.created", "subagent.prompted", "tool.input.completed", "tool.result.recorded", "subagent.completed"])
 
 export async function generateOutputSeamCorpus(reader: EventReader, manifest: CorpusManifest, temporaryRoot: string): Promise<OutputSeamCorpus> {
   const cases: CorpusCase[] = []

@@ -44,7 +44,7 @@ async function renderCard(view: LoadedWorkflowView, row: { readonly admittedActi
       models={{ pendingLabel: () => undefined }} onOpenModels={(agentNodeId) => events.push(`models:${agentNodeId ?? ""}`)}
       appService={{ dispatch: runtimeDispatch({ "workflow.restart": async (command) => { dispatched.push(command); return { ok: true } } }) }}
       title={(id) => id === "parent" ? "Fanout-fail" : undefined}
-      onClose={() => events.push("close")} onOpenAgent={(target) => events.push(target)} onOpenFollowUp={() => events.push("follow-up")} showToast={() => {}} confirmCancel={async () => true} {...props} />
+      onClose={() => events.push("close")} onOpenAgent={(target) => events.push(target)} showToast={() => {}} confirmCancel={async () => true} {...props} />
   </TickPoolProvider></ThemeProvider>, { width, height: 36 })
   renders.push(render)
   await render.flush()

@@ -169,7 +169,7 @@ const detail: WorkflowReading["detail"] = {
   auth: null, readability: "readable", admittedActions: [], totals: usage, policyUsage: usage,
   attribution: "available", durationMs: 0, streamingStartedAt: null, activeIntervals: [], totalsLoading: false,
 }
-const attempts: readonly FrontendAttempt[] = [{ id: "agent", definitionId: "agent", briefId: "agent", name: "Agent", status: "running", sessionId: "member", history: [] }]
+const attempts: readonly FrontendAttempt[] = [{ id: "agent", definitionId: "agent", briefId: "agent", name: "Agent", status: "running", sessionId: "member" }]
 const plain = (): WorkflowReading => ({ detail, view: { attemptsStatus: "loaded", state: "running", attempts, tree: plainAgentTree(attempts) }, live: [] })
 
 /** One item that moves from its draft agent to its review agent. */
@@ -177,8 +177,8 @@ function item(later: boolean): WorkflowReading {
   const view: LoadedWorkflowView = {
     attemptsStatus: "loaded", state: "running",
     attempts: [
-      { id: "draft-1", definitionId: "draft", briefId: "draft", name: "Draft", status: later ? "completed" : "running", sessionId: "member-draft", history: [] },
-      ...(later ? [{ id: "review-1", definitionId: "review", briefId: "review", name: "Review", status: "running" as const, sessionId: "member-review", history: [] }] : []),
+      { id: "draft-1", definitionId: "draft", briefId: "draft", name: "Draft", status: later ? "completed" : "running", sessionId: "member-draft" },
+      ...(later ? [{ id: "review-1", definitionId: "review", briefId: "review", name: "Review", status: "running" as const, sessionId: "member-review" }] : []),
     ],
     tree: { nodes: [
       { id: "draft-phase", kind: "phase", form: "list", phaseId: "draft", label: "Draft", parentId: null, disposition: later ? "completed" : "running", list: { id: "items", expanded: true } },
@@ -237,7 +237,7 @@ describe("Back from a workflow agent view on the local browser page", () => {
       expect(page.selected()).toBe("member")
       expect(page.agents.place()?.kind).toBe("agent")
       page.agents.back()
-      page.agents.openAgent("run", "chat", { kind: "agent", agentNodeId: "agent", follow: false, historySessionId: "another" }, "chat")
+      page.agents.openAgent("run", "chat", { agentNodeId: "agent", follow: false, historySessionId: "another" }, "chat")
       expect(page.selected()).toBe("another")
       page.agents.back()
       expect(page.selected()).toBe("chat")
@@ -248,7 +248,7 @@ describe("Back from a workflow agent view on the local browser page", () => {
   test("returns to the chat whose inline card opened the agent, also after a reload", () => {
     const tab = memoryTab("/session/chat")
     const page = mountPage(tab, "chat")
-    page.agents.openAgent("run", "chat", { kind: "agent", agentNodeId: "agent", follow: true }, "chat")
+    page.agents.openAgent("run", "chat", { agentNodeId: "agent", follow: true }, "chat")
     expect(page.selected()).toBe("member")
     expect(tab.location.pathname).toBe("/session/member")
     expect(tab.entries()).toBe(2)
@@ -289,7 +289,7 @@ describe("Back from a workflow agent view on the local browser page", () => {
     const tab = memoryTab("/session/chat")
     const page = mountPage(tab, "chat", item(false))
     try {
-      page.agents.openAgent("run", "chat", { kind: "agent", agentNodeId: "draft-node", follow: true }, "chat")
+      page.agents.openAgent("run", "chat", { agentNodeId: "draft-node", follow: true }, "chat")
       page.select("S")
       expect(page.selected()).toBe("S")
       expect(page.agents.place()).toBeUndefined()

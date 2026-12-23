@@ -1,5 +1,4 @@
 import { describe, expect, test } from "bun:test";
-import { Schema } from "effect";
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { acceptAgentOutput, type OutputAcceptance, type OutputAcceptContext } from "../../../../src/workflows/output-contract/accept.js";
@@ -132,14 +131,6 @@ describe("one citation path", () => {
     ]);
     expect(describeCommandRunRepair({ kind: "ignored_field", index: 0, field: "exitCode" }))
       .toBe("Note: `commands_run.0.exitCode` was ignored; the runtime records it from the cited call.");
-  });
-
-  test("decodes a stored record of the shape before directories and later changes were recorded, and of the current shape", () => {
-    const decode = Schema.decodeUnknownSync(compileOutput({ commands: { min: 1 } }).schema);
-    const previous = { summary: "Done.", commands_run: [{ toolUseId: "toolu_lint", command: "bun run lint", exitCode: 1, observation: "2 errors" }] };
-    const current = { summary: "Done.", commands_run: [{ ...previous.commands_run[0], cwd: "/repo/web", changedAfter: ["src/a.ts"] }] };
-    expect(decode(previous)).toEqual(previous);
-    expect(decode(current)).toEqual(current);
   });
 
   test("enforces commands.min with the eligible calls as the hint", async () => {

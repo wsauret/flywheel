@@ -243,7 +243,6 @@ function settledJoin(phase: WorkflowTreePhase): SummaryPart | undefined {
 export interface WorkflowPhaseAgent extends WorkflowActiveTime {
   readonly agentNodeId: string
   readonly sessionId?: string
-  readonly history: readonly { readonly sessionId: string; readonly conversationId: string }[]
   /** The item key of an agent of a list, or the agent's record id. */
   readonly label: string
   readonly attemptId?: string
@@ -375,7 +374,6 @@ function phaseAgent(fold: Fold, agent: WorkflowTreeAgent): WorkflowPhaseAgent {
   return {
     agentNodeId: agent.id,
     ...(attempt?.sessionId ? { sessionId: attempt.sessionId } : {}),
-    history: attempt?.history ?? [],
     label: agent.item?.key ?? agent.definitionId,
     ...(agent.currentAttemptId === undefined ? {} : { attemptId: agent.currentAttemptId }),
     definitionId: agent.definitionId,

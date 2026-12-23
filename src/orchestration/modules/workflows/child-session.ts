@@ -30,7 +30,7 @@ async function workflowProgressLines({ workflowId, projectionReader }: WorkflowW
     `progress: ${workflowSummaryText(progress)}${conditional > 0 ? `, ${conditional} run only if needed` : ""}`,
     ...(completed.length > 0 ? [`completed agents: ${completed.map((agent) => `${agent.id} (${agent.name})`).join(", ")}`] : []),
     ...(current ? [`current agent: ${current.id} (${current.name}), ${current.status}`] : []),
-    ...members.map(({ sessionId, membership }) => `agent session: ${sessionId} | workflow ${workflowId} | ${membership.kind === "historical-follow-up" ? `follow-up ${membership.followUpId}` : `attempt ${membership.attemptId}`}`),
+    ...members.map(({ sessionId, membership }) => `agent session: ${sessionId} | workflow ${workflowId} | attempt ${membership.attemptId}`),
   ]
 }
 

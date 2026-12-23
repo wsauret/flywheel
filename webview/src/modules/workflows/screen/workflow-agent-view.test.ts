@@ -21,7 +21,7 @@ const fixture: typeof import("./agent-header-fixture.js") = await importBuiltMod
 
 const VIEW: LoadedWorkflowView = {
   attemptsStatus: "loaded", state: "running",
-  attempts: ["json", "yaml"].map((id) => ({ id, definitionId: id, briefId: id, name: id, status: "running", startedAt: 1_000, sessionId: `member-${id}`, history: [] })),
+  attempts: ["json", "yaml"].map((id) => ({ id, definitionId: id, briefId: id, name: id, status: "running", startedAt: 1_000, sessionId: `member-${id}` })),
   tree: { nodes: [
     { id: "formats", kind: "phase", form: "parallel", phaseId: "formats", label: "Formats", parentId: null, disposition: "running" },
     ...["json", "yaml"].map((id) => ({ id, kind: "agent" as const, definitionId: id, label: id, parentId: "formats", disposition: "running" as const, attempts: 1, currentAttemptId: id })),
@@ -146,7 +146,7 @@ test("a chat-launched agent names its chat and run and drops only operations whe
 })
 
 test("history and semantic header facts stay resident across live view publications", () => {
-  const view = { ...VIEW, attempts: VIEW.attempts.map(attempt => ({ ...attempt, history: [{ sessionId: "earlier", conversationId: "conversation" }] })) }
+  const view = { ...VIEW, attempts: [{ ...VIEW.attempts[0]!, id: "old", agentNodeId: "json", sessionId: "earlier", conversationId: "conversation" }, ...VIEW.attempts] }
   const mounted = mountWithClock(view)
   try {
     mounted.setLive([{ attemptId: "json", sessionId: "member-json", operations: 0, duration: 0, activeStartedAt: 1_000, revision: 0 }])

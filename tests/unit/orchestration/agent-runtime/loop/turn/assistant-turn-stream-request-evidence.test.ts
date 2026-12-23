@@ -23,7 +23,6 @@ describe("streamAssistantTurn durable request evidence", () => {
     const requestAudit: ProviderRequestAuditWriter = {
       recordRequest: async () => { throw new Error("request evidence commit failed") },
       recordResponse() {},
-      recordUsage() {},
       recordStreamStarted() {},
       recordStreamEvent() {},
       recordStreamCompleted() {},
@@ -77,7 +76,7 @@ describe("streamAssistantTurn durable request evidence", () => {
         calls.push({ attribution: input.attribution.accessProvider, interactionProfileId: input.interactionProfileId, omittedTools: input.omittedTools })
         return { requestId: input.requestId, turn: input.turn }
       },
-      recordResponse() {}, recordUsage() {}, recordStreamStarted() {}, recordStreamEvent() {}, recordStreamCompleted() {},
+      recordResponse() {}, recordStreamStarted() {}, recordStreamEvent() {}, recordStreamCompleted() {},
     }
 
     await streamAssistantTurn({
@@ -142,7 +141,7 @@ describe("streamAssistantTurn durable request evidence", () => {
     const requestAudit: ProviderRequestAuditWriter = {
       recordRequest(input) { return { requestId: input.requestId, turn: input.turn } },
       recordDispatch(handle) { dispatches.push(handle.requestId) },
-      recordResponse() {}, recordUsage() {}, recordStreamStarted() {}, recordStreamEvent() {}, recordStreamCompleted() {},
+      recordResponse() {}, recordStreamStarted() {}, recordStreamEvent() {}, recordStreamCompleted() {},
     }
     const turn = streamAssistantTurn({
       client, executionCwd: "/scratch", messages: [{ kind: "user", content: "hello" }], tools: [], systemPrompt: stableSystemPrompt("system"),

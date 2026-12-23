@@ -8,7 +8,7 @@ export const workflowDisplay: ToolDisplay = {
   isOptimistic: false,
   streamingInput: {
     bodyFields: {},
-    presentationFields: ["source", "workflow_display_name", "summary", "task_summary"],
+    presentationFields: ["source", "workflow_display_name", "summary"],
   },
   rendersAsAgentBlock: true,
   getDetail: workflowDetail,

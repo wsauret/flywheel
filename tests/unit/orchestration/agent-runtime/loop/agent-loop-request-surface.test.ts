@@ -100,7 +100,7 @@ describe("logical tool authorization", () => {
           expect(estimates.at(-1)).toBe(input.estimatedContextTokens)
           return { requestId: input.requestId, turn: input.turn }
         },
-        recordResponse() {}, recordUsage() {}, recordStreamStarted() {}, recordStreamEvent() {}, recordStreamCompleted() {},
+        recordResponse() {}, recordStreamStarted() {}, recordStreamEvent() {}, recordStreamCompleted() {},
       },
     })
     expect(admissions).toBe(1)
@@ -353,7 +353,7 @@ describe("per-request persistent-process policy", () => {
         interactionProfileIds.push(input.interactionProfileId)
         return { requestId: `request-${interactionProfileIds.length}`, turn: input.turn }
       },
-      recordResponse() {}, recordUsage() {}, recordStreamStarted() {}, recordStreamEvent() {}, recordStreamCompleted() {},
+      recordResponse() {}, recordStreamStarted() {}, recordStreamEvent() {}, recordStreamCompleted() {},
     }
     const service: GitAiAttributionService = {
       canonicalRepositoryRoot: tmpdir(),

@@ -28,7 +28,7 @@ describe("turn-end records", () => {
       expect(turnEndOfEntry(message("user", { id: turnEndEntryId(end, "k"), origin: "system" }))).toEqual(end)
     }
     expect(turnEndOfEntry(message("assistant"))).toBeUndefined()
-    expect(turnEndOfEntry({ kind: "session_info", id: "itb-crash-k" })).toBeUndefined()
+    expect(turnEndOfEntry({ kind: "leaf", id: "itb-crash-k" })).toBeUndefined()
   })
 
   test("an exchange the runtime answered itself is a recorded, visible turn end that Resume never continues", () => {
@@ -123,7 +123,7 @@ describe("turn-end records", () => {
     const result = (interrupted: boolean): TurnEndEntry => ({ kind: "message", id: "r", message: { kind: "toolResult", content: [], ...(interrupted ? { interrupted: true } : {}) } })
     const record = message("user", { id: turnEndEntryId({ reason: "paused", pausedBy: "person" }, "k"), origin: "system" })
     expect(cutRunningToolCall([message("user"), message("assistant"), result(false), result(true)])).toBe(true)
-    expect(cutRunningToolCall([message("assistant"), result(true), message("user", { origin: "system" }), message("system"), { kind: "session_info", id: "l" }])).toBe(true)
+    expect(cutRunningToolCall([message("assistant"), result(true), message("user", { origin: "system" }), message("system")])).toBe(true)
     expect(cutRunningToolCall([message("assistant"), result(false)])).toBe(false)
     expect(cutRunningToolCall([message("assistant"), result(true), message("user")])).toBe(false)
     expect(cutRunningToolCall([message("assistant"), result(true), record, message("user", { origin: "system" })])).toBe(false)
@@ -210,7 +210,7 @@ describe("the turn end a branch tail reads", () => {
 
   test("notifications preserve a recorded pause or crash, but do not make an idle turn wait for the person", () => {
     const produced = () => message("user", { origin: "system", content: "A background task finished." })
-    const interrupted = chatTurnEndOf([user(), paused(), produced(), notice(), { kind: "session_info", id: "s1" }, produced()])
+    const interrupted = chatTurnEndOf([user(), paused(), produced(), notice(), produced()])
     expect(interrupted).toEqual({ end: { reason: "paused", pausedBy: "person" }, recorded: true })
     expect(waitsForPerson(interrupted)).toBe(true)
     const exit = chatTurnEndOf([user(), crashed(), produced()])

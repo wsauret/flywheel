@@ -120,7 +120,7 @@ export function cliView(request: BridgeRequest, origins: BlockOrigins, projectRo
       // Another route that served the same model ID wrote this model reminder. The engine states its model once, from
       // the Claude model reminder, so the view holds neither copy of this one.
       if (origin === "model-framing") continue;
-      const reminder = isReminder(origin) && block.type === "text" ? parseRuntimeReminder(block.text, cwd) : undefined;
+      const reminder = isReminder(origin) && block.type === "text" ? parseRuntimeReminder(block.text) : undefined;
       if (reminder === undefined) {
         content.push(cliBlock(block));
         contentOrigins.push(origin);

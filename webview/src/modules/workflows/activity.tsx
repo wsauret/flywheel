@@ -98,9 +98,8 @@ export function WorkflowActivity(props: BlockProps) {
       notice={workflowCardNotice(reading().detail, current(), shown())} onOpen={open} onAction={action => {
         const id = workflowId()
         if (id === undefined) return
-        if (action.kind === "agent") client.open(id, { kind: "agent", ...workflowAgentOpenTarget(action) })
+        if (action.kind === "agent") client.open(id, workflowAgentOpenTarget(action))
         else if (action.kind === "configure") { const view = reading().view; client.configure(id, view?.attemptsStatus === "loaded" ? workflowAgentRecord(view.tree, action.agentNodeId) : undefined) }
-        else if (action.kind === "followUp") client.open(id, { kind: "followUp" })
         else client.choose(key(), workflowCardChoice(choices(), action, card(), current().status))
       }} />}</Show>
     <Show when={workflowPlanAbsence(reading().detail, { ...current(), card: card() })}>{absence => <div class="group-loading" classList={{ "plan-notice": absence().notice }}>{absence().text}</div>}</Show>

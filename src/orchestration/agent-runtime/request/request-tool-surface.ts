@@ -40,6 +40,20 @@ import { resolveModelInteractionProfile } from "./prompt/model-interaction-profi
 type ProviderToolDef = StreamOptions["tools"][number];
 type AuditToolDef = import("../../session/runtime-facts/provider-request-audit-types.js").ProviderRequestAuditTool;
 
+/** A tool definition as the request audit records it: with the name, the description, and the input format that `presentation` sends. */
+export function auditToolDefinition(definition: ProviderToolDef, registrationId: string, presentation: ToolPresentation): AuditToolDef {
+  const descriptor = presentation.present(definition);
+  return {
+    name: presentation.wireName?.(definition.name) ?? definition.name,
+    description: descriptor.description,
+    input_schema: definition.input_schema,
+    registrationId,
+    executableId: definition.name,
+    kind: descriptor.kind,
+    inputFormatSha256: hashToolInputFormat(descriptor.inputFormat),
+  };
+}
+
 /** The provider definitions of `tools`. When every definition equals the one at its place in `held` by identity, it
  *  returns `held`, so the projections and token counts that the run holds for those bytes stay valid. */
 function projectProviderToolDefinitions(tools: ReadonlyMap<string, RuntimeTool>, held: readonly ProviderToolDef[] | undefined): readonly ProviderToolDef[] {
@@ -256,18 +270,7 @@ function presentedDefinitions(held: HeldPreparation, plan: PlannedRequest, defin
   if (cached?.registrationIds.every((id, index) => id === selected[index]?.registrationId)) return cached;
   const presented = {
     registrationIds: selected.map(({ registrationId }) => registrationId),
-    auditDefinitions: selected.map(({ definition, registrationId }) => {
-      const descriptor = presentation.present(definition);
-      return {
-        name: presentation.wireName?.(definition.name) ?? definition.name,
-        description: descriptor.description,
-        input_schema: definition.input_schema,
-        registrationId,
-        executableId: definition.name,
-        kind: descriptor.kind,
-        inputFormatSha256: hashToolInputFormat(descriptor.inputFormat),
-      };
-    }),
+    auditDefinitions: selected.map(({ definition, registrationId }) => auditToolDefinition(definition, registrationId, presentation)),
     serializedDefinitions: JSON.stringify(definitions.map((definition) => ({
       ...definition, name: presentation.wireName?.(definition.name) ?? definition.name,
     }))),

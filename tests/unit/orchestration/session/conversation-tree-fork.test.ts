@@ -12,6 +12,7 @@ import { ConversationTreeStorage } from "../../../../src/orchestration/session/c
 import { chatEntriesFacts } from "../../../../src/orchestration/session/conversation/conversation-facts"
 import { PROJECT_STATE_MAX_BYTES } from "../../../../src/orchestration/app-service/project-state/project-state-protocol"
 import { closeFixtures, fixture } from "../app-service/_project-state-worker-fixture"
+import { branchBlocks } from "../../../helpers/branch-blocks"
 
 const SOURCE_ID = "source-conversation"
 const DESTINATION_ID = "destination-conversation"
@@ -62,7 +63,15 @@ describe("forkConversationTree", () => {
     await source.setLeafId("root")
     const branchPoint = await source.getLeafId()
     if (branchPoint === null) throw new Error("expected branch point")
-    await source.appendEntry(message("active", branchPoint, { kind: "assistant", content: "new answer" }))
+    store.append({
+      aggregateId: `conversation:${SOURCE_ID}`, sessionId: SOURCE_SESSION_ID,
+      type: "chat.entries.appended", version: 3, actor: "flywheel", timestamp: Date.now(),
+      payload: { conversationId: SOURCE_ID, entries: [
+        { kind: "session_info", id: "marker", parentId: branchPoint, timestamp: now() },
+        message("active", "marker", { kind: "assistant", content: "new answer" }),
+      ] },
+    })
+    expect(await source.getLeafId()).toBe("active")
     source.appendPending(message("pending", "active", { kind: "user", content: "not committed" }))
 
     let clock = 0
@@ -86,17 +95,20 @@ describe("forkConversationTree", () => {
     })
 
     expect(yielded).toBe(true)
-    expect(capture.entries.map((entry) => entry.id)).toEqual(["root", "active"])
+    expect(capture.entries.map((entry) => entry.id)).toEqual(["root", "marker", "active"])
     expect(capture.rootEntryId).toBe("root")
     expect(capture.leafEntryId).toBe("active")
     expect(capture.foldedPosition).toBeGreaterThan(0)
     expect(capture.degraded).toBe(false)
 
     const result = await forkConversationTree({ source: capture, sourceSessionId: SOURCE_SESSION_ID, destinationConversationId: DESTINATION_ID, destinationSessionId: DESTINATION_SESSION_ID, store: asAsyncEventReadSurface(store), writer: asAsyncEventWriter(store), now })
-    expect(result).toEqual({ sourcePrefixPosition: capture.foldedPosition, entryCount: 2, rootEntryId: "root", leafEntryId: "active" })
+    expect(result).toEqual({ sourcePrefixPosition: capture.foldedPosition, entryCount: 3, rootEntryId: "root", leafEntryId: "active" })
     const copied = await destination()
     if (!copied) throw new Error("expected destination")
-    expect((await copied.getPathToRoot(await copied.getLeafId())).map((entry) => entry.id)).toEqual(["root", "active"])
+    const branch = await copied.getPathToRoot(await copied.getLeafId())
+    expect(branch.map((entry) => entry.id)).toEqual(["root", "marker", "active"])
+    const blocks = branchBlocks(branch, { executionCwd: baseDir })
+    expect(blocks.map((block) => "id" in block ? block.id : undefined)).toEqual(["root", "active"])
     copied?.dispose()
     source.dispose()
   })

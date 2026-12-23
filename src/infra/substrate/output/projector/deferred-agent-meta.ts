@@ -19,7 +19,7 @@ function workflowLabel(input: JsonFields, fallback: string): string {
  *  every surface in place of its workflow's name, or null when the call
  *  gives none. */
 export function workflowLaunchTitle(input: JsonFields): string | null {
-  return textField(input, "summary") ?? textField(input, "task_summary");
+  return textField(input, "summary");
 }
 
 export function deferredAgentMeta(

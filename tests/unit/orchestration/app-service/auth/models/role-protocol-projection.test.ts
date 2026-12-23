@@ -192,7 +192,7 @@ describe("role protocol projection", () => {
           read: async (sessionId) => ({
             label: sessionId, lastUpdated: "2026-08-31T00:00:00.000Z", lifecycleState: "active", kind: "workflow-agent", command: "workflow-agent",
             conversationId: `${sessionId}-conversation`, launchedFrom: { parentSessionId: workflowId, toolUseId: "launch" },
-            workflowMembership: { kind: "historical-follow-up", workflowId, followUpId: sessionId }, roleAssignments: { defaults: {}, overrides: {} },
+            workflowMembership: { kind: "attempt", workflowId, attemptId: `${workflowId}:node:1:attempt:1` }, roleAssignments: { defaults: {}, overrides: {} },
           }),
         },
         publish: (input) => {

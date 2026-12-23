@@ -87,7 +87,7 @@ describe("conversation images in the session content tree", () => {
   test("version 9 requires staged images, then folds to the same entries and image ids as inline version 8", async () => {
     const { store, path } = openStore()
     const images = [image(1, 4000), image(2, 4000)]
-    const created = (conversationId: string) => ({ aggregateId: `conversation:${conversationId}`, type: "chat.tree.created", version: 1, actor: "flywheel", sessionId: SESSION, timestamp: 1, payload: { conversationId, sessionId: SESSION, createdAt: "2026-12-01T00:00:00.000Z" } })
+    const created = (conversationId: string) => ({ aggregateId: `conversation:${conversationId}`, type: "chat.tree.created", version: 1, actor: "flywheel", sessionId: SESSION, timestamp: 1, payload: { conversationId, createdAt: "2026-12-01T00:00:00.000Z" } })
     const inline = entriesFact("c-inline", 8, images)
     expect(() => parseConversationTreeFact({ ...inline, version: 9 })).toThrow()
     const stored = extractTreeFactStorage(entriesFact("c-stored", 8, images))
@@ -118,7 +118,7 @@ describe("conversation images in the session content tree", () => {
     expect(storedRead).toMatchObject({ type: "image_reference", source: "shots/a.png" })
     expect(Object.keys(storedPrevious!).toSorted()).toEqual(["content", "mediaType", "type"])
     store.appendBatch([
-      { aggregateId: "conversation:c-1", type: "chat.tree.created", version: 1, actor: "flywheel", sessionId: SESSION, timestamp: 1, payload: { conversationId: "c-1", sessionId: SESSION, createdAt: "2026-12-01T00:00:00.000Z" } },
+      { aggregateId: "conversation:c-1", type: "chat.tree.created", version: 1, actor: "flywheel", sessionId: SESSION, timestamp: 1, payload: { conversationId: "c-1", createdAt: "2026-12-01T00:00:00.000Z" } },
       { ...stored.fact, aggregateId: "conversation:c-1", sessionId: SESSION, timestamp: 2, sessionContentNodes: stored.sessionContentNodes },
     ])
     expect(await foldedImages(store, "c-1")).toStrictEqual([read, previous])
@@ -133,7 +133,7 @@ describe("conversation images in the session content tree", () => {
     ] } })
     expect(sessionContentReferencesIn(fact.payload)).toEqual([])
     store.appendBatch([
-      { aggregateId: "conversation:c-1", type: "chat.tree.created", version: 1, actor: "flywheel", sessionId: SESSION, timestamp: 1, payload: { conversationId: "c-1", sessionId: SESSION, createdAt: "2026-12-01T00:00:00.000Z" } },
+      { aggregateId: "conversation:c-1", type: "chat.tree.created", version: 1, actor: "flywheel", sessionId: SESSION, timestamp: 1, payload: { conversationId: "c-1", createdAt: "2026-12-01T00:00:00.000Z" } },
       { ...fact, aggregateId: "conversation:c-1", sessionId: SESSION, timestamp: 2 },
     ])
   })
@@ -179,7 +179,7 @@ describe("conversation images in the session content tree", () => {
     const { store, path } = openStore()
     const stored = extractTreeFactStorage(entriesFact("c-1", 8, [image(4, 4000)]))
     store.appendBatch([
-      { aggregateId: "conversation:c-1", type: "chat.tree.created", version: 1, actor: "flywheel", sessionId: SESSION, timestamp: 1, payload: { conversationId: "c-1", sessionId: SESSION, createdAt: "2026-12-01T00:00:00.000Z" } },
+      { aggregateId: "conversation:c-1", type: "chat.tree.created", version: 1, actor: "flywheel", sessionId: SESSION, timestamp: 1, payload: { conversationId: "c-1", createdAt: "2026-12-01T00:00:00.000Z" } },
       { ...stored.fact, aggregateId: "conversation:c-1", sessionId: SESSION, timestamp: 2, sessionContentNodes: stored.sessionContentNodes },
     ])
     const db = new Database(path)

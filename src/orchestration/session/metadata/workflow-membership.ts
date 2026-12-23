@@ -33,7 +33,7 @@ export function workflowMembershipReader(reader: AsyncEventReadSurface) {
   const projection = heldProjection(reader, "workflow-membership", () => createEventProjection(reader, {
     name: "workflow-membership",
     factTypes: ["session.created", "session.deleted"],
-    foldVersion: 1,
+    foldVersion: 2,
     initialState: (): MembershipIndex => ({ workflows: new Map(), members: new Map() }),
     draft: (state) => ({ workflows: new Map(state.workflows), members: new Map(state.members) }),
     reduce: (state, event) => {
@@ -61,12 +61,12 @@ export function workflowMembershipReader(reader: AsyncEventReadSurface) {
      *  can serve several attempts of one agent. */
     async conversation(workflowId: string, conversationId: string): Promise<WorkflowMember | null> {
       const members = (await projection.replay()).members.get(workflowId) ?? NO_MEMBERS
-      return members.find((member) => member.membership.kind === "attempt" && member.conversationId === conversationId) ?? null
+      return members.find((member) => member.conversationId === conversationId) ?? null
     },
     /** The first member of the attempt, in creation order. */
     async attempt(workflowId: string, attemptId: string): Promise<WorkflowMember | null> {
       const members = (await projection.replay()).members.get(workflowId) ?? NO_MEMBERS
-      return members.find(({ membership }) => membership.kind === "attempt" && membership.attemptId === attemptId) ?? null
+      return members.find(({ membership }) => membership.attemptId === attemptId) ?? null
     },
   }
 }

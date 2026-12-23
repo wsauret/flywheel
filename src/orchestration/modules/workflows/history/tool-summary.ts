@@ -387,7 +387,7 @@ function planOf({ queue, starts, launch }: CardEvidence, memberships: readonly W
   return {
     view: { attempts: frontendAttempts(queue, launch?.personas), tree: queue.tree },
     status,
-    agents: memberships.flatMap((member) => member.membership.kind === "attempt" ? [{ sessionId: member.sessionId, attemptId: served.get(member.conversationId) ?? member.membership.attemptId }] : []),
+    agents: memberships.map((member) => ({ sessionId: member.sessionId, attemptId: served.get(member.conversationId) ?? member.membership.attemptId })),
   }
 }
 

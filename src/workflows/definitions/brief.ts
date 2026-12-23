@@ -238,10 +238,6 @@ function loadBrief(
     if (FORMER_STEP_SKILLS.has(former)) throw new Error(`states no brief, so it ran the brief "${former}", which Flywheel no longer ships; write the brief inline`);
     throw new Error("states no brief; write brief or runs on the phase");
   }
-  if (name.startsWith("skill:")) {
-    const skill = name.slice("skill:".length);
-    throw new Error(`runs "${name}"; a workflow no longer runs a skill as a brief; write the brief inline and add dependencies: [${skill}]`);
-  }
   const definer = inline.get(name);
   if (definer !== undefined) {
     const retiredId = retired?.briefIds.get(name);

@@ -29,7 +29,6 @@ const SESSION_METADATA_FACT_TYPES = [
   "session.label.updated",
   "session.lifecycle.changed",
   "session.chat_metadata.updated",
-  "session.execution_cwd.updated",
   "session.roles.snapshotted",
   "session.roles.updated",
   "session.roles.removed",
@@ -287,9 +286,6 @@ export function reduceSessionMetadataEvent(
         return withError(state, id, `cannot apply chat metadata update to workflow session ${id}`)
       }
       return putSession(state, id, { ...existing, ...fact.payload })
-    case "session.execution_cwd.updated":
-      if (!existing) return withoutProducer(state, event)
-      return putSession(state, id, { ...existing, ...fact.payload, executionCwd: fact.payload.executionCwd })
     case "session.roles.snapshotted": {
       if (!existing) return withoutProducer(state, event)
       const roles: RoleAssignmentSnapshot = fact.version === 4

@@ -13,8 +13,8 @@ import type { ModuleId } from "../../../protocol/runtime/module-ids.js"
  *  `src/workflows/`, the layer below orchestration) and carry the prefixes
  *  the module declares in its descriptor, so `bun run lint:module-locality`
  *  can fail a family literal that leaks past its owner. Kernel families that
- *  share a spelling with a module prefix (`workflow.step.started` is the
- *  runner's attempt ledger) stay kernel because the kernel writes them.
+ *  share a spelling with a module prefix (`workflow.tool_result.corrected` is
+ *  the parent's tool timeline) stay kernel because the kernel writes them.
  *
  *  The policies, from ARCH-SUBSTRATE-024 and ARCH-SUBSTRATE-025:
  *
@@ -82,7 +82,6 @@ const FACT_FAMILY_GROUPS: readonly FactFamilyGroup[] = [
     "session.representation.retired": OUTLIVES_SESSION,
     "chat.tree.created": HISTORY,
     "chat.entries.appended": HISTORY,
-    "chat.follow_up_turn.completed": HISTORY,
     "chat.reasoning.reported": HISTORY,
     "chat.reasoning_effort.recorded": HISTORY,
     // Each move of a chat gives the paths of the calls after it their meaning (ARCH-DIRECTORIES-027).
@@ -101,10 +100,8 @@ const FACT_FAMILY_GROUPS: readonly FactFamilyGroup[] = [
 
     // File mutations: publication evidence, read by diff views and the interrupted-turn summary.
     "file.changed": HISTORY,
-    "file.reviewed": { policy: "replace-latest-keyed", key: "$.fileId" },
     "file.artifact.recorded": HISTORY,
     "file.mutation.settled": HISTORY,
-    "file.mutation.recovery_warned": HISTORY,
     // Preparations moved to the in_flight table; the schema stays readable for
     // stores written before that change.
     "file.mutation.prepared": HISTORY,
@@ -116,7 +113,6 @@ const FACT_FAMILY_GROUPS: readonly FactFamilyGroup[] = [
     "session.lifecycle.changed": HISTORY,
     "session.label.updated": HISTORY,
     "session.chat_metadata.updated": HISTORY,
-    "session.execution_cwd.updated": HISTORY,
     "session.auth.profile.selected": HISTORY,
     "session.roles.snapshotted": HISTORY,
     "session.roles.updated": HISTORY,
@@ -153,10 +149,6 @@ const FACT_FAMILY_GROUPS: readonly FactFamilyGroup[] = [
     "budget.stream.completed": HISTORY,
     "agent.error.observed": HISTORY,
     "agent.rate_limit.observed": HISTORY,
-    // No current emitter, but the workflow history builder folds its
-    // historical rows into transcripts, so it is history, not retired.
-    "workflow.step.started": HISTORY,
-    "workflow.worker_boundary.recorded": HISTORY,
 
     // Replace-only cells in the log: one live value, superseded rows pruned.
     "session.duration.recorded": REPLACE_LATEST,
@@ -176,6 +168,12 @@ const FACT_FAMILY_GROUPS: readonly FactFamilyGroup[] = [
     "improvement.vetted": RETIRED,
     "improvement.committed": RETIRED,
     "improvement.inspiration.recorded": RETIRED,
+    "chat.follow_up_turn.completed": RETIRED,
+    "file.reviewed": RETIRED,
+    "file.mutation.recovery_warned": RETIRED,
+    "session.execution_cwd.updated": RETIRED,
+    "workflow.step.started": RETIRED,
+    "workflow.worker_boundary.recorded": RETIRED,
 
     // Durable provider-request audit projections live for the session lifespan.
     "prompt.assembled": HISTORY,
@@ -188,8 +186,8 @@ const FACT_FAMILY_GROUPS: readonly FactFamilyGroup[] = [
     "model.stream.summary.recorded": HISTORY,
 
     // Raw stream milestones and deltas remain bounded diagnostics only. The
-    // retired subagent dispatch breadcrumbs stay here with the runner ledger
-    // that defines them; their spellings live on as debug-log record types.
+    // retired subagent dispatch breadcrumbs stay here with the runner ledger;
+    // their spellings live on as runtime event types.
     "model.stream.started": RETIRED,
     "model.stream.completed": RETIRED,
     "model.stream.event_observed": RETIRED,
@@ -317,7 +315,7 @@ const FACT_FAMILY_GROUPS: readonly FactFamilyGroup[] = [
   { owner: "subagents", families: {
     // Subagent runs: launch inputs fold into the terminal entry.
     "child_run.created": HISTORY,
-    "child_run.ownership.recovered": HISTORY,
+    "child_run.ownership.recovered": RETIRED,
     "subagent.prompted": HISTORY,
     "subagent.completed": HISTORY,
     "subagent.interrupted": HISTORY,

@@ -6,7 +6,7 @@ import { dbFile, readyBudget, recorded, sourceFor, streamSummaryFact, removeInde
 import { CorruptEventRowError, type AsyncEventReadSurface, type StoredFact } from "../../../../../../src/infra/substrate/store/event-store-types.js"
 import { acquireSessionSummaryIndex } from "../../../../../../src/orchestration/session/metadata/catalog/session-summary-index.js"
 import { generationStatistics, initialGenerationEvidence, reduceGenerationEvidence } from "../../../../../../src/orchestration/session/metadata/catalog/session-generation-statistics.js"
-import { sessionSummaryFact, usageV4Fact } from "../../../../../fixtures/session-summary-history.js"
+import { sessionSummaryFact, usageCumulativeFact, usageV4Fact } from "../../../../../fixtures/session-summary-history.js"
 
 afterEach(removeIndexDirectories)
 
@@ -560,7 +560,31 @@ describe("session summary index", () => {
     }
   })
 
-  test("rebuilds an index of the previous generation, whose rows had no speed", async () => {
+  test("rebuilds generation 14 totals and marks only the retired usage budget unavailable", async () => {
+    const file = dbFile()
+    const other = usageV4Fact(2, "other", "one")
+    // Seed the total that generation 14 derived from the cumulative usage row.
+    const cached = await readyBudget(file, [usageCumulativeFact(1, "old", 1), other], "old")
+    expect(cached?.budget?.totalTokens).toBe(11)
+    const previous = new Database(file)
+    previous.exec("pragma user_version = 14")
+    previous.close()
+
+    const usage = sessionSummaryFact(1, "old", "model.usage.measured", 1, {
+      totalCostUsd: 1, inputTokens: 10, outputTokens: 1, cacheReadTokens: 0, cacheCreateTokens: 0, reasoningTokens: 0,
+    })
+    const index = acquireSessionSummaryIndex(file, sourceFor([usage, other]).source)
+    try {
+      const read = await index.waitForTotals(["old", "other"])
+      expect(read.summaries.get("old")?.budget).toBeUndefined()
+      expect(read.summaries.get("old")?.errors.budget).toContain("model.usage.measured")
+      expect(read.summaries.get("other")?.budget?.totalTokens).toBe(110)
+    } finally {
+      await index.dispose()
+    }
+  })
+
+  test("rebuilds an older index whose rows had no speed", async () => {
     const file = dbFile()
     const history = sourceFor([usageV4Fact(1, "a", "one"), streamSummaryFact(2, "a", recorded(50, 1000))])
     const first = acquireSessionSummaryIndex(file, history.source)

@@ -15,12 +15,11 @@ import {
   recordProviderStreamCompleted,
   recordProviderStreamEvent,
   recordProviderStreamStarted,
-  recordProviderUsage,
 } from "../../../../src/orchestration/session/diagnostics/provider-request-audit-recorder"
 import { parseProviderRequestAuditFact, type ProviderRequestAuditFact } from "../../../../src/orchestration/session/runtime-facts/provider-request-audit-facts"
 import { hashSystemPrompt, hashToolSurface } from "../../../../src/orchestration/session/diagnostics/provider-request-audit-hash"
 import { createProviderRequestAuditWriter } from "../../../../src/orchestration/agent-runtime/llm/provider-request-audit"
-import { providerRequestFacts } from "./_provider-request-audit-fixtures"
+import { auditTool, providerRequestFacts } from "./_provider-request-audit-fixtures"
 
 const roots = new Set<string>()
 
@@ -47,7 +46,7 @@ afterEach(async () => {
 })
 
 function tool(name: string) {
-  return { name, registrationId: `${name}.native`, executableId: name, description: `${name} tool`, input_schema: { type: "object" } }
+  return auditTool(name, `${name} tool`, `${name}.native`)
 }
 
 const requestBase = {
@@ -175,26 +174,6 @@ describe("provider request audit recorder", () => {
     await recordProviderResponse(audit, {
       requestId, identity: { providerSessionKey: "provider-1", conversationId: "conv-1" }, turn: 1, outcome: "ok", durationMs: 20, stopReason: "end_turn",
     })
-    await recordProviderUsage(audit, {
-      requestId, identity: { providerSessionKey: "provider-1", conversationId: "conv-1" }, turn: 1,
-      inputTokens: 100, outputTokens: 25, cacheReadInputTokens: 50, cacheCreationInputTokens: 10,
-      reasoningTokens: 5, promptTokens: 160, deltaCostUsd: 0.123,
-    })
-    const usageFact = store.read({ aggregateId: `session:${sessionId}` }).find((fact) => fact.type === "model.usage.recorded")
-    expect(usageFact).toMatchObject({
-      version: 4,
-      payload: {
-        requestId,
-        attemptId: requestId,
-        inputTokens: 100,
-        outputTokens: 25,
-        cacheReadInputTokens: 50,
-        cacheCreationInputTokens: 10,
-        reasoningTokens: 5,
-        promptTokens: 160,
-      },
-    })
-    expect(usageFact?.payload).not.toHaveProperty("deltaCostUsd")
     await DebugLog.close()
 
     expect(store.read({ aggregateId: `session:${sessionId}` }).map((fact) => fact.type)).toEqual([
@@ -202,7 +181,6 @@ describe("provider request audit recorder", () => {
       "tool_surface.selected",
       "model.requested",
       "model.response_received",
-      "model.usage.recorded",
     ])
     writer.dispose()
     store.close()

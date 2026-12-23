@@ -4,7 +4,6 @@ import { completeAttempt, prepareExecution, startExecution } from "../../../../s
 import type { CommittedWorkflowControl } from "../../../../src/workflows/control-facts/committed-control.js";
 import { compileWorkflowControl } from "../../../../src/workflows/vm/compile/compile.js";
 import { replayDecodedWorkflow, transitionDecodedWorkflow } from "../../../../src/workflows/vm/control/transition.js";
-import type { ReassessmentProposal } from "../../../../src/workflows/control-facts/events.js";
 import { withNodeState } from "../../../../src/workflows/vm/graph/graph-changes.js";
 import { resolveWorkflowAgents } from "../../../../src/workflows/definitions/agent-resolution.js";
 import { WorkflowDefinitionSchema } from "../../../../src/workflows/schema/workflow-schema.js";
@@ -137,26 +136,23 @@ describe("workflow machine phase containers", () => {
     expect(started.command).toMatchObject({ kind: "prepare_attempt", attempt: { attemptId: "siblings:node:1:node:1:attempt:1" } });
   });
 
-  it("gives an inserted attempt its anchor's owner and refuses a proposal that crosses containers", () => {
+  it("gives an inserted attempt its anchor's owner", () => {
     const base = withStates(phaseControl(),
-      { [OUTER]: { _tag: "running" }, [ONE]: { _tag: "completed" } },
-      { [ONE]: { _tag: "completed" } });
-    const proposal = (changes: ReassessmentProposal["changes"]) => transitionDecodedWorkflow(replayDecodedWorkflow(base), {
-      type: "REASSESSMENT_PROPOSED",
-      proposal: { proposalId: "reassess", ownerNodeId: ONE, reason: "change", changes },
-    });
+      { [OUTER]: { _tag: "running" }, [ONE]: { _tag: "running" } },
+      { [ONE]: { _tag: "running" } });
     const two = base.attempts.find(({ logicalNodeId }) => logicalNodeId === TWO);
     if (!two) throw new Error("fixture attempt missing");
-    const inserted = proposal([{
-      kind: "insert_after", targetAttemptId: two.id, afterAttemptId: two.id, attemptId: "inserted", forItem: { id: "more" }, reason: "insert",
-    }]);
+    const inserted = transitionDecodedWorkflow(replayDecodedWorkflow(base), {
+      type: "ATTEMPT_SUCCEEDED",
+      outcome: { attemptId: `${ONE}:attempt:1`, conversationId: null, handoff: {}, reassessment: {
+        proposalId: "reassess", ownerNodeId: ONE, reason: "change",
+        changes: [{ kind: "insert_after", targetAttemptId: two.id, afterAttemptId: two.id, attemptId: "inserted", forItem: { id: "more" }, reason: "insert" }],
+      } },
+    });
     const pending = inserted.state.context.pending;
     if (!pending) throw new Error("Expected a proposal");
     expect(pending.proposedCommitted.attempts.find(({ id }) => id === "inserted")?.ownership)
       .toEqual({ _tag: "phase", workflowDefinitionId: "phased", phaseId: "outer", parentNodeId: OUTER });
-
-    expect(() => proposal([{ kind: "add_dependency", dependency: { nodeId: THREE, dependsOn: TWO } }]))
-      .toThrow(/invalid_dependency_target: Node "phased:node:2" depends on "phased:node:1:node:2", which another container owns/);
   });
 });
 
@@ -297,9 +293,12 @@ describe("workflow machine lists", () => {
   it("refuses a reassessment that targets the work of a list's item", async () => {
     const vm = mapDriver();
     await completePlan(vm, items("a"));
-    expect(() => transitionDecodedWorkflow(replayDecodedWorkflow({ ...vm.committed, status: "executing" }), {
-      type: "REASSESSMENT_PROPOSED",
-      proposal: { proposalId: "reassess", ownerNodeId: PLAN, reason: "change", changes: [{ kind: "add_dependency", dependency: { nodeId: stage(1, 2), dependsOn: PLAN } }] },
+    await vm.drive({ type: "ATTEMPT_STARTED", attemptId: attemptOf(stage(1, 1)), conversationId: "conversation-implement" });
+    expect(() => vm.propose({
+      type: "ATTEMPT_SUCCEEDED",
+      outcome: { attemptId: attemptOf(stage(1, 1)), conversationId: "conversation-implement", handoff: { summary: "implemented" }, reassessment: {
+        proposalId: "reassess", ownerNodeId: stage(1, 1), reason: "change", changes: [{ kind: "skip", targetAttemptId: attemptOf(stage(1, 2)), reason: "obsolete" }],
+      } },
     })).toThrow(/belongs to a list or a repeat, which only expansion and rounds change/);
   });
 });

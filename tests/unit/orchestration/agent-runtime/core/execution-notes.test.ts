@@ -12,7 +12,7 @@ function bashCall(command: string): ToolCall {
 }
 
 function bashResult(content: string, details: { exitCode?: number; durationMs?: number }): ToolResult {
-  return { content, outcome: "ok", details };
+  return { content, outcome: "ok", details: details.exitCode === undefined ? { background: true } : { background: false, durationMs: 1, ...details } };
 }
 
 const ctx = makeContext();
@@ -25,7 +25,7 @@ describe("execution notes hook", () => {
     const second = hook(bashCall("b"), failure(), ctx);
     expect(second.content).toContain("Execution note: the same error has now occurred twice");
     expect(second.outcome).toBe("ok");
-    expect(second.details).toEqual({ exitCode: 7, durationMs: 5 });
+    expect(second.details).toEqual({ background: false, exitCode: 7, durationMs: 5 });
   });
 
   it("notes only matching failures once per streak and re-arms after success", () => {

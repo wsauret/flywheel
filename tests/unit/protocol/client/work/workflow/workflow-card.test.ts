@@ -21,7 +21,6 @@ function lineText(line: WorkflowCardLine): string {
     case "agent": return `  ${line.last ? "└" : "├"} ${line.state} ${line.label}${line.detail === undefined ? "" : ` | ${line.detail.text}`}`
     case "counted": return `  └ ${line.text}`
     case "bar": return `bar ${line.label.map(({ text }) => text).join(" · ")}`
-    case "followUp": return "follow-up"
   }
 }
 

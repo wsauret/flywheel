@@ -115,7 +115,6 @@ export function WorkflowActivityBlock(props: AgentGroupBlockProps) {
       if (id !== undefined) cards?.configure(id, action.agentNodeId)
       return
     }
-    if (action.kind === "followUp") return
     cards?.choose(props.block.id, workflowCardChoice(choices(), action, workflowCardModel(), props.block.status))
   }
   const planAbsence = () => workflowId() !== undefined ? workflowPlanAbsence(workflowRow(), { ...props.block, card: workflowCardModel() }) : undefined

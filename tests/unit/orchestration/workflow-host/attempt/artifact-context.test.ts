@@ -379,24 +379,6 @@ describe("buildArtifactContext", () => {
     expect(context).toBeNull();
   });
 
-  // A work handoff stored before the step output envelope listed its files
-  // under `artifacts` and its test summary under `verification`.
-  test("reads the files of a stored previous-shape work handoff and omits its test summary", async () => {
-    writeFileSync(join(root, "src", "created.ts"), "CREATED");
-    writeFileSync(join(root, "src", "changed.ts"), "CHANGED");
-    const context = await buildArtifactContext([named({
-      outcome: "completed",
-      artifacts: { files_created: ["src/created.ts"], files_modified: ["src/changed.ts"] },
-      verification: { test_output_summary: "PREVIOUS_TEST_SUMMARY" },
-    })], contextDeps(), new AbortController().signal);
-    expect(context).toContain("#### src/created.ts");
-    expect(context).toContain("CREATED");
-    expect(context).toContain("#### src/changed.ts");
-    expect(context).toContain("CHANGED");
-    expect(context).not.toContain("Test Results");
-    expect(context).not.toContain("PREVIOUS_TEST_SUMMARY");
-  });
-
   test("host disposal joins aborted artifact preparation before flushing the conversation", async () => {
     conversation("c-previous", []);
     const started = Promise.withResolvers<void>();

@@ -317,18 +317,6 @@ describe("child workflow completion reconciliation", () => {
     )
   })
 
-  test("uses the historical task_summary when summary is absent", async () => {
-    const { store, writer, parentSessionId, toolUseId } = await setup("completed", "", {
-      taskInput: { task_summary: "Historical summary" },
-    })
-
-    await reconcileChatLaunchedWorkflowCompletions({ parentSessionId, reader: store, writer })
-
-    expect(parentTools(store).find((tool) => tool.toolUseId === toolUseId)?.contentPreview).toBe(
-      `Workflow completed: "Historical summary" (workflow child). 1/1 agents finished. Review the agent results and continue the original request.${WORK_STEP}`,
-    )
-  })
-
   test("uses the workflow definition id when no short summary exists", async () => {
     const { store, writer, parentSessionId, toolUseId } = await setup("completed", "", { taskInput: {} })
 

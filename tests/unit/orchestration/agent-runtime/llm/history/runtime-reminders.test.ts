@@ -23,9 +23,9 @@ afterEach(() => {
   setSystemTime();
 });
 
-function parsed(message: ConversationMessage | undefined, previousWorkingDirectory?: string) {
+function parsed(message: ConversationMessage | undefined) {
   if (message?.kind !== "user" || typeof message.content !== "string") throw new Error("A reminder is a user entry with text content");
-  return parseRuntimeReminder(message.content, previousWorkingDirectory);
+  return parseRuntimeReminder(message.content);
 }
 
 test("reminders are ordinary history and a model change reaches the next request, after a tool round or user input", () => {
@@ -124,7 +124,7 @@ test("a new local date, a new model, and a move of the chat reach the next reque
   // The chat moved: the request after the moving call states the new directory once.
   history.push({ kind: "assistant", content: [{ type: "tool_use", id: "move", name: "change_directory", input: { path: "/other" } }] }, { kind: "toolResult", toolUseId: "move", content: [{ type: "text", text: "Moved." }] });
   const afterMove = sonnet(history, "/other");
-  expect(afterMove.map((message) => parsed(message, "/scratch")?.kind)).toEqual(["environment-update"]);
+  expect(afterMove.map((message) => parsed(message)?.kind)).toEqual(["environment-update"]);
   history.push(...afterMove, { kind: "assistant", content: "Done." }, { kind: "user", origin: "human", content: "Next." });
   expect(sonnet(history, "/other")).toEqual([]);
 });
@@ -223,57 +223,21 @@ test("worktree changes round-trip and include commit guidance only with shell ac
   const outside = [{ kind: "user", origin: "human", content: "Start." }, ...reminders([{ kind: "user", origin: "human", content: "Start." }], "/scratch/outside")] satisfies ConversationMessage[];
   const moving: ConversationMessage[] = [...outside, { kind: "assistant", content: "Ok." }, { kind: "user", origin: "human", content: "Move." }];
   const [entered] = reminders(moving, before);
-  expect(parsed(entered, "/scratch/outside")).toEqual({ kind: "environment-update", workingDirectory: before, isWorktree: true, isGitRepo: true });
+  expect(parsed(entered)).toEqual({ kind: "environment-update", workingDirectory: before, isWorktree: true, isGitRepo: true });
   expect(entered?.content).toContain("temporary commit");
   expect(entered?.content).not.toContain("git stash");
   const [unshelled] = reminders(moving, before, NO_SHELL);
   expect(unshelled?.content).toContain("The working directory is a linked worktree");
   expect(unshelled?.content).not.toContain("temporary commit");
-  expect(parsed(unshelled, "/scratch/outside")).toEqual(parsed(entered, "/scratch/outside"));
+  expect(parsed(unshelled)).toEqual(parsed(entered));
   const inside = [...moving, entered!];
   expect(reminders(inside, before)).toEqual([]);
   const [moved] = reminders([...inside, { kind: "user", origin: "human", content: "Again." }], nested);
-  expect(parsed(moved, before)).toEqual({ kind: "environment-update", workingDirectory: nested });
   expect(parsed(moved)).toEqual({ kind: "environment-update", workingDirectory: nested });
   const [exited] = reminders([...inside, { kind: "user", origin: "human", content: "Leave." }], "/scratch/outside");
   expect(exited?.content).not.toContain("temporary commit");
-  expect(parsed(exited, before)).toEqual({ kind: "environment-update", workingDirectory: "/scratch/outside", isWorktree: false, isGitRepo: false });
+  expect(parsed(exited)).toEqual({ kind: "environment-update", workingDirectory: "/scratch/outside", isWorktree: false, isGitRepo: false });
   for (const other of ["Today's date is 2026-10-07.", "<system-reminder>\nRemember the plan.\n</system-reminder>", "<system-reminder>\n# Runtime environment\nWorking directory: /scratch\n</system-reminder>"]) {
     expect(parseRuntimeReminder(other)).toBeUndefined();
   }
-});
-
-test("reminders that builds before 2026-10-27 wrote still read as their facts, so a resumed conversation states only what changed", () => {
-  // The fixtures keep each earlier line's labels and structure; the parser does not read the earlier prose lines.
-  const tagged = (lines: readonly string[], update: boolean) => `<system-reminder>\n${lines.join("\n")}\n</system-reminder>${update ? "\n" : ""}`;
-  const legacyEnvironment = (cwd: string) => tagged(["# Environment", "Earlier introduction.", ` - Primary working directory: ${cwd}`, " - Is a git repository: true",
-    " - Platform: darwin", " - Shell: zsh", " - OS Version: Darwin 25.3.0", " - Earlier guidance."], false);
-  expect(parseRuntimeReminder(legacyEnvironment("/scratch&lt;old"))).toEqual({
-    kind: "environment", workingDirectory: "/scratch<old", isWorktree: false, isGitRepo: true, platform: "darwin", shell: "zsh", osVersion: "Darwin 25.3.0",
-  });
-  const enteredWorktree = tagged(["# Environment update", " - Primary working directory: /scratch/wt (was /scratch)", " - This is a git worktree, earlier guidance.", " - Earlier stash guidance.", " - Is a git repository: true (was false)"], true);
-  expect(parseRuntimeReminder(enteredWorktree, "/scratch")).toEqual({ kind: "environment-update", workingDirectory: "/scratch/wt", isWorktree: true, isGitRepo: true });
-  expect(parseRuntimeReminder(enteredWorktree)).toEqual({ kind: "environment-update", workingDirectory: "/scratch/wt (was /scratch)", isWorktree: true, isGitRepo: true });
-  expect(parseRuntimeReminder(tagged(["# Environment update", " - Earlier text: no longer a git worktree."], true))).toEqual({ kind: "environment-update", isWorktree: false });
-  expect(parseRuntimeReminder(tagged(["Today's date is 2026-10-07."], true))).toEqual({ kind: "date", date: "2026-10-07", changed: false });
-  const legacyModel = tagged(["You are powered by the model named Sonnet 4.6. The exact model ID is claude-sonnet-4-6. Assistant knowledge cutoff is August 2025."], false);
-  expect(parseRuntimeReminder(legacyModel)).toMatchObject({ kind: "model", modelId: "claude-sonnet-4-6", displayName: "Sonnet 4.6", knowledgeCutoff: "August 2025" });
-  expect(parseRuntimeReminder(tagged(["You are powered by the model claude-unknown-8."], false))).toMatchObject({ kind: "model", modelId: "claude-unknown-8" });
-  expect(parseRuntimeReminder(tagged(["Earlier sentence. Today's date is now 2026-10-08. Earlier closing sentence."], true))).toEqual({ kind: "date", date: "2026-10-08", changed: true });
-
-  setSystemTime(new Date(2026, 9, 8, 12));
-  const cwd = temporaryDirectory("claude-reminder-legacy-");
-  const reminders = shellReminders("claude-sonnet-4-6", 200_000);
-  const start: ConversationMessage = { kind: "user", origin: "human", content: "Start." };
-  const legacyHistory: ConversationMessage[] = [
-    start,
-    { kind: "user", origin: "system", content: legacyEnvironment(cwd).replace("Is a git repository: true", "Is a git repository: false") },
-    // The history reader labels a model reminder of those builds as a Claude route's (`labelHistoricalFraming`).
-    { kind: "user", origin: "system", content: legacyModel, framing: "claude" },
-    { kind: "user", origin: "system", content: tagged([`Today's date is ${localDate()}.`], true) },
-    { kind: "assistant", content: "Ok." }, { kind: "user", origin: "human", content: "Next." },
-  ];
-  expect(reminders(legacyHistory, cwd)).toEqual([]);
-  const moved = reminders(legacyHistory, join(cwd, ".."));
-  expect(moved.map((message) => parsed(message, cwd))).toEqual([{ kind: "environment-update", workingDirectory: join(cwd, "..") }]);
 });

@@ -8,7 +8,6 @@ import {
   BackgroundCommandRecordSchema,
   type BackgroundCommandRecord,
   type SessionRuntimeFact,
-  WorkflowStepStartedDataSchema,
 } from "./runtime-fact-types.js"
 import { MutationEvidenceResultDetailsSchema, MAX_NESTED_RESULT_CONTENT_BYTES } from "./runtime-mutation-evidence.js"
 import {
@@ -48,7 +47,6 @@ import {
   type ToolResultEventData,
   type TurnResultEventData,
   type UsageMeasuredEventData,
-  type WorkflowEventData,
 } from "./runtime-event-payload-types.js"
 import { toolOutcomeFromProvider } from "./tool-outcome.js"
 
@@ -61,48 +59,37 @@ interface ToolExecutionInput {
 
 type MapperEvent<T extends string, D> = { type: T; data: D }
 
+/** One record of the debug log, which the store never holds. */
+interface RuntimeDebugRecord {
+  readonly type: string
+  readonly actor: RuntimeEventActor
+  readonly payload: { readonly data: RuntimeDataFactEventData }
+}
+
 type RuntimeEvent = RuntimeEventFor<typeof RUNTIME_EVENT_DEFINITIONS[number]>
 
 export function mapRuntimeEventToSessionRuntimeFacts(event: RuntimeEvent): SessionRuntimeFact[] {
   return mapThroughChannel(event, runtimeEventDefinitionsByType.get(event.type)?.durable)
 }
 
-/** Maps a runtime event to its diagnostic records: the same typed shapes as
- *  the durable mapping, destined for the debug log instead of the store. */
-export function mapRuntimeEventToDebugRecords(event: RuntimeEvent): SessionRuntimeFact[] {
+/** Maps a runtime event to its diagnostic records, destined for the debug log instead of the store. */
+export function mapRuntimeEventToDebugRecords(event: RuntimeEvent): RuntimeDebugRecord[] {
   return mapThroughChannel(event, runtimeEventDefinitionsByType.get(event.type)?.debug)
 }
 
-function mapThroughChannel(
-  event: RuntimeEvent,
-  mapper: ((input: never) => SessionRuntimeFact[]) | undefined,
-): SessionRuntimeFact[] {
+function mapThroughChannel<Mapped>(event: RuntimeEvent, mapper: ((input: never) => Mapped[]) | undefined): Mapped[] {
   if (!mapper) return []
   // SAFETY: The indexed mapper is attached to the definition with this event discriminant.
   // oxlint-disable-next-line typescript/consistent-type-assertions -- boundary: registry lookup preserves the event and mapper correlation
-  return (mapper as (input: RuntimeEvent) => SessionRuntimeFact[])(event)
+  return (mapper as (input: RuntimeEvent) => Mapped[])(event)
 }
 
 function mapAgentError(event: MapperEvent<"agent.error.observed", AgentErrorEventData>): SessionRuntimeFact[] {
-  return [recordDataFact("agent.error.observed", event.data)]
+  return [{ type: "agent.error.observed", version: 1, actor: "flywheel", payload: { data: event.data } }]
 }
 
-// These workflow facts decode at the writer gate so malformed runtime data cannot enter durable history.
-function mapWorkflowStepStarted(event: MapperEvent<"workflow.step.started", WorkflowEventData>): SessionRuntimeFact[] {
-  return [{
-    type: "workflow.step.started",
-    version: 1,
-    actor: "workflow",
-    payload: { data: Schema.decodeUnknownSync(WorkflowStepStartedDataSchema, { onExcessProperty: "error" })(event.data) },
-  }]
-}
-
-type DataFactEventType =
-  | "agent.workflow_link.published"
-  | "agent.waiting_on_subagents.recorded"
-
-function mapRuntimeDataFact<T extends DataFactEventType>(event: MapperEvent<T, RuntimeDataFactEventData>): SessionRuntimeFact[] {
-  return [recordDataFact(event.type, event.data)]
+function mapWorkflowLink(event: MapperEvent<"agent.workflow_link.published", RuntimeDataFactEventData>): RuntimeDebugRecord[] {
+  return [{ type: event.type, actor: "flywheel", payload: { data: event.data } }]
 }
 
 function mapTurnResult(event: MapperEvent<"model.turn.completed", TurnResultEventData>): SessionRuntimeFact[] {
@@ -394,20 +381,7 @@ function mapRateLimit(event: MapperEvent<"agent.rate_limit.observed", RateLimitE
   }]
 }
 
-function recordDataFact(
-  type: Extract<SessionRuntimeFact["type"], "agent.error.observed" | "agent.workflow_link.published" | "agent.waiting_on_subagents.recorded">,
-  data: StringMap<unknown>,
-): SessionRuntimeFact {
-  return {
-    type,
-    version: 1,
-    actor: "flywheel",
-    payload: { data },
-  }
-}
-interface StringMap<T> { [key: string]: T }
-
-type RuntimeEventActor = "agent" | "flywheel" | "provider" | "workflow"
+type RuntimeEventActor = "agent" | "flywheel" | "provider"
 interface RuntimeEventDefinition<T extends string, A extends RuntimeEventActor, S extends Schema.Decoder<unknown, never>> {
   readonly type: T
   readonly actor: A
@@ -417,7 +391,7 @@ interface RuntimeEventDefinition<T extends string, A extends RuntimeEventActor, 
    *  store. A mapper here carries ids and kinds, never message content: the
    *  conversation tree holds the content, and a diagnostic copy of it is what
    *  once made message bodies the largest records in the log. */
-  readonly debug?: (event: { type: T; data: S["Type"] }) => SessionRuntimeFact[]
+  readonly debug?: (event: { type: T; data: S["Type"] }) => RuntimeDebugRecord[]
 }
 function defineRuntimeEvent<const T extends string, const A extends RuntimeEventActor, const S extends Schema.Decoder<unknown, never>>(
   definition: RuntimeEventDefinition<T, A, S>,
@@ -450,17 +424,15 @@ export const RUNTIME_EVENT_DEFINITIONS = [
   defineRuntimeEvent({ type: "agent.compaction.progressed", actor: "agent", data: CompactionProgressedDataSchema }),
   defineRuntimeEvent({ type: "agent.compaction.completed", actor: "agent", data: CompactionCompletedDataSchema }),
   defineRuntimeEvent({ type: "agent.subagent_model.selected", actor: "flywheel", data: GenericEventDataSchema }),
-  defineRuntimeEvent({ type: "agent.workflow_link.published", actor: "flywheel", data: GenericEventDataSchema, debug: mapRuntimeDataFact }),
+  defineRuntimeEvent({ type: "agent.workflow_link.published", actor: "flywheel", data: GenericEventDataSchema, debug: mapWorkflowLink }),
   defineRuntimeEvent({ type: "agent.subagent.dispatched", actor: "flywheel", data: GenericEventDataSchema }),
   defineRuntimeEvent({ type: "agent.subagent.queued", actor: "flywheel", data: GenericEventDataSchema }),
   // The parent's card learns of a pause from this event; the durable record
   // is the child's own `subagent.paused` fact, so no fact is mapped here.
   defineRuntimeEvent({ type: "agent.subagent.paused", actor: "flywheel", data: GenericEventDataSchema }),
-  defineRuntimeEvent({ type: "agent.waiting_on_subagents.recorded", actor: "flywheel", data: GenericEventDataSchema, durable: mapRuntimeDataFact }),
   defineRuntimeEvent({ type: "agent.provider_response.started", actor: "provider", data: GenericEventDataSchema }),
   defineRuntimeEvent({ type: "model.stream.retried", actor: "provider", data: GenericEventDataSchema }),
   defineRuntimeEvent({ type: "model.stream.abandoned", actor: "provider", data: StreamAbandonedDataSchema }),
-  defineRuntimeEvent({ type: "workflow.step.started", actor: "workflow", data: GenericEventDataSchema, durable: mapWorkflowStepStarted }),
 ] as const
 type RuntimeEventFor<D extends typeof RUNTIME_EVENT_DEFINITIONS[number]> = D extends RuntimeEventDefinition<infer T, RuntimeEventActor, infer S>
   ? { type: T; data: S["Type"] }

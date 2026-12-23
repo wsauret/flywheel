@@ -6,7 +6,6 @@ import {
   prepareFileMutationOperation,
   settleFileMutation,
 } from "../../../../../src/orchestration/session/file-mutations/file-mutation-fact-writers.js"
-import { parseFileMutationFact } from "../../../../../src/orchestration/session/file-mutations/file-mutation-facts.js"
 import {
   loadSessionPendingFileMutations as loadSessionPendingFileMutationsAsync,
   reconcilePendingFileMutations as reconcilePendingFileMutationsAsync,
@@ -487,21 +486,5 @@ describe("file mutation recovery", () => {
       expect(result).toEqual([])
       deadWriter.dispose()
     })
-  })
-
-  it("decodes historical and current settlement outcomes", () => {
-    const settlement = (outcome: "attributed_after_later_mutation" | "indeterminate") => {
-      const fact = parseFileMutationFact({
-        type: "file.mutation.settled",
-        version: 1,
-        actor: "flywheel",
-        payload: { mutationId: "mutation", outcome },
-      })
-      if (fact.type !== "file.mutation.settled") throw new Error("Expected settlement fact")
-      return fact.payload.outcome
-    }
-
-    expect(settlement("attributed_after_later_mutation")).toBe("attributed_after_later_mutation")
-    expect(settlement("indeterminate")).toBe("indeterminate")
   })
 })

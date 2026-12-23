@@ -173,7 +173,7 @@ test("an agent that a chat's inline card opened on a phone holds one entry with 
     const memory = memoryNavigation()
     const [selected, setSelected] = createSignal<readonly string[]>([])
     const mounted = createRoot((dispose) => {
-      const attempts: readonly FrontendAttempt[] = [{ id: "agent", definitionId: "agent", briefId: "agent", name: "Agent", status: "running", sessionId: "member", history: [] }]
+      const attempts: readonly FrontendAttempt[] = [{ id: "agent", definitionId: "agent", briefId: "agent", name: "Agent", status: "running", sessionId: "member" }]
       const createStack = () => createScreenStack(
         () => undefined,
         { selectedSessionId: () => selected().at(-1), selectSession: (sessionId) => setSelected((current) => [...current, sessionId]), parentSessionId: (id) => id === "run" ? "chat" : undefined },
@@ -193,7 +193,7 @@ test("an agent that a chat's inline card opened on a phone holds one entry with 
       const before = memory.entries().length
       // The inline card's agent line selects the workflow in the chat's entry,
       // then pushes the agent's entry over it.
-      mounted.agents.openAgent("run", "chat", { kind: "agent", agentNodeId: "agent", follow: true }, "chat")
+      mounted.agents.openAgent("run", "chat", { agentNodeId: "agent", follow: true }, "chat")
       assert.equal(memory.entries().length, before + 1)
       const place = mounted.agents.place()
       assert.ok(place?.kind === "agent" && place.origin === "chat")
@@ -339,7 +339,7 @@ test("a second tap on a chat whose open failed asks for it again", () => {
 })
 
 test("a session link opens its child over its parent, so Back returns to the parent at once, from a chat and from a workflow agent's view", () => {
-  const attempts: readonly FrontendAttempt[] = [{ id: "agent", definitionId: "agent", briefId: "agent", name: "Agent", status: "running", sessionId: "member", history: [] }]
+  const attempts: readonly FrontendAttempt[] = [{ id: "agent", definitionId: "agent", briefId: "agent", name: "Agent", status: "running", sessionId: "member" }]
   const parents = new Map([["child", "chat"], ["agent-child", "member"]])
   const mount = () => {
     const memory = memoryNavigation()
@@ -378,7 +378,7 @@ test("a session link opens its child over its parent, so Back returns to the par
   const agent = mount()
   try {
     agent.stack.openChat("chat")
-    agent.agents.openAgent("run", "chat", { kind: "agent", agentNodeId: "agent", follow: true }, "chat")
+    agent.agents.openAgent("run", "chat", { agentNodeId: "agent", follow: true }, "chat")
     // The agent's transcript names the agent's session as the parent.
     agent.stack.openChat("agent-child", { label: "Agent child", parentSessionId: "member" })
     agent.stack.back()
@@ -395,7 +395,7 @@ test("a session link opens its child over its parent, so Back returns to the par
 
 test("a selection that leaves an agent view takes the chat's entry without the agent's place, so a reload stays on the chat", () => {
   const memory = memoryNavigation()
-  const attempts: readonly FrontendAttempt[] = [{ id: "agent", definitionId: "agent", briefId: "agent", name: "Agent", status: "running", sessionId: "member", history: [] }]
+  const attempts: readonly FrontendAttempt[] = [{ id: "agent", definitionId: "agent", briefId: "agent", name: "Agent", status: "running", sessionId: "member" }]
   const reading = () => ({ detail: undefined, view: { attemptsStatus: "loaded" as const, state: "running" as const, attempts, tree: plainAgentTree(attempts) }, live: [] })
   const mount = (initial: string | undefined) => createRoot((dispose) => {
     const [selected, setSelected] = createSignal<string | undefined>(initial)
@@ -406,7 +406,7 @@ test("a selection that leaves an agent view takes the chat's entry without the a
   })
   const first = mount(undefined)
   first.stack.openChat("chat")
-  first.agents.openAgent("run", "chat", { kind: "agent", agentNodeId: "agent", follow: true }, "chat")
+  first.agents.openAgent("run", "chat", { agentNodeId: "agent", follow: true }, "chat")
   // The command menu's New chat, or a kept side question, moves the selection without the stack.
   first.setSelected("new")
   first.dispose()
@@ -420,7 +420,7 @@ test("a selection that leaves an agent view takes the chat's entry without the a
 })
 
 test("Back from a chat that the person reached from a workflow's level goes to the list at once, whatever the level", () => {
-  const attempts: readonly FrontendAttempt[] = [{ id: "agent", definitionId: "agent", briefId: "agent", name: "Agent", status: "running", sessionId: "member", history: [] }]
+  const attempts: readonly FrontendAttempt[] = [{ id: "agent", definitionId: "agent", briefId: "agent", name: "Agent", status: "running", sessionId: "member" }]
   const reading = () => ({ detail: undefined, view: { attemptsStatus: "loaded" as const, state: "running" as const, attempts, tree: plainAgentTree(attempts) }, live: [] })
   // The agent view from the chat's inline card, and from the full-size card,
   // which holds two entries over the chat's. Each is left by a selection
@@ -441,7 +441,7 @@ test("Back from a chat that the person reached from a workflow's level goes to t
       try {
         mounted.stack.openChat("chat")
         if (origin === "card") mounted.agents.openCard("run", "chat")
-        mounted.agents.openAgent("run", "chat", { kind: "agent", agentNodeId: "agent", follow: false, historySessionId: "member" }, origin)
+        mounted.agents.openAgent("run", "chat", { agentNodeId: "agent", follow: false, historySessionId: "member" }, origin)
         if (leave === "selection") mounted.setSelected("new")
         else mounted.stack.openChat("new")
         assert.equal(mounted.selected(), "new", label)
@@ -458,7 +458,7 @@ test("Back from a chat that the person reached from a workflow's level goes to t
 })
 
 test("a return to the list from a workflow's level ends where the person's latest tap or selection points", () => {
-  const agent = (sessionId?: string): readonly FrontendAttempt[] => [{ id: "agent", definitionId: "agent", briefId: "agent", name: "Agent", status: "running", ...(sessionId === undefined ? {} : { sessionId }), history: [] }]
+  const agent = (sessionId?: string): readonly FrontendAttempt[] => [{ id: "agent", definitionId: "agent", briefId: "agent", name: "Agent", status: "running", ...(sessionId === undefined ? {} : { sessionId }) }]
   const target = { kind: "agent", agentNodeId: "agent", follow: false, historySessionId: "member" } as const
   const list = { flywheelScreen: "sessions" }
   // History as a browser keeps it: a traversal arrives after the tap's own
@@ -489,7 +489,7 @@ test("a return to the list from a workflow's level ends where the person's lates
   const atUnknownAgent = () => {
     const mounted = mount()
     mounted.stack.openChat("chat")
-    mounted.agents.openAgent("run", "chat", { kind: "agent", agentNodeId: "agent", follow: false }, "chat")
+    mounted.agents.openAgent("run", "chat", { agentNodeId: "agent", follow: false }, "chat")
     mounted.memory.settle()
     return mounted
   }

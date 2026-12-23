@@ -62,8 +62,7 @@ describe("ConversationTree.appendMessage", () => {
     expect("incomplete" in next.message).toBe(false);
     expect(next.message).toMatchObject({ kind: "user", replyRequired: true, runtimeNotice: true, framing: "claude" });
     expect((await tree.buildContext()).messages.at(-1)).toMatchObject({ kind: "user", replyRequired: true, runtimeNotice: true, framing: "claude" });
-    // A build before 2026-10-25 stored the Claude model reminder without framing; it reads as claude framing.
-    const reminder = "<system-reminder>\nYou are powered by the model named Opus 5.5. The exact model ID is claude-opus-5-5.\n</system-reminder>";
+    const reminder = "<system-reminder>\nThe model that answers is Opus 5.5, with the model ID claude-opus-5-5.\n</system-reminder>";
     await tree.appendMessage({ kind: "user", content: reminder, origin: "system" });
     expect((await tree.buildContext()).messages.slice(-2)).toEqual([{ kind: "user", content: "next", origin: "system", replyRequired: true, runtimeNotice: true, framing: "claude" }, { kind: "user", content: reminder, origin: "system", framing: "claude" }]);
     // A build before 2026-10-27 labeled the shared host's engine text `claude`, which reads as the host's; a model

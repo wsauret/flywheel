@@ -35,13 +35,9 @@ export const envelope = {
         exitCode: { type: "number", description: "The exit code of the cited call. The runtime records it from the cited call." },
         observation: { type: "string", description: "A concise, true account of what the command returned." },
         command: { type: "string", description: "The command that ran. The runtime records it from the cited call." },
-        // `cwd` and `changedAfter` are optional only for outputs stored before
-        // 2026-10-26, which lack both keys; the writer always sets them.
-        // Remove the optionality after 2027-04-26.
-        cwd: { type: "string", optional: true, description: "The absolute directory that the cited call named. The runtime records it from the cited call." },
+        cwd: { type: "string", description: "The absolute directory that the cited call named. The runtime records it from the cited call." },
         changedAfter: {
           type: "list",
-          optional: true,
           description: "Each file that changed in the agent's session after the cited call. The runtime records it.",
           of: { type: "string" },
         },

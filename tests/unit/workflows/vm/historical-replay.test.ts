@@ -218,34 +218,28 @@ describe("historical while repeat past its last check", () => {
   });
 });
 
-// The decoding contract of each control fact version that embeds graph,
-// control, or event shapes, as the sha256 of its JSON Schema document. Each
-// historical value equals the document that the build before the freeze
-// produced for the same version, so the frozen copies decode exactly what
-// their writers wrote. The current versions are pinned too: a change to a
-// current graph, control, or event schema fails here, and it must add a new
-// fact version and freeze the old shape in historical-codecs.ts. An Effect
-// upgrade can change the documents: regenerate them then, never to admit a
-// changed contract for a stored version.
+// Pin the JSON Schema documents of the supported control vocabulary. A
+// writer change needs a new version. Only retire an arm after proving no
+// writer produced it and no retained history needs it.
 const factContracts = {
   "workflow.control.initialized@14": "51e4e4da26dec89b798380efa1aeaff521c5143ab3e166731aadfd8ce692309c",
   "workflow.control.recovered@14": "00825266b88d67c70540235ea87426052d9c16df3e1aa6ea99676ac4c665e821",
-  "workflow.control.committed@15": "efa37ec2b6322b07cc3fec865054ef013eb2ac2e2a25adfb804155863a84986d",
-  "workflow.control.committed@14": "837c748a774197419f8b8a280a18b98fcd18f8f87be669a541d4f579e81d258b",
-  "workflow.control.committed@13": "3aa180a339d63213ae5015151d639994d4b07735802002c697ac204548c4a465",
-  "workflow.control.committed@12": "9538f7fd80d1af1f1381bef2b98a8ef39973562eef99ab5a92407c2ae04996b3",
+  "workflow.control.committed@15": "832a8787cf218d5f613ad9e1ac2a5a10a30606cad7a4abf8a676ef16362fa53f",
+  "workflow.control.committed@14": "d74b50b4a9740c33bdc1839c9c7b7baa0c791497b12d4a9519dd199c6af93a6d",
+  "workflow.control.committed@13": "8bfd2825550610e53087674894a238efb00127aac3d1b5f62022538b4e151046",
+  "workflow.control.committed@12": "f14631b3692aa43cbe164e3a3136cf7cdc73ac485f18129ff936dcc280c01f24",
   "workflow.control.initialized@13": "8708c92342ed33b653477f0774d483d24427c6fa1b72defc47b081eb66eab8f5",
   "workflow.control.initialized@12": "8fe5b0a36219ee43f788c07b3f8c8ddb65dc572816bb242df7bd44d8a409ad1f",
   "workflow.control.recovered@13": "39392beb6ead399d8c091549bc5561e1de0f3b68011b462bebd245528244a841",
   "workflow.control.recovered@12": "ac104a44d4a30470970e259acba7aba83bf467895dac5c11a0209049b6cf981e",
   "attempt.failed@4": "47e073751675add74d22e77cfe55709db235c6b89b4cf0b85c79bd49e0300fa1",
-  "workflow.control.committed@11": "4c675c5bd45f4fcdc6196d9aeb34b8edfefd2ae6407b689652220f5597c01fe9",
-  "workflow.control.committed@10": "2863bae0b8cb17065296bcda3050fca68caff7e8950d25aa928486eb245f6624",
+  "workflow.control.committed@11": "b1be1b128efccd8d962d4743a5217bf64b9b497082c0c0193d336a2f1b816128",
+  "workflow.control.committed@10": "1187224efbe0d793ae3bf223e1b634424d7ea5596475e8fee38213b2f38d95dc",
   "workflow.control.initialized@11": "ff09c678c7ad4a531300b65d2951adf371285fa0a5446fee24c840f0ff6551d2",
   "workflow.control.recovered@11": "f6f8799a9c112aca77dc7b5481d0ceebd3c5d4d07d416a811e9099830a1deca2",
   "group.expanded@3": "79c868e5d3b5ca070324df92f82f24bb69d3f12723e8e8673ce9f390792bf55e",
-  "workflow.reassessed@3": "5101beb1f36fe2f5953d32b3fa9314cc27abb0d97bd65c0d6379a6416f33c860",
-  "workflow.control.committed@9": "0ff31e9060909720001095feeb738743d59570413266fc9ab443132a376b9ef9",
+  "workflow.reassessed@3": "01905371e14086f678362848c882eb8602bd6920d4d79be2a2893243c325a4d9",
+  "workflow.control.committed@9": "6485c32e02498515bbe2e7e20098c4982ffbf1b7edbd860a4b7eb087dbe5a486",
   "attempt.succeeded@3": "b8ea019f7e93c36e658f0849db2838871f0c1bbc11e0e155cb7ea7cc2d0e0d89",
   "attempt.failed@3": "fdbb30a43414493ccdbc92784948e01f4b256f3028f90721af68d0f45207bcac",
   "attempt.failed@2": "583bb2b7dc5a3eade6287ebdbf63a21fe7cd775b253814f448745ff420374907",
@@ -256,8 +250,8 @@ const factContracts = {
   "group.expanded@2": "06599c8eabdd4dc038babf7ac1a3df244c160872d5a368a9f0247be0c0c2e383",
   "workflow.control.initialized@9": "7599b5e2b3efbf4f3541e00ec11c6f525221035a4c5304da85f5a6c18d3f5940",
   "workflow.control.recovered@9": "85d81ce56c5175ed8ffd8e401439e4f7c40cdbed1b02aee510e12c800cf366a4",
-  "workflow.control.committed@8": "d6d70ab91707c162fb9654c177293d2b2d9009826368cf6fd1d0a1ad67014ded",
-  "workflow.control.committed@7": "42983b79c96c387b9ddf914a9690a018a571a2ba9926a1f75bccee7dd1704dd2",
+  "workflow.control.committed@8": "909c7a3f7fe82c8b1ac60fdf07195dc7bf93dcc699bbe6cd8a4d65041aef90d8",
+  "workflow.control.committed@7": "aba496b35b03cbd09fd9ca356953c47be8eeffb7d644b7c4ca52eb2025561efa",
   "workflow.control.initialized@8": "a33c2abdf95ca3ace6729a7e184bc8f3e224fc46bd4f61a17874966566d10792",
   "workflow.control.recovered@8": "63e4025600ff8f98ddd1b306be4cab368c16256b5c84ca0222e81b2d17f6d74c",
   "workflow.control.initialized@7": "a9ecc604eada1588e055c3ae5b326bbf8589df99bdee458fc858d6d0e17738b6",
@@ -277,18 +271,18 @@ const factContracts = {
   "workflow.control.recovered@5": "24301468ba1d1a64e8c237e274cb851aa8e007283eb82a8b26ac2cdf9bed84a6",
   "workflow.control.initialized@4": "ab58b4ccf9017edacf7283121a7bb565099c1721eea9bf133700cbea475765c3",
   "workflow.control.recovered@4": "c4d427f70eac3c9384252efc3d6d0fbfe45b105d0cd0bf710a949b717f1b36de",
-  "workflow.control.committed@6": "6f5d6fbe5cd5a57e8ad47437494f72fd560564dec2609757b5dd4b5032b8469a",
+  "workflow.control.committed@6": "09eb2416997e4189ca6d844786a5f4c2b7de8c5f34e89889a093e9fc811a7e4c",
   "attempt.succeeded@2": "4974fedc7cdbfcb8f9ac89a180309f9fbb6fc03b018ad77ff0478c2ee2770e1b",
   "workflow.control.initialized@2": "2fa36062f4f2ff953d6f14e0297e8eba8dbb9e33bc47611a9b745508022a7bcf",
   "workflow.control.initialized@3": "49c168d613f3c00dce050d28439eea27c2f4e2dce14b2e62865cd88ba9efc502",
   "workflow.control.recovered@1": "79b1b3d2a8d44b775d9537a2238cfbf5f4b1dab67a65bc59cb9115da0563fa15",
   "workflow.control.recovered@2": "9009abf076d76ce7a128a2f18ef8eacf1b8114dbd3b255bbb7669a3bd13476c5",
   "workflow.control.recovered@3": "a4444ce1fd4fc91187267e3c35a3a0d351938e6a8d5b0cadc71c5400775adfa2",
-  "workflow.control.committed@2": "c3ecf4029f9b08d058136f7184a48a006e729b50011488fbb3b91c109907d8a5",
-  "workflow.control.committed@3": "b13692dd1ca03fe8e62b0ea0bdbdcec4710f686a328317014c71103d22db404b",
-  "workflow.control.committed@4": "3276135e808a5a015fae0d145103383fecdb5cf32a036cc11c04ae8ae4758d76",
-  "workflow.control.committed@5": "451901eb1e7834acd468aaf056f9b8954df12d46cd4044030a2c684ae936d054",
-  "workflow.reassessed@2": "166ff0dfb8abb4783ca32be93819553076d8e407debf488f9d64ccb62736a400",
+  "workflow.control.committed@2": "5f8b624af8606536810c0ceb898d036337e0533590d1dea3b5e577de0a11f775",
+  "workflow.control.committed@3": "c27cc8579dee490577d9af6dbdc55ca4d9e83b119451c74dbf90d6df0d8c0841",
+  "workflow.control.committed@4": "ca8e8e05640f32980553793370018be7c355c8545e8065b082f23cd99697904c",
+  "workflow.control.committed@5": "88b15e9b8fe26a43947c6ee4db91d71e92c4e95b3851d5e7dcf1d16c3fad076e",
+  "workflow.reassessed@2": "9992c8e549e7db2df06efb8795053bb492896909b40a2857152c0867519dfac5",
   "attempt.succeeded@1": "bd16cefbc77bc55346e41872fd687185478893f0cf518bd68dc588eadac907de",
 } as const;
 

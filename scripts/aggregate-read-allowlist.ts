@@ -47,7 +47,6 @@ export const AGGREGATE_READ_ALLOWLIST: readonly AggregateReadAllowance[] = [
   { file: "src/orchestration/modules/project-notifications/recovery.ts", scope: "recover", rule: LOOP, reason: "recovery reads each notification aggregate of one store once, inside its own retirement guard" },
   { file: "src/orchestration/modules/project-notifications/recovery.ts", scope: "recoverNotificationStore", rule: FULL, reason: "startup recovery of the project store's notification aggregates, once in the module's startup-recovery migration" },
   { file: "src/orchestration/session/file-mutations/file-mutation-recovery.ts", scope: "reconcileWorkspacePendingFileMutations", rule: LOOP, reason: "workspace recovery at the start of one headless task, per session with pending mutation evidence" },
-  { file: "src/orchestration/session/history/mutation-evidence-recovery.ts", scope: "changeIndex", rule: FULL, reason: "one historical mutation-evidence normalization pass, cached per session for the pass" },
   { file: "src/orchestration/session/history/continuation-row-conversion.ts", scope: "convertContinuationRows", rule: LOOP, reason: "one startup conversion read per session with a continuation row from an earlier release" },
   { file: "src/orchestration/session/command-handover.ts", scope: "readHandovers", rule: LOOP, reason: "the background index passes one session; a successor reads all sessions once at command adoption" },
 

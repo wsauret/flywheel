@@ -188,7 +188,7 @@ describe("the workflow-authoring reference", () => {
     expect(limits.get("Workflow file size")).toBe(`${WORKFLOW_FILE_MAX_BYTES} bytes`)
     // A result larger than any limit is left out, and the message names the limit that it enforced.
     const overfull = workflowCompletionContent({
-      status: "completed", label: "Limits", sessionId: "session", handoff: null, tree: { nodes: [] }, failedAgents: [], resumable: false,
+      status: "completed", label: "Limits", sessionId: "session", tree: { nodes: [] }, failedAgents: [], resumable: false,
       results: [{ label: "large", status: "completed", content: { summary: "x".repeat(1 << 20) } }],
     })
     expect(limits.get("Agent results in your completion message")).toBe(`${/did not fit the (\d+)-byte limit/u.exec(overfull)?.[1]} bytes`)

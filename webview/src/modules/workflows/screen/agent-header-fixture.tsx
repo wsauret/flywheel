@@ -54,7 +54,7 @@ export function mountAgentView(view: LoadedWorkflowView, initialLeaf: string, bl
     const histories: Array<string | undefined> = []
     const disclosure = createBlockDisclosure()
     insert(root, createComponent(ClientContext.Provider, { value: client, get children() { return <>
-      <AgentHeader host={host} place={() => ({ kind: "agent", workflowId: "workflow", chatSessionId: "chat", target: { kind: "agent", ...target() }, origin: options.origin ?? "card" })}
+      <AgentHeader host={host} place={() => ({ kind: "agent", workflowId: "workflow", chatSessionId: "chat", target: target(), origin: options.origin ?? "card" })}
         reading={() => ({ detail, view: currentView(), live: live() })} model={model} back={() => {}} move={direction => moves.push(direction)} history={sessionId => histories.push(sessionId)} />
       {blocks.flatMap(block => block.kind === "userMessage" ? [<UserMessage block={block} sessionId={id()} disclosure={disclosure} onHydrate={() => {}} onImageLoad={() => {}} initialMessageLabel={model() ? workflowBriefLine(model()!, block) : "Request"} />] : [])}
       <PersistentPane active={true} takeover={undefined}><div class="composer-slot"><Composer register={() => {}} input={() => ({ placeholder: "Message this agent", wordsOnly: true, hidden: false })} /></div></PersistentPane>

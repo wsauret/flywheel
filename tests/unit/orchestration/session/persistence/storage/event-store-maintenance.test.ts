@@ -201,8 +201,8 @@ describe("superseded-fact prune", () => {
     append("session-a", "tool.result.recorded", 1, "flywheel", 1_000, { marker: "first" })
     append("session-a", "tool.result.recorded", 1, "flywheel", 1_000, { marker: "second" })
     // Rows without the declared key name no live value, so none supersedes another.
-    append("session-a", "file.reviewed", 1, "flywheel", 1_000, { marker: "unkeyed one" })
-    append("session-a", "file.reviewed", 1, "flywheel", 1_000, { marker: "unkeyed two" })
+    append("session-a", "conversation.prompt.fixed", 1, "flywheel", 1_000, { marker: "unkeyed one" })
+    append("session-a", "conversation.prompt.fixed", 1, "flywheel", 1_000, { marker: "unkeyed two" })
 
     const result = pruneSupersededFacts(dbPath)
 
@@ -217,7 +217,7 @@ describe("superseded-fact prune", () => {
     ])
     expect(payloads("queue.state.changed")).toEqual([{ status: "paused" }])
     expect(payloads("tool.result.recorded")).toHaveLength(2)
-    expect(payloads("file.reviewed")).toHaveLength(2)
+    expect(payloads("conversation.prompt.fixed")).toHaveLength(2)
     expect(pruneSupersededFacts(dbPath).rowsDeleted).toBe(0)
   })
 

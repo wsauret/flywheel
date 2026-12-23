@@ -126,7 +126,7 @@ describe("the addresses of a workflow", () => {
     // The `debug` chain of a parallel phase from before phases runs both agents.
     const history: LoadedWorkflowView = {
       attemptsStatus: "loaded",
-      attempts: [{ id: "investigate-1", definitionId: "investigate", briefId: "investigate", name: "Investigate", status: "completed", history: [], startedAt: 1, completedAt: 2 }],
+      attempts: [{ id: "investigate-1", definitionId: "investigate", briefId: "investigate", name: "Investigate", status: "completed", startedAt: 1, completedAt: 2 }],
       tree: { nodes: [
         { id: "work", kind: "phase", form: "parallel", phaseId: "work", label: "Work", parentId: null, disposition: "running" },
         { id: "debug:1", kind: "agent", definitionId: "investigate", label: "Investigate", parentId: "work", disposition: "completed", attempts: 1, currentAttemptId: "investigate-1", evidence: { summary: "No fix is needed" }, nodeId: "debug" },

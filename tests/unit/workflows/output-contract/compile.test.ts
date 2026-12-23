@@ -106,7 +106,7 @@ describe("compileOutput strict schema", () => {
   test("requires commands_run when the contract sets commands.min, and checks the record keys", () => {
     const cited = compileOutput({ commands: { min: 1 } });
     expect(decodeIssues(cited, { summary: "Done." })).toEqual(["commands_run: Missing key"]);
-    expect(decodeIssues(cited, { summary: "Done.", commands_run: [{ toolUseId: "t1", exitCode: 0, observation: "ok", command: "bun test", cmd: "x" }] }))
+    expect(decodeIssues(cited, { summary: "Done.", commands_run: [{ toolUseId: "t1", exitCode: 0, observation: "ok", command: "bun test", cwd: "/repo", changedAfter: [], cmd: "x" }] }))
       .toEqual(["commands_run.0.cmd: is not declared by the output contract"]);
   });
 
@@ -159,7 +159,7 @@ describe("compileOutput toolInput", () => {
     expect(inline).toHaveProperty(["properties", "commands_run", "items", "properties"], { toolUseId: expect.any(Object), observation: expect.any(Object) });
     expect(commandOutput.instructions(true)).toContain("- **commands_run** (REQUIRED, list of object, at least 3):");
     // The citation check states the count with the calls the worker can cite, so the strict schema does not repeat it.
-    expect(decodeIssues(commandOutput, { summary: "Done.", commands_run: [{ toolUseId: "t1", exitCode: 0, observation: "ok", command: "bun test" }] })).toEqual([]);
+    expect(decodeIssues(commandOutput, { summary: "Done.", commands_run: [{ toolUseId: "t1", exitCode: 0, observation: "ok", command: "bun test", cwd: "/repo", changedAfter: [] }] })).toEqual([]);
   });
 
   test("each variant case keeps its own nullability and optional keys", () => {

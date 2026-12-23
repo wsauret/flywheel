@@ -80,16 +80,8 @@ export function formatEventTypeSummary(summary: MergedEventTypeSummary): string 
   ].filter(Boolean).join(" ")
 }
 
-// The historical span.* and file.read cases stay until phase 5 prunes those
-// families from existing stores.
 function summarizeTypedPayload(type: string, payload: Payload): string {
   switch (type) {
-    case "span.started":
-      return summarizeSpanStarted(payload)
-    case "span.completed":
-      return summarizeSpanCompleted(payload)
-    case "trace.finalized":
-      return summarizeTraceFinalized(payload)
     case "model.requested":
       return summarizeModelRequested(payload)
     case "model.image.requested":
@@ -120,8 +112,6 @@ function summarizeTypedPayload(type: string, payload: Payload): string {
       return summarizeToolValidation(payload)
     case "tool.result.acknowledged":
       return `ack toolUseId=${stringField(payload, "toolUseId")}`
-    case "file.read":
-      return summarizeFileRead(payload)
     case "file.changed":
       return summarizeFileChanged(payload)
     case "handoff.written":
@@ -149,35 +139,6 @@ function summarizeTypedPayload(type: string, payload: Payload): string {
     default:
       return preview(payload)
   }
-}
-
-function summarizeSpanStarted(payload: Payload): string {
-  const input = asRecord(payload.input)
-  const name = stringField(payload, "name")
-  const kind = stringField(payload, "kind")
-  return `start ${kind} ${name} input=${preview(input ?? payload.input)}`
-}
-
-function summarizeSpanCompleted(payload: Payload): string {
-  const span = asRecord(payload.span)
-  if (!span) return preview(payload)
-
-  const error = asRecord(span.error)
-  return [
-    `done ${stringField(span, "kind")} ${stringField(span, "status")}`,
-    durationText(span),
-    error ? `error=${preview(error.message)}` : null,
-    `output=${preview(span.output)}`,
-  ].filter(Boolean).join(" ")
-}
-
-function summarizeTraceFinalized(payload: Payload): string {
-  return [
-    `trace ${stringField(payload, "status")}`,
-    stringField(payload, "workflowName"),
-    durationText(payload),
-    `spans=${numberField(payload, "closedSpanCount")}/${numberField(payload, "spanCount")}`,
-  ].join(" ")
 }
 
 function summarizeModelRequested(payload: Payload): string {
@@ -350,12 +311,6 @@ function summarizeToolValidation(payload: Payload): string {
   ].join(" ")
 }
 
-function summarizeFileRead(payload: Payload): string {
-  const selection = asRecord(payload.selection)
-  const lines = selection ? lineRange(selection) : ""
-  return `read ${stringField(payload, "displayPath")} ${stringField(payload, "mode")} ${lines}`.trim()
-}
-
 function summarizeFileChanged(payload: Payload): string {
   const diff = asRecord(payload.diff)
   return [
@@ -423,12 +378,6 @@ function summarizeSubagentCompleted(payload: Payload): string {
 function durationText(payload: Payload): string {
   const duration = numberValue(payload.durationMs)
   return typeof duration === "number" ? `duration=${duration}ms` : "duration=?"
-}
-
-function lineRange(payload: Payload): string {
-  const start = numberValue(payload.startLine)
-  const end = numberValue(payload.endLine)
-  return typeof start === "number" && typeof end === "number" ? `lines=${start}-${end}` : ""
 }
 
 function stringField(payload: Payload | null | undefined, field: string): string {

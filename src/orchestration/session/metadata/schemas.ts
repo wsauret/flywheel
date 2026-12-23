@@ -43,33 +43,20 @@ const SalvagedLaunchedFromSchema = Schema.Struct({
   toolCallId: SessionCreatedV3LaunchedFromSchema.fields.toolCallId,
 });
 
-const roleAssignmentFields = {
-  model: NonEmptyString,
-  effort: NonEmptyString,
-  providerOptions: Schema.optionalKey(ProviderRequestOptionsSchema),
-};
-
 /** A role's model selection. Access-provider routing is automatic; nothing
  *  reads `provider` and nothing writes it. The field stays decode-only so
  *  version-2 facts written by the retired pinning feature keep decoding under
  *  onExcessProperty: "error". */
 export const RoleAssignmentEntrySchema = Schema.Struct({
-  ...roleAssignmentFields,
+  model: NonEmptyString,
+  effort: NonEmptyString,
+  providerOptions: Schema.optionalKey(ProviderRequestOptionsSchema),
   provider: Schema.optionalKey(NonEmptyString),
-});
-
-/** Role entry as version-1 role facts wrote it, when every snapshot
- *  materialized a provider. Decode-only, like the version-2 field above. */
-export const RoleAssignmentEntryV1Schema = Schema.Struct({
-  ...roleAssignmentFields,
-  provider: NonEmptyString,
 });
 
 export type RoleAssignmentEntry = typeof RoleAssignmentEntrySchema.Type;
 
 export const RoleAssignmentsSchema = Schema.Record(NonEmptyString, RoleAssignmentEntrySchema);
-
-export const RoleAssignmentsV1Schema = Schema.Record(NonEmptyString, RoleAssignmentEntryV1Schema);
 
 export type RoleAssignments = typeof RoleAssignmentsSchema.Type;
 

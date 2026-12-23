@@ -140,14 +140,6 @@ const AssistantAgentMessageSchema = Schema.Struct({
 
 const HumanProducerSchema = Schema.Struct({ kind: Schema.Literal("human") });
 
-const sessionProducerFields = {
-  kind: Schema.Literal("session"),
-  sessionId: Schema.NonEmptyString,
-  conversationId: Schema.NonEmptyString,
-  toolUseId: Schema.NonEmptyString,
-  hop: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
-};
-
 const SessionMessageEnvelopeSchema = Schema.Struct({
   name: Schema.String,
   relation: SessionRelationSchema,
@@ -159,7 +151,11 @@ const SessionMessageEnvelopeSchema = Schema.Struct({
  *  carries its envelope; a message held before the message tool, or recovered
  *  from such a hold, carries none and reads as plain text. */
 const SessionProducerSchema = Schema.Struct({
-  ...sessionProducerFields,
+  kind: Schema.Literal("session"),
+  sessionId: Schema.NonEmptyString,
+  conversationId: Schema.NonEmptyString,
+  toolUseId: Schema.NonEmptyString,
+  hop: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
   envelope: Schema.optionalKey(SessionMessageEnvelopeSchema),
 });
 
@@ -191,22 +187,6 @@ const producerV5ToCurrent = SchemaTransformation.transformEffect<typeof CurrentP
 });
 
 const ProducerV5Schema = ProducerV5VocabularySchema.pipe(Schema.decodeTo(CurrentProducerSchema, producerV5ToCurrent));
-
-/** `chat.entries.appended` version 4 stored a session producer with no
- *  envelope. It decodes unchanged into the version 5 producer, whose envelope
- *  is absent. Remove this version after 2027-04-03, when no store holds it. */
-const ProducerV4Schema = Schema.Union([
-  HumanProducerSchema,
-  Schema.Struct(sessionProducerFields),
-]).pipe(Schema.decodeTo(
-  ProducerV5VocabularySchema,
-  SchemaTransformation.transform({
-    decode: (producer) => producer,
-    encode: (producer) => producer.kind === "human"
-      ? producer
-      : { kind: producer.kind, sessionId: producer.sessionId, conversationId: producer.conversationId, toolUseId: producer.toolUseId, hop: producer.hop },
-  }),
-)).pipe(Schema.decodeTo(CurrentProducerSchema, producerV5ToCurrent));
 
 /** Before session messages, `chat.entries.appended` versions 1 to 3 named a
  *  parent's message with a `parent-agent` producer. It decodes as the session
@@ -407,7 +387,6 @@ const v8 = entrySchemas(CurrentProducerSchema, StoredAssistantAgentMessageSchema
 const v7 = entrySchemas(CurrentProducerSchema, StoredAssistantAgentMessageSchema, ReferenceSystemAgentMessageSchema);
 const v6 = entrySchemas(CurrentProducerSchema, StoredAssistantAgentMessageSchema, SystemAgentMessageSchema);
 const v5 = entrySchemas(ProducerV5Schema, StoredAssistantAgentMessageSchema, SystemAgentMessageSchema);
-const v4 = entrySchemas(ProducerV4Schema, StoredAssistantAgentMessageSchema, SystemAgentMessageSchema);
 const v3 = entrySchemas(ProducerV3Schema, StoredAssistantAgentMessageSchema, SystemAgentMessageSchema);
 
 export const PersistedAgentMessageSchema = current.PersistedAgentMessageSchema;
@@ -429,10 +408,6 @@ const compactionEntryFields = {
   sourceLeafId: Schema.NonEmptyString,
   tokensBefore: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
   tokensAfter: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
-  /** Earlier builds could store `details` and `fromHook`; no build writes
-   *  them and no reader uses them. */
-  details: droppedKey(Schema.Unknown),
-  fromHook: droppedKey(Schema.Boolean),
 };
 
 /** The reset is the compaction that current builds write. The summary
@@ -449,37 +424,7 @@ export const BranchSummaryEntrySchema = Schema.Struct({
   kind: Schema.Literal("branch_summary"),
   fromId: Schema.NonEmptyString,
   summary: Schema.String,
-  details: droppedKey(Schema.Unknown),
-  fromHook: droppedKey(Schema.Boolean),
 });
-
-/** A place in the tree with no content: what recovery keeps of a `label` or
- *  `session_info` entry. No build creates either kind, but a later entry can
- *  name one as its parent, so its parentage stays. It keeps the stored
- *  `session_info` kind: a fork that copies recovered history writes this
- *  shape, which every build reads, and decode drops the name that an earlier
- *  build stored. */
-const TopologyEntrySchema = Schema.Struct({
-  ...baseEntryFields,
-  kind: Schema.Literal("session_info"),
-  name: droppedKey(Schema.UndefinedOr(Schema.String)),
-});
-
-/** A `label` entry decodes into a topology entry. Its target and text have no
- *  reader. No writer encodes one. */
-const StoredLabelEntrySchema = Schema.Struct({
-  ...baseEntryFields,
-  kind: Schema.Literal("label"),
-  targetId: Schema.NonEmptyString,
-  label: Schema.optionalKey(Schema.UndefinedOr(Schema.String)),
-});
-const HistoricalLabelEntrySchema = StoredLabelEntrySchema.pipe(Schema.decodeTo(
-  Schema.toType(TopologyEntrySchema),
-  SchemaTransformation.transformEffect<typeof TopologyEntrySchema.Type, typeof StoredLabelEntrySchema.Type>({
-    decode: ({ id, parentId, timestamp }) => Effect.succeed({ id, parentId, timestamp, kind: "session_info" }),
-    encode: () => Effect.fail(new SchemaIssue.Forbidden({ message: "no build writes a label entry" })),
-  }),
-));
 
 export const LeafEntrySchema = Schema.Struct({
   ...baseEntryFields,
@@ -487,11 +432,13 @@ export const LeafEntrySchema = Schema.Struct({
   targetId: Schema.NullOr(Schema.NonEmptyString),
 });
 
-const otherEntrySchemas = [CompactionEntrySchema, BranchSummaryEntrySchema, TopologyEntrySchema, LeafEntrySchema] as const;
+// Fork copies these links because a later message can name one as its parent.
+const TopologyEntrySchema = Schema.Struct({
+  ...baseEntryFields,
+  kind: Schema.Literal("session_info"),
+});
 
-/** Every other entry kind that a stored history holds, including the kinds
- *  that recovery normalizes. */
-const storedOtherEntrySchemas = [...otherEntrySchemas, HistoricalLabelEntrySchema] as const;
+const otherEntrySchemas = [CompactionEntrySchema, BranchSummaryEntrySchema, LeafEntrySchema, TopologyEntrySchema] as const;
 
 /** The entry that a current writer appends and the fold hands on. */
 export const ConversationEntrySchema = Schema.Union([current.MessageEntrySchema, ...otherEntrySchemas]);
@@ -501,38 +448,34 @@ export const ConversationEntrySchema = Schema.Union([current.MessageEntrySchema,
  *  a version 9 entry are references, plus the historical shapes that decode
  *  into it. The fold hydrates this one back to ConversationEntry before
  *  anything downstream sees it. */
-const StoredConversationEntrySchema = Schema.Union([current.StoredMessageEntrySchema, v9.StoredMessageEntrySchema, ...storedOtherEntrySchemas]);
+const StoredConversationEntrySchema = Schema.Union([current.StoredMessageEntrySchema, v9.StoredMessageEntrySchema, ...otherEntrySchemas]);
 
 /** Version 9 stores each image of a user or toolResult message as a
  *  reference to its bytes in the session content tree, and refuses inline
  *  image bytes. */
-export const StoredConversationEntryV9Schema = Schema.Union([v9.StoredMessageEntrySchema, ...storedOtherEntrySchemas]);
+export const StoredConversationEntryV9Schema = Schema.Union([v9.StoredMessageEntrySchema, ...otherEntrySchemas]);
 
 /** Version 8 also stores content-substitution decisions. Versions 3 to 8
  *  store image bytes inline. No current writer stores an image in them;
  *  the fold reads them for the life of the conversation, because history
  *  stays viewable (PI-INTERACTION-022), so this replay-only shape has no
  *  removal date. */
-export const StoredConversationEntryV8Schema = Schema.Union([v8.StoredMessageEntrySchema, ...storedOtherEntrySchemas]);
+export const StoredConversationEntryV8Schema = Schema.Union([v8.StoredMessageEntrySchema, ...otherEntrySchemas]);
 
 /** Version 7 retains review evidence as one bounded manifest, never inline patches. */
-export const StoredConversationEntryV7Schema = Schema.Union([v7.StoredMessageEntrySchema, ...storedOtherEntrySchemas]);
+export const StoredConversationEntryV7Schema = Schema.Union([v7.StoredMessageEntrySchema, ...otherEntrySchemas]);
 
 /** Inline mutation evidence written before 2026-10-16 is normalized at the family recovery boundary. Remove this conversion after 2027-04-16. */
-export const StoredConversationEntryV6Schema = Schema.Union([v6.StoredMessageEntrySchema, ...storedOtherEntrySchemas]);
+export const StoredConversationEntryV6Schema = Schema.Union([v6.StoredMessageEntrySchema, ...otherEntrySchemas]);
 
 /** Version 5 of the stored entry union: the current shape with no launch
  *  producer. */
-export const StoredConversationEntryV5Schema = Schema.Union([v5.StoredMessageEntrySchema, ...storedOtherEntrySchemas]);
-
-/** Version 4 of the stored entry union: the version 5 shape whose session
- *  producer carries no envelope. */
-export const StoredConversationEntryV4Schema = Schema.Union([v4.StoredMessageEntrySchema, ...storedOtherEntrySchemas]);
+export const StoredConversationEntryV5Schema = Schema.Union([v5.StoredMessageEntrySchema, ...otherEntrySchemas]);
 
 /** Version 3 of the stored entry union: the current shape with the earlier
  *  producer vocabulary, decoded into the current one. */
-export const StoredConversationEntryV3Schema = Schema.Union([v3.StoredMessageEntrySchema, ...storedOtherEntrySchemas]);
-const ConversationEntryV3Schema = Schema.Union([v3.RecoveredMessageEntrySchema, ...storedOtherEntrySchemas]);
+export const StoredConversationEntryV3Schema = Schema.Union([v3.StoredMessageEntrySchema, ...otherEntrySchemas]);
+const ConversationEntryV3Schema = Schema.Union([v3.RecoveredMessageEntrySchema, ...otherEntrySchemas]);
 
 export type StoredConversationEntry = typeof StoredConversationEntrySchema.Type;
 

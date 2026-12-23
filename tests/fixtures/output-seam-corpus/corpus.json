@@ -7147,22 +7147,6 @@
           }
         },
         {
-          "aggregateId": "session:sanitized-case-session-3",
-          "type": "workflow.worker_boundary.recorded",
-          "version": 1,
-          "timestamp": 1700000208000,
-          "actor": "flywheel",
-          "sessionId": "sanitized-case-session-3",
-          "payload": {
-            "data": {
-              "sessionId": "sanitized-case-session-3",
-              "stepId": "alias-3-100",
-              "timestamp": "2023-11-14T22:13:28.000Z",
-              "type": "workflow.worker_boundary.recorded"
-            }
-          }
-        },
-        {
           "aggregateId": "conversation:alias-3-127",
           "type": "chat.entries.appended",
           "version": 1,
@@ -7302,33 +7286,6 @@
           }
         },
         {
-          "aggregateId": "session:sanitized-case-session-3",
-          "type": "agent.subagent.dispatched",
-          "version": 1,
-          "timestamp": 1700000215000,
-          "actor": "flywheel",
-          "sessionId": "sanitized-case-session-3",
-          "payload": {
-            "data": {
-              "tool_use_id": "alias-3-161"
-            }
-          }
-        },
-        {
-          "aggregateId": "session:sanitized-case-session-3",
-          "type": "agent.subagent_model.selected",
-          "version": 1,
-          "timestamp": 1700000216000,
-          "actor": "flywheel",
-          "sessionId": "sanitized-case-session-3",
-          "payload": {
-            "data": {
-              "model": "gpt-6-luna high",
-              "tool_use_id": "alias-3-161"
-            }
-          }
-        },
-        {
           "aggregateId": "session:alias-3-4960",
           "type": "tool.input.completed",
           "version": 1,
@@ -7397,33 +7354,6 @@
           }
         },
         {
-          "aggregateId": "session:sanitized-case-session-3",
-          "type": "agent.subagent.dispatched",
-          "version": 1,
-          "timestamp": 1700000220000,
-          "actor": "flywheel",
-          "sessionId": "sanitized-case-session-3",
-          "payload": {
-            "data": {
-              "tool_use_id": "alias-3-290"
-            }
-          }
-        },
-        {
-          "aggregateId": "session:sanitized-case-session-3",
-          "type": "agent.subagent_model.selected",
-          "version": 1,
-          "timestamp": 1700000221000,
-          "actor": "flywheel",
-          "sessionId": "sanitized-case-session-3",
-          "payload": {
-            "data": {
-              "model": "gpt-6-luna high",
-              "tool_use_id": "alias-3-290"
-            }
-          }
-        },
-        {
           "aggregateId": "session:alias-3-4960",
           "type": "tool.input.completed",
           "version": 1,
@@ -7489,33 +7419,6 @@
               "list",
               "handoff"
             ]
-          }
-        },
-        {
-          "aggregateId": "session:sanitized-case-session-3",
-          "type": "agent.subagent.dispatched",
-          "version": 1,
-          "timestamp": 1700000225000,
-          "actor": "flywheel",
-          "sessionId": "sanitized-case-session-3",
-          "payload": {
-            "data": {
-              "tool_use_id": "alias-3-476"
-            }
-          }
-        },
-        {
-          "aggregateId": "session:sanitized-case-session-3",
-          "type": "agent.subagent_model.selected",
-          "version": 1,
-          "timestamp": 1700000226000,
-          "actor": "flywheel",
-          "sessionId": "sanitized-case-session-3",
-          "payload": {
-            "data": {
-              "model": "gpt-6-luna high",
-              "tool_use_id": "alias-3-476"
-            }
           }
         },
         {
@@ -16960,33 +16863,6 @@
           }
         },
         {
-          "aggregateId": "session:sanitized-case-session-3",
-          "type": "agent.subagent.dispatched",
-          "version": 1,
-          "timestamp": 1700000601000,
-          "actor": "flywheel",
-          "sessionId": "sanitized-case-session-3",
-          "payload": {
-            "data": {
-              "tool_use_id": "alias-3-267"
-            }
-          }
-        },
-        {
-          "aggregateId": "session:sanitized-case-session-3",
-          "type": "agent.subagent_model.selected",
-          "version": 1,
-          "timestamp": 1700000602000,
-          "actor": "flywheel",
-          "sessionId": "sanitized-case-session-3",
-          "payload": {
-            "data": {
-              "model": "gpt-6-astra high",
-              "tool_use_id": "alias-3-267"
-            }
-          }
-        },
-        {
           "aggregateId": "session:alias-3-4960",
           "type": "tool.input.completed",
           "version": 1,
@@ -17057,33 +16933,6 @@
           }
         },
         {
-          "aggregateId": "session:sanitized-case-session-3",
-          "type": "agent.subagent.dispatched",
-          "version": 1,
-          "timestamp": 1700000606000,
-          "actor": "flywheel",
-          "sessionId": "sanitized-case-session-3",
-          "payload": {
-            "data": {
-              "tool_use_id": "alias-3-355"
-            }
-          }
-        },
-        {
-          "aggregateId": "session:sanitized-case-session-3",
-          "type": "agent.subagent_model.selected",
-          "version": 1,
-          "timestamp": 1700000607000,
-          "actor": "flywheel",
-          "sessionId": "sanitized-case-session-3",
-          "payload": {
-            "data": {
-              "model": "gpt-6-astra high",
-              "tool_use_id": "alias-3-355"
-            }
-          }
-        },
-        {
           "aggregateId": "session:alias-3-4960",
           "type": "child_run.created",
           "version": 1,
@@ -17151,33 +17000,6 @@
             "toolName": "subagent",
             "toolUseId": "alias-3-434",
             "traceKind": "subagent"
-          }
-        },
-        {
-          "aggregateId": "session:sanitized-case-session-3",
-          "type": "agent.subagent.dispatched",
-          "version": 1,
-          "timestamp": 1700000611000,
-          "actor": "flywheel",
-          "sessionId": "sanitized-case-session-3",
-          "payload": {
-            "data": {
-              "tool_use_id": "alias-3-434"
-            }
-          }
-        },
-        {
-          "aggregateId": "session:sanitized-case-session-3",
-          "type": "agent.subagent_model.selected",
-          "version": 1,
-          "timestamp": 1700000612000,
-          "actor": "flywheel",
-          "sessionId": "sanitized-case-session-3",
-          "payload": {
-            "data": {
-              "model": "gpt-6-astra high",
-              "tool_use_id": "alias-3-434"
-            }
           }
         },
         {
@@ -22446,33 +22268,6 @@
           }
         },
         {
-          "aggregateId": "session:sanitized-case-session-3",
-          "type": "agent.subagent.dispatched",
-          "version": 1,
-          "timestamp": 1700000823000,
-          "actor": "flywheel",
-          "sessionId": "sanitized-case-session-3",
-          "payload": {
-            "data": {
-              "tool_use_id": "alias-3-195"
-            }
-          }
-        },
-        {
-          "aggregateId": "session:sanitized-case-session-3",
-          "type": "agent.subagent_model.selected",
-          "version": 1,
-          "timestamp": 1700000824000,
-          "actor": "flywheel",
-          "sessionId": "sanitized-case-session-3",
-          "payload": {
-            "data": {
-              "model": "claude-fable-5 low",
-              "tool_use_id": "alias-3-195"
-            }
-          }
-        },
-        {
           "aggregateId": "session:alias-3-4960",
           "type": "tool.input.completed",
           "version": 1,
@@ -22545,33 +22340,6 @@
           }
         },
         {
-          "aggregateId": "session:sanitized-case-session-3",
-          "type": "agent.subagent.dispatched",
-          "version": 1,
-          "timestamp": 1700000828000,
-          "actor": "flywheel",
-          "sessionId": "sanitized-case-session-3",
-          "payload": {
-            "data": {
-              "tool_use_id": "alias-3-353"
-            }
-          }
-        },
-        {
-          "aggregateId": "session:sanitized-case-session-3",
-          "type": "agent.subagent_model.selected",
-          "version": 1,
-          "timestamp": 1700000829000,
-          "actor": "flywheel",
-          "sessionId": "sanitized-case-session-3",
-          "payload": {
-            "data": {
-              "model": "claude-fable-5 low",
-              "tool_use_id": "alias-3-353"
-            }
-          }
-        },
-        {
           "aggregateId": "session:alias-3-4960",
           "type": "tool.input.completed",
           "version": 1,
@@ -22641,33 +22409,6 @@
               "list",
               "handoff"
             ]
-          }
-        },
-        {
-          "aggregateId": "session:sanitized-case-session-3",
-          "type": "agent.subagent.dispatched",
-          "version": 1,
-          "timestamp": 1700000833000,
-          "actor": "flywheel",
-          "sessionId": "sanitized-case-session-3",
-          "payload": {
-            "data": {
-              "tool_use_id": "alias-3-472"
-            }
-          }
-        },
-        {
-          "aggregateId": "session:sanitized-case-session-3",
-          "type": "agent.subagent_model.selected",
-          "version": 1,
-          "timestamp": 1700000834000,
-          "actor": "flywheel",
-          "sessionId": "sanitized-case-session-3",
-          "payload": {
-            "data": {
-              "model": "claude-fable-5 low",
-              "tool_use_id": "alias-3-472"
-            }
           }
         },
         {
@@ -24918,22 +24659,6 @@
           }
         },
         {
-          "aggregateId": "session:sanitized-case-session-3",
-          "type": "workflow.worker_boundary.recorded",
-          "version": 1,
-          "timestamp": 1700000878000,
-          "actor": "flywheel",
-          "sessionId": "sanitized-case-session-3",
-          "payload": {
-            "data": {
-              "sessionId": "sanitized-case-session-3",
-              "stepId": "alias-3-508",
-              "timestamp": "2023-11-14T22:24:38.000Z",
-              "type": "workflow.worker_boundary.recorded"
-            }
-          }
-        },
-        {
           "aggregateId": "conversation:alias-3-129",
           "type": "chat.entries.appended",
           "version": 1,
@@ -25541,33 +25266,6 @@
           }
         },
         {
-          "aggregateId": "session:sanitized-case-session-3",
-          "type": "agent.subagent.dispatched",
-          "version": 1,
-          "timestamp": 1700000905000,
-          "actor": "flywheel",
-          "sessionId": "sanitized-case-session-3",
-          "payload": {
-            "data": {
-              "tool_use_id": "alias-3-436"
-            }
-          }
-        },
-        {
-          "aggregateId": "session:sanitized-case-session-3",
-          "type": "agent.subagent_model.selected",
-          "version": 1,
-          "timestamp": 1700000906000,
-          "actor": "flywheel",
-          "sessionId": "sanitized-case-session-3",
-          "payload": {
-            "data": {
-              "model": "claude-fable-5 low",
-              "tool_use_id": "alias-3-436"
-            }
-          }
-        },
-        {
           "aggregateId": "session:alias-3-4961",
           "type": "tool.input.completed",
           "version": 1,
@@ -25888,33 +25586,6 @@
           }
         },
         {
-          "aggregateId": "session:sanitized-case-session-3",
-          "type": "agent.subagent.dispatched",
-          "version": 1,
-          "timestamp": 1700000920000,
-          "actor": "flywheel",
-          "sessionId": "sanitized-case-session-3",
-          "payload": {
-            "data": {
-              "tool_use_id": "alias-3-411"
-            }
-          }
-        },
-        {
-          "aggregateId": "session:sanitized-case-session-3",
-          "type": "agent.subagent_model.selected",
-          "version": 1,
-          "timestamp": 1700000921000,
-          "actor": "flywheel",
-          "sessionId": "sanitized-case-session-3",
-          "payload": {
-            "data": {
-              "model": "claude-fable-5 low",
-              "tool_use_id": "alias-3-411"
-            }
-          }
-        },
-        {
           "aggregateId": "session:alias-3-4961",
           "type": "tool.input.completed",
           "version": 1,
@@ -26133,33 +25804,6 @@
               "list",
               "handoff"
             ]
-          }
-        },
-        {
-          "aggregateId": "session:sanitized-case-session-3",
-          "type": "agent.subagent.dispatched",
-          "version": 1,
-          "timestamp": 1700000931000,
-          "actor": "flywheel",
-          "sessionId": "sanitized-case-session-3",
-          "payload": {
-            "data": {
-              "tool_use_id": "alias-3-188"
-            }
-          }
-        },
-        {
-          "aggregateId": "session:sanitized-case-session-3",
-          "type": "agent.subagent_model.selected",
-          "version": 1,
-          "timestamp": 1700000932000,
-          "actor": "flywheel",
-          "sessionId": "sanitized-case-session-3",
-          "payload": {
-            "data": {
-              "model": "claude-fable-5 low",
-              "tool_use_id": "alias-3-188"
-            }
           }
         },
         {
@@ -26528,33 +26172,6 @@
               "list",
               "handoff"
             ]
-          }
-        },
-        {
-          "aggregateId": "session:sanitized-case-session-3",
-          "type": "agent.subagent.dispatched",
-          "version": 1,
-          "timestamp": 1700000948000,
-          "actor": "flywheel",
-          "sessionId": "sanitized-case-session-3",
-          "payload": {
-            "data": {
-              "tool_use_id": "alias-3-156"
-            }
-          }
-        },
-        {
-          "aggregateId": "session:sanitized-case-session-3",
-          "type": "agent.subagent_model.selected",
-          "version": 1,
-          "timestamp": 1700000949000,
-          "actor": "flywheel",
-          "sessionId": "sanitized-case-session-3",
-          "payload": {
-            "data": {
-              "model": "claude-fable-5 low",
-              "tool_use_id": "alias-3-156"
-            }
           }
         },
         {
@@ -27320,33 +26937,6 @@
               "list",
               "handoff"
             ]
-          }
-        },
-        {
-          "aggregateId": "session:sanitized-case-session-3",
-          "type": "agent.subagent.dispatched",
-          "version": 1,
-          "timestamp": 1700000981000,
-          "actor": "flywheel",
-          "sessionId": "sanitized-case-session-3",
-          "payload": {
-            "data": {
-              "tool_use_id": "alias-3-253"
-            }
-          }
-        },
-        {
-          "aggregateId": "session:sanitized-case-session-3",
-          "type": "agent.subagent_model.selected",
-          "version": 1,
-          "timestamp": 1700000982000,
-          "actor": "flywheel",
-          "sessionId": "sanitized-case-session-3",
-          "payload": {
-            "data": {
-              "model": "claude-fable-5 low",
-              "tool_use_id": "alias-3-253"
-            }
           }
         },
         {
@@ -29066,33 +28656,6 @@
               "list",
               "handoff"
             ]
-          }
-        },
-        {
-          "aggregateId": "session:sanitized-case-session-3",
-          "type": "agent.subagent.dispatched",
-          "version": 1,
-          "timestamp": 1700001029000,
-          "actor": "flywheel",
-          "sessionId": "sanitized-case-session-3",
-          "payload": {
-            "data": {
-              "tool_use_id": "alias-3-341"
-            }
-          }
-        },
-        {
-          "aggregateId": "session:sanitized-case-session-3",
-          "type": "agent.subagent_model.selected",
-          "version": 1,
-          "timestamp": 1700001030000,
-          "actor": "flywheel",
-          "sessionId": "sanitized-case-session-3",
-          "payload": {
-            "data": {
-              "model": "claude-fable-5 low",
-              "tool_use_id": "alias-3-341"
-            }
           }
         },
         {
@@ -31320,22 +30883,6 @@
           }
         },
         {
-          "aggregateId": "session:sanitized-case-session-3",
-          "type": "workflow.worker_boundary.recorded",
-          "version": 1,
-          "timestamp": 1700001088000,
-          "actor": "flywheel",
-          "sessionId": "sanitized-case-session-3",
-          "payload": {
-            "data": {
-              "sessionId": "sanitized-case-session-3",
-              "stepId": "alias-3-566",
-              "timestamp": "2023-11-14T22:28:08.000Z",
-              "type": "workflow.worker_boundary.recorded"
-            }
-          }
-        },
-        {
           "aggregateId": "session:alias-3-4963",
           "type": "session.created",
           "version": 6,
@@ -31491,8 +31038,7 @@
             "lifecycleState": "inactive",
             "workflowMembership": {
               "attemptId": "alias-3-100",
-              "generation": 0,
-              "kind": "historical-generation",
+              "kind": "attempt",
               "workflowId": "sanitized-case-session-3"
             }
           }
@@ -31535,8 +31081,7 @@
             "lifecycleState": "inactive",
             "workflowMembership": {
               "attemptId": "alias-3-508",
-              "generation": 0,
-              "kind": "historical-generation",
+              "kind": "attempt",
               "workflowId": "sanitized-case-session-3"
             }
           }
@@ -31579,8 +31124,7 @@
             "lifecycleState": "inactive",
             "workflowMembership": {
               "attemptId": "alias-3-566",
-              "generation": 0,
-              "kind": "historical-generation",
+              "kind": "attempt",
               "workflowId": "sanitized-case-session-3"
             }
           }
@@ -31895,7 +31439,7 @@
               "executionCwd": "/workspace/sanitized-project"
             }
           ],
-          "consistencyToken": "chat-tree:v2:5011635ff6885c21246da7a8",
+          "consistencyToken": "chat-tree:v2:bb33cef929f89a08e48d4d64",
           "kind": "ok",
           "streamingToolText": {},
           "window": {
@@ -32408,15 +31952,6 @@
           "type": "child_run.created",
           "version": 1,
           "timestamp": 1700000802000,
-          "actor": "flywheel",
-          "sessionId": "sanitized-case-session-9",
-          "payload": {}
-        },
-        {
-          "aggregateId": "session:sanitized-case-session-9",
-          "type": "workflow.step.started",
-          "version": 1,
-          "timestamp": 1700000803000,
           "actor": "flywheel",
           "sessionId": "sanitized-case-session-9",
           "payload": {}

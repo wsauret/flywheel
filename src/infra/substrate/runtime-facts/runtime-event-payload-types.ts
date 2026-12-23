@@ -236,4 +236,3 @@ export type ToolResultEventData = typeof ToolResultEventDataSchema.Type;
 export type ToolResultAckEventData = typeof ToolResultAckDataSchema.Type;
 export type TurnResultEventData = typeof ResultEventDataSchema.Type;
 export type UsageMeasuredEventData = typeof UsageMeasuredEventDataSchema.Type;
-export type WorkflowEventData = typeof GenericEventDataSchema.Type;

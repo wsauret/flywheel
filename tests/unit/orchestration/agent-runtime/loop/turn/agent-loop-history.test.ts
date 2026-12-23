@@ -299,7 +299,7 @@ describe("provider cap save point", () => {
       seed: { kind: "fresh" }, onEvent: () => {},
       requestAudit: {
         recordRequest: () => ({ requestId: "request-1", turn: 1 }),
-        recordResponse: () => { order.push("audit") }, recordUsage: () => {},
+        recordResponse: () => { order.push("audit") },
         recordStreamStarted: () => {}, recordStreamEvent: () => {}, recordStreamCompleted: () => {},
       },
       flushCanonicalMessages: async () => { order.push("flush") },
@@ -360,7 +360,6 @@ describe("provider cap save point", () => {
           requestAudit: {
             recordRequest: ({ requestId, turn }) => ({ requestId, turn }),
             recordResponse: () => {},
-            recordUsage: () => {},
             recordStreamStarted: () => {},
             recordStreamEvent: () => {},
             recordStreamCompleted: () => {},

@@ -5,9 +5,9 @@ import { LEVEL_KEY, SESSION_KEY, pushedOver, sessionOf, type HistoryEntryState }
 import type { WorkflowReading } from "./inspection.js"
 import type { SessionSummary } from "../../client/session/view-state.js"
 
-export type WorkflowAgentViewTarget =
-  | ({ readonly kind: "agent"; readonly historySessionId?: string } & WorkflowAgentTarget)
-  | { readonly kind: "followUp" }
+export interface WorkflowAgentViewTarget extends WorkflowAgentTarget {
+  readonly historySessionId?: string
+}
 
 export type WorkflowPlace =
   | { readonly kind: "card"; readonly workflowId: string; readonly chatSessionId: string }
@@ -36,15 +36,11 @@ export function createWorkflowAgentAdoption(
     const member = row?.workflowMembership
     const current = reading()
     if (!member || !current.detail || current.view?.attemptsStatus !== "loaded" || row?.id === undefined) return
-    if (member.kind === "historical-follow-up") {
-      navigation.adoptAgent(member.workflowId, current.detail.launchedFrom.parentSessionId, { kind: "followUp" })
-      return
-    }
     const attempt = current.view.attempts.find(candidate => candidate.id === member.attemptId)
     const nodeId = attempt?.agentNodeId ?? current.view.tree.nodes.find(node => node.kind === "agent" && node.currentAttemptId === member.attemptId)?.id
     if (!nodeId) return
     navigation.adoptAgent(member.workflowId, current.detail.launchedFrom.parentSessionId, {
-      kind: "agent", agentNodeId: nodeId, follow: false, historySessionId: row.id,
+      agentNodeId: nodeId, follow: false, historySessionId: row.id,
     })
   })
 }
@@ -56,10 +52,9 @@ function placeOf(state: unknown): WorkflowPlace | undefined {
   if (value.kind !== "agent" || !("target" in value) || !(value.target instanceof Object)) return undefined
   const target = value.target
   const origin = "origin" in value && value.origin === "chat" ? "chat" : "card"
-  if ("kind" in target && target.kind === "followUp") return { kind: "agent", workflowId: value.workflowId, chatSessionId: value.chatSessionId, origin, target: { kind: "followUp" } }
   if (!("agentNodeId" in target) || typeof target.agentNodeId !== "string") return undefined
   return { kind: "agent", workflowId: value.workflowId, chatSessionId: value.chatSessionId, origin, target: {
-    kind: "agent", agentNodeId: target.agentNodeId, follow: "follow" in target && target.follow === true,
+    agentNodeId: target.agentNodeId, follow: "follow" in target && target.follow === true,
     ...("historySessionId" in target && typeof target.historySessionId === "string" ? { historySessionId: target.historySessionId } : {}),
   } }
 }
@@ -107,21 +102,19 @@ export function createWorkflowNavigation(options: {
     const reading = options.reading()
     return reading.view?.attemptsStatus === "loaded" ? workflowAgentModel(reading.view, target, workflowCut(reading), reading.live) : undefined
   }
-  const model = createMemo(() => { const current = place(); return current?.kind === "agent" && current.target.kind === "agent" ? modelOf(current.target) : undefined })
+  const model = createMemo(() => { const current = place(); return current?.kind === "agent" ? modelOf(current.target) : undefined })
   /** The session that `current` shows; `agent` resolves its agent's model. */
   function shownSession(current: WorkflowPlace, agent: (target: WorkflowAgentTarget) => { readonly sessionId?: string } | undefined): string | undefined {
     if (current.kind === "card") return current.chatSessionId
-    const view = options.reading().view
-    if (current.target.kind === "followUp") return view?.attemptsStatus === "loaded" ? view.followUpSessionId : undefined
     return current.target.historySessionId ?? agent(current.target)?.sessionId
   }
   const sessionId = createMemo(() => { const current = place(); return current?.kind === "agent" ? shownSession(current, model) : undefined })
-  const modelAt = (next: WorkflowPlace) => next.kind === "agent" && next.target.kind === "agent" ? modelOf(next.target) : undefined
+  const modelAt = (next: WorkflowPlace) => next.kind === "agent" ? modelOf(next.target) : undefined
   /** A following agent whose item moved on is at the item's current agent,
    *  which `shown`, the model of its target, names. */
   function followed(next: WorkflowPlace, shown: { readonly agentNodeId: string } | undefined): WorkflowPlace {
-    if (!shown || next.kind !== "agent" || next.target.kind !== "agent" || !next.target.follow || next.target.historySessionId || shown.agentNodeId === next.target.agentNodeId) return next
-    return { ...next, target: { kind: "agent", agentNodeId: shown.agentNodeId, follow: true } }
+    if (!shown || next.kind !== "agent" || !next.target.follow || next.target.historySessionId || shown.agentNodeId === next.target.agentNodeId) return next
+    return { ...next, target: { agentNodeId: shown.agentNodeId, follow: true } }
   }
   /** Moves to `next` in the one order every transition keeps: the entry,
    *  then the place, then the selection, so a host that follows the
@@ -213,12 +206,12 @@ export function createWorkflowNavigation(options: {
       if (current?.kind !== "agent" || reading.view?.attemptsStatus !== "loaded") return false
       const next = workflowAgentMove(reading.view, model(), direction, workflowCut(reading), reading.live)
       if (!next) return false
-      transition({ kind: "open", place: { ...current, target: { kind: "agent", ...next } }, history: "replace" })
+      transition({ kind: "open", place: { ...current, target: next }, history: "replace" })
       return true
     },
     history(session: string | undefined) {
       const current = place()
-      if (current?.kind !== "agent" || current.target.kind !== "agent") return
+      if (current?.kind !== "agent") return
       transition({ kind: "open", place: { ...current, target: { ...current.target, follow: false, historySessionId: session } }, history: "replace" })
     },
     back() {

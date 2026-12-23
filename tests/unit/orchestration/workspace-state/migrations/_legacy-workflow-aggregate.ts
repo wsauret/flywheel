@@ -174,9 +174,6 @@ const RecordedNodeSchema = Schema.Struct({
 })
 type RecordedNode = typeof RecordedNodeSchema.Type
 
-const RecordedChangeSchema = Schema.Struct({ kind: Schema.String, node: Schema.optional(RecordedNodeSchema) })
-type RecordedChange = typeof RecordedChangeSchema.Type
-
 /** The members of a historical control fact that name graph positions. The
  *  fixture decodes them with its own schema rather than the current decoder,
  *  and ignores every other member the fact records. */
@@ -185,25 +182,20 @@ const RecordedControlPayload = Schema.fromJsonString(Schema.Struct({
     graph: Schema.Struct({ nodes: Schema.Array(RecordedNodeSchema) }),
     attempts: Schema.Array(Schema.Struct({ definitionId: Schema.String })),
   })),
-  changes: Schema.optional(Schema.Array(RecordedChangeSchema)),
   event: Schema.optional(Schema.Struct({
     type: Schema.String,
     correctiveDefinitionId: Schema.optional(Schema.NullOr(Schema.String)),
-    proposal: Schema.optional(Schema.Struct({ changes: Schema.Array(RecordedChangeSchema) })),
   })),
 }))
 
 /** Every id the recorded control facts of one aggregate use to name a graph
- *  position: the initialized graph, its follow-up chains and attempts, the
- *  corrective continuation of a block, and the node a reassessment adds. */
+ *  position: the initialized graph, its follow-up chains and attempts, and the
+ *  corrective continuation of a block. */
 export function recordedPositionIds(dbFile: string, sessionId: string): string[] {
   const ids: string[] = []
-  const addNode = (node: RecordedNode | undefined): void => {
-    if (node?.definitionId !== undefined) ids.push(node.definitionId)
-    for (let followUp = node?.then ?? null; followUp !== null; followUp = followUp.then) ids.push(followUp.step)
-  }
-  const addChanges = (changes: readonly RecordedChange[] = []): void => {
-    for (const change of changes) if (change.kind === "add_node") addNode(change.node)
+  const addNode = (node: RecordedNode): void => {
+    if (node.definitionId !== undefined) ids.push(node.definitionId)
+    for (let followUp = node.then ?? null; followUp !== null; followUp = followUp.then) ids.push(followUp.step)
   }
   for (const row of readRows(dbFile)) {
     if (row.aggregateId !== workflowAggregateId(sessionId)) continue
@@ -212,11 +204,7 @@ export function recordedPositionIds(dbFile: string, sessionId: string): string[]
       for (const node of payload.control.graph.nodes) addNode(node)
       for (const { definitionId } of payload.control.attempts) ids.push(definitionId)
     }
-    if (row.type === "workflow.reassessed") addChanges(payload.changes)
-    if (row.type === "workflow.control.committed" && payload.event) {
-      if (typeof payload.event.correctiveDefinitionId === "string") ids.push(payload.event.correctiveDefinitionId)
-      addChanges(payload.event.proposal?.changes)
-    }
+    if (row.type === "workflow.control.committed" && typeof payload.event?.correctiveDefinitionId === "string") ids.push(payload.event.correctiveDefinitionId)
   }
   return [...new Set(ids)].sort()
 }

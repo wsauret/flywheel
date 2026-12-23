@@ -1,6 +1,4 @@
 import { describe, expect, it } from "bun:test"
-import { Schema } from "effect"
-import { WorkflowProposalEventV4Schema } from "../../../../src/workflows/control-facts/historical-codecs.js"
 import { replayWorkflowControl } from "../../../../src/workflows/vm/recovery/fact-fold.js"
 import { parseWorkflowSessionFact } from "../../../../src/workflows/vm/facts/session-facts.js"
 import { replayDecodedWorkflow, transitionDecodedWorkflow } from "../../../../src/workflows/vm/control/transition.js"
@@ -95,17 +93,6 @@ describe("workflow VM host historical follow-up", () => {
       expect(earlier.some((fact) => fact.type === "attempt.succeeded" && fact.version === 1)).toBe(true)
       expect(replayWorkflowControl(earlier)).toEqual(replayWorkflowControl(store.events))
     }
-  })
-
-  // A version 4 commit stays readable by v0.0.12 only while the union it
-  // encodes is the one v0.0.12 declares. The pin is the sha256 of the JSON
-  // Schema document of v0.0.12's `WorkflowProposalEventSchema`, made with
-  // this repository's Effect from `git archive v0.0.12 src`. An Effect
-  // upgrade can change the document: regenerate the pin from that source
-  // then, never from this tree.
-  it("keeps the version 4 event union identical to the one v0.0.12 reads", () => {
-    const document = JSON.stringify(Schema.toJsonSchemaDocument(WorkflowProposalEventV4Schema))
-    expect(new Bun.CryptoHasher("sha256").update(document).digest("hex")).toBe("039ec9fb3bd44aefeefa76111316531e0a764b49494d8c366b5e37f92e0b66d3")
   })
 
   it.each(["follow_up", "paused"] as const)("refuses to run pending %s input and leaves it intact, and replays its recorded transfer to the parent chat", async (status) => {

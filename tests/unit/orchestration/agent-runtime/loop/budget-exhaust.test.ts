@@ -11,6 +11,7 @@ import { runBudgetExhaustionTurn } from "../../../../../src/orchestration/agent-
 import { lowerToolHistoryById } from "../../../../../src/orchestration/agent-runtime/llm/history/tool-history-projection.js";
 import { resolveModelInteractionProfile } from "../../../../../src/orchestration/agent-runtime/request/prompt/model-interaction-profile.js";
 import { FUNCTION_TOOL_PRESENTATION, type ModelClient, type ProviderStreamEvent, type ServingAttempt, type StreamOptions } from "../../../../../src/orchestration/agent-runtime/llm/types.js";
+import { auditToolDefinition } from "../../../../../src/orchestration/agent-runtime/request/request-tool-surface.js";
 import type { ContentBlock, ConversationMessage } from "../../../../../src/infra/providers/llm/conversation/conversation-message.js";
 import type { RuntimeTool } from "../../../../../src/orchestration/agent-runtime/tools/types.js";
 import { makeContext } from "../tools/_fixtures.js";
@@ -151,7 +152,7 @@ describe("budget exhaust turn under failover", () => {
         audited.push({ systemPrompt: input.systemPrompt, interactionProfileId: input.interactionProfileId, tools: input.tools.map(({ name }) => name), omittedTools: input.omittedTools, attemptStaticTokens: input.attemptStaticTokens, messageCount: input.messageCount, estimatedContextTokens: input.estimatedContextTokens, toolHistoryProjection: input.toolHistoryProjection });
         return { requestId: "capped-request", turn: input.turn };
       },
-      recordResponse() {}, recordUsage() {}, recordStreamStarted() {}, recordStreamEvent() {}, recordStreamCompleted() {},
+      recordResponse() {}, recordStreamStarted() {}, recordStreamEvent() {}, recordStreamCompleted() {},
     };
     const interactionProfile = resolveModelInteractionProfile("gpt-6-luna", "openai");
 
@@ -166,7 +167,7 @@ describe("budget exhaust turn under failover", () => {
         appendEntries: async () => {}, materializeCandidatePolicy: () => {},
         prepareOutgoing: () => {
           const tools = [{ name: "bash", description: "canonical bash", input_schema: { type: "object", properties: { command: { type: "string" } }, required: ["command"] } }];
-          const preparedAttempt = { systemPrompt: stableSystemPrompt("sys"), tools, auditTools: tools.map(tool => ({ ...tool, registrationId: tool.name, executableId: tool.name })), attemptStaticTokens: Math.ceil(("sys".length + JSON.stringify(tools).length) / 4), interactionProfileId: interactionProfile.id, omittedTools: [] };
+          const preparedAttempt = { systemPrompt: stableSystemPrompt("sys"), tools, auditTools: tools.map(tool => auditToolDefinition(tool, tool.name, FUNCTION_TOOL_PRESENTATION)), attemptStaticTokens: Math.ceil(("sys".length + JSON.stringify(tools).length) / 4), interactionProfileId: interactionProfile.id, omittedTools: [] };
           const outgoingMessages = lowerToolHistoryById(messages, ["old-tool"]);
           return {
             messages: outgoingMessages,
@@ -218,7 +219,7 @@ describe("budget exhaust turn under failover", () => {
     const requestAudit: ProviderRequestAuditWriter = {
       recordRequest: async (input) => ({ requestId: "strict", turn: input.turn }),
       recordResponse: async () => { throw new Error("strict append failed"); },
-      recordUsage() {}, recordStreamStarted() {}, recordStreamEvent() {}, recordStreamCompleted() {},
+      recordStreamStarted() {}, recordStreamEvent() {}, recordStreamCompleted() {},
     };
 
     const client = strictSettlementClient(() => { prepares += 1; });
@@ -288,7 +289,7 @@ describe("budget exhaust turn under failover", () => {
             messages: [...messages],
             prepared: {
               systemPrompt: stableSystemPrompt("sys"), tools: selected.map(({ name, description, inputSchema }) => ({ name, description, input_schema: inputSchema })),
-              auditTools: selected.map(({ name, description, inputSchema }) => ({ name, description, input_schema: inputSchema, registrationId: name, executableId: name })),
+              auditTools: selected.map(({ name, description, inputSchema }) => auditToolDefinition({ name, description, input_schema: inputSchema }, name, FUNCTION_TOOL_PRESENTATION)),
               attemptStaticTokens: selected.length,
               interactionProfileId: interactionProfile.id, omittedTools: [], tokenCountingPolicyIdentity: tokenCountingPolicy(servingAttempt.model, servingAttempt.modelFamily).identity,
             },
@@ -355,7 +356,7 @@ describe("budget exhaust turn under failover", () => {
           return {
             messages: [...messages],
             prepared: {
-              systemPrompt: stableSystemPrompt("sys"), tools: definitions, auditTools: definitions.map((definition) => ({ ...definition, registrationId: definition.name, executableId: definition.name })),
+              systemPrompt: stableSystemPrompt("sys"), tools: definitions, auditTools: definitions.map((definition) => auditToolDefinition(definition, definition.name, FUNCTION_TOOL_PRESENTATION)),
               attemptStaticTokens: 1, interactionProfileId: interactionProfile.id, omittedTools: [],
             },
             toolHistoryProjection: undefined, messageCount: messages.length, estimatedContextTokens: 1,
@@ -522,7 +523,7 @@ describe("budget exhaust turn under failover", () => {
           return {
             messages: [],
             prepared: {
-              systemPrompt: stableSystemPrompt("sys"), tools: definitions, auditTools: definitions.map((definition) => ({ ...definition, registrationId: definition.name, executableId: definition.name })),
+              systemPrompt: stableSystemPrompt("sys"), tools: definitions, auditTools: definitions.map((definition) => auditToolDefinition(definition, definition.name, FUNCTION_TOOL_PRESENTATION)),
               attemptStaticTokens: 1, interactionProfileId: interactionProfile.id, omittedTools: [],
             },
             toolHistoryProjection: undefined, messageCount: 0, estimatedContextTokens: 1,

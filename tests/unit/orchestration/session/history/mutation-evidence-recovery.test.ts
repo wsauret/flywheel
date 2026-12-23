@@ -11,7 +11,6 @@ import { Database } from "bun:sqlite"
 import { createMutationEvidenceRecovery } from "../../../../../src/orchestration/session/history/mutation-evidence-recovery.js"
 import { parseStoredSessionRuntimeFact } from "../../../../../src/infra/substrate/runtime-facts/runtime-fact-parser.js"
 import { parseConversationTreeFact } from "../../../../../src/orchestration/session/conversation/conversation-facts.js"
-import { parseFileMutationFact } from "../../../../../src/orchestration/session/file-mutations/file-mutation-facts.js"
 import { resolveRetainedPatch } from "../../../../../src/orchestration/session/metadata/catalog/session-change-sources.js"
 import { row, timestamp } from "../_session-change-fixtures.js"
 import { encodeProjectStateResponse } from "../../../../../src/orchestration/app-service/project-state/project-state-protocol.js"
@@ -36,11 +35,6 @@ function fixture() {
 }
 
 const mutation = buildMutationDiff([{ path: "/root/a", before: { kind: "text", text: "old\n" }, after: { kind: "text", text: "new\n" } }])
-const endpoint = (text: string) => ({ bytes: Buffer.byteLength(text), sha256: new Bun.CryptoHasher("sha256").update(text).digest("hex"), preview: text })
-const changed = {
-  mutationId: "m", path: "/root/a", displayPath: "a", changeKind: "modified",
-  before: endpoint("old\n"), after: endpoint("new\n"), toolUseId: "tool",
-}
 function value(fact: StoredFact | CorruptEventRowError): StoredFact {
   if (fact instanceof Error) throw fact
   expect(encodeProjectStateResponse({ id: 1, result: { kind: "fact-slice", facts: [fact], contentRows: [], encodedBytes: 0 } }).byteLength).toBeLessThan(65_536)
@@ -48,29 +42,6 @@ function value(fact: StoredFact | CorruptEventRowError): StoredFact {
 }
 
 describe("state-local mutation evidence recovery", () => {
-  test("joins historical Undo endpoints once per selected recovery batch", async () => {
-    const { store } = fixture()
-    for (let index = 0; index < 8; index++) {
-      const mutationId = `undo-${index}`
-      store.append(row(index * 2 + 1, "file.changed", { ...changed, mutationId }, 2))
-      store.append(row(index * 2 + 2, "file.artifact.recorded", {
-        mutationId, artifactId: `artifact-${index}`, ownerKind: "runtime", ownerId: mutationId,
-        artifactKind: "mutation_diff", path: "/root/a", mutation,
-      }, 3))
-    }
-    const raw = asAsyncEventReadSurface(store)
-    let endpointReads = 0
-    const reader = createMutationEvidenceRecovery({
-      ...raw, async readSlice(query, tolerant) {
-        if (query.types?.includes("file.changed")) endpointReads++
-        return raw.readSlice(query, tolerant)
-      },
-    }, asAsyncEventWriter(store)).reader
-    const selected = await reader.readSlice({ sessionId: "s", types: ["file.artifact.recorded"] })
-    expect(selected.facts).toHaveLength(8)
-    expect(selected.facts.every(fact => !(fact instanceof Error) && fact.version === 4)).toBe(true)
-    expect(endpointReads).toBe(1)
-  })
   test("local composition shares the canonical channel view while retaining the raw connection and service identity", async () => {
     const channel = await stateChannelFixture()
     const original = channel.store.append(row(1, "tool.result.recorded", { toolUseId: "t", outcome: "ok", details: { mutation } }))
@@ -175,20 +146,6 @@ describe("state-local mutation evidence recovery", () => {
     expect(page.files[0]).toMatchObject({ kind: "display", file: { omittedLines: 12 } })
     expect(page.files[1]).toEqual({ kind: "omitted", path: "secret", displayPath: "secret", reason: "sensitive" })
     expect(page.files[1]).not.toHaveProperty("file")
-  })
-
-  test("converts Undo artifacts using the matching file.changed endpoints, not fabricated endpoints", async () => {
-    const { store, recovery, reader } = fixture()
-    store.append(row(1, "file.changed", changed, 2))
-    const old = store.append(row(2, "file.artifact.recorded", { mutationId: "m", artifactId: "artifact", ownerKind: "runtime", ownerId: "undo", artifactKind: "mutation_diff", path: "/root/a", mutation }, 3))
-    const next = value(await recovery.normalizeFact(old))
-    expect(next.version).toBe(4)
-    const parsed = parseFileMutationFact({ type: next.type, version: next.version, actor: next.actor, payload: next.payload })
-    if (parsed.type !== "file.artifact.recorded" || parsed.version !== 4) throw new Error("missing artifact")
-    expect(parsed.payload.evidence).toMatchObject({ mutationId: "m", path: "/root/a", before: { bytes: 4, sha256: changed.before.sha256 }, after: { bytes: 4, sha256: changed.after.sha256 } })
-    if (parsed.payload.evidence.patch.kind !== "retained") throw new Error("missing patch")
-    expect(await resolveRetainedPatch(reader, "s", { kind: "evidence", evidence: parsed.payload.evidence })).toEqual({ kind: "patch", unifiedDiff: mutation.files[0]!.unifiedDiff })
-    expect(store.read({ types: ["file.artifact.recorded"] })[0]).toEqual(old)
   })
 
   test("normalizes historical review notices in conversation entries without changing provider text or entry identity", async () => {

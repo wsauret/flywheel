@@ -210,7 +210,7 @@ function createReminders(serving: { readonly modelId: string; readonly contextWi
     let previousModel: Extract<RuntimeReminder, { kind: "model" }> | undefined;
     let previousDate: string | undefined;
     for (const message of messages) {
-      const reminder = reminderIn(message, previousCwd);
+      const reminder = reminderIn(message);
       if (reminder?.kind === "environment") {
         previousCwd = reminder.workingDirectory;
         previousGit = reminder.isGitRepo;
@@ -244,9 +244,7 @@ function createReminders(serving: { readonly modelId: string; readonly contextWi
         if (changes.length > 0) append([ENVIRONMENT_CHANGE_HEADER, ...changes].join("\n"), true);
       }
     }
-    // A reminder in an earlier wording states no window, so it compares by model ID alone and an unchanged model is
-    // not stated again.
-    const stated = previousModel?.modelId === serving.modelId && (previousModel.contextWindow ?? serving.contextWindow) === serving.contextWindow;
+    const stated = previousModel?.modelId === serving.modelId && previousModel.contextWindow === serving.contextWindow;
     if (!stated) append(model, previousModel !== undefined, framing);
     return [...appends, ...dateNotice];
   };

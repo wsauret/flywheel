@@ -68,7 +68,7 @@ function createWorkflowClient(host: TuiModuleClientHost): TuiModuleClient {
   const cards = createWorkflowCards({
     views: host.domains.workflow_view, live: host.domains.workflow_live, details: host.domains.workflow_detail, roles: host,
     client: host.client, report: (refusal) => host.showToast({ message: refusal.reason, variant: refusal.variant }),
-    openAgent: (id, target) => openAgent(id, { kind: "agent", ...target }),
+    openAgent: (id, target) => openAgent(id, target),
     configure, models,
   })
   const provide = (children: () => JSX.Element) => <WorkflowCardsProvider value={cards}>{children()}</WorkflowCardsProvider>
@@ -83,7 +83,7 @@ function createWorkflowClient(host: TuiModuleClientHost): TuiModuleClient {
       roleView={host.roleView} ensureRoleViews={host.ensureRoleViews} models={models}
       onOpenModels={(agentNodeId) => agentNodeId === undefined ? openModels(workflowId) : configure(workflowId, agentNodeId)}
       input={input} active={() => handle()?.isActive() ?? false} onClose={() => handle()?.close()} showToast={host.showToast} confirmCancel={host.confirmCancel}
-      onOpenAgent={(target) => openAgent(workflowId, { kind: "agent", ...target }, opened)} onOpenFollowUp={() => openAgent(workflowId, { kind: "followUp" }, opened)} />,
+      onOpenAgent={(target) => openAgent(workflowId, target, opened)} />,
     { onKey: input.onKey, route: { kind: "module", moduleId: "workflows", route: { workflowId } } })
     setHandle(opened)
     return opened
@@ -94,7 +94,7 @@ function createWorkflowClient(host: TuiModuleClientHost): TuiModuleClient {
     const back = () => { handle()?.close() }
     const input = createChildSessionViewerInput({ ...host.composer, onClose: back, dispatchCommand: host.dispatchCommand,
       report: (message) => host.showToast({ message, variant: "warning" }) })
-    let route: typeof Route.Type = { workflowId, ...(target.kind === "agent" ? { agentNodeId: target.agentNodeId, follow: target.follow ?? false, ...(target.historySessionId ? { historySessionId: target.historySessionId } : {}) } : {}) }
+    let route: typeof Route.Type = { workflowId, agentNodeId: target.agentNodeId, follow: target.follow ?? false, ...(target.historySessionId ? { historySessionId: target.historySessionId } : {}) }
     const navigate = viewerLinkNavigator({ surface: () => surface, client: host.client, openChild: host.openChild, navigateUri: host.navigateUri, showToast: host.showToast })
     const opened = host.viewerLayer.push(() => {
       const body = host.viewer(workflowId)
@@ -111,7 +111,7 @@ function createWorkflowClient(host: TuiModuleClientHost): TuiModuleClient {
     if (!view) { host.showToast({ message: "This workflow no longer exists", variant: "error" }); return }
     await host.navigateSession(view.launchedFrom.parentSessionId)
     const card = openCard(workflowId)
-    if (agentNodeId !== undefined) openAgent(workflowId, { kind: "agent", agentNodeId, ...(follow === undefined ? {} : { follow }), ...(historySessionId ? { historySessionId } : {}) }, card)
+    if (agentNodeId !== undefined) openAgent(workflowId, { agentNodeId, ...(follow === undefined ? {} : { follow }), ...(historySessionId ? { historySessionId } : {}) }, card)
   }
   return {
     provide,
@@ -134,10 +134,9 @@ function createWorkflowClient(host: TuiModuleClientHost): TuiModuleClient {
       const membership = detail.row.workflowMembership
       const { view } = await host.client.query({ type: "workflowViewSnapshot", workflowId: membership.workflowId })
       if (view?.attemptsStatus !== "loaded") return true
-      if (membership.kind === "historical-follow-up") { openAgent(membership.workflowId, { kind: "followUp" }); return true }
       const attempt = view.attempts.find((candidate) => candidate.id === membership.attemptId)
       const node = view.tree.nodes.find((candidate) => candidate.kind === "agent" && (candidate.id === attempt?.agentNodeId || candidate.currentAttemptId === attempt?.id))
-      if (node) openAgent(membership.workflowId, { kind: "agent", agentNodeId: node.id, follow: false, historySessionId: session.id })
+      if (node) openAgent(membership.workflowId, { agentNodeId: node.id, follow: false, historySessionId: session.id })
       else host.showToast({ message: "This agent is no longer in the workflow.", variant: "error" })
       return true
     },

@@ -57,11 +57,10 @@ describe("authored session settings", () => {
     expect(sessionMetadataStateOf(await createSessionMetadataProjection(asAsyncEventReadSurface(store)).replay(), "authored").sessions.authored?.roleAssignments).toEqual(roles)
   })
 
-  it.each([1, 2])("converts flat version %s entries into saved overrides, including a tier setting", async (version) => {
+  it("converts flat version 2 entries into saved overrides, including a tier setting", async () => {
     const store = openStore()
     created(store, "history")
-    const roles = version === 1 ? { chat: { model: "mid", effort: "low", provider: "old" } } : { chat: { model: "mid", effort: "low" } }
-    append(store, "history", "session.roles.snapshotted", { roles, lastUpdated: T2 }, version)
+    append(store, "history", "session.roles.snapshotted", { roles: { chat: { model: "mid", effort: "low" } }, lastUpdated: T2 }, 2)
     const projection = createSessionMetadataProjection(asAsyncEventReadSurface(store))
     expect(sessionMetadataStateOf(await projection.replay(), "history").sessions.history?.roleAssignments).toEqual({ defaults: {}, overrides: { chat: { model: "mid", effort: "low" } } })
     expect(store.countByAggregate("session:history")).toBe(2)
@@ -95,7 +94,7 @@ describe("authored session settings", () => {
   })
 
   it("keeps old provider-bearing fact bytes readable but removes provider hints at recovery", async () => {
-    const legacy = { type: "session.roles.updated", version: 1, actor: "flywheel", payload: { roleId: "chat", assignment: { ...chat, provider: "openai" }, lastUpdated: T2 } } as const
+    const legacy = { type: "session.roles.updated", version: 2, actor: "flywheel", payload: { roleId: "chat", assignment: { ...chat, provider: "openai" }, lastUpdated: T2 } } as const
     expect(parseSessionMetadataFact(legacy)).toEqual(legacy)
     const store = openStore()
     created(store, "legacy")

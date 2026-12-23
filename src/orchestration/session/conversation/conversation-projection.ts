@@ -129,11 +129,9 @@ export function* branchVisibleTranscriptWork(
 
 // Historical stores also hold "chat.entry.provisional" and
 // "chat.provisionals.discarded", written when an unfinished turn was recorded
-// fragment by fragment, and "chat.follow_up_turn.completed", written at the
-// end of a user turn that followed a finished workflow. Their absence here is
-// the whole compatibility story: the fold selects by type, so an unlisted type
-// is never read and an old conversation opens as the committed turns it
-// always was.
+// fragment by fragment. Their absence here is the whole compatibility story:
+// the fold selects by type, so an unlisted type is never read and an old
+// conversation opens as the committed turns it always was.
 export const CHAT_TOPOLOGY_FACT_TYPES = ["chat.tree.created", "chat.entries.appended", "chat.reasoning.reported", "chat.reasoning_effort.recorded", "chat.execution_directory.moved", "chat.entries.corrected"] as const
 // Only the full tree needs to hydrate private content. It cannot change an entry link.
 const CHAT_TREE_FACT_TYPES = [...CHAT_TOPOLOGY_FACT_TYPES, "chat.tool_state.changed"] as const
@@ -152,7 +150,7 @@ export function createConversationTreeProjection(
 
 /** The saved fold's format. Change it with any change to the fold or to a
  *  collection it saves: a build of another version folds the history again. */
-const CONVERSATION_TREE_PAGES_VERSION = 2
+const CONVERSATION_TREE_PAGES_VERSION = 3
 
 /** The scalars of a saved fold. Its indexes live in named page collections. */
 interface ConversationTreeFrontier {
@@ -334,10 +332,6 @@ function reduceConversationTreeEvent(
   switch (fact.type) {
     case "chat.entries.appended":
       return appendEntries(state, event, fact.payload.entries, sources)
-    // The decoded chat union still holds this historical type, but
-    // `CHAT_TREE_FACT_TYPES` never selects it.
-    case "chat.follow_up_turn.completed":
-      return state
     case "chat.reasoning.reported": {
       const counted: StringMap<ConversationEntry> = {}
       for (const { entryId, reasoningTokens } of fact.payload.counts) {

@@ -3,7 +3,7 @@ import { defineFact } from "../../../infra/substrate/facts/event-registry.js"
 import { ToolStateReferenceSchema, type ToolStateReference } from "../../../infra/substrate/session-content-schema.js"
 import { REASONING_EFFORTS } from "../../../infra/providers/llm/models/models.js"
 import { ChatExecutionDirectoryMovedFactSchema } from "../metadata/session-metadata-facts.js"
-import { ConversationEntrySchema, HistoricalConversationEntrySchema, HistoricalStoredConversationEntrySchema, StoredConversationEntryV3Schema, StoredConversationEntryV4Schema, StoredConversationEntryV5Schema, StoredConversationEntryV6Schema, StoredConversationEntryV7Schema, StoredConversationEntryV8Schema, StoredConversationEntryV9Schema, type StoredConversationEntry } from "./conversation-entry-schemas.js"
+import { ConversationEntrySchema, HistoricalConversationEntrySchema, HistoricalStoredConversationEntrySchema, StoredConversationEntryV3Schema, StoredConversationEntryV5Schema, StoredConversationEntryV6Schema, StoredConversationEntryV7Schema, StoredConversationEntryV8Schema, StoredConversationEntryV9Schema, type StoredConversationEntry } from "./conversation-entry-schemas.js"
 
 const DateTimeStringSchema = Schema.String.check(
   Schema.makeFilter((value) => !Number.isNaN(Date.parse(value)) || "Expected ISO datetime string"),
@@ -29,16 +29,6 @@ const ChatEntriesAppendedFactSchema = defineFact({
   }),
 })
 
-const ChatFollowUpTurnCompletedFactSchema = defineFact({
-  type: "chat.follow_up_turn.completed",
-  version: 1,
-  actor: Schema.Literal("flywheel"),
-  payload: Schema.Struct({
-    conversationId: Schema.NonEmptyString,
-    requestSequence: Schema.Int.check(Schema.isGreaterThanOrEqualTo(1)),
-  }),
-})
-
 // Version 2 added tool-content references. Both historical versions preserve
 // unmarked user-role messages without claiming that a human produced them.
 const ChatEntriesAppendedV2FactSchema = defineFact({
@@ -60,18 +50,6 @@ const ChatEntriesAppendedV3FactSchema = defineFact({
   payload: Schema.Struct({
     conversationId: Schema.NonEmptyString,
     entries: Schema.mutable(Schema.Array(StoredConversationEntryV3Schema)).check(Schema.isNonEmpty()),
-  }),
-})
-
-// Version 4 stored a message from another session with a session producer
-// that carried no envelope. Remove it after 2027-04-03, when no store holds it.
-const ChatEntriesAppendedV4FactSchema = defineFact({
-  type: "chat.entries.appended",
-  version: 4,
-  actor: Schema.Literal("flywheel"),
-  payload: Schema.Struct({
-    conversationId: Schema.NonEmptyString,
-    entries: Schema.mutable(Schema.Array(StoredConversationEntryV4Schema)).check(Schema.isNonEmpty()),
   }),
 })
 
@@ -243,13 +221,11 @@ export const ConversationTreeFactSchemas = [
   ChatEntriesAppendedFactSchema,
   ChatEntriesAppendedV2FactSchema,
   ChatEntriesAppendedV3FactSchema,
-  ChatEntriesAppendedV4FactSchema,
   ChatEntriesAppendedV5FactSchema,
   ChatEntriesAppendedV6FactSchema,
   ChatEntriesAppendedV7FactSchema,
   ChatEntriesAppendedV8FactSchema,
   ChatEntriesAppendedV9FactSchema,
-  ChatFollowUpTurnCompletedFactSchema,
   ChatReasoningReportedFactSchema,
   ChatReasoningEffortRecordedFactSchema,
   ChatExecutionDirectoryMovedFactSchema,
@@ -265,7 +241,7 @@ export type ConversationTreeFact = typeof ConversationTreeFactSchema.Type
 /** The fold sees only hydrated entries, regardless of the stored history version. */
 export type InlineConversationTreeFact = Exclude<ConversationTreeFact, { type: "chat.entries.appended" | "chat.entries.corrected" }> | {
   readonly type: "chat.entries.appended"
-  readonly version: 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9
+  readonly version: 1 | 2 | 3 | 5 | 6 | 7 | 8 | 9
   readonly actor: "flywheel"
   readonly payload: {
     readonly conversationId: string
@@ -434,26 +410,8 @@ export function salvageConversationTreeFact(value: ConversationTreeFactEnvelope)
   try {
     return { kind: "recovered", fact: parseConversationTreeFact(value) }
   } catch {
-    const knownExcess = salvageKnownExcessFact(value)
-    if (knownExcess) return { kind: "recovered", fact: knownExcess }
     const salvaged = salvageEntriesFact(value)
     return salvaged ?? { kind: "degraded", sources: salvageEntryIdentities(value) }
-  }
-}
-
-function salvageKnownExcessFact(value: ConversationTreeFactEnvelope): ConversationTreeFact | null {
-  if (value.type !== "chat.tree.created" || value.version !== 1 || value.actor !== "flywheel") return null
-  if (typeof value.payload !== "object" || value.payload === null) return null
-  if (!("conversationId" in value.payload) || !("createdAt" in value.payload)) return null
-  try {
-    return parseConversationTreeFact({
-      type: value.type,
-      version: value.version,
-      actor: value.actor,
-      payload: { conversationId: value.payload.conversationId, createdAt: value.payload.createdAt },
-    })
-  } catch {
-    return null
   }
 }
 

@@ -175,7 +175,7 @@ export async function budgetCaptureSurface(
       audits.push(input);
       return { requestId: `budget-${audits.length}`, turn: input.turn };
     },
-    recordResponse() {}, recordUsage() {}, recordStreamStarted() {}, recordStreamEvent() {}, recordStreamCompleted() {},
+    recordResponse() {}, recordStreamStarted() {}, recordStreamEvent() {}, recordStreamCompleted() {},
   };
   return {
     client: clients[0]!, surface, requests, admissions, gates, audits, requestAudit,

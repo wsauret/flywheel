@@ -347,7 +347,7 @@ describe("provider-request-audit reconstruction (historical-fold)", () => {
     store.close()
   })
 
-  test("an audit that a build before 2026-10-26 recorded over unlabeled hidden entries still verifies after the reader labels them", async () => {
+  test("an audit recorded over unlabeled hidden entries still verifies after the reader labels them", async () => {
     const sessionId = "recon-unlabeled"
     const conversationId = "conv-recon-unlabeled"
     const store = createSqliteEventStore(resolveEventStoreDbFile(tmpDir))
@@ -355,7 +355,7 @@ describe("provider-request-audit reconstruction (historical-fold)", () => {
     // The messages as that build stored and sent them: no entry carried framing.
     const sent = [
       { kind: "user", content: "Do the work." },
-      { kind: "user", origin: "system", content: "<system-reminder>\nYou are powered by the model named Opus 5.5. The exact model ID is claude-opus-5-5.\n</system-reminder>" },
+      { kind: "user", origin: "system", content: "<system-reminder>\nThe model that answers is Opus 5.5, with the model ID claude-opus-5-5.\n</system-reminder>" },
       { kind: "user", origin: "system", content: conversationTierEntry("# Scratchpad Directory\n\nUse the scratchpad.") },
       { kind: "user", origin: "system", content: ENGINE_INSTRUCTIONS },
       { kind: "user", origin: "system", content: DISPATCH_TEXT },

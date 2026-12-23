@@ -146,7 +146,6 @@ function recordingAudit() {
       return { requestId: `request-${requests.length}`, turn: input.turn };
     },
     recordResponse(_handle, input) { outcomes.push(input.outcome) },
-    recordUsage() {},
     recordStreamStarted() {},
     recordStreamEvent() {},
     recordStreamCompleted() {},

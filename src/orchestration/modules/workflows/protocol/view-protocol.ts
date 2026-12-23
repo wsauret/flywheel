@@ -63,11 +63,9 @@ export function createWorkflowViewProtocolProjection(deps: WorkflowViewProtocolP
 
 async function loadedView(reader: AsyncEventStateReadSurface, workflowId: string, queue: WorkflowView, records: Awaited<ReturnType<typeof readWorkflowRunRecords>>): Promise<FrontendWorkflowView> {
   const [members, starts] = await Promise.all([workflowMembershipReader(reader).list(workflowId), readAttemptStarts(reader, workflowId)])
-  const followUp = members.find(({ membership }) => membership.kind === "historical-follow-up")
   return {
     attempts: frontendAttempts(queue, records?.personas, members, starts),
     attemptsStatus: "loaded", state: queue.status, tree: queue.tree,
-    ...(followUp ? { followUp: true, followUpSessionId: followUp.sessionId } : {}),
     ...(records ? { name: records.name } : {}),
   }
 }

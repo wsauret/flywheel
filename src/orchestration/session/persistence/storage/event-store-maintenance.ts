@@ -32,7 +32,6 @@ export const RETIRED_FACT_TYPES = [
   // wrote, so nothing folds either family.
   "chat.entry.provisional",
   "chat.provisionals.discarded",
-  // Dead registration: nothing emits it and every renderer maps it to null.
   "agent.waiting_on_subagents.recorded",
   "session.stats.snapshotted",
   // One manifest of context transformers per provider request.
@@ -43,6 +42,13 @@ export const RETIRED_FACT_TYPES = [
   "improvement.vetted",
   "improvement.committed",
   "improvement.inspiration.recorded",
+  "chat.follow_up_turn.completed",
+  "child_run.ownership.recovered",
+  "file.mutation.recovery_warned",
+  "file.reviewed",
+  "session.execution_cwd.updated",
+  "workflow.step.started",
+  "workflow.worker_boundary.recorded",
 ] as const
 
 interface EventTypeMaintenanceSummary {

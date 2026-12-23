@@ -217,28 +217,6 @@ describe("explicit human input provenance", () => {
     expect(await reopenedMessages()).toContainEqual({ kind: "user", content: "stored steering", producer: converted });
   });
 
-  test("a stored version 4 session message without an envelope reads as a plain session message", async () => {
-    await controller.commitUserTurn("initial request");
-    const leaf = await controller.getLeafId();
-    await controller.dispose();
-    // The shape a build before 2026-10-03 wrote for a session message: a
-    // session producer with no envelope.
-    const producer = { kind: "session" as const, sessionId: "sender-session", conversationId: "sender-conversation", toolUseId: "tool-v4", hop: 1 };
-    ctx.store.append({
-      aggregateId: `conversation:${ctx.conversationId}`, type: "chat.entries.appended", version: 4, actor: "flywheel",
-      sessionId: ctx.sessionId, timestamp: Date.now(),
-      payload: { conversationId: ctx.conversationId, entries: [{ id: "msg:sender-session:tool-v4", parentId: leaf, timestamp: new Date().toISOString(), kind: "message", message: { kind: "user", content: "stored message", producer } }] },
-    });
-    controller = createConversationTreeWriterController({
-      conversationId: ctx.conversationId, sessionId: ctx.sessionId,
-      projectRoot: ctx.baseDir, store: asAsyncEventReadSurface(ctx.store), writer: asAsyncEventWriter(ctx.store),
-      projectionReader: asAsyncEventReadSurface(ctx.store),
-    });
-    await controller.commitUserTurn("resume");
-
-    expect(await reopenedMessages()).toContainEqual({ kind: "user", content: "stored message", producer });
-  });
-
   test("a stored version 5 session message and an assignment without a producer read as they were stored", async () => {
     await controller.commitUserTurn("initial request");
     const leaf = await controller.getLeafId();

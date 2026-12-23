@@ -166,30 +166,6 @@ const SubagentCompletedSchema = defineFact({
   }),
 })
 
-const SubagentCompletedV2Schema = defineFact({
-  type: "subagent.completed",
-  version: 2,
-  actor: Schema.Literal("flywheel"),
-  payload: Schema.Struct({
-    childRunId: Schema.String,
-    status: Schema.Union([Schema.Literal("completed"), Schema.Literal("failed"), Schema.Literal("cancelled")]),
-    isError: Schema.Boolean,
-    durationMs: NonNegativeNumber,
-    totalTokens: Schema.optionalKey(NonNegativeInt),
-    inputTokens: Schema.optionalKey(NonNegativeInt),
-    outputTokens: Schema.optionalKey(NonNegativeInt),
-    cacheReadInputTokens: Schema.optionalKey(NonNegativeInt),
-    cacheCreationInputTokens: Schema.optionalKey(NonNegativeInt),
-    reasoningTokens: Schema.optionalKey(NonNegativeInt),
-    totalCostUsd: Schema.optionalKey(NonNegativeNumber),
-    toolUses: Schema.optionalKey(NonNegativeInt),
-    result: Schema.String,
-    resultBytes: NonNegativeInt,
-    resultSha256: Schema.String,
-    resultPreview: Schema.String,
-  }),
-})
-
 const SubagentCompletedV3Schema = defineFact({
   type: "subagent.completed",
   version: 3,
@@ -354,20 +330,13 @@ const SubagentCanceledSchema = defineFact({
   }),
 })
 
-const ChildRunOwnershipRecoveredSchema = defineFact({
-  type: "child_run.ownership.recovered", version: 1, actor: Schema.Literal("flywheel"),
-  payload: Schema.Struct({ childRunId: Schema.NonEmptyString, parentSessionId: Schema.NonEmptyString, parentConversationId: Schema.NonEmptyString }),
-})
-
 export const SubagentRunFactSchemas = [
-  ChildRunOwnershipRecoveredSchema,
   ChildRunCreatedV1Schema,
   ChildRunCreatedV2Schema,
   ChildRunCreatedV3Schema,
   ChildRunCreatedV4Schema,
   SubagentPromptedSchema,
   SubagentCompletedSchema,
-  SubagentCompletedV2Schema,
   SubagentCompletedV3Schema,
   SubagentCompletedV4Schema,
   SubagentCompletedV5Schema,

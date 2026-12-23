@@ -60,13 +60,11 @@ const FrontendAttemptSchema = Schema.Struct({
   startedAt: Schema.optionalKey(Schema.Number), completedAt: Schema.optionalKey(Schema.Number), toolUses: Schema.optionalKey(Count),
   sessionId: Schema.optionalKey(Id),
   conversationId: Schema.optionalKey(Id),
-  history: Schema.Array(Schema.Struct({ sessionId: Id, conversationId: Id })),
 })
 const WorkflowViewSchema: Schema.Codec<FrontendWorkflowView> = Schema.Union([
   Schema.Struct({
     attempts: Schema.Array(FrontendAttemptSchema), attemptsStatus: Schema.Literal("loaded"),
-    state: Schema.optionalKey(state), tree: WorkflowTreeSchema, followUp: Schema.optionalKey(Schema.Literal(true)),
-    followUpSessionId: Schema.optionalKey(Id), name: Schema.optionalKey(Schema.String),
+    state: Schema.optionalKey(state), tree: WorkflowTreeSchema, name: Schema.optionalKey(Schema.String),
   }),
   Schema.Struct({ attempts: Schema.Tuple([]), attemptsStatus: Schema.Literal("unavailable") }),
 ])

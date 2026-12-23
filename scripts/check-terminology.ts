@@ -71,8 +71,6 @@ const HISTORY_PATHS: readonly string[] = [
   "/migrations/",
   // The view of a run that the step grammar recorded, read for history only.
   "src/workflows/vm/recovery/view-history-tree.ts",
-  // Recorded calls of the retired step tool.
-  "src/infra/substrate/output/tools/displays/step.ts",
 ];
 
 /** Line shapes that hold a stored spelling, which a release before the agent
@@ -84,7 +82,7 @@ const STORED_LINES: readonly RegExp[] = [
   /[Ss]tored (keys?|spellings?|literals?|types?|ids?|kinds?|text|payload key|migration id|notification text|`)/,
   // The name of the retired grammar.
   /step[- ]grammar/i,
-  // Frozen fact, event, and diagnostic types, such as `workflow.step.started`.
+  // Frozen fact, event, and diagnostic types, such as `step.status.changed`.
   /["'`](\w+\.)*step\.[\w.@]+["'`]/,
   // Stored kind tokens.
   /(kind|_tag|component)\s*(:|===|!==)\s*["']step["']|Literals?\(\[[^\]]*["']step["']|TaggedStruct\("step"|case "step"/,

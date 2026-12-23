@@ -24,8 +24,8 @@ function view(later = false): LoadedWorkflowView {
   return {
     attemptsStatus: "loaded", state: "running",
     attempts: [
-      { id: "draft-1", definitionId: "draft", briefId: "draft", name: "Draft", status: "completed", sessionId: "member-draft", history: [{ sessionId: "generation", conversationId: "old" }] },
-      ...(later ? [{ id: "review-1", definitionId: "review", briefId: "review", name: "Review", status: "running" as const, sessionId: "member-review", history: [] }] : []),
+      { id: "draft-1", definitionId: "draft", briefId: "draft", name: "Draft", status: "completed", sessionId: "member-draft" },
+      ...(later ? [{ id: "review-1", definitionId: "review", briefId: "review", name: "Review", status: "running" as const, sessionId: "member-review" }] : []),
     ],
     tree: { nodes: [
       { id: "draft-phase", kind: "phase", form: "list", phaseId: "draft", label: "Draft", parentId: null, disposition: "completed", list: { id: "items", expanded: true } },
@@ -48,7 +48,7 @@ function mount() {
 test("an inline agent open selects its actual member, Back returns to the launching chat and Forward restores the agent", () => {
   const mounted = mount()
   try {
-    mounted.navigation.openAgent("run", "chat", { kind: "agent", agentNodeId: "draft-node", follow: false }, "chat")
+    mounted.navigation.openAgent("run", "chat", { agentNodeId: "draft-node", follow: false }, "chat")
     assert.equal(mounted.selected(), "member-draft")
     assert.equal(mounted.history.count(), 2)
     mounted.history.port.back()
@@ -64,7 +64,7 @@ test("Back retraces a nested session through its agent and passive card to the l
   try {
     mounted.navigation.openCard("run", "chat")
     assert.equal(mounted.selected(), "chat")
-    mounted.navigation.openAgent("run", "chat", { kind: "agent", agentNodeId: "draft-node", follow: false }, "card")
+    mounted.navigation.openAgent("run", "chat", { agentNodeId: "draft-node", follow: false }, "card")
     assert.equal(mounted.selected(), "member-draft")
     mounted.history.port.pushState({ flywheelScreen: "chat", flywheelSession: "nested" })
     mounted.select("nested")
@@ -73,7 +73,7 @@ test("Back retraces a nested session through its agent and passive card to the l
     assert.equal(mounted.selected(), "member-draft")
     assert.deepEqual(mounted.navigation.place(), {
       kind: "agent", workflowId: "run", chatSessionId: "chat", origin: "card",
-      target: { kind: "agent", agentNodeId: "draft-node", follow: false },
+      target: { agentNodeId: "draft-node", follow: false },
     })
     mounted.history.forward()
     assert.equal(mounted.selected(), "nested")
@@ -87,19 +87,19 @@ test("Back retraces a nested session through its agent and passive card to the l
   } finally { mounted.dispose() }
 })
 
-test("follow advances the actual session once a successor starts, stays forward after a stale read, and imported history pins its own real session", () => {
+test("follow advances the actual session once a successor starts, stays forward after a stale read, and an earlier session pins itself", () => {
   const mounted = mount()
   try {
-    mounted.navigation.openAgent("run", "chat", { kind: "agent", agentNodeId: "draft-node", follow: true }, "chat")
+    mounted.navigation.openAgent("run", "chat", { agentNodeId: "draft-node", follow: true }, "chat")
     assert.equal(mounted.selected(), "member-draft")
     mounted.setReading({ detail: undefined, view: view(true), live: [] })
     assert.equal(mounted.selected(), "member-review")
     mounted.setReading({ detail: undefined, view: view(), live: [] })
     assert.equal(mounted.selected(), "member-review")
     mounted.setReading({ detail: undefined, view: view(true), live: [] })
-    mounted.navigation.openAgent("run", "chat", { kind: "agent", agentNodeId: "draft-node", follow: false }, "chat")
-    mounted.navigation.history("generation")
-    assert.equal(mounted.selected(), "generation")
+    mounted.navigation.openAgent("run", "chat", { agentNodeId: "review-node", follow: false }, "chat")
+    mounted.navigation.history("member-draft")
+    assert.equal(mounted.selected(), "member-draft")
     assert.equal(mounted.history.count(), 2, "history and agent movement replace the current place")
   } finally { mounted.dispose() }
 })
@@ -123,7 +123,7 @@ test("a question in the chat under its full-size card reveals the chat in a new 
 test("a following agent that the person left keeps the selection and the entry where they went", () => {
   const mounted = mount()
   try {
-    mounted.navigation.openAgent("run", "chat", { kind: "agent", agentNodeId: "draft-node", follow: true }, "chat")
+    mounted.navigation.openAgent("run", "chat", { agentNodeId: "draft-node", follow: true }, "chat")
     mounted.history.port.pushState({ flywheelScreen: "chat", flywheelSession: "elsewhere" })
     mounted.select("elsewhere")
     mounted.setReading({ detail: undefined, view: view(true), live: [] })
@@ -141,7 +141,7 @@ test("an agent view that waits for its workflow's view ends when the person star
   const mounted = mount()
   try {
     mounted.setReading({ detail: undefined, view: undefined, live: [] })
-    mounted.navigation.openAgent("run", "chat", { kind: "agent", agentNodeId: "draft-node", follow: true }, "chat")
+    mounted.navigation.openAgent("run", "chat", { agentNodeId: "draft-node", follow: true }, "chat")
     assert.equal(mounted.navigation.place()?.kind, "agent")
     mounted.select(undefined)
     assert.equal(mounted.navigation.place(), undefined)

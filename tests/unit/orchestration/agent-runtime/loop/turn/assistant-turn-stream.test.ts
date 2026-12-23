@@ -68,7 +68,7 @@ describe("streamAssistantTurn canonical shell identity", () => {
       },
     });
     const requestAudit: ProviderRequestAuditWriter = { recordRequest(input) { auditTools.push(input.tools); return { requestId: "request-1", turn: input.turn }; },
-      recordResponse() {}, recordUsage() {}, recordStreamStarted() {},
+      recordResponse() {}, recordStreamStarted() {},
       recordStreamEvent(_handle, event) { if (event.source === "normalized" && (event.kind === "tool_input_start" || event.kind === "tool_use")) normalizedNames.push(event.metadata.name); },
       recordStreamCompleted() {} };
     const result = await runTurn({
@@ -231,10 +231,6 @@ describe("streamAssistantTurn provider request audit", () => {
       handle: ProviderRequestAuditHandle;
       input: Parameters<ProviderRequestAuditWriter["recordResponse"]>[1];
     }> = [];
-    const usages: Array<{
-      handle: ProviderRequestAuditHandle;
-      input: Parameters<ProviderRequestAuditWriter["recordUsage"]>[1];
-    }> = [];
     const streamStarts: ProviderRequestAuditHandle[] = [];
     const streamEvents: Array<{
       handle: ProviderRequestAuditHandle;
@@ -251,9 +247,6 @@ describe("streamAssistantTurn provider request audit", () => {
       },
       recordResponse(handle, input) {
         responses.push({ handle, input });
-      },
-      recordUsage(handle, input) {
-        usages.push({ handle, input });
       },
       recordStreamStarted(handle) {
         streamStarts.push(handle);
@@ -315,7 +308,7 @@ describe("streamAssistantTurn provider request audit", () => {
       attribution: { accessProvider: "anthropic_api", modelFamily: "anthropic", model: "test-model", contextLimit: 100_000 },
       systemPrompt: "system",
       messages: [{ kind: "user", content: "x" }],
-      tools: [{ name: "read", registrationId: "read", executableId: "read", description: "Read files", input_schema: {} }],
+      tools: [{ name: "read", registrationId: "read", executableId: "read", description: "Read files", input_schema: {}, kind: "function", inputFormatSha256: expect.any(String) }],
       omittedTools: [],
       messageCount: 5,
       estimatedContextTokens: 1234,
@@ -328,7 +321,6 @@ describe("streamAssistantTurn provider request audit", () => {
       handle: { requestId: requests[0]!.requestId, turn: 3 },
       input: { outcome: "ok", stopReason: "tool_use", responseId: "resp-1" },
     }]);
-    expect(usages).toEqual([]);
     expect(streamStarts).toEqual([{ requestId: requests[0]!.requestId, turn: 3 }]);
     expect(streamEvents.map((event) => ({
       source: event.input.source,
@@ -365,7 +357,7 @@ describe("streamAssistantTurn provider request audit", () => {
     const seen: ProviderStreamEvent["kind"][] = [];
     const requestAudit: ProviderRequestAuditWriter = {
       recordRequest: (input) => ({ requestId: "request-pressure", turn: input.turn }),
-      recordResponse() {}, recordUsage() {}, recordStreamStarted() {}, recordStreamCompleted() {},
+      recordResponse() {}, recordStreamStarted() {}, recordStreamCompleted() {},
       recordStreamEvent(_handle, input) {
         if (input.kind !== "text_delta") return;
         metadata.push(input.metadata);
@@ -436,7 +428,7 @@ describe("streamAssistantTurn provider request audit", () => {
     const requestAudit: ProviderRequestAuditWriter = {
       recordRequest: (input) => ({ requestId: input.requestId, turn: input.turn }),
       recordResponse: async () => { throw appendFailure; },
-      recordUsage() {}, recordStreamStarted() {}, recordStreamEvent() {}, recordStreamCompleted() {},
+      recordStreamStarted() {}, recordStreamEvent() {}, recordStreamCompleted() {},
     };
     const client = chain({
       candidates: ["anthropic_api", "openai_api"],

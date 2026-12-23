@@ -22,10 +22,9 @@ const PARENT_RUNS_PAGES_VERSION = 2
  *  proves the saved pages current. */
 const PARENT_RUNS_SCOPE = { types: [...SUBAGENT_RUN_FACT_TYPES, "session.child.linked"] }
 
-/** The run facts that a settled run can receive: a new run or a
- *  continuation starts it again, a Cancel follows a failed or partial run,
- *  and a recovery moves its owner. They are as rare as the launches. */
-const RUN_START_TYPES: readonly string[] = ["child_run.created", "subagent.resumed", "subagent.canceled", "child_run.ownership.recovered"]
+/** After a run settles, the child can start a new run or resume the
+ *  previous one. A Cancel can also follow a failed or partial run. */
+const RUN_START_TYPES: readonly string[] = ["child_run.created", "subagent.resumed", "subagent.canceled"]
 
 /** The run facts that only an open run receives. A catch-up reads them for
  *  the active children only, so its work grows neither with the settled

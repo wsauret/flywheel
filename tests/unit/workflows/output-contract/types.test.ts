@@ -57,8 +57,8 @@ assertType<Equal<CommandRun, {
   readonly exitCode: number;
   readonly observation: string;
   readonly command: string;
-  readonly cwd?: string;
-  readonly changedAfter?: readonly string[];
+  readonly cwd: string;
+  readonly changedAfter: readonly string[];
 }>>();
 
 const absent = {} as const satisfies OutputObject;
@@ -71,7 +71,7 @@ test("the compiled schema decodes to PayloadOf with no cast at the use site", ()
   const compiled = compileOutput(reviewContract);
   const payload = Schema.decodeUnknownSync(compiled.schema)({
     summary: "Reviewed.",
-    commands_run: [{ toolUseId: "toolu_1", exitCode: 0, observation: "ok", command: "bun test" }],
+    commands_run: [{ toolUseId: "toolu_1", exitCode: 0, observation: "ok", command: "bun test", cwd: "/repo", changedAfter: [] }],
     verdict: "fail",
     reason: null,
     report: "docs/review.md",

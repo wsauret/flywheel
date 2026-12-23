@@ -259,7 +259,7 @@ describe("a Resume of a run that a failed step ended", () => {
     expect(queue.attempts.find(({ definitionId }) => definitionId === "review")?.toolUses).toBe(5)
     const content = workflowCompletionContent({
       ...await readWorkflowCompletionEvidence(asAsyncEventReadSurface(createMemoryStore(failedEvents)), "session"),
-      status: "failed", label: "Host sequential", sessionId: "session", handoff: null,
+      status: "failed", label: "Host sequential", sessionId: "session",
     })
     expect(content).toContain(`1 agent failed: "Review" (fatal error - unauthorized).`)
     // The parent reads each agent's result, failed ones as such, in graph order.

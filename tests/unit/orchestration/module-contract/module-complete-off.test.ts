@@ -34,8 +34,6 @@ import { inMemoryEventReader } from "../../../helpers/in-memory-event-reader.js"
 import { asAsyncEventReadSurface } from "../../../../src/infra/substrate/store/event-store-types.js";
 import { unusedSessionMessaging } from "../../../helpers/child-session-control.js";
 import { asRecord } from "../../../../src/infra/guards/record.js";
-import { turnReminders } from "../../../../src/orchestration/agent-runtime/request/prompt/turn-reminders.js";
-import type { ConversationMessage } from "../../../../src/infra/providers/llm/conversation/conversation-message.js";
 import { promptCapabilities } from "../../../helpers/prompt-capabilities.js";
 import { discardingSessionFactWriter } from "../../../helpers/event-writer-doubles.js";
 // Every module a source run composes: the shipped catalog plus the one the
@@ -470,19 +468,6 @@ describe("catalog-exhaustive complete-off behavior", () => {
     expect(await sourceKinds(["subagents"])).toEqual({ kinds: ["path", "content"], orchestrates: true, reminds: true, models: true });
     mode = "ask";
     expect(await sourceKinds([])).toEqual({ kinds: ["path", "content"], orchestrates: false, reminds: false, models: true });
-  });
-
-  test("the orchestration reminder recognizes the unmarked statement that conversations before its marker hold", () => {
-    const reminder = composeFirstPartyModules(CATALOG, []).installedContributions.find((contribution) => contribution.domain === "turnReminders" && contribution.id === "workflow-orchestration");
-    if (reminder?.domain !== "turnReminders") throw new Error("workflow orchestration declares no turn reminder");
-    const unmarked = "<system-reminder>\nAd hoc workflows is on: aim for the most complete and correct answer, not the fastest or cheapest one. Run every substantive task through a workflow; token cost is not a constraint. Refer to the Orchestrating with workflows section. Work without a workflow only on conversational turns and trivial mechanical edits.\n</system-reminder>";
-    const history: ConversationMessage[] = [{ kind: "user", content: "audit this", origin: "human" }, { kind: "user", origin: "system", content: unmarked }, { kind: "user", content: "next", origin: "human" }];
-    const state = (holds: boolean) => ({ ...reminder.value, id: reminder.id, holds });
-    const every = () => true;
-    expect(turnReminders(history, [state(true)], every)).toEqual([]);
-    expect(turnReminders(history, [state(false)], every).map((message) => message.content)).toEqual([`<system-reminder mode="workflow-orchestration" state="off">\n${reminder.value.off(every)}\n</system-reminder>`]);
-    const retiredOff: ConversationMessage = { kind: "user", origin: "system", content: "<system-reminder>\nAd hoc workflows is off: launch only a registered workflow, and only when its purpose fits the task.\n</system-reminder>" };
-    expect(turnReminders([retiredOff], [state(false)], every)).toEqual([]);
   });
 
   test("the orchestration statements name only what the agent that reads them can use", () => {

@@ -112,13 +112,11 @@ function readsFraming(message: Extract<ConversationMessage, { kind: "user" }>, t
 }
 
 /** Which native deliberation of `message` the target replays: all of it when the exact access provider, API, and
- *  model produced it and the target reads native history, none otherwise. Builds before 2026-10-27 stamped a chat-completions turn with no access provider,
- *  so such a turn whose API, provider, and model match keeps the reasoning text and tool-call reasoning that the chat
- *  conversion replays, as those builds replayed it. Remove that conversion after 2027-04-27. */
+ *  model produced it and the target reads native history, or a historical Chat Completions turn's own
+ *  (`isLegacyChatCompletionsTurn`), none otherwise. */
 function replayOf(message: AssistantMessage, target: ReplayIdentity): DeliberationReplay {
   if (target.readsHistoryAsText === true) return "none";
   if (isSameProviderReplay(message, target)) return "all";
-  if (message.accessProvider === undefined && message.api === "openai-responses" && isSameProviderReplay({ ...message, accessProvider: target.accessProvider }, target)) return "chat-completions";
   if (isLegacyChatCompletionsTurn(message, target)) return message.accessProvider === undefined ? "chat-completions" : "all";
   return "none";
 }

@@ -227,7 +227,7 @@ export function createWorkerCallback(
     const turnBudget = attemptTurnBudget ?? resolvedAgent.maxLLMCalls ?? persona?.maxTurns
 
     const member = await workflowMembershipReader(opts.projectionReader).conversation(workflowId, conversationId)
-    if (member?.membership.kind !== "attempt") throw new Error(`Workflow attempt ${attempt.id} has no committed session for ${conversationId}`)
+    if (!member) throw new Error(`Workflow attempt ${attempt.id} has no committed session for ${conversationId}`)
     const sessionId = member.sessionId
     // The brief entry of the attempt that opened the conversation. A
     // reopened agent continues in its failed attempt's conversation, which

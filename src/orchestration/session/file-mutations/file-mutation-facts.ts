@@ -1,6 +1,5 @@
 import { Schema } from "effect"
 import { defineFact } from "../../../infra/substrate/facts/event-registry.js"
-import { MutationDiffSchema } from "../../../infra/substrate/file-mutations/mutation-diff.js"
 import { MutationFileEvidenceSchema } from "../../../infra/substrate/file-mutations/mutation-evidence-schema.js"
 import { FileAccessProofSchema } from "./file-mutation-access.js"
 
@@ -99,61 +98,6 @@ const FileChangedAccessFactSchema = defineFact({
   )),
 })
 
-const FileReviewedFactSchema = defineFact({
-  type: "file.reviewed",
-  version: 1,
-  actor: Schema.Literal("flywheel"),
-  payload: Schema.Struct({
-    fileId: Schema.NonEmptyString.check(Schema.isPattern(/^file:.+/)),
-    editToken: Schema.Struct({
-      position: NonNegativeIntegerSchema,
-      eventId: Schema.NonEmptyString,
-    }),
-    reviewed: Schema.Boolean,
-  }),
-})
-
-const FileArtifactRecordedFactSchema = defineFact({
-  type: "file.artifact.recorded",
-  version: 1,
-  actor: Schema.Literal("flywheel"),
-  payload: Schema.Struct({
-    artifactId: Schema.String,
-    ownerKind: Schema.Literal("tool_call"),
-    ownerId: Schema.String,
-    artifactKind: Schema.Literal("file_snapshot"),
-    path: Schema.String,
-    bytes: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
-    sha256: Sha256Schema,
-    preview: Schema.String,
-    metadata: Schema.Struct({
-      changeKind: FileChangeKindSchema,
-      displayPath: Schema.String,
-    }),
-  }),
-})
-
-const FileArtifactRecordedCurrentFactSchema = defineFact({
-  type: "file.artifact.recorded",
-  version: 2,
-  actor: Schema.Literal("flywheel"),
-  payload: Schema.Struct({
-    mutationId: MutationIdSchema,
-    artifactId: Schema.String,
-    ownerKind: Schema.Literal("tool_call"),
-    ownerId: Schema.String,
-    artifactKind: Schema.Literal("file_snapshot"),
-    path: Schema.String,
-    bytes: NonNegativeIntegerSchema,
-    sha256: Sha256Schema,
-    preview: Schema.String,
-    metadata: Schema.Struct({
-      changeKind: FileChangeKindSchema,
-      displayPath: Schema.String,
-    }),
-  }),
-})
-
 const FileMutationPreparedFactSchema = defineFact({
   type: "file.mutation.prepared",
   version: 1,
@@ -166,21 +110,6 @@ const FileMutationPreparedOriginFactSchema = defineFact({
   version: 2,
   actor: Schema.Literal("flywheel"),
   payload: FileMutationOriginEvidenceSchema,
-})
-
-const FileMutationDiffArtifactFactSchema = defineFact({
-  type: "file.artifact.recorded",
-  version: 3,
-  actor: Schema.Literal("flywheel"),
-  payload: Schema.Struct({
-    mutationId: MutationIdSchema,
-    artifactId: Schema.NonEmptyString,
-    ownerKind: Schema.Literal("runtime"),
-    ownerId: Schema.NonEmptyString,
-    artifactKind: Schema.Literal("mutation_diff"),
-    path: Schema.String,
-    mutation: MutationDiffSchema,
-  }),
 })
 
 const FileMutationReferenceArtifactFactSchema = defineFact({
@@ -210,18 +139,7 @@ const FileMutationSettledFactSchema = defineFact({
       Schema.Literal("applied"),
       Schema.Literal("not_applied"),
       Schema.Literal("indeterminate"),
-      Schema.Literal("attributed_after_later_mutation"),
     ]),
-  }),
-})
-
-const FileMutationRecoveryWarnedFactSchema = defineFact({
-  type: "file.mutation.recovery_warned",
-  version: 1,
-  actor: Schema.Literal("flywheel"),
-  payload: Schema.Struct({
-    mutationId: MutationIdSchema,
-    cellSha256: Sha256Schema,
   }),
 })
 
@@ -229,15 +147,10 @@ export const FileMutationFactSchemas = [
   FileChangedFactSchema,
   FileChangedCurrentFactSchema,
   FileChangedAccessFactSchema,
-  FileReviewedFactSchema,
-  FileArtifactRecordedFactSchema,
-  FileArtifactRecordedCurrentFactSchema,
-  FileMutationDiffArtifactFactSchema,
   FileMutationReferenceArtifactFactSchema,
   FileMutationPreparedFactSchema,
   FileMutationPreparedOriginFactSchema,
   FileMutationSettledFactSchema,
-  FileMutationRecoveryWarnedFactSchema,
 ] as const
 
 const FileMutationFactSchema = Schema.Union(FileMutationFactSchemas)

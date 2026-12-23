@@ -193,7 +193,7 @@ export function agentDetail(input: ToolInput, _executionCwd: string): string | n
 }
 
 export function workflowDetail(input: ToolInput, _executionCwd: string): string | null {
-  const summary = strField(input, "summary") ?? strField(input, "task_summary");
+  const summary = strField(input, "summary");
   return summary ? singleLine(summary) : null;
 }
 

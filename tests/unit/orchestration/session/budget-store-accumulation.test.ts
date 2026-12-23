@@ -7,7 +7,6 @@ import {
   newSessionId,
   makeSessionBudgetStore,
   makeSessionStores,
-  readBudgetSummary,
   resultEvent,
   resultNoCost,
   resultNoUsage,
@@ -117,32 +116,6 @@ describe("SessionBudgetStore — accumulation", () => {
     stores.close();
   });
 
-  it("preserves pre-split usage as estimated value without fabricating API spend", async () => {
-    const baseDir = makeTmpDir();
-    const sessionId = newSessionId();
-    const stores = makeSessionStores(baseDir, sessionId);
-
-    await stores.record({
-      type: "model.usage.measured",
-      version: 1,
-      actor: "provider",
-      payload: {
-        totalCostUsd: 0.04,
-        inputTokens: 100,
-        outputTokens: 40,
-        cacheReadTokens: 0,
-        cacheCreateTokens: 0,
-        reasoningTokens: 0,
-      },
-    });
-    stores.writer.dispose();
-    stores.close();
-
-    const summary = await readBudgetSummary(sessionId, baseDir);
-    expect(summary.totalCost).toBeCloseTo(0.04, 10);
-    expect(summary.totalBilledCost).toBe(0);
-  });
-
   it("retires completed subagent baselines", async () => {
     const baseDir = makeTmpDir();
     const sessionId = newSessionId();
@@ -151,7 +124,7 @@ describe("SessionBudgetStore — accumulation", () => {
     for (const parentToolUseId of ["toolu_first", "toolu_second"]) {
       await stores.record({
         type: "model.usage.measured",
-        version: 2,
+        version: 3,
         actor: "provider",
         payload: {
           totalCostUsd: 0.01,

@@ -58,9 +58,10 @@ export function fixture(initial: StoredFact[]) {
     toolContent: { resolveSessionContent: () => null, resolve: mock(() => null) },
   }
   const nodes = new Map<string, unknown>()
+  const stage = async (values: readonly { sha256: string; node: unknown }[]) => { for (const value of values) nodes.set(value.sha256, value.node) }
   const canonical = createMutationEvidenceRecovery({
     ...asAsyncEventReadSurface(reader), readSessionContentNode: async (_session, hash) => nodes.get(hash) ?? null,
     readSessionContentRange: async (_session, reference, offset, length) => readSessionContentRange(reference, offset, length, async hash => nodes.get(hash) ?? null),
-  }, refusingEventWriter({ stageSessionContentNodes: async (_session, values) => { for (const value of values) nodes.set(value.sha256, value.node) } })).reader
-  return { reader, projectionReader: canonical, rows, queries }
+  }, refusingEventWriter({ stageSessionContentNodes: (_session, values) => stage(values) })).reader
+  return { reader, projectionReader: canonical, rows, queries, stage }
 }

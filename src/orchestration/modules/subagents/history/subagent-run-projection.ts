@@ -7,7 +7,7 @@ import { parseSubagentRunFact, type SubagentRunFact } from "../facts.js"
 import type { SubagentRunEntry, SubagentRunState } from "./subagent-run-types.js"
 import { HashMap, Option } from "effect"
 
-export const SUBAGENT_RUN_FACT_TYPES = ["child_run.created", "child_run.ownership.recovered", "subagent.prompted", "subagent.completed", "subagent.interrupted", "subagent.paused", "subagent.resumed", "subagent.canceled"] as const
+export const SUBAGENT_RUN_FACT_TYPES = ["child_run.created", "subagent.prompted", "subagent.completed", "subagent.interrupted", "subagent.paused", "subagent.resumed", "subagent.canceled"] as const
 
 // Equal activity timestamps keep the original ledger's creation order.
 function subagentRunsFromProjection(state: SubagentRunState): SubagentRunEntry[] {
@@ -70,10 +70,6 @@ function reduceSubagentRunEvent(state: SubagentRunState, event: StoredFact): Sub
   const fact = parseProjectionFact(event, parseSubagentRunFact)
 
   switch (fact.type) {
-    case "child_run.ownership.recovered": {
-      const existing = requireSubagentRun(state, fact.payload.childRunId, event)
-      return commitRun(state, { ...existing, parentSessionId: fact.payload.parentSessionId, parentConversationId: fact.payload.parentConversationId })
-    }
     case "child_run.created":
       return commitRun(state, createdRunEntry(fact.payload, event), { runCount: 1 })
     case "subagent.prompted":

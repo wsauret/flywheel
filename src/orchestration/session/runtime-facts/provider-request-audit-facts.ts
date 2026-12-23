@@ -5,16 +5,14 @@ import type { StoredFact } from "../../../infra/substrate/store/event-store-type
 import { Log } from "../../../infra/diagnostics/log.js"
 import { isRecord } from "../../../infra/guards/record.js"
 import { coalesceRepeats } from "../../../infra/diagnostics/repeat-coalescer.js"
-import { ImageRequestAuditSchema, ProviderRequestErrorSchema, ProviderRequestIdentitySchema, ProviderRequestOmittedToolSchema, ProviderRequestOutcomeSchema, ProviderRequestToolSchema, HistoricalProviderRequestToolSchema, ProviderRequestTreePointerSchema, HistoricalProviderStreamSummarySchema, ProviderStreamSummarySchema, ProviderStreamSummaryV2Schema, providerRequestIdentityFromPayload, type ProviderRequestIdentity, type ProviderStreamSummary, PromptStaleMaskingSchema, PromptToolHistoryProjectionSchema, PromptHistoryLoweringSchema, ProviderRequestAuditOptionsSchema, ProviderTransportContextSchema } from "./provider-request-audit-types.js"
+import { ImageRequestAuditSchema, ProviderRequestErrorSchema, ProviderRequestIdentitySchema, ProviderRequestOmittedToolSchema, ProviderRequestOutcomeSchema, LowercaseSha256, PresentedProviderRequestToolSchema, ProviderRequestToolSchema, HistoricalProviderRequestToolSchema, ProviderRequestTreePointerSchema, HistoricalProviderStreamSummarySchema, ProviderStreamSummarySchema, ProviderStreamSummaryV2Schema, providerRequestIdentityFromPayload, type ProviderRequestIdentity, type ProviderStreamSummary, PromptStaleMaskingSchema, PromptToolHistoryProjectionSchema, PromptHistoryLoweringSchema, ProviderRequestAuditOptionsSchema, ProviderTransportContextSchema } from "./provider-request-audit-types.js"
 import { AccessProviderCandidateSchema, AccessProviderCatalogProvenanceSchema } from "../../../infra/providers/llm/access/access-provider.js"
 
 
-const UnknownRecordSchema = Schema.Record(Schema.String, Schema.Unknown)
 const NonNegativeInt = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))
 const PositiveInt = Schema.Int.check(Schema.isGreaterThanOrEqualTo(1))
 const NonNegativeNumber = Schema.Number.check(Schema.isGreaterThanOrEqualTo(0))
 const NonEmptyString = Schema.String.check(Schema.isMinLength(1))
-const LowercaseSha256 = Schema.String.check(Schema.isPattern(/^[a-f0-9]{64}$/))
 
 // Tier-1 Ref fact. Always stores the hashes, sha, token counts, and tree
 // pointer. The `systemPrompt` body is present ONLY the first time a given
@@ -69,15 +67,6 @@ const ToolSurfaceSelectedV3Schema = defineFact({
     toolSurfaceHash: LowercaseSha256, tools: Schema.Array(ProviderRequestToolSchema),
     omittedTools: Schema.Array(ProviderRequestOmittedToolSchema),
   }),
-})
-const PresentedProviderRequestToolSchema = Schema.Struct({
-  name: NonEmptyString,
-  registrationId: NonEmptyString,
-  executableId: NonEmptyString,
-  description: Schema.String,
-  input_schema: UnknownRecordSchema,
-  kind: Schema.Union([Schema.Literal("function"), Schema.Literal("custom")]),
-  inputFormatSha256: LowercaseSha256,
 })
 
 const ModelRequestedV1Schema = defineFact({

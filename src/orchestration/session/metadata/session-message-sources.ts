@@ -37,7 +37,7 @@ function reduceSources(state: SessionMessageSources, event: StoredFact): Session
  *  `foldVersion` with any change to this fold or to how it decodes `session.created`. */
 export function sessionMessageSources(reader: AsyncEventReadSurface) {
   return heldProjection(reader, "session-message-sources", () => createEventProjection(reader, {
-    factTypes: ["session.created"], initialState: initialSources, reduce: reduceSources, foldVersion: 1,
+    factTypes: ["session.created"], initialState: initialSources, reduce: reduceSources, foldVersion: 2,
     reduceCorruptRow: (state) => state,
     draft: (state) => ({ workflows: new Set(state.workflows), agents: new Map(state.agents) }),
   }))

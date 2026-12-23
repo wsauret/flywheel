@@ -108,7 +108,6 @@ describe("workflow verification input resolution", () => {
   })
 
   it.each([
-    ["skill:fixture.root", "a workflow no longer runs a skill as a brief; write the brief inline and add dependencies: [fixture.root]"],
     ["missing", 'runs brief "missing", which this file does not hold; write the brief inline'],
   ])("refuses runs %s with an inline-brief alternative", async (runs, message) => {
     const verified = await verifyFile(draft("drafts/refused.yaml", `id: refused\nname: Refused\nphases:\n  - phase: work\n    runs: ${runs}\n`))

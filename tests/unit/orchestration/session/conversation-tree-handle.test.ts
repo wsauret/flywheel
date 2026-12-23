@@ -58,15 +58,6 @@ describe("tryOpenConversationTree", () => {
     expect((await readTranscript({ conversationId, sessionId: conversationId, store: asAsyncEventReadSurface(store) }))?.map((entry) => entry.kind)).toEqual(["degraded"])
   });
 
-  it("salvages an excess field only for historical replay", async () => {
-    const conversationId = "conv-excess-field"
-    store.append({
-      aggregateId: `conversation:${conversationId}`, sessionId: conversationId, type: "chat.tree.created", version: 1, actor: "flywheel", timestamp: 1,
-      payload: { conversationId, createdAt: new Date(0).toISOString(), temporary: true },
-    })
-    expect(await (await tryOpenConversationTree({ conversationId, sessionId: conversationId, store: asAsyncEventReadSurface(store) }))?.getBranch()).toEqual([])
-  });
-
   it("degrades malformed append facts with independently validated source identity and continues readable suffixes", async () => {
     const conversationId = "conv-decode-failure-with-identity"
     store.appendBatch([{

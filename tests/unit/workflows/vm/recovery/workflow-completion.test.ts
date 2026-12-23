@@ -593,7 +593,7 @@ describe("the workflow completion result", () => {
 
   it("states no failed agent when every agent finished", () => {
     const content = workflowCompletionContent({
-      status: "completed", label: "Clean", sessionId: "session", results: [], handoff: null,
+      status: "completed", label: "Clean", sessionId: "session", results: [],
       tree: { nodes: ["first", "second"].flatMap((id) => [
         { id: `${id}:phase`, kind: "phase", form: "single", phaseId: id, label: id, parentId: null, disposition: "completed" },
         { id, kind: "agent", definitionId: id, label: id, parentId: `${id}:phase`, disposition: "completed", attempts: 1 },
@@ -609,7 +609,7 @@ describe("the workflow completion result", () => {
     const sized = (share: number) => ({ summary: "x".repeat(Math.floor(limitBytes * share)) })
     // In graph order the lanes would fill the limit before the report.
     const content = workflowCompletionContent({
-      status: "completed", label: "Large", sessionId: "session", handoff: null, tree: { nodes: [] }, failedAgents: [], resumable: false,
+      status: "completed", label: "Large", sessionId: "session", tree: { nodes: [] }, failedAgents: [], resumable: false,
       results: [
         { label: "first", status: "completed", content: sized(1 / 2) },
         { label: "second", status: "completed", content: sized(1 / 4) },
@@ -625,7 +625,7 @@ describe("the workflow completion result", () => {
   it("reserves prior evidence when a later result only fits after JSON compaction", () => {
     const detail = Array.from({ length: 1_000 }, () => ({ value: "測".repeat(15) }))
     const words = workflowCompletionContents({
-      status: "completed", label: "Large", sessionId: "session", handoff: null, tree: { nodes: [] }, failedAgents: [], resumable: false,
+      status: "completed", label: "Large", sessionId: "session", tree: { nodes: [] }, failedAgents: [], resumable: false,
       results: [
         { label: "first", status: "completed", content: { summary: "reviewed ".repeat(1_000) } },
         { label: "report", status: "completed", content: { detail }, issues: [{ path: "detail", message: "not verified" }] },

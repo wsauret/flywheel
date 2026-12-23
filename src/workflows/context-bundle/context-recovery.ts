@@ -1,5 +1,4 @@
 import { CorruptEventRowError, type AsyncEventStateReadSurface, type StoredFact } from "../../infra/substrate/store/event-store-types.js"
-import { isRecord } from "../../infra/guards/record.js"
 import { parseWorkflowControlFact, type WorkflowControlFact, type WorkflowRecoveryDegradationReason } from "../control-facts/family.js"
 import { workflowAggregateId } from "../run/run-facts.js"
 import { WORKFLOW_ROOT_FACT_TYPES, workflowFamilyBoundary } from "../control-facts/workflow-root.js"
@@ -58,7 +57,7 @@ export function recoverWorkflowContext(events: readonly (StoredFact | CorruptEve
     try {
       // oxlint-disable-next-line no-throw-literal -- CorruptEventRowError extends Error and retains the damaged row evidence.
       if (event instanceof CorruptEventRowError) throw event
-      const fact = recoverContextFact(event)
+      const fact = parseWorkflowContextFact({ type: event.type, version: event.version, actor: event.actor, payload: event.payload })
       if (fact.type === "context.input.seeded") seed = { fact, timestamp: event.timestamp }
       else records.push({ fact, timestamp: event.timestamp })
     } catch {
@@ -66,21 +65,6 @@ export function recoverWorkflowContext(events: readonly (StoredFact | CorruptEve
     }
   }
   return { seed, records, reasons }
-}
-
-function recoverContextFact(event: StoredFact): WorkflowContextFact {
-  const envelope = { type: event.type, version: event.version, actor: event.actor, payload: event.payload }
-  try {
-    return parseWorkflowContextFact(envelope)
-  } catch (error) {
-    // v3 predates addressed blocker reports; its handoff was ordinary prior context.
-    if (event.type !== "context.accumulated" || event.version !== 3 || !isRecord(event.payload.entry) || "recipientStepId" in event.payload.entry) throw error
-    return parseWorkflowContextFact({
-      ...envelope,
-      version: 4,
-      payload: { ...event.payload, entry: { ...event.payload.entry, recipientStepId: null } },
-    })
-  }
 }
 
 /** Recognize the historical v1 two-fact recovery producer, returning its strictly

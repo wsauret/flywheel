@@ -61,7 +61,7 @@ export function AgentHeader(props: {
     return workflowAgentBand(props.place().origin, { chat: parent?.title || "Chat", workflow: workflowRunName(reading.view?.attemptsStatus === "loaded" ? reading.view : undefined, reading.detail?.title) },
       reading.view?.attemptsStatus === "loaded" ? workflowOutline(reading.view, workflowCut(reading), reading.live) : undefined)
   })
-  const historical = () => { const target = props.place().target; return target.kind === "followUp" || (target.historySessionId !== undefined && target.historySessionId !== props.model()?.sessionId) }
+  const historical = () => { const target = props.place().target; return target.historySessionId !== undefined && target.historySessionId !== props.model()?.sessionId }
   const [now, setNow] = createSignal(Date.now())
   const clockRuns = createMemo(() => props.model()?.running === true)
   createEffect(() => {
@@ -109,7 +109,7 @@ export function AgentHeader(props: {
           <button class="workflow-agent-next" title="Open the next agent of the workflow (])" aria-keyshortcuts="]" onClick={() => props.move(1)}>{model().next}</button>
         </>}</Show>
         <Key each={props.model()?.history} by="sessionId">{(past, index) => <button class="workflow-agent-next" onClick={() => props.history(past().sessionId)}>{`Earlier session ${index() + 1}`}</button>}</Key>
-        <Show when={historical() && props.place().target.kind === "agent"}><button class="workflow-agent-next" onClick={() => props.history(undefined)}>Latest session</button></Show>
+        <Show when={historical()}><button class="workflow-agent-next" onClick={() => props.history(undefined)}>Latest session</button></Show>
       </span>
     </div>
   </div>
@@ -117,7 +117,7 @@ export function AgentHeader(props: {
 
 export function agentInput(reading: WorkflowReading, place: WorkflowPlace | undefined, model: WorkflowAgentModel | undefined) {
   if (place?.kind !== "agent") return undefined
-  const historical = place.target.kind === "followUp" || (place.target.historySessionId !== undefined && place.target.historySessionId !== model?.sessionId)
+  const historical = place.target.historySessionId !== undefined && place.target.historySessionId !== model?.sessionId
   const address = model && reading.view?.attemptsStatus === "loaded" ? workflowAgentAddress(reading.view, model, workflowCut(reading)) : undefined
   return { placeholder: address?.placeholder ?? "This agent is read-only", wordsOnly: true, hidden: historical || address === undefined }
 }

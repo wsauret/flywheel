@@ -6,7 +6,6 @@ import type {
   ProviderRequestAuditRequestInput,
   ProviderRequestIdentity,
   ProviderRequestAuditResponseInput,
-  ProviderRequestUsageInput,
   ProviderStreamSummary,
   ProviderStreamTelemetryCompletedInput,
   ProviderStreamTelemetryEventInput,
@@ -35,15 +34,6 @@ interface ProviderRequestFacts {
   facts: ProviderRequestAuditFact[]
   /** Dedup fields the caller commits after the facts are recorded. */
   dedupAdvance: ConversationDedup
-}
-
-type PresentedProviderRequestAuditTool = ProviderRequestAuditRequestInput["tools"][number] & {
-  readonly kind: "function" | "custom"
-  readonly inputFormatSha256: string
-}
-
-function hasPresentationAudit(tool: ProviderRequestAuditRequestInput["tools"][number]): tool is PresentedProviderRequestAuditTool {
-  return tool.kind !== undefined && tool.inputFormatSha256 !== undefined
 }
 
 /** Builds the audit evidence facts for one provider request: the prompt, any
@@ -95,28 +85,19 @@ function buildProviderRequestFacts(
 
   const facts: ProviderRequestAuditFact[] = [promptAssembled]
   if (toolSurfaceChanged) {
-    const payload = {
-      requestId,
-      identity: input.identity,
-      turn: input.turn,
-      toolSurfaceHash,
-      omittedTools: input.omittedTools.map((tool) => ({ ...tool })),
-    }
-    if (input.tools.every(hasPresentationAudit)) {
-      facts.push({
-        type: "tool_surface.selected",
-        version: 5,
-        actor: "flywheel",
-        payload: { ...payload, tools: input.tools.map((tool) => ({ ...tool })) },
-      })
-    } else {
-      facts.push({
-        type: "tool_surface.selected",
-        version: 4,
-        actor: "flywheel",
-        payload: { ...payload, tools: input.tools.map((tool) => ({ ...tool })) },
-      })
-    }
+    facts.push({
+      type: "tool_surface.selected",
+      version: 5,
+      actor: "flywheel",
+      payload: {
+        requestId,
+        identity: input.identity,
+        turn: input.turn,
+        toolSurfaceHash,
+        omittedTools: input.omittedTools.map((tool) => ({ ...tool })),
+        tools: input.tools.map((tool) => ({ ...tool })),
+      },
+    })
   }
 
   const modelRequestedPayload = {
@@ -205,31 +186,6 @@ export async function recordProviderResponse(
       ...(input.responseId ? { responseId: input.responseId } : {}),
       ...(input.error ? { error: input.error } : {}),
       ...(input.transportContext ? { transportContext: input.transportContext } : {}),
-    },
-  })
-}
-
-export async function recordProviderUsage(
-  audit: ProviderRequestAuditContext,
-  input: ProviderRequestUsageInput,
-): Promise<void> {
-  await record(audit, {
-    type: "model.usage.recorded",
-    version: 4,
-    actor: "provider",
-    payload: {
-      requestId: input.requestId,
-      identity: input.identity,
-      turn: input.turn,
-      attemptId: input.requestId,
-      ...(input.workflowAttemptId ? { workflowAttemptId: input.workflowAttemptId } : {}),
-      ...(input.parentToolUseId ? { parentToolUseId: input.parentToolUseId } : {}),
-      inputTokens: input.inputTokens,
-      outputTokens: input.outputTokens,
-      cacheReadInputTokens: input.cacheReadInputTokens,
-      cacheCreationInputTokens: input.cacheCreationInputTokens,
-      reasoningTokens: input.reasoningTokens,
-      promptTokens: input.promptTokens,
     },
   })
 }

@@ -26,7 +26,7 @@ export function parentTools(store: LocalSqliteEventStore) {
 
 interface SetupOptions {
   readonly description?: string
-  readonly taskInput?: { readonly summary?: string; readonly task_summary?: string }
+  readonly taskInput?: { readonly summary?: string }
   /** Publish the parent as a store written before `session.created` v4 would. */
   readonly historicalParent?: true
   readonly refusal?: true

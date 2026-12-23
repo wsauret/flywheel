@@ -103,7 +103,7 @@ interface HeldWorkflow {
 
 /** The members of a membership list in member order, each with the attempt that it serves. */
 function attemptMembers(workflow: Pick<HeldWorkflow, "currentOf">, memberships: readonly WorkflowMember[]): Member[] {
-  return memberships.flatMap(({ sessionId, conversationId, membership }) => membership.kind === "attempt" ? [{ sessionId, attemptId: workflow.currentOf.get(conversationId) ?? membership.attemptId }] : [])
+  return memberships.map(({ sessionId, conversationId, membership }) => ({ sessionId, attemptId: workflow.currentOf.get(conversationId) ?? membership.attemptId }))
 }
 
 function indexMembers(workflow: Pick<HeldWorkflow, "members" | "byAttempt" | "currentOf">, memberships: readonly WorkflowMember[]): void {

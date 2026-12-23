@@ -99,9 +99,9 @@ const VIEW: LoadedWorkflowView = {
   name: "Map Run",
   attemptsStatus: "loaded", state: "running",
   attempts: [
-    { id: "plan:attempt:1", definitionId: "plan", briefId: "plan", name: "Plan", status: "completed", startedAt: 1_000, completedAt: 2_000, history: [] },
-    { id: "map:item:1:phase:1:attempt:1", definitionId: "draft", briefId: "draft", name: "Draft", status: "completed", startedAt: 2_000, completedAt: 3_000, history: [] },
-    { id: "map:item:1:phase:2:attempt:1", definitionId: "review", briefId: "review", name: "Review", status: "running", startedAt: 3_000, history: [] },
+    { id: "plan:attempt:1", definitionId: "plan", briefId: "plan", name: "Plan", status: "completed", startedAt: 1_000, completedAt: 2_000 },
+    { id: "map:item:1:phase:1:attempt:1", definitionId: "draft", briefId: "draft", name: "Draft", status: "completed", startedAt: 2_000, completedAt: 3_000 },
+    { id: "map:item:1:phase:2:attempt:1", definitionId: "review", briefId: "review", name: "Review", status: "running", startedAt: 3_000 },
   ],
   tree: {
     nodes: [
@@ -134,7 +134,7 @@ test("the full-size card names the run as its inline card does, lists every phas
     // An agent that has not started opens the run's model settings at it (PI-INTERACTION-170).
     mounted.key("ArrowDown")
     mounted.key("Enter")
-    assert.deepEqual(mounted.opened, [{ kind: "agent", agentNodeId: "map:item:1:phase:1", follow: false }])
+    assert.deepEqual(mounted.opened, [{ agentNodeId: "map:item:1:phase:1", follow: false }])
     assert.deepEqual(mounted.configured, ["draft"])
     mounted.click("Models")
     assert.deepEqual(mounted.configured.at(-1), "workflow")
@@ -150,12 +150,12 @@ test("the full-size card names the run as its inline card does, lists every phas
     mounted.key("Home")
     assert.match(mounted.selected()[0] ?? "", /plan/)
     mounted.key("Enter")
-    assert.deepEqual(mounted.opened.at(-1), { kind: "agent", agentNodeId: "plan", follow: false })
+    assert.deepEqual(mounted.opened.at(-1), { agentNodeId: "plan", follow: false })
     // A running agent opens following its item.
     mounted.key("End")
     mounted.key("ArrowUp")
     mounted.key("Enter")
-    assert.deepEqual(mounted.opened.at(-1), { kind: "agent", agentNodeId: "map:item:1:phase:2", follow: true })
+    assert.deepEqual(mounted.opened.at(-1), { agentNodeId: "map:item:1:phase:2", follow: true })
     mounted.click("Interrupt")
     assert.deepEqual(mounted.controls, [{ workflowId: "workflow", control: "interrupt" }])
   } finally { mounted.dispose() }

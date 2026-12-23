@@ -3,7 +3,6 @@ import { CorruptEventRowError, type StoredFact } from "../../../infra/substrate/
 import { InvariantViolation } from "../../../infra/guards/invariant.js"
 import type { WorkflowTree, WorkflowTreeAgent, WorkflowTreeDisposition, WorkflowTreeLoop, WorkflowTreeNode, WorkflowTreePhase } from "../../../protocol/session/workflow-view-protocol-types.js"
 import { attemptNodeIdOf, type LogicalNode } from "../../control-facts/graph-types.js"
-import { normalizeLogicalNodeV3 } from "../../control-facts/historical-normalization.js"
 import { recoverWorkflowControl, workflowRecoveryBasis } from "./recovery.js"
 import { committedWorkflowEvent, groupExpandedChanges, workflowRootControl } from "../../control-facts/family.js"
 import { parseWorkflowSessionFact } from "../facts/session-facts.js"
@@ -162,7 +161,6 @@ function retainedIdentity(events: readonly (StoredFact | CorruptEventRowError)[]
         break
       case "workflow.reassessed":
         for (const change of fact.payload.changes) {
-          if (change.kind === "add_node") nodes.set(change.node.id, normalizeLogicalNodeV3(change.node))
           if (change.kind === "replace" || change.kind === "insert_after") {
             const owner = retainedOwner(owners, change.targetAttemptId)
             if (owner === null) missingIdentity(event, `Replacement ${change.attemptId} has no target owner`)

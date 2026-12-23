@@ -78,7 +78,7 @@ function conversationTierFraming(content: Extract<PersistedMessage, { kind: "use
 
 /**
  * Labels the request framing of hidden entries that earlier builds wrote without it or with a label they no longer
- * carry, in the messages that the reader returns; the stored bytes keep their shape. The Claude reminders read as
+ * carry, in the messages that the reader returns; the stored bytes keep their shape. Recognized Claude reminders read as
  * `claude` and `reminder` here (`historicalReminderFraming`), and each installed module labels the entries that it wrote
  * (`ModuleHistoricalFraming`): builds before 2026-10-26 wrote them without a label, and builds before 2026-10-27 wrote
  * the shared engine host's text as `claude`. So a request that the host does not serve and a fork leave them out.

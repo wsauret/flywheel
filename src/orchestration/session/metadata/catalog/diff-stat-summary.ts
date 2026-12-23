@@ -47,7 +47,7 @@ export function foldDiffStatEvent(current: DiffStatState, event: StoredFact): Di
       lineStatsMutationId: fact.version === 1 ? null : fact.payload.mutationId,
     }
   }
-  if (fact.type !== "file.artifact.recorded" || fact.version !== 4) return current
+  if (fact.type !== "file.artifact.recorded") return current
   if (fact.payload.mutationId === current.lineStatsMutationId) return current
   // The evidence has per-file totals, so the modified column pairs the file's
   // added and removed lines, as one hunk of a unified diff would.

@@ -29,7 +29,7 @@ function accounting(calls: string[], usageFailure?: Error, telemetryFailure?: Er
   const requestAudit: ProviderRequestAuditWriter = {
     recordRequest: ({ requestId, turn }) => ({ requestId, turn }),
     recordResponse: () => { calls.push("audit"); },
-    recordUsage() {}, recordStreamStarted() {}, recordStreamEvent() {},
+    recordStreamStarted() {}, recordStreamEvent() {},
     recordStreamCompleted: () => { calls.push("telemetry"); if (telemetryFailure) throw telemetryFailure; },
   };
   const usageSettlement: NonNullable<AssistantAttemptInput["usageSettlement"]> = {

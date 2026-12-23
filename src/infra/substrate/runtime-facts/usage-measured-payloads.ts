@@ -6,33 +6,6 @@ import { MeasuredUsageEntrySchema, UncoveredUsageEntrySchema, UnmeasuredUsageEnt
 const NonNegativeInt = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
 const NonNegativeNumber = Schema.Number.check(Schema.isGreaterThanOrEqualTo(0));
 
-export const ModelUsagePayloadV1 = Schema.Struct({
-  totalCostUsd: NonNegativeNumber,
-  billedCostUsd: Schema.optionalKey(NonNegativeNumber),
-  inputTokens: NonNegativeInt,
-  outputTokens: NonNegativeInt,
-  cacheReadTokens: NonNegativeInt,
-  cacheCreateTokens: NonNegativeInt,
-  reasoningTokens: NonNegativeInt,
-  parentToolUseId: Schema.optionalKey(Schema.String),
-}).check(Schema.makeFilter((payload) =>
-  payload.billedCostUsd === undefined
-  || payload.billedCostUsd <= payload.totalCostUsd + 1e-9
-  || "billedCostUsd must not exceed totalCostUsd"));
-
-export const ModelUsagePayloadV2 = Schema.Struct({
-  totalCostUsd: NonNegativeNumber,
-  billedCostUsd: NonNegativeNumber,
-  inputTokens: NonNegativeInt,
-  outputTokens: NonNegativeInt,
-  cacheReadTokens: NonNegativeInt,
-  cacheCreateTokens: NonNegativeInt,
-  reasoningTokens: NonNegativeInt,
-  parentToolUseId: Schema.optionalKey(Schema.String),
-}).check(Schema.makeFilter((payload) =>
-  payload.billedCostUsd <= payload.totalCostUsd + 1e-9
-  || "billedCostUsd must not exceed totalCostUsd"));
-
 export const ModelUsagePayloadV3 = Schema.Struct({
   totalCostUsd: NonNegativeNumber,
   billedCostUsd: NonNegativeNumber,

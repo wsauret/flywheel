@@ -3,7 +3,7 @@
  *  these rows and compute only the recorded identity from the current
  *  definitions. The base build (301e51b8b) froze the rows in
  *  `golden/pre-phase-controls.json`: the compile of each shipped workflow and
- *  of the `dual-bind` project file, and two driven histories. Remove together
+ *  of the `dual-bind` project file, and one driven history. Remove together
  *  with the reader of version 10 control. */
 
 import { Schema } from "effect"
@@ -40,13 +40,11 @@ export function prePhaseControl(workflowId: string, definitionIdentity: Definiti
   return decodeControl({ ...control, definitionIdentity })
 }
 
-/** The frozen history `name`, whose final control takes
- *  `definitionIdentity`: `catalog`, which the skill-catalog fixture drove on
- *  the implement control with legacy ids and an authored follow-up, or
- *  `rename`, which the pre-rename fixture drove on the retired implement
- *  control with an authored follow-up. */
-export function prePhaseHistory(name: keyof typeof frozen.histories, definitionIdentity: DefinitionIdentity): PrePhaseHistory {
-  const { facts, final } = frozen.histories[name]
+/** The frozen history that the pre-rename fixture drove on the retired
+ *  implement control with an authored follow-up. Its final control takes
+ *  `definitionIdentity`. */
+export function prePhaseHistory(definitionIdentity: DefinitionIdentity): PrePhaseHistory {
+  const { facts, final } = frozen.history
   return { facts, final: decodeControl({ ...final, definitionIdentity }) }
 }
 

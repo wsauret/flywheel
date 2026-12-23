@@ -1,5 +1,6 @@
 import { describe, expect, it } from "bun:test";
 import type { CommittedWorkflowControl } from "../../../../src/workflows/control-facts/committed-control.js";
+import type { ReassessmentProposal } from "../../../../src/workflows/control-facts/events.js";
 import { replayWorkflowControl } from "../../../../src/workflows/vm/recovery/fact-fold.js";
 import { buildWorkflowControlInitializedFact } from "../../../../src/workflows/control-facts/family.js";
 import {
@@ -62,6 +63,14 @@ function blockedThenReassessing(): CommittedWorkflowControl {
       attemptMutationsUsed: [{ attemptId: "attempt", used: 0 }, { attemptId: reassess.id, used: 0 }],
     },
   };
+}
+
+/** The completion of `attempt`, whose handoff proposes a reassessment. */
+function completeWithReassessment(state: ReturnType<typeof replayDecodedWorkflow>, reassessment: ReassessmentProposal) {
+  return transitionDecodedWorkflow(state, {
+    type: "ATTEMPT_SUCCEEDED",
+    outcome: { attemptId: "attempt", conversationId: "conversation", handoff: {}, reassessment },
+  });
 }
 
 describe("workflow machine transitions", () => {
@@ -278,16 +287,13 @@ describe("workflow machine transitions", () => {
       ...base,
       guardrails: { ...base.guardrails, maxMutationsPerAttempt: 1 },
     });
-    const proposed = transitionDecodedWorkflow(state, {
-      type: "REASSESSMENT_PROPOSED",
-      proposal: {
-        proposalId: "reassess-1", ownerNodeId: "node", reason: "change",
-        changes: [{
-          kind: "replace", targetAttemptId: "attempt", attemptId: "replacement-attempt",
-          forItem: null,
-          reason: "replace",
-        }],
-      },
+    const proposed = completeWithReassessment(state, {
+      proposalId: "reassess-1", ownerNodeId: "node", reason: "change",
+      changes: [{
+        kind: "replace", targetAttemptId: "attempt", attemptId: "replacement-attempt",
+        forItem: null,
+        reason: "replace",
+      }],
     });
     expect(proposed.state.context.pending?.proposedCommitted.attempts).toHaveLength(1);
     expect(proposed.state.context.pending?.proposedCommitted.guardrails.attemptMutationsUsed[0]?.used).toBe(0);
@@ -310,56 +316,19 @@ describe("workflow machine transitions", () => {
       },
     });
     const before = JSON.stringify(state);
-    expect(() => transitionDecodedWorkflow(state, {
-      type: "REASSESSMENT_PROPOSED",
-      proposal: {
-        proposalId: "reassess-2", ownerNodeId: "node", reason: "change",
-        changes: [{
-          kind: "replace", targetAttemptId: targetAttempt.id, attemptId: "replacement-attempt",
-          forItem: null, reason: "replace",
-        }],
-      },
+    expect(() => completeWithReassessment(state, {
+      proposalId: "reassess-2", ownerNodeId: "node", reason: "change",
+      changes: [{
+        kind: "replace", targetAttemptId: targetAttempt.id, attemptId: "replacement-attempt",
+        forItem: null, reason: "replace",
+      }],
     })).toThrow(/reassess:reassess-2.*mutation cap/);
     expect(JSON.stringify(state)).toBe(before);
   });
 
-  it("marks the attempt of an added node as reassessment work", () => {
-    const base = runningControl();
-    const proposed = transitionDecodedWorkflow(replayDecodedWorkflow(base), {
-      type: "REASSESSMENT_PROPOSED",
-      proposal: {
-        proposalId: "reassess-add-node",
-        ownerNodeId: "node",
-        reason: "add discovered work",
-        changes: [{
-          kind: "add_node",
-          node: {
-            kind: "step",
-            id: "added-node",
-            workflowDefinitionId: "semantic",
-            order: 1,
-            ownership,
-            state: { _tag: "pending" },
-            definitionId: "follow",
-            name: "Added work",
-            then: null,
-            retry: null,
-          },
-          forItem: null,
-        }],
-      },
-    });
-
-    expect(proposed.state.context.pending?.proposedCommitted.attempts.at(-1)).toMatchObject({
-      definitionId: "follow",
-      provenance: { _tag: "reassessment" },
-    });
-  });
-
   it("executes replacement and inserted work before workflow completion", () => {
     const base = runningControl();
-    const ownerNode = { ...workOf(base).node, state: { _tag: "completed" } } as const;
-    const ownerAttempt = { ...workOf(base).attempt, state: { _tag: "completed" } } as const;
+    const { node: ownerNode, attempt: ownerAttempt } = workOf(base);
     const targetA = { ...ownerNode, id: "target-a", order: 1, state: { _tag: "pending" } } as const;
     const targetB = { ...ownerNode, id: "target-b", order: 2, state: { _tag: "pending" } } as const;
     const targetAttemptA = { ...ownerAttempt, id: "attempt-a", logicalNodeId: targetA.id, state: { _tag: "pending" } } as const;
@@ -380,21 +349,18 @@ describe("workflow machine transitions", () => {
         attemptMutationsUsed: [ownerAttempt, targetAttemptA, targetAttemptB].map(({ id: attemptId }) => ({ attemptId, used: 0 })),
       },
     };
-    const proposed = transitionDecodedWorkflow(replayDecodedWorkflow(control), {
-      type: "REASSESSMENT_PROPOSED",
-      proposal: {
-        proposalId: "reassess-work", ownerNodeId: ownerNode.id, reason: "change",
-        changes: [
-          {
-            kind: "replace", targetAttemptId: targetAttemptA.id, attemptId: "replacement-attempt",
-            forItem: { id: "replacement" }, reason: "replace",
-          },
-          {
-            kind: "insert_after", targetAttemptId: targetAttemptB.id, afterAttemptId: targetAttemptB.id, attemptId: "inserted-attempt",
-            forItem: { id: "inserted" }, reason: "insert",
-          },
-        ],
-      },
+    const proposed = completeWithReassessment(replayDecodedWorkflow(control), {
+      proposalId: "reassess-work", ownerNodeId: ownerNode.id, reason: "change",
+      changes: [
+        {
+          kind: "replace", targetAttemptId: targetAttemptA.id, attemptId: "replacement-attempt",
+          forItem: { id: "replacement" }, reason: "replace",
+        },
+        {
+          kind: "insert_after", targetAttemptId: targetAttemptB.id, afterAttemptId: targetAttemptB.id, attemptId: "inserted-attempt",
+          forItem: { id: "inserted" }, reason: "insert",
+        },
+      ],
     });
     expect(proposed.command.kind).toBe("commit");
     const replacementRun = startPreparedAttempt(acknowledge(proposed));

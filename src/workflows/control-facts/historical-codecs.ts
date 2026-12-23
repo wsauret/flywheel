@@ -212,7 +212,6 @@ const WorkflowGraphV4Schema = Schema.Struct({
 });
 
 export type OwnershipV3 = typeof OwnershipV3Schema.Type;
-export type LogicalNodeV3 = typeof LogicalNodeV3Schema.Type;
 export type AttemptV3 = typeof AttemptV3Schema.Type;
 export type AllRequiredJoinV3 = typeof AllRequiredJoinV3Schema.Type;
 export type GraphV3 = typeof WorkflowGraphV3Schema.Type;
@@ -567,18 +566,13 @@ const FailureV3Schema = Schema.Union([
   }),
 ]);
 
-/** The reassessment change vocabulary over graph version 3. It is frozen:
- *  every committed event and every `workflow.reassessed` fact, current and
- *  historical, holds these exact shapes. */
+/** The changes that a reassessment of control from before phases makes. They
+ *  are frozen: every committed event and every `workflow.reassessed` fact,
+ *  current and historical, holds these exact shapes. */
 export const ReassessmentChangeV3Schema = Schema.Union([
-  Schema.Struct({ kind: Schema.Literal("add_node"), node: LogicalNodeV3Schema, forItem: Schema.Json }),
-  Schema.Struct({ kind: Schema.Literal("add_dependency"), dependency: DependencyEdgeV3Schema }),
   Schema.Struct({ kind: Schema.Literal("skip"), targetAttemptId: Id, reason: Schema.NonEmptyString }),
   Schema.Struct({ kind: Schema.Literal("replace"), targetAttemptId: Id, attemptId: Id, forItem: Schema.Json, reason: Schema.NonEmptyString }),
   Schema.Struct({ kind: Schema.Literal("insert_after"), targetAttemptId: Id, afterAttemptId: Id, attemptId: Id, forItem: Schema.Json, reason: Schema.NonEmptyString }),
-  Schema.Struct({ kind: Schema.Literal("add_join"), join: AllRequiredJoinV3Schema }),
-  Schema.Struct({ kind: Schema.Literal("cancel_node"), nodeId: Id, reason: Schema.NonEmptyString }),
-  Schema.Struct({ kind: Schema.Literal("supersede_node"), nodeId: Id, replacementNodeId: Id, reason: Schema.NonEmptyString }),
 ]);
 
 export const ReassessmentProposalV3Schema = Schema.Struct({
@@ -620,7 +614,6 @@ export const SharedEventArmsV3 = [
 export const FollowUpSettledArmsV3 = [
   Schema.Struct({ type: Schema.Literal("FOLLOW_UP_SUCCEEDED"), conversationId: Id, requestSequence: Positive }),
   Schema.Struct({ type: Schema.Literal("FOLLOW_UP_FAILED"), reason: Schema.NonEmptyString, conversationId: Id, requestSequence: Positive }),
-  Schema.Struct({ type: Schema.Literal("REASSESSMENT_PROPOSED"), proposal: ReassessmentProposalV3Schema }),
 ] as const;
 
 export const HistoricalFollowUpRequestV1Schema = Schema.Struct({ prompt: Id, conversationId: Id, requestSequence: Positive });
@@ -632,7 +625,7 @@ export const HistoricalWorkflowProposalEventV2Schema = Schema.Union([
   ...FollowUpSettledArmsV3,
 ]);
 
-/** The event of committed v3 and v4. Release v0.0.12 reads exactly this union. */
+/** The event of committed v3 and v4. */
 export const WorkflowProposalEventV4Schema = Schema.Union([
   ...SharedEventArmsV3,
   Schema.Struct({

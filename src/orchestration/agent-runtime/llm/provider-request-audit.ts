@@ -7,7 +7,6 @@ import {
   recordProviderStreamEvent,
   recordProviderStreamStarted,
   recordProviderStreamSummary,
-  recordProviderUsage,
   type ConversationDedup,
   type ProviderRequestAuditContext,
 } from "../../session/diagnostics/provider-request-audit-recorder.js";
@@ -21,7 +20,6 @@ import {
   type ProviderRequestAuditOmittedTool,
   type ProviderRequestAuditResponseInput,
   type ProviderRequestAuditTool,
-  type ProviderRequestUsageInput,
   type ProviderStreamSummary,
   type ProviderStreamTelemetryCompletedInput,
   type ProviderStreamTelemetryEventInput,
@@ -84,10 +82,6 @@ export interface ProviderRequestAuditWriter {
     error?: ProviderRequestAuditResponseInput["error"];
     transportContext?: ProviderRequestAuditResponseInput["transportContext"];
   }): void | Promise<void>;
-  recordUsage(
-    handle: ProviderRequestAuditHandle,
-    input: Omit<ProviderRequestUsageInput, "requestId" | "identity" | "turn" | "workflowAttemptId" | "parentToolUseId">,
-  ): void | Promise<void>;
   recordStreamStarted(handle: ProviderRequestAuditHandle): void | Promise<void>;
   recordStreamEvent(
     handle: ProviderRequestAuditHandle,
@@ -120,7 +114,6 @@ interface ProviderRequestAuditWriterDeps {
   identity: ProviderRequestIdentity;
   promptKind: PromptKind;
   parentToolUseId?: string;
-  workflowAttemptId?: string;
   /** In-memory observer of every recorded fact; a run that summarizes its own
    *  requests (headless) accumulates from here instead of re-reading a store. */
   observe?: (fact: ProviderRequestAuditFact) => void;
@@ -215,26 +208,6 @@ export function createProviderRequestAuditWriter(
     });
   }
 
-  async function recordUsage(
-    handle: ProviderRequestAuditHandle,
-    input: Parameters<ProviderRequestAuditWriter["recordUsage"]>[1],
-  ): Promise<void> {
-    await recordProviderUsage(audit, {
-      requestId: handle.requestId,
-      identity: deps.identity,
-      turn: handle.turn,
-      ...(deps.workflowAttemptId ? { workflowAttemptId: deps.workflowAttemptId } : {}),
-      ...(deps.parentToolUseId ? { parentToolUseId: deps.parentToolUseId } : {}),
-      inputTokens: input.inputTokens,
-      outputTokens: input.outputTokens,
-      cacheReadInputTokens: input.cacheReadInputTokens,
-      cacheCreationInputTokens: input.cacheCreationInputTokens,
-      reasoningTokens: input.reasoningTokens,
-      promptTokens: input.promptTokens,
-      deltaCostUsd: input.deltaCostUsd,
-    });
-  }
-
   function recordStreamStarted(handle: ProviderRequestAuditHandle): void {
     recordProviderStreamStarted(audit, { requestId: handle.requestId, identity: deps.identity, turn: handle.turn });
   }
@@ -253,5 +226,5 @@ export function createProviderRequestAuditWriter(
 
   return {
     ...(deps.resolveTreeLeafEntryId ? { captureTreeLeaf: deps.resolveTreeLeafEntryId } : {}),
-    recordRequest, recordImageRequest, recordDispatch, recordResponse, recordUsage, recordStreamStarted, recordStreamEvent, recordStreamCompleted, recordStreamSummary };
+    recordRequest, recordImageRequest, recordDispatch, recordResponse, recordStreamStarted, recordStreamEvent, recordStreamCompleted, recordStreamSummary };
 }

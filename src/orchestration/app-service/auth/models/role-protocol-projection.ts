@@ -152,8 +152,7 @@ export function composeRoleProtocolProjection(scope: RuntimeOwnership, deps: {
     },
     userDataRoot: deps.userDataRoot,
     personas: async (workflowId) => (await runRecords(workflowId)).personas,
-    workflowSeat: async (membership) => membership.kind === "historical-follow-up"
-      ? undefined : (await attempt(membership.workflowId, membership.attemptId)) ?? undefined,
+    workflowSeat: async (membership) => (await attempt(membership.workflowId, membership.attemptId)) ?? undefined,
     childRole: async (sessionId) => {
       let held = agentTypes.get(sessionId)
       if (!held) {
@@ -166,8 +165,7 @@ export function composeRoleProtocolProjection(scope: RuntimeOwnership, deps: {
       const session = await deps.manager.read(sessionId)
       const parent = session?.kind === "subagent" ? await deps.manager.read(session.launchedFrom.parentSessionId) : null
       const membership = parent?.kind === "workflow-agent" ? parent.workflowMembership : undefined
-      const record = membership === undefined || membership.kind === "historical-follow-up"
-        ? undefined : await attempt(membership.workflowId, membership.attemptId)
+      const record = membership === undefined ? undefined : await attempt(membership.workflowId, membership.attemptId)
       return {
         roleId: agent.kind === "general" ? "chat" : agent.role,
         ...(record === undefined || record === null ? {} : { briefScope: { briefId: record.briefId } }),

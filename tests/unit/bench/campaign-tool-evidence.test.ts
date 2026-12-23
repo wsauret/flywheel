@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { campaignToolExclusionEvidence } from "../../../bench/chat-ab/campaign-tool-evidence.js";
-import { providerRequestFacts } from "../orchestration/session/_provider-request-audit-fixtures.js";
+import { auditTool, providerRequestFacts } from "../orchestration/session/_provider-request-audit-fixtures.js";
 import type { ExecutionEvidence } from "../../../src/protocol/session/execution-evidence.js";
 
 const evidence: ExecutionEvidence = {
@@ -19,7 +19,7 @@ async function audit(registrationId: string): Promise<string> {
   const facts = await providerRequestFacts({
     requestId: "request", identity: { providerSessionKey: "root", conversationId: "root" }, turn: 1,
     promptKind: "chat", systemPrompt: "test", messages: [], messageCount: 0, estimatedContextTokens: 0, attemptStaticTokens: 0, contextWindow: 100,
-    tools: [{ name: registrationId, registrationId, executableId: registrationId, description: "", input_schema: { type: "object" } }],
+    tools: [auditTool(registrationId, "")],
     omittedTools: [], interactionProfileId: "default", model: "test-model", accessProvider: "anthropic", modelFamily: "anthropic",
   }, {});
   return facts.map((fact, index) => JSON.stringify({

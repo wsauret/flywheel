@@ -28,7 +28,7 @@ export function WorkflowCardScreen(props: {
    *  as saved progress that cannot be read. The header, its controls, and
    *  the notice still show, so Restart stays in reach. */
   readonly view: Accessor<LoadedWorkflowView | undefined>
-  /** Opens an agent's view, or the follow-up conversation's, over the card. */
+  /** Opens an agent's view over the card. */
   readonly onOpen: (target: WorkflowAgentViewTarget) => void
   readonly workflowId: string
   readonly reading: Accessor<WorkflowReading>
@@ -146,15 +146,13 @@ export function WorkflowCardScreen(props: {
           pendingModel={pendingModel}
           full={{
             outline: shown().outline,
-            followUp: props.view()?.followUp === true,
             selected,
             onSelect: setChosenKey,
           }}
           onAction={(action) => {
             switch (action.kind) {
-              case "agent": props.onOpen({ kind: "agent", ...workflowAgentOpenTarget(action) }); return
+              case "agent": props.onOpen(workflowAgentOpenTarget(action)); return
               case "configure": client.configure(props.workflowId, workflowAgentRecord(props.view()?.tree, action.agentNodeId)); return
-              case "followUp": props.onOpen({ kind: "followUp" }); return
               case "phase":
               case "counted": setChoices(workflowCardChoice(choices(), action, shown().card, status()))
             }

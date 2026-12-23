@@ -37,7 +37,7 @@ import type { ModuleAgentTasks } from "./module-agent-tasks.js"
 import type { ToolExecutionGate } from "../agent-runtime/tools/dispatch/tool-dispatch.js"
 import type { CapabilityCheck } from "../../infra/definitions/capability-text.js"
 import type { BatchObserver, ObservedAgent } from "../agent-runtime/loop/batch-observers.js"
-import type { TurnReminderStatement, TurnReminderText } from "../agent-runtime/request/prompt/turn-reminders.js"
+import type { TurnReminderText } from "../agent-runtime/request/prompt/turn-reminders.js"
 
 /** What every installed module declares for its durable history. The catalog
  *  reads it whether or not a project enables the module, because history that
@@ -326,8 +326,6 @@ interface TurnReminderContribution {
   readonly every: number
   /** Whether the mode holds for this request; read only while the module is enabled. */
   readonly holds: (input: Pick<PromptFragmentInput, "kernel" | "tools" | "modules">) => boolean
-  /** Message content of an earlier statement shape, with the statement it made. */
-  readonly retired?: { readonly [content: string]: TurnReminderStatement }
 }
 
 interface PromptFragmentContribution {

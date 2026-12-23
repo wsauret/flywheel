@@ -5,7 +5,7 @@ import { Schema } from "effect"
 import { workflowsProtocol } from "../../../../../src/protocol/modules/workflows.js"
 import type { WorkflowController } from "../../../../../src/orchestration/workflow-host/lifecycle/controller.js"
 import { fakeManager, fakeSessionStore, workflowController, workflowProtocol } from "../app-service-doubles.js"
-import { EARLIER_AGENT_SESSION_REFUSAL, type WorkflowTargets } from "../../../../../src/orchestration/session/control/messaging/workflow-addressing.js"
+import type { WorkflowTargets } from "../../../../../src/orchestration/session/control/messaging/workflow-addressing.js"
 import type { ReplayedSession } from "../../../../../src/orchestration/session/metadata/schemas.js"
 import type { WorkflowMembership } from "../../../../../src/infra/definitions/workflow/session-workflow-membership.js"
 import { runtimeDispatchResultSchema } from "../../../../../src/protocol/rpc/runtime-dispatch-result-schemas.js"
@@ -112,7 +112,7 @@ describe("session.send", () => {
 
   // PI-AGENT-027: an agent view's message is direction for that agent's
   // item or named agent, so the workflow resolves it from the session's
-  // attempt, and a session that its agent no longer runs takes none. The
+  // attempt. The
   // session's current attempt comes from the run's committed control, which
   // every launched workflow holds.
   test.each(["delivered", "retained"] as const)("a person's %s message to a workflow agent keeps its address and delivery confirmation", async (kind) => {
@@ -124,7 +124,6 @@ describe("session.send", () => {
     const attemptId = "workflow:node:1:attempt:1"
     const sessions = new Map([
       ["current", member({ kind: "attempt", workflowId: "flow", attemptId })],
-      ["earlier", member({ kind: "historical-generation", workflowId: "flow", attemptId, generation: 0 })],
     ])
     const routes = workflowProtocol({
       store: createMemoryStore(initializedWorkflowFacts("Check the flags.").map((fact) => ({ ...fact, aggregateId: "workflow:flow", sessionId: "flow", timestamp: 1 }))),
@@ -143,7 +142,6 @@ describe("session.send", () => {
     expect(result).toEqual({ ok: true, sessionId: "current", ...(kind === "delivered" ? { confirmedSubmissionIds: ["local-1"] } : {}) })
     const codec = runtimeDispatchResultSchema("session.send")
     expect(Schema.decodeUnknownSync(codec)(Schema.encodeSync(codec)(result))).toEqual(result)
-    expect(await routes.send("workflow-agent", "earlier", "Keep the old flag names.")).toEqual({ ok: false, error: EARLIER_AGENT_SESSION_REFUSAL })
     expect(sent).toEqual([{ workflowId: "flow", input: { text: "Keep the old flag names.", submissionIds: ["local-1"] }, targets: { attemptId } }])
   })
 

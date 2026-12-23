@@ -72,7 +72,7 @@ test.each(["renewed", "declined", "stopped"] as const)("keeps the failed revisio
           requestAudit: {
             recordRequest(input) { auditIds.push(input.requestId); return { requestId: input.requestId, turn: input.turn } },
             recordResponse(input) { closed.push(input.requestId) },
-            recordUsage() {}, recordStreamStarted() {}, recordStreamEvent() {}, recordStreamCompleted() {},
+            recordStreamStarted() {}, recordStreamEvent() {}, recordStreamCompleted() {},
           },
           usageSettlement: {
             profileId: "profile", budgetStreamId: "budget", identity: { providerSessionKey: "conversation" },

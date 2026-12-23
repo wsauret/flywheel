@@ -37,7 +37,6 @@ describe("streamAssistantTurn provider failure diagnostics", () => {
           ...input, requestId: handle.requestId, identity: { providerSessionKey: "session-key" }, turn: handle.turn, durationMs: 0,
         });
       },
-      recordUsage() {},
       recordStreamStarted() {},
       recordStreamEvent() {},
       recordStreamCompleted() {},

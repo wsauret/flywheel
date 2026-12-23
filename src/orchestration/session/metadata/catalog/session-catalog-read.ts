@@ -118,8 +118,7 @@ function toDurableSessionCatalogRow(
     label: session.label,
     shortLabel: session.shortLabel,
     lifecycleState: session.lifecycleState,
-    // An agent of a workflow runs on its workflow's profile, so a copy that
-    // an earlier build wrote on the agent is not the agent's selection.
+    // A capacity wait can capture a default on a member, but only the run owns its profile.
     ...(session.kind === "workflow-agent" || session.authProfileId === undefined ? {} : { authProfileId: session.authProfileId }),
     ...(session.kind === "workflow-agent" ? { kind: session.kind, workflowMembership: session.workflowMembership } : { kind: session.kind }),
     command: session.command,

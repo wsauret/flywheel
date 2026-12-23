@@ -61,7 +61,8 @@ describe("SessionManager catalog reads", () => {
 
     const workflowId = await publishTestWorkflow(mgr, { workflowDefinitionId: "plans/active.md", name: "Active" });
     const active = await startTestWorkflowMember(mgr, store, workflowId);
-    const idle = await mgr.createChat({ name: "Idle" });
+    await mgr.captureAuthProfileIfAbsent(active, "captured");
+    const idle = await mgr.createChat({ name: "Idle", authProfileId: "chat-profile" });
 
     const summaries = (await mgr.listForIds([workflowId, active, idle])).sessions;
     const activeSummary = summaries.find((session) => session.id === active);
@@ -72,8 +73,9 @@ describe("SessionManager catalog reads", () => {
     expect(activeSummary?.contextPercent).toBeUndefined();
     // The agent of a phase of one agent takes the phase's name, as its agent line does.
     expect(activeSummary).toMatchObject({ kind: "workflow-agent", label: "fixture-step", workflowMembership: { workflowId } });
+    expect(activeSummary).not.toHaveProperty("authProfileId");
     expect(summaries.some(row => row.id === workflowId)).toBe(false);
-    expect(idleSummary).toMatchObject({ kind: "chat", id: idle });
+    expect(idleSummary).toMatchObject({ kind: "chat", id: idle, authProfileId: "chat-profile" });
     expect(idleSummary?.totalTokens).toBeUndefined();
 
     expect(await workflowRunReader(asAsyncEventReadSurface(store)).read(workflowId)).toMatchObject({ label: "Active" });

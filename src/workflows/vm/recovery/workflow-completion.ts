@@ -90,19 +90,6 @@ function completionSources(reader: AsyncEventReadSurface, sessionId: string) {
   }))
 }
 
-function projectedTerminalHandoff(state: HandoffSources): TerminalHandoff | null {
-  if (state.latest === null) return null
-  if (state.latest.kind === "attempt") return state.handoffs.get(state.latest.id) ?? null
-  const { entry } = state.latest
-  const expanded = expandJoinReferences(entry.handoff, (attemptId) =>
-    state.itemAgents.has(attemptNodeIdOf(attemptId) ?? "") ? state.handoffs.get(attemptId)?.content : undefined, JOIN_EXPANSION_CAP_BYTES)
-  return {
-    attemptId: entry.entryId, agentName: entry.agentName, definitionId: entry.definitionId,
-    workflowDefinitionId: entry.workflowDefinitionId, content: expanded.value, validationIssues: [],
-    unexpandedReferences: expanded.unexpanded,
-  }
-}
-
 /** A run's registration, which the conversion in v0.1.0 to v0.1.7 also wrote after the
  *  run ended, executes nothing; every other workflow fact counts as execution. */
 export function isWorkflowExecutionFact(fact: Pick<StoredFact, "type">): boolean {
@@ -197,7 +184,17 @@ function workflowJoinEntry(event: StoredFact): HandoffEntry | null {
  *  post-join artifact expands its references through the expansion that the
  *  context bundle uses, with the item handoff records as the content. */
 export async function readTerminalHandoff(reader: AsyncEventReadSurface, sessionId: string): Promise<TerminalHandoff | null> {
-  return projectedTerminalHandoff(await handoffSources(reader, sessionId).replay())
+  const state = await handoffSources(reader, sessionId).replay()
+  if (state.latest === null) return null
+  if (state.latest.kind === "attempt") return state.handoffs.get(state.latest.id) ?? null
+  const { entry } = state.latest
+  const expanded = expandJoinReferences(entry.handoff, (attemptId) =>
+    state.itemAgents.has(attemptNodeIdOf(attemptId) ?? "") ? state.handoffs.get(attemptId)?.content : undefined, JOIN_EXPANSION_CAP_BYTES)
+  return {
+    attemptId: entry.entryId, agentName: entry.agentName, definitionId: entry.definitionId,
+    workflowDefinitionId: entry.workflowDefinitionId, content: expanded.value, validationIssues: [],
+    unexpandedReferences: expanded.unexpanded,
+  }
 }
 
 /** Reads advancing completion sources after control and queue agree on a
@@ -209,7 +206,6 @@ export async function readAdvancingCompletionEvidence(reader: AsyncEventStateRea
   const failed = new Map(queue.attempts.filter(({ id, status }) => status === "failed" && !superseded.has(id)).map(({ id, name }) => [id, name]))
   return {
     executionPosition: sources.executionPosition,
-    handoff: projectedTerminalHandoff(outputs),
     results: treeResults(queue.tree, { handoffs: outputs.handoffs, failures: sources.failures }, outputs.joins),
     failedAgents: [...sources.failures].flatMap(([id, reason]) => {
       const name = failed.get(id)
@@ -291,19 +287,18 @@ function treeResults(tree: WorkflowTree, sources: ResultSources, joins: Readonly
 }
 
 /** What the parent's completion result states of workflow `sessionId`
- *  beside its verdict: each agent's result, the terminal handoff that a
- *  completion recorded before it listed every agent, the agents that failed,
+ *  beside its verdict: each agent's result, the agents that failed,
  *  whether a Resume runs them again, and the operational tree, whose joins carry
  *  each survey's coverage. It reads the held recovery, queue, and completion
  *  sources that advanced with each commit of the run, as reconciliation
  *  does, so the live result and its durable record state the same words,
  *  and the read never replays the run's transitions. A history whose
  *  control does not replay names no superseded agent and resumes none. */
-export async function readWorkflowCompletionEvidence(reader: AsyncEventStateReadSurface, sessionId: string): Promise<Pick<WorkflowCompletionInput, "handoff" | "results" | "tree" | "failedAgents" | "resumable">> {
+export async function readWorkflowCompletionEvidence(reader: AsyncEventStateReadSurface, sessionId: string): Promise<Pick<WorkflowCompletionInput, "results" | "tree" | "failedAgents" | "resumable">> {
   const [{ plan }, queue] = await Promise.all([readWorkflowRecovery(reader, sessionId), createReplayingWorkflowView(reader, sessionId).read()])
   if (!queue) throw new Error(`Workflow ${sessionId} has no loaded queue for completion`)
   const evidence = await readAdvancingCompletionEvidence(reader, sessionId, plan.executable ? plan.control : null, queue)
-  return { handoff: evidence.handoff, results: evidence.results, tree: queue.tree, failedAgents: evidence.failedAgents, resumable: evidence.resumable }
+  return { results: evidence.results, tree: queue.tree, failedAgents: evidence.failedAgents, resumable: evidence.resumable }
 }
 
 /** One terminal handoff as the parent reads it. A post-join artifact lists
@@ -328,9 +323,6 @@ export interface WorkflowCompletionInput {
   /** Each agent's result in graph order, with the output of each join after
    *  the agents of its items. */
   readonly results: readonly AgentResult[]
-  /** The terminal handoff, which only {@link terminalOnlyCompletionContent}
-   *  states. */
-  readonly handoff: TerminalHandoff | null
   /** The loaded workflow's canonical operational tree. */
   readonly tree: WorkflowTree
   /** Each agent that is failed now, in the order it last failed. */
@@ -504,7 +496,7 @@ function agentResultsSections({ sessionId, results, tree }: WorkflowCompletionIn
   return { current: section(blocks, shown, false), previous: section(previous, original, true) }
 }
 
-function completionHead(input: WorkflowCompletionInput, review: string, earlierTerms = false): string {
+function completionHead(input: WorkflowCompletionInput): string {
   const reason = input.reason ? ` Reason: ${input.reason}.` : ""
   const progress = workflowProgress({ attempts: [], tree: input.tree })
   const coverage = workflowCoverage(progress)
@@ -520,9 +512,7 @@ function completionHead(input: WorkflowCompletionInput, review: string, earlierT
   const resume = input.resumable
     ? ` A Resume runs the failed agents and the agents that wait on them again, and every finished agent that does not read a failed agent's output keeps its result: use process action "resume" with process_id "${input.sessionId}".`
     : ""
-  const owner = earlierTerms ? "session" : "workflow"
-  const work = earlierTerms ? "steps" : "agents" // stored notification text
-  return `Workflow ${input.status}: "${input.label}" (${owner} ${input.sessionId}). ${progress.done}/${progress.total} ${work} finished.${failed}${resume}${reason}${survey}${loops} ${review}`
+  return `Workflow ${input.status}: "${input.label}" (workflow ${input.sessionId}). ${progress.done}/${progress.total} agents finished.${failed}${resume}${reason}${survey}${loops} Review the agent results and continue the original request.`
 }
 
 /** The result content a parent agent receives when a workflow it launched
@@ -542,28 +532,12 @@ export function workflowCompletionContent(input: WorkflowCompletionInput): strin
 
 /** Current delivery and the exact all-agent wording that older builds stored. */
 export function workflowCompletionContents(input: WorkflowCompletionInput) {
-  const head = completionHead(input, "Review the agent results and continue the original request.")
+  const head = completionHead(input)
   const sections = agentResultsSections(input)
   return {
     current: head + sections.current,
     previous: head + sections.previous,
-    get earlier() {
-      return completionHead(input, "Review the step results and continue the original request.", true) // stored notification text
-        + sections.previous.replace(/^\n\nAgent results,/u, "\n\nStep results,") // stored notification text
-    },
   }
-}
-
-/** The completion content that builds before 2026-10-11 recorded: the
- *  terminal handoff only. A parent's recorded result is history, so the
- *  parent's reconciliation reads a result in these words as current for an
- *  unchanged run, and never corrects it or delivers the completion again.
- *  It stays while a store can hold a result in these words, which is for as
- *  long as Flywheel reads those stores. */
-export function terminalOnlyCompletionContent(input: WorkflowCompletionInput, earlierTerms = false): string {
-  const head = completionHead(input, "Review the terminal result and continue the original request.", earlierTerms)
-  if (!input.handoff?.content) return head
-  return `${head}\n\nTerminal handoff from ${handoffBlock(input.handoff)}`
 }
 
 /** What the parent's model reads when its workflow tool call ends by

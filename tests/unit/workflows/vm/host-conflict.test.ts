@@ -32,14 +32,17 @@ const phaseWorkflow = loadedWorkflow({
 
 describe("workflow VM host SQLite conflicts", () => {
   it("lets only one of two inserts against the last queue slot commit", async () => {
-    // Plan, 47 single-stage branches that the unexpanded map reserves, and the
-    // tail queue 49 of the 50 attempts, so one slot remains.
+    // Plan and its check, 46 single-stage branches that the unexpanded map
+    // reserves, and the tail queue 49 of the 50 attempts, so one slot remains.
     const encoded = Schema.encodeSync(WorkflowDefinitionSchema)(mapWorkflow)
-    const [plan0, implement, , tail0] = encoded.phases
+    const [, implement, , tail0] = encoded.phases
     const workflow = loadedWorkflow({
       ...encoded,
       phases: [
-        { ...plan0, output: { summary: "The plan.", fields: { items: itemList(47) } }, retry: { max: 2 } },
+        { phase: "prepare", agents: [
+          { agent: "plan", ...record("plan"), output: { summary: "The plan.", fields: { items: itemList(46) } }, retry: { max: 2 } },
+          { agent: "check", ...record("check"), retry: { max: 2 } },
+        ] },
         { ...implement, name: "per-item" },
         tail0,
       ],
@@ -48,40 +51,31 @@ describe("workflow VM host SQLite conflicts", () => {
     drivers.push(vm)
     await vm.initialize()
     await vm.startAttempt("after", "conversation-plan")
+    await vm.drive({ type: "ATTEMPT_STARTED", attemptId: attemptOf("mapped:node:1:node:2"), conversationId: "conversation-check" })
     expect(queuedAttempts(vm.committed)).toBe(vm.committed.guardrails.maxAttempts - 1)
-    const plan = attemptOf("mapped:node:1")
-    const tail = attemptOf("mapped:node:3")
-    const retry: WorkflowEvent = {
+    const retryOf = (nodeId: string, conversationId: string): WorkflowEvent => ({
       type: "ATTEMPT_FAILED",
-      failure: { attemptId: plan, kind: "handoff", reason: "missing evidence", conversationId: "conversation-plan" },
-    }
-    const stale = vm.propose(retry)
-    expect(stale.state.context.pending?.proposedCommitted.attempts.map(({ id }) => id)).toContain("mapped:node:1:attempt:2")
-    // A reassessment takes the last slot first.
-    await vm.commitCompeting({
-      type: "REASSESSMENT_PROPOSED",
-      proposal: {
-        proposalId: "take-the-slot", ownerNodeId: "mapped:node:1", reason: "one more check",
-        changes: [{ kind: "insert_after", targetAttemptId: tail, afterAttemptId: tail, attemptId: "inserted", forItem: null, reason: "check" }],
-      },
+      failure: { attemptId: attemptOf(nodeId), kind: "handoff", reason: "missing evidence", conversationId },
     })
-    // The stale proposal conflicts. The host proposes the same event again
-    // against the winner's control, and that proposal refuses the retry, so
-    // the plan step fails. The map and the tail need the plan, so the run
-    // fails.
+    const retry = retryOf("mapped:node:1:node:1", "conversation-plan")
+    const stale = vm.propose(retry)
+    expect(stale.state.context.pending?.proposedCommitted.attempts.map(({ id }) => id)).toContain("mapped:node:1:node:1:attempt:2")
+    // The retry of the check takes the last slot first.
+    await vm.commitCompeting(retryOf("mapped:node:1:node:2", "conversation-check"))
+    // The losing retry fails its agent while the winning retry is pending.
     const replayed = await vm.commitProposal(retry, stale)
-    expect(replayed.state.context.pending?.facts.map(({ type }) => type)).toEqual(["attempt.failed", "workflow.failed", "workflow.control.committed"])
+    expect(replayed.state.context.pending?.facts.map(({ type }) => type)).toEqual(["attempt.failed", "workflow.control.committed"])
     await vm.commitProposal(retry, replayed)
 
     const events = vm.events()
     const control = replayWorkflowControl(events)
-    expect(control.attempts.map(({ id }) => id)).toContain("inserted")
-    expect(control.attempts.map(({ id }) => id)).not.toContain("mapped:node:1:attempt:2")
+    expect(control.attempts.map(({ id }) => id)).toContain("mapped:node:1:node:2:attempt:2")
+    expect(control.attempts.map(({ id }) => id)).not.toContain("mapped:node:1:node:1:attempt:2")
     expect(queuedAttempts(control)).toBe(control.guardrails.maxAttempts)
     expect(events.filter(({ type }) => type === "attempt.failed").map(({ payload }) => payload.reason)).toEqual([
       'missing evidence. Workflow control "retry" rejected insert_after: max attempts (50)',
     ])
-    expect(control.status).toBe("failed")
+    expect(control.attempts.find(({ id }) => id === attemptOf("mapped:node:1:node:1"))?.state._tag).toBe("failed")
   })
 
   it("publishes only the winning pause and resumes the phase with all its work pending", async () => {

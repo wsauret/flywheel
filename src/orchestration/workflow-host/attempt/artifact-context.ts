@@ -33,18 +33,6 @@ const EnvelopeFilesSchema = Schema.Struct({
   files_modified: Schema.optionalKey(fieldSchema(envelope.files_modified)),
 });
 
-// Remove after 2027-04-30. A work handoff stored before the agent output
-// envelope listed its files under `artifacts`. The generic renderer shows the
-// rest of that payload, so this reader takes only the two file lists.
-const PreviousArtifactsSchema = Schema.Struct({
-  artifacts: Schema.Struct({
-    files_created: Schema.optionalKey(Schema.Array(Schema.String)),
-    files_modified: Schema.optionalKey(Schema.Array(Schema.String)),
-  }),
-});
-
-let legacyArtifactsLogged = false;
-
 /** One file the context shows, by its canonical path and its path from the
  *  worker directory. */
 interface ArtifactFile {
@@ -90,16 +78,8 @@ export interface ArtifactContextDeps {
  *  list of the wrong shape, names none. This reader only collects evidence
  *  for the next prompt, and the generic renderer shows the whole payload. */
 function artifactPaths(handoff: ArtifactWriter["handoffs"][number]): readonly string[] {
-  const current = Schema.decodeUnknownResult(EnvelopeFilesSchema)(handoff);
-  if (Result.isSuccess(current) && current.success.files_modified) return current.success.files_modified;
-  const previous = Schema.decodeUnknownResult(PreviousArtifactsSchema)(handoff);
-  if (Result.isFailure(previous)) return [];
-  const paths = [...previous.success.artifacts.files_created ?? [], ...previous.success.artifacts.files_modified ?? []];
-  if (!legacyArtifactsLogged && paths.length > 0) {
-    legacyArtifactsLogged = true;
-    log.info("artifact context read a previous-shape work handoff", { fileCount: paths.length });
-  }
-  return paths;
+  const files = Schema.decodeUnknownResult(EnvelopeFilesSchema)(handoff);
+  return Result.isSuccess(files) ? files.success.files_modified ?? [] : [];
 }
 
 function displayPath(base: string, absolute: string): string {

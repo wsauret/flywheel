@@ -33,15 +33,12 @@ async function waitUntil(predicate: () => boolean, timeoutMs = 5_000): Promise<v
 }
 
 describe("bash result details", () => {
-  it("accepts current variants and valid historical records", () => {
+  it("accepts foreground and background results", () => {
     expect(parseBashResultDetails({ background: false, exitCode: 0, durationMs: 1 })).toEqual({ background: false, exitCode: 0, durationMs: 1 });
-    expect(parseBashResultDetails({ background: false, exitCode: 0, durationMs: 1, mutation: { version: 1, files: [], omissions: [] } })).toEqual({ background: false, exitCode: 0, durationMs: 1 });
     expect(parseBashResultDetails({ background: true, releaseReason: "runtime_cap", durationMs: 2 })).toEqual({ background: true, releaseReason: "runtime_cap", durationMs: 2 });
     expect(parseBashResultDetails({ background: true, releaseReason: "user_detach", durationMs: 3 })).toEqual({ background: true, releaseReason: "user_detach", durationMs: 3 });
     expect(parseBashResultDetails({ background: true, releaseReason: "replacement", durationMs: 5 })).toEqual({ background: true, releaseReason: "replacement", durationMs: 5 });
     expect(parseBashResultDetails({ background: true })).toEqual({ background: true });
-    expect(parseBashResultDetails({ exitCode: 0, durationMs: 4 })).toEqual({ exitCode: 0, durationMs: 4 });
-    expect(parseBashResultDetails({ background: true, durationMs: 6 })).toEqual({ background: true, durationMs: 6 });
     expect(parseBashResultDetails({})).toEqual({});
   });
 

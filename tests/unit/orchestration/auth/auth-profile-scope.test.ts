@@ -54,8 +54,6 @@ describe("auth profile scope", () => {
     } finally { store.close() }
   })
 
-  // An agent of a workflow runs on its workflow's profile. A profile that an
-  // earlier build wrote on the agent's own metadata is not its selection.
   test("an agent of a workflow reads its workflow's current profile in every session scope", async () => {
     const { deps, store } = makeDepsWithStore(temp("workflow-agent-auth-"))
     const manager = createSessionManager(deps)
@@ -64,7 +62,6 @@ describe("auth profile scope", () => {
       const workflowId = await publishTestWorkflow(manager, { authProfileId: "a" })
       const agent = await startTestWorkflowMember(manager, store, workflowId)
       expect((await manager.read(agent))?.authProfileId).toBeUndefined()
-      expect(await manager.selectAuthProfileWithRoleSnapshot(agent, "a", {})).toBe(true)
       const owner = createWorkflowAuthOwner({
         reader: runs, writer: workflowRunWriter(deps.projectionReader, manager.commitWorkflow),
         profiles: { inspect: () => defaults }, userDataRoot, onSelected: async () => {},

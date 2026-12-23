@@ -201,8 +201,7 @@ export const workflowsModule = {
   runtime: { handle: workflowsRuntime, create: createWorkflowsRuntime },
   // The VM control ledger, attempts, lifecycle, context bundles, definition
   // provenance, handoffs, follow-ups, and the queue view, all defined in
-  // `src/workflows/`. The runner's own `workflow.step.started`,
-  // `workflow.worker_boundary.recorded`, `workflow.tool_result.corrected`, and
+  // `src/workflows/`. The runner's own `workflow.tool_result.corrected` and
   // `workflow.tool_result.resumed` share the spelling and stay kernel in the
   // retention registry.
   facts: {

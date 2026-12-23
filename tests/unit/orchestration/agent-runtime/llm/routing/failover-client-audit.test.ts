@@ -24,7 +24,6 @@ function recordingAudit() {
     recordResponse(handle, input) {
       responses.push({ requestId: handle.requestId, outcome: input.outcome, tag: input.error?.tag });
     },
-    recordUsage() {},
     recordStreamStarted() {},
     recordStreamEvent() {},
     recordStreamCompleted() {},

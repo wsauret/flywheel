@@ -227,7 +227,7 @@ describe("acquireSessionResources", () => {
           // The main chat records most facts directly through its writer, and
           // runtime events reach the same writer through the durable subscriber.
           for (const name of ["first", "second", "third"]) await resources.sessionEventWriter.record(skillLoadedFact({ name }))
-          emit("agent.waiting_on_subagents.recorded", { sessionId: "test-session", data: { type: "agent.waiting_on_subagents.recorded", count: 1 } })
+          emit("agent.error.observed", { sessionId: "test-session", data: { type: "agent.error.observed", message: "one" } })
           await wired.awaitDurableFacts()
           expect(counter.take()).toEqual([])
 

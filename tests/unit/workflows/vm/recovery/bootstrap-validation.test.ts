@@ -178,7 +178,7 @@ describe("complete workflow bootstrap", () => {
     })
   })
 
-  it("retains typed entry order, timestamp, supersession and recipient, salvages v3, and reports unreadable bytes", () => {
+  it("retains typed entry order, timestamp, supersession and recipient, and reports unreadable bytes", () => {
     const entry = {
       stepId: "writer", stepName: "Writer", definitionId: "work", workflowDefinitionId: "host-test",
       recipientStepId: "corrective", timestamp: 21,
@@ -189,8 +189,7 @@ describe("complete workflow bootstrap", () => {
       id: `event-${seq}`, position: seq + 1, seq, aggregateId: "workflow:session", sessionId: "session",
       actor: "flywheel", type: "context.accumulated", version, timestamp: 20 + seq, payload,
     })
-    const { recipientStepId: _recipient, ...legacy } = entry
-    const facts = [event(0, 4, { entry }), event(1, 3, { entry: legacy }), event(2, 4, { entry: { broken: true } })]
+    const facts = [event(0, 4, { entry }), event(1, 4, { entry: { ...entry, recipientStepId: null } }), event(2, 4, { entry: { broken: true } })]
     const original = JSON.stringify(facts)
     const recovered = recoverWorkflowContext(facts)
     expect(recovered.records).toMatchObject([

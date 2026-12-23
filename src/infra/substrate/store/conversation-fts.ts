@@ -65,7 +65,8 @@ interface TextContentBlock extends ContentBlock {
 // provisional row would orphan it in the FTS table and corrupt recall
 // ranking/counts. This matches recall's own exclusion of provisional entries.
 function indexChatEntriesForFts(db: Database, event: StoredFact, content: ContentResolver): void {
-  if (event.type !== "chat.entries.appended") return
+  // Version 4 projects as gaps, with no transcript anchors for search hits.
+  if (event.type !== "chat.entries.appended" || event.version === 4) return
   const conversationId = event.payload.conversationId
   if (typeof conversationId !== "string") throw ftsViolation(event, `${event.type} payload missing conversationId`)
   const entries = event.payload.entries
@@ -122,7 +123,7 @@ export interface ConversationSearchIndex {
   dispose(): Promise<void>
 }
 
-const INDEX_GENERATION = 2
+const INDEX_GENERATION = 3
 const INDEX_WRITE_BUSY_TIMEOUT_MS = 5_000
 const indexOwners = new Map<string, { index: ReturnType<typeof createConversationSearchIndex>; holds: number; readonly replays: OrderedLane }>()
 

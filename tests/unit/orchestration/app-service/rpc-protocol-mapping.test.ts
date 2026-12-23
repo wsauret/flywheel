@@ -198,7 +198,7 @@ describe("Runtime protocol RPC mapping", () => {
 
   test("queue snapshot and patch payloads round-trip through schemas", () => {
     const queue = {
-      attempts: [{ id: "attempt-1", definitionId: "work", briefId: "work", name: "Do work", status: "running", history: [] }],
+      attempts: [{ id: "attempt-1", definitionId: "work", briefId: "work", name: "Do work", status: "running" }],
       attemptsStatus: "loaded",
       state: "running",
       tree: { nodes: [

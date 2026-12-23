@@ -289,17 +289,7 @@ describe("CompactionEntrySchema", () => {
 });
 
 describe("entry shapes that no current build writes", () => {
-  it("The current schema refuses a new label entry", () => {
-    const result = safeParse(ConversationEntrySchema, {
-      ...baseFields,
-      kind: "label",
-      targetId: "abc00000",
-      label: "saved",
-    });
-    expect(result.success).toBe(false);
-  });
-
-  it("A stored history with a label entry, a session_info entry, a summary compaction with retainedMessages, and an entry with followUpRequestSequence recovers with the same parentage, the same transcript blocks, and the same provider context as before", async () => {
+  it("A stored history with a summary compaction with retainedMessages and an entry with followUpRequestSequence recovers with the same parentage, the same transcript blocks, and the same provider context as before", async () => {
     const store = createSqliteEventStore(resolveEventStoreDbFile(temporaryDirectory("historical-entry-shapes-")));
     const conversationId = "historical-conversation";
     const sessionId = "historical-session";
@@ -311,26 +301,20 @@ describe("entry shapes that no current build writes", () => {
     append("chat.entries.appended", { entries: [
       { kind: "message", id: "ask", parentId: null, timestamp: at(1), message: { kind: "user", content: "first question" } },
       { kind: "message", id: "answer", parentId: "ask", timestamp: at(2), message: { kind: "assistant", content: "first answer" } },
-      { kind: "compaction", id: "compact", parentId: "answer", timestamp: at(3), sourceLeafId: "answer", summary: "earlier work", retainedMessages: [{ kind: "user", content: "first question" }], tokensBefore: 100, tokensAfter: 10, details: { reason: "hook" }, fromHook: true },
-      { kind: "label", id: "label", parentId: "compact", timestamp: at(4), targetId: "answer", label: "saved" },
-      { kind: "session_info", id: "info", parentId: "label", timestamp: at(5), name: "renamed" },
-      { kind: "message", id: "follow-up", parentId: "info", timestamp: at(6), message: { kind: "user", content: "follow-up question" }, followUpRequestSequence: 1 },
+      { kind: "compaction", id: "compact", parentId: "answer", timestamp: at(3), sourceLeafId: "answer", summary: "earlier work", retainedMessages: [{ kind: "user", content: "first question" }], tokensBefore: 100, tokensAfter: 10 },
+      { kind: "message", id: "follow-up", parentId: "compact", timestamp: at(4), message: { kind: "user", content: "follow-up question" }, followUpRequestSequence: 1 },
     ] });
-    append("chat.follow_up_turn.completed", { requestSequence: 1 });
-    // A repeated marker of an earlier build reads as well: no reader needs it.
-    append("chat.follow_up_turn.completed", { requestSequence: 1 });
 
     const storage = await ConversationTreeStorage.open({ conversationId, sessionId, store: asAsyncEventReadSurface(store) });
     try {
       const branch = await storage.getPathToRoot(await storage.getLeafId());
       expect(branch.map((entry) => [entry.id, entry.parentId])).toEqual([
-        ["ask", null], ["answer", "ask"], ["compact", "answer"], ["label", "compact"], ["info", "label"], ["follow-up", "info"],
+        ["ask", null], ["answer", "ask"], ["compact", "answer"], ["follow-up", "compact"],
       ]);
-      expect(branch.slice(2, 4)).toEqual([
+      expect(branch[2]).toEqual(
         { kind: "compaction", id: "compact", parentId: "answer", timestamp: at(3), sourceLeafId: "answer", summary: "earlier work", retainedMessages: [{ kind: "user", content: "first question" }], tokensBefore: 100, tokensAfter: 10 },
-        { kind: "session_info", id: "label", parentId: "compact", timestamp: at(4) },
-      ]);
-      expect(branch.every((entry) => !("followUpRequestSequence" in entry) && !("name" in entry))).toBe(true);
+      );
+      expect(branch.every((entry) => !("followUpRequestSequence" in entry))).toBe(true);
 
       expect(branchBlocks(branch, { executionCwd: "/workspace" }).map((block) => [block.kind, "id" in block ? block.id : undefined])).toEqual([
         ["userMessage", "ask"], ["text", "answer"], ["system", "compact"], ["userMessage", "follow-up"],
@@ -345,7 +329,7 @@ describe("entry shapes that no current build writes", () => {
       const capture = await storage.captureCommittedActiveBranch();
       await forkConversationTree({ source: capture, sourceSessionId: sessionId, destinationConversationId: "fork", destinationSessionId: "fork-session", store: asAsyncEventReadSurface(store), writer: asAsyncEventWriter(store), now: () => at(9) });
       const copied = await ConversationTreeStorage.open({ conversationId: "fork", sessionId: "fork-session", store: asAsyncEventReadSurface(store) });
-      expect((await copied.getPathToRoot(await copied.getLeafId())).map((entry) => entry.kind)).toEqual(["message", "message", "compaction", "session_info", "session_info", "message"]);
+      expect((await copied.getPathToRoot(await copied.getLeafId())).map((entry) => entry.kind)).toEqual(["message", "message", "compaction", "message"]);
       copied.dispose();
     } finally {
       storage.dispose();

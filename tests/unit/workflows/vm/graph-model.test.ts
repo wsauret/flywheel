@@ -217,15 +217,6 @@ describe("workflow VM graph model", () => {
       { type: "PAUSE", reason: "operator" },
       { type: "RESUME", readers: {} },
       { type: "ABORT", reason: "operator" },
-      {
-        type: "REASSESSMENT_PROPOSED",
-        proposal: {
-          proposalId: "r",
-          ownerNodeId: "node-1",
-          reason: "new evidence",
-          changes: [{ kind: "cancel_node", nodeId: "node-1", reason: "obsolete" }],
-        },
-      },
     ] as const;
     expect(events.map((event) => decodeProposalEvent(event).type)).toEqual(events.map(({ type }) => type));
     expect(() => parseWorkflowCommand({ kind: "none", extra: true })).toThrow();

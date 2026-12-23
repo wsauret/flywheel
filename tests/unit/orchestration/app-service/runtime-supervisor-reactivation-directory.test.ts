@@ -40,8 +40,6 @@ describe("RuntimeSupervisor re-activation execution directory fallback", () => {
     expect(await supervisor.sendChat("legacy-reactivate-1", "new v1 turn")).toEqual({ ok: true })
     expect(await supervisor.sendChat("legacy-reactivate-2", "new v2 turn")).toEqual({ ok: true })
     expect(runnerCwds).toEqual([realpathSync(ctx.baseDir), realpathSync(ctx.baseDir)])
-    expect(ctx.store.read({ aggregateId: "session:legacy-reactivate-1", types: ["session.execution_cwd.updated"] })).toEqual([])
-    expect(ctx.store.read({ aggregateId: "session:legacy-reactivate-2", types: ["session.execution_cwd.updated"] })).toEqual([])
     await supervisor.disposeAll()
   })
 
@@ -61,7 +59,6 @@ describe("RuntimeSupervisor re-activation execution directory fallback", () => {
     expect(await supervisor.sendChat(sessionId, "new turn")).toEqual({ ok: true })
     expect(runnerCwd).toBe(realpathSync(ctx.baseDir))
     expect((await ctx.manager.read(sessionId))?.executionCwd).toBeUndefined()
-    expect(ctx.store.read({ aggregateId: `session:${sessionId}`, types: ["session.execution_cwd.updated"] })).toEqual([])
     await supervisor.disposeAll()
   })
 
@@ -87,7 +84,6 @@ describe("RuntimeSupervisor re-activation execution directory fallback", () => {
     expect(supervisor.runtimeState(sessionId)).toEqual({ kind: "failed", message })
     expect(ctx.sessionStore.get(sessionId)?.outputBlocks()).toContainEqual(expect.objectContaining({ kind: "system", level: "error", message: `Chat startup failed: ${message}` }))
     expect(created).toBe(0)
-    expect(ctx.store.read({ aggregateId: `session:${sessionId}`, types: ["session.execution_cwd.updated"] })).toEqual([])
     await supervisor.disposeAll()
   })
 

@@ -34,7 +34,7 @@ function mapRun(): LoadedWorkflowView {
 const unexpectedQuery = async (query: RuntimeQuery): Promise<never> => { throw new Error(`unexpected query ${query.type}`) }
 
 async function renderAgent(props: Partial<WorkflowAgentViewerProps> & Pick<WorkflowAgentViewerProps, "target">, view: () => LoadedWorkflowView, options: { readonly admitted?: readonly ("session.send" | "workflow.interrupt" | "workflow.resume")[]; readonly live?: () => readonly WorkflowAgentLive[]; readonly interruptible?: () => boolean; readonly status?: () => StatusView | undefined; readonly streamingOutputChars?: () => number; readonly width?: number; readonly blocks?: readonly FrontendOutputBlock[] } = {}) {
-  const loaded = () => ({ ...view(), followUpSessionId: "follow-up", attempts: view().attempts.map((attempt) => ({ ...attempt, sessionId: `member-${attempt.id}`, history: attempt.history ?? [] })) })
+  const loaded = () => ({ ...view(), attempts: view().attempts.map((attempt) => ({ ...attempt, sessionId: `member-${attempt.id}` })) })
   const base = viewerSurface("workflow-agent").summary()
   if (base?.kind !== "workflow-agent") throw new Error("Expected a member row")
   const surfaces = (sessionId: () => string | undefined) => viewerSurface("workflow-agent", {
@@ -83,8 +83,8 @@ async function renderAgent(props: Partial<WorkflowAgentViewerProps> & Pick<Workf
 describe("workflow agent viewer", () => {
   it("retains history controls across rereads, opens an earlier session read-only and returns to the current member", async () => {
     const initial = mapRun()
-    const [view, setView] = createSignal({ ...initial, attempts: initial.attempts.map(attempt => ({ ...attempt, history: [{ sessionId: "old-generation", conversationId: "old-conversation" }] })) })
-    const shown = await renderAgent({ target: { kind: "agent", agentNodeId: stage(2, 1) } }, view)
+    const [view, setView] = createSignal({ ...initial, attempts: [{ ...initial.attempts[0]!, id: "earlier", agentNodeId: stage(2, 1), conversationId: "old-conversation" }, ...initial.attempts] })
+    const shown = await renderAgent({ target: { agentNodeId: stage(2, 1) } }, view)
     const descendants = (node: Renderable): Renderable[] => [node, ...node.getChildren().flatMap(descendants)]
     const nodes = descendants(shown.render.renderer.root)
     const earlier = nodes.find(node => node instanceof TextRenderable && node.plainText.includes("Earlier session 1"))
@@ -95,7 +95,7 @@ describe("workflow agent viewer", () => {
     expect(descendants(shown.render.renderer.root).includes(earlier)).toBe(true)
     expect(descendants(shown.render.renderer.root).includes(transcript)).toBe(true)
     await shown.press("Earlier session 1")
-    expect(shown.frame()).toContain("Transcript of old-generation")
+    expect(shown.frame()).toContain("Transcript of earlier")
     expect(shown.frame()).not.toContain("Message item b")
     expect(shown.frame()).not.toContain("Interrupt")
     await shown.press("Latest session")
@@ -104,7 +104,7 @@ describe("workflow agent viewer", () => {
   })
   it("folds the original brief in the ordinary transcript and expands it in place without hiding later messages", async () => {
     const run = mapRun()
-    const shown = await renderAgent({ target: { kind: "agent", agentNodeId: stage(2, 1) } }, () => run, { blocks: [
+    const shown = await renderAgent({ target: { agentNodeId: stage(2, 1) } }, () => run, { blocks: [
       { kind: "userMessage", id: "original-brief", content: "Unique initial brief\nSecond brief line", timestamp: 1, pending: false, injected: false },
       { kind: "text", id: "answer", content: "Agent response", timestamp: 2 },
       { kind: "userMessage", id: "later-direction", content: "Unique later direction", timestamp: 3, pending: false, injected: false },
@@ -125,7 +125,7 @@ describe("workflow agent viewer", () => {
     })
     const [streamingOutputChars, setStreamingOutputChars] = createSignal(0)
     const run = mapRun()
-    const shown = await renderAgent({ target: { kind: "agent", agentNodeId: stage(2, 1) } }, () => run, { status, streamingOutputChars })
+    const shown = await renderAgent({ target: { agentNodeId: stage(2, 1) } }, () => run, { status, streamingOutputChars })
     const assertStatus = (label: string) => {
       expect(shown.frame()).toContain(label)
       const spans = shown.render.captureSpans().lines.flatMap((line) => line.spans).filter((span) => span.text.includes(label))
@@ -154,7 +154,7 @@ describe("workflow agent viewer", () => {
     // in place, as a terminal does, and the run is driven once rather than
     // replayed on each read of the view.
     const run = mapRun()
-    const shown = await renderAgent({ target: { kind: "agent", agentNodeId: stage(2, 1) }, origin: "card" }, () => run, { width: 160 })
+    const shown = await renderAgent({ target: { agentNodeId: stage(2, 1) }, origin: "card" }, () => run, { width: 160 })
     const rows = async (width: number) => {
       shown.render.resize(width, 32)
       await shown.render.renderOnce()
@@ -198,17 +198,15 @@ describe("workflow agent viewer", () => {
     // A band of two lines whose first line cuts a name keeps only the close
     // affordance's two columns, so no column stands empty beside a cut.
     const longRun = { ...run, name: "Launch fanout UI workflow with supplied files" }
-    const long = await renderAgent({ target: { kind: "agent", agentNodeId: stage(2, 1) } }, () => longRun, { width: 60 })
+    const long = await renderAgent({ target: { agentNodeId: stage(2, 1) } }, () => longRun, { width: 60 })
     const first = long.frame().split("\n").map((row) => row.replace(/^[│\s]+|[│\s]+$/g, ""))[2] ?? ""
     expect(first).toMatch(/^‹ Fanout-fail {2}⚙ Launch fanout UI workflow with…  x$/)
   })
 
-  it("names the workflow apart from a way back to the chat, heads the follow-up conversation, and lights the way back under the pointer", async () => {
+  it("names the workflow apart from a way back to the chat, and lights the way back under the pointer", async () => {
     const run = mapRun()
-    const fromChat = await renderAgent({ target: { kind: "agent", agentNodeId: stage(2, 1) } }, () => run, { width: 160 })
+    const fromChat = await renderAgent({ target: { agentNodeId: stage(2, 1) } }, () => run, { width: 160 })
     expect(fromChat.frame()).toMatch(/‹ Fanout-fail {2}⚙ Probe each surface +workflow {2}▰/)
-    const followUp = await renderAgent({ target: { kind: "followUp" } }, () => run)
-    expect(followUp.frame()).toMatch(/│ {2}follow-up +│/)
     const theme = resolveTheme(flywheelTheme, "dark")
     const rows = fromChat.frame().split("\n")
     const y = rows.findIndex((row) => row.includes("‹ Fanout-fail"))
@@ -227,7 +225,7 @@ describe("workflow agent viewer", () => {
 
   it("names the way back by its origin, addresses its composer to the agent's item, and goes back on Escape and on Left in an empty composer", async () => {
     const run = mapRun()
-    const fromChat = await renderAgent({ target: { kind: "agent", agentNodeId: stage(2, 1) } }, () => run)
+    const fromChat = await renderAgent({ target: { agentNodeId: stage(2, 1) } }, () => run)
     expect(fromChat.frame()).toContain("‹ Fanout-fail")
     // The agent line leads with the phase id and names the agent by its item.
     expect(fromChat.frame()).toMatch(/implement › b +running {3}Interrupt/)
@@ -252,7 +250,7 @@ describe("workflow agent viewer", () => {
     const run = mapRun()
     const transcriptInView = createTranscriptInView(() => {})
     const { frame, input, render } = await renderAgent({
-      target: { kind: "agent", agentNodeId: stage(1, 1) },
+      target: { agentNodeId: stage(1, 1) },
       body: () => ({ ...childBodyProps(), transcriptInView }),
     }, () => run, { width: 40 })
     expect(render.renderer.listenerCount("resize")).toBe(1)
@@ -293,7 +291,7 @@ describe("workflow agent viewer", () => {
 
   it("follows a running agent into the next phase, stays after settlement, and pins manual navigation", async () => {
     const [view, setView] = createSignal(mapRun())
-    const { frame, render, input } = await renderAgent({ target: { kind: "agent", agentNodeId: stage(2, 1) } }, view)
+    const { frame, render, input } = await renderAgent({ target: { agentNodeId: stage(2, 1) } }, view)
     expect(frame()).toMatch(/implement › b +running/)
     const moved = startNext(drive(mapControl(), mapOutcome(items("a", "b", "c"), new Set([attemptOf(stage(1, 1))])), (committed) => committed.attempts.some(({ id, state }) => id === attemptOf(stage(2, 1)) && state._tag === "completed")))
     setView({ ...frontendView(moved, mapBindings), name: "Map Run" })
@@ -319,7 +317,7 @@ describe("workflow agent viewer", () => {
     const view = { ...frontendView(startNext(phaseControl(false)), phaseBindings(false)), name: "Phases" }
     const running = view.tree.nodes.find((node) => node.kind === "agent" && node.disposition === "running")
     if (running === undefined) throw new Error("a running agent required")
-    const { frame } = await renderAgent({ target: { kind: "agent", agentNodeId: running.id } }, () => view)
+    const { frame } = await renderAgent({ target: { agentNodeId: running.id } }, () => view)
     expect(frame()).toContain("Message agent implement")
     expect(frame()).toMatch(/│ {2}implement +running {3}Interrupt +│/)
     expect(frame()).not.toContain("implement › ")
@@ -332,7 +330,7 @@ describe("workflow agent viewer", () => {
     if (first?.kind !== "agent" || second?.kind !== "agent") throw new Error("running agents required")
     const [live, setLive] = createSignal<readonly WorkflowAgentLive[]>([])
     const startedAt = Date.now() - 20_000
-    const { press, dispatched, frame, render } = await renderAgent({ target: { kind: "agent", agentNodeId: second.id, follow: false } },
+    const { press, dispatched, frame, render } = await renderAgent({ target: { agentNodeId: second.id, follow: false } },
       () => ({ ...view, attempts: view.attempts.map((attempt) => ({ ...attempt, startedAt })) }), { admitted: ["session.send", "workflow.interrupt", "workflow.resume"], live })
     await press("Interrupt")
     expect(dispatched.at(-1)).toEqual({ type: "chat.interrupt", sessionId: `member-${second.currentAttemptId}` })

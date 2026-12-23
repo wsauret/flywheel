@@ -99,7 +99,6 @@ export function createRuntimeRequestAudit(
       ...(conversation.aggregateId ? { conversationId: conversation.aggregateId } : {}),
     },
     promptKind: promptKindForPurpose(options.purpose),
-    ...(options.purpose.kind === "workflow-agent" ? { workflowAttemptId: options.purpose.workflowAttemptId } : {}),
     ...(conversation.resolveLeafId ? { resolveTreeLeafEntryId: conversation.resolveLeafId } : {}),
     ...(options.purpose.kind === "subagent" ? { parentToolUseId: options.purpose.parentToolUseId } : {}),
     ...(options.auditObserver ? { observe: options.auditObserver } : {}),

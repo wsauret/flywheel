@@ -38,7 +38,7 @@ describe("runtime UI patch contract", () => {
     const patch = {
       cursor: { scope: "workflow", domain: "workflow_view", workflowId: "s1" }, position: 2, prevPosition: 1,
       payload: { kind: "workflow_view.updated", workflowView: {
-        attempts: [{ id: "items:item:2:phase:1:attempt:1", definitionId: "implement", briefId: "implement", name: "Implement", status: "completed", startedAt: 1, completedAt: 2, toolUses: 3, history: [] }],
+        attempts: [{ id: "items:item:2:phase:1:attempt:1", definitionId: "implement", briefId: "implement", name: "Implement", status: "completed", startedAt: 1, completedAt: 2, toolUses: 3 }],
         attemptsStatus: "loaded", state: "running", tree,
       } },
     } as const

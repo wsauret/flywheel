@@ -32,8 +32,7 @@ describe("TreeBlockProjection branch fold", () => {
       message("cs1", "s1", { kind: "compactionSummary", content: "summary" }),
       { id: "c1", parentId: "cs1", timestamp: T0, kind: "compaction", summary: "summary", retainedMessages: [], sourceLeafId: "cs1", tokensBefore: 100, tokensAfter: 10 },
       { id: "b1", parentId: "c1", timestamp: T0, kind: "branch_summary", fromId: "u1", summary: "branch" },
-      { id: "i1", parentId: "b1", timestamp: T0, kind: "session_info" },
-      { id: "leaf1", parentId: "i1", timestamp: T0, kind: "leaf", targetId: "i1" },
+      { id: "leaf1", parentId: "b1", timestamp: T0, kind: "leaf", targetId: "b1" },
     ]
     const builder = new TreeBlockProjection({ executionCwd: CWD })
     expect(builder.snapshot()).toEqual([])

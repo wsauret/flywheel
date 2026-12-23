@@ -46,34 +46,29 @@ export const WORKFLOW_CONTROLS = {
 } satisfies { readonly [Control in WorkflowControl]: ControlFace }
 
 /** What a selection of a card line does: open an agent's view, expand or
- *  fold a phase, list every agent of a phase in place, or open the
- *  follow-up conversation. */
+ *  fold a phase, or list every agent of a phase in place. */
 export type WorkflowCardAction =
   | { readonly kind: "agent"; readonly agentNodeId: string; readonly state: AgentLine["state"] }
   /** Opens the run's model settings at the record of an agent that has not started. */
   | { readonly kind: "configure"; readonly agentNodeId: string }
   | { readonly kind: "phase"; readonly key: string }
   | { readonly kind: "counted"; readonly key: string }
-  | { readonly kind: "followUp" }
 
 /** What the full-size card reads beyond the inline card's input: the
  *  outline that it folded, whose seats and operations its lines name, the
- *  model and effort of a seat, whether the run opened a follow-up
- *  conversation, and the selected line, which the keys move. */
+ *  model and effort of a seat, and the selected line, which the keys move. */
 export interface WorkflowFullCard {
   readonly outline: WorkflowOutline
-  readonly followUp: boolean
   readonly selected: Accessor<string | undefined>
   readonly onSelect: (key: string) => void
 }
 
 /** The key of a line that a person can select on the full-size card. */
-function lineKey(line: PhaseLine | AgentLine | CountedLine | FollowUpLine): string {
+function lineKey(line: PhaseLine | AgentLine | CountedLine): string {
   switch (line.kind) {
     case "phase": return `phase:${line.key}`
     case "agent": return `agent:${line.agentNodeId}`
     case "counted": return `counted:${line.phaseKey}`
-    case "followUp": return "followUp"
   }
 }
 
@@ -81,12 +76,11 @@ function lineKey(line: PhaseLine | AgentLine | CountedLine | FollowUpLine): stri
  *  so on either card its own line acts for its agent: an agent that started
  *  opens, and one that has not started opens the run's model settings at its
  *  record (PI-INTERACTION-170). */
-function lineAction(line: PhaseLine | AgentLine | CountedLine | FollowUpLine): WorkflowCardAction | undefined {
+function lineAction(line: PhaseLine | AgentLine | CountedLine): WorkflowCardAction | undefined {
   switch (line.kind) {
     case "phase": return line.toggles ? { kind: "phase", key: line.key } : line.agentNodeId === undefined ? undefined : agentAction({ ...line, agentNodeId: line.agentNodeId })
     case "agent": return agentAction(line)
     case "counted": return { kind: "counted", key: line.phaseKey }
-    case "followUp": return { kind: "followUp" }
   }
 }
 
@@ -95,19 +89,15 @@ function agentAction(line: Pick<AgentLine, "agentNodeId" | "state" | "opens" | "
   return line.configures ? { kind: "configure", agentNodeId: line.agentNodeId } : undefined
 }
 
-type FollowUpLine = Extract<WorkflowCardLine, { kind: "followUp" }>
-
 /** One phase with the agent lines and the counted line under it. */
 type Section =
   | { readonly kind: "line"; readonly line: TextLine }
   | { readonly kind: "phase"; readonly line: PhaseLine; readonly tree: readonly (AgentLine | CountedLine)[] }
-  | { readonly kind: "followUp"; readonly line: FollowUpLine }
 
 function sections(lines: readonly WorkflowCardLine[]): readonly Section[] {
   const out: Section[] = []
   for (const line of lines) {
     if (line.kind === "bar") continue
-    if (line.kind === "followUp") { out.push({ kind: "followUp", line }); continue }
     if (line.kind === "agent" || line.kind === "counted") {
       const last = out.at(-1)
       if (last?.kind === "phase") out[out.length - 1] = { ...last, tree: [...last.tree, line] }
@@ -122,7 +112,6 @@ const counted = (line: AgentLine | CountedLine): CountedLine | undefined => line
 const agentLine = (line: AgentLine | CountedLine): AgentLine | undefined => line.kind === "agent" ? line : undefined
 const phaseSection = (section: Section): Extract<Section, { kind: "phase" }> | undefined => section.kind === "phase" ? section : undefined
 const plainLine = (section: Section): Extract<Section, { kind: "line" }>["line"] | undefined => section.kind === "line" ? section.line : undefined
-const followUpLine = (section: Section): FollowUpLine | undefined => section.kind === "followUp" ? section.line : undefined
 
 /** The model and effort that serve an agent's session, or that an agent
  *  that has not started starts with. A full-size row keeps the cell in its
@@ -266,7 +255,7 @@ function BarLabel(props: { readonly parts: BarLine["label"]; readonly short: boo
  *
  *  With `full`, it is the full-size card: every phase, every agent of an
  *  expanded phase in item order with its brief, persona, model, and
- *  operations, the follow-up conversation, and the plan bar pinned under the
+ *  operations, and the plan bar pinned under the
  *  lines. It is one tree: Up, Down, Home, and End move the selection, Enter
  *  acts on the selected line, Right expands a phase, and Left folds it or
  *  moves from an agent to its phase. */
@@ -293,14 +282,14 @@ export function WorkflowCard(props: {
     live: props.live,
     notice: props.notice,
     ...(props.choices === undefined ? {} : { choices: props.choices }),
-    ...(props.full === undefined ? {} : { outline: props.full.outline, followUp: props.full.followUp }),
+    ...(props.full === undefined ? {} : { outline: props.full.outline }),
   }))
   const bar = createMemo(() => lines().find((line): line is BarLine => line.kind === "bar"))
-  const selectable = createMemo(() => lines().filter((line): line is PhaseLine | AgentLine | CountedLine | FollowUpLine => line.kind === "phase" || line.kind === "agent" || line.kind === "counted" || line.kind === "followUp"))
+  const selectable = createMemo(() => lines().filter((line): line is PhaseLine | AgentLine | CountedLine => line.kind === "phase" || line.kind === "agent" || line.kind === "counted"))
   // The element of each selectable line, so a key moves the focus with the
   // selection.
   const items = new Map<string, HTMLElement>()
-  const act = (event: MouseEvent, line: PhaseLine | AgentLine | CountedLine | FollowUpLine): void => {
+  const act = (event: MouseEvent, line: PhaseLine | AgentLine | CountedLine): void => {
     event.stopPropagation()
     props.full?.onSelect(lineKey(line))
     const action = lineAction(line)
@@ -360,11 +349,10 @@ export function WorkflowCard(props: {
       <Show when={props.full === undefined}>{planBar()}</Show>
       {/* Lines keep their place as the run moves, so a live update rewrites
           only the text that changed and a pointer keeps its hover. */}
-      <Key each={sections(lines())} by={section => section.kind === "phase" ? section.line.key : section.kind === "followUp" ? "followUp" : section.line.kind}>
+      <Key each={sections(lines())} by={section => section.kind === "phase" ? section.line.key : section.line.kind}>
         {(section) => (
           <Switch>
             <Match when={phaseSection(section())}>{(phase) => <PhaseView line={phase().line} tree={phase().tree} now={props.now} act={act} full={props.full} items={items} sessions={props.sessions} roles={props.roles} pendingModel={(agentNodeId) => props.pendingModel?.(agentNodeId)} />}</Match>
-            <Match when={followUpLine(section())}>{(line) => <button type="button" class="workflow-card-follow-up" {...treeItem(lineKey(line()), props.full, items)} onClick={(event) => act(event, line())}>{"↳ follow-up"}</button>}</Match>
             <Match when={plainLine(section())}>{(line) => <div class={textClass(line())} role={line().kind === "notice" ? "status" : undefined}>{line().text}</div>}</Match>
           </Switch>
         )}

@@ -139,7 +139,7 @@ function createSessionFileEdits(reader: AsyncEventStateReadSurface, sessionId: s
       if (fact.type === "tool.execution_output.recorded" && (fact.version === 3 || fact.version === 4)) return fact.payload.mutationEvidence === undefined
         ? { kind: "unretained" }
         : await readManifestPatch(fact.payload.mutationEvidence, change)
-      if (fact.type === "file.artifact.recorded" && fact.version === 4 && fact.payload.artifactKind === "mutation_diff" && fact.payload.mutationId === change.mutationId)
+      if (fact.type === "file.artifact.recorded" && fact.payload.mutationId === change.mutationId)
         return { kind: "evidence", evidence: fact.payload.evidence }
       return { kind: "unretained" }
     } catch {

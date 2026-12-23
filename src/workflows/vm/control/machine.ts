@@ -5,7 +5,6 @@ import {
   failAttempt,
   lifecycleFor,
   prepareExecution,
-  reassess,
   recover,
   startExecution,
 } from "../transitions/attempt-transitions.js";
@@ -147,6 +146,5 @@ function eventTransition(context: WorkflowMachineContext, event: DecodedWorkflow
         eventKey: `follow-up-transferred:${followUp.conversationId}:${followUp.requestSequence}`,
       };
     }
-    case "REASSESSMENT_PROPOSED": return reassess(context.committed, event, encoding);
   }
 }

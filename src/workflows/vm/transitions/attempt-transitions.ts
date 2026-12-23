@@ -680,24 +680,3 @@ export function recover(control: CommittedWorkflowControl, event: Extract<Workfl
     eventKey: `recover:${control.aggregateSeq + 1}`,
   };
 }
-
-export function reassess(
-  control: CommittedWorkflowControl,
-  event: Extract<WorkflowProposalEvent, { type: "REASSESSMENT_PROPOSED" }>,
-  encoding: WorkflowProposalEncoding = CURRENT_PROPOSAL_ENCODING,
-): ProposedTransition {
-  const ownerAttempt = control.attempts.toReversed().find(({ logicalNodeId }) =>
-    logicalNodeId === event.proposal.ownerNodeId
-  );
-  if (!ownerAttempt) {
-    throw new Error(`Reassessment "${event.proposal.proposalId}" rejected: owner "${event.proposal.ownerNodeId}" has no attempt provenance`);
-  }
-  const reassessment = applyReassessment(control, event.proposal, ownerAttempt);
-  const prepared = prepareExecution(refreshFrontier(reassessment.control), encoding);
-  return {
-    committed: prepared.control,
-    nextLifecycle: lifecycleFor(prepared.control),
-    facts: [buildWorkflowReassessedFact(event.proposal.proposalId, reassessment.acceptedChanges, encoding), ...prepared.facts],
-    eventKey: `reassess:${event.proposal.proposalId}`,
-  };
-}

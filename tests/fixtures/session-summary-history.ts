@@ -242,8 +242,8 @@ export function usageV5Fact(position: number, sessionId: string, sequence: numbe
   })
 }
 
-export function usageCumulativeFact(position: number, sessionId: string, version: 1 | 2 | 3, cost: number): StoredFact {
-  return sessionSummaryFact(position, sessionId, "model.usage.measured", version, {
+export function usageCumulativeFact(position: number, sessionId: string, cost: number): StoredFact {
+  return sessionSummaryFact(position, sessionId, "model.usage.measured", 3, {
     totalCostUsd: cost,
     billedCostUsd: cost,
     inputTokens: cost * 10,
@@ -251,7 +251,7 @@ export function usageCumulativeFact(position: number, sessionId: string, version
     cacheReadTokens: 0,
     cacheCreateTokens: 0,
     reasoningTokens: 0,
-    ...(version === 3 ? { budgetStreamId: "legacy-stream" } : {}),
+    budgetStreamId: "legacy-stream",
   })
 }
 

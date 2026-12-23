@@ -41,7 +41,6 @@ import { skillDisplay } from "./displays/skill.js";
 import { memoryDisplay } from "./displays/memory.js";
 import { sessionNoteDisplays } from "./displays/session-note.js";
 import { skillManageDisplay } from "./displays/skill-manage.js";
-import { stepDisplay } from "./displays/step.js";
 import { subagentDisplay } from "./displays/subagent.js";
 import { writeDisplay } from "./displays/write.js";
 import { handoffDisplay } from "./displays/handoff.js";
@@ -76,7 +75,6 @@ const BUILT_IN: readonly ToolDisplay[] = [
   handoffDisplay,
   subagentDisplay,
   workflowDisplay,
-  stepDisplay,
   skillDisplay,
   skillManageDisplay,
   memoryDisplay,

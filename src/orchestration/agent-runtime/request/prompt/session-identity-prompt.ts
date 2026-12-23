@@ -13,7 +13,6 @@ const KIND_NAMES = {
 export function renderSessionIdentity(identity: SessionIdentity): string {
   const membership = identity.workflowMembership;
   const kind = !membership ? KIND_NAMES[identity.kind]
-    : membership.kind === "historical-follow-up" ? `a historical agent of workflow ${membership.workflowId}`
     : `an agent of workflow ${membership.workflowId}, attempt ${membership.attemptId}`;
   const head = `# Session identity\n\nYou are session ${identity.sessionId}, ${kind}.`;
   if (identity.parent) {

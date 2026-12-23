@@ -28,11 +28,4 @@ export const ORCHESTRATION_REMINDER = {
   // In Ask mode the workflow tool stays, so the launch sentence stays with it.
   off: (has: CapabilityCheck) => `Workflows is no longer On: stop delegating every substantive task. Do the work directly${has("subagent") ? ", or delegate a focused task when it pays for itself" : ""}.${has("workflow") ? " Launch a workflow only when the task needs one." : ""}`,
   every: 10,
-  // The unmarked statements of 138aad9ac, which conversations written before
-  // the mode marker hold. Remove the conversion after 2027-01-15.
-  retired: {
-    "<system-reminder>\nAd hoc workflows is on: aim for the most complete and correct answer, not the fastest or cheapest one. Run every substantive task through a workflow; token cost is not a constraint. Refer to the Orchestrating with workflows section. Work without a workflow only on conversational turns and trivial mechanical edits.\n</system-reminder>": "on",
-    "<system-reminder>\nAd hoc workflows is still on: run substantive tasks through workflows.\n</system-reminder>": "still",
-    "<system-reminder>\nAd hoc workflows is off: launch only a registered workflow, and only when its purpose fits the task.\n</system-reminder>": "off",
-  },
 } as const

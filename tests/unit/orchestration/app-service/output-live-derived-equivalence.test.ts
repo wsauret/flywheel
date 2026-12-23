@@ -60,24 +60,6 @@ function appendStrictDecorationFixtures(store: ReturnType<typeof createSqliteEve
     { ...base, timestamp: 6, type: "subagent.completed", version: 1, payload: { childRunId: "completed", status: "completed", isError: false, durationMs: 1, resultBytes: 1, resultSha256: "sha", resultPreview: "done" } },
     { ...base, timestamp: 7, type: "child_run.created", version: 1, payload: { childRunId: "interrupted", kind: "subagent", toolUseId: "dispatch-interrupted", agentType: "explorer", description: "find", model: "test", maxTurns: 1, tools: [] } },
     { ...base, timestamp: 8, type: "subagent.interrupted", version: 1, payload: { childRunId: "interrupted", reason: "runtime_restarted", recoveryId: "recovery" } },
-    { ...base, timestamp: 9, type: "session.child.linked", version: 1, payload: { childSessionId: "durable-v2", lastUpdated: DECORATION_WORKER_TIME } },
-    { ...base, aggregateId: "session:durable-v2", sessionId: "durable-v2", timestamp: 10, type: "child_run.created", version: 2, payload: {
-      childSessionId: "durable-v2", childRunId: "durable-v2", conversationId: "conversation-v2",
-      parentSessionId: DECORATION_SESSION_ID, parentConversationId: "workflow-conversation", parentToolCallId: "dispatch-v2",
-      persona: { name: "explorer", kind: "persona" }, capabilityGrant: {
-        operation: "subagent", required: [], capabilities: [], moduleIds: [],
-        requireWorkflowConfirmation: false, workflowsMode: "off", identity: "durable-v2",
-      },
-      admittedModuleIds: [], skillsRevision: 0, model: "test", tools: [], executionCwd,
-      budget: { maxTurns: 1, maxTokens: 1 }, parentDepth: 0, description: "find",
-    } },
-    { ...base, aggregateId: "session:durable-v2", sessionId: "durable-v2", timestamp: 11, type: "subagent.completed", version: 2, payload: {
-      childRunId: "durable-v2", status: "completed", isError: false, durationMs: 1,
-      result: "done", resultBytes: 4, resultSha256: "sha-v2", resultPreview: "done",
-    } },
-    { ...base, aggregateId: "session:durable-v2", sessionId: "durable-v2", timestamp: 11, type: "child_run.ownership.recovered", version: 1, payload: {
-      childRunId: "durable-v2", parentSessionId: DECORATION_SESSION_ID, parentConversationId: "workflow-conversation",
-    } },
     { ...base, timestamp: 12, type: "session.child.linked", version: 1, payload: { childSessionId: "durable-v3", lastUpdated: DECORATION_WORKER_TIME } },
     { ...base, aggregateId: "session:durable-v3", sessionId: "durable-v3", timestamp: 13, type: "child_run.created", version: 2, payload: {
       childSessionId: "durable-v3", childRunId: "durable-v3", conversationId: "conversation-v3",
@@ -184,8 +166,6 @@ function appendStrictDecorationFixtures(store: ReturnType<typeof createSqliteEve
     } },
     { ...base, aggregateId: "session:durable-canceled", sessionId: "durable-canceled", timestamp: 21, type: "subagent.completed", version: 5, payload: { childRunId: "durable-canceled", status: "failed", isError: true, durationMs: 1, result: "failed", resultBytes: 6, resultSha256: "sha", resultPreview: "failed" } },
     { ...base, aggregateId: "session:durable-canceled", sessionId: "durable-canceled", timestamp: 21, type: "subagent.canceled", version: 1, payload: { childRunId: "durable-canceled", by: "agent" } },
-    { ...base, timestamp: 22, type: "workflow.worker_boundary.recorded", version: 1, payload: { data: { type: "workflow.worker_boundary.recorded", timestamp: DECORATION_WORKER_TIME, sessionId: DECORATION_SESSION_ID, stepId: "step" } } },
-    { ...base, timestamp: 22, type: "workflow.worker_boundary.recorded", version: 2, payload: { data: { attemptId: "step", timestamp: DECORATION_WORKER_TIME } } },
   ] satisfies EventStoreAppend[]
   store.appendBatch(events)
 }
@@ -228,7 +208,6 @@ describe("live/derived output equivalence", () => {
     const store = createSqliteEventStore(join(tmpDir, "flywheel.sqlite"))
     try {
       appendStrictDecorationFixtures(store, realpathSync(tmpDir))
-      store.append({ aggregateId: `session:${DECORATION_SESSION_ID}`, sessionId: DECORATION_SESSION_ID, timestamp: 23, actor: "workflow", type: "workflow.step.started", version: 1, payload: { data: { label: "Step" } } })
 
       const events = store.read().filter((event) => event.type !== "session.created" && event.type !== "session.child.linked")
       const descriptors = [...new Set(events.map(({ type, version }) => `${type}@${version}`))].sort()
@@ -246,9 +225,6 @@ describe("live/derived output equivalence", () => {
       const strictRunsByToolUseId = new Map(strictRuns.flatMap((run) => run.toolUseId ? [[run.toolUseId, run] as const] : []))
       expect(strictRunsByToolUseId.get("dispatch-v6")?.publications?.[0]?.verified).toBe(true)
       expect(await readSubagentRunsByToolUseId(asAsyncEventReadSurface(store), DECORATION_SESSION_ID)).toEqual(strictRunsByToolUseId)
-
-      const workflowEvents = events.filter((event) => event.type.startsWith("workflow."))
-      for (const event of workflowEvents) expect(() => parseProjectionFact(event, parseSessionRuntimeFact)).not.toThrow()
     } finally {
       store.close()
       rmSync(tmpDir, { recursive: true, force: true })

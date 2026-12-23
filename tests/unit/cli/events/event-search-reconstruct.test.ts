@@ -8,7 +8,7 @@ import { createSqliteEventStore } from "../../../../src/infra/substrate/store/sq
 import { asAsyncEventReadSurface, asAsyncEventWriter } from "../../../../src/infra/substrate/store/event-store-types"
 import { resolveEventStoreDbFile } from "../../../../src/infra/platform/files/paths"
 import { resolveDebugLogDirectory } from "../../../../src/infra/diagnostics/debug-log"
-import { appendProviderRequestFacts, providerRequestFacts } from "../../orchestration/session/_provider-request-audit-fixtures"
+import { appendProviderRequestFacts, auditTool, providerRequestFacts } from "../../orchestration/session/_provider-request-audit-fixtures"
 import { buildSessionContext } from "../../../../src/orchestration/session/conversation/tree/conversation-tree-context"
 import { createConversationTree } from "../../../../src/orchestration/session/conversation/tree/conversation-tree-handle"
 import { prepareWorkspaceState } from "../../../../src/orchestration/workspace-state/workspace-state"
@@ -46,7 +46,7 @@ async function reconstruct(sessionId: string, requestId: string, ...flags: strin
   return { out: out.join("\n"), err: err.join("\n") }
 }
 
-const tools = [{ name: "read", registrationId: "read", executableId: "read", description: "Read", input_schema: { type: "object" } }]
+const tools = [auditTool("read", "Read")]
 
 // A workflow member's audit facts live on `workflow:<sessionId>`, not on its
 // session aggregate.

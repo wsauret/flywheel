@@ -206,12 +206,6 @@ describe("loadWorkflowDefinitions", () => {
     expect(errors[0]?.message).toContain("leaves the root");
   });
 
-  it("refuses runs skill with advice to compose dependencies into an inline brief", () => {
-    write("a.yaml", workflowYaml("skill-brief", ["runs: skill:fixture.root", "output: { summary: Done. }"]));
-
-    expect(load().errors.map(({ message }) => message).join("\n")).toContain('a workflow no longer runs a skill as a brief; write the brief inline and add dependencies: [fixture.root]');
-  });
-
   it("loads a file whose mistake has one reading as that reading, and names each repair in one warning", () => {
     write("split.yaml", workflowYaml("split-wf", ["name: Inline", "brief: Do it.", "output:", "  fields:", "    note: { type: string, description: The change,\n        in one sentence. }"]));
 

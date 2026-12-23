@@ -4,7 +4,6 @@ import type { ConversationMessage } from "../../../../../../src/infra/providers/
 
 const mode = (holds: boolean, wording = "Mode"): TurnReminderState => ({
   id: "probe-mode", on: () => `${wording} is on.`, still: () => `${wording} is still on.`, off: (has) => `${wording} is off.${has("probe-tool") ? " Use the probe tool." : ""}`, every: 2, holds,
-  retired: { "<system-reminder>\nOld mode is on.\n</system-reminder>": "on" },
 })
 const reminder = (state: "on" | "still" | "off", body: string): ConversationMessage =>
   ({ kind: "user", origin: "system", content: `<system-reminder mode="probe-mode" state="${state}">\n${body}\n</system-reminder>` })
@@ -38,12 +37,9 @@ describe("turnReminders", () => {
     expect(said([person("hello")], false)).toEqual([])
   })
 
-  it("recognizes its earlier statements after the wording changes, including the unmarked shape", () => {
+  it("recognizes its earlier statements after the wording changes", () => {
     const marked = [person("audit this"), reminder("on", "Mode is on."), reply, person("next")]
     expect(said(marked, true, "Reworded mode")).toEqual([])
     expect(said(marked, false, "Reworded mode")).toEqual([reminder("off", "Reworded mode is off.").content])
-    const unmarked: ConversationMessage[] = [person("audit this"), { kind: "user", origin: "system", content: "<system-reminder>\nOld mode is on.\n</system-reminder>" }, reply, person("next")]
-    expect(said(unmarked, true)).toEqual([])
-    expect(said(unmarked, false)).toEqual([reminder("off", "Mode is off.").content])
   })
 })

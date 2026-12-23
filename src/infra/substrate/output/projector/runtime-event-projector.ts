@@ -91,7 +91,6 @@ export class RuntimeEventProjector {
         if (typeof event.data.tool_use_id !== "string" || (pausedBy !== "person" && pausedBy !== "agent" && pausedBy !== "runtime")) return;
         this.projector.apply({ type: "agent-paused", toolUseId: event.data.tool_use_id, timestamp: now, pausedBy });
       },
-      "agent.waiting_on_subagents.recorded": null,
       "agent.provider_response.started": (event, now) => {
         if (this.parentToolUseId(event)) return;
         this.assistantDraft.endResponse(now);
@@ -105,7 +104,6 @@ export class RuntimeEventProjector {
         if (!this.parentToolUseId(event)) this.assistantDraft.endResponse(now);
         this.projector.apply({ type: "abandon-tool-inputs", ...this.parentToolUseIdFields(event) });
       },
-      "workflow.step.started": (event, now) => { if (typeof event.data.label === "string") this.projector.apply({ type: "push-divider", label: event.data.label, timestamp: now }); },
     };
   }
 

@@ -35,7 +35,7 @@ export function sessionParentage(reader: AsyncEventReadSurface) {
   const projection = heldProjection(reader, "session-parentage", () => createEventProjection(reader, {
     name: "session-parentage",
     factTypes: SESSION_PARENTAGE_FACT_TYPES,
-    foldVersion: 1,
+    foldVersion: 2,
     initialState: (): ParentageIndex => ({ parents: HashMap.empty(), children: HashMap.empty() }),
     reduce: reduceParentage,
     reduceCorruptRow: (state, corrupt) => unplace(state, corrupt.sessionId),

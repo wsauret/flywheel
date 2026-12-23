@@ -434,7 +434,7 @@ describe("fresh-store chat workflow completion recovery", () => {
     await cycle.runtime.dispose()
   })
 
-  test.each(["result", "entry", "hold", "terminal hold", "earlier entry"] as const)("restores the previous completion text from its %s without redelivery after reopen", async (saved) => {
+  test.each(["result", "entry", "hold"] as const)("restores the previous completion text from its %s without redelivery after reopen", async (saved) => {
     const baseDir = mkdtempSync(join(tmpdir(), "flywheel-completion-words-"))
     directories.push(baseDir)
     const store = createSqliteEventStore(resolveEventStoreDbFile(baseDir))
@@ -446,16 +446,11 @@ describe("fresh-store chat workflow completion recovery", () => {
       attemptId: attempt.id, agentName: "Work", definitionId: "work", workflowDefinitionId: "workflow", content: { summary: "Draft", detail },
     }) })
     const body = `## work: completed\n\n### Summary\nDraft\n\n### Detail\n\`\`\`json\n${JSON.stringify(detail, null, 2)}\n\`\`\``
-    const earlier = 'Workflow completed: "Reviewed change" (session child). 1/1 steps finished.'
-    const previous = saved === "terminal hold"
-      ? `${earlier} Review the terminal result and continue the original request.\n\nTerminal handoff from step "Work":\n${JSON.stringify({ summary: "Draft", detail }, null, 2)}`
-      : saved === "earlier entry"
-        ? `${earlier} Review the step results and continue the original request.\n\nStep results, in the order of the workflow:\n\n${body}`
-        : `Workflow completed: "Reviewed change" (workflow child). 1/1 agents finished. Review the agent results and continue the original request.\n\nAgent results, in the order of the workflow:\n\n${body}`
+    const previous = `Workflow completed: "Reviewed change" (workflow child). 1/1 agents finished. Review the agent results and continue the original request.\n\nAgent results, in the order of the workflow:\n\n${body}`
     const key = "workflow-completion:child"
     if (saved === "result") await recordTerminalResult(store, parentSessionId, toolUseId, previous)
-    if (saved.endsWith("entry")) await recordCompletionEntry(store, writer, parentSessionId, conversationId, "child", previous, { replyRequired: true })
-    if (saved.endsWith("hold")) store.putInFlight(parentSessionId, QUEUED_BACKGROUND_NOTIFICATION_IN_FLIGHT_KIND, key, { conversationId, text: previous })
+    if (saved === "entry") await recordCompletionEntry(store, writer, parentSessionId, conversationId, "child", previous, { replyRequired: true })
+    if (saved === "hold") store.putInFlight(parentSessionId, QUEUED_BACKGROUND_NOTIFICATION_IN_FLIGHT_KIND, key, { conversationId, text: previous })
     store.close()
     for (let reopen = 0; reopen < 2; ++reopen) {
       const cycle = openStore(baseDir)

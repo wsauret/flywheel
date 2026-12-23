@@ -87,33 +87,26 @@ export function replaceNode<Control extends Pick<CommittedWorkflowControl, "grap
 
 /** One change to the graph in current shapes. List expansion and the start
  *  of a round are the producers, and `group.expanded` records the changes of
- *  an expansion. The model-facing reassessment vocabulary of control from
- *  before phases is the frozen version 3 change union in
- *  `historical-codecs.ts`, which this union does not replace. */
+ *  an expansion. */
 export type GraphChange =
   | { readonly kind: "add_node"; readonly node: LogicalNode; readonly item: Attempt["item"] }
   | { readonly kind: "add_dependency"; readonly dependency: WorkflowGraph["dependencies"][number] }
   | { readonly kind: "add_join"; readonly join: CollectAllJoin };
 
-/** The attempts that a node added at run time starts with: one for an agent,
- *  and, for a history `while` node, one for each body record of its current
- *  round. A container and a history `for` node start with none.
- *  `provenance` says which producer added the node. */
-export function initialAttempts(
-  node: LogicalNode,
+/** The attempt that an agent added at run time starts with. `provenance` says
+ *  which producer added the agent. */
+function initialAttempt(
+  node: Extract<LogicalNode, { readonly kind: "agent" }>,
   item: Attempt["item"],
   provenance: Attempt["provenance"],
-): readonly Attempt[] {
-  const definitionIds = node.kind === "agent"
-    ? [node.definitionId]
-    : node.kind === "while" ? node.body.map(({ step }) => step) : []; // stored key of control v10
-  return definitionIds.map((definitionId, index) => ({
-    id: attemptIdOf(node.id, index + 1),
+): Attempt {
+  return {
+    id: attemptIdOf(node.id, 1),
     logicalNodeId: node.id,
     workflowDefinitionId: node.workflowDefinitionId,
-    definitionId,
-    sequence: index + 1,
-    iteration: node.kind === "while" ? node.iteration : 1,
+    definitionId: node.definitionId,
+    sequence: 1,
+    iteration: 1,
     resumeRevertCount: 0,
     provenance,
     ownership: node.ownership,
@@ -123,28 +116,18 @@ export function initialAttempts(
     handoff: null,
     priorRetryFeedback: null,
     item,
-  }));
+  };
 }
 
-/** Insert one node and its attempts. Without `afterNodeId` the node goes
- *  last. With it, the node goes immediately after that node and every node
- *  takes its new preorder position. The attempts go after the attempts of
- *  `afterNodeId`, else before the attempts of the first node that follows,
- *  so the attempt array keeps graph order. */
-export function insertNode<Control extends GraphStructure>(
-  control: Control,
-  node: LogicalNode,
-  attempts: readonly Attempt[],
-  afterNodeId?: string,
-): Control {
-  return insertNodes(control, [node], attempts, afterNodeId);
-}
-
+/** Insert nodes and their attempts. The nodes go immediately after
+ *  `afterNodeId`, and every node takes its new preorder position. The
+ *  attempts go after the attempts of `afterNodeId`, else before the attempts
+ *  of the first node that follows, so the attempt array keeps graph order. */
 function insertNodes<Control extends GraphStructure>(
   control: Control,
   added: readonly LogicalNode[],
   attempts: readonly Attempt[],
-  afterNodeId?: string,
+  afterNodeId: string,
 ): Control {
   const positions = new Map(control.graph.nodes.map(({ id }, index) => [id, index]));
   const ids = new Set(positions.keys());
@@ -152,26 +135,19 @@ function insertNodes<Control extends GraphStructure>(
     if (ids.has(node.id)) throw new Error(`Workflow invariant rejected duplicate node "${node.id}"`);
     ids.add(node.id);
   }
-  const nodeIndex = afterNodeId === undefined
-    ? control.graph.nodes.length
-    : (positions.get(afterNodeId) ?? -1) + 1;
+  const nodeIndex = (positions.get(afterNodeId) ?? -1) + 1;
   const nodes = [
     ...control.graph.nodes.slice(0, nodeIndex),
     ...added.map((node) => withNodeState(node, { _tag: "pending" })),
     ...control.graph.nodes.slice(nodeIndex),
   ].map(withNodeOrder);
-  const targetAttemptIndexes = control.attempts
-    .map((attempt, index) => attempt.logicalNodeId === afterNodeId ? index : -1)
-    .filter((index) => index >= 0);
-  const targetAttemptIndex = targetAttemptIndexes.at(-1);
+  const targetAttemptIndex = control.attempts.findLastIndex((attempt) => attempt.logicalNodeId === afterNodeId);
   const followingAttemptIndex = control.attempts.findIndex((attempt) =>
     (positions.get(attempt.logicalNodeId) ?? Number.MAX_SAFE_INTEGER) >= nodeIndex
   );
-  const attemptIndex = afterNodeId === undefined
-    ? control.attempts.length
-    : targetAttemptIndex === undefined
-      ? followingAttemptIndex < 0 ? control.attempts.length : followingAttemptIndex
-      : targetAttemptIndex + 1;
+  const attemptIndex = targetAttemptIndex >= 0
+    ? targetAttemptIndex + 1
+    : followingAttemptIndex < 0 ? control.attempts.length : followingAttemptIndex;
   return withAttemptOrderedAccounting({
     ...control,
     graph: { ...control.graph, nodes },
@@ -220,8 +196,8 @@ export function withGraphOrderedEdges<Control extends GraphStructure>(control: C
 
 /** Apply graph changes in order. Each added node goes immediately after the
  *  node added before it, the first one after `afterNodeId`, so a list in
- *  preorder lands in preorder. Each added work node starts with its initial
- *  attempts under `provenance`; a container holds none. */
+ *  preorder lands in preorder. Each added agent starts with one attempt under
+ *  `provenance`; a container holds none. */
 export function applyGraphChanges<Control extends GraphStructure>(
   control: Control,
   changes: readonly GraphChange[],
@@ -236,7 +212,7 @@ export function applyGraphChanges<Control extends GraphStructure>(
     switch (change.kind) {
       case "add_node":
         nodes.push(change.node);
-        if (!isContainerNode(change.node)) attempts.push(...initialAttempts(change.node, change.item, provenance(change)));
+        if (change.node.kind === "agent") attempts.push(initialAttempt(change.node, change.item, provenance(change)));
         break;
       case "add_dependency":
         dependencies.push(change.dependency);

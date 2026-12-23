@@ -102,8 +102,7 @@ function renderRecallBody(entry: ConversationEntry): RecallBody {
   if (entry.kind === "branch_summary") {
     return { role: "branch_summary", text: entry.summary }
   }
-  // Non-renderable kinds (leaf/label/session_info) are filtered before indexing
-  // (orderedScopedEntries), so this is unreachable for a well-formed scope set.
+  // orderedScopedEntries filters out leaf and topology entries before indexing.
   return { role: entry.kind, text: "" }
 }
 

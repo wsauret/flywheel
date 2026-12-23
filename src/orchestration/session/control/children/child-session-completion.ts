@@ -23,7 +23,7 @@ export function childSessionResultFact(tool: Pick<ToolExecutionEntry, "toolUseId
  *  input records, or else its definition id. A completion recorded earlier
  *  is found again by these exact words, so every writer of them reads this. */
 export function workflowNotificationLabel(input: ToolExecutionEntry["input"], workflowDefinitionId: string): string {
-  const summary = input?.summary ?? input?.task_summary
+  const summary = input?.summary
   return typeof summary === "string" && summary.length > 0 ? summary : workflowDefinitionId
 }
 

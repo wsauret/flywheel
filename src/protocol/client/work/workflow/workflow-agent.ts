@@ -48,13 +48,10 @@ function earlierSessions(view: View, agentNodeId: string, attempt: View["attempt
   const seen = new Set(attempt?.sessionId === undefined ? [] : [attempt.sessionId])
   const sessions: WorkflowAgentModel["history"][number][] = []
   for (const candidate of view.attempts) {
-    if (candidate.agentNodeId !== agentNodeId && candidate !== attempt) continue
-    const own = candidate !== attempt && candidate.sessionId && candidate.conversationId ? [{ sessionId: candidate.sessionId, conversationId: candidate.conversationId }] : []
-    for (const session of [...candidate.history ?? [], ...own]) {
-      if (seen.has(session.sessionId)) continue
-      seen.add(session.sessionId)
-      sessions.push(session)
-    }
+    const { sessionId, conversationId } = candidate
+    if (candidate.agentNodeId !== agentNodeId || !sessionId || !conversationId || seen.has(sessionId)) continue
+    seen.add(sessionId)
+    sessions.push({ sessionId, conversationId })
   }
   return sessions
 }
@@ -256,8 +253,8 @@ export function workflowAgentHeaderDrops<Line extends HeaderLine>(line: Line, fi
 
 /** The agent line, from {@link workflowAgentLine}. */
 export interface WorkflowAgentLine {
-  /** The agent's phase with its round, such as `hunt · round 2`. Absent for
-   *  the follow-up conversation. */
+  /** The agent's phase with its round, such as `hunt · round 2`. Absent
+   *  until the client reads the agent's plan. */
   readonly phase?: string
   /** The agent's own name. Absent for the agent of a phase of one agent,
    *  which its phase names. */
@@ -277,10 +274,10 @@ export interface WorkflowAgentLine {
  *  of a list and its agent id for a named agent, and never the record id
  *  that every agent of a list shares; the agent of a phase of one agent
  *  shows only its phase. The persona and the brief read as
- *  {@link workflowSeatRole} words them. The follow-up conversation (no
- *  `model`) reads `follow-up`. */
+ *  {@link workflowSeatRole} words them. The line is empty until the client
+ *  reads the agent's plan. */
 export function workflowAgentLine(model: WorkflowAgentModel | undefined, seat: string | undefined, now: number): WorkflowAgentLine {
-  if (model === undefined) return { name: "follow-up", how: [], facts: [] }
+  if (model === undefined) return { how: [], facts: [] }
   const { persona = "", brief = "" } = model.seat === undefined ? {} : workflowSeatRole(model.seat)
   return {
     ...agentNames(model),

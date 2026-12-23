@@ -276,7 +276,7 @@ describe("workflow-scoped view projection", () => {
       const id = await publishTestWorkflow(f.manager, { id: "work" })
       const pending = loaded(await projection.snapshot(id))
       expect(await f.manager.read(id)).toBeNull()
-      expect(pending.attempts[0]).toMatchObject({ status: "pending", history: [] })
+      expect(pending.attempts[0]).toMatchObject({ status: "pending" })
       expect(pending.attempts[0]?.sessionId).toBeUndefined()
       const memberId = await startTestWorkflowMember(f.manager, f.store, id)
       const started = loaded(await projection.snapshot(id))

@@ -6,7 +6,7 @@ export const LIST_SESSIONS_TOOL_NAME = "list_sessions";
 
 function row(listing: SessionListing): string {
   const membership = listing.workflowMembership;
-  const workflow = membership ? ` | workflow ${membership.workflowId}${membership.kind === "historical-follow-up" ? ` follow-up ${membership.followUpId}` : ` attempt ${membership.attemptId}`}` : "";
+  const workflow = membership ? ` | workflow ${membership.workflowId} attempt ${membership.attemptId}` : "";
   return `- ${listing.id} | ${listing.target} | ${listing.kind} | ${listing.owningChat ? `chat ${listing.owningChat}` : listing.relation} | ${listing.state} | ${listing.name}${workflow}`;
 }
 

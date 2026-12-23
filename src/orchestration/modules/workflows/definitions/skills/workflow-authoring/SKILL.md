@@ -138,7 +138,7 @@ A phase of one agent, a named agent in its long form, and a phase over a list ar
 | `model` | A model id, or a tier name `cheap`, `mid`, or `powerful`. Unchecked at launch: an agent whose model no account offers fails. |
 | `effort` | `low`, `medium`, `high`, `xhigh`, `max`, or `ultra`, that the agent's model supports. |
 
-A brief is inline only. Declare each key marked "Beside `brief`" next to it. Another record reuses that declaration with `runs: <name>`. The brief id is `<workflowId>.<name>` and names its model seat, `brief.<briefId>`. Flywheel refuses a brief name that the file does not hold. To compose a skill, write the brief inline and add `dependencies: [<id>]`; `runs: skill:<id>` is refused.
+A brief is inline only. Declare each key marked "Beside `brief`" next to it. Another record reuses that declaration with `runs: <name>`. The brief id is `<workflowId>.<name>` and names its model seat, `brief.<briefId>`. Flywheel refuses a brief name that the file does not hold. To compose a skill, write the brief inline and add `dependencies: [<id>]`.
 
 Every agent gets the same tools and system prompt, so siblings share one prompt cache; a brief whose agent must not change project files says so.
 

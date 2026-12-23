@@ -1,14 +1,13 @@
 import { CorruptEventRowError, type AsyncEventReadSurface, type InFlightRecord, type StoredFact } from "../../../../infra/substrate/store/event-store-types.js"
 import { heldProjection } from "../../../../infra/substrate/projection/projection-registry.js"
 import { workflowCallLaunched } from "../../../../infra/substrate/output/tools/workflow-call-source.js"
-import { readAdvancingCompletionEvidence, readTerminalHandoff, terminalWorkflow, workflowStartFailureContent, workflowStopContent, type AgentResult, type FailedAgent, type TerminalHandoff } from "../../../../workflows/vm/recovery/workflow-completion.js"
+import { readAdvancingCompletionEvidence, readTerminalHandoff, terminalWorkflow, workflowStartFailureContent, workflowStopContent, type AgentResult, type FailedAgent } from "../../../../workflows/vm/recovery/workflow-completion.js"
 import { createReplayingWorkflowView } from "../../../../workflows/vm/recovery/workflow-view.js"
 import { readWorkflowControl } from "../../../../workflows/vm/recovery/recovery-fold.js"
 import { workflowRunOwner } from "../../../module-contract/module-catalog.js"
 import type { WorkflowRunRecord } from "../../metadata/workflow-run-record.js"
 import { readParentTools, type ChildReconciliationReadContext } from "./child-reconciliation-index.js"
 import { revisedCompletionEntryId, workflowNotificationLabel } from "./child-session-completion.js"
-import { historicalCompletionEntryId } from "../../conversation/turn-end-record.js"
 import { createConversationTreeProjection, type ConversationTreeProjectionState } from "../../conversation/conversation-projection.js"
 import { liveWorkflowControl } from "../live-session-control.js"
 import { childCallOf } from "../chat-session-run-evidence.js"
@@ -27,7 +26,6 @@ interface CompletionCandidate {
   readonly terminal: NonNullable<ReturnType<typeof terminalWorkflow>>
   readonly unchangedSinceResult: boolean
   readonly results: readonly AgentResult[]
-  readonly handoff: TerminalHandoff | null
   readonly failedAgents: readonly FailedAgent[]
   readonly resumable: boolean
   readonly reason: string | undefined
@@ -162,7 +160,6 @@ export async function completionCandidate(
     unchangedSinceResult: tool.resultOutcome === "ok" && recordedResult !== undefined
       && recordedResult.id === tool.resultEventId && evidence.executionPosition <= recordedResult.position,
     results: evidence.results,
-    handoff: evidence.handoff,
     failedAgents: evidence.failedAgents,
     resumable: evidence.resumable,
     reason: terminal.status === "failed" ? evidence.reason : undefined,
@@ -190,7 +187,7 @@ async function delivered(context: ChildReconciliationReadContext, conversationId
   const reader = context.input.projectionReader
   const tree = await createConversationTreeProjection(reader, conversationId).replay()
   if (tree.degraded.unreadable) return false
-  if (!tree.entriesById[`workflow-completion:${childSessionId}`] && !tree.entriesById[historicalCompletionEntryId(childSessionId)]) return false
+  if (!tree.entriesById[`workflow-completion:${childSessionId}`]) return false
   const later = (await reader.readSlice({ aggregateId: `workflow:${childSessionId}`, afterPosition: result.position, limit: DELIVERED_TAIL_PAGE })).facts
   if (later.length === DELIVERED_TAIL_PAGE) return false
   const stored = later.filter((fact): fact is StoredFact => !(fact instanceof CorruptEventRowError))

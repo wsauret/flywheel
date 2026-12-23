@@ -116,7 +116,7 @@ describe("a saved workflow file in the retired bindings form", () => {
     ].join("\n"))
     const result = loadWorkflowDefinitions(dir, "project")
     expect(result.results.size).toBe(0)
-    expect(result.errors[0]?.message).toContain("a workflow no longer runs a skill as a brief; write the brief inline and add dependencies: [acme.audit]")
+    expect(result.errors[0]?.message).toContain('runs brief "skill:acme.audit", which this file does not hold; write the brief inline')
   })
 
   it("reports a load error that names the binding when its skill is not installed", () => {
@@ -146,7 +146,7 @@ describe("a saved file in a shape the last pre-cutover build loaded", () => {
       "steps:", "  - step: plan", "  - for: plan.phases", "    do: work", "    then: ext",
     ])
     expect(result.results.size).toBe(0)
-    expect(result.errors[0]?.message).toContain("a workflow no longer runs a skill as a brief; write the brief inline and add dependencies: [ce.upstream]")
+    expect(result.errors[0]?.message).toContain('runs brief "skill:ce.upstream", which this file does not hold; write the brief inline')
   })
 
   it("reads an empty binding name as no name, as the step then takes its content's name", () => {

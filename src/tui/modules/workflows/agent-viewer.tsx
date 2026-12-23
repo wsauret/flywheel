@@ -28,13 +28,14 @@ import { WorkflowAgentHeader } from "./agent-header.js"
 import { ChildSessionBody, type ChildSessionBodyProps } from "@tui/child-viewer/child-session-body.js"
 import type { ChildSessionViewerInput } from "@tui/child-viewer/child-session-viewer.js"
 
-/** What an agent viewer opens: an agent, with `follow` once the viewer knows
- *  whether it runs, or the follow-up conversation. A link names an agent
- *  without `follow`, and the viewer opens it as a person's open of its line
- *  would. */
-export type WorkflowAgentViewerTarget =
-  | { readonly kind: "agent"; readonly agentNodeId: string; readonly follow?: boolean; readonly historySessionId?: string }
-  | { readonly kind: "followUp" }
+/** The agent that an agent viewer opens, with `follow` once the viewer knows
+ *  whether it runs. A link names an agent without `follow`, and the viewer
+ *  opens it as a person's open of its line would. */
+export interface WorkflowAgentViewerTarget {
+  readonly agentNodeId: string
+  readonly follow?: boolean
+  readonly historySessionId?: string
+}
 
 /** The columns between the parts of the workflow band. */
 const BAND_GAP = "  "
@@ -70,8 +71,7 @@ export interface WorkflowAgentViewerProps {
   readonly showToast: (opts: { message: string; variant: "info" | "warning" | "error" | "success" }) => void
 }
 
-/** One agent's view of a workflow, or the follow-up conversation's, in two
- *  bands. The workflow band is the title line: the way back, which reads
+/** One agent's view of a workflow, in two bands. The workflow band is the title line: the way back, which reads
  *  the chat's title or `All agents` as the place it opened from, the
  *  workflow's name, and the whole workflow's progress, which a rule
  *  closes. The agent line with the
@@ -97,12 +97,12 @@ export function WorkflowAgentViewer(props: WorkflowAgentViewerProps) {
 
   // The agent that the view shows: a link's agent takes `follow` from its
   // state once the outline holds it, as an open of its line does.
-  const [target, setTarget] = createSignal<WorkflowAgentTarget | undefined>(untrack(() => props.target.kind === "agent" && props.target.follow !== undefined ? { agentNodeId: props.target.agentNodeId, follow: props.target.follow } : undefined))
+  const [target, setTarget] = createSignal<WorkflowAgentTarget | undefined>(untrack(() => props.target.follow !== undefined ? { agentNodeId: props.target.agentNodeId, follow: props.target.follow } : undefined))
   createEffect(() => {
     const opened = props.target
     const folded = outline()
     const loaded = view()
-    if (opened.kind !== "agent" || untrack(target) !== undefined || folded === undefined || loaded === undefined) return
+    if (untrack(target) !== undefined || folded === undefined || loaded === undefined) return
     const place = workflowAgentPlace(loaded.tree, folded, opened.agentNodeId)
     setTarget(place === undefined ? { agentNodeId: opened.agentNodeId, follow: true } : workflowAgentOpenTarget(place.agent))
   })
@@ -112,9 +112,9 @@ export function WorkflowAgentViewer(props: WorkflowAgentViewerProps) {
     const loaded = view()
     return open === undefined || loaded === undefined ? undefined : workflowAgentModel(loaded, open, cut(), live())
   })
-  const [history, setHistory] = createSignal<string | undefined>(untrack(() => props.target.kind === "agent" ? props.target.historySessionId : undefined))
+  const [history, setHistory] = createSignal<string | undefined>(untrack(() => props.target.historySessionId))
   createEffect(() => props.onHistoryShown?.(history()))
-  const shownSessionId = () => history() ?? (props.target.kind === "followUp" ? view()?.followUpSessionId : model()?.sessionId)
+  const shownSessionId = () => history() ?? model()?.sessionId
   const surface = untrack(() => props.createSurface(shownSessionId))
   const tick = useTickPool().createSharedTick(1000, () => props.active() && model()?.state === "running")
   const now = () => { tick(); return Date.now() }
@@ -154,14 +154,14 @@ export function WorkflowAgentViewer(props: WorkflowAgentViewerProps) {
   })
   function move(direction: 1 | -1): boolean {
     const loaded = untrack(view)
-    if (loaded === undefined || props.target.kind === "followUp") return false
+    if (loaded === undefined) return false
     const next = workflowAgentMove(loaded, untrack(model), direction, untrack(cut), untrack(live))
     if (next === undefined) return false
     setHistory(undefined)
     setTarget(next)
     return true
   }
-  const canMove = createMemo(() => { const loaded = view(); return props.target.kind === "agent" && loaded !== undefined && workflowAgentMove(loaded, model(), 1, cut(), live()) !== undefined })
+  const canMove = createMemo(() => { const loaded = view(); return loaded !== undefined && workflowAgentMove(loaded, model(), 1, cut(), live()) !== undefined })
 
   const reportRefusal = (refusal: ControlRefusal | undefined): void => {
     if (refusal) props.showToast({ message: `Interrupt failed: ${refusal.reason}`, variant: refusal.variant })

@@ -18,7 +18,7 @@ const outlineLines = (outline: WorkflowOutline) => outline.phases.map((phase) =>
  *  a heading; the agent's line reads it without its `#` marks. */
 const historyView = {
   attemptsStatus: "loaded",
-  attempts: [{ id: "investigate-1", history: [], definitionId: "investigate", briefId: "investigate", name: "Investigate", status: "completed", startedAt: 10, completedAt: 20, toolUses: 4 }],
+  attempts: [{ id: "investigate-1", definitionId: "investigate", briefId: "investigate", name: "Investigate", status: "completed", startedAt: 10, completedAt: 20, toolUses: 4 }],
   tree: { nodes: [
     { id: "build", kind: "phase", form: "parallel", phaseId: "build", label: "Build", parentId: null, disposition: "running" },
     { id: "debug:1", kind: "agent", definitionId: "investigate", label: "Investigate", parentId: "build", disposition: "completed", attempts: 1, currentAttemptId: "investigate-1", evidence: { summary: "## Found it." }, nodeId: "debug" },
@@ -178,7 +178,7 @@ describe("the outline of a workflow", () => {
   it("shows each agent of a parallel phase from before phases as its own agent, with its settled work", () => {
     const outline = checkedOutline(historyView)
     expect(outlineLines(outline)).toEqual([{ phase: "parallel build done 1/2", agents: ["investigate done: investigate", "fix conditional: fix"] }])
-    expect(outline.phases[0]?.agents[0]).toEqual({ agentNodeId: "debug:1", label: "investigate", attemptId: "investigate-1", history: [], definitionId: "investigate", state: "done", operations: 4, seat: { briefId: "investigate", definitionId: "investigate" }, startedAt: 10, completedAt: 20, detail: "Found it" })
+    expect(outline.phases[0]?.agents[0]).toEqual({ agentNodeId: "debug:1", label: "investigate", attemptId: "investigate-1", definitionId: "investigate", state: "done", operations: 4, seat: { briefId: "investigate", definitionId: "investigate" }, startedAt: 10, completedAt: 20, detail: "Found it" })
   })
 
   it("gives each agent of a phase the brief and persona of its own attempt", () => {
@@ -186,8 +186,8 @@ describe("the outline of a workflow", () => {
     const view = {
       attemptsStatus: "loaded",
       attempts: [
-        { id: "lint-1", history: [], definitionId: "lint", briefId: "lint", name: "Lint", status: "completed", startedAt: 1, completedAt: 2 },
-        { id: "security-1", history: [], definitionId: "security", briefId: "review", persona: security, name: "Security", status: "running", startedAt: 1 },
+        { id: "lint-1", definitionId: "lint", briefId: "lint", name: "Lint", status: "completed", startedAt: 1, completedAt: 2 },
+        { id: "security-1", definitionId: "security", briefId: "review", persona: security, name: "Security", status: "running", startedAt: 1 },
       ],
       tree: { nodes: [
         { id: "gates", kind: "phase", form: "parallel", phaseId: "gates", label: "Gates", parentId: null, disposition: "running" },

@@ -92,13 +92,6 @@ describe("base tool getDetail", () => {
     expect(getToolDisplay("workflow").getDetail?.({ summary: "Fix test failures", description: "Long prompt" }, executionCwd)).toBe("Fix test failures");
   });
 
-  it("step: step_id with short arguments preview", () => {
-    expect(getToolDisplay("step").displayName).toBe("Step");
-    const detail = getToolDisplay("step").getDetail?.({ step_id: "code-review", arguments: "focus on auth" }, executionCwd);
-    expect(detail).toBe("code-review \u2014 focus on auth");
-    expect(getToolDisplay("step").getDetail?.({ step_id: "code-review" }, executionCwd)).toBe("code-review");
-  });
-
   it("recall: query, expand, page, and scope compose; bare call shows recent history", () => {
     const recall = (input: ToolInput) => resolveToolRowPresentation("recall", input, executionCwd).presentation;
     expect(recall({ query: "auth bug", expand: [3, 7], page: 2, scope: "all" })).toEqual({

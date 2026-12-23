@@ -135,13 +135,13 @@ describe("workflow control fact fold", () => {
       conversationId: "conversation",
     }))
     const reassessment = transitionDecodedWorkflow(running.state, {
-      type: "REASSESSMENT_PROPOSED",
-      proposal: {
+      type: "ATTEMPT_SUCCEEDED",
+      outcome: { attemptId: prepared.command.attempt.attemptId, conversationId: "conversation", handoff: {}, reassessment: {
         proposalId: "reassessment",
         ownerNodeId: "workflow:node:1",
         reason: "obsolete",
         changes: [{ kind: "skip", targetAttemptId: "workflow:node:1:attempt:1", reason: "obsolete" }],
-      },
+      } },
     })
     if (reassessment.command.kind !== "commit" || !reassessment.state.context.pending) throw new Error("Reassessment did not propose a commit")
     batches.push([...reassessment.command.proposal.facts])

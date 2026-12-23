@@ -32,7 +32,6 @@ export interface FrontendAttempt {
   readonly agentNodeId?: string
   readonly sessionId?: string
   readonly conversationId?: string
-  readonly history: readonly { readonly sessionId: string; readonly conversationId: string }[]
   /** The agent record that the attempt runs. */
   readonly definitionId: string
   /** The brief that the attempt runs, which names its model seat. */
@@ -239,11 +238,6 @@ export interface LoadedWorkflowView {
   readonly attemptsStatus: "loaded"
   readonly state?: FrontendWorkflowState
   readonly tree: WorkflowTree
-  /** Present when the run holds the follow-up conversation that a build
-   *  before 2026-10 opened after it completed, which the full-size card
-   *  opens read-only. */
-  readonly followUp?: true
-  readonly followUpSessionId?: string
   /** The run's name: the title that its launch gave it, or the name that
    *  its workflow's file gives it when the launch gave none. The full-size
    *  card and the agent view show it, and the inline card's block carries

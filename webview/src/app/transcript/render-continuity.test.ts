@@ -398,7 +398,7 @@ test("Markdown retains nested elements and text while patching hand-built DOM tr
 })
 
 test("workflow summary publications keep their live subscription and label nodes", () => {
-  const attempts = [{ id: "draft", definitionId: "draft", briefId: "draft", name: "Draft", status: "running" as const, startedAt: 1000, sessionId: "member", history: [] }]
+  const attempts = [{ id: "draft", definitionId: "draft", briefId: "draft", name: "Draft", status: "running" as const, startedAt: 1000, sessionId: "member" }]
   const view = { name: "Probe", attempts, attemptsStatus: "loaded" as const, state: "running" as const, tree: plainAgentTree(attempts) }
   const block = {
     kind: "agentGroup" as const, id: "workflow", toolUseId: "workflow", containerKind: "workflow" as const,

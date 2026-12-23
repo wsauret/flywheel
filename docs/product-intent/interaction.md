@@ -600,7 +600,7 @@ Workflow surface text is never cut while its line has room, and the workflow's n
 
 ## PI-INTERACTION-173: An agent view shows the agent's brief and takes its messages
 
-The agent's transcript opens with one closed line for the brief that it received, which names its item or agent, the phase whose handoff it carries, and its length. The agent's state reads in the words of its line on the card, so a running agent never reads as interrupted. While the agent runs or waits, the view offers a words-only composer whose placeholder names the item or agent that its message reaches, and a finished agent shows no composer. The follow-up conversation's agent line reads "follow-up".
+The agent's transcript opens with one closed line for the brief that it received, which names its item or agent, the phase whose handoff it carries, and its length. The agent's state reads in the words of its line on the card, so a running agent never reads as interrupted. While the agent runs or waits, the view offers a words-only composer whose placeholder names the item or agent that its message reaches, and a finished agent shows no composer.
 
 ## PI-INTERACTION-174: Workflow surfaces answer the keyboard
 

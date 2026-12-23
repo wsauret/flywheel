@@ -24,7 +24,7 @@ import type { ProviderRequestAuditHandle, ProviderRequestAuditWriter } from "../
 import type { ModelInteractionProfile } from "../../request/prompt/model-interaction-profile.js";
 import type { PromptHistoryLowering } from "../../../session/runtime-facts/provider-request-audit-types.js";
 import { applyHistoryLowering, imageLimitCut, planHistoryLowering, type ProviderHistoryTarget } from "../../llm/history/provider-history.js";
-import type { PreparedRequestAttempt } from "../../request/request-tool-surface.js";
+import { auditToolDefinition, type PreparedRequestAttempt } from "../../request/request-tool-surface.js";
 import { type AssistantTurnResult, createResponseEvidence, handleStreamEvent, settledTextOf, type TurnOutcome } from "./assistant-turn-result.js";
 import { hasAssistantOutput } from "./assistant-output.js";
 import { createRequestStreamTelemetry } from "./stream-telemetry.js";
@@ -432,7 +432,7 @@ function recordAuditRequest(
     attribution,
     systemPrompt,
     messages: presentToolHistory(messages, presentation),
-    tools: prepared?.auditTools ?? request.tools.map((tool) => ({ ...tool, name: presentation.wireName?.(tool.name) ?? tool.name, registrationId: tool.name, executableId: tool.name })),
+    tools: prepared?.auditTools ?? request.tools.map((tool) => auditToolDefinition(tool, tool.name, presentation)),
     omittedTools: prepared?.omittedTools ?? [],
     messageCount: input.messageCount,
     estimatedContextTokens: input.estimatedContextTokens,

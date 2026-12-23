@@ -24,7 +24,6 @@ export async function readChildSessionRunEvidence(reader: AsyncEventStateReadSur
 /** A workflow agent accepts input only for the running attempt it serves now. */
 export async function workflowMemberActive(reader: AsyncEventStateReadSurface, session: Extract<ReplayedSession, { kind: "workflow-agent" }>): Promise<boolean> {
   const member = session.workflowMembership
-  if (member.kind !== "attempt") return false
   const attempt = await workflowRunReader(reader).readMemberAttempt(member.workflowId, { attemptId: member.attemptId, conversationId: session.conversationId })
   return attempt?.state._tag === "running" && attempt.conversationId === session.conversationId
 }

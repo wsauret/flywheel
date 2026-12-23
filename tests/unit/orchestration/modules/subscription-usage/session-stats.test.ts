@@ -149,10 +149,10 @@ describe("session statistics", () => {
         cacheReadTokens: 0, cacheCreateTokens: 0, reasoningTokens: 0,
         ...(scenario === "stream completion" ? { parentToolUseId: "stream" } : {}),
       }
-      f.append("child", "model.usage.measured", 1, "provider", payload)
+      f.append("child", "model.usage.measured", 3, "provider", payload)
       if (scenario === "process restart") f.append("child", "budget.process.started", 1, "flywheel", {})
       else f.append("child", "budget.stream.completed", 1, "flywheel", { parentToolUseId: "stream" })
-      f.append("child", "model.usage.measured", 1, "provider", payload)
+      f.append("child", "model.usage.measured", 3, "provider", payload)
     }
     const summary = await readyBudget(dbFile(), f.events, "root")
     const stats = await f.stats("root")

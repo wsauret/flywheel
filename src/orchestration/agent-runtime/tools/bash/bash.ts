@@ -3,9 +3,7 @@ import { randomUUID } from "node:crypto";
 import { chmodSync, mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { MutationDiffSchema } from "../../../../infra/substrate/file-mutations/mutation-diff.js";
 import { MutationEvidenceSchema } from "../../../../infra/substrate/file-mutations/mutation-evidence-schema.js";
-import { NotAppliedFilesSchema } from "../../../../infra/substrate/file-mutations/not-applied-files.js";
 import { Log } from "../../../../infra/diagnostics/log.js";
 import { errorMessage } from "../../../../infra/diagnostics/error-message.js";
 import { processLoginShellPath } from "../../../../infra/environment/login-shell-path.js";
@@ -48,15 +46,8 @@ const SynchronousBashResultDetailsSchema = Schema.Struct({
   background: Schema.Literal(false),
   exitCode: Schema.Number,
   durationMs: Schema.Number,
-  /** What a mutating command published to the project; absent for every other command. */
-  mutation: Schema.optionalKey(MutationDiffSchema),
+  /** What a mutating command did to the project; absent for every other command. */
   mutationEvidence: Schema.optionalKey(MutationEvidenceSchema),
-  /** Files a mutating command landed with conflict markers where the project changed the same lines. */
-  conflictMarkers: Schema.optionalKey(Schema.Array(Schema.String)),
-  /** Read-only history: files an earlier mutates command refused to publish. No producer writes it (see `withLegacyRefusals`). */
-  conflicts: Schema.optionalKey(Schema.Array(Schema.String)),
-  /** Changes a mutating command made that Flywheel kept out of the project because the project also changed the file. */
-  notApplied: Schema.optionalKey(NotAppliedFilesSchema),
 });
 /** Why a held command left its tool call while it still ran. A record written
  *  before a planned replacement could move a command (`replacement`) carries
@@ -70,34 +61,23 @@ const ManagedBashResultDetailsSchema = Schema.Struct({
 const ExplicitBackgroundBashResultDetailsSchema = Schema.Struct({
   background: Schema.Literal(true),
 });
-const RetiredSynchronousBashResultDetailsSchema = Schema.Struct({
-  exitCode: Schema.Number,
-  durationMs: Schema.optionalKey(Schema.Number),
-  background: Schema.optionalKey(Schema.Literal(false)),
-});
-const RetiredBackgroundBashResultDetailsSchema = Schema.Struct({
-  background: Schema.Literal(true),
-  durationMs: Schema.optionalKey(Schema.Number),
-});
-const HistoricalBashResultDetailsSchema = Schema.Union([
+const BashResultDetailsSchema = Schema.Union([
   SynchronousBashResultDetailsSchema,
   ManagedBashResultDetailsSchema,
   ExplicitBackgroundBashResultDetailsSchema,
-  RetiredSynchronousBashResultDetailsSchema,
-  RetiredBackgroundBashResultDetailsSchema,
 ]);
 
-const HistoricalBashResultDetailsProjectionSchema = Schema.Struct({
+const BashResultDetailsProjectionSchema = Schema.Struct({
   exitCode: Schema.optionalKey(Schema.Number),
   durationMs: Schema.optionalKey(Schema.Number),
   background: Schema.optionalKey(Schema.Boolean),
   releaseReason: Schema.optionalKey(BashReleaseReasonSchema),
 });
-type HistoricalBashResultDetails = typeof HistoricalBashResultDetailsProjectionSchema.Type;
+type BashResultDetails = typeof BashResultDetailsProjectionSchema.Type;
 
-export function parseBashResultDetails(value: unknown): HistoricalBashResultDetails {
+export function parseBashResultDetails(value: unknown): BashResultDetails {
   if (typeof value === "object" && value !== null && Object.keys(value).length === 0) return {};
-  const parsed = Schema.decodeUnknownSync(HistoricalBashResultDetailsSchema, { onExcessProperty: "error" })(value);
+  const parsed = Schema.decodeUnknownSync(BashResultDetailsSchema, { onExcessProperty: "error" })(value);
   return {
     ...("exitCode" in parsed ? { exitCode: parsed.exitCode } : {}),
     ...("durationMs" in parsed ? { durationMs: parsed.durationMs } : {}),
@@ -185,7 +165,7 @@ const bashCodeModeOutput: BoundedStringCodeModeOutput = Object.freeze({
   },
   encode: (result: ToolResult) => {
     const { content, outcome } = boundedStringCodeModeOutput.encode(result);
-    let details: HistoricalBashResultDetails;
+    let details: BashResultDetails;
     try { details = parseBashResultDetails(result.details ?? {}); } catch { return { outcome, content, script: "reject" } as const; }
     if (details.exitCode === undefined && details.background !== true) return { outcome, content, script: "reject" } as const;
     const truncated = result.retainedFullContent !== undefined || result.fullContent !== undefined;

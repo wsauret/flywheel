@@ -687,7 +687,8 @@ describe("map pipeline through the production host", () => {
 
     // A Stop expands each branch handoff that the join references, in item
     // order. The completion lists each lane's handoff under its lane.
-    const { results, handoff: result } = await readWorkflowCompletionEvidence(asAsyncEventReadSurface(vm.store), vm.sessionId);
+    const { results } = await readWorkflowCompletionEvidence(asAsyncEventReadSurface(vm.store), vm.sessionId);
+    const result = await readTerminalHandoff(asAsyncEventReadSurface(vm.store), vm.sessionId);
     expect(result?.attemptId).toBe(`${INPUT_GROUP}:join`);
     expect(result?.content?.items).toMatchObject([
       { key: "a", disposition: "completed", handoff: { step_id: attemptOf(inputStage(1, 2)), content: { summary: `review of ${JSON.stringify(items("a")[0])}` } } },
@@ -695,7 +696,7 @@ describe("map pipeline through the production host", () => {
     ]);
     const queue = vm.queue();
     if (!queue) throw new Error("Expected the completed workflow queue");
-    const completion = workflowCompletionContent({ status: "completed", label: "Input mapped", sessionId: vm.sessionId, results, handoff: result, tree: queue.tree, failedAgents: [], resumable: false });
+    const completion = workflowCompletionContent({ status: "completed", label: "Input mapped", sessionId: vm.sessionId, results, tree: queue.tree, failedAgents: [], resumable: false });
     expect(completion).toContain(`, item b: completed\n\n### Summary\nreview of ${JSON.stringify(items("b")[0])}`);
     expect(completion).not.toContain("did not fit");
     // A reference past the cap stays a reference, and the message names it.

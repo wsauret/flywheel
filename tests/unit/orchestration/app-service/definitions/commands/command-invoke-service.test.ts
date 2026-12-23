@@ -192,14 +192,14 @@ describe("command invocation", () => {
     expect(invocations).toEqual([])
   })
 
-  test("a running attempt cannot authorize its historical session, a stale invocation, or a disabled command", async () => {
+  test("a running attempt cannot authorize an earlier session, a stale invocation, or a disabled command", async () => {
     const workflow = await publishTestWorkflow(ctx.manager)
     const sessionId = await startTestWorkflowMember(ctx.manager, ctx.store, workflow)
     const member = await ctx.manager.read(sessionId)
-    if (member?.kind !== "workflow-agent" || member.workflowMembership.kind !== "attempt") throw new Error("Expected a current member")
-    const historical = { ...member, workflowMembership: { ...member.workflowMembership, kind: "historical-generation" as const, generation: 0 } }
+    if (member?.kind !== "workflow-agent") throw new Error("Expected a current member")
+    const earlierMember = { ...member, conversationId: "earlier-conversation" }
     const command = invocation({ id: "persistent", sessionId, argument: "on" })
-    const earlier = service({ manager: { read: async () => historical } })
+    const earlier = service({ manager: { read: async () => earlierMember } })
     expect(await earlier.invoke(command)).toMatchObject({ kind: "unavailable" })
     expect(await service().invoke({ ...command, revision: REVISION - 1 })).toEqual({ kind: "stale" })
     const disabled = service({ moduleSelection: () => catalog(SHIPPED_MODULES, ["persistent-mode"]) })

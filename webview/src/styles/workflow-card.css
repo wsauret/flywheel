@@ -123,8 +123,6 @@ button:is(.workflow-card-phase, .workflow-card-agent):focus-visible { outline: 1
 .workflow-card-operations { justify-self: end; font-variant-numeric: tabular-nums; font-size: var(--fw-text-xs); }
 .workflow-card.full [aria-selected="true"] { background: var(--fw-bg-raised-strong); box-shadow: inset 2px 0 0 var(--fw-focus); }
 .workflow-card.full [role="treeitem"]:focus-visible { outline: 1px solid var(--fw-focus); outline-offset: -1px; }
-.workflow-card-follow-up { min-height: 28px; padding: 0; border: 0; border-radius: var(--fw-radius-sm); background: transparent; color: var(--fw-fg-muted); font: inherit; text-align: left; cursor: pointer; }
-.workflow-card-follow-up:hover { background: var(--fw-list-hover); color: var(--fw-fg); }
 .workflow-card.full .workflow-card-bar { position: sticky; bottom: 0; padding-block: var(--fw-s2); background: var(--fw-bg); }
 
 /* The full-size card's screen: the header line with the workflow's state,
@@ -234,7 +232,7 @@ button:is(.workflow-card-phase, .workflow-card-agent):focus-visible { outline: 1
 }
 @media (pointer: coarse) {
   .agent-group-block { --card-action-size: 44px; }
-  :is(.workflow-card-phase, .workflow-card-agent, .workflow-card-fold, .workflow-card-follow-up) { min-height: 44px; }
+  :is(.workflow-card-phase, .workflow-card-agent, .workflow-card-fold) { min-height: 44px; }
   .workflow-card-screen-head > .workflow-action, .card-inline-actions > .workflow-action, .card-action-menu .panel-row { min-width: 44px; min-height: 44px; }
   @container pane (max-width: 40rem) {
     .agent-group-head:has(> .card-actions-overlay) { min-height: var(--card-action-size); }

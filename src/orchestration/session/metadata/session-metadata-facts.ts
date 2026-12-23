@@ -1,7 +1,7 @@
 import { Schema } from "effect"
 import { AuthProfileIdSchema } from "../../../infra/platform/auth-profile-id-schema.js"
 import { defineFact, type FactFolder } from "../../../infra/substrate/facts/event-registry.js"
-import { CanonicalDirectorySchema, RoleAssignmentEntryV1Schema, RoleAssignmentsV1Schema, RoleAssignmentEntrySchema, RoleAssignmentsSchema, HistoricalRoleAssignmentSnapshotSchema, ReplayedSessionSchema, SalvagedSessionSchema, SessionSchema, recoverRoleAssignmentSnapshot, type ReplayedSession, type RoleSettingEntry, type RoleSettings, type SalvagedSession, type Session } from "./schemas.js"
+import { CanonicalDirectorySchema, RoleAssignmentEntrySchema, RoleAssignmentsSchema, HistoricalRoleAssignmentSnapshotSchema, ReplayedSessionSchema, SalvagedSessionSchema, SessionSchema, recoverRoleAssignmentSnapshot, type ReplayedSession, type RoleSettingEntry, type RoleSettings, type SalvagedSession, type Session } from "./schemas.js"
 import { normalizeRoleAssignments } from "../../config/retired-config-names.js"
 import { RoleAssignmentSnapshotSchema, RoleSettingEntrySchema } from "../../../infra/providers/role-settings.js"
 import { SessionLifecycleStateSchema } from "./types.js"
@@ -65,18 +65,6 @@ const SessionChatMetadataUpdatedSchema = defineFact({
   }),
 })
 
-// Registered only to decode and reduce historical repair facts. Current code
-// does not write new execution-directory updates.
-const SessionExecutionCwdUpdatedSchema = defineFact({
-  type: "session.execution_cwd.updated",
-  version: 1,
-  actor: Schema.Literal("flywheel"),
-  payload: Schema.Struct({
-    executionCwd: CanonicalDirectorySchema,
-    lastUpdated: DateTimeStringSchema,
-  }),
-})
-
 // The directory that each move of a chat named (ARCH-DIRECTORIES-027), keyed by
 // the toolResult entry of the call that moved it, written in the batch of the
 // entries fact that stores that entry. It is its own fact, for the reason that
@@ -95,19 +83,6 @@ export const ChatExecutionDirectoryMovedFactSchema = defineFact({
       entryId: Schema.NonEmptyString,
       directory: Schema.NonEmptyString,
     }))).check(Schema.isNonEmpty()),
-  }),
-})
-
-// Version 1 role facts always carried a materialized provider; version 2 made
-// it optional. Access-provider routing is now automatic, so no version writes
-// a provider anymore; both stay registered so existing facts keep decoding.
-const SessionRolesSnapshottedV1Schema = defineFact({
-  type: "session.roles.snapshotted",
-  version: 1,
-  actor: Schema.Literal("flywheel"),
-  payload: Schema.Struct({
-    roles: RoleAssignmentsV1Schema,
-    lastUpdated: DateTimeStringSchema,
   }),
 })
 
@@ -136,17 +111,6 @@ const SessionRolesSnapshottedSchema = defineFact({
   version: 4,
   actor: Schema.Literal("flywheel"),
   payload: Schema.Struct({ roles: RoleAssignmentSnapshotSchema, lastUpdated: DateTimeStringSchema }),
-})
-
-const SessionRolesUpdatedV1Schema = defineFact({
-  type: "session.roles.updated",
-  version: 1,
-  actor: Schema.Literal("flywheel"),
-  payload: Schema.Struct({
-    roleId: Schema.NonEmptyString,
-    assignment: RoleAssignmentEntryV1Schema,
-    lastUpdated: DateTimeStringSchema,
-  }),
 })
 
 const SessionRolesUpdatedV2Schema = defineFact({
@@ -239,7 +203,6 @@ const SessionRepresentationRetiredSchema = defineFact({
 
 export const SESSION_FACT_FOLDERS: readonly FactFolder[] = [
   { type: "session.created", path: ["executionCwd"] },
-  { type: "session.execution_cwd.updated", path: ["executionCwd"] },
   { type: "chat.execution_directory.moved", path: ["moves", "*", "directory"] },
 ]
 
@@ -250,12 +213,9 @@ export const SessionMetadataFactSchemas = [
   SessionLabelUpdatedSchema,
   SessionLifecycleChangedSchema,
   SessionChatMetadataUpdatedSchema,
-  SessionExecutionCwdUpdatedSchema,
-  SessionRolesSnapshottedV1Schema,
   SessionRolesSnapshottedV2Schema,
   SessionRolesSnapshottedV3Schema,
   SessionRolesSnapshottedSchema,
-  SessionRolesUpdatedV1Schema,
   SessionRolesUpdatedV2Schema,
   SessionRolesUpdatedV3Schema,
   SessionRolesUpdatedSchema,

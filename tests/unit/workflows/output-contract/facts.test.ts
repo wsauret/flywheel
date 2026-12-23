@@ -8,9 +8,7 @@ import { resolveEventStoreDbFile } from "../../../../src/infra/platform/files/pa
 import { createSessionFactWriter } from "../../../../src/orchestration/session/persistence/session-fact-writer.js"
 import { buildHandoffValidatedFact, buildHandoffWrittenFact } from "../../../../src/workflows/output-contract/facts.js"
 import { handoffRecords } from "../../../helpers/handoff-records.js"
-import { compileOutput } from "../../../../src/workflows/output-contract/compile.js"
 import { renderAgentOutput } from "../../../../src/workflows/output-contract/render.js"
-import { Schema } from "effect"
 
 let tmpDir = ""
 
@@ -51,7 +49,7 @@ describe("step output facts", () => {
     }
   })
 
-  it("replays a cited command run that a step wrote when it still sent the exit code, and today's contract reads it unchanged", async () => {
+  it("replays a cited command run that a step wrote when it still sent the exit code, and renders it unchanged", async () => {
     const baseDir = makeTmpDir()
     const sessionId = "handoff-copied-exit-code"
     const eventStore = createSqliteEventStore(resolveEventStoreDbFile(baseDir))
@@ -61,7 +59,7 @@ describe("step output facts", () => {
     await writer.record(buildHandoffWrittenFact({ attemptId: "s1", agentName: "Fix", definitionId: "debug.fix", workflowDefinitionId: "debug", content }))
 
     const [record] = handoffRecords(eventStore.read({ aggregateId: `session:${sessionId}` }))
-    expect(Schema.decodeUnknownSync(compileOutput({ commands: { min: 1 } }).schema)(record?.content)).toEqual(content)
+    expect(record?.content).toEqual(content)
     expect(renderAgentOutput(record?.content ?? {}, {})).toContain("- `bun test` (exit 1): 2 failures")
 
     writer.dispose()

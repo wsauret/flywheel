@@ -80,7 +80,7 @@ function createClient(host: WebModuleClientHost): WebModuleClient {
     openUri(uri) {
       const link = parseWorkflowLink(uri)
       if (!link) return false
-      context.open(link.workflowId, link.agent === undefined ? undefined : { kind: "agent", agentNodeId: link.agent, follow: true })
+      context.open(link.workflowId, link.agent === undefined ? undefined : { agentNodeId: link.agent, follow: true })
       return true
     },
     openTarget(target) {

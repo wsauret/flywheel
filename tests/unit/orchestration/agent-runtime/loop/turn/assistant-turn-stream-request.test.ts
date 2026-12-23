@@ -54,7 +54,7 @@ describe("streamAssistantTurn request identity forwarding", () => {
       providerSessionKey: "conv-123", promptCacheKey: "tree-root", providerOptions,
       requestAudit: {
         recordRequest(input) { audit = input; return { requestId: input.requestId, turn: input.turn } },
-        recordResponse() {}, recordUsage() {}, recordStreamStarted() {}, recordStreamEvent() {}, recordStreamCompleted() {},
+        recordResponse() {}, recordStreamStarted() {}, recordStreamEvent() {}, recordStreamCompleted() {},
       },
       turn: 1, messageCount: 1,
       estimatedContextTokens: 42, onEvent: () => {},
@@ -133,7 +133,7 @@ describe("streamAssistantTurn request identity forwarding", () => {
         auditedCacheKey = input.cacheKey
         return { requestId: "request-1", turn: input.turn }
       },
-      recordResponse() {}, recordUsage() {}, recordStreamStarted() {}, recordStreamEvent() {}, recordStreamCompleted() {},
+      recordResponse() {}, recordStreamStarted() {}, recordStreamEvent() {}, recordStreamCompleted() {},
     }
 
     await streamAssistantTurn({
@@ -207,7 +207,7 @@ describe("streamAssistantTurn admitted request", () => {
                 expect(input.messages).toBe(messages)
                 return { requestId: "request", turn: input.turn }
               },
-              recordResponse() {}, recordUsage() {}, recordStreamStarted() {}, recordStreamEvent() {}, recordStreamCompleted() {},
+              recordResponse() {}, recordStreamStarted() {}, recordStreamEvent() {}, recordStreamCompleted() {},
             },
             turn: 1, messageCount: messages.length, estimatedContextTokens: 20, onEvent: () => {},
           } satisfies AssistantAttemptInput,
@@ -319,7 +319,7 @@ describe("streamAssistantTurn admitted request", () => {
                 return { requestId: `request:${revision}`, turn: input.turn }
               },
               recordResponse() { order.push(`closed:${revision}`) },
-              recordUsage() {}, recordStreamStarted() {}, recordStreamEvent() {}, recordStreamCompleted() {},
+              recordStreamStarted() {}, recordStreamEvent() {}, recordStreamCompleted() {},
             },
             turn: 1, messageCount: messages.length, estimatedContextTokens: 190 + revision, onEvent: () => {},
           },

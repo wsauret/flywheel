@@ -277,7 +277,7 @@ export function createWorkflowsProtocol(services: Pick<ModuleProtocolServices, "
       kind: "workflow-agent",
       async send(sessionId, input) {
         const session = await services.manager.read(sessionId)
-        if (session?.kind !== "workflow-agent" || session.workflowMembership.kind !== "attempt") return { ok: false, error: EARLIER_AGENT_SESSION_REFUSAL }
+        if (session?.kind !== "workflow-agent") return { ok: false, error: EARLIER_AGENT_SESSION_REFUSAL }
         const membership = session.workflowMembership
         // A reopened agent continues in the session of its failed attempt,
         // so the session's current attempt names its address.

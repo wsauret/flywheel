@@ -1,6 +1,6 @@
 import { Schema } from "effect";
 import { RUNTIME_EVENT_DEFINITIONS, RUNTIME_EVENT_TYPES, type RuntimeEvent } from "../runtime-facts/runtime-event-types.js";
-import { ReferenceReviewNoticeFields, ReviewNoticeMutationSchema } from "./review-notice.js";
+import { ReferenceReviewNoticeFields } from "./review-notice.js";
 import { MessageSenderSchema, UserMessageImageSchema } from "./output-blocks.js";
 import { CAPACITY_WAIT_REASONS, SESSION_NOTICE_PRESENTATION_IDS } from "./error-presentation.js";
 import type { SessionNoticeOperation } from "./session-notice.js";
@@ -130,11 +130,6 @@ const AgentResumedFromUser = defineEvent({
 const AgentSystemMessageV1DataSchema = Schema.Struct({
   message: Schema.String,
   level: Schema.optionalKey(Schema.Union([Schema.Literal("info"), Schema.Literal("error")])),
-  /** Present only on a learning review notice: the skill writes the
-   *  message reports, each with the artifact of what it changed. The live
-   *  display path reads it so a notice carries the same evidence it does
-   *  after a reload from the conversation tree. */
-  reviewMutations: Schema.optionalKey(Schema.Array(ReviewNoticeMutationSchema)),
 });
 const AgentSystemMessage = defineEvent({
   type: "agent.system_message.recorded",

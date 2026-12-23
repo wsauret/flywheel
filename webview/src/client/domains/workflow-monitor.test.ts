@@ -17,7 +17,7 @@ const settle = () =>
     setImmediate(resolve)
   })
 
-const attempt = (name: string, status: FrontendAttempt["status"]): FrontendAttempt => ({ id: name, definitionId: name, briefId: `fly.${name}`, name, status, history: [] })
+const attempt = (name: string, status: FrontendAttempt["status"]): FrontendAttempt => ({ id: name, definitionId: name, briefId: `fly.${name}`, name, status })
 
 function view(attempts: readonly FrontendAttempt[], state: LoadedWorkflowView["state"] = "running"): LoadedWorkflowView {
   return { attempts, attemptsStatus: "loaded", state, tree: plainAgentTree(attempts) }

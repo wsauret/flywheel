@@ -16,6 +16,7 @@ const NonNegativeInt = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))
 const PositiveInt = Schema.Int.check(Schema.isGreaterThanOrEqualTo(1))
 const NonNegativeNumber = Schema.Number.check(Schema.isGreaterThanOrEqualTo(0))
 const NonEmptyString = Schema.String.check(Schema.isMinLength(1))
+export const LowercaseSha256 = Schema.String.check(Schema.isPattern(/^[a-f0-9]{64}$/))
 export const ProviderRequestIdentitySchema = Schema.Struct({
   providerSessionKey: NonEmptyString,
   conversationId: Schema.optionalKey(NonEmptyString),
@@ -105,6 +106,12 @@ export const ProviderRequestToolSchema = Schema.Struct({
   input_schema: UnknownRecordSchema,
   kind: Schema.optionalKey(Schema.Union([Schema.Literal("function"), Schema.Literal("custom")])),
   inputFormatSha256: Schema.optionalKey(NonEmptyString),
+})
+/** A tool as version 5 of the tool surface records it: with the presentation that the serving route gave it. */
+export const PresentedProviderRequestToolSchema = Schema.Struct({
+  ...ProviderRequestToolSchema.fields,
+  kind: Schema.Literals(["function", "custom"]),
+  inputFormatSha256: LowercaseSha256,
 })
 
 export const ProviderRequestOmittedToolSchema = Schema.Struct({
@@ -219,7 +226,7 @@ export const ImageRequestAuditSchema = Schema.Struct({
   /** The requested pixel size. Absent when the service chose it. */
   size: Schema.optionalKey(Schema.Struct({ width: PositiveInt, height: PositiveInt })),
   /** The reference pictures in the order sent. */
-  references: Schema.Array(Schema.Struct({ bytes: PositiveInt, sha256: Schema.String.check(Schema.isPattern(/^[a-f0-9]{64}$/)) })),
+  references: Schema.Array(Schema.Struct({ bytes: PositiveInt, sha256: LowercaseSha256 })),
 })
 type ImageRequestAudit = typeof ImageRequestAuditSchema.Type
 
@@ -265,8 +272,8 @@ export const PromptHistoryLoweringSchema = Schema.Struct({
   })),
 })
 
-export type ProviderRequestAuditTool = typeof ProviderRequestToolSchema.Type
-export type HistoricalProviderRequestAuditTool = typeof HistoricalProviderRequestToolSchema.Type
+export type ProviderRequestAuditTool = typeof PresentedProviderRequestToolSchema.Type
+export type HistoricalProviderRequestAuditTool = typeof HistoricalProviderRequestToolSchema.Type | typeof ProviderRequestToolSchema.Type
 export type ProviderRequestAuditOmittedTool = typeof ProviderRequestOmittedToolSchema.Type
 export type ProviderRequestOutcome = typeof ProviderRequestOutcomeSchema.Type
 type ProviderRequestTreePointer = typeof ProviderRequestTreePointerSchema.Type
@@ -374,22 +381,6 @@ export interface ProviderRequestAuditResponseInput {
     diagnostic?: ProviderErrorDiagnostic
   }
   transportContext?: ProviderTransportContext
-}
-
-export interface ProviderRequestUsageInput {
-  requestId: string
-  identity: ProviderRequestIdentity
-  turn: number
-  attemptId?: string
-  workflowAttemptId?: string
-  parentToolUseId?: string
-  inputTokens: number
-  outputTokens: number
-  cacheReadInputTokens: number
-  cacheCreationInputTokens: number
-  reasoningTokens: number
-  promptTokens: number
-  deltaCostUsd: number
 }
 
 export interface ProviderStreamTelemetryStartedInput {
