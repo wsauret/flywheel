@@ -1,0 +1,16 @@
+src/orchestration/modules/remote/terminal/ssh-run.ts
+  h_4b47e9e4a8b456 11-12,96-97,150-171
+tests/unit/orchestration/modules/remote/ssh-run.test.ts
+  h_4b47e9e4a8b456 71,95,106,122-148
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "002b9455d0a73a95e68c8c5f4db77eefe9ff45d8",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
