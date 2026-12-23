@@ -1,0 +1,50 @@
+src/infra/process/kernel/process-memory.ts
+  h_4b47e9e4a8b456 40-49,51-59
+tests/unit/cli/account-service/_serve-fixtures.ts
+  h_4b47e9e4a8b456 1,5-6,101-109
+tests/unit/infra/async/debounced-writer.test.ts
+  h_4b47e9e4a8b456 105
+src/orchestration/app-service/auth/headless/headless-profile-runtime.ts
+  h_4b47e9e4a8b456 2,146-147
+src/cli/account-service/serve.ts
+  h_4b47e9e4a8b456 25-27,310-311,368-369
+src/infra/diagnostics/event-loop-lag.ts
+  h_4b47e9e4a8b456 7-8,31-33,59-60,74-80,83-100,105,119
+src/orchestration/app-service/executor/execution/project-execution-ownership.ts
+  h_4b47e9e4a8b456 28-29
+src/orchestration/app-service/executor/execution/project-executor-main.ts
+  h_4b47e9e4a8b456 93,269
+tests/unit/tui/hooks/create-output-transcript-cache-failed-reads.test.ts
+  h_4b47e9e4a8b456 170
+src/orchestration/app-service/executor/execution/project-execution-runtime.ts
+  h_4b47e9e4a8b456 227
+tests/unit/orchestration/app-service/executor/execution/project-execution-runtime.test.ts
+  h_4b47e9e4a8b456 1,7,82,84-85,140,143
+tests/unit/cli/account-service/serve.test.ts
+  h_4b47e9e4a8b456 25,496,512-513,520
+src/orchestration/app-service/headless/run-headless-task.ts
+  h_4b47e9e4a8b456 6,161-162
+tests/unit/cli/account-service/serve-admission.test.ts
+  h_4b47e9e4a8b456 22,109,112,126,136,140-141,157,160
+tests/unit/protocol/client/chat/transcript/transcript-store-history.test.ts
+  h_4b47e9e4a8b456 374
+tests/unit/infra/process/kernel/process-memory.test.ts
+  h_4b47e9e4a8b456 1,6,57,59,85-96
+bench/shared/runtime.ts
+  h_4b47e9e4a8b456 7,129-130
+tests/unit/orchestration/chat/chat-controls.test.ts
+  h_4b47e9e4a8b456 463
+tests/unit/infra/diagnostics/event-loop-lag.test.ts
+  h_4b47e9e4a8b456 1,28,34,104,114-134
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "e040d5fe416319e6f23c145e4c4fd6443bc7dfa9",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
