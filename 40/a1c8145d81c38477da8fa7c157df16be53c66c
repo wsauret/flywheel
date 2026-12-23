@@ -1,0 +1,74 @@
+bench/README.md
+  h_4b47e9e4a8b456 53,89-90,115-132,134,148,152,155,159,167,169,586,594
+bench/chat-ab/coding-trial.ts
+  h_4b47e9e4a8b456 105-107
+bench/evals/Dockerfile.coding
+  h_4b47e9e4a8b456 1-2,5-6,15,22,39-44
+bench/evals/coding_cases.json
+  h_4b47e9e4a8b456 17-180,198-220,238-257
+bench/evals/coding_checks/dasel-html-document-format/check.go
+  h_4b47e9e4a8b456 1-183
+bench/evals/coding_checks/kombu-virtual-queue-dead-lettering/supplementary-check.py
+  h_4b47e9e4a8b456 1-408
+bench/evals/coding_checks/koota-entity-snapshot-rollback/check.py
+  h_4b47e9e4a8b456 1-135
+bench/evals/coding_checks/koota-pair-relation-tracking/check.py
+  h_4b47e9e4a8b456 1-301
+bench/evals/coding_checks/pebble-durability-wait-apis/supplementary_test.go
+  h_4b47e9e4a8b456 1-381
+bench/evals/coding_checks/scc-bounded-memory-spilling/check.py
+  h_4b47e9e4a8b456 1-135
+bench/evals/coding_checks/textual-kitty-key-phases/check.py
+  h_4b47e9e4a8b456 1-183
+bench/evals/coding_image.py
+  h_4b47e9e4a8b456 1,25,28-31,38,51-63,72,77-79,83,88-91,94-95,101,114,118
+bench/evals/pyproject.toml
+  h_4b47e9e4a8b456 20,26-27,52
+bench/evals/src/paired_evals/__init__.py
+  h_4b47e9e4a8b456 279-280,305
+bench/evals/src/paired_evals/cli.py
+  h_4b47e9e4a8b456 60-62,80-83,313-314
+bench/evals/src/paired_evals/execute.py
+  h_4b47e9e4a8b456 243
+bench/evals/src/paired_evals/fargate.py
+  h_4b47e9e4a8b456 63,156-157,173,186-193,218-221,361,375,394,396,408,411-413,424,440,444,458
+bench/evals/src/paired_evals/remote.py
+  h_4b47e9e4a8b456 60
+bench/evals/suites/coding.py
+  h_4b47e9e4a8b456 1,29,201-216,220,235-244,249-252,272,288-289,291-293,297-298,301,304,306,347-349,351,367,373,379,387-394,396,403-404,444-449,452,456,461,464,466,480,484
+bench/evals/suites/coding_worker.py
+  h_4b47e9e4a8b456 6,14-15,27-28,30-32,57,73-74,94,104,163,176,179-181,184-214,216-217,225,227,230,232,234-241,244-257,261-382,385,387-397,404
+bench/evals/suites/flywheel_report.py
+  h_4b47e9e4a8b456 8,17,25-34,210-215,286-302,353-365,367-368,377,387-388,473-475,514
+bench/evals/suites/worker_support.py
+  h_4b47e9e4a8b456 165-168
+bench/evals/tests/test_cli.py
+  h_4b47e9e4a8b456 83,105,164,202,250,300,340,370,401,431,488
+bench/evals/tests/test_coding.py
+  h_4b47e9e4a8b456 5,8-10,25-50,55,164,169-170,179-180,184,186-188,192-469,495-503,527,530,567-570,677-678,684-685,687-692,709-710,735-831,841-843,856,860,865,877,898,988-1024
+bench/evals/tests/test_coding_image.py
+  h_4b47e9e4a8b456 59,82-83,94,96-97,113,121-124,137-143,149-151,154,164-166,172-176
+bench/evals/tests/test_fargate.py
+  h_4b47e9e4a8b456 885-892,898-900,920-922
+bench/evals/tests/test_flywheel_report.py
+  h_4b47e9e4a8b456 101,216-218,307-351
+bench/evals/tests/test_guidance.py
+  h_4b47e9e4a8b456 285,361,381,422,446,511,745
+bench/evals/tests/test_prompt_treatment.py
+  h_4b47e9e4a8b456 65
+bench/evals/tests/test_remote.py
+  h_4b47e9e4a8b456 16,147,150,152-154,186,189-195,197
+package.json
+  h_4b47e9e4a8b456 119-120
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "40a1c8145d81c38477da8fa7c157df16be53c66c",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
