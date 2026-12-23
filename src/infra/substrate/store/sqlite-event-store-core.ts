@@ -382,10 +382,6 @@ export function buildRequestIndex(dbFile: string): RequestIndexBuild {
 function initializeSqliteEventStore(db: Database): void {
   db.exec("create table if not exists event_sequence (aggregate_id text primary key, seq integer not null)")
   createInFlightTable(db)
-  // parent_event_id and caused_by_event_id hold only the causal links that
-  // releases before 2026-11-15 wrote. No append sets them. The row read
-  // (event-row.ts) keeps them, because it shows historical links in event
-  // search.
   db.exec(`
     create table if not exists event (
       position integer primary key autoincrement,
@@ -398,8 +394,6 @@ function initializeSqliteEventStore(db: Database): void {
       actor text not null,
       session_id text not null,
       run_id text,
-      parent_event_id text,
-      caused_by_event_id text,
       payload text not null,
       unique(aggregate_id, seq)
     )
@@ -523,10 +517,8 @@ function createInFlightTable(db: Database): void {
 /** Session-scoped content-addressed tool text (tool output dedup): facts and
  *  chat entries store a reference; these rows hold the bytes, once per
  *  (session, sha256). Session scoping lets deletion drop a session's content
- *  exactly like its facts, with no reference counting. Exported so the
- *  superseded prune can add the node column that a store of an earlier
- *  release lacks before it reads that column. */
-export function createToolContentTable(db: Database): void {
+ *  exactly like its facts, with no reference counting. */
+function createToolContentTable(db: Database): void {
   db.exec(`
     create table if not exists tool_content (
       session_id text not null,
@@ -537,12 +529,4 @@ export function createToolContentTable(db: Database): void {
       primary key (session_id, sha256)
     )
   `)
-  // Rows written before 2026-10-16 are ordinary tool text, even if they contain
-  // node-shaped JSON. Remove this additive conversion after 2027-04-16.
-  const columns = db.query<{ name: string }, []>("pragma table_info(tool_content)").all()
-  if (!columns.some(column => column.name === "session_content_node")) {
-    db.exec("alter table tool_content add column session_content_node integer not null default 0")
-  }
 }
-
-

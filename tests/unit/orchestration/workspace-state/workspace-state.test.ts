@@ -1,15 +1,10 @@
-/** What one start decides about the state generation it finds.
- *
- *  Retirement deletes what it stages, so the decision is the safety property:
- *  a generation whose epoch this release declares is retired and replaced, and
- *  anything else keeps its exact layout while the start refuses. The sequence
- *  that performs a retirement, and its resume after a killed start, are proven
- *  across real processes in tests/integration/workspace-state-concurrency. */
+/** What one start decides about the state generation it finds: it opens the
+ *  generation this release reads, creates one where there is none, and refuses
+ *  anything else with its exact layout kept. */
 
 import { afterEach, describe, expect, it } from "bun:test"
 import { CONTAINMENT_REFUSAL } from "../../../helpers/containment-refusal.js"
 import { POSIX_FILE_MODES } from "../../../helpers/posix-modes.js"
-import { WORKSPACE_DATABASE_MEMBERS } from "../../../helpers/workspace-retirement.js"
 import { Database } from "bun:sqlite"
 import * as fs from "node:fs"
 import * as os from "node:os"
@@ -19,8 +14,8 @@ import { createSqliteEventStore } from "../../../../src/infra/substrate/store/sq
 import { resolveEventStoreDbFile } from "../../../../src/infra/platform/files/paths.js"
 import { createSessionManager } from "../../../../src/orchestration/session/manager.js"
 import { prepareWorkspaceState } from "../../../../src/orchestration/workspace-state/workspace-state.js"
-import { WORKSPACE_STATE_EPOCH } from "../../../../src/orchestration/workspace-state/workspace-state-retirement.js"
-import { startRefusalOf } from "../../../../src/protocol/runtime/serve-handshake.js"
+import { WORKSPACE_STATE_EPOCH } from "../../../../src/orchestration/workspace-state/workspace-state-generation.js"
+import { ServeStartupFailure, startRefusalOf } from "../../../../src/protocol/runtime/serve-handshake.js"
 import { LockRefusal } from "../../../../src/infra/process/locks/ownership-file-lock.js"
 import { testDirectories } from "../../../helpers/directories.js"
 import type { ProjectDirectories } from "../../../../src/infra/platform/files/directory-authorities.js"
@@ -43,53 +38,55 @@ afterEach(() => {
 })
 
 describe("prepareWorkspaceState", () => {
-  it("retires a legacy generation with its derived databases, sidecars and artifacts", async () => {
+  it.each([
+    { written: "an earlier epoch", prepare: (dbFile: string) => { stampEpoch(dbFile, 1) }, epoch: 1 },
+    { written: "no epoch stamp", prepare: () => {}, epoch: 0 },
+    {
+      written: "the current epoch, by v0.0.12",
+      prepare: (dbFile: string) => {
+        stampEpoch(dbFile, WORKSPACE_STATE_EPOCH)
+        const db = new Database(dbFile)
+        try {
+          db.exec("ALTER TABLE tool_content DROP COLUMN session_content_node")
+        } finally {
+          db.close()
+        }
+      },
+      epoch: WORKSPACE_STATE_EPOCH,
+    },
+  ])("refuses a store of an earlier release with $written, names the remedy, and leaves every byte as it was", async ({ prepare, epoch }) => {
     const directories = makeWorkspace()
     const baseDir = directories.projectRoot
     const dbFile = resolveEventStoreDbFile(baseDir)
     fs.mkdirSync(path.dirname(dbFile), { recursive: true })
     await seedChatSession(baseDir, dbFile)
-    stampEpoch(dbFile, 1)
-    for (const name of WORKSPACE_DATABASE_MEMBERS.slice(3)) {
-      fs.writeFileSync(path.join(flywheelDir(baseDir), name), `old ${name}`)
-    }
+    prepare(dbFile)
+    fs.writeFileSync(path.join(flywheelDir(baseDir), "session-summary.sqlite"), "old session-summary.sqlite")
     writeUnder(path.join(flywheelDir(baseDir), "agent-outputs", "chat"), "read_1.txt", "crumb")
-
-    const result = prepareWorkspaceState(directories)
-
-    try {
-      expect(readEpoch(result.dbFile)).toBe(WORKSPACE_STATE_EPOCH)
-      expect(stateEntries(baseDir)).toEqual(["flywheel.sqlite"])
-      const reopened = createSqliteEventStore(result.dbFile)
+    if (epoch !== 0) {
+      const source = path.join(baseDir, "source.sqlite")
+      fs.copyFileSync(dbFile, source)
+      const db = new Database(source)
       try {
-        expect((await createSessionManager({ projectRoot: baseDir, executionCwd: baseDir, store: reopened }).listMetadata()).sessions).toEqual([])
+        db.exec("pragma journal_mode = wal; create table pending (id integer)")
+        for (const suffix of ["", "-wal", "-shm"]) {
+          fs.copyFileSync(source + suffix, dbFile + suffix)
+          if (POSIX_FILE_MODES) fs.chmodSync(dbFile + suffix, 0o640)
+        }
       } finally {
-        reopened.close()
+        db.close()
       }
-    } finally {
-      result.generation.release()
     }
-  })
+    if (POSIX_FILE_MODES) fs.chmodSync(flywheelDir(baseDir), 0o750)
+    const before = stateSnapshot(baseDir)
 
-  it("refuses an unstamped event store, which proves no epoch, and discards none of its bytes", async () => {
-    const directories = makeWorkspace()
-    const baseDir = directories.projectRoot
-    const dbFile = resolveEventStoreDbFile(baseDir)
-    fs.mkdirSync(path.dirname(dbFile), { recursive: true })
-    const store = createSqliteEventStore(dbFile)
-    try {
-      await createSessionManager({ projectRoot: baseDir, executionCwd: baseDir, store }).createChat({ name: "Chat" })
-    } finally {
-      store.close()
+    // A second start meets the same state, so neither may change it.
+    for (const start of ["first", "second"]) {
+      const refused = refusalOf(directories)
+      expect(refused, start).toMatchObject({ message: expect.stringContaining("Move the .flywheel folder of the project aside, then open the project again") })
+      expect(startRefusalOf(refused), start).toEqual({ kind: "state-from-older-release", stateEpoch: epoch })
+      expect(stateSnapshot(baseDir), start).toEqual(before)
     }
-    const before = fs.readFileSync(dbFile)
-
-    expect(() => prepareWorkspaceState(directories))
-      .toThrow(`workspace state epoch 0 has no declared transition to epoch ${WORKSPACE_STATE_EPOCH}`)
-
-    expect(fs.readFileSync(dbFile)).toEqual(before)
-    expect(readEpoch(dbFile)).toBe(0)
-    expect(stateEntries(baseDir)).toEqual(["flywheel.sqlite", "sessions"])
   })
 
   it("preserves both chats and the current epoch when one chat has invalid replay data", async () => {
@@ -177,12 +174,7 @@ describe("prepareWorkspaceState", () => {
 
     // Only a later release stamps a higher epoch, so the refusal names that
     // cause for the person instead of the lane reset, which cannot open it.
-    let refused: unknown
-    try {
-      prepareWorkspaceState(directories)
-    } catch (error) {
-      refused = error
-    }
+    const refused = refusalOf(directories)
     expect(refused).toMatchObject({ message: `workspace state cannot be prepared: a newer release wrote workspace state epoch ${WORKSPACE_STATE_EPOCH + 5}; this release reads epoch ${WORKSPACE_STATE_EPOCH}` })
     expect(startRefusalOf(refused)).toEqual({ kind: "state-from-newer-release", stateEpoch: WORKSPACE_STATE_EPOCH + 5, readableEpoch: WORKSPACE_STATE_EPOCH })
 
@@ -191,30 +183,6 @@ describe("prepareWorkspaceState", () => {
     expect(fs.readFileSync(legacyStep, "utf8")).toBe(LEGACY_STEP)
     expect(fs.existsSync(path.join(flywheelDir(baseDir), "skills"))).toBe(false)
     expect(stateEntries(baseDir)).toEqual(["flywheel.sqlite", "steps"])
-  })
-
-  it("refuses a retirement manifest that is a symlink", () => {
-    const directories = makeWorkspace()
-    const baseDir = directories.projectRoot
-    const retiring = path.join(flywheelDir(baseDir), "retiring")
-    fs.mkdirSync(retiring, { recursive: true })
-    const outside = path.join(baseDir, "outside.json")
-    fs.writeFileSync(outside, JSON.stringify({ version: 2, id: "planted", epoch: 1, reason: "planted", phase: "staging", members: [] }))
-    fs.symlinkSync(outside, path.join(retiring, "retirement.json"))
-
-    expect(() => prepareWorkspaceState(directories)).toThrow(CONTAINMENT_REFUSAL)
-    expect(fs.existsSync(resolveEventStoreDbFile(baseDir))).toBe(false)
-  })
-
-  it("does not treat an empty retirement manifest as absent", () => {
-    const directories = makeWorkspace()
-    const baseDir = directories.projectRoot
-    const retiring = path.join(flywheelDir(baseDir), "retiring")
-    fs.mkdirSync(retiring, { recursive: true })
-    fs.writeFileSync(path.join(retiring, "retirement.json"), "")
-
-    expect(() => prepareWorkspaceState(directories)).toThrow(SyntaxError)
-    expect(fs.existsSync(resolveEventStoreDbFile(baseDir))).toBe(false)
   })
 
   it("creates private workspace storage in incremental auto-vacuum mode", () => {
@@ -337,13 +305,12 @@ function seededWorkspace(directories: ProjectDirectories, seed: (dbFile: string)
   return prepared.dbFile
 }
 
-/** Seed one chat session into the database at `dbFile`.
+/** Seed one chat session into the database at `dbFile`, unstamped.
  *
  *  The facts are written into a workspace of their own and the settled file is
  *  copied into place, because a closed store's prepared statements keep its
- *  connection alive until they are collected: a database this process still
- *  holds open cannot be moved and read again. The copy is a file this process
- *  has never opened, which is what a start that retires a generation finds. */
+ *  connection alive until they are collected. The copy is a file this process
+ *  has never opened, which is what a start finds. */
 async function seedChatSession(baseDir: string, dbFile: string): Promise<void> {
   const seedRoot = path.join(baseDir, "seed")
   const seedFile = path.join(seedRoot, "flywheel.sqlite")
@@ -458,10 +425,30 @@ function writeUnder(directory: string, name: string, content: string): void {
   fs.writeFileSync(path.join(directory, name), content)
 }
 
+/** The failure of a start that refuses the workspace, or undefined when it opens. */
+function refusalOf(directories: ProjectDirectories): ServeStartupFailure | undefined {
+  try {
+    prepareWorkspaceState(directories).generation.release()
+    return undefined
+  } catch (error) {
+    if (error instanceof ServeStartupFailure) return error
+    throw error
+  }
+}
+
+function stateSnapshot(baseDir: string) {
+  const root = flywheelDir(baseDir)
+  const files = fs.readdirSync(root, { recursive: true, encoding: "utf8" }).filter((name) => !name.startsWith("project-generation.lock"))
+  return Object.fromEntries([".", ...files].map((name) => {
+    const file = path.join(root, name)
+    const stat = fs.statSync(file)
+    return [name, { mode: stat.mode, bytes: stat.isFile() ? fs.readFileSync(file) : undefined }]
+  }))
+}
+
 /** Stamp one database, creating it when it is not there yet, and leave it at
- *  rest: an uncheckpointed write-ahead log is a live writer's state, and a case
- *  that retires a generation from inside this process must hand the retirement
- *  the workspace a stopped release left, not a half-written one. */
+ *  rest, as a stopped release does: an uncheckpointed write-ahead log is a
+ *  live writer's state. */
 function stampEpoch(dbFile: string, epoch: number): void {
   const db = new Database(dbFile, { create: true })
   try {

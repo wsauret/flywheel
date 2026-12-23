@@ -1,11 +1,14 @@
-export const USAGE_AUTHORITY_PROTOCOL_VERSION = 7;
-/** The oldest protocol that this build brings to the current one. A database of an older protocol is set aside. */
-export const OLDEST_USAGE_AUTHORITY_PROTOCOL_VERSION = 6;
+import type { Database } from "bun:sqlite";
+import type { UsageEntry } from "./usage-entry.js";
 
-/** The ledger columns that every accepted protocol has. One row per settled attempt; the coverage columns below
- *  complete it. A measured attempt has its tokens and price availability; an unmeasured attempt has zero tokens and
- *  no price, and its coverage says the zeros are not a measurement. */
-export const CREATE_USAGE_LEDGER = `
+/** The one protocol that this build reads. A database of an older protocol is set aside. */
+export const USAGE_AUTHORITY_PROTOCOL_VERSION = 7;
+
+/** One row per settled attempt. A measured attempt has its tokens and price availability; an unmeasured attempt has zero
+ *  tokens and no price, and its coverage says the zeros are not a measurement. `coverage` is `complete`, `partial`, or
+ *  `unmeasured`; `cache_read_unreported` is 1 for a measured attempt whose provider did not report cache reads, whose
+ *  `cache_read_tokens` is then 0. The entry codec validates both on append. */
+const CREATE_USAGE_LEDGER = `
   create table if not exists usage_ledger (
     attempt_id text primary key,
     occurred_at_ms integer not null check (occurred_at_ms >= 0),
@@ -25,24 +28,15 @@ export const CREATE_USAGE_LEDGER = `
     price_available integer not null check (price_available in (0, 1)),
     estimated_usd real,
     entry_json text not null check (length(entry_json) > 0),
+    coverage text not null default 'complete',
+    cache_read_unreported integer not null default 0,
     check ((attribution_kind = 'candidate' and provider_id is not null) or (attribution_kind = 'unattributed' and provider_id is null and instance_id is null)),
     check ((price_available = 1 and estimated_usd is not null) or (price_available = 0 and estimated_usd is null))
   )
 `;
 
-/** The columns that protocol 7 appends to every ledger, new or old, so both have one shape. `coverage` is
- *  `complete`, `partial`, or `unmeasured`; `cache_read_unreported` is 1 for a measured attempt whose provider did not
- *  report cache reads, whose `cache_read_tokens` is then 0. Each default is the true value of every row written
- *  before the column existed, so adding a column rewrites no row. The columns have no CHECK constraint, because
- *  SQLite tests an added column's CHECK against every existing row (2.1 s on a 355k-row ledger); the entry codec
- *  validates each value on append. */
-export const USAGE_LEDGER_COVERAGE_COLUMNS = [
-  { name: "coverage", definition: "coverage text not null default 'complete'" },
-  { name: "cache_read_unreported", definition: "cache_read_unreported integer not null default 0" },
-] as const;
-
-export const CREATE_USAGE_RANGE_INDEX = "create index if not exists usage_ledger_range_idx on usage_ledger (profile_id, occurred_at_ms, attribution_kind, provider_id, instance_id, classification)";
-export const CREATE_USAGE_QUOTA_INDEX = "create index if not exists usage_ledger_quota_idx on usage_ledger (profile_id, attribution_kind, provider_id, instance_id, spend_mode, classification, occurred_at_ms)";
+const CREATE_USAGE_RANGE_INDEX = "create index if not exists usage_ledger_range_idx on usage_ledger (profile_id, occurred_at_ms, attribution_kind, provider_id, instance_id, classification)";
+const CREATE_USAGE_QUOTA_INDEX = "create index if not exists usage_ledger_quota_idx on usage_ledger (profile_id, attribution_kind, provider_id, instance_id, spend_mode, classification, occurred_at_ms)";
 
 /** The 0 or 1 flags of one ledger row (named `row` in the statement) that the summary and every read sum into
  *  coverage counts and price availability. An unmeasured row has no price, which does not make a price unavailable. */
@@ -56,8 +50,7 @@ export function ledgerRowFlags(row: string) {
 }
 
 /** The hourly summary of `usage_ledger` that range reads use for whole hours.
- *  It is derived: a later shape gets a new versioned name and rebuilds from the
- *  ledger. Provider and instance store '' for NULL, which the ledger never
+ *  Provider and instance store '' for NULL, which the ledger never
  *  holds as a real value, because a primary key upsert treats NULLs as distinct.
  *  The ledger read summed USD with SQLite `sum()`, which compensates rounding
  *  (Kahan-Babuska-Neumaier), so each row carries its own Neumaier compensation
@@ -67,8 +60,8 @@ export function ledgerRowFlags(row: string) {
  *  `cache_read_unreported_attempts` the measured ones whose provider did not
  *  report cache reads. */
 export const USAGE_LEDGER_HOURLY = "usage_ledger_hourly_v2";
-export const CREATE_USAGE_LEDGER_HOURLY = `
-  create table ${USAGE_LEDGER_HOURLY} (
+const CREATE_USAGE_LEDGER_HOURLY = `
+  create table if not exists ${USAGE_LEDGER_HOURLY} (
     profile_id text not null, hour_start_ms integer not null, attribution_kind text not null, provider_id text not null, instance_id text not null,
     spend_mode text not null, credential_lineage text not null, model text not null, classification text not null,
     attempts integer not null, unmeasured_attempts integer not null, partial_attempts integer not null, cache_read_unreported_attempts integer not null,
@@ -77,24 +70,23 @@ export const CREATE_USAGE_LEDGER_HOURLY = `
     primary key (profile_id, hour_start_ms, attribution_kind, provider_id, instance_id, spend_mode, credential_lineage, model, classification)
   ) without rowid
 `;
-/** The ledger rows that existed when the summary was created and that it does not hold yet: rowids in
- *  (`folded_through_rowid`, `through_rowid`]. The trigger folds every later row. While this row exists, reads take
- *  every hour from the ledger, so the summary is built in bounded steps after the open, not in it. */
-export const USAGE_LEDGER_HOURLY_BACKLOG = `${USAGE_LEDGER_HOURLY}_backlog`;
-export const CREATE_USAGE_LEDGER_HOURLY_BACKLOG = `create table ${USAGE_LEDGER_HOURLY_BACKLOG} (id integer primary key check (id = 0), folded_through_rowid integer not null, through_rowid integer not null)`;
-/** The summary row of one ledger row, folded in by the Neumaier step. Both the
- *  trigger and the backlog fold rows one at a time through it, because a
- *  grouped `sum()` rounds away the compensation that the read needs. */
-const hourlyUpsert = (source: "new" | "backlog") => {
-  const ledgerRow = source === "new" ? "new" : "ledger";
-  const flags = ledgerRowFlags(ledgerRow);
+/** New ledgers start empty. v0.1.2 to v0.1.7 read this table at each open and each range read of a profile that they share
+ *  with this build, and fail without it. Compatibility: last written by v0.1.7. */
+const CREATE_USAGE_LEDGER_HOURLY_BACKLOG = `create table if not exists ${USAGE_LEDGER_HOURLY}_backlog (id integer primary key check (id = 0), folded_through_rowid integer not null, through_rowid integer not null)`;
+
+/** Folds each new ledger row into the summary by the Neumaier step, one row at
+ *  a time, because a grouped `sum()` rounds away the compensation that the read
+ *  needs. The summary is kept by a trigger in the database, not by the append
+ *  code, so an older binary that inserts into the same ledger keeps it exact too. */
+function hourlyInsert(row: "new" | "ledger"): string {
+  const flags = ledgerRowFlags(row);
   return `
   insert into ${USAGE_LEDGER_HOURLY}
-  select ${ledgerRow}.profile_id, (${ledgerRow}.occurred_at_ms / 3600000) * 3600000, ${ledgerRow}.attribution_kind, coalesce(${ledgerRow}.provider_id, ''), coalesce(${ledgerRow}.instance_id, ''), ${ledgerRow}.spend_mode, ${ledgerRow}.credential_lineage, ${ledgerRow}.model, ${ledgerRow}.classification,
+  select ${row}.profile_id, (${row}.occurred_at_ms / 3600000) * 3600000, ${row}.attribution_kind, coalesce(${row}.provider_id, ''), coalesce(${row}.instance_id, ''), ${row}.spend_mode, ${row}.credential_lineage, ${row}.model, ${row}.classification,
     1, ${flags.unmeasured}, ${flags.partial}, ${flags.cacheReadUnreported},
-    ${ledgerRow}.input_tokens, ${ledgerRow}.output_tokens, ${ledgerRow}.cache_read_tokens, ${ledgerRow}.cache_write_tokens, ${ledgerRow}.reasoning_tokens,
-    coalesce(${ledgerRow}.estimated_usd, 0), 0, ${flags.priceUnavailable}
-  ${source === "new" ? "where true" : "from usage_ledger ledger where ledger.rowid > $after and ledger.rowid <= $through order by ledger.rowid"}
+    ${row}.input_tokens, ${row}.output_tokens, ${row}.cache_read_tokens, ${row}.cache_write_tokens, ${row}.reasoning_tokens,
+    coalesce(${row}.estimated_usd, 0), 0, ${flags.priceUnavailable}
+  ${row === "new" ? "where true" : "from usage_ledger ledger where rowid > $after and rowid <= $through order by rowid"}
   on conflict (profile_id, hour_start_ms, attribution_kind, provider_id, instance_id, spend_mode, credential_lineage, model, classification) do update set
     attempts = attempts + 1, unmeasured_attempts = unmeasured_attempts + excluded.unmeasured_attempts, partial_attempts = partial_attempts + excluded.partial_attempts,
     cache_read_unreported_attempts = cache_read_unreported_attempts + excluded.cache_read_unreported_attempts,
@@ -106,17 +98,32 @@ const hourlyUpsert = (source: "new" | "backlog") => {
       then (estimated_usd - (estimated_usd + excluded.estimated_usd)) + excluded.estimated_usd
       else (excluded.estimated_usd - (estimated_usd + excluded.estimated_usd)) + estimated_usd end,
     estimated_usd = estimated_usd + excluded.estimated_usd,
-    price_unavailable = max(price_unavailable, excluded.price_unavailable)`;
-};
-/** Folds the backlog rows with rowids in (`$after`, `$through`] into the summary. */
-export const FOLD_USAGE_LEDGER_HOURLY_BACKLOG = hourlyUpsert("backlog");
-/** The summary is kept by a trigger in the database, not by the append code,
- *  so an older binary that inserts into the same ledger keeps it exact too. */
-export const CREATE_USAGE_LEDGER_HOURLY_TRIGGER = `
-  create trigger if not exists ${USAGE_LEDGER_HOURLY}_insert after insert on usage_ledger begin
-    ${hourlyUpsert("new")};
-  end
-`;
+    price_unavailable = max(price_unavailable, excluded.price_unavailable);
+  `;
+}
+
+/** The earlier writer may have exited after committing protocol 7 but before
+ *  it counted all existing attempts. Finish only that recorded interval once,
+ *  in the opening transaction. Compatibility: last written by v0.1.7. */
+function finishInterruptedSummary(db: Database): void {
+  const backlog = `${USAGE_LEDGER_HOURLY}_backlog`;
+  const pending = db.query<{ folded_through_rowid: number; through_rowid: number }, []>(`select * from ${backlog}`).get();
+  if (pending === null) return;
+  db.query(hourlyInsert("ledger")).run({ $after: pending.folded_through_rowid, $through: pending.through_rowid });
+  db.exec(`delete from ${backlog}`);
+}
+
+/** Initialize the ledger and its summary inside the profile's opening transaction. */
+export function initializeUsageLedger(db: Database): void {
+  db.exec(CREATE_USAGE_LEDGER);
+  db.exec(CREATE_USAGE_LEDGER_HOURLY);
+  db.exec(CREATE_USAGE_LEDGER_HOURLY_BACKLOG);
+  finishInterruptedSummary(db);
+  db.exec(`create trigger if not exists ${USAGE_LEDGER_HOURLY}_insert after insert on usage_ledger begin ${hourlyInsert("new")} end`);
+  db.exec(CREATE_USAGE_RANGE_INDEX);
+  db.exec(CREATE_USAGE_QUOTA_INDEX);
+}
+
 
 export const CREATE_USAGE_RESET_IN_FLIGHT = `
   create table if not exists subscription_usage_reset_in_flight (
@@ -134,6 +141,44 @@ export const CREATE_USAGE_RESET_IN_FLIGHT = `
 
 
 export interface RawUsageLedgerEntry { readonly entry_json: string }
+
+/** Serializes one validated entry in the stable byte order used for idempotent attempt comparison. */
+export function canonicalUsageEntry(entry: UsageEntry): string {
+  const attribution = entry.attribution.kind === "candidate"
+    ? { kind: entry.attribution.kind, providerId: entry.attribution.providerId, ...(entry.attribution.instanceId === undefined ? {} : { instanceId: entry.attribution.instanceId }) }
+    : { kind: entry.attribution.kind };
+  const identity = { attemptId: entry.attemptId, occurredAt: entry.occurredAt, profileId: entry.profileId };
+  const serving = { attribution, spendMode: entry.spendMode, credentialLineage: entry.credentialLineage, model: entry.model };
+  if (entry.coverage === "unmeasured") return JSON.stringify({ ...identity, ...serving, classification: entry.classification, coverage: entry.coverage });
+  const price = entry.price.kind === "priced"
+    ? { kind: entry.price.kind, estimatedUsd: entry.price.estimatedUsd, rateCard: Object.fromEntries(Object.entries(entry.price.rateCard).sort(([left], [right]) => left.localeCompare(right))), provenance: entry.price.provenance }
+    : { kind: entry.price.kind, reason: entry.price.reason };
+  const { input, output, cacheRead, cacheWrite, cacheWrite1h, reasoning } = entry.tokens;
+  const tokens = { input, output, cacheRead, cacheWrite, ...(cacheWrite1h === undefined ? {} : { cacheWrite1h }), reasoning };
+  return JSON.stringify({ ...identity, currency: entry.currency, ...serving, tokens, classification: entry.classification, price, coverage: entry.coverage });
+}
+
+/** The bindings of one `usage_ledger` row, in its column order. `ledgerProfileId` is the profile as this ledger spells
+ *  it. An unmeasured entry and an unreported cache read store 0 tokens, which the coverage columns mark as no
+ *  measurement. */
+export function usageLedgerRow(entry: UsageEntry, ledgerProfileId: string) {
+  const measured = entry.coverage === "unmeasured" ? undefined : entry;
+  return {
+    $attempt: entry.attemptId, $occurred: Date.parse(entry.occurredAt), $profile: ledgerProfileId, $attribution: entry.attribution.kind,
+    $provider: entry.attribution.kind === "candidate" ? entry.attribution.providerId : null,
+    $instance: entry.attribution.kind === "candidate" ? entry.attribution.instanceId ?? null : null,
+    $mode: entry.spendMode, $lineage: entry.credentialLineage, $model: entry.model, $classification: entry.classification,
+    $input: measured?.tokens.input ?? 0, $output: measured?.tokens.output ?? 0, $cacheRead: measured?.tokens.cacheRead ?? 0,
+    $cacheWrite: measured?.tokens.cacheWrite ?? 0, $reasoning: measured?.tokens.reasoning ?? 0,
+    $available: measured?.price.kind === "priced" ? 1 : 0,
+    $usd: measured?.price.kind === "priced" ? measured.price.estimatedUsd : null,
+    $json: canonicalUsageEntry(entry),
+    $coverage: entry.coverage,
+    $cacheReadUnreported: measured !== undefined && measured.tokens.cacheRead === null ? 1 : 0,
+  };
+}
+
+export const INSERT_USAGE_LEDGER_ROW = "insert into usage_ledger values ($attempt,$occurred,$profile,$attribution,$provider,$instance,$mode,$lineage,$model,$classification,$input,$output,$cacheRead,$cacheWrite,$reasoning,$available,$usd,$json,$coverage,$cacheReadUnreported)";
 
 
 export interface UsageRangeBounds { readonly startMs: number; readonly endMs: number; readonly start: string; readonly end: string }

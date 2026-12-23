@@ -196,14 +196,8 @@ export function createSqliteEventReadSurface(db: Database): EventStoreReadSurfac
     return selectToolContent.get({ $sessionId: sessionId, $sha256: sha256 })?.content ?? null
   }
 
-  let hasSessionContentNodes = false
   // oxlint-disable-next-line anti-slop/no-unknown-returns -- boundary: preserve malformed immutable storage values for shared validation and unavailable-evidence results.
   function readSessionContentNode(sessionId: string, sha256: string): unknown | null {
-    if (!hasSessionContentNodes) {
-      hasSessionContentNodes = db.query<{ name: string }, []>("pragma table_info(tool_content)").all()
-        .some(column => column.name === "session_content_node")
-      if (!hasSessionContentNodes) return null
-    }
     const row = db.query<{ content: string } | null, { $sessionId: string; $sha256: string }>(
       "select content from tool_content where session_id = $sessionId and sha256 = $sha256 and session_content_node = 1",
     ).get({ $sessionId: sessionId, $sha256: sha256 })

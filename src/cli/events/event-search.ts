@@ -8,6 +8,10 @@ import { formatEventSearchMatch, formatEventTypeSummary, formatReconstruction } 
 import { existsSync } from "node:fs"
 import { openReadonlyEventReader } from "../../infra/substrate/store/sqlite-event-store.js"
 import { resolveEventStoreDbFile } from "../../infra/platform/files/paths.js"
+import { openExistingContainedDirectory } from "../../infra/platform/files/descriptor-directory.js"
+import { FLYWHEEL_DIR_NAME } from "../../infra/platform/files/directory-authorities.js"
+import { acquireProjectStateGeneration, type ProjectStateLease } from "../../orchestration/workspace-state/project-state-lease.js"
+import { requireCurrentGeneration } from "../../orchestration/workspace-state/workspace-state-generation.js"
 import { loadProviderRequestAuditFromEvents } from "../../orchestration/session/diagnostics/provider-request-audit-projection.js"
 import type { ProviderRequestPromptReconstruction } from "../../orchestration/agent-runtime/loop/provider-request-audit-reconstruction.js"
 import { importComposing } from "../composition/module-registries.js"
@@ -32,7 +36,19 @@ export async function runEventSearch(args: readonly string[], projectRoot: strin
   // The work is synchronous native SQLite and file reads, so only a clock on
   // another thread can bound it.
   const clock = startHardExitClock(options.timeoutSeconds * 1_000, timeoutMessage(options))
+  let lease: ProjectStateLease | undefined
   try {
+    // Even the request-index hint opens SQLite. A log-only project needs no store.
+    const dbPath = resolveEventStoreDbFile(projectRoot)
+    if (existsSync(dbPath)) {
+      const flywheel = openExistingContainedDirectory(projectRoot, [FLYWHEEL_DIR_NAME])
+      if (!flywheel) throw new Error(`this project holds no Flywheel state: ${projectRoot}`)
+      const generation = acquireProjectStateGeneration(flywheel)
+      lease = generation
+      requireCurrentGeneration(flywheel, dbPath, generation.otherOwnersLive)
+      lease = generation.downgrade()
+    }
+
     if (options.listTypes) {
       printTypeSummary(options)
       return
@@ -58,6 +74,7 @@ export async function runEventSearch(args: readonly string[], projectRoot: strin
     console.error(errorMessage(err))
     process.exitCode = 1
   } finally {
+    lease?.release()
     await clock.cancel()
   }
 }

@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, writeFileSync } from "node:fs"
+import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { afterEach, describe, expect, spyOn, test } from "bun:test"
 import { Database } from "bun:sqlite"
@@ -8,7 +8,8 @@ import * as hardExitClock from "../../../../src/infra/process/workers/hard-exit-
 import { createSqliteEventStore } from "../../../../src/infra/substrate/store/sqlite-event-store"
 import { resolveEventStoreDbFile } from "../../../../src/infra/platform/files/paths"
 import { resolveDebugLogDirectory } from "../../../../src/infra/diagnostics/debug-log"
-import { temporaryDirectories } from "../../../helpers/directories"
+import { prepareWorkspaceState } from "../../../../src/orchestration/workspace-state/workspace-state"
+import { temporaryDirectories, testDirectories } from "../../../helpers/directories"
 
 const temporaryDirectory = temporaryDirectories()
 
@@ -67,11 +68,43 @@ describe("events search error output", () => {
     expect(process.exitCode).toBe(1)
   })
 
+  test("refuses an earlier generation before any search or request-index lookup changes its sidecars", async () => {
+    const { projectRoot } = testDirectories(temporaryDirectory("event-search-old-"))
+    const dbPath = resolveEventStoreDbFile(projectRoot)
+    mkdirSync(join(projectRoot, ".flywheel"))
+    const source = join(projectRoot, "source.sqlite")
+    createSqliteEventStore(source).close()
+    const db = new Database(source)
+    const members = ["", "-wal", "-shm"]
+    try {
+      db.exec("pragma user_version = 1; pragma journal_mode = wal; pragma wal_checkpoint(truncate); drop index event_request_idx")
+      for (const suffix of members) copyFileSync(source + suffix, dbPath + suffix)
+    } finally {
+      db.close()
+    }
+    const snapshot = () => members.map((suffix) => readFileSync(dbPath + suffix))
+    const before = snapshot()
+    for (const args of [["--request", "r"], ["--count"], ["--list-types"], ["--gaps"], ["--session", "s", "--reconstruct", "r"]]) {
+      process.exitCode = 0
+      const { err, out } = await runCommand(args, projectRoot)
+      expect(err).toContain("epoch 1")
+      expect(err).toContain("Move the .flywheel folder of the project aside")
+      expect(err).not.toContain("request-id index")
+      expect({ out, exitCode: process.exitCode }).toEqual({ out: "", exitCode: 1 })
+      expect(snapshot()).toEqual(before)
+    }
+  })
 })
+
+function currentProject(prefix: string): string {
+  const directories = testDirectories(temporaryDirectory(prefix))
+  prepareWorkspaceState(directories).generation.release()
+  return directories.projectRoot
+}
 
 describe("events search --count", () => {
   test("--json prints one JSON object per group, or one total without a group", async () => {
-    const projectRoot = temporaryDirectory("event-search-count-")
+    const projectRoot = currentProject("event-search-count-")
     const store = createSqliteEventStore(resolveEventStoreDbFile(projectRoot))
     for (const [index, type] of ["a.note", "b.note", "a.note"].entries()) {
       store.append({ aggregateId: "s", type, version: index + 1, timestamp: index + 1, actor: "test", sessionId: "s", payload: {} })
@@ -87,7 +120,7 @@ describe("events search --request", () => {
   const hint = "The request-id index is not built; run `flywheel events maintain --build-request-index` while the project is closed for fast --request searches."
 
   test("without the index, a search across sessions prints one hint and the same rows", async () => {
-    const projectRoot = temporaryDirectory("event-search-request-")
+    const projectRoot = currentProject("event-search-request-")
     const dbPath = resolveEventStoreDbFile(projectRoot)
     const store = createSqliteEventStore(dbPath)
     for (const [index, requestId] of ["r1", "r2", "r1"].entries()) {
@@ -155,14 +188,15 @@ describe("events search without an event store", () => {
 
 describe("events search --show-gaps", () => {
   test("reports gaps from the previous printed row in JSON and in latest-first text", async () => {
-    const projectRoot = temporaryDirectory("event-search-gaps-")
-    const store = createSqliteEventStore(resolveEventStoreDbFile(projectRoot))
-    try {
-      for (const [index, timestamp] of [1000, 1040, 1100].entries()) {
-        store.append({ aggregateId: "s", type: "a.note", version: index + 1, timestamp, actor: "test", sessionId: "s", payload: {} })
-      }
-    } finally {
-      store.close()
+    const directories = testDirectories(temporaryDirectory("event-search-gaps-"))
+    const { projectRoot } = directories
+    const owner = prepareWorkspaceState(directories)
+    await using cleanup = new AsyncDisposableStack()
+    cleanup.defer(() => owner.generation.release())
+    const store = createSqliteEventStore(owner.dbFile)
+    cleanup.defer(() => store.close())
+    for (const [index, timestamp] of [1000, 1040, 1100].entries()) {
+      store.append({ aggregateId: "s", type: "a.note", version: index + 1, timestamp, actor: "test", sessionId: "s", payload: {} })
     }
 
     const json = await runCommand(["--show-gaps", "--json"], projectRoot)

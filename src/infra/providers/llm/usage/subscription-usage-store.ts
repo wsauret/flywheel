@@ -10,7 +10,7 @@ import { subscriptionUsageAuthorityDbFile } from "../../../platform/files/paths.
 import { normalizeSubscriptionUsageReport, SubscriptionUsageMetricSchema, type NormalizedSubscriptionUsageReport, type SubscriptionUsageOutcome, type SubscriptionUsageReport } from "./subscription-usage.js";
 import type { CapturedSubscriptionCredential } from "../../auth/auth-context.js";
 import { createSubscriptionAccountIdentity as accountKeyFromIdentity, subscriptionAccountIdentityFromRef as accountKeyFromRef, subscriptionAccountIdentityKey as keyString } from "../../auth/subscription/subscription-account-identity.js";
-import { migrateSubscriptionUsageAuthority } from "./subscription-usage-store-migration.js";
+import { initializeSubscriptionUsageAuthority } from "./subscription-usage-store-schema.js";
 import { USAGE_AUTHORITY_PROTOCOL_VERSION } from "./usage-authority-codec.js";
 import {
   StoredMetricsSchema,
@@ -174,7 +174,7 @@ export function createSubscriptionUsageStore(options: SubscriptionUsageStoreOpti
   }
 
   function initialize(opened: Database): void {
-    opened.transaction((): void => migrateSubscriptionUsageAuthority(opened, profileId, now())).immediate();
+    opened.transaction((): void => initializeSubscriptionUsageAuthority(opened, profileId, now())).immediate();
   }
 
   function assertSchema(opened: Database): void {

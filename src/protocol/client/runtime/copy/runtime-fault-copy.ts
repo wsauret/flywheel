@@ -147,6 +147,12 @@ export function startRefusalCopy(refusal: ServeStartRefusal, reach?: FaultReach)
         title: `Flywheel cannot open this project: a newer Flywheel release saved its state (state version ${refusal.stateEpoch}; this release reads version ${refusal.readableEpoch}).`,
         remedy: "Update Flywheel with `flywheel update`, then open the project again.",
       }
+    case "state-from-older-release":
+      return {
+        tone: "fault",
+        title: `Flywheel cannot open this project: an earlier Flywheel release saved its state (state version ${refusal.stateEpoch}), and this release no longer reads it.`,
+        remedy: "Move the `.flywheel` folder of the project aside, then open the project again. The folder that you moved keeps the earlier chats.",
+      }
   }
 }
 

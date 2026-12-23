@@ -1,5 +1,6 @@
 #!/usr/bin/env bun
 
+import { existsSync } from "node:fs"
 import { invalidateSupersededModuleFacts } from "../../orchestration/module-contract/module-catalog.js"
 import type { SupersededFactInvalidationResult } from "../../orchestration/module-contract/module-seams.js"
 import { errorMessage } from "../../infra/diagnostics/error-message.js"
@@ -21,6 +22,7 @@ import { buildRequestIndex, type RequestIndexBuild } from "../../infra/substrate
 import { openExistingContainedDirectory } from "../../infra/platform/files/descriptor-directory.js"
 import { FLYWHEEL_DIR_NAME } from "../../infra/platform/files/directory-authorities.js"
 import { acquireProjectStateGeneration, type ProjectStateLease } from "../../orchestration/workspace-state/project-state-lease.js"
+import { requireCurrentGeneration } from "../../orchestration/workspace-state/workspace-state-generation.js"
 
 interface MaintainOptions {
   stats: boolean
@@ -64,33 +66,32 @@ export async function runMaintain(argv: readonly string[], projectRoot: string):
     console.log(usage())
     return
   }
-  await Log.init({ dir: projectRoot })
   try {
     const dbPath = resolveEventStoreDbFile(projectRoot)
-    const stats = readEventStoreMaintenanceStats(dbPath)
-    if (!stats.storeFound) {
+    if (!existsSync(dbPath)) {
       console.error(`No Flywheel SQLite event store found at ${dbPath}`)
       process.exitCode = 1
       return
     }
-
-    const output: MaintenanceOutput = { dbPath }
-    const writes = options.invalidateQueues || options.prune || options.pruneSuperseded || options.vacuum || options.buildRequestIndex || options.full
-    // A write holds the project's state generation exclusively for the whole
-    // run, the same window a runtime start takes, so no runtime can have the
-    // store open while rows are deleted or rewritten under it. A live runtime
-    // would keep its search and summary indexes past rows that no longer
-    // exist, and their watermarks only move forward.
-    const generation = writes ? exclusiveGeneration(projectRoot) : undefined
-    if (generation === "held") {
-      console.error("A Flywheel process has this project open. Close its sessions, or run `flywheel kill`, then run this command again.")
-      process.exitCode = 1
-      return
-    }
+    const flywheel = openExistingContainedDirectory(projectRoot, [FLYWHEEL_DIR_NAME])
+    if (!flywheel) throw new Error(`this project holds no Flywheel state: ${projectRoot}`)
+    const generation = acquireProjectStateGeneration(flywheel)
+    let lease: ProjectStateLease = generation
     try {
-      await maintain(dbPath, stats, options, output)
+      const writes = options.invalidateQueues || options.prune || options.pruneSuperseded || options.vacuum || options.buildRequestIndex || options.full
+      if (writes && generation.otherOwnersLive) {
+        console.error("A Flywheel process has this project open. Close its sessions, or run `flywheel kill`, then run this command again.")
+        process.exitCode = 1
+        return
+      }
+      requireCurrentGeneration(flywheel, dbPath, generation.otherOwnersLive)
+      // A reader can share the generation. A write must keep the exclusive
+      // gate until it finishes, or a live index could outlast the rows it read.
+      if (!writes) lease = generation.downgrade()
+      await Log.init({ dir: projectRoot })
+      await maintain(dbPath, readEventStoreMaintenanceStats(dbPath), options, { dbPath })
     } finally {
-      generation?.release()
+      lease.release()
     }
   } catch (err) {
     console.error(errorMessage(err))
@@ -98,18 +99,6 @@ export async function runMaintain(argv: readonly string[], projectRoot: string):
     console.error(usage())
     process.exitCode = 1
   }
-}
-
-/** The exclusive window over this project's state generation, or `held` when
- *  another process owns it. The window is released on refusal, so the refusal
- *  never keeps a runtime from starting. */
-function exclusiveGeneration(projectRoot: string): ProjectStateLease | "held" {
-  const flywheel = openExistingContainedDirectory(projectRoot, [FLYWHEEL_DIR_NAME])
-  if (!flywheel) throw new Error(`this project holds no Flywheel state: ${projectRoot}`)
-  const generation = acquireProjectStateGeneration(flywheel)
-  if (!generation.otherOwnersLive) return generation
-  generation.release()
-  return "held"
 }
 
 async function maintain(dbPath: string, stats: EventStoreMaintenanceStats, options: MaintainOptions, output: MaintenanceOutput): Promise<void> {

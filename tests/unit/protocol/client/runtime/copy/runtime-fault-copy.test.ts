@@ -49,6 +49,15 @@ describe("runtime notice copy", () => {
     })
   })
 
+  test("a project an earlier release saved names its state version and what to move, not the lane reset", () => {
+    const copy = runtimeFaultCopy({ kind: "faulted", since: 1, cause: "project state is unavailable", refusal: { kind: "state-from-older-release", stateEpoch: 1 } }, "installed")
+    expect(copy).toMatchObject({
+      tone: "fault",
+      title: "Flywheel cannot open this project: an earlier Flywheel release saved its state (state version 1), and this release no longer reads it.",
+      remedy: "Move the `.flywheel` folder of the project aside, then open the project again. The folder that you moved keeps the earlier chats.",
+    })
+  })
+
   // The protocol versions say which side is older, and only an older
   // client has something for the person to do.
   test("a runtime that refuses this client's protocol names its release, and asks for an update only when this client is the older one", () => {

@@ -32,7 +32,7 @@ import type { EventProjection } from "../../../../infra/substrate/projection/eve
 import { readChildReconciliationChanges, readParentTools, type ChildReconciliationReadContext } from "./child-reconciliation-index.js"
 import { sweepWithFaultNotice } from "./child-reconciliation-fault.js"
 import { offerChildCompletion, reofferChildCompletions } from "./child-completion-delivery.js"
-import { completionCandidate, type SettledCandidate } from "./child-workflow-candidate.js"
+import { completionCandidate, settledNoticeKey, type SettledCandidate } from "./child-workflow-candidate.js"
 import { createConversationTreeProjection } from "../../conversation/conversation-projection.js"
 import {
   QUEUED_BACKGROUND_NOTIFICATION_IN_FLIGHT_KIND,
@@ -551,7 +551,7 @@ async function reconcileChild(
     if (typeof heldBase?.payload.text === "string" && candidate.unchangedSinceResult) recorded.push(heldBase.payload.text)
     const message = recorded.find((text) => {
       if (candidate.unchangedSinceResult) return candidate.tool.contentSha256 === contentEvidence(text).sha256
-      const revision = revisedCompletionEntryId(childSessionId, candidate.terminal.aggregateSeq, text)
+      const revision = revisedCompletionEntryId(childSessionId, candidate.terminal.aggregateSeq, contentEvidence(text).sha256)
       return isCompletionEntry(existingBaseEntry, text) || isCompletionEntry(state.entriesById[revision], text)
         || held.some((row) => (row.key === notificationId || row.key === revision) && row.payload.text === text)
     }) ?? words.current
@@ -559,7 +559,7 @@ async function reconcileChild(
     const resultCorrection = !resultMissing && !candidate.unchangedSinceResult && priorResultEventId !== undefined
       && (candidate.tool.resultOutcome !== expectedOutcome || candidate.tool.contentSha256 !== expectedContent.sha256)
     const entryId = !existingBaseEntry && heldBase && heldBase.payload.text !== message
-      ? revisedCompletionEntryId(childSessionId, candidate.terminal.aggregateSeq, message)
+      ? revisedCompletionEntryId(childSessionId, candidate.terminal.aggregateSeq, expectedContent.sha256)
       : workflowCompletionEntryId(childSessionId, candidate.terminal.aggregateSeq, message, existingBaseEntry)
     const existingEntry = state.entriesById[entryId]
     if (existingEntry && !isCompletionEntry(existingEntry, message)) {
@@ -648,16 +648,8 @@ async function deliverSettledNotification(context: ReconciliationContext, candid
   const tree = await readChildCompletionConversation(context, input.parentSessionId, candidate.conversationId)
   if (!tree) return { wrote: false, durable: false }
   const state = await tree.getState()
-  const baseId = `workflow-completion:${candidate.childSessionId}`
-  const baseEntry = state.entriesById[baseId]
   const heldRows = await input.projectionReader.readInFlight(input.parentSessionId, QUEUED_BACKGROUND_NOTIFICATION_IN_FLIGHT_KIND)
-  // The parent already read or still holds an earlier outcome of this call,
-  // such as the start failure before a Resume, or the Cancel that a Resume
-  // passed; a different one, or a Cancel after a Resume, is new.
-  const heldBase = heldRows.find((row) => row.key === baseId)
-  const priorDiffers = baseEntry ? !isCompletionEntry(baseEntry, candidate.content) : heldBase !== undefined && heldBase.payload.text !== candidate.content
-  const revised = priorDiffers || (candidate.afterResume === true && (baseEntry !== undefined || heldBase !== undefined))
-  const entryId = revised ? revisedCompletionEntryId(candidate.childSessionId, candidate.revision, candidate.content) : baseId
+  const entryId = settledNoticeKey(input.projectionReader, candidate, state, heldRows)
   const existing = state.entriesById[entryId] ?? state.entriesById[historicalCompletionEntryId(candidate.childSessionId)]
   if (!existing) context.index.pendingWorkflows.set(candidate.childSessionId, { conversationId: candidate.conversationId, key: entryId })
   tree.dispose()

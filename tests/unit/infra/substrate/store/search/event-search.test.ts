@@ -360,20 +360,25 @@ describe("event search", () => {
     expect(formatEventSearchMatch(result.matches[0]!)).toContain("loopLag=12345ms")
   })
 
-  it("names the attempt and agent of a handoff at either version, and the handoff type only for a stored fact that carries one", () => {
+  it("names the agent, the attempt, and the counts of each workflow fact", () => {
     const baseDir = tempWorkspace()
     const store = createSqliteEventStore(resolveEventStoreDbFile(baseDir))
-    const output = {
-      definitionId: "fly.implement", workflowDefinitionId: "implement",
-      content: { summary: "done" }, bytes: 18, sha256: "a".repeat(64), preview: "done",
-    }
-    store.append({ aggregateId: "s", type: "handoff.written", version: 2, timestamp: 1, actor: "worker", sessionId: "s", payload: { attemptId: "implement", agentName: "Implement", ...output } })
-    store.append({ aggregateId: "s", type: "handoff.written", version: 1, timestamp: 2, actor: "worker", sessionId: "s", payload: { stepId: "implement", stepName: "Implement", ...output, handoffType: "work-handoff" } })
+    const identity = { attemptId: "implement", agentName: "Implement", definitionId: "fly.implement", workflowDefinitionId: "implement" }
+    const attempt = { id: "review", definitionId: "fly.review", agentName: "Review", status: "queued" }
+    const mutation = { timestamp: 1, action: "insert", actor: "flywheel", reason: "resume", attemptIds: ["review"] }
+    const facts = [
+      { type: "handoff.written", version: 2, payload: { ...identity, content: { summary: "done" }, bytes: 18, sha256: "a".repeat(64), preview: "done" }, summary: "handoff written Implement attempt=implement definition=fly.implement preview=done" },
+      { type: "handoff.validated", version: 2, payload: { ...identity, status: "failed", issues: [{ path: "summary", message: "empty" }] }, summary: "handoff failed Implement issues=1" },
+      { type: "queue.created", version: 10, payload: { rows: { attempts: [attempt, attempt], cursor: 0, status: "running", mutationLog: [] } }, summary: "queue created status=running attempts=2" },
+      { type: "queue.mutated", version: 11, payload: { mutation, insertions: [{ index: 1, attempt }], removedAttemptIds: ["a", "b"] }, summary: "queue mutated action=insert inserted=1 removed=2" },
+      { type: "step.status.changed", version: 2, payload: { attemptId: "review", previousStatus: "queued", status: "running", reason: "started" }, summary: "attempt review queued->running reason=started" },
+      { type: "model.usage.measured", version: 6, payload: { attemptId: "request", coverage: "partial", tokens: { input: 3, output: 2, cacheRead: 1 } }, summary: "usage attempt=request coverage=partial in=3 out=2 cacheRead=1" },
+    ]
+    for (const [index, { type, version, payload }] of facts.entries()) store.append({ aggregateId: "s", type, version, timestamp: index + 1, actor: "flywheel", sessionId: "s", payload })
     store.close()
 
-    const [current, previous] = searchEvents({ baseDir, typePatterns: ["handoff.written"] }).matches.map((row) => formatEventSearchMatch(row))
-    expect(current).toContain("handoff written Implement attempt=implement definition=fly.implement preview=done")
-    expect(previous).toContain("handoff written Implement attempt=implement definition=fly.implement handoffType=work-handoff preview=done")
+    const lines = searchEvents({ baseDir }).matches.map((row) => formatEventSearchMatch(row))
+    expect(lines).toEqual(facts.map(({ summary }) => expect.stringContaining(summary)))
   })
 
   it("completes over a stored image whose content tree is gone and shows its reference", () => {

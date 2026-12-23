@@ -139,9 +139,9 @@ On Windows, the active-build entry is a pointer file that activation renames int
 Because: An unprivileged Windows process cannot create a symlink, replace a directory in one rename, or delete a running executable.
 Not: A junction as the activation link.
 
-## ARCH-DISTRIBUTION-029: Legacy layout cleanup requires exact ownership proof
+## ARCH-DISTRIBUTION-029: Replacing an installation requires exact ownership proof
 
-An installer converts a flat Windows installation only under the exact manifest that the earlier installer wrote. It keeps the installation's entries until nothing runs them. On every platform, it leaves an unrecognized entry at a name that it publishes unchanged, with a remediation message. An install record of a shape that the engine does not know refuses the installation with a warning. Cleanup never follows a link or deletes a directory by its name alone.
+On every platform, an installer leaves an unrecognized entry at a name that it publishes unchanged, with a message that names the path and the remedy. An install record of a shape that the engine does not know, such as the record of a flat Windows installation, refuses the installation with a warning. Cleanup removes the entries of an earlier layout only under the record that names them, and only once nothing runs them. It never follows a link or deletes a directory by its name alone.
 
 ## ARCH-DISTRIBUTION-030: A dev service runs one source snapshot under the build proof rule
 

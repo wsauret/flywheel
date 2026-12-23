@@ -10,10 +10,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { asAsyncEventReadSurface, asAsyncEventWriter } from "../../../src/infra/substrate/store/event-store-types.js";
-import { resolveEventStoreDbFile } from "../../../src/infra/platform/files/paths.js";
 import { createSqliteEventStore } from "../../../src/infra/substrate/store/sqlite-event-store.js";
 import { buildSessionContext } from "../../../src/orchestration/session/conversation/tree/conversation-tree-context.js";
 import { createConversationTree } from "../../../src/orchestration/session/conversation/tree/conversation-tree-handle.js";
+import { prepareWorkspaceState } from "../../../src/orchestration/workspace-state/workspace-state.js";
+import { testDirectories } from "../../helpers/directories.js";
 import { appendProviderRequestFacts } from "../../unit/orchestration/session/_provider-request-audit-fixtures.js";
 
 const ENTRY = join(import.meta.dir, "..", "..", "..", "src", "cli", "index.ts");
@@ -36,7 +37,8 @@ afterEach(() => {
 /** A first-of-turn request whose history holds a system-origin message, the
  *  kind the fold asks the installed modules to label. */
 async function seedRequest(): Promise<string> {
-  const store = createSqliteEventStore(resolveEventStoreDbFile(projectRoot));
+  const prepared = prepareWorkspaceState(testDirectories(projectRoot));
+  const store = createSqliteEventStore(prepared.dbFile);
   const tree = await createConversationTree({ conversationId: CONVERSATION_ID, sessionId: SESSION_ID, store: asAsyncEventReadSurface(store), writer: asAsyncEventWriter(store) });
   await tree.appendMessage({ kind: "user", content: "first question" });
   await tree.appendMessage({ kind: "user", origin: "system", content: "a runtime notice" });
@@ -55,6 +57,7 @@ async function seedRequest(): Promise<string> {
     treeLeafEntryId,
   });
   store.close();
+  prepared.generation.release();
   return requestId;
 }
 

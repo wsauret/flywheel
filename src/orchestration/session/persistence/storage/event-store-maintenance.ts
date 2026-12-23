@@ -4,7 +4,7 @@ import { Schema } from "effect"
 import { declaredFactRetentionTypes, factRetention } from "../../../../infra/substrate/store/fact-retention-registry.js"
 import { isRecord } from "../../../../infra/guards/record.js"
 import { ToolContentReferenceSchema } from "../../../../infra/substrate/runtime-facts/tool-content.js"
-import { createToolContentTable, factRowsChanged } from "../../../../infra/substrate/store/sqlite-event-store-core.js"
+import { factRowsChanged } from "../../../../infra/substrate/store/sqlite-event-store-core.js"
 
 const VACUUM_MIN_BYTES = 64 * 1024 * 1024
 const VACUUM_MIN_RATIO = 0.2
@@ -464,7 +464,6 @@ const isToolContentReference = Schema.is(ToolContentReferenceSchema)
  *  serialized JSON, so a payload that holds a reference contains the literal
  *  `"sha256"` key, and the scan parses only those. */
 function deleteUnreferencedToolContent(db: Database): ContentCollection {
-  createToolContentTable(db)
   const sessions = db.query<{ sessionId: string }, []>("select distinct session_id as sessionId from tool_content").all()
   const referencing = db.query<{ payload: string }, { $sessionId: string }>(
     `select payload from event where session_id = $sessionId and instr(payload, '"sha256"') > 0`,

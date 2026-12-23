@@ -191,31 +191,6 @@ function appendTo(aggregateId: string, sessionId: string, type: string, version:
 }
 
 describe("superseded-fact prune", () => {
-  test("converts a literal previous tool-content schema before collecting ordinary text", () => {
-    const previous = join(tmpDir, "previous.sqlite")
-    const db = new Database(previous)
-    const kept = contentRow("referenced text")
-    const removed = contentRow("unreferenced text")
-    try {
-      db.exec(`create table event (
-        position integer primary key, id text, aggregate_id text, seq integer, type text, version integer,
-        timestamp integer, actor text, session_id text, payload text not null
-      );
-      create table tool_content (
-        session_id text not null, sha256 text not null, content text not null, bytes integer not null,
-        primary key (session_id, sha256)
-      )`)
-      db.query("insert into event values (1, 'fact', 'session:s', 1, 'tool.result.recorded', 2, 1, 'flywheel', 's', ?1)")
-        .run(JSON.stringify({ toolUseId: "tool", content: reference(kept) }))
-      for (const row of [kept, removed]) db.query("insert into tool_content values ('s', ?1, ?2, ?3)").run(row.sha256, row.content, row.bytes)
-    } finally { db.close() }
-    expect(pruneSupersededFacts(previous)).toMatchObject({ contentRowsDeleted: 1, contentBytesDeleted: removed.bytes })
-    expect(pruneSupersededFacts(previous)).toMatchObject({ rowsDeleted: 0, contentRowsDeleted: 0 })
-    const reopened = new Database(previous, { readonly: true })
-    try {
-      expect(reopened.query("select content, session_content_node from tool_content").all()).toEqual([{ content: kept.content, session_content_node: 0 }])
-    } finally { reopened.close() }
-  })
   test("keeps the newest row per declared live value and every history row", () => {
     appendOutput("session-a", "call-1", "tail one")
     appendOutput("session-a", "call-2", "other call")

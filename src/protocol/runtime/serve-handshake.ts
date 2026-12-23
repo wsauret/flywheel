@@ -19,11 +19,15 @@ interface UnknownObject {
  *    lane reset frees the port only when that program is an earlier
  *    Flywheel.
  *  - `state-from-newer-release`: a later release wrote the project's state,
- *    at a state epoch this release cannot read. Only an update opens it. */
+ *    at a state epoch this release cannot read. Only an update opens it.
+ *  - `state-from-older-release`: an earlier release wrote the project's state,
+ *    in a form this release no longer reads. The project opens again once the
+ *    person moves that state aside. */
 export type ServeStartRefusal =
   | { readonly kind: "address-access"; readonly path: string; readonly code: string }
   | { readonly kind: "port-in-use"; readonly port: number }
   | { readonly kind: "state-from-newer-release"; readonly stateEpoch: number; readonly readableEpoch: number }
+  | { readonly kind: "state-from-older-release"; readonly stateEpoch: number }
 
 /** A start that the serve command reported as failed, with the refusal it
  *  named, when it named one. */
@@ -191,6 +195,7 @@ export function decodeServeStartRefusal(value: unknown): ServeStartRefusal | und
   if (value.kind === "state-from-newer-release" && hasOnly(value, ["kind", "stateEpoch", "readableEpoch"]) && isSafeInteger(value.stateEpoch) && isSafeInteger(value.readableEpoch)) {
     return { kind: value.kind, stateEpoch: value.stateEpoch, readableEpoch: value.readableEpoch }
   }
+  if (value.kind === "state-from-older-release" && hasOnly(value, ["kind", "stateEpoch"]) && isSafeInteger(value.stateEpoch)) return { kind: value.kind, stateEpoch: value.stateEpoch }
   return undefined
 }
 

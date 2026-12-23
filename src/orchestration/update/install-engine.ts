@@ -41,14 +41,11 @@
  *    true.
  *  - Activation comes before the launcher is touched. Every refusal and every
  *    crash window therefore falls where the old command is still whole: the
- *    launcher is replaced, and a flat Windows installation converted, only
- *    after `current` already names the new build.
+ *    launcher is replaced only after `current` already names the new build.
  *  - Nothing this engine did not write is removed. The POSIX wrapper is
  *    replaced only over an absent entry or one proved byte for byte to be
  *    Flywheel's, and the Windows launcher only under an install record in a
- *    shape this engine writes. A flat Windows layout of an earlier installer
- *    is converted only when the record vouching for it is exactly what that
- *    installer wrote. Any other file, directory, link, or extra hard
+ *    shape this engine writes. Any other file, directory, link, or extra hard
  *    link blocks installation instead of being deleted. */
 
 import { isExecutableFile } from "../../infra/platform/executable-file.js";
@@ -61,7 +58,6 @@ import { openContainedDirectory, openExistingContainedDirectory } from "../../in
 import { errorMessage } from "../../infra/diagnostics/error-message.js";
 import { Log } from "../../infra/diagnostics/log.js";
 import type { OwnedCommandRunner } from "../../infra/owned-command.js";
-import { listProcesses, type ProcessRow } from "../../infra/process/container/process-table.js";
 import { CURRENT_BUILD_LINK, updateAuthorityDbFile, versionsDir } from "../../infra/platform/files/paths.js";
 import { ActivationError, openActiveBuild, publishActivation } from "../../infra/update/active-build.js";
 import { assertInstallLocation, BUILD_METADATA_FILE, buildExecutable, type BuildIdentity, buildInstallDir, type BuildRef, computeBuildId, decodeBuildMetadata, NATIVE_DIR } from "../../infra/update/build-identity.js";
@@ -72,7 +68,7 @@ import { compareReleaseVersions } from "../../infra/update/version-order.js";
 import { createRuntimeConfigOwner } from "../config/runtime-config-owner.js";
 import { provedBuild } from "../../infra/update/service-start-record.js";
 import { writeRefusedBuild } from "./refused-build.js";
-import { collectWindowsLauncherDirectory, descendsFromFlatBuild, proveWindowsLauncher, publishWindowsLauncher, WINDOWS_LAUNCHERS, type WindowsLauncherOwnership, type WindowsLaunchers } from "./windows-install.js";
+import { collectWindowsLauncherDirectory, proveWindowsLauncher, publishWindowsLauncher, WINDOWS_LAUNCHERS, type WindowsLauncherOwnership, type WindowsLaunchers } from "./windows-install.js";
 
 /** The name the POSIX wrapper is published under. */
 const WRAPPER_NAME = launcherName("linux");
@@ -84,11 +80,6 @@ const WRAPPER_NAME = launcherName("linux");
 const WRAPPER_MARKER = "# flywheel-owned-wrapper v1";
 /** POSIX sh, because a musl Linux such as Alpine installs no bash. */
 const WRAPPER_HEADER = `#!/bin/sh\n${WRAPPER_MARKER}\n`;
-/** The opening every release before the POSIX launcher wrote. The body
- *  beneath it is the same, so a wrapper that opens this way is still one this
- *  installer wrote, and the next installation replaces it. Remove this after
- *  2027-03-23, when every installation has updated past it. */
-const PREVIOUS_WRAPPER_HEADER = `#!/usr/bin/env bash\n${WRAPPER_MARKER}\n`;
 
 /** A wrapper is a few lines of shell. */
 const WRAPPER_MAX_BYTES = 8 * 1024;
@@ -139,9 +130,6 @@ export interface InstallRequest {
     readonly revalidate: <T>(decide: (policy: { readonly effective: boolean }) => T) => Promise<T>;
   };
   readonly nowMs?: () => number;
-  /** The host's process table, read only to prove that a flat Windows
-   *  installation is being converted by its own updater. */
-  readonly processTable?: () => Promise<readonly ProcessRow[] | undefined>;
 }
 
 export interface InstallOutcome {
@@ -188,16 +176,6 @@ export async function installBuild(request: InstallRequest): Promise<InstallOutc
     // Refused before anything is placed: an installation that cannot publish
     // its launcher must not leave a new build tree and a moved `current` behind.
     const launcher = proveLauncher(request);
-    // A flat updater installs by running the bootstrap installer while it
-    // holds the account lease, and names no requester. Its conversion is the
-    // one installation whose lease another process holds, and it is an
-    // update, so it creates no registration a person turned off
-    // (PI-REMOTE-024). The process table proves the flat build started it.
-    // Remove after 2026-12-28 with the flat conversion.
-    const flatConversion = launcher.platform === "win32"
-      && (launcher.ownership.kind === "flat"
-        || (launcher.ownership.kind === "launcher" && launcher.ownership.retiring.length > 0 && launcher.ownership.missing.includes("service")));
-    const flatUpdater = flatConversion ? descendsFromFlatBuild(request.wrapperDir, await (request.processTable ?? listProcesses)()) : false;
 
     const versionsRoot = accountRoot.openChild(path.basename(versionsDir(request.userDataRoot)), { privateDirectories: true });
     let kind: InstallOutcome["kind"];
@@ -213,9 +191,8 @@ export async function installBuild(request: InstallRequest): Promise<InstallOutc
     }
 
     validateInstalledBuild(buildDir, { identity, digest }, request.platform);
-    let underFlatUpdater: boolean;
     try {
-      underFlatUpdater = await activate(accountRoot, { identity, request, flatUpdater });
+      await activate(accountRoot, { identity, request });
     } catch (error) {
       // A refused activation is a decision a person can ask about: the
       // account keeps the build it had.
@@ -229,8 +206,7 @@ export async function installBuild(request: InstallRequest): Promise<InstallOutc
     // initiation Off holds through every update (PI-REMOTE-024). An
     // installation nobody coordinates is one a person asked for, and it
     // creates a missing registration.
-    const update = request.activation !== undefined || underFlatUpdater;
-    const service = await request.runCommand([wrapperPath, "serve", "install", ...(update ? ["--update"] : [])]);
+    const service = await request.runCommand([wrapperPath, "serve", "install", ...(request.activation === undefined ? [] : ["--update"])]);
     if (service.exitCode !== 0) {
       const detail = (service.stderr || service.stdout).trim();
       throw new InstallServiceError(`Flywheel was installed, but its account service could not be registered and started (exit ${service.exitCode ?? "signal"})${detail ? `: ${detail}` : ""}`);
@@ -397,23 +373,11 @@ function syncPath(target: string, flags: "r" | "r+"): void {
 
 /** Move `current` onto this build, under the two account-global authorities in
  *  their fixed order. The rename runs inside the authority transaction, so a
- *  claimant another one superseded flips nothing.
- *
- *  The one activation outside that transaction is a flat Windows conversion
- *  under its own updater's lease. A flat build updates by running the
- *  bootstrap installer while it holds the account lease, and commits the
- *  check itself once the installer exits, so the installation that converts
- *  it meets that live lease and activates under it, as the flat installer
- *  did. `flatUpdater` is whether the flat build started this installation:
- *  a table that proves it did not refuses the lease like any other, and a
- *  table that cannot be read proves nothing either way. Answers whether the
- *  activation ran under that lease. Remove after 2026-12-28 with the flat
- *  conversion. */
-async function activate(accountRoot: ContainedDirectory, context: { readonly identity: BuildIdentity; readonly request: InstallRequest; readonly flatUpdater: boolean | undefined }): Promise<boolean> {
+ *  claimant another one superseded flips nothing. */
+async function activate(accountRoot: ContainedDirectory, context: { readonly identity: BuildIdentity; readonly request: InstallRequest }): Promise<void> {
   const { identity, request } = context;
   const now = request.nowMs?.() ?? Date.now();
   const build = { version: identity.version.canonical, buildId: identity.buildId };
-  let underFlatUpdater = false;
 
   const activateOwned = (): void => {
     const held = request.activation;
@@ -448,12 +412,6 @@ async function activate(accountRoot: ContainedDirectory, context: { readonly ide
     const authority = createUpdateAuthority({ dbFile: updateAuthorityDbFile(request.userDataRoot, UPDATE_PROTOCOL_VERSION) });
     try {
       const claim = authority.claim({ nowMs: now, freshForMs: 0, leaseMs: LEASE_MS });
-      if (claim.kind === "busy" && context.flatUpdater !== false) {
-        if (shouldActivate) publishActivation(accountRoot, request.userDataRoot, build);
-        underFlatUpdater = true;
-        log.info("build activated under the flat Windows updater's lease", { to: build, activated: shouldActivate, provedUpdater: context.flatUpdater === true });
-        return;
-      }
       if (claim.kind !== "won") refuse("another Flywheel process is updating this account right now");
       commit(authority, claim.fence);
     } finally {
@@ -466,7 +424,7 @@ async function activate(accountRoot: ContainedDirectory, context: { readonly ide
       if (!policy.effective) throw new InstallRevokedError({ message: "automatic update installation was disabled before activation" });
       activateOwned();
     });
-    return false;
+    return;
   }
   const owner = await createRuntimeConfigOwner({ userDataRoot: request.userDataRoot, watch: false });
   try {
@@ -474,7 +432,6 @@ async function activate(accountRoot: ContainedDirectory, context: { readonly ide
   } finally {
     await owner.dispose();
   }
-  return underFlatUpdater;
 }
 
 export type RollbackOutcome =
@@ -697,10 +654,7 @@ async function publishLauncher(request: InstallRequest, context: { readonly laun
   const directory = openWrapperDirectory(request.wrapperDir);
   const placed = windowsLaunchersOf(buildDir, request.platformArch);
   try {
-    await publishWindowsLauncher(directory, request.wrapperDir, launcher.ownership, {
-      launchers: placed,
-      metadata: readFileSync(path.join(buildDir, BUILD_METADATA_FILE), "utf-8"),
-    });
+    await publishWindowsLauncher(directory, request.wrapperDir, launcher.ownership, placed);
   } catch (error) {
     refuse(`the Windows launcher could not be placed: ${errorMessage(error)}`);
   } finally {
@@ -737,8 +691,8 @@ function proveWrapperOwnership(wrapperDir: string): WrapperOwnership {
   try {
     const existing = readOwnedWrapper(directory, wrapperDir);
     if (existing === undefined) return "absent";
-    if (existing.startsWith(WRAPPER_HEADER) || existing.startsWith(PREVIOUS_WRAPPER_HEADER)) return "owned";
-    refuseWrapper(wrapperDir, "was not written by Flywheel");
+    if (existing.startsWith(WRAPPER_HEADER)) return "owned";
+    refuseWrapper(wrapperDir, "is not a launcher this version of Flywheel wrote");
   } finally {
     directory.close();
   }

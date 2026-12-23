@@ -23,6 +23,7 @@ describe("serve handshake", () => {
     { kind: "address-access", path: "/Users/me/.flywheel/serve/serve.sock", code: "EACCES" },
     { kind: "port-in-use", port: 41000 },
     { kind: "state-from-newer-release", stateEpoch: 99, readableEpoch: 2 },
+    { kind: "state-from-older-release", stateEpoch: 1 },
   ];
   const lines = (text: string) => text.split("\n").filter((line) => line.length > 0);
 

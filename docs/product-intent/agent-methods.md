@@ -516,7 +516,7 @@ A caller can read the model, effort, authentication profile, and route of a chat
 
 ## PI-AGENT-077: Headless automation runs as a chat or a direct task
 
-Headless automation runs as an Agent Client Protocol chat or as a direct task. The removed headless workflow command and the removed JSONL chat options refuse and name the replacements.
+Headless automation runs as an Agent Client Protocol chat or as a direct task. Only a direct task offers JSONL output. Flywheel refuses unknown or misplaced launch options before anything starts.
 
 ## PI-AGENT-120: An Agent Client Protocol prompt states how its turn ended
 

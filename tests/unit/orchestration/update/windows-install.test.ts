@@ -1,8 +1,7 @@
 /**
  * A Windows installation through the one install engine: the build in the
  * account's versions tree, `current` as the pointer file the Windows launcher
- * reads, the launcher on PATH as `flywheel.exe` under the install record, and
- * the conversion of the flat installation earlier releases wrote.
+ * reads, and the launcher on PATH as `flywheel.exe` under the install record.
  *
  * The engine installs the build the request names, not the host's, and the
  * path-held Windows contained-directory backend runs on every host, so a
@@ -16,7 +15,6 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import type { Win32ContainedDirectoryOperations } from "../../../../src/infra/platform/files/descriptor-directory/descriptor-directory-win32.js";
 import { updateAuthorityDbFile, versionsDir } from "../../../../src/infra/platform/files/paths.js";
-import type { ProcessRow } from "../../../../src/infra/process/container/process-table.js";
 import { computeBuildId, decodeBuildMetadata } from "../../../../src/infra/update/build-identity.js";
 import { recordBuildProved } from "../../../../src/infra/update/service-start-record.js";
 import { createUpdateAuthority, UPDATE_PROTOCOL_VERSION } from "../../../../src/infra/update/update-authority.js";
@@ -39,9 +37,8 @@ const ASSET = `flywheel-${PLATFORM_ARCH}.tar.gz`;
 const RECORD = ".flywheel-install.json";
 /** The versions record, byte for byte the text 0.0.11 wrote and reads. */
 const LAUNCHER_RECORD = '{"installedBy":"flywheel","layout":"versions","owns":["flywheel.exe"]}';
-/** The manifests the flat installers of 0.0.8 and of later flat releases wrote. */
-const FLAT_RECORD_0_0_8 = '{"installedBy":"flywheel","owns":["flywheel.exe","fonts","native"]}';
-const FLAT_RECORD_0_0_9 = '{"installedBy":"flywheel","owns":["build.json","flywheel.exe","fonts","native","webview"]}';
+/** The manifest of a flat installation, which releases before 0.0.11 wrote. */
+const FLAT_RECORD = '{"installedBy":"flywheel","owns":["build.json","flywheel.exe","fonts","native","webview"]}';
 const RETIRED = /^\.flywheel-retired-[0-9a-f]{16}\.exe$/;
 
 interface Account {
@@ -90,32 +87,8 @@ function runner(target: Account) {
   };
 }
 
-/** The process table of an installation the flat build at `wrapperDir`
- *  started: the install role, two PowerShell hosts, and the flat updater. */
-function startedByFlatUpdater(target: Account): readonly ProcessRow[] {
-  return [
-    { pid: process.pid, ppid: 91, argv: ["C:\\flywheel-install\\build\\flywheel-bin.exe", "--internal-role=binary-install"] },
-    { pid: 91, ppid: 92, argv: ["powershell.exe", "-File", "install.ps1"] },
-    { pid: 92, ppid: 93, argv: ["powershell.exe", "-File", ".install.ps1"] },
-    { pid: 93, ppid: 1, argv: [path.join(target.wrapperDir, "flywheel.exe"), "--internal-role=command-supervisor"] },
-  ];
-}
-
-/** `table` is the host's process table, and its rows are nothing when the
- *  table cannot be read. */
-function install(target: Account, sourceDir: string, table: { readonly rows: readonly ProcessRow[] | undefined } = { rows: [] }) {
-  return installBuild({ userDataRoot: target.userDataRoot, sourceDir, wrapperDir: target.wrapperDir, platform: "win32", platformArch: PLATFORM_ARCH, runCommand: runner(target), processTable: async () => table.rows });
-}
-
-/** Windows refusing to delete a retired executable, as it does while the
- *  flat build or an old launcher still runs from it. */
-function retiredExecutablesRun(): void {
-  windows = {
-    unlinkEntry: (entryPath) => {
-      if (RETIRED.test(path.basename(entryPath))) throw Object.assign(new Error("the executable runs"), { code: "EPERM" });
-      fs.unlinkSync(entryPath);
-    },
-  };
+function install(target: Account, sourceDir: string) {
+  return installBuild({ userDataRoot: target.userDataRoot, sourceDir, wrapperDir: target.wrapperDir, platform: "win32", platformArch: PLATFORM_ARCH, runCommand: runner(target) });
 }
 
 function pointer(target: Account): string {
@@ -126,29 +99,14 @@ function launcherDirectory(target: Account): readonly string[] {
   return fs.readdirSync(target.wrapperDir).map((name) => (RETIRED.test(name) ? ".flywheel-retired-*.exe" : name)).sort();
 }
 
-/** The flat installation an earlier release left in the launcher directory. */
-function flatInstallation(target: Account, record: string): void {
-  fs.mkdirSync(path.join(target.wrapperDir, "native", PLATFORM_ARCH), { recursive: true });
-  fs.mkdirSync(path.join(target.wrapperDir, "fonts"), { recursive: true });
-  fs.writeFileSync(path.join(target.wrapperDir, "flywheel.exe"), "flat 0.0.8");
-  fs.writeFileSync(path.join(target.wrapperDir, "native", PLATFORM_ARCH, "libopentui.dll"), "dll");
-  fs.writeFileSync(path.join(target.wrapperDir, "fonts", "monaspace.txt"), "font");
-  if (record.includes("webview")) {
-    fs.mkdirSync(path.join(target.wrapperDir, "webview"));
-    fs.writeFileSync(path.join(target.wrapperDir, "build.json"), JSON.stringify({ version: "0.0.9", buildId: "9".repeat(64), asset: ASSET }));
-  }
-  fs.writeFileSync(path.join(target.wrapperDir, RECORD), record);
-}
-
-/** Holds the account update lease, as a flat updater does while its
- *  bootstrap installer runs, for the length of `use`. */
-async function underHeldLease<T>(target: Account, use: (renew: () => string) => Promise<T>): Promise<T> {
+/** Holds the account update lease for the length of `use`, as an updater of
+ *  another process does. */
+async function underHeldLease<T>(target: Account, use: () => Promise<T>): Promise<T> {
   fs.mkdirSync(path.join(target.userDataRoot, "update"), { recursive: true });
   const holder = createUpdateAuthority({ dbFile: updateAuthorityDbFile(target.userDataRoot, UPDATE_PROTOCOL_VERSION) });
   try {
-    const claim = holder.claim({ nowMs: Date.now(), freshForMs: 0, leaseMs: 60_000 });
-    if (claim.kind !== "won") throw new Error("the lease was not free");
-    return await use(() => holder.renew({ fence: claim.fence, nowMs: Date.now(), leaseMs: 60_000 }));
+    if (holder.claim({ nowMs: Date.now(), freshForMs: 0, leaseMs: 60_000 }).kind !== "won") throw new Error("the lease was not free");
+    return await use();
   } finally {
     holder.dispose();
   }
@@ -302,64 +260,8 @@ describe("a Windows installation", () => {
   });
 });
 
-describe("a flat installation", () => {
-  test.each([
-    ["0.0.8", FLAT_RECORD_0_0_8],
-    ["0.0.9", FLAT_RECORD_0_0_9],
-  ])("that %s wrote converts: the launcher takes the executable's name and the flat entries go once nothing runs them", async (_release, record) => {
-    const target = account();
-    flatInstallation(target, record);
-    const build = payload(target, "a", { version: "0.0.10" });
-
-    await install(target, build.dir);
-
-    expect(pointer(target)).toBe(`versions\\0.0.10\\${build.buildId}`);
-    expect(fs.readFileSync(path.join(target.wrapperDir, "flywheel.exe"), "utf8")).toBe("launcher v1");
-    expect(fs.readFileSync(path.join(target.wrapperDir, RECORD), "utf8")).toBe(LAUNCHER_RECORD);
-    expect(launcherDirectory(target)).toEqual([RECORD, "flywheel-service.exe", "flywheel.exe"]);
-    expect(target.commands.at(-1)).toEqual([path.join(target.wrapperDir, "flywheel.exe"), "serve", "install"]);
-  });
-
-  test("the flat build's own updater converts it under the lease it holds, as an update, and keeps that lease", async () => {
-    const target = account();
-    flatInstallation(target, FLAT_RECORD_0_0_9);
-    const build = payload(target, "a", { version: "0.0.10" });
-    retiredExecutablesRun();
-
-    await underHeldLease(target, async (renew) => {
-      await install(target, build.dir, { rows: startedByFlatUpdater(target) });
-
-      expect(renew()).toBe("held");
-    });
-
-    expect(pointer(target)).toBe(`versions\\0.0.10\\${build.buildId}`);
-    // The running flat service reads this file to learn it was superseded.
-    expect(decodeBuildMetadata(fs.readFileSync(path.join(target.wrapperDir, "build.json"), "utf8")).buildId).toBe(build.buildId);
-    expect(target.commands.at(-1)).toEqual([path.join(target.wrapperDir, "flywheel.exe"), "serve", "install", "--update"]);
-  });
-
-  test("a table that cannot be read proves nothing, so the lease the conversion meets is taken as its updater's", async () => {
-    const target = account();
-    flatInstallation(target, FLAT_RECORD_0_0_8);
-    const build = payload(target, "a", { version: "0.0.10" });
-
-    await underHeldLease(target, async () => { await install(target, build.dir, { rows: undefined }); });
-
-    expect(pointer(target)).toBe(`versions\\0.0.10\\${build.buildId}`);
-    expect(target.commands.at(-1)).toContain("--update");
-  });
-
-  test("a lease the flat build is proved not to hold refuses the conversion like any other", async () => {
-    const target = account();
-    flatInstallation(target, FLAT_RECORD_0_0_8);
-
-    await underHeldLease(target, async () => {
-      await expect(install(target, payload(target, "a", { version: "0.0.10" }).dir, { rows: [] })).rejects.toThrow("another Flywheel process is updating this account");
-    });
-    expect(fs.readFileSync(path.join(target.wrapperDir, "flywheel.exe"), "utf8")).toBe("flat 0.0.8");
-  });
-
-  test("an installation that is not flat still refuses a lease another process holds", async () => {
+describe("a refused Windows installation", () => {
+  test("refuses a lease another process holds", async () => {
     const target = account();
 
     await underHeldLease(target, async () => {
@@ -368,124 +270,28 @@ describe("a flat installation", () => {
     expect(fs.existsSync(path.join(target.userDataRoot, "current"))).toBe(false);
   });
 
-  // Each step of the swap can fail, and each state the failure leaves is
-  // one the next installation resumes from, under the flat record.
   test.each([
-    ["the flat executable cannot be renamed away", [1], "flat 0.0.8"],
-    ["the launcher cannot take the name, and the flat executable goes back", [2], "flat 0.0.8"],
-    ["the launcher cannot take the name, and the flat executable cannot go back either", [2, 3], undefined],
-  ] as const)("a conversion in which %s keeps the flat record and resumes", async (_case, failing, left) => {
-    const target = account();
-    flatInstallation(target, FLAT_RECORD_0_0_9);
-    const build = payload(target, "a", { version: "0.0.10" });
-    refuseLauncherRenames(target, failing);
-
-    await expect(install(target, build.dir)).rejects.toThrow(`rename ${failing[0]} refused`);
-
-    expect(fs.readFileSync(path.join(target.wrapperDir, RECORD), "utf8")).toBe(FLAT_RECORD_0_0_9);
-    expect(JSON.parse(fs.readFileSync(path.join(target.wrapperDir, "build.json"), "utf8")).buildId).toBe("9".repeat(64));
-    if (left === undefined) expect(fs.existsSync(path.join(target.wrapperDir, "flywheel.exe"))).toBe(false);
-    else expect(fs.readFileSync(path.join(target.wrapperDir, "flywheel.exe"), "utf8")).toBe(left);
-    expect(fs.readdirSync(target.wrapperDir).some((name) => name.startsWith(".flywheel.exe."))).toBe(false);
-
-    windows = {};
-    await install(target, build.dir);
-
-    expect(fs.readFileSync(path.join(target.wrapperDir, "flywheel.exe"), "utf8")).toBe("launcher v1");
-    expect(fs.readFileSync(path.join(target.wrapperDir, RECORD), "utf8")).toBe(LAUNCHER_RECORD);
-    expect(launcherDirectory(target)).toEqual([RECORD, "flywheel-service.exe", "flywheel.exe"]);
-  });
-
-  test("a conversion interrupted after the launcher took the name resumes with the rest of it", async () => {
-    const target = account();
-    flatInstallation(target, FLAT_RECORD_0_0_9);
-    const build = payload(target, "a", { version: "0.0.10" });
-    fs.renameSync(path.join(target.wrapperDir, "flywheel.exe"), path.join(target.wrapperDir, ".flywheel-retired-0123456789abcdef.exe"));
-    fs.copyFileSync(path.join(build.dir, "native", PLATFORM_ARCH, "flywheel-launcher.exe"), path.join(target.wrapperDir, "flywheel.exe"));
-    retiredExecutablesRun();
-
-    await install(target, build.dir);
-
-    expect(decodeBuildMetadata(fs.readFileSync(path.join(target.wrapperDir, "build.json"), "utf8")).buildId).toBe(build.buildId);
-    expect(fs.readFileSync(path.join(target.wrapperDir, RECORD), "utf8")).toBe('{"installedBy":"flywheel","layout":"versions","owns":["flywheel.exe"],"retiring":["build.json","fonts","native","webview"]}');
-    expect(launcherDirectory(target)).toEqual([RECORD, ".flywheel-retired-*.exe", "build.json", "flywheel-service.exe", "flywheel.exe", "fonts", "native", "webview"]);
-  });
-
-  test("a conversion interrupted after the record claims the versions layout resumes under the flat updater's lease", async () => {
-    const target = account();
-    flatInstallation(target, FLAT_RECORD_0_0_9);
-    const build = payload(target, "a", { version: "0.0.10" });
-    retiredExecutablesRun();
-    const { unlinkEntry } = windows;
-    windows = {
-      unlinkEntry,
-      renameEntry: (source, destination) => {
-        if (path.basename(destination) === "flywheel-service.exe") throw Object.assign(new Error("service launcher rename refused"), { code: "EPERM" });
-        fs.renameSync(source, destination);
-      },
-    };
-
-    await underHeldLease(target, async (renew) => {
-      await expect(install(target, build.dir, { rows: startedByFlatUpdater(target) })).rejects.toThrow("service launcher rename refused");
-      expect(fs.readFileSync(path.join(target.wrapperDir, RECORD), "utf8")).toBe('{"installedBy":"flywheel","layout":"versions","owns":["flywheel.exe"],"retiring":["build.json","fonts","native","webview"]}');
-      expect(fs.existsSync(path.join(target.wrapperDir, "flywheel-service.exe"))).toBe(false);
-
-      retiredExecutablesRun();
-      await install(target, build.dir, { rows: startedByFlatUpdater(target) });
-
-      expect(renew()).toBe("held");
-    });
-
-    expect(fs.readFileSync(path.join(target.wrapperDir, "flywheel-service.exe"), "utf8")).toBe("service launcher v1");
-    expect(target.commands.at(-1)).toEqual([path.join(target.wrapperDir, "flywheel.exe"), "serve", "install", "--update"]);
-  });
-
-  test.each([
-    ["an install record of a shape this build does not know", (target: Account) => { fs.writeFileSync(path.join(target.wrapperDir, RECORD), '{"installedBy":"flywheel","layout":"versions-v2","owns":["flywheel.exe"]}'); }, "does not know"],
+    ["an install record of a shape this build does not know", (target: Account) => { fs.writeFileSync(path.join(target.wrapperDir, RECORD), '{"installedBy":"flywheel","layout":"versions-v2","owns":["flywheel.exe"]}'); }, "If a newer Flywheel wrote it, install that version."],
+    ["a flat installation", (target: Account) => {
+      fs.writeFileSync(path.join(target.wrapperDir, "build.json"), "{}");
+      for (const name of ["fonts", "native", "webview"]) fs.mkdirSync(path.join(target.wrapperDir, name));
+      fs.writeFileSync(path.join(target.wrapperDir, RECORD), FLAT_RECORD);
+    }, (target: Account) => `Otherwise delete the Flywheel files in ${JSON.stringify(target.wrapperDir)}, then run the installer again.`],
     ["a flywheel.exe that no record claims", () => {}, "is not a Flywheel entry this installer may replace. Move it away, then run the installer again."],
-    ["an install record that is a link", (target: Account) => { fs.writeFileSync(path.join(target.payloads, "planted.json"), FLAT_RECORD_0_0_8); fs.symlinkSync(path.join(target.payloads, "planted.json"), path.join(target.wrapperDir, RECORD)); }, "not an install record this installer can read"],
-    ["a flywheel-service.exe that the flat record does not claim", (target: Account) => {
-      fs.writeFileSync(path.join(target.wrapperDir, RECORD), FLAT_RECORD_0_0_8);
-      fs.mkdirSync(path.join(target.wrapperDir, "fonts"));
-      fs.mkdirSync(path.join(target.wrapperDir, "native"));
-      fs.writeFileSync(path.join(target.wrapperDir, "flywheel-service.exe"), "someone else's");
-    }, 'flywheel-service.exe" is not a Flywheel entry this installer may replace. Move it away, then run the installer again.'],
+    ["an install record that is a link", (target: Account) => { fs.writeFileSync(path.join(target.payloads, "planted.json"), LAUNCHER_RECORD); fs.symlinkSync(path.join(target.payloads, "planted.json"), path.join(target.wrapperDir, RECORD)); }, "not an install record this installer can read"],
   ])("refuses %s and changes nothing", async (_case, arrange, refusal) => {
     const target = account();
     fs.mkdirSync(target.wrapperDir, { recursive: true });
     fs.mkdirSync(target.payloads, { recursive: true });
-    fs.writeFileSync(path.join(target.wrapperDir, "flywheel.exe"), "someone else's");
+    fs.writeFileSync(path.join(target.wrapperDir, "flywheel.exe"), "the one in place");
     arrange(target);
     const before = fs.readdirSync(target.wrapperDir).sort();
 
-    await expect(install(target, payload(target, "a", { version: "0.0.10" }).dir)).rejects.toThrow(refusal);
+    await expect(install(target, payload(target, "a", { version: "0.0.10" }).dir)).rejects.toThrow(typeof refusal === "string" ? refusal : refusal(target));
 
     expect(fs.readdirSync(target.wrapperDir).sort()).toEqual(before);
-    expect(fs.readFileSync(path.join(target.wrapperDir, "flywheel.exe"), "utf8")).toBe("someone else's");
+    expect(fs.readFileSync(path.join(target.wrapperDir, "flywheel.exe"), "utf8")).toBe("the one in place");
     expect(fs.existsSync(path.join(target.userDataRoot, "current"))).toBe(false);
-  });
-
-  test("refuses a flat entry that is a link, and follows none of it", async () => {
-    const target = account();
-    flatInstallation(target, FLAT_RECORD_0_0_8);
-    const elsewhere = temporaryDirectory("flywheel-windows-elsewhere-");
-    fs.writeFileSync(path.join(elsewhere, "keep.txt"), "not Flywheel's");
-    fs.rmSync(path.join(target.wrapperDir, "fonts"), { recursive: true });
-    fs.symlinkSync(elsewhere, path.join(target.wrapperDir, "fonts"));
-
-    await expect(install(target, payload(target, "a", { version: "0.0.10" }).dir)).rejects.toThrow("symlink or junction");
-
-    expect(fs.readFileSync(path.join(elsewhere, "keep.txt"), "utf8")).toBe("not Flywheel's");
-    expect(fs.readFileSync(path.join(target.wrapperDir, "flywheel.exe"), "utf8")).toBe("flat 0.0.8");
-  });
-
-  test("an interrupted transaction of the flat installer refuses the conversion", async () => {
-    const target = account();
-    flatInstallation(target, FLAT_RECORD_0_0_8);
-    fs.writeFileSync(path.join(target.wrapperDir, ".flywheel-install-txn.json"), "{}");
-
-    await expect(install(target, payload(target, "a", { version: "0.0.10" }).dir)).rejects.toThrow("interrupted install");
-    expect(fs.readFileSync(path.join(target.wrapperDir, "flywheel.exe"), "utf8")).toBe("flat 0.0.8");
   });
 });
 
@@ -495,19 +301,31 @@ describe("the launcher directory's collection", () => {
     service: new TextEncoder().encode("service launcher v1"),
   };
 
-  /** What a conversion leaves while the flat build still runs: its
-   *  executable renamed out of the way, its entries, and the record that
-   *  names them. */
+  /** What v0.1.7 leaves when it converts a flat installation whose build
+   *  still runs: the executable renamed out of the way, the flat entries, and
+   *  the record that names them. */
   function convertedWhileRunning(target: Account): string {
-    flatInstallation(target, FLAT_RECORD_0_0_9);
+    for (const name of ["fonts", "native", "webview"]) fs.mkdirSync(path.join(target.wrapperDir, name), { recursive: true });
+    fs.writeFileSync(path.join(target.wrapperDir, "build.json"), "{}");
     const retired = path.join(target.wrapperDir, ".flywheel-retired-0123456789abcdef.exe");
-    fs.renameSync(path.join(target.wrapperDir, "flywheel.exe"), retired);
+    fs.writeFileSync(retired, "flat 0.0.9");
     fs.writeFileSync(path.join(target.wrapperDir, "flywheel.exe"), LAUNCHERS.console);
     fs.writeFileSync(path.join(target.wrapperDir, "flywheel-service.exe"), LAUNCHERS.service);
-    fs.mkdirSync(path.join(target.wrapperDir, `.flywheel-txn-${"f".repeat(32)}`, "old"), { recursive: true });
     fs.writeFileSync(path.join(target.wrapperDir, RECORD), '{"installedBy":"flywheel","layout":"versions","owns":["flywheel.exe"],"retiring":["build.json","fonts","native","webview"]}');
     return retired;
   }
+
+  test("an update installs over a record that still names flat entries, and takes them", async () => {
+    const target = account();
+    convertedWhileRunning(target);
+    const build = payload(target, "a", { version: "0.1.8" });
+
+    await install(target, build.dir);
+
+    expect(pointer(target)).toBe(`versions\\0.1.8\\${build.buildId}`);
+    expect(launcherDirectory(target)).toEqual([RECORD, "flywheel-service.exe", "flywheel.exe"]);
+    expect(fs.readFileSync(path.join(target.wrapperDir, RECORD), "utf8")).toBe(LAUNCHER_RECORD);
+  });
 
   test("keeps the flat entries while a retired executable still runs, and takes them once it ends", () => {
     const target = account();
@@ -548,7 +366,7 @@ describe("the launcher directory's collection", () => {
     fs.writeFileSync(path.join(target.wrapperDir, RECORD), LAUNCHER_RECORD);
     fs.writeFileSync(path.join(target.wrapperDir, "flywheel.exe"), LAUNCHERS.console);
     fs.writeFileSync(path.join(target.wrapperDir, "flywheel-service.exe"), LAUNCHERS.service);
-    const abandoned = [".flywheel.exe.2147483646.0123456789abcdef", ".flywheel-service.exe.2147483646.0123456789abcdef", ".build.json.2147483646.0123456789abcdef", ".flywheel-install.json.2147483646.0123456789abcdef"];
+    const abandoned = [".flywheel.exe.2147483646.0123456789abcdef", ".flywheel-service.exe.2147483646.0123456789abcdef", ".flywheel-install.json.2147483646.0123456789abcdef"];
     const live = `.flywheel.exe.${process.pid}.0123456789abcdef`;
     for (const name of [...abandoned, live]) fs.writeFileSync(path.join(target.wrapperDir, name), "partial");
 

@@ -7,7 +7,7 @@ import { join, resolve } from "node:path";
 import { createSubscriptionUsageStore } from "../../../src/infra/providers/llm/usage/subscription-usage-store.js";
 import { subscriptionUsageAuthorityDbFile } from "../../../src/infra/platform/files/paths.js";
 import { SubscriptionUsageSpendSourceSchema, type SubscriptionUsageReport } from "../../../src/infra/providers/llm/usage/subscription-usage.js";
-import { CREATE_USAGE_LEDGER } from "../../../src/infra/providers/llm/usage/usage-authority-codec.js";
+import { initializeUsageLedger } from "../../../src/infra/providers/llm/usage/usage-authority-codec.js";
 import { createUsageAuthority } from "../../../src/infra/providers/llm/usage/usage-authority.js";
 
 const roots: string[] = [];
@@ -409,7 +409,7 @@ describe("subscription usage authority", () => {
     const now = 1_700_000_000_000;
     const { store } = makeStore(now);
     const ledger = new Database(store.dbFile);
-    ledger.exec(CREATE_USAGE_LEDGER);
+    initializeUsageLedger(ledger);
     ledger.query("insert into usage_ledger (attempt_id, occurred_at_ms, profile_id, attribution_kind, provider_id, instance_id, spend_mode, credential_lineage, model, classification, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, reasoning_tokens, price_available, estimated_usd, entry_json) values ('old-attempt', 0, 'profile', 'unattributed', null, null, 'direct_api', 'credential', 'model', 'real_spend', 0, 0, 0, 0, 0, 0, null, '{}')").run();
     ledger.close();
     const old = now - 90 * 24 * HOUR_MS - HOUR_MS;

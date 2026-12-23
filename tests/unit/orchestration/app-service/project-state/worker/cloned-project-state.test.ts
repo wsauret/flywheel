@@ -22,7 +22,7 @@ import { putHostedWorkflow } from "../../../../../../src/orchestration/session/c
 import { tryOpenConversationTree } from "../../../../../../src/orchestration/session/conversation/tree/conversation-tree-handle.js"
 import { USAGE_SETTLEMENT_IN_FLIGHT_KIND } from "../../../../../../src/orchestration/session/history/usage-settlement.js"
 import { buildChatExecutionDirectoryMoved } from "./_cloned-project-fixture.js"
-import { WORKSPACE_STATE_EPOCH } from "../../../../../../src/orchestration/workspace-state/workspace-state-retirement.js"
+import { WORKSPACE_STATE_EPOCH } from "../../../../../../src/orchestration/workspace-state/workspace-state-generation.js"
 import { testDirectories } from "../../../../../helpers/directories.js"
 import { resumeDispatch } from "../../../../../fixtures/runtime-supervisor-fixtures.js"
 import { openProjectState } from "../../../../../helpers/project-recovery.js"

@@ -333,24 +333,10 @@ unixInstallation("the wrapper directory", () => {
     expect(result.stdout.toString()).toContain("flywheel 1.2.3");
   });
 
-  test("replaces the bash launcher a previous release wrote", async () => {
-    // The shape every release before the POSIX launcher wrote: the same body
-    // under a bash header. It stays Flywheel's to replace until 2027-03-23.
-    mkdirSync(wrapperDir, { recursive: true });
-    const prior = (await writeProductionWrapperFixture()).replace("#!/bin/sh\n", "#!/usr/bin/env bash\n").replace("set -eu\n", "set -euo pipefail\n");
-    expect(prior.startsWith("#!/usr/bin/env bash\n# flywheel-owned-wrapper v1\n")).toBe(true);
-    writeFileSync(join(wrapperDir, "flywheel"), prior.replaceAll(userDataRoot, "/somewhere/else"));
-    chmodSync(join(wrapperDir, "flywheel"), 0o755);
-
-    const outcome = await install((await makePayload("first", { version: "1.2.3" })).dir);
-
-    expect(readFileSync(outcome.wrapperPath, "utf-8").startsWith("#!/bin/sh\n")).toBe(true);
-    expect(readFileSync(outcome.wrapperPath, "utf-8")).toContain(userDataRoot);
-  });
-
   const REMEDY = ". Move it away, then run the installer again.";
 
   const intruders: readonly (readonly [string, (dir: string) => void])[] = [
+    ["a bash launcher from an older release", (dir) => { writeFileSync(join(dir, "flywheel"), "#!/usr/bin/env bash\n# flywheel-owned-wrapper v1\nset -euo pipefail\n"); }],
     ["an unrelated file at flywheel", (dir) => { writeFileSync(join(dir, "flywheel"), "#!/bin/sh\necho someone else\n"); }],
     ["a directory at flywheel", (dir) => { mkdirSync(join(dir, "flywheel")); }],
     ["a symlink at flywheel", (dir) => { symlinkSync("/bin/sh", join(dir, "flywheel")); }],
@@ -396,7 +382,7 @@ unixInstallation("the wrapper directory", () => {
     writeFileSync(join(wrapperDir, "flywheel"), foreign);
     const payload = await makePayload("first", { version: "1.2.3" });
 
-    expect(await install(payload.dir).catch((error: unknown) => error)).toHaveProperty("message", expect.stringContaining(`was not written by Flywheel${REMEDY}`));
+    expect(await install(payload.dir).catch((error: unknown) => error)).toHaveProperty("message", expect.stringContaining(`is not a launcher this version of Flywheel wrote${REMEDY}`));
     expect(existsSync(join(userDataRoot, "current"))).toBe(false);
     expect(readFileSync(join(wrapperDir, "flywheel"), "utf-8")).toBe(foreign);
 

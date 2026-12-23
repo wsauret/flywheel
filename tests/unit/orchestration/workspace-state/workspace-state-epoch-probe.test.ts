@@ -11,7 +11,7 @@ import * as os from "node:os"
 import * as path from "node:path"
 import { resolveEventStoreDbFile } from "../../../../src/infra/platform/files/paths.js"
 import { prepareWorkspaceState } from "../../../../src/orchestration/workspace-state/workspace-state.js"
-import { WORKSPACE_STATE_EPOCH } from "../../../../src/orchestration/workspace-state/workspace-state-retirement.js"
+import { WORKSPACE_STATE_EPOCH } from "../../../../src/orchestration/workspace-state/workspace-state-generation.js"
 import { testDirectories } from "../../../helpers/directories.js"
 import type { ProjectDirectories } from "../../../../src/infra/platform/files/directory-authorities.js"
 
@@ -42,6 +42,29 @@ function readEpoch(dbFile: string): number {
 }
 
 describe("the generation epoch probe", () => {
+  it.each([false, true])("classifies a tool content table whose current column exists only in WAL: %s", (current) => {
+    const directories = makeWorkspace()
+    const dbFile = resolveEventStoreDbFile(directories.projectRoot)
+    fs.mkdirSync(path.dirname(dbFile))
+    const source = path.join(directories.projectRoot, "source.sqlite")
+    const db = new Database(source)
+    try {
+      db.exec(`pragma user_version = ${WORKSPACE_STATE_EPOCH}; pragma journal_mode = wal`)
+      db.exec("create table tool_content(session_id text, sha256 text, content text, bytes integer, primary key(session_id, sha256))")
+      if (current) db.exec("alter table tool_content add column session_content_node integer not null default 0")
+      for (const suffix of ["", "-wal", "-shm"]) fs.copyFileSync(source + suffix, dbFile + suffix)
+    } finally {
+      db.close()
+    }
+    if (current) {
+      expect(() => prepareAndRelease(directories)).not.toThrow()
+    } else {
+      const before = fs.readFileSync(`${dbFile}-shm`)
+      expect(() => prepareAndRelease(directories)).toThrow("Move the .flywheel folder")
+      expect(fs.readFileSync(`${dbFile}-shm`)).toEqual(before)
+    }
+  })
+
   it("classifies a WAL store whose stale shm blocks a readonly open instead of refusing the workspace", () => {
     const directories = makeWorkspace()
     prepareAndRelease(directories)
@@ -71,9 +94,8 @@ describe("the generation epoch probe", () => {
       expect(String(err)).toContain("unable to open database file")
     }
 
-    // The epoch probe falls back to a write-capable open, which recovers
-    // only the sidecars, never database content. It must classify the store,
-    // not refuse it: a refusal makes the runtime worker respawn forever.
+    // Admission reads the main file without opening stale sidecars. The
+    // first write-capable open of the admitted store can then recover them.
     expect(() => prepareAndRelease(directories)).not.toThrow()
     expect(readEpoch(dbFile)).toBe(WORKSPACE_STATE_EPOCH)
   })

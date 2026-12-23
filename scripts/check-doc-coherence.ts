@@ -61,7 +61,7 @@ const REQUIRED_STATEMENTS: readonly RequiredStatement[] = [
   },
   {
     doc: "docs/terminology.md",
-    statement: "protocol-v6",
+    statement: "one auth profile that keeps provider observations separate from the immutable Flywheel request ledger",
   },
   {
     doc: "docs/architecture-intent/providers.md",

@@ -6,19 +6,6 @@ import { SUBCOMMANDS } from "../../../src/cli/subcommands.js"
 import { installedCliNouns } from "../../../src/orchestration/module-contract/module-catalog.js"
 
 describe("root CLI args", () => {
-  test("refuses retired headless workflow selectors before startup", async () => {
-    for (const args of [
-      ["--headless", "--description", "x"],
-      ["--headless", "--workflow=debug"],
-      ["--headless", "--description", "x", "--workflow", "debug", "--jsonl"],
-      ["--headless", "--task=x", "--workflow=debug", "--jsonl"],
-    ]) {
-      expect(await rootCliAction(args)).toEqual({
-        kind: "error",
-        message: 'Headless workflow mode is retired: --description and --workflow no longer start a workflow. Run "flywheel --headless" for a headless chat, whose agent writes and launches workflows, or "flywheel --headless --task <text>" for one direct task.',
-      })
-    }
-  })
   test("runs headless chat over ACP, with or without --acp", async () => {
     for (const chat of [["--headless"], ["--headless", "--acp"]]) {
       const args = [...chat, "--auth-profile=benchmark", "--auth-snapshot", "/scratch/auth.json", "--disable-tool", "web"]
@@ -28,14 +15,6 @@ describe("root CLI args", () => {
     for (const refused of [["--acp"], ["--headless", "--acp", "--task", "x"], ["--headless", "--task", "x", "--unattended"], ["--unattended"]]) {
       expect((await rootCliAction(refused)).kind).toBe("error")
     }
-  })
-  test("refuses the removed JSONL chat options and names their ACP replacements", async () => {
-    const oneShot = { kind: "error" as const, message: 'Headless chat speaks only the Agent Client Protocol: --one-shot is removed. Run "flywheel --headless --unattended" for one unattended prompt.' }
-    const session = { kind: "error" as const, message: "Headless chat speaks only the Agent Client Protocol: --session is removed. Continue a chat with the ACP request session/load or session/resume." }
-    const jsonl = { kind: "error" as const, message: 'Headless chat speaks only the Agent Client Protocol: --jsonl is removed for chat. Run "flywheel --headless" from an ACP client, or "flywheel --headless --task <text> --jsonl" for the output of one direct task.' }
-    for (const args of [["--headless", "--one-shot"], ["--headless", "--acp", "--one-shot"], ["--headless", "--task=x", "--one-shot"], ["--one-shot"]]) expect(await rootCliAction(args)).toEqual(oneShot)
-    for (const args of [["--headless", "--session", "saved-chat"], ["--headless", "--session=saved-chat"], ["--session", "abc123def456", "--headless", "--task=x"]]) expect(await rootCliAction(args)).toEqual(session)
-    for (const args of [["--headless", "--jsonl"], ["--headless", "--acp", "--jsonl"]]) expect(await rootCliAction(args)).toEqual(jsonl)
   })
   test("selects one full chat id only for terminal launches", async () => {
     const sessionId = "abc123def456"
@@ -164,7 +143,9 @@ describe("root CLI args", () => {
       message: "--deadline-seconds is only valid with --task; chat settings use protocol mutations",
     })
     expect(await rootCliAction(["--deadline-seconds", "30"])).toEqual({ kind: "error", message: "Unknown option: --deadline-seconds" })
-    expect(await rootCliAction(["--jsonl"])).toEqual({ kind: "error", message: "--jsonl is only valid with --headless --task" })
+    for (const args of [["--jsonl"], ["--headless", "--jsonl"], ["--headless", "--acp", "--jsonl"]]) {
+      expect(await rootCliAction(args)).toEqual({ kind: "error", message: "--jsonl is only valid with --headless --task" })
+    }
   })
 
   test("documents root informational flags", async () => {

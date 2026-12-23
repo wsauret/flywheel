@@ -13,8 +13,8 @@ import { DebugLog } from "../../../src/infra/diagnostics/debug-log.js"
  *  barrier whose last step closes the event store and hands back this project's
  *  state generation. The generation is a descriptor-held lease recorded as a
  *  shared-holder entry stamped with the owning PID, so an entry left behind
- *  reads as a live owner for as long as the process runs and no later start may
- *  replace an old generation.
+ *  reads as a live owner for as long as the process runs and prevents
+ *  exclusive maintenance.
  *
  *  Construction is the other half of that contract: a composition that fails
  *  after preparation owns the generation and every resource it acquired since,
@@ -233,7 +233,7 @@ describe("runtime state generation ownership", () => {
 
     expect(result).toMatchObject({ kind: "blocked", phase: "flush-durable-state" })
     // Events this process accepted and never wrote are still unwritten: handing
-    // the generation back would let another start replace it over that loss.
+    // the generation back would let maintenance run before the flush.
     expect(sharedHolders(projectRoot)).toHaveLength(1)
 
     failDrain = false

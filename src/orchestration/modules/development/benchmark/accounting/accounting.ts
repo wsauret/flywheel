@@ -1,5 +1,5 @@
 import { UsageEntryConflictError } from "../../../../../infra/providers/llm/usage/usage-authority.js";
-import { canonicalUsageEntry } from "../../../../../infra/providers/llm/usage/usage-authority-migration.js";
+import { canonicalUsageEntry } from "../../../../../infra/providers/llm/usage/usage-authority-codec.js";
 import { decodeUsageEntry, type UsageEntry } from "../../../../../infra/providers/llm/usage/usage-entry.js";
 
 type BenchmarkObservation<Value> =

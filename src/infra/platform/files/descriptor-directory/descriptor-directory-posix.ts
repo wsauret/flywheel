@@ -522,6 +522,19 @@ class PosixContainedDirectory implements ContainedDirectory {
     }
   }
 
+  makePrivate(): void {
+    if ((fstatSync(this.#fd).mode & 0o7777) !== DIRECTORY_MODE) fchmodSync(this.#fd, DIRECTORY_MODE);
+  }
+
+  hasRegularFile(name: string): boolean {
+    validateComponent(name);
+    const entry = lstatSync(join(this.#path, name), { throwIfNoEntry: false });
+    this.requireSamePathAs(this.#path);
+    if (entry === undefined) return false;
+    if (!entry.isFile()) throw new ContainedPathError(`the contained entry is not a regular file: ${name}`);
+    return true;
+  }
+
   /** The callers admit SQLite databases and their sidecars, which a connection
    *  of this process can hold POSIX record locks on. A close of any descriptor
    *  of a file releases every lock that this process holds on that file, and

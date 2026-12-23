@@ -143,7 +143,7 @@ async function listedSkillNames(cwd: string): Promise<string[]> {
 
 /** Shared-holder entries of one project's state generation. One left behind
  *  reads as a live owner for as long as this process runs, and blocks every
- *  later start from replacing an old generation. */
+ *  later command that needs the store alone. */
 function generationHolders(root: string): string[] {
   const flywheel = join(root, ".flywheel")
   return existsSync(flywheel) ? readdirSync(flywheel).filter((entry) => entry.startsWith("project-generation.lock.shared")) : []
@@ -352,14 +352,14 @@ describe("skills command state generation ownership", () => {
     expect(existsSync(join(root, ".flywheel"))).toBe(false)
   })
 
-  test("a generation another owner holds is refused, and that owner keeps it", async () => {
+  test("a refused generation stays with the owner that holds it", async () => {
     const root = projectRoot()
     const owner = prepareWorkspaceState(testDirectories(root))
     try {
       stampEpoch(owner.dbFile, 1)
 
       await expect(runSkillsList(["--json"], launchedIn(root)))
-        .rejects.toThrow("cannot be replaced while another owner holds this project's state generation")
+        .rejects.toThrow("an earlier release wrote this workspace state (epoch 1)")
 
       expect(generationHolders(root)).toHaveLength(1)
     } finally {

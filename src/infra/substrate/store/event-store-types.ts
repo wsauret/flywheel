@@ -202,11 +202,6 @@ export interface StoredFact extends Omit<EventStoreAppend, "payloadJson" | "cont
   position: number
   id: EventId
   seq: number
-  /** Causal links that only rows from releases before 2026-11-15 hold. No
-   *  append writes them, and the row read shows them so that a historical
-   *  row reads as it was stored. */
-  parentEventId?: string
-  causedByEventId?: string
 }
 
 /** What the store assigns to an appended fact. Every other field of the

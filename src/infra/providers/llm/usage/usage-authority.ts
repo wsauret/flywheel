@@ -11,9 +11,8 @@ import { subscriptionUsageAuthorityDbFile } from "../../../platform/files/paths.
 import { createSubscriptionUsageStore, type SubscriptionUsageAccount, type SubscriptionUsageStore } from "./subscription-usage-store.js";
 import { decodeUsageEntry, type UsageEntry } from "./usage-entry.js";
 import { selectSubscriptionUsageResetCredit, SubscriptionUsageMetricSchema } from "./subscription-usage.js";
-import { CREATE_USAGE_LEDGER, CREATE_USAGE_LEDGER_HOURLY, CREATE_USAGE_LEDGER_HOURLY_BACKLOG, CREATE_USAGE_LEDGER_HOURLY_TRIGGER, CREATE_USAGE_QUOTA_INDEX, CREATE_USAGE_RANGE_INDEX, FOLD_USAGE_LEDGER_HOURLY_BACKLOG, ledgerRowFlags, OLDEST_USAGE_AUTHORITY_PROTOCOL_VERSION, type RawUsageLedgerEntry, USAGE_LEDGER_HOURLY, USAGE_LEDGER_HOURLY_BACKLOG, usageRangeBounds } from "./usage-authority-codec.js";
-import { addMissingCoverageColumns, canonicalUsageEntry, INSERT_USAGE_LEDGER_ROW, usageLedgerRow } from "./usage-authority-migration.js";
-import { migrateSubscriptionUsageAuthority, statedUsageAuthority } from "./subscription-usage-store-migration.js";
+import { canonicalUsageEntry, initializeUsageLedger, INSERT_USAGE_LEDGER_ROW, ledgerRowFlags, type RawUsageLedgerEntry, USAGE_AUTHORITY_PROTOCOL_VERSION, USAGE_LEDGER_HOURLY, usageLedgerRow, usageRangeBounds } from "./usage-authority-codec.js";
+import { initializeSubscriptionUsageAuthority, statedUsageAuthority } from "./subscription-usage-store-schema.js";
 export type { SubscriptionUsageAccount, SubscriptionUsageAccountRef } from "./subscription-usage-store.js";
 
 const log = Log.create({ service: "usage-authority" });
@@ -85,22 +84,18 @@ const HOUR_MS = 3_600_000;
 type LedgerGroupBindings = { readonly $profile: string; readonly $start: number; readonly $end: number; readonly $wholeStart: number; readonly $wholeEnd: number }
 const LEDGER_FLAGS = ledgerRowFlags("usage_ledger");
 const RAW_LEDGER_PART = `select attribution_kind, provider_id, instance_id, spend_mode, credential_lineage, model, classification, (occurred_at_ms / ${HOUR_MS}) * ${HOUR_MS} hour_start_ms, 1 attempts, ${LEDGER_FLAGS.unmeasured} unmeasured_attempts, ${LEDGER_FLAGS.partial} partial_attempts, ${LEDGER_FLAGS.cacheReadUnreported} cache_read_unreported_attempts, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, reasoning_tokens, coalesce(estimated_usd, 0) estimated_usd, ${LEDGER_FLAGS.priceUnavailable} price_unavailable from usage_ledger where profile_id = $profile`;
-/** Ledger rows the summary folds per step: about 5 ms of work, measured on a 355k-row ledger. */
-const HOURLY_FOLD_ROWS = 2048;
 
 /** Whole hours inside the range come from the hourly summary and the partial
  *  hour at each edge from the ledger, so the cost follows the hours in the
  *  range, not the ledger rows. Each summary compensation enters the one
  *  compensated `sum()` as its own USD part, which gives the same USD as
- *  `sum()` over the ledger rows; adding the compensations afterwards does not.
- *  While the summary still has a backlog, every hour comes from the ledger. */
+ *  `sum()` over the ledger rows; adding the compensations afterwards does not. */
 function ledgerGroups(db: Database, profileId: string, bounds: { readonly startMs: number; readonly endMs: number }, hourColumn: "" | "hour_start_ms"): LedgerGroupRow[] {
   const hourSelect = hourColumn === "" ? "" : ", hour_start_ms";
   const wholeStartMs = Math.ceil(bounds.startMs / HOUR_MS) * HOUR_MS;
   const wholeEndMs = Math.floor(bounds.endMs / HOUR_MS) * HOUR_MS;
-  const summaryComplete = db.query(`select 1 from ${USAGE_LEDGER_HOURLY_BACKLOG}`).get() === null;
   // An empty whole span at the range end makes the leading ledger part cover the whole range.
-  const whole = !summaryComplete || wholeStartMs > wholeEndMs ? { startMs: bounds.endMs, endMs: bounds.endMs } : { startMs: wholeStartMs, endMs: wholeEndMs };
+  const whole = wholeStartMs > wholeEndMs ? { startMs: bounds.endMs, endMs: bounds.endMs } : { startMs: wholeStartMs, endMs: wholeEndMs };
   return db.query<LedgerGroupRow, LedgerGroupBindings>(`with whole as (
     select attribution_kind, nullif(provider_id, '') provider_id, nullif(instance_id, '') instance_id, spend_mode, credential_lineage, model, classification, hour_start_ms, attempts, unmeasured_attempts, partial_attempts, cache_read_unreported_attempts, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, reasoning_tokens, estimated_usd, estimated_usd_compensation, price_unavailable
       from ${USAGE_LEDGER_HOURLY} where profile_id = $profile and hour_start_ms >= $wholeStart and hour_start_ms < $wholeEnd
@@ -122,7 +117,7 @@ function ledgerGroups(db: Database, profileId: string, bounds: { readonly startM
  *  file name keeps an earlier copy with other content, and lets a retry after such a failure write the same file again. */
 function setAsideOlderProtocol(opened: Database, dbFile: string, profileId: string): { readonly protocol: number; readonly file: string } | undefined {
   const stated = statedUsageAuthority(opened);
-  if (stated?.profileId !== profileId || stated.protocolVersion >= OLDEST_USAGE_AUTHORITY_PROTOCOL_VERSION) return undefined;
+  if (stated?.profileId !== profileId || stated.protocolVersion >= USAGE_AUTHORITY_PROTOCOL_VERSION) return undefined;
   const { dir, name, ext } = path.parse(dbFile);
   const content = opened.serialize();
   const digest = createHash("sha256").update(content).digest("hex").slice(0, 16);
@@ -133,7 +128,7 @@ function setAsideOlderProtocol(opened: Database, dbFile: string, profileId: stri
   return { protocol: stated.protocolVersion, file };
 }
 
-/** Opens the usage authority of one profile, and creates or migrates its database in one immediate transaction. A
+/** Opens the usage authority of one profile, and creates its database in one immediate transaction. A
  *  database of an older protocol than this build reads is set aside beside its place, with one warning that names it,
  *  and a new one starts. Throws, and changes nothing, on a database of a newer protocol or of another profile, and when
  *  the database is locked, damaged, or cannot be written. */
@@ -153,18 +148,8 @@ export function createUsageAuthority(options: UsageAuthorityOptions): UsageAutho
       const openedAtMs = now();
       const setAside = opened.transaction(() => {
         const aside = setAsideOlderProtocol(opened, dbFile, profileId);
-        migrateSubscriptionUsageAuthority(opened, profileId, openedAtMs);
-        opened.exec(CREATE_USAGE_LEDGER);
-        addMissingCoverageColumns(opened);
-        if (opened.query("select 1 from sqlite_master where type = 'table' and name = ?").get(USAGE_LEDGER_HOURLY) === null) {
-          opened.exec(CREATE_USAGE_LEDGER_HOURLY);
-          opened.exec(CREATE_USAGE_LEDGER_HOURLY_BACKLOG);
-          // `max(rowid)` reads the last b-tree entry, so recording the backlog costs the same at any ledger size.
-          opened.exec(`insert into ${USAGE_LEDGER_HOURLY_BACKLOG} select 0, 0, max(rowid) from usage_ledger having max(rowid) is not null`);
-        }
-        opened.exec(CREATE_USAGE_LEDGER_HOURLY_TRIGGER);
-        opened.exec(CREATE_USAGE_RANGE_INDEX);
-        opened.exec(CREATE_USAGE_QUOTA_INDEX);
+        initializeSubscriptionUsageAuthority(opened, profileId, openedAtMs);
+        initializeUsageLedger(opened);
         return aside;
       }).immediate();
       if (setAside !== undefined) log.warn("a usage database of an earlier release cannot be read, so it was set aside and a new one was started", { profileId, ...setAside });
@@ -186,37 +171,6 @@ export function createUsageAuthority(options: UsageAuthorityOptions): UsageAutho
   const observations = createSubscriptionUsageStore({ ...options, database: db });
   let disposed = false;
   const handle = (): Database => { if (disposed) throw new Error("Usage authority is disposed"); return db; };
-
-  const foldStartedMs = performance.now();
-  /** Folds one bounded step of the summary backlog in its own transaction, so appends and reads interleave with the
-   *  build, and returns whether rows remain. */
-  const foldHourlyBacklogStep = (): boolean => db.transaction(() => {
-    const backlog = db.query<{ folded_through_rowid: number; through_rowid: number }, []>(`select folded_through_rowid, through_rowid from ${USAGE_LEDGER_HOURLY_BACKLOG}`).get();
-    if (backlog === null) return false;
-    const through = Math.min(backlog.folded_through_rowid + HOURLY_FOLD_ROWS, backlog.through_rowid);
-    db.query(FOLD_USAGE_LEDGER_HOURLY_BACKLOG).run({ $after: backlog.folded_through_rowid, $through: through });
-    if (through < backlog.through_rowid) {
-      db.query(`update ${USAGE_LEDGER_HOURLY_BACKLOG} set folded_through_rowid = ?`).run(through);
-      return true;
-    }
-    db.exec(`delete from ${USAGE_LEDGER_HOURLY_BACKLOG}`);
-    log.info("Usage hourly summary built", { throughRowid: backlog.through_rowid, durationMs: Math.round(performance.now() - foldStartedMs) });
-    return false;
-  }).immediate();
-  let foldTimer: ReturnType<typeof setTimeout> | undefined;
-  const scheduleHourlyFold = (): void => {
-    foldTimer = setTimeout(() => {
-      foldTimer = undefined;
-      try {
-        if (foldHourlyBacklogStep()) scheduleHourlyFold();
-      } catch (error) {
-        // Reads stay exact from the ledger; the next open resumes the build from the recorded backlog.
-        log.warn("Usage hourly summary build stopped", { error: error instanceof Error ? error.message : String(error) });
-      }
-    }, 0);
-    foldTimer.unref();
-  };
-  if (db.query(`select 1 from ${USAGE_LEDGER_HOURLY_BACKLOG}`).get() !== null) scheduleHourlyFold();
 
   function appendTo(opened: Database, value: UsageEntry): AppendResult {
     const entry = decodeUsageEntry(value);
@@ -303,7 +257,6 @@ export function createUsageAuthority(options: UsageAuthorityOptions): UsageAutho
     dispose() {
       if (disposed) return;
       disposed = true;
-      clearTimeout(foldTimer);
       observations.dispose();
       db.close();
     },

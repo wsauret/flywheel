@@ -60,7 +60,7 @@ A running source run never moves to newer source by itself. An edit to the check
 
 ## PI-UPDATES-011: Every served installation can update to each release
 
-Flywheel publishes no release that an installation it still serves would refuse, and an installation from the first integrity-only release on updates itself to every later release. A v0.0.x installation, and a v0.1.0 installation whose link is too slow for its download limit or that GitHub redirects outside its release hosts, updates only by a reinstall.
+Flywheel publishes no release that an installation it still serves would refuse, and an installation from the first integrity-only release on updates itself to every later release. A v0.1.0 installation whose link is too slow for its download limit, or that GitHub redirects outside its release hosts, updates only by a reinstall. A v0.0.x installation has no update. An installer that finds one it cannot replace leaves it in place, and its message names the path to move or delete before the person installs again.
 
 ## PI-UPDATES-012: Every client announces a newly installed release
 
@@ -109,6 +109,10 @@ An update from a release that was replaced at most one month ago keeps every mod
 ## PI-UPDATES-023: An older release refuses state that a newer one wrote
 
 When a project holds state that a newer release wrote, an older release refuses to open that state, leaves it untouched, and every client says that updating Flywheel is the remedy.
+
+## PI-UPDATES-032: A release refuses state that it no longer reads
+
+When a project holds state of an earlier version that the release no longer reads, the project does not open and its state stays exactly as it was. Every client and command says that an earlier release saved the state. Each tells the person to move the project's Flywheel folder aside and open the project again.
 
 ## PI-UPDATES-024: A client names the release of a runtime it cannot match
 

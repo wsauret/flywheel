@@ -1,14 +1,15 @@
-import { CorruptEventRowError, type StoredFact } from "../../../../infra/substrate/store/event-store-types.js"
+import { CorruptEventRowError, type AsyncEventReadSurface, type InFlightRecord, type StoredFact } from "../../../../infra/substrate/store/event-store-types.js"
+import { heldProjection } from "../../../../infra/substrate/projection/projection-registry.js"
 import { workflowCallLaunched } from "../../../../infra/substrate/output/tools/workflow-call-source.js"
-import { readAdvancingCompletionEvidence, readTerminalHandoff, terminalWorkflow, workflowStartFailureContent, workflowStopContents, type AgentResult, type FailedAgent, type TerminalHandoff } from "../../../../workflows/vm/recovery/workflow-completion.js"
+import { readAdvancingCompletionEvidence, readTerminalHandoff, terminalWorkflow, workflowStartFailureContent, workflowStopContent, type AgentResult, type FailedAgent, type TerminalHandoff } from "../../../../workflows/vm/recovery/workflow-completion.js"
 import { createReplayingWorkflowView } from "../../../../workflows/vm/recovery/workflow-view.js"
 import { readWorkflowControl } from "../../../../workflows/vm/recovery/recovery-fold.js"
 import { workflowRunOwner } from "../../../module-contract/module-catalog.js"
 import type { WorkflowRunRecord } from "../../metadata/workflow-run-record.js"
 import { readParentTools, type ChildReconciliationReadContext } from "./child-reconciliation-index.js"
-import { retainedSettledContent, workflowNotificationLabel } from "./child-session-completion.js"
+import { revisedCompletionEntryId, workflowNotificationLabel } from "./child-session-completion.js"
 import { historicalCompletionEntryId } from "../../conversation/turn-end-record.js"
-import { createConversationTreeProjection } from "../../conversation/conversation-projection.js"
+import { createConversationTreeProjection, type ConversationTreeProjectionState } from "../../conversation/conversation-projection.js"
 import { liveWorkflowControl } from "../live-session-control.js"
 import { childCallOf } from "../chat-session-run-evidence.js"
 import type { ReplayedSession } from "../../metadata/schemas.js"
@@ -43,11 +44,45 @@ export interface SettledCandidate {
   readonly conversationId: string
   readonly childSessionId: string
   readonly content: string
+  /** The result's id identifies the settlement. Its position orders older
+   *  notices that carried only the run id. */
   readonly revision: string
-  /** An explicit Resume passed an earlier Cancel of the call, so this
-   *  result is a later decision than any notice the parent holds, also in
-   *  the same words. */
-  readonly afterResume?: true
+  readonly resultPosition: number
+  readonly resultSha256: string
+}
+
+/** A settled notice belongs to the result it names. Releases through v0.1.7
+ *  used the bare run id if it was free, even after Resume. A committed base
+ *  notice belongs to the newest result only if it followed that result.
+ *  Compatibility: last written by v0.1.7. */
+export function settledNoticeKey(
+  reader: AsyncEventReadSurface,
+  candidate: SettledCandidate,
+  state: ConversationTreeProjectionState,
+  held: readonly InFlightRecord[],
+): string {
+  const base = `workflow-completion:${candidate.childSessionId}`
+  const revision = `${base}:${candidate.revision}`
+  const currentKey = revisedCompletionEntryId(candidate.childSessionId, candidate.revision, candidate.resultSha256)
+  if (state.entriesById[currentKey]) return currentKey
+  const source = state.entrySourcesById[base]
+  if (source && source.position > candidate.resultPosition) return base
+  const pending = held.find(({ key }) => key.startsWith(`${revision}:`))
+  if (pending) return pending.key
+  const heldBase = held.some(({ key }) => key === base)
+  if (!source && !heldBase) return currentKey
+  // Only an occupied base caused an older writer to issue a revised key.
+  // Its suffix hashed a possibly later handoff. Index those keys once per
+  // conversation, including holds that can still become entries.
+  const notices = heldProjection(reader, `legacy-workflow-notices:${candidate.conversationId}`, () => {
+    const keys = new Map<string, string>()
+    for (const id of [...Object.keys(state.entrySourcesById), ...held.map(({ key }) => key)]) {
+      const settlement = /^(workflow-completion:.+):[^:]+:reply-required$/.exec(id)?.[1]
+      if (settlement) keys.set(settlement, id)
+    }
+    return keys
+  })
+  return notices.get(revision) ?? (heldBase ? base : currentKey)
 }
 
 /** The parent already holds the completion of a run that has not changed
@@ -97,9 +132,8 @@ export async function completionCandidate(
       kind: "settled",
       conversationId: parent.conversationId,
       childSessionId,
-      content: retainedSettledContent(workflowStopContents({ label, sessionId: childSessionId, stoppedBy, handoff }), childSessionId, tool),
-      revision: tool.resultEventId ?? toolUseId,
-      ...(tool.resumedResultEventId === undefined ? {} : { afterResume: true as const }),
+      content: workflowStopContent({ label, sessionId: childSessionId, stoppedBy, handoff }),
+      ...await settlementOf(context, tool),
     }
   }
   const control = await readWorkflowControl(reader, childSessionId)
@@ -107,7 +141,7 @@ export async function completionCandidate(
     // Start failure settles the call but keeps the workflow resumable. A later
     // terminal run replaces that earlier result through the terminal path.
     if (tool.resultOutcome === "error") {
-      return { kind: "settled", conversationId: parent.conversationId, childSessionId, content: retainedSettledContent(workflowStartFailureContent({ label, sessionId: childSessionId }), childSessionId, tool), revision: tool.resultEventId ?? toolUseId }
+      return { kind: "settled", conversationId: parent.conversationId, childSessionId, content: workflowStartFailureContent({ label, sessionId: childSessionId }), ...await settlementOf(context, tool) }
     }
     return { kind: "nonterminal", toolUseId }
   }
@@ -133,6 +167,12 @@ export async function completionCandidate(
     resumable: evidence.resumable,
     reason: terminal.status === "failed" ? evidence.reason : undefined,
   }
+}
+
+async function settlementOf(context: ChildReconciliationReadContext, tool: ToolExecutionEntry) {
+  const result = await readRecordedResult(context, tool)
+  if (!result || result.id !== tool.resultEventId || tool.contentSha256 === undefined) throw new Error(`the settled call ${tool.toolUseId} records no matching result`)
+  return { revision: result.id, resultPosition: result.position, resultSha256: tool.contentSha256 }
 }
 
 /** Whether the full read would find the run terminal, unchanged since its

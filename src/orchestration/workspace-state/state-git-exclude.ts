@@ -14,17 +14,11 @@ import { readGitMetadata } from "../../infra/platform/git-metadata.js"
  *  is worth removing rather than relying on each user to decline it every time.
  *
  *  The rule goes in `$GIT_DIR/info/exclude`, which is git's own place for
- *  ignores that belong to one checkout rather than to the project. Two other
- *  places were possible and are worse. The project's `.gitignore` is a tracked
- *  file its authors write, and a tool that edits it makes a commit out of
- *  someone else's decision. A `.gitignore` inside the state directory would be
- *  an entry the retirement manifests do not account for, and a retirement
- *  refuses to discard a target holding anything unaccounted, so a courtesy to
- *  git would have wedged generation cleanup.
- *
- *  `info/exclude` is also the honest match in scope: Flywheel's state is local
- *  to one checkout, and so is the rule that hides it. Nothing is added to the
- *  project, and nothing reaches anyone who clones it.
+ *  ignores that belong to one checkout rather than to the project. Flywheel's
+ *  state is local to one checkout, and so is the rule that hides it: nothing is
+ *  added to the project, and nothing reaches anyone who clones it. The
+ *  project's `.gitignore` is a tracked file its authors write, and a tool that
+ *  edits it makes a commit out of someone else's decision.
  *
  *  A rule is written only when no rule the checkout already has ignores the
  *  state directory. A project opened inside another project's state directory,

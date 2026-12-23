@@ -241,7 +241,7 @@ function summarizeModelUsage(payload: Payload): string {
   return [
     `usage request=${stringField(payload, "requestId")}`,
     `turn=${numberField(payload, "turn")}`,
-    workflowAttemptOf(payload) ? `attempt=${workflowAttemptOf(payload)}` : null,
+    stringField(payload, "workflowAttemptId") ? `attempt=${stringField(payload, "workflowAttemptId")}` : null,
     stringField(payload, "parentToolUseId") ? `parentTool=${stringField(payload, "parentToolUseId")}` : null,
     stringField(payload, "coverage") ? `coverage=${stringField(payload, "coverage")}` : null,
     `in=${numberField(payload, "inputTokens")}`,
@@ -364,63 +364,32 @@ function summarizeFileChanged(payload: Payload): string {
   ].filter(Boolean).join(" ")
 }
 
-/** The workflow attempt a usage fact belongs to: `workflowAttemptId`, or
- *  `stepId` in a fact that a build before the agent lexicon wrote. */
-function workflowAttemptOf(payload: Payload): string | undefined {
-  return stringField(payload, "workflowAttemptId") || stringField(payload, "stepId") || undefined
-}
-
-/** The attempt and agent of a handoff fact: `attemptId` and `agentName`, or
- *  `stepId` and `stepName` in a version 1 fact. */
-interface HandoffAuthor {
-  readonly attempt: string
-  readonly agent: string
-}
-
-function handoffAuthor(payload: Payload): HandoffAuthor {
-  return {
-    attempt: stringField(payload, "attemptId") || stringField(payload, "stepId"),
-    agent: stringField(payload, "agentName") || stringField(payload, "stepName"),
-  }
-}
-
 function summarizeHandoffWritten(payload: Payload): string {
-  // A fact from a build before the step-content cutover also names its
-  // handoff type. A current writer never sets it.
-  const handoffType = stringField(payload, "handoffType")
-  const { attempt, agent } = handoffAuthor(payload)
   return [
-    `handoff written ${agent}`,
-    `attempt=${attempt}`,
+    `handoff written ${stringField(payload, "agentName")}`,
+    `attempt=${stringField(payload, "attemptId")}`,
     `definition=${stringField(payload, "definitionId")}`,
-    handoffType ? `handoffType=${handoffType}` : null,
     `preview=${preview(payload.preview)}`,
-  ].filter(Boolean).join(" ")
+  ].join(" ")
 }
 
 function summarizeHandoffValidated(payload: Payload): string {
-  const issues = Array.isArray(payload.issues) ? payload.issues.length : 0
-  return `handoff ${stringField(payload, "status")} ${handoffAuthor(payload).agent} issues=${issues}`
+  return `handoff ${stringField(payload, "status")} ${stringField(payload, "agentName")} issues=${count(payload.issues)}`
 }
 
 function summarizeQueueCreated(payload: Payload): string {
-  const queue = asRecord(payload.queue)
-  const attempts = Array.isArray(queue?.steps) ? queue.steps.length : 0
-  return `queue created status=${stringField(queue, "status")} attempts=${attempts}`
+  const rows = asRecord(payload.rows)
+  return `queue created status=${stringField(rows, "status")} attempts=${count(rows?.attempts)}`
 }
 
 function summarizeQueueMutated(payload: Payload): string {
   const mutation = asRecord(payload.mutation)
-  const inserted = Array.isArray(payload.insertedSteps) ? payload.insertedSteps.length : 0
-  const removed = Array.isArray(payload.removedStepIds) ? payload.removedStepIds.length : 0
-  return `queue mutated action=${stringField(mutation, "action")} inserted=${inserted} removed=${removed}`
+  return `queue mutated action=${stringField(mutation, "action")} inserted=${count(payload.insertions)} removed=${count(payload.removedAttemptIds)}`
 }
 
-/** The status change of an attempt in a `step.status.changed` fact, which
- *  only a build before the agent lexicon wrote; its payload keeps `stepId`. */
 function summarizeAttemptStatus(payload: Payload): string {
   return [
-    `attempt ${stringField(payload, "stepId")}`,
+    `attempt ${stringField(payload, "attemptId")}`,
     `${stringField(payload, "previousStatus")}->${stringField(payload, "status")}`,
     stringField(payload, "reason") ? `reason=${preview(payload.reason)}` : null,
   ].filter(Boolean).join(" ")
@@ -432,20 +401,12 @@ function summarizeContextMeasured(payload: Payload): string {
 
 function summarizeUsageMeasured(payload: Payload): string {
   const stream = stringField(payload, "parentToolUseId")
-  // Entries since v5 carry a token object; v6 adds coverage, and an unmeasured entry has no tokens.
-  if (typeof payload.attemptId === "string") {
-    const tokens = asRecord(payload.tokens)
-    return [
-      `usage attempt=${payload.attemptId}`,
-      `coverage=${stringField(payload, "coverage") || "complete"}`,
-      tokens ? `in=${numberField(tokens, "input")} out=${numberField(tokens, "output")} cacheRead=${numberField(tokens, "cacheRead")}` : "",
-      stream ? `stream=${stream}` : "",
-    ].filter(Boolean).join(" ")
-  }
+  // Version 6 adds coverage, and an unmeasured entry has no tokens.
+  const tokens = asRecord(payload.tokens)
   return [
-    `usage cost=$${numberField(payload, "totalCostUsd")}`,
-    `in=${numberField(payload, "inputTokens")}`,
-    `out=${numberField(payload, "outputTokens")}`,
+    `usage attempt=${stringField(payload, "attemptId")}`,
+    `coverage=${stringField(payload, "coverage") || "complete"}`,
+    tokens ? `in=${numberField(tokens, "input")} out=${numberField(tokens, "output")} cacheRead=${numberField(tokens, "cacheRead")}` : "",
     stream ? `stream=${stream}` : "",
   ].filter(Boolean).join(" ")
 }
@@ -478,6 +439,11 @@ function stringField(payload: Payload | null | undefined, field: string): string
 function numberField(payload: Payload | null | undefined, field: string): string {
   const value = numberValue(payload?.[field])
   return typeof value === "number" ? String(value) : "?"
+}
+
+/** The length of a list, which an optional field leaves out when it is empty. */
+function count(value: unknown): number {
+  return Array.isArray(value) ? value.length : 0
 }
 
 function boolField(payload: Payload | null | undefined, field: string): string {

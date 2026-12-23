@@ -31,7 +31,7 @@ Not: A synthetic session for each auxiliary task.
 
 ## ARCH-SESSIONS-007: The session directory is disposable
 
-Durable session state, including each conversation's checkpoint and every earlier version, lives in the project store. The session directory holds only an ephemeral process lock and disposable scratch, under the project root and in the same state generation as the project store, so retiring the generation retires it. Deleting a session removes its directory before it records the deletion, and its facts are erased later (ARCH-SUBSTRATE-050).
+Durable session state, including each conversation's checkpoint and every earlier version, lives in the project store. The session directory holds only an ephemeral process lock and disposable scratch, under the project root and in the same state generation as the project store. Deleting a session removes its directory before it records the deletion, and its facts are erased later (ARCH-SUBSTRATE-050).
 Because: A recorded deletion whose directory survives leaves artifacts that no listed session names, while a missing directory is one a later start creates again.
 
 ## ARCH-SESSIONS-008: Each conversation owns one versioned checkpoint
