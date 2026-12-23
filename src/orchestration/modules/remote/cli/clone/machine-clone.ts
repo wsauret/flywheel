@@ -94,9 +94,14 @@ export async function clonePlan(project: LocalProject, account: Pick<MachineAcco
   }
 }
 
-/** All that the clone sends and does, as the person reads it before Start. */
+/** All that the clone sends and does, as the person reads it before Start.
+ *  Old chats can hold a hundred private test files, so the project's own
+ *  private files come after them, next to the question. */
 export function planLines(plan: ClonePlan, machine: string, resumedFrom: number | undefined): readonly string[] {
-  const { project, target, profiles, privatePaths: paths } = plan
+  const { project, target, profiles, privatePaths } = plan
+  const inState = (path: string): boolean => path.startsWith(join(project.root, FLYWHEEL_DIR_NAME) + sep)
+  const withheld = plan.sendsPrivate ? "" : " that stay here, because --copy-env is not given"
+  const listed = (title: string, paths: readonly string[]): readonly string[] => paths.length === 0 ? [] : [`  ${title}${withheld}:`, ...paths.map((path) => `    ${path}`)]
   return [
     `Sends to ${machine}${plan.occupied ? "" : `, about ${formatStorageBytes(plan.bytes)} before compression`}:`,
     ...(plan.occupied
@@ -105,9 +110,8 @@ export function planLines(plan: ClonePlan, machine: string, resumedFrom: number 
         ...(plan.root === project.root ? [] : [`  The whole repository goes, not only this folder: ${plan.root}, to ${target.root}`])]),
     `  Profiles: ${profiles.length === 0 ? "none" : profiles.map(({ displayName }, index) => index === profiles.length - 1 && profiles.length > 1 ? `${displayName} (default)` : displayName).join(", ")}`,
     "  Account: Flywheel settings, tool servers, skills, memory, instructions, git name and email, ~/.aws/config",
-    ...(paths.length === 0 ? [] : plan.sendsPrivate
-      ? ["  Private files:", ...paths.map((path) => `    ${path}`)]
-      : ["  Private files that stay here, because --copy-env is not given:", ...paths.map((path) => `    ${path}`)]),
+    ...listed("Private files of chats", privatePaths.filter(inState)),
+    ...listed("Private files", privatePaths.filter((path) => !inState(path))),
     ...(plan.occupied ? [] : ["  Then runs the project's setup with mise and direnv."]),
     ...(resumedFrom === undefined ? [] : [`Continues with the copy of ${new Date(resumedFrom).toLocaleString()}.`]),
   ]

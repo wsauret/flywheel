@@ -44,10 +44,12 @@ function box(options: { readonly version?: string; readonly projects?: readonly 
 
 /** A relay client paired with `paired`, which pairs `box` from `LINK` and
  *  clones each repository, failing with the reasons `clones` maps it to,
- *  one reason for each attempt, before it succeeds. */
-function fakeClient(options: { readonly paired?: readonly RemoteRuntimeSummary[]; readonly machine?: RemoteRuntimeSummary; readonly clones?: ReadonlyMap<string, readonly string[]> } = {}) {
+ *  one reason for each attempt, before it succeeds. Pairing fails with
+ *  `pairingFailures` first, in the same way. */
+function fakeClient(options: { readonly pairingFailures?: readonly string[]; readonly paired?: readonly RemoteRuntimeSummary[]; readonly machine?: RemoteRuntimeSummary; readonly clones?: ReadonlyMap<string, readonly string[]> } = {}) {
   let runtimes = [...options.paired ?? []]
   const failures = new Map([...options.clones ?? []].map(([repository, reasons]) => [repository, [...reasons]]))
+  const pairingFailures = [...options.pairingFailures ?? []]
   let selected: RemoteSelection | undefined
   const listeners = new Set<(snapshot: MachinePickerSnapshot) => void>()
   const snapshot = (): MachinePickerSnapshot => ({ deviceLabel: "laptop", runtimes, selected, pairing: { status: "idle" } })
@@ -61,6 +63,8 @@ function fakeClient(options: { readonly paired?: readonly RemoteRuntimeSummary[]
     },
     async pair(code) {
       if (code !== LINK) throw new Error("not a Flywheel pairing code")
+      const failure = pairingFailures.shift()
+      if (failure !== undefined) throw new Error(failure)
       runtimes = [...runtimes.filter(({ runtimeId }) => runtimeId !== MACHINE), options.machine ?? box()]
     },
     async setLabel() {},
@@ -450,11 +454,11 @@ describe("flywheel remote machines setup", () => {
     expect(JSON.stringify([ssh.runs, run.asked, run.errors, run.printed])).not.toContain("fixture-")
   })
 
-  test("over SSH: passes SSH's question to the person and pairs by key despite duplicate names", async () => {
+  test("over SSH: passes SSH's question to the person and pairs by key despite duplicate names and a relay that missed the first attempt", async () => {
     const other = box({ runtimeId: "other-machine", projects: [placement("placement-other", "other")] })
     const linger = "Lingering: turned on for ubuntu. Flywheel will keep running after you log out."
     const ssh = fakeSsh({ pair: { say: [lingerNotice("ubuntu"), linger], questions: ["Enter passphrase for key '/home/me/.ssh/id_ed25519': "], output: ["Scan this code with your phone's camera:", LINK], status: 0 } })
-    const run = setup(fakeClient({ paired: [other, box()] }), ssh, ["the passphrase", "octocat/Spoon-Knife"])
+    const run = setup(fakeClient({ paired: [other, box()], pairingFailures: ["relay did not accept the connection in time"] }), ssh, ["the passphrase", "octocat/Spoon-Knife"])
     expect({ status: await runMachineSetup(["--fresh", "ssh", "-i", "/keys/a b.pem", "ubuntu@203.0.113.7"], run.deps), errors: run.errors }).toEqual({ status: 0, errors: [linger] })
     expect(run.printed).not.toContain(lingerNotice("ubuntu"))
     const [only] = ssh.runs

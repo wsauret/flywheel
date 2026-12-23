@@ -47,6 +47,12 @@ interface Installer {
   readonly repository: string
 }
 
+/** How often setup uses the link that the machine showed over SSH, and the
+ *  pause between two attempts. A relay that is briefly away must not cost the
+ *  person the clone, which needs the SSH command that already works. */
+const PAIRING_ATTEMPTS = 3
+const PAIRING_PAUSE_MS = 1_000
+
 /** The machine setup paired with, and the SSH command that reached it in this run. */
 interface PairedMachine {
   readonly runtimeId: string
@@ -198,11 +204,15 @@ async function pairOverSsh(client: SetupClient, ssh: SshCommand, installer: Inst
       deps.print("The machine did not show a pairing link over SSH.")
       return undefined
     }
-    try {
-      return await pairWith(client, link, deps)
-    } catch (cause) {
-      deps.print(`Pairing failed: ${errorMessage(cause)}`)
-      return undefined
+    for (let attempt = 1; ; attempt += 1) {
+      try {
+        return await pairWith(client, link, deps)
+      } catch (cause) {
+        const last = attempt === PAIRING_ATTEMPTS
+        deps.print(`Pairing failed: ${errorMessage(cause)}.${last ? "" : " Setup tries again."}`)
+        if (last) return undefined
+        await Bun.sleep(PAIRING_PAUSE_MS)
+      }
     }
   } finally {
     await run.end()

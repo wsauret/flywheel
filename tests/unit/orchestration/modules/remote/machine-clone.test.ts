@@ -222,10 +222,16 @@ test.each([true, false])("the private files that go are those that the plan show
   save(join(nested, ".gitignore"), ".env\nkey.pem\n")
   save(join(nested, ".env"), `KEY=${nested}/key.pem\n`)
   save(join(nested, "key.pem"), "PRIVATE KEY\n")
+  // uv marks its cache with an empty .git file, which Git refuses to read.
+  save(join(root, "uv-cache", ".git"), "")
+  save(join(root, "uv-cache", ".env"), "TOKEN=cache\n")
+  save(join(root, ".flywheel", "sessions", "one", "scratch", ".env"), "TOKEN=chat\n")
   const planned = await plan(allowed)
-  const shown = [".env", "build/.env", "nested/.env", "nested/key.pem"]
+  const shown = [".env", ".flywheel/sessions/one/scratch/.env", "build/.env", "nested/.env", "nested/key.pem", "uv-cache/.env"]
   expect(planned.privatePaths.toSorted()).toEqual(shown.map((path) => join(root, path)))
-  expect(planLines(planned, "box", undefined).join("\n")).toContain("ignored files")
+  const lines = planLines(planned, "box", undefined)
+  expect(lines.join("\n")).toContain("ignored files")
+  expect(lines.filter((line) => line.startsWith("    /")).map((line) => line.includes("/.flywheel/"))).toEqual([true, ...shown.slice(1).map(() => false)])
   save(join(root, ".env.late"), "TOKEN=late\n")
 
   const sealed = await send(planned)

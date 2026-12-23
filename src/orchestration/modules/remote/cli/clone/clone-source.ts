@@ -141,7 +141,9 @@ export async function cloneTree(root: string, projectRoot: string, run: OwnedCom
 
   const git = existsSync(join(root, ".git"))
   const linked = git && isLinkedWorktree(root)
-  await visit("", root, git ? await keptInRebuilt(root, "", run) : undefined, undefined, false)
+  const kept = git ? await keptInRebuilt(root, "", run) : undefined
+  if (git && kept === undefined) throw new Error(`Git could not list the files of ${root}.`)
+  await visit("", root, kept, undefined, false)
   return linked ? withOwnGit(entries, root, visitInto) : entries
 
   async function visitInto(folder: string): Promise<void> { await visit(".git", folder, undefined, undefined, true) }
@@ -178,21 +180,27 @@ const isLinkedWorktree = (folder: string): boolean => linkedGitDirectory(folder)
 
 /** What Git tracks or would add in the rebuildable folders of the repository
  *  at `folder`, with every folder on the way to it, relative to the copied
- *  root. Git names a repository inside this one by its folder alone. */
-async function keptInRebuilt(folder: string, prefix: string, run: OwnedCommandRunner): Promise<ReadonlySet<string>> {
+ *  root, or nothing when Git reads no repository there. Git names a
+ *  repository inside this one by its folder alone. */
+async function keptInRebuilt(folder: string, prefix: string, run: OwnedCommandRunner): Promise<ReadonlySet<string> | undefined> {
   const names = PRUNED_DIR_NAMES.filter((name) => name !== ".git" && name !== FLYWHEEL_DIR_NAME)
+  const files = await gitFiles(folder, prefix, ["--cached", "--others", "--exclude-standard"], names.flatMap((name) => [`:(glob)**/${name}`, `:(glob)**/${name}/**`]), run)
+  if (files === undefined) return undefined
   const kept = new Set<string>()
-  for (const path of await gitFiles(folder, prefix, ["--cached", "--others", "--exclude-standard"], names.flatMap((name) => [`:(glob)**/${name}`, `:(glob)**/${name}/**`]), run)) {
+  for (const path of files) {
     for (let at = path.replace(/\/$/, ""); at !== prefix && at !== "." && !kept.has(at); at = dirname(at)) kept.add(at)
   }
   return kept
 }
 
 /** The files that `git ls-files` answers for the repository at `folder`,
- *  relative to the copied root, where that repository is at `prefix`. */
-async function gitFiles(folder: string, prefix: string, which: readonly string[], pathspecs: readonly string[], run: OwnedCommandRunner): Promise<readonly string[]> {
+ *  relative to the copied root, where that repository is at `prefix`. Answers
+ *  nothing for a folder that Git cannot read as one: a `.git` entry alone
+ *  proves no repository, because a tool such as uv puts an empty one in its
+ *  cache. */
+async function gitFiles(folder: string, prefix: string, which: readonly string[], pathspecs: readonly string[], run: OwnedCommandRunner): Promise<readonly string[] | undefined> {
   const listed = await run(["git", "-C", folder, "ls-files", ...which, "-z", "--", ...pathspecs], { timeoutMs: 120_000, maxOutputBytes: 256 * 1024 * 1024 })
-  if (listed.exitCode !== 0 || listed.stdoutTruncated) throw new Error(`Git could not list the files of ${folder}.`)
+  if (listed.exitCode !== 0 || listed.stdoutTruncated) return undefined
   return listed.stdout.split("\0").filter(Boolean).map((path) => prefix === "" ? path : `${prefix}/${path}`)
 }
 
@@ -208,7 +216,8 @@ export async function privateFilesOf(entries: readonly TreeEntry[], root: string
       if (at === ".") return undefined
     }
   }
-  const tracked = async (repository: string, pathspecs: readonly string[]) => await gitFiles(join(root, repository), repository === "." ? "" : repository, ["--cached"], pathspecs, run)
+  // A folder that Git cannot read tracks nothing, so all its .env files are private.
+  const tracked = async (repository: string, pathspecs: readonly string[]) => await gitFiles(join(root, repository), repository === "." ? "" : repository, ["--cached"], pathspecs, run) ?? []
   const environments = [...files].filter((path) => /^\.env(\.|$)/.test(basename(path)) && !path.split("/").includes(".git"))
   const committed = new Set<string>()
   for (const repository of new Set(environments.map(repositoryOf))) {
