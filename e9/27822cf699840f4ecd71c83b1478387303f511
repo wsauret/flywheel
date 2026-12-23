@@ -1,0 +1,16 @@
+src/orchestration/modules/remote/cli/index.ts
+  h_4b47e9e4a8b456 137-140,162,164,167-170
+tests/unit/orchestration/modules/remote/remote-cli.test.ts
+  h_4b47e9e4a8b456 140-142,144
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "e927822cf699840f4ecd71c83b1478387303f511",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
