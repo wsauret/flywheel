@@ -581,7 +581,7 @@ describe("cost attribution", () => {
 });
 
 describe("live review budget accounting", () => {
-  it("accumulates committed usage deltas on a distinct review stream and retires it once", () => {
+  it("accumulates committed usage deltas on a distinct review stream", () => {
     const published: Parameters<Parameters<typeof createReviewUsageAccounting>[1]>[0][] = [];
     const accounting = createReviewUsageAccounting("review-1", (event) => {
       published.push(event);
@@ -596,13 +596,10 @@ describe("live review budget accounting", () => {
         },
       });
     }
-    accounting.finish();
-    accounting.finish();
 
-    expect(published).toHaveLength(3);
+    expect(published).toHaveLength(2);
     expect(published[0]).toMatchObject({ type: "model.usage.measured", data: { budget_stream_id: "learning-review:review-1", usage_entry: { price: { kind: "priced", estimatedUsd: 0.03 } } } });
     expect(published[1]).toMatchObject({ type: "model.usage.measured", data: { budget_stream_id: "learning-review:review-1", usage_entry: { price: { kind: "priced", estimatedUsd: 0.02 } } } });
-    expect(published[2]).toEqual({ type: "budget.stream.completed", data: { budget_stream_id: "learning-review:review-1" } });
     expect(accounting.usage()).toEqual({
       costUsd: 0.05,
       inputTokens: 500,

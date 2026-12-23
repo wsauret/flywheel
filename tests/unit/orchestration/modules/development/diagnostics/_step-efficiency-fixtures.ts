@@ -202,7 +202,7 @@ export function appendSubagentTool(store: LocalSqliteEventStore, sessionId: stri
   }, 1_500)
   appendFact(store, sessionId, {
     type: "tool.result.recorded",
-    version: 1,
+    version: 3,
     actor: "flywheel",
     payload: { toolUseId: "tool-sub", outcome: "ok", modelRequestId: "req-parent" },
   }, 1_510)
@@ -245,7 +245,7 @@ export function appendChildTool(store: LocalSqliteEventStore, sessionId: string)
   }, 1_620)
   appendFact(store, sessionId, {
     type: "tool.result.recorded",
-    version: 1,
+    version: 3,
     actor: "flywheel",
     payload: { toolUseId: "tool-read", outcome: "ok", modelRequestId: "req-child", parentToolUseId: "tool-sub" },
   }, 1_670)

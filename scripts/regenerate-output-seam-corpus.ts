@@ -9,6 +9,7 @@ import { asAsyncEventReadSurface, type AsyncEventStateReadSurface, type EventRea
 import { createSqliteEventStore } from "../src/infra/substrate/store/sqlite-event-store.js"
 import { factRowsChanged } from "../src/infra/substrate/store/sqlite-event-store-core.js"
 import { resolveEventStoreDbFile } from "../src/infra/platform/files/paths.js"
+import { sessionHistoryMigrations } from "../src/orchestration/workspace-state/migrations/session-history.js"
 import { installedWorkspaceMigrations } from "../src/orchestration/module-contract/module-catalog.js"
 import { createSessionDetailProjection } from "../src/orchestration/app-service/projections/session-detail-projection.js"
 import { createTranscriptProjectionCache } from "../src/orchestration/app-service/projections/output/transcript-projection-cache.js"
@@ -105,7 +106,7 @@ function convertedCorpusFacts(corpusCase: CorpusCase, root: string): EventStoreA
   const dbFile = resolveEventStoreDbFile(projectRoot)
   const writer = createSqliteEventStore(dbFile)
   try { writer.appendBatch(corpusCase.facts) } finally { writer.close() }
-  for (const migration of installedWorkspaceMigrations("stored-facts")) migration.run({ dbFile, directories })
+  for (const migration of [...sessionHistoryMigrations, ...installedWorkspaceMigrations("stored-facts")]) migration.run({ dbFile, directories })
   const reader = createSqliteEventStore(dbFile)
   try {
     const converted = reader.read().filter((fact) => fact.position <= corpusCase.facts.length)

@@ -82,7 +82,7 @@ const usage = (cost: number) => sessionFact("chat", "model.usage.measured", 3, "
 const toolCall = (toolUseId: string) => [
   sessionFact("chat", "tool.input.completed", 1, "agent", { toolUseId, toolName: "read", modelRequestId: "request", input: { path: "a" }, inputBytes: 12, inputSha256: "sha", inputPreview: "{}", executionMode: "foreground", traceKind: "tool", childHasOwnViewport: false }),
   sessionFact("chat", "tool.execution_output.recorded", 1, "flywheel", { toolUseId, output: "tail", modelRequestId: "request" }),
-  sessionFact("chat", "tool.result.recorded", 1, "flywheel", { toolUseId, modelRequestId: "request", outcome: "ok" }),
+  sessionFact("chat", "tool.result.recorded", 3, "flywheel", { toolUseId, modelRequestId: "request", outcome: "ok" }),
 ]
 const question = (interactionId: string) => sessionFact("chat", "agent_input.requested", 3, "agent", {
   interactionId, conversationId: "conversation", toolUseId: interactionId,

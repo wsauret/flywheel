@@ -25,9 +25,7 @@ export function extractToolContentFact(fact: SessionRuntimeFact): ExtractedToolC
   if (fact.type === "tool.result.recorded") {
     const split = splitToolText(TOOL_TEXT_SITES[fact.type](fact.payload))
     if (split === undefined) return { fact }
-    return fact.version === 3
-      ? { fact: { ...fact, version: 4, payload: { ...fact.payload, ...split.fields } }, contentRows: split.rows }
-      : { fact: { ...fact, version: 2, payload: { ...fact.payload, ...split.fields } }, contentRows: split.rows }
+    return { fact: { ...fact, version: 4, payload: { ...fact.payload, ...split.fields } }, contentRows: split.rows }
   }
   if (fact.type === "tool.execution_output.recorded") {
     const split = splitToolText(TOOL_TEXT_SITES[fact.type](fact.payload))

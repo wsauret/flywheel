@@ -86,7 +86,7 @@ function writeMarker(flywheel: ContainedDirectory, contents: string): void {
 
 /** Converts a released account handoff to the same marker that an open
  *  leaves. A newer marker wins, and a missing project stays missing.
- *  Remove after 2027-06-21. */
+ *  Compatibility: last written by v0.1.7. */
 export async function restoreReleasedProjectMarker(projectRoot: string, lane: ServeLane, open: Pick<OpenMarker, "awakeForPhone">): Promise<void> {
   const flywheel = openExistingContainedDirectory(projectRoot, [FLYWHEEL_DIR_NAME])
   if (flywheel === undefined) return

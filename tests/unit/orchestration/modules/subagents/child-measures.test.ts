@@ -39,7 +39,7 @@ function output(toolUseId: string, modelRequestId: string): void {
 }
 function completion(): string {
   const { payload } = buildSubagentCompleted({ childRunId: "run", status: "completed", isError: false, content: "done", durationMs: 1 })
-  return store.append({ aggregateId: `session:${childSessionId}`, sessionId: childSessionId, type: "subagent.completed", version: 5, actor: "flywheel", timestamp: 12, payload }).id
+  return store.append({ aggregateId: `session:${childSessionId}`, sessionId: childSessionId, type: "subagent.completed", version: 6, actor: "flywheel", timestamp: 12, payload }).id
 }
 
 /** One process's reader, with the fold cache attached. With `held`, the

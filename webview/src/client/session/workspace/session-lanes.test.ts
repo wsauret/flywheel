@@ -29,7 +29,7 @@ function laneConnection(options: { readonly hold?: readonly string[]; readonly l
   const answer = runtimeQuery({
     snapshot: async () => {
       await options.catalog
-      return { rows: [CHAT], activeRuntimeCount: 0, errors: [], snapshotPosition: 0, runtimeVersion: "test", runtimeBuildId: null, projectRoot: "/project", chatDefault: { kind: "none" }, executor: { kind: "serving" }, service: { kind: "serving" } }
+      return { rows: [CHAT], activeRuntimeCount: 0, errors: [], snapshotPosition: 0, runtimeVersion: "test", runtimeBuildId: null, projectRoot: "/project", projectShell: "Bash", chatDefault: { kind: "none" }, executor: { kind: "serving" }, service: { kind: "serving" } }
     },
     sessionDetailSnapshot: async (request) => ({ snapshotPosition: 0, views: request.sessionIds.map((sessionId) => ({ sessionId, view: options.gone?.includes(sessionId) ? null : detailView({ ...CHAT, id: sessionId }) })) }),
     updateSnapshot: async () => ({ update: { revision: 1, autoInstall: { persisted: true, forcedOff: false, effective: true }, status: { kind: "installed", version: "1.0.0" } }, snapshotPosition: 0 }),

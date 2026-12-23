@@ -116,42 +116,6 @@ describe("SessionBudgetStore — accumulation", () => {
     stores.close();
   });
 
-  it("retires completed subagent baselines", async () => {
-    const baseDir = makeTmpDir();
-    const sessionId = newSessionId();
-    const stores = makeSessionStores(baseDir, sessionId);
-
-    for (const parentToolUseId of ["toolu_first", "toolu_second"]) {
-      await stores.record({
-        type: "model.usage.measured",
-        version: 3,
-        actor: "provider",
-        payload: {
-          totalCostUsd: 0.01,
-          billedCostUsd: 0,
-          inputTokens: 100,
-          outputTokens: 10,
-          cacheReadTokens: 0,
-          cacheCreateTokens: 0,
-          reasoningTokens: 0,
-          parentToolUseId,
-        },
-      });
-      await stores.record({
-        type: "budget.stream.completed",
-        version: 1,
-        actor: "flywheel",
-        payload: { parentToolUseId },
-      });
-    }
-
-    const state = await createBudgetProjection(stores.projectionReader, sessionId).replay();
-    expect(state.totalCost).toBeCloseTo(0.02, 10);
-    expect(state.streamBaselines).toEqual({});
-    stores.writer.dispose();
-    stores.close();
-  });
-
   it("accumulates an interleaved Learning Review stream without corrupting foreground cost", async () => {
     const baseDir = makeTmpDir();
     const sessionId = newSessionId();
@@ -162,13 +126,11 @@ describe("SessionBudgetStore — accumulation", () => {
       { type: "model.usage.measured", version: 3, actor: "provider", payload: { totalCostUsd: 0.03, billedCostUsd: 0.03, inputTokens: 200, outputTokens: 30, cacheReadTokens: 0, cacheCreateTokens: 0, reasoningTokens: 0, budgetStreamId: "learning-review:review-1" } },
       { type: "model.usage.measured", version: 3, actor: "provider", payload: { totalCostUsd: 0.05, billedCostUsd: 0.02, inputTokens: 250, outputTokens: 50, cacheReadTokens: 0, cacheCreateTokens: 0, reasoningTokens: 0 } },
       { type: "model.usage.measured", version: 3, actor: "provider", payload: { totalCostUsd: 0.07, billedCostUsd: 0.07, inputTokens: 500, outputTokens: 70, cacheReadTokens: 0, cacheCreateTokens: 0, reasoningTokens: 0, budgetStreamId: "learning-review:review-1" } },
-      { type: "budget.stream.completed", version: 2, actor: "flywheel", payload: { budgetStreamId: "learning-review:review-1" } },
     ] as const) await stores.record(fact);
 
     const state = await createBudgetProjection(stores.projectionReader, sessionId).replay();
     expect(state.totalCost).toBeCloseTo(0.12, 10);
     expect(state.totalBilledCost).toBeCloseTo(0.09, 10);
-    expect(state.streamBaselines).toEqual({ "": expect.any(Object) });
     stores.writer.dispose();
     stores.close();
   });

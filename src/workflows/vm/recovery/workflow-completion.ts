@@ -530,7 +530,8 @@ export function workflowCompletionContent(input: WorkflowCompletionInput): strin
   return workflowCompletionContents(input).current
 }
 
-/** Current delivery and the exact all-agent wording that older builds stored. */
+/** Current delivery and the exact all-agent wording that older builds stored.
+ *  `previous` holds the words of v0.1.0 to v0.1.7. Compatibility: last written by v0.1.7. */
 export function workflowCompletionContents(input: WorkflowCompletionInput) {
   const head = completionHead(input)
   const sections = agentResultsSections(input)

@@ -209,8 +209,8 @@ describe("workflow durable completion ownership", () => {
         const terminal = await readWorkflowControl(run.reader, "child")
         expect(terminal.status).toBe("completed")
         await run.ctx.store.append({
-          aggregateId: "workflow:child", sessionId: "child", type: "budget.stream.completed", version: 2, actor: "flywheel",
-          timestamp: Date.now(), payload: { budgetStreamId: "after-completion" },
+          aggregateId: "workflow:child", sessionId: "child", type: "budget.process.started", version: 1, actor: "flywheel",
+          timestamp: Date.now(), payload: {},
         })
         expect((await readWorkflowControl(run.reader, "child")).aggregateSeq).toBe(terminal.aggregateSeq + 1)
       }
@@ -541,7 +541,6 @@ describe("a workflow agent's learning", () => {
     expect(requests).toBe(11)
     expect(purposes).toEqual(["workflow-agent"])
     expect(run.ctx.store.read({ types: ["skill.review.completed"] })).toEqual([])
-    expect(run.ctx.store.read({ types: ["budget.stream.completed"] }).map(({ payload }) => String(payload.budgetStreamId))).not.toContainEqual(expect.stringContaining("learning-review"))
   })
 })
 

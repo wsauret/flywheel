@@ -17,7 +17,7 @@ afterEach(() => {
 })
 
 const parent = "parent"
-function fact(sessionId: string, type: string, payload: EventStoreAppend["payload"], version = 1): EventStoreAppend {
+function fact(sessionId: string, type: string, payload: EventStoreAppend["payload"], version = type === "tool.result.recorded" ? 3 : 1): EventStoreAppend {
   return { aggregateId: `session:${sessionId}`, sessionId, type, version, actor: "flywheel", timestamp: 10, payload }
 }
 const linked = (childSessionId: string, parentSessionId = parent) => fact(parentSessionId, "session.child.linked", { childSessionId, lastUpdated: "2026-01-01T00:00:00.000Z" })
@@ -26,10 +26,10 @@ const runCreated = (childRunId: string, childSessionId: string, parentToolCallId
   persona: { name: "explorer", kind: "persona" },
   capabilityGrant: { operation: "subagent", required: [], capabilities: [], moduleIds: [], requireWorkflowConfirmation: false, workflowsMode: "off", identity: "grant" },
   admittedModuleIds: [], skillsRevision: 1, model: "test-model", tools: ["read"], executionCwd: "/scratch", budget: { maxTurns: 3, maxTokens: 1000 }, parentDepth: 0, description: "Read history",
-}, 2)
-const runCompleted = (childRunId: string, childSessionId: string) => fact(childSessionId, "subagent.completed", {
+}, 4)
+const runCompleted = (childRunId: string, childSessionId: string) => fact(childSessionId, "subagent.completed", { publications: [],
   childRunId, status: "completed", isError: false, durationMs: 10, totalTokens: 20, toolUses: 1, result: "Done", resultBytes: 4, resultSha256: "sha", resultPreview: "Done",
-}, 5)
+}, 6)
 
 /** A parent with `settled` settled subagent calls, whose earlier process
  *  saved the pages of its runs. A new process opens the pages and measures,

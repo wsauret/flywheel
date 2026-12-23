@@ -5,6 +5,17 @@ import { compatibilityProblems, parseReleases } from "../../../scripts/check-com
 const RELEASES = parseReleases("v0.1.10 2027-01-31\nv0.1.3 2026-11-02\nv0.1.4 2026-11-23\nv0.1.9 2027-01-05\nvscode-v0.0.3 2026-11-02\n");
 
 describe("compatibility code whose month is over", () => {
+  test("only an extension release starts the month for an extension message", () => {
+    const files = [{ path: "host.ts", text: "// Compatibility: last written by vscode-v0.0.3." }];
+    const today = Temporal.PlainDate.from("2027-01-25");
+    expect(compatibilityProblems(files, RELEASES, today)).toEqual([]);
+    const releases = parseReleases("vscode-v0.0.3 2026-11-02\nv0.1.7 2026-12-15\nvscode-v0.0.4 2026-12-25\n");
+    expect(compatibilityProblems(files, releases, today)).toEqual([
+      "host.ts:1: vscode-v0.0.4 started its month on 2026-12-25, and the month ended on 2027-01-25",
+    ]);
+    expect(compatibilityProblems([{ path: "cli.ts", text: "// Compatibility: last written by v0.1.7." }], releases, today)).toEqual([]);
+  });
+
   test.each([
     { name: "no later release: the month has not started", comment: "// Compatibility: last written by v0.1.10.", today: "2030-01-01", problems: [] },
     { name: "the last day of the month", comment: "// Compatibility: last written by v0.1.3.", today: "2026-12-22", problems: [] },

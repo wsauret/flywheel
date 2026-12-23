@@ -54,9 +54,14 @@ const log = Log.create({ service: "agent-loop" });
 // Tool execution is bounded per turn; an unbounded batch of parallel calls can starve the loop.
 const MAX_CONCURRENT_TOOLS = 10;
 
+/** The recorded registration of a call that no tool of its request serves,
+ *  such as an unknown name. No registration has this id, so a later request
+ *  always lowers the call to context. */
+const UNREGISTERED_CALL_ID = "unregistered";
+
+/** `call` with the registration that serves it, as the history records it. */
 export function stampToolRegistration(call: ToolCall, registrationIds: ReadonlyMap<string, string>): ToolCall {
-  const registrationId = registrationIds.get(call.name);
-  return registrationId === undefined ? call : { ...call, registrationId };
+  return { ...call, registrationId: registrationIds.get(call.name) ?? UNREGISTERED_CALL_ID };
 }
 
 export type AfterToolCallHook = (call: ToolCall, result: ToolResult, ctx: ToolContext) => ToolResult;

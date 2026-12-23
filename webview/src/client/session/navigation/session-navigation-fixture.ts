@@ -55,7 +55,7 @@ export function navigationConnection(options: {
       return {
         rows: rows.filter((row) => !metadataUnreadable.has(row.id)), activeRuntimeCount: 0,
         errors: [...metadataUnreadable].map((sessionId) => ({ sessionId, scope: "metadata", reason: "the metadata read failed" })),
-        snapshotPosition: 0, runtimeVersion: "test", runtimeBuildId: null, projectRoot: "/project", chatDefault: { kind: "none" },
+        snapshotPosition: 0, runtimeVersion: "test", runtimeBuildId: null, projectRoot: "/project", projectShell: "Bash", chatDefault: { kind: "none" },
         executor: { kind: "serving" }, service: { kind: "serving" },
       }
     },

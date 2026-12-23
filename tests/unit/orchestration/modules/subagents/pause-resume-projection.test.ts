@@ -1,3 +1,7 @@
+import { join } from "node:path"
+import { createSqliteEventStore } from "../../../../../src/infra/substrate/store/sqlite-event-store.js"
+import { migrateCompletions, migrateRunRecords } from "../../../../../src/orchestration/modules/subagents/migrations/run-records.js"
+import { temporaryDirectories } from "../../../../helpers/directories.js"
 import { describe, expect, test } from "bun:test"
 import { asAsyncEventReadSurface, type StoredFact } from "../../../../../src/infra/substrate/store/event-store-types.js"
 import { InvariantViolation } from "../../../../../src/infra/guards/invariant.js"
@@ -46,17 +50,51 @@ function stored(facts: readonly SubagentRunFact[], sessionId = CHILD): StoredFac
 }
 
 describe("child_run.created", () => {
-  // Runs recorded before 2026-10-09 name the retired Claude subscription
-  // module, which the Agent SDK provider replaced. Remove after 2027-04-09
-  // with the conversion.
+  const temporary = temporaryDirectories()
+  function upgraded(rows: StoredFact[]) {
+    const dbFile = join(temporary("child-upgrade-"), "events.sqlite")
+    const store = createSqliteEventStore(dbFile)
+    try {
+      store.appendBatch(rows)
+      expect(migrateRunRecords(dbFile)).toEqual({ repaired: rows.length })
+      return loadSubagentRunsFromEvents(store.read({ sessionId: CHILD }))
+    } finally { store.close() }
+  }
+
+  test("a damaged run cannot acquire a Resume budget from a later format", () => {
+    const dbFile = join(temporary("invalid-run-"), "events.sqlite")
+    const store = createSqliteEventStore(dbFile)
+    try {
+      const [resume] = stored([
+        buildSubagentResumed({ childRunId: "run-1", authorizationId: "a", continuation: 1, maxTurns: 99 }),
+      ])
+      store.appendBatch([{ ...resume!, version: 1 }])
+      const before = store.read({ sessionId: CHILD })
+      migrateRunRecords(dbFile)
+      expect(store.read({ sessionId: CHILD })).toEqual(before)
+    } finally { store.close() }
+  })
+
+  test("a completion that recorded no publications gains an empty list", () => {
+    const dbFile = join(temporary("completion-upgrade-"), "events.sqlite")
+    const store = createSqliteEventStore(dbFile)
+    try {
+      const [completion] = stored([buildSubagentCompleted({ childRunId: "run-1", status: "completed", isError: false, content: "done", durationMs: 1 })])
+      const { publications: _publications, ...payload } = completion!.payload
+      store.appendBatch([{ ...completion!, version: 5, payload }])
+      expect(migrateCompletions(dbFile)).toEqual({ repaired: 1 })
+      expect(store.read({ sessionId: CHILD })[0]).toMatchObject({ version: 6, payload: { ...payload, publications: [] } })
+    } finally { store.close() }
+  })
+
   test("reads a run that names the retired Claude subscription module as one that names the Agent SDK provider once", () => {
     const fact = created()
     if (fact.type !== "child_run.created" || fact.version !== 4) throw new Error("Expected a current child run")
     const recorded = ["subagents", "provider-claude-subscription", "provider-claude-agent-sdk"]
     const [row] = stored([fact])
-    const runs = loadSubagentRunsFromEvents([{
+    const runs = upgraded([{
       ...row!,
-      version: 2,
+      version: 3,
       payload: {
         ...fact.payload,
         capabilityGrant: { ...fact.payload.capabilityGrant, required: ["provider-claude-subscription"], capabilities: recorded, moduleIds: recorded },
@@ -73,14 +111,13 @@ describe("child_run.created", () => {
     expect(runs[0]?.admittedModuleIds).toEqual(["provider-claude-agent-sdk", "subagents"])
   })
 
-  // Remove with the retired module-id conversion after 2027-04-30.
   test.each([["adhoc-workflows"], ["adhoc-workflows", "workflows"]])("reads stored workflow module ids %j as Workflows once", (...recorded) => {
     const fact = created()
     if (fact.type !== "child_run.created" || fact.version !== 4) throw new Error("Expected a current child run")
     const [row] = stored([fact])
-    const runs = loadSubagentRunsFromEvents([{
+    const runs = upgraded([{
       ...row!,
-      version: 2,
+      version: 3,
       payload: {
         ...fact.payload,
         capabilityGrant: { ...fact.payload.capabilityGrant, required: recorded, capabilities: recorded, moduleIds: recorded },

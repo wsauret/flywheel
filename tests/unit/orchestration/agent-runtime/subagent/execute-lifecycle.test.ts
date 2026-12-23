@@ -72,7 +72,7 @@ describe("subagent tool — execute lifecycle", () => {
       rmSync(sessionDir, { recursive: true, force: true });
     });
 
-    it.each(["agent", "user"] as const)("settles %s stop in the live parent row after nested stream completion", async (authority) => {
+    it.each(["agent", "user"] as const)("settles %s stop in the live parent row", async (authority) => {
       const backgroundTasks = createBackgroundWorkRegistry({ kind: "workflow", enqueueNotification: () => {} });
       const done = Promise.withResolvers<AgentRunResult>();
       const output = pendingSubagentOutput("/workspace", "dispatch-call");
@@ -88,10 +88,9 @@ describe("subagent tool — execute lifecycle", () => {
         backgroundTasks,
         sessionEventWriter,
         onRenderEvent: (event) => output.dispatchRuntimeEvent(event),
-        createRunner: (options) => ({
+        createRunner: () => ({
           send() {},
           abort() {
-            options.onEvent(createRuntimeEvent("budget.stream.completed", { parent_tool_use_id: "nested-dispatch" }));
             done.resolve({ servedRequests: 0, durationMs: 1, terminal: { kind: "aborted" } });
           },
           done: done.promise,
@@ -112,9 +111,6 @@ describe("subagent tool — execute lifecycle", () => {
       if (authority === "agent") expect(backgroundTasks.terminateProcess(processId, "agent")).toBe("requested");
       else expect(backgroundTasks.terminate("dispatch-call")).toBe(true);
       expect(await processSettled(backgroundTasks, processId)).toBe(true);
-      expect(facts).toContainEqual(expect.objectContaining({
-        type: "budget.stream.completed", payload: { parentToolUseId: "nested-dispatch" },
-      }));
       expect(facts).toContainEqual(expect.objectContaining({ type: "subagent.completed" }));
       expect(output.getBlocks().find((block) => block.kind === "agentGroup")?.status)
         .toBe(authority === "agent" ? "cancelled" : "stopped");
@@ -253,75 +249,6 @@ describe("subagent tool — execute lifecycle", () => {
       expect(output.getBlocks().find((block) => block.kind === "agentGroup")?.status).toBe("completed");
 
       output.dispose();
-      rmSync(sessionDir, { recursive: true, force: true });
-    });
-
-    it("emits child-stream completion once after a multi-turn subagent settles", async () => {
-      const renderedEvents: RuntimeEvent[] = [];
-      const { promise, resolve } = Promise.withResolvers<AgentRunResult>();
-      let onEvent: ((event: RuntimeEvent) => void) | undefined;
-      const sessionDir = path.join(os.tmpdir(), `subagent-test-${Date.now()}`);
-      const tool = createSubagentDispatch(makeDeps({
-        sessionDir,
-        onRenderEvent: (event) => renderedEvents.push(event),
-        createRunner: (options) => {
-          onEvent = options.onEvent;
-          return { send() {}, abort() {}, done: promise };
-        },
-      }));
-
-      await tool.execute(
-        { persona: "explorer", rationale: TEST_RATIONALE, prompt: "investigate" },
-        makeContext({ toolUseId: "tc_multi_turn" }),
-      );
-      const turn = createRuntimeEvent("model.turn.completed", {
-        total_cost_usd: 0.02,
-        billed_cost_usd: 0.02,
-        usage: { input_tokens: 100, output_tokens: 40 },
-        parent_tool_use_id: "tc_multi_turn",
-      });
-      onEvent!(turn);
-      onEvent!(turn);
-      expect(renderedEvents.filter((event) => event.type === "budget.stream.completed")).toHaveLength(0);
-
-      resolve({ servedRequests: 0, durationMs: 1, providerSessionKey: "agent-mock", terminal: { kind: "completed" } });
-      await new Promise((settle) => setTimeout(settle, 10));
-
-      expect(renderedEvents.filter((event) => event.type === "budget.stream.completed")).toEqual([
-        expect.objectContaining({ data: { parent_tool_use_id: "tc_multi_turn" } }),
-      ]);
-      rmSync(sessionDir, { recursive: true, force: true });
-    });
-
-    it("retires the child cost stream after terminal failure", async () => {
-      const renderedEvents: RuntimeEvent[] = [];
-      const { promise, reject } = Promise.withResolvers<AgentRunResult>();
-      let onEvent: ((event: RuntimeEvent) => void) | undefined;
-      const sessionDir = path.join(os.tmpdir(), `subagent-test-${Date.now()}`);
-      const tool = createSubagentDispatch(makeDeps({
-        sessionDir,
-        onRenderEvent: (event) => renderedEvents.push(event),
-        createRunner: (options) => {
-          onEvent = options.onEvent;
-          return { send() {}, abort() {}, done: promise };
-        },
-      }));
-
-      await tool.execute(
-        { persona: "explorer", rationale: TEST_RATIONALE, prompt: "investigate" },
-        makeContext({ toolUseId: "tc_failed" }),
-      );
-      onEvent!(createRuntimeEvent("model.usage.measured", {
-        usage_entry: { attemptId: "00000000-0000-4000-8000-000000000001", occurredAt: "2026-09-02T00:00:00.000Z", profileId: "test", attribution: { kind: "unattributed" }, spendMode: "direct_api", credentialLineage: "10000000-0000-4000-8000-000000000001", model: "test", tokens: { input: 100, output: 40, cacheRead: 0, cacheWrite: 0, reasoning: 0 }, classification: "real_spend", price: { kind: "priced", estimatedUsd: 0.02, rateCard: {}, provenance: "test" }, currency: "USD", coverage: "complete" },
-        parent_tool_use_id: "tc_failed",
-        budget_stream_id: "subagent:tc_failed",
-      }));
-      reject(new DOMException("aborted", "AbortError"));
-      await new Promise((settle) => setTimeout(settle, 20));
-
-      expect(renderedEvents.filter((event) => event.type === "budget.stream.completed")).toEqual([
-        expect.objectContaining({ data: { parent_tool_use_id: "tc_failed" } }),
-      ]);
       rmSync(sessionDir, { recursive: true, force: true });
     });
 

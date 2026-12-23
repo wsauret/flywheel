@@ -72,6 +72,8 @@ export interface StoredCommandHandover {
 
 const REQUIRED_TEXT = ["sessionId", "conversationId", "processId", "description", "logPath", "recordPath", "channel", "token"] as const
 const OPTIONAL_TEXT = ["toolUseId", "parentToolUseId", "modelRequestId", "summary", "privateCopyHome"] as const
+// Keep accepting handoffId after storedRow stops adding it. Start this reader's
+// month then, with a marker naming the last release that added the key.
 const KNOWN_KEYS: ReadonlySet<string> = new Set(["version", "handoffId", ...REQUIRED_TEXT, ...OPTIONAL_TEXT, "pid", "startedAtMs", "deadlineAtMs", "kept", "watch"])
 
 /** Records that the command the row names is being handed to the next build,
@@ -201,9 +203,9 @@ export async function markCommandKept(reader: Pick<AsyncEventStateReadSurface, "
   return marked === undefined ? undefined : { row, raw: marked.raw }
 }
 
-/** The row as it is written. No reader uses its handoff id. A build before
- *  2026-12-21, which a rollback can start, refuses a row without one. Remove
- *  it after 2027-06-21. */
+/** Only the rollback writer expires here. The last build that required
+ *  handoffId on read was v0.1.7. Current builds still write it.
+ *  Compatibility: last written by v0.1.7. */
 function storedRow(row: CommandHandoverRow): CommandHandoverRow & { readonly handoffId: string } {
   return { ...row, handoffId: randomUUID() }
 }

@@ -46,7 +46,7 @@ export async function findLeftProjects(input: {
 
 /** Once the old service lets go, records its projects as left open before
  *  dropping its row. A second exit before the wake still leaves their
- *  markers. Remove after 2027-06-21. */
+ *  markers. Compatibility: last written by v0.1.7. */
 async function convertReleasedHandoffs({ lane, registry, signal }: Parameters<typeof findLeftProjects>[0], scan: (projectRoot: string) => Promise<void>): Promise<void> {
   const serves = ({ predecessorPid, projectRoots }: ReleasedHandoff): boolean => projectRoots.some((root) => projectServingPids(root, lane).includes(predecessorPid))
   await Promise.all(registry.releasedHandoffs(lane).map(async (row) => {

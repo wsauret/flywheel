@@ -141,7 +141,7 @@ describe("account project control client", () => {
     f.options.setChatDefault(initialDefault)
     const query = runtimeQuery({
       statusSnapshot: async (request) => ({ snapshotPosition: 900, views: request.sessionIds.map((sessionId) => ({ sessionId, view: null })) }),
-      snapshot: async () => ({ rows: [{ ...executionRow(durableRow("local-1", { label: "Old" }), 123), activity: "generating" }], errors: [], activeRuntimeCount: 1, snapshotPosition: 900, projectRoot: "/workspace", runtimeVersion: "test", runtimeBuildId: null, chatDefault: repairedDefault, executor: { kind: "serving" }, service: { kind: "serving" } }),
+      snapshot: async () => ({ rows: [{ ...executionRow(durableRow("local-1", { label: "Old" }), 123), activity: "generating" }], errors: [], activeRuntimeCount: 1, snapshotPosition: 900, projectRoot: "/workspace", projectShell: "Bash", runtimeVersion: "test", runtimeBuildId: null, chatDefault: repairedDefault, executor: { kind: "serving" }, service: { kind: "serving" } }),
     })
     const client = createProjectControlClient({ ...f.options, executor: {
       ...executor.client,

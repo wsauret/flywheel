@@ -37,19 +37,19 @@ it.each([
     toolUseId: "dispatch", toolName: "subagent", input, inputBytes: 2, inputSha256: "sha", inputPreview: "{}",
     executionMode: "foreground", traceKind: "tool", childHasOwnViewport: false,
   } })
-  append(sessionId, { type: "tool.result.recorded", version: 1, actor: "flywheel", payload: { toolUseId: "dispatch", outcome: earlierStatus === "failed" ? "error" : "ok" } })
+  append(sessionId, { type: "tool.result.recorded", version: 3, actor: "flywheel", payload: { toolUseId: "dispatch", outcome: earlierStatus === "failed" ? "error" : "ok" } })
   append(sessionId, { type: "session.child.linked", version: 1, actor: "flywheel", payload: { childSessionId: childId, lastUpdated: new Date().toISOString() } })
   const tree = await tryOpenConversationTree({ conversationId, sessionId, store: asAsyncEventReadSurface(store), writer: asAsyncEventWriter(store) })
   if (!tree) throw new Error("Missing parent conversation")
   await tree.appendMessage({ kind: "assistant", content: [{ type: "tool_use", id: "dispatch", name: "subagent", input }] })
   await tree.appendMessage({ kind: "toolResult", toolUseId: "dispatch", content: [{ type: "text", text: originalContent }] })
   tree.dispose()
-  const createAttempt = (childRunId: string) => append(childId, { type: "child_run.created", version: 2, actor: "flywheel", payload: {
+  const createAttempt = (childRunId: string) => append(childId, { type: "child_run.created", version: 4, actor: "flywheel", payload: {
     childSessionId: childId, childRunId, conversationId: `${childId}-conversation`, parentSessionId: sessionId, parentConversationId: conversationId, parentToolCallId: "dispatch",
     persona: { name: "explorer", kind: "persona" }, capabilityGrant: { operation: "subagent", required: [], capabilities: [], moduleIds: [], requireWorkflowConfirmation: false, workflowsMode: "off", identity: childRunId },
     admittedModuleIds: [], skillsRevision: 0, model: "test", tools: [], executionCwd: baseDir, budget: { maxTurns: 1, maxTokens: 1 }, parentDepth: 0, description: "Finish the work",
   } })
-  const completeAttempt = (childRunId: string, status: "partial" | "failed" | "completed", content: string) => append(childId, { type: "subagent.completed", version: 5, actor: "flywheel", payload: {
+  const completeAttempt = (childRunId: string, status: "partial" | "failed" | "completed", content: string) => append(childId, { type: "subagent.completed", version: 6, actor: "flywheel", payload: { publications: [],
     childRunId, status, isError: status === "failed", durationMs: 10, result: content, resultBytes: content.length, resultSha256: "sha", resultPreview: content,
   } })
   createAttempt("first")

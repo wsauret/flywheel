@@ -161,7 +161,7 @@ describe("transcript auxiliary cursor readers", () => {
       payload: { toolUseId: "tool", output: "kept" },
     })
     await sources.replay(["healthy"])
-    appendSessionFact("damaged", { type: "tool.result.recorded", version: 1, actor: "flywheel", payload: {} })
+    appendSessionFact("damaged", { type: "tool.result.recorded", version: 3, actor: "flywheel", payload: {} })
     const db = new Database(resolveEventStoreDbFile(baseDir))
     try {
       db.run("update event set payload = '{' where aggregate_id = ?", ["session:damaged"])
@@ -256,7 +256,7 @@ describe("transcript auxiliary cursor readers", () => {
       expect(children.blockId(count - 1)).toBe(`tool:call-${count - 1}`)
       expect(factsRead(counter.take())).toBe(0)
       appendSessionFact(sessionId, {
-        type: "tool.result.recorded", version: 1, actor: "flywheel",
+        type: "tool.result.recorded", version: 3, actor: "flywheel",
         payload: { toolUseId: "call-1", outcome: "ok", content: "ready", contentPreview: "ready", parentToolUseId: "parent" },
       })
       const settled = await cursor.replay()
@@ -337,7 +337,7 @@ describe("transcript auxiliary cursor readers", () => {
     expect(empty.position).toBe(0)
     appendSessionFact(sessionId, {
       type: "tool.result.recorded",
-      version: 1,
+      version: 3,
       actor: "flywheel",
       payload: { toolUseId: "ignored", outcome: "error", details: { diff: "unused" } },
     })
@@ -353,7 +353,7 @@ describe("transcript auxiliary cursor readers", () => {
 
     appendSessionFact(sessionId, {
       type: "tool.result.recorded",
-      version: 1,
+      version: 3,
       actor: "flywheel",
       payload: { toolUseId: "tool-1", outcome: "ok", details: { diff: "-a\n+b", filetype: "text", resultAction: "updated" } },
     })
@@ -388,7 +388,7 @@ describe("transcript auxiliary cursor readers", () => {
     })
     appendSessionFact(sessionId, {
       type: "tool.result.recorded",
-      version: 1,
+      version: 3,
       actor: "flywheel",
       payload: {
         toolUseId: "code-1",
@@ -405,7 +405,7 @@ describe("transcript auxiliary cursor readers", () => {
     const mutation = { version: 1 as const, files: [], omissions: [{ path: ".env", reason: "sensitive" as const }] }
     appendSessionFact(sessionId, {
       type: "tool.result.recorded",
-      version: 1,
+      version: 2,
       actor: "flywheel",
       payload: {
         toolUseId: "legacy-edit",
@@ -428,8 +428,8 @@ describe("transcript auxiliary cursor readers", () => {
     const sessionId = "failed-edits-tool-meta-session"
     const mutation = { version: 1 as const, files: [{ path: "a.ts", change: "modified" as const, unifiedDiff: "--- a/a.ts\n+++ b/a.ts\n@@ -1 +1 @@\n-a\n+b\n" }], omissions: [] }
     const notApplied = [{ path: "c.ts", reason: "the command deleted it" }]
-    appendSessionFact(sessionId, { type: "tool.result.recorded", version: 1, actor: "flywheel", payload: { toolUseId: "timed-out-bash", outcome: "error", details: { background: false, exitCode: 124, durationMs: 5, mutation, conflictMarkers: ["a.ts"], notApplied } } })
-    appendSessionFact(sessionId, { type: "tool.result.recorded", version: 1, actor: "flywheel", payload: { toolUseId: "failed-edit", outcome: "error", details: { diff: "-a\n+b", filetype: "text" } } })
+    appendSessionFact(sessionId, { type: "tool.result.recorded", version: 2, actor: "flywheel", payload: { toolUseId: "timed-out-bash", outcome: "error", details: { background: false, exitCode: 124, durationMs: 5, mutation, conflictMarkers: ["a.ts"], notApplied } } })
+    appendSessionFact(sessionId, { type: "tool.result.recorded", version: 3, actor: "flywheel", payload: { toolUseId: "failed-edit", outcome: "error", details: { diff: "-a\n+b", filetype: "text" } } })
 
     const reader = recoveredReader()
     const meta = await readToolResultDisplayMeta(reader, sessionId)
@@ -450,7 +450,7 @@ describe("transcript auxiliary cursor readers", () => {
   it("reads the legacy conflicts of an earlier edits command, from its result and from its settled record, as files it did not apply", async () => {
     // Before conflict markers, `conflicts` named the files a mutating command refused to publish.
     const sessionId = "legacy-conflicts-tool-meta-session"
-    appendSessionFact(sessionId, { type: "tool.result.recorded", version: 1, actor: "flywheel", payload: { toolUseId: "foreground-bash", outcome: "ok", details: { background: false, exitCode: 0, durationMs: 5, conflicts: ["b.ts"] } } })
+    appendSessionFact(sessionId, { type: "tool.result.recorded", version: 2, actor: "flywheel", payload: { toolUseId: "foreground-bash", outcome: "ok", details: { background: false, exitCode: 0, durationMs: 5, conflicts: ["b.ts"] } } })
     appendSessionFact(sessionId, { type: "tool.execution_output.recorded", version: 1, actor: "flywheel", payload: { toolUseId: "background-bash", output: "", conflicts: ["b.ts"] } })
 
     const meta = await readToolResultDisplayMeta(recoveredReader(), sessionId)
@@ -464,7 +464,7 @@ describe("transcript auxiliary cursor readers", () => {
     const sessionId = "malformed-tool-meta-session"
     appendSessionFact(sessionId, {
       type: "tool.result.recorded",
-      version: 1,
+      version: 2,
       actor: "flywheel",
       payload: {
         toolUseId: "broken-memory",
@@ -484,14 +484,14 @@ describe("transcript auxiliary cursor readers", () => {
     const sessionId = "legacy-tool-meta-session"
     appendSessionFact(sessionId, {
       type: "tool.result.recorded",
-      version: 1,
+      version: 3,
       actor: "flywheel",
       payload: { toolUseId: "no-artifact", outcome: "ok", details: { diff: "-a\n+b", filetype: "text" } },
     })
     const legacy = { version: 1 as const, files: [], omissions: [{ path: "USER.md", reason: "private_reach" as const }] }
     appendSessionFact(sessionId, {
       type: "tool.result.recorded",
-      version: 1,
+      version: 2,
       actor: "flywheel",
       payload: { toolUseId: "legacy-omission", outcome: "ok", details: { mutation: legacy } },
     })
@@ -521,7 +521,7 @@ describe("transcript auxiliary cursor readers", () => {
         return store.readTolerant(...args)
       },
     }
-    appendSessionFact(sessionId, { type: "tool.result.recorded", version: 1, actor: "flywheel", payload: {} })
+    appendSessionFact(sessionId, { type: "tool.result.recorded", version: 3, actor: "flywheel", payload: {} })
     appendSessionFact(sessionId, { type: "tool.execution_output.recorded", version: 1, actor: "flywheel", payload: { toolUseId: "readable", output: "kept" } })
     const cursor = createToolResultDisplayMetaCursorReader(asAsyncEventReadSurface(reader), sessionId)
 

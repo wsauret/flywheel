@@ -79,7 +79,7 @@ export function createMutationEvidenceRecovery(reader: AsyncEventStateReadSurfac
     const details = asRecord(p.details)
     const hasMutationFields = (value: HistoricalMutationFields | undefined) => value !== undefined
       && ["mutation", "conflicts", "conflictMarkers", "notApplied"].some(key => value[key] !== undefined)
-    const oldResult = event.type === "tool.result.recorded" && event.version <= 2 && hasMutationFields(details)
+    const oldResult = event.type === "tool.result.recorded" && event.version === 2 && hasMutationFields(details)
     const oldOutput = event.type === "tool.execution_output.recorded" && event.version <= 2
       && ["mutation", "conflicts", "conflictMarkers", "notApplied"].some(key => p[key] !== undefined)
     const oldChat = event.type === "chat.entries.appended" && event.version < 7 && Array.isArray(p.entries)
@@ -109,7 +109,7 @@ export function createMutationEvidenceRecovery(reader: AsyncEventStateReadSurfac
     }
     let next: StoredFact
     if (oldResult && details) {
-      next = { ...event, version: event.version === 2 ? 4 : 3,
+      next = { ...event, version: 4,
         payload: { ...p, details: await mutationFields(details, event.sessionId, event.id) } }
     } else if (oldOutput) {
       next = { ...event, version: event.version === 2 ? 4 : 3, payload: await mutationFields(p, event.sessionId, event.id) }

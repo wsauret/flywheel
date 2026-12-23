@@ -189,8 +189,11 @@ interface RequestToolSurface extends RequestCapture {
   /** The modules whose advertised tools this agent's calls are refused because its own selection turned them off
    *  (`ToolExposurePlan.turnedOff`). */
   readonly turnedOff: ToolExposurePlan["turnedOff"];
-  /** Resolves old unstamped calls only when their recorded model profile selects
-   *  exactly one registration for the recorded provider-visible name. */
+  /** Resolves an unstamped call only when its recorded model profile selects
+   *  exactly one registration for the recorded provider-visible name. A stored
+   *  call without a stamp does not say whether its build could not stamp it or
+   *  no tool served it, so no pass can add the stamp.
+   *  Compatibility: last written by v0.1.7. */
   historicalRegistrationId(name: string, model: string | undefined, provider: import("../../../infra/providers/llm/models/model-family.js").ModelFamily | undefined): string | undefined;
   /** Capability admission fixed with the advertised tool surface. */
   readonly executionAdmission: ExecutionAdmission;

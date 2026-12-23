@@ -91,7 +91,7 @@ describe("session-metadata-projection invariants", () => {
     expect(() => assertTolerantReprojectionRegistryComplete()).not.toThrow()
     expect(tolerantReprojectionFixtures.session_metadata.descriptors).toContainEqual({ type: "session.created", version: 5 })
     expect(tolerantReprojectionFixtures.chat_tree.descriptors).toContainEqual({ type: "chat.entries.appended", version: 1 })
-    expect(tolerantReprojectionFixtures.decorations.descriptors).toContainEqual({ type: "tool.result.recorded", version: 1 })
+    expect(tolerantReprojectionFixtures.decorations.descriptors).toContainEqual({ type: "tool.result.recorded", version: 3 })
     expect(tolerantReprojectionFixtures.workflow_control.descriptors).toContainEqual({ type: "workflow.control.committed", version: 2 })
     expect(registeredPhaseOneWireTestNames).toHaveLength(14)
   })
@@ -177,7 +177,7 @@ describe("session-metadata-projection invariants", () => {
 
   test("decorations tool-result-without-tool-use decoration-reader preserves metadata by tool identity", async () => {
     store.append({
-      aggregateId: "session:decorated", sessionId: "decorated", type: "tool.result.recorded", version: 1, actor: "flywheel", timestamp: 1,
+      aggregateId: "session:decorated", sessionId: "decorated", type: "tool.result.recorded", version: 3, actor: "flywheel", timestamp: 1,
       payload: { toolUseId: "missing", outcome: "ok", details: { diff: "sanitized diff", filetype: "typescript" } },
     })
     expect((await readToolResultDisplayMeta(asAsyncEventReadSurface(store), "decorated")).get("missing")).toEqual({ diff: "sanitized diff", filetype: "typescript" })

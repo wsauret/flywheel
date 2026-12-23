@@ -136,7 +136,7 @@ describe("session statistics", () => {
     })
   })
 
-  test.each(["terminal", "process restart", "stream completion"] as const)("matches summary totals for historical subagent usage: %s", async (scenario) => {
+  test.each(["terminal", "process restart"] as const)("matches summary totals for historical subagent usage: %s", async (scenario) => {
     const f = fixture()
     f.child("child", "root")
     if (scenario === "terminal") {
@@ -147,11 +147,9 @@ describe("session statistics", () => {
       const payload = {
         totalCostUsd: 3, billedCostUsd: 3, inputTokens: 30, outputTokens: 3,
         cacheReadTokens: 0, cacheCreateTokens: 0, reasoningTokens: 0,
-        ...(scenario === "stream completion" ? { parentToolUseId: "stream" } : {}),
       }
       f.append("child", "model.usage.measured", 3, "provider", payload)
-      if (scenario === "process restart") f.append("child", "budget.process.started", 1, "flywheel", {})
-      else f.append("child", "budget.stream.completed", 1, "flywheel", { parentToolUseId: "stream" })
+      f.append("child", "budget.process.started", 1, "flywheel", {})
       f.append("child", "model.usage.measured", 3, "provider", payload)
     }
     const summary = await readyBudget(dbFile(), f.events, "root")

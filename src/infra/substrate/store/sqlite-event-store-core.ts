@@ -26,6 +26,8 @@ export class SqliteAggregateSeqConflict extends Error {
 }
 
 interface SqliteEventInserter {
+  /** Admit a local transaction's sidecar, including a migration page. Channel requests use bounded staging instead. */
+  admitSessionContentNodes(sessionId: string, nodes: readonly SessionContentNodeRow[]): void
   stageSessionContentNodes(sessionId: string, nodes: readonly SessionContentNodeRow[]): void
   insertEventRows(events: readonly SqliteEventInsert[]): StoredFact[]
   /** In-flight recovery state written with no fact beside it, for the moment
@@ -95,7 +97,7 @@ export function createSqliteEventInserter(db: Database): SqliteEventInserter {
    *  Unbounded in size: the staging request bounds what crosses a channel,
    *  and an append's own sidecar is bounded by its commit. */
   function admitSessionContentNodes(sessionId: string, nodes: readonly SessionContentNodeRow[]): void {
-    if (nodes.length > 0 && db.query("select 1 from event where session_id = ?1 and type = 'session.deleted' limit 1").get(sessionId)) {
+    if (nodes.length > 0 && db.query("select 1 from event where aggregate_id = ?1 and type = 'session.deleted' limit 1").get(`session:${sessionId}`)) {
       throw new Error("Cannot stage content for a deleted session")
     }
     for (const raw of nodes) {
@@ -331,7 +333,7 @@ export function createSqliteEventInserter(db: Database): SqliteEventInserter {
     })
   }
 
-  return { insertEventRows, writeInFlight, stageSessionContentNodes }
+  return { insertEventRows, writeInFlight, stageSessionContentNodes, admitSessionContentNodes }
 }
 
 /** The request id of a fact, as the request-id index keys it. A reader's

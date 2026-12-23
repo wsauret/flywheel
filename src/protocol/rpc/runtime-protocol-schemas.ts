@@ -102,7 +102,7 @@ const RuntimeRestartReadinessSchema: Schema.Codec<RuntimeRestartReadiness> = Sch
 ])
 
 const ConnectionStateSchema = Schema.Union([Schema.Literal("connected"), Schema.Literal("retrying"), Schema.Literal("connecting"), Schema.Literal("reconnecting"), Schema.Literal("down")])
-const RuntimeUiSnapshotSchema: Schema.Codec<RuntimeUiSnapshot> = SessionCatalogSnapshotSchema.pipe(Schema.fieldsAssign({ snapshotPosition: RuntimePositionSchema, projectRoot: Schema.String, projectShell: Schema.optionalKey(ProjectShellSchema), runtimeVersion: Schema.String, runtimeBuildId: Schema.NullOr(Schema.String), chatDefault: RuntimeChatDefaultSchema, executor: RuntimeExecutorStateSchema, service: RuntimeServiceStateSchema }))
+const RuntimeUiSnapshotSchema: Schema.Codec<RuntimeUiSnapshot> = SessionCatalogSnapshotSchema.pipe(Schema.fieldsAssign({ snapshotPosition: RuntimePositionSchema, projectRoot: Schema.String, projectShell: ProjectShellSchema, runtimeVersion: Schema.String, runtimeBuildId: Schema.NullOr(Schema.String), chatDefault: RuntimeChatDefaultSchema, executor: RuntimeExecutorStateSchema, service: RuntimeServiceStateSchema }))
 const RuntimeBackgroundSummaryRequestSchema = Schema.Struct({
   projectRoot: Schema.NonEmptyString,
   sessionIds: Schema.Array(Schema.String),

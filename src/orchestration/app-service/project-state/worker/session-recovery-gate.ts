@@ -12,7 +12,7 @@ export interface OwedRecovery {
   /** An account service served the project when the exit came, so its next
    *  start continues the running work that this repair finds cut. */
   readonly continues?: true
-  /** An earlier release had already claimed the repair. Remove after 2027-06-21. */
+  /** An earlier release had already claimed the repair. Compatibility: last written by v0.1.7. */
   readonly earlierClaim?: true
   /** A load found unfinished calls, not a generation cut. No durable
    *  claim: a new load rediscovers them. Only a session already idle in

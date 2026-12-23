@@ -35,15 +35,15 @@ export async function createCardChat(store: ReturnType<typeof createSqliteEventS
       toolUseId: dispatch, toolName: "subagent", input: { kind: "dispatch", persona: "explorer", description: "Read files" }, inputBytes: 2, inputSha256: "sha", inputPreview: "{}",
       executionMode: "foreground", traceKind: "tool", childHasOwnViewport: false,
     } })
-    append(sessionId, { type: "tool.result.recorded", version: 1, actor: "flywheel", payload: { toolUseId: dispatch, outcome: "ok" } })
+    append(sessionId, { type: "tool.result.recorded", version: 3, actor: "flywheel", payload: { toolUseId: dispatch, outcome: "ok" } })
     append(sessionId, { type: "session.child.linked", version: 1, actor: "flywheel", payload: { childSessionId, lastUpdated: new Date().toISOString() } })
-    append(childSessionId, { type: "child_run.created", version: 2, actor: "flywheel", payload: {
+    append(childSessionId, { type: "child_run.created", version: 4, actor: "flywheel", payload: {
       childSessionId, childRunId: dispatch, conversationId: `${childSessionId}-conversation`, parentSessionId: sessionId, parentConversationId: conversationId, parentToolCallId: dispatch,
       persona: { name: "explorer", kind: "persona" }, capabilityGrant: { operation: "subagent", required: [], capabilities: [], moduleIds: [], requireWorkflowConfirmation: false, workflowsMode: "off", identity: dispatch },
       admittedModuleIds: [], skillsRevision: 0, model: "test", tools: [], executionCwd: baseDir, budget: { maxTurns: 1, maxTokens: 1 }, parentDepth: 0, description: "Read files",
     } })
     append(childSessionId, { type: "session.duration.recorded", version: 1, actor: "flywheel", payload: { accumulatedActiveMs: 1_000 + index } })
-    append(childSessionId, { type: "subagent.completed", version: 5, actor: "flywheel", payload: {
+    append(childSessionId, { type: "subagent.completed", version: 6, actor: "flywheel", payload: { publications: [],
       childRunId: dispatch, status: "completed", isError: false, durationMs: 10, totalTokens: 20, toolUses: 1, result: "Done", resultBytes: 4, resultSha256: "sha", resultPreview: "Done",
     } })
     subagentCards.push({ kind: "tool", id: dispatch, name: "subagent", action: "task_subagent", presentation: { name: "Subagent", detail: "Read files" }, status: "completed", timestamp: 1 })

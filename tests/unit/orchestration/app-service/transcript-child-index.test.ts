@@ -12,7 +12,7 @@ const context = { executionCwd: process.cwd(), idSuffix: "", presentation: "cont
 
 function harness(count: number) {
   const events: StoredFact[] = []
-  const append = (type: string, payload: StoredFact["payload"], timestamp = events.length, version = 1) => {
+  const append = (type: string, payload: StoredFact["payload"], timestamp = events.length, version = type === "tool.result.recorded" ? 3 : 1) => {
     const position = events.length + 1
     const actor = type === "tool.input.completed" ? "agent" : type === "tool.result.acknowledged" ? "provider" : "flywheel"
     events.push({ id: String(position), aggregateId: "session:session", sessionId: "session", position, seq: position, type, version, timestamp, actor, payload })

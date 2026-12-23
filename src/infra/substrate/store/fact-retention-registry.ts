@@ -146,7 +146,6 @@ const FACT_FAMILY_GROUPS: readonly FactFamilyGroup[] = [
     "model.usage.measured": HISTORY,
     "budget.invocation.recorded": HISTORY,
     "budget.process.started": HISTORY,
-    "budget.stream.completed": HISTORY,
     "agent.error.observed": HISTORY,
     "agent.rate_limit.observed": HISTORY,
 
@@ -174,6 +173,8 @@ const FACT_FAMILY_GROUPS: readonly FactFamilyGroup[] = [
     "session.execution_cwd.updated": RETIRED,
     "workflow.step.started": RETIRED,
     "workflow.worker_boundary.recorded": RETIRED,
+    // Ended a stream of cumulative usage readings; every usage entry is a delta now.
+    "budget.stream.completed": RETIRED,
 
     // Durable provider-request audit projections live for the session lifespan.
     "prompt.assembled": HISTORY,
@@ -328,9 +329,10 @@ const FACT_FAMILY_GROUPS: readonly FactFamilyGroup[] = [
 /** The retired versions of each fact family. When a project opens, a chat
  *  that holds a row in one of them is deleted with its subagents and
  *  workflows, before any reader runs (ARCH-SUBSTRATE-052), so no reader has to
- *  know the version. A change that removes the reader of a version adds the
- *  version here in the same unit. The list only grows: a store of any age can
- *  still open. */
+ *  know the version. A change that removes the reader of a version, and does
+ *  not convert its rows at that open (ARCH-SUBSTRATE-051), adds the version
+ *  here in the same unit. The list only grows: a store of any age can still
+ *  open. */
 const RETIRED_FACT_VERSIONS = {
   // Every chat that a release before v0.1.0 (2026-10-20) created.
   "session.created": [1, 2, 3, 4, 5],

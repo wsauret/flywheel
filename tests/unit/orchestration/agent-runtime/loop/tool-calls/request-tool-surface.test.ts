@@ -2,6 +2,7 @@ import { tmpdir } from "node:os"
 import { describe, expect, it } from "bun:test"
 import type { RuntimeTool } from "../../../../../../src/orchestration/agent-runtime/tools/types.js"
 import type { LLMClient, ProviderStreamEvent, StreamOptions } from "../../../../../../src/orchestration/agent-runtime/llm/types.js"
+import type { ConversationMessage } from "../../../../../../src/infra/providers/llm/conversation/conversation-message.js"
 import { messageInput } from "../../../../../../src/infra/substrate/events/agent-loop-events.js"
 import { runAgentLoop } from "../../../../../../src/orchestration/agent-runtime/loop/agent-loop.js"
 import { createRequestToolSurface } from "../../../../../../src/orchestration/agent-runtime/request/request-tool-surface.js"
@@ -97,6 +98,39 @@ describe("per-request tool surface", () => {
     ])
   })
 
+  it.each([undefined, "dispatch"])("records the serving registration or an unserved call under parent %s", async (parentToolUseId) => {
+    const tools = new RequestToolMap(["read", "code", "subagent", "mcp_lookup"].map((name) => [name, name === "subagent"
+      ? { ...probeTool(name, {}), execute: async () => ({ content: "refused", outcome: "blocked" as const }) }
+      : probeTool(name, {})]))
+    const plan = requestPlan(tools)
+    // A script-only tool, such as an MCP tool, belongs to the plan but not to the request.
+    const surface = await dynamicRequestSurface(() => ({ ...plan, registrationIds: new Map([...plan.registrationIds, ["mcp_lookup", "mcp"], ["mcp_search", "code"]]) }))
+    const names = ["read", "code", "subagent", "mcp_lookup", "mcp_search", "no_such_tool"]
+    const { client } = capturingClient([
+      { events: [...names.map((name) => ({ kind: "tool_use" as const, toolCall: { id: `tc_${name}`, name, input: {} } })), { kind: "done", stopReason: "tool_use" }] },
+      answer("done"),
+    ])
+    const history: ConversationMessage[] = []
+
+    await runAgentLoop({
+      client,
+      tools: surface,
+      systemPrompt: () => stableSystemPrompt("test"),
+      instruction: "work",
+      executionCwd: tmpdir(),
+      userDataRoot: `${tmpdir()}/.test-account`, projectRoot: tmpdir(),
+      parentToolUseId,
+      providerSessionKey: "stamped-calls", promptCacheKey: "stamped-calls", artifactScopeId: "stamped-calls", retrievalSessionId: "stamped-calls",
+      persistence: { history: { append: (message) => { history.push(message) } } },
+      seed: { kind: "fresh" },
+      onEvent: () => {},
+    })
+
+    const calls = history.flatMap((message) => message.kind === "assistant" && Array.isArray(message.content) ? message.content.flatMap((block) => block.type === "tool_use" ? [block] : []) : [])
+    expect(calls.map(({ name, registrationId }) => [name, registrationId])).toEqual([
+      ["read", "read"], ["code", "code"], ["subagent", "subagent"], ["mcp_lookup", "mcp"], ["mcp_search", "unregistered"], ["no_such_tool", "unregistered"],
+    ])
+  })
 
   it("dispatches each response through the exact map that request advertised", async () => {
     let exposed = true

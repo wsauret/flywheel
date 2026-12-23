@@ -61,7 +61,6 @@ export function createChatSideQuestions(input: ChatModuleHostInput) {
           maxLLMCalls: 1,
           onEvent: (event) => {
             if (event.type === "model.usage.measured") emit("model.usage.measured", { sessionId: deps.sessionId, data: event.data })
-            else if (event.type === "budget.stream.completed") emit("budget.stream.completed", { sessionId: deps.sessionId, data: event.data })
             else {
               fold.dispatch(event)
               followAnswer()

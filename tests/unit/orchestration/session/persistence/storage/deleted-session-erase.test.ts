@@ -14,6 +14,9 @@ import { heldSessionLineage, sessionSubtree } from "../../../../../../src/orches
 import { buildSessionChildLinkedFact, buildSessionChildUnlinkedFact } from "../../../../../../src/orchestration/session/metadata/session-metadata-facts.js"
 import { eraseDeletedSessions, eraseDeletedSessionsStep, planDeletedSessionErase } from "../../../../../../src/orchestration/session/persistence/storage/deleted-session-erase.js"
 import { workflowAdoption, sessionAdoption, cleanupTmpRoot, finalizeTestSessionDeletion, makeDepsWithStore, makeTmpDir, publishTestSubagent, publishTestWorkflow, startTestWorkflowMember } from "../../_session-manager-fixtures.js"
+import { createSubagentParentRuns } from "../../../../../../src/orchestration/modules/subagents/history/parent-runs.js"
+import { buildSubagentCompleted } from "../../../../../../src/orchestration/modules/subagents/history/subagent-run-fact-writers.js"
+import { migrateCompletions, migrateRunRecords } from "../../../../../../src/orchestration/modules/subagents/migrations/run-records.js"
 import { usageEvent } from "../../_budget-store-fixtures.js"
 
 afterEach(cleanupTmpRoot)
@@ -134,6 +137,23 @@ describe("the erase of deleted chats", () => {
     expect(result).toEqual({ sessionsErased: p.doomedIds.length, rowsErased: before.rows.length - after.length + 1 })
     expect(steps).toBeGreaterThan(p.doomedIds.length * 2)
     expect(await eraseDeletedSessions(p.root, (ids) => eraseDeletedSessionsStep(p.dbPath, ids))).toEqual({ sessionsErased: 0, rowsErased: 0 })
+  })
+
+  test("only a surviving parent needs its deleted child's historical result and usage", async () => {
+    const p = await project()
+    for (const { subagent } of [p.kept, p.doomed]) {
+      const completion = buildSubagentCompleted({ childRunId: `${subagent}-run`, status: "completed", isError: false, content: "Done", totalTokens: 20, durationMs: 1 })
+      const payload = Object.fromEntries(Object.entries(completion.payload).filter(([key]) => key !== "publications"))
+      p.store.append({ ...completion, version: 5, payload, sessionId: subagent, aggregateId: `session:${subagent}`, timestamp: Date.now() })
+    }
+    await finalizeTestSessionDeletion(p.manager, p.kept.subagent)
+    await finalizeTestSessionDeletion(p.manager, p.doomed.chat)
+    query(p.dbPath, db => db.exec("update event set version = 3 where type = 'child_run.created'"))
+    expect(migrateRunRecords(p.dbPath).repaired).toBe(1)
+    expect(migrateCompletions(p.dbPath).repaired).toBe(1)
+    const runs = createSubagentParentRuns(asAsyncEventReadSurface(p.store), p.kept.chat, false)
+    await runs.replay()
+    expect(runs.view.call(`${p.kept.subagent}-tool`)).toMatchObject({ result: "Done", totalTokens: 20 })
   })
 
   test("a subagent and a workflow deleted alone keep every row until their chat is deleted", async () => {

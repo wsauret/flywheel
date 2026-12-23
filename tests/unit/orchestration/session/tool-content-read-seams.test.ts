@@ -100,7 +100,7 @@ describe("tool projections resolve tool-content references", () => {
       input: { section }, inputBytes: 22, inputSha256: "sha", inputPreview: "{}",
       executionMode: "foreground", traceKind: "tool", childHasOwnViewport: false,
     })
-    append("tool.result.recorded", 1, "flywheel", {
+    append("tool.result.recorded", 3, "flywheel", {
       toolUseId: "read", parentToolUseId: "code", outcome: "ok", content, contentPreview: content,
     })
     const cursor = createToolResultDisplayMetaCursorReader(asAsyncEventReadSurface(store), SESSION_ID)
@@ -115,7 +115,7 @@ describe("tool projections resolve tool-content references", () => {
       input: { token: "private-value", path: "reports", options: { limit: 5 } }, inputBytes: 60, inputSha256: "sha", inputPreview: "{}",
       executionMode: "foreground", traceKind: "tool", childHasOwnViewport: false,
     })
-    append("tool.result.recorded", 1, "flywheel", {
+    append("tool.result.recorded", 3, "flywheel", {
       toolUseId: "external", parentToolUseId: "code", outcome: "ok", content: "one report", contentPreview: "one report",
     })
     const cursor = createToolResultDisplayMetaCursorReader(asAsyncEventReadSurface(store), SESSION_ID)
@@ -134,7 +134,7 @@ describe("tool projections resolve tool-content references", () => {
       input: { command: "echo ready" }, inputBytes: 24, inputSha256: "sha", inputPreview: "{}",
       executionMode: "foreground", traceKind: "tool", childHasOwnViewport: false,
     })
-    append("tool.result.recorded", 1, "flywheel", {
+    append("tool.result.recorded", 3, "flywheel", {
       toolUseId: "shell", outcome: "ok", contentPreview: "Running in background. Use process wait.", details: { background: true },
     })
     const cursor = createToolResultDisplayMetaCursorReader(asAsyncEventReadSurface(store), SESSION_ID)

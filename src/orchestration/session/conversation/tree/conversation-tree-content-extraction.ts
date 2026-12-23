@@ -2,7 +2,7 @@ import { extractContent, type ToolContentRow } from "../../../../infra/substrate
 import { planStoredImages } from "../../../../infra/substrate/stored-images.js"
 import type { SessionContentNodeRow } from "../../../../infra/substrate/session-content.js"
 import type { StoredConversationEntry } from "../conversation-entry-schemas.js"
-import { parseConversationTreeFact, type ConversationTreeFact } from "../conversation-facts.js"
+import { parseConversationTreeFact, type ConversationTreeFact, type InlineConversationTreeFact } from "../conversation-facts.js"
 
 export interface ExtractedTreeFact {
   readonly fact: ConversationTreeFact
@@ -19,29 +19,17 @@ export interface StoredTreeFact extends ExtractedTreeFact {
  *  a reference to its bytes in the session content tree, then long
  *  toolResult text becomes a content reference. Every writer of conversation
  *  entries stores them through this one seam. */
-export function extractTreeFactStorage(fact: ConversationTreeFact): StoredTreeFact {
-  const images = extractTreeFactImages(fact)
-  return { ...extractTreeFactContent(images.fact), sessionContentNodes: images.nodes }
-}
-
-/** A batch that holds an image advances to the first version that stores
- *  image references: `chat.entries.appended` 9 and `chat.entries.corrected`
- *  2. Any other batch keeps its version, so an earlier build still reads it.
- *  Versions 1 and 2 of an entries fact are historical and keep their shape. */
-function extractTreeFactImages(fact: ConversationTreeFact) {
-  const none: readonly SessionContentNodeRow[] = []
-  if (fact.type !== "chat.entries.corrected" && (fact.type !== "chat.entries.appended" || fact.version < 3)) return { fact, nodes: none }
+export function extractTreeFactStorage(fact: InlineConversationTreeFact): StoredTreeFact {
+  if (fact.type !== "chat.entries.appended" && fact.type !== "chat.entries.corrected") return { fact, contentRows: [], sessionContentNodes: [] }
   const nodes: SessionContentNodeRow[] = []
   const entries = fact.payload.entries.map((entry) => storeEntryImages(entry, nodes))
-  if (nodes.length === 0) return { fact, nodes: none }
-  const unique = [...new Map(nodes.map((node) => [node.sha256, node])).values()]
-  if (fact.type === "chat.entries.corrected") {
-    return { fact: parseConversationTreeFact({ ...fact, version: 2, payload: { ...fact.payload, entries } }), nodes: unique }
-  }
-  return { fact: parseConversationTreeFact({ type: fact.type, version: 9, actor: fact.actor, payload: { conversationId: fact.payload.conversationId, entries } }), nodes: unique }
+  const version = nodes.length && fact.type === "chat.entries.appended" ? 9 : fact.version
+  const stored = parseConversationTreeFact({ ...fact, version, payload: { ...fact.payload, entries } })
+  return { ...extractTreeFactContent(stored), sessionContentNodes: [...new Map(nodes.map(node => [node.sha256, node])).values()] }
 }
 
-function storeEntryImages(entry: StoredConversationEntry, nodes: SessionContentNodeRow[]) {
+/** Plan the stored images of an entry, including a tool result with text references. */
+export function storeEntryImages(entry: StoredConversationEntry, nodes: SessionContentNodeRow[]) {
   if (entry.kind !== "message" || (entry.message.kind !== "user" && entry.message.kind !== "toolResult")) return entry
   const message = entry.message
   if (typeof message.content === "string" || !message.content.some((part) => part.type === "image")) return entry

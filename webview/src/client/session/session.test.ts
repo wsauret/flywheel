@@ -335,7 +335,7 @@ test("an invalidation reads an inactive unselected session for the first time", 
     // invalidation reads its status.
     snapshot: async () => ({
       rows: ["open", "unselected"].map((id): SessionCatalogRow => ({ id, kind: "chat", title: id, lifecycleState: "inactive", inputMode: { kind: "chat" }, notices: [], lastUpdated: "2026-01-01T00:00:00.000Z", executionCwd: "/workspace", totalsLoading: true })),
-      activeRuntimeCount: 0, errors: [], snapshotPosition: 0, projectRoot: "/workspace", runtimeVersion: "test", runtimeBuildId: null,
+      activeRuntimeCount: 0, errors: [], snapshotPosition: 0, projectRoot: "/workspace", projectShell: "Bash", runtimeVersion: "test", runtimeBuildId: null,
       chatDefault: { kind: "pending" }, executor: { kind: "serving" }, service: { kind: "serving" },
     }),
   }, base.query)

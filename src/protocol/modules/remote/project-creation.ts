@@ -38,7 +38,8 @@ const ProjectCreateRequestSchema = Schema.Struct({ type: Schema.Literal("project
 /** Asks which project a placement id that releases before 2026-11-25 gave
  *  out names. Those releases announced the unkeyed SHA-256 of the project
  *  root, and a device that selected a project then still holds that id.
- *  Remove after 2027-05-25, with `resolveLegacyPlacement`. */
+ *  Devices still send this request. When `convertSelection` stops sending
+ *  it, mark this schema and the machine handler with the last sender release. */
 const PlacementResolveRequestSchema = Schema.Struct({ type: Schema.Literal("placement.resolve"), placementId: Schema.NonEmptyString })
 /** The device's one request on the machine placement's channel. */
 const MachineRequestSchema = Schema.Union([ProjectCreateRequestSchema, PlacementResolveRequestSchema])

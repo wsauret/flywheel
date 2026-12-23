@@ -253,7 +253,7 @@ describe("the background index a client follows", () => {
 
     // A person stops the workflow's launching call.
     const writer = createSessionFactWriter({ sessionId: "chat", writer: asAsyncEventWriter(fixture.store) })
-    await writer.record({ type: "tool.result.recorded", version: 1, actor: "flywheel", payload: { toolUseId: "toolu_workflow", outcome: "stopped", contentPreview: "stopped" } })
+    await writer.record({ type: "tool.result.recorded", version: 3, actor: "flywheel", payload: { toolUseId: "toolu_workflow", outcome: "stopped", contentPreview: "stopped" } })
     writer.dispose()
     expect(await client.rows()).toEqual(await fresh())
     expect((await client.rows()).find((row) => row.id === "workflow")?.status).toBe("stopped")

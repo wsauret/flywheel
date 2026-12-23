@@ -123,7 +123,7 @@ function appendSuccessfulSibling(store: LocalSqliteEventStore): void {
   })
   appendFact(store, {
     type: "tool.result.recorded",
-    version: 1,
+    version: 3,
     actor: "flywheel",
     payload: {
       toolUseId: "child-read",
@@ -280,9 +280,10 @@ function appendChildMemoryCall(store: LocalSqliteEventStore): void {
 }
 
 function appendChildMemoryResult(store: LocalSqliteEventStore, outcome: "ok" | "error" | "blocked" | "interrupted"): void {
-  appendFact(store, {
+  store.append({
+    sessionId: SESSION_ID, aggregateId: `session:${SESSION_ID}`, timestamp: Date.now(),
     type: "tool.result.recorded",
-    version: 1,
+    version: outcome === "ok" ? 2 : 3,
     actor: "flywheel",
     payload: {
       toolUseId: "child-memory",
@@ -420,7 +421,7 @@ describe("historical nested children", () => {
       },
     })
     await writer.record({
-      type: "tool.result.recorded", version: 1, actor: "flywheel",
+      type: "tool.result.recorded", version: 3, actor: "flywheel",
       payload: { toolUseId: "legacy", outcome: "ok", contentPreview: "legacy preview", parentToolUseId: PARENT_TOOL_USE_ID },
     })
     writer.dispose()
@@ -454,7 +455,7 @@ describe("historical nested children", () => {
       },
     })
     appendFact(store, {
-      type: "tool.result.recorded", version: 1, actor: "flywheel",
+      type: "tool.result.recorded", version: 3, actor: "flywheel",
       payload: { toolUseId: "child-message", outcome: "ok", contentPreview: "Held for 14d393567c5e.", details: { targetName: "Bravo waits and reports", statusMessage: "Held: it is interrupted." } },
     })
     const children = (await createToolResultDisplayMetaCursorReader(asAsyncEventReadSurface(store), SESSION_ID).replay()).sessionChildren({
@@ -487,7 +488,7 @@ describe("historical nested children", () => {
         },
       })
       appendFact(store, {
-        type: "tool.result.recorded", version: 1, actor: "flywheel",
+        type: "tool.result.recorded", version: 3, actor: "flywheel",
         payload: { toolUseId, outcome: "ok", details: { mutationEvidence }, parentToolUseId: PARENT_TOOL_USE_ID },
       })
     }

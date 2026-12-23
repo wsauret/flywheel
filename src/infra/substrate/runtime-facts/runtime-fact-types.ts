@@ -136,31 +136,6 @@ const ToolRuntimeInvocationRecordedV3 = defineRuntimeFact({
   payload: RuntimeWorkflowAdoptionInvocationSchema,
 });
 
-const ToolResultRecorded = defineRuntimeFact({
-  type: "tool.result.recorded",
-  version: 1,
-  actor: "flywheel",
-  payload: Schema.Struct({
-    toolUseId: Schema.NonEmptyString,
-    outcome: Schema.Literals(TOOL_OUTCOME_VALUES),
-    contentBytes: Schema.optionalKey(NonNegativeInt),
-    contentSha256: Schema.optionalKey(Schema.String),
-    contentPreview: Schema.optionalKey(Schema.String),
-    /** Full nested-call result text. Nested results have no conversation-tree copy. */
-    content: Schema.optionalKey(Schema.String),
-    contentTruncated: Schema.optionalKey(Schema.Boolean),
-    originalContentBytes: Schema.optionalKey(NonNegativeInt),
-    originalContentSha256: Schema.optionalKey(Schema.String),
-    fullContentPath: Schema.optionalKey(Schema.String),
-    semanticOutputTruncated: Schema.optionalKey(Schema.Boolean),
-    byteOutputTruncated: Schema.optionalKey(Schema.Boolean),
-    modelRequestId: Schema.optionalKey(Schema.String),
-    details: Schema.optionalKey(Schema.Unknown),
-    parentToolUseId: Schema.optionalKey(Schema.String),
-  }).check(Schema.makeFilter((payload: { readonly content?: string; readonly parentToolUseId?: string }) =>
-    nestedContentWithinCap(payload.content, payload.parentToolUseId))),
-});
-
 const WorkflowToolResultCorrected = defineRuntimeFact({
   type: "workflow.tool_result.corrected",
   version: 1,
@@ -225,11 +200,10 @@ const ToolExecutionOutputRecorded = defineRuntimeFact({
 });
 
 // Tool text that may be stored as a session-scoped content-row reference
-// instead of inline (tool output dedup). Inline stays valid at version 2, so a
-// hydrated fact re-encodes losslessly as its version-1 inline equivalent.
+// instead of inline (tool output dedup). Hydration restores inline text.
 const ToolContentTextSchema = Schema.Union([Schema.String, ToolContentReferenceSchema]);
 
-/** Version 2 of `tool.result.recorded`: identical to version 1 except that
+/** Version 2 of `tool.result.recorded`:
  *  `content` (and, inside the opaque `details`, `displayContent`) may be a
  *  tool-content reference instead of inline text. */
 const ToolResultRecordedV2 = defineRuntimeFact({
@@ -297,9 +271,7 @@ const ToolExecutionOutputRecordedV4 = defineRuntimeFact({
 
 /** The reference-capable stored versions of the tool facts. Deliberately kept
  *  out of SESSION_RUNTIME_FACT_DEFINITIONS: projections consume only the
- *  hydrated inline shape (`hydrateToolContentFact` lowers a version-2 row to
- *  its version-1 inline equivalent before any strict projection parse), so
- *  reference-awareness never spreads past the hydration seam. These
+ *  hydrated inline shape, so reference-awareness never spreads past the hydration seam. These
  *  definitions are the write gate's and the hydrator's vocabulary for the
  *  stored shape. */
 export const TOOL_CONTENT_REFERENCE_FACT_DEFINITIONS = [
@@ -400,20 +372,6 @@ const ModelUsageMeasuredV6 = defineRuntimeFact({
   payload: ModelUsagePayloadV6,
 });
 
-const BudgetStreamCompletedV1 = defineRuntimeFact({
-  type: "budget.stream.completed",
-  version: 1,
-  actor: "flywheel",
-  payload: Schema.Struct({ parentToolUseId: Schema.NonEmptyString }),
-});
-
-const BudgetStreamCompletedV2 = defineRuntimeFact({
-  type: "budget.stream.completed",
-  version: 2,
-  actor: "flywheel",
-  payload: Schema.Struct({ budgetStreamId: Schema.NonEmptyString }),
-});
-
 const BudgetProcessStarted = defineRuntimeFact({
   type: "budget.process.started",
   version: 1,
@@ -507,7 +465,6 @@ export const SESSION_RUNTIME_FACT_DEFINITIONS = [
   ToolRuntimeInvocationRecordedV1,
   ToolRuntimeInvocationRecordedV2,
   ToolRuntimeInvocationRecordedV3,
-  ToolResultRecorded,
   ToolResultRecordedV3,
   WorkflowToolResultCorrected,
   WorkflowToolResultResumed,
@@ -521,8 +478,6 @@ export const SESSION_RUNTIME_FACT_DEFINITIONS = [
   ModelUsageMeasuredV4,
   ModelUsageMeasuredV5,
   ModelUsageMeasuredV6,
-  BudgetStreamCompletedV1,
-  BudgetStreamCompletedV2,
   BudgetProcessStarted,
   BudgetInvocationRecorded,
   AgentRateLimitObserved,

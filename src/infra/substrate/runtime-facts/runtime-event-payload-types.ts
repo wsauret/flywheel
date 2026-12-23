@@ -219,15 +219,8 @@ export const CompactionCompletedDataSchema = Schema.StructWithRest(Schema.Struct
   tokens_after: Schema.optionalKey(Schema.Number),
   parent_tool_use_id: Schema.optionalKey(Schema.NullOr(Schema.String)),
 }), [UnknownRecordSchema]);
-export const BudgetStreamCompletedDataSchema = Schema.Struct({
-  parent_tool_use_id: Schema.optionalKey(Schema.NonEmptyString),
-  budget_stream_id: Schema.optionalKey(Schema.NonEmptyString),
-}).check(Schema.makeFilter((payload) =>
-  Number(payload.parent_tool_use_id !== undefined) + Number(payload.budget_stream_id !== undefined) === 1
-  || "exactly one budget stream identity is required"));
 
 export type AgentErrorEventData = typeof GenericEventDataSchema.Type;
-export type BudgetStreamCompletedEventData = typeof BudgetStreamCompletedDataSchema.Type;
 export type ContextUpdateEventData = typeof ContextUpdateEventDataSchema.Type;
 export type RuntimeDataFactEventData = typeof GenericEventDataSchema.Type;
 export type ToolCallEventData = typeof ToolInputCompleteDataSchema.Type;

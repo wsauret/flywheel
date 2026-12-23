@@ -34,7 +34,7 @@ async function seedContent(sessionId: string): Promise<SessionContentNodeRow[]> 
   const sha256 = new Bun.CryptoHasher("sha256").update(content).digest("hex")
   const bytes = Buffer.byteLength(content)
   store.append({
-    aggregateId: `session:${sessionId}`, sessionId, type: "tool.result.recorded", version: 1,
+    aggregateId: `session:${sessionId}`, sessionId, type: "tool.result.recorded", version: 3,
     actor: "flywheel", timestamp: 0, payload: { evidence: referenced, output: { sha256, bytes, preview: content } },
     contentRows: [{ sha256, content, bytes }],
   })

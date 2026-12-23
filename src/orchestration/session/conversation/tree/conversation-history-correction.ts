@@ -5,7 +5,7 @@ import { ProjectionPageError } from "../../../../infra/substrate/projection/proj
 import type { ContentBlock, ConversationMessage } from "../../../../infra/providers/llm/conversation/conversation-message.js"
 import type { ConversationEntry, MessageEntry } from "../conversation-entry-types.js"
 import { PersistedAgentMessageSchema } from "../conversation-entry-schemas.js"
-import { CONVERSATION_CORRECTION_CAUSES, parseConversationTreeFact, storedConversationEntry, type ConversationTreeFact } from "../conversation-facts.js"
+import { CONVERSATION_CORRECTION_CAUSES, storedConversationEntry, type InlineConversationTreeFact } from "../conversation-facts.js"
 import type { ConversationTreeProjectionState } from "../conversation-projection.js"
 import { lastExchangeOf, newestFirst } from "../turn-end-record.js"
 import { createConversationMessageEntry } from "./conversation-message-entry.js"
@@ -204,17 +204,17 @@ function makeExchangesWhole(branch: readonly ConversationEntry[], entriesById: E
 /** The `chat.entries.corrected` fact that records `correction`. Entries leave
  *  out the annotations that their own facts hold, as an entries fact does
  *  (`chatEntriesFacts`); the fold keeps the ones it read for that id. */
-export function conversationCorrectionFact(conversationId: string, correction: ConversationCorrection): ConversationTreeFact {
-  return parseConversationTreeFact({
+export function conversationCorrectionFact(conversationId: string, correction: ConversationCorrection): InlineConversationTreeFact {
+  return {
     type: "chat.entries.corrected",
-    version: 1,
+    version: 2,
     actor: "flywheel",
     payload: {
       conversationId,
       cause: correction.cause,
       entries: correction.entries.map(storedConversationEntry),
     },
-  })
+  }
 }
 
 type EntryIndex = ConversationTreeProjectionState["entriesById"]

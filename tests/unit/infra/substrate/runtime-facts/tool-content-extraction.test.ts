@@ -9,7 +9,7 @@ describe("extractToolContentFact", () => {
   test("identical texts in two fields share one content row", () => {
     const fact: SessionRuntimeFact = {
       type: "tool.result.recorded",
-      version: 1,
+      version: 3,
       actor: "flywheel",
       payload: {
         toolUseId: "t1",

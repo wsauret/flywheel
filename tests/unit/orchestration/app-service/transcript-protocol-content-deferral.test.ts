@@ -142,7 +142,7 @@ describe("bounded output history content deferral", () => {
       { kind: "toolResult", toolUseId: "call-1", content: [{ type: "text", text: "created" }] },
     ], async (projection, store) => {
       store.append({
-        aggregateId: "session:session-1", type: "tool.result.recorded", version: 1,
+        aggregateId: "session:session-1", type: "tool.result.recorded", version: 2,
         timestamp: Date.now(), actor: "flywheel", sessionId: "session-1",
         payload: { toolUseId: "call-1", outcome: "ok", details: { mutation } },
       })
@@ -173,7 +173,7 @@ describe("bounded output history content deferral", () => {
       store.append({
         aggregateId: "session:session-1",
         type: "tool.result.recorded",
-        version: 1,
+        version: 3,
         timestamp: Date.now(),
         actor: "flywheel",
         sessionId: "session-1",
@@ -210,7 +210,7 @@ describe("bounded output history content deferral", () => {
       { kind: "toolResult", toolUseId, content: [{ type: "text", text: "saved" }] },
     ], async (projection, store) => {
       store.append({
-        aggregateId: "session:session-1", type: "tool.result.recorded", version: 1,
+        aggregateId: "session:session-1", type: "tool.result.recorded", version: 2,
         timestamp: Date.now(), actor: "flywheel", sessionId: "session-1",
         payload: { toolUseId, outcome: "ok", details: { mutation } },
       })
@@ -243,7 +243,7 @@ describe("bounded output history content deferral", () => {
       { kind: "toolResult", toolUseId: "edit-many", content: [{ type: "text", text: "saved" }] },
     ], async (projection, store) => {
       store.append({
-        aggregateId: "session:session-1", type: "tool.result.recorded", version: 1,
+        aggregateId: "session:session-1", type: "tool.result.recorded", version: 2,
         timestamp: Date.now(), actor: "flywheel", sessionId: "session-1",
         payload: { toolUseId: "edit-many", outcome: "ok", details: { mutation } },
       })
@@ -292,7 +292,7 @@ describe("bounded output history content deferral", () => {
       { kind: "toolResult", toolUseId: "memory-2", content: [{ type: "text", text: "saved" }] },
     ], async (projection, store) => {
       store.append({
-        aggregateId: "session:session-1", type: "tool.result.recorded", version: 1,
+        aggregateId: "session:session-1", type: "tool.result.recorded", version: 2,
         timestamp: Date.now(), actor: "flywheel", sessionId: "session-1",
         payload: { toolUseId: "memory-2", outcome: "ok", details: { mutation } },
       })
@@ -313,7 +313,7 @@ describe("bounded output history content deferral", () => {
       { kind: "toolResult", toolUseId: "memory-legacy", content: [{ type: "text", text: "saved" }] },
     ], async (projection, store) => {
       store.append({
-        aggregateId: "session:session-1", type: "tool.result.recorded", version: 1,
+        aggregateId: "session:session-1", type: "tool.result.recorded", version: 2,
         timestamp: Date.now(), actor: "flywheel", sessionId: "session-1",
         payload: { toolUseId: "memory-legacy", outcome: "ok", details: { mutation } },
       })
@@ -500,7 +500,7 @@ function appendSubagentHistory(store: ReturnType<typeof createSqliteEventStore>)
   store.append({
     aggregateId,
     type: "tool.result.recorded",
-    version: 1,
+    version: 3,
     timestamp: Date.parse("2026-01-01T00:00:03.000Z"),
     actor: "flywheel",
     sessionId: "session-1",

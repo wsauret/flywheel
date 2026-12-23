@@ -350,7 +350,7 @@ describe("SessionFactWriter", () => {
       const writer = createSessionFactWriter({ sessionId: "s1", writer: asAsyncEventWriter(store) })
       const fact: SessionRuntimeFact = {
         type: "tool.result.recorded",
-        version: 1,
+        version: 3,
         actor: "flywheel",
         payload: { toolUseId: "tool-1", outcome: "ok" },
       }

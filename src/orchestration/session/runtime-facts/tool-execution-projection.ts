@@ -44,7 +44,7 @@ export function createToolExecutionProjection(
     factTypes: TOOL_EXECUTION_FACT_TYPES,
     initialState,
     pages: {
-      version: 1,
+      version: 2,
       open(pages) {
         return {
           ...(pages.manifest<ReturnType<typeof executionSummary>>() ?? initialState()),

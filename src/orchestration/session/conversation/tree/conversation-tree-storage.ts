@@ -1,7 +1,7 @@
 import type { AsyncEventAppender, AsyncEventStateReadSurface, GuardedAppendResult, GuardedEventStoreAppend, InFlightRecord, InFlightWrite, StoredFact } from "../../../../infra/substrate/store/event-store-types.js"
 import { conversationCorrectionFact, planConversationCorrection, type ConversationCorrectionPlan } from "./conversation-history-correction.js"
 import { runInTaskSlices, runToCompletion, type TaskSliceScheduling } from "../../../../infra/process/task-scheduling.js"
-import { chatEntriesFacts, parseConversationTreeFact, type ConversationTreeFact } from "../conversation-facts.js"
+import { chatEntriesFacts, parseConversationTreeFact, type InlineConversationTreeFact } from "../conversation-facts.js"
 import { extractTreeFactStorage } from "./conversation-tree-content-extraction.js"
 import { hydrateHeldAttachments } from "../queued-user-inputs.js"
 import { branchVisibleTranscriptWork, createConversationTreeProjection, currentBranchNewestFirst, pinConversationTreeProjection, type ConversationTreeProjectionState, type ConversationTreeTranscriptEntry } from "../conversation-projection.js"
@@ -188,8 +188,8 @@ export class ConversationTreeStorage {
     readonly entries: readonly ConversationEntry[]
   }): readonly GuardedEventStoreAppend[] {
     validateEntries(input.conversationId, input.entries, {})
-    const append = (fact: ConversationTreeFact, expectedSeq: number): GuardedEventStoreAppend => {
-      const { fact: stored, contentRows, sessionContentNodes } = extractTreeFactStorage(parseConversationTreeFact(fact))
+    const append = (fact: InlineConversationTreeFact, expectedSeq: number): GuardedEventStoreAppend => {
+      const { fact: stored, contentRows, sessionContentNodes } = extractTreeFactStorage(fact)
       return {
         ...(sessionContentNodes.length > 0 ? { sessionContentNodes } : {}),
         aggregateId: `conversation:${input.conversationId}`,
@@ -501,7 +501,7 @@ export class ConversationTreeStorage {
   }): readonly GuardedEventStoreAppend[] {
     validateEntries(input.conversationId, input.entries, input.committed)
     return chatEntriesFacts(input.conversationId, input.entries).map((entriesFact, index) => {
-      const { fact, contentRows, sessionContentNodes } = extractTreeFactStorage(parseConversationTreeFact(entriesFact))
+      const { fact, contentRows, sessionContentNodes } = extractTreeFactStorage(entriesFact)
       return {
         aggregateId: `conversation:${input.conversationId}`, sessionId: input.sessionId,
         timestamp: Date.now(), expectedSeq: input.expectedSeq + index,
@@ -667,7 +667,7 @@ export class ConversationTreeStorage {
 
   /** Appends `facts` in one transaction, each guarded on the sequence after
    *  the one before it. `inFlight` rides on the first. */
-  private async appendGuardedFacts(facts: readonly ConversationTreeFact[], expectedSeq: number, inFlight?: readonly InFlightWrite[]): Promise<GuardedAppendResult> {
+  private async appendGuardedFacts(facts: readonly InlineConversationTreeFact[], expectedSeq: number, inFlight?: readonly InFlightWrite[]): Promise<GuardedAppendResult> {
     if (this.disposed) throw new Error("Session tree storage is disposed")
     return this.writer.appendBatchGuarded(facts.map((fact, index) => this.toAppend(fact, expectedSeq + index, index === 0 ? inFlight : undefined)))
   }
@@ -676,8 +676,8 @@ export class ConversationTreeStorage {
   // (tool output dedup): every entry-carrying path funnels through this
   // method, so two entries carrying one text or one image share one content
   // row or tree by construction. Everything upstream keeps inline entries.
-  private toAppend(fact: ConversationTreeFact, expectedSeq?: number, inFlight?: readonly InFlightWrite[]): GuardedEventStoreAppend {
-    const { fact: stored, contentRows, sessionContentNodes } = extractTreeFactStorage(parseConversationTreeFact(fact))
+  private toAppend(fact: InlineConversationTreeFact, expectedSeq?: number, inFlight?: readonly InFlightWrite[]): GuardedEventStoreAppend {
+    const { fact: stored, contentRows, sessionContentNodes } = extractTreeFactStorage(fact)
     return {
       ...(sessionContentNodes.length > 0 ? { sessionContentNodes } : {}),
       aggregateId: this.aggregateId,

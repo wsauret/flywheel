@@ -186,7 +186,7 @@ describe("project state read and write boundary", () => {
     store.append({ ...fact({
       toolUseId: "old", outcome: "ok",
       details: { mutation: { version: 1, files: [{ path: "a", change: "modified", unifiedDiff: "-old\n+new\n" }], omissions: [] } },
-    }), type: "tool.result.recorded", actor: "flywheel" })
+    }), type: "tool.result.recorded", version: 2, actor: "flywheel" })
     const appended = await client.control({ kind: "append", item: { sessionId: "other", events: [{ ...fact({ valid: true }), aggregateId: "session:other", sessionId: "other" }] } })
     expect(appended.kind).toBe("stored")
     expect(storedNotifications.flat()).toContainEqual(expect.objectContaining({ type: "tool.result.recorded", payload: { kind: "degraded", reason: "Mutation evidence could not be staged" } }))
@@ -200,12 +200,12 @@ describe("project state read and write boundary", () => {
       toolUseId: "old-edit", outcome: "ok",
       details: { mutation: { version: 1, files: [{ path: "file.ts", change: "modified", unifiedDiff: "-old\n+new\n" }], omissions: [] } },
     }
-    store.append({ ...fact(payload), type: "tool.result.recorded", actor: "flywheel" })
+    store.append({ ...fact(payload), type: "tool.result.recorded", version: 2, actor: "flywheel" })
     const slice = await client.readSlice({ aggregateId: "session:s", types: ["tool.result.recorded"] })
     const recovered = slice.facts[0]
     expect(recovered).not.toBeInstanceOf(Error)
     if (!recovered || recovered instanceof Error) throw new Error("missing recovered result")
-    expect(recovered.version).toBe(3)
+    expect(recovered.version).toBe(4)
     expect(recovered.payload.details).not.toHaveProperty("mutation")
     expect(recovered.payload.details).toHaveProperty("mutationEvidence.retainedFiles", 1)
     expect(store.read({ types: ["tool.result.recorded"] })[0]?.payload).toEqual(payload)
@@ -223,8 +223,8 @@ describe("project state read and write boundary", () => {
     expect(result.kind).toBe("stored")
     expect(JSON.stringify(storedNotifications)).toContain("mutationEvidence")
     expect(JSON.stringify(storedNotifications)).not.toContain("unifiedDiff")
-    const appended = await client.control({ kind: "append", item: { sessionId: "s", events: [{ ...fact(payload), type: "tool.result.recorded", actor: "flywheel" }] } })
-    expect(appended).toMatchObject({ kind: "stored", settlements: [{ kind: "stored", receipts: [{ version: 3, payload: { details: { mutationEvidence: { retainedFiles: 1 } } } }] }] })
+    const appended = await client.control({ kind: "append", item: { sessionId: "s", events: [{ ...fact(payload), type: "tool.result.recorded", version: 2, actor: "flywheel" }] } })
+    expect(appended).toMatchObject({ kind: "stored", settlements: [{ kind: "stored", receipts: [{ version: 4, payload: { details: { mutationEvidence: { retainedFiles: 1 } } } }] }] })
     expect(JSON.stringify(appended)).not.toContain("unifiedDiff")
   })
   test("stages immutable evidence and serves exact byte windows within complete response budgets", async () => {
@@ -566,7 +566,7 @@ describe("project state read and write boundary", () => {
     const committed = store.append({ ...fact({
       toolUseId: "old", outcome: "ok",
       details: { mutation: { version: 1, files: [{ path: "a", change: "modified", unifiedDiff: "-old\n+new\n" }], omissions: [] } },
-    }), type: "tool.result.recorded", actor: "flywheel" })
+    }), type: "tool.result.recorded", version: 2, actor: "flywheel" })
     const captured = client.capturePosition().then((position) => ({ position, notified: notified() }))
     let answered = false
     const answer = served(service, "control", { kind: "aggregate.count", aggregateId: "session:s" }).then((response) => {

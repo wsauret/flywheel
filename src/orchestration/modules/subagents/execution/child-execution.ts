@@ -725,9 +725,6 @@ export function createChildExecution(options: {
     .finally(async () => {
       firstAssembly.resolve(undefined);
       unregisterLiveControl();
-      if (toolUseId) {
-        deps.onRenderEvent(createRuntimeEvent("budget.stream.completed", { parent_tool_use_id: toolUseId }));
-      }
       inFlightToolIds.clear();
       stopObservingReplyWaits();
       stopReplyWaitKeepAlive?.();

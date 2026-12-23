@@ -249,7 +249,7 @@ describe("project state session boundary", () => {
     const activationFacts = [{
       aggregateId: "session:c",
       type: "subagent.resumed",
-      version: 1,
+      version: 2,
       timestamp: 1,
       actor: "flywheel",
       sessionId: "c",

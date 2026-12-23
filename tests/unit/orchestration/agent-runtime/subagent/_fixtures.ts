@@ -391,7 +391,7 @@ function testSubagentSessionAuthority(getDeps: () => SubagentDispatchDeps): Chil
         conversation,
         onEvent: (event) => emit(event.type, {
           sessionId: input.childSessionId,
-          data: event.type === "budget.stream.completed" ? event.data : { ...event.data, parent_tool_use_id: undefined },
+          data: { ...event.data, parent_tool_use_id: undefined },
         }),
         waitForEventCapacity: (signal) => bus.waitForCapacity(signal),
         awaitDurableFacts: () => facts.awaitDurableFacts(),

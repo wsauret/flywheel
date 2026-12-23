@@ -110,7 +110,7 @@ describe("tool execution projection", () => {
     // its input names only the workflow. A version-2 adoption reads like a launch.
     expect(state.tools["runtime-adoption"]?.input).toEqual({ workflow_session_id: "existing-workflow" })
     expect(state.tools["runtime-adoption-named"]?.input).toEqual({
-      workflow_session_id: "named-workflow", source: { kind: "registered", definition_id: "implementation" }, summary: "Adopted goal",
+      workflow_session_id: "named-workflow", workflow_display_name: "Implementation", summary: "Adopted goal",
     })
     expect(state.tools["runtime-adoption"]?.modelRequestId).toBeUndefined()
     expect(state.tools["runtime-adoption"]?.providerCallId).toBeUndefined()
@@ -168,7 +168,7 @@ describe("tool execution projection", () => {
     })
     appendFact(store, sessionId, {
       type: "tool.result.recorded",
-      version: 1,
+      version: 3,
       actor: "flywheel",
       payload: {
         toolUseId: "tool-1",
@@ -273,7 +273,7 @@ describe("tool execution projection", () => {
     const sessionId = "tool-orphan-1"
     appendFact(store, sessionId, {
       type: "tool.result.recorded",
-      version: 1,
+      version: 3,
       actor: "flywheel",
       payload: {
         toolUseId: "ghost-tool",
@@ -377,7 +377,7 @@ describe("tool execution projection", () => {
     })
     appendFact(store, sessionId, {
       type: "tool.result.recorded",
-      version: 1,
+      version: 3,
       actor: "flywheel",
       payload: {
         toolUseId: "tool-x",
@@ -480,7 +480,7 @@ describe("tool execution projection", () => {
     })
     appendFact(store, sessionId, {
       type: "tool.result.recorded",
-      version: 1,
+      version: 3,
       actor: "flywheel",
       payload: { toolUseId: "sub-done", outcome: "ok" },
     })
@@ -533,5 +533,5 @@ function inputFactV2(
 }
 
 function resultFactV2(toolUseId: string, modelRequestId: string): SessionRuntimeFact {
-  return { type: "tool.result.recorded", version: 1, actor: "flywheel", payload: { toolUseId, modelRequestId, outcome: "ok" } }
+  return { type: "tool.result.recorded", version: 3, actor: "flywheel", payload: { toolUseId, modelRequestId, outcome: "ok" } }
 }

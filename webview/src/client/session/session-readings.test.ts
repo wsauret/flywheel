@@ -190,7 +190,7 @@ function scriptedConnection() {
     requests.push({ type: request.type, sessionIds })
   }
   const answer = runtimeQuery({
-    snapshot: async () => ({ rows, activeRuntimeCount: rows.length, errors: [], snapshotPosition: 0, projectRoot: "/tmp/project", runtimeVersion: runtime.version, runtimeBuildId: runtime.buildId, chatDefault: { kind: "none" }, executor: { kind: "serving" }, service: { kind: "serving" } }),
+    snapshot: async () => ({ rows, activeRuntimeCount: rows.length, errors: [], snapshotPosition: 0, projectRoot: "/tmp/project", projectShell: "Bash", runtimeVersion: runtime.version, runtimeBuildId: runtime.buildId, chatDefault: { kind: "none" }, executor: { kind: "serving" }, service: { kind: "serving" } }),
     gitSnapshot: async () => ({ git, snapshotPosition: 0 }),
     moduleSnapshot: async () => ({ snapshotPosition: 0, capabilities: modulesView() }),
     configSnapshot: async () => ({ snapshotPosition: 0, config: configView({ proactiveCompactionThreshold: threshold, showBuild }) }),

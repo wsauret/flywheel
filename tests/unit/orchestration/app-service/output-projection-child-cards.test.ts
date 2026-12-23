@@ -210,7 +210,7 @@ describe("output projection child cards", () => {
     })
     appendTool("parent", "dispatch", "subagent", { kind: "dispatch", persona: "explorer", description: "Read files" })
     events.append({ aggregateId: "session:parent", sessionId: "parent", timestamp: Date.now(), actor: "flywheel", type: "session.child.linked", version: 1, payload: { childSessionId: "child", lastUpdated: new Date().toISOString() } })
-    events.append({ aggregateId: "session:child", sessionId: "child", timestamp: Date.now(), actor: "flywheel", type: "child_run.created", version: 2, payload: {
+    events.append({ aggregateId: "session:child", sessionId: "child", timestamp: Date.now(), actor: "flywheel", type: "child_run.created", version: 4, payload: {
       childSessionId: "child", childRunId: "dispatch", conversationId: "child-dispatch", parentSessionId: "parent", parentConversationId: "conv-parent", parentToolCallId: "dispatch",
       persona: { name: "explorer", kind: "persona" }, capabilityGrant: { operation: "subagent", required: [], capabilities: [], moduleIds: [], requireWorkflowConfirmation: false, workflowsMode: "off", identity: "dispatch" },
       admittedModuleIds: [], skillsRevision: 0, model: "test", tools: [], executionCwd: SCRATCH, budget: { maxTurns: 1, maxTokens: 1 }, parentDepth: 0, description: "Read files",
@@ -496,7 +496,7 @@ describe("output projection child cards", () => {
     events.append(buildSessionMetadataAppend("target", buildSessionCreatedFact(kind === "workflow-agent"
       ? { ...session, kind: "workflow-agent", command: "workflow-agent", conversationId: "agent-conversation", workflowMembership: { kind: "attempt", workflowId: "run", attemptId: "attempt" } }
       : { ...session, kind: "subagent", command: "subagent", executionCwd: SCRATCH, conversationId: "conv-target" })))
-    if (kind === "subagent") events.append({ aggregateId: "session:target", sessionId: "target", timestamp: Date.now(), actor: "flywheel", type: "child_run.created", version: 2, payload: {
+    if (kind === "subagent") events.append({ aggregateId: "session:target", sessionId: "target", timestamp: Date.now(), actor: "flywheel", type: "child_run.created", version: 4, payload: {
       childSessionId: "target", childRunId: "dispatch", conversationId: "conv-target", parentSessionId: "parent", parentConversationId: "conv-parent", parentToolCallId: "dispatch",
       persona: { name: "explorer", kind: "persona" }, capabilityGrant: { operation: "subagent", required: [], capabilities: [], moduleIds: [], requireWorkflowConfirmation: false, workflowsMode: "off", identity: "dispatch" },
       admittedModuleIds: [], skillsRevision: 0, model: "test", tools: [], executionCwd: SCRATCH, budget: { maxTurns: 1, maxTokens: 1 }, parentDepth: 0, description: "Update server settings",
@@ -541,13 +541,13 @@ describe("output projection child cards", () => {
       },
     })
     const appendResult = (sessionId: string, toolUseId: string, details: { readonly targetName: string }) => events.append({
-      aggregateId: `session:${sessionId}`, sessionId, timestamp: Date.now(), actor: "flywheel", type: "tool.result.recorded", version: 1, payload: {
+      aggregateId: `session:${sessionId}`, sessionId, timestamp: Date.now(), actor: "flywheel", type: "tool.result.recorded", version: 3, payload: {
         toolUseId, outcome: "ok", contentPreview: "Delivered to parent.", details,
       },
     })
     appendTool("parent", "dispatch", "subagent", { kind: "dispatch", persona: "general", description: "Alpha waiter" })
     events.append({ aggregateId: "session:parent", sessionId: "parent", timestamp: Date.now(), actor: "flywheel", type: "session.child.linked", version: 1, payload: { childSessionId: "child", lastUpdated: new Date().toISOString() } })
-    events.append({ aggregateId: "session:child", sessionId: "child", timestamp: Date.now(), actor: "flywheel", type: "child_run.created", version: 2, payload: {
+    events.append({ aggregateId: "session:child", sessionId: "child", timestamp: Date.now(), actor: "flywheel", type: "child_run.created", version: 4, payload: {
       childSessionId: "child", childRunId: "dispatch", conversationId: "child-dispatch", parentSessionId: "parent", parentConversationId: "conv-parent", parentToolCallId: "dispatch",
       persona: { name: "general", kind: "persona" }, capabilityGrant: { operation: "subagent", required: [], capabilities: [], moduleIds: [], requireWorkflowConfirmation: false, workflowsMode: "off", identity: "dispatch" },
       admittedModuleIds: [], skillsRevision: 0, model: "test", tools: [], executionCwd: SCRATCH, budget: { maxTurns: 1, maxTokens: 1 }, parentDepth: 0, description: "Alpha waiter",

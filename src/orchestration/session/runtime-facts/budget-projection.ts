@@ -79,7 +79,6 @@ export function draftedBudgetFold() {
 export const BUDGET_FACT_TYPES = [
   "budget.process.started",
   "budget.invocation.recorded",
-  "budget.stream.completed",
   "model.context.measured",
   "model.usage.measured",
   "model.turn.completed",
@@ -147,16 +146,6 @@ function foldBudgetFact(state: BudgetProjectionState, fact: SessionRuntimeFact, 
       return { ...state, streamBaselines: { ...state.streamBaselines, [SESSION_STREAM]: ZERO_BASELINE } }
     case "budget.invocation.recorded":
       return { ...state, invocationsUsed: state.invocationsUsed + fact.payload.count }
-    case "budget.stream.completed": {
-      const streamKey = fact.version === 1
-        ? fact.payload.parentToolUseId
-        : budgetStreamKey(fact.payload.budgetStreamId)
-      if (!(streamKey in state.streamBaselines)) return state
-      const streamBaselines = Object.fromEntries(
-        Object.entries(state.streamBaselines).filter(([key]) => key !== streamKey),
-      )
-      return { ...state, streamBaselines }
-    }
     case "model.context.measured":
       // Subagent measurements (parentToolUseId set) describe the child's own
       // context window, not this session's. Cost aggregates into the parent,
@@ -265,12 +254,8 @@ interface CumulativeReading {
 }
 
 function usageStreamKey(fact: Extract<ReturnType<typeof parseSessionRuntimeFact>, { type: "model.usage.measured" }>): string {
-  if (fact.version === 3 && fact.payload.budgetStreamId) return budgetStreamKey(fact.payload.budgetStreamId)
+  if (fact.version === 3 && fact.payload.budgetStreamId) return `budget:${fact.payload.budgetStreamId}`
   return fact.payload.parentToolUseId ?? SESSION_STREAM
-}
-
-function budgetStreamKey(streamId: string): string {
-  return `budget:${streamId}`
 }
 
 // One runner stream reports monotonically growing run totals; session totals

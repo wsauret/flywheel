@@ -31,7 +31,7 @@ function inputFact(toolUseId: string, withIdentity = false): SessionRuntimeFact 
 }
 
 function resultFact(toolUseId: string, withIdentity = false, outcome: "ok" | "error" = "ok"): SessionRuntimeFact {
-  return { type: "tool.result.recorded", version: 1, actor: "flywheel", payload: { toolUseId, outcome, ...(withIdentity ? { parentToolUseId: "parent", modelRequestId: "request" } : {}) } };
+  return { type: "tool.result.recorded", version: 3, actor: "flywheel", payload: { toolUseId, outcome, ...(withIdentity ? { parentToolUseId: "parent", modelRequestId: "request" } : {}) } };
 }
 
 function validationFact(toolUseId: string, withIdentity = false): SessionRuntimeFact {
@@ -117,7 +117,7 @@ describe("tool execution identity projection", () => {
     appendFact(session, inputFact("invalid", true));
     appendFact(session, validationFact("invalid"));
     appendFact(session, inputFact("partial", true));
-    appendFact(session, { type: "tool.result.recorded", version: 1, actor: "flywheel", payload: { toolUseId: "partial", outcome: "ok", parentToolUseId: "parent" } });
+    appendFact(session, { type: "tool.result.recorded", version: 3, actor: "flywheel", payload: { toolUseId: "partial", outcome: "ok", parentToolUseId: "parent" } });
     const identity = { parentToolUseId: "parent", modelRequestId: "request" };
     expect((await replay(session)).tools).toMatchObject({
       done: { ...identity, status: "completed", ackEventId: expect.any(String) },
@@ -147,7 +147,7 @@ describe("tool execution identity projection", () => {
 
   it("rejects conflicting parentToolUseId values even when modelRequestId matches", async () => {
     const conflictingFacts: readonly [string, SessionRuntimeFact][] = [
-      ["result", { type: "tool.result.recorded", version: 1, actor: "flywheel", payload: { toolUseId: "tool-1", outcome: "ok", parentToolUseId: "other-parent", modelRequestId: "request" } }],
+      ["result", { type: "tool.result.recorded", version: 3, actor: "flywheel", payload: { toolUseId: "tool-1", outcome: "ok", parentToolUseId: "other-parent", modelRequestId: "request" } }],
       ["output", { type: "tool.execution_output.recorded", version: 1, actor: "flywheel", payload: { toolUseId: "tool-1", output: "tail", parentToolUseId: "other-parent", modelRequestId: "request" } }],
     ];
     for (const [kind, fact] of conflictingFacts) {
@@ -198,7 +198,7 @@ describe("tool execution identity projection", () => {
   it("counts the calls the reducer holds from stored facts, without tool content", async () => {
     const output = "captured execution output\n".repeat(200);
     const evidence = contentEvidence(output);
-    const interrupted: SessionRuntimeFact = { type: "tool.result.recorded", version: 1, actor: "flywheel", payload: { toolUseId: "guessed", outcome: "interrupted" } };
+    const interrupted: SessionRuntimeFact = { type: "tool.result.recorded", version: 3, actor: "flywheel", payload: { toolUseId: "guessed", outcome: "interrupted" } };
     const histories: readonly [string, readonly SessionRuntimeFact[]][] = [
       ["finished call", [inputFact("tool-1"), resultFact("tool-1"), ackFact("tool-1")]],
       ["nested call", [inputFact("nested", true), resultFact("nested", true), ackFact("nested", true)]],
@@ -242,7 +242,7 @@ describe("tool execution identity projection", () => {
     const output = "captured execution output\n".repeat(200);
     const evidence = contentEvidence(output);
     const conflicts: readonly [string, (sessionId: string) => void][] = [
-      ["inline result", (sessionId) => appendFact(sessionId, { type: "tool.result.recorded", version: 1, actor: "flywheel", payload: { toolUseId: "nested", outcome: "ok", modelRequestId: "other" } })],
+      ["inline result", (sessionId) => appendFact(sessionId, { type: "tool.result.recorded", version: 3, actor: "flywheel", payload: { toolUseId: "nested", outcome: "ok", modelRequestId: "other" } })],
       ["inline acknowledgement", (sessionId) => appendFact(sessionId, { type: "tool.result.acknowledged", version: 1, actor: "provider", payload: { toolUseId: "nested", parentToolUseId: "other" } })],
       ["referenced output", (sessionId) => store.append({
         aggregateId: `session:${sessionId}`, type: "tool.execution_output.recorded", version: 2, timestamp: Date.now(), actor: "flywheel", sessionId,

@@ -26,7 +26,7 @@ function stoppedWorkflowConnection(): RuntimeConnection {
   }
   return fakeRuntimeConnection({ queries: {
     snapshot: async () => ({
-      rows: [chat], activeRuntimeCount: 0, errors: [], snapshotPosition: 0, projectRoot: "/workspace", runtimeVersion: "test", runtimeBuildId: null,
+      rows: [chat], activeRuntimeCount: 0, errors: [], snapshotPosition: 0, projectRoot: "/workspace", projectShell: "Bash", runtimeVersion: "test", runtimeBuildId: null,
       chatDefault: { kind: "pending" }, executor: { kind: "serving" }, service: { kind: "serving" },
     }),
     sessionDetailSnapshot: async (request) => ({ snapshotPosition: 0, views: request.sessionIds.map((sessionId) => {

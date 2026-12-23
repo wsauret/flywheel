@@ -47,7 +47,7 @@ function childConnection(dispatched: unknown[], childStatus: ChildStatus, kind: 
   return fakeRuntimeConnection({
     queries: {
       commandCatalog: () => ({ revision: 1, snapshotPosition: 0, builtInCommands, offCommands: [] }),
-      snapshot: () => ({ rows: [chat], activeRuntimeCount: 1, errors: [], snapshotPosition: 0, projectRoot: "/workspace", runtimeVersion: "test", runtimeBuildId: null, chatDefault: { kind: "none" }, executor: { kind: "serving" }, service: { kind: "serving" } }),
+      snapshot: () => ({ rows: [chat], activeRuntimeCount: 1, errors: [], snapshotPosition: 0, projectRoot: "/workspace", projectShell: "Bash", runtimeVersion: "test", runtimeBuildId: null, chatDefault: { kind: "none" }, executor: { kind: "serving" }, service: { kind: "serving" } }),
       sessionDetailSnapshot: (request) => ({ snapshotPosition: 0, views: request.sessionIds.map((sessionId) => {
         const row = rows.find((candidate) => candidate.id === sessionId)
         return { sessionId, view: row === undefined ? null : { ...detailView(row), status } }

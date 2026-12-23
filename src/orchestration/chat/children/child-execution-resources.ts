@@ -146,10 +146,10 @@ export async function openChildExecutionResources(input: ChildExecutionInput): P
       get projection() { return projection },
       emit,
       onEvent(event) {
-        // Parent correlation belongs to the compact card, except budget stream
-        // identity. An event that carries none keeps its shape: a strict fact
-        // schema refuses a key it does not declare.
-        const data = event.type === "budget.stream.completed" || !("parent_tool_use_id" in event.data) ? event.data : { ...event.data, parent_tool_use_id: undefined }
+        // Parent correlation belongs to the compact card. An event that
+        // carries none keeps its shape: a strict fact schema refuses a key it
+        // does not declare.
+        const data = !("parent_tool_use_id" in event.data) ? event.data : { ...event.data, parent_tool_use_id: undefined }
         emit(event.type, { sessionId: input.sessionId, data })
       },
       waitForEventCapacity: (signal) => resources.bus.waitForCapacity(signal),

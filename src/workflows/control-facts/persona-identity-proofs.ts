@@ -221,7 +221,7 @@ const SHIP_PUBLICATION: BundledPersonaEdit = {
 
 /** 2026-12-19: reviewer-uat's description took the trigger that the `code-review` skill states, in place of one that
  *  the skill contradicts.
- *  Remove after 2027-06-19. */
+ *  Compatibility: last written by v0.1.7. */
 const UAT_REVIEW_TRIGGER: BundledPersonaEdit = {
   retired: new Map([["reviewer-uat", [[
     "Use it when an acceptance requirement needs direct observation or a user-facing behavior stays unproven, not for a changed surface alone.",
@@ -304,7 +304,7 @@ export function withLeanPersonaText<Identity extends DefinitionIdentity>(
 }
 
 /** The recorded identity with each reviewer-uat hash that the description with the earlier trigger produced replaced by
- *  the current identity hash (refer to `adoptBefore`). Remove after 2027-06-19. */
+ *  the current identity hash (refer to `adoptBefore`). Compatibility: last written by v0.1.7. */
 export function withUatReviewTrigger<Identity extends DefinitionIdentity>(
   identity: Identity,
   personas: ReadonlyMap<string, AgentDefinition>,

@@ -24,7 +24,7 @@ describe("Harbor tool outcome analyzer", () => {
       try {
         // The coverage rests on these two writer behaviors, so the fixture states them.
         expect(store.query("select payload ->> '$.requestId' as requestId from event where type = 'tool_surface.selected'").all()).toEqual([{ requestId: requestIds[0] }]);
-        expect(store.query("select version, count(*) as count from event where type = 'tool.result.recorded' group by version order by version").all()).toEqual([{ version: 1, count: 1 }, { version: 2, count: 1 }]);
+        expect(store.query("select version, count(*) as count from event where type = 'tool.result.recorded' group by version order by version").all()).toEqual([{ version: 3, count: 1 }, { version: 4, count: 1 }]);
       } finally { store.close(); }
       expect(await analyzeTrialStore(valid.storePath)).toMatchObject({ requestAuditComplete: true, executableToolInputs: { bash: 2 }, toolSettlement: { identityConflicts: 0 }, finalRequestOutcome: "ok", usage: { estimatedUsd: 0, entries: 0, partial: 0, unmeasured: 0, unpriced: 0, undecoded: 0 } });
       const analysis = await analyze(valid.root);

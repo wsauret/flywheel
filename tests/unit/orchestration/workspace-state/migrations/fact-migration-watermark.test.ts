@@ -4,6 +4,8 @@ import * as fs from "node:fs"
 import * as os from "node:os"
 import * as path from "node:path"
 
+import { planStoredImage } from "../../../../../src/infra/substrate/stored-images.js"
+import { asAsyncEventReadSurface } from "../../../../../src/infra/substrate/store/event-store-types.js"
 import { createSqliteEventStore } from "../../../../../src/infra/substrate/store/sqlite-event-store.js"
 import { migrateFactVersions, type FactUpgrade } from "../../../../../src/orchestration/workspace-state/migrations/engine.js"
 
@@ -143,5 +145,64 @@ describe("fact migration watermark", () => {
     expect(migrateFactVersions(dbFile, MIGRATION_ID, [selective], 3)).toEqual({ repaired: 0 })
     expect(visited).toHaveLength(7)
     expect(headPosition(dbFile)).toBe(head)
+  })
+
+  it("ends a page at its byte bound, and one row larger than the bound still converts", () => {
+    const dbFile = makeDbFile()
+    appendProbes(dbFile, 1, 1, 5)
+    const payloadBytes = Buffer.byteLength(JSON.stringify({ n: 1 }))
+
+    expect(migrateFactVersions(dbFile, MIGRATION_ID, [upgrade], { rows: 100, bytes: 2 * payloadBytes })).toEqual({ repaired: 5 })
+    expect(rows(dbFile, "workspace.facts.migrated").map((row) => JSON.parse(row.payload).repaired)).toEqual([2, 2, 1])
+
+    const large = makeDbFile()
+    appendProbes(large, 1, 1, 2)
+    expect(migrateFactVersions(large, MIGRATION_ID, [upgrade], { rows: 100, bytes: 1 })).toEqual({ repaired: 2 })
+  })
+
+  it("rebuilds only the rows whose payload holds the mark of the upgrade", () => {
+    const dbFile = makeDbFile()
+    appendProbes(dbFile, 1, 1, 4)
+    const visited: unknown[] = []
+    const marked: FactUpgrade = { ...upgrade, mark: '"n":3', rebuild: (payload, actor) => { visited.push(payload.n); return upgrade.rebuild(payload, actor) } }
+
+    expect(migrateFactVersions(dbFile, MIGRATION_ID, [marked])).toEqual({ repaired: 1 })
+    expect(visited).toEqual([3])
+    expect(rows(dbFile, "probe.fact").map((row) => row.version)).toEqual([1, 1, 2, 1])
+    expect(checked(dbFile)).toEqual([{ position: headPosition(dbFile), migrationId: MIGRATION_ID }])
+  })
+
+  it("commits the content of a rebuilt row with the row, and leaves the row of a deleted session as it is", async () => {
+    const image = planStoredImage({ type: "image", mediaType: "image/png", data: "AAAA".repeat(500_000) })
+    const extracting: FactUpgrade = { ...upgrade, rebuild: (payload, actor) => ({ version: 2, actor, payload: { ...payload, image: image.stored }, sessionContentNodes: image.nodes }) }
+    const content = async (dbFile: string) => {
+      const store = createSqliteEventStore(dbFile)
+      try { return await asAsyncEventReadSurface(store).readSessionContentText?.("probe", image.stored.content) } finally { store.close() }
+    }
+
+    const dbFile = makeDbFile()
+    appendProbes(dbFile, 1, 1)
+    expect(migrateFactVersions(dbFile, MIGRATION_ID, [extracting])).toEqual({ repaired: 1 })
+    expect(await content(dbFile)).toBe("AAAA".repeat(500_000))
+
+    const failed = makeDbFile()
+    appendProbes(failed, 1, 1, 2)
+    const db = new Database(failed)
+    try {
+      db.exec(`create trigger refuse_second before update on event when old.position = 2
+        begin select raise(abort, 'second row fails'); end`)
+    } finally { db.close() }
+    expect(() => migrateFactVersions(failed, MIGRATION_ID, [extracting])).toThrow("second row fails")
+    expect(rows(failed, "probe.fact").map((row) => row.version)).toEqual([1, 1])
+    expect(await content(failed)).toBeNull()
+
+    const deleted = makeDbFile()
+    appendProbes(deleted, 1, 1)
+    const store = createSqliteEventStore(deleted)
+    store.append({ aggregateId: "session:probe", type: "session.deleted", version: 1, timestamp: 2, actor: "flywheel", sessionId: "probe", payload: { lastUpdated: "2026-12-01T00:00:00Z" } })
+    store.close()
+    expect(migrateFactVersions(deleted, MIGRATION_ID, [extracting])).toEqual({ repaired: 0 })
+    expect(rows(deleted, "probe.fact").map((row) => row.version)).toEqual([1])
+    expect(checked(deleted)).toHaveLength(1)
   })
 })

@@ -1,8 +1,8 @@
 import {
-  createWorkflowToolCore,
-  type LaunchableWorkflowToolDeps,
+  createWorkflowToolCore, type LaunchableWorkflowToolDeps,
 } from "./workflow-tool.js";
 import type { RuntimeTool, RuntimeToolInput } from "../types.js";
+import { deslugify } from "../../../../infra/providers/canonical-name.js";
 import type { CapabilityCheck } from "../../../../infra/definitions/capability-text.js";
 import type { ModuleRuntimeInvocationTool } from "../../../module-contract/module-seams.js";
 import { FORWARD_IMAGES_GUIDELINE, forwardedImagesSchema } from "../read/forwarded-images.js";
@@ -87,7 +87,7 @@ export const WORKFLOW_RUNTIME_INVOCATION_TOOL: ModuleRuntimeInvocationTool = {
       workflow_session_id: operation.workflowSessionId,
       // A version-1 adoption recorded no words; its card shows the tool name.
       ...("workflowDefinitionId" in operation ? {
-        source: { kind: "registered", definition_id: operation.workflowDefinitionId },
+        workflow_display_name: deslugify(operation.workflowDefinitionId),
         ...(operation.summary ? { summary: operation.summary } : {}),
       } : {}),
     };

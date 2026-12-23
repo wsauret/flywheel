@@ -41,7 +41,7 @@ function appendV2Created(childSessionId: string, parentSessionId: string, run = 
     aggregateId: `session:${childSessionId}`,
     sessionId: childSessionId,
     type: "child_run.created",
-    version: 2,
+    version: 4,
     actor: "flywheel",
     timestamp: 10,
     payload: {
@@ -340,7 +340,7 @@ test("a v4 partial run keeps its partial status on the summary and owns settleme
 
 test("a v5 stopped run keeps its stopped status and owns settlement", async () => {
   created("child")
-  append({ type: "subagent.completed", version: 5, actor: "flywheel", payload: {
+  append({ type: "subagent.completed", version: 6, actor: "flywheel", payload: { publications: [],
     childRunId: "child", status: "stopped", isError: true, durationMs: 25,
     result: "stopped", resultBytes: 7, resultSha256: "sha", resultPreview: "stopped",
   } })
@@ -435,12 +435,12 @@ test.each([
   const acknowledge = (toolUseId: string, childRunId?: string) => {
     // Legacy accepted Resume acknowledgements have no attempt id.
     const text = JSON.stringify({ status: "resumed", session_id: childSessionId, ...(childRunId ? { id: childRunId } : {}) })
-    append({ type: "tool.result.recorded", version: 1, actor: "flywheel", payload: { toolUseId, outcome: "ok", contentPreview: text } })
+    append({ type: "tool.result.recorded", version: 3, actor: "flywheel", payload: { toolUseId, outcome: "ok", contentPreview: text } })
     message({ kind: "toolResult", toolUseId, content: [{ type: "text", text }] })
   }
   const settle = (childRunId: string, status: "stopped" | "cancelled" | "partial" | "failed" | "completed", result: string) => store.append({
-    aggregateId: `session:${childSessionId}`, sessionId: childSessionId, type: "subagent.completed", version: 5, actor: "flywheel", timestamp: 10,
-    payload: { childRunId, status, isError: status === "failed" || status === "stopped" || status === "cancelled", durationMs: 1, result, resultBytes: result.length, resultSha256: "sha", resultPreview: result },
+    aggregateId: `session:${childSessionId}`, sessionId: childSessionId, type: "subagent.completed", version: 6, actor: "flywheel", timestamp: 10,
+    payload: { publications: [], childRunId, status, isError: status === "failed" || status === "stopped" || status === "cancelled", durationMs: 1, result, resultBytes: result.length, resultSha256: "sha", resultPreview: result },
   })
   const reader = summaryReader()
   const project = async () => {
@@ -462,7 +462,7 @@ test.each([
   if (origin === "person-then-model") {
     store.append({ aggregateId: `session:${childSessionId}`, sessionId: childSessionId, type: "subagent.paused", version: 1, actor: "flywheel", timestamp: 10, payload: { childRunId: "run-2", pausedBy: "person" } })
     call("resume-1", "resume")
-    store.append({ aggregateId: `session:${childSessionId}`, sessionId: childSessionId, type: "subagent.resumed", version: 1, actor: "flywheel", timestamp: 10, payload: { childRunId: "run-2", authorizationId: "explicit:dispatch", continuation: 1 } })
+    store.append({ aggregateId: `session:${childSessionId}`, sessionId: childSessionId, type: "subagent.resumed", version: 2, actor: "flywheel", timestamp: 10, payload: { childRunId: "run-2", authorizationId: "explicit:dispatch", continuation: 1 } })
     original = { id: "dispatch", status: "interrupted" }
   }
   if (model && !delayed) acknowledge("resume-1")

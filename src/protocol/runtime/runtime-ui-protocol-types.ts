@@ -139,8 +139,8 @@ export interface RuntimeUiSnapshot extends SessionCatalogSnapshot {
   /** The project root the runtime opened, where a person's shell commands
    *  start even after the agent moves (ARCH-DIRECTORIES-007). */
   readonly projectRoot: string
-  /** The shell on the project host. Older runtimes do not advertise one. */
-  readonly projectShell?: ProjectShell
+  /** The shell on the project host. */
+  readonly projectShell: ProjectShell
   readonly chatDefault: RuntimeChatDefault
   /** What a person should know about the process that runs this project's
    *  sessions; the `executor` workspace domain carries each change. */

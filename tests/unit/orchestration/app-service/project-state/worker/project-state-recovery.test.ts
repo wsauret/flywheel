@@ -121,7 +121,7 @@ describe("project execution recovery after a generation closes", () => {
       ])
       if (saved.kind !== "committed") throw saved.cause
       store.append({ aggregateId: `session:${id}`, sessionId: id, type: "tool.result.recorded",
-        version: 1, actor: "flywheel", timestamp: Date.now(), payload: { toolUseId: "done", outcome: "ok" } })
+        version: 3, actor: "flywheel", timestamp: Date.now(), payload: { toolUseId: "done", outcome: "ok" } })
       store.putInFlight(id, "finalized-tool-result", `${session.conversationId}:done`, {
         version: 2, conversationId: session.conversationId, toolUseId: "done", toolName: "read", budgetExempt: true, turnBudgetChars: 200_000,
         registrationOrdinal: 0, content: [{ type: "text", text: "output" }], outcome: "ok",

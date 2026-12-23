@@ -19,7 +19,7 @@ afterEach(async () => {
   await disposeSavePointContext(ctx);
 });
 
-function recordSessionFact(type: string, payload: { readonly [key: string]: unknown }, version = 1): void {
+function recordSessionFact(type: string, payload: { readonly [key: string]: unknown }, version = type === "tool.result.recorded" ? 3 : 1): void {
   ctx.store.append({ aggregateId: `session:${ctx.sessionId}`, sessionId: ctx.sessionId, type, version, timestamp: Date.now(), actor: "flywheel", payload });
 }
 

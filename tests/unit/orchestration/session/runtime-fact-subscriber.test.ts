@@ -259,10 +259,10 @@ describe("session runtime fact subscription", () => {
       requireStoredFacts: true,
     })
 
-    createEmit(bus)("budget.stream.completed", { sessionId: "s1", data: {} })
+    createEmit(bus)("tool.result.recorded", { sessionId: "s1", data: {} })
     await bus.drain()
 
-    expect(subscription.getPersistenceFailure()?.message).toContain("budget.stream.completed missing stream identity")
+    expect(subscription.getPersistenceFailure()?.message).toContain("tool.result.recorded event missing tool_use_id")
     subscription.unsubscribe()
     await bus.dispose()
   })

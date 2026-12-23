@@ -273,8 +273,9 @@ export function createAccountRelayService(options: {
     machineChannelFailures.end(device.id)
     if (asked.type === "placement.resolve") {
       const projects = yield* Effect.tryPromise({ try: () => options.registry.list(), catch: (error) => error })
-      // Remove after 2027-05-25: releases before 2026-11-25 announced the
-      // unkeyed SHA-256 of the root, which a device's saved selection still holds.
+      // Releases before 2026-11-25 announced the unkeyed SHA-256 of the root,
+      // which a device's saved selection still holds. Current devices retry
+      // unanswered requests, so this handler must outlive the sender.
       const project = projects.find((candidate) => createHash("sha256").update(candidate.projectRoot).digest("base64url") === asked.placementId)
       log.info("device resolved an earlier placement id", { device: device.id, found: project !== undefined })
       yield* answer({ type: "placement.resolved", ...(project === undefined ? {} : { placementId: runtimeIdentity.placementId(project.projectRoot) }) })

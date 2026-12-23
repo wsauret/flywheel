@@ -44,7 +44,7 @@ function value(fact: StoredFact | CorruptEventRowError): StoredFact {
 describe("state-local mutation evidence recovery", () => {
   test("local composition shares the canonical channel view while retaining the raw connection and service identity", async () => {
     const channel = await stateChannelFixture()
-    const original = channel.store.append(row(1, "tool.result.recorded", { toolUseId: "t", outcome: "ok", details: { mutation } }))
+    const original = channel.store.append(row(1, "tool.result.recorded", { toolUseId: "t", outcome: "ok", details: { mutation } }, 2))
     let factoryCalls = 0
     let reads = 0
     let stages = 0
@@ -79,7 +79,7 @@ describe("state-local mutation evidence recovery", () => {
       expect(raw.read({ types: ["tool.result.recorded"] })).toEqual([original])
       const query = { aggregateId: "session:s", types: ["tool.result.recorded"] }
       const selected = await reader.readSlice(query)
-      expect(selected.facts[0]).toMatchObject({ version: 3, payload: { details: { mutationEvidence: { retainedFiles: 1 } } } })
+      expect(selected.facts[0]).toMatchObject({ version: 4, payload: { details: { mutationEvidence: { retainedFiles: 1 } } } })
       expect(factoryCalls).toBe(1)
       expect((await channel.client.readSlice(query)).facts).toEqual(selected.facts)
       expect((await state.readPage(query, original.position, 0)).facts).toEqual(selected.facts)
@@ -93,7 +93,7 @@ describe("state-local mutation evidence recovery", () => {
   })
 
   for (const version of [1, 2]) {
-    for (const type of ["tool.result.recorded", "tool.execution_output.recorded"]) {
+    for (const type of version === 1 ? ["tool.execution_output.recorded"] : ["tool.result.recorded", "tool.execution_output.recorded"]) {
       test(`converts literal ${type} v${version} while retaining immutable identity and exact display bytes`, async () => {
         const { store, reader, recovery } = fixture()
         const text = "ordinary output\n".repeat(300)
@@ -167,7 +167,7 @@ describe("state-local mutation evidence recovery", () => {
 
   test("repeated immutable reads reuse the same content rows and manifest root", async () => {
     const { store, path, recovery } = fixture()
-    const old = store.append(row(1, "tool.result.recorded", { toolUseId: "t", outcome: "ok", details: { mutation } }))
+    const old = store.append(row(1, "tool.result.recorded", { toolUseId: "t", outcome: "ok", details: { mutation } }, 2))
     const first = value(await recovery.normalizeFact(old))
     const db = new Database(path, { readonly: true })
     try {
@@ -181,7 +181,7 @@ describe("state-local mutation evidence recovery", () => {
   test("keeps unknown and malformed bytes local, exposes bounded gaps, and leaves other sessions writable", async () => {
     const { store, reader, recovery } = fixture()
     const old = { toolUseId: "tool", outcome: "error", details: { mutation: { wrong: "x".repeat(80_000) } } }
-    const invalid = store.append(row(1, "tool.result.recorded", old))
+    const invalid = store.append(row(1, "tool.result.recorded", old, 2))
     const gap = await recovery.normalizeFact(invalid)
     expect(gap).toBeInstanceOf(CorruptEventRowError)
     expect(Buffer.byteLength(JSON.stringify(gap))).toBeLessThan(2048)

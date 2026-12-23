@@ -15,7 +15,6 @@ import type { SessionMetadataChange } from "../../../../../src/orchestration/ses
 import { pack, unpack } from "msgpackr"
 import { buildSessionContent, SESSION_CONTENT_STAGE_BYTES, type SessionContentNodeRow } from "../../../../../src/infra/substrate/session-content.js"
 import { Database } from "bun:sqlite"
-import { parseConversationTreeFact } from "../../../../../src/orchestration/session/conversation/conversation-facts.js"
 import { extractTreeFactStorage } from "../../../../../src/orchestration/session/conversation/tree/conversation-tree-content-extraction.js"
 
 afterEach(closeFixtures)
@@ -45,9 +44,9 @@ describe("project state client", () => {
     const { client, sentFrames, path } = await fixture()
     const images = Array.from({ length: 15 }, (_, index) => ({ type: "image" as const, mediaType: "image/png", data: `${index}`.padStart(8, "0") + Buffer.alloc(674_994, index).toString("base64") }))
     const append = async (conversationId: string) => {
-      const stored = extractTreeFactStorage(parseConversationTreeFact({ type: "chat.entries.appended", version: 8, actor: "flywheel", payload: { conversationId, entries: [
+      const stored = extractTreeFactStorage({ type: "chat.entries.appended", version: 8, actor: "flywheel", payload: { conversationId, entries: [
         { kind: "message", id: "u", parentId: null, timestamp: "2026-12-01T00:00:00.000Z", message: { kind: "user", content: images } },
-      ] } }))
+      ] } })
       sentFrames.length = 0
       await client.writer.appendBatch([
         { aggregateId: `conversation:${conversationId}`, type: "chat.tree.created", version: 1, actor: "flywheel", sessionId: "s", timestamp: 1, payload: { conversationId, sessionId: "s", createdAt: "2026-12-01T00:00:00.000Z" } },

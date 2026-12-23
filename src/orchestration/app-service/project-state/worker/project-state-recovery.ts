@@ -56,7 +56,8 @@ const log = Log.create({ service: "project-state-recovery" })
 
 /** A repair that a build before 2026-12-21 claimed and did not finish. Such a
  *  build paused the session as it claimed it, so the cell is what still names
- *  the session. Its repair continues nothing. Remove after 2027-06-21. */
+ *  the session. Its repair continues nothing.
+ *  Compatibility: last written by v0.1.7. */
 const EARLIER_CLAIM_IN_FLIGHT_KIND = "session.recovery_owed"
 const EARLIER_CLAIM_KEY = "recovery"
 
@@ -269,7 +270,7 @@ function createProjectRecovery(input: ProjectRecoveryPorts & ProjectStateStartup
   }
 
   /** A released claim is retired only after its repair. An unknown cell
-   *  stays intact. Remove after 2027-06-21. */
+   *  stays intact. Compatibility: last written by v0.1.7. */
   async function retireEarlierClaim(sessionId: string): Promise<void> {
     const rows = await projectionReader.readInFlight(sessionId, EARLIER_CLAIM_IN_FLIGHT_KIND)
     for (const { key, payload } of rows) {

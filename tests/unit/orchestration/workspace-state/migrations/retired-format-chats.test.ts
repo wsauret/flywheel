@@ -72,6 +72,15 @@ function appendRow(store: ReturnType<typeof createSqliteEventStore>, sessionId: 
   store.append({ aggregateId: `session:${sessionId}`, sessionId, type, version, timestamp: 1, actor: "provider", payload: {} })
 }
 
+/** Appends a tool result as releases through v0.1.7 recorded it after an interruption. */
+function appendEarlierResult(store: ReturnType<typeof createSqliteEventStore>, sessionId: string): void {
+  store.append({ aggregateId: `session:${sessionId}`, sessionId, type: "tool.result.recorded", version: 1, timestamp: 1, actor: "flywheel", payload: { toolUseId: "call", outcome: "interrupted" } })
+}
+
+const resultVersions = (dbPath: string) => Object.fromEntries(query(dbPath, (db) => db.query<{ id: string; version: number }, []>(
+  "select session_id as id, version from event where type = 'tool.result.recorded'",
+).all().map(({ id, version }) => [id, version])))
+
 function appendCurrentUsage(store: ReturnType<typeof createSqliteEventStore>, sessionId: string, sequence: number): void {
   const { position: _position, id: _id, seq: _seq, ...fact } = usageV6Fact(1, sessionId, sequence)
   store.append(fact)
@@ -104,6 +113,8 @@ describe("deleting chats in a retired format at open", () => {
   test("one listed row deep in a chat deletes its whole tree, leaves first, with its files, and nothing else", async () => {
     const p = await project()
     appendRow(p.store, p.old.nested, "model.usage.measured", 5)
+    appendEarlierResult(p.store, p.old.nested)
+    appendEarlierResult(p.store, p.kept.nested)
     p.store.putInFlight(p.old.nested, "held", "cell", {})
     for (const id of [p.old.chat, p.old.nested, p.kept.chat]) mkdirSync(chatFolder(p.root, id), { recursive: true })
     await Log.init({ dir: p.root })
@@ -117,6 +128,8 @@ describe("deleting chats in a retired format at open", () => {
     expect(marked.indexOf(p.old.member)).toBeLessThan(marked.indexOf(p.old.workflow))
     expect([p.old.chat, p.old.nested, p.kept.chat].map((id) => existsSync(chatFolder(p.root, id)))).toEqual([false, false, true])
     expect(p.store.readInFlight(p.old.nested, "held")).toEqual([])
+    // The deletion comes before the conversions, which pass over the rows of a chat that it took.
+    expect(resultVersions(p.dbPath)).toEqual({ [p.old.nested]: 1, [p.kept.nested]: 3 })
     expect(logged(p.root, "chats in a retired format deleted")).toEqual([
       expect.objectContaining({ trees: 1, chats: 1, workflows: 1, agents: 3, refused: 0, versions: ["model.usage.measured@5"] }),
     ])
@@ -218,8 +231,11 @@ describe("deleting chats in a retired format at open", () => {
     // The peer's own open ran the pass; what another process stored since is new.
     expect(marks(p.dbPath)).toHaveLength(5)
     appendRow(p.store, p.kept.chat, "model.usage.measured", 5)
+    appendEarlierResult(p.store, p.fork)
     p.open()
     expect(marks(p.dbPath)).toHaveLength(5)
+    // A conversion checks each row again under the write lock, so it runs beside the peer.
+    expect(resultVersions(p.dbPath)).toEqual({ [p.fork]: 3 })
     peer.generation.release()
     p.open()
     expect(marks(p.dbPath)).toHaveLength(10)

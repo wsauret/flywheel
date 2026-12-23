@@ -9,7 +9,7 @@ test("nested tool results and execution output round-trip through references and
   const text = "nested subagent result text\n".repeat(150)
   const facts: SessionRuntimeFact[] = [{
     type: "tool.result.recorded",
-    version: 1,
+    version: 3,
     actor: "flywheel",
     payload: {
       toolUseId: "nested-result",
@@ -31,7 +31,7 @@ test("nested tool results and execution output round-trip through references and
   }]
   const hydrated = facts.map((input, seq) => {
     const { fact, contentRows } = extractToolContentFact(input)
-    expect(fact.version).toBe(2)
+    expect(fact.version).toBe(input.type === "tool.result.recorded" ? 4 : 2)
     return hydrateToolContentFact({
       ...fact, aggregateId: "session:s1", sessionId: "s1", timestamp: 1, position: seq + 1, id: `f${seq}`, seq,
     }, {

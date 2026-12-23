@@ -1,6 +1,6 @@
-import { Schema, SchemaTransformation } from "effect"
+import { Schema } from "effect"
 import { defineFact } from "../../../infra/substrate/facts/event-registry.js"
-import { canonicalModuleIds, ModuleIdSchema, type ModuleId } from "../../../protocol/runtime/module-ids.js"
+import { ModuleIdSchema } from "../../../protocol/runtime/module-ids.js"
 import { TurnBudgetSchema } from "../../../infra/definitions/turn-budget.js"
 
 const NonNegativeInt = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))
@@ -34,38 +34,19 @@ const ChildRunCreatedV1Schema = defineFact({
   }),
 })
 
-/** Each retired module id that a child run recorded, and the module that replaced it. */
-const RETIRED_MODULE_IDS = [
-  // The Agent SDK provider replaced this module. Remove after 2027-04-09.
-  ["provider-claude-subscription", "provider-claude-agent-sdk"],
-  ["adhoc-workflows", "workflows"], // Workflows absorbed this retired module. Remove after 2027-04-30.
-] as const
-const CURRENT_MODULE_IDS: ReadonlyMap<string, ModuleId> = new Map(RETIRED_MODULE_IDS)
-
-/** A module id list as a child run recorded it. Writers record each list in
- *  vocabulary order, so a list that names a retired id reads with its
- *  replacement in vocabulary order, each id once. */
-const RecordedModuleIdsSchema = Schema.Array(Schema.Union([ModuleIdSchema, Schema.Literals(RETIRED_MODULE_IDS.map(([retired]) => retired))])).pipe(Schema.decodeTo(
-  Schema.Array(ModuleIdSchema),
-  SchemaTransformation.transform({
-    decode: (ids) => canonicalModuleIds(ids.map((id) => CURRENT_MODULE_IDS.get(id) ?? id)),
-    encode: (ids) => ids,
-  }),
-))
-
 const CapabilityGrantSchema = Schema.Struct({
   operation: Schema.String,
-  required: RecordedModuleIdsSchema,
-  capabilities: RecordedModuleIdsSchema,
-  moduleIds: RecordedModuleIdsSchema,
+  required: Schema.Array(ModuleIdSchema),
+  capabilities: Schema.Array(ModuleIdSchema),
+  moduleIds: Schema.Array(ModuleIdSchema),
   requireWorkflowConfirmation: Schema.Boolean,
   workflowsMode: Schema.Literals(["off", "ask", "on"]),
   identity: Schema.String,
 })
 
-const ChildRunCreatedV2Schema = defineFact({
+export const ChildRunCreatedV4Schema = defineFact({
   type: "child_run.created",
-  version: 2,
+  version: 4,
   actor: Schema.Literal("flywheel"),
   payload: Schema.Struct({
     childSessionId: Schema.String,
@@ -80,49 +61,19 @@ const ChildRunCreatedV2Schema = defineFact({
       kind: Schema.Union([Schema.Literal("general"), Schema.Literal("persona")]),
     }),
     capabilityGrant: CapabilityGrantSchema,
-    admittedModuleIds: RecordedModuleIdsSchema,
+    admittedModuleIds: Schema.Array(ModuleIdSchema),
     skillsRevision: NonNegativeInt,
-    model: Schema.String,
+    model: Schema.optionalKey(Schema.String),
     effort: Schema.optionalKey(Schema.String),
     tools: Schema.Array(Schema.String),
     executionCwd: Schema.String,
     budget: Schema.Struct({
-      maxTurns: PositiveInt,
+      maxTurns: TurnBudgetSchema,
       maxTokens: NonNegativeInt,
     }),
     parentDepth: NonNegativeInt,
     description: Schema.String,
     fork: Schema.optionalKey(Schema.Literal(true)),
-  }),
-})
-
-/** Version 2 records remain readable without changing their dispatch evidence.
- * Remove the historical version-2 reader after 2027-10-17. */
-const ChildRunCreatedV3Schema = defineFact({
-  type: "child_run.created",
-  version: 3,
-  actor: Schema.Literal("flywheel"),
-  payload: Schema.Struct({
-    ...ChildRunCreatedV2Schema.fields.payload.fields,
-    model: Schema.optionalKey(Schema.String),
-  }),
-})
-
-/** Version 4 lets the budget be "none": a dispatch or a Resume that sets
- *  no turn budget (PI-AGENT-139), or the Resume of a run that ended at its
- *  budget (PI-AGENT-019). A version-3 fact is a valid version-4 payload, so
- *  its reader converts by reading it as is. The version-3 reader and its
- *  old-shape test may be retired after 2027-05-29. */
-const ChildRunCreatedV4Schema = defineFact({
-  type: "child_run.created",
-  version: 4,
-  actor: Schema.Literal("flywheel"),
-  payload: Schema.Struct({
-    ...ChildRunCreatedV3Schema.fields.payload.fields,
-    budget: Schema.Struct({
-      maxTurns: TurnBudgetSchema,
-      maxTokens: NonNegativeInt,
-    }),
   }),
 })
 
@@ -220,13 +171,17 @@ const SubagentCompletedV4Schema = defineFact({
   }),
 })
 
-/** Version 5 adds `stopped`: a person ended the run with Stop, distinct from
- *  the requesting agent's own `cancelled`. A v4 fact is a valid v5 payload,
- *  so the v4 reader converts by reading it as is. The v4 reader and its
- *  old-shape test may be retired after 2027-03-22. */
-const SubagentCompletedV5Schema = defineFact({
+export const PublicationReceipts = Schema.Array(Schema.Struct({
+  repository: Schema.String,
+  verified: Schema.Boolean,
+  commit: Schema.optionalKey(Schema.String),
+  tip: Schema.optionalKey(Schema.String),
+  detail: Schema.optionalKey(Schema.String),
+  recovery: Schema.optionalKey(Schema.String),
+}))
+const SubagentCompletedV6Schema = defineFact({
   type: "subagent.completed",
-  version: 5,
+  version: 6,
   actor: Schema.Literal("flywheel"),
   payload: Schema.Struct({
     childRunId: Schema.String,
@@ -243,26 +198,12 @@ const SubagentCompletedV5Schema = defineFact({
     totalCostUsd: Schema.optionalKey(NonNegativeNumber),
     toolUses: Schema.optionalKey(NonNegativeInt),
     result: Schema.String,
+    /** Empty when the run published nothing. */
+    publications: PublicationReceipts,
     resultBytes: NonNegativeInt,
     resultSha256: Schema.String,
     resultPreview: Schema.String,
   }),
-})
-
-// Only a checked publication writes v6. Earlier and ordinary completions have no receipt.
-export const PublicationReceipts = Schema.Array(Schema.Struct({
-  repository: Schema.String,
-  verified: Schema.Boolean,
-  commit: Schema.optionalKey(Schema.String),
-  tip: Schema.optionalKey(Schema.String),
-  detail: Schema.optionalKey(Schema.String),
-  recovery: Schema.optionalKey(Schema.String),
-}))
-const SubagentCompletedV6Schema = defineFact({
-  type: "subagent.completed",
-  version: 6,
-  actor: Schema.Literal("flywheel"),
-  payload: Schema.Struct({ ...SubagentCompletedV5Schema.fields.payload.fields, publications: PublicationReceipts }),
 })
 
 const SubagentInterruptedSchema = defineFact({
@@ -289,28 +230,14 @@ const SubagentPausedSchema = defineFact({
   }),
 })
 
-const SubagentResumedSchema = defineFact({
-  type: "subagent.resumed",
-  version: 1,
-  actor: Schema.Literal("flywheel"),
-  payload: Schema.Struct({
-    childRunId: Schema.String,
-    authorizationId: Schema.String,
-    continuation: PositiveInt,
-  }),
-})
-
-/** Version 2 records the turn budget of an explicit Resume, which can set
- *  its own (PI-AGENT-139). A recovery's continuation writes no budget and
- *  keeps the run's recorded one (ARCH-RUNTIME-003), as every version-1 fact
- *  reads. The version-1 reader and its old-shape test may be retired after
- *  2027-05-29. */
 const SubagentResumedV2Schema = defineFact({
   type: "subagent.resumed",
   version: 2,
   actor: Schema.Literal("flywheel"),
   payload: Schema.Struct({
-    ...SubagentResumedSchema.fields.payload.fields,
+    childRunId: Schema.String,
+    authorizationId: Schema.String,
+    continuation: PositiveInt,
     maxTurns: Schema.optionalKey(TurnBudgetSchema),
   }),
 })
@@ -332,18 +259,14 @@ const SubagentCanceledSchema = defineFact({
 
 export const SubagentRunFactSchemas = [
   ChildRunCreatedV1Schema,
-  ChildRunCreatedV2Schema,
-  ChildRunCreatedV3Schema,
   ChildRunCreatedV4Schema,
   SubagentPromptedSchema,
   SubagentCompletedSchema,
   SubagentCompletedV3Schema,
   SubagentCompletedV4Schema,
-  SubagentCompletedV5Schema,
   SubagentCompletedV6Schema,
   SubagentInterruptedSchema,
   SubagentPausedSchema,
-  SubagentResumedSchema,
   SubagentResumedV2Schema,
   SubagentCanceledSchema,
 ] as const

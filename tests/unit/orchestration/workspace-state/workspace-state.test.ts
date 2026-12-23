@@ -236,6 +236,35 @@ describe("prepareWorkspaceState", () => {
     expect(fs.existsSync(resolveEventStoreDbFile(baseDir))).toBe(false)
   })
 
+  it("adopts interrupted results and image messages in place once, leaving damaged rows untouched", () => {
+    const directories = makeWorkspace()
+    const { dbFile, generation } = prepareWorkspaceState(directories)
+    generation.release()
+    const store = createSqliteEventStore(dbFile)
+    const base = { aggregateId: "session:s", sessionId: "s", actor: "flywheel", timestamp: 1 }
+    const image = { type: "image", mediaType: "image/png", data: "AAAA" }
+    const entry = { kind: "message", id: "u", parentId: null, timestamp: "2026-12-01T00:00:00Z", message: { kind: "user", content: [image] } }
+    const before = store.appendBatch([
+      { ...base, type: "tool.result.recorded", version: 1, payload: { toolUseId: "call", outcome: "interrupted" } },
+      { ...base, type: "tool.result.recorded", version: 1, payload: {} },
+      { ...base, aggregateId: "conversation:c", type: "chat.entries.appended", version: 3, payload: { conversationId: "c", entries: [entry] } },
+      { ...base, aggregateId: "conversation:c", type: "chat.entries.corrected", version: 1, payload: { conversationId: "c", cause: "unmatched-tool-results", entries: [entry] } },
+    ])
+    store.close()
+    const open = () => {
+      prepareWorkspaceState(directories).generation.release()
+      const reader = createSqliteEventStore(dbFile)
+      try { return reader.read({}) } finally { reader.close() }
+    }
+    const after = open()
+    expect(after.filter(row => row.sessionId === "s")).toMatchObject([
+      { ...before[0], version: 3 }, before[1],
+      ...before.slice(2).map(({ id, position, seq }, index) => ({ id, position, seq, version: index === 0 ? 9 : 2,
+        payload: { entries: [{ message: { content: [{ type: "image_reference" }] } }] } })),
+    ])
+    expect(open()).toEqual(after)
+  })
+
   it("reruns upgrades only for new facts or changed passes", async () => {
     const directories = makeWorkspace()
     const dbFile = seededWorkspace(directories, seedEarlierMemoryWrite)

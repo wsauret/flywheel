@@ -157,7 +157,7 @@ export async function trialEvidence(root: string, options: EvidenceOptions = {})
     emitToolInputComplete((event) => inputs.push(event), { id: toolUseId, providerCallId: `call-${index + 1}`, modelRequestId: requestId, input: { command: "true" }, execution: { mode: "foreground", trace_kind: "tool" }, ...(options.toolCall ?? { name: "bash" }) });
     for (const input of inputs.flatMap(mapRuntimeEventToSessionRuntimeFacts)) append(aggregateId, input.type, options.toolVersion ?? input.version, input.actor, input.payload);
     if (last && options.settled === false) continue;
-    const result = extractToolContentFact({ type: "tool.result.recorded", version: 1, actor: "flywheel", payload: { toolUseId, outcome: "ok", content: last ? "x".repeat(4096) : "done", ...(options.resultModelRequestId === null ? {} : { modelRequestId: options.resultModelRequestId ?? requestId }) } }).fact;
+    const result = extractToolContentFact({ type: "tool.result.recorded", version: 3, actor: "flywheel", payload: { toolUseId, outcome: "ok", content: last ? "x".repeat(4096) : "done", ...(options.resultModelRequestId === null ? {} : { modelRequestId: options.resultModelRequestId ?? requestId }) } }).fact;
     append(aggregateId, result.type, options.resultVersion ?? result.version, result.actor, result.payload);
   }
   for (const [index, estimatedUsd] of (options.usageUsd ?? []).entries()) append(aggregateId, "model.usage.measured", 6, "provider", usageMeasured(index, estimatedUsd));

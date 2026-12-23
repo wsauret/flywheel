@@ -294,7 +294,7 @@ async function recordRecoveredToolResults(
       const evidence = contentEvidence(settled.content)
       await writer.record({
         type: "tool.result.recorded",
-        version: 1,
+        version: 3,
         actor: "flywheel",
         payload: {
           toolUseId,

@@ -105,7 +105,7 @@ async function interruptRuns(input: SessionHistoryRecoveryInput, runs: readonly 
         const evidence = contentEvidence(message)
         void writer.record({
           type: "tool.result.recorded",
-          version: 1,
+          version: 3,
           actor: "flywheel",
           payload: {
             toolUseId: run.toolUseId,

@@ -24,7 +24,7 @@ const log = Log.create({ service: "account-project-registry" })
 /** What a build before 2026-12-21 left its successor at a planned
  *  replacement: the projects that the successor opens again, and those that
  *  the phone held awake. Its predecessor rewrites it until it has closed
- *  each project. Remove after 2027-06-21. */
+ *  each project. Compatibility: last written by v0.1.7. */
 export interface ReleasedHandoff {
   readonly handoffId: string
   readonly predecessorPid: number
@@ -52,7 +52,7 @@ export interface AccountProjectRegistry {
 }
 
 /** The handoff rows of builds before 2026-12-21, which nothing writes any
- *  more. Remove after 2027-06-21. */
+ *  more. Compatibility: last written by v0.1.7. */
 export interface ReleasedHandoffStore {
   /** The rows of `lane`. One that this release cannot read is reported and
    *  left in place. */

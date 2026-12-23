@@ -61,7 +61,7 @@ async function fixture(privateOffset = 99, publicOffset = 0, preAttachment = fal
     },
     snapshot: async () => {
       snapshots += 1
-      return { snapshotPosition: 900, rows: [liveRow], errors: [], activeRuntimeCount: 0, projectRoot: "/workspace", runtimeVersion: "test", runtimeBuildId: null, chatDefault: snapshots % 2 === 1 ? { kind: "none" } : { kind: "pending" }, executor: { kind: "serving" }, service: { kind: "serving" } }
+      return { snapshotPosition: 900, rows: [liveRow], errors: [], activeRuntimeCount: 0, projectRoot: "/workspace", projectShell: "Bash", runtimeVersion: "test", runtimeBuildId: null, chatDefault: snapshots % 2 === 1 ? { kind: "none" } : { kind: "pending" }, executor: { kind: "serving" }, service: { kind: "serving" } }
     },
     outputWindow: async () => {
       reads++

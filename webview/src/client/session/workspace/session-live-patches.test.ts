@@ -27,7 +27,7 @@ function fanOutConnection(): FanOutConnection {
   const listeners = new Set<(event: FrontendEvent) => void>()
   const base = fakeConnection([])
   const answer = runtimeQuery({
-    snapshot: async () => ({ rows: [LIVE_ROW], activeRuntimeCount: 1, errors: [], snapshotPosition: 0, projectRoot: "/project", runtimeVersion: "test", runtimeBuildId: null, chatDefault: { kind: "none" }, executor: { kind: "serving" }, service: { kind: "serving" } }),
+    snapshot: async () => ({ rows: [LIVE_ROW], activeRuntimeCount: 1, errors: [], snapshotPosition: 0, projectRoot: "/project", projectShell: "Bash", runtimeVersion: "test", runtimeBuildId: null, chatDefault: { kind: "none" }, executor: { kind: "serving" }, service: { kind: "serving" } }),
     statusSnapshot: async () => ({ snapshotPosition: 0, views: [{ sessionId: "live", view: statusView("generating") }] }),
     questionSnapshot: async () => ({ snapshotPosition: 0, views: [] }),
   }, base.query)
@@ -68,7 +68,7 @@ test("closed chats that wait on a question or stopped unread are in Needs you, f
   const connection: RuntimeConnection = {
     ...base,
     query: recordedQuery((request) => { reads.set(request.type, (reads.get(request.type) ?? 0) + 1) }, runtimeQuery({
-      snapshot: async () => ({ rows: [LIVE_ROW, closed, done], activeRuntimeCount: 1, errors: [], snapshotPosition: 0, projectRoot: "/project", runtimeVersion: "test", runtimeBuildId: null, chatDefault: { kind: "none" }, executor: { kind: "serving" }, service: { kind: "serving" } }),
+      snapshot: async () => ({ rows: [LIVE_ROW, closed, done], activeRuntimeCount: 1, errors: [], snapshotPosition: 0, projectRoot: "/project", projectShell: "Bash", runtimeVersion: "test", runtimeBuildId: null, chatDefault: { kind: "none" }, executor: { kind: "serving" }, service: { kind: "serving" } }),
       statusSnapshot: async () => ({ snapshotPosition: 0, views: [{ sessionId: "live", view: statusView("generating") }] }),
       questionSnapshot: async () => ({ snapshotPosition: 0, views: [] }),
       waitingSessionsSnapshot: async () => ({ snapshotPosition: 0, sessions: waiting }),
@@ -110,7 +110,7 @@ async function heldList(answer: Promise<{ readonly turns: { readonly [sessionId:
   const connection: RuntimeConnection = {
     ...base,
     query: runtimeQuery({
-      snapshot: async () => ({ rows: [asks, older, newer], activeRuntimeCount: 0, errors: [], snapshotPosition: 0, projectRoot: "/project", runtimeVersion: "test", runtimeBuildId: null, chatDefault: { kind: "none" }, executor: { kind: "serving" }, service: { kind: "serving" } }),
+      snapshot: async () => ({ rows: [asks, older, newer], activeRuntimeCount: 0, errors: [], snapshotPosition: 0, projectRoot: "/project", projectShell: "Bash", runtimeVersion: "test", runtimeBuildId: null, chatDefault: { kind: "none" }, executor: { kind: "serving" }, service: { kind: "serving" } }),
       statusSnapshot: async () => ({ snapshotPosition: 0, views: [] }),
       questionSnapshot: async () => ({ snapshotPosition: 0, views: [] }),
       waitingSessionsSnapshot: async () => ({ snapshotPosition: 0, sessions: [{ sessionId: "asks", openedAt: 1 }] }),

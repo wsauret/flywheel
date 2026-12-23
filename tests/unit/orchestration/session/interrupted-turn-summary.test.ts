@@ -13,7 +13,7 @@ function fact(position: number, sessionId: string, type: string, payload: { [key
     aggregateId: `session:${sessionId}`,
     seq: position,
     type,
-    version: 1,
+    version: type === "tool.result.recorded" ? 3 : 1,
     timestamp: position,
     actor: "flywheel",
     sessionId,

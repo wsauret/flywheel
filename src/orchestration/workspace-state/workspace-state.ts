@@ -1,3 +1,4 @@
+import { sessionHistoryMigrations } from "./migrations/session-history.js"
 import { installedWorkspaceMigrations } from "../module-contract/module-catalog.js"
 import * as fs from "node:fs"
 import { openContainedDirectory, openExistingContainedDirectory } from "../../infra/platform/files/descriptor-directory.js"
@@ -86,7 +87,7 @@ export function openWorkspaceState(projectRoot: string): string {
  * before the first pass, so a fact another owner appends while the passes run
  * lies above the recorded `through` and the next open looks again. */
 function runMigrations(dbFile: string, directories: ProjectDirectories, otherOwnersLive: boolean, onStartupStep?: (reached: StartupReached) => void): void {
-  const passes = installedWorkspaceMigrations("stored-facts", otherOwnersLive)
+  const passes = [...sessionHistoryMigrations, ...installedWorkspaceMigrations("stored-facts", otherOwnersLive)]
   const labels = passes.map(({ label }) => label)
   if (!otherOwnersLive) labels.unshift(RETIRED_FORMAT_PASS_ID)
   const settlement = readFactPassSettlement(dbFile, labels)

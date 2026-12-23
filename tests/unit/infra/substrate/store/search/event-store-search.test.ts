@@ -397,7 +397,7 @@ describe("incremental event-store search", () => {
         querySpy.mockClear()
         const matches = searchEvents({ baseDir, ...query, limit: 1 }).matches
         expect(matches[0]?.source === "store" && matches[0].fact.payload.content).toBe(text)
-        expect(matches[0]?.source === "store" && matches[0].fact.version).toBe(1)
+        expect(matches[0]?.source === "store" && matches[0].fact.version).toBe(3)
         expect(querySpy.mock.calls.filter(([sql]) => sql.includes("select content from tool_content"))).toHaveLength(1)
       }
     } finally {

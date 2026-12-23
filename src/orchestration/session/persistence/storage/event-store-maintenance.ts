@@ -49,6 +49,7 @@ export const RETIRED_FACT_TYPES = [
   "session.execution_cwd.updated",
   "workflow.step.started",
   "workflow.worker_boundary.recorded",
+  "budget.stream.completed",
 ] as const
 
 interface EventTypeMaintenanceSummary {

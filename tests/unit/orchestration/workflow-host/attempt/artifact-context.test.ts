@@ -129,7 +129,7 @@ describe("buildArtifactContext", () => {
       beforeAccess: before === null ? null : { kind: "posix", mode: 0o644 }, afterAccess: after === null ? null : { kind: "posix", mode: 0o644 },
     }, 4, aggregateId);
     const diff = options.diff ?? "result";
-    if (diff === "result") at("tool.result.recorded", { toolUseId, outcome: "ok", details: { mutation } }, 1, aggregateId);
+    if (diff === "result") at("tool.result.recorded", { toolUseId, outcome: "ok", details: { mutation } }, 2, aggregateId);
     if (diff === "execution_output") at("tool.execution_output.recorded", { toolUseId, output: "landed", mutation }, 1, aggregateId);
   }
 

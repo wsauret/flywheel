@@ -319,7 +319,7 @@ function entrySchemas<P extends Schema.Codec<typeof CurrentProducerSchema.Type, 
     framing: Schema.optionalKey(Schema.Literals(["claude", "model", "agent-host", "tool-notice", "reminder", "turn-context", "conversation-tier"])),
   };
   const UserAgentMessageSchema = Schema.Struct({ ...userMessageFields, content: PersistedContentSchema });
-  const StoredUserAgentMessageSchema = images === "stored" ? Schema.Struct({ ...userMessageFields, content: StoredImageContentSchema }) : UserAgentMessageSchema;
+  const StoredUserAgentMessageSchema = Schema.Struct({ ...userMessageFields, content: StoredImageContentSchema });
 
   const PersistedAgentMessageSchema = Schema.Union([
     AssistantSchema,
@@ -327,14 +327,6 @@ function entrySchemas<P extends Schema.Codec<typeof CurrentProducerSchema.Type, 
     SystemSchema,
     CompactionSummaryAgentMessageSchema,
     ToolResultMessageSchema,
-  ]);
-
-  const StoredPersistedAgentMessageSchema = Schema.Union([
-    StoredAssistantAgentMessageSchema,
-    StoredUserAgentMessageSchema,
-    SystemSchema,
-    CompactionSummaryAgentMessageSchema,
-    images === "stored" ? StoredImageToolResultMessageSchema : StoredToolResultMessageSchema,
   ]);
 
   const messageEntryFields = {
@@ -365,29 +357,34 @@ function entrySchemas<P extends Schema.Codec<typeof CurrentProducerSchema.Type, 
     message: PersistedAgentMessageSchema,
   });
 
-  const StoredMessageEntrySchema = Schema.Struct({
+  const storedEntry = (storage: "inline" | "stored") => Schema.Struct({
     ...historicalMessageEntryFields,
-    message: StoredPersistedAgentMessageSchema,
+    message: Schema.Union([
+      StoredAssistantAgentMessageSchema,
+      storage === "stored" ? StoredUserAgentMessageSchema : UserAgentMessageSchema,
+      SystemSchema,
+      CompactionSummaryAgentMessageSchema,
+      storage === "stored" ? StoredImageToolResultMessageSchema : StoredToolResultMessageSchema,
+    ]),
   });
   /** The message with each user and toolResult image a reference, as a
    *  session command carries it across the project-state boundary. */
   const ImageReferenceAgentMessageSchema = Schema.Union([
     AssistantSchema,
-    Schema.Struct({ ...userMessageFields, content: StoredImageContentSchema }),
+    StoredUserAgentMessageSchema,
     SystemSchema,
     CompactionSummaryAgentMessageSchema,
     ImageReferenceToolResultMessageSchema,
   ]);
-  return { PersistedAgentMessageSchema, ImageReferenceAgentMessageSchema, MessageEntrySchema, RecoveredMessageEntrySchema, StoredMessageEntrySchema };
+  return { PersistedAgentMessageSchema, ImageReferenceAgentMessageSchema, MessageEntrySchema, RecoveredMessageEntrySchema, StoredMessageEntrySchema: storedEntry(images), storedEntry };
 }
 
 const current = entrySchemas(CurrentProducerSchema, AssistantAgentMessageSchema, Schema.Union([SystemAgentMessageSchema, ReferenceSystemAgentMessageSchema, ContentSubstitutionSystemAgentMessageSchema]));
 const v9 = entrySchemas(CurrentProducerSchema, StoredAssistantAgentMessageSchema, Schema.Union([ReferenceSystemAgentMessageSchema, ContentSubstitutionSystemAgentMessageSchema]), "stored");
-const v8 = entrySchemas(CurrentProducerSchema, StoredAssistantAgentMessageSchema, Schema.Union([ReferenceSystemAgentMessageSchema, ContentSubstitutionSystemAgentMessageSchema]));
-const v7 = entrySchemas(CurrentProducerSchema, StoredAssistantAgentMessageSchema, ReferenceSystemAgentMessageSchema);
-const v6 = entrySchemas(CurrentProducerSchema, StoredAssistantAgentMessageSchema, SystemAgentMessageSchema);
-const v5 = entrySchemas(ProducerV5Schema, StoredAssistantAgentMessageSchema, SystemAgentMessageSchema);
-const v3 = entrySchemas(ProducerV3Schema, StoredAssistantAgentMessageSchema, SystemAgentMessageSchema);
+const v7 = entrySchemas(CurrentProducerSchema, StoredAssistantAgentMessageSchema, ReferenceSystemAgentMessageSchema, "stored");
+const v6 = entrySchemas(CurrentProducerSchema, StoredAssistantAgentMessageSchema, SystemAgentMessageSchema, "stored");
+const v5 = entrySchemas(ProducerV5Schema, StoredAssistantAgentMessageSchema, SystemAgentMessageSchema, "stored");
+const v3 = entrySchemas(ProducerV3Schema, StoredAssistantAgentMessageSchema, SystemAgentMessageSchema, "stored");
 
 export const PersistedAgentMessageSchema = current.PersistedAgentMessageSchema;
 /** A current message whose user and toolResult images are references to
@@ -450,17 +447,21 @@ export const ConversationEntrySchema = Schema.Union([current.MessageEntrySchema,
  *  anything downstream sees it. */
 const StoredConversationEntrySchema = Schema.Union([current.StoredMessageEntrySchema, v9.StoredMessageEntrySchema, ...otherEntrySchemas]);
 
+/** Inline entries for the project-open pass only. Version 8 and correction
+ *  version 1 use the vocabulary of version 9 before image extraction.
+ *  Compatibility: last written by v0.1.7. */
+export function inlineEntrySchema(version: 3 | 5 | 6 | 7 | 8) {
+  const source = { 3: v3, 5: v5, 6: v6, 7: v7, 8: v9 }[version];
+  return Schema.Union([source.storedEntry("inline"), ...otherEntrySchemas]);
+}
+
 /** Version 9 stores each image of a user or toolResult message as a
  *  reference to its bytes in the session content tree, and refuses inline
  *  image bytes. */
 export const StoredConversationEntryV9Schema = Schema.Union([v9.StoredMessageEntrySchema, ...otherEntrySchemas]);
 
-/** Version 8 also stores content-substitution decisions. Versions 3 to 8
- *  store image bytes inline. No current writer stores an image in them;
- *  the fold reads them for the life of the conversation, because history
- *  stays viewable (PI-INTERACTION-022), so this replay-only shape has no
- *  removal date. */
-export const StoredConversationEntryV8Schema = Schema.Union([v8.StoredMessageEntrySchema, ...otherEntrySchemas]);
+/** Version 8 stores content-substitution decisions. */
+export const StoredConversationEntryV8Schema = Schema.Union([v9.StoredMessageEntrySchema, ...otherEntrySchemas]);
 
 /** Version 7 retains review evidence as one bounded manifest, never inline patches. */
 export const StoredConversationEntryV7Schema = Schema.Union([v7.StoredMessageEntrySchema, ...otherEntrySchemas]);
@@ -488,4 +489,4 @@ function hasHistoricalProvenance(entry: StoredConversationEntry): boolean {
 
 /** Versions 1 and 2 predate explicit human provenance, including retained input. */
 export const HistoricalConversationEntrySchema = ConversationEntryV3Schema.check(Schema.makeFilter(hasHistoricalProvenance));
-export const HistoricalStoredConversationEntrySchema = StoredConversationEntryV3Schema.check(Schema.makeFilter(hasHistoricalProvenance));
+export const HistoricalStoredConversationEntrySchema = Schema.Union([v3.storedEntry("inline"), ...otherEntrySchemas]).check(Schema.makeFilter(hasHistoricalProvenance));

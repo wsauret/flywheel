@@ -30,8 +30,8 @@ describe("tool execution projection - repeated terminal evidence", () => {
     const store = createSqliteEventStore(resolveEventStoreDbFile(directory("tool-dup-")))
     const sessionId = "tool-dup-interrupted-ok"
     input(sessionId, store)
-    appendFact(store, sessionId, { type: "tool.result.recorded", version: 1, actor: "flywheel", payload: { toolUseId: "tool-dup", outcome: "interrupted", contentPreview: "Interrupted: the session restarted before this tool call completed." } })
-    appendFact(store, sessionId, { type: "tool.result.recorded", version: 1, actor: "flywheel", payload: { toolUseId: "tool-dup", outcome: "ok", contentPreview: "3 matches" } })
+    appendFact(store, sessionId, { type: "tool.result.recorded", version: 3, actor: "flywheel", payload: { toolUseId: "tool-dup", outcome: "interrupted", contentPreview: "Interrupted: the session restarted before this tool call completed." } })
+    appendFact(store, sessionId, { type: "tool.result.recorded", version: 3, actor: "flywheel", payload: { toolUseId: "tool-dup", outcome: "ok", contentPreview: "3 matches" } })
 
     const state = await createToolExecutionProjection(asAsyncEventReadSurface(store), sessionId).replay()
     const results = store.read({ aggregateId: `session:${sessionId}`, types: ["tool.result.recorded"] })
@@ -50,8 +50,8 @@ describe("tool execution projection - repeated terminal evidence", () => {
     const store = createSqliteEventStore(resolveEventStoreDbFile(directory("tool-dup-")))
     const sessionId = "tool-dup-interrupted-error"
     input(sessionId, store)
-    appendFact(store, sessionId, { type: "tool.result.recorded", version: 1, actor: "flywheel", payload: { toolUseId: "tool-dup", outcome: "interrupted", contentPreview: "Interrupted: the session restarted before this tool call completed." } })
-    appendFact(store, sessionId, { type: "tool.result.recorded", version: 1, actor: "flywheel", payload: { toolUseId: "tool-dup", outcome: "error", contentPreview: "search failed" } })
+    appendFact(store, sessionId, { type: "tool.result.recorded", version: 3, actor: "flywheel", payload: { toolUseId: "tool-dup", outcome: "interrupted", contentPreview: "Interrupted: the session restarted before this tool call completed." } })
+    appendFact(store, sessionId, { type: "tool.result.recorded", version: 3, actor: "flywheel", payload: { toolUseId: "tool-dup", outcome: "error", contentPreview: "search failed" } })
 
     const state = await createToolExecutionProjection(asAsyncEventReadSurface(store), sessionId).replay()
     store.close()

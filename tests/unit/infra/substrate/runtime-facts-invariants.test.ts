@@ -62,12 +62,10 @@ describe("runtime definition authority", () => {
 
     expect(historical.map(({ type, version }) => `${type}@${version}`)).toEqual([
       "tool.input.completed@1",
-      "tool.result.recorded@1",
       "tool.execution_output.recorded@1",
       "model.usage.measured@3",
       "model.usage.measured@4",
       "model.usage.measured@5",
-      "budget.stream.completed@1",
     ])
     expect(nonRuntime.map(({ type }) => type)).toContain("session.duration.recorded")
     const currentRuntimeFacts = SESSION_RUNTIME_FACT_DEFINITIONS.filter((definition) =>
@@ -228,19 +226,19 @@ describe("mapToolResult invariant guards", () => {
   test("rejects persisted content on a top-level fact and oversized nested content", () => {
     expect(() => parseSessionRuntimeFact({
       type: "tool.result.recorded",
-      version: 1,
+      version: 3,
       actor: "flywheel",
       payload: { toolUseId: "top", outcome: "ok", content: "leaked" },
     })).toThrow()
     expect(() => parseSessionRuntimeFact({
       type: "tool.result.recorded",
-      version: 1,
+      version: 3,
       actor: "flywheel",
       payload: { toolUseId: "nested", outcome: "ok", parentToolUseId: "code-1", content: "x".repeat(50 * 1024 + 1) },
     })).toThrow()
     expect(parseSessionRuntimeFact({
       type: "tool.result.recorded",
-      version: 1,
+      version: 3,
       actor: "flywheel",
       payload: { toolUseId: "nested", outcome: "ok", parentToolUseId: "code-1", content: "fits" },
     }).type).toBe("tool.result.recorded")
@@ -335,15 +333,15 @@ describe("model.context.measured producer contract", () => {
   })
 })
 
-describe("v1 tool.result.recorded routed through parseProjectionFact", () => {
-  test("reports the stored fact coordinates and schema error for an empty v1 toolUseId", () => {
-    const v1Event: StoredFact = {
+describe("tool.result.recorded routed through parseProjectionFact", () => {
+  test("reports the stored fact coordinates and schema error for an empty toolUseId", () => {
+    const resultEvent: StoredFact = {
       id: "evt-1",
       position: 42,
       seq: 1,
       aggregateId: "session:s1",
       type: "tool.result.recorded",
-      version: 1,
+      version: 3,
       timestamp: 123,
       actor: "flywheel",
       sessionId: "s1",
@@ -351,7 +349,7 @@ describe("v1 tool.result.recorded routed through parseProjectionFact", () => {
     }
     let caught: unknown
     try {
-      parseProjectionFact(v1Event, parseSessionRuntimeFact)
+      parseProjectionFact(resultEvent, parseSessionRuntimeFact)
     } catch (err) {
       caught = err
     }

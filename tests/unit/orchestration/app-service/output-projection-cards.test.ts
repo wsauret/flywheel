@@ -32,7 +32,7 @@ describe("output projection of subagent cards and live ranges", () => {
         toolUseId: child.toolUseId, toolName: "subagent", input: { kind: "dispatch", persona: "explorer", description: "Read files" }, inputBytes: 2, inputSha256: "sha", inputPreview: "{}", executionMode: "foreground", traceKind: "tool", childHasOwnViewport: false,
       } })
       events.append({ aggregateId: "session:parent", sessionId: "parent", timestamp: 1, actor: "flywheel", type: "session.child.linked", version: 1, payload: { childSessionId: child.sessionId, lastUpdated: "2026-10-04T14:11:21.164Z" } })
-      events.append({ aggregateId: `session:${child.sessionId}`, sessionId: child.sessionId, timestamp: 1, actor: "flywheel", type: "child_run.created", version: 2, payload: {
+      events.append({ aggregateId: `session:${child.sessionId}`, sessionId: child.sessionId, timestamp: 1, actor: "flywheel", type: "child_run.created", version: 4, payload: {
         childSessionId: child.sessionId, childRunId: child.toolUseId, conversationId: child.conversationId, parentSessionId: "parent", parentConversationId: "conv-parent", parentToolCallId: child.toolUseId,
         persona: { name: "explorer", kind: "persona" }, capabilityGrant: { operation: "subagent", required: [], capabilities: [], moduleIds: [], requireWorkflowConfirmation: false, workflowsMode: "off", identity: child.toolUseId },
         admittedModuleIds: [], skillsRevision: 0, model: "test", tools: [], executionCwd: SCRATCH, budget: { maxTurns: 1, maxTokens: 1 }, parentDepth: 0, description: "Read files",

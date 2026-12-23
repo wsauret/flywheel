@@ -15,7 +15,6 @@ import { createLearningReviewExecution } from "../review/learning-review-runner.
 import { createSkillCorpusCleanupState } from "./skill-corpus-cleanup-state.js"
 import { createSkillCorpusCleanupRequests, requestValidSkillCorpusCleanupResponse, skillCorpusCleanupAdmission, SKILL_CORPUS_CLEANUP_CONTRACT } from "./skill-corpus-cleanup-classifier.js"
 import { classifySkillCorpusCleanupWork } from "./skill-corpus-cleanup-work.js"
-import { createReviewUsageAccounting } from "../review/learning-review.js"
 import { runSkillCorpusCleanup, type SkillCorpusCleanupResult, type SkillCorpusCleanupWorkResult } from "./skill-corpus-cleanup.js"
 import { createInstalledDefinitionRegistry } from "../../../app-service/definitions/definition-catalog.js"
 
@@ -42,7 +41,6 @@ export async function runSkillCorpusCleanupForProject(input: SkillCorpusCleanupP
     const writer = createSessionFactWriter({ sessionId: "skill-cleanup", writer: input.writer })
     const state = createSkillCorpusCleanupState({ reader, writer: input.writer, ownerId: crypto.randomUUID() })
     try {
-      const accounting = createReviewUsageAccounting(crypto.randomUUID(), () => {})
       return await runSkillCorpusCleanup({
         config: { projectRoot: directories.projectRoot, userDataRoot: directories.userDataRoot, registry: definitions.skills },
         state,
@@ -69,7 +67,6 @@ export async function runSkillCorpusCleanupForProject(input: SkillCorpusCleanupP
               ...directories,
               moduleSelection,
               captureProviderConnection: deps.captureProviderConnection,
-              onBudgetEvent: (event) => { accounting.observe(event) },
               auditBudget: 0,
             })
             const planned = await execution.plannedAttempt()
@@ -93,7 +90,7 @@ export async function runSkillCorpusCleanupForProject(input: SkillCorpusCleanupP
             }, signal)
           })
         },
-      }).finally(() => { accounting.finish() })
+      })
     } finally {
       writer.dispose()
     }

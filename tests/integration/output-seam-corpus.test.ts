@@ -214,7 +214,7 @@ describe("sanitized historical edit replay", () => {
       const resultFact: EventStoreAppend = {
         aggregateId: `session:${sessionId}`,
         type: "tool.result.recorded",
-        version: 1,
+        version: 3,
         timestamp: 1_700_000_000_000,
         actor: "flywheel",
         sessionId,

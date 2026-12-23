@@ -51,7 +51,7 @@ function appendStrictDecorationFixtures(store: ReturnType<typeof createSqliteEve
   const base = { aggregateId: `session:${DECORATION_SESSION_ID}`, sessionId: DECORATION_SESSION_ID, actor: "flywheel" as const }
   const events = [
     { ...base, timestamp: 1, type: "session.created", version: 5, payload: { kind: "workflow", command: "workflow", workflowDefinitionId: "workflow", label: "Request", name: "Request", lastUpdated: DECORATION_WORKER_TIME, executionCwd, lifecycleState: "inactive" } },
-    { ...base, timestamp: 2, type: "tool.result.recorded", version: 1, payload: { toolUseId: "tool", outcome: "ok", details: { diff: "-a\n+b", filetype: "text" } } },
+    { ...base, timestamp: 2, type: "tool.result.recorded", version: 3, payload: { toolUseId: "tool", outcome: "ok", details: { diff: "-a\n+b", filetype: "text" } } },
     { ...base, timestamp: 3, type: "tool.execution_output.recorded", version: 1, payload: { toolUseId: "tool", output: "output" } },
     { ...base, timestamp: 3, type: "tool.result.recorded", version: 3, payload: { toolUseId: "current", outcome: "ok" } },
     { ...base, timestamp: 3, type: "tool.execution_output.recorded", version: 3, payload: { toolUseId: "current", output: "current output" } },
@@ -61,7 +61,7 @@ function appendStrictDecorationFixtures(store: ReturnType<typeof createSqliteEve
     { ...base, timestamp: 7, type: "child_run.created", version: 1, payload: { childRunId: "interrupted", kind: "subagent", toolUseId: "dispatch-interrupted", agentType: "explorer", description: "find", model: "test", maxTurns: 1, tools: [] } },
     { ...base, timestamp: 8, type: "subagent.interrupted", version: 1, payload: { childRunId: "interrupted", reason: "runtime_restarted", recoveryId: "recovery" } },
     { ...base, timestamp: 12, type: "session.child.linked", version: 1, payload: { childSessionId: "durable-v3", lastUpdated: DECORATION_WORKER_TIME } },
-    { ...base, aggregateId: "session:durable-v3", sessionId: "durable-v3", timestamp: 13, type: "child_run.created", version: 2, payload: {
+    { ...base, aggregateId: "session:durable-v3", sessionId: "durable-v3", timestamp: 13, type: "child_run.created", version: 4, payload: {
       childSessionId: "durable-v3", childRunId: "durable-v3", conversationId: "conversation-v3",
       parentSessionId: DECORATION_SESSION_ID, parentConversationId: "workflow-conversation", parentToolCallId: "dispatch-v3",
       persona: { name: "explorer", kind: "persona" }, capabilityGrant: {
@@ -71,13 +71,13 @@ function appendStrictDecorationFixtures(store: ReturnType<typeof createSqliteEve
       admittedModuleIds: [], skillsRevision: 0, model: "test", tools: [], executionCwd,
       budget: { maxTurns: 1, maxTokens: 1 }, parentDepth: 0, description: "find",
     } },
-    { ...base, aggregateId: "session:durable-v3", sessionId: "durable-v3", timestamp: 14, type: "subagent.resumed", version: 1, payload: { childRunId: "durable-v3", authorizationId: "resume-v3", continuation: 1 } },
+    { ...base, aggregateId: "session:durable-v3", sessionId: "durable-v3", timestamp: 14, type: "subagent.resumed", version: 2, payload: { childRunId: "durable-v3", authorizationId: "resume-v3", continuation: 1 } },
     { ...base, aggregateId: "session:durable-v3", sessionId: "durable-v3", timestamp: 15, type: "subagent.completed", version: 3, payload: {
       childRunId: "durable-v3", status: "completed", isError: false, durationMs: 1,
       result: "done", resultBytes: 4, resultSha256: "sha-v3", resultPreview: "done",
     } },
     { ...base, timestamp: 16, type: "session.child.linked", version: 1, payload: { childSessionId: "durable-v4", lastUpdated: DECORATION_WORKER_TIME } },
-    { ...base, aggregateId: "session:durable-v4", sessionId: "durable-v4", timestamp: 17, type: "child_run.created", version: 2, payload: {
+    { ...base, aggregateId: "session:durable-v4", sessionId: "durable-v4", timestamp: 17, type: "child_run.created", version: 4, payload: {
       childSessionId: "durable-v4", childRunId: "durable-v4", conversationId: "conversation-v4",
       parentSessionId: DECORATION_SESSION_ID, parentConversationId: "workflow-conversation", parentToolCallId: "dispatch-v4",
       persona: { name: "explorer", kind: "persona" }, capabilityGrant: {
@@ -93,7 +93,7 @@ function appendStrictDecorationFixtures(store: ReturnType<typeof createSqliteEve
       result: "done", resultBytes: 4, resultSha256: "sha-v4", resultPreview: "done",
     } },
     { ...base, timestamp: 18, type: "session.child.linked", version: 1, payload: { childSessionId: "durable-v5", lastUpdated: DECORATION_WORKER_TIME } },
-    { ...base, aggregateId: "session:durable-v5", sessionId: "durable-v5", timestamp: 18, type: "child_run.created", version: 2, payload: {
+    { ...base, aggregateId: "session:durable-v5", sessionId: "durable-v5", timestamp: 18, type: "child_run.created", version: 4, payload: {
       childSessionId: "durable-v5", childRunId: "durable-v5", conversationId: "conversation-v5",
       parentSessionId: DECORATION_SESSION_ID, parentConversationId: "workflow-conversation", parentToolCallId: "dispatch-v5",
       persona: { name: "explorer", kind: "persona" }, capabilityGrant: {
@@ -104,12 +104,12 @@ function appendStrictDecorationFixtures(store: ReturnType<typeof createSqliteEve
       budget: { maxTurns: 1, maxTokens: 1 }, parentDepth: 0, description: "find",
     } },
     // Version 5 added `stopped` for a run a person ended with Stop.
-    { ...base, aggregateId: "session:durable-v5", sessionId: "durable-v5", timestamp: 18, type: "subagent.completed", version: 5, payload: {
+    { ...base, aggregateId: "session:durable-v5", sessionId: "durable-v5", timestamp: 18, type: "subagent.completed", version: 6, payload: { publications: [],
       childRunId: "durable-v5", status: "stopped", isError: true, durationMs: 1,
       result: "stopped", resultBytes: 7, resultSha256: "sha-v5", resultPreview: "stopped",
     } },
     { ...base, timestamp: 18, type: "session.child.linked", version: 1, payload: { childSessionId: "durable-v6", lastUpdated: DECORATION_WORKER_TIME } },
-    { ...base, aggregateId: "session:durable-v6", sessionId: "durable-v6", timestamp: 18, type: "child_run.created", version: 2, payload: {
+    { ...base, aggregateId: "session:durable-v6", sessionId: "durable-v6", timestamp: 18, type: "child_run.created", version: 4, payload: {
       childSessionId: "durable-v6", childRunId: "durable-v6", conversationId: "conversation-v6",
       parentSessionId: DECORATION_SESSION_ID, parentConversationId: "workflow-conversation", parentToolCallId: "dispatch-v6",
       persona: { name: "ship", kind: "persona" }, capabilityGrant: {
@@ -125,7 +125,7 @@ function appendStrictDecorationFixtures(store: ReturnType<typeof createSqliteEve
       publications: [{ repository: ".", verified: true, commit: "a".repeat(40), tip: "b".repeat(40) }],
     } },
     { ...base, timestamp: 19, type: "session.child.linked", version: 1, payload: { childSessionId: "durable-paused", lastUpdated: DECORATION_WORKER_TIME } },
-    { ...base, aggregateId: "session:durable-paused", sessionId: "durable-paused", timestamp: 20, type: "child_run.created", version: 3, payload: {
+    { ...base, aggregateId: "session:durable-paused", sessionId: "durable-paused", timestamp: 20, type: "child_run.created", version: 4, payload: {
       childSessionId: "durable-paused", childRunId: "durable-paused", conversationId: "conversation-paused",
       parentSessionId: DECORATION_SESSION_ID, parentConversationId: "workflow-conversation", parentToolCallId: "dispatch-paused",
       persona: { name: "explorer", kind: "persona" }, capabilityGrant: {
@@ -164,7 +164,7 @@ function appendStrictDecorationFixtures(store: ReturnType<typeof createSqliteEve
       admittedModuleIds: [], skillsRevision: 0, tools: [], executionCwd,
       budget: { maxTurns: 1, maxTokens: 1 }, parentDepth: 0, description: "find",
     } },
-    { ...base, aggregateId: "session:durable-canceled", sessionId: "durable-canceled", timestamp: 21, type: "subagent.completed", version: 5, payload: { childRunId: "durable-canceled", status: "failed", isError: true, durationMs: 1, result: "failed", resultBytes: 6, resultSha256: "sha", resultPreview: "failed" } },
+    { ...base, aggregateId: "session:durable-canceled", sessionId: "durable-canceled", timestamp: 21, type: "subagent.completed", version: 6, payload: { publications: [], childRunId: "durable-canceled", status: "failed", isError: true, durationMs: 1, result: "failed", resultBytes: 6, resultSha256: "sha", resultPreview: "failed" } },
     { ...base, aggregateId: "session:durable-canceled", sessionId: "durable-canceled", timestamp: 21, type: "subagent.canceled", version: 1, payload: { childRunId: "durable-canceled", by: "agent" } },
   ] satisfies EventStoreAppend[]
   store.appendBatch(events)
@@ -402,7 +402,7 @@ describe("live/derived output equivalence", () => {
       const writer = createSessionFactWriter({ sessionId, writer: asAsyncEventWriter(store) })
       await writer.record({
         type: "tool.result.recorded",
-        version: 1,
+        version: 3,
         actor: "flywheel",
         payload: {
           toolUseId: "search-1",

@@ -36,7 +36,7 @@ function connection(answer: () => Snapshot | Promise<Snapshot>): RuntimeConnecti
     snapshot: async () => {
       reads += 1
       return {
-        activeRuntimeCount: 0, errors: [], projectRoot: "/tmp/project", runtimeVersion: "test", runtimeBuildId: null, chatDefault: { kind: "none" },
+        activeRuntimeCount: 0, errors: [], projectRoot: "/tmp/project", projectShell: "Bash", runtimeVersion: "test", runtimeBuildId: null, chatDefault: { kind: "none" },
         executor: { kind: "serving" }, service: { kind: "serving" }, ...await answer(),
       }
     },

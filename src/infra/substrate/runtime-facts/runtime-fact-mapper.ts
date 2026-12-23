@@ -12,7 +12,6 @@ import {
 import { MutationEvidenceResultDetailsSchema, MAX_NESTED_RESULT_CONTENT_BYTES } from "./runtime-mutation-evidence.js"
 import {
   AssistantEventDataSchema,
-  BudgetStreamCompletedDataSchema,
   CompactionCompletedDataSchema,
   CompactionProgressedDataSchema,
   CompactionStartedDataSchema,
@@ -36,7 +35,6 @@ import {
   UsageMeasuredEventDataSchema,
   UserEventDataSchema,
   type AgentErrorEventData,
-  type BudgetStreamCompletedEventData,
   type ContextUpdateEventData,
   type RateLimitEventData,
   type RuntimeDataFactEventData,
@@ -306,33 +304,6 @@ function mapUsageMeasured(event: MapperEvent<"model.usage.measured", UsageMeasur
   }]
 }
 
-function mapBudgetStreamCompleted(event: MapperEvent<"budget.stream.completed", BudgetStreamCompletedEventData>): SessionRuntimeFact[] {
-  if (event.data.budget_stream_id) {
-    return [{
-      type: "budget.stream.completed",
-      version: 2,
-      actor: "flywheel",
-      payload: { budgetStreamId: event.data.budget_stream_id },
-    }]
-  }
-  const parentToolUseId = event.data.parent_tool_use_id
-  if (!parentToolUseId) {
-    throw new InvariantViolation({
-      kind: "schema-mismatch",
-      eventType: "budget.stream.completed",
-      eventPosition: -1,
-      aggregateId: "",
-      detail: "budget.stream.completed missing stream identity",
-    })
-  }
-  return [{
-    type: "budget.stream.completed",
-    version: 1,
-    actor: "flywheel",
-    payload: { parentToolUseId },
-  }]
-}
-
 function jsonPolicy(value: DurableToolInput): ContentEvidence {
   return contentEvidence(JSON.stringify(value) ?? "null")
 }
@@ -407,7 +378,6 @@ export const RUNTIME_EVENT_DEFINITIONS = [
   defineRuntimeEvent({ type: "model.turn.completed", actor: "provider", data: ResultEventDataSchema, durable: mapTurnResult }),
   defineRuntimeEvent({ type: "model.context.measured", actor: "provider", data: ContextUpdateEventDataSchema, durable: mapContextUpdate }),
   defineRuntimeEvent({ type: "model.usage.measured", actor: "provider", data: UsageMeasuredEventDataSchema, durable: mapUsageMeasured }),
-  defineRuntimeEvent({ type: "budget.stream.completed", actor: "flywheel", data: BudgetStreamCompletedDataSchema, durable: mapBudgetStreamCompleted }),
   defineRuntimeEvent({ type: "agent.rate_limit.observed", actor: "provider", data: RateLimitEventDataSchema, durable: mapRateLimit }),
   defineRuntimeEvent({ type: "model.content.delta", actor: "agent", data: ContentBlockDeltaDataSchema }),
   defineRuntimeEvent({ type: "model.text.completed", actor: "agent", data: TextCompleteDataSchema }),

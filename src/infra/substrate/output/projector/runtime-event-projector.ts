@@ -42,7 +42,6 @@ export class RuntimeEventProjector {
       "model.turn.completed": (event, now) => { if (!this.parentToolUseId(event)) this.assistantDraft.endResponse(now); },
       "model.context.measured": null,
       "model.usage.measured": null,
-      "budget.stream.completed": null,
       // Presentation family "provider.rate_limit_warning": transcript channel.
       "agent.rate_limit.observed": (event, now) => this.projector.apply({ type: "push-system-message", message: formatRateLimitWarning(event.data), level: "info", timestamp: now }),
       "model.content.delta": (event, now) => { if (!this.parentToolUseId(event)) this.handleContentBlockDelta(event.data.delta, extractStringField(event.data, "block_key"), now); },

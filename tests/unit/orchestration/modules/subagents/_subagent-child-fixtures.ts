@@ -302,7 +302,7 @@ function createHarness(projectRoot: string, createRunner: (options: AgentOptions
           await recordCall("process", { action: "resume", process_id: childSessionId, ...(turnBudget === undefined ? {} : { max_llm_calls: turnBudget }) }, context)
           const result = await dispatch.resume(childSessionId, context, turnBudget)
           const facts = createSessionFactWriter({ sessionId: parentSessionId, writer })
-          await facts.record({ type: "tool.result.recorded", version: 1, actor: "flywheel", payload: { toolUseId: context.toolUseId, outcome: result.outcome === "ok" ? "ok" : "error", contentPreview: result.content } })
+          await facts.record({ type: "tool.result.recorded", version: 3, actor: "flywheel", payload: { toolUseId: context.toolUseId, outcome: result.outcome === "ok" ? "ok" : "error", contentPreview: result.content } })
           facts.dispose()
           return result
         },

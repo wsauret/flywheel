@@ -255,7 +255,7 @@ describe("tool content sidecar", () => {
     return {
       aggregateId: `session:${sessionId}`,
       type: "tool.result.recorded",
-      version: 1,
+      version: 3,
       timestamp: Date.now(),
       actor: "flywheel",
       sessionId,

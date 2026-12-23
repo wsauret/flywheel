@@ -210,7 +210,7 @@ describe("commit window", () => {
     store.append({ ...appendOf("session:s", "tool.result.recorded", {
       toolUseId: "old", outcome: "ok",
       details: { mutation: { version: 1, files: [{ path: "a", change: "modified", unifiedDiff: "-old\n+new\n" }], omissions: [] } },
-    }), actor: "flywheel" })
+    }), version: 2, actor: "flywheel" })
     requests()
     // The read starts before the substitute arrives, so it pays for a capture.
     await expect(client.readPage({ aggregateId: "session:s" }, undefined, after)).rejects.toThrow("disk full")

@@ -10,7 +10,6 @@ import { WORKSPACE_STATE_EPOCH } from "../../src/orchestration/workspace-state/w
 export const SESSION_SUMMARY_FIXTURE_FACT_TYPES = [
   "budget.process.started",
   "budget.invocation.recorded",
-  "budget.stream.completed",
   "model.context.measured",
   "model.usage.measured",
   "model.turn.completed",
@@ -309,26 +308,24 @@ function* generateLargeSessionSummaryHistory(): Generator<StoredFact> {
 }
 
 function summaryFillerFact(position: number, sessionId: string): StoredFact {
-  switch (position % 7) {
+  switch (position % 6) {
     case 0:
       return sessionSummaryFact(position, sessionId, "budget.process.started", 1, {})
     case 1:
       return sessionSummaryFact(position, sessionId, "budget.invocation.recorded", 1, { count: 1 })
     case 2:
-      return sessionSummaryFact(position, sessionId, "budget.stream.completed", 2, { budgetStreamId: `fixture-stream-${sessionId}` })
-    case 3:
       return sessionSummaryFact(position, sessionId, "model.context.measured", 1, {
         promptTokens: position % 1_000,
         contextWindow: 1_000,
       })
-    case 4:
+    case 3:
       return sessionSummaryFact(position, sessionId, "model.turn.completed", 1, {
         isError: false,
         totalCostUsd: 0,
         billedCostUsd: 0,
         usage: { input_tokens: 0, output_tokens: 0 },
       })
-    case 5:
+    case 4:
       return sessionSummaryFact(position, sessionId, "session.duration.recorded", 1, {
         accumulatedActiveMs: position % 100_000,
       })

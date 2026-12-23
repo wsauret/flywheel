@@ -28,10 +28,7 @@ export function createLearningReviewSpawner(input: ChatModuleHostInput): (spec: 
     const treeContext = await deps.treeWriter.buildContext({ allowAssistantTail: true })
     const replay = await reviewReplay(route, treeContext.messages)
     const instruction = await reviewForkInstruction(spec.instruction, spec.capabilities, deps.infra.projectionReader)
-    const usageAccounting = createReviewUsageAccounting(spec.reviewRunId, (event) => {
-      if (event.type === "model.usage.measured") emit("model.usage.measured", { sessionId, data: event.data })
-      else emit("budget.stream.completed", { sessionId, data: event.data })
-    })
+    const usageAccounting = createReviewUsageAccounting(spec.reviewRunId, (event) => { emit("model.usage.measured", { sessionId, data: event.data }) })
     const reviewExecution = createLearningReviewExecution({
       resolveRoles: deps.resolveRoles,
       projectRoot,
@@ -95,7 +92,7 @@ export function createLearningReviewSpawner(input: ChatModuleHostInput): (spec: 
       resilience: { signal: background.signal },
     })
     return {
-      done: done.finally(usageAccounting.finish),
+      done,
       model: route.role.model,
       usage: usageAccounting.usage,
       // Live delivery between tool batches of a logical turn in progress. A

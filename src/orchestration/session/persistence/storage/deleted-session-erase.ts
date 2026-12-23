@@ -36,7 +36,7 @@ export function sessionDeletionFactTypes(): readonly string[] {
 
 /** What the store on `db` lets an erase take, read within one transaction or
  *  on a connection that sees no change between its reads. */
-function erasableSessions(db: Database) {
+export function erasableSessions(db: Database) {
   const reader = createSqliteEventReadSurface(db)
   const deletionTypes = sessionDeletionFactTypes()
   const kept = JSON.stringify(factTypesOutlivingSession())
@@ -83,6 +83,7 @@ function erasableSessions(db: Database) {
   ).get({ $kept: kept })
 
   return {
+    isDeleted,
     settled,
     /** Whether `id` still holds a row that an erase takes. */
     holdsRows: (id: string): boolean => db.query<{ found: number }, { $id: string; $kept: string }>(

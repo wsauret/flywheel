@@ -207,7 +207,7 @@ export async function recordTerminalResult(store: LocalSqliteEventStore, parentS
   const factWriter = createSessionFactWriter({ sessionId: parentSessionId, writer: asAsyncEventWriter(store) })
   await factWriter.record({
     type: "tool.result.recorded",
-    version: 1,
+    version: 3,
     actor: "flywheel",
     payload: {
       toolUseId,

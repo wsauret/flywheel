@@ -1,3 +1,4 @@
+import { sessionHistoryMigrations } from "../../../../src/orchestration/workspace-state/migrations/session-history.js"
 import { afterEach, describe, expect, test } from "bun:test"
 import { Database } from "bun:sqlite"
 import { join } from "node:path"
@@ -33,11 +34,11 @@ function image(seed: number, bytes = 900_000) {
 const toolUse = (id: string) => ({ kind: "assistant" as const, content: [{ type: "tool_use" as const, id, name: "read", input: {} }] })
 const toolResult = (id: string, images: readonly ReturnType<typeof image>[]) => ({ kind: "toolResult" as const, toolUseId: id, content: [{ type: "text" as const, text: "images" }, ...images] })
 
-function entriesFact(conversationId: string, version: number, images: readonly ReturnType<typeof image>[]) {
-  return parseConversationTreeFact({ type: "chat.entries.appended", version, actor: "flywheel", payload: { conversationId, entries: [
-    { kind: "message", id: "u", parentId: null, timestamp: "2026-12-01T00:00:00.000Z", message: toolUse("tu") },
-    { kind: "message", id: "r", parentId: "u", timestamp: "2026-12-01T00:00:01.000Z", message: toolResult("tu", images) },
-  ] } })
+function entriesFact(conversationId: string, version: 8, images: readonly ReturnType<typeof image>[]) {
+  return { type: "chat.entries.appended" as const, version, actor: "flywheel" as const, payload: { conversationId, entries: [
+    { kind: "message" as const, id: "u", parentId: null, timestamp: "2026-12-01T00:00:00.000Z", message: toolUse("tu") },
+    { kind: "message" as const, id: "r", parentId: "u", timestamp: "2026-12-01T00:00:01.000Z", message: toolResult("tu", images) },
+  ] } }
 }
 
 async function appendEntries(store: LocalSqliteEventStore, conversationId: string, toolUseId: string, images: readonly ReturnType<typeof image>[]) {
@@ -84,7 +85,18 @@ describe("conversation images in the session content tree", () => {
     expect(counts(path).fact?.version).toBeLessThan(9)
   })
 
-  test("version 9 requires staged images, then folds to the same entries and image ids as inline version 8", async () => {
+  test("an inline batch must use the producer vocabulary of its recorded version", () => {
+    const { store, path } = openStore()
+    const entry = { kind: "message", id: "u", parentId: null, timestamp: "2026-12-01T00:00:00.000Z",
+      message: { kind: "user", producer: { kind: "launch", sessionId: "parent", toolUseId: "tool", name: "child" }, content: [image(1, 400)] } }
+    const row = store.append({ aggregateId: "conversation:c", sessionId: SESSION, timestamp: 1, actor: "flywheel",
+      type: "chat.entries.appended", version: 3, payload: { conversationId: "c", entries: [entry] } })
+    for (const pass of sessionHistoryMigrations) pass.run({ dbFile: path })
+    expect(store.read({ sessionId: SESSION })).toEqual([row])
+    expect(counts(path).rows).toBe(0)
+  })
+
+  test("version 9 requires staged images, then folds to the same entries and image ids as a converted inline batch", async () => {
     const { store, path } = openStore()
     const images = [image(1, 4000), image(2, 4000)]
     const created = (conversationId: string) => ({ aggregateId: `conversation:${conversationId}`, type: "chat.tree.created", version: 1, actor: "flywheel", sessionId: SESSION, timestamp: 1, payload: { conversationId, createdAt: "2026-12-01T00:00:00.000Z" } })
@@ -98,6 +110,7 @@ describe("conversation images in the session content tree", () => {
     expect(counts(path)).toEqual({ fact: null, rows: 0 })
     store.appendBatch([created("c-stored"), { ...append, sessionContentNodes: stored.sessionContentNodes }])
     store.appendBatch([created("c-inline"), { ...inline, aggregateId: "conversation:c-inline", sessionId: SESSION, timestamp: 2 }])
+    for (const pass of sessionHistoryMigrations) pass.run({ dbFile: path })
     const fromInline = await foldedImages(store, "c-inline")
     const fromStored = await foldedImages(store, "c-stored")
     expect(fromInline).toEqual(images)
@@ -129,7 +142,7 @@ describe("conversation images in the session content tree", () => {
     const { store } = openStore()
     const reference = planStoredAttachment({ marker: "m", mediaType: "image/png", data: "AAAA" }).stored.content
     const fact = parseConversationTreeFact({ type: "chat.entries.appended", version: 8, actor: "flywheel", payload: { conversationId: "c-1", entries: [
-      { kind: "message", id: "u", parentId: null, timestamp: "2026-12-01T00:00:00.000Z", message: { kind: "assistant", content: [{ type: "tool_use", id: "tu", name: "read", input: { content: reference, image: { type: "image_reference", mediaType: "image/png", content: reference } } }] } },
+      { kind: "message" as const, id: "u", parentId: null, timestamp: "2026-12-01T00:00:00.000Z", message: { kind: "assistant", content: [{ type: "tool_use", id: "tu", name: "read", input: { content: reference, image: { type: "image_reference", mediaType: "image/png", content: reference } } }] } },
     ] } })
     expect(sessionContentReferencesIn(fact.payload)).toEqual([])
     store.appendBatch([

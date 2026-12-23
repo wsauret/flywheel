@@ -173,7 +173,7 @@ A migration rewrites history only after it parses and validates it, and it isola
 
 ## ARCH-SUBSTRATE-047: A stored fact shape changes in place only by adoption or a representation-only pass
 
-Inside a readable state generation, a stored fact shape changes in place only by semantic adoption or by a representation-only pass. Neither form permits reader fallbacks, ad hoc repair during replay, or a semantic rewrite without recorded evidence. A representation-only pass moves between two valid current shapes, appends nothing, and leaves an unconverted store fully readable.
+Inside a readable state generation, a stored fact shape changes in place only by semantic adoption or by a representation-only pass. Neither form permits reader fallbacks, ad hoc repair during replay, or a semantic rewrite without recorded evidence. A representation-only pass preserves meaning and records each rewritten page with its evidence. It leaves unreadable rows untouched. Readers need only the current format after the project opens.
 
 ## ARCH-SUBSTRATE-028: An open with nothing new runs no migration pass
 

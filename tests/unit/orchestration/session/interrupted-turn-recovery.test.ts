@@ -56,7 +56,7 @@ function recordSessionFact(type: string, payload: { readonly [key: string]: unkn
     aggregateId: `session:${ctx.sessionId}`,
     sessionId: ctx.sessionId,
     type,
-    version: 1,
+    version: type === "tool.result.recorded" ? 3 : 1,
     timestamp: Date.now(),
     actor: "flywheel",
     payload,

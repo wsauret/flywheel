@@ -67,7 +67,7 @@ export function buildSubagentCompleted(input: SubagentCompletionInput): Subagent
   const result = contentEvidence(input.content)
   return parseSubagentRunFact({
     type: "subagent.completed",
-    version: input.publications ? 6 : 5,
+    version: 6,
     actor: "flywheel",
     payload: {
       childRunId: input.childRunId,
@@ -84,7 +84,7 @@ export function buildSubagentCompleted(input: SubagentCompletionInput): Subagent
       ...(input.totalCostUsd !== undefined ? { totalCostUsd: input.totalCostUsd } : {}),
       ...(input.toolUses !== undefined ? { toolUses: input.toolUses } : {}),
       result: input.content,
-      ...(input.publications ? { publications: input.publications } : {}),
+      publications: input.publications ?? [],
       resultBytes: result.bytes,
       resultSha256: result.sha256,
       resultPreview: result.preview,

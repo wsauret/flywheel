@@ -16,7 +16,7 @@ import {
 import type { ToolOutcome } from "../runtime-facts/tool-outcome.js"
 
 // The reference-capable stored versions (tool output dedup). Hydration is
-// their only reader: it lowers versions 2 and 4 to inline versions 1 and 3,
+// their only reader: it restores the inline form of each type,
 // so projections never receive ordinary tool-text references.
 const STORED_REFERENCE_VERSIONS = TOOL_CONTENT_REFERENCE_FACT_DEFINITIONS.map((definition) => ({
   type: definition.type,
@@ -46,8 +46,8 @@ export function storedToolContentReferences(fact: StoredFact): ToolContentRefere
   return stored === undefined ? [] : referenceSites(fact, stored.type).map(({ text }) => text)
 }
 
-/** Lower one stored fact to its inline shape. A version-2 or version-4 tool
- *  result/output row comes back as a version-1 or version-3 copy whose
+/** Lower one stored fact to its inline shape. A reference-capable tool
+ *  result/output row comes back as an inline copy whose
  *  references at its `TOOL_TEXT_SITES` are resolved to exact, sha256-verified
  *  text; every other fact returns unchanged (so the map is idempotent). Failed
  *  resolution and a malformed stored payload both throw the canonical
@@ -83,7 +83,7 @@ function lowerToolContentFact(fact: StoredFact, text: (reference: ToolContentRef
   if (stored === undefined) return fact
   decodeStoredPayload(fact, stored.decode)
   const inlined = referenceSites(fact, stored.type).map((site) => [site.field, site.replace(text(site.text))])
-  return { ...fact, version: fact.version === 4 ? 3 : 1, payload: { ...fact.payload, ...Object.fromEntries(inlined) } }
+  return { ...fact, version: fact.type === "tool.execution_output.recorded" && fact.version === 2 ? 1 : 3, payload: { ...fact.payload, ...Object.fromEntries(inlined) } }
 }
 
 function resolveReference(fact: StoredFact, toolContent: ContentResolver, reference: ToolContentReference): string {

@@ -448,7 +448,7 @@ describe("subagent Stop", () => {
     await childWriter.record({ type: "subagent.interrupted", version: 1, actor: "flywheel", payload: { childRunId: child.childRunId, reason: "runtime_restarted", recoveryId: "recovery" } })
     childWriter.dispose()
     const parentWriter = createSessionFactWriter({ sessionId: child.parentSessionId, writer: child.writer })
-    await parentWriter.record({ type: "tool.result.recorded", version: 1, actor: "flywheel", payload: { toolUseId: child.toolUseId, outcome: "interrupted", contentPreview: "Interrupted: the session restarted before this tool call completed." } })
+    await parentWriter.record({ type: "tool.result.recorded", version: 3, actor: "flywheel", payload: { toolUseId: child.toolUseId, outcome: "interrupted", contentPreview: "Interrupted: the session restarted before this tool call completed." } })
     parentWriter.dispose()
     await child.manager.updateLifecycleState(child.childSessionId, "inactive")
 

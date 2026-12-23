@@ -173,7 +173,7 @@ describe("subagent-run projection invariants", () => {
     const sessionId = "child-session"
     appendFact(store, sessionId, {
       type: "child_run.created",
-      version: 2,
+      version: 4,
       actor: "flywheel",
       payload: {
         childSessionId: sessionId,

@@ -24,7 +24,7 @@ describe("SessionTranscriptProjection nested Code rows", () => {
       append({ type: "tool.input.completed", version: 1, actor: "agent", payload: {
         toolUseId: id, parentToolUseId: "P", toolName: "bash", input: { command: `echo ${id}` }, inputBytes: 2, inputSha256: "sha", inputPreview: "{}", executionMode: "foreground", traceKind: "tool", childHasOwnViewport: false,
       } })
-      append({ type: "tool.result.recorded", version: 1, actor: "flywheel", payload: { toolUseId: id, outcome: "ok", contentPreview: id } })
+      append({ type: "tool.result.recorded", version: 3, actor: "flywheel", payload: { toolUseId: id, outcome: "ok", contentPreview: id } })
     }
     const code = { type: "tool_use" as const, id: "P", name: "code", input: { code: "return 1" } }
     await tree.appendMessage({ kind: "assistant", content: [code] })
@@ -74,7 +74,7 @@ describe("SessionTranscriptProjection nested Code rows", () => {
       append({ type: "tool.input.completed", version: 1, actor: "agent", payload: {
         toolUseId: id, parentToolUseId: "P", toolName, input, inputBytes: 2, inputSha256: "sha", inputPreview: "{}", executionMode: "foreground", traceKind: "tool", childHasOwnViewport: false,
       } })
-      append({ type: "tool.result.recorded", version: 1, actor: "flywheel", payload: { toolUseId: id, outcome: "error", contentPreview } })
+      append({ type: "tool.result.recorded", version: 3, actor: "flywheel", payload: { toolUseId: id, outcome: "error", contentPreview } })
     }
     await tree.appendMessage({ kind: "assistant", content: [{ type: "tool_use", id: "P", name: "code", input: { code: "return 1" } }] })
     await tree.appendMessage({ kind: "toolResult", toolUseId: "P", content: [{ type: "text", text: "1" }] })

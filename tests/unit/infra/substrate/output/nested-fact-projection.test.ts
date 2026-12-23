@@ -7,7 +7,7 @@ function stored(type: string, actor: string, payload: StoredFact["payload"], tim
   return {
     aggregateId: "session:s1",
     type,
-    version: 1,
+    version: type === "tool.result.recorded" ? 3 : 1,
     timestamp,
     actor,
     sessionId: "s1",

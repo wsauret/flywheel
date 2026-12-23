@@ -71,38 +71,31 @@ export function createChatMemoryCuration(input: ChatModuleHostInput): ChatMemory
     // Curation is new optional work, so it admits for itself.
     const admission = await deps.capabilityAccess?.admit({ operation: "memory curation", required: moduleRequirementsForContribution("tools", "memory") })
     if (admission && !admission.ok) return { kind: "unavailable", reason: admission.reason }
-    const usageAccounting = createReviewUsageAccounting(`memory-curation-${randomUUID()}`, (event) => {
-      if (event.type === "model.usage.measured") emit("model.usage.measured", { sessionId, data: event.data })
-      else emit("budget.stream.completed", { sessionId, data: event.data })
+    const usageAccounting = createReviewUsageAccounting(`memory-curation-${randomUUID()}`, (event) => { emit("model.usage.measured", { sessionId, data: event.data }) })
+    const execution = createLearningReviewExecution({
+      roleId: MEMORY_CURATION_ROLE_ID,
+      resolveRoles: deps.resolveRoles,
+      projectRoot,
+      userDataRoot,
+      accountHome,
+      executionCwd: deps.executionCwd,
+      moduleSelection: deps.moduleSelection(),
+      signal: background.signal,
+      onBudgetEvent: usageAccounting.observe,
+      captureProviderConnection: deps.captureProviderConnection,
+      treeRootSessionId: sessionId,
     })
-    try {
-      const execution = createLearningReviewExecution({
-        roleId: MEMORY_CURATION_ROLE_ID,
-        resolveRoles: deps.resolveRoles,
-        projectRoot,
-        userDataRoot,
-        accountHome,
-        executionCwd: deps.executionCwd,
-        moduleSelection: deps.moduleSelection(),
-        signal: background.signal,
-        onBudgetEvent: usageAccounting.observe,
-        captureProviderConnection: deps.captureProviderConnection,
-        treeRootSessionId: sessionId,
-      })
-      const request = executionCurationRequest(execution)
-      const outcome = await curateMemory({
-        input: prepared,
-        request,
-        record: async (fact) => { await deps.infra.sessionEventWriter.record(fact) },
-        sessionId,
-        trigger,
-        signal: background.signal,
-      })
-      if (trigger.kind === "automatic" && outcome.kind === "recorded") await maintain(outcome.proposal, request)
-      return outcome
-    } finally {
-      usageAccounting.finish()
-    }
+    const request = executionCurationRequest(execution)
+    const outcome = await curateMemory({
+      input: prepared,
+      request,
+      record: async (fact) => { await deps.infra.sessionEventWriter.record(fact) },
+      sessionId,
+      trigger,
+      signal: background.signal,
+    })
+    if (trigger.kind === "automatic" && outcome.kind === "recorded") await maintain(outcome.proposal, request)
+    return outcome
   }
 
   return {

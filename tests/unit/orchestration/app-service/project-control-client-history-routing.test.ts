@@ -56,7 +56,7 @@ function routingHarness(
   const query = runtimeQuery({
     outputBlockBody: async (request) => ({ blockId: request.request.blockId, images: [{ mediaType: "image/png", data: "AA==" }] }),
     budgetSnapshot: executorBudget,
-    snapshot: async () => ({ rows: [...executorRows], errors: [], activeRuntimeCount: 0, snapshotPosition: 900, projectRoot: "/workspace", runtimeVersion: "test", runtimeBuildId: null, chatDefault: { kind: "none" }, executor: { kind: "serving" }, service: { kind: "serving" } }),
+    snapshot: async () => ({ rows: [...executorRows], errors: [], activeRuntimeCount: 0, snapshotPosition: 900, projectRoot: "/workspace", projectShell: "Bash", runtimeVersion: "test", runtimeBuildId: null, chatDefault: { kind: "none" }, executor: { kind: "serving" }, service: { kind: "serving" } }),
     statusSnapshot: async (request) => ({ snapshotPosition: 900, views: request.sessionIds.map((sessionId) => ({ sessionId, view: executorStatuses.get(sessionId) ?? null })) }),
   })
   const client = createProjectControlClient({

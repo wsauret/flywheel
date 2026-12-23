@@ -46,7 +46,7 @@ function forkConnection(rows: readonly SessionCatalogRow[], forkResult: CommandO
         const destination = snapshots > 1 && forkResult.kind === "focus-session" ? [chatRow(forkResult.sessionId, "Forked chat")] : []
         return {
           rows: [...rows, ...(opened ? [chatRow("opened", "Opened chat")] : []), ...destination], activeRuntimeCount: 0, errors: [], snapshotPosition: snapshots,
-          runtimeVersion: "test", runtimeBuildId: null, projectRoot: "/workspace", chatDefault: { kind: "none" }, executor: { kind: "serving" }, service: { kind: "serving" },
+          runtimeVersion: "test", runtimeBuildId: null, projectRoot: "/workspace", projectShell: "Bash", chatDefault: { kind: "none" }, executor: { kind: "serving" }, service: { kind: "serving" },
         }
       },
       commandCatalog: () => {

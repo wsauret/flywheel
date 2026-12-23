@@ -71,8 +71,8 @@ describe("reference-backed mutation evidence contracts", () => {
   test("literal previous inline payloads stay readable only at their previous versions", () => {
     const result = { toolUseId: "tool", outcome: "ok", details: { mutation: inline } }
     const output = { toolUseId: "tool", output: "output", mutation: inline }
+    expect(parseStoredSessionRuntimeFact(fact("tool.result.recorded", 2, result)).payload).toEqual(result)
     for (const version of [1, 2]) {
-      expect(parseStoredSessionRuntimeFact(fact("tool.result.recorded", version, result)).payload).toEqual(result)
       expect(parseStoredSessionRuntimeFact(fact("tool.execution_output.recorded", version, output)).payload).toEqual(output)
     }
     expect(() => parseStoredSessionRuntimeFact(fact("tool.result.recorded", 3, result))).toThrow()

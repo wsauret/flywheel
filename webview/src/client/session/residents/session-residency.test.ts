@@ -59,7 +59,7 @@ function residentConnection(count: number, bodyBytes = BODY_BYTES, history = fal
   }
   const views = async () => ({ snapshotPosition: 0, views: [] })
   const answer = runtimeQuery({
-    snapshot: async () => ({ rows, activeRuntimeCount: rows.length, errors: [], snapshotPosition: 0, projectRoot: "/project", runtimeVersion: "test", runtimeBuildId: null, chatDefault: { kind: "none" }, executor: { kind: "serving" }, service: { kind: "serving" } }),
+    snapshot: async () => ({ rows, activeRuntimeCount: rows.length, errors: [], snapshotPosition: 0, projectRoot: "/project", projectShell: "Bash", runtimeVersion: "test", runtimeBuildId: null, chatDefault: { kind: "none" }, executor: { kind: "serving" }, service: { kind: "serving" } }),
     sessionDetailSnapshot: async (request) => ({ snapshotPosition: 0, views: request.sessionIds.map((id) => {
       const row = [...rows, child].find((candidate) => candidate.id === id)
       return { sessionId: id, view: row === undefined ? null : detailView(row) }

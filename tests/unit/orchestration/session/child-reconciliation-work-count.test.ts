@@ -152,7 +152,7 @@ describe("child reconciliation work", () => {
     for (const unrelated of [2, 60]) {
       const { store, writer, parentSessionId, projectRoot } = await setup("completed", `-seed-${unrelated}`)
       for (let i = 0; i < unrelated; i += 1) {
-        store.append({ aggregateId: `session:unrelated-${unrelated}`, sessionId: `unrelated-${unrelated}`, timestamp: Date.now(), type: "tool.result.recorded", version: 1, actor: "flywheel", payload: { toolUseId: `unrelated-${i}` } })
+        store.append({ aggregateId: `session:unrelated-${unrelated}`, sessionId: `unrelated-${unrelated}`, timestamp: Date.now(), type: "tool.result.recorded", version: 3, actor: "flywheel", payload: { toolUseId: `unrelated-${i}` } })
         store.append({ aggregateId: `workflow:unrelated-${unrelated}`, sessionId: `unrelated-${unrelated}`, timestamp: Date.now(), type: "queue.mutated", version: 1, actor: "flywheel", payload: { index: i } })
       }
       const counter = countStateRequests(asAsyncEventReadSurface(store))
@@ -167,7 +167,8 @@ describe("child reconciliation work", () => {
 
   // Version 3 is the current result shape, which the writer stores as
   // version 4 when its text moves to content rows.
-  test.each([1, 3] as const)("advances past a version-%i parent result whose text is stored in content rows", async (version) => {
+  test("advances past a parent result whose text is stored in content rows", async () => {
+    const version = 3
     const { store, writer, parentSessionId, projectRoot } = await setup("completed", `-reference-${version}`)
     const input = { parentSessionId, reader: asAsyncEventReadSurface(store), projectionReader: asAsyncEventReadSurface(store), writer, projectRoot }
     await reconcileChildSessionCompletions(input)

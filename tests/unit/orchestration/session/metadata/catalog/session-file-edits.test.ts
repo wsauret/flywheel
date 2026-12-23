@@ -14,7 +14,7 @@ function diff(paths: readonly string[], extra: Partial<MutationDiff> = {}): Muta
   return { version: 1, files: paths.map(path => ({ path, change: "modified", unifiedDiff: `PATCH ${path}` })), omissions: [], ...extra }
 }
 function tool(position: number, toolUseId: string, mutation?: MutationDiff | { broken: true }) {
-  return row(position, "tool.result.recorded", { toolUseId, outcome: "ok", ...(mutation ? { details: { mutation } } : {}) })
+  return row(position, "tool.result.recorded", { toolUseId, outcome: "ok", ...(mutation ? { details: { mutation } } : {}) }, mutation ? 2 : 3)
 }
 const patchText = (retained: Awaited<ReturnType<Awaited<ReturnType<typeof getSessionFileEdits>>["retainedPatch"]>>) =>
   retained.kind === "patch" ? retained.unifiedDiff : undefined

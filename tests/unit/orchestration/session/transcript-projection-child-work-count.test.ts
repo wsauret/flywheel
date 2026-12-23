@@ -79,14 +79,14 @@ it.each([3, 30])("materializes one newest child for each card change with %s ear
     appendOperation(107, "workflow", { summary: "Review the files" })
     await check("Review the files")
     appendOperation(108, "message_session", {})
-    appendSessionFact(childId, { type: "tool.result.recorded", version: 1, actor: "flywheel", payload: { toolUseId: "call-108", outcome: "ok", details: { contractRead: true } } })
+    appendSessionFact(childId, { type: "tool.result.recorded", version: 3, actor: "flywheel", payload: { toolUseId: "call-108", outcome: "ok", details: { contractRead: true } } })
     await check("Read", "message_session tool contract")
     appendOperation(109, "bash", { command: "generate", mutates: true, summary: "Generate the file" })
     await check("Edit", "Generate the file")
     const stage: StageSessionContentNodes = async (nodes) => store.stageSessionContentNodes(childId, nodes)
     const files = [{ path: "src/generated.ts", change: "added" as const, unifiedDiff: "@@ -0,0 +1 @@\n+generated\n" }]
     const mutationEvidence = await buildMutationEvidence(await buildMutationDiffEntries({ version: 1, files, omissions: [] }, "call-109", stage), stage)
-    appendSessionFact(childId, { type: "tool.result.recorded", version: 1, actor: "flywheel", payload: { toolUseId: "call-109", outcome: "error", details: { mutationEvidence } } })
+    appendSessionFact(childId, { type: "tool.result.recorded", version: 3, actor: "flywheel", payload: { toolUseId: "call-109", outcome: "error", details: { mutationEvidence } } })
     await check("Write", "generated.ts")
   } finally { await cache.dispose() }
 })
@@ -104,11 +104,11 @@ it("reads only the selected card's operation history in a fixed number of reques
       appendSessionFact(sessionId, { type: "tool.input.completed", version: 1, actor: "agent", payload: {
         toolUseId: id, toolName: "subagent", input, inputBytes: 2, inputSha256: "sha", inputPreview: "{}", executionMode: "foreground", traceKind: "tool", childHasOwnViewport: false,
       } })
-      appendSessionFact(sessionId, { type: "tool.result.recorded", version: 1, actor: "flywheel", payload: { toolUseId: id, outcome: "ok" } })
+      appendSessionFact(sessionId, { type: "tool.result.recorded", version: 3, actor: "flywheel", payload: { toolUseId: id, outcome: "ok" } })
       await tree.appendMessage({ kind: "assistant", content: [{ type: "tool_use", id, name: "subagent", input }] })
       await tree.appendMessage({ kind: "toolResult", toolUseId: id, content: [{ type: "text", text: "done" }] })
       appendSessionFact(sessionId, { type: "session.child.linked", version: 1, actor: "flywheel", payload: { childSessionId, lastUpdated: new Date().toISOString() } })
-      appendSessionFact(childSessionId, { type: "child_run.created", version: 2, actor: "flywheel", payload: {
+      appendSessionFact(childSessionId, { type: "child_run.created", version: 4, actor: "flywheel", payload: {
         childSessionId, childRunId: id, conversationId: `${childSessionId}-conversation`, parentSessionId: sessionId, parentConversationId: conversationId, parentToolCallId: id,
         persona: { name: "explorer", kind: "persona" }, capabilityGrant: { operation: "subagent", required: [], capabilities: [], moduleIds: [], requireWorkflowConfirmation: false, workflowsMode: "off", identity: id },
         admittedModuleIds: [], skillsRevision: 0, model: "test", tools: [], executionCwd: baseDir, budget: { maxTurns: 1, maxTokens: 1 }, parentDepth: 0, description: "Read files",
@@ -117,7 +117,7 @@ it("reads only the selected card's operation history in a fixed number of reques
         toolUseId: `${childSessionId}-read`, toolName: "read", input: { path: "a" }, inputBytes: 2, inputSha256: "sha", inputPreview: "{}", executionMode: "foreground", traceKind: "tool", childHasOwnViewport: false,
       } })
       // The card must measure the single recorded operation, not trust the run summary.
-      appendSessionFact(childSessionId, { type: "subagent.completed", version: 5, actor: "flywheel", payload: {
+      appendSessionFact(childSessionId, { type: "subagent.completed", version: 6, actor: "flywheel", payload: { publications: [],
         childRunId: id, status: "completed", isError: false, durationMs: 10, totalTokens: 20, toolUses: 9, result: "Done", resultBytes: 4, resultSha256: "sha", resultPreview: "Done",
       } })
     }

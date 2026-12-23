@@ -200,7 +200,7 @@ describe("workflow control fact fold", () => {
       "memory.written", "improvement.proposed", "definition.drift_rejected",
       "prompt.assembled", "model.requested", "model.usage.recorded",
       "context.application.recorded", "context.transformer.applied",
-      "tool_surface.selected", "budget.stream.completed", "skill.review.completed",
+      "tool_surface.selected", "skill.review.completed",
     ].map((type, index) => ({
       type, version: 5, actor: "flywheel", payload: { requestId: "review-request" }, seq: initial.aggregateSeq + index + 1,
     }))

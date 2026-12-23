@@ -204,7 +204,7 @@ export const outputSeamInlineFixtures = {
   "corrupt-json-creation": { facts: [{ type: "session.created", version: 3, payloadBytes: createdPayload }], corruptPayloadBytes: tolerantReprojectionFixtures.session_metadata.failures["invalid JSON"].payloadBytes },
   "decoration-fact-failure": { facts: [
     { type: "session.created", version: 3, payloadBytes: `{"kind":"workflow","command":"workflow","workflowDefinitionId":"sanitized-workflow","label":"Sanitized session","name":"Sanitized session","lastUpdated":"2023-11-14T22:13:20.000Z","lifecycleState":"inactive","executionCwd":${jsonDir("sanitized-project")}}` },
-    { type: "tool.result.recorded", version: 1, payloadBytes: "{}" },
+    { type: "tool.result.recorded", version: 3, payloadBytes: "{}" },
     { type: "child_run.created", version: 1, payloadBytes: "{}" },
   ] },
   "mutation-before-creation": { facts: [{ type: "session.label.updated", version: 1, payloadBytes: "{}" }, { type: "session.created", version: 3, payloadBytes: createdPayload }] },

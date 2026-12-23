@@ -96,7 +96,7 @@ describe("step efficiency projection", () => {
       }, 1_500)
       appendFact(store, sessionId, {
         type: "tool.result.recorded",
-        version: 1,
+        version: 3,
         actor: "flywheel",
         payload: {
           toolUseId: "tool-bash",

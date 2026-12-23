@@ -2,7 +2,8 @@
  *
  *  Code that reads an old shape carries the comment `Compatibility: last written by v0.1.7.`, which names the last
  *  release that wrote that shape. The first release after it is the first that no longer writes the shape, and the
- *  code is removed one calendar month after that release. While no later release exists, the month has not started.
+ *  code is removed one calendar month after that release. Extension markers name the extension tag instead, such
+ *  as `Compatibility: last written by vscode-v0.0.3.`. Each product starts its own month.
  *
  *  `bun run release` and `bun run readiness` run this check. `bun run lint` does not, because a date must never break
  *  ordinary work. */
@@ -13,23 +14,24 @@ import { compareSemanticVersions, parseSemanticVersion, type SemanticVersion } f
 
 const ROOT = join(import.meta.dir, "..");
 const MARKER = "Compatibility: last written by";
-const MARKERS = new RegExp(`${MARKER}(?: (v\\d+\\.\\d+\\.\\d+)\\.)?`, "g");
+const MARKERS = new RegExp(`${MARKER}(?: ((?:vscode-)?v\\d+\\.\\d+\\.\\d+)\\.)?`, "g");
 
 /** Production source. This file only describes the marker. */
 const SOURCES = ["src", "webview", "vscode", "relay", "scripts", ":(exclude,glob)**/*.test.*", ":(exclude,glob)**/test/**", ":(exclude)scripts/check-compatibility.ts"];
 
 interface Release {
+  readonly prefix: string;
   readonly version: SemanticVersion;
   readonly released: Temporal.PlainDate;
 }
 
-/** The releases in version order, from lines of a tag and its day. A tag that names no Flywheel release, such as one
- *  of the editor extension, is left out. */
+/** CLI and extension releases in version order, from lines of a tag and its day. */
 export function parseReleases(tags: string): readonly Release[] {
   return tags.trim().split("\n").flatMap((line) => {
     const [tag = "", day = ""] = line.split(" ");
-    const version = parseSemanticVersion(tag);
-    return version === undefined ? [] : [{ version, released: Temporal.PlainDate.from(day) }];
+    const prefix = tag.startsWith("vscode-v") ? "vscode-" : "";
+    const version = parseSemanticVersion(tag.slice(prefix.length));
+    return version === undefined ? [] : [{ prefix, version, released: Temporal.PlainDate.from(day) }];
   }).sort((a, b) => compareSemanticVersions(a.version, b.version));
 }
 
@@ -37,12 +39,12 @@ export function parseReleases(tags: string): readonly Release[] {
 export function compatibilityProblems(files: readonly { readonly path: string; readonly text: string }[], releases: readonly Release[], today: Temporal.PlainDate): readonly string[] {
   const problem = (tag: string | undefined): string | undefined => {
     if (tag === undefined) return "the marker names no release";
-    const last = releases.findIndex(({ version }) => `v${version.canonical}` === tag);
-    if (last === -1) return `${tag} is not a release`;
-    const next = releases[last + 1];
+    const last = releases.find(({ prefix, version }) => `${prefix}v${version.canonical}` === tag);
+    if (last === undefined) return `${tag} is not a release`;
+    const next = releases.find(({ prefix, version }) => prefix === last.prefix && compareSemanticVersions(version, last.version) > 0);
     if (next === undefined) return undefined;
     const end = next.released.add({ months: 1 });
-    return Temporal.PlainDate.compare(today, end) < 0 ? undefined : `v${next.version.canonical} started its month on ${next.released}, and the month ended on ${end}`;
+    return Temporal.PlainDate.compare(today, end) < 0 ? undefined : `${next.prefix}v${next.version.canonical} started its month on ${next.released}, and the month ended on ${end}`;
   };
   return files.flatMap(({ path, text }) => text.split("\n").flatMap((line, index) => [...line.matchAll(MARKERS)].flatMap(([, tag]) => {
     const found = problem(tag);

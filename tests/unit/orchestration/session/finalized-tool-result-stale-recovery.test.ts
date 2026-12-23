@@ -106,7 +106,7 @@ describe("finalized tool result checkpoint recovery", () => {
     });
     ctx.store.append({
       aggregateId: `session:${ctx.sessionId}`, sessionId: ctx.sessionId, type: "tool.result.recorded",
-      version: 1, actor: "flywheel", timestamp: Date.now(), payload: { toolUseId: "current", outcome: "ok" },
+      version: 3, actor: "flywheel", timestamp: Date.now(), payload: { toolUseId: "current", outcome: "ok" },
     });
     const resumed = await attachingProcess();
     try {
@@ -165,7 +165,7 @@ describe("finalized tool result checkpoint recovery", () => {
       });
       ctx.store.append({
         aggregateId: `session:${ctx.sessionId}`, sessionId: ctx.sessionId, type: "tool.result.recorded",
-        version: 1, actor: "flywheel", timestamp: Date.now(), payload: { toolUseId: "nested", outcome: "ok", parentToolUseId: "parent" },
+        version: 3, actor: "flywheel", timestamp: Date.now(), payload: { toolUseId: "nested", outcome: "ok", parentToolUseId: "parent" },
       });
       const cell = ctx.store.readInFlight(ctx.sessionId, "finalized-tool-result")[0]!;
       await writer.enqueueMessage(toolResultMessage("nested", "output"));

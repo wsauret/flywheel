@@ -3,7 +3,8 @@ import { Database } from "bun:sqlite"
 import * as fs from "node:fs"
 import * as os from "node:os"
 import * as path from "node:path"
-import type { EventPayload } from "../../../../../src/infra/substrate/store/event-store-types.js"
+import { asAsyncEventReadSurface, type EventPayload } from "../../../../../src/infra/substrate/store/event-store-types.js"
+import { memoryJournal } from "../../../../../src/orchestration/modules/learning/curation/memory-journal.js"
 import { createSqliteEventStore } from "../../../../../src/infra/substrate/store/sqlite-event-store.js"
 import { parseSessionFact } from "../../../../../src/orchestration/session/persistence/session-fact-registry.js"
 import { prepareWorkspaceState } from "../../../../../src/orchestration/workspace-state/workspace-state.js"
@@ -19,15 +20,23 @@ const tmpRoot = path.join(os.tmpdir(), `flywheel-memory-written-migration-${proc
 afterEach(() => fs.rmSync(tmpRoot, { recursive: true, force: true }))
 
 describe("migrateMemoryWrittenFacts", () => {
-  it("states unrecorded changes in a version-3 write, advancing only the fact version", () => {
+  it("keeps a deleted session's version-3 write in the journal with unrecorded changes", async () => {
     const dbFile = makeDbFile()
     seedWrite(dbFile, "legacy", 3, legacyV3Payload())
     seedWrite(dbFile, "current", 4, currentPayload())
+    const store = createSqliteEventStore(dbFile)
+    try {
+      store.append({ aggregateId: "session:legacy", sessionId: "legacy", timestamp: 2, type: "session.deleted", version: 1, actor: "flywheel", payload: { lastUpdated: new Date(2).toISOString() } })
+    } finally { store.close() }
     const before = memoryRows(dbFile)
 
     expect(migrateMemoryWrittenFacts(dbFile)).toEqual({ repaired: 1 })
 
     const after = memoryRows(dbFile)
+    const reopened = createSqliteEventStore(dbFile)
+    try {
+      expect((await memoryJournal(asAsyncEventReadSurface(reopened)).replay()).writes).toHaveLength(2)
+    } finally { reopened.close() }
     expect(withoutVersionAndPayload(after[0]!)).toEqual(withoutVersionAndPayload(before[0]!))
     expect(after[0]?.version).toBe(4)
     expect(JSON.parse(after[0]?.payload ?? "{}")).toEqual({ ...legacyV3Payload(), changes: { kind: "unrecorded" } })

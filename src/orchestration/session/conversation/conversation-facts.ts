@@ -3,7 +3,7 @@ import { defineFact } from "../../../infra/substrate/facts/event-registry.js"
 import { ToolStateReferenceSchema, type ToolStateReference } from "../../../infra/substrate/session-content-schema.js"
 import { REASONING_EFFORTS } from "../../../infra/providers/llm/models/models.js"
 import { ChatExecutionDirectoryMovedFactSchema } from "../metadata/session-metadata-facts.js"
-import { ConversationEntrySchema, HistoricalConversationEntrySchema, HistoricalStoredConversationEntrySchema, StoredConversationEntryV3Schema, StoredConversationEntryV5Schema, StoredConversationEntryV6Schema, StoredConversationEntryV7Schema, StoredConversationEntryV8Schema, StoredConversationEntryV9Schema, type StoredConversationEntry } from "./conversation-entry-schemas.js"
+import { ConversationEntrySchema, HistoricalConversationEntrySchema, HistoricalStoredConversationEntrySchema, StoredConversationEntryV3Schema, StoredConversationEntryV5Schema, StoredConversationEntryV6Schema, StoredConversationEntryV7Schema, StoredConversationEntryV8Schema, StoredConversationEntryV9Schema } from "./conversation-entry-schemas.js"
 
 const DateTimeStringSchema = Schema.String.check(
   Schema.makeFilter((value) => !Number.isNaN(Date.parse(value)) || "Expected ISO datetime string"),
@@ -186,25 +186,9 @@ export const CONVERSATION_CORRECTION_CAUSES = [
  *  ARCH-SUBSTRATE-009). Each entry is complete and keyed by id: a stored id
  *  now reads as the entry given, and a new id is inserted where its parent
  *  and the restated entry after it place it. The original entries stay
- *  stored. It is its own fact type, so the fold of an earlier build, which
- *  selects only the types it knows, reads the history as it always did. No
- *  stored shape changes, so it needs no conversion. Its entries take the
+ *  stored. Project open upgrades the separate correction fact. Its entries take the
  *  stored shape of an entries fact, so a long recovered result is stored once
  *  as tool content, and the fold hydrates them the same way. */
-const ChatEntriesCorrectedFactSchema = defineFact({
-  type: "chat.entries.corrected",
-  version: 1,
-  actor: Schema.Literal("flywheel"),
-  payload: Schema.Struct({
-    conversationId: Schema.NonEmptyString,
-    cause: Schema.Literals(CONVERSATION_CORRECTION_CAUSES),
-    entries: Schema.mutable(Schema.Array(StoredConversationEntryV8Schema)).check(Schema.isNonEmpty()),
-  }),
-})
-
-/** A correction whose entries hold an image stores it as a reference, as
- *  `chat.entries.appended` version 9 does. The writer uses it only for such a
- *  correction. */
 const ChatEntriesCorrectedV2FactSchema = defineFact({
   type: "chat.entries.corrected",
   version: 2,
@@ -230,7 +214,6 @@ export const ConversationTreeFactSchemas = [
   ChatReasoningEffortRecordedFactSchema,
   ChatExecutionDirectoryMovedFactSchema,
   ChatToolStateChangedFactSchema,
-  ChatEntriesCorrectedFactSchema,
   ChatEntriesCorrectedV2FactSchema,
 ] as const
 
@@ -249,7 +232,7 @@ export type InlineConversationTreeFact = Exclude<ConversationTreeFact, { type: "
   }
 } | {
   readonly type: "chat.entries.corrected"
-  readonly version: 1 | 2
+  readonly version: 2
   readonly actor: "flywheel"
   readonly payload: {
     readonly conversationId: string
@@ -270,7 +253,7 @@ export function canChangeToolState(entry: ConversationEntry): boolean {
 
 /** The entry as a stored fact holds it: without the annotations that their own
  *  facts hold, which the fold puts back (`chatEntriesFacts`). */
-export function storedConversationEntry(entry: ConversationEntry): StoredConversationEntry {
+export function storedConversationEntry(entry: ConversationEntry): ConversationEntry {
   if (entry.kind !== "message") return entry
   if (entry.message.kind === "assistant") {
     const { reasoningTokens: _tokens, reasoningEffort: _effort, ...message } = entry.message
@@ -295,7 +278,7 @@ const CHAT_ENTRIES_FACT_BYTES = 256 * 1024
  *  fact that no read can take (ARCH-SUBSTRATE-049). Each batch's facts are, in
  *  this order: its entries, then private tool changes, reasoning counts,
  *  reasoning efforts, and directory moves, which no entries fact stores. */
-export function chatEntriesFacts(conversationId: string, entries: readonly ConversationEntry[]): readonly [ConversationTreeFact, ...ConversationTreeFact[]] {
+export function chatEntriesFacts(conversationId: string, entries: readonly ConversationEntry[]): readonly [InlineConversationTreeFact, ...InlineConversationTreeFact[]] {
   const [first, ...rest] = entryBatches(entries).flatMap((batch) => batchFacts(conversationId, batch))
   // SAFETY: entryBatches returns at least one batch, and each batch starts with its entries fact.
   return [first!, ...rest]
@@ -303,7 +286,7 @@ export function chatEntriesFacts(conversationId: string, entries: readonly Conve
 
 interface StoredBatchEntry {
   readonly entry: ConversationEntry
-  readonly stored: StoredConversationEntry
+  readonly stored: ConversationEntry
 }
 
 /** `entries` in order, cut where a batch would pass `CHAT_ENTRIES_FACT_BYTES`.
@@ -332,7 +315,7 @@ function entryBatches(entries: readonly ConversationEntry[]): readonly (readonly
   return batches
 }
 
-function batchFacts(conversationId: string, batch: readonly StoredBatchEntry[]): ConversationTreeFact[] {
+function batchFacts(conversationId: string, batch: readonly StoredBatchEntry[]): InlineConversationTreeFact[] {
   const changes: { entryId: string; toolUseId: string; toolState: ToolStateReference }[] = []
   const counts: { entryId: string; reasoningTokens: number }[] = []
   const efforts: { entryId: string; reasoningEffort: (typeof REASONING_EFFORTS)[number] }[] = []
@@ -349,7 +332,7 @@ function batchFacts(conversationId: string, batch: readonly StoredBatchEntry[]):
     if (message.kind === "toolResult" && message.executionDirectory !== undefined) moves.push({ entryId: entry.id, directory: message.executionDirectory })
   }
   const stored = batch.map((item) => item.stored)
-  const appended = parseConversationTreeFact({ type: "chat.entries.appended", version: chatEntriesAppendedVersion(stored), actor: "flywheel", payload: { conversationId, entries: stored } })
+  const appended = { type: "chat.entries.appended", version: chatEntriesAppendedVersion(stored), actor: "flywheel", payload: { conversationId, entries: stored } } as const
   return [
     appended,
     ...(changes.length === 0 ? [] : [{ type: "chat.tool_state.changed", version: 1, actor: "flywheel", payload: { conversationId, changes } } as const]),

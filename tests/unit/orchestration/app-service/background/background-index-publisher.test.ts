@@ -133,7 +133,7 @@ describe("the background index owner", () => {
     await owner.snapshot("chat")
     const workflowRow = () => patches.flatMap(({ payload }) => payload.kind === "background.row.updated" && payload.row.id === "workflow" ? [payload.row] : []).at(-1)
 
-    const cancel = fixture.store.append({ aggregateId: "session:chat", sessionId: "chat", timestamp: Date.now(), type: "tool.result.recorded", version: 1, actor: "flywheel", payload: { toolUseId: "toolu_workflow", outcome: "stopped", contentPreview: "stopped" } })
+    const cancel = fixture.store.append({ aggregateId: "session:chat", sessionId: "chat", timestamp: Date.now(), type: "tool.result.recorded", version: 3, actor: "flywheel", payload: { toolUseId: "toolu_workflow", outcome: "stopped", contentPreview: "stopped" } })
     await settled()
     expect(workflowRow()?.status).toBe("stopped")
 

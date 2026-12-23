@@ -405,7 +405,7 @@ describe("child workflow completion reconciliation", () => {
   async function recordResult(f: Awaited<ReturnType<typeof setup>>, outcome: "stopped" | "error" | "interrupted", content: string): Promise<void> {
     const evidence = contentEvidence(content)
     const facts = createSessionFactWriter({ sessionId: f.parentSessionId, writer: f.writer })
-    await facts.record({ type: "tool.result.recorded", version: 1, actor: "flywheel", payload: {
+    await facts.record({ type: "tool.result.recorded", version: 3, actor: "flywheel", payload: {
       toolUseId: f.toolUseId, outcome, contentBytes: evidence.bytes, contentSha256: evidence.sha256, contentPreview: evidence.preview,
     } })
     facts.dispose()

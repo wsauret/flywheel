@@ -279,7 +279,7 @@ describe("SessionTranscriptProjection", () => {
     })
     appendSessionFact(sessionId, {
       type: "tool.result.recorded",
-      version: 1,
+      version: 3,
       actor: "flywheel",
       payload: { toolUseId: "workflow-1", outcome: "error", details: { displayContent: "Workflow failed exactly." } },
     })
@@ -332,7 +332,7 @@ describe("SessionTranscriptProjection", () => {
     })
     appendSessionFact(sessionId, {
       type: "tool.result.recorded",
-      version: 1,
+      version: 3,
       actor: "flywheel",
       payload: { toolUseId: "workflow-1", outcome: refused.outcome, details: refused.details },
     })
@@ -410,7 +410,7 @@ describe("SessionTranscriptProjection", () => {
     await succeedTestWorkflowMember(manager, store, childId)
     appendSessionFact(sessionId, {
       type: "tool.result.recorded",
-      version: 1,
+      version: 3,
       actor: "flywheel",
       payload: {
         toolUseId: "runtime-workflow",
@@ -475,7 +475,7 @@ describe("SessionTranscriptProjection", () => {
       await tree.appendMessage({ kind: "assistant", content: [{ type: "tool_use", id, name: "subagent", input }] })
       await tree.appendMessage({ kind: "toolResult", toolUseId: id, content: [{ type: "text", text: "accepted" }] })
       appendSessionFact(sessionId, { type: "session.child.linked", version: 1, actor: "flywheel", payload: { childSessionId: `child-${id}`, lastUpdated: new Date().toISOString() } })
-      appendSessionFact(`child-${id}`, { type: "child_run.created", version: 2, actor: "flywheel", payload: {
+      appendSessionFact(`child-${id}`, { type: "child_run.created", version: 4, actor: "flywheel", payload: {
         childSessionId: `child-${id}`, childRunId: id, conversationId: `conversation-${id}`, parentSessionId: sessionId, parentConversationId: conversationId, parentToolCallId: id,
         persona: { name: "explorer", kind: "persona" }, capabilityGrant: { operation: "subagent", required: [], capabilities: [], moduleIds: [], requireWorkflowConfirmation: false, workflowsMode: "off", identity: id },
         admittedModuleIds: [], skillsRevision: 0, model: "test", tools: [], executionCwd: baseDir, budget: { maxTurns: 1, maxTokens: 1 }, parentDepth: 0, description: "Read",

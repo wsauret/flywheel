@@ -76,7 +76,7 @@ export function selectionConnection(errors: readonly SessionCatalogError[] = [],
   // it: no session shows a failure the selection tests do not stage.
   const query = runtimeQuery({
     snapshot: async () => ({
-      rows: rows.filter(row => row.kind === "chat"), activeRuntimeCount: 0, errors, snapshotPosition: 0, projectRoot: "/workspace",
+      rows: rows.filter(row => row.kind === "chat"), activeRuntimeCount: 0, errors, snapshotPosition: 0, projectRoot: "/workspace", projectShell: "Bash",
       runtimeVersion: "test", runtimeBuildId: null, chatDefault: { kind: "pending" }, executor: { kind: "serving" }, service: { kind: "serving" },
     }),
     sessionDetailSnapshot: async (request) => {

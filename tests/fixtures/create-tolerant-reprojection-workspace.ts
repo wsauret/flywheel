@@ -5,6 +5,7 @@ import type { StartupDirectories } from "../../src/infra/platform/files/director
 import { createSqliteEventStore } from "../../src/infra/substrate/store/sqlite-event-store.js"
 import { prepareWorkspaceState } from "../../src/orchestration/workspace-state/workspace-state.js"
 import { installedWorkspaceMigrations } from "../../src/orchestration/module-contract/module-catalog.js"
+import { sessionHistoryMigrations } from "../../src/orchestration/workspace-state/migrations/session-history.js"
 
 export const tolerantWorkspaceSessions = {
   legacyV1: "legacy-v1",
@@ -59,7 +60,7 @@ export function createTolerantReprojectionWorkspace(directories: StartupDirector
       append(id, "chat.entries.appended", 1, { conversationId, entries: [{ kind: "message", id: `${id}-entry`, parentId: null, timestamp: NOW, message: { kind: "user", content: `readable-${id}` } }] }, `conversation:${conversationId}`)
     }
     append(tolerantWorkspaceSessions.malformedTree, "chat.entries.appended", 1, { conversationId: "malformed-tree-conversation", entries: [{ kind: "message", id: "malformed-tree-orphan", parentId: "malformed-tree-entry", timestamp: NOW, message: { kind: "toolResult", toolUseId: "missing-tool", content: [{ type: "text", text: "orphan" }] } }] }, "conversation:malformed-tree-conversation")
-    append(tolerantWorkspaceSessions.malformedDecorations, "tool.result.recorded", 1, {})
+    append(tolerantWorkspaceSessions.malformedDecorations, "tool.result.recorded", 3, {})
   } finally {
     store.close()
   }
@@ -70,7 +71,7 @@ export function createTolerantReprojectionWorkspace(directories: StartupDirector
 
   const beforeBytes = readSessionPayloadBytes(initial.dbFile)
   // A full open deletes these retired chats before the historical readers can examine them.
-  for (const migration of installedWorkspaceMigrations("stored-facts")) migration.run({ dbFile: initial.dbFile, directories })
+  for (const migration of [...sessionHistoryMigrations, ...installedWorkspaceMigrations("stored-facts")]) migration.run({ dbFile: initial.dbFile, directories })
   const strictStore = createSqliteEventStore(initial.dbFile)
   strictStore.append({ aggregateId: `workflow:${tolerantWorkspaceSessions.strictWorkflow}`, sessionId: tolerantWorkspaceSessions.strictWorkflow, type: "workflow.control.committed", version: 2, actor: "workflow", timestamp: Date.now(), payload: { malformed: true } })
   strictStore.close()

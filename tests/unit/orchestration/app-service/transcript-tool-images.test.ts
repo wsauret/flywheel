@@ -64,16 +64,11 @@ describe("images of tool results in reopened and live history", () => {
     expect(await factsFor(50)).toEqual(one)
   })
 
-  it("reopens a tool result with an image as earlier builds stored it, inline and without a source", async () => {
-    await withDerivedChatHistory([], async (projection, store) => {
-      const entry = (id: string, parentId: string | null, message: ConversationMessage) => ({ kind: "message", id, parentId, timestamp: "2026-12-01T00:00:00.000Z", message })
-      store.append({
-        aggregateId: "conversation:conv-1", sessionId: "session-1", actor: "flywheel", type: "chat.entries.appended", version: 3, timestamp: 1,
-        payload: { conversationId: "conv-1", entries: [
-          entry("u", null, { kind: "assistant", content: [{ type: "tool_use", id: "read-1", name: "read", input: { path: "shot.png" } }] }),
-          entry("r", "u", { kind: "toolResult", toolUseId: "read-1", content: [{ type: "image", mediaType: "image/png", data: "aGk=" }, { type: "text", text: "(1x1)" }] }),
-        ] },
-      })
+  it("reopens a tool result with an image without a source", async () => {
+    await withDerivedChatHistory([
+      { kind: "assistant", content: [{ type: "tool_use", id: "read-1", name: "read", input: { path: "shot.png" } }] },
+      { kind: "toolResult", toolUseId: "read-1", content: [{ type: "image", mediaType: "image/png", data: "aGk=" }, { type: "text", text: "(1x1)" }] },
+    ], async (projection) => {
       const range = await projection.outputRange("session-1", { anchor: { kind: "tail" }, maxBlocks: 1, maxBytes: 1024 * 1024 })
       expect(range.kind === "ok" && range.blocks).toMatchObject([{ id: "read-1", imageCount: 1, imageText: "[image: image/png]" }])
       expect((await projection.outputBlockBody("session-1", { blockId: "tool:read-1" })).images).toEqual([{ mediaType: "image/png", data: "aGk=" }])
@@ -141,7 +136,7 @@ function appendScriptCalls(store: ReturnType<typeof createSqliteEventStore>, tex
     append("tool.input.completed", 1, "agent", {
       ...call, toolName: "capture", input: { page: "home" }, inputBytes: 2, inputSha256: "sha", inputPreview: "{}", executionMode: "foreground", traceKind: "tool", childHasOwnViewport: false,
     }, index + 1)
-    append("tool.result.recorded", 1, "flywheel", { ...call, outcome: "ok", content }, index + 1)
+    append("tool.result.recorded", 3, "flywheel", { ...call, outcome: "ok", content }, index + 1)
   }
   append("tool.result.recorded", 3, "flywheel", { toolUseId: "code-1", outcome: "ok", contentPreview: "done", ...(imageCalls ? { details: { imageCalls } } : {}) }, texts.length + 1)
 }

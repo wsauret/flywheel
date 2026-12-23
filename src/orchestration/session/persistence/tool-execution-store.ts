@@ -176,7 +176,7 @@ export async function repairInterruptedToolExecutions(
     if (protectedToolUseIds.has(entry.toolUseId)) return []
     return [{
       type: "tool.result.recorded",
-      version: 1,
+      version: 3,
       actor: "flywheel",
       payload: {
         toolUseId: entry.toolUseId,

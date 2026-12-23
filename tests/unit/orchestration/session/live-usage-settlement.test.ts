@@ -171,7 +171,7 @@ test.each([false, true])("settled child requests update parent metrics before ch
       }
       const facts = store.read({ aggregateId: `session:${sessionId}` })
       expect(facts.filter((fact) => fact.type === "model.usage.measured")).toHaveLength(3)
-      expect(facts.some((fact) => fact.type === "subagent.completed" || fact.type === "budget.stream.completed")).toBe(false)
+      expect(facts.some((fact) => fact.type === "subagent.completed")).toBe(false)
       expect((await resources.budgetStore.metrics()).cost).toBe(0.75)
       for (const unsubscribe of wiring.unsubscribes) unsubscribe()
     })

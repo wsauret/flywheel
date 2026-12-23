@@ -167,9 +167,9 @@ describe("SessionTranscriptProjection restore", () => {
           { kind: "toolResult" as const, toolUseId: id, content: [{ type: "text" as const, text: "launched" }] },
         ], facts: [
           toolInput(ids.sessionId, id, "subagent", input),
-          fact(ids.sessionId, "tool.result.recorded", 1, "flywheel", { toolUseId: id, outcome: "ok" }),
+          fact(ids.sessionId, "tool.result.recorded", 3, "flywheel", { toolUseId: id, outcome: "ok" }),
           fact(ids.sessionId, "session.child.linked", 1, "flywheel", { childSessionId: child, lastUpdated: new Date().toISOString() }),
-          fact(child, "child_run.created", 2, "flywheel", {
+          fact(child, "child_run.created", 4, "flywheel", {
             childSessionId: child, childRunId: id, conversationId: `${child}-conversation`, parentSessionId: ids.sessionId, parentConversationId: ids.conversationId, parentToolCallId: id,
             persona: { name: "explorer", kind: "persona" }, capabilityGrant: { operation: "subagent", required: [], capabilities: [], moduleIds: [], requireWorkflowConfirmation: false, workflowsMode: "off", identity: id },
             admittedModuleIds: [], skillsRevision: 0, model: "test", tools: [], executionCwd: baseDir, budget: { maxTurns: 1, maxTokens: 1 }, parentDepth: 0, description: "Read files",
@@ -183,7 +183,7 @@ describe("SessionTranscriptProjection restore", () => {
       if (appended.kind !== "committed") throw appended.cause
       store.appendBatch([
         ...calls.flatMap(({ facts }) => facts),
-        ...calls.slice(0, settled).map(({ child }, index) => fact(child, "subagent.completed", 5, "flywheel", {
+        ...calls.slice(0, settled).map(({ child }, index) => fact(child, "subagent.completed", 6, "flywheel", { publications: [],
           childRunId: `settled-${index}`, status: "completed", isError: false, durationMs: 10, totalTokens: 20, toolUses: 1, result: "Done", resultBytes: 4, resultSha256: "sha", resultPreview: "Done",
         })),
         fact(restarted, "subagent.interrupted", 1, "flywheel", { childRunId: "restarted", reason: "runtime_restarted", recoveryId: "recovery" }),
@@ -343,7 +343,7 @@ describe("SessionTranscriptProjection restore", () => {
         if ("output" in kind) record({ type: "tool.execution_output.recorded", version: 1, actor: "flywheel", payload: { toolUseId: id, output: body(`output ${id}`) } })
         // A display text has fewer lines than the model text it replaces.
         const display = body(`display ${id}`, Math.ceil(bodyBytes / 20))
-        if ("display" in kind) record({ type: "tool.result.recorded", version: 1, actor: "flywheel", payload: { toolUseId: id, outcome: "ok", details: { displayContent: kind.display === "read" ? { text: display, startLine: 1 } : display } } })
+        if ("display" in kind) record({ type: "tool.result.recorded", version: 3, actor: "flywheel", payload: { toolUseId: id, outcome: "ok", details: { displayContent: kind.display === "read" ? { text: display, startLine: 1 } : display } } })
       }
       const path = join(baseDir, `folds-${bodyBytes}.sqlite`)
       const open = () => {
@@ -434,7 +434,7 @@ describe("SessionTranscriptProjection restore", () => {
         appendLaunch(ids.sessionId, ids.conversationId, "runtime-a", "anchor-a")
       })
       const settled = await work(() => appendSessionFact(ids.sessionId, {
-        type: "tool.result.recorded", version: 1, actor: "flywheel", payload: { toolUseId: "runtime-a", outcome: "error", details: { displayContent: "Workflow failed exactly." } },
+        type: "tool.result.recorded", version: 3, actor: "flywheel", payload: { toolUseId: "runtime-a", outcome: "error", details: { displayContent: "Workflow failed exactly." } },
       }))
       const settledRows = await blocks(settled.history)
       expect(settledRows.filter((block) => block.kind === "agentGroup")).toEqual([expect.objectContaining({ id: "runtime-a", status: "error" })])

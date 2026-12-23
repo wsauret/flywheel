@@ -54,10 +54,10 @@ describe("SessionTranscriptProjection child indexes", () => {
       appendSessionFact(sessionId, { type: "tool.input.completed", version: 1, actor: "agent", payload: {
         toolUseId, toolName: "subagent", input, inputBytes: 2, inputSha256: "sha", inputPreview: "{}", executionMode: "foreground", traceKind: "tool", childHasOwnViewport: false,
       } })
-      if (outcome) appendSessionFact(sessionId, { type: "tool.result.recorded", version: 1, actor: "flywheel", payload: { toolUseId, outcome } })
+      if (outcome) appendSessionFact(sessionId, { type: "tool.result.recorded", version: 3, actor: "flywheel", payload: { toolUseId, outcome } })
     }
     appendCall("dispatch", { kind: "dispatch", persona: "explorer", description: "Read files" })
-    store.append({ aggregateId: "session:child", sessionId: "child", timestamp: Date.now(), actor: "flywheel", type: "child_run.created", version: 2, payload: {
+    store.append({ aggregateId: "session:child", sessionId: "child", timestamp: Date.now(), actor: "flywheel", type: "child_run.created", version: 4, payload: {
       childSessionId: "child", childRunId: "dispatch", conversationId: "child-dispatch", parentSessionId: sessionId, parentConversationId: conversationId, parentToolCallId: "dispatch",
       persona: { name: "explorer", kind: "persona" }, capabilityGrant: { operation: "subagent", required: [], capabilities: [], moduleIds: [], requireWorkflowConfirmation: false, workflowsMode: "off", identity: "dispatch" },
       admittedModuleIds: [], skillsRevision: 0, model: "test", tools: [], executionCwd: baseDir, budget: { maxTurns: 1, maxTokens: 1 }, parentDepth: 0, description: "Read files",
@@ -78,7 +78,7 @@ describe("SessionTranscriptProjection child indexes", () => {
       expect(await cache.projector(sessionId)(card("resume"))).toMatchObject({ id: "resume", status: "interrupted" })
       expect(await cache.projector(sessionId)(card("resume-again"))).toMatchObject({ id: "resume-again", status: "active" })
 
-      store.append({ aggregateId: "session:child", sessionId: "child", timestamp: Date.now(), actor: "flywheel", type: "subagent.completed", version: 5, payload: {
+      store.append({ aggregateId: "session:child", sessionId: "child", timestamp: Date.now(), actor: "flywheel", type: "subagent.completed", version: 6, payload: { publications: [],
         childRunId: "dispatch", status: "completed", isError: false, durationMs: 5000, totalTokens: 200, toolUses: 4, result: "Done", resultBytes: 4, resultSha256: "sha", resultPreview: "Done",
       } })
       expect(await cache.projector(sessionId)(card("dispatch"))).toMatchObject({ id: "dispatch", status: "interrupted", totalToolCount: 4 })
@@ -186,7 +186,7 @@ describe("SessionTranscriptProjection child indexes", () => {
     try {
       expect(await cache.projector(sessionId)(live)).toMatchObject({ status: "paused", totalToolCount: 1, totalTokens: 1_200 })
 
-      appendSessionFact(sessionId, { type: "tool.result.recorded", version: 1, actor: "flywheel", payload: { toolUseId: "workflow-tool", outcome: "stopped" } })
+      appendSessionFact(sessionId, { type: "tool.result.recorded", version: 3, actor: "flywheel", payload: { toolUseId: "workflow-tool", outcome: "stopped" } })
       const stopped = await cache.projector(sessionId)(live)
       expect(stopped).toMatchObject({ status: "stopped", totalToolCount: 1, totalTokens: 1_200 })
       expect(stopped).not.toHaveProperty("pausedBy")
@@ -271,12 +271,12 @@ describe("SessionTranscriptProjection child indexes", () => {
     }
     appendSessionFact(sessionId, { type: "session.child.linked", version: 1, actor: "flywheel", payload: { childSessionId: "child", lastUpdated: new Date().toISOString() } })
     for (const id of ["dispatch", "retry"]) {
-      store.append({ aggregateId: "session:child", sessionId: "child", timestamp: Date.now(), actor: "flywheel", type: "child_run.created", version: 2, payload: {
+      store.append({ aggregateId: "session:child", sessionId: "child", timestamp: Date.now(), actor: "flywheel", type: "child_run.created", version: 4, payload: {
         childSessionId: "child", childRunId: id, conversationId: `child-${id}`, parentSessionId: sessionId, parentConversationId: conversationId, parentToolCallId: id,
         persona: { name: "explorer", kind: "persona" }, capabilityGrant: { operation: "subagent", required: [], capabilities: [], moduleIds: [], requireWorkflowConfirmation: false, workflowsMode: "off", identity: id },
         admittedModuleIds: [], skillsRevision: 0, model: "test", tools: [], executionCwd: baseDir, budget: { maxTurns: 1, maxTokens: 1 }, parentDepth: 0, description: "Read files",
       } })
-      if (id === "dispatch") store.append({ aggregateId: "session:child", sessionId: "child", timestamp: Date.now(), actor: "flywheel", type: "subagent.completed", version: 5, payload: {
+      if (id === "dispatch") store.append({ aggregateId: "session:child", sessionId: "child", timestamp: Date.now(), actor: "flywheel", type: "subagent.completed", version: 6, payload: { publications: [],
         childRunId: id, status: "failed", isError: true, durationMs: 7000, totalTokens: 900, toolUses: 4, result: "Provider overloaded", resultBytes: 19, resultSha256: "sha", resultPreview: "Provider overloaded",
       } })
     }
@@ -343,7 +343,7 @@ describe("SessionTranscriptProjection child indexes", () => {
       appendSessionFact(sessionId, { type: "tool.input.completed", version: 1, actor: "agent", payload: {
         toolUseId: "resume", toolName: "subagent", input: { kind: "resume", session_id: "child" }, inputBytes: 2, inputSha256: "sha", inputPreview: "{}", executionMode: "foreground", traceKind: "tool", childHasOwnViewport: false,
       } })
-      appendSessionFact(sessionId, { type: "tool.result.recorded", version: 1, actor: "flywheel", payload: { toolUseId: "resume", outcome: "ok" } })
+      appendSessionFact(sessionId, { type: "tool.result.recorded", version: 3, actor: "flywheel", payload: { toolUseId: "resume", outcome: "ok" } })
       entry.outputBlocks = () => [{ kind: "tool", id: "resume", name: "subagent", action: "task_subagent", presentation: { name: "Resume", detail: "child" }, status: "completed", timestamp: 1 }]
       child = { ...entry, accumulatedActiveMs: 12000, streamingStartedAt: 50000, tokens: 1100 }
       revision += 1
@@ -357,7 +357,7 @@ describe("SessionTranscriptProjection child indexes", () => {
       await publication.flush(sessionId)
       expect(published.at(-1)).toMatchObject({ kind: "agentGroup", label: "Explorer resume", totalToolCount: 7 })
       expect((await (await read())?.groupChildren("tool:resume"))?.blockCount).toBe(6)
-      store.append({ aggregateId: "session:child", sessionId: "child", timestamp: Date.now(), actor: "flywheel", type: "subagent.completed", version: 5, payload: {
+      store.append({ aggregateId: "session:child", sessionId: "child", timestamp: Date.now(), actor: "flywheel", type: "subagent.completed", version: 6, payload: { publications: [],
         childRunId: "retry", status: "failed", isError: true, durationMs: 5000, totalTokens: 200, toolUses: 2, result: "Provider overloaded", resultBytes: 19, resultSha256: "sha", resultPreview: "Provider overloaded",
       } })
       entry.outputBlocks = () => [{ kind: "tool", id: "retry", name: "subagent", action: "task_subagent", presentation: { name: "Retry", detail: "child" }, status: "error", errorMessage: "Provider overloaded", timestamp: 1 }]
@@ -369,7 +369,7 @@ describe("SessionTranscriptProjection child indexes", () => {
       } })
       const priorCreated = store.read({ aggregateId: "session:child", types: ["child_run.created"] }).at(-1)
       if (!priorCreated) throw new Error("Missing prior run")
-      appendSessionFact("child", { type: "child_run.created", version: 2, actor: "flywheel", payload: {
+      appendSessionFact("child", { type: "child_run.created", version: 4, actor: "flywheel", payload: {
         ...priorCreated.payload, childRunId: "later-retry", parentToolCallId: "later-retry",
       } })
       const earlierResume: AnyBlock = { kind: "tool", id: "resume", name: "subagent", action: "task_subagent", presentation: { name: "Resume", detail: "child" }, status: "completed", timestamp: 1 }
@@ -395,12 +395,12 @@ describe("SessionTranscriptProjection child indexes", () => {
     appendSessionFact(sessionId, { type: "tool.input.completed", version: 1, actor: "agent", payload: {
       toolUseId: "dispatch", toolName: "subagent", input, inputBytes: 2, inputSha256: "sha", inputPreview: "{}", executionMode: "foreground", traceKind: "tool", childHasOwnViewport: false,
     } })
-    appendSessionFact(sessionId, { type: "tool.result.recorded", version: 1, actor: "flywheel", payload: { toolUseId: "dispatch", outcome: "ok" } })
+    appendSessionFact(sessionId, { type: "tool.result.recorded", version: 3, actor: "flywheel", payload: { toolUseId: "dispatch", outcome: "ok" } })
     await tree.appendMessage({ kind: "assistant", content: [{ type: "tool_use", id: "dispatch", name: "subagent", input }] })
     await tree.appendMessage({ kind: "toolResult", toolUseId: "dispatch", content: [{ type: "text", text: "done" }] })
     tree.dispose()
     appendSessionFact(sessionId, { type: "session.child.linked", version: 1, actor: "flywheel", payload: { childSessionId, lastUpdated: new Date().toISOString() } })
-    appendSessionFact(childSessionId, { type: "child_run.created", version: 2, actor: "flywheel", payload: {
+    appendSessionFact(childSessionId, { type: "child_run.created", version: 4, actor: "flywheel", payload: {
       childSessionId, childRunId: "dispatch", conversationId: `${childSessionId}-conversation`, parentSessionId: sessionId, parentConversationId: conversationId, parentToolCallId: "dispatch",
       persona: { name: "explorer", kind: "persona" }, capabilityGrant: { operation: "subagent", required: [], capabilities: [], moduleIds: [], requireWorkflowConfirmation: false, workflowsMode: "off", identity: "dispatch" },
       admittedModuleIds: [], skillsRevision: 0, model: "test", tools: [], executionCwd: baseDir, budget: { maxTurns: 1, maxTokens: 1 }, parentDepth: 0, description: "Read files",
@@ -417,7 +417,7 @@ describe("SessionTranscriptProjection child indexes", () => {
       const pending = await (await before.groupChildren("tool:dispatch")).readBlock(0)
       expect(pending).toMatchObject({ kind: "tool", id: "orphan#dispatch", status: "pending" })
 
-      appendSessionFact(childSessionId, { type: "tool.result.recorded", version: 1, actor: "flywheel", payload: { toolUseId: "orphan", outcome: "interrupted" } })
+      appendSessionFact(childSessionId, { type: "tool.result.recorded", version: 3, actor: "flywheel", payload: { toolUseId: "orphan", outcome: "interrupted" } })
       const after = await cache.read(sessionId, conversationId, baseDir)
       if (!after) throw new Error("Expected durable transcript")
       expect(await (await after.groupChildren("tool:dispatch")).readBlock(0)).toMatchObject({ id: "orphan#dispatch", status: "interrupted" })
@@ -451,7 +451,7 @@ describe("SessionTranscriptProjection child indexes", () => {
       const executed = await cache.children(sessionId, "parent", { ...context, presentation: "execute" })
       expect(await executed.readBlock(64)).toMatchObject({ id: "child-64", runCategoryOverride: "execute", presentation: selected.presentation, linkUri: selected.linkUri })
       expect(selected.runCategoryOverride).toBeUndefined()
-      appendSessionFact(sessionId, { type: "tool.result.recorded", version: 1, actor: "flywheel", payload: { toolUseId: "child-65", outcome: "error", contentPreview: "failed" } })
+      appendSessionFact(sessionId, { type: "tool.result.recorded", version: 3, actor: "flywheel", payload: { toolUseId: "child-65", outcome: "error", contentPreview: "failed" } })
       const updated = await cache.read(sessionId, conversationId, baseDir)
       const updatedLive = await cache.children(sessionId, "parent", context)
       expect(await (await updated?.groupChildren("tool:parent"))?.readBlock(64)).toBe(selected)
@@ -496,7 +496,7 @@ describe("SessionTranscriptProjection child indexes", () => {
     expect(first.indexOf("tool:child-b")).toBe(2)
     const a = await first.readBlock(1)
     const b = await first.readBlock(2)
-    appendSessionFact(sessionId, { type: "tool.result.recorded", version: 1, actor: "flywheel", payload: { toolUseId: "child-a", outcome: "error", contentPreview: "failed" } })
+    appendSessionFact(sessionId, { type: "tool.result.recorded", version: 3, actor: "flywheel", payload: { toolUseId: "child-a", outcome: "error", contentPreview: "failed" } })
     appendSessionFact(sessionId, { type: "tool.result.acknowledged", version: 1, actor: "provider", payload: { toolUseId: "child-a" } })
     await auxiliary()
     const settled = await projection.read(await auxiliary())

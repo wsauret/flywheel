@@ -29,8 +29,8 @@ const QuestionDraft = Schema.Struct({
   answers: Schema.Array(Schema.Struct({ picked: Schema.Array(Schema.Number), freeformPicked: Schema.Boolean })),
   editorText: Schema.Array(Schema.Array(Schema.String)),
   /** An absent field means open, including for files from before 2026-12-16.
-   *  After 2027-06-16 the older-file compatibility test can go. Open forms
-   *  still omit the field so older terminals can read their handoff. */
+   *  Open forms still omit the field so older terminals can read their handoff.
+   *  Compatibility: last written by v0.1.7. */
   collapsed: Schema.optionalKey(Schema.Boolean),
 })
 /** Following the live end, or held at a row: the block's absolute index in

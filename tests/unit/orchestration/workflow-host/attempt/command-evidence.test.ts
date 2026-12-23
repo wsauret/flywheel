@@ -19,7 +19,7 @@ function appendToolFact(store: LocalSqliteEventStore, sessionId: string, type: s
   store.append({
     aggregateId: `session:${sessionId}`,
     type,
-    version: 1,
+    version: type === "tool.result.recorded" ? 3 : 1,
     timestamp: Date.now(),
     actor: type === "tool.input.completed" ? "agent" : "flywheel",
     sessionId,

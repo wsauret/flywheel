@@ -124,25 +124,21 @@ export interface SpawnedReview {
   notifyRecommendation?: (recommendation: SkillRecommendation) => void;
 }
 
-type ReviewBudgetEvent =
-  | Extract<RuntimeEvent, { type: "model.usage.measured" }>
-  | Extract<RuntimeEvent, { type: "budget.stream.completed" }>;
+type ReviewBudgetEvent = Extract<RuntimeEvent, { type: "model.usage.measured" }>;
 
 export interface ReviewUsageAccounting {
   observe(event: RuntimeEvent): void;
-  finish(): void;
   usage(): ReviewUsage | undefined;
 }
 
 /** Attribute each committed review usage delta to one independent session
- * budget stream. `finish` retires the stream after success, failure, or abort. */
+ * budget stream. */
 export function createReviewUsageAccounting(
   reviewRunId: string,
   publish: (event: ReviewBudgetEvent) => void,
 ): ReviewUsageAccounting {
   const budgetStreamId = `learning-review:${reviewRunId}`;
   let latest: ReviewUsage | undefined;
-  let finished = false;
   return {
     observe(event) {
       if (event.type !== "model.usage.measured") return;
@@ -158,11 +154,6 @@ export function createReviewUsageAccounting(
         };
       }
       publish({ ...event, data: { ...event.data, budget_stream_id: budgetStreamId } });
-    },
-    finish() {
-      if (finished) return;
-      finished = true;
-      publish({ type: "budget.stream.completed", data: { budget_stream_id: budgetStreamId } });
     },
     usage: () => latest,
   };
