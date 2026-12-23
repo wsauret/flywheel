@@ -2,7 +2,7 @@
 import { createEffect, on, Show } from "solid-js"
 import { useTheme } from "@tui/context/theme"
 import type { HeaderReadingAction, ModuleRowAction } from "../../protocol/protocol-module.js"
-import { createContextPopup } from "../components/chrome/context-popup.js"
+import { ContextExplanation, createReadingPopup, TotalValueBreakdown } from "../components/chrome/reading-popup.js"
 import { TabsBar } from "../components/chrome/tabs-bar.js"
 import type { HeaderDisplay } from "../hooks/state/create-header-display.js"
 import { useShellState } from "../hooks/state/shell-state.js"
@@ -24,15 +24,26 @@ export function ShellHeader(props: {
 }) {
   const { signals } = useShellState()
   const { theme } = useTheme()
-  const context = createContextPopup({
-    copy: () => props.header.contextCopy(),
-    compacting: () => signals.compactionStartedAt() !== null,
-    onCompact: () => props.chat.compactConversation(),
-  })
-  createEffect(on(signals.foregroundId, context.close, { defer: true }))
+  const popup = createReadingPopup()
+  createEffect(on(signals.foregroundId, popup.close, { defer: true }))
+  const compacting = () => signals.compactionStartedAt() !== null
+  const compact = (): void => {
+    if (compacting()) return
+    popup.close()
+    void props.chat.compactConversation()
+  }
   const act = (action: HeaderReadingAction, left: number): void => {
     switch (action.kind) {
-      case "context": context.open(left); return
+      case "context":
+        // Opening it never starts compaction (PI-INTERACTION-020).
+        popup.open(left, {
+          copy: () => props.header.contextCopy(), onEnter: compact,
+          body: (copy) => <ContextExplanation copy={copy()} compacting={compacting()} onCompact={compact} />,
+        })
+        return
+      case "total-value":
+        popup.open(left, { copy: () => props.header.totalValueCopy(), body: (copy) => <TotalValueBreakdown copy={copy()} /> })
+        return
       case "link": props.openLink(action.url); return
       case "command":
       case "surface": props.activate(action)

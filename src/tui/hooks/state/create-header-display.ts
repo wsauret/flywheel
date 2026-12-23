@@ -3,7 +3,7 @@ import { errorMessage } from "../../../infra/diagnostics/error-message.js"
 import { contextGaugeCopy, type ContextGaugeCopy } from "../../../protocol/client/chat/context-compaction.js"
 import { changeHeaderChoice, DEFAULT_HEADER_TABS, type HeaderChange } from "../../../protocol/client/session/header/header-choice.js"
 import { composeHeader, type HeaderRow } from "../../../protocol/client/session/header/header-composition.js"
-import { headerStatistics } from "../../../protocol/client/session/header/session-readings.js"
+import { headerStatistics, totalValueCopy, type TotalValueCopy } from "../../../protocol/client/session/header/session-readings.js"
 import { sessionHeaderElapsedMs } from "../../../protocol/client/work/session-time.js"
 import type { HeaderStatistics } from "../../../protocol/protocol-module.js"
 import { layoutHeader, READING_DOT, READING_PADDING, wholeTabs, type HeaderLayout } from "../../components/chrome/header-layout.js"
@@ -47,6 +47,8 @@ export interface HeaderDisplay {
   readonly tabsLeftOf: (column: number) => number
   /** The explanation behind the context reading, or null while it is unknown. */
   readonly contextCopy: Accessor<ContextGaugeCopy | null>
+  /** The amounts behind the total value reading, or null while it has none to show. */
+  readonly totalValueCopy: Accessor<TotalValueCopy | null>
   /** The edit that puts `id` at `index` among the readings `others`. */
   readonly move: (id: string, others: readonly string[], index: number) => HeaderChange
   /** Shows an edit that a drag has not finished, or undefined to drop it. */
@@ -133,6 +135,7 @@ export function createHeaderDisplay(deps: HeaderDisplayDeps): HeaderDisplay {
     const context = statistics()?.context
     return context === undefined ? null : contextGaugeCopy(context)
   })
+  const totalValue = createMemo(() => totalValueCopy(statistics()))
 
   const composed = createMemo(() => compose(signals.foregroundId, statistics(), editing()))
   const withText = createMemo(() => composed().chosen.filter((row) => row.parts.length > 0))
@@ -164,6 +167,7 @@ export function createHeaderDisplay(deps: HeaderDisplayDeps): HeaderDisplay {
     keptTabs: () => values().tabs,
     tabsLeftOf: (column) => wholeTabs(column, deps.openTabs()),
     contextCopy,
+    totalValueCopy: totalValue,
     move: (id, others, index) => {
       const next = others[index]
       if (next !== undefined) return { kind: "move", id, before: next }

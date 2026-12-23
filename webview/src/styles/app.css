@@ -210,7 +210,7 @@
 .ring-fill { fill: none; stroke: var(--fw-success); stroke-width: 2.5; stroke-linecap: round; transition: stroke-dasharray var(--fw-motion-slow) ease, stroke var(--fw-motion-slow) ease; }
 .context-ring.warn .ring-fill { stroke: var(--fw-warning); }
 .context-ring.hot .ring-fill { stroke: var(--fw-orange); }
-.context-popover {
+.toolbar-popover {
   position: absolute;
   top: calc(100% + var(--fw-s2));
   right: var(--fw-s3);
@@ -232,8 +232,10 @@
   line-height: var(--fw-leading-tight);
   text-align: left;
 }
-.context-popover-detail { color: var(--fw-fg-muted); font-size: var(--fw-text-xs); font-variant-numeric: tabular-nums; }
-.context-popover .primary { margin-top: var(--fw-s1); }
+.toolbar-popover-detail { color: var(--fw-fg-muted); font-size: var(--fw-text-xs); font-variant-numeric: tabular-nums; }
+.toolbar-popover .primary { margin-top: var(--fw-s1); }
+.toolbar-popover-amounts { display: grid; grid-template-columns: auto auto; gap: var(--fw-s1) var(--fw-s4); margin: 0; font-variant-numeric: tabular-nums; }
+.toolbar-popover-amounts dd { margin: 0; text-align: right; }
 .toolbar-more-list { align-items: stretch; gap: 0; padding: var(--fw-s1); min-width: min(16rem, calc(100% - 2 * var(--fw-s3))); }
 .toolbar-more-row {
   display: flex;

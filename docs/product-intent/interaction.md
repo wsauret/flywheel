@@ -192,7 +192,7 @@ Requests served without a usage report count as unmeasured, and requests whose r
 
 ## PI-INTERACTION-129: Header statistics read calmly and precisely
 
-Terminal header statistics, including context usage, stay neutral colored regardless of usage or session state, and only the marks of the pull request and CI readings take color. On the web client, the context reading in the session header is a ring with its percentage. Choosing the ring explains the reading and offers compaction without compacting at once. Displayed session costs round to the nearest cent with two decimal places, and recorded costs keep full precision.
+Terminal header statistics, including context usage, stay neutral colored regardless of usage or session state, and only the marks of the pull request and CI readings take color. On the web client, the context reading in the session header is a ring with its percentage. Choosing the ring explains the reading and offers compaction without compacting at once. The total value reading adds money spent and subscription value, and choosing it shows each amount. Displayed session costs round to the nearest cent with two decimal places, and recorded costs keep full precision.
 
 ## PI-INTERACTION-232: The person chooses what the header shows
 

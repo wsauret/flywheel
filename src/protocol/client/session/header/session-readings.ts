@@ -1,4 +1,4 @@
-import type { HeaderReading, HeaderReadingValue, HeaderStatistics, HeaderViews } from "../../../protocol-module.js"
+import type { HeaderReading, HeaderReadingAction, HeaderReadingValue, HeaderStatistics, HeaderViews } from "../../../protocol-module.js"
 import type { BudgetView } from "../../../session/budget-protocol-types.js"
 import { compactionTrigger, contextGaugeCopy } from "../../chat/context-compaction.js"
 import { formatClock, formatCost } from "../../format.js"
@@ -62,19 +62,59 @@ function contextValue({ surface, statistics }: HeaderViews): HeaderReadingValue 
   return { parts: [{ text: `${used} ctx` }], words: used.endsWith("k") ? `${used} tokens` : used, action: { kind: "context" } }
 }
 
-/** A cost reading, whose text is `mark` and an amount. Both cost readings
- *  carry the remarks about the session's totals, because either can be the
- *  only one that the person chose. */
-function costValue(views: HeaderViews, mark: "" | "~", usd: (statistics: HeaderStatistics) => number, none: string): HeaderReadingValue {
-  const { statistics } = views
-  const zero = nothing(none, `${mark}$0.00`)
-  const unknown = `${mark}$…`
+/** One amount of the session's cost, as its reading and the breakdown of the
+ *  total value name it. */
+interface CostAmount {
+  readonly label: string
+  /** Stands before an amount that is zero or unknown. */
+  readonly mark: "" | "~"
+  /** Empty for zero. */
+  readonly text: (statistics: HeaderStatistics) => string
+}
+
+const MONEY_SPENT: CostAmount = { label: "Money spent", mark: "", text: ({ billedCost }) => formatCost(billedCost) }
+const SUBSCRIPTION_VALUE: CostAmount = {
+  label: "Subscription value", mark: "~",
+  text: ({ cost, billedCost }) => { const value = formatCost(cost - billedCost); return value && `~${value}` },
+}
+/** An estimate only when part of it is one, so real money alone reads without a mark. */
+const TOTAL_VALUE: CostAmount = {
+  label: "Total value", mark: "",
+  text: (statistics) => `${SUBSCRIPTION_VALUE.text(statistics) && "~"}${formatCost(statistics.cost)}`,
+}
+
+const zeroText = ({ mark }: CostAmount) => `${mark}$0.00`
+
+export interface TotalValueCopy {
+  readonly title: string
+  readonly amounts: readonly { readonly label: string; readonly amount: string }[]
+  readonly notes: readonly string[]
+}
+
+/** The breakdown behind the total value reading, shared by the terminal and
+ *  the web client. Null while the amounts are unknown and when nothing was used. */
+export function totalValueCopy(statistics: HeaderStatistics | undefined): TotalValueCopy | null {
+  if (statistics === undefined || statistics.loading || TOTAL_VALUE.text(statistics) === "") return null
+  return {
+    title: TOTAL_VALUE.label,
+    amounts: [MONEY_SPENT, SUBSCRIPTION_VALUE].map((cost) => ({ label: cost.label, amount: cost.text(statistics) || zeroText(cost) })),
+    notes: [
+      "Subscription value is what that usage would cost at API prices.",
+      ...(statistics.priceUnavailable ? ["Some usage has no known price, so the real total can be higher."] : []),
+    ],
+  }
+}
+
+/** A cost reading. Every cost reading carries the remarks about the session's
+ *  totals, because each can be the only one that the person chose. `action`
+ *  is what choosing it does once there is something to open. */
+function costValue(statistics: HeaderStatistics | undefined, cost: CostAmount, none: string, action: HeaderReadingAction | undefined): HeaderReadingValue {
+  const zero = nothing(none, zeroText(cost))
+  const unknown = `${cost.mark}$…`
   if (statistics === undefined) return zero
-  const action = views.hostCommand("sessionStatistics")
   const opens = action === undefined ? {} : { action }
   if (statistics.loading) return { ...nothing(LOADING, unknown), remark: LOADING, ...opens }
-  const cost = formatCost(usd(statistics))
-  const text = cost && `${mark}${cost}`
+  const text = cost.text(statistics)
   if (statistics.priceUnavailable) {
     const known = text ? { ...plain(text), words: `${text}, ${PRICE_UNAVAILABLE}` } : nothing(PRICE_UNAVAILABLE, unknown)
     return { ...known, remark: PRICE_UNAVAILABLE, ...opens }
@@ -85,8 +125,12 @@ function costValue(views: HeaderViews, mark: "" | "~", usd: (statistics: HeaderS
 /** The session readings that the kernel contributes to every client's header. */
 export const KERNEL_HEADER_READINGS = [
   { id: "context", label: "Context", select: contextValue },
-  { id: "money-spent", label: "Money spent", select: (views) => costValue(views, "", ({ billedCost }) => billedCost, "nothing spent yet") },
-  { id: "subscription-value", label: "Subscription value", select: (views) => costValue(views, "~", ({ cost, billedCost }) => cost - billedCost, "nothing used yet") },
+  { id: "money-spent", label: MONEY_SPENT.label, select: ({ statistics, hostCommand }) => costValue(statistics, MONEY_SPENT, "nothing spent yet", hostCommand("sessionStatistics")) },
+  { id: "subscription-value", label: SUBSCRIPTION_VALUE.label, select: ({ statistics, hostCommand }) => costValue(statistics, SUBSCRIPTION_VALUE, "nothing used yet", hostCommand("sessionStatistics")) },
+  {
+    id: "total-value", label: TOTAL_VALUE.label,
+    select: ({ statistics }) => costValue(statistics, TOTAL_VALUE, "nothing used yet", totalValueCopy(statistics) === null ? undefined : { kind: "total-value" }),
+  },
   {
     id: "time", label: "Time",
     select: ({ statistics }) => statistics !== undefined && statistics.elapsedMs >= 1000 ? plain(formatClock(statistics.elapsedMs)) : nothing("no work yet", formatClock(0)),

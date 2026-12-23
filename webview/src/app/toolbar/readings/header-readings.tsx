@@ -3,11 +3,16 @@ import { createEffect, createMemo, createSignal, Index, on, onCleanup, onMount, 
 
 import { contextGaugeCopy } from "../../../../../src/protocol/client/chat/context-compaction.js"
 import { countThatFit, type HeaderRow } from "../../../../../src/protocol/client/session/header/header-composition.js"
+import { totalValueCopy } from "../../../../../src/protocol/client/session/header/session-readings.js"
 import { actionKey } from "../../../client/action-key.js"
 import { useClient } from "../../client-context.js"
 import { keyedRows } from "../../controls/keyed-rows.js"
 import { ContextExplanation, ContextRing, contextRingClass } from "./context-reading.js"
 import { createReorder } from "./reorder.js"
+import { TotalValueBreakdown } from "./total-value-reading.js"
+
+/** What hangs under the header, one at a time. An explanation has the id of the reading that it explains. */
+type Popover = "context" | "total-value" | "more"
 
 /** The part of the chat header that shares its room: the chat's name in
  *  `children`, then the readings that the person chose.
@@ -21,6 +26,7 @@ export function HeaderReadings(props: { readonly children: JSX.Element }) {
   const { rows, statistics, move } = client.header
   const drawn = createMemo(() => rows().chosen.filter(({ parts }) => parts.length > 0))
   const context = () => { const budget = statistics()?.context; return budget && contextGaugeCopy(budget) }
+  const totalValue = createMemo(() => totalValueCopy(statistics()))
 
   let fit: HTMLElement | undefined
   let name: HTMLElement | undefined
@@ -50,9 +56,11 @@ export function HeaderReadings(props: { readonly children: JSX.Element }) {
   createEffect(on(() => drawn().map(({ id }) => id).join(" "), measure))
   createEffect(on(hidden, (left) => client.header.hidden[1](left.map(({ id }) => id))))
 
-  const [open, setOpen] = createSignal<"context" | "more">()
-  const available = createMemo(() => ({ context: context() !== undefined, more: hidden().length > 0 }))
+  const [open, setOpen] = createSignal<Popover>()
+  const available = createMemo(() => ({ context: context() !== undefined, "total-value": totalValue() !== null, more: hidden().length > 0 }))
   createEffect(on(available, (can) => { const shown = untrack(open); if (shown && !can[shown]) setOpen(undefined) }))
+  const chat = createMemo(() => client.state().sessionId)
+  createEffect(on(chat, () => setOpen(undefined), { defer: true }))
   let popoverOwner: HTMLElement | undefined
   createEffect(() => {
     if (open() === undefined) return
@@ -60,11 +68,12 @@ export function HeaderReadings(props: { readonly children: JSX.Element }) {
     document.addEventListener("pointerdown", outside)
     onCleanup(() => document.removeEventListener("pointerdown", outside))
   })
-  const toggle = (popover: "context" | "more") => setOpen((shown) => (shown === popover ? undefined : popover))
+  const toggle = (popover: Popover) => setOpen((shown) => (shown === popover ? undefined : popover))
 
   const run = ({ action }: HeaderRow) => {
     switch (action?.kind) {
-      case "context": toggle("context"); return
+      case "context":
+      case "total-value": toggle(action.kind); return
       case "command": client.actions.invokeCommand(action.id); return
       case "surface": client.openSurface(action.id); return
       case "link": client.actions.openExternal(action.url)
@@ -86,13 +95,14 @@ export function HeaderReadings(props: { readonly children: JSX.Element }) {
     const { row } = reading
     const { id } = untrack(row)
     const isContext = id === "context"
+    const explained = () => open() === id
     const described = () => {
       if (!isContext || statistics() === undefined) return `${row().label}: ${row().words}`
       const copy = context()
       return copy === undefined ? "Context totals loading" : `Context usage ${Math.round(copy.used * 100)}%. ${copy.reading}`
     }
     const tooltip = () => {
-      if (reorder.held(id) || (isContext && open() === "context")) return undefined
+      if (reorder.held(id) || explained()) return undefined
       return isContext && context() !== undefined ? `${context()?.reading}\nClick for context details.` : described()
     }
     onCleanup(() => {
@@ -111,7 +121,7 @@ export function HeaderReadings(props: { readonly children: JSX.Element }) {
         aria-label={described()}
         aria-disabled={row().action === undefined || undefined}
         tabindex={row().action === undefined ? -1 : 0}
-        aria-expanded={isContext && open() === "context" ? "true" : undefined}
+        aria-expanded={explained() ? "true" : undefined}
         aria-busy={busy(row()) || undefined}
         // A sideways swipe of a finger moves between screens, so only a mouse drags here.
         onPointerDown={(event) => { if (event.pointerType === "mouse") reorder.press(id, event) }}
@@ -128,10 +138,11 @@ export function HeaderReadings(props: { readonly children: JSX.Element }) {
     <div class="toolbar-fit" ref={(element) => { fit = element }}>
       <div class="toolbar-name" ref={(element) => { name = element }}>{props.children}</div>
       <div class="toolbar-readings" ref={(element) => { popoverOwner = element }} onKeyDown={(event) => {
-        if (event.key !== "Escape" || open() === undefined) return
+        const shown = open()
+        if (event.key !== "Escape" || shown === undefined) return
         event.preventDefault()
         event.stopPropagation()
-        const trigger = open() === "context" && !hidden().some(({ id }) => id === "context") ? elements.get("context") : more
+        const trigger = hidden().some(({ id }) => id === shown) ? more : elements.get(shown) ?? more
         setOpen(undefined)
         trigger?.focus()
       }}>
@@ -150,8 +161,9 @@ export function HeaderReadings(props: { readonly children: JSX.Element }) {
         <Show when={open() === "context" && context()}>
           {(copy) => <ContextExplanation copy={copy()} compact={() => { setOpen(undefined); client.actions.compact() }} />}
         </Show>
+        <Show when={open() === "total-value" && totalValue()}>{(copy) => <TotalValueBreakdown copy={copy()} />}</Show>
         <Show when={open() === "more"}>
-          <div class="context-popover toolbar-more-list" role="dialog" aria-label="More header readings">
+          <div class="toolbar-popover toolbar-more-list" role="dialog" aria-label="More header readings">
             <Key each={hidden()} by="id">{(row) => (
               <button type="button" class="toolbar-more-row" aria-disabled={row().action === undefined || undefined} aria-busy={busy(row()) || undefined}
                 onClick={() => {

@@ -28,9 +28,9 @@ export function ContextRing(props: { readonly copy: ContextGaugeCopy | undefined
 /** Explains the context reading before it offers compaction. */
 export function ContextExplanation(props: { readonly copy: ContextGaugeCopy; readonly compact: () => void }) {
   return (
-    <div class="context-popover" role="dialog" aria-label="Context">
-      <span class="context-popover-reading">{props.copy.reading}</span>
-      <span class="context-popover-detail">{props.copy.detail}</span>
+    <div class="toolbar-popover" role="dialog" aria-label={props.copy.title}>
+      <span>{props.copy.reading}</span>
+      <span class="toolbar-popover-detail">{props.copy.detail}</span>
       <button class="primary" onClick={() => props.compact()}>Compact now</button>
     </div>
   )

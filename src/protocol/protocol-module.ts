@@ -180,9 +180,10 @@ export interface HeaderViews {
   readonly hostCommand: (key: string) => ModuleRowAction | undefined
 }
 
-/** What choosing a header reading does. `context` opens the client's own
- *  context explanation, and `link` opens an https page in the browser. */
-export type HeaderReadingAction = ModuleRowAction | { readonly kind: "context" } | { readonly kind: "link"; readonly url: string }
+/** What choosing a header reading does. `context` and `total-value` open the
+ *  client's own explanation of that reading, and `link` opens an https page in
+ *  the browser. */
+export type HeaderReadingAction = ModuleRowAction | { readonly kind: "context" | "total-value" } | { readonly kind: "link"; readonly url: string }
 
 /** One run of a reading's text. Only a mark takes color (PI-INTERACTION-129).
  *  `muted` dims a placeholder, which `composeHeader` alone makes. */

@@ -30,6 +30,8 @@ const CHECKS = "https://github.com/acme/repo/pull/5401/checks"
 const pullRequest: HeaderRow = { id: "pull-request", label: "Pull request", parts: [{ text: "#5401" }, { text: "✓", tone: "success" }], words: "#5401 approved", action: { kind: "link", url: "https://github.com/acme/repo/pull/5401" } }
 const failedChecks: HeaderRow = { id: "ci", label: "CI", parts: [{ text: "ci" }, { text: "✗", tone: "error" }], words: "failed", action: { kind: "link", url: CHECKS } }
 
+const popup = (lines: readonly string[]) => lines.slice(3).map((line) => (/│(.*)│/.exec(line)?.[1] ?? "").trim()).filter(Boolean)
+
 async function renderHeader(options: {
   readonly width?: number
   readonly height?: number
@@ -45,12 +47,14 @@ async function renderHeader(options: {
   const chats = options.chats ?? 4
   const [front, setFront] = createSignal("chat-1")
   const [elapsed, setElapsed] = createSignal(189_000)
+  const [budget, setBudget] = createSignal(readyBudget({ cost: 0.97, billedCost: 0.74, averageGenerationTokensPerSecond: 101 }))
   const tabs = (): readonly TabInfo[] => Array.from({ length: chats }, (_, index) => ({ kind: "session", id: `chat-${index + 1}`, title: `Chat ${index + 1}`, isForeground: front() === `chat-${index + 1}`, isBusy: false }))
   const saved = headerSettings({ choice: options.choice, tabs: options.tabs })
   const activated: ModuleRowAction[] = []
   const links: string[] = []
   let compactions = 0
   let openEditor = () => {}
+  let openChat = (_id: string) => {}
   let header: HeaderDisplay | undefined
 
   function Harness() {
@@ -61,11 +65,12 @@ async function renderHeader(options: {
       appService: client, runtimeConfig: { view: () => undefined, settlePublication: async () => false },
       now: () => 0, projectRoot: "/project", setTerminalTitle: () => {}, showToast: () => {},
     })
+    openChat = shell.signals.setForegroundId
     const display = headerDisplay({
       columns: () => width - 2, openTabs: () => chats, settings: saved.settings,
       signals: options.newChat === true
         ? { budgetView: () => undefined, foregroundSummary: () => chatRow({ title: "New Chat" }) }
-        : { elapsed, budgetView: () => readyBudget({ cost: 0.97, billedCost: 0.74, averageGenerationTokensPerSecond: 101 }) },
+        : { elapsed, budgetView: budget },
     })
     const shown = options.drawn === undefined ? display : { ...display, drawn: () => options.drawn ?? [] }
     header = shown
@@ -88,11 +93,14 @@ async function renderHeader(options: {
     for (const name of names) { result.mockInput.pressKey(name); await result.flush() }
   }
   return {
-    result, lines, saved, activated, links, key, setElapsed, front, setFront,
+    result, lines, saved, activated, links, key, setElapsed, setBudget, front, setFront,
     compactions: () => compactions,
     header: () => { if (header === undefined) throw new Error("the header is not mounted"); return header },
     text: () => lines()[1] ?? "",
     openEditor: async () => { openEditor(); await result.flush() },
+    openChat: async (id: string) => { openChat(id); await result.flush() },
+    /** The text rows of the open popup. */
+    popup: () => popup(lines()),
     async click(x: number, y = 1) { await mouse.pressDown(x, y); await mouse.release(x, y); await result.flush() },
     async drag(from: number, ...to: number[]) {
       await mouse.pressDown(from, 1)
@@ -173,11 +181,65 @@ describe("the terminal header", () => {
     await view.key("RETURN")
     expect(view.compactions()).toBe(1)
     expect(view.result.captureCharFrame()).not.toContain("Compact now")
-    // The explanation names the chat in front, so it goes with that chat.
     await view.click(view.text().indexOf("24% ctx"))
     const row = view.lines().findIndex((line) => line.includes("Compact now"))
     await view.click((view.lines()[row] ?? "").indexOf("Compact now"), row)
     expect(view.compactions()).toBe(2)
+  })
+
+  it("opens the amounts behind total value under the header, and they follow the usage", async () => {
+    const view = await renderHeader({ choice: ["total-value"] })
+    await view.click(view.text().indexOf("~$0.97"))
+    expect(view.lines()[3]?.indexOf("╮"), "the popup moves left to stay on screen").toBe(98)
+    expect(view.popup()).toEqual([
+      expect.stringMatching(/^Total value +x$/), "Money spent          $0.74", "Subscription value  ~$0.23",
+      "Subscription value is what that usage would cost", "at API prices.",
+    ])
+    view.setBudget(readyBudget({ cost: 12.5, billedCost: 12.5, priceUnavailable: true }))
+    await view.result.flush()
+    expect(view.popup().slice(1)).toEqual([
+      "Money spent         $12.50", "Subscription value  ~$0.00",
+      "Subscription value is what that usage would cost", "at API prices.",
+      "Some usage has no known price, so the real total", "can be higher.",
+    ])
+    await view.key("RETURN")
+    expect(view.popup()).not.toEqual([])
+    expect(view.compactions()).toBe(0)
+    await view.key("ESCAPE")
+    expect(view.popup()).toEqual([])
+    expect(view.activated).toEqual([])
+  })
+
+  it.each([["context", "24% ctx"], ["total-value", "~$0.97"]])("closes the %s popup with the chat that it explains, on x, and on a press outside", async (id, reading) => {
+    const view = await renderHeader({ choice: [id] })
+    const open = async () => { await view.click(view.text().indexOf(reading)); expect(view.popup()).not.toEqual([]) }
+    await open()
+    await view.openChat("another-chat")
+    expect(view.popup()).toEqual([])
+    await open()
+    const title = view.lines().findIndex((line) => / x +│/.test(line))
+    await view.click((view.lines()[title] ?? "").lastIndexOf("x"), title)
+    expect(view.popup()).toEqual([])
+    await open()
+    await view.click(2, 26)
+    expect(view.popup()).toEqual([])
+  })
+
+  it("closes the total value popup when its amounts are no longer known", async () => {
+    const view = await renderHeader({ choice: ["total-value"] })
+    await view.click(view.text().indexOf("~$0.97"))
+    expect(view.popup()).not.toEqual([])
+    view.setBudget(readyBudget())
+    await view.result.flush()
+    expect(view.popup()).toEqual([])
+  })
+
+  it("keeps the whole total value popup in a narrow terminal", async () => {
+    const view = await renderHeader({ width: 30, tabs: 0, choice: ["total-value"] })
+    await view.click(view.text().indexOf("~$0.97"))
+    const frame = view.lines()[3] ?? ""
+    expect([frame.indexOf("╭"), frame.indexOf("╮")]).toEqual([1, 28])
+    expect(view.popup().join(" ").replace(/ {2,}/g, " ")).toBe("Total value x Money spent $0.74 Subscription ~$0.23 value Subscription value is what that usage would cost at API prices.")
   })
 })
 
@@ -275,8 +337,6 @@ describe("the switcher", () => {
 })
 
 describe("the header editor", () => {
-  const popup = (lines: readonly string[]) => lines.slice(3).map((line) => (/│(.*)│/.exec(line)?.[1] ?? "").trim()).filter(Boolean)
-
   it("lists what shows and what does not, in words, under the header", async () => {
     const view = await renderHeader({ width: 80, choice: ["context", "time", "branch", "token-speed"], tabs: 2 })
     await view.openEditor()

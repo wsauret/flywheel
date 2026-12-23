@@ -36,6 +36,7 @@ export function compactionReading(contextPromptTokens: number, trigger: number):
 }
 
 export interface ContextGaugeCopy {
+  readonly title: string
   /** Fraction of the compaction trigger used, or window share when none runs. */
   readonly used: number
   readonly reading: string
@@ -47,8 +48,10 @@ export function contextGaugeCopy(budget: { contextPercent: number; contextPrompt
   const trigger = compactionTrigger(budget)
   const reading = compactionReading(budget.contextPromptTokens, trigger)
   const tokens = budget.contextPromptTokens.toLocaleString()
+  const title = "Context"
   if (reading === null) {
     return {
+      title,
       used: Math.min(1, Math.max(0, budget.contextPercent / 100)),
       reading: `${Math.round(budget.contextPercent)}% of the context window used.`,
       // The setting is on, but the runtime found no trigger that a fresh
@@ -57,6 +60,7 @@ export function contextGaugeCopy(budget: { contextPercent: number; contextPrompt
     }
   }
   return {
+    title,
     used: reading.usedFraction,
     reading: `${reading.remainingPercent}% of context remaining until auto-compact.`,
     detail: `${tokens} of ${trigger.toLocaleString()} tokens before compaction.`,

@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test"
 import { changeHeaderChoice, DEFAULT_HEADER } from "../../../../../../src/protocol/client/session/header/header-choice.js"
 import { composeHeader, countThatFit, headerChoiceSummary, headerRowWords, type HeaderRow } from "../../../../../../src/protocol/client/session/header/header-composition.js"
-import { headerStatistics } from "../../../../../../src/protocol/client/session/header/session-readings.js"
+import { headerStatistics, totalValueCopy } from "../../../../../../src/protocol/client/session/header/session-readings.js"
 import { defineProtocolModule, type HeaderViews } from "../../../../../../src/protocol/protocol-module.js"
 import type { BudgetView } from "../../../../../../src/protocol/session/budget-protocol-types.js"
 
@@ -32,7 +32,7 @@ describe("header readings", () => {
   test("readings follow the person's order, and the others keep catalog order with their current words", () => {
     const { chosen, others } = compose(["branch", "time"], views(), [])
     expect(chosen.map(({ label, words }) => [label, words])).toEqual([["Branch", "main"], ["Time", "3m 09s"]])
-    expect(others.map(({ label, words }) => [label, words])).toEqual([["Context", "24%"], ["Money spent", "$5.65"], ["Subscription value", "~$32.57"], ["Token speed", "18 tok/s"]])
+    expect(others.map(({ label, words }) => [label, words])).toEqual([["Context", "24%"], ["Money spent", "$5.65"], ["Subscription value", "~$32.57"], ["Total value", "~$38.22"], ["Token speed", "18 tok/s"]])
     expect(compose([]).chosen).toEqual([])
   })
 
@@ -85,6 +85,43 @@ describe("header readings", () => {
     expect(row(compose([], incomplete).others, "money-spent").words).toBe("$5.65, price unavailable")
   })
 
+  test("total value adds both amounts, and marks the sum as an estimate only when part of it is subscription value", () => {
+    const total = (budget: Partial<typeof unused>, editing = false) => row(compose(["total-value"], views({ budget: { ...used, ...budget } }), [], editing).chosen, "total-value")
+    const opens = { kind: "total-value" } as const
+    expect(total({})).toEqual({ id: "total-value", label: "Total value", parts: [{ text: "~$38.22" }], words: "~$38.22", action: opens })
+    expect(total({ cost: 5.64677735 })).toMatchObject({ parts: [{ text: "$5.65" }], action: opens })
+    expect(total({ cost: 32.571975, billedCost: 0 })).toMatchObject({ parts: [{ text: "~$32.57" }], action: opens })
+    expect(total(unused)).toEqual({ id: "total-value", label: "Total value", parts: [], words: "nothing used yet" })
+    expect(total(unused, true).parts).toEqual([{ text: "$0.00", tone: "muted" }])
+  })
+
+  test("total value shares the remarks of the other costs, and opens nothing until its amounts are known", () => {
+    const costs = ["money-spent", "subscription-value", "total-value"]
+    const loading = views({ row: { totalsLoading: true } })
+    expect(text(compose(costs, loading).chosen)).toBe("totals loading")
+    expect(text(compose(["total-value", "money-spent"], loading, undefined, true).chosen)).toBe("$… · totals loading")
+    expect(row(compose(costs, loading).chosen, "total-value").action).toBeUndefined()
+    const incomplete = views({ budget: { ...used, priceUnavailable: true } })
+    expect(text(compose(costs, incomplete).chosen)).toBe("$5.65 · ~$32.57 · ~$38.22 · price unavailable")
+    expect(row(compose(costs, incomplete).chosen, "total-value").action).toEqual({ kind: "total-value" })
+    const unpriced = row(compose(["total-value"], views({ budget: { ...unused, priceUnavailable: true } })).chosen, "total-value")
+    expect(unpriced).toEqual({ id: "total-value", label: "Total value", parts: [{ text: "price unavailable" }], words: "price unavailable" })
+  })
+
+  test("the breakdown of total value names both amounts, also a zero one, and says when a price is missing", () => {
+    const copy = (budget: Partial<typeof unused>) => totalValueCopy(views({ budget: { ...used, ...budget } }).statistics)
+    const meaning = "Subscription value is what that usage would cost at API prices."
+    expect(copy({})).toEqual({
+      title: "Total value", notes: [meaning],
+      amounts: [{ label: "Money spent", amount: "$5.65" }, { label: "Subscription value", amount: "~$32.57" }],
+    })
+    expect(copy({ cost: 5.64677735 })?.amounts.map(({ amount }) => amount)).toEqual(["$5.65", "~$0.00"])
+    expect(copy({ billedCost: 0 })?.amounts.map(({ amount }) => amount)).toEqual(["$0.00", "~$38.22"])
+    const unpriced = totalValueCopy(views({ budget: { ...used, priceUnavailable: true } }).statistics)
+    expect(unpriced?.notes).toEqual([meaning, "Some usage has no known price, so the real total can be higher."])
+    expect(copy(unused)).toBeNull()
+  })
+
   test("a session's recorded totals stand in until its live totals land", () => {
     const recorded = { totalsLoading: false, totalCost: 9.65, totalBilledCost: 0, priceUnavailable: false, contextPercent: 64, contextPromptTokens: 172_800 } as const
     expect(text(compose(DEFAULT_HEADER, views({ budget: undefined, row: recorded })).chosen)).toBe("64% ctx · ~$9.65 · 3m 09s")
@@ -123,9 +160,9 @@ describe("header readings", () => {
     })
     const composed = (enabled: Parameters<typeof compose>[2]) => composeHeader({ choice: ["bench", "time"], enabled, modules: [module], views: views(), editing: false })
     expect(composed(["development"]).chosen[0]).toEqual({ id: "bench", label: "Bench", parts: [{ text: "bench" }, { text: "✓", tone: "success" }], words: "passed in /repo", action: { kind: "link", url: "https://example.com" } })
-    expect(headerChoiceSummary({ choice: ["bench", "time"], enabled: ["development"], modules: [module] })).toBe("2 of 7 shown")
+    expect(headerChoiceSummary({ choice: ["bench", "time"], enabled: ["development"], modules: [module] })).toBe("2 of 8 shown")
     expect(composed([]).chosen.map(({ id }) => id)).toEqual(["time"])
-    expect(headerChoiceSummary({ choice: ["bench", "time"], enabled: [], modules: [module] })).toBe("1 of 6 shown")
+    expect(headerChoiceSummary({ choice: ["bench", "time"], enabled: [], modules: [module] })).toBe("1 of 7 shown")
   })
 
   test("the editor says when a chosen reading has no room, and a reading without text keeps its own reason", () => {

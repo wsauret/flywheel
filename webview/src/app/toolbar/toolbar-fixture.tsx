@@ -6,7 +6,7 @@ import type { BudgetSummary } from "../../../../src/protocol/client/host/host-co
 import { DEFAULT_HEADER, type HeaderChange } from "../../../../src/protocol/client/session/header/header-choice.js"
 import type { UpdateStatus } from "../../../../src/protocol/runtime/update-protocol-types.js"
 import type { ClientViewState } from "../../client/session/view-state.js"
-import { createElement, insert, nodes, resizeElements, textContent, type FixtureEvent } from "../../test-support/render-ownership-host-fixture.js"
+import { createElement, insert, MemoryElement, nodes, resizeElements, textContent, type FixtureEvent } from "../../test-support/render-ownership-host-fixture.js"
 import { fakeRuntimeConnection } from "../../test-support/runtime-connection-fixture.js"
 import { settle } from "../../test-support/session-connection-fixture.js"
 import { ClientContext, type ClientContextValue } from "../client-context.js"
@@ -63,8 +63,11 @@ export function mountToolbarBudget(layout: "wide" | "folded" | "phone" | "narrow
         return new Promise((resolve) => { answerSetting = (saved) => resolve(saved ? { kind: "applied" } : { kind: "notice", severity: "warning", message: "Refused" }) })
       },
     }, fakeRuntimeSession({ get sessionId() { return current().sessionId }, compact: () => { compactions += 1; return new Promise<void>((resolve) => { answerCompaction = resolve }) } }))
-    const previousDocument = Object.getOwnPropertyDescriptor(globalThis, "document")
-    Object.defineProperty(globalThis, "document", { configurable: true, value: root.ownerDocument })
+    const globals = Object.entries({ document: root.ownerDocument, Node: MemoryElement }).map(([name, value]) => {
+      const previous = Object.getOwnPropertyDescriptor(globalThis, name)
+      Object.defineProperty(globalThis, name, { configurable: true, value })
+      return { name, previous }
+    })
     const context: ClientContextValue = {
       ...fakeClient({ state: current, connection: scripted.reader, actions: owner }),
       openSheet: (sheet) => { opened.push(sheet) }, openSurface: (surface) => { opened.push(surface) },
@@ -99,8 +102,10 @@ export function mountToolbarBudget(layout: "wide" | "folded" | "phone" | "narrow
     return {
       dispose() {
         dispose()
-        if (previousDocument) Object.defineProperty(globalThis, "document", previousDocument)
-        else Reflect.deleteProperty(globalThis, "document")
+        for (const { name, previous } of globals) {
+          if (previous) Object.defineProperty(globalThis, name, previous)
+          else Reflect.deleteProperty(globalThis, name)
+        }
       },
       opened, invoked, links, changes, pointer, readings, more, isOut,
       requests: scripted,
@@ -155,7 +160,11 @@ export function mountToolbarBudget(layout: "wide" | "folded" | "phone" | "narrow
       text: () => textContent(root),
       contextButton: () => withClass(root, "context-ring"),
       contextText: () => textContent(withClass(root, "context-ring") ?? root),
-      contextPopover: () => nodes(root).find((node) => node.properties["aria-label"] === "Context" && node.properties.role === "dialog"),
+      popover: (label: string) => nodes(root).find((node) => node.properties["aria-label"] === label && node.properties.role === "dialog"),
+      /** The text of each element under `node` that holds only text. */
+      lines: (node: FixtureNode) => nodes(node).filter(({ tag, children }) => tag !== undefined && children.length > 0 && children.every((child) => child.tag === undefined)).map(textContent),
+      /** A press that the whole page sees, such as one outside a popover. */
+      pressOn: (target: FixtureNode = root) => { root.ownerDocument.dispatch("pointerdown", { target }) },
       compactContext() {
         fire(nodes(root).find((node) => node.tag === "button" && textContent(node) === "Compact now"), "onClick")
       },
