@@ -373,7 +373,7 @@ async def _supplementary(slug: str, case: dict, evidence: Path, home: str, *, ne
 
 
 async def verify(request: dict, output: Path, case: dict, *, network_filter: bool) -> None:
-    """Grade the committed patch with the original verifier and then the case's check, as a separate user.
+    """Grade the committed patch with the original verifier and then the case's check, if any, as a separate user.
 
     The original verifier runs a second time when every failed test is known to be flaky. The second verdict
     decides, and `first-run` keeps the first one.
@@ -392,7 +392,7 @@ async def verify(request: dict, output: Path, case: dict, *, network_filter: boo
             first.rename(evidence / first.name)
             with _WORKER["progress"]("coding", "verifier_rerun"):
                 verdict = await _original(request, output, case, evidence, home, network_filter=network_filter)
-        if verdict:
+        if verdict and "check" in case:
             with _WORKER["progress"]("coding", "supplementary_check"):
                 await _supplementary(request["case"], case, evidence, home, network_filter=network_filter)
     owner = output.stat()

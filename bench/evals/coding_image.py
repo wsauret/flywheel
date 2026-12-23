@@ -10,7 +10,7 @@ import sys
 from pathlib import Path
 from runpy import run_path
 from tempfile import TemporaryDirectory
-from typing import TypedDict
+from typing import NotRequired, TypedDict
 
 HERE = Path(__file__).resolve().parent
 _IMAGE = run_path(str(HERE / "guidance_image.py"))
@@ -35,7 +35,7 @@ class _CasePin(TypedDict):
     package: str
     image: str
     files: dict[str, str]
-    check: _CheckPin
+    check: NotRequired[_CheckPin]
 
 
 def controller_identity() -> str:
@@ -75,8 +75,9 @@ def _stage_case(slug: str, pin: _CasePin, task_dir: Path, context: Path | None) 
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_bytes(content)
     # The controller sources already carry the checks. Refuse a wrong one here, before a subject costs money.
-    for name, expected in pin["check"]["files"].items():
-        _read_pinned(slug, HERE / "coding_checks" / slug, name, expected)
+    if "check" in pin:
+        for name, expected in pin["check"]["files"].items():
+            _read_pinned(slug, HERE / "coding_checks" / slug, name, expected)
 
 
 def _prepare(

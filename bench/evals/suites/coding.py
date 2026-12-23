@@ -1,4 +1,4 @@
-"""Compare Flywheel revisions on pinned coding tasks with their original verifiers and a supplementary check."""
+"""Compare Flywheel revisions on pinned coding tasks with their original verifiers and optional supplementary checks."""
 
 import hashlib
 import json
@@ -239,7 +239,10 @@ def _binding(output: Path, request: dict, trial: dict, reward: dict | None) -> d
         # The trial keeps its patch, original verdict and cost, but has no score until a resume repeats it.
         **(
             {"gap": "supplementary_unavailable"}
-            if trial["status"] == "completed" and reward is not None and _supplementary(output) is None
+            if "check" in _CASES[request["case"]]
+            and trial["status"] == "completed"
+            and reward is not None
+            and _supplementary(output) is None
             else {}
         ),
         **_WORKER["prompt_evidence_binding"](output, trial, request),
@@ -295,7 +298,8 @@ def _grade(case: Case, observation: JSON, output: Path) -> dict[str, float | Non
         "passed": (
             None
             if data.get("promptVerified") is False or "gap" in data
-            else float(completed and not confirmed and original and supplementary is True)
+            # A check without a verdict is a gap, so None here means that the case has no check.
+            else float(completed and not confirmed and original and supplementary is not False)
         ),
         "original_reward": None if reward is None else float(reward["reward"]),
         "supplementary_passed": None if supplementary is None else float(supplementary),
@@ -344,9 +348,10 @@ async def _verify(request: dict, output: Path, *, network_filter: bool) -> None:
     pins = {name for name in case["files"] if name.startswith("tests/")}
     if any(_sha(tests / name) != case["files"][name] for name in pins):
         raise EvalsError("coding worker tests do not match the package pin")
-    checks = _CHECKS / request["case"]
-    if any(_sha(checks / name) != expected for name, expected in case["check"]["files"].items()):
-        raise EvalsError("coding worker check does not match its pin")
+    if "check" in case:
+        checks = _CHECKS / request["case"]
+        if any(_sha(checks / name) != expected for name, expected in case["check"]["files"].items()):
+            raise EvalsError("coding worker check does not match its pin")
     with _WORKER["progress"]("coding", "verification"):
         await _NATIVE["verify"](request, output, case, network_filter=network_filter)
 
@@ -445,7 +450,7 @@ _GRADING = (
     Path(__file__),
     _SUPPORT,
     _PHASES,
-    *(_CHECKS / case_id / name for case_id, pin in _CASES.items() for name in pin["check"]["files"]),
+    *(_CHECKS / case_id / name for case_id, pin in _CASES.items() if "check" in pin for name in pin["check"]["files"]),
 )
 suite = Suite(
     name="flywheel-coding",

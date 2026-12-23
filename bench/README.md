@@ -131,10 +131,12 @@ The `flywheel-coding` suite has twelve pinned DeepSWE 1.1 tasks. Seven were port
 
 Each trial starts the selected Flywheel revision on a fresh task checkout. It grades only `git diff --binary BASE HEAD` on a second fresh checkout. Staged or uncommitted work does not count.
 
-Two graders decide a strict pass, and both must accept the patch. The original verifier runs first, unchanged. Then the supplementary check runs in the same container, on the same tree and build caches. The check tests only behavior that the instruction states. The files are in [`evals/coding_checks`](evals/coding_checks/), and the [catalog](evals/coding_cases.json) pins their hashes, the command, and the timeout. The catalog also holds two lists of original tests for each case:
+Two graders decide the strict pass of a case with a check, and both must accept the patch. The original verifier runs first, unchanged. Then the supplementary check runs in the same container, on the same tree and build caches. The check tests only behavior that the instruction states. The files are in [`evals/coding_checks`](evals/coding_checks/), and the [catalog](evals/coding_cases.json) pins their hashes, the command, and the timeout. The catalog also holds two lists of original tests for each case:
 
 - `flaky_tests`: when every failed test is in this list, the original verifier runs once more. The second verdict decides, and `verifier/first-run/` keeps the first one. `verifier_reruns` counts it.
 - `disputed_tests`: these tests assert something that the instruction does not state, or cannot give a reliable result in the worker. They do not affect the strict pass. `original_reward` still shows the raw verdict, and `disputed_failures` counts them.
+
+A case may omit `check` from the catalog. Such a case is screen-only: it shows whether a task is hard enough to be worth a check. Only the original verifier runs, `supplementary_passed` is unknown, and `passed` is the original strict pass alone, after the flaky and disputed rules. No gap is raised, and the agent report puts a `note` on the case. Do not read this result as a fair strict pass, because nobody has tested whether the original verifier accepts wrong patches or rejects valid ones. Add a check before the case becomes a hill-climb target. The check changes the case identity, so start a new run.
 
 Start with this no-spend A/A plan. The standard panel has three attempts per case and arm, for 72 slots. The schedule alternates the first arm across cases and repeats. Use `--concurrency 1` when you want that order to govern serial dispatch.
 

@@ -25,17 +25,35 @@ SUITE = Path(__file__).parents[1] / "suites" / "coding.py"
 CATALOG = json.loads((SUITE.parents[1] / "coding_cases.json").read_bytes())
 CASES = {
     "anko-default-function-arguments",
+    "anko-typed-variable-bindings",
+    "awilix-async-container-initialization",
+    "claude-code-by-agents-recursive-delegation",
+    "csstree-shorthand-expansion-compression",
     "dasel-html-document-format",
+    "dateutil-rfc5545-timezone-interop",
+    "fastapi-deprecation-response-headers",
+    "helm-array-merge-strategies",
+    "ink-grid-box-layout",
+    "ipython-session-bundle-replay",
+    "katex-multicolumn-array-spans",
     "kea-atomic-signal-selectors",
     "kombu-virtual-queue-dead-lettering",
     "koota-deferred-mutation-buffer",
     "koota-entity-snapshot-rollback",
     "koota-pair-relation-tracking",
     "koota-query-predicates",
+    "meriyah-explicit-resource-declarations",
+    "onedump-dump-encryption-pipeline",
     "pebble-durability-wait-apis",
+    "pest-character-class-coalescing",
+    "python-statemachine-state-data-scoping",
     "scc-bounded-memory-spilling",
+    "sqlfmt-create-table-ddl-formatting",
+    "sqlite-utils-safe-import-checkpoints",
+    "superjson-error-stack-serialization",
     "termenv-preserve-ansi-resets",
     "textual-kitty-key-phases",
+    "wasmi-trap-coredumps",
 }
 KOMBU = "kombu-virtual-queue-dead-lettering"
 FLAKY = CATALOG[KOMBU]["flaky_tests"]
@@ -214,11 +232,19 @@ Verify = Callable[..., tuple[Path, dict, list[list[str]]]]
 
 @pytest.fixture
 def verify_phase(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Verify:
-    """Run the real verify phase. Only the privileged staging and the verifier processes are replaced."""
+    """Run the real verify phase. Only the privileged staging and the verifier processes are replaced.
+
+    The case declares no check when `check` is None.
+    """
 
     def run(
-        slug: str, originals: Sequence[Sequence[str]], check: Callable[[Path], int | None]
+        slug: str, originals: Sequence[Sequence[str]], check: Callable[[Path], int | None] | None
     ) -> tuple[Path, dict, list[list[str]]]:
+        suite = load_suite(SUITE.resolve())
+        module = sys.modules[suite.resolve.__module__]
+        case = module._CASES[slug]
+        if check is None:
+            monkeypatch.delitem(case, "check")
         verify = run_path(str(SUITE.with_name("coding_worker.py")))["verify"]
         scope = verify.__globals__
         root = tmp_path / "worker"
@@ -226,7 +252,6 @@ def verify_phase(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Verify:
             monkeypatch.setitem(scope, f"_{name}", root / name.lower())
         reports = root / "logs/verifier"
         monkeypatch.setitem(scope, "_REPORTS", reports)
-        case = CATALOG[slug]
         known = [*case["flaky_tests"], *case["disputed_tests"], "other.test"]
         for name in case["files"]:
             path = root / "cases" / slug / name
@@ -239,6 +264,7 @@ def verify_phase(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Verify:
             launched.append(command)
             assert network_filter
             if command != ["/bin/bash", "/tests/test.sh"]:
+                assert check is not None, "a case without a check runs only its original verifier"
                 assert command == case["check"]["command"] and timeout == case["check"]["timeout_s"]
                 assert not list(reports.iterdir()), "the check must not find the original verifier's reports"
                 assert sorted(p.name for p in (root / "check").iterdir()) == sorted(case["check"]["files"])
@@ -256,10 +282,9 @@ def verify_phase(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Verify:
         monkeypatch.setattr("os.chown", lambda *_: None)
         output = tmp_path / "trials" / slug / "candidate" / "1" / "attempt-1"
         output.mkdir(parents=True)
-        suite = load_suite(SUITE.resolve())
         planned = next(item for item in suite.cases if item.id == slug)
         trial = Trial(planned, "candidate", PIN, 1, output)
-        request = sys.modules[suite.resolve.__module__]._request(trial)
+        request = module._request(trial)
         _record_subject(request, output)
         anyio.run(partial(verify, request, output, case, network_filter=True))
         assert not pending
@@ -314,6 +339,27 @@ def test_disputed_test_is_excluded_from_the_strict_pass(verify_phase: Verify, fa
     metrics = _measure(output, request)
     assert (metrics["passed"], metrics["disputed_failures"], metrics["original_reward"]) == (passed, 1, 0)
     assert metrics["supplementary_passed"] == 1
+
+
+@pytest.mark.parametrize(
+    ("originals", "original_reward", "passed"),
+    [([[]], 1, 1), ([["other.test"]], 0, 0), ([DISPUTED], 0, 1), ([FLAKY[:1], []], 1, 1)],
+    ids=["pass", "miss", "disputed", "flaky"],
+)
+def test_case_without_a_check_is_graded_by_its_original_verifier_alone(
+    verify_phase: Verify, originals: list[list[str]], original_reward: int, passed: int
+) -> None:
+    """The missing check is unknown. It is neither a failure nor a gap, and the flaky and disputed rules still apply."""
+    output, request, launched = verify_phase(KOMBU, originals, None)
+
+    assert launched == [["/bin/bash", "/tests/test.sh"]] * len(originals)
+    assert not (output / "verifier/supplementary.json").exists()
+    suite = load_suite(SUITE.resolve())
+    observation = sys.modules[suite.resolve.__module__]._observe(output, request)
+    assert suite.observation_gap and suite.observation_gap(observation) is None
+    metrics = _measure(output, request)
+    assert (metrics["original_reward"], metrics["passed"]) == (original_reward, passed)
+    assert metrics["supplementary_passed"] is None
 
 
 def _writes(name: str, content: str, code: int | None) -> Callable[[Path], int | None]:
@@ -451,7 +497,7 @@ def _silent(code: int | None) -> Callable[[Path], int | None]:
 @pytest.mark.parametrize(
     ("slug", "check", "original"),
     [
-        *((slug, _silent(code), []) for slug in sorted(CASES) for code in (0, 1)),
+        *((slug, _silent(code), []) for slug, case in CATALOG.items() if "check" in case for code in (0, 1)),
         (KOMBU, _silent(2), []),
         (KOMBU, _silent(2), ["other.test"]),
         (KOMBU, _silent(2), DISPUTED),
@@ -799,7 +845,7 @@ def test_grade_of_an_earlier_grader_version_stays_readable(
 
 
 def test_grader_version_covers_the_check_files(tmp_path: Path) -> None:
-    """An edited check never grades under the version of the earlier check."""
+    """An edited check never grades under the version of the earlier check. A case may have none."""
     evals = tmp_path / "bench/evals"
     shutil.copytree(SUITE.parents[1], evals, ignore=shutil.ignore_patterns(".*", "results", "tests", "__pycache__"))
     path = evals / "suites/coding.py"
@@ -809,6 +855,11 @@ def test_grader_version_covers_the_check_files(tmp_path: Path) -> None:
     check.write_text(check.read_text() + "\n")
     after = run_path(str(path))["suite"].grader.version
     assert after.startswith("2-") and after != before
+    catalog = json.loads((evals / "coding_cases.json").read_bytes())
+    del catalog[KOMBU]["check"]
+    (evals / "coding_cases.json").write_text(json.dumps(catalog))
+    shutil.rmtree(check.parent)
+    assert run_path(str(path))["suite"].grader.version not in (before, after)
 
 
 def test_agent_report_names_what_failed_in_each_trial(

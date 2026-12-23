@@ -350,10 +350,13 @@ def _failed_attempts(root: Path, plan: Plan, key: str, row: TrialRow | None) -> 
     return attempts
 
 
+def _coding_case(case: str) -> dict[str, Any]:
+    return _object(_json(Path(__file__).resolve().parents[1] / "coding_cases.json").get(case))
+
+
 def _undisputed_failures(case: str, values: Mapping[str, float | None], tests: object) -> dict[str, float | None]:
     """Return the failure counts without the disputed tests, which never decide the strict pass."""
-    pins = _json(Path(__file__).resolve().parents[1] / "coding_cases.json")
-    disputed = _list(_object(pins.get(case)).get("disputed_tests"))
+    disputed = _list(_coding_case(case).get("disputed_tests"))
     # A count without failed ids, such as after a patch that does not apply, is not explained by a disputed test.
     return {
         name: None
@@ -983,6 +986,8 @@ def write_report(run_dir: Path, comparison: Report, rows: Mapping[str, TrialRow]
             "slots": counts,
             "detail": path,
         }
+        if coding and "check" not in _coding_case(case_id):
+            row["note"] = "This case has no supplementary check. Its pass is the original grade only."
         if case_id in catalog:
             row["guidance_case_kind"] = catalog[case_id]["kind"]
             row["task_unit"] = catalog[case_id].get("task", case_id)

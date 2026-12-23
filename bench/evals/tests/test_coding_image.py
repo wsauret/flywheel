@@ -151,6 +151,20 @@ def test_coding_build(
     assert len(tags) == len(SLUGS) and tag not in tags
 
 
+def test_coding_build_accepts_a_case_without_a_check(context_inputs: tuple[Path, Path, str, str]) -> None:
+    """A case that has no check files yet still gets a worker image."""
+    builder, task_dir, baseline, _ = context_inputs
+    slug, path = SLUGS[0], builder.parent / "coding_cases.json"
+    catalog = json.loads(path.read_bytes())
+    del catalog[slug]["check"]
+    path.write_text(json.dumps(catalog))
+    shutil.rmtree(builder.parent / "coding_checks" / slug)
+
+    tag, _ = runpy.run_path(str(builder))["_prepare"](slug, [baseline], task_dir, None)
+
+    assert tag.startswith(f"flywheel-coding:{slug}-")
+
+
 @pytest.mark.parametrize("mutation", ["replace", "link", "check"])
 def test_coding_build_refuses_bad_inputs(
     context_inputs: tuple[Path, Path, str, str], tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mutation: str

@@ -1,6 +1,7 @@
 """Exercise the Flywheel agent report on private synthetic trial evidence."""
 
 import json
+import shutil
 from collections.abc import Mapping
 from hashlib import sha256
 from pathlib import Path
@@ -347,6 +348,27 @@ def test_disputed_tests_excuse_only_the_count_that_they_explain(tmp_path: Path) 
     }
     assert trials[mixed]["metrics"]["patch"]["feature_failures"] == 1
     assert trials[mixed]["failures"]["original_tests"] == {"f2p": [disputed], "p2p": ["keep.test"]}
+
+
+def test_case_without_a_check_is_marked_as_an_original_grade(tmp_path: Path) -> None:
+    """The index and the case detail tell the next agent which passes no supplementary check confirmed."""
+    suites = tmp_path / "evals/suites"
+    suites.mkdir(parents=True)
+    for name in ("flywheel_report.py", "worker_support.py"):
+        shutil.copyfile(REPORT.with_name(name), suites / name)
+    write(suites.parent / "coding_cases.json", {"checked": {"check": {}}, "screened": {}})
+    run = tmp_path / "screen"
+    comparison, rows, grade = panel(run, ["checked", "screened"])
+    output = run / "report"
+    output.mkdir()
+
+    run_path(str(suites / "flywheel_report.py"))["write_report"](run, comparison, rows, grade, output)
+
+    cases = {case["case"]: case for case in json.loads((output / "index.json").read_text())["cases"]}
+    assert "note" not in cases["checked"]
+    assert "no supplementary check" in cases["screened"]["note"]
+    detail = json.loads((output / cases["screened"]["detail"]).read_text())
+    assert detail["note"] == cases["screened"]["note"]
 
 
 @pytest.mark.parametrize(
