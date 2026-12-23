@@ -3,6 +3,7 @@ import { blockIdentity } from "../../../transcript/block-identity.js"
 import type { StatusView } from "../../../session/status-protocol-types.js"
 import { toolGroupSummaryParts, toolRunCategoryFor } from "./tool-run-category.js"
 import { isStretchNotice, startsToolStretch, type StretchNotice } from "../../../transcript/notice-rows.js"
+import { isRefusedLaunch, refusedLaunchEntry } from "../../../transcript/refused-launch.js"
 
 type FrontendUserMessageBlock = Extract<FrontendOutputBlock, { kind: "userMessage" }>
 
@@ -157,7 +158,7 @@ export interface TranscriptModel {
 export function closesToolStretch(block: FrontendOutputBlock, showThinking?: boolean): boolean {
   if (block.kind === "tool") return toolRunCategoryFor(block) === null
   if (block.kind === "thinking") return showThinking === true
-  if (isStretchNotice(block)) return false
+  if (isStretchNotice(block) || isRefusedLaunch(block)) return false
   if (block.kind === "userMessage" && (block.pending || isCommandMessage(block))) return false
   return true
 }
@@ -262,6 +263,10 @@ export function foldTranscript(blocks: readonly FrontendOutputBlock[], showThink
     }
     if (isCommandMessage(block)) {
       addMember(block, index)
+      continue
+    }
+    if (isRefusedLaunch(block)) {
+      addMember(refusedLaunchEntry(block), index)
       continue
     }
     if (block.kind === "userMessage" && block.pending) {

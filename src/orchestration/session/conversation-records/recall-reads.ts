@@ -232,11 +232,11 @@ export function expandResult(scoped: ScopedEntries, expand: readonly RecallEntry
 
 /** `count` entries from `from` in scope order, each cut so that all of them stay within one call's budget, and the
  *  coordinate that continues the read when more follow. */
-export function rangeResult(scoped: ScopedEntries, from: RecallEntryReference, count: number, limit: number | undefined): RecallResult {
+export function rangeResult(scoped: ScopedEntries, from: RecallEntryReference, count: number, limit: number): RecallResult {
   const start = resolveReference(scoped, from)
   if (start === undefined) return { hits: [], invalidExpand: [from] }
   const slice = scoped.ordered.slice(start, start + count)
-  const perEntry = Math.min(limit ?? RECALL_READ_MAX_LIMIT, Math.floor(RANGE_BUDGET / slice.length))
+  const perEntry = Math.min(limit, Math.floor(RANGE_BUDGET / slice.length))
   const end = start + slice.length
   return {
     hits: slice.map((entry, index) => expandedRecallRecord(entry, start + index, 0, perEntry)),

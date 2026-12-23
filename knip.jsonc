@@ -37,6 +37,11 @@
       // build and dev scripts that produce and serve it.
       "entry": ["worker/src/index.ts", "worker/test/counting-relay.ts", "app/bootstrap.ts", "app/sw/sw.ts", "app/serve.ts", "**/*.test.ts"],
       "project": ["worker/src/**/*.ts", "worker/test/**/*.ts", "app/sw/*.ts", "app/*.ts"]
+    },
+    "website": {
+      // A contributor runs the picture preparation script by hand on new artwork.
+      "entry": ["scripts/*.ts", "tests/*.test.ts"],
+      "project": ["src/**/*.{ts,astro}", "scripts/*.ts"]
     }
   },
   // These dependencies are loaded by tools from strings or resolved file paths,

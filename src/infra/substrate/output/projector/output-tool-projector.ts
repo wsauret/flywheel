@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import type { LlmToolOutputPart } from "../../../providers/llm/tool-output-part-schema.js";
+import { resultImages, type LlmToolOutputPart } from "../../../providers/llm/tool-output-part-schema.js";
 import { canonicalize } from "../../../providers/canonical-name.js";
 import { Log } from "../../../diagnostics/log.js";
 import type { AgentGroupBlock, AnyBlock, ToolEntry } from "../../events/output-blocks.js";
@@ -22,6 +22,7 @@ import {
   type ToolMaterializerOptions,
 } from "./structured-event-tool-materializer.js";
 import { isBackgroundResult, resolveTrackedToolResult, type SettledExecution } from "./structured-event-tool-results.js";
+import { nestedCallImages, resultImageCalls, withNestedImages } from "../tools/row-images.js";
 import type { StructuredOutputBuilder } from "./structured-output-builder.js";
 import type { ToolOutcome } from "../../runtime-facts/tool-outcome.js";
 import { createProvisionalDiffInput } from "../streaming/provisional-diff-input.js";
@@ -403,8 +404,19 @@ export class OutputToolProjector {
       executionOutputTail ?? recorded?.output,
       recorded,
     );
+    this.presentNestedImages(resultImageCalls(details), rawContent);
   }
 
+  /** A script's result carries the images of its calls, whose rows show them. */
+  private presentNestedImages(imageCalls: readonly string[] | undefined, content: LlmToolOutputPart[] | undefined): void {
+    for (const toolUseId of new Set(imageCalls)) {
+      const index = this.builder.toolBlockIndex(toolUseId);
+      const row = index === undefined ? undefined : this.builder.getBlocks()[index];
+      if (index === undefined || row?.kind !== "tool") continue;
+      const { content: body, imageCount, imageText } = withNestedImages(row, nestedCallImages(toolUseId, imageCalls, resultImages(content)));
+      this.builder.patchTool(index, { content: body, imageCount, imageText });
+    }
+  }
 
   ackToolResult(toolUseId: string): void {
     this.pendingTools.delete(toolUseId);

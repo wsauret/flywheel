@@ -36,6 +36,7 @@ import { isUnreadChatsMutation } from "../../../../protocol/session/unread-proto
 import { replaceOwnedCatalogErrors } from "./catalog-error-ownership.js"
 import { dispatchProjectInterrupt, type ProjectInterruptOptions } from "./project-control-interrupt.js"
 import { gitCursor } from "../../../../protocol/git/git-protocol-types.js"
+import { repeatsOnConnection } from "../../../../protocol/modules.js"
 
 /** The account's update coordinator, as one project serves it. */
 export type ProjectUpdates = Pick<AccountUpdates, "status" | "setAutoInstall" | "subscribe">
@@ -85,6 +86,10 @@ export interface ProjectControlClientOptions extends ProjectInterruptOptions {
   /** Public client demand starts optional presentation work only after the
    * transport can deliver its result. */
   readonly onPublicSubscriptionChange?: (active: boolean) => void
+  /** Told when a client asks for an action, before it is served. What a
+   *  client sends by itself does not count, so an attached client that nobody
+   *  uses stays silent however often it reconnects. */
+  readonly onClientAction?: () => void
   /** Update state is account-wide: this facade answers it from the account's
    *  one coordinator and publishes each view it hears, and never asks the
    *  executor (ARCH-PROTOCOL-043). */
@@ -617,11 +622,36 @@ export function createProjectControlClient(options: ProjectControlClientOptions)
     return result && typeof result === "object" && "snapshotPosition" in result ? { ...result, snapshotPosition } : result
   }
 
+  // The connections that reported a presence. A client repeats its report on
+  // each new connection by itself, so only a later one says that a person moved.
+  const reportedPresence = new WeakSet<SessionHolder>()
+  /** Whether `command` asks for something, rather than states again on a new
+   *  connection what its client holds or waits for, or lets go of it. */
+  function isClientAction(command: FrontendMutation, connection: SessionHolder | undefined): boolean {
+    switch (command.type) {
+      case "session.activate":
+      case "session.release":
+      case "session_detail.release":
+      case "background.release":
+      case "session.claim_composer_returns":
+        return false
+      case "chat.presence": {
+        if (connection === undefined) return false
+        const moved = reportedPresence.has(connection)
+        reportedPresence.add(connection)
+        return moved
+      }
+      default:
+        return !repeatsOnConnection(command)
+    }
+  }
+
   const pausedWithoutRestart = () => options.executionPaused?.() && !options.restartScheduled?.()
 
   function dispatch<C extends FrontendMutation>(command: C, connection?: SessionHolder): Promise<MutationResult<C>>
   async function dispatch(command: FrontendMutation, connection?: SessionHolder): Promise<MutationResult<FrontendMutation>> {
     if (closing) throw new Error("Project control client is closed")
+    if (isClientAction(command, connection)) options.onClientAction?.()
     // Holds change before the first await, so a release that a connection
     // sends right after its activation always finds the hold.
     if (command.type === "session.release" || command.type === "session_detail.release") {

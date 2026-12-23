@@ -7,11 +7,16 @@ import { resolveEventStoreDbFile } from "../../infra/platform/files/paths.js"
 import { buildRequestIndex } from "../../infra/substrate/store/sqlite-event-store-core.js"
 import { formatStorageBytes, type StorageReclaimOutcome } from "../../protocol/store-reclaim.js"
 import { acquireProjectStateGeneration } from "./project-state-lease.js"
+import { eraseDeletedSessions, eraseDeletedSessionsStep } from "../session/persistence/storage/deleted-session-erase.js"
 import { pruneRetiredFactFamilies, pruneSupersededFacts, readStoreUsage, vacuumEventStore, type StoreUsage } from "../session/persistence/storage/event-store-maintenance.js"
 
 /** Free space kept beyond what a VACUUM writes, so the rebuild never fills
  *  the disk to its last byte. */
 const VACUUM_MARGIN_BYTES = 256 * 1024 * 1024
+
+/** How long one erase step runs on a store that nothing else uses. It bounds
+ *  one transaction, and so the size of the WAL, not anybody's wait. */
+const EXCLUSIVE_ERASE_STEP_MS = 1_000
 
 /** One volume a VACUUM writes to, and the space it needs there. */
 interface VolumeNeed {
@@ -89,12 +94,13 @@ function freeBytes(directory: string): number {
 }
 
 /** Runs the whole reclaim on a store no runtime has open: takes the project's
- *  state generation exclusively, checks the space again, deletes the retired
- *  and the superseded rows, and rebuilds the file, which also moves it to
- *  incremental auto-vacuum, then builds the request-id index the store lacks,
- *  after the rebuild so the VACUUM does not copy it. Another process that holds the generation, such
- *  as a headless run, refuses it with nothing changed. Synchronous and
- *  minutes long on a large store, so only a Worker calls it. */
+ *  state generation exclusively, checks the space again, erases the deleted
+ *  chats, deletes the retired and the superseded rows, and rebuilds the file,
+ *  which also moves it to incremental auto-vacuum, then builds the request-id
+ *  index the store lacks, after the rebuild so the VACUUM does not copy it.
+ *  Another process that holds the generation, such as a headless run, refuses
+ *  it with nothing changed. Synchronous and minutes long on a large store, so
+ *  only a Worker calls it. */
 export async function reclaimStoreExclusively(projectRoot: string): Promise<StorageReclaimOutcome> {
   const flywheel = openExistingContainedDirectory(projectRoot, [FLYWHEEL_DIR_NAME])
   if (!flywheel) return { kind: "refused", reason: "no-store", message: "This project holds no Flywheel store." }
@@ -109,6 +115,7 @@ export async function reclaimStoreExclusively(projectRoot: string): Promise<Stor
     if (!usage) return { kind: "refused", reason: "no-store", message: "This project holds no Flywheel store." }
     const refusal = vacuumSpaceRefusal(vacuumSpaceNeeds(dbPath, usage))
     if (refusal) return { kind: "refused", reason: "disk-space", message: refusal }
+    const erased = await eraseDeletedSessions(projectRoot, (sessionIds) => eraseDeletedSessionsStep(dbPath, sessionIds, EXCLUSIVE_ERASE_STEP_MS))
     const retired = await pruneRetiredFactFamilies(dbPath)
     const superseded = pruneSupersededFacts(dbPath)
     vacuumEventStore(dbPath, { force: true })
@@ -117,7 +124,7 @@ export async function reclaimStoreExclusively(projectRoot: string): Promise<Stor
       kind: "reclaimed",
       beforeBytes: usage.storeBytes,
       afterBytes: readStoreUsage(dbPath, 0)?.storeBytes ?? 0,
-      rowsDeleted: retired.rowsDeleted + superseded.rowsDeleted,
+      rowsDeleted: erased.rowsErased + retired.rowsDeleted + superseded.rowsDeleted,
     }
   } finally {
     generation.release()

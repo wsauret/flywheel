@@ -1,5 +1,4 @@
-import { type AgentFailureDisplay, type AgentGroupBlock, isAgentInFlight, type PausedBy } from "../../events/output-blocks.js";
-import { INITIALIZING_DESCRIPTION } from "./deferred-agent-meta.js";
+import { type AgentFailureDisplay, type AgentGroupBlock, INITIALIZING_DESCRIPTION, isAgentInFlight, type PausedBy } from "../../events/output-blocks.js";
 import { insertOutputBlock, type OutputBuilderIndexes, resolveUnresolvedChildren } from "./structured-output-state.js";
 
 // agentIndexById maps an agent id to the index of its agentGroup block; the

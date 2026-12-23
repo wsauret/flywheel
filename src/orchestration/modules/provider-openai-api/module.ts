@@ -1,5 +1,5 @@
 import { Redacted } from "effect";
-import { apiKey } from "../../../infra/providers/auth/auth-context.js";
+import { apiKey, type AuthContext } from "../../../infra/providers/auth/auth-context.js";
 import type { AccessProviderDefinition } from "../../../infra/providers/llm/access/access-provider.js";
 import { canonicalizeIdCatalogRow, extractDataCatalogRows } from "../../../infra/providers/llm/catalog/model-catalog-resolution.js";
 import { DEFAULT_DYNAMIC_CATALOG_LIMITS } from "../../../infra/providers/model-catalog-rows.js";
@@ -9,6 +9,7 @@ import { currentOpenAiStandardPricing, openAiPricingFromMetadata, openAiPricingM
 import { isRecord } from "../../../infra/guards/record.js";
 import { ApiError } from "../../agent-runtime/llm/routing/runtime-errors.js";
 import { providerAdapter, type AccessProviderFactory } from "../../agent-runtime/llm/routing/client-factory.js";
+import type { ImageRoute } from "../../agent-runtime/llm/routing/image-route.js";
 import { describeProvider, requireModelMetadata } from "../../agent-runtime/llm/provider-description.js";
 import type { FirstPartyModule } from "../../module-contract/module-catalog.js";
 
@@ -69,11 +70,26 @@ const definition = {
   auth: { kind: "api_key", statusRank: 20, keyPrefix: { prefix: "sk-", description: "an OpenAI API key" } },
 } as const satisfies AccessProviderDefinition;
 
+function requireApiKey(auth: AuthContext) {
+  const key = apiKey(auth, definition.id);
+  if (!key) throw new ApiError({ message: "No OpenAI API key in the active auth profile. Run: flywheel auth login --openai", recovery: { kind: "none" } });
+  return key;
+}
+
+const imageRoute: ImageRoute = {
+  model: "gpt-image-2",
+  family: "openai",
+  limits: { edgeMultiple: 16 },
+  connect: async ({ connection }) => {
+    const { createOpenAiImageClient } = await import("./image-client.js");
+    return createOpenAiImageClient(requireApiKey(connection.auth), imageRoute.model);
+  },
+};
+
 const createClient: AccessProviderFactory = async (build) => {
   const info = requireModelMetadata(build.model, build.attribution.resolvedModelMetadata);
   return providerAdapter(build, (attribution) => describeProvider(build.model, { accessProvider: definition.id, protocol: "openai-responses", providerHint: "openai", resolvedModelMetadata: requireModelMetadata(build.model, attribution.resolvedModelMetadata) }), async () => {
-    const key = apiKey(build.connection.auth, definition.id);
-    if (!key) throw new ApiError({ message: "No OpenAI API key in the active auth profile. Run: flywheel auth login --openai", recovery: { kind: "none" } });
+    const key = requireApiKey(build.connection.auth);
     const { createOpenAIAdapter } = await import("../../agent-runtime/llm/adapters/openai/openai.js");
     return createOpenAIAdapter({ kind: "apiKey", apiKey: key }, build.wireModelId, info, {
       availability: build.availability, candidate: build.candidate,
@@ -85,7 +101,7 @@ export const openaiApiModule = {
   id: "provider-openai-api",
   dependencies: [],
   contributions: [
-    { domain: "providers", id: "openai_api", value: { definition, createClient } },
+    { domain: "providers", id: "openai_api", value: { definition, createClient, imageRoute } },
     { domain: "settings", id: "provider-openai-api", value: { control: "binary", topic: "Accounts & models", shortcutRank: 220, label: definition.displayName, description: "Allow OpenAI models through an API key" } },
   ],
 } as const satisfies FirstPartyModule;

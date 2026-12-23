@@ -33,6 +33,11 @@ describe("findInTranscript", () => {
     expect(result).toMatchObject({ more: false, openFromBlockIndex: 2, blockCount: 3 })
   })
 
+  it("finds the image of a tool result by the name that its row's body leaves out", async () => {
+    const shot: AnyBlock = { kind: "tool", id: "s1", name: "capture", presentation: { name: "Capture", detail: "" }, status: "completed", imageCount: 1, imageText: "[image: art/boat.png]", timestamp: 1 }
+    expect((await find([shot], { pattern: "boat.png" })).matches).toEqual([{ blockId: "tool:s1", blockIndex: 0, occurrence: 0 }])
+  })
+
   it("matches case only when asked and reads a regular expression", async () => {
     const blocks = [text("a1", "Needle needle NEEDLE"), text("a2", "error: 42, error: 7")]
     expect((await find(blocks, { pattern: "Needle", matchCase: true })).matches).toHaveLength(1)

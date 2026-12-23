@@ -503,6 +503,7 @@ const WireControlOperationSchema = Schema.Union([
   Schema.Struct({ kind: Schema.Literal("maintenance.prune-keyed"), aggregateId: Schema.String, eventType: Schema.String, payloadKey: Schema.String }),
   Schema.Struct({ kind: Schema.Literal("maintenance.prune-retired"), eventType: Schema.NonEmptyString }),
   Schema.Struct({ kind: Schema.Literal("maintenance.drop-retired-indexes") }),
+  Schema.Struct({ kind: Schema.Literal("maintenance.erase-deleted"), sessionIds: Schema.Array(Schema.NonEmptyString).check(Schema.isMaxLength(1_000)) }),
   Schema.Struct({ kind: Schema.Literal("maintenance.prune-superseded"), eventType: Schema.NonEmptyString, positions: Schema.Array(Positive).check(Schema.isMaxLength(1_000)) }),
   Schema.Struct({ kind: Schema.Literal("maintenance.incremental-vacuum"), pages: Positive.check(Schema.isLessThanOrEqualTo(65_536)) }),
   Schema.Struct({ kind: Schema.Literal("maintenance.finalized-checkpoints"), afterRowid: Natural, throughRowid: Natural, evidencePositions: Schema.Array(Positive) }),
@@ -572,6 +573,6 @@ function operationBelongsToLane(kind: string, lane: ProjectStateLane): boolean {
     || kind === "append" || kind === "append.batch"
     || kind === "maintenance.prune" || kind === "maintenance.prune-keyed"
     || kind === "maintenance.prune-retired" || kind === "maintenance.drop-retired-indexes" || kind === "maintenance.finalized-checkpoints"
-    || kind === "maintenance.prune-superseded" || kind === "maintenance.incremental-vacuum"
+    || kind === "maintenance.erase-deleted" || kind === "maintenance.prune-superseded" || kind === "maintenance.incremental-vacuum"
     || kind === "session.control" || kind === "history.correct"
 }

@@ -5,7 +5,7 @@ import type { StoredFact } from "../../../infra/substrate/store/event-store-type
 import { Log } from "../../../infra/diagnostics/log.js"
 import { isRecord } from "../../../infra/guards/record.js"
 import { coalesceRepeats } from "../../../infra/diagnostics/repeat-coalescer.js"
-import { ProviderRequestErrorSchema, ProviderRequestIdentitySchema, ProviderRequestOmittedToolSchema, ProviderRequestOutcomeSchema, ProviderRequestToolSchema, HistoricalProviderRequestToolSchema, ProviderRequestTreePointerSchema, HistoricalProviderStreamSummarySchema, ProviderStreamSummarySchema, ProviderStreamSummaryV2Schema, providerRequestIdentityFromPayload, type ProviderRequestIdentity, type ProviderStreamSummary, ProviderStreamTelemetrySourceSchema, PromptStaleMaskingSchema, PromptToolHistoryProjectionSchema, PromptHistoryLoweringSchema, ProviderRequestAuditOptionsSchema, ProviderTransportContextSchema, RETIRED_INTERACTION_PROFILE_IDS, MODEL_INTERACTION_PROFILE_IDS } from "./provider-request-audit-types.js"
+import { ImageRequestAuditSchema, ProviderRequestErrorSchema, ProviderRequestIdentitySchema, ProviderRequestOmittedToolSchema, ProviderRequestOutcomeSchema, ProviderRequestToolSchema, HistoricalProviderRequestToolSchema, ProviderRequestTreePointerSchema, HistoricalProviderStreamSummarySchema, ProviderStreamSummarySchema, ProviderStreamSummaryV2Schema, providerRequestIdentityFromPayload, type ProviderRequestIdentity, type ProviderStreamSummary, ProviderStreamTelemetrySourceSchema, PromptStaleMaskingSchema, PromptToolHistoryProjectionSchema, PromptHistoryLoweringSchema, ProviderRequestAuditOptionsSchema, ProviderTransportContextSchema, RETIRED_INTERACTION_PROFILE_IDS, MODEL_INTERACTION_PROFILE_IDS } from "./provider-request-audit-types.js"
 import { AccessProviderCandidateSchema, AccessProviderCatalogProvenanceSchema } from "../../../infra/providers/llm/access/access-provider.js"
 
 
@@ -361,6 +361,17 @@ const ModelRequestedV6Schema = defineFact({
     interactionProfileId: RecordedInteractionProfileIdSchema,
   }),
 })
+// A request to an image model. It has no system prompt, tool surface, or stream, so it opens with its own fact instead
+// of `prompt.assembled` and `model.requested`; the dispatch, response, and usage facts are those of every request. It
+// names what was sent by size and hash, never the prompt, a file path, or picture bytes.
+const ModelImageRequestedSchema = defineFact({
+  type: "model.image.requested", version: 1, actor: Schema.Literal("flywheel"),
+  payload: Schema.Struct({
+    requestId: NonEmptyString, identity: ProviderRequestIdentitySchema, turn: PositiveInt,
+    model: NonEmptyString, modelFamily: NonEmptyString, accessProvider: NonEmptyString,
+    accessProviderCandidate: AccessProviderCandidateSchema, ...ImageRequestAuditSchema.fields,
+  }),
+})
 const ModelRequestDispatchedV2Schema = defineFact({
   type: "model.request.dispatched", version: 2, actor: Schema.Literal("provider"),
   payload: Schema.Struct({ requestId: NonEmptyString, identity: ProviderRequestIdentitySchema, turn: PositiveInt }),
@@ -469,6 +480,7 @@ export const ProviderRequestAuditFactSchemas = [
   ToolSurfaceSelectedV2Schema, ToolSurfaceSelectedV3Schema, ToolSurfaceSelectedV4Schema, ToolSurfaceSelectedV5Schema,
   ContextTransformerAppliedSchema, ContextTransformerAppliedV2Schema,
   ModelRequestedV1Schema, ModelRequestedV2Schema, ModelRequestedV3Schema, ModelRequestedV4Schema, ModelRequestedV5Schema, ModelRequestedV6Schema,
+  ModelImageRequestedSchema,
   ModelRequestDispatchedSchema, ModelRequestDispatchedV2Schema,
   ModelResponseReceivedSchema, ModelResponseReceivedV2Schema, ModelResponseReceivedV3Schema,
   ModelUsageRecordedSchema, ModelUsageRecordedV2Schema, ModelUsageRecordedV3Schema, ModelUsageRecordedV4Schema, ModelUsageRecordedV5Schema,

@@ -1,4 +1,5 @@
 import { describe, expect, it } from "bun:test"
+import { noAccountRequests } from "../../../../helpers/account-requests.js";
 import { testProviderSessionLifetime } from "../../../../helpers/provider-authority.js";
 import type { ProviderStreamEvent } from "../../../../../src/orchestration/agent-runtime/llm/types.js"
 import { assembleRuntimeForTurn } from "../../../../../src/orchestration/agent-runtime/runner/runtime-assembly.js"
@@ -46,11 +47,11 @@ async function assembledRuntime(extraOptions: AgentOptionsOverride, facts: Provi
     onEvent: () => {},
     moduleSelection: testCapabilityModules,
     awaitModelAccessSettled: async () => {}, captureRuntimeConfig: testRuntimeConfigCapture,
-    runtimeSurfaces: {},
     conversation: { kind: "stateless" },
     lifecycle: { kind: "one-shot" },
     auditObserver: (fact: ProviderRequestAuditFact) => { facts.push(fact) },
     ...extraOptions,
+    runtimeSurfaces: { accountRequests: noAccountRequests, ...extraOptions.runtimeSurfaces },
   }
   const signal = new AbortController().signal
   return assembleRuntimeForTurn({
@@ -164,7 +165,7 @@ describe("runtime request audit conversation identity", () => {
         await observerReleased.promise;
         observedConfig = config;
       },
-      runtimeSurfaces: { gitAiAttribution: service },
+      runtimeSurfaces: { accountRequests: noAccountRequests, gitAiAttribution: service },
       conversation: { kind: "stateless" as const },
       lifecycle: { kind: "one-shot" as const },
       auditObserver: (fact: ProviderRequestAuditFact) => { facts.push(fact) },

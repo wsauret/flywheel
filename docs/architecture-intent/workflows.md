@@ -144,7 +144,7 @@ A person's interrupt ends a workflow's admitted work, so every Resume, including
 
 ## ARCH-WORKFLOWS-032: Replay re-derives each proposal with its recorded semantics
 
-Strict replay selects the semantics of each stored proposal from its recorded encoding and re-derives it with the production oracle, comparing order, identities, and positions. Historical behavior stays in frozen readers, never in current writers, and replay never rewrites expected facts or accepts another version's evidence. New proposals always use the current encoding.
+Strict replay selects the semantics of each stored proposal from its recorded encoding and re-derives it with the production oracle, comparing order, identities, and positions. Each recorded version that is not retired keeps its historical behavior in a frozen reader, never in a current writer. Replay never rewrites expected facts or accepts another version's evidence. New proposals always use the current encoding.
 
 ## ARCH-WORKFLOWS-033: The newest control root fences history
 

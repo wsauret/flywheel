@@ -29,6 +29,8 @@ import { SessionRelationSchema } from "./chat-input-schema.js"
 //     Both live and historical rows omit disclosed inputs and oversized results (frontend-output-blocks.ts).
 //     Historical rows also bound diffs and smaller results (transcript-queries.ts). One outputBlockBody
 //     query returns the retained input and result together.
+//   - ToolEntry.{imageCount,imageText}: set only from a result that holds images. No row holds their bytes: the
+//     outputBlockBody query reads them from the stored result.
 //   - AgentGroupBlock.{agentType,duration,errorMessage,model,linkUri,totalTokens}: agentType exists only for
 //     subagent-backed groups; the remaining fields are populated as the agent runs and completes.
 //   - SystemBlock.level: defaults to "info" by omission; only set on "error".
@@ -192,6 +194,10 @@ const ToolEntryBaseSchema = Schema.Struct({
   diffOmission: Schema.optionalKey(DiffOmissionSchema),
   invocationBodyOmittedBytes: Schema.optionalKey(Schema.Number),
   contentOmittedLines: Schema.optionalKey(Schema.Number),
+  /** The images of the result. */
+  imageCount: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThan(0))),
+  /** One line that names each of those images, in result order, for a place that shows only text. */
+  imageText: Schema.optionalKey(Schema.String),
 })
 
 const ToolEntrySchema = Schema.Union([
@@ -211,6 +217,9 @@ const ToolEntrySchema = Schema.Union([
     statusMessage: Schema.String,
   })),
 ])
+
+/** The description of a subagent whose launch has not stated its goal yet. */
+export const INITIALIZING_DESCRIPTION = "Initializing…"
 
 const ContainerBaseSchema = Schema.Struct({
   kind: Schema.Literal("agentGroup"),
@@ -465,7 +474,7 @@ const DividerBlockSchema = Schema.Struct({
   timestamp: Schema.Number,
 })
 
-/** Saved image bytes for lazy transcript previews, in attachment order. */
+/** Saved image bytes for lazy transcript previews, of a user message or a tool result, in order. */
 export const UserMessageImageSchema = Schema.Struct({
   mediaType: Schema.String,
   data: Schema.String,

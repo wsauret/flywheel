@@ -4,7 +4,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { asAsyncEventReadSurface, asAsyncEventWriter, type AsyncEventStateReadSurface, type StoredFact } from "../../../../../../src/infra/substrate/store/event-store-types.js";
 import { createSqliteEventStore } from "../../../../../../src/infra/substrate/store/sqlite-event-store.js";
+import { resolveEventStoreDbFile } from "../../../../../../src/infra/platform/files/paths.js";
+import { createSessionManager } from "../../../../../../src/orchestration/session/manager.js";
 import { createSessionFactWriter } from "../../../../../../src/orchestration/session/persistence/session-fact-writer.js";
+import { eraseDeletedSessions, eraseDeletedSessionsStep } from "../../../../../../src/orchestration/session/persistence/storage/deleted-session-erase.js";
+import { skillLoadedFact } from "../../../../../../src/workflows/skills/skill-facts.js";
 import {
   collectSkillLoadRecords,
   collectSkillLoadStats,
@@ -15,6 +19,8 @@ import {
 } from "../../../../../../src/orchestration/modules/learning/skills/skill-load-stats.js";
 import { inMemoryEventReader } from "../../../../../helpers/in-memory-event-reader.js";
 import { countStateRequests, factsRead } from "../../../../../helpers/state-requests.js";
+import { cleanupTmpRoot, finalizeTestSessionDeletion, makeDepsWithStore, makeTmpDir } from "../../../session/_session-manager-fixtures.js";
+
 interface UnknownObject {
   [key: string]: unknown;
 }
@@ -61,6 +67,7 @@ function reader(events: StoredFact[]): AsyncEventStateReadSurface {
 const tempDirs: string[] = [];
 
 afterEach(() => {
+  cleanupTmpRoot();
   for (const dir of tempDirs.splice(0)) rmSync(dir, { recursive: true, force: true });
 });
 
@@ -317,6 +324,43 @@ describe("collectSkillLoadRecords", () => {
       { sessionId: "s-2", timestamp: 300, modelRequestId: "req-1" },
       { sessionId: "s-1", timestamp: 100, modelRequestId: "req-1" },
     ]);
+  });
+
+  it("lists each load once and keeps the loads of an erased chat", async () => {
+    const root = makeTmpDir();
+    const { deps, store } = makeDepsWithStore(root);
+    const manager = createSessionManager(deps);
+    for (const id of ["kept", "erased"]) await manager.createChat({ id, conversationId: `${id}-conversation`, name: id });
+    const input = (sessionId: string, timestamp: number, modelRequestId: string) => store.append({
+      aggregateId: `session:${sessionId}`, sessionId, timestamp, type: "tool.input.completed", version: 1, actor: "agent",
+      payload: { toolUseId: modelRequestId, toolName: "skill", input: { action: "load", skill_id: "planning" }, modelRequestId },
+    });
+    const loaded = (sessionId: string, timestamp: number, name = "planning") => store.append({ aggregateId: `session:${sessionId}`, sessionId, timestamp, ...skillLoadedFact({ name }) });
+    // A learning review's own load has no input. It stays apart from a chat's load an hour later.
+    loaded("kept", 1_000);
+    input("kept", 3_600_000, "input-first");
+    loaded("kept", 3_600_002);
+    loaded("kept", 7_200_000);
+    input("kept", 7_200_002, "loaded-first");
+    loaded("kept", 7_200_003, "other");
+    input("erased", 7_200_000, "erased");
+    loaded("erased", 7_200_001);
+    const kept = [
+      { sessionId: "kept", timestamp: 7_200_002, modelRequestId: "loaded-first" },
+      { sessionId: "kept", timestamp: 3_600_000, modelRequestId: "input-first" },
+      { sessionId: "kept", timestamp: 1_000 },
+    ];
+    const listed = async (sessionId: string) => (await collectSkillLoadRecords(asAsyncEventReadSurface(store), "planning")).filter((record) => record.sessionId === sessionId);
+    expect(await listed("kept")).toEqual(kept);
+    expect(await listed("erased")).toEqual([{ sessionId: "erased", timestamp: 7_200_000, modelRequestId: "erased" }]);
+
+    await finalizeTestSessionDeletion(manager, "erased");
+    const dbPath = resolveEventStoreDbFile(root);
+    await eraseDeletedSessions(root, (ids) => eraseDeletedSessionsStep(dbPath, ids));
+
+    expect(store.read({ aggregateId: "session:erased", types: ["tool.input.completed"] })).toEqual([]);
+    expect(await listed("erased")).toEqual([{ sessionId: "erased", timestamp: 7_200_001 }]);
+    expect(await listed("kept")).toEqual(kept);
   });
 });
 

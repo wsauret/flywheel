@@ -97,7 +97,9 @@ test("the line counts parent commands, tools and delegated runs but no files; sa
   assert.deepEqual(kinds([person, workflow, answer]), ["userMessage", "agentGroup", "text"])
   assert.equal(rowHolding(folded.rows, "tool:question"), fold.id)
   const failed = { ...agent, status: "error" as const, failure: { title: "Failed", message: "Failed", guidance: "" } }
-  assert.deepEqual(kinds([person, failed, answer]), ["userMessage", "agentGroup", "text"])
+  assert.deepEqual(kinds([person, { ...failed, linkUri: "flywheel://session/child" }, answer]), ["userMessage", "agentGroup", "text"])
+  // A launch refused before a child existed is a failed call, which can fold.
+  assert.deepEqual(kinds([person, failed, answer]), ["userMessage", "turnFold", "toolGroup", "text"])
 })
 
 test("a delivered mid-turn redirect does not settle narration, and partial spans stay open", () => {

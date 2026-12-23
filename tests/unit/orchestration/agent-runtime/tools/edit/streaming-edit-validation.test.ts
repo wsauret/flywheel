@@ -1,3 +1,4 @@
+import { noAccountRequests } from "../../../../../helpers/account-requests.js"
 import { describe, expect, test } from "bun:test"
 import { MAX_STREAMING_TOOL_INPUT_BYTES } from "../../../../../../src/infra/substrate/output/streaming/partial-json.js"
 import { deriveChildRuntimeSurfaces } from "../../../../../../src/orchestration/agent-runtime/tools/dispatch/tool-registry.js"
@@ -209,7 +210,7 @@ describe("streaming edit validation runtime ownership", () => {
       openTurn: () => ({ start: () => {}, append: () => {}, retire: () => {}, reset: () => {} }),
       dispose: async () => {},
     } satisfies StreamingEditValidationService
-    const child = deriveChildRuntimeSurfaces({ streamingEditValidation: validation })
+    const child = deriveChildRuntimeSurfaces({ accountRequests: noAccountRequests, streamingEditValidation: validation })
 
     expect(child.streamingEditValidation).toBe(validation)
   })

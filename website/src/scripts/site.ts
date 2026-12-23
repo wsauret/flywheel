@@ -3,6 +3,28 @@ menu?.addEventListener("click", (event) => {
   if (event.target instanceof HTMLAnchorElement) menu.open = false;
 });
 
+// The mark in the header is a flywheel. Scrolling pushes it, it coasts, and it carries more speed further down the page.
+const mark = document.querySelector<SVGElement>(".brand svg");
+if (mark !== null && document.documentElement.classList.contains("sketching")) {
+  let angle = 0;
+  let speed = 0;
+  let lastY = window.scrollY;
+  const coast = () => {
+    angle = (angle + speed) % 360;
+    mark.style.rotate = `${angle}deg`;
+    speed *= 0.975;
+    if (speed > 0.05) requestAnimationFrame(coast);
+    else speed = 0;
+  };
+  window.addEventListener("scroll", () => {
+    const wasStill = speed === 0;
+    const depth = window.scrollY / Math.max(1, document.documentElement.scrollHeight - window.innerHeight);
+    speed = Math.min(6 + 18 * depth, speed + 0.02 * Math.abs(window.scrollY - lastY));
+    lastY = window.scrollY;
+    if (wasStill && speed > 0) requestAnimationFrame(coast);
+  }, { passive: true });
+}
+
 const installWidgets = document.querySelectorAll<HTMLElement>(".install");
 
 for (const widget of installWidgets) {

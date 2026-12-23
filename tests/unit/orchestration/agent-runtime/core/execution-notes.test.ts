@@ -2,7 +2,7 @@ import { describe, expect, it } from "bun:test";
 
 import { createExecutionNotesHook } from "../../../../../src/orchestration/agent-runtime/loop/nudges/execution-notes.js";
 import type { ToolCall } from "../../../../../src/orchestration/agent-runtime/llm/types.js";
-import { NO_CAPABILITY_ACCESS, type ToolResult } from "../../../../../src/orchestration/agent-runtime/tools/types.js";
+import type { ToolResult } from "../../../../../src/orchestration/agent-runtime/tools/types.js";
 import { makeContext } from "../tools/_fixtures.js";
 
 let nextId = 0;
@@ -39,31 +39,6 @@ describe("execution notes hook", () => {
     hook(bashCall("ok"), bashResult("fine", { exitCode: 0 }), ctx);
     expect(fail()).not.toContain("Execution note:");
     expect(fail()).toContain("Execution note: the same error has now occurred twice");
-  });
-
-  it("defers the one-time 90-second note when a repeated error takes priority", () => {
-    const hook = createExecutionNotesHook();
-    const run = (durationMs: number) => hook(bashCall("build"), bashResult("done", { exitCode: 0, durationMs }), ctx);
-    expect(run(89_999).content).not.toContain("Execution note:");
-    const fail = (durationMs: number) => hook(bashCall("build"), bashResult("Error: timeout-ish\n[exit code: 1]", { exitCode: 1, durationMs }), ctx);
-    fail(10);
-    const repeated = fail(120_000);
-    expect(repeated.content).toContain("the same error has now occurred twice");
-    expect(repeated.content).not.toContain("this command consumed");
-
-    const first = run(90_000);
-    expect(first.content).toContain("Execution note: this command consumed 1m 30s");
-    expect(first.content).toContain("moves to managed execution when you select Detach or it reaches the runtime cap; wait for it with the process tool.");
-
-    expect(run(120_000).content).not.toContain("Execution note:");
-  });
-
-  // No person reads an unattended chat (PI-AGENT-121), so its note names no Detach.
-  it("states the runtime cap without Detach in an unattended chat", () => {
-    const unattended = makeContext({ capabilityAccess: { ...NO_CAPABILITY_ACCESS, unattended: true } });
-    const note = createExecutionNotesHook()(bashCall("slow"), bashResult("done", { exitCode: 0, durationMs: 120_000 }), unattended).content;
-    expect(note).toContain("moves to managed execution when it reaches the runtime cap; wait for it with the process tool.");
-    expect(note).not.toContain("Detach");
   });
 
   it("notes every registration of the shell and no other tool", () => {

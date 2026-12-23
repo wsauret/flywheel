@@ -91,6 +91,8 @@ const ToolEntryBaseSchema = Schema.Struct({
   diffOmission: Schema.optionalKey(DiffOmissionSchema),
   invocationBodyOmittedBytes: Schema.optionalKey(Schema.Number),
   contentOmittedLines: Schema.optionalKey(Schema.Number),
+  imageCount: Schema.optionalKey(PositiveInt),
+  imageText: Schema.optionalKey(Schema.String),
 })
 const ToolEntrySchema = Schema.Union([
   ToolEntryBaseSchema.pipe(Schema.fieldsAssign({ status: Schema.Union([Schema.Literal("pending"), Schema.Literal("streaming"), Schema.Literal("completed"), Schema.Literal("interrupted")]) })),

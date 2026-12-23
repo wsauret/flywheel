@@ -95,7 +95,7 @@ export interface HydratedOutputBlockBody {
   /** Bounded evidence summary; read file pages and byte windows through the evidence queries. */
   readonly mutationEvidence?: MutationEvidence
   readonly proposedDiff?: ProvisionalDiff
-  /** Saved image bytes, base64, in the user message's attachment order. */
+  /** Saved image bytes, base64, in the attachment order of the user message or the order of the tool result. */
   readonly images?: readonly UserMessageImage[]
 }
 

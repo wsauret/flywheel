@@ -6,7 +6,8 @@
 import { candidateProviderId, type AccessProviderCandidate, type AccessProviderCandidateAttribution, type AccessProviderId } from "../../../../../src/infra/providers/llm/access/access-provider.js";
 import { expect } from "bun:test";
 import { AllCandidatesExhaustedError, LlmStreamError } from "../../../../../src/orchestration/agent-runtime/llm/errors.js";
-import { createFailoverClient, createRoutingDecisions, type ProviderChainDeps } from "../../../../../src/orchestration/agent-runtime/llm/routing/failover-client.js";
+import { createFailoverClient, type ProviderChainDeps } from "../../../../../src/orchestration/agent-runtime/llm/routing/failover-client.js";
+import { createRoutingDecisions } from "../../../../../src/orchestration/agent-runtime/llm/routing/routing-decisions.js";
 import type { ProviderAvailability, QuotaExhaustion, QuotaProbe, QuotaStanding } from "../../../../../src/orchestration/agent-runtime/llm/routing/provider-availability-types.js";
 import { FUNCTION_TOOL_PRESENTATION, type LLMClient, type ModelClient, type ProviderStreamEvent, type StreamOptions, type AdmittedModelRequestExecution, type PreparedServingRequest, type ServingAttempt, type StagedProviderClient } from "../../../../../src/orchestration/agent-runtime/llm/types.js";
 import { classifyProviderFailure, isFailoverFailure, normalizeProviderAttemptFailure, type FailoverFailure } from "../../../../../src/orchestration/agent-runtime/llm/stream/provider-failure.js";

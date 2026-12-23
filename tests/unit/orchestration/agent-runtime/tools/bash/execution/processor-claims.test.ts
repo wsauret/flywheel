@@ -53,6 +53,8 @@ describe("processor claims", () => {
     claims.applyHolds([{ token: "owned:new", ahead: 0 }]);
     expect(told).toEqual(["s-1", "s-1"]);
     expect(claims.heldTime("owned:old").heldMs()).toBe(300);
+    // Up to an earlier moment, for a hold that ended and for one in progress.
+    expect([claims.heldTime("owned:old").heldMs(1_100), claims.heldTime("owned:new").heldMs(1_100), claims.heldTime("owned:new").heldMs(900)]).toEqual([100, 100, 0]);
     expect(claims.heldTime("owned:old").hold()).toBeUndefined();
     expect(claims.heldTime("owned:unknown").heldMs()).toBe(0);
   });

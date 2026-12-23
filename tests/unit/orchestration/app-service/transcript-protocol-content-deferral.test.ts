@@ -1,25 +1,15 @@
 import { describe, expect, it } from "bun:test"
-import { mkdtempSync, rmSync } from "node:fs"
-import { tmpdir } from "node:os"
-import { join } from "node:path"
 import { createSqliteEventStore } from "../../../../src/infra/substrate/store/sqlite-event-store.js"
 import { asAsyncEventReadSurface, asAsyncEventWriter } from "../../../../src/infra/substrate/store/event-store-types.js"
 import type { MutationDiff } from "../../../../src/infra/substrate/file-mutations/mutation-diff.js"
 import type { ConversationMessage } from "../../../../src/infra/providers/llm/conversation/conversation-message.js"
-import { createConversationTree, tryOpenConversationTree } from "../../../../src/orchestration/session/conversation/tree/conversation-tree-handle.js"
 import { FIXTURE_EXECUTION_CWD } from "../../../helpers/directories.js"
-import { createMutationEvidenceRecovery } from "../../../../src/orchestration/session/history/mutation-evidence-recovery.js"
 import { buildMutationDiffEvidence } from "../../../../src/infra/substrate/file-mutations/mutation-diff-evidence.js"
 import { testSessionDetailProjection } from "../../../helpers/session-detail-projection.js"
 import { createRuntimeEvent } from "../../../../src/infra/substrate/runtime-facts/runtime-event-factory.js"
 import { mapRuntimeEventToSessionRuntimeFacts } from "../../../../src/infra/substrate/runtime-facts/runtime-fact-mapper.js"
 import { extractToolContentFact } from "../../../../src/infra/substrate/runtime-facts/tool-content-extraction.js"
-
-async function openExistingTree(options: Parameters<typeof tryOpenConversationTree>[0]) {
-  const tree = await tryOpenConversationTree(options)
-  if (!tree) throw new Error(`expected conversation tree ${options.conversationId}`)
-  return tree
-}
+import { durableSession, openExistingTree, withDerivedChatHistory } from "./_derived-chat-history.js"
 
 describe("bounded output history content deferral", () => {
   it("indexes 25 Code parents without resolving off-page child content on cold or cached reads", async () => {
@@ -523,47 +513,4 @@ function appendSubagentHistory(store: ReturnType<typeof createSqliteEventStore>)
       parentToolUseId: "subagent-1",
     },
   })
-}
-
-async function withDerivedChatHistory(
-  messages: readonly ConversationMessage[],
-  run: (projection: ReturnType<typeof testSessionDetailProjection>, store: ReturnType<typeof createSqliteEventStore>) => Promise<void>,
-): Promise<void> {
-  const tmpDir = mkdtempSync(join(tmpdir(), "flywheel-output-history-deferral-"))
-  const store = createSqliteEventStore(join(tmpDir, "flywheel.sqlite"))
-  try {
-    const tree = await createConversationTree({ conversationId: "conv-1", sessionId: "session-1", store: asAsyncEventReadSurface(store), writer: asAsyncEventWriter(store) })
-    const appended = await tree.appendMessages(messages)
-    tree.dispose()
-    if (appended.kind !== "committed") throw new Error(`tree append failed: ${appended.kind}`)
-
-    const recovered = createMutationEvidenceRecovery(asAsyncEventReadSurface(store), asAsyncEventWriter(store)).reader
-    const projection = testSessionDetailProjection({ projectRoot: FIXTURE_EXECUTION_CWD,
-      sessionStore: { get: () => undefined },
-      manager: { read: async () => durableSession() },
-      reader: recovered,
-      projectionReader: recovered,
-    })
-    try {
-      await run(projection, store)
-    } finally {
-      await projection.dispose()
-    }
-  } finally {
-    store.close()
-    rmSync(tmpDir, { recursive: true, force: true })
-  }
-}
-
-function durableSession() {
-  return {
-    label: "Session",
-    lastUpdated: "2026-01-01T00:00:00.000Z",
-    lifecycleState: "inactive" as const,
-    name: "Session",
-    kind: "chat" as const,
-    command: "chat" as const,
-    conversationId: "conv-1",
-    executionCwd: FIXTURE_EXECUTION_CWD,
-  }
 }

@@ -20,10 +20,26 @@ export const LlmToolOutputPartSchema = Schema.Union([
 
 export type LlmToolOutputPart = typeof LlmToolOutputPartSchema.Type;
 
-type ImagePart = Extract<LlmToolOutputPart, { type: "image" }>;
+export type ImagePart = Extract<LlmToolOutputPart, { type: "image" }>;
 
 export function toTextParts(text: string): LlmToolOutputPart[] {
   return [{ type: "text", text }];
+}
+
+/** The line that stands for an image where only text can show. It names the file when the producing tool knows it. */
+export function imageLine(part: Pick<ImagePart, "mediaType" | "source">): string {
+  return `[image: ${part.source ?? part.mediaType}]`;
+}
+
+/** The line that stands for one image in the recorded text of a call inside a script.
+ *  Stored results hold it, so its form never changes. */
+export function nestedImageLine(mediaType: string): string {
+  return `[image ${mediaType}]`;
+}
+
+/** The images of a result, in result order. */
+export function resultImages(content: readonly LlmToolOutputPart[] | undefined): ImagePart[] {
+  return (content ?? []).filter((part) => part.type === "image");
 }
 
 export function imageOmittedPlaceholder(mediaType: string): string {

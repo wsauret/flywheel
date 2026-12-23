@@ -1,0 +1,69 @@
+/** Fails a release while the source still holds compatibility code whose month is over (ARCH-BOUNDARIES-005).
+ *
+ *  Code that reads an old shape carries the comment `Compatibility: last written by v0.1.7.`, which names the last
+ *  release that wrote that shape. The first release after it is the first that no longer writes the shape, and the
+ *  code is removed one calendar month after that release. While no later release exists, the month has not started.
+ *
+ *  `bun run release` and `bun run readiness` run this check. `bun run lint` does not, because a date must never break
+ *  ordinary work. */
+
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { compareSemanticVersions, parseSemanticVersion, type SemanticVersion } from "./release-version.js";
+
+const ROOT = join(import.meta.dir, "..");
+const MARKER = "Compatibility: last written by";
+const MARKERS = new RegExp(`${MARKER}(?: (v\\d+\\.\\d+\\.\\d+)\\.)?`, "g");
+
+/** Production source. This file only describes the marker. */
+const SOURCES = ["src", "webview", "vscode", "relay", "scripts", ":(exclude,glob)**/*.test.*", ":(exclude,glob)**/test/**", ":(exclude)scripts/check-compatibility.ts"];
+
+interface Release {
+  readonly version: SemanticVersion;
+  readonly released: Temporal.PlainDate;
+}
+
+/** The releases in version order, from lines of a tag and its day. A tag that names no Flywheel release, such as one
+ *  of the editor extension, is left out. */
+export function parseReleases(tags: string): readonly Release[] {
+  return tags.trim().split("\n").flatMap((line) => {
+    const [tag = "", day = ""] = line.split(" ");
+    const version = parseSemanticVersion(tag);
+    return version === undefined ? [] : [{ version, released: Temporal.PlainDate.from(day) }];
+  }).sort((a, b) => compareSemanticVersions(a.version, b.version));
+}
+
+/** One line for each marker in `files` whose month is over on `today`, or that names no release. */
+export function compatibilityProblems(files: readonly { readonly path: string; readonly text: string }[], releases: readonly Release[], today: Temporal.PlainDate): readonly string[] {
+  const problem = (tag: string | undefined): string | undefined => {
+    if (tag === undefined) return "the marker names no release";
+    const last = releases.findIndex(({ version }) => `v${version.canonical}` === tag);
+    if (last === -1) return `${tag} is not a release`;
+    const next = releases[last + 1];
+    if (next === undefined) return undefined;
+    const end = next.released.add({ months: 1 });
+    return Temporal.PlainDate.compare(today, end) < 0 ? undefined : `v${next.version.canonical} started its month on ${next.released}, and the month ended on ${end}`;
+  };
+  return files.flatMap(({ path, text }) => text.split("\n").flatMap((line, index) => [...line.matchAll(MARKERS)].flatMap(([, tag]) => {
+    const found = problem(tag);
+    return found === undefined ? [] : [`${path}:${index + 1}: ${found}`];
+  })));
+}
+
+function git(...args: string[]): string {
+  const result = Bun.spawnSync(["git", ...args], { cwd: ROOT, stdout: "pipe", stderr: "pipe", windowsHide: true });
+  // `git grep` exits 1 when no file matches.
+  if (result.exitCode !== 0 && !(args[0] === "grep" && result.exitCode === 1)) throw new Error(`git ${args[0]} failed: ${result.stderr.toString().trim()}`);
+  return result.stdout.toString();
+}
+
+if (import.meta.main) {
+  // Every tag up to v0.1.3 points to one later commit, so its day is wrong. No marker names a release before v0.1.3,
+  // and only the day of the release after the named one counts.
+  const releases = parseReleases(git("for-each-ref", "--format=%(refname:short) %(creatordate:short)", "refs/tags/v*"));
+  const paths = git("grep", "-z", "-l", "-I", "-F", MARKER, "--", ...SOURCES).split("\0").filter((path) => path !== "");
+  const problems = compatibilityProblems(paths.map((path) => ({ path, text: readFileSync(join(ROOT, path), "utf8") })), releases, Temporal.Now.plainDateISO());
+  for (const problem of problems) console.error(`compatibility: ${problem}`);
+  if (problems.length > 0) process.exit(1);
+  console.log(`compatibility: no month is over in ${paths.length} files with a marker`);
+}
