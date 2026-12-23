@@ -1,0 +1,72 @@
+docs/product-intent/interaction.md
+  h_4b47e9e4a8b456 195,199,211
+src/protocol/client/chat/context-compaction.ts
+  h_4b47e9e4a8b456 39,51,54,63
+src/protocol/client/session/header/session-readings.ts
+  h_4b47e9e4a8b456 1,65-113,117,128-133
+src/protocol/protocol-module.ts
+  h_4b47e9e4a8b456 183-186
+src/tui/components/chrome/reading-popup.tsx
+  h_4b47e9e4a8b456 3,5,9,12,15-25,28,30,34-35,44-53,57,64-97
+src/tui/hooks/state/create-header-display.ts
+  h_4b47e9e4a8b456 6,9,30,48-49,52-53,58-60,86,96,98,138,169,182
+src/tui/shell/shell-header.tsx
+  h_4b47e9e4a8b456 5,27-34,37-46,59-60
+tests/unit/protocol/client/session/header/header-composition.test.ts
+  h_4b47e9e4a8b456 4,35,88-124,163,165
+tests/unit/tui/shell/shell-header.test.tsx
+  h_4b47e9e4a8b456 33-34,50,55,57,59,60,71,76,82-85,88,103,105,108-109,111-113,114-116,132,134,138-143,146,208-244,245-248,249-266,274,279,284-291,308,317,357,359,377,381,383,422-543
+webview/src/app/toolbar/readings/context-reading.tsx
+  h_4b47e9e4a8b456 31-33
+webview/src/app/toolbar/readings/header-readings.tsx
+  h_4b47e9e4a8b456 6,12-15,17-21,34,64-65,67-68,76,80-81,92-106,112,119,138,155-156,159,178,180
+webview/src/app/toolbar/readings/total-value-reading.tsx
+  h_4b47e9e4a8b456 1-15
+webview/src/app/toolbar/toolbar-budget.test.tsx
+  h_4b47e9e4a8b456 132,134,204,208,217-275
+webview/src/app/toolbar/toolbar-fixture.tsx
+  h_4b47e9e4a8b456 9,66-70,105-108,163-167
+webview/src/styles/app.css
+  h_4b47e9e4a8b456 213,235-238
+src/tui/components/chrome/header-layout.ts
+  h_4b47e9e4a8b456 43,54,58
+src/tui/components/modal-stack.ts
+  h_4b47e9e4a8b456 29,41-43,92,101
+src/tui/components/modal/modal.tsx
+  h_4b47e9e4a8b456 31-32,35,44,50,55,87-88,127,134
+src/tui/hooks/overlays/modals/header-editor.tsx
+  h_4b47e9e4a8b456 52-55,62-63,99
+src/tui/shell/readings-bar.tsx
+  h_4b47e9e4a8b456 4,9,22-34,37,49-52,54,64-65,67,73,90,103,105,117-122,124,126-128,132-134,136-137,143
+tests/unit/tui/components/chrome/header-layout.test.ts
+  h_4b47e9e4a8b456 6-10,16-19,25-31,35-36,40-42
+tests/unit/tui/hooks/state/header-display.test.ts
+  h_4b47e9e4a8b456 161
+webview/src/app/sheets/settings/header-editor-fixture.tsx
+  h_4b47e9e4a8b456 5,36-37,61-88
+webview/src/app/sheets/settings/header-editor.test.ts
+  h_4b47e9e4a8b456 85-146
+webview/src/app/sheets/settings/header-editor.tsx
+  h_4b47e9e4a8b456 31,84
+webview/src/app/sheets/sheet.tsx
+  h_4b47e9e4a8b456 1,15-28,61,77-78,80-91
+webview/src/app/toolbar/readings/header-rows.ts
+  h_4b47e9e4a8b456 11,31-33,103
+webview/src/app/toolbar/readings/reorder.ts
+  h_4b47e9e4a8b456 80-81
+webview/src/styles/sheets.css
+  h_4b47e9e4a8b456 19-41,223
+webview/src/styles/tokens.css
+  h_4b47e9e4a8b456 89
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "a74f7ec2b7757775c0e338f042a1da5b04228265",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
