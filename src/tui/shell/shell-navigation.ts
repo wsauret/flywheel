@@ -16,6 +16,7 @@ import { createLinkNavigator, createSessionActivatorById, readSessionRoute } fro
 import { useShellState } from "../hooks/state/shell-state.js"
 import type { ShellComposerCore } from "./shell-composer-core.js"
 import type { Clipboard } from "../terminal/clipboard.js"
+import type { HeaderDisplay } from "../hooks/state/create-header-display.js"
 import type { ShellPlaces } from "./shell-places.js"
 import type { ShellOverlays } from "./shell-overlays.js"
 
@@ -30,6 +31,7 @@ interface ShellNavigationDeps {
   readonly dispatchableNames: () => string[]
   readonly clipboard: Clipboard
   readonly places: ShellPlaces
+  readonly header: Pick<HeaderDisplay, "readingsOf">
   readonly overlays: Pick<ShellOverlays, "modals" | "transcriptInView">
   readonly processControls: (sessionId: string) => RowProcessControls
   readonly transcriptLayout: (sessionId: string) => TranscriptLayoutSlot
@@ -62,7 +64,7 @@ export function createShellNavigation(deps: ShellNavigationDeps) {
     transcriptInView: deps.overlays.transcriptInView,
     onOpenBackground: (target) => openBackgroundModal(target),
     followBackground: signals.backgroundIndex.follow,
-    compactionThreshold: () => signals.display.compactionThreshold,
+    readingsOf: deps.header.readingsOf,
     roleView: signals.roleView,
     childStatus: signals.childStatus,
     ensureChildViews: signals.ensureChildViews,

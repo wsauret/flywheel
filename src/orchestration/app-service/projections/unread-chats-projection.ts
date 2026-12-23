@@ -51,6 +51,8 @@ export interface UnreadChatsProjection<Connection> {
    *  again. A mark unread of a chat with nothing to read is refused, so the
    *  list that offered it can say why nothing changed. */
   dispatch(command: UnreadChatsMutation, connection: Connection | undefined): Promise<{ readonly ok: true } | { readonly ok: false; readonly error: string }>
+  /** The chats that a person is at now, on any connection. */
+  present(): ReadonlySet<string>
   /** The connection ended, and its presence with it. */
   disconnect(connection: Connection): void
   dispose(): void
@@ -511,6 +513,7 @@ export function createUnreadChatsProjection<Connection>(deps: UnreadChatsProject
       }
       return await mark(command.sessionId, command.type === "chat.mark_read") ? { ok: true } : { ok: false, error: NOTHING_TO_MARK_UNREAD }
     },
+    present: () => new Set([...at.values()].map(({ sessionId }) => sessionId)),
     disconnect(connection) {
       const prior = at.get(connection)
       at.delete(connection)

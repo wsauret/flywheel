@@ -127,6 +127,16 @@ export function SheetField(props: {
   // A refresh can replace the save callback and its expected value mid-edit.
   let save: typeof props.onCommit
   let resident = true
+  let shown: HTMLButtonElement | undefined
+  let left = false
+  // The input goes away with the edit. Unless the person already moved on, the
+  // focus it held returns to the value, so the sheet's keys keep working. Its
+  // removal fires a blur too, so what the person did is read before it.
+  const finish = () => {
+    const held = !left
+    setEditing(false)
+    if (held) shown?.focus()
+  }
   const problem = () => editing() ? props.validate?.(draft()) : refusal()
   const begin = () => {
     if (props.disabled || props.working) return
@@ -134,6 +144,7 @@ export function SheetField(props: {
     setDraft(props.value)
     setRefusal(undefined)
     setTyped(false)
+    left = false
     setEditing(true)
   }
   const commit = (end: "enter" | "leave" = "leave") => {
@@ -143,17 +154,17 @@ export function SheetField(props: {
       if (end === "enter") return
       setTyped(false)
       setRefusal(invalid)
-      setEditing(false)
+      finish()
       return
     }
     if (!typed()) {
-      if (!props.working) setEditing(false)
+      if (!props.working) finish()
       return
     }
     setTyped(false)
     const pending = draft() !== props.value || props.working ? save(draft()) : undefined
-    if (pending === undefined) setEditing(false)
-    else void pending.then(() => { if (resident) setEditing(false) })
+    if (pending === undefined) finish()
+    else void pending.then(() => { if (resident) finish() })
   }
   // Disposal settles the draft inside a teardown, where reading a prop can run
   // the parent's stale memos, and one of them can be the owner disposing this
@@ -175,7 +186,7 @@ export function SheetField(props: {
   onCleanup(() => { resident = false; settleOnClose?.() })
   return (
     <span class="sheet-field" classList={{ "sheet-field-full": props.fullWidth }}>
-      <button class="sheet-field-value" classList={{ "sheet-field-placeholder": !props.value }} hidden={editing()} aria-disabled={props.disabled || props.working || undefined} aria-busy={props.working || undefined} aria-label={`${props.label}: ${props.value}. Tap to change.`} onClick={begin}>{props.value || props.placeholder}</button>
+      <button ref={(element) => (shown = element)} class="sheet-field-value" classList={{ "sheet-field-placeholder": !props.value }} hidden={editing()} aria-disabled={props.disabled || props.working || undefined} aria-busy={props.working || undefined} aria-label={`${props.label}: ${props.value}. Tap to change.`} onClick={begin}>{props.value || props.placeholder}</button>
       <Show when={editing()}>
         <input
           class="sheet-input sheet-field-input"
@@ -194,7 +205,7 @@ export function SheetField(props: {
           onKeyDown={(event) => {
             if (event.key === "Enter" || event.key === "Escape") { event.preventDefault(); event.stopPropagation(); commit(event.key === "Enter" ? "enter" : "leave") }
           }}
-          onBlur={() => commit()}
+          onBlur={() => { left = true; commit() }}
         />
       </Show>
       <Show when={props.working}><span class="sheet-field-status" role="status">Saving…</span></Show>

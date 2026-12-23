@@ -13,7 +13,7 @@ test("startup defers the kernel modal controllers and the Remote surface", async
   const compiler = new Bun.Transpiler({ loader: "ts" })
   const registry = compiler.scanImports(await Bun.file(new URL("modals/lazy-modal-registry.ts", tui)).text())
   const controllers = registry.filter(({ path }) => path.startsWith("../hooks/overlays/modals/"))
-  expect(controllers).toHaveLength(10)
+  expect(controllers).toHaveLength(11)
   expect(controllers.filter(({ kind }) => kind !== "dynamic-import")).toEqual([])
 
   const remote = compiler.scanImports(await Bun.file(new URL("modules/remote/index.ts", tui)).text())

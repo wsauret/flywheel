@@ -13,6 +13,7 @@ import { definitionOverridesModule } from "./modules/definition-overrides.js"
 import { discoveryModule } from "./modules/discovery.js"
 import { experimentsModule } from "./modules/experiments.js"
 import { fileToolsModule } from "./modules/file-tools.js"
+import { githubStatusModule } from "./modules/github-status/module.js"
 import { imageGenerationModule } from "./modules/image-generation/module.js"
 import { learningModule } from "./modules/learning.js"
 import { mcpModule } from "./modules/mcp/module.js"
@@ -36,5 +37,5 @@ import { workflowsModule } from "./modules/workflows.js"
  *  these. A source run adds the development catalog to this half through
  *  `installModuleCatalog`; nothing here names that catalog by value, so a
  *  release bundle never contains it. */
-export const SHIPPED_OTHER_MODULES = [askUserModule, backgroundCommandsModule, bashModule, bugReportsModule, codeModeModule, computerUseModule, definitionOverridesModule, discoveryModule, experimentsModule, fileToolsModule, imageGenerationModule, learningModule, mcpModule, papercutsModule, persistentModule, projectNotificationsModule, recallModule, reclaimStorageModule, remoteModule, sideQuestionModule, skillsModule, spotlightModule, subagentsModule, subscriptionUsageModule, webModule, webChatgptModule, workflowsModule] as const satisfies readonly FirstPartyModule[]
+export const SHIPPED_OTHER_MODULES = [askUserModule, backgroundCommandsModule, bashModule, bugReportsModule, codeModeModule, computerUseModule, definitionOverridesModule, discoveryModule, experimentsModule, fileToolsModule, githubStatusModule, imageGenerationModule, learningModule, mcpModule, papercutsModule, persistentModule, projectNotificationsModule, recallModule, reclaimStorageModule, remoteModule, sideQuestionModule, skillsModule, spotlightModule, subagentsModule, subscriptionUsageModule, webModule, webChatgptModule, workflowsModule] as const satisfies readonly FirstPartyModule[]
 publishShippedOtherModules(SHIPPED_OTHER_MODULES)

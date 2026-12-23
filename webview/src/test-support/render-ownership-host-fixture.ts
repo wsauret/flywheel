@@ -54,6 +54,8 @@ interface Node {
   click(): void
   /** Selects a field's text, as an input that opens for editing asks; records the request under `properties.textSelected`. */
   select(): void
+  /** Accepted, because a test sends every pointer event to the element that captures it. */
+  setPointerCapture(pointerId: number): void
   /** The one DOM method components call on a ref; records the request under `properties.scrolledIntoView`. */
   scrollIntoView(options?: boolean | ScrollIntoViewOptions): void
   /** A dialog's modal opening and closing; records the state under `properties.modal`. */
@@ -70,7 +72,7 @@ interface Node {
   /** Answers the selectors the transcript and menu controls measure. */
   querySelectorAll(selector: string): Node[]
   closest(selector: string): Node | null
-  getBoundingClientRect(): { top: number; bottom: number; height: number; width: number }
+  getBoundingClientRect(): { top: number; bottom: number; height: number; width: number; left: number; right: number }
   addEventListener(type: string, listener: () => void): void
   removeEventListener(type: string, listener: () => void): void
   /** Calls each listener of `type` with `event`, such as a touch event's `{ touches }`. */
@@ -87,6 +89,9 @@ export function MemoryElement() {
   // The host assigns this prototype only to element nodes.
 }
 let activeElement: Node | null = null
+const observers = new Set<{ resize(): void }>()
+/** Tells every connected ResizeObserver that a size it watches changed. */
+export function resizeElements(): void { for (const observer of observers) observer.resize() }
 const documentListeners = new Map<string, Set<(event: FixtureEvent) => void>>()
 class MemoryRange {
   startContainer?: Node
@@ -118,12 +123,13 @@ const document = {
     ? { getContext: () => ({ font: "", measureText: (text: string) => ({ width: [...text].length * 8 }) }) }
     : createNode(tag),
   defaultView: {
-    getComputedStyle: () => ({ font: "13px monospace", gap: "6" }),
+    getComputedStyle: () => ({ font: "13px monospace", gap: "6", minWidth: "auto" }),
     ResizeObserver: class {
       constructor(private readonly callback: (entries: readonly { readonly target: Node }[]) => void) {}
-      observe() { this.callback([]) }
+      observe() { observers.add(this); this.callback([]) }
       unobserve() {}
-      disconnect() {}
+      disconnect() { observers.delete(this) }
+      resize() { this.callback([]) }
     },
     requestAnimationFrame(callback: FrameRequestCallback) {
       // OpenTUI installs process-global frame hooks that survive renderer disposal.
@@ -264,6 +270,7 @@ function createNode(tag: string | undefined, text?: string): Node {
       const handler = created.properties.onClick
       if (typeof handler === "function") handler({ target: created, currentTarget: created })
     },
+    setPointerCapture() {},
     select() { created.properties.textSelected = true },
     scrollIntoView(options) { created.properties.scrolledIntoView = options },
     showModal() { created.properties.modal = true },
@@ -307,7 +314,7 @@ function createNode(tag: string | undefined, text?: string): Node {
     getBoundingClientRect() {
       const top = typeof created.properties.rectTop === "number" ? created.properties.rectTop : 0
       const height = typeof created.properties.rectHeight === "number" ? created.properties.rectHeight : created.tag === "section" ? 1 : 0
-      const width = created.scrollWidth
+      const width = typeof created.properties.rectWidth === "number" ? created.properties.rectWidth : created.scrollWidth
       return { top, bottom: top + height, height, width, left: 0, right: width }
     },
     addEventListener(type, listener) {

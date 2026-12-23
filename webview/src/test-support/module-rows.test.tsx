@@ -28,6 +28,7 @@ const failedServer: McpStatusRow = { name: "server", status: "failed", toolCount
 /** One frame whose module views yield a command row, a row with a hint, and a
  *  warning row, with the labels and values those rows carry. */
 const FRAME = {
+  github_status: null,
   papercuts: { undisposedCount: 10 },
   definitionStaleness: { overrides: [], diagnostics: [], reviewCount: 2 },
   experiment_view: null, mcp: { servers: [failedServer], claudeAiConnectors: false },

@@ -150,6 +150,67 @@ export interface ModuleComposerStatus {
  *  snapshot lands and where the session has none. */
 export type DomainReader = <D extends AnyProtocolDomain>(domain: D) => ProtocolDomainView<D> | undefined
 
+/** What the usage readings of a header read. `headerStatistics` in the client
+ *  core builds it from a session's totals. */
+export interface HeaderStatistics {
+  /** True while the session's totals load, also when some of them are known. */
+  readonly loading: boolean
+  readonly elapsedMs: number
+  readonly cost: number
+  readonly billedCost: number
+  readonly priceUnavailable: boolean
+  /** Undefined until both the totals and the person's threshold are known. */
+  readonly context: { readonly contextPercent: number; readonly contextPromptTokens: number; readonly compactionThreshold: number; readonly compactionTriggerTokens?: number | undefined } | undefined
+  readonly averageGenerationTokensPerSecond: number | undefined
+}
+
+/** Everything a header reading selects from. A client fills it from the views
+ *  that it already holds, so a reading starts no request (ARCH-STRUCTURE-047). */
+export interface HeaderViews {
+  readonly surface: "terminal" | "webview"
+  /** Undefined without a session, and in a new chat that recorded no usage. */
+  readonly statistics: HeaderStatistics | undefined
+  /** The session's canonical execution directory, which keys the Git view. */
+  readonly directory: string | undefined
+  /** The branch of `directory`, absent for a detached HEAD or no repository. */
+  readonly branch: string | undefined
+  /** The module views of the session that the header names. */
+  readonly read: DomainReader
+  /** The command that an enabled module declares under a `hostCommands` key. */
+  readonly hostCommand: (key: string) => ModuleRowAction | undefined
+}
+
+/** What choosing a header reading does. `context` opens the client's own
+ *  context explanation, and `link` opens an https page in the browser. */
+export type HeaderReadingAction = ModuleRowAction | { readonly kind: "context" } | { readonly kind: "link"; readonly url: string }
+
+/** One run of a reading's text. Only a mark has a tone (PI-INTERACTION-129). */
+export interface HeaderReadingPart {
+  readonly text: string
+  readonly tone?: "success" | "error"
+}
+
+/** What a reading says now. */
+export interface HeaderReadingValue {
+  /** Drawn with one space between them. Empty when the reading has nothing to
+   *  say, and then it takes no room (PI-INTERACTION-233). */
+  readonly parts: readonly HeaderReadingPart[]
+  /** The reading in words, or the reason that `parts` is empty. */
+  readonly words: string
+  /** A remark that several readings share. The header states it once, after the
+   *  last chosen reading that carries it. */
+  readonly remark?: string
+  readonly action?: HeaderReadingAction
+}
+
+/** One value that a person can choose for the header. The configuration file
+ *  stores `id`, so an id never changes its meaning. */
+export interface HeaderReading {
+  readonly id: string
+  readonly label: string
+  readonly select: (views: HeaderViews) => HeaderReadingValue
+}
+
 /** Pure selectors over the module's own views. Each answers the rows for one
  *  client slot; an absent selector contributes no row to that slot. */
 interface ProtocolModuleRows {
@@ -170,6 +231,8 @@ export interface ProtocolModule {
   readonly rows?: ProtocolModuleRows
   readonly quickAccess?: QuickAccessSurface
   readonly composer?: { readonly status: (read: DomainReader, surface?: "terminal" | "webview") => readonly ModuleComposerStatus[] }
+  /** The header readings a person can choose while the module is on. */
+  readonly header?: readonly HeaderReading[]
   /** Stable host integration keys resolve to this module's command vocabulary. */
   readonly hostCommands?: readonly { readonly key: string; readonly commandId: string }[]
 }

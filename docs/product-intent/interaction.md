@@ -184,7 +184,7 @@ Users can inspect the current session's live cache reuse, token and request usag
 
 ## PI-INTERACTION-127: Generation speed is measured and comparable
 
-Users can compare measured generation speed by model and reasoning effort, including descendant work, in Stats on every client. The session header shows the current agent's own average generation speed. Generation speed counts streamed assistant text and tool arguments in comparison tokens over streaming time only, excluding reasoning, waiting, and tool execution. Output that arrives all at once has no streaming time and counts as a missing measurement. Readings name their token-count basis and missing measurements.
+Users can compare measured generation speed by model and reasoning effort, including descendant work, in Stats on every client. Generation speed in a session header is the current agent's own average. Generation speed counts streamed assistant text and tool arguments in comparison tokens over streaming time only, excluding reasoning, waiting, and tool execution. Output that arrives all at once has no streaming time and counts as a missing measurement. Readings name their token-count basis and missing measurements.
 
 ## PI-INTERACTION-128: Statistics account for incomplete and resumed work
 
@@ -192,7 +192,23 @@ Requests served without a usage report count as unmeasured, and requests whose r
 
 ## PI-INTERACTION-129: Header statistics read calmly and precisely
 
-Terminal header statistics, including context usage, stay neutral colored regardless of usage or session state. On the web client, the session header shows context usage as a ring with its percentage. Choosing the ring explains the reading and offers compaction without compacting at once. Displayed session costs round to the nearest cent with two decimal places, and recorded costs keep full precision.
+Terminal header statistics, including context usage, stay neutral colored regardless of usage or session state, and only the marks of the pull request and CI readings take color. On the web client, the context reading in the session header is a ring with its percentage. Choosing the ring explains the reading and offers compaction without compacting at once. Displayed session costs round to the nearest cent with two decimal places, and recorded costs keep full precision.
+
+## PI-INTERACTION-232: The person chooses what the header shows
+
+The person chooses which readings the header shows and in what order. One choice applies to all projects and to the terminal, desktop web, phone, and editor, and takes effect at once. The header shows each change while the person makes it. With a mouse, dragging a reading in the header moves it. Until the person changes the choice, the header shows context, money spent, subscription value, time, and token speed. An empty choice shows no readings.
+
+## PI-INTERACTION-233: Header readings give way from the end
+
+In a narrow header, readings show in the person's order and stop at the first that does not fit. The terminal first keeps the tabs that the person chose to always show, and the web header keeps the chat's title readable. The web header holds the remaining readings behind one control. A reading with nothing to say takes no room. The header editor says why a chosen reading does not show.
+
+## PI-INTERACTION-234: The header can show the branch's pull request and checks
+
+The pull request reading shows the number and review decision. The CI reading shows whether checks passed, failed, or still run, and needs no pull request. Both describe the last pushed commit of the chat's branch, and choosing one opens its GitHub page. A green check marks approval and passing checks, and a red cross marks requested changes and failed checks. A merged pull request says so until newer commits are pushed, and a closed one does not show. The last reading stays through a failed refresh. Flywheel asks GitHub only while the person has chosen one of them.
+
+## PI-INTERACTION-235: The person chooses how many tabs the terminal header always shows
+
+The person sets how many whole tabs the terminal header always shows, from none up, by dragging the line between tabs and readings or in the header editor. Readings use the remaining room. Room that the readings do not need shows more whole tabs, never part of one. With no tab shown, a small switcher names the place of the chat in front and moves to the next or previous chat. The header's clock keeps its width while seconds pass, so tabs do not come and go.
 
 ## PI-INTERACTION-007: The transcript stays on screen through recovery
 
@@ -708,7 +724,7 @@ In Working and Recent, every client lists chats by the time their latest turn st
 
 ## PI-INTERACTION-084: The web header names the open session and where it works
 
-The web header always shows the open session's title, shortened when space is short, beside any sign that another session needs the person. Where the header has room, it also names the project, the linked worktree when the working directory is one, and the branch that directory is on now. A web client cannot choose a session's working directory.
+The web header always shows the open session's title, shortened when space is short. When other chats need the person and the session list is not beside the chat, the header shows their count with a question mark in yellow, and choosing it opens the list. Where the header has room, it also names the project, the linked worktree when the working directory is one, and the branch that directory is on now. A web client cannot choose a session's working directory.
 
 ## PI-INTERACTION-058: The phone prompt and long messages stay compact
 
@@ -812,7 +828,7 @@ Dismissing a notification hides it on every client. While its condition stays un
 
 ## PI-INTERACTION-073: Each client announces new notifications and offers one list
 
-The terminal shows one summary of open notifications at startup and one toast for each new notification. The web client shows a toolbar badge that counts the notifications that still need attention and opens their list, where resolved notifications stay as history. The notifications command opens the list on each client. A notification offers an action button only when it has an action, and every notification can be dismissed from the list.
+The terminal shows one summary of open notifications at startup and one toast for each new notification. The web client shows the number of notifications that still need attention, named as alerts, beside the session list's search, and it opens their list, where resolved notifications stay as history. The notifications command opens the list on each client. A notification offers an action button only when it has an action, and every notification can be dismissed from the list.
 
 ## PI-INTERACTION-075: An empty chat leaves no row behind
 

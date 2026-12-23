@@ -38,7 +38,7 @@ test("follows the subagent's background index while open, opens it from the chip
         fontTipDismissed: () => true, tabsHintDismissed: () => true, onDismissTabsHint: () => {}, moduleRows: () => [] }}
       showThinking={() => false} diffColors={() => "theme"} onClose={() => {}} showToast={() => {}}
       roleView={() => undefined} childStatus={() => ({ waitingOn: undefined })} ensureChildViews={() => {}}
-      modelLabel={() => "Child model"} onOpenModel={() => {}} transcriptInView={{ show: () => {} }} onOpenBackground={onOpenBackground} followBackground={followBackground} compactionThreshold={() => 40_000} />
+      modelLabel={() => "Child model"} onOpenModel={() => {}} transcriptInView={{ show: () => {} }} onOpenBackground={onOpenBackground} followBackground={followBackground} readingsOf={() => []} />
   </TickPoolProvider></ThemeProvider>, { width: 100, height: 32 })
   try {
     await render.renderOnce()

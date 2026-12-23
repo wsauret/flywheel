@@ -50,6 +50,7 @@ import { SettingsSheet } from "./sheets/settings/settings-sheet.js"
 import { ShortcutsSheet } from "./sheets/shortcuts/shortcuts-sheet.js"
 import { StatusSheet } from "./sheets/workspace/status-sheet.js"
 import { NeedsProviderStage, StartingStage } from "./screens/stages.js"
+import { createHeaderRows } from "./toolbar/readings/header-rows.js"
 import { Toolbar } from "./toolbar/toolbar.js"
 import { ClientExtensionsProvider } from "./client-extensions.js"
 import { ModuleStrips } from "./screens/module-strips.js"
@@ -406,6 +407,7 @@ export function App(props: AppProps) {
     openSheet,
     openLocalSheet,
     closeSheet,
+    header: createHeaderRows({ state, actions: props.actions }),
     retryLoginQuestion: (questionId) => { loginQuestions.release(questionId) },
     sheetFocus: () => undefined,
     confirm: confirmations.confirm,
@@ -611,8 +613,7 @@ export function App(props: AppProps) {
                 composerHidden={coversConversation() || conversationInput()?.hidden}
                 phoneSelection={stack() !== undefined && (!stacked() || stack()?.screen() === "chat")}
                 header={<>
-                  <Toolbar wide={wide() && !rail().collapsed} rail={wide() ? { collapsed: rail().collapsed, toggle: toggleRail } : undefined} modules={props.modules}
-                    />
+                  <Toolbar wide={wide() && !rail().collapsed} rail={wide() ? { collapsed: rail().collapsed, toggle: toggleRail } : undefined} />
                   <RuntimeFaultNotice reach={reach()} modules={props.modules} />
                   <Show when={hasProject() && shownHostStage()}>
                     <div class="pane-advisory"><HostStage /></div>

@@ -1,5 +1,6 @@
 import { Layer } from "effect"
 import { Socket } from "effect/socket"
+import { getOwner, runWithOwner } from "solid-js"
 
 import type { RuntimeConnection } from "../../../src/protocol/client/runtime/connection.js"
 import { fakeLanes } from "../../../tests/helpers/fake-lanes.js"
@@ -14,6 +15,7 @@ import type { ClientHost } from "../host.js"
 import type { WebModuleClientHost } from "../web-module-client.js"
 import type { ClientContextValue } from "./client-context.js"
 import { createWebSurfaces } from "./sheets/commands/surfaces.js"
+import { createHeaderRows, type HeaderRows } from "./toolbar/readings/header-rows.js"
 
 /** Typed fakes of everything a client component reaches, for render and
  *  interaction fixtures. Each builder returns a complete value of its type:
@@ -59,7 +61,7 @@ export function fakePanelSettings(fields: Partial<PanelSettings> = {}): PanelSet
     capabilities, moduleIds: [], capabilitiesOn: 0, capabilitiesTotal: 0, capabilityPreset: "custom",
     workflowMode: capabilities.workflowsMode, persistentProcesses: capabilities.persistentProcesses, moduleSettings: [],
     compactionThreshold: 50_000, idleCompaction: true, shellWriteGuard: true, autoDeleteSessionDays: 0, webSearchProvider: "chatgpt",
-    showThinking: true, showBuild: false, writeSyntaxTheme: "nord", diffColors: "theme",
+    header: [], headerTabs: 1, showThinking: true, showBuild: false, writeSyntaxTheme: "nord", diffColors: "theme",
     compatibleRendering: "auto", fontTipDismissed: false,
     profileId: "default", providerSettings: [], gitAiAttribution: false, allowTrainingRoutes: false, problems: [],
     profile: { displayName: "Default", count: 1 }, configProblems: [],
@@ -92,6 +94,8 @@ export function fakeClient(members: Partial<ClientContextValue> = {}): ClientCon
   const session = fakeRuntimeSession()
   const noop = () => {}
   const view = fakeViewState()
+  const owner = getOwner()
+  let header: HeaderRows | undefined
   const client: ClientContextValue = {
     signal: new AbortController().signal,
     exit: noop,
@@ -102,6 +106,12 @@ export function fakeClient(members: Partial<ClientContextValue> = {}): ClientCon
     report: noop,
     openSheet: noop,
     closeSheet: noop,
+    // The real owner over this fake's own members. It follows the root that
+    // made the fake, and a test that never shows a header does not make it.
+    get header() {
+      header ??= runWithOwner(owner, () => createHeaderRows(client))!
+      return header
+    },
     retryLoginQuestion: noop,
     sheetFocus: () => undefined,
     confirm: refuseDialog("confirmation"),

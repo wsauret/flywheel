@@ -428,6 +428,7 @@ export const subscriptionUsageProtocol = defineProtocolModule({
     kind: "surface", id: USAGE_SURFACE, label: USAGE_COMMAND_NAME, scope: "profile",
     description: "Review account limits, spend and usage history.",
   },
+  hostCommands: [{ key: "sessionStatistics", commandId: USAGE_STATS_COMMAND }],
   domains: [],
   queries: [
     defineProtocolQuery({ query: "usage.metadata", input: { scope: RuntimeAuthStatusScopeSchema }, result: UsageProtocolMetadataSchema.pipe(Schema.fieldsAssign({ kind: Schema.Literal("usage.metadata") })), deadline: "control" }),

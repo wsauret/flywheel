@@ -84,6 +84,8 @@ function projectRuntimeConfig(snapshot: RuntimeConfigSnapshot, projectRoot: stri
   const profileIds = new Set([...Object.keys(config.profiles), ...modules.profiles.keys()])
   const values: RuntimeConfigValues = {
     ...(config.theme === undefined ? {} : { theme: config.theme }),
+    header: config.header,
+    headerTabs: config.header_tabs,
     moduleSelection: config.modules,
     allowPersistentProcesses: config.allow_persistent_processes,
     shellWriteGuard: config.shell_write_guard,

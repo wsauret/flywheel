@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test"
 
-import { chatScopeChoices, formatAutoDeleteSessionDays, formatDateTime, parseAutoDeleteSessionDays, settingScopeMark } from "../../../../src/protocol/client/format.js"
+import { chatScopeChoices, formatAutoDeleteSessionDays, formatClock, formatDateTime, parseAutoDeleteSessionDays, settingScopeMark } from "../../../../src/protocol/client/format.js"
 
 test("the active profile mark follows the selected chat scope, not the profile name", () => {
   expect(chatScopeChoices(undefined)).toEqual([{ scope: { kind: "defaults" }, label: "New chats" }])
@@ -19,6 +19,12 @@ test("automatic deletion reads as Off, one day, or plural days", () => {
   expect(formatAutoDeleteSessionDays(0)).toBe("Off")
   expect(formatAutoDeleteSessionDays(1)).toBe("1 day")
   expect(formatAutoDeleteSessionDays(14)).toBe("14 days")
+})
+
+test("the header clock keeps its width while seconds pass", () => {
+  expect([1_000, 9_999, 10_000, 59_999].map(formatClock)).toEqual(["01s", "09s", "10s", "59s"])
+  expect([60_000, 189_000, 190_000].map(formatClock)).toEqual(["1m 00s", "3m 09s", "3m 10s"])
+  expect([3_609_000, 7_810_000].map(formatClock)).toEqual(["1h 00m 09s", "2h 10m 10s"])
 })
 
 describe("parseAutoDeleteSessionDays", () => {

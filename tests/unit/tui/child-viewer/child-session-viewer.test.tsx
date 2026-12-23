@@ -1,9 +1,9 @@
 /** @jsxImportSource @opentui/solid */
 import { afterEach, describe, expect, it, mock } from "bun:test"
 import { TextAttributes, TextRenderable, type Renderable } from "@opentui/core"
-import { createSignal, For } from "solid-js"
+import { createRoot, createSignal, For } from "solid-js"
 import { testRender } from "../../../helpers/tui-render.js"
-import { ChildSessionViewer, childSessionStats, createChildSessionViewerInput as createInput } from "../../../../src/tui/child-viewer/child-session-viewer.js"
+import { ChildSessionViewer, createChildSessionViewerInput as createInput } from "../../../../src/tui/child-viewer/child-session-viewer.js"
 import { sessionViewerBodyHeight, sessionViewerWidth } from "../../../../src/tui/components/modal/modal-frame.js"
 import { ThemeProvider } from "../../../../src/tui/context/theme.js"
 import { createOverlayLayers } from "../../../../src/tui/components/modal-stack.js"
@@ -19,6 +19,7 @@ import type { TranscriptLayoutSlot } from "../../../../src/tui/transcript/output
 import type { StatusView } from "../../../../src/protocol/session/status-protocol-types.js"
 import { sessionServingLabel, type RoleAssignmentView } from "../../../../src/protocol/auth/role-protocol-types.js"
 import type { FrontendMutation, SubagentSessionAction } from "../../../../src/protocol/runtime/app-service-types.js"
+import { headerDisplay } from "../header-fixtures.js"
 import { openerViewerProps, viewerSurface, viewerComposer } from "./_child-session-viewer-fixtures.js"
 import flywheelTheme from "../../../../src/protocol/settings/themes/flywheel.json" with { type: "json" }
 import { resolveTheme } from "../../../../src/tui/context/theme/resolve.js"
@@ -59,7 +60,7 @@ async function renderViewer(surface: SessionSurface, input: ReturnType<typeof cr
         fontTipDismissed: () => true, tabsHintDismissed: () => true, onDismissTabsHint: () => {}, moduleRows: () => [] }}
       showThinking={() => false} diffColors={() => "theme"} onClose={() => {}} showToast={() => {}}
       roleView={() => undefined} childStatus={() => ({ waitingOn: undefined })} ensureChildViews={() => {}}
-      modelLabel={() => "Child model"} onOpenModel={() => {}} transcriptInView={{ show: () => {} }} onOpenBackground={() => {}} followBackground={() => () => {}} compactionThreshold={() => 40_000} {...props} />
+      modelLabel={() => "Child model"} onOpenModel={() => {}} transcriptInView={{ show: () => {} }} onOpenBackground={() => {}} followBackground={() => () => {}} readingsOf={createRoot(() => headerDisplay({ signals: { display: { compactionThreshold: 40_000 } } })).readingsOf} {...props} />
   </TickPoolProvider></ThemeProvider>, size)
   renders.push(render)
   await render.renderOnce()
@@ -173,11 +174,11 @@ describe("child session viewer", () => {
     expect(composerTop).toMatch(/^│  ╭.*╮  │/)
     expect(render.captureCharFrame()).toContain("50% ctx")
     expect(render.captureCharFrame()).toContain("$1.20")
-    const initialStats = textByContent(render.renderer.root, "1m 5s · 50% ctx · $1.20")
+    const initialStats = textByContent(render.renderer.root, "50% ctx · $1.20 · 1m 05s")
     expect(initialStats).toBeDefined()
     setBudget((current) => ({ ...current, cost: 1.3, billedCost: 1.3 }))
     await render.flush()
-    expect(textByContent(render.renderer.root, "1m 5s · 50% ctx · $1.30")).toBe(initialStats)
+    expect(textByContent(render.renderer.root, "50% ctx · $1.30 · 1m 05s")).toBe(initialStats)
     input.onPaste("preserved draft")
     const modelRows = render.captureCharFrame().split("\n")
     const modelRow = modelRows.findIndex((row) => row.includes("Child model"))
@@ -547,31 +548,5 @@ describe("child session viewer", () => {
     expect(sessionViewerBodyHeight(12)).toBe(5)
     expect(sessionViewerWidth(200)).toBe(198)
     expect(sessionViewerWidth(20)).toBe(34)
-  })
-
-  it("shows loading history and joins the child's own measured budget without the client timer", () => {
-    const text = childSessionStats({
-      budget: () => ({ totalsLoading: true }),
-      summary: () => ({
-        id: "child",
-        kind: "subagent",
-        title: "Child",
-        lifecycleState: "inactive",
-        notices: [],
-        inputMode: { kind: "message" },
-        admittedActions: ["session.delete"],
-        lastUpdated: "2026-01-01T00:00:00.000Z",
-        executionCwd: "/repo",
-        totalsLoading: true,
-      }),
-      elapsed: () => { throw new Error("loading duration must not read the client timer") },
-    }, 70, 0.8)
-
-    expect(text).toBe("totals loading")
-    expect(childSessionStats({
-      budget: () => ({ totalsLoading: false, tokens: 100, cost: 1, billedCost: 1, priceUnavailable: false, contextPercent: 0, contextPromptTokens: 0, averageGenerationTokensPerSecond: 9.54 }),
-      summary: () => null,
-      elapsed: () => 0,
-    }, 80, 0)).toBe("0.0k ctx · $1.00 · 10 tok/s")
   })
 })

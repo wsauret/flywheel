@@ -1,127 +1,181 @@
-import { StyledText, fg as stFg, type RGBA } from "@opentui/core"
-import { createMemo, type Accessor } from "solid-js"
-import { formatCostSplit, formatElapsed } from "../../../protocol/client/format.js"
-import { compactionTrigger, contextGaugeCopy, type ContextGaugeCopy } from "../../../protocol/client/chat/context-compaction.js"
+import { batch, createMemo, createSignal, type Accessor } from "solid-js"
+import { errorMessage } from "../../../infra/diagnostics/error-message.js"
+import { contextGaugeCopy, type ContextGaugeCopy } from "../../../protocol/client/chat/context-compaction.js"
+import { changeHeaderChoice, DEFAULT_HEADER_TABS, type HeaderChange } from "../../../protocol/client/session/header/header-choice.js"
+import { composeHeader, type HeaderRow } from "../../../protocol/client/session/header/header-composition.js"
+import { headerStatistics } from "../../../protocol/client/session/header/session-readings.js"
 import { sessionHeaderElapsedMs } from "../../../protocol/client/work/session-time.js"
-import { displayWidth } from "../../terminal/text.js"
+import type { HeaderStatistics } from "../../../protocol/protocol-module.js"
+import { layoutHeader, READING_DOT, READING_PADDING, wholeTabs, type HeaderLayout } from "../../components/chrome/header-layout.js"
+import { readingColumns } from "../../components/chrome/reading-text.js"
+import type { SettingsStore } from "./create-settings-store.js"
+import { createDomainReader } from "./domains/create-module-domain-intakes.js"
 import { isEmptyNewChat } from "./session-empty-state.js"
-import type { ShellSignals } from "./shell-state.js"
 import type { SessionSurface } from "./sessions/create-session-surface.js"
+import type { ShellServices, ShellSignals } from "./shell-state.js"
 
-type HeaderTarget = Pick<SessionSurface, "budget" | "summary" | "elapsed">
+/** One edit of the header by the person. `tabs` sets how many whole tabs always show. */
+type HeaderEdit = HeaderChange | { readonly kind: "tabs"; readonly count: number }
 
-/** The context reading of a session and the trigger it measures against, or null while either is unknown. */
-function sessionContext(target: HeaderTarget, threshold: number | undefined): { readonly copy: ContextGaugeCopy; readonly trigger: number; readonly tokens: number } | null {
-  const budget = target.budget()
-  const summary = target.summary()
-  if (budget?.totalsLoading || summary?.totalsLoading) return null
-  const tokens = budget?.contextPromptTokens ?? summary?.contextPromptTokens
-  if (tokens === undefined || threshold === undefined) return null
-  const reading = { contextPromptTokens: tokens, contextPercent: budget?.contextPercent ?? summary?.contextPercent ?? 0, compactionThreshold: threshold, compactionTriggerTokens: budget?.compactionTriggerTokens ?? summary?.compactionTriggerTokens }
-  return { copy: contextGaugeCopy(reading), trigger: compactionTrigger(reading), tokens }
-}
+type HeaderSession = Pick<SessionSurface, "budget" | "summary" | "elapsed">
 
-function headerElapsedMs(target: HeaderTarget): number {
-  return sessionHeaderElapsedMs(target.summary() ?? undefined, target.elapsed())
-}
-
-function headerCostText(target: HeaderTarget): string {
-  const budget = target.budget()
-  const summary = target.summary()
-  const cost = budget?.cost ?? summary?.totalCost ?? 0
-  const costPart = formatCostSplit(cost, budget?.billedCost ?? summary?.totalBilledCost ?? cost)
-  const priceUnavailable = budget?.priceUnavailable ?? summary?.priceUnavailable ?? false
-  return costPart && priceUnavailable ? `${costPart} · price unavailable` : costPart
-}
-
-/** Derives the ordinary header for any session, without reading foreground state. */
-export function sessionHeaderParts(target: HeaderTarget, width: number, threshold: number | undefined) {
-  const summary = target.summary()
-  const budget = target.budget()
-  const totalsLoading = budget?.totalsLoading === true || summary?.totalsLoading === true
-  const parts: string[] = []
-  const elapsedMs = headerElapsedMs(target)
-  if (elapsedMs >= 1000) parts.push(formatElapsed(elapsedMs))
-  const reading = sessionContext(target, threshold)
-  const contextText = (): string => {
-    if (width < 60) return ""
-    if (totalsLoading && width < 80) return "totals loading"
-    if (reading === null) return "… ctx"
-    return reading.trigger === 0 && threshold === 0 ? `${(reading.tokens / 1000).toFixed(1)}k ctx` : `${Math.round(reading.copy.used * 100)}% ctx`
-  }
-  const context = contextText()
-  const before = parts.join(" · ") + (parts.length > 0 && context ? " · " : "")
-  const average = budget?.averageGenerationTokensPerSecond
-  const speed = width >= 80 && average !== undefined ? `${Math.round(average)} tok/s` : ""
-  if (totalsLoading) return { before, context, after: width >= 80 ? `${before || context ? " · " : ""}${["totals loading", speed].filter(Boolean).join(" · ")}` : "" }
-  const costText = width >= 80 ? headerCostText(target) : ""
-  const after = [costText, speed].filter(Boolean).join(" · ")
-  return { before, context, after: after ? `${before || context ? " · " : ""}${after}` : "" }
-}
-
-type HeaderDisplaySignals = Pick<
-  ShellSignals,
-  "budgetView" | "elapsed" | "foregroundId" | "foregroundSummary" | "outputView" | "sessionState"
->
+type HeaderSignals = Pick<ShellSignals,
+  | "branch" | "budgetView" | "elapsed" | "foregroundId" | "foregroundSummary" | "moduleSelection" | "modules" | "outputView"
+  | "projectRoot" | "runtimeHealth" | "sessionRow" | "sessionState"
+> & { readonly display: Pick<ShellSignals["display"], "compactionThreshold"> }
 
 interface HeaderDisplayDeps {
-  signals: HeaderDisplaySignals
-  dimensions: Accessor<{ width: number; height: number }>
-  compactionThreshold: Accessor<number | undefined>
-  theme: { text: RGBA }
+  readonly signals: HeaderSignals
+  readonly settings: Pick<SettingsStore, "header" | "changeHeader" | "updateHeaderTabs">
+  /** The columns that the tabs, the line, and the readings share. */
+  readonly columns: Accessor<number>
+  readonly openTabs: Accessor<number>
+  readonly showToast: ShellServices["showToast"]
 }
 
-interface HeaderDisplay {
-  headerStats: Accessor<{
-    content: StyledText
-    width: number
-    context: { label: string; left: number; color: RGBA } | null
-  }>
-  contextCopy: Accessor<ContextGaugeCopy | null>
+export interface HeaderDisplay {
+  /** What the person chose, in order, also a reading that does not show. */
+  readonly chosen: Accessor<readonly HeaderRow[]>
+  /** The readings that the person can add. */
+  readonly others: Accessor<readonly HeaderRow[]>
+  /** The chosen readings on screen: those with text, up to the first that does not fit. */
+  readonly drawn: Accessor<readonly HeaderRow[]>
+  readonly layout: Accessor<HeaderLayout>
+  /** How many whole tabs always show. */
+  readonly keptTabs: Accessor<number>
+  /** How many whole tabs fit left of a line in `column` of the header's row. */
+  readonly tabsLeftOf: (column: number) => number
+  /** The explanation behind the context reading, or null while it is unknown. */
+  readonly contextCopy: Accessor<ContextGaugeCopy | null>
+  /** The edit that puts `id` at `index` among the readings `others`. */
+  readonly move: (id: string, others: readonly string[], index: number) => HeaderChange
+  /** Shows an edit that a drag has not finished, or undefined to drop it. */
+  readonly preview: (edit: HeaderEdit | undefined) => void
+  /** Saves an edit and shows it at once. A refused edit returns to the saved value with a notice. */
+  readonly save: (edit: HeaderEdit) => Promise<void>
+  readonly saving: Accessor<boolean>
+  /** The chosen readings of another session, for the viewer that shows it. */
+  readonly readingsOf: (session: Pick<SessionSurface, "sessionId" | "budget" | "summary" | "elapsed">) => readonly HeaderRow[]
 }
 
-/** The foreground chat's header: its statistics and its context gauge. A
- *  workflow's phases belong to its viewer. */
+interface HeaderValues {
+  readonly choice: readonly string[]
+  readonly tabs: number
+}
+
+function applyEdit(values: HeaderValues, edit: HeaderEdit): HeaderValues {
+  return edit.kind === "tabs" ? { ...values, tabs: edit.count } : { ...values, choice: changeHeaderChoice(values.choice, edit) }
+}
+
+function statisticsOf(session: HeaderSession, compactionThreshold: number | undefined, elapsedMs: () => number): HeaderStatistics {
+  return headerStatistics({ budget: session.budget(), row: session.summary() ?? undefined, elapsedMs: elapsedMs(), compactionThreshold })
+}
+
+const elapsedOf = (session: HeaderSession): number => sessionHeaderElapsedMs(session.summary() ?? undefined, session.elapsed())
+
+/** The one owner of the terminal header: what the person chose, what each
+ *  reading says for the chat in front, and what fits. The header draws it and
+ *  the header editor edits it, so the editor's words always match the header. */
 export function createHeaderDisplay(deps: HeaderDisplayDeps): HeaderDisplay {
-  const { signals, dimensions, theme } = deps
+  const { signals, settings } = deps
+  const [draft, setDraft] = createSignal<HeaderEdit>()
+  const [pending, setPending] = createSignal<readonly HeaderEdit[]>([])
 
-  const foregroundBudget = () => {
-    const sessionId = signals.foregroundId()
-    return sessionId ? signals.budgetView(sessionId) : undefined
+  // The configuration is unpublished while the runtime restarts. The header
+  // stays as it was meanwhile (PI-INTERACTION-062).
+  const saved = createMemo<HeaderValues | undefined>((held) => settings.header() ?? held)
+  // Each edit applies again without effect once its value is published, so an
+  // edit that is still being saved never flickers back.
+  const values = createMemo((): HeaderValues => {
+    const edit = draft()
+    const base = saved() ?? { choice: [], tabs: DEFAULT_HEADER_TABS }
+    return [...pending(), ...(edit === undefined ? [] : [edit])].reduce(applyEdit, base)
+  })
+
+  const compose = (sessionId: Accessor<string | undefined>, statistics: HeaderStatistics | undefined) => {
+    const id = sessionId()
+    return composeHeader({
+      choice: values().choice,
+      enabled: signals.moduleSelection()?.moduleIds,
+      views: {
+        surface: "terminal", statistics,
+        directory: (id === undefined ? undefined : signals.sessionRow(id)?.executionCwd) ?? signals.projectRoot(),
+        branch: signals.branch(id),
+        read: createDomainReader(signals.modules, sessionId, () => signals.runtimeHealth().kind !== "faulted"),
+      },
+    })
   }
 
-  const target = { budget: foregroundBudget, summary: signals.foregroundSummary, elapsed: signals.elapsed }
-  const contextCopy = createMemo(() => sessionContext(target, deps.compactionThreshold())?.copy ?? null)
-
-  const headerParts = createMemo(() => {
-    const state = signals.sessionState()
-    if (state === null) return { before: "", context: "", after: "" }
-    const sessionId = signals.foregroundId()
+  const foreground: HeaderSession = {
+    budget: () => {
+      const id = signals.foregroundId()
+      return id === undefined ? undefined : signals.budgetView(id)
+    },
+    summary: signals.foregroundSummary,
+    elapsed: signals.elapsed,
+  }
+  const statistics = createMemo((): HeaderStatistics | undefined => {
+    if (signals.sessionState() === null) return undefined
+    const id = signals.foregroundId()
     // A side question adds usage but no transcript block, so a chat stays an
     // empty new chat with known statistics; those stay visible (PI-INTERACTION-006).
-    const budget = foregroundBudget()
+    const budget = foreground.budget()
     const recordedUsage = budget !== undefined && !budget.totalsLoading && (budget.tokens > 0 || budget.cost > 0)
-    if (!recordedUsage && isEmptyNewChat(signals.foregroundSummary(), sessionId ? signals.outputView(sessionId) : undefined)) {
-      return { before: "", context: "", after: "" }
-    }
-
-    return sessionHeaderParts(target, dimensions().width, deps.compactionThreshold())
+    if (!recordedUsage && isEmptyNewChat(signals.foregroundSummary(), id === undefined ? undefined : signals.outputView(id))) return undefined
+    return statisticsOf(foreground, signals.display.compactionThreshold, () => elapsedOf(foreground))
+  })
+  const contextCopy = createMemo(() => {
+    const context = statistics()?.context
+    return context === undefined ? null : contextGaugeCopy(context)
   })
 
-  const headerStats = createMemo(() => {
-    const parts = headerParts()
-    const before = parts.context ? parts.before.trimEnd() : parts.before
-    const text = parts.context
-      ? `${before} ${parts.context} ${parts.after.trimStart()}`
-      : before + parts.after
-    return {
-      content: new StyledText(text ? [stFg(theme.text)(text)] : []),
-      width: displayWidth(text),
-      context: parts.context
-        ? { label: parts.context, left: displayWidth(before), color: theme.text }
-        : null,
-    }
-  })
+  const composed = createMemo(() => compose(signals.foregroundId, statistics()))
+  const withText = createMemo(() => composed().chosen.filter((row) => row.parts.length > 0))
+  const layout = createMemo(() => layoutHeader({
+    columns: deps.columns(), open: deps.openTabs(), keep: values().tabs,
+    readings: withText().map((row, index) => readingColumns(row) + 2 * READING_PADDING + (index === 0 ? 0 : READING_DOT.length)),
+  }))
 
-  return { headerStats, contextCopy }
+  const drawn = createMemo(() => withText().slice(0, layout().readingsShown))
+
+  async function save(edit: HeaderEdit): Promise<void> {
+    batch(() => { setDraft(undefined); setPending((edits) => [...edits, edit]) })
+    try {
+      const result = await (edit.kind === "tabs" ? settings.updateHeaderTabs(edit.count) : settings.changeHeader(edit))
+      if (!result.ok) throw result.error
+      if (result.notice !== undefined) deps.showToast({ message: result.notice, variant: "warning" })
+    } catch (error) {
+      deps.showToast({ message: `Header update failed: ${errorMessage(error)}`, variant: "error" })
+    } finally {
+      setPending((edits) => edits.filter((candidate) => candidate !== edit))
+    }
+  }
+
+  return {
+    chosen: () => composed().chosen,
+    others: () => composed().others,
+    drawn,
+    layout,
+    keptTabs: () => values().tabs,
+    tabsLeftOf: (column) => wholeTabs(column, deps.openTabs()),
+    contextCopy,
+    move: (id, others, index) => {
+      const next = others[index]
+      if (next !== undefined) return { kind: "move", id, before: next }
+      // The end of `others` can sit before chosen readings that do not show,
+      // so the reading goes right behind the last one, not to the end of the choice.
+      const rest = values().choice.filter((candidate) => candidate !== id)
+      const last = others.at(-1)
+      return { kind: "move", id, before: (last === undefined ? undefined : rest[rest.indexOf(last) + 1]) ?? null }
+    },
+    preview: setDraft,
+    save,
+    saving: () => pending().length > 0,
+    readingsOf: (session) => {
+      const threshold = signals.display.compactionThreshold
+      const loading = session.budget()?.totalsLoading === true || session.summary()?.totalsLoading === true
+      // While an agent's totals load, its time is not known either.
+      return compose(session.sessionId, statisticsOf(session, threshold, () => loading ? 0 : elapsedOf(session))).chosen
+    },
+  }
 }

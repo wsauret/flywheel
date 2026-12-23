@@ -46,6 +46,11 @@ export interface RuntimeConfigValues {
   /** Only declared account keys from UI-safe module sections. */
   readonly moduleSections: RuntimeConfigDictionary<RuntimeConfigDictionary<boolean | readonly number[]>>
   readonly autoInstall: boolean
+  /** The ids of the chosen header readings, in order. An id that no reading
+   *  has stays in the list, so a write keeps it (PI-INTERACTION-232). */
+  readonly header: readonly string[]
+  /** How many whole tabs the terminal header always shows (PI-INTERACTION-235). */
+  readonly headerTabs: number
   /** Whether the terminal and the browser page the desktop when a session asks the person a question. */
   readonly notificationsDesktop: boolean
   readonly profiles: RuntimeConfigDictionary<RuntimeConfigProfile>
@@ -67,7 +72,7 @@ interface RuntimeConfigWarning {
 }
 
 type RuntimeConfigSettingId =
-  | "theme" | "moduleSelection" | "allowPersistentProcesses" | "shellWriteGuard" | "foregroundBashHoldSeconds"
+  | "theme" | "header" | "moduleSelection" | "allowPersistentProcesses" | "shellWriteGuard" | "foregroundBashHoldSeconds"
   | "showThinking" | "idleCompaction" | "writeSyntaxTheme" | "requireWorkflowConfirmation" | "diffColors" | "compatibleRendering"
   | "webSearchProvider" | "fontTipDismissed" | "tabsHintDismissed" | "acknowledgedReleaseVersion"
   | "proactiveCompactionThreshold" | "gitAiAttribution" | "allowTrainingRoutes"
@@ -76,7 +81,7 @@ type RuntimeConfigSettingId =
 export type RuntimeConfigDiagnostic = {
   readonly kind: "setting"
   readonly settingId: RuntimeConfigSettingId
-  readonly reason: "invalid-value" | "normalized-value"
+  readonly reason: "invalid-value" | "normalized-value" | "unknown-entry"
 }
 
 export interface RuntimeConfigView {
@@ -109,6 +114,8 @@ type RuntimeConfigModuleSetting = RuntimeConfigSettingMutation<"module", boolean
 
 type RuntimeConfigWorkspaceSetting =
   | RuntimeConfigSettingMutation<"theme", string>
+  | RuntimeConfigSettingMutation<"header", readonly string[]>
+  | RuntimeConfigSettingMutation<"headerTabs", number>
   | RuntimeConfigSettingMutation<"moduleSelection", readonly string[]>
   | RuntimeConfigSettingMutation<"allowPersistentProcesses", boolean>
   | RuntimeConfigSettingMutation<"shellWriteGuard", boolean>

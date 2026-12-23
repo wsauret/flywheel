@@ -1,10 +1,12 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
+import { jest } from "bun:test"
 
-import { loadBudgetRenderFixture } from "../../test-support/budget-render-test-loader.js"
+import { buildMemoryHostFixture } from "../../test-support/budget-render-test-loader.js"
+
+const fixture: typeof import("./toolbar-fixture.js") = await buildMemoryHostFixture(new URL("toolbar-fixture.tsx", import.meta.url))
 
 test("every header layout carries the session's live worktree branch and accessible branch label", async () => {
-  const fixture = await loadBudgetRenderFixture()
   for (const layout of ["wide", "folded", "phone", "narrow"] as const) {
     const mounted = fixture.mountToolbarBudget(layout)
     try {
@@ -18,69 +20,187 @@ test("every header layout carries the session's live worktree branch and accessi
   }
 })
 
-test("toolbar owns visible and accessible totals loading until complete replacement", async () => {
-  const fixture = await loadBudgetRenderFixture()
+const ready = {
+  totalsLoading: false as const, totalTokens: 12345, contextPromptTokens: 4000,
+  cost: 1.25, billedCost: 0.5, priceUnavailable: false, contextPercent: 25, compactionThreshold: 100_000,
+}
+
+test("the header shows the chosen readings in order, and each keeps its control through live totals", async () => {
   const mounted = fixture.mountToolbarBudget()
   try {
     const stable = mounted.stableControl()
-    const gauge = mounted.gauge()
-    assert.ok(gauge)
-    assert.equal(mounted.pill()?.properties["aria-busy"], true)
-    assert.equal(mounted.pillText(), "totals loading")
-    assert.equal(mounted.generationSpeed(), undefined)
-    const ready = {
-      totalsLoading: false as const, totalTokens: 12345, contextPromptTokens: 4000,
-      cost: 1.25, billedCost: 0.5, priceUnavailable: false, contextPercent: 25, compactionThreshold: 100_000,
-    }
-    const subscription = { ...ready, totalTokens: 1, contextPromptTokens: 1, billedCost: 0, contextPercent: 1 }
-    mounted.setBudget({ ...subscription, totalTokens: 0, contextPromptTokens: 0, cost: 0, contextPercent: 0 })
-    assert.equal(mounted.pill()?.properties["aria-busy"], undefined)
-    assert.equal(mounted.pillText(), "no usage")
-    mounted.setBudget({ ...subscription, priceUnavailable: true })
-    assert.equal(mounted.pillText(), "price unavailable")
-    assert.match(String(mounted.pill()?.properties.title), /known model cost.*total is incomplete/)
-    mounted.setBudget(subscription)
-    assert.equal(mounted.pillText(), "~$1.25")
-    assert.match(String(mounted.pill()?.properties.title), /covered by your subscription/)
-    mounted.setReady()
-    assert.equal(mounted.pill()?.properties["aria-busy"], undefined)
-    assert.equal(mounted.pillText(), "$0.50")
-    assert.equal(mounted.stableControl(), stable)
-    assert.equal(mounted.gauge(), gauge)
+    assert.deepEqual(mounted.texts(), ["…", "totals loading"])
+    mounted.setBudget({ ...ready, totalTokens: 0, contextPromptTokens: 0, cost: 0, billedCost: 0, contextPercent: 0 })
+    assert.deepEqual(mounted.texts(), [], "a new chat has nothing to read")
+    mounted.setBudget({ ...ready, billedCost: 0, priceUnavailable: true })
+    assert.deepEqual(mounted.texts(), ["4%", "~$1.25 · price unavailable"])
     mounted.setBudget({ ...ready, averageGenerationTokensPerSecond: 18.24 })
-    mounted.setBusy(true)
-    assert.match(mounted.text(), /\$0\.50.*18\.2 avg tok\/s/)
-    assert.equal(mounted.generationSpeed()?.tag, "span")
-    assert.equal(mounted.generationSpeed()?.properties.title, "This agent's average generation speed in local comparison tokens. Open Stats for coverage.")
-    mounted.setBusy(false)
-    assert.match(mounted.text(), /18\.2 avg tok\/s/)
-    mounted.setBudget({ ...ready, averageGenerationTokensPerSecond: 24.56 })
-    assert.match(mounted.text(), /24\.6 avg tok\/s/)
+    mounted.setFrame({ activeTime: { accumulatedActiveMs: 189_000, streamingStartedAt: null } })
+    assert.deepEqual(mounted.texts(), ["4%", "$0.50", "~$0.75", "3m 09s", "18 tok/s"])
+    const before = [...mounted.readings()]
+    mounted.setBudget({ ...ready, billedCost: 0.75, averageGenerationTokensPerSecond: 24.56 })
+    assert.deepEqual(mounted.texts(), ["4%", "$0.75", "~$0.50", "3m 09s", "25 tok/s"])
+    assert.deepEqual(mounted.readings(), before)
     assert.equal(mounted.stableControl(), stable)
-    assert.equal(mounted.gauge(), gauge)
-    mounted.setSession("session-b", ready)
-    assert.equal(mounted.generationSpeed(), undefined)
+    const time = mounted.reading("Time")
+    assert.equal(time?.properties["aria-disabled"], true)
+    assert.equal(time?.properties.tabindex, -1)
+    mounted.click(time)
+    assert.deepEqual([mounted.opened, mounted.invoked], [[], []])
+    for (const label of ["Money spent", "Subscription value", "Token speed"]) mounted.click(mounted.reading(label))
+    assert.deepEqual(mounted.invoked, ["stats", "stats", "stats"])
+    mounted.setHeader(["time", "context"])
+    assert.deepEqual(mounted.texts(), ["3m 09s", "4%"])
+    assert.equal(mounted.reading("Time"), time, "a new order moves the control and keeps it")
+    mounted.setHeader([])
+    assert.deepEqual(mounted.texts(), [])
   } finally {
     mounted.dispose()
   }
 })
 
-test("the toolbar shows context loading and usage, and compacts only through its explanation", async () => {
-  const fixture = await loadBudgetRenderFixture()
+test("the header draws a module's published view for the branch in front, and opens its page", () => {
+  const mounted = fixture.mountToolbarBudget("wide", ["pull-request", "ci", "from-a-newer-build"])
+  try {
+    const page = "https://github.com/acme/repo/pull/5401"
+    const view = (state: "failed" | "running") => ({ github_status: { directories: { "/tmp/project": { branch: "feature", reading: {
+      kind: "commit" as const, pullRequest: { number: 5401, state: "draft" as const, review: "changes-requested" as const, url: page }, checks: { state, count: 1, total: 3 },
+    } } } } })
+    mounted.setFrame({ git: { directories: { "/tmp/project": { branch: "feature" } } } })
+    assert.deepEqual(mounted.texts(), [])
+    mounted.setFrame({ modules: view("running") })
+    assert.deepEqual(mounted.texts(), ["#5401 ✗ draft", "ci ●"])
+    const checks = mounted.reading("CI")
+    mounted.setFrame({ modules: view("failed") })
+    assert.deepEqual(mounted.texts(), ["#5401 ✗ draft", "ci ✗"])
+    assert.equal(mounted.reading("CI"), checks)
+    assert.equal(checks?.properties["aria-label"], "CI: 1 of 3 checks failed")
+    mounted.click(mounted.reading("Pull request"))
+    assert.deepEqual(mounted.links, [page])
+    mounted.setFrame({ git: { directories: { "/tmp/project": { branch: "next" } } } })
+    assert.deepEqual(mounted.texts(), [])
+  } finally { mounted.dispose() }
+})
+
+test("a running clock ticks in place and starts no request", async () => {
+  jest.useFakeTimers()
+  const mounted = fixture.mountToolbarBudget()
+  try {
+    mounted.setFrame({ budget: ready, activeTime: { accumulatedActiveMs: 0, streamingStartedAt: Date.now() } })
+    const rowReads = mounted.countRowReads()
+    mounted.requests.take()
+    const nodes = [...mounted.readings()]
+    jest.advanceTimersByTime(9_000)
+    assert.equal(mounted.texts()[3], "09s")
+    const time = mounted.reading("Time")
+    jest.advanceTimersByTime(1_000)
+    assert.equal(mounted.texts()[3], "10s")
+    assert.equal(mounted.reading("Time"), time)
+    assert.ok(nodes.every((node) => mounted.readings().includes(node)))
+    assert.deepEqual(mounted.requests.take(), [])
+    mounted.setBudget({ ...ready, billedCost: 0.75 })
+    assert.equal(mounted.texts()[1], "$0.75")
+    assert.equal(rowReads(), 0, "neither a tick nor a frame with the same chats searches them")
+  } finally {
+    mounted.dispose()
+    jest.useRealTimers()
+  }
+})
+
+test("readings that do not fit go behind one control from the first that does not, and return in place", async () => {
+  const mounted = fixture.mountToolbarBudget("phone")
+  try {
+    mounted.setBudget({ ...ready, averageGenerationTokensPerSecond: 18 })
+    const controls = [...mounted.readings()]
+    assert.equal(mounted.isOut(mounted.more()), true)
+    // Context takes 16, each cost 40, the speed 64, and the control 8.
+    mounted.setRoom(80)
+    assert.deepEqual(mounted.texts(), ["4%", "$0.50"])
+    assert.equal(mounted.isOut(mounted.more()), false)
+    assert.deepEqual(mounted.hidden(), ["subscription-value", "token-speed"])
+    mounted.click(mounted.more())
+    assert.deepEqual(mounted.moreRows().map((row) => row.children.map((child) => child.children.map((text) => text.text).join("") || child.text).join(" ")), ["Subscription value ~$0.75", "Token speed 18 tok/s", "Edit header"])
+    mounted.click(mounted.moreRows()[1])
+    assert.deepEqual(mounted.invoked, ["stats"])
+    assert.deepEqual(mounted.moreRows(), [])
+    mounted.click(mounted.more())
+    mounted.click(mounted.moreRows().at(-1))
+    assert.deepEqual(mounted.opened, ["header"])
+    mounted.setRoom(0)
+    mounted.click(mounted.more())
+    mounted.click(mounted.moreRows()[0])
+    assert.ok(mounted.contextPopover(), "a hidden context reading still explains itself")
+    mounted.press(mounted.popoverOwner(), "Escape")
+    assert.equal(mounted.contextPopover(), undefined)
+    assert.equal(mounted.more()?.properties.focused, true)
+    mounted.setRoom(1000)
+    assert.equal(mounted.texts().length, 4)
+    assert.equal(mounted.isOut(mounted.more()), true)
+    assert.deepEqual(mounted.readings(), controls)
+    assert.deepEqual(mounted.hidden(), [])
+  } finally { mounted.dispose() }
+})
+
+test("a mouse drag moves a reading, a press acts, and a finger only presses", async () => {
+  const mounted = fixture.mountToolbarBudget("wide", ["money-spent", "subscription-value", "token-speed"])
+  try {
+    mounted.setBudget({ ...ready, averageGenerationTokensPerSecond: 18 })
+    const speed = mounted.reading("Token speed")
+    assert.ok(speed)
+    const touch = mounted.pointer(speed, "touch")
+    touch.down(250); touch.move(10); touch.up(10)
+    assert.deepEqual([mounted.changes, mounted.invoked], [[], ["stats"]])
+    const mouse = mounted.pointer(speed, "mouse")
+    mouse.down(250); mouse.move(253); mouse.up(253)
+    assert.deepEqual([mounted.changes, mounted.invoked], [[], ["stats", "stats"]], "a small movement stays a press")
+    mouse.down(250); mouse.move(10)
+    assert.deepEqual(mounted.readings().map(mounted.order), [1, 2, 0], "the header previews the drop")
+    mouse.up(10)
+    assert.deepEqual(mounted.changes, [{ kind: "move", id: "token-speed", before: "money-spent" }])
+    assert.deepEqual(mounted.invoked, ["stats", "stats"], "the end of a drag is not a press")
+    assert.deepEqual(mounted.texts(), ["18 tok/s", "$0.50", "~$0.75"], "the drop holds while it saves")
+    await mounted.answerSetting(false)
+    assert.deepEqual(mounted.texts(), ["$0.50", "~$0.75", "18 tok/s"], "a refused move returns")
+    const again = mounted.pointer(speed, "mouse")
+    again.down(250); again.move(10); again.up(10)
+    await mounted.answerSetting(true)
+    assert.deepEqual(mounted.texts(), ["18 tok/s", "$0.50", "~$0.75"], "the drop holds until the saved order paints")
+    mounted.setHeader(["token-speed", "money-spent", "subscription-value"])
+    mounted.setHeader(["money-spent", "token-speed", "subscription-value"])
+    assert.deepEqual(mounted.texts(), ["$0.50", "18 tok/s", "~$0.75"], "a later order from elsewhere wins")
+    assert.equal(mounted.reading("Token speed"), speed)
+    const still = mounted.pointer(speed, "mouse")
+    still.down(150); still.move(140); still.up(140)
+    assert.equal(mounted.changes.length, 2, "a drop in place saves nothing")
+    again.down(250); again.move(10); again.up(10)
+    const stats = mounted.invoked.length
+    touch.down(250); touch.up(250)
+    assert.equal(mounted.invoked.length, stats + 1, "a tap after a mouse drag is a press")
+  } finally { mounted.dispose() }
+  const narrow = fixture.mountToolbarBudget("wide", ["money-spent", "subscription-value", "token-speed"])
+  try {
+    narrow.setBudget({ ...ready, averageGenerationTokensPerSecond: 18 })
+    narrow.setRoom(100)
+    assert.deepEqual(narrow.hidden(), ["token-speed"])
+    const spent = narrow.reading("Money spent")
+    assert.ok(spent)
+    const mouse = narrow.pointer(spent, "mouse")
+    mouse.down(50); mouse.move(500); mouse.up(500)
+    assert.deepEqual(narrow.changes, [{ kind: "move", id: "money-spent", before: "token-speed" }], "a drop at the end stays in front of what does not show")
+  } finally { narrow.dispose() }
+})
+
+test("the context reading shows loading and usage, and compacts only through its explanation", async () => {
   const mounted = fixture.mountToolbarBudget("phone")
   try {
     assert.equal(mounted.contextButton()?.properties["aria-label"], "Context totals loading")
-    const budget = {
-      totalsLoading: false as const, totalTokens: 12345, contextPromptTokens: 4000,
-      cost: 1.25, billedCost: 0.5, priceUnavailable: false, contextPercent: 25, compactionThreshold: 100_000,
-    }
-    mounted.setBudget(budget)
+    mounted.setBudget(ready)
     assert.equal(mounted.contextText(), "4%")
     assert.equal(mounted.contextButton()?.properties["aria-label"], "Context usage 4%. 96% of context remaining until auto-compact.")
-    mounted.setBudget({ ...budget, compactionThreshold: 0 })
+    mounted.setBudget({ ...ready, compactionThreshold: 0 })
     assert.equal(mounted.contextText(), "25%")
     assert.equal(mounted.contextButton()?.properties["aria-label"], "Context usage 25%. 25% of the context window used.")
-    mounted.clickContext()
+    mounted.click(mounted.contextButton())
     assert.ok(mounted.contextPopover())
     assert.equal(mounted.contextButton()?.properties.title, undefined, "the hover tooltip must not cover the explanation")
     assert.equal(mounted.compactions(), 0)
@@ -94,22 +214,31 @@ test("the toolbar shows context loading and usage, and compacts only through its
   } finally { mounted.dispose() }
 })
 
-test("the narrow and phone headers lead with how many chats need the person and show nothing at zero", async () => {
-  const fixture = await loadBudgetRenderFixture()
-  for (const layout of ["narrow", "phone"] as const) {
+test("the header ends with how many chats need the person while the list is not beside it, and shows nothing at zero", async () => {
+  for (const layout of ["narrow", "phone", "folded"] as const) {
     const mounted = fixture.mountToolbarBudget(layout)
     try {
       assert.equal(mounted.needs(), undefined)
       mounted.setNeedsYou(2)
+      mounted.setUpdate({ kind: "installed", version: "1.4.0" })
       const needs = mounted.needs()
       assert.equal(needs?.properties["aria-label"], "2 chats need you", layout)
-      assert.match(mounted.text(), /2 need you/)
+      assert.match(mounted.text(), /2 \?$/)
+      assert.equal(mounted.controls().at(-1), needs)
+      assert.equal(mounted.controls().at(-2)?.properties["aria-label"], "Dismiss update", "the update chip sits beside the pill")
       mounted.setNeedsYou(1)
-      assert.equal(mounted.needs(), needs, "a new count keeps the mark")
+      assert.equal(mounted.needs(), needs, "a new count keeps the pill")
       assert.equal(needs?.properties["aria-label"], "1 chat needs you")
-      assert.match(mounted.text(), /1 needs you/)
+      assert.match(mounted.text(), /1 \?$/)
+      mounted.click(needs)
+      assert.deepEqual(mounted.opened, ["sessions"])
       mounted.setNeedsYou(0)
       assert.equal(mounted.needs(), undefined)
     } finally { mounted.dispose() }
   }
+  const beside = fixture.mountToolbarBudget("wide")
+  try {
+    beside.setNeedsYou(2)
+    assert.equal(beside.needs(), undefined)
+  } finally { beside.dispose() }
 })

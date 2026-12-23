@@ -12,6 +12,7 @@ import { readConfigFile, withConfigOwnershipBlocking } from "./config-file.js";
 import { configPath as displayConfigPath, configReference, configReferenceEntry, displayPath, type ConfigReferenceEntry } from "./schema/config-reference.js";
 import { applyEnvOverrides } from "./env.js";
 import { configRoleRetention } from "./roles.js";
+import { headerReadingIds } from "../../protocol/client/session/header/header-composition.js";
 import { convertRetiredConfig, hasRetiredConfig, readUnconverted, withCurrentValues } from "./retired-config-tables.js";
 import { type FlywheelConfig, installedConfigSchema } from "./schema/schema.js";
 import { isPersistedSettingId, PERSISTED_SETTING_DEFINITIONS, projectSettingIdOfKey, type PersistedSettingId, type ProjectSettingId } from "./schema/setting-definitions.js";
@@ -19,7 +20,7 @@ import { isPersistedSettingId, PERSISTED_SETTING_DEFINITIONS, projectSettingIdOf
 type ConfigErrorCode = "FILE_NOT_FOUND" | "FILE_READ_ERROR" | "PARSE_ERROR" | "VALIDATION";
 
 export type ConfigDiagnostic =
-  | { readonly kind: "setting"; readonly settingId: PersistedSettingId; readonly path: readonly string[]; readonly reason: "invalid-value" | "normalized-value" }
+  | { readonly kind: "setting"; readonly settingId: PersistedSettingId; readonly path: readonly string[]; readonly reason: "invalid-value" | "normalized-value" | "unknown-entry" }
   /** A project setting's problem belongs to that project's Settings only (ARCH-RUNTIME-086). */
   | { readonly kind: "project-setting"; readonly settingId: ProjectSettingId; readonly projectRoot: string; readonly reason: "invalid-value" }
   | { readonly kind: "document"; readonly reason: "toml-syntax" | "unreadable" | "unmapped-setting"; readonly line?: number };
@@ -151,6 +152,7 @@ export function decodeConfigObject(raw: UnknownObject, warnings: string[], guide
     throw new ConfigLoadError(formatValidationIssues(ownerIssues, guide), "VALIDATION", mergeDiagnostics(diagnostics, diagnosticsForIssues(ownerIssues)));
   }
   warnings.push(...buildCustomProvidersFromConfig(result.success).warnings);
+  warnUnknownHeaderReadings(result.success.header, warnings, diagnostics);
   return { config: result.success, moduleError };
 }
 
@@ -181,6 +183,16 @@ export function normalizePersistentProcessPermission(raw: UnknownObject, warning
   raw.allow_persistent_processes = false;
   warnings.push('WARNING: Invalid config value "allow_persistent_processes". Persistent processes stay off until flywheel.toml is corrected.');
   diagnostics.push({ kind: "setting", settingId: "allowPersistentProcesses", path: ["allow_persistent_processes"], reason: "normalized-value" });
+}
+
+/** A reading that a newer Flywheel or an absent module names stays in the
+ *  file, so its place is there when the reading returns. */
+function warnUnknownHeaderReadings(header: readonly string[], warnings: string[], diagnostics: ConfigDiagnostic[]): void {
+  const known = headerReadingIds();
+  const unknown = header.filter((id) => !known.includes(id));
+  if (unknown.length === 0) return;
+  warnings.push(`WARNING: Unknown header reading: ${unknown.join(", ")}. The header skips it and flywheel.toml keeps it. Recognized readings: ${known.join(", ")}.`);
+  diagnostics.push({ kind: "setting", settingId: "header", path: ["header"], reason: "unknown-entry" });
 }
 
 function stripInactiveRoleKeys(raw: UnknownObject, warnings: string[]): void {
@@ -267,12 +279,11 @@ function collectSchemaIssues(issue: unknown, prefix: readonly string[] = []): Co
 function diagnosticsForIssues(issues: readonly ConfigIssue[]): ConfigDiagnostic[] {
   const diagnostics = new Map<string, ConfigDiagnostic>();
   for (const issue of issues) {
-    const definition = PERSISTED_SETTING_DEFINITIONS.find((candidate) =>
-      candidate.presentation.kind !== "none"
-      && candidate.path.length === issue.path.length
-      && candidate.path.every((segment, index) => segment === issue.path[index]));
-    const diagnostic: ConfigDiagnostic = definition !== undefined && isPersistedSettingId(definition.id)
-      ? { kind: "setting", settingId: definition.id, path: definition.path, reason: "invalid-value" }
+    // An issue can sit inside a setting's value, such as one entry of a list.
+    const definition = PERSISTED_SETTING_DEFINITIONS.find((candidate) => candidate.path.every((segment, index) => segment === issue.path[index]));
+    const rowId = definition?.presentation.kind === "none" ? definition.presentation.sharedRow : definition?.id;
+    const diagnostic: ConfigDiagnostic = definition !== undefined && rowId !== undefined && isPersistedSettingId(rowId)
+      ? { kind: "setting", settingId: rowId, path: definition.path, reason: "invalid-value" }
       : projectSettingDiagnostic(issue.path) ?? { kind: "document", reason: "unmapped-setting" };
     diagnostics.set(diagnosticKey(diagnostic), diagnostic);
   }

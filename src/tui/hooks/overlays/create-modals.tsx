@@ -15,6 +15,7 @@ import type { ModalContext } from "../../components/modal-stack.js"
 import { openExternalUrl } from "../../../infra/substrate/output/notify/open-external-url.js"
 import type { LauncherScope } from "../../../infra/process-supervisor.js"
 import type { Clipboard } from "../../terminal/clipboard.js"
+import type { HeaderDisplay } from "../state/create-header-display.js"
 import type { SettingsOperations, SettingsStore } from "../state/create-settings-store.js"
 import type { ShellServices, ShellSignals } from "../state/shell-state.js"
 import type { RuntimeConfigCache } from "../state/runtime/create-runtime-config-cache.js"
@@ -107,6 +108,8 @@ interface ModalsDeps {
   /** Close chat, which also removes the tab that shows the chat. */
   closeChat: (sessionId: string) => Promise<void>
   settings: SettingsStore
+  /** The header that the header editor edits. */
+  header: HeaderDisplay
   runtimeConfig: RuntimeConfigCache
   settingsOperations: SettingsOperations
   /** Who opens a login's sign-in page, as this terminal's attach decides. */
@@ -154,7 +157,7 @@ export function createActiveSessionDelete(deps: {
 
 /** The kernel surfaces that open a modal, which a command reaches through the
  *  surface router. */
-type KernelModalSurfaces = Pick<KernelSurfaceTable, "background" | "settings" | "auth-profiles" | "provider-models" | "status" | "keyboard-shortcuts" | "commands" | "sessions">
+type KernelModalSurfaces = Pick<KernelSurfaceTable, "header" | "background" | "settings" | "auth-profiles" | "provider-models" | "status" | "keyboard-shortcuts" | "commands" | "sessions">
 
 /** Builds the kernel modals. Each controller loads and is created on its
  *  modal's first open, through the shared lazy controller loader, so startup
@@ -382,6 +385,7 @@ export function createModalModals(deps: ModalsDeps) {
     })
     return statusModal
   })
+  const header = kernelModal("header", () => kernelModalControllers.header(), ({ createHeaderEditor }) => createHeaderEditor({ modal, header: deps.header }))
   const help = kernelModal("help", () => kernelModalControllers.help(), ({ useHelpModal }) => useHelpModal({
     modal,
     renderModal: (scroll) => <LazyModalHelp onClose={() => modal.clear()} scroll={scroll} />,
@@ -533,6 +537,7 @@ export function createModalModals(deps: ModalsDeps) {
     return settingsModal
   })
   const surfaces: KernelModalSurfaces = {
+    "header": async (request) => { await header.open((open) => open(request), request.isCurrent) },
     "background": ({ isCurrent }) => background.open((controller) => controller.openBackgroundModal(), isCurrent),
     "settings": ({ target, isCurrent }) => openSettingsDestination(target?.kind === "place" ? settingsPlace(target.place) : { kind: "root" }, isCurrent),
     "auth-profiles": ({ argument, isCurrent }) => profile.open((controller) => controller.openProfileSwitcher(argument), isCurrent),

@@ -28,6 +28,7 @@ import { annotateConfigDiagnostic, createWriteRefusals } from "./settings-diagno
 import { groupDigits, parseDigits, sanitizeDigitInput, sanitizeDigitPaste } from "./settings-digit-input.js"
 import { createGitAiAttributionRow } from "./settings-git-ai-attribution-row.js"
 import { createProviderSettingRow } from "./settings-provider-setting-row.js"
+import { createHeaderRow } from "./settings-header-row.js"
 import { createTrainingRoutesRow } from "./settings-training-routes-row.js"
 import { prepareSettingsReset, resetSettingsDetail, RESET_POLICIES_PENDING, RESET_PROFILE_CHANGED } from "../../../../../protocol/settings/settings-reset.js"
 import { autoInstallCopy, persistentProcessesCopy } from "../../../../../protocol/client/runtime/copy/runtime-policy-copy.js"
@@ -259,6 +260,12 @@ export function useSettingsModal(deps: SettingsModalDeps): SettingsModalHook {
       })
   }
 
+  /** Opens a surface over Settings, which stays open under it. */
+  function openAbove(id: string): void {
+    const parent = controller.handle()
+    if (parent) deps.activateModuleRow({ kind: "surface", id, parent })
+  }
+
   /** Why a row that reads the published configuration cannot act yet. */
   const configPendingReason = (): string => { const publication = settings.publication(); return publication.kind === "error" ? publication.message : "Configuration is still loading" }
   const refusals = createWriteRefusals(() => { const publication = settings.publication(); return publication.kind === "ready" ? publication.view.revision : undefined })
@@ -428,6 +435,7 @@ export function useSettingsModal(deps: SettingsModalDeps): SettingsModalHook {
     "allow-training-routes": () => [allowTrainingRoutesRow],
     status: () => [{ kind: "navigation", ...named("status"), onActivate: deps.openStatusModal }],
     theme: () => [{ kind: "picker", ...named("theme"), value: deps.currentThemeName, onActivate: deps.openThemeModal }],
+    header: () => [createHeaderRow({ row: named("header"), settings, enabled: () => deps.capabilities.view()?.moduleIds, pendingReason: configPendingReason, onActivate: () => openAbove("header") })],
     "show-thinking": () => [simpleRow("showThinking")],
     "write-syntax-theme": () => [simpleRow("writeSyntaxTheme")],
     "diff-colors": () => [simpleRow("diffColors")],
@@ -435,10 +443,7 @@ export function useSettingsModal(deps: SettingsModalDeps): SettingsModalHook {
     font: () => [{
       kind: "action", ...named("font"),
       value: () => fontStatus().installed ? "Installed" : "Not installed",
-      unavailableReason: () => {
-        const status = fontStatus()
-        return !status.installed && !status.installable ? "Bundled Monaspace Argon font files were not found" : undefined
-      },
+      unavailableReason: () => fontStatus().installed || fontStatus().installable ? undefined : "Bundled Monaspace Argon font files were not found",
       onActivate: installFont,
     }],
     "auto-install": () => [{
@@ -613,10 +618,7 @@ export function useSettingsModal(deps: SettingsModalDeps): SettingsModalHook {
       if (entry.kind === "row") return renderSettingEntries([entry], renderers)
       return [{
         kind: "navigation", id: entry.id, label: entry.label, description: entry.description, scopeMark: scopeMark(entry.scope),
-        onActivate: () => {
-          const parent = controller.handle()
-          if (parent) deps.activateModuleRow({ kind: "surface", id: entry.id, parent })
-        },
+        onActivate: () => openAbove(entry.id),
       }]
     })
     return [...shortcuts, ...items()]

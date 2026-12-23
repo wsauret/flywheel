@@ -1,391 +1,162 @@
-import { describe, it, expect, afterEach } from "bun:test"
+import { describe, expect, it } from "bun:test"
 import { createRoot, createSignal } from "solid-js"
-import { createHeaderDisplay as buildHeaderDisplay } from "../../../../../src/tui/hooks/state/create-header-display.js"
-import type { SessionCatalogRow, ChildSessionRow } from "../../../../../src/protocol/runtime/app-service-types.js"
+import type { SessionRow } from "../../../../../src/protocol/runtime/app-service-types.js"
+import type { GithubStatusView } from "../../../../../src/protocol/modules/github-status.js"
 import type { BudgetView } from "../../../../../src/protocol/session/budget-protocol-types.js"
-import { RGBA } from "@opentui/core"
-import { displayWidth } from "../../../../../src/tui/terminal/text.js"
+import { runtimeQuery } from "../../../../helpers/runtime-dispatch.js"
+import { chatRow, countedClient, headerDisplay, headerSettings, readingsText, readyBudget } from "../../header-fixtures.js"
 
-const theme = {
-  text: RGBA.fromInts(255, 255, 255, 255),
+const loadingRow: SessionRow = {
+  id: "session-1", kind: "chat", title: "Historical chat", executionCwd: "/project", lifecycleState: "inactive", notices: [],
+  inputMode: { kind: "chat" }, lastUpdated: "2026-09-05T06:58:52.057Z", totalsLoading: true,
 }
 
-function createHeaderDisplay(deps: Omit<Parameters<typeof buildHeaderDisplay>[0], "compactionThreshold">) {
-  return buildHeaderDisplay({ ...deps, compactionThreshold: () => 270_000 })
+/** Runs `body` under a Solid owner and disposes it, also when an assertion fails. */
+async function owned(body: () => void | Promise<void>): Promise<void> {
+  await createRoot(async (dispose) => { try { await body() } finally { dispose() } })
 }
 
-function textOf(chunks: ReadonlyArray<{ text: string }>): string {
-  return chunks.map(c => c.text).join("")
-}
+describe("header readings", () => {
+  it("shows the default readings in the person's order", () => owned(() => {
+    const header = headerDisplay({ signals: {
+      budgetView: () => readyBudget({ cost: 0.97, billedCost: 0.74, averageGenerationTokensPerSecond: 101.2 }), elapsed: () => 190_000,
+    } })
+    expect(readingsText(header.drawn())).toBe("24% ctx · $0.74 · ~$0.23 · 3m 10s · 101 tok/s")
+  }))
 
-function headerText(header: ReturnType<typeof buildHeaderDisplay>): string {
-  return textOf(header.headerStats().content.chunks).trim()
-}
+  it("measures context against the trigger that the runtime published, and else against the person's threshold", () => owned(() => {
+    const [threshold, setThreshold] = createSignal(270_000)
+    const [budget, setBudget] = createSignal<BudgetView>(readyBudget({ contextPercent: 43, contextPromptTokens: 85_000, compactionTriggerTokens: 170_000 }))
+    const header = headerDisplay({ signals: { budgetView: budget, display: { get compactionThreshold() { return threshold() } } } })
+    expect(readingsText(header.drawn())).toBe("50% ctx")
+    expect(header.contextCopy()).toMatchObject({ reading: "50% of context remaining until auto-compact.", detail: "85,000 of 170,000 tokens before compaction." })
+    setThreshold(0)
+    expect(readingsText(header.drawn())).toBe("50% ctx")
 
-function sameColor(a: RGBA, b: RGBA): boolean {
-  return Math.round(a.r * 255) === Math.round(b.r * 255)
-    && Math.round(a.g * 255) === Math.round(b.g * 255)
-    && Math.round(a.b * 255) === Math.round(b.b * 255)
-}
+    setBudget(readyBudget({ contextPercent: 95, contextPromptTokens: 258_700 }))
+    expect(readingsText(header.drawn())).toBe("258.7k ctx")
+    expect(header.contextCopy()?.detail).toBe("258,700 tokens in context; auto-compact is off.")
+    setThreshold(350_000)
+    expect(readingsText(header.drawn())).toBe("74% ctx")
 
-function buildSignals(overrides: {
-  sessionState?: "active" | "inactive" | null
-  elapsedMs?: number
-  contextPercent?: number
-  contextPromptTokens?: number
-  compactionTriggerTokens?: number
-  cost?: number
-  billedCost?: number
-  priceUnavailable?: boolean
-  liveBudget?: boolean
-  totalsLoading?: boolean
-  summary?: SessionCatalogRow | ChildSessionRow
-} = {}) {
-  const [sessionState] = createSignal<"active" | "inactive" | null>(overrides.sessionState ?? "active")
-  const [foregroundId] = createSignal("session-1")
-  const elapsed = () => overrides.elapsedMs ?? 0
-  const budgetView = () => overrides.liveBudget === false ? undefined : overrides.totalsLoading ? {
-    totalsLoading: true as const,
-  } : ({
-    totalsLoading: false as const,
-    contextPercent: overrides.contextPercent ?? 0,
-    cost: overrides.cost ?? 0,
-    billedCost: overrides.billedCost ?? 0,
-    priceUnavailable: overrides.priceUnavailable ?? false,
-    tokens: 0,
-    contextPromptTokens: overrides.contextPromptTokens ?? (overrides.contextPercent ?? 0) * 2700,
-    ...(overrides.compactionTriggerTokens === undefined ? {} : { compactionTriggerTokens: overrides.compactionTriggerTokens }),
-  })
-  const foregroundSummary = () => overrides.summary ?? null
-  return {
-    sessionState,
-    foregroundId, foregroundSummary, elapsed, budgetView, outputView: () => undefined,
-  }
-}
+    setBudget(readyBudget({ contextPercent: 90, contextPromptTokens: 900_000, compactionTriggerTokens: 0 }))
+    expect(readingsText(header.drawn())).toBe("90% ctx")
+    expect(header.contextCopy()?.detail).toBe("900,000 tokens in context; auto-compact is deferred.")
+  }))
 
-describe("header display", () => {
-  let dispose: (() => void) | undefined
+  it("keeps the time, the context slot, and the agent's own speed while totals load, then shows the totals", () => owned(() => {
+    const [budget, setBudget] = createSignal<BudgetView>({ totalsLoading: true })
+    const [row, setRow] = createSignal<SessionRow | null>(loadingRow)
+    const header = headerDisplay({ signals: { budgetView: budget, foregroundSummary: row, elapsed: () => 60_000 } })
+    expect(readingsText(header.drawn())).toBe("… ctx · totals loading · 1m 00s")
+    expect(header.contextCopy()).toBeNull()
+    setBudget(readyBudget({ cost: 1, billedCost: 1, averageGenerationTokensPerSecond: 18.24 }))
+    expect(readingsText(header.drawn())).toBe("… ctx · totals loading · 1m 00s · 18 tok/s")
+    setRow(null)
+    expect(readingsText(header.drawn())).toBe("24% ctx · $1.00 · 1m 00s · 18 tok/s")
+  }))
 
-  afterEach(() => {
-    dispose?.()
-    dispose = undefined
-  })
+  it("reads a stopped session from its row, and a running one from its live time", () => owned(() => {
+    const [row, setRow] = createSignal<SessionRow>(chatRow({ lifecycleState: "inactive", durationMs: 12_345_000, contextPercent: 64, contextPromptTokens: 172_800, totalCost: 9.65 }))
+    const header = headerDisplay({ signals: { budgetView: () => undefined, foregroundSummary: row, elapsed: () => 60_000 } })
+    expect(readingsText(header.drawn())).toBe("64% ctx · ~$9.65 · 3h 25m 45s")
+    setRow(chatRow({ durationMs: 120_000 }))
+    expect(readingsText(header.drawn())).toBe("0% ctx · 1m 00s")
+  }))
 
-  it("shows progress to compaction rather than the model window", () => {
-    createRoot((d) => {
-      dispose = d
-      const header = createHeaderDisplay({
-        signals: buildSignals({ contextPercent: 38, contextPromptTokens: 270_000 }),
-        dimensions: () => ({ width: 120, height: 24 }),
-        theme,
-      })
-      expect(headerText(header)).toBe("100% ctx")
-      expect(header.headerStats().content.chunks.every(chunk => sameColor(chunk.fg!, theme.text))).toBe(true)
+  it("says once that a price is unavailable, after both costs", () => owned(() => {
+    const header = headerDisplay({ signals: { budgetView: () => readyBudget({ contextPercent: 0, contextPromptTokens: 0, cost: 38.21875235, billedCost: 5.64677735, priceUnavailable: true }) } })
+    expect(readingsText(header.drawn())).toBe("0% ctx · $5.65 · ~$32.57 · price unavailable")
+  }))
+
+  it("shows another session's readings by the same choice, and no time while its totals load", () => owned(() => {
+    const header = headerDisplay({ settings: headerSettings({ choice: ["time", "money-spent", "context"] }).settings })
+    const child = { sessionId: () => "child", summary: () => null, elapsed: () => 65_000 }
+    expect(readingsText(header.readingsOf({ ...child, budget: () => readyBudget({ cost: 1, billedCost: 1 }) }))).toBe("1m 05s · $1.00 · 24% ctx")
+    expect(readingsText(header.readingsOf({ ...child, budget: () => ({ totalsLoading: true }) }))).toBe("totals loading · … ctx")
+  }))
+
+  it("keeps the last header while the configuration is not published", () => owned(() => {
+    const { settings, setSaved } = headerSettings({ choice: ["context"], tabs: 3 })
+    const header = headerDisplay({ settings })
+    setSaved(undefined)
+    expect(readingsText(header.drawn())).toBe("24% ctx")
+    expect(header.keptTabs()).toBe(3)
+  }))
+})
+
+describe("header readings of a module", () => {
+  it("come from the module's published view, for the directory and the branch of the chat in front", () => owned(async () => {
+    const status: GithubStatusView = { directories: { "/project": { branch: "feature", reading: {
+      kind: "commit", pullRequest: { number: 5401, state: "open", review: "approved", url: "https://github.com/acme/repo/pull/5401" }, checks: { state: "running", count: 1, total: 3 },
+    } } } }
+    const client = { ...countedClient().client, query: runtimeQuery({ githubStatusSnapshot: () => ({ status, snapshotPosition: 1 }) }) }
+    const [branch, setBranch] = createSignal("feature")
+    const header = headerDisplay({ client, settings: headerSettings({ choice: ["pull-request", "ci", "from-a-newer-build"] }).settings, signals: { branch } })
+    expect(header.drawn()).toEqual([])
+    await Bun.sleep(0)
+    expect(readingsText(header.drawn())).toBe("#5401 ✓ · ci ●")
+    expect(header.drawn()[0]?.action).toEqual({ kind: "link", url: "https://github.com/acme/repo/pull/5401" })
+    setBranch("next")
+    expect(header.drawn()).toEqual([])
+    expect(header.chosen().map(({ words }) => words)).toEqual(["asking GitHub", "asking GitHub"])
+  }))
+})
+
+describe("header edits", () => {
+  it("shows an edit before its save lands, so a second quick edit builds on it", () => owned(async () => {
+    const { settings, saved } = headerSettings({ choice: ["context", "newer", "time", "branch"] })
+    const gate = Promise.withResolvers<void>()
+    const header = headerDisplay({ settings: { ...settings, changeHeader: async (change) => { await gate.promise; return settings.changeHeader(change) } } })
+    const ids = () => header.chosen().map(({ id }) => id)
+    const left = (id: string) => header.save(header.move(id, ids().filter((other) => other !== id), ids().indexOf(id) - 1))
+    const saves = [left("branch"), left("branch")]
+    expect(ids()).toEqual(["branch", "context", "time"])
+    expect(header.saving()).toBe(true)
+    gate.resolve()
+    await Promise.all(saves)
+    expect(header.saving()).toBe(false)
+    // The id that this build does not know keeps its place among its neighbors.
+    expect(saved()?.choice).toEqual(["branch", "context", "newer", "time"])
+  }))
+
+  it("returns to the saved value and says why when a save is refused", () => owned(async () => {
+    const toasts: string[] = []
+    const header = headerDisplay({
+      settings: { ...headerSettings().settings, updateHeaderTabs: async () => ({ ok: false, error: new Error("The configuration is busy. Try again.") }) },
+      showToast: ({ message }) => { toasts.push(message) },
     })
-  })
+    const save = header.save({ kind: "tabs", count: 4 })
+    expect(header.keptTabs()).toBe(4)
+    await save
+    expect(header.keptTabs()).toBe(1)
+    expect(toasts).toEqual(["Header update failed: The configuration is busy. Try again."])
+  }))
 
-  it("keeps the published trigger even when the configured threshold changes to zero", () => {
-    createRoot((d) => {
-      dispose = d
-      // Configured 270k on a 200k window: the runtime resets at the window share.
-      const [threshold, setThreshold] = createSignal(270_000)
-      const header = buildHeaderDisplay({
-        compactionThreshold: threshold,
-        signals: buildSignals({ contextPercent: 43, contextPromptTokens: 85_000, compactionTriggerTokens: 170_000 }),
-        dimensions: () => ({ width: 120, height: 24 }),
-        theme,
-      })
-      expect(headerText(header)).toBe("50% ctx")
-      expect(header.contextCopy()).toMatchObject({
-        reading: "50% of context remaining until auto-compact.",
-        detail: "85,000 of 170,000 tokens before compaction.",
-      })
-      setThreshold(0)
-      expect(headerText(header)).toBe("50% ctx")
-      expect(header.contextCopy()?.reading).toBe("50% of context remaining until auto-compact.")
-    })
-  })
+  it("puts a reading behind the last one on screen, not behind the chosen readings that have nothing to say", () => owned(() => {
+    const { settings } = headerSettings({ choice: ["context", "branch", "time"] })
+    const header = headerDisplay({ settings })
+    expect(header.drawn().map(({ id }) => id)).toEqual(["context", "branch"])
+    expect(header.move("context", ["branch"], 1)).toEqual({ kind: "move", id: "context", before: "time" })
+  }))
+})
 
-  it("shows the window share when the runtime states that no automatic compaction can run", () => {
-    createRoot((d) => {
-      dispose = d
-      const header = createHeaderDisplay({
-        signals: buildSignals({ contextPercent: 90, contextPromptTokens: 900_000, compactionTriggerTokens: 0 }),
-        dimensions: () => ({ width: 120, height: 24 }),
-        theme,
-      })
-      expect(headerText(header)).toBe("90% ctx")
-      expect(header.contextCopy()).toMatchObject({
-        reading: "90% of the context window used.",
-        detail: "900,000 tokens in context; auto-compact is deferred.",
-      })
-    })
-  })
-
-  it("updates to thousands of tokens when automatic compaction is disabled", () => {
-    createRoot((d) => {
-      dispose = d
-      const [threshold, setThreshold] = createSignal(350_000)
-      const header = buildHeaderDisplay({
-        signals: buildSignals({ contextPercent: 95, contextPromptTokens: 258_700 }),
-        dimensions: () => ({ width: 120, height: 24 }),
-        compactionThreshold: threshold,
-        theme,
-      })
-      expect(headerText(header)).toBe("74% ctx")
-      setThreshold(0)
-      expect(headerText(header)).toBe("258.7k ctx")
-      expect(sameColor(header.headerStats().context!.color, theme.text)).toBe(true)
-      expect(header.contextCopy()?.detail).toBe("258,700 tokens in context; auto-compact is off.")
-    })
-  })
-
-  it("shows zero context but no elapsed time or cost before usage", () => {
-    createRoot((d) => {
-      dispose = d
-      const [threshold, setThreshold] = createSignal(270_000)
-      const header = buildHeaderDisplay({
-        signals: buildSignals(),
-        dimensions: () => ({ width: 120, height: 24 }),
-        compactionThreshold: threshold,
-        theme,
-      })
-      expect(headerText(header)).toBe("0% ctx")
-      setThreshold(0)
-      expect(headerText(header)).toBe("0.0k ctx")
-    })
-  })
-
-  it("keeps one measured presentation across live statistics updates", () => {
-    createRoot((d) => {
-      dispose = d
-      const [budget, setBudget] = createSignal<Extract<BudgetView, { totalsLoading: false }>>({
-        totalsLoading: false as const,
-        tokens: 100,
-        cost: 0,
-        billedCost: 0,
-        priceUnavailable: false,
-        contextPercent: 24,
-        contextPromptTokens: 64_800,
-        averageGenerationTokensPerSecond: undefined,
-      })
-      const signals = buildSignals({ liveBudget: false, elapsedMs: 60_000 })
-      const header = createHeaderDisplay({
-        signals: { ...signals, budgetView: () => budget() },
-        dimensions: () => ({ width: 120, height: 24 }),
-        theme,
-      })
-
-      const initial = header.headerStats()
-      expect(headerText(header)).toBe("1m 0s · 24% ctx")
-      expect(initial.width).toBe(displayWidth(textOf(initial.content.chunks)))
-      expect(initial.context?.left).toBe(displayWidth("1m 0s ·"))
-
-      setBudget({ ...budget(), cost: 1, billedCost: 1, averageGenerationTokensPerSecond: 18.24 })
-      const withCost = header.headerStats()
-      expect(headerText(header)).toBe("1m 0s · 24% ctx · $1.00 · 18 tok/s")
-      expect(withCost.width).toBeGreaterThan(initial.width)
-      expect(withCost.context?.left).toBe(initial.context?.left)
-
-      setBudget({ ...budget(), tokens: 101, averageGenerationTokensPerSecond: 22.26 })
-      expect(headerText(header)).toBe("1m 0s · 24% ctx · $1.00 · 22 tok/s")
-      expect(header.headerStats().width).toBe(withCost.width)
-      expect(header.headerStats().context?.left).toBe(withCost.context?.left)
-      for (const [rate, text, widthChange] of [[8.6, "9", -1], [99.6, "100", 1]] as const) {
-        setBudget({ ...budget(), averageGenerationTokensPerSecond: rate })
-        expect(headerText(header)).toBe(`1m 0s · 24% ctx · $1.00 · ${text} tok/s`)
-        expect(header.headerStats().width).toBe(withCost.width + widthChange)
-      }
-    })
-  })
-
-  it("keeps the selected agent's neutral average while totals load at the wide tier", () => {
-    createRoot((d) => {
-      dispose = d
-      const ready = { totalsLoading: false as const, tokens: 100, cost: 1, billedCost: 1, priceUnavailable: false, contextPercent: 24, contextPromptTokens: 64_800, averageGenerationTokensPerSecond: 18.24 }
-      const [selected, setSelected] = createSignal("parent")
-      const [loading, setLoading] = createSignal(false)
-      const [width, setWidth] = createSignal(80)
-      const header = createHeaderDisplay({
-        signals: { ...buildSignals(), foregroundId: selected,
-          budgetView: (id: string) => id === "parent" ? ready : { ...ready, averageGenerationTokensPerSecond: undefined },
-          foregroundSummary: () => loading() ? { id: selected(), kind: "chat", title: "Existing chat", executionCwd: "/repo", lifecycleState: "active", notices: [], inputMode: { kind: "chat" }, lastUpdated: "", totalsLoading: true } : null },
-        dimensions: () => ({ width: width(), height: 24 }), theme,
-      })
-      expect(headerText(header)).toBe("24% ctx · $1.00 · 18 tok/s")
-      const offset = header.headerStats().context?.left
-      for (const chunk of header.headerStats().content.chunks) {
-        expect(sameColor(chunk.fg!, theme.text)).toBe(true)
-        expect(chunk.attributes ?? 0).toBe(0)
-      }
-      setWidth(79)
-      expect(headerText(header)).toBe("24% ctx")
-      expect(header.headerStats().context?.left).toBe(offset)
-      setWidth(60)
-      expect(headerText(header)).toBe("24% ctx")
-      setWidth(59)
-      expect(headerText(header)).toBe("")
-      setWidth(80)
-      setLoading(true)
-      expect(headerText(header)).toBe("… ctx · totals loading · 18 tok/s")
-      setLoading(false)
-      setSelected("child")
-      expect(headerText(header)).toBe("24% ctx · $1.00")
-    })
-  })
-
-  it("preserves elapsed and context slots while loading totals", () => {
-    createRoot((d) => {
-      dispose = d
-      const [width, setWidth] = createSignal(80)
-      const header = createHeaderDisplay({
-        signals: buildSignals({
-          sessionState: "inactive",
-          totalsLoading: true,
-          elapsedMs: 60_000,
-          summary: {
-            id: "session-1",
-            kind: "chat",
-            title: "Historical chat",
-            executionCwd: "/project",
-            lifecycleState: "inactive",
-            notices: [],
-            inputMode: { kind: "chat" },
-            lastUpdated: "2026-09-05T06:58:52.057Z",
-            totalsLoading: true,
-          },
-        }),
-        dimensions: () => ({ width: width(), height: 24 }),
-        theme,
-      })
-
-      const chunks = header.headerStats().content.chunks
-      expect(textOf(chunks)).toBe("1m 0s · … ctx · totals loading")
-
-      setWidth(79)
-      expect(headerText(header)).toBe("1m 0s · totals loading")
-
-      setWidth(59)
-      expect(headerText(header)).toBe("1m 0s")
-    })
-  })
-
-  it("restores ready statistics and their neutral color after whole-view replacement", () => {
-    createRoot((d) => {
-      dispose = d
-      const [budget, setBudget] = createSignal<BudgetView>({ totalsLoading: true })
-      const signals = buildSignals({ liveBudget: false })
-      const header = createHeaderDisplay({
-        signals: { ...signals, budgetView: () => budget() },
-        dimensions: () => ({ width: 120, height: 24 }),
-        theme,
-      })
-
-      expect(headerText(header)).toBe("… ctx · totals loading")
-      setBudget({
-        totalsLoading: false,
-        tokens: 100,
-        cost: 1,
-        billedCost: 1,
-        priceUnavailable: false,
-        contextPercent: 24,
-        contextPromptTokens: 64_800,
-      })
-
-      const chunks = header.headerStats().content.chunks
-      expect(headerText(header)).toBe("24% ctx · $1.00")
-      expect(chunks.every((chunk) => sameColor(chunk.fg!, theme.text))).toBe(true)
-    })
-  })
-
-  it("keeps durable workflow member stats visible after live views are removed", () => {
-    createRoot((d) => {
-      dispose = d
-
-      const header = createHeaderDisplay({
-        signals: buildSignals({
-          sessionState: "inactive",
-          liveBudget: false,
-          summary: {
-            id: "session-1",
-            kind: "workflow-agent",
-            workflowMembership: { kind: "attempt", workflowId: "run", attemptId: "attempt-1" },
-            parentSessionId: "parent",
-            title: "Blocked workflow",
-            admittedActions: ["session.delete"],
-            executionCwd: "/project",
-            lifecycleState: "inactive",
-            notices: [],
-            inputMode: { kind: "message" },
-            lastUpdated: "2026-09-05T06:58:52.057Z",
-            totalsLoading: false,
-            durationMs: 12_345_000,
-            contextPercent: 64,
-            contextPromptTokens: 172_800,
-            totalCost: 9.65,
-            totalBilledCost: 0,
-            priceUnavailable: false,
-            totalTokens: 949_000,
-            diffStats: { added: 0, modified: 0, removed: 0 },
-          },
-        }),
-        dimensions: () => ({ width: 120, height: 24 }),
-        theme,
-      })
-
-      expect(headerText(header)).toBe("3h 25m 45s · 64% ctx · ~$9.65")
-      expect(header.headerStats().content.chunks.every(chunk => sameColor(chunk.fg!, theme.text))).toBe(true)
-    })
-  })
-
-  it("prefers live elapsed time while the session is active", () => {
-    createRoot((d) => {
-      dispose = d
-
-      const header = createHeaderDisplay({
-        signals: buildSignals({
-          sessionState: "active",
-          elapsedMs: 60_000,
-          summary: {
-            id: "session-1",
-            kind: "workflow-agent",
-            workflowMembership: { kind: "attempt", workflowId: "run", attemptId: "attempt-1" },
-            parentSessionId: "parent",
-            title: "Running workflow",
-            admittedActions: ["chat.interrupt", "session.delete"],
-            executionCwd: "/project",
-            lifecycleState: "active",
-            notices: [],
-            inputMode: { kind: "message" },
-            lastUpdated: "2026-09-05T06:58:52.057Z",
-            totalsLoading: false,
-            durationMs: 120_000,
-            contextPercent: 0,
-            contextPromptTokens: 0,
-            totalCost: 0,
-            totalBilledCost: 0,
-            priceUnavailable: false,
-            totalTokens: 0,
-          },
-        }),
-        dimensions: () => ({ width: 120, height: 24 }),
-        theme,
-      })
-
-      expect(headerText(header)).toBe("1m 0s · 0% ctx")
-    })
-  })
-
-  it("shows credit-backed real spend before subscription-covered estimated cost", () => {
-    createRoot((d) => {
-      dispose = d
-      const header = createHeaderDisplay({
-        signals: buildSignals({ cost: 38.21875235, billedCost: 5.64677735, priceUnavailable: true }),
-        dimensions: () => ({ width: 120, height: 24 }),
-        theme,
-      })
-
-      expect(headerText(header)).toBe("0% ctx · $5.65 · ~$32.57 · price unavailable")
-    })
-  })
+describe("header work", () => {
+  it("starts no request while it ticks, changes, or is dragged", () => owned(() => {
+    const { client, requests } = countedClient()
+    const [elapsed, setElapsed] = createSignal(1000)
+    const [budget, setBudget] = createSignal<BudgetView>(readyBudget())
+    const [columns, setColumns] = createSignal(158)
+    const header = headerDisplay({ client, columns, signals: { elapsed, budgetView: budget }, settings: headerSettings({ choice: ["time", "context", "money-spent", "branch"] }).settings })
+    header.drawn()
+    const atMount = requests()
+    for (let second = 2; second < 60; second++) {
+      setElapsed(second * 1000)
+      setBudget(readyBudget({ cost: second, billedCost: second }))
+      setColumns(80 + second)
+      header.preview({ kind: "tabs", count: second % 4 })
+      expect(header.drawn().length).toBeGreaterThan(0)
+    }
+    expect(requests()).toBe(atMount)
+  }))
 })

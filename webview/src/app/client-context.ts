@@ -11,6 +11,7 @@ import type { ProviderModelTarget } from "../../../src/protocol/auth/provider-mo
 import type { ClientHost } from "../host.js"
 import type { ScreenStack } from "./screens/screen-stack.js"
 import type { WebSurface } from "./sheets/commands/surfaces.js"
+import type { HeaderRows } from "./toolbar/readings/header-rows.js"
 import type { SurfaceOpening } from "../../../src/protocol/client/commands/surface-presentation.js"
 import type { WebModule } from "../web-module.js"
 
@@ -75,6 +76,8 @@ export interface ClientContextValue {
   readonly report: (severity: "info" | "warning", message: string, replaceKey?: string) => void
   readonly openSheet: (sheet: ClientSheetId, focus?: WebSheetFocus) => void
   readonly closeSheet: () => void
+  /** The header readings, one owner for the chat header and its editor. */
+  readonly header: HeaderRows
   /** Lets an account login question whose answer never reached the runtime be asked again. */
   readonly retryLoginQuestion: (questionId: string) => void
   /** The focus the open sheet was asked for, consumed by that sheet. */

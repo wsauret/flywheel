@@ -89,6 +89,8 @@ const COMPLETE_OFF_ROWS: CompleteOffTable = {
     gates: ["toolExecution", "toolExposure"],
   },
   "file-tools": { contributions: { tools: ["edit", "read", "write"] } },
+  // Its header readings leave with its protocol entry, which the header composition test holds.
+  "github-status": { contributions: {} },
   "image-generation": { contributions: { tools: ["generate_image"], definitions: ["image-generation"], settings: ["image-generation"] }, settlesAfterAdmission: ["image-generation"] },
   learning: {
     contributions: { tools: ["memory", "skill_manage"], promptFragments: ["learning-memory"], memory: ["learning-memory"], settings: ["learning"], commands: ["learn"] },
@@ -294,6 +296,7 @@ describe("catalog-exhaustive complete-off behavior", () => {
       expect(["/profile", "/model", "effort", "/effort", "/available", "offered models", "/phone"].map((term) => search(term)[0])).toEqual([
         "Active profile", "Models", "Models", "Models", "Available models", "Available models", "Remote access pairing",
       ]);
+      for (const term of ["/header", "/statusline", "widgets", "status line"]) expect(search(term)[0]).toBe("Header");
       expect(search("files")[0]).toBe("File tools");
       expect(search("rename profile")[0]).toBe("Manage profiles");
       expect(search("Home")).toContain("Available models");

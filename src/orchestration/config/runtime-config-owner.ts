@@ -325,8 +325,9 @@ export async function createRuntimeConfigOwner(options: RuntimeConfigOwnerOption
         expectation(current.config),
         (source) => expectation(decodeText(source, options).config),
         (source) => {
+          const { config } = decodeText(source, options);
           let next = source;
-          for (const definition of definitions) next = patchDefinedSetting(next, definition, definition.reset);
+          for (const definition of definitions) next = patchDefinedSetting(next, definition, typeof definition.reset === "function" ? definition.reset(config) : definition.reset);
           for (const setting of moduleSettings) next = patchDefinedSetting(next, setting, setting.defaultValue);
           for (const setting of providerSettings) next = patchProfileProviderSetting(next, profileId, setting.providerId, setting.key, setting.defaultValue);
           return next;

@@ -297,7 +297,7 @@ describe("useSettingsModal controls", () => {
   it("keeps settings open under the picker and navigation rows", () => {
     clearMocks()
     createRoot((dispose) => {
-      const { modal, modals, openThemeModal, openAuthModal, openModelsModal, openSessionsModal } = createModal()
+      const { modal, modals, openThemeModal, activateModuleRow, openAuthModal, openModelsModal, openSessionsModal } = createModal()
 
       modal.openSettingsModal()
       expect(rowOf(modal, "theme").kind).toBe("picker")
@@ -307,6 +307,11 @@ describe("useSettingsModal controls", () => {
       // leaves this stack untouched.
       expect(modals.stack.length).toBe(1)
       expect(openThemeModal).toHaveBeenCalledTimes(1)
+
+      expect(valueOf(modal, "header")).toMatch(/^0 of \d+ shown$/)
+      activate(modal, "header")
+      expect(activateModuleRow).toHaveBeenCalledWith(expect.objectContaining({ kind: "surface", id: "header" }))
+      expect(activateModuleRow.mock.calls[0]?.[0]).toHaveProperty("parent")
 
       activate(modal, "authentication")
       expect(openAuthModal).toHaveBeenCalledTimes(1)

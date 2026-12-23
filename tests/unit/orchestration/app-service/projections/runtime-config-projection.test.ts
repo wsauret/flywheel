@@ -8,6 +8,7 @@ import { ConfigWriteError } from "../../../../../src/orchestration/config/writer
 import { createRuntimeConfigProjection } from "../../../../../src/orchestration/app-service/projections/runtime-config-projection.js"
 import { runtimeQueryResultSchema } from "../../../../../src/protocol/rpc/runtime-protocol-schemas.js"
 import { RuntimeConfigMutationSchema, RuntimeConfigSnapshotResultSchema } from "../../../../../src/protocol/settings/runtime-config-protocol-schemas.js"
+import type { RuntimeConfigMutation } from "../../../../../src/protocol/settings/runtime-config-protocol-types.js"
 import { decodeRuntimeUiPatch } from "../../../../helpers/runtime-ui-patch.js"
 import { temporaryDirectories } from "../../../../helpers/directories.js"
 import { runtimeConfigView } from "../../../../helpers/runtime-config-view.js"
@@ -281,6 +282,60 @@ describe("runtime config projection", () => {
     } finally {
       await attached.dispose()
       await other.dispose()
+      await owner.dispose()
+    }
+  })
+
+  test("the header follows its default until it is set, keeps an unknown reading through edits, and warns of it once", async () => {
+    const configPath = join(temporaryDirectory("config-header-"), "flywheel.toml")
+    writeFileSync(configPath, "")
+    const owner = await createRuntimeConfigOwner({ configPath, watch: false, env: {} })
+    const notifications: unknown[] = []
+    const projection = createRuntimeConfigProjection({ owner, projectRoot: PROJECT, publish: () => {}, notify: (operation) => { notifications.push(operation) } })
+    const write = (setting: Extract<Extract<RuntimeConfigMutation, { target?: { kind: "workspace" } }>["setting"], { id: "header" | "headerTabs" }>) =>
+      projection.mutate(Schema.decodeUnknownSync(RuntimeConfigMutationSchema)({ type: "config.mutate", setting }))
+    try {
+      const { header, headerTabs } = projection.view().values
+      expect({ header, headerTabs }).toEqual({ header: ["context", "money-spent", "subscription-value", "time", "token-speed"], headerTabs: 1 })
+      expect((await write({ id: "header", expected: { kind: "value", value: header }, desired: [] })).kind).toBe("committed")
+      expect(projection.view().values.header).toEqual([])
+
+      writeFileSync(configPath, 'header = ["time", "from-a-newer-build", "branch"] # mine\n')
+      const view = await projection.refresh()
+      expect(view.values.header).toEqual(["time", "from-a-newer-build", "branch"])
+      expect(view.diagnostics).toEqual([{ kind: "setting", settingId: "header", reason: "unknown-entry" }])
+      expect(Schema.decodeUnknownSync(RuntimeConfigSnapshotResultSchema, { onExcessProperty: "error" })({ snapshotPosition: 1, config: view }).config).toEqual(view)
+      const desired = ["time", "from-a-newer-build"]
+      expect((await write({ id: "header", expected: { kind: "value", value: view.values.header }, desired })).kind).toBe("committed")
+      expect((await write({ id: "headerTabs", expected: { kind: "value", value: 1 }, desired: 0 })).kind).toBe("committed")
+      expect(readFileSync(configPath, "utf8")).toBe('header = ["time", "from-a-newer-build"] # mine\nheader_tabs = 0\n')
+      expect(notifications).toHaveLength(1)
+      expect(notifications).toMatchObject([{ type: "raise" }])
+      expect(() => write({ id: "headerTabs", expected: { kind: "value", value: 0 }, desired: -1 })).toThrow()
+
+      expect((await projection.mutate({ type: "config.reset", profileId: "work" })).kind).toBe("committed")
+      expect(projection.view().values).toMatchObject({ header: [...header, "from-a-newer-build"], headerTabs })
+    } finally {
+      await projection.dispose()
+      await owner.dispose()
+    }
+  })
+
+  test.each(["header_tabs = -1", 'header = ["time", 3]'])("%s warns on the Header row, which edits both settings", async (line) => {
+    const configPath = join(temporaryDirectory("config-header-invalid-"), "flywheel.toml")
+    writeFileSync(configPath, "")
+    const owner = await createRuntimeConfigOwner({ configPath, watch: false, env: {} })
+    const notifications: unknown[] = []
+    const projection = createRuntimeConfigProjection({ owner, projectRoot: PROJECT, publish: () => {}, notify: (operation) => { notifications.push(operation) } })
+    try {
+      writeFileSync(configPath, `${line}\n`)
+      expect((await projection.refresh()).diagnostics).toEqual([{ kind: "setting", settingId: "header", reason: "invalid-value" }])
+      expect(notifications).toMatchObject([{ type: "raise" }])
+      writeFileSync(configPath, "")
+      expect((await projection.refresh()).diagnostics).toEqual([])
+      expect(notifications).toMatchObject([{ type: "raise" }, { type: "resolve" }])
+    } finally {
+      await projection.dispose()
       await owner.dispose()
     }
   })

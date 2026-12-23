@@ -2,10 +2,11 @@ import assert from "node:assert/strict"
 import { test } from "node:test"
 
 import { configView } from "../../../../tests/helpers/runtime-views.js"
-import { buildMemoryHostFixture, loadBudgetRenderFixture } from "../../test-support/budget-render-test-loader.js"
+import { buildMemoryHostFixture } from "../../test-support/budget-render-test-loader.js"
 import { promptSessionRename } from "../sessions/session-actions.js"
 import { fakeClient, fakeClientActions, fakeSessionSummary, fakeViewState } from "../client-context-fixture.js"
 
+const fixture: typeof import("./toolbar-fixture.js") = await buildMemoryHostFixture(new URL("toolbar-fixture.tsx", import.meta.url))
 const { mountUpdates }: typeof import("./toolbar-update-fixture.js") = await buildMemoryHostFixture(new URL("toolbar-update-fixture.tsx", import.meta.url))
 const update = { revision: 1, autoInstall: { persisted: true, effective: true, forcedOff: false }, status: { kind: "idle" } } as const
 
@@ -70,11 +71,14 @@ test("the toolbar opens Status separately from dismissing just this update candi
 // could not start on this machine asks nothing of the person, so only the
 // Status rows name it.
 test("toolbar shows the update chip for a release to take and none for a release that could not start here", async () => {
-  const fixture = await loadBudgetRenderFixture()
   const mounted = fixture.mountToolbarBudget()
   try {
+    mounted.setUpdate({ kind: "installing", version: "1.4.0" })
+    const chip = mounted.updateChip()
     mounted.setUpdate({ kind: "installed", version: "1.4.0" })
     assert.equal(mounted.updateChipText(), "1.4.0 installed, restart to use it")
+    assert.equal(mounted.updateChip(), chip, "a new status keeps the chip")
+    assert.match(String(chip?.properties.title), /^1\.4\.0 installed, restart to use it\./, "a chip cut short still has its words")
     mounted.setUpdate({ kind: "refused", version: "1.4.0" })
     assert.equal(mounted.updateChipText(), undefined)
   } finally {
@@ -87,8 +91,7 @@ test("toolbar shows the update chip for a release to take and none for a release
 // The chat's own title shows it instead.
 for (const layout of ["wide", "phone"] as const) {
   test(`the ${layout} toolbar title reads working while Close, Delete, or Rename of the open chat runs`, async () => {
-    const fixture = await loadBudgetRenderFixture()
-    const mounted = fixture.mountToolbarActing(layout)
+      const mounted = fixture.mountToolbarActing(layout)
     try {
       for (const act of [() => mounted.actions.closeSession("session-a"), () => mounted.actions.removeSession("session-a"), () => mounted.actions.renameSession("session-a", { title: "Renamed" })]) {
         assert.equal(mounted.titleBusy(), false)

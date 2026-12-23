@@ -294,6 +294,36 @@ Maximum seconds a foreground Bash command can hold the tool call before it trans
 foreground_bash_hold_seconds = 240
 ```
 
+## `header`
+
+### `header`
+
+- Type: `array`
+- Constraints: list of strings
+- Default: `["context","money-spent","subscription-value","time","token-speed"]`
+- Application: `live`. Applies to the running interface immediately.
+
+Choose what the header shows, and in what order.
+
+```toml
+header = ["context", "money-spent", "subscription-value", "time", "token-speed"]
+```
+
+## `header_tabs`
+
+### `header_tabs`
+
+- Type: `number`
+- Constraints: integer, at least 0
+- Default: `1`
+- Application: `live`. Applies to the running interface immediately.
+
+How many whole tabs the terminal header always shows. The header readings use the room that is left.
+
+```toml
+header_tabs = 1
+```
+
 ## `idle_compaction`
 
 ### `idle_compaction`

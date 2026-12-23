@@ -12,6 +12,7 @@ import { signInPage } from "../../../../../src/tui/terminal-attach.js"
 import { testDirectories } from "../../../../helpers/directories.js"
 import { fakeLanes } from "../../../../helpers/fake-lanes.js"
 import { runtimeDispatch, runtimeQuery } from "../../../../helpers/runtime-dispatch.js"
+import { headerDisplay } from "../../header-fixtures.js"
 
 const accountCorrelationId = "account-correlation"
 const originalDialogPolicy = process.env.FLYWHEEL_TEST_SUPPRESS_AUTO_DIALOGS
@@ -122,7 +123,7 @@ function startModals(published: Accessor<RuntimeAuthView | undefined>) {
     signals: { ...signals, auth: published }, services, appService,
     tabs: () => [], activeSessionCount: () => 0, appVersion: "test", currentThemeName: () => "flywheel",
     startChat: refuse, switchForeground: refuse, activateSession: refuse, activateSessionById: refuse, closeSessionTab: () => {}, closeChat: refuse,
-    settings: services.settings, runtimeConfig, settingsOperations: { getFontStatus: () => fontStatus, installBundledFont: refuse, fontInstallSummary: () => "" },
+    settings: services.settings, header: headerDisplay(), runtimeConfig, settingsOperations: { getFontStatus: () => fontStatus, installBundledFont: refuse, fontInstallSummary: () => "" },
     signInPage: signInPage({ kind: "local" }), onPaletteActivate: () => {}, commands: () => [],
     moduleStatusRows: () => [], refreshModuleStatus: () => {}, moduleSettingsRows: () => [], activateModuleRow: () => {},
     navigateToProcess: () => {}, openTarget: refuse,

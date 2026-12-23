@@ -75,6 +75,10 @@ export interface WorkspaceSettings {
   readonly showBuild: boolean
   readonly writeSyntaxTheme: WriteSyntaxThemeId
   readonly theme?: string
+  /** The ids of the chosen header readings, in order. */
+  readonly header: readonly string[]
+  /** How many whole tabs the terminal header always shows. */
+  readonly headerTabs: number
   readonly compatibleRendering: "auto" | "on" | "off"
   readonly fontTipDismissed: boolean
   readonly diffColors: "theme" | "standard"
@@ -190,6 +194,8 @@ export async function readWorkspaceSettings(connection: Pick<RuntimeConnection, 
     showBuild: values.showBuild,
     writeSyntaxTheme: values.writeSyntaxTheme,
     ...(values.theme === undefined ? {} : { theme: values.theme }),
+    header: values.header,
+    headerTabs: values.headerTabs,
     compatibleRendering: values.compatibleRendering,
     fontTipDismissed: values.fontTipDismissed,
     diffColors: values.diffColors,

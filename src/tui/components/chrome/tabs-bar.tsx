@@ -6,6 +6,7 @@ import { For, createEffect, createMemo, createSignal, on, untrack } from "solid-
 import { BOLD } from "../../terminal/text-attributes.js"
 import { truncateToWidth } from "../../terminal/text.js"
 import { CellColumn, type CellColumnState, type Gutter } from "./cell-column.js"
+import { ARROW_WIDTH, NEW_TAB_WIDTH, SWITCH_WIDTH, switchPlaceColumns, TAB_GAP, TAB_WIDTH, wholeTabs } from "./header-layout.js"
 import type { TuiTheme } from "../../context/theme/tui-theme.js"
 import { MARK_GLYPHS, markColor, type ChatMark } from "../notices/chat-marks.js"
 
@@ -30,25 +31,12 @@ interface TabsBarProps {
   onReorder?: (id: string, beforeId: string | null) => void
 }
 
-const TAB_GAP = 1
 const TAB_FRAME = 2
 // Reserved label-width slack so the centered title has >=2 cols of left padding,
 // enough for the gutter glyph plus a 1-char gap when present.
 const GUTTER_SLOT = 4
-// Every tab renders at this fixed width regardless of tab count or available
-// space. Available width only decides how many tabs are visible; overflow
-// side-scrolls via the arrow controls, it never resizes cells. This keeps tab
-// width invariant to the foreground session's stats column (which fluctuates
-// as you switch tabs and as elapsed/cost tick), the source of width jitter.
-const TAB_WIDTH = 20
-const ARROW_WIDTH = 1
 const ARROW_LEFT = "‹"
 const ARROW_RIGHT = "›"
-const NEW_TAB_WIDTH = 3
-// Width reserved for the "+ new tab" affordance at the end of the row: a gap
-// before it plus the glyph itself. Subtracted from `availableWidth` before
-// layoutTabs so overflow packing accounts for it.
-const NEW_TAB_RESERVED = TAB_GAP + NEW_TAB_WIDTH
 const DRAG_GLYPH = "↔"
 const INSERT_GLYPH = "│"
 const DRAG_THRESHOLD = 2
@@ -64,6 +52,7 @@ type Cell = CellColumnState & { key: string }
 interface Layout {
   items: TabLayout[]
   hasOverflow: boolean
+  /** Zero when no whole tab fits; the switcher then takes the tabs' place. */
   visibleCount: number
 }
 interface DragState {
@@ -80,17 +69,8 @@ function layoutTabs(tabs: readonly TabPresentation[], available: number): Layout
   if (tabs.length === 0) return { items: [], hasOverflow: false, visibleCount: 0 }
   const labelMax = Math.max(1, TAB_WIDTH - TAB_FRAME - GUTTER_SLOT)
   const items = tabs.map((tab) => ({ tab, title: truncateToWidth(tab.title, labelMax, "") }))
-  if (tabs.length * TAB_WIDTH + (tabs.length - 1) * TAB_GAP <= available) {
-    return { items, hasOverflow: false, visibleCount: tabs.length }
-  }
-  // Overflow: reserve the ‹ › controls (each with a flanking gap), then pack as
-  // many fixed-width cells as fit into what remains. visibleCount only shifts
-  // when `available` crosses a whole cell+gap boundary, so a 1–2 col stats tick
-  // adds or removes a tab at the edge rather than resizing the visible ones.
-  const reservedForArrows = 2 * ARROW_WIDTH + 2 * TAB_GAP
-  const forCells = Math.max(0, available - reservedForArrows)
-  const visibleCount = Math.max(1, Math.floor((forCells + TAB_GAP) / (TAB_WIDTH + TAB_GAP)))
-  return { items, hasOverflow: true, visibleCount }
+  const visibleCount = wholeTabs(available, tabs.length)
+  return { items, hasOverflow: visibleCount < tabs.length, visibleCount }
 }
 
 interface AppendTabCellsInput {
@@ -161,6 +141,17 @@ function tabGutter(tab: TabPresentation, dragging: boolean): Gutter | undefined 
   return tab.isBusy ? { kind: "spinner" } : undefined
 }
 
+/** One arrow of the switcher. It rests when the chat in front is the only one. */
+function switchArrow(text: string, target: TabPresentation | undefined, bar: Pick<TabsBarProps, "theme" | "onActivate">): Partial<Cell> {
+  const rests = target === undefined || target.isForeground
+  return {
+    text,
+    textCentered: true,
+    textFg: rests ? bar.theme.textMuted : bar.theme.text,
+    ...(rests ? {} : { textFgHover: bar.theme.primary, onClick: () => bar.onActivate(target.id) }),
+  }
+}
+
 export function TabsBar(props: TabsBarProps) {
   const [dragState, setDragState] = createSignal<DragState | null>(null)
   const previewTabs = createMemo(() => {
@@ -174,10 +165,7 @@ export function TabsBar(props: TabsBarProps) {
     if (targetIndex === -1) return tabs
     return [...without.slice(0, targetIndex), dragged, ...without.slice(targetIndex)]
   })
-  const layout = createMemo(() => {
-    const reserved = NEW_TAB_RESERVED
-    return layoutTabs(previewTabs(), Math.max(0, props.availableWidth() - reserved))
-  })
+  const layout = createMemo(() => layoutTabs(previewTabs(), props.availableWidth()))
   // Hover and renderable identity follow semantic cells so width changes cannot
   // reuse a tab's interaction binding for an arrow or other chrome.
   const [scrollAnchor, setScrollAnchor] = createSignal(0)
@@ -193,7 +181,7 @@ export function TabsBar(props: TabsBarProps) {
   // the window away from it until the foreground, the order, or the width changes.
   const foregroundIndex = createMemo(() => previewTabs().findIndex((t) => t.isForeground))
   createEffect(on([foregroundIndex, visibleCount], ([fgIdx, count]) => {
-    if (fgIdx === -1) return
+    if (fgIdx === -1 || count === 0) return
     untrack(() => {
       const start = startIndex()
       if (fgIdx < start) setScrollAnchor(fgIdx)
@@ -254,7 +242,7 @@ export function TabsBar(props: TabsBarProps) {
   }
 
   const handleTabBarMouse = (event: MouseEvent): void => {
-    if (event.type === "scroll" && layout().hasOverflow) {
+    if (event.type === "scroll" && layout().hasOverflow && visibleCount() > 0) {
       const direction = event.scroll?.direction
       if (direction === "left") scrollLeft()
       else if (direction === "right") scrollRight()
@@ -278,6 +266,17 @@ export function TabsBar(props: TabsBarProps) {
     ...overrides,
   })
 
+  /** The switcher that takes the tabs' place when no whole tab fits
+   *  (PI-INTERACTION-235). It moves through the chats as the tab keys do. */
+  const switcherCells = (): Cell[] => {
+    const neighbor = (step: 1 | -1) => previewTabs().at((foregroundIndex() + step) % previewTabs().length)
+    return [
+      chromeCell("switch-previous", SWITCH_WIDTH, switchArrow(ARROW_LEFT, neighbor(-1), props)),
+      chromeCell("switch-place", switchPlaceColumns(previewTabs().length), { text: `${foregroundIndex() + 1}/${previewTabs().length}`, textFg: props.theme.text, textCentered: true }),
+      chromeCell("switch-next", SWITCH_WIDTH, switchArrow(ARROW_RIGHT, neighbor(1), props)),
+    ]
+  }
+
   // Replacing a cell leaves a no-hit interval between frames and loses drag
   // capture. Stable semantic keys preserve controls while their positions change.
   const cells = createMemo<Cell[]>(() => {
@@ -289,7 +288,9 @@ export function TabsBar(props: TabsBarProps) {
       const item = items[i]
       if (item) appendTabCells(result, { item, index: i, items, state, theme: props.theme, onActivate: props.onActivate, startTabDrag })
     }
-    if (hasOverflow) {
+    const switcher = hasOverflow && items.length === 0
+    if (switcher) result.push(...switcherCells())
+    else if (hasOverflow) {
       result.push(
         chromeCell("gap-pre-left-arrow", TAB_GAP, { leftBreak: items[items.length - 1]?.tab.isForeground === true }),
         chromeCell("arrow-left", ARROW_WIDTH, {
@@ -310,8 +311,8 @@ export function TabsBar(props: TabsBarProps) {
     // the last visible tab is the foreground (non-overflow case); in overflow
     // mode that break already lives in gap-pre-left-arrow.
     const lastIsActive = items.length > 0 && items[items.length - 1]?.tab.isForeground === true
+    if (!switcher) result.push(chromeCell("gap-pre-new-tab", TAB_GAP, { leftBreak: lastIsActive && !hasOverflow }))
     result.push(
-      chromeCell("gap-pre-new-tab", TAB_GAP, { leftBreak: lastIsActive && !hasOverflow }),
       chromeCell("new-tab", NEW_TAB_WIDTH, {
         text: "+",
         textFg: props.theme.text,

@@ -30,6 +30,7 @@ import { createSessionDetailPublisher } from "./session-detail-publisher.js"
 import { createBackgroundFollows } from "../../background/background-follows.js"
 import type { AccountUpdates } from "../../../update/account-updates.js"
 import { createGitProjection } from "../../projections/changes/git-projection.js"
+import { createClientPlaces, type ClientPlaces } from "../../projections/client-places.js"
 import { createWaitingSessionsProjection } from "../../projections/waiting-sessions-projection.js"
 import { createUnreadChatsProjection } from "../../projections/unread-chats-projection.js"
 import { isUnreadChatsMutation } from "../../../../protocol/session/unread-protocol-types.js"
@@ -127,6 +128,8 @@ export interface ProjectControlClient extends RuntimeClient {
   /** The connection ended. Its session holds wait out their grace, and its
    *  detail holds end at once. */
   disconnect(connection: SessionHolder): void
+  /** Where the clients of this project look, for a service that works only while they do. */
+  readonly places: ClientPlaces
 }
 
 /** A query's options, and the connection that sent it. */
@@ -185,6 +188,10 @@ export function createProjectControlClient(options: ProjectControlClientOptions)
   const tasks = new Set<Promise<void>>()
   const closed = Promise.withResolvers<void>()
   let closing = false
+  const attachmentChanged = (active: boolean) => {
+    options.onPublicSubscriptionChange?.(active)
+    places.changed()
+  }
   let errors: readonly SessionCatalogError[] = []
   let unsubscribeExecutor: (() => void) | undefined
   let unsubscribeRecovery: (() => void) | undefined
@@ -194,17 +201,21 @@ export function createProjectControlClient(options: ProjectControlClientOptions)
   // shows is held, so its catalog row carries the admission its detail read
   // found, and a root chat surface reads it from that row (C5).
   const admissions = new Map<string, SessionRow>()
-  const git = createGitProjection({ projectRoot: options.directories.projectRoot, publish: bus.publish })
+  const git = createGitProjection({ projectRoot: options.directories.projectRoot, publish: (patch) => { bus.publish(patch); places.changed() } })
   const waitingSessions = createWaitingSessionsProjection({ reader: state, onStored: state.onStored, bus })
   const unreadChats = createUnreadChatsProjection<SessionHolder>({ reader: state, readNewest: (...args) => readNewestPerAggregate(state, ...args), writer: state.writer, onStored: state.onStored, bus })
+  const places = createClientPlaces({ git, attached: () => listeners.size > 0, present: unreadChats.present })
   const details = createSessionDetailPublisher({
     state, bus, own, closing: () => closing,
     read: (sessionId) => queryRaw({ type: "sessionDetail", sessionId }),
     // A close never waits for totals that a rebuild has not finished.
     totalsReady: (sessionId) => Promise.race([fromHistory(() => options.history.waitForTotals([sessionId])).then(() => {}), closed.promise]),
     onRead: (sessionId, row) => {
+      const held = git.directoryOf(sessionId)
       if (row) git.holdSession(sessionId, row.executionCwd)
       else git.releaseSession(sessionId)
+      // A session can move between directories that are already held, which publishes no Git change.
+      if (git.directoryOf(sessionId) !== held) places.changed()
       admit(sessionId, row)
     },
     onReleased: (sessionId) => { admissions.delete(sessionId); git.releaseSession(sessionId) },
@@ -666,7 +677,11 @@ export function createProjectControlClient(options: ProjectControlClientOptions)
     }
     if (command.type === "session.activate") return activate(command, connection)
     // Read state is the account's own and never reaches the executor (ARCH-SESSIONS-052).
-    if (isUnreadChatsMutation(command)) return unreadChats.dispatch(command, connection)
+    if (isUnreadChatsMutation(command)) {
+      const answer = unreadChats.dispatch(command, connection)
+      if (command.type === "chat.presence") places.changed()
+      return answer
+    }
     if (options.accountModules?.owns(command)) return options.accountModules.mutate(command)
     if (command.type === "settings.set_update_auto_install") return settingsWriteResult(await options.updates.setAutoInstall(command.expected, command.value))
     if (command.type === "service.restart") return options.service.restart()
@@ -728,17 +743,19 @@ export function createProjectControlClient(options: ProjectControlClientOptions)
       details.drop(connection)
       backgroundFollows.drop(connection)
       unreadChats.disconnect(connection)
+      places.changed()
     },
+    places,
     subscribe(listener) {
       if (closing) throw new Error("Project control client is closed")
       const first = listeners.size === 0
       listeners.add(listener)
       bus.addListener(listener)
-      if (first) options.onPublicSubscriptionChange?.(true)
+      if (first) attachmentChanged(true)
       return () => {
         listeners.delete(listener)
         bus.removeListener(listener)
-        if (listeners.size === 0) options.onPublicSubscriptionChange?.(false)
+        if (listeners.size === 0) attachmentChanged(false)
       }
     },
     async close() {
@@ -762,7 +779,7 @@ export function createProjectControlClient(options: ProjectControlClientOptions)
       const hadListeners = listeners.size > 0
       for (const listener of listeners) bus.removeListener(listener)
       listeners.clear()
-      if (hadListeners) options.onPublicSubscriptionChange?.(false)
+      if (hadListeners) attachmentChanged(false)
       // A not-yet-ready executor belongs to the account owner, not this facade.
       await Promise.all(tasks)
       await catalogWork.settled()

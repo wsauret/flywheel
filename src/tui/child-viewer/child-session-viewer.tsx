@@ -1,7 +1,7 @@
 /** @jsxImportSource @opentui/solid */
 
 import { useTerminalSize } from "@tui/context/terminal-size.js"
-import { KeyEvent as NativeKeyEvent, RenderableEvents, StyledText, fg as stFg, type PasteEvent, type TextareaRenderable } from "@opentui/core"
+import { KeyEvent as NativeKeyEvent, RenderableEvents, type PasteEvent, type TextareaRenderable } from "@opentui/core"
 import { createEffect, createMemo, createSignal, onCleanup, untrack, type Accessor } from "solid-js"
 import { errorMessage } from "../../infra/diagnostics/error-message.js"
 import type { RuntimeClient } from "../../protocol/runtime/app-service-types.js"
@@ -11,7 +11,9 @@ import type { TextEntryKeyEvent } from "../terminal/keymap/text-entry.js"
 import { useTheme } from "../context/theme.js"
 import { Button } from "../components/controls/button.js"
 import { dispatchInterrupt, offeredSessionControls, resumeMutation, resumeNotice, sessionControls, stopMutation, type ControlRefusal } from "../../protocol/client/work/session-controls.js"
-import { sessionHeaderParts } from "../hooks/state/create-header-display.js"
+import type { HeaderDisplay } from "../hooks/state/create-header-display.js"
+import { readingsLine } from "../components/chrome/reading-text.js"
+import { displayWidth } from "../terminal/text.js"
 import { ModalFrame, MODAL_FRAME_HORIZONTAL_INSET, sessionViewerBodyHeight, sessionViewerWidth } from "../components/modal/modal-frame.js"
 import { bindStyledTextContent } from "../context/find/reactive-text.js"
 import { ChildSessionBody, type ChildMessaging, type ChildSessionBodyInput, type ChildSessionBodyProps } from "./child-session-body.js"
@@ -28,15 +30,8 @@ import type { Keymap } from "../terminal/keymap/keymap.js"
 
 type KeyEvent = TextEntryKeyEvent
 
-/** Formats the child viewer's aggregate statistics. Loading replaces all
- * historical values and does not read the live elapsed timer. */
-export function childSessionStats(surface: Pick<SessionSurface, "budget" | "elapsed" | "summary">, width: number, threshold: number | undefined): string {
-  const parts = sessionHeaderParts({
-    ...surface,
-    elapsed: () => surface.budget()?.totalsLoading || surface.summary()?.totalsLoading ? 0 : surface.elapsed(),
-  }, width, threshold)
-  return parts.before + parts.context + parts.after
-}
+/** The columns between the session's id and its readings. */
+const READINGS_GAP = 2
 
 export interface ChildSessionViewerInput extends ChildSessionBodyInput {
   finish(): void
@@ -275,7 +270,8 @@ export interface ChildSessionViewerProps extends Omit<ChildSessionBodyProps,
   submissions: Pick<ChatSubmissions, "send" | "recallQueued" | "recalled">
   onClose: () => void
   showToast: (opts: { message: string; variant: "info" | "warning" | "error" | "success"; duration?: number }) => void
-  compactionThreshold: Accessor<number | undefined>
+  /** The readings that the person chose for the header, for this child. */
+  readingsOf: HeaderDisplay["readingsOf"]
   returnDraft?: (sourceSessionId: string, input: import("../../infra/substrate/events/chat-input.js").ChatInputLike) => void
   inputReady?: Accessor<boolean>
 }
@@ -332,7 +328,7 @@ export function ChildSessionViewer(props: ChildSessionViewerProps) {
     const row = summary()
     if (row) void props.appService.dispatch(resumeMutation(row)).then(report)
   }
-  const statsContent = createMemo(() => new StyledText([stFg(theme.text)(childSessionStats(surface, dimensions().width, props.compactionThreshold()))]))
+  const readings = createMemo(() => readingsLine(props.readingsOf(surface), contentWidth() - displayWidth(props.sessionId) - READINGS_GAP, theme))
   const reportRefusal = (refusal: ControlRefusal | undefined): void => {
     if (refusal) props.showToast({ message: `Interrupt failed: ${refusal.reason}`, variant: refusal.variant })
   }
@@ -363,7 +359,7 @@ export function ChildSessionViewer(props: ChildSessionViewerProps) {
       navigation={<Button label="Close" hotkey="esc" muted onPress={props.onClose} />}
       header={<box flexDirection="row" justifyContent="space-between" flexShrink={0}>
         <text fg={theme.textMuted}>{props.sessionId}</text>
-        <text ref={bindStyledTextContent(statsContent)} overflow="hidden" wrapMode="none" />
+        <text ref={bindStyledTextContent(readings)} overflow="hidden" wrapMode="none" />
       </box>} />
   </ModalFrame>
 }

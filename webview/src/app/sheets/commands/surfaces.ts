@@ -9,6 +9,7 @@ import { summaryOf } from "../../../client/session/view-state.js"
 import { handlerRefusal, type CommandRoute } from "../../../client/commands/command-choices.js"
 import type { ClientContextValue } from "../../client-context.js"
 import { openFont, openTheme } from "../settings/appearance.js"
+import { openHeaderEditor } from "../settings/header-editor.js"
 import { requestServiceRestart } from "../workspace/service-restart.js"
 
 /** One place this client opens for a command, by the surface id the command
@@ -64,6 +65,7 @@ function kernelSurfaces(client: ClientContextValue): KernelSurfaceTable {
     "new-chat": newChat,
     clear: newChat,
     theme: { open: () => openTheme(client) },
+    header: { open: () => openHeaderEditor(client) },
     font: { open: async opening => {
       if (!await openFont(client, opening?.argument)) opening?.onRefused?.()
     } },

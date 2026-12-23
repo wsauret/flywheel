@@ -5,6 +5,7 @@ import { actionKey } from "../../client/action-key.js"
 import { useClient } from "../client-context.js"
 import { Icon, ICONS } from "../controls/icons.js"
 import { PlacementButton } from "./placement-button.js"
+import { ModuleCounts } from "./counts/module-counts.js"
 import { SessionList } from "./session-list.js"
 import { useSessionActions } from "./session-actions.js"
 
@@ -38,6 +39,7 @@ export function SessionsScreen() {
             onInput={(event) => setFilter(event.currentTarget.value)}
           />
         </label>
+        <ModuleCounts />
       </div>
       <div class="rail-list scroll-edges" ref={scrollEdges} role="listbox" aria-label="Chats">
         <SessionList

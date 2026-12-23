@@ -141,7 +141,7 @@ describe("child session viewer input owner", () => {
       <ChildSessionViewer {...childBodyProps()} sessionId="child" input={input} createSurface={() => surface}
         active={() => true} focused={() => true} appService={{ dispatch: async () => { throw new Error("viewer bypassed its submission owner") }, query: async () => { throw new Error("unexpected query") } }}
         submissions={{ send: submissions.sendWithReceipt, recallQueued: submissions.recallQueued, recalled: submissions.recalled }}
-        onClose={() => {}} showToast={() => {}} compactionThreshold={() => undefined} />
+        onClose={() => {}} showToast={() => {}} readingsOf={() => []} />
     </TickPoolProvider></ThemeProvider>, { width: 100, height: 32 })
     renders.push(render)
     try {
@@ -192,7 +192,7 @@ describe("child session viewer input owner", () => {
         active={() => true} focused={() => true}
         appService={{ dispatch: async () => { throw new Error("unexpected dispatch") }, query: runtimeQuery({ recallQueuedMessage: () => outcome === "recalled" ? { text: "queued guidance", submissionIds: ["a"] } : null }) }}
         submissions={{ send: submissions.sendWithReceipt, recallQueued: submissions.recallQueued, recalled: submissions.recalled }}
-        onClose={() => {}} showToast={() => {}} compactionThreshold={() => undefined} />
+        onClose={() => {}} showToast={() => {}} readingsOf={() => []} />
     </TickPoolProvider></ThemeProvider>, { width: 100, height: 32 })
     renders.push(render)
     try {

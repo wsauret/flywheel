@@ -188,6 +188,8 @@ Each entry: the canonical term, its definition, and the synonyms it retires. Ret
 
 - **config**: the TOML file, its schema, and everything persisted (`flywheel.toml`, the config writer). Retires: preferences, options (for this concept).
 - **setting**: one user-adjustable row as presented in the Settings modal. Each setting has one id (ARCH-NAMING-009). Retires: the parallel row id, store key, and key fields.
+- **header**: the row that names the chat in front and shows the chosen readings: beside the tabs in the terminal, and beside the chat title on the web. `Header` is also the name of its setting, its command, and the editor that both open (**header editor**).
+- **header reading**: one value that the header can show, such as Context or CI. It has a stable id, a label, parts to draw, and words for the header editor. The kernel contributes the session's readings and a module contributes its own (ARCH-STRUCTURE-047). TypeScript stem `HeaderReading`. The copy of the header editor also calls it a widget.
 - **CLI grammar**: space-separated `noun verb` subcommands (`flywheel events search`, `flywheel skills list`, `flywheel mcp add`, `flywheel auth login`, `flywheel events maintain`). The directory flag is `--project-root` everywhere. Retires: colon-delimited subcommands, bare `maintain`, `--base-dir`.
 - **modal**: any overlay the TUI stacks (modal stack, open-modal verbs). Retires: dialog.
 - **command menu**: the list a bare `/` opens on any client. Retires: slash menu, slash popup.

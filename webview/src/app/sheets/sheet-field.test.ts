@@ -49,3 +49,24 @@ test("a field that unmounts with an invalid draft reports it without reading its
   assert.deepEqual(mounted.reports, ["Name: Enter a name."])
   assert.deepEqual(mounted.teardownReads, [])
 })
+
+// The input leaves the page with the edit. Focus that fell to the page body
+// would take the sheet's Escape key away.
+test("a field that a key closes gives focus back to its value, and one that the person left does not", async () => {
+  for (const key of ["Enter", "Escape"] as const) {
+    const mounted = mountSheetField()
+    mounted.open()
+    await mounted.ready()
+    mounted.type("New")
+    mounted.press(key)
+    assert.equal(mounted.valueFocused(), true)
+    mounted.dispose()
+  }
+  const left = mountSheetField()
+  left.open()
+  await left.ready()
+  left.type("New")
+  left.leave()
+  assert.equal(left.valueFocused(), false)
+  left.dispose()
+})

@@ -53,6 +53,7 @@ import type { FrontendEvent, FrontendMutation, MutationResult, RuntimeChatDefaul
 import type { StartupReached } from "../../../../protocol/runtime/startup-steps.js"
 import type { ReplacementBlocker, ReplacementBlockerReason, ReplacementState } from "../../executor/replacement-blockers.js"
 import type { SessionHoldGrace } from "./session-holds.js"
+import type { ClientPlaces } from "../../projections/client-places.js"
 import type { SettledControlUiAssetState } from "../web-serving/control-ui-assets.js"
 import type { ProjectControlExecutor, ProjectServiceState, ProjectUpdates } from "./project-control-client.js"
 import type { BuildProof } from "../../../update/build-fallback.js"
@@ -414,6 +415,7 @@ export async function createProjectControlRuntime(options: ProjectControlRuntime
       onFrontendEvent(listener) { bus.addListener(listener); return () => bus.removeListener(listener) },
       // Module services start with the project's deferred work, after the client exists.
       readUnreadChats: (): Promise<RuntimeUnreadChatsSnapshotResult> => client.query({ type: "unreadChatsSnapshot" }),
+      clientPlaces: (): ClientPlaces => client.places,
       onSelectionChanged: (listener) => config.subscribe("moduleSelection", listener),
     }), async (owner) => {
       await Promise.all(writes)

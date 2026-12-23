@@ -21,6 +21,7 @@ Type a command at the start of the prompt, or choose it in the command palette (
 | `/find` | `/search` | `ctrl+f` | Find words in chat transcripts, starting with any words that follow the command |
 | `/font` |  |  | Check or install the recommended terminal font: status, install, dismiss, or reset |
 | `/fork` |  |  | Fork the active conversation into a new chat |
+| `/header` | `/statusline` |  | Choose what the header shows, and in what order |
 | `/help` |  | `ctrl+p` | List every command |
 | `/learn` |  |  | Run the learning review on this session now |
 | `/mcp` |  |  | View MCP server status and reauthenticate |

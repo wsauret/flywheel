@@ -3,7 +3,7 @@ import { createComponent, createRoot, createSignal, type JSX } from "solid-js"
 import type { MutationResult, RuntimeHealth, RuntimeRestartReadiness } from "../../../src/protocol/runtime/app-service-types.js"
 import type { RuntimeConnection } from "../../../src/protocol/client/runtime/connection.js"
 import type { BudgetSummary } from "../../../src/protocol/client/host/host-contract.js"
-import type { UpdateStatus, UpdateStatusView } from "../../../src/protocol/runtime/update-protocol-types.js"
+import type { UpdateStatusView } from "../../../src/protocol/runtime/update-protocol-types.js"
 import { createViewProjection, type ClientViewState, type SessionSummary } from "../client/session/view-state.js"
 import { createRuntimeSession } from "../client/session/session.js"
 import { settle } from "./session-connection-fixture.js"
@@ -15,7 +15,6 @@ import { statusView } from "../../../tests/helpers/runtime-views.js"
 import type { ClientContextValue } from "../app/client-context.js"
 import { ClientContext } from "../app/client-context.js"
 import { fakeClient, fakeClientActions, fakeClientHost, fakeRuntimeSession } from "../app/client-context-fixture.js"
-import type { PlacementLabels, ScreenStack } from "../app/screens/screen-stack.js"
 import { createCommandPanel } from "../app/composer/menus/command-panel.js"
 import { createElement, insert, nodes, textContent } from "./render-ownership-host-fixture.js"
 import { SessionList } from "../app/sessions/session-list.js"
@@ -23,7 +22,6 @@ import { selectNeedsYou } from "../../../src/protocol/client/session/needs-you.j
 import type { WaitingSessionsView } from "../../../src/protocol/session/question-protocol-types.js"
 import type { UnreadChatsView } from "../../../src/protocol/session/unread-protocol-types.js"
 import { StatusSheet } from "../app/sheets/workspace/status-sheet.js"
-import { Toolbar } from "../app/toolbar/toolbar.js"
 
 /** Every module domain with no view landed, as the real monitors read
  *  before their lane opens. */
@@ -120,14 +118,6 @@ function client(current: () => ClientViewState, script: FakeConnectionScript = {
   })
 }
 
-/** The phone's screen stack showing the open chat under `placement`. */
-function chatStack(placement: PlacementLabels | undefined): ScreenStack {
-  return {
-    screen: () => "chat", canForward: () => false, dragX: () => undefined, placement: () => placement,
-    openChat() {}, showSessions() {}, back() {}, forward() {}, bindSwipe: () => () => {},
-  }
-}
-
 function withClass(root: ReturnType<typeof createElement>, className: string) {
   return nodes(root).find((node) => typeof node.properties.class === "string" && node.properties.class.split(" ").includes(className))
 }
@@ -143,104 +133,6 @@ function rowLabelled(root: ReturnType<typeof createElement>, label: string) {
   return nodes(root).find((node) => typeof node.properties.class === "string"
     && node.properties.class.split(" ").includes("sheet-row")
     && nodes(node).some((child) => typeof child.properties.class === "string" && child.properties.class.split(" ").includes("sheet-row-label") && textContent(child) === label))
-}
-
-export function mountToolbarBudget(layout: "wide" | "folded" | "phone" | "narrow" = "wide") {
-  return createRoot((dispose) => {
-    const [current, setCurrent] = createSignal(state())
-    const root = createElement("root")
-    let compactions = 0
-    let answerCompaction = () => {}
-    const owner = fakeClientActions({}, fakeRuntimeSession({ get sessionId() { return current().sessionId }, compact: () => { compactions += 1; return new Promise<void>((resolve) => { answerCompaction = resolve }) } }))
-    const previousDocument = Object.getOwnPropertyDescriptor(globalThis, "document")
-    Object.defineProperty(globalThis, "document", { configurable: true, value: root.ownerDocument })
-    insert(root, createComponent(ClientContext.Provider, {
-      value: { ...client(current), actions: owner, ...(layout === "phone" ? { stack: chatStack({ project: "Phone project", machine: "Phone machine" }) } : {}) },
-      get children() {
-        return createComponent(Toolbar, { wide: layout === "wide", rail: { collapsed: layout === "folded", toggle() {} }, modules: [] })
-      },
-    }))
-    return {
-      dispose() {
-        dispose()
-        if (previousDocument) Object.defineProperty(globalThis, "document", previousDocument)
-        else Reflect.deleteProperty(globalThis, "document")
-      },
-      setReady() { setCurrent(state(READY_BUDGET)) },
-      setBudget(budget: BudgetSummary) { setCurrent(state(budget)) },
-      setBusy(busy: boolean) { setCurrent((value) => ({ ...value, busy })) },
-      /** Lists `count` chats that need the person, which the header counts. */
-      setNeedsYou(count: number) { setCurrent((value) => ({ ...value, needsYou: { rows: [], unread: new Set(), count } })) },
-      needs: () => withClass(root, "toolbar-needs"),
-      setLocation(executionCwd: string | undefined, git: ClientViewState["git"]) { setCurrent((value) => ({ ...value, executionCwd, git })) },
-      location: () => withClass(root, layout === "phone" ? "toolbar-subtitle" : "toolbar-location"),
-      locationText: () => {
-        const location = withClass(root, layout === "phone" ? "toolbar-subtitle" : "toolbar-location")
-        return location === undefined ? undefined : textContent(location)
-      },
-      setSession(sessionId: string, budget: BudgetSummary = LOADING_BUDGET) { setCurrent({ ...state(budget), sessionId }) },
-      setUpdate(status: UpdateStatus) { setCurrent({ ...state(), update: { revision: 1, autoInstall: { persisted: true, forcedOff: false, effective: true }, status } }) },
-      /** The update chip's words, or undefined while the toolbar shows no chip. */
-      updateChipText: () => {
-        const chip = withClass(root, "connection-update")
-        return chip === undefined ? undefined : textContent(chip)
-      },
-      text: () => textContent(root),
-      pill: () => withClass(root, "cost-pill"),
-      generationSpeed: () => withClass(root, "generation-speed"),
-      pillText: () => {
-        const pill = withClass(root, "cost-pill")
-        return pill === undefined ? "" : textContent(pill)
-      },
-      gauge: () => withClass(root, "context-gauge"),
-      contextButton: () => withClass(root, "context-ring"),
-      contextText: () => textContent(withClass(root, "context-ring") ?? root),
-      contextPopover: () => withClass(root, "context-popover"),
-      clickContext() {
-        const button = withClass(root, "context-ring")
-        if (!button || typeof button.properties.onClick !== "function") throw new Error("Toolbar has no context control")
-        button.properties.onClick()
-      },
-      compactContext() {
-        const button = nodes(root).find((node) => node.tag === "button" && textContent(node) === "Compact now")
-        if (!button || typeof button.properties.onClick !== "function") throw new Error("Context popover has no compaction action")
-        button.properties.onClick()
-      },
-      compactions: () => compactions,
-      async answerCompaction() {
-        answerCompaction()
-        for (let turn = 0; turn < 12; turn += 1) await Promise.resolve()
-      },
-      stableControl: () => withClass(root, "toolbar-rail"),
-    }
-  })
-}
-
-/** Mounts the toolbar over the real actions layer, wide or as the phone's
- *  chat screen, whose session holds every Close, Delete, and Rename until
- *  `release`. The panel starts them, so no session row is on screen. */
-export function mountToolbarActing(layout: "wide" | "phone") {
-  return createRoot((dispose) => {
-    const held: (() => void)[] = []
-    const hold = () => new Promise<void>((resolve) => { held.push(resolve) })
-    const owner = fakeClientActions({}, fakeRuntimeSession({ sessionId: "session-a", close: hold, remove: hold, rename: hold }))
-    const value: ClientContextValue = { ...client(() => state()), actions: owner, ...(layout === "phone" ? { stack: chatStack(undefined) } : {}) }
-    const root = createElement("root")
-    insert(root, createComponent(ClientContext.Provider, {
-      value,
-      get children() { return createComponent(Toolbar, { wide: layout === "wide", modules: [] }) },
-    }))
-    return {
-      actions: owner,
-      dispose,
-      release: async () => {
-        for (const resolve of held.splice(0)) resolve()
-        for (let index = 0; index < 12; index += 1) await Promise.resolve()
-      },
-      /** Whether the open chat's title reads working. */
-      titleBusy: () => withClass(root, "toolbar-title")?.properties["aria-busy"] === true,
-    }
-  })
 }
 
 /** Mounts a sheet in the shared client context with controllable queries and session selection. `lanes` replaces the

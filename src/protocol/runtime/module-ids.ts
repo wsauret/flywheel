@@ -34,6 +34,7 @@ export const MODULE_IDS = [
   "discovery",
   "experiments",
   "file-tools",
+  "github-status",
   "image-generation",
   "learning",
   "mcp",

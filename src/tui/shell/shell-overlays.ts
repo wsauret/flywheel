@@ -22,6 +22,7 @@ import { useAutomaticAuth } from "../hooks/overlays/questions/automatic-dialogs.
 import { createAttachFilesCommand } from "../hooks/composer/create-attach-files-command.js"
 import { createModalModals } from "../hooks/overlays/create-modals.js"
 import { createModuleSlots } from "../hooks/overlays/create-module-slots.js"
+import type { HeaderDisplay } from "../hooks/state/create-header-display.js"
 import type { SettingsOperations } from "../hooks/state/create-settings-store.js"
 import { createLateBinding } from "../hooks/wiring/late-binding.js"
 import { useShellState } from "../hooks/state/shell-state.js"
@@ -43,6 +44,7 @@ interface ShellOverlaysDeps {
   readonly settingsOperations: SettingsOperations
   readonly composer: Pick<ShellComposerCore, "sessionControls" | "attachSlot" | "commandCatalog" | "agentCatalog">
   readonly places: ShellPlaces
+  readonly header: HeaderDisplay
   readonly navigateToProcess: (toolUseId: string) => void
   /** Opens the find bar over the transcript, with the command's argument as the pattern. */
   readonly openFind: (pattern?: string) => void
@@ -89,7 +91,7 @@ export function createShellOverlays(deps: ShellOverlaysDeps) {
     directories: deps.directories, launcher: deps.launcher, clipboard: deps.clipboard, modal, signals, services, appService: deps.appService,
     tabs: places.tabs, activeSessionCount: places.activeSessionCount, appVersion: deps.appVersion, currentThemeName: () => theme.themeName, startChat: places.startChat, switchForeground: places.switchForeground,
     activateSession: places.activateSession, activateSessionById: deps.openSession, closeSessionTab: places.closeSessionTab, closeChat: places.closeChat,
-    settings: services.settings, runtimeConfig: deps.runtimeConfig, settingsOperations: deps.settingsOperations,
+    settings: services.settings, header: deps.header, runtimeConfig: deps.runtimeConfig, settingsOperations: deps.settingsOperations,
     signInPage: signInPage(deps.attach),
     onPaletteActivate: (text) => { void deps.dispatchCommand(text) },
     commands: () => transcriptInView.agentInView() ? composer.agentCatalog() : composer.commandCatalog(),

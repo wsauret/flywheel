@@ -58,7 +58,7 @@ export function openerViewerProps(overrides: Partial<ReturnType<Parameters<typeo
     createSurface: () => viewerSurface("subagent"),
     appService: { dispatch: async () => { throw new Error("unexpected dispatch") }, query: async () => { throw new Error("unexpected query") } },
     submissions: createChatSubmissions({ lanes: { onLane: () => () => {} }, dispatch: async () => { throw new Error("unexpected send") } }),
-    compactionThreshold: () => undefined,
+    readingsOf: () => [],
     ...overrides,
   }
 }

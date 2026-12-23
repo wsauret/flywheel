@@ -1282,6 +1282,15 @@
         "keybinding": null
       },
       {
+        "id": "header",
+        "title": "Header",
+        "description": "Choose what the header shows, and in what order",
+        "aliases": [
+          "statusline"
+        ],
+        "keybinding": null
+      },
+      {
         "id": "fork",
         "title": "Fork conversation",
         "description": "Fork the active conversation into a new chat",
@@ -1509,6 +1518,15 @@
         "keybinding": null
       },
       {
+        "id": "header",
+        "title": "Header",
+        "description": "Choose what the header shows, and in what order",
+        "aliases": [
+          "statusline"
+        ],
+        "keybinding": null
+      },
+      {
         "id": "fork",
         "title": "Fork conversation",
         "description": "Fork the active conversation into a new chat",
@@ -1594,6 +1612,7 @@
       "discovery",
       "experiments",
       "file-tools",
+      "github-status",
       "image-generation",
       "learning",
       "mcp",

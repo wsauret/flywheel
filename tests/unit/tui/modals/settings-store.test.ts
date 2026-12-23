@@ -43,6 +43,26 @@ describe("createSettingsStore", () => {
     })
   })
 
+  it("applies quick header edits in order, each to the readings the earlier one left, and writes nothing for no change", async () => {
+    clearMocks()
+    await createRoot(async (dispose) => {
+      const { settings, configDispatch, publishConfig } = createModal()
+      publishConfig({ revision: 2, values: configValues({ header: ["context", "newer", "time"] }), status: { kind: "valid" }, warnings: [], diagnostics: [] })
+      await Promise.all([
+        settings.changeHeader({ kind: "add", id: "branch" }),
+        settings.changeHeader({ kind: "move", id: "branch", before: "context" }),
+        settings.changeHeader({ kind: "remove", id: "time" }),
+        settings.changeHeader({ kind: "remove", id: "time" }),
+        settings.updateHeaderTabs(0),
+        settings.updateHeaderTabs(0),
+      ])
+      expect(settings.header()).toEqual({ choice: ["branch", "context", "newer"], tabs: 0 })
+      expect(configDispatch).toHaveBeenCalledTimes(4)
+      expect(configDispatch).toHaveBeenLastCalledWith({ type: "config.mutate", setting: { id: "headerTabs", expected: { kind: "value", value: 1 }, desired: 0 } })
+      dispose()
+    })
+  })
+
   it("waits for matching publication before allowing a following mutation", async () => {
     clearMocks()
     await createRoot(async (dispose) => {
