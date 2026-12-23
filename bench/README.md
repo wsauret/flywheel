@@ -112,16 +112,21 @@ The coding and guidance workers report trial stages and tool activity from the m
 
 ### Coding diagnostic panel
 
-The `flywheel-coding` suite uses seven pinned DeepSWE 1.1 tasks that Flywheel still fails often enough to improve on:
+The `flywheel-coding` suite has twelve pinned DeepSWE 1.1 tasks. Seven were ported first because archived Flywheel versions often failed them. Five are candidates (marked below) until a live screen shows how often current Flywheel fails them:
 
 | Case | Language | Extra behavior that the supplementary check covers |
 |---|---|---|
+| `anko-default-function-arguments` (candidate) | Go | explicit nil, fresh evaluation per call, declaration rules, plain REPL |
 | `dasel-html-document-format` | Go | nested lists and tables, entities, orphan content, command line use |
+| `kea-atomic-signal-selectors` (candidate) | JavaScript | array search and map membership after a change, health API after a remount |
 | `kombu-virtual-queue-dead-lettering` | Python | absolute expiry, dead-letter routing, cycles, redeclared queues |
+| `koota-deferred-mutation-buffer` (candidate) | TypeScript | every flush trigger, reads equal to the flushed state, one event per pair |
 | `koota-entity-snapshot-rollback` | TypeScript | exact IDs after a rollback, deep copies |
 | `koota-pair-relation-tracking` | TypeScript | observation windows, combined constraints |
+| `koota-query-predicates` (candidate) | TypeScript | deferral during iteration, truthiness transitions, combined trackers |
 | `pebble-durability-wait-apis` | Go | every key of a batch, error precedence, sync time |
 | `scc-bounded-memory-spilling` | Go | measured live memory, sort order, spill directory exclusion |
+| `termenv-preserve-ansi-resets` (candidate) | Go | rendered style after a reset, zero-width sequences, plain output under Ascii |
 | `textual-kitty-key-phases` | Python | shifted text, aliases, legacy key names |
 
 Each trial starts the selected Flywheel revision on a fresh task checkout. It grades only `git diff --binary BASE HEAD` on a second fresh checkout. Staged or uncommitted work does not count.
@@ -129,9 +134,9 @@ Each trial starts the selected Flywheel revision on a fresh task checkout. It gr
 Two graders decide a strict pass, and both must accept the patch. The original verifier runs first, unchanged. Then the supplementary check runs in the same container, on the same tree and build caches. The check tests only behavior that the instruction states. The files are in [`evals/coding_checks`](evals/coding_checks/), and the [catalog](evals/coding_cases.json) pins their hashes, the command, and the timeout. The catalog also holds two lists of original tests for each case:
 
 - `flaky_tests`: when every failed test is in this list, the original verifier runs once more. The second verdict decides, and `verifier/first-run/` keeps the first one. `verifier_reruns` counts it.
-- `disputed_tests`: these tests assert something that the instruction does not state. They do not affect the strict pass. `original_reward` still shows the raw verdict, and `disputed_failures` counts them.
+- `disputed_tests`: these tests assert something that the instruction does not state, or cannot give a reliable result in the worker. They do not affect the strict pass. `original_reward` still shows the raw verdict, and `disputed_failures` counts them.
 
-Start with this no-spend A/A plan. The standard panel has three attempts per case and arm, for 42 slots. The schedule alternates the first arm across cases and repeats. Use `--concurrency 1` when you want that order to govern serial dispatch.
+Start with this no-spend A/A plan. The standard panel has three attempts per case and arm, for 72 slots. The schedule alternates the first arm across cases and repeats. Use `--concurrency 1` when you want that order to govern serial dispatch.
 
 ```bash
 baseline=$(git rev-parse HEAD)
@@ -156,7 +161,7 @@ Add `--print-tag` to validate the files and compute the tag without Docker. Use 
 
 Configure [automatic model access](#automatic-model-access) once. For example, to use a subscription key, set `--set provider=opencode_go` and select a model and effort that account serves. Add `--execute` only to start the live run.
 
-For local Docker, omit `--cloud` and set `CODING_TASK_DIR` to the task input root. Each admitted subject gets a fresh access-only snapshot. Local execution verifies in a second container with `--network none`. Fargate verifies in the same worker after the subject settles. Its verifier runs as a separate user and blocks non-Unix socket creation, including TCP loopback. No original verifier or check requires TCP loopback. Hidden tests and checks are not available to the subject. The check becomes readable to the verifier user only after the original verifier has settled. The original binary reward, aggregate counts, ids of failed tests, results of named check assertions, supported integrity flags, and process status leave the verifier. Test output and messages do not. The submitted code and the original verifier share a verifier user during grading, so the reports do not establish adversarial tamper resistance.
+For local Docker, omit `--cloud` and set `CODING_TASK_DIR` to the task input root. Each admitted subject gets a fresh access-only snapshot. Local execution verifies in a second container with `--network none`. Fargate verifies in the same worker after the subject settles. Its verifier runs as a separate user and blocks non-Unix socket creation, including TCP loopback. No check requires TCP loopback. One original test does, `Example_vmHttp` of the Anko case, and it is in `disputed_tests`. Hidden tests and checks are not available to the subject. The check becomes readable to the verifier user only after the original verifier has settled. The original binary reward, aggregate counts, ids of failed tests, results of named check assertions, supported integrity flags, and process status leave the verifier. Test output and messages do not. The submitted code and the original verifier share a verifier user during grading, so the reports do not establish adversarial tamper resistance.
 
 ```bash
 bun run evals resume bench/evals/results/coding --concurrency 1
@@ -164,7 +169,7 @@ bun run evals grade bench/evals/results/coding
 bun run evals compare bench/evals/results/coding --json
 ```
 
-Add `--execute` to `resume` to run only the missing or unmeasured slots. Keep `--concurrency 1` to preserve serial dispatch because resume recalculates concurrency. A native agent timeout is a scored failure even when the original verifier reward is unavailable. Patch collection has a separate 300-second deadline. Provider refusals and missed collection, verifier, or check results for completed subjects are gaps. A check scores a trial only from a complete report that states a verdict. Any other result is a gap, also when the original verifier rejects the patch: the slot keeps its patch, original verdict, and cost, has no score, and runs again on `resume`. A patch that does not compile with a Go check fails that check, and the report names the assertion `builds`. `compare` withholds a verdict for missing, duplicate, mismatched, or ungraded slots.
+Add `--execute` to `resume` to run only the missing or unmeasured slots. Keep `--concurrency 1` to preserve serial dispatch because resume recalculates concurrency. A native agent timeout is a scored failure even when the original verifier reward is unavailable. Patch collection has a separate 300-second deadline. Provider refusals and missed collection, verifier, or check results for completed subjects are gaps. A check scores a trial only from a complete report that states a verdict. Any other result is a gap, also when the original verifier rejects the patch: the slot keeps its patch, original verdict, and cost, has no score, and runs again on `resume`. A patch that does not compile with a Go check, or whose sources do not load in the check of `kea-atomic-signal-selectors`, `koota-deferred-mutation-buffer`, or `koota-query-predicates`, fails that check, and the report names the assertion `builds`. `compare` withholds a verdict for missing, duplicate, mismatched, or ungraded slots.
 
 Read strict pass rate separately from feature, preservation, supplementary, patch application, and integrity results. In the agent report, `failures` in each trial of a case file lists the failed original tests and the failed check assertions. `compare --json` shows results per case and arm, including missing values. The report averages repeats per case before weighting cases equally. Its verdict describes observed movement in this panel, not a demonstrated improvement or regression. Use A/A to measure noise. Confirm changes on fresh tasks before drawing broader conclusions.
 

@@ -24,12 +24,17 @@ from paired_evals.planning import build_plan, create_run, load_suite
 SUITE = Path(__file__).parents[1] / "suites" / "coding.py"
 CATALOG = json.loads((SUITE.parents[1] / "coding_cases.json").read_bytes())
 CASES = {
+    "anko-default-function-arguments",
     "dasel-html-document-format",
+    "kea-atomic-signal-selectors",
     "kombu-virtual-queue-dead-lettering",
+    "koota-deferred-mutation-buffer",
     "koota-entity-snapshot-rollback",
     "koota-pair-relation-tracking",
+    "koota-query-predicates",
     "pebble-durability-wait-apis",
     "scc-bounded-memory-spilling",
+    "termenv-preserve-ansi-resets",
     "textual-kitty-key-phases",
 }
 KOMBU = "kombu-virtual-queue-dead-lettering"
@@ -345,7 +350,19 @@ GO_LOG = (
             _writes("check.json", '{"cli_reads_html": "ok", "nested_dl": {"got": 1, "want": 2}, "disputed_li": {"got": 1}}', 1),
             {"cli_reads_html": True, "nested_dl": False},
         ),
-        ("pebble-durability-wait-apis", _writes("check.log", GO_LOG, 1), {"TestA": True, "TestB": False, "TestB/listener=true": False}),
+        *(
+            (slug, _writes("check.log", GO_LOG, 1), {"TestA": True, "TestB": False, "TestB/listener=true": False})
+            for slug in ("pebble-durability-wait-apis", "termenv-preserve-ansi-resets")
+        ),
+        (
+            "anko-default-function-arguments",
+            _writes("check.json", '{"basic": "ok", "explicit_nil_kept": "got 1 want <nil>", "disputed_spread": "got 1"}', 0),
+            {"basic": True, "explicit_nil_kept": False},
+        ),
+        *(
+            (slug, _writes("check.json", '{"result": "fail", "cases": {"a": "ok", "b": "Error: x", "disputed c": "Error: y"}}', 0), {"a": True, "b": False})
+            for slug in ("kea-atomic-signal-selectors", "koota-deferred-mutation-buffer", "koota-query-predicates")
+        ),
     ],
 )  # fmt: skip
 def test_check_failure_names_its_assertions_and_fails_the_trial(
@@ -383,7 +400,12 @@ DISK_FULL = "# example/pkg\n/usr/lib/go/pkg/tool/link: writing output: write /tm
     [
         *(
             pytest.param(slug, diagnostic, passed, id=f"{slug}-{name}")
-            for slug in ("dasel-html-document-format", "pebble-durability-wait-apis")
+            for slug in (
+                "anko-default-function-arguments",
+                "dasel-html-document-format",
+                "pebble-durability-wait-apis",
+                "termenv-preserve-ansi-resets",
+            )
             for name, diagnostic, passed in (
                 ("compile-error", COMPILE_ERROR, False),
                 ("missing-package", MISSING_PACKAGE, False),

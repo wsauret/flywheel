@@ -350,6 +350,51 @@ def test_disputed_tests_excuse_only_the_count_that_they_explain(tmp_path: Path) 
 
 
 @pytest.mark.parametrize(
+    ("before", "after", "counts"),
+    [
+        (["http"], ["http", "repl"], None),
+        (["http", "repl"], ["http", "keep.test"], (0, 1)),
+    ],
+    ids=["no-false-veto", "no-hidden-loss"],
+)
+def test_disputed_tests_neither_raise_nor_hide_a_critical_loss(
+    tmp_path: Path, before: list[str], after: list[str], counts: tuple[int, int] | None
+) -> None:
+    """Only undisputed preservation failures decide the promotion veto. The patch metrics keep the raw count."""
+    anko = "anko-default-function-arguments"
+    names = {"http": "github.com/mattn/anko/vm.Example_vmHttp", "repl": "github.com/mattn/anko.TestRunInteractive"}
+    baseline, candidate = f"{anko}:baseline:1", f"{anko}:candidate:1"
+    failed = {baseline: before, candidate: after}
+    run = tmp_path / "disputed"
+    comparison, rows, grade = panel(
+        run,
+        [anko, "other"],
+        direction="add",
+        outcomes={
+            key: {"passed": float("keep.test" not in tests), "preservation_failures": len(tests)}
+            for key, tests in failed.items()
+        },
+        failed_tests={
+            key: {"f2p": [], "p2p": [names.get(test, test) for test in tests]} for key, tests in failed.items()
+        },
+    )
+    index = generate(run, comparison, rows, grade)
+    assessment = index["assessment"]
+    assert [(event["baseline"], event["candidate"]) for event in assessment["critical_observations"]] == (
+        [counts] if counts else []
+    )
+    assert assessment["critical_losses"] == (
+        [{"metric": "preservation_failures", "trial": candidate}] if counts else []
+    )
+    assert assessment["critical_promotion_veto"] is bool(counts)
+    assert assessment["status"] == ("critical_loss" if counts else "observed_only")
+    detail = json.loads((run / "report/cases" / f"{anko}.json").read_text())
+    trial = next(trial for trial in detail["trials"] if trial["key"] == candidate)
+    assert trial["metrics"]["patch"]["preservation_failures"] == 2
+    assert trial["causes"] == (["preservation_failures"] if counts else [])
+
+
+@pytest.mark.parametrize(
     ("count", "expected_reason"),
     [(8, None), (3, "upper_bound_exceeds_tolerance")],
 )

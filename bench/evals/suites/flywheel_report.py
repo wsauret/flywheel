@@ -5,7 +5,7 @@ import json
 import re
 from ast import literal_eval
 from collections import Counter, defaultdict
-from collections.abc import Mapping, Set
+from collections.abc import Mapping
 from math import isfinite, log, log1p
 from pathlib import Path
 from runpy import run_path
@@ -350,19 +350,20 @@ def _failed_attempts(root: Path, plan: Plan, key: str, row: TrialRow | None) -> 
     return attempts
 
 
-def _disputed_only(case: str, tests: object) -> set[str]:
-    """Name the failure counts that hold only disputed tests, which never decide the strict pass."""
+def _undisputed_failures(case: str, values: Mapping[str, float | None], tests: object) -> dict[str, float | None]:
+    """Return the failure counts without the disputed tests, which never decide the strict pass."""
     pins = _json(Path(__file__).resolve().parents[1] / "coding_cases.json")
     disputed = _list(_object(pins.get(case)).get("disputed_tests"))
     # A count without failed ids, such as after a patch that does not apply, is not explained by a disputed test.
     return {
-        name
+        name: None
+        if (count := values.get(name)) is None
+        else count - sum(test in disputed for test in _list(_object(tests).get(bucket)))
         for name, bucket in (("feature_failures", "f2p"), ("preservation_failures", "p2p"))
-        if (failed := _list(_object(tests).get(bucket))) and all(test in disputed for test in failed)
     }
 
 
-def _misses(values: Mapping[str, float | None], coding: bool, excused: Set[str]) -> list[str]:
+def _misses(values: Mapping[str, float | None], coding: bool) -> list[str]:
     if coding:
         causes = ["supplementary_failures"] if values.get("supplementary_passed") == 0 else []
         return causes + [
@@ -374,7 +375,7 @@ def _misses(values: Mapping[str, float | None], coding: bool, excused: Set[str])
                 "timed_out",
                 "confirmed_solution_lookup",
             )
-            if (values.get(name) or 0) > 0 and name not in excused
+            if (values.get(name) or 0) > 0
         ]
     return sorted(
         name
@@ -471,8 +472,8 @@ def _trial(
     values = portable_metrics | values
     guidance_checks = _guidance_evidence(record["observation"], values) if record and not coding else {}
     failures = _failures(root, record) if coding and record else {}
-    excused = _disputed_only(key.split(":")[0], failures["original_tests"]) if failures else set()
-    causes = _misses(values, coding, excused)
+    undisputed = _undisputed_failures(key.split(":")[0], values, failures["original_tests"]) if failures else {}
+    causes = _misses(values | undisputed, coding)
     if record and "unsettled" in record:
         causes.insert(0, record["unsettled"])
     if status != "passed" and not causes:
@@ -511,7 +512,7 @@ def _trial(
             for scope in sorted({_scope(name, coding) for name in values})
         },
         **({"guidance_checks": guidance_checks} if not coding else {}),
-        **({"failures": failures} if failures else {}),
+        **({"failures": failures, "undisputed_failures": undisputed} if failures else {}),
         "measured_accounting": {name: record[name] if record else None for name in MEASURES},
         "admission": record.get("admission") if record else None,
         "remote_attempt": record.get("remote_attempt") if record else None,
@@ -793,7 +794,10 @@ def _critical(
             key = trial_key(case_id, "candidate", repeat)
             for metric in sorted(metrics):
                 scope = _scope(metric, coding)
-                a, b = (trial["metrics"].get(scope, {}).get(metric) for trial in (before, after))
+                a, b = (
+                    (trial["metrics"].get(scope, {}) | trial.get("undisputed_failures", {})).get(metric)
+                    for trial in (before, after)
+                )
                 states = [
                     trial.get("guidance_checks", {}).get(metric, {}).get("status", "unknown")
                     if value is None

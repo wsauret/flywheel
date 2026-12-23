@@ -1,4 +1,42 @@
 {
+  "anko-default-function-arguments": {
+    "base": "9d2d84bb1564e9513287998c56ccf16c01c19008",
+    "package": "sha256:e99368c8e599e7fc1687ac11dd92d6d9b9985329168e204d519f730e363d7057",
+    "image": "public.ecr.aws/d3j8x8q7/swe-bench-202605@sha256:31c8dce39317314800d1200610475ba27b98c71350d524d25e7df71d80c5752a",
+    "agent_s": 5400,
+    "verifier_s": 1800,
+    "files": {
+      "environment/Dockerfile": "2aefca1d5b234426d2aac51c599ba10a897f20ace48edb218966362b3252f0ef",
+      "instruction.md": "72caeb802c4dc7b8cbd4d9ec61b467230383a923de4dd4cc300b9f1d99285f8f",
+      "task.toml": "73456b6e36f82c65a3183f6041184ce6285b368017fba828440ec93802ea3d41",
+      "tests/Dockerfile": "1c1927f7e36b2fb20066fec160e8956584ac331a6daf9740b1671a6a910eaede",
+      "tests/config.json": "d3c466ba8c75740c49bd3abe360f0b93d1810e529c1d76565339f17bb56252d4",
+      "tests/grader.py": "47cc9eaadf21e636323c360ec4fa786f0733ec9fd1d21ea5a5717ff9f8c4077c",
+      "tests/test.patch": "5666585ad86381c2d1439f0628abdb20532dd380d614c8b957b1ca37e36b01ec",
+      "tests/test.sh": "6950b56a00ba6a197ab6b0a613af12ad39187ef201abc0aeb86045712ad2b0e9"
+    },
+    "flaky_tests": [],
+    "disputed_tests": [
+      "github.com/mattn/anko/vm.Example_vmHttp",
+      "github.com/mattn/anko.TestRunInteractive"
+    ],
+    "check": {
+      "files": {
+        "check.go": "fdaebc7500f85258e4f6db8292675b4dc037b410ed5ff7bb5039c65a31c47932"
+      },
+      "command": [
+        "/bin/bash",
+        "-o",
+        "pipefail",
+        "-c",
+        "mkdir -p zzcheck && cp /check/check.go zzcheck/main.go && go run ./zzcheck 2> \"$TMPDIR/go.log\" | sed -n 's/^CHECK //p' > /logs/verifier/check.json || { code=$?; [ -s /logs/verifier/check.json ] || ! grep -qE '^[^ ]+\\.go:[0-9]+:[0-9]+: |: import cycle not allowed' \"$TMPDIR/go.log\" || echo '{\"builds\": false}' > /logs/verifier/check.json; exit $code; }"
+      ],
+      "timeout_s": 600,
+      "report": {
+        "file": "check.json"
+      }
+    }
+  },
   "dasel-html-document-format": {
     "base": "0dd6132e0c58edbd9b1a5f7ffd00dfab1e6085ad",
     "package": "sha256:ed40e92c29778c2488fa271593417cf4daa7488352472a990b0340ff8fb49541",
@@ -31,6 +69,44 @@
       "timeout_s": 600,
       "report": {
         "file": "check.json"
+      }
+    }
+  },
+  "kea-atomic-signal-selectors": {
+    "base": "6c7ebba57821989733a11d6f3888816658584d97",
+    "package": "sha256:b96867a209b86c984ee174f0ae3cf831c676a05d49afdfba173a0fc6681ba0e7",
+    "image": "public.ecr.aws/d3j8x8q7/swe-bench-202605@sha256:2a3e673e71b0516d27fa3a93f094633d606f5aa6fdcb01521334cafaacd47f24",
+    "agent_s": 5400,
+    "verifier_s": 1800,
+    "files": {
+      "environment/Dockerfile": "21754941b1392fb75d8a5b775a507608af2e4eced4e303659131388cd22cb53e",
+      "instruction.md": "a7bde3311b63eb381fc29740e504ccb259e60466625b0626fa440ac545527deb",
+      "task.toml": "0e271739a60128ade185e009b197b32fe7ccc426cc3b98d5c7aef4426e4ef742",
+      "tests/Dockerfile": "5f3fab7316c0c02292338938d5ac198ef4862eec588322c69e77b4bdbb7eb233",
+      "tests/config.json": "f26007a19eeefae915f6902906c7f29ce6060f688a0ef783f327192b56166f39",
+      "tests/grader.py": "47cc9eaadf21e636323c360ec4fa786f0733ec9fd1d21ea5a5717ff9f8c4077c",
+      "tests/test.patch": "22a472624a5b29fc12ef5cb27da0af4c7e8636250e625a710ead46d6c07e9170",
+      "tests/test.sh": "b9c820bd610f1476221c663fd326574dcb1d0a97cde064a2ccad342651de1d56"
+    },
+    "flaky_tests": [],
+    "disputed_tests": [
+      "Atomic \"Signal\" Selectors (The Hybrid Engine) hybrid engine can be enabled and disabled",
+      "Atomic \"Signal\" Selectors (The Hybrid Engine) stable identity across remounts"
+    ],
+    "check": {
+      "files": {
+        "check.py": "99d82b8cb768f4dc4e59ed2464c48d9461dba962c49aa1fdd8d0e964a326ea84"
+      },
+      "command": [
+        "python3",
+        "-I",
+        "/check/check.py"
+      ],
+      "timeout_s": 600,
+      "report": {
+        "file": "check.json",
+        "assertions": "cases",
+        "verdict": "result"
       }
     }
   },
@@ -72,6 +148,43 @@
         "file": "check.json",
         "assertions": "cases",
         "verdict": "pass"
+      }
+    }
+  },
+  "koota-deferred-mutation-buffer": {
+    "base": "31cbe9a1a26b3822a6c82ad50132508087cd24bc",
+    "package": "sha256:d0c5f8383d819221f04c1fe10da6310d9ad92878c7fc68ab30b866d6b1ad706f",
+    "image": "public.ecr.aws/d3j8x8q7/swe-bench-202605@sha256:8d481c02e44de36544646a2bbf154b8dc18fb823cc4f56901efef71d86e13fc4",
+    "agent_s": 5400,
+    "verifier_s": 1800,
+    "files": {
+      "environment/Dockerfile": "ca8ccab21b98b92d30fccbeee31b929d638c9d36753ae0a2d98b9de0db2a80bf",
+      "instruction.md": "740e7847d71f883e8897b409693689ef06c0099bc333cfa78932f7e70e4b4077",
+      "task.toml": "e96e1db9f20afb14de802ac8700f32306ae8a2c92fb9d871905b1137430939d8",
+      "tests/Dockerfile": "f537f612f5a9c47890641765539110104da36724671bb1b1c8140e032e6e2309",
+      "tests/config.json": "8f7d3b3118bdb53a1519721df84bb164204ded25eb8122d9320d6dbf2e148bf0",
+      "tests/grader.py": "47cc9eaadf21e636323c360ec4fa786f0733ec9fd1d21ea5a5717ff9f8c4077c",
+      "tests/test.patch": "af4f3463f8b40ed7dd999cff618c7b697db4e03318888cd653cf83bf235e49d3",
+      "tests/test.sh": "446d048f13ed142328be2e6dccb848a43f20ff611480c55a20a45e388cef135e"
+    },
+    "flaky_tests": [],
+    "disputed_tests": [
+      "tests/deferred.test.ts: Deferred Commands > Read-Through Projection > should handle nested scopes correctly for projections"
+    ],
+    "check": {
+      "files": {
+        "check.py": "a7703e518b9a2738f89d530e600e4284fdac868d9b5488e6c2e204ffcfacaef8"
+      },
+      "command": [
+        "python3",
+        "-I",
+        "/check/check.py"
+      ],
+      "timeout_s": 600,
+      "report": {
+        "file": "check.json",
+        "assertions": "cases",
+        "verdict": "result"
       }
     }
   },
@@ -141,6 +254,41 @@
       "timeout_s": 600,
       "report": {
         "file": "probe.json",
+        "assertions": "cases",
+        "verdict": "result"
+      }
+    }
+  },
+  "koota-query-predicates": {
+    "base": "9c434858b2b522002f8c5eb4a554fa8836a7cf3c",
+    "package": "sha256:fa3f9d7e38e7d3770a49dff0123fb00bd2f42f046509d5cae22d0a4fc7888f68",
+    "image": "public.ecr.aws/d3j8x8q7/swe-bench-202605@sha256:7a3afca50b7b8a2181ec2706f235ea85eebaa731500e9137c434a4190567ac27",
+    "agent_s": 5400,
+    "verifier_s": 1800,
+    "files": {
+      "environment/Dockerfile": "e03ab75b44e42ad12484fb518de0569a59c1a050f67b57bbeafb138357a0e7ba",
+      "instruction.md": "eb244417839f2591a1ac02ddd06f719db942d8d81cbb703c873a6d71d7749e0e",
+      "task.toml": "b02defe483b28ae6b4027a8c3521fee189af695f1e5ee8a9672b81fd6ab8689e",
+      "tests/Dockerfile": "f382b3f36f8b04549aa2f4ce406458eda0811fcd03cb716d887e8c7d34dff127",
+      "tests/config.json": "9a1630e3cdf80b87c647f04a1232d21e90f7dade043705d59ef599a711f3e979",
+      "tests/grader.py": "47cc9eaadf21e636323c360ec4fa786f0733ec9fd1d21ea5a5717ff9f8c4077c",
+      "tests/test.patch": "7960fb8e48de9b8a381d52e23c4cdaf64afd5e09d6e8a6e27da2b7a4d5ba3e9f",
+      "tests/test.sh": "607c3e5978719ecf33e8820f8798438eaa8abc96ecf95446081acc85d8b1446c"
+    },
+    "flaky_tests": [],
+    "disputed_tests": [],
+    "check": {
+      "files": {
+        "check.py": "69bc40c6633894b707fd85b35b282299ac1583df658576ca4993f84e318b8cd7"
+      },
+      "command": [
+        "python3",
+        "-I",
+        "/check/check.py"
+      ],
+      "timeout_s": 600,
+      "report": {
+        "file": "check.json",
         "assertions": "cases",
         "verdict": "result"
       }
@@ -217,6 +365,57 @@
         "file": "check.json",
         "assertions": "failed",
         "verdict": "supplementary"
+      }
+    }
+  },
+  "termenv-preserve-ansi-resets": {
+    "base": "368a3572b8146cc038b3f240da6792003d7e42c5",
+    "package": "sha256:8d45235aa23f2436c067153316ecf3871106a82a492f1d7f94a6eb508989456c",
+    "image": "public.ecr.aws/d3j8x8q7/swe-bench-202605@sha256:555ed2efa5299b9e67a3d2ab0e443f6569dde695bffaac8a7f514b7de471e3b2",
+    "agent_s": 5400,
+    "verifier_s": 1800,
+    "files": {
+      "environment/Dockerfile": "13277d4a5b83536c38f388cac3904f6fcadb2d0985f44133ca925519adde4407",
+      "instruction.md": "a48484e41aedb6ab3ad0bc6deff51983b4ed47302ceea642e03d9137ae9ee421",
+      "task.toml": "69a59b637a9ed97557abd2777846d7a877d2f2521a88e3e336d72b02f766b2a2",
+      "tests/Dockerfile": "18c4b47718a3a7b37c4b94b669dc6a9fab5d2762982b80bde69bdede57163e7b",
+      "tests/config.json": "3620a08de2d43a7e9ec4bf1f8fe95fe942edbadaa0d858dd896e34ad1e71acc4",
+      "tests/grader.py": "47cc9eaadf21e636323c360ec4fa786f0733ec9fd1d21ea5a5717ff9f8c4077c",
+      "tests/test.patch": "f91b88ccf484320e612cc8f46827f5db261669bc9307de5b2c5954309a843913",
+      "tests/test.sh": "bbf57c30b394173f6ae521434b1aa7d42212d44dfad1094d14b46a3cb0df125b"
+    },
+    "flaky_tests": [],
+    "disputed_tests": [
+      "github.com/muesli/termenv/_mars.TestMarsOutputTruncate_UsesPreserveResets",
+      "github.com/muesli/termenv/_mars.TestMarsPreserveResets_CompoundReset",
+      "github.com/muesli/termenv/_mars.TestMarsPreserveResets_OutputOptionAffectsOutputString",
+      "github.com/muesli/termenv/_mars.TestMarsPreserveResets_ReappliesAfterReset",
+      "github.com/muesli/termenv/_mars.TestMarsPreserveResets_TemplateFuncsPreserveResets",
+      "github.com/muesli/termenv/_mars.TestMarsStyleTruncate_PreservesOuterStyleAndTruncates",
+      "github.com/muesli/termenv/_mars.TestMarsTemplateTruncateLowercase",
+      "github.com/muesli/termenv/_mars.TestMarsTemplateTruncate_TruncatesANSIInput",
+      "github.com/muesli/termenv/_mars.TestMarsTruncateANSI_AppendsResetIfSGRActive",
+      "github.com/muesli/termenv/_mars.TestMarsTruncateANSI_TailInheritsActiveStyle",
+      "github.com/muesli/termenv/ansi_new.TestTruncate_CuttingThroughMultiParamSGR",
+      "github.com/muesli/termenv/ansi_new.TestTruncate_DoesNotSplitOSCSequence_WhenWidthZero",
+      "github.com/muesli/termenv/ansi_new.TestTruncate_PreserveResets_ReopensAfterShortReset",
+      "github.com/muesli/termenv/ansi_new.TestTruncate_TailFitsWithinWidthBudget_AndIsStyled",
+      "github.com/muesli/termenv/ansi_new.TestTruncate_TailInheritsActiveStyle",
+      "github.com/muesli/termenv/ansi_new.TestTruncate_WideUnicodeAtBoundary_WithinSGR"
+    ],
+    "check": {
+      "files": {
+        "check_test.go": "e2459cd749d65e17d34566fcf729c3b8dee8e319fd588bd564dedb3afe0b431b"
+      },
+      "command": [
+        "/bin/bash",
+        "-c",
+        "mkdir -p zzcheck && cp /check/check_test.go zzcheck/ && go test -vet=off -count=1 -timeout 60s -v ./zzcheck > /logs/verifier/check.log 2> \"$TMPDIR/go.log\" || { code=$?; ! grep -qE '^[^ ]+\\.go:[0-9]+:[0-9]+: |: import cycle not allowed' \"$TMPDIR/go.log\" || echo '--- FAIL: builds' >> /logs/verifier/check.log; exit $code; }"
+      ],
+      "timeout_s": 600,
+      "report": {
+        "file": "check.log",
+        "format": "go-test"
       }
     }
   },
