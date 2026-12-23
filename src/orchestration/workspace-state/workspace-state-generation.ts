@@ -5,7 +5,7 @@
  *  is refused with its exact layout kept, because emptying a store on the word
  *  of a failed read would delete the person's history on a reader bug. */
 
-import { Database } from "bun:sqlite"
+import { Database, constants as sqlite } from "bun:sqlite"
 import { constants, copyFileSync, mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import * as path from "node:path"
@@ -99,7 +99,9 @@ interface GenerationStamp {
 function readGenerationStamp(dbFile: string, hasWal: boolean, otherOwnersLive: boolean): GenerationStamp {
   // The epoch is stamped before WAL mode, and no writer removes the content
   // column. Only a missing table or column can need an uncheckpointed upgrade.
-  const main = inspectStore(`${pathToFileURL(dbFile).href}?immutable=1`)
+  // Bun's bundled SQLite on Linux and Windows reads a file: URI only with SQLITE_OPEN_URI;
+  // without it the URI is taken as a relative file name and the open fails.
+  const main = inspectStore(`${pathToFileURL(dbFile).href}?immutable=1`, sqlite.SQLITE_OPEN_READONLY | sqlite.SQLITE_OPEN_URI)
   if (main.epoch !== WORKSPACE_STATE_EPOCH || main.contentSchema === "current" || !hasWal) return main
   // A live owner has already admitted the store. SQLite must coordinate with
   // its locks: closing an ordinary copy descriptor can release them on POSIX.
