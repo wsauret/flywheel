@@ -1,0 +1,30 @@
+src/orchestration/modules/subagents/execution/child-background.ts
+  h_4b47e9e4a8b456 20
+src/orchestration/modules/subagents/execution/child-execution.ts
+  h_4b47e9e4a8b456 264-267
+src/orchestration/session/control/owed-work.ts
+  h_4b47e9e4a8b456 204,225-228
+src/orchestration/workflow-host/execution/agent-callback.ts
+  h_4b47e9e4a8b456 11,255-256,258,595,599
+src/orchestration/workflow-host/execution/agent-inputs.ts
+  h_4b47e9e4a8b456 86-88,347
+src/orchestration/workflow-host/execution/runner.ts
+  h_4b47e9e4a8b456 8-9,59,97-105,297,365-369,371,373,375-378,616-640,646
+tests/unit/orchestration/modules/subagents/subagent-pause.test.ts
+  h_4b47e9e4a8b456 6-7,68-98
+tests/unit/orchestration/workflow-host/_workflow-agent-interruption-fixture.ts
+  h_4b47e9e4a8b456 55-56,89,157,165,194-221,223,242,245,247
+tests/unit/orchestration/workflow-host/workflow-agent-interruption.test.ts
+  h_4b47e9e4a8b456 24-26,28,445-575
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "ebaea424cc18ab2427ae36821da4205b555fea6b",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
