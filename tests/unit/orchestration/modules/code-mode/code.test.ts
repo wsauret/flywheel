@@ -189,11 +189,11 @@ describe("code tool", () => {
     const result = await run.tool.execute({ source: "return await tools.nope({})" }, run.context);
 
     // The suggestion line is the UnknownTool diagnostic's own; a refused call's ToolFailure has none.
-    expect(result).toEqual({ outcome: "error", content: "Unknown tool 'nope'.\nThe tool may have been removed or renamed. Use searchCatalog to find available tools." });
+    expect(result).toEqual({ outcome: "error", content: "Unknown tool 'nope'. A script cannot call it. If it is in your own tool list, call it directly, outside the script.\nUse searchCatalog to find the tools that a script can call." });
     expect(run.facts).toEqual(["validation:outer#1"]);
 
     const caught = await run.tool.execute({ source: "try { await tools.nope({}) } catch (error) { return error.message }" }, run.context);
-    expect(caught).toEqual({ outcome: "ok", content: "Unknown tool 'nope'." });
+    expect(caught).toEqual({ outcome: "ok", content: "Unknown tool 'nope'. A script cannot call it. If it is in your own tool list, call it directly, outside the script." });
   });
 
   it("rejects a shared tool's image in the script and puts no image on the outer result", async () => {

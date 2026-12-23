@@ -125,8 +125,8 @@ describe("Code Mode tool paths", () => {
     expect(asked).toEqual(["later.arrived"])
     expect(error).toStrictEqual({
       kind: "UnknownTool",
-      message: "Unknown tool 'later.arrived'.",
-      suggestions: ["The tool may have been removed or renamed. Use searchCatalog to find available tools."],
+      message: "Unknown tool 'later.arrived'. A script cannot call it. If it is in your own tool list, call it directly, outside the script.",
+      suggestions: ["Use searchCatalog to find the tools that a script can call."],
     })
   })
 

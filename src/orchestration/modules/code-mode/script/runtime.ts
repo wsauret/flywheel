@@ -55,9 +55,11 @@ export interface ScriptRuntime {
 }
 
 /** The diagnostic for a name that resolves to no tool. It names no other
- *  tool, so a mistyped path never lists the catalog into the program. */
+ *  tool, so a mistyped path never lists the catalog into the program. The
+ *  advice for a tool that exists only as a direct call is in the message,
+ *  because a script that catches the error reads nothing else. */
 export const unknownTool = (name: string): HostFailure =>
-  Host.fail("UnknownTool", `Unknown tool '${name}'.`, ["The tool may have been removed or renamed. Use searchCatalog to find available tools."])
+  Host.fail("UnknownTool", `Unknown tool '${name}'. A script cannot call it. If it is in your own tool list, call it directly, outside the script.`, ["Use searchCatalog to find the tools that a script can call."])
 
 /** A tool call that the host refused, with the message the script sees. */
 export const toolFailure = (message: string): HostFailure => Host.fail("ToolFailure", message)
