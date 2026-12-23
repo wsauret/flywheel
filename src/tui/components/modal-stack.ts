@@ -26,6 +26,7 @@ class StackEntry {
     readonly onPaste?: PasteHandler,
     readonly anchor?: () => { left: number; top: number },
     readonly route?: ModalRoute,
+    readonly uncoveredRows?: number,
   ) {}
 }
 
@@ -37,6 +38,9 @@ export interface ModalReplaceOptions {
   anchor?: () => { left: number; top: number }
   /** How a successor terminal reopens this modal; a modal without one is not reopened. */
   route?: ModalRoute
+  /** The rows at the top of the screen that the backdrop leaves to the mouse,
+   *  for a popup that a person uses together with what those rows show. */
+  uncoveredRows?: number
 }
 
 /** Identity of one modal entry, handed to the modal instance that opened it.
@@ -85,7 +89,7 @@ export function createModalStack() {
       // Automatic dialogs must not observe a vacant slot during a replacement.
       return batch(() => {
         detachAll([...store.stack])
-        const entry = new StackEntry(element, options?.onClose, options?.onKey, options?.onPaste, options?.anchor, options?.route)
+        const entry = new StackEntry(element, options?.onClose, options?.onKey, options?.onPaste, options?.anchor, options?.route, options?.uncoveredRows)
         setStore("stack", [entry])
         return handleFor(entry)
       })
@@ -94,7 +98,7 @@ export function createModalStack() {
     /** Push on top without detaching what is below. The settings tree uses
      *  this to layer a child modal over the settings root. */
     push(element: ModalElement, options?: ModalReplaceOptions): ModalHandle {
-      const entry = new StackEntry(element, options?.onClose, options?.onKey, options?.onPaste, options?.anchor, options?.route)
+      const entry = new StackEntry(element, options?.onClose, options?.onKey, options?.onPaste, options?.anchor, options?.route, options?.uncoveredRows)
       setStore("stack", [...store.stack, entry])
       return handleFor(entry)
     },

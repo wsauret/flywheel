@@ -77,6 +77,8 @@ export function createReorder(options: {
       },
       onPointerCancel: (event: PointerEvent) => { if (event.pointerId === press?.pointerId) end() },
     },
+    /** Drops the drag that runs, or the one that a press armed. */
+    cancel: end,
     /** Whether `event` is the click that a browser adds to the end of a drag. A key press has no detail. */
     endsDrag: (event: MouseEvent) => dragged && event.detail !== 0,
     held: (id: string) => held()?.id === id,

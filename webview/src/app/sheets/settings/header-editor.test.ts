@@ -82,6 +82,68 @@ test("the header shows a move in the editor before its save lands, and both retu
   } finally { ui.dispose() }
 })
 
+test("a mouse drag moves a reading in the header while the editor is open, and saves once", async () => {
+  const ui = mountHeaderEditor(["context", "money-spent", "time"], { withHeader: true, newChat: true })
+  try {
+    const readings = ui.headerNodes()
+    const mouse = ui.scrim("mouse")
+    mouse.down(250); mouse.move(120); mouse.move(10)
+    assert.deepEqual(ui.headerOrders(), [1, 2, 0], "the header previews the drop, also of a placeholder")
+    assert.deepEqual(ui.writes, [])
+    mouse.up(10)
+    assert.deepEqual(ui.writes, [{ kind: "change-header", change: { kind: "move", id: "time", before: "context" } }])
+    assert.equal(ui.isOpen(), true, "the end of a drag does not close the editor")
+    assert.deepEqual(ui.headerTexts(), ["00s", "0%", "$0.00"])
+    assert.deepEqual(ui.lines()?.slice(1, 4).map((line) => line.split(":")[0]), ["Time", "Context", "Money spent"])
+    assert.ok(ui.headerNodes()?.every((node) => readings?.includes(node)))
+    await ui.settle()
+    const outside = ui.scrim("mouse")
+    outside.down(50); outside.move(280, 300); outside.up(280, 300)
+    assert.equal(ui.writes.length, 2)
+    assert.equal(ui.isOpen(), true, "nor does a drag that ends beside the header")
+  } finally { ui.dispose() }
+})
+
+test("a press on the header's readings does nothing while the editor is open, and one beside them closes it", () => {
+  const ui = mountHeaderEditor(["context", "money-spent"], { withHeader: true })
+  try {
+    const text = ui.text()
+    for (const type of ["mouse", "touch"]) {
+      const pointer = ui.scrim(type)
+      for (const at of [50, 150, 210]) {
+        assert.equal(pointer.down(at), true, "the focus stays in the editor")
+        pointer.up(at)
+        assert.equal(ui.isOpen(), true, `${type} at ${at}`)
+      }
+    }
+    const finger = ui.scrim("touch")
+    finger.down(150); finger.move(10)
+    assert.deepEqual(ui.headerOrders(), [undefined, undefined], "a finger does not drag here")
+    finger.up(10)
+    assert.equal(ui.text(), text)
+    assert.deepEqual(ui.writes, [])
+    const mouse = ui.scrim("mouse")
+    assert.equal(mouse.down(150, 200), false)
+    mouse.up(150, 200)
+    assert.equal(ui.isOpen(), false)
+  } finally { ui.dispose() }
+})
+
+test("an editor that closes during a drag in the header drops the drag", () => {
+  const ui = mountHeaderEditor(["context", "money-spent"], { withHeader: true })
+  try {
+    const mouse = ui.scrim("mouse")
+    mouse.down(150); mouse.move(10)
+    assert.deepEqual(ui.headerOrders(), [1, 0])
+    ui.close()
+    assert.deepEqual(ui.headerOrders(), [undefined, undefined])
+    ui.open()
+    const next = ui.scrim("mouse")
+    next.down(150); next.move(10); next.up(10)
+    assert.deepEqual(ui.writes, [{ kind: "change-header", change: { kind: "move", id: "money-spent", before: "context" } }])
+  } finally { ui.dispose() }
+})
+
 test("the header previews every chosen reading of a new chat only while the editor is open", () => {
   const ui = mountHeaderEditor(undefined, { withHeader: true, newChat: true })
   try {

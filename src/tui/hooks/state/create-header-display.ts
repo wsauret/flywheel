@@ -6,7 +6,7 @@ import { composeHeader, type HeaderRow } from "../../../protocol/client/session/
 import { headerStatistics, totalValueCopy, type TotalValueCopy } from "../../../protocol/client/session/header/session-readings.js"
 import { sessionHeaderElapsedMs } from "../../../protocol/client/work/session-time.js"
 import type { HeaderStatistics } from "../../../protocol/protocol-module.js"
-import { layoutHeader, READING_DOT, READING_PADDING, wholeTabs, type HeaderLayout } from "../../components/chrome/header-layout.js"
+import { layoutHeader, READING_DOT, READING_PADDING, type HeaderLayout } from "../../components/chrome/header-layout.js"
 import { readingColumns } from "../../components/chrome/reading-text.js"
 import type { SettingsStore } from "./create-settings-store.js"
 import { createDomainReader } from "./domains/create-module-domain-intakes.js"
@@ -27,7 +27,7 @@ type HeaderSignals = Pick<ShellSignals,
 interface HeaderDisplayDeps {
   readonly signals: HeaderSignals
   readonly settings: Pick<SettingsStore, "header" | "changeHeader" | "updateHeaderTabs">
-  /** The columns that the tabs, the line, and the readings share. */
+  /** The columns that the tabs and the readings share. */
   readonly columns: Accessor<number>
   readonly openTabs: Accessor<number>
   readonly showToast: ShellServices["showToast"]
@@ -43,21 +43,21 @@ export interface HeaderDisplay {
   readonly layout: Accessor<HeaderLayout>
   /** How many whole tabs always show. */
   readonly keptTabs: Accessor<number>
-  /** How many whole tabs fit left of a line in `column` of the header's row. */
-  readonly tabsLeftOf: (column: number) => number
   /** The explanation behind the context reading, or null while it is unknown. */
   readonly contextCopy: Accessor<ContextGaugeCopy | null>
   /** The amounts behind the total value reading, or null while it has none to show. */
   readonly totalValueCopy: Accessor<TotalValueCopy | null>
   /** The edit that puts `id` at `index` among the readings `others`. */
   readonly move: (id: string, others: readonly string[], index: number) => HeaderChange
-  /** Shows an edit that a drag has not finished, or undefined to drop it. */
-  readonly preview: (edit: HeaderEdit | undefined) => void
+  /** Shows a change that a drag has not finished, or undefined to drop it. */
+  readonly preview: (change: HeaderChange | undefined) => void
   /** Saves an edit and shows it at once. A refused edit returns to the saved value with a notice. */
   readonly save: (edit: HeaderEdit) => Promise<void>
   readonly saving: Accessor<boolean>
   /** True while the header editor is open: then a chosen reading with nothing
-   *  to say shows its placeholder (PI-INTERACTION-232). */
+   *  to say shows its placeholder, and a press on a reading runs no action
+   *  (PI-INTERACTION-232). */
+  readonly editing: Accessor<boolean>
   readonly setEditing: (editing: boolean) => void
   /** The chosen readings of another session, for the viewer that shows it. */
   readonly readingsOf: (session: Pick<SessionSurface, "sessionId" | "budget" | "summary" | "elapsed">) => readonly HeaderRow[]
@@ -83,7 +83,7 @@ const elapsedOf = (session: HeaderSession): number => sessionHeaderElapsedMs(ses
  *  the header editor edits it, so the editor's words always match the header. */
 export function createHeaderDisplay(deps: HeaderDisplayDeps): HeaderDisplay {
   const { signals, settings } = deps
-  const [draft, setDraft] = createSignal<HeaderEdit>()
+  const [draft, setDraft] = createSignal<HeaderChange>()
   const [pending, setPending] = createSignal<readonly HeaderEdit[]>([])
   const [editing, setEditing] = createSignal(false)
 
@@ -93,9 +93,9 @@ export function createHeaderDisplay(deps: HeaderDisplayDeps): HeaderDisplay {
   // Each edit applies again without effect once its value is published, so an
   // edit that is still being saved never flickers back.
   const values = createMemo((): HeaderValues => {
-    const edit = draft()
+    const change = draft()
     const base = saved() ?? { choice: [], tabs: DEFAULT_HEADER_TABS }
-    return [...pending(), ...(edit === undefined ? [] : [edit])].reduce(applyEdit, base)
+    return [...pending(), ...(change === undefined ? [] : [change])].reduce(applyEdit, base)
   })
 
   const compose = (sessionId: Accessor<string | undefined>, statistics: HeaderStatistics | undefined, isEditing: boolean) => {
@@ -165,7 +165,6 @@ export function createHeaderDisplay(deps: HeaderDisplayDeps): HeaderDisplay {
     drawn,
     layout,
     keptTabs: () => values().tabs,
-    tabsLeftOf: (column) => wholeTabs(column, deps.openTabs()),
     contextCopy,
     totalValueCopy: totalValue,
     move: (id, others, index) => {
@@ -180,6 +179,7 @@ export function createHeaderDisplay(deps: HeaderDisplayDeps): HeaderDisplay {
     preview: setDraft,
     save,
     saving: () => pending().length > 0,
+    editing,
     setEditing,
     readingsOf: (session) => {
       const threshold = signals.display.compactionThreshold

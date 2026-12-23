@@ -12,8 +12,6 @@ export const NEW_TAB_WIDTH = 3
 /** One arrow of the switcher that replaces the tabs. */
 export const SWITCH_WIDTH = 3
 
-/** The line between the tabs and the readings. */
-export const LINE_WIDTH = 1
 /** The blank column on each side of a reading's text. */
 export const READING_PADDING = 1
 /** The dot before each reading but the first. It belongs to that reading's
@@ -42,11 +40,8 @@ export function wholeTabs(columns: number, open: number): number {
 }
 
 export interface HeaderLayout {
-  /** Whether a reading has text, which gives the row its line. */
-  readonly line: boolean
-  /** The columns left of the line, or all columns when no reading has text. */
+  /** The columns that the readings on screen leave to the tabs. */
   readonly tabsColumns: number
-  readonly tabsShown: number
   /** How many readings show, from the first. */
   readonly readingsShown: number
 }
@@ -54,15 +49,11 @@ export interface HeaderLayout {
 /** Shares the header's row (PI-INTERACTION-233, PI-INTERACTION-235). The tabs
  *  that the person keeps come first, or as many as the row holds, then the
  *  readings that fit, and the room that is left shows more whole tabs.
- *  A layout that kept `tabsShown` tabs instead would be the same layout, which
- *  is why a drag of the line can save the count on screen.
  *  `readings` is the columns of each block that has text, in order. */
 export function layoutHeader(input: { readonly columns: number; readonly open: number; readonly keep: number; readonly readings: readonly number[] }): HeaderLayout {
-  const { open, readings } = input
-  const line = readings.length > 0
-  const columns = input.columns - (line ? LINE_WIDTH : 0)
+  const { columns, open, readings } = input
   const kept = Math.min(input.keep, wholeTabs(columns, open))
   const readingsShown = countThatFit(readings, columns - tabColumns(kept, open))
   const tabsColumns = Math.max(0, columns - readings.slice(0, readingsShown).reduce((sum, width) => sum + width, 0))
-  return { line, tabsColumns, tabsShown: wholeTabs(tabsColumns, open), readingsShown }
+  return { tabsColumns, readingsShown }
 }

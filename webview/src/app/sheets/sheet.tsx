@@ -1,4 +1,4 @@
-import { createContext, createEffect, createMemo, createUniqueId, on, Show, useContext, type JSX } from "solid-js"
+import { createContext, createEffect, createMemo, createUniqueId, on, onCleanup, Show, useContext, type JSX } from "solid-js"
 
 import { trapFocus } from "../dialogs/focus-trap.js"
 import { scrollEdges } from "../controls/scroll-edges.js"
@@ -11,6 +11,20 @@ export const SheetOrigin = createContext<{ readonly label: string; readonly back
 
 /** Ranked results carry their own topic beside the row's scope. */
 export const ResultTopic = createContext<() => JSX.Element>()
+
+/** Content of the page that a pointer still moves while a sheet covers it. The
+ *  page stays inert, so the scrim gets every pointer event and passes it on.
+ *  That also reaches content which the scrim cannot be stacked under. */
+export interface SheetBackdrop {
+  /** Takes a press on the scrim, or answers false for one that is not on this
+   *  content. A press that it takes does not close the sheet. */
+  readonly press: (event: PointerEvent) => boolean
+  readonly onPointerMove: (event: PointerEvent & { readonly currentTarget: HTMLElement }) => void
+  readonly onPointerUp: (event: PointerEvent) => void
+  readonly onPointerCancel: (event: PointerEvent) => void
+  /** Drops what a pointer still holds when the sheet closes. */
+  readonly release: () => void
+}
 
 /** The frame every client sheet renders in.
  *
@@ -44,6 +58,7 @@ export function Sheet(props: {
    *  page's scroll position, so a return from a sub-page lands where the
    *  person left. */
   readonly place?: string
+  readonly backdrop?: SheetBackdrop | undefined
 }) {
   let root: HTMLElement | undefined
   let body: HTMLDivElement | undefined
@@ -59,8 +74,21 @@ export function Sheet(props: {
     if (body !== undefined && shown !== undefined) offsets.set(shown, body.scrollTop)
   }
   createEffect(on(place, (shown) => { if (body !== undefined && shown !== undefined) body.scrollTop = offsets.get(shown) ?? 0 }, { defer: true }))
+  let taken = false
+  onCleanup(() => props.backdrop?.release())
   return (
-    <div class="scrim sheet-scrim" data-suspended={props.suspended || undefined} onClick={(event) => { if (event.target === event.currentTarget) props.onClose() }}>
+    <div
+      class="scrim sheet-scrim"
+      classList={{ "scrim-backdrop": props.backdrop !== undefined }}
+      data-suspended={props.suspended || undefined}
+      onPointerDown={(event) => { taken = event.target === event.currentTarget && props.backdrop?.press(event) === true }}
+      // Without this, the press takes the focus out of the sheet, and Escape and Tab with it.
+      onMouseDown={(event) => { if (taken) event.preventDefault() }}
+      onPointerMove={(event) => props.backdrop?.onPointerMove(event)}
+      onPointerUp={(event) => props.backdrop?.onPointerUp(event)}
+      onPointerCancel={(event) => props.backdrop?.onPointerCancel(event)}
+      onClick={(event) => { if (event.target === event.currentTarget && !taken) props.onClose() }}
+    >
       <section
         class="sheet"
         classList={{ "sheet-wide": props.wide === true, "sheet-fill": props.fill === true }}

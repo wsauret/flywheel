@@ -28,7 +28,7 @@ const GROUP_NAMES = { shown: "Shown, left to right", "not-shown": "Not shown" } 
  *  header previews every chosen reading while the editor is open. */
 export function openHeaderEditor(client: ClientContextValue): void {
   client.openLocalSheet(() => {
-    const { rows, move, hidden, setEditing } = client.header
+    const { rows, move, hidden, setEditing, backdrop } = client.header
     onMount(() => setEditing(true))
     onCleanup(() => setEditing(false))
     const settings = createSettingRowState(client)
@@ -81,7 +81,7 @@ export function openHeaderEditor(client: ClientContextValue): void {
     }
 
     return (
-      <Sheet title={KERNEL_COMMAND_NAMES.header} onClose={client.closeSheet} footer={
+      <Sheet title={KERNEL_COMMAND_NAMES.header} onClose={client.closeSheet} backdrop={backdrop[0]()} footer={
         <button class="ghost-text" onClick={() => {
           void change({ kind: "reset" })
           void settings.apply({ kind: "set-header-tabs", count: DEFAULT_HEADER_TABS })

@@ -52,8 +52,11 @@ async function renderHeader(options: {
   const saved = headerSettings({ choice: options.choice, tabs: options.tabs })
   const activated: ModuleRowAction[] = []
   const links: string[] = []
+  const reorders: (readonly [id: string, beforeId: string | null])[] = []
   let compactions = 0
+  let newChats = 0
   let openEditor = () => {}
+  let openEditorOverSettings = () => {}
   let openChat = (_id: string) => {}
   let header: HeaderDisplay | undefined
 
@@ -70,15 +73,19 @@ async function renderHeader(options: {
       columns: () => width - 2, openTabs: () => chats, settings: saved.settings,
       signals: options.newChat === true
         ? { budgetView: () => undefined, foregroundSummary: () => chatRow({ title: "New Chat" }) }
-        : { elapsed, budgetView: budget },
+        : { elapsed, foregroundId: front, budgetView: (id) => id === "chat-1" ? budget() : { ...budget(), contextPromptTokens: 162_000 } },
     })
     const shown = options.drawn === undefined ? display : { ...display, drawn: () => options.drawn ?? [] }
     header = shown
     const open = createHeaderEditor({ modal, header: shown })
     openEditor = () => open({})
+    openEditorOverSettings = () => {
+      modal.replace(() => <text>Settings under the editor</text>)
+      open({ push: modal.push })
+    }
     return <ShellStateProvider value={shell}><box width={width} flexDirection="column">
       <ShellHeader header={shown} chat={{ compactConversation: async () => { compactions += 1; return true } }}
-        places={{ tabs, switchForeground: async (id) => { setFront(id) }, startChat: async () => { throw new Error("unexpected new chat") }, reorderTab: () => {} }}
+        places={{ tabs, switchForeground: async (id) => { setFront(id); openChat(id) }, startChat: async () => { newChats += 1; return { kind: "failed" } }, reorderTab: (id, beforeId) => { reorders.push([id, beforeId]) } }}
         activate={(action) => { activated.push(action) }} openLink={(url) => { links.push(url) }} />
     </box></ShellStateProvider>
   }
@@ -93,11 +100,17 @@ async function renderHeader(options: {
     for (const name of names) { result.mockInput.pressKey(name); await result.flush() }
   }
   return {
-    result, lines, saved, activated, links, key, setElapsed, setBudget, front, setFront,
+    result, lines, saved, activated, links, reorders, key, setElapsed, setBudget, front, setFront,
     compactions: () => compactions,
+    newChats: () => newChats,
     header: () => { if (header === undefined) throw new Error("the header is not mounted"); return header },
     text: () => lines()[1] ?? "",
+    /** The readings, which follow the control that starts a chat. */
+    readings: () => (lines()[1] ?? "").split("+").at(-1)?.trim(),
     openEditor: async () => { openEditor(); await result.flush() },
+    openEditorOverSettings: async () => { openEditorOverSettings(); await result.flush() },
+    /** The readings that the open editor lists as shown, in its order. */
+    listed: () => popup(lines()).flatMap((row) => /\[x\] (.*?) {2}/.exec(row)?.[1] ?? []),
     openChat: async (id: string) => { openChat(id); await result.flush() },
     /** The text rows of the open popup. */
     popup: () => popup(lines()),
@@ -116,15 +129,21 @@ async function renderHeader(options: {
 }
 
 describe("the terminal header", () => {
-  it("draws the tabs, the line, and the default readings to the right edge", async () => {
+  it("draws the tabs and the default readings to the right edge", async () => {
     const view = await renderHeader({ width: 120 })
-    expect(view.text()).toMatch(/Chat 1 +Chat 2 +Chat 3 +‹ › {2}\+ +│ 24% ctx · \$0\.74 · ~\$0\.23 · 3m 09s · 101 tok\/s {2}$/)
+    expect(view.text()).toMatch(/Chat 1 +Chat 2 +Chat 3 +‹ › {2}\+ +24% ctx · \$0\.74 · ~\$0\.23 · 3m 09s · 101 tok\/s {2}$/)
     expect(view.lines()[2]).toHaveLength(120)
+  })
+
+  it("leaves the whole row to the tabs when no reading fits", async () => {
+    const view = await renderHeader({ width: 90, tabs: 4 })
+    expect(view.text()).toMatch(/Chat 4 +\+ +$/)
+    expect(view.lines()[2]).toMatch(/─ $/)
   })
 
   it("colors only the marks, and puts a terminal link on a reading that opens a page", async () => {
     const view = await renderHeader({ drawn: [pullRequest, failedChecks] })
-    expect(view.text()).toContain("│ #5401 ✓ · ci ✗")
+    expect(view.readings()).toBe("#5401 ✓ · ci ✗")
     expect(view.colorOf("✓")?.equals(theme.success)).toBe(true)
     expect(view.colorOf("✗")?.equals(theme.error)).toBe(true)
     for (const text of ["#5401", "ci"]) expect(view.colorOf(text)?.equals(theme.text)).toBe(true)
@@ -133,7 +152,7 @@ describe("the terminal header", () => {
     expect(view.links).toEqual([CHECKS])
   })
 
-  it("takes a press on every cell of a block and highlights it, in both rows above the rule", async () => {
+  it("takes a press on every cell of a block in both rows above the rule, and highlights its text row", async () => {
     const view = await renderHeader({ choice: ["context", "money-spent", "time"] })
     const start = view.text().indexOf("$0.74")
     // The dot and the padding before the text, and the padding behind it.
@@ -145,7 +164,7 @@ describe("the terminal header", () => {
     await view.click(start, 2)
     await view.result.mockMouse.moveTo(start, 0)
     await view.result.flush()
-    for (const y of [0, 1]) expect(view.backgroundAt(start, y)?.equals(theme.backgroundRaised)).toBe(true)
+    expect([0, 1].map((y) => view.backgroundAt(start, y)?.equals(theme.backgroundRaised)), "only the text row").toEqual([false, true])
     expect(view.activated).toHaveLength(cells.length * 2)
 
     const time = view.text().indexOf("3m 09s")
@@ -223,6 +242,10 @@ describe("the terminal header", () => {
     await open()
     await view.click(2, 26)
     expect(view.popup()).toEqual([])
+    await open()
+    await view.click(view.text().indexOf("Chat 2"))
+    expect(view.popup()).toEqual([])
+    expect(view.front(), "the press only closes the popup").toBe("chat-1")
   })
 
   it("closes the total value popup when its amounts are no longer known", async () => {
@@ -248,14 +271,22 @@ describe("dragging a reading", () => {
     const view = await renderHeader()
     const from = view.text().indexOf("101 tok/s")
     await view.drag(from, from - 10, from - 45)
-    expect(view.text()).toContain("│ 101 tok/s · 24% ctx · $0.74")
+    expect(view.readings()).toStartWith("101 tok/s · 24% ctx · $0.74")
     expect(view.colorOf("101 tok/s")?.equals(theme.primary)).toBe(true)
     expect(view.saved.writes).toEqual([])
     await view.drop(from - 45)
     expect(view.saved.writes).toEqual([{ kind: "move", id: "token-speed", before: "context" }])
-    expect(view.text()).toContain("│ 101 tok/s · 24% ctx · $0.74")
+    expect(view.readings()).toStartWith("101 tok/s · 24% ctx · $0.74")
     expect(view.colorOf("101 tok/s")?.equals(theme.text)).toBe(true)
     expect(view.activated).toEqual([])
+  })
+
+  it("moves a reading to the front also from a press on its dot, which the first reading does not have", async () => {
+    const view = await renderHeader()
+    const from = view.text().indexOf("· 101 tok/s")
+    await view.drag(from, from - 45, from - 47)
+    await view.drop(from - 47)
+    expect(view.saved.writes).toEqual([{ kind: "move", id: "token-speed", before: "context" }])
   })
 
   it("saves nothing and runs nothing when it returns to its place", async () => {
@@ -274,59 +305,16 @@ describe("dragging a reading", () => {
     await view.drag(from, from - 45)
     view.setElapsed(190_000)
     await view.result.flush()
-    expect(view.text()).toContain("│ 101 tok/s · 24% ctx · $0.74 · ~$0.23 · 3m 10s")
+    expect(view.readings()).toBe("101 tok/s · 24% ctx · $0.74 · ~$0.23 · 3m 10s")
     await view.drop(from - 45)
     expect(view.saved.writes).toHaveLength(1)
-  })
-})
-
-describe("dragging the line", () => {
-  const tabs = (text: string) => [...text.matchAll(/Chat \d/g)].map(([title]) => title)
-
-  it("steps by whole tabs both ways and saves the count on screen once", async () => {
-    const view = await renderHeader({ width: 100, tabs: 1 })
-    const line = view.text().indexOf("│")
-    expect(tabs(view.text())).toEqual(["Chat 1", "Chat 2"])
-    const seen: number[] = []
-    await view.result.mockMouse.pressDown(line, 1)
-    for (let x = line; x < 96; x += 3) {
-      await view.result.mockMouse.moveTo(x, 1)
-      await view.result.flush()
-      seen.push(tabs(view.text()).length)
-    }
-    expect([...new Set(seen)]).toEqual([2, 3, 4])
-    for (let x = 95; x > 75; x -= 3) { await view.result.mockMouse.moveTo(x, 1); await view.result.flush() }
-    expect(tabs(view.text())).toHaveLength(3)
-    expect(view.saved.writes).toEqual([])
-    await view.drop(76)
-    expect(view.saved.writes).toEqual([3])
-    expect(tabs(view.text())).toHaveLength(3)
-  })
-
-  it("saves nothing when the count on screen did not change", async () => {
-    const view = await renderHeader({ width: 100, tabs: 1 })
-    const line = view.text().indexOf("│")
-    await view.drag(line, 90, line)
-    await view.drop(line)
-    await view.click(line)
-    expect(view.saved.writes).toEqual([])
-    expect(view.text().indexOf("│")).toBe(line)
-  })
-
-  it("stays when no reading fits, so that a drag brings the readings back", async () => {
-    const view = await renderHeader({ width: 90, tabs: 4 })
-    expect(view.text().trimEnd()).toEndWith("│")
-    await view.drag(view.text().indexOf("│"), 30)
-    await view.drop(30)
-    expect(view.saved.writes).toEqual([1])
-    expect(view.text()).toContain("101 tok/s")
   })
 })
 
 describe("the switcher", () => {
   it("takes the tabs' place and moves to the next and the previous chat", async () => {
     const view = await renderHeader({ width: 70, tabs: 0 })
-    expect(view.text()).toMatch(/^ +‹ 1\/4 › {2}\+ +│ 24% ctx/)
+    expect(view.text()).toMatch(/^ +‹ 1\/4 › {2}\+ +24% ctx/)
     await view.click(view.text().indexOf("›"))
     expect(view.front()).toBe("chat-2")
     expect(view.text()).toContain("‹ 2/4 ›")
@@ -366,9 +354,9 @@ describe("the header editor", () => {
     expect(view.saved.saved()?.choice).toEqual(["time"])
     // The selection stays with the reading, so the same key adds it back at the end.
     await view.key(" ")
-    expect(view.text()).toContain("│ 3m 09s · 24% ctx")
+    expect(view.readings()).toBe("3m 09s · 24% ctx")
     await view.key("ARROW_LEFT")
-    expect(view.text()).toContain("│ 24% ctx · 3m 09s")
+    expect(view.readings()).toBe("24% ctx · 3m 09s")
     await view.key("ARROW_LEFT")
     expect(view.saved.writes).toHaveLength(3)
     await view.key("ARROW_UP", "ARROW_UP")
@@ -386,14 +374,13 @@ describe("the header editor", () => {
     const blank = view.text()
     expect(blank).not.toMatch(/ctx|\$|00s|tok\/s/)
     await view.openEditor()
-    expect(view.text()).toContain("│ 0% ctx · $0.00 · ~$0.00 · 00s · … tok/s")
+    expect(view.readings()).toBe("0% ctx · $0.00 · ~$0.00 · 00s · … tok/s")
     for (const text of ["0% ctx", "$0.00", "… tok/s"]) expect(view.colorOf(text)?.equals(theme.textMuted)).toBe(true)
     expect(popup(view.lines()).find((row) => row.includes("Money spent"))).toContain("nothing spent yet")
     await view.key(" ")
-    expect(view.text()).toContain("│ $0.00 · ~$0.00 · 00s · … tok/s")
-    expect(view.text()).not.toContain("ctx")
+    expect(view.readings()).toBe("$0.00 · ~$0.00 · 00s · … tok/s")
     await view.key(" ")
-    expect(view.text()).toContain("│ $0.00 · ~$0.00 · 00s · … tok/s · 0% ctx")
+    expect(view.readings()).toBe("$0.00 · ~$0.00 · 00s · … tok/s · 0% ctx")
     // The header command while the editor is open puts a new editor in its place.
     await view.openEditor()
     expect(view.text()).toContain("… tok/s · 0% ctx")
@@ -430,5 +417,127 @@ describe("the header editor", () => {
     expect(rows.some((row) => row.startsWith("› Reset to default"))).toBe(true)
     expect(rows.at(-1)).toContain("esc close")
     expect(view.lines().some((line) => line.includes("╰"))).toBe(true)
+  })
+})
+
+describe("the header while its editor is open", () => {
+  it("moves a reading by a drag that ends over the editor, which stays and lists the new order", async () => {
+    const view = await renderHeader({ width: 120 })
+    await view.openEditor()
+    const from = view.text().indexOf("101 tok/s")
+    const row = view.lines().findIndex((line) => line.includes("[x] Money spent"))
+    await view.drag(from, from - 10)
+    // Down over a row of the popup, then to the left over the backdrop.
+    for (const [x, y] of [[from - 10, row], [from - 45, row]] as const) { await view.result.mockMouse.moveTo(x, y); await view.result.flush() }
+    expect(view.readings()).toStartWith("101 tok/s · 24% ctx · $0.74")
+    expect(view.listed()).toEqual(["Token speed", "Context", "Money spent", "Subscription value", "Time"])
+    expect(view.saved.writes).toEqual([])
+    await view.result.mockMouse.moveTo(from - 10, row)
+    await view.result.mockMouse.release(from - 10, row)
+    await view.result.flush()
+    expect(view.saved.writes).toEqual([{ kind: "move", id: "token-speed", before: "time" }])
+    expect(view.listed()).toEqual(["Context", "Money spent", "Subscription value", "Token speed", "Time"])
+
+    const time = view.text().indexOf("3m 09s")
+    await view.drag(time, time - 45)
+    await view.result.mockMouse.release(2, 26)
+    await view.result.flush()
+    expect(view.saved.writes).toHaveLength(2)
+    expect(view.listed()[0]).toBe("Time")
+    // The keys still go to the editor, whose selection stays with the reading that it was on.
+    await view.key(" ")
+    expect(view.saved.writes.at(-1)).toEqual({ kind: "remove", id: "context" })
+    await view.key("ESCAPE")
+    expect(view.popup()).toEqual([])
+  })
+
+  it("moves a placeholder", async () => {
+    const view = await renderHeader({ width: 120, newChat: true })
+    await view.openEditor()
+    const from = view.text().indexOf("… tok/s")
+    await view.drag(from, from - 45)
+    await view.drop(from - 45)
+    expect(view.saved.writes).toEqual([{ kind: "move", id: "token-speed", before: "context" }])
+    expect(view.readings()).toBe("… tok/s · 0% ctx · $0.00 · ~$0.00 · 00s")
+    expect(view.listed()[0]).toBe("Token speed")
+  })
+
+  it("runs no action on a press and promises none on hover, until the editor closes", async () => {
+    const view = await renderHeader({ width: 120 })
+    await view.openEditor()
+    const rows = view.popup()
+    for (const reading of ["24% ctx", "$0.74", "101 tok/s"]) {
+      const x = view.text().indexOf(reading)
+      await view.result.mockMouse.moveTo(x, 1)
+      await view.result.flush()
+      expect(view.backgroundAt(x, 1)?.equals(theme.backgroundRaised)).toBe(false)
+      await view.click(x)
+    }
+    expect(view.popup()).toEqual(rows)
+    expect(view.activated).toEqual([])
+    expect(view.saved.writes).toEqual([])
+    await view.key("ESCAPE")
+    const money = view.text().indexOf("$0.74")
+    await view.result.mockMouse.moveTo(money, 1)
+    await view.result.flush()
+    expect(view.backgroundAt(money, 1)?.equals(theme.backgroundRaised)).toBe(true)
+    await view.click(money)
+    expect(view.activated).toHaveLength(1)
+  })
+
+  it("leaves the tabs working and follows the chat in front", async () => {
+    const view = await renderHeader({ width: 120 })
+    await view.openEditor()
+    const context = () => view.popup().find((row) => row.includes("Context"))
+    expect(context()).toEndWith("24%")
+    await view.click(view.text().indexOf("Chat 2"))
+    expect(view.front()).toBe("chat-2")
+    expect(context()).toEndWith("60%")
+    expect(view.readings()).toStartWith("60% ctx")
+    await view.click(view.text().indexOf("+"))
+    expect(view.newChats()).toBe(1)
+    const tab = view.text().indexOf("Chat 1")
+    await view.result.mockMouse.pressDown(tab, 1)
+    await view.result.mockMouse.moveTo(tab + 21, 1)
+    await view.result.mockMouse.release(tab + 21, 8)
+    await view.result.flush()
+    expect(view.reorders).toEqual([["chat-1", "chat-3"]])
+    expect(view.listed()).not.toEqual([])
+  })
+
+  it.each(["alone", "over Settings"])("closes on a press below the header, on x, and on escape, when it was opened %s", async (place) => {
+    const view = await renderHeader({ width: 120 })
+    const under = () => view.result.captureCharFrame().includes("Settings under the editor")
+    const open = async () => {
+      await (place === "alone" ? view.openEditor() : view.openEditorOverSettings())
+      const x = view.text().indexOf("101 tok/s")
+      await view.click(x)
+      await view.drag(x, x - 45)
+      await view.drop(x - 45)
+      expect(view.listed()).not.toEqual([])
+    }
+    const title = () => view.lines().findIndex((line) => / x +│/.test(line))
+    for (const close of [
+      () => view.click(2, 3),
+      () => view.click((view.lines()[title()] ?? "").lastIndexOf("x"), title()),
+      () => view.key("ESCAPE"),
+    ]) {
+      await open()
+      await close()
+      expect(view.listed()).toEqual([])
+      expect(under()).toBe(place === "over Settings")
+    }
+  })
+
+  it("adds no reading to a text selection that starts in the editor", async () => {
+    const view = await renderHeader({ width: 120 })
+    await view.openEditor()
+    const y = view.lines().findIndex((line) => / x +│/.test(line))
+    const x = (view.lines()[y] ?? "").indexOf(KERNEL_COMMAND_NAMES.header)
+    await view.result.mockMouse.pressDown(x + 2, y)
+    const reading = view.text().indexOf("24% ctx")
+    // Each move widens the selection by one container, up to the whole screen.
+    for (let step = 0; step < 12; step++) { await view.result.mockMouse.moveTo(reading + step % 2, 1); await view.result.flush() }
+    expect(view.result.renderer.getSelection()?.getSelectedText() ?? "").not.toMatch(/ctx|\$|tok/)
   })
 })

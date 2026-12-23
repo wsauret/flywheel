@@ -14,6 +14,11 @@ import { TotalValueBreakdown } from "./total-value-reading.js"
 /** What hangs under the header, one at a time. An explanation has the id of the reading that it explains. */
 type Popover = "context" | "total-value" | "more"
 
+const holds = (element: HTMLElement | undefined, { clientX, clientY }: PointerEvent) => {
+  const box = element?.getBoundingClientRect()
+  return box !== undefined && clientX >= box.left && clientX < box.right && clientY >= box.top && clientY < box.bottom
+}
+
 /** The part of the chat header that shares its room: the chat's name in
  *  `children`, then the readings that the person chose.
  *
@@ -84,12 +89,21 @@ export function HeaderReadings(props: { readonly children: JSX.Element }) {
     if (action?.kind === "context") return client.actions.working(actionKey("compact", sessionId))
     return action?.kind === "command" && client.actions.commandWorking(sessionId, action.id)
   }
-  const reorder = createReorder({
-    axis: "x",
-    ids: () => rows().chosen.map(({ id }) => id),
-    element: (id) => (hidden().some((row) => row.id === id) ? undefined : elements.get(id)),
-    move,
-  })
+  const onScreen = (id: string) => (hidden().some((row) => row.id === id) ? undefined : elements.get(id))
+  const reorder = createReorder({ axis: "x", ids: () => rows().chosen.map(({ id }) => id), element: onScreen, move })
+  const { onPointerMove, onPointerUp, onPointerCancel } = reorder.list
+  const [, setBackdrop] = client.header.backdrop
+  onMount(() => setBackdrop({
+    press: (event) => {
+      if (!holds(popoverOwner, event)) return false
+      const row = drawn().find(({ id }) => holds(onScreen(id), event))
+      if (row && event.pointerType === "mouse") reorder.press(row.id, event)
+      return true
+    },
+    onPointerMove, onPointerUp, onPointerCancel,
+    release: reorder.cancel,
+  }))
+  onCleanup(() => setBackdrop(undefined))
 
   const Reading = (reading: { readonly row: Accessor<HeaderRow>; readonly index: Accessor<number> }) => {
     const { row } = reading
