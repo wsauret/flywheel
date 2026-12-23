@@ -28,6 +28,8 @@ import type { LaneEndCause, RuntimeClientDiagnostic } from "../../runtime/runtim
 import { LaneAttachTiming, laneBurst, laneCallOf, type LaneCall, type LaneWait } from "./lane-attach.js"
 import type { ServeStartRefusal } from "../../runtime/serve-handshake.js"
 import { attachRefusal, foundNothingListening, isClientMismatch, LaneSilence, laneEndCause, lostToCleanClose, lostWithLane, protocolRefusal, RuntimeLaneLost, RuntimeSilent } from "./connection-failures.js"
+import { createLaneSilenceDeadline } from "./lane-silence.js"
+import { makeWake, waitOrWake, type Wake } from "./wake.js"
 
 /** A runtime client over any `Socket` transport.
  *
@@ -149,6 +151,12 @@ export interface RuntimeConnection extends AttachedRuntimeClient {
    *  whole window shows the fault again. A fault the runtime stated stays.
    *  With no fault, only a backoff between attempts is cut short. */
   appeared(): void
+  /** The host heard the runtime report that it is still opening the project,
+   *  which it repeats on every heartbeat interval. The attach is answered,
+   *  so it is not silent and no fault window runs out, however long the open
+   *  takes: a store upgrade can take minutes. Does nothing once the lane is
+   *  connected. */
+  opening(): void
   /** Ends the connection for good. The event lane and its recovery stop at
    *  once, and no call starts after this. A call already in flight finishes on the transport it has before that
    *  transport is released: disposing it under the call would interrupt it,
@@ -210,30 +218,13 @@ interface LaneFailure {
  *  answer is the fault's evidence. */
 interface Recovery { readonly brokeAt: number; faultTimer: ReturnType<typeof setTimeout> | undefined; windowEnded: boolean }
 
-/** Settles when the event loop should stop waiting on its current race: a
- *  close, a reconnect request, or the last subscriber leaving. */
-interface Wake {
-  readonly promise: Promise<void>
-  readonly resolve: () => void
-}
-
-/** Waits `milliseconds` on a timer, or less once `woken` settles. */
-async function waitOrWake(milliseconds: number, woken: Promise<void>): Promise<void> {
-  let timer: ReturnType<typeof setTimeout> | undefined
-  const delayed = new Promise<void>((resolve) => { timer = setTimeout(resolve, milliseconds) })
-  try {
-    await Promise.race([delayed, woken])
-  } finally {
-    if (timer !== undefined) clearTimeout(timer)
-  }
-}
-
 export function createRuntimeConnection(options: RuntimeConnectionOptions): RuntimeConnection {
   const listeners = new Set<(event: FrontendEvent) => void>()
   const laneListeners = new Set<(lane: number) => void>()
   const stateListeners = new Set<(state: ConnectionState) => void>()
   const healthListeners = new Set<(health: RuntimeTransportHealth) => void>()
   const faultAfterMs = options.faultAfterMs ?? FAULT_AFTER_MS
+  const silence = createLaneSilenceDeadline()
   const reportedUnsupportedEvents = new Set<string>()
   const random = options.random ?? Math.random
   const now = options.now ?? Date.now
@@ -284,14 +275,6 @@ export function createRuntimeConnection(options: RuntimeConnectionOptions): Runt
   // own, because the runtime heartbeats into it forever, so waiting for one to
   // finish naturally is waiting for something that cannot happen.
   let wake: Wake = makeWake()
-
-  function makeWake(): Wake {
-    let resolve: () => void = () => {}
-    const promise = new Promise<void>((settle) => {
-      resolve = settle
-    })
-    return { promise, resolve }
-  }
 
   function makeRuntime(): ManagedRuntime.ManagedRuntime<RpcClient.Protocol, never> {
     reportedUnsupportedEvents.clear()
@@ -379,6 +362,15 @@ export function createRuntimeConnection(options: RuntimeConnectionOptions): Runt
     const current = awaitingEvidence()
     if (closing || current === undefined) return
     setHealth({ kind: "faulted", since: current.brokeAt })
+  }
+
+  /** The runtime answered without connecting the lane: no fault describes it
+   *  now, and a new fault window starts here. */
+  function restartRecovery(): void {
+    clearFaultTimer()
+    recovery = undefined
+    setHealth({ kind: "healthy" })
+    armFault()
   }
 
   function recovered(): void {
@@ -622,11 +614,11 @@ export function createRuntimeConnection(options: RuntimeConnectionOptions): Runt
    *  loop above decides whether that becomes a reconnect. */
   function consumeEvents(signal: AbortSignal): Promise<void> {
     return runtime.runPromise(Effect.scoped(Effect.flatMap(RpcClient.make(RuntimeProtocolRpc, { generateRequestId: stringRequestId }), (client) =>
-      client.RuntimeEvents({ protocolVersion: RUNTIME_PROTOCOL_VERSION, ...(options.clientIdentity === undefined ? {} : { clientIdentity: options.clientIdentity }) }).pipe(
-        Stream.timeoutOrElse({
-          duration: liveness.silenceDeadlineMs,
-          orElse: () => Stream.fail(new LaneSilence(now() - lastFrameAt > liveness.silenceDeadlineMs * 2)),
-        }),
+      silence.apply(
+        client.RuntimeEvents({ protocolVersion: RUNTIME_PROTOCOL_VERSION, ...(options.clientIdentity === undefined ? {} : { clientIdentity: options.clientIdentity }) }),
+        liveness.silenceDeadlineMs,
+        () => new LaneSilence(now() - lastFrameAt > liveness.silenceDeadlineMs * 2),
+      ).pipe(
         Stream.runForEach((input) => Effect.sync(() => {
           const decoded = decodeRuntimeEventFrame(input)
           lastFrameAt = now()
@@ -740,7 +732,8 @@ export function createRuntimeConnection(options: RuntimeConnectionOptions): Runt
         if (refused !== undefined) fault(refused.message, refused.refusal)
       }
       if (evidence && !requested && recovery?.windowEnded === true) attachUnanswered()
-      else if (evidence) clearFaultTimer()
+      // A report of the runtime during the attach starts a window of its own.
+      else if (evidence && evidence === recovery) clearFaultTimer()
       if (closing || listeners.size === 0) return
       // A lane that ended sooner than a heartbeat interval keeps the backoff
       // growing even when it delivered a frame, so a runtime that accepts each
@@ -893,10 +886,7 @@ export function createRuntimeConnection(options: RuntimeConnectionOptions): Runt
     appeared() {
       if (closing || state === "connected") return
       if (health.kind === "faulted" && health.cause === undefined) {
-        clearFaultTimer()
-        recovery = { brokeAt: now(), faultTimer: undefined, windowEnded: false }
-        setHealth({ kind: "healthy" })
-        armFault()
+        restartRecovery()
         // An attach in flight went to the absent runtime, so it ends and the
         // next one goes out at once.
         wake.resolve()
@@ -905,6 +895,12 @@ export function createRuntimeConnection(options: RuntimeConnectionOptions): Runt
       // With no fault, an attach in flight may be the one that answers, so
       // only a backoff between attempts is cut short.
       if (attemptRuntime === undefined) wake.resolve()
+    },
+    opening() {
+      if (closing || state === "connected") return
+      lastFrameAt = now()
+      silence.reportOpening()
+      if (recovery !== undefined) restartRecovery()
     },
     onStateChange(listener) {
       stateListeners.add(listener)

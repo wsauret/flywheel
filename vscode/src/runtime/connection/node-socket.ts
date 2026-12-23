@@ -27,14 +27,15 @@ export interface RuntimeSocketTarget {
  *  publishes transcript deltas onto this connection, and a client that stops
  *  reading has to slow the runtime rather than let it queue without bound. */
 /** Opens one project target after account admission and returns every protocol
- * byte, including bytes coalesced with the server's readiness write. */
-export function openNodeSocket(target: RuntimeSocketTarget): Effect.Effect<Socket.InputTransformStream, Socket.SocketError, Scope.Scope> {
+ * byte, including bytes coalesced with the server's readiness write. Calls
+ * `onOpening` each time the runtime reports that it is still opening the project. */
+export function openNodeSocket(target: RuntimeSocketTarget, onOpening?: () => void): Effect.Effect<Socket.InputTransformStream, Socket.SocketError, Scope.Scope> {
   return Effect.acquireRelease(
     Effect.tryPromise({
       try: () =>
         new Promise<net.Socket>((resolve, reject) => {
           const pending = net.connect(target.socketPath)
-          const readiness = createAccountAttachResponseReader()
+          const readiness = createAccountAttachResponseReader(onOpening)
           const fail = (cause: Error): void => {
             pending.destroy()
             reject(cause)
@@ -81,6 +82,6 @@ export function openNodeSocket(target: RuntimeSocketTarget): Effect.Effect<Socke
 }
 
 /** A `Socket` connected to one project through the account service. */
-export function nodeSocketLayer(target: RuntimeSocketTarget): Layer.Layer<Socket.Socket> {
-  return Layer.effect(Socket.Socket)(Socket.fromTransformStream(openNodeSocket(target)))
+export function nodeSocketLayer(target: RuntimeSocketTarget, onOpening?: () => void): Layer.Layer<Socket.Socket> {
+  return Layer.effect(Socket.Socket)(Socket.fromTransformStream(openNodeSocket(target, onOpening)))
 }

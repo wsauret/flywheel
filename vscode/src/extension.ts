@@ -181,7 +181,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
       output.appendLine(`${message}${detail === undefined ? "" : `: ${String(detail)}`}`)
     }
     const recovery = createRuntimeRecovery({ ensure: () => ensureAccountRuntime(supervision(ready.runtime.executable, target.projectRoot)), log: output })
-    const connection = createRuntimeConnection({ socket: nodeSocketLayer(target), onDiagnostic: logDiagnostic, ensureRuntime: recovery.ensureRuntime })
+    const connection = createRuntimeConnection({ socket: nodeSocketLayer(target, () => connection.opening()), onDiagnostic: logDiagnostic, ensureRuntime: recovery.ensureRuntime })
     const coordinator = createAuthNotificationCoordinator({
       connection,
       isForegroundSafe: () => vscode.window.state.focused && panel.latestSummary?.busy !== true,

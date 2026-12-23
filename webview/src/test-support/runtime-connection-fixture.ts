@@ -73,6 +73,7 @@ export function fakeRuntimeConnection(script: FakeConnectionScript = {}, members
     reconnect: unused("reconnect"),
     resume: unused("resume"),
     appeared: unused("appeared"),
+    opening: unused("appeared"),
     ...members,
     query,
     dispatch,

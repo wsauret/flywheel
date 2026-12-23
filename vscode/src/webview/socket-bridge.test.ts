@@ -51,6 +51,18 @@ test("account bridge attaches before opening and forwards coalesced readiness by
   ])
 })
 
+test("account bridge passes on each report that the project is still opening, so a long open is not silence", async (t) => {
+  const phase = '{"flywheel":"serve.startup.phase","label":"Upgrading stored facts"}\n'
+  const { messages } = await attach(t, Buffer.from(`${phase}${phase}{"flywheel":"account.attach.ready"}\n`))
+
+  assert.deepEqual(messages, [
+    { type: "socket.opening", id: 4 },
+    { type: "socket.opening", id: 4 },
+    { type: "socket.opened", id: 4 },
+    { type: "socket.closed", id: 4 },
+  ])
+})
+
 test("account bridge closes a channel the account service refuses, with the refusal's words", async (t) => {
   const { messages } = await attach(t, Buffer.from('{"flywheel":"account.attach.failed","error":"project root is not a directory"}\n'))
 

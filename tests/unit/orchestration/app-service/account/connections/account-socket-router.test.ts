@@ -255,6 +255,36 @@ describe("account socket router", () => {
     ]);
   });
 
+  it("repeats the step a project open has reached until the open settles, so a long step is never silence", async () => {
+    const credential = newAccountAttachCredential();
+    const responses: string[] = [];
+    const opened = Promise.withResolvers<void>();
+    const router = createAccountSocketRouter({
+      credential: Redacted.make(credential),
+      answerCutover: remainBusy,
+      answerRestart: remainBusy,
+      moduleRequest: noModules,
+      client,
+      canonicalizeProjectRoot: (root) => root,
+      heartbeatIntervalMs: 1,
+      send: (_connection, bytes) => { responses.push(new TextDecoder().decode(bytes)); },
+      openProject: async (_root, _intent, _connection, onStartupStep) => {
+        onStartupStep?.({ step: "stored-facts", pass: { label: "inline images", step: 4, total: 8 } });
+        await opened.promise;
+        return { receive: () => {}, release: () => {} };
+      },
+    });
+    const received = router.receive("slow", encoder.encode(encodeAccountAttach({ intent: "runtime", projectRoot: "/project", credential })));
+    const phases = () => responses.filter((response) => response.includes("pass 4 of 8: inline images"));
+    while (phases().length < 3) await new Promise((resolve) => setTimeout(resolve, 1));
+    opened.resolve();
+    expect(await received).toBe("accepted");
+    expect(responses.at(-1)).toBe('{"flywheel":"account.attach.ready"}\n');
+    const settled = responses.length;
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    expect(responses).toHaveLength(settled);
+  });
+
   it("names the refusal a failed project open carries, however deep its owners wrapped it", async () => {
     const credential = newAccountAttachCredential();
     const responses: string[] = [];

@@ -208,6 +208,49 @@ describe("runtime connection health", () => {
     }
   })
 
+  test("a runtime that says it is still opening the project is never silent, however long the open takes, and faults once it stops saying so", async () => {
+    // The shape of a restart that upgrades the store: the account service
+    // answers the next attach and reports the start, and the lane carries
+    // nothing until the project is open, which can take minutes.
+    const runtime = await heartbeatRuntime()
+    const opening = Layer.effect(Socket.Socket)(Socket.fromTransformStream(Effect.never))
+    let dials = 0
+    const seen: string[] = []
+    const ended: unknown[] = []
+    const connection = createRuntimeConnection({
+      socket: Layer.unwrap(Effect.sync(() => {
+        dials += 1
+        return dials === 1 ? runtime.client : opening
+      })),
+      random: () => 0,
+      now: () => 0,
+      liveness: { heartbeatIntervalMs: 20, silenceDeadlineMs: 120 },
+      faultAfterMs: 60,
+      onDiagnostic: (message, detail) => { if (message === "runtime event lane ended") ended.push(detail) },
+    })
+    connection.onHealthChange((health) => seen.push(health.kind))
+    try {
+      connection.subscribe(() => {})
+      await runtime.heartbeat()
+      await waitFor(() => connection.state === "connected")
+      await runtime.failLane()
+      await waitFor(() => dials === 2)
+      // An attempt that the deadline ends takes a second to come down, so the
+      // reports go on for longer than the deadline and that second.
+      for (let period = 0; period < 65; period += 1) {
+        connection.opening()
+        await new Promise((resolve) => setTimeout(resolve, 20))
+      }
+      assert.equal(ended.length, 1)
+      assert.deepEqual(seen, [])
+      await waitFor(() => connection.health.kind === "faulted", 2_000)
+      assert.deepEqual(ended.slice(1), [{ kind: "silent" }])
+    } finally {
+      await connection.close()
+      await runtime.close()
+    }
+  })
+
   test("a lane still waiting out its backoff when the fault window ends redials at once, and a runtime that answers that attach never faults", async () => {
     // The shape of a machine that froze for longer than the fault window:
     // each attach failed at once, the backoff grew, and the machine came back

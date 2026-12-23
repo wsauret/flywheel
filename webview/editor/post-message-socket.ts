@@ -25,6 +25,9 @@ export class ViewBridge {
   private nextChannel = 1
   private readonly channels = new Map<number, ChannelHandlers>()
 
+  /** Called each time the runtime reports that it is still opening the project a channel attaches to. */
+  onOpening: (() => void) | undefined
+
   constructor(readonly post: (message: ViewMessage) => void) {}
 
   allocate(handlers: ChannelHandlers): number {
@@ -41,6 +44,9 @@ export class ViewBridge {
   /** Routes one socket message. Returns false for anything that is not one. */
   handle(message: HostMessage): boolean {
     switch (message.type) {
+      case "socket.opening":
+        if (this.channels.has(message.id)) this.onOpening?.()
+        return true
       case "socket.opened":
         this.channels.get(message.id)?.opened()
         return true

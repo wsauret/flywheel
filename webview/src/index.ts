@@ -167,6 +167,7 @@ function mountLoadedClient(root: HTMLElement, host: ClientHost, scope: () => str
     ...(host.capabilities.ensureRuntime === undefined ? {} : { ensureRuntime: host.capabilities.ensureRuntime }),
     onClientMismatch: () => { void reload.replace() },
   })
+  host.onRuntimeOpening?.(connection.opening)
   const stopTouchActivation = installTouchActivation(root)
   const session = createRuntimeSession({
     // Only a client that pages both ways can start inside the history.

@@ -48,7 +48,7 @@ export class SocketBridge {
     this.channels.set(id, socket)
     socket.setNoDelay(true)
     let opened = false
-    const readiness = createAccountAttachResponseReader()
+    const readiness = createAccountAttachResponseReader(() => this.post({ type: "socket.opening", id }))
     socket.once("connect", () => {
       socket.write(encodeAccountAttach({
         intent: "runtime",

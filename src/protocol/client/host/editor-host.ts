@@ -61,6 +61,8 @@ export type HostMessage =
    *  Compatibility: last written by vscode-v0.0.3. */
   | { readonly type: "hostCommands"; readonly ids: readonly string[]; readonly attention?: EditorAttention }
   | { readonly type: "attention"; readonly attention: EditorAttention }
+  /** The runtime repeats that it is still opening the project of a channel that is not open yet. */
+  | { readonly type: "socket.opening"; readonly id: number }
   | { readonly type: "socket.opened"; readonly id: number }
   | { readonly type: "socket.data"; readonly id: number; readonly bytes: Uint8Array }
   | { readonly type: "socket.closed"; readonly id: number; readonly error?: string }

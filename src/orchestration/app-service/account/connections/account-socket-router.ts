@@ -9,6 +9,7 @@ import {
   encodeAccountAttachResponse,
   type AccountModuleRequest,
 } from "../../../../protocol/runtime/account-attach.js"
+import { RUNTIME_LIVENESS_POLICY } from "../../../../protocol/runtime-liveness.js"
 import type { SettledControlUiAssetState } from "../web-serving/control-ui-assets.js"
 
 export interface AccountProjectConnection {
@@ -72,6 +73,10 @@ export function createAccountSocketRouter<Connection extends object | string | n
   readonly moduleRequest: (module: string, request: AccountModuleRequest, answer: (payload: Schema.Json) => Promise<void>, withdrawn: AbortSignal) => Promise<void>
   /** The client root and identity this runtime serves, or why it serves none. */
   readonly client: () => Promise<SettledControlUiAssetState>
+  /** How often an attach whose project is still opening repeats the step the
+   *  open has reached. A step can run for minutes without another report, and
+   *  a client takes a longer quiet for a dead service. */
+  readonly heartbeatIntervalMs?: number
   readonly openProject: (canonicalProjectRoot: string, intent: "runtime" | "browser", connection: Connection, onStartupStep?: (reached: StartupReached) => void) => Promise<AccountProjectConnection>
 }): AccountSocketRouter<Connection> {
   const connections = new Map<Connection, ConnectionAdmission>()
@@ -174,7 +179,10 @@ export function createAccountSocketRouter<Connection extends object | string | n
         return "rejected"
       }
       let phaseWrites = Promise.resolve()
-      const opening = options.openProject(result.projectRoot, result.intent, connection, (reached) => {
+      let latest: StartupReached | undefined
+      const reportStep = (): void => {
+        const reached = latest
+        if (reached === undefined) return
         // The socket is where a step leaves this build, so this is the one
         // place a step becomes the label and count a client of any build reads.
         phaseWrites = phaseWrites.then(() => {
@@ -182,7 +190,12 @@ export function createAccountSocketRouter<Connection extends object | string | n
         })
         // The receive task observes this failure after opening settles.
         void phaseWrites.catch(() => {})
-      })
+      }
+      const heartbeat = setInterval(reportStep, options.heartbeatIntervalMs ?? RUNTIME_LIVENESS_POLICY.heartbeatIntervalMs)
+      const opening = options.openProject(result.projectRoot, result.intent, connection, (reached) => {
+        latest = reached
+        reportStep()
+      }).finally(() => { clearInterval(heartbeat) })
       pending.opening = opening
       try {
         const binding = await opening

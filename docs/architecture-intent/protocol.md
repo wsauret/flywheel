@@ -118,7 +118,7 @@ Not: Client deadlines on mutations.
 
 ## ARCH-PROTOCOL-021: The heartbeat deadline is the lane's only clock
 
-One versioned protocol contract owns the heartbeat interval and silence deadline for every serving and client placement. The server merges heartbeats into every subscription, the client converts silence past the deadline into a failed subscription, and the transport carries no request-level ping of its own. The deadline spans many heartbeats because a heartbeat rides the same ordered lane as data.
+One versioned protocol contract owns the heartbeat interval and silence deadline for every serving and client placement. The server merges heartbeats into every subscription, the client converts silence past the deadline into a failed subscription, and the transport carries no request-level ping of its own. The deadline spans many heartbeats because a heartbeat rides the same ordered lane as data. While a project opens, the service repeats the step it has reached on the same interval, and the client counts each report as a heartbeat, so no open is too long.
 
 Because: A second, stricter deadline that a slow phone cannot meet would fail a healthy lane and reconnect it from scratch.
 

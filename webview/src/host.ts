@@ -157,6 +157,9 @@ export interface ClientHost {
   readonly initialAttention?: boolean
   /** The transport to the runtime, built afresh on every attach. */
   readonly socket: Layer.Layer<Socket.Socket>
+  /** Registers what to call each time the runtime reports that it is still
+   *  opening the project, for a host whose attach hears those reports. */
+  readonly onRuntimeOpening?: (opening: () => void) => void
   /** The identity of the client bundle this page loaded, as the page states
    *  it. The client offers it at every attach and the runtime refuses one that
    *  is not its own. Absent only for a page built together with its runtime. */

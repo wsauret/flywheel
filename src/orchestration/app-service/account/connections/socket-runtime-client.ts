@@ -71,7 +71,10 @@ export function createSocketRuntimeClient(options: SocketRuntimeClientOptions): 
   }
 
   const connection = createRuntimeConnection({
-    socket: bunSocketClientLayer(options.socketPath, ensure, options.connectionPreface, (phase) => report({ kind: "phase", ...phase })),
+    socket: bunSocketClientLayer(options.socketPath, ensure, options.connectionPreface, (phase) => {
+      connection.opening()
+      report({ kind: "phase", ...phase })
+    }),
     onDiagnostic: (message, detail) => log.warn(message, { detail: diagnosticDetail(detail) }),
   })
   connection.onLane((lane) => {

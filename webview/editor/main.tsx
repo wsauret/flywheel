@@ -89,6 +89,7 @@ window.addEventListener("message", (event: MessageEvent<HostMessage>) => {
         inputScope: scope,
         inputStorage: editorInputReloadStorage(vscode, scope),
         socket: postMessageSocketLayer(bridge),
+        onRuntimeOpening: (opening) => { bridge.onOpening = opening },
         ...(root.dataset.clientIdentity === undefined ? {} : { clientIdentity: root.dataset.clientIdentity }),
         ...(root.dataset.hostContract === undefined ? {} : { hostContract: Number(root.dataset.hostContract) }),
         // The document cannot tell a hidden view, because VS Code hides a
