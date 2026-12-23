@@ -49,13 +49,13 @@ src/orchestration/config/schema/setting-definitions.ts
 src/orchestration/config/writer.ts
   h_4b47e9e4a8b456 3,7,117-125,131,199,202,216,279,323,325,359,362
 src/orchestration/module-contract/module-catalog.ts
-  h_4b47e9e4a8b456 697-700,703
+  h_4b47e9e4a8b456 34,465-466,697-700,703,706-707,709
 src/orchestration/module-contract/module-seams.ts
   h_4b47e9e4a8b456 232
 src/orchestration/modules.ts
   h_4b47e9e4a8b456 2-3,5
 src/orchestration/modules/learning.ts
-  h_4b47e9e4a8b456 8,119-122,185,192
+  h_4b47e9e4a8b456 8,119-122,185,186,192
 src/orchestration/modules/learning/cli/memory.ts
   h_4b47e9e4a8b456 15,63-64
 src/orchestration/modules/learning/cli/skills.ts
@@ -63,7 +63,7 @@ src/orchestration/modules/learning/cli/skills.ts
 src/orchestration/modules/learning/definition-reconciliation.ts
   h_4b47e9e4a8b456 1,5,17,21-24
 src/orchestration/modules/learning/maintenance/maintenance.ts
-  h_4b47e9e4a8b456 42-43
+  h_4b47e9e4a8b456 16-32,42-43
 src/orchestration/modules/learning/maintenance/skill-corpus-cleanup-state.ts
   h_4b47e9e4a8b456 201,233
 src/orchestration/modules/learning/memory-store.ts
@@ -153,7 +153,7 @@ tests/unit/orchestration/agent-runtime/tools/bash/tools-bash-background.test.ts
 tests/unit/orchestration/app-service/auth/models/model-assignment-service.test.ts
   h_4b47e9e4a8b456 13,231-232,253,298,301,426-427,432,434
 tests/unit/orchestration/app-service/background/runtime-maintenance-worker.test.ts
-  h_4b47e9e4a8b456 52,235,242,254,282,315,328,341
+  h_4b47e9e4a8b456 2,7,10,14,18,48-51,52,53,56-58,78-79,171-175,180,185,190,196-197,209,215,221-223,235,242,254,281,282,283-313,315,327,328,341
 tests/unit/orchestration/app-service/executor/project-executor-client.test.ts
   h_4b47e9e4a8b456 541
 tests/unit/orchestration/app-service/projections/module-projection.test.ts
@@ -187,7 +187,7 @@ tests/unit/orchestration/config/runtime-config-owner.test.ts
 tests/unit/orchestration/config/schema/config-reference.test.ts
   h_4b47e9e4a8b456 53
 tests/unit/orchestration/module-contract/module-lifecycles.test.ts
-  h_4b47e9e4a8b456 5,85,88,91-94,101
+  h_4b47e9e4a8b456 5,54,63-64,70,72,85,88,91-94,101
 tests/unit/orchestration/modules/learning/maintenance/skill-corpus-cleanup-host.test.ts
   h_4b47e9e4a8b456 29
 tests/unit/orchestration/modules/learning/maintenance/skill-corpus-cleanup-state.test.ts
@@ -205,7 +205,7 @@ tests/unit/orchestration/modules/learning/skills/skill-operation-manifest.test.t
 tests/unit/orchestration/modules/remote/settings-adoption.test.ts
   h_4b47e9e4a8b456 32,73,81
 tests/unit/orchestration/modules/workspace-migrations.test.ts
-  h_4b47e9e4a8b456 34
+  h_4b47e9e4a8b456 6,34
 tests/unit/orchestration/session/agent-input/agent-input-decision.test.ts
   h_4b47e9e4a8b456 101,171
 tests/unit/orchestration/workspace-state/migrations/memory-written-migration.test.ts
@@ -214,6 +214,84 @@ tests/unit/tui/hooks/state/runtime/create-runtime-startup-status.test.ts
   h_4b47e9e4a8b456 35-36
 webview/src/app/sheets/settings/appearance.test.ts
   h_4b47e9e4a8b456 4,10,14,20-22,27
+docs/architecture-intent/substrate.md
+  h_4b47e9e4a8b456 166,168
+scripts/regenerate-output-seam-corpus.ts
+  h_4b47e9e4a8b456 94-98
+src/cli/account-service/runtime-attach.ts
+  h_4b47e9e4a8b456 301
+src/cli/account-service/runtime-identity-record.ts
+  h_4b47e9e4a8b456 13,49,53
+src/cli/account-service/serve.ts
+  h_4b47e9e4a8b456 165,618
+src/cli/events/event-maintain.ts
+  h_4b47e9e4a8b456 78,131,143-145,219
+src/cli/events/event-search-format.ts
+  h_4b47e9e4a8b456 319
+src/infra/substrate/projection/projection-fold-cache.ts
+  h_4b47e9e4a8b456 29
+src/infra/substrate/projection/projection-page-store.ts
+  h_4b47e9e4a8b456 8,20-22,33-34,57-58,61,145-146,252
+src/infra/substrate/store/sqlite-event-read-surface.ts
+  h_4b47e9e4a8b456 1,187-189
+src/infra/substrate/store/sqlite-event-store-core.ts
+  h_4b47e9e4a8b456 413-415,417-420,527-528
+src/orchestration/agent-runtime/loop/tool-calls/finalized-tool-result-checkpoint.ts
+  h_4b47e9e4a8b456 119
+src/orchestration/app-service/background/runtime-maintenance-worker.ts
+  h_4b47e9e4a8b456 13,239
+src/orchestration/app-service/project-state/project-state-client.ts
+  h_4b47e9e4a8b456 78-79
+src/orchestration/app-service/project-state/project-state-operation.ts
+  h_4b47e9e4a8b456 56-58
+src/orchestration/app-service/project-state/worker/project-state-worker.ts
+  h_4b47e9e4a8b456 663,666,669-670
+src/orchestration/session/persistence/storage/event-store-maintenance.ts
+  h_4b47e9e4a8b456 78-81,117-122,128-136
+src/orchestration/workspace-state/migrations/engine.ts
+  h_4b47e9e4a8b456 9,30,293-294,313,431
+src/orchestration/workspace-state/state-git-exclude.ts
+  h_4b47e9e4a8b456 21-23,55-58,65,162,166-167,171-176
+src/orchestration/workspace-state/store-reclaim.ts
+  h_4b47e9e4a8b456 119
+src/orchestration/workspace-state/workspace-state-retirement.ts
+  h_4b47e9e4a8b456 10-13,20-21,57-65,102-103,183,235,238,245,248,277-278,356,398,455,530,538,544-547,602,650-652,654,657
+src/orchestration/workspace-state/workspace-state.ts
+  h_4b47e9e4a8b456 101-102,105-107
+tests/fixtures/create-retired-workspace.ts
+  h_4b47e9e4a8b456 37
+tests/helpers/retirement-checkpoints.ts
+  h_4b47e9e4a8b456 33,35,50,64
+tests/helpers/workspace-retirement.ts
+  h_4b47e9e4a8b456 3
+tests/integration/local/account-service-socket-runtime.test.ts
+  h_4b47e9e4a8b456 9,143-145,147,160-161,163,165-166
+tests/unit/cli/account-service/serve-address.test.ts
+  h_4b47e9e4a8b456 171
+tests/unit/infra/substrate/projection/projection-fold-cache-pages.test.ts
+  h_4b47e9e4a8b456 353-354,356-357,363-365,369
+tests/unit/infra/substrate/projection/projection-fold-cache.test.ts
+  h_4b47e9e4a8b456 13,127,133-137,139-142,145,149-152,204
+tests/unit/orchestration/app-service/_project-state-worker-fixture.ts
+  h_4b47e9e4a8b456 12
+tests/unit/orchestration/app-service/_served-project-state-fixture.ts
+  h_4b47e9e4a8b456 9,16-19,43
+tests/unit/orchestration/app-service/account/connections/account-socket-router.test.ts
+  h_4b47e9e4a8b456 114,117
+tests/unit/orchestration/app-service/project-state/project-state-channel.test.ts
+  h_4b47e9e4a8b456 400,404
+tests/unit/orchestration/app-service/project-state/worker/_project-state-recovery-lane-fixture.ts
+  h_4b47e9e4a8b456 105-106
+tests/unit/orchestration/app-service/project-state/worker/project-state-worker.test.ts
+  h_4b47e9e4a8b456 7
+tests/unit/orchestration/session/finalized-tool-result-stale-recovery.test.ts
+  h_4b47e9e4a8b456 150
+tests/unit/orchestration/session/persistence/storage/event-store-maintenance.test.ts
+  h_4b47e9e4a8b456 50,63,75,343,349,365
+tests/unit/orchestration/workspace-state/workspace-state-retirement.test.ts
+  h_4b47e9e4a8b456 6-7
+tests/unit/tui/components/startup/startup-viewport.test.tsx
+  h_4b47e9e4a8b456 39,53,55-56
 ---
 {
   "schema_version": "authorship/3.0.0",
