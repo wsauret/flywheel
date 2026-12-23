@@ -25,6 +25,8 @@ export function completeProjectExecutionOwnership(scope: RuntimeOwnership, input
   scope.shutdown("persistent-process-client", "close-client-streams")
   // Reports the repeats of a delivery failure that later producers can still add to.
   scope.shutdown("notification-delivery-failures", "release-state")
+  // Measures the shutdown too, so it stops in the last phase.
+  scope.shutdown("event-loop-lag-sampler", "release-state")
   scope.sequence("background-runtime", "close-client-streams", ["background-lane", "background-process-client"])
   scope.shutdown("streaming-edit-validation", "close-client-streams")
   scope.shutdown("background-index", "close-client-streams")

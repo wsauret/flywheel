@@ -37,18 +37,26 @@ interface MemoryStep {
   readonly previousFootprintBytes: number;
 }
 
-let started = false;
+let running: Disposable | undefined;
 
-/** Starts the sampler of this process once; later calls do nothing. The
- *  first sample runs one interval after the start, so the start does no work,
- *  and the timer never holds the process open. `heldProjections` counts the
- *  held projections per family for each step record; the caller passes it
- *  because the projection registry sits above this module. */
-export function ensureProcessMemorySampler(heldProjections: () => ReadonlyMap<string, number>): void {
-  if (started) return;
-  started = true;
+/** Starts the sampler of this process and returns the handle that stops it; a
+ *  call while it runs returns the same handle. The first sample runs one
+ *  interval after the start, so the start does no work, and the timer never
+ *  holds the process open. `heldProjections` counts the held projections per
+ *  family for each step record; the caller passes it because the projection
+ *  registry sits above this module. */
+export function ensureProcessMemorySampler(heldProjections: () => ReadonlyMap<string, number>): Disposable {
+  if (running) return running;
   const sample = createProcessMemorySampler(readFootprintBytes, (step) => recordStep(step, heldProjections()));
-  scheduleInterval(sample, SAMPLE_INTERVAL_MS).unref();
+  const timer = scheduleInterval(sample, SAMPLE_INTERVAL_MS);
+  timer.unref();
+  running = {
+    [Symbol.dispose]() {
+      clearInterval(timer);
+      running = undefined;
+    },
+  };
+  return running;
 }
 
 /** Builds one sample of the step rule over a footprint reader. The first

@@ -224,7 +224,7 @@ async function composeRuntime(options: RuntimeCompositionOptions, scope: Runtime
   const { userDataRoot, accountHome } = options
   const directories = { projectRoot, userDataRoot, accountHome } satisfies ProjectDirectories
   log.debug("runtime composition start", { projectRoot, executionCwd })
-  ensureEventLoopLagSampler({ observeStallsFromMs: RUNTIME_LOOP_STALL_OBSERVE_MS, warnOnStallMs: RUNTIME_LOOP_STALL_WARN_MS })
+  scope.own("event-loop-lag-sampler", ensureEventLoopLagSampler({ observeStallsFromMs: RUNTIME_LOOP_STALL_OBSERVE_MS, warnOnStallMs: RUNTIME_LOOP_STALL_WARN_MS }), (sampler) => { sampler[Symbol.dispose]() })
   scope.own("persistent-process-client", options.persistentProcesses, (client) => { client.close() })
   const runtimeConfig = scope.own("runtime-config", await createRuntimeConfigOwner({ userDataRoot }), (owner) => owner.dispose())
   const { config: initialConfig, warnings: initialConfigWarnings } = runtimeConfig.snapshot()

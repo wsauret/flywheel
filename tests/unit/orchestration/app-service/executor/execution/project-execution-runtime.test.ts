@@ -1,9 +1,10 @@
-import { expect, spyOn, test } from "bun:test"
+import { expect, mock, spyOn, test } from "bun:test"
 import { Database } from "bun:sqlite"
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { createPersistentProcessManager } from "../../../../../../src/infra/supervision/persistent/persistent-process-manager.js"
+import * as eventLoopLag from "../../../../../../src/infra/diagnostics/event-loop-lag.js"
 import { resolveEventStoreDbFile } from "../../../../../../src/infra/platform/files/paths.js"
 import { EventReaderService } from "../../../../../../src/infra/substrate/store/event-store-effect.js"
 import { createConversationTreeProjection } from "../../../../../../src/orchestration/session/conversation/conversation-projection.js"
@@ -78,8 +79,10 @@ async function composeExecutionKernel(f: ReturnType<typeof fixture>, persistent:
   }
 }
 
-test("execution composition opens no primary state connection and leaves its authority usable after shutdown", async () => {
+test("execution composition opens no primary state connection, holds the lag sampler until shutdown, and leaves its authority usable after it", async () => {
   const f = fixture()
+  const releaseSampler = mock(() => {})
+  using _sampler = spyOn(eventLoopLag, "ensureEventLoopLagSampler").mockReturnValue({ [Symbol.dispose]: releaseSampler })
   const persistent = createPersistentProcessManager()
   const primaryConnections = new Map<Database, string>()
   const original = Database.prototype.exec
@@ -134,8 +137,10 @@ test("execution composition opens no primary state connection and leaves its aut
     // A new chat changes what owns work, which wakes a client that waits on settlement.
     expect(settlementWakes).toBeGreaterThan(0)
     unsubscribe()
+    expect(releaseSampler).not.toHaveBeenCalled()
     const shutdown = await composition.dispose({ clientsHold: false })
     expect(shutdown).toMatchObject({ kind: "settled" })
+    expect(releaseSampler).toHaveBeenCalledTimes(1)
     composition = undefined
     expect(f.state.available).toBe(true)
     await f.state.writer.append({ aggregateId: "probe", sessionId: "probe", type: "test.fact", version: 1, timestamp: 1, actor: "test", payload: {} })

@@ -1,4 +1,4 @@
-import { describe, expect, spyOn, test } from "bun:test"
+import { describe, expect, jest, spyOn, test } from "bun:test"
 import { Log } from "../../../../src/infra/diagnostics/log"
 import * as loop from "../../../../src/infra/diagnostics/event-loop-lag"
 import { createEventProjection } from "../../../../src/infra/substrate/projection/event-projection"
@@ -25,12 +25,13 @@ describe("loop probes", () => {
     const debug = spyOn(Log.create({ service: "event-loop-lag" }), "debug").mockImplementation(() => {})
     let unit: ReturnType<typeof spyOn<typeof loop, "probeLoopUnit">> | undefined
     let span: ReturnType<typeof spyOn<typeof loop, "trackLoopSpan">> | undefined
+    let sampler: Disposable | undefined
     try {
       const modulePath = "../../../../src/infra/diagnostics/event-loop-lag.ts?stall-attribution-test"
       const { ensureEventLoopLagSampler, probeLoopUnit, trackLoopSpan }: typeof import("../../../../src/infra/diagnostics/event-loop-lag") = await import(modulePath)
       unit = spyOn(loop, "probeLoopUnit").mockImplementation(probeLoopUnit)
       span = spyOn(loop, "trackLoopSpan").mockImplementation(trackLoopSpan)
-      ensureEventLoopLagSampler({ warnOnStallMs: 50 })
+      sampler = ensureEventLoopLagSampler({ warnOnStallMs: 50 })
       probeLoopUnit("store-subscriber", "before-gap", () => { now = 20 })
       const endEarly = trackLoopSpan("rpc", "early")
       const endExit = trackLoopSpan("worker-exit", "invocation")
@@ -100,12 +101,34 @@ describe("loop probes", () => {
       repeatWindow.run()
       expect(warn.mock.calls[1]).toEqual(["event loop stalled again", expect.objectContaining({ count: 3, maxLagMs: 450, topUnit: "projection-apply:session-placement", unattributed: 2 })])
     } finally {
+      sampler?.[Symbol.dispose]()
       unit?.mockRestore()
       span?.mockRestore()
       debug.mockRestore()
       warn.mockRestore()
       timers.mockRestore()
       clock.mockRestore()
+    }
+  })
+
+  test("the sampler runs until its last hold is released, and a later hold starts it again", () => {
+    jest.useFakeTimers()
+    try {
+      const first = loop.ensureEventLoopLagSampler()
+      const second = loop.ensureEventLoopLagSampler()
+      first[Symbol.dispose]()
+      first[Symbol.dispose]()
+      jest.advanceTimersByTime(200)
+      expect(jest.getTimerCount()).toBe(1)
+      second[Symbol.dispose]()
+      expect(jest.getTimerCount()).toBe(0)
+      const later = loop.ensureEventLoopLagSampler()
+      jest.advanceTimersByTime(200)
+      expect(jest.getTimerCount()).toBe(1)
+      later[Symbol.dispose]()
+      expect(jest.getTimerCount()).toBe(0)
+    } finally {
+      jest.useRealTimers()
     }
   })
 

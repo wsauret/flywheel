@@ -90,7 +90,7 @@ export async function runProjectExecutorMain(): Promise<void> {
   // while a command or a turn of this executor can still run.
   const releaseProject = await registerProjectExecutor(init.directories.projectRoot, serveLaneFor(process.execPath), init.accountPid)
   const endpoints = new Map<ProjectExecutorEndpointKind, ReattachableProcessEndpoint<unknown, unknown>>()
-  ensureProcessMemorySampler(heldProjectionCounts)
+  const footprintSampler = ensureProcessMemorySampler(heldProjectionCounts)
   const connect = async (kind: ProjectExecutorEndpointKind): Promise<InternalProcessEndpoint<unknown, unknown>> => {
     const live = await connectInternalProcessChannel<unknown, unknown>({ path: init.endpoints[kind], decode: (value) => value, ...projectExecutorChannelLimits(kind) })
     await live.send(encodeProjectExecutorCredential({ projectId: init.projectId, generation: init.generation, endpoint: kind, credential: init.credentials[kind] }))
@@ -266,6 +266,7 @@ export async function runProjectExecutorMain(): Promise<void> {
       await launcher.close()
     }
   } finally {
+    footprintSampler[Symbol.dispose]()
     for (const endpoint of endpoints.values()) endpoint.close()
     await Promise.all([...endpoints.values()].map((endpoint) => endpoint.closed))
     await watchdog?.dispose()

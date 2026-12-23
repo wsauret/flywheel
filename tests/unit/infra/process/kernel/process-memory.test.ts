@@ -1,8 +1,9 @@
-import { afterEach, describe, expect, spyOn, test } from "bun:test";
+import { afterEach, describe, expect, jest, spyOn, test } from "bun:test";
 import * as fs from "node:fs";
 
 import { darwinProcess } from "../../../../../src/infra/process/kernel/darwin-process-api.js";
 import { Log } from "../../../../../src/infra/diagnostics/log.js";
+import { ensureProcessMemorySampler } from "../../../../../src/infra/process/kernel/process-memory.js";
 import { windowsProcessApi } from "../../../../../src/infra/process/kernel/windows-process-api.js";
 
 const MIB = 1024 ** 2;
@@ -53,9 +54,9 @@ async function recordedFields(footprints: readonly (number | undefined)[], heldP
     samplers += 1;
     const memory: typeof import("../../../../../src/infra/process/kernel/process-memory.js") = await import(`../../../../../src/infra/process/kernel/process-memory.js?sampler=${samplers}`);
     memory.ensureProcessMemorySampler(() => heldProjections);
-    memory.ensureProcessMemorySampler(() => heldProjections);
+    const sampler = memory.ensureProcessMemorySampler(() => heldProjections);
     scheduled = schedule.mock.calls.map(([callback]) => callback);
-    for (const result of schedule.mock.results) if (result.type === "return") clearInterval(result.value);
+    sampler[Symbol.dispose]();
   } finally {
     schedule.mockRestore();
   }
@@ -80,5 +81,17 @@ describe("process memory step sampler", () => {
     const records = await recordedFields([undefined, 2 * GIB, 2970 * MIB, undefined, 1126 * MIB, 3 * GIB]);
     expect(records).toHaveLength(1);
     expect(records).toMatchObject([{ footprintBytes: 3 * GIB, previousFootprintBytes: 2 * GIB }]);
+  });
+
+  test("leaves no timer once it is stopped", () => {
+    jest.useFakeTimers();
+    try {
+      const sampler = ensureProcessMemorySampler(() => new Map());
+      expect(jest.getTimerCount()).toBe(1);
+      sampler[Symbol.dispose]();
+      expect(jest.getTimerCount()).toBe(0);
+    } finally {
+      jest.useRealTimers();
+    }
   });
 });

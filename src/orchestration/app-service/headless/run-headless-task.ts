@@ -3,6 +3,7 @@ import { blockedFailureRecord, describeAgentFailure } from "../../agent-runtime/
 import { createEmit, EventBus } from "../../../infra/substrate/events/event-bus.js"
 import type { ProviderRequestAuditFact } from "../../session/runtime-facts/provider-request-audit-facts.js"
 import { errorMessage } from "../../../infra/diagnostics/error-message.js"
+import { ensureEventLoopLagSampler } from "../../../infra/diagnostics/event-loop-lag.js"
 import { Log } from "../../../infra/diagnostics/log.js"
 import type { StartupDirectories } from "../../../infra/platform/files/directory-authorities.js"
 import type { LauncherScope } from "../../../infra/process-supervisor.js"
@@ -157,6 +158,8 @@ async function disposeHeadlessTaskResources(options: {
 
 /** Runs one immutable direct task through the shared ordinary runner host. */
 export async function runHeadlessTask(task: string, options: RunHeadlessTaskOptions): Promise<HeadlessTaskResult> {
+  // The request timing facts of the run read the lag of this process.
+  using _lagSampler = ensureEventLoopLagSampler()
   const deadline = createHeadlessDeadline(options.deadlineSeconds)
   let terminal: AgentRunTerminal | undefined
   const sourceArchiveSha256 = validateSourceArchiveSha256(options.sourceArchiveSha256)

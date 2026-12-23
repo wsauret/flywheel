@@ -22,7 +22,7 @@ import { accountServeDir, accountServeRecordPath, accountServeSocketPath, accoun
 import { decodeServeStatusLine, ServeStartupFailure } from "../../../../src/protocol/runtime/serve-handshake.js"
 import { RUNTIME_PROTOCOL_VERSION } from "../../../../src/protocol/runtime-liveness.js"
 import { runningBuildId } from "../../../../src/orchestration/app-service/runtime-executable.js"
-import { countStart, IDLE_SERVE, INSTALLED, startRecordText, statusRecords, unprobedLoginShellPath, unusedLauncher, waitFor } from "./_serve-fixtures.js"
+import { countStart, heldSamplers, IDLE_SERVE, INSTALLED, startRecordText, statusRecords, unprobedLoginShellPath, unusedLauncher, waitFor } from "./_serve-fixtures.js"
 import { socketTemporaryRoot } from "../../../helpers/directories.js"
 import { SHELL_RESTRICTED_HARNESS_ID, shellRestrictionEnvironment } from "../../../../src/orchestration/agent-runtime/tools/bash/shell-restriction.js"
 
@@ -493,7 +493,7 @@ describe("flywheel serve", () => {
     expect(JSON.parse(startRecordText(userDataRoot))).toEqual({ version: 2 })
   })
 
-  test("a start that another process's port keeps from listening names the port and takes its count back; any other failure stays counted", async () => {
+  test("a start that another process's port keeps from listening names the port and takes its count back; any other failure stays counted, and each releases its samplers", async () => {
     temporaryRoot = fs.mkdtempSync(path.join(socketTemporaryRoot(), "fw-serve-port-"))
     const accountHome = path.join(temporaryRoot, "home")
     const userDataRoot = path.join(accountHome, ".flywheel")
@@ -509,12 +509,15 @@ describe("flywheel serve", () => {
     try {
       for (const { fail, printed } of failures) {
         output.length = 0
+        const released: string[] = []
+        using _samplers = heldSamplers(released)
         await countStart(userDataRoot)
         await expect(runServe([], { executionCwd: temporaryRoot, projectRoot: temporaryRoot, accountHome, userDataRoot }, unusedLauncher(), createPersistentProcessManager(), false, {
           drainWatchdog: () => ({ arm() {}, dispose: async () => {} }),
           startHub: () => { throw fail() },
         })).rejects.toThrow(printed.error)
         expect(statusRecords(output).filter((record) => record.flywheel === "serve.startup.failed")).toEqual([printed])
+        expect(released.toSorted()).toEqual(["lag sampler released", "memory sampler released"])
       }
     } finally {
       write.mockRestore()

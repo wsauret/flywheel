@@ -51,7 +51,6 @@ import { observeProviderTelemetry } from "../../stream/stream-observe.js";
 import { STREAM_IDLE_TIMEOUT_PATIENT_MS, type StreamLivenessOptions } from "../../stream/stream-liveness.js";
 import { sendStreamingRequest, timingFetch } from "../../stream/request-timing.js";
 import type { ProviderAvailability } from "../../routing/provider-availability-types.js";
-import { ensureEventLoopLagSampler } from "../../../../../infra/diagnostics/event-loop-lag.js";
 import type { RawContentBlockDelta, ThinkingDelta } from "@anthropic-ai/sdk/resources/messages.js";
 import { anthropicThinkingBudget, anthropicThinkingDisplay, mapAnthropicAdaptiveEffort } from "./anthropic-options.js";
 import { parseAnthropicToolInput } from "./anthropic-tool-input.js";
@@ -315,7 +314,6 @@ export async function createAnthropicAdapter(
     ? (headers: Headers) => availability.observeAnthropicRateLimit(candidate, headers)
     : undefined;
   let requestCount = 0;
-  ensureEventLoopLagSampler();
 
   /** The client that lowers each request on `info` over this adapter's connection (`ConnectedClient`). */
   const withModelInfo = (info: ModelInfo): LLMClient => {

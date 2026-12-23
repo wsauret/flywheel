@@ -22,6 +22,9 @@ import { RUNTIME_PROTOCOL_VERSION } from "../../protocol/runtime-liveness.js"
 import { encodeServeStartFailure, encodeServeStatusRecord, ServeStartupFailure, startHeldByHost, type ServeStartRefusal } from "../../protocol/runtime/serve-handshake.js"
 import { readOrCreateAccountAttachToken } from "../../orchestration/app-service/account/account-attach-token.js"
 import { createAccountProjectRegistry } from "../../orchestration/app-service/account/account-project-registry.js"
+import { ensureEventLoopLagSampler } from "../../infra/diagnostics/event-loop-lag.js"
+import { ensureProcessMemorySampler } from "../../infra/process/kernel/process-memory.js"
+import { heldProjectionCounts } from "../../infra/substrate/projection/projection-registry.js"
 import { createAccountServiceRuntime, type AccountServiceRuntimeOptions } from "../../orchestration/app-service/account/account-service-runtime.js"
 import { ACCOUNT_DRAIN_HARD_EXIT_MS } from "../../orchestration/app-service/runtime/runtime-shutdown.js"
 import type { ReplacementOwner } from "../../orchestration/app-service/account/replacement-owner.js"
@@ -304,6 +307,8 @@ export async function runServe(
     return refuseStart(`${error.message} (${lockPath})`, { clearsItself: error.clearsItself })
   }
   let lockHeld = true
+  // Held to the end of this function, so the drain is measured too.
+  using samplers = new DisposableStack()
   let ownsRendezvous = false
   let runtime: Awaited<ReturnType<typeof createAccountServiceRuntime>> | undefined
   let watchdog: ProcessWatchdog | undefined
@@ -360,6 +365,8 @@ export async function runServe(
     const residency = Promise.withResolvers<boolean>()
     const lifetime = serveLifetime ? serveLifetime() : new ServeLifetime({ resident: residency.promise })
     endComposition = timeline.begin("composition")
+    samplers.use(ensureEventLoopLagSampler({ observeStallsFromMs: 50, warnOnStallMs: 250 }))
+    samplers.use(ensureProcessMemorySampler(heldProjectionCounts))
     runtime = await createAccountServiceRuntime({
       userDataRoot: directories.userDataRoot,
       accountHome: directories.accountHome,

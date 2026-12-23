@@ -11,9 +11,6 @@ import { accountProjectDirectories, type AccountDirectories, type StartupDirecto
 import type { LauncherContext } from "../../../infra/process-supervisor.js"
 import type { PersistentProcessManager } from "../../../infra/supervision/persistent/persistent-process-manager.js"
 import { Log } from "../../../infra/diagnostics/log.js"
-import { ensureEventLoopLagSampler } from "../../../infra/diagnostics/event-loop-lag.js"
-import { ensureProcessMemorySampler } from "../../../infra/process/kernel/process-memory.js"
-import { heldProjectionCounts } from "../../../infra/substrate/projection/projection-registry.js"
 import { createBackgroundLane } from "../../../infra/diagnostics/operation-log.js"
 import { startupTrace } from "../../../infra/diagnostics/startup-trace.js"
 import { createStartupTimeline } from "../../../infra/diagnostics/startup-timeline.js"
@@ -170,8 +167,6 @@ export interface AccountServiceRuntimeOptions extends AccountDirectories {
  * each accepted socket gets a fresh RPC protocol bound to its selected project
  * composition. No protocol layer or inbound stream is shared across clients. */
 export async function createAccountServiceRuntime(options: AccountServiceRuntimeOptions): Promise<AccountServiceRuntime> {
-  ensureEventLoopLagSampler({ observeStallsFromMs: 50, warnOnStallMs: 250 })
-  ensureProcessMemorySampler(heldProjectionCounts)
   const backgroundClient = createProcessBackgroundClient({ workerUrl: options.workerUrl, logBase: options.accountHome })
   // Startup maintenance runs off the account's event loop, one project's job
   // at a time, and each job writes through its project's state Worker (ARCH-RUNTIME-044).
