@@ -1,0 +1,56 @@
+src/infra/substrate/projection/advance-together.ts
+  h_4b47e9e4a8b456 1-47
+src/infra/substrate/projection/event-projection.ts
+  h_4b47e9e4a8b456 158-162,362-365
+src/infra/substrate/store/event-store-types.ts
+  h_4b47e9e4a8b456 290-294,357-361,417-421
+src/infra/substrate/store/sqlite-event-read-surface.ts
+  h_4b47e9e4a8b456 84-87,150,161,165,310-314
+src/infra/substrate/store/sqlite-event-store.ts
+  h_4b47e9e4a8b456 97
+src/orchestration/app-service/background/background-index.ts
+  h_4b47e9e4a8b456 14-20,34,37,39,51-58,111-113,158-159,168,172-173,180,182-184,186,188-193,257-269,273,287-288,317,323-351,380-382,416,437,446,513-518,522-536
+src/orchestration/app-service/project-state/worker/project-state-worker.ts
+  h_4b47e9e4a8b456 9,365-369,387
+src/orchestration/module-contract/module-seams.ts
+  h_4b47e9e4a8b456 628-630
+src/orchestration/modules/subagents.ts
+  h_4b47e9e4a8b456 27,289-290
+src/orchestration/modules/subagents/history/subagent-run-projection.ts
+  h_4b47e9e4a8b456 1,39-49
+src/orchestration/session/command-handover.ts
+  h_4b47e9e4a8b456 125-131
+src/orchestration/session/runtime-facts/background-index-projection.ts
+  h_4b47e9e4a8b456 1,24-39,46
+src/orchestration/workflow-host/lifecycle/path-workflow.ts
+  h_4b47e9e4a8b456 22,33,309
+src/workflows/vm/compile/verify.ts
+  h_4b47e9e4a8b456 1,337-339,344,425,430,450,535,543,558-569,592
+src/workflows/vm/recovery/recovery-fold.ts
+  h_4b47e9e4a8b456 2,292-295
+tests/helpers/in-memory-event-reader.ts
+  h_4b47e9e4a8b456 72
+tests/unit/infra/substrate/store/event-store-query.test.ts
+  h_4b47e9e4a8b456 127-139
+tests/unit/orchestration/app-service/background/background-index.test.ts
+  h_4b47e9e4a8b456 109-112,114,161-182
+tests/unit/orchestration/app-service/project-state/worker/project-state-worker.test.ts
+  h_4b47e9e4a8b456 7,473-487
+tests/unit/orchestration/chat/_chat-session-agent-runtime-fixtures.ts
+  h_4b47e9e4a8b456 253
+tests/unit/orchestration/session/_session-change-fixtures.ts
+  h_4b47e9e4a8b456 53
+tests/unit/orchestration/workflow-host/lifecycle/path-workflow.test.ts
+  h_4b47e9e4a8b456 13,110-126
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "48de6079c461b049eedfefeea27230f9d6e5e5a6",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
