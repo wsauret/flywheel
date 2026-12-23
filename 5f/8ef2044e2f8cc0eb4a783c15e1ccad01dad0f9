@@ -1,0 +1,70 @@
+docs/product-intent/agent-methods.md
+  h_4b47e9e4a8b456 389-392
+docs/product-intent/interaction.md
+  h_4b47e9e4a8b456 149-152
+src/infra/substrate/events/output-blocks.ts
+  h_4b47e9e4a8b456 19,155-157
+src/infra/substrate/output/projector/structured-event-tool-results.ts
+  h_4b47e9e4a8b456 27,49,86
+src/orchestration/agent-runtime/loop/nudges/execution-notes.ts
+  h_4b47e9e4a8b456 35,37-39
+src/orchestration/agent-runtime/tools/bash/bash-script.ts
+  h_4b47e9e4a8b456 107-111,114-122,126-128
+src/orchestration/agent-runtime/tools/bash/bash.ts
+  h_4b47e9e4a8b456 49-51,75,87,273,362
+src/orchestration/agent-runtime/tools/bash/execution/bash-output-tail.ts
+  h_4b47e9e4a8b456 13,413,487-489,499,506,508,519,525
+src/orchestration/agent-runtime/tools/bash/execution/exit-evidence.ts
+  h_4b47e9e4a8b456 1-62
+src/orchestration/agent-runtime/tools/bash/execution/managed-command.ts
+  h_4b47e9e4a8b456 11,20-22,28-29,31-33,38,119-123,130,441-443,450,476,502,508,519,533,542
+src/orchestration/agent-runtime/tools/bash/execution/shell-execution.ts
+  h_4b47e9e4a8b456 17,94,148-149
+src/orchestration/agent-runtime/tools/bash/execution/shell-runtime-types.ts
+  h_4b47e9e4a8b456 9,81-83
+src/orchestration/agent-runtime/tools/bash/policy/bash-command-parts.ts
+  h_4b47e9e4a8b456 13-29
+src/orchestration/agent-runtime/tools/bash/policy/bash-command-policy.ts
+  h_4b47e9e4a8b456 3-4,232,289-290,299-306
+src/orchestration/agent-runtime/tools/bash/policy/bash-status-source.ts
+  h_4b47e9e4a8b456 1-87
+src/orchestration/session/conversation/transcript/conversation-block-projection.ts
+  h_4b47e9e4a8b456 660
+src/orchestration/session/conversation/transcript/tool-result-display-meta.ts
+  h_4b47e9e4a8b456 27
+src/protocol/client/chat/transcript/tool-run-category.ts
+  h_4b47e9e4a8b456 160,168-169
+src/protocol/runtime-liveness.ts
+  h_4b47e9e4a8b456 359-361,363
+src/protocol/runtime/app-service-types.ts
+  h_4b47e9e4a8b456 283-285
+src/protocol/transcript/transcript-protocol-schemas.ts
+  h_4b47e9e4a8b456 80
+tests/integration/orchestration/agent-runtime/tools/bash/tools-bash.test.ts
+  h_4b47e9e4a8b456 8-10,202-237
+tests/unit/orchestration/agent-runtime/core/execution-notes.test.ts
+  h_4b47e9e4a8b456 14,44-54
+tests/unit/orchestration/agent-runtime/tools/bash/execution/exit-evidence.test.ts
+  h_4b47e9e4a8b456 1-156
+tests/unit/orchestration/agent-runtime/tools/bash/tools-bash-script-wrapper.test.ts
+  h_4b47e9e4a8b456 42,50-55
+tests/unit/orchestration/app-service/output-live-derived-equivalence.test.ts
+  h_4b47e9e4a8b456 241,261,273,293,304,310,318,359,363
+tests/unit/orchestration/app-service/protocol-contract.test.ts
+  h_4b47e9e4a8b456 208-212
+tests/unit/orchestration/app-service/runtime/command-keeper.test.ts
+  h_4b47e9e4a8b456 7,68,72,82,240
+webview/src/client/session/residents/tool-runs.test.ts
+  h_4b47e9e4a8b456 186-188
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "5f8ef2044e2f8cc0eb4a783c15e1ccad01dad0f9",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
