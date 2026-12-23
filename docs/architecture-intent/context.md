@@ -115,7 +115,7 @@ Workflow context is a projection of facts that their writers own, such as handof
 
 ## ARCH-CONTEXT-020: A stream agent is a scoped recipient
 
-An agent of a stream receives exactly the shared bundle that its list froze, its own predecessor's handoff, person addenda, and its own item, and never a sibling item. Item records reach workflow scope only through the list's one post-join entry after the join settles, so settlement order never changes what any agent receives. One expansion serves both later agents and the parent, so both read the same result, and each record a recipient does not see is listed with its reason.
+An agent of a stream receives exactly the shared bundle that its list froze, its own predecessor's handoff, person addenda, and its own item, and never a sibling item. Item records reach workflow scope only through the list's one post-join entry after the join settles, so settlement order never changes what any agent receives. One expansion serves both later agents and the parent. A later agent receives every item result, and the parent's completion message names each result that its size limit leaves out. Each record that a recipient does not see is listed with its reason.
 
 ## ARCH-CONTEXT-021: Writer file evidence comes from recorded mutations
 

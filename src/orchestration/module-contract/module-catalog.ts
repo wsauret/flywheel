@@ -37,6 +37,7 @@ import type { ModuleRetainedDiagnostics } from "./module-diagnostics.js"
 import type { ModuleAgentTasks } from "./module-agent-tasks.js"
 import type { ToolExecutionGate } from "../agent-runtime/tools/dispatch/tool-dispatch.js"
 import type { CapabilityCheck } from "../../infra/definitions/capability-text.js"
+import type { BatchObserver, ObservedAgent } from "../agent-runtime/loop/batch-observers.js"
 import type { TurnReminderStatement, TurnReminderText } from "../agent-runtime/request/prompt/turn-reminders.js"
 
 /** What every installed module declares for its durable history. The catalog
@@ -444,12 +445,11 @@ interface AccountModuleServiceContribution {
   readonly retiredInstallation?: RetiredServiceInstallation
 }
 
-interface WorkflowObserverContext {
+interface WorkflowObserverContext extends ObservedAgent {
   readonly getBudgetInfo: () => Promise<{ readonly remainingCalls: number; readonly remainingTokens: number } | null>
-  readonly getContextPercent: () => Promise<number>
 }
 
-type WorkflowObserverFactory = (context: WorkflowObserverContext) => import("../agent-runtime/loop/batch-observers.js").BatchObserver
+type WorkflowObserverFactory = (context: WorkflowObserverContext) => BatchObserver
 
 interface FirstPartyObserverMap {
   readonly workflow: WorkflowObserverFactory

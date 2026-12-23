@@ -33,6 +33,27 @@ describe("createWorkflowLoopObservers", () => {
     expect(observers.inputSource.drainPending()).toBeNull();
   });
 
+  test("a compaction queued before a batch notice withholds the notice and starts the batch observers over", async () => {
+    const injectionQueue = new WorkflowInjectionQueue();
+    let resets = 0;
+    const observers = createWorkflowLoopObservers({
+      parentChannel: true,
+      injectionQueue,
+      observerChain: {
+        // The person asks for the compaction while the observers read their facts.
+        async onBatchSettled() { injectionQueue.enqueueCompact(); return ["context notice"]; },
+        reset() { resets += 1; },
+      },
+      emit,
+      sessionId: "wf-test",
+    });
+
+    await observers.onToolBatchSettled();
+    expect(observers.inputSource.drainPending()).toMatchObject({ kind: "compact" });
+    expect(observers.inputSource.drainPending()).toBeNull();
+    expect(resets).toBe(1);
+  });
+
   test("handoff watchdog stays silent on text-only turns while a background server runs", async () => {
     const injectionQueue = new WorkflowInjectionQueue();
     // A background command is owed work, a server included: the step waits

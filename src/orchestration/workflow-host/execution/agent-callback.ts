@@ -20,6 +20,8 @@ import type { AgentOutput } from "../../../workflows/vm/host/agent-outcome.js"
 import type { ComposeAttemptBrief } from "../../../workflows/vm/host/attempt-runner.js"
 import { contextFilesLocation, recordedContextFiles, writeContextFiles } from "../../../workflows/context-bundle/context-files.js"
 import { Log } from "../../../infra/diagnostics/log.js"
+import type { CapabilityCheck } from "../../../infra/definitions/capability-text.js"
+import type { ObservedAgent } from "../../agent-runtime/loop/batch-observers.js"
 import type { CapabilityPlanner } from "../../agent-runtime/loop/turn/request-preparation.js"
 import { createAgentGeneration } from "../../agent-runtime/runner/turn-host/host.js"
 import { createBackgroundNotificationDelivery } from "./background-notification-delivery.js"
@@ -106,8 +108,8 @@ export interface WorkerCallbackDeps {
   agentInputs: WorkflowAgentInputs
   attachChildProjection?: AttachChildSessionProjection
   /** Builds the batch observers of one agent, whose notices reach only that
-   *  agent, over the context percent that the agent's own session measured. */
-  createObserverChain?: (getContextPercent: () => Promise<number>) => AgentObserverChain
+   *  agent, over the context use that the agent's own session measured. */
+  createObserverChain?: (agent: ObservedAgent) => AgentObserverChain
   sessionEventWriter: SessionFactWriter
   /** Admitted agents keyed by definition id. Each owns its output contract,
    *  the personas its worker may dispatch, and the persona it runs as. */
@@ -278,7 +280,13 @@ export function createWorkerCallback(
       resources.emit<typeof type>(type, { sessionId, data: event.data, ...(timestamp === undefined ? {} : { timestamp }) })
     }
     const setConnectionState = (state: ConnectionState): void => { resources.projection?.lifecycle.onConnectionState?.(state) }
-    const chain = opts.createObserverChain?.(async () => (await resources.contextUtilization()).percent)
+    let contextResets = 0
+    // The agent's own check, which its run's tool plan answers before the first request.
+    let capabilities: CapabilityCheck = () => false
+    const chain = opts.createObserverChain?.({
+      getContextUse: async () => ({ ...await resources.contextUtilization(), resets: contextResets }),
+      capabilities: (term) => capabilities(term),
+    })
     // The batch notices read the usage that the agent's requests recorded as
     // facts of its session, which its writer stores after the request ends:
     // a notice that reads before they are durable reports stale usage.
@@ -292,6 +300,7 @@ export function createWorkerCallback(
     let toolUses = countToolUses()
     const reportToolUses = (): void => { onToolUses?.(toolUses); resources.projection?.updateOperations(toolUses) }
     const forward = (event: RuntimeEvent): void => {
+      if (event.type === "agent.compaction.completed" && event.data.status === "completed") contextResets += 1
       // An agent emits an event per streamed delta; only a new call restates
       // the count, which every view of the agent's session reads.
       const counted = countToolUses(event)
@@ -557,7 +566,7 @@ export function createWorkerCallback(
     // run's own tool plan answers. A fresh brief commits before the live view
     // attaches, because the view's seed is the only way a committed turn
     // reaches it, and the agent view opens with the brief.
-    const capabilities = await opts.planCapabilities(runOptions({ priorMessages: [] }))
+    capabilities = await opts.planCapabilities(runOptions({ priorMessages: [] }))
     const brief = await composeBrief(capabilities, contextFiles)
     userPrompt = brief.userPrompt
     task = personaTask(persona, brief.task, capabilities)

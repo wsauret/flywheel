@@ -226,7 +226,7 @@ An agent outside a list that fails after its `retry` fails its phase once its ot
 
 An agent receives the request as background, not as its task, the launch input, and these outputs, and nothing more:
 
-- The output of the phase before it: its one handoff, or its join output with the content of each handoff that the join names. After a repeat, the output of the repeat's last phase.
+- The output of the phase before it: its one handoff, or its join output, item results included. After a repeat, the output of the repeat's last phase.
 - In a phase over a list, its item, not the output of the phase before the list unless `reads` names it. In a stream phase, also the handoff of the agent that it follows, but no earlier phase of its stream.
 - With `reads: [<id>]`, earlier outputs that finish before it starts: a phase's handoff or join output, or a named agent's handoff. Only that agent receives them, labeled with the id that its brief uses. A stream reads only outputs that finished before its first phase started.
 - A durable write outside a stream reaches every later agent without `reads`; use it only when every later agent needs it. One inside a stream reaches no other agent.
@@ -251,8 +251,9 @@ A join is not correct for a transform of each item, or because the phases feel s
 | `repeat` `max` | 1 to 10 |
 | `retry` `max` | 1 to 10 |
 | Workflow file size | 262144 bytes |
-| Item handoff content after a join | 65536 bytes |
 | Agent results in your completion message | 65536 bytes |
+
+A later agent gets every item result in full. Past about 1 MB, it works across context resets: condense groups in a phase first if a report weighs all at once.
 
 `guardrails.max_mutations_per_attempt` (1 to 10, default 3) caps the item changes of one reassess attempt, and `guardrails.max_inserts` (0 to 500, default 20) caps what a run adds after launch.
 

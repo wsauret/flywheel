@@ -219,7 +219,6 @@ export function createWorkflowVmHost(deps: WorkflowVmHostDeps): WorkflowVmHost {
     children.fork(
       input.attemptId,
       (signal) => deps.attemptRunner.run(input, {
-        workflowSessionId: deps.sessionId,
         conversationId,
         signal,
         committedControl: () => {

@@ -5,6 +5,7 @@ import {
   createObserverChain,
   createBudgetAwarenessObserver,
   createContextPressureObserver,
+  type ContextUse,
 } from "../../../../../src/orchestration/agent-runtime/loop/batch-observers.js";
 import { createRepetitionGuard } from "../../../../../src/orchestration/agent-runtime/loop/nudges/doom-loop.js";
 
@@ -108,12 +109,54 @@ describe("BudgetAwarenessObserver", () => {
 });
 
 describe("ContextPressureObserver", () => {
-  it("fires once above 60% and not at exactly 60%", async () => {
-    let percent = 60;
-    const observer = createContextPressureObserver(() => percent);
-    expect(await observer.onBatchSettled()).toBeNull();
-    percent = 61;
-    expect(await observer.onBatchSettled()).toContain("Context is filling up.");
-    expect(await observer.onBatchSettled()).toBeNull();
+  const observe = (tools: readonly string[] = ["read", "bash"]) => {
+    const use = { promptTokens: 0, contextWindow: 1_000_000, compactionTriggerTokens: 600_000, resets: 0 };
+    const observer = createContextPressureObserver({ getContextUse: async () => use, capabilities: (term) => tools.includes(term) });
+    const at = (promptTokens: number, change: Partial<ContextUse> = {}) => {
+      Object.assign(use, { promptTokens }, change);
+      return observer.onBatchSettled();
+    };
+    return { observer, at };
+  };
+
+  it("states the current size and the reset size above 60% of the reset size, not of the window", async () => {
+    const { at } = observe();
+    expect(await at(360_000)).toBeNull();
+    const notice = await at(365_400);
+    expect(notice).toContain("<context_pressure_notice>");
+    expect(notice).toContain("Your context holds about 365,000 tokens and resets at about 600,000. A reset keeps your checkpoint and your files, and drops everything that you have read. From now on, write what your task needs from each part that you read to a file in your scratchpad directory before you read more. Do not shorten the task.");
+  });
+
+  it("asks only an agent that can write a file to write one", async () => {
+    expect(await observe(["read", "write"]).at(400_000)).toContain("to a file in your scratchpad directory");
+    const notice = await observe(["read", "search"]).at(400_000);
+    expect(notice).toContain("Your context holds about 400,000 tokens and resets at about 600,000. A reset keeps your checkpoint, and drops everything that you have read. Do not shorten the task.");
+    expect(notice).not.toMatch(/file|scratchpad/);
+  });
+
+  it("stays silent at or above the reset size, where the reset comes next", async () => {
+    const { at } = observe();
+    expect(await at(600_000)).toBeNull();
+    expect(await at(640_000)).toBeNull();
+    expect(await at(599_999)).toContain("<context_pressure_notice>");
+  });
+
+  it.each([{ compactionTriggerTokens: 0 }, { compactionTriggerTokens: undefined }])("measures against the window when no automatic reset is stated: %j", async (trigger) => {
+    const { at } = observe();
+    expect(await at(600_000, trigger)).toBeNull();
+    expect(await at(610_000)).toContain("holds about 610,000 tokens and resets at about 1,000,000.");
+  });
+
+  it("speaks once in each context, also when a measurement falls below the mark, and again after a reset", async () => {
+    const { observer, at } = observe();
+    expect(await at(365_000)).not.toBeNull();
+    // A provider can count fewer tokens than the estimate that the notice read. That is the same context.
+    expect(await at(355_000)).toBeNull();
+    expect(await at(400_000)).toBeNull();
+    expect(await at(30_000, { resets: 1 })).toBeNull();
+    expect(await at(400_000)).not.toBeNull();
+    expect(await at(410_000)).toBeNull();
+    observer.reset();
+    expect(await at(410_000)).not.toBeNull();
   });
 });

@@ -33,7 +33,7 @@ The shared dispatcher applies an inactivity watchdog to every ordinary tool. A t
 
 ## ARCH-TOOLS-007: Each agent loop observes repeated call sequences once
 
-Every agent loop owns one repeated-call observer that checks each tool batch. A repeated identical call sequence produces a private runtime notice that requires a different approach, instead of silently consuming the remaining budget. A wait that parks on live work does not count. The observer starts its history again at each person message or Resume. The workflow budget-awareness and context-pressure observers also check each batch and speak through the same channel.
+Every agent loop owns one repeated-call observer that checks each tool batch. A repeated identical call sequence produces a private runtime notice that requires a different approach, instead of silently consuming the remaining budget. A wait that parks on live work does not count. The observer starts its history again at each person message or Resume. The workflow budget-awareness and context-pressure observers also check each batch, except in the save round of a compaction, and speak through the same channel.
 
 ## ARCH-TOOLS-008: The module execution gate changes behavior, not ownership
 

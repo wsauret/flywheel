@@ -98,7 +98,7 @@ describe("attempt runner prompt parity", () => {
       buildArtifactContext: async (writers) => { evidenceReads.push(...writers.map(({ conversationIds }) => conversationIds)); return { fileEdits: "### File Edits by Agent \"Work\"\n\nedits", currentFiles: null }; },
     }));
     await runner.run(continuation, {
-      workflowSessionId: "workflow-session", conversationId: "conversation-1", signal: new AbortController().signal, committedControl,
+      conversationId: "conversation-1", signal: new AbortController().signal, committedControl,
       conversationsOf: async (attemptId) => attemptId === continuation.attemptId ? ["first", "second", "conversation-1"] : [],
     });
 
@@ -126,7 +126,7 @@ describe("attempt runner prompt parity", () => {
       buildArtifactContext: async () => ({ fileEdits: edits, currentFiles: "## Current Files\n\nsmall" }),
     }));
     await runner.run(continuation, {
-      workflowSessionId: "workflow-session", conversationId: "conversation-1", signal: new AbortController().signal, committedControl,
+      conversationId: "conversation-1", signal: new AbortController().signal, committedControl,
       conversationsOf: async () => ["first", "conversation-1"],
     });
     expect(brief?.contextFiles?.map(({ name, text }) => ({ name, text }))).toEqual([{ name: "earlier-file-edits", text: edits }]);

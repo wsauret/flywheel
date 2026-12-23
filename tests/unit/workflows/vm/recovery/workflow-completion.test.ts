@@ -1,7 +1,7 @@
 import { describe, expect, it } from "bun:test"
 import { asAsyncEventReadSurface, type StoredFact } from "../../../../../src/infra/substrate/store/event-store-types.js"
 import { inMemoryEventReader } from "../../../../helpers/in-memory-event-reader.js"
-import { agentResults, readWorkflowCompletionEvidence, terminalWorkflow, workflowCompletionContent, workflowCompletionContents } from "../../../../../src/workflows/vm/recovery/workflow-completion.js"
+import { agentResults, readTerminalHandoff, readWorkflowCompletionEvidence, terminalHandoff, terminalWorkflow, workflowCompletionContent, workflowCompletionContents } from "../../../../../src/workflows/vm/recovery/workflow-completion.js"
 import { loadQueueFromEvents } from "../../../../../src/workflows/vm/recovery/workflow-view.js"
 import { resolveWorkflowAgents } from "../../../../../src/workflows/definitions/agent-resolution.js"
 import { compileWorkflowControl } from "../../../../../src/workflows/vm/compile/compile.js"
@@ -457,6 +457,33 @@ describe("the workflow completion result", () => {
     } finally {
       await host.dispose()
       contextStore.dispose()
+    }
+  })
+
+  // Reconciliation compares the stored words byte for byte, so the parent's cap on a join is part of them.
+  it("names each join result that the parent's 64 KB cannot hold, from the facts and from the reader", async () => {
+    const workflow = loadedWorkflow({
+      id: "large-join", name: "Large join",
+      phases: [
+        { phase: "find", ...record("find"), output: { fields: { items: { type: "list", max: 3, unique: "id", of: { type: "object", fields: { id: { type: "string" } } } } } } },
+        { phase: "review", over: "find.items", ...record("review"), join: { reducer: "collect" } },
+      ],
+    })
+    const store = createMemoryStore(initialFacts(workflow))
+    const host = testHost(store, {
+      workflow,
+      attemptRunner: { run: async (input, active) => ({
+        kind: "success", attemptId: input.attemptId, conversationId: active.conversationId, reassessment: null,
+        handoff: input.definitionId === "find" ? { summary: "Found", items: [{ id: "a" }, { id: "b" }, { id: "c" }] } : { summary: "x".repeat(30_000) },
+      }) },
+    })
+    try {
+      expect((await host.run()).kind).toBe("completed")
+      for (const handoff of [terminalHandoff(store.events), await readTerminalHandoff(asAsyncEventReadSurface(store), "session")]) {
+        expect(handoff?.unexpandedReferences).toEqual(["large-join:node:2:item:3:phase:1:attempt:1"])
+      }
+    } finally {
+      await host.dispose()
     }
   })
 

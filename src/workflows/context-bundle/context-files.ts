@@ -28,7 +28,6 @@ export type ContextSectionName =
   | "read-outputs"
   | "earlier-rounds"
   | "inherited-artifacts"
-  | "withheld-join-items"
   | "workflow-input"
   | "file-edits"
   | "earlier-file-edits";

@@ -471,7 +471,6 @@ describe("attempt runner outcomes", () => {
       })),
     }));
     const outcome = await runner.run(reassessAttempt, {
-      workflowSessionId: "workflow-session",
       conversationId: "conversation-1",
       signal: new AbortController().signal,
       committedControl: () => {
@@ -501,7 +500,6 @@ describe("attempt runner boundaries", () => {
       buildArtifactContext: async (received) => { writers.push(received); return { fileEdits: null, currentFiles: null }; },
     }));
     const outcome = await runner.run(attempt, {
-      workflowSessionId: "workflow-session",
       conversationId: "conversation-1",
       signal: new AbortController().signal,
       committedControl,
@@ -556,7 +554,6 @@ describe("attempt runner boundaries", () => {
       },
     }));
     const pending = runner.run(attempt, {
-      workflowSessionId: "workflow-session",
       conversationId: "conversation-1",
       signal: controller.signal,
       committedControl,

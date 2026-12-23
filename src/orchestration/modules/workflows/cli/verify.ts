@@ -285,7 +285,7 @@ function contextExclusionLines(facts: readonly StoredFact[], toolContent: Conten
     const { exclusions } = loadAccumulatedContextFromEvents(facts, toolContent)
     return exclusions.length === 0
       ? ["Context exclusions: none"]
-      : ["Context exclusions:", ...exclusions.map((exclusion) => `- ${exclusion.kind} ${exclusion.id}: ${exclusion.reason}${exclusion.kind === "join_reference" ? `, item ${JSON.stringify(exclusion.key)} withholds ${exclusion.bytes} bytes; join ${exclusion.join} shows ${exclusion.shownBytes} bytes` : ""}`)]
+      : ["Context exclusions:", ...exclusions.map((exclusion) => `- ${exclusion.kind} ${exclusion.id}: ${exclusion.reason}`)]
   } catch (error) {
     return [`Context exclusions: unreadable. ${errorMessage(error)}`]
   }

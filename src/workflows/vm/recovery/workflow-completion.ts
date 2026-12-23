@@ -22,6 +22,11 @@ import { parseHandoffFact, type HandoffIssue } from "../../output-contract/facts
 import { reduceHandoffRecord, loadHandoffsFromEvents, type HandoffRecord } from "../../output-contract/projection.js"
 import { renderAgentOutput } from "../../output-contract/render.js"
 
+/** The most bytes of item handoff content that the terminal handoff expands
+ *  into a post-join artifact for the parent. Reconciliation compares recorded
+ *  words with the words that this cap gives, so it does not change. */
+const JOIN_EXPANSION_CAP_BYTES = 64 * 1024
+
 interface HandoffSources {
   readonly handoffs: Map<string, HandoffRecord>
   readonly itemAgents: Set<string>
@@ -92,7 +97,7 @@ function projectedTerminalHandoff(state: HandoffSources): TerminalHandoff | null
   if (state.latest.kind === "attempt") return state.handoffs.get(state.latest.id) ?? null
   const { entry } = state.latest
   const expanded = expandJoinReferences(entry.handoff, (attemptId) =>
-    state.itemAgents.has(attemptNodeIdOf(attemptId) ?? "") ? state.handoffs.get(attemptId)?.content : undefined)
+    state.itemAgents.has(attemptNodeIdOf(attemptId) ?? "") ? state.handoffs.get(attemptId)?.content : undefined, JOIN_EXPANSION_CAP_BYTES)
   return {
     attemptId: entry.entryId, agentName: entry.agentName, definitionId: entry.definitionId,
     workflowDefinitionId: entry.workflowDefinitionId, content: expanded.value, validationIssues: [],
@@ -189,10 +194,10 @@ function failedAgentName(control: CommittedWorkflowControl | null, attemptId: st
 }
 
 /** The terminal handoff of a workflow. A post-join artifact expands the
- *  item handoffs it references, as an agent that reads it after the join
- *  receives them. `unexpandedReferences` names, in item order, each item
- *  handoff that stayed a reference because its content did not fit the
- *  expansion cap. It is absent for any other handoff. */
+ *  item handoffs it references, up to {@link JOIN_EXPANSION_CAP_BYTES}.
+ *  `unexpandedReferences` names, in item order, each item handoff that stayed
+ *  a reference because its content did not fit. It is absent for any other
+ *  handoff. */
 export interface TerminalHandoff extends HandoffRecord {
   readonly unexpandedReferences?: readonly string[]
 }
@@ -221,7 +226,7 @@ export function terminalHandoff(events: readonly StoredFact[]): TerminalHandoff 
     }
     const entry = workflowJoinEntry(event)
     if (entry !== null) {
-      const expanded = expandJoinReferences(entry.handoff, (attemptId) => itemLocal(attemptId) ? records.get(attemptId)?.content : undefined)
+      const expanded = expandJoinReferences(entry.handoff, (attemptId) => itemLocal(attemptId) ? records.get(attemptId)?.content : undefined, JOIN_EXPANSION_CAP_BYTES)
       latest = {
         attemptId: entry.entryId,
         agentName: entry.agentName,

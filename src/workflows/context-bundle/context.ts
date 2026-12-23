@@ -18,11 +18,9 @@ import type { ChatAttachment } from "../../infra/substrate/events/chat-input.js"
  *  resumes with its blocker. Remove this reader after 2027-04-03. */
 export const BLOCKED_WORK_ARTIFACT_ID = "blocked_work";
 
-/** The most bytes of branch handoff content that the projection expands into
- *  one post-join artifact. A reference past the cap stays a reference. A
- *  later round of a loop reads at most as many bytes of what the earlier
+/** The most bytes that a later round of a loop reads of what the earlier
  *  rounds reported. */
-export const JOIN_EXPANSION_CAP_BYTES = 64 * 1024;
+const EARLIER_ROUNDS_CAP_BYTES = 64 * 1024;
 
 export type { HandoffEntry } from "./context-facts.js";
 
@@ -97,31 +95,12 @@ export interface WorkflowRequest {
  *  - `after_admission`: a workflow-scope entry outside the recipient's
  *    frozen bundle: its list's, or for a workflow-scope attempt, the
  *    entries of the nodes that complete before its node can start.
- *  - `join_expansion_cap`: a handoff of an item that a post-join artifact names
- *    by reference only, because its content did not fit the cap
- *    ({@link WithheldJoinItem}).
  *  - `addressed_elsewhere`: a message that a sender addressed to items or
  *    agents that do not include the recipient. */
-type ContextExclusion = {
+interface ContextExclusion {
   readonly kind: "entry" | "addendum";
   readonly id: string;
   readonly reason: "list_local" | "folded_into_join" | "item_evidence" | "sibling_item" | "after_admission" | "addressed_elsewhere";
-} | WithheldJoinItem;
-
-/** One item handoff that a post-join value the recipient reads names by
- *  reference only, because its content did not fit
- *  {@link JOIN_EXPANSION_CAP_BYTES}. `id` is the attempt that wrote the
- *  handoff, `key` is the item's key in the join, and `bytes` is the size of
- *  the content that the cap withheld. `join` is the entry id of the join, and
- *  `shownBytes` is the size of the item content that the join expanded. */
-interface WithheldJoinItem {
-  readonly kind: "join_reference";
-  readonly id: string;
-  readonly reason: "join_expansion_cap";
-  readonly key: string;
-  readonly bytes: number;
-  readonly join: string;
-  readonly shownBytes: number;
 }
 
 /** One output that the recipient agent reads by name: the latest handoff
@@ -271,15 +250,13 @@ interface AddressedRecord {
 /** One item of a post-join value that references a branch handoff. */
 interface JoinReference {
   readonly item: object;
-  readonly key: string;
   readonly reference: object;
   readonly attemptId: string;
 }
 
 /** The item handoff attempt ids that a post-join value references, in item
- *  order, each with its item and the item's key. A reducer output names a
- *  handoff as `{ step_id }` under the `handoff` key of an item, beside the
- *  item's `key`. */
+ *  order, each with its item. A reducer output names a handoff as
+ *  `{ step_id }` under the `handoff` key of an item, beside the item's `key`. */
 function joinReferences(value: HandoffValue): readonly JoinReference[] {
   const items = value.items;
   if (!Array.isArray(items)) return [];
@@ -287,43 +264,37 @@ function joinReferences(value: HandoffValue): readonly JoinReference[] {
     if (typeof item !== "object" || item === null || !("handoff" in item) || !("key" in item) || typeof item.key !== "string") return [];
     const reference = item.handoff;
     if (typeof reference !== "object" || reference === null || !("step_id" in reference) || typeof reference.step_id !== "string") return [];
-    return [{ item, key: item.key, reference, attemptId: reference.step_id }];
+    return [{ item, reference, attemptId: reference.step_id }];
   });
 }
 
-/** The size of one handoff's content as a join expands it. */
-function handoffBytes(content: HandoffValue): number {
-  return Buffer.byteLength(JSON.stringify(content), "utf8");
-}
-
-/** A post-join value with its references expanded, the attempt ids of the
- *  references that stayed references because their content did not fit, and
- *  the size of the content that the expansion added. */
+/** A post-join value with its references expanded, and the attempt ids of the
+ *  references that stayed references because their content did not fit. */
 export interface ExpandedJoin {
   readonly value: HandoffValue;
   readonly unexpanded: readonly string[];
-  readonly shownBytes: number;
 }
 
 /** A post-join value with each referenced branch handoff expanded, in item
- *  order, when its content still fits {@link JOIN_EXPANSION_CAP_BYTES} beside
- *  the content already expanded. A reference that does not fit stays a
- *  reference and is returned in `unexpanded`, and a later, smaller one can
- *  still expand. A reference without content stays as it is. Item order is
- *  the stable manifest order, so the result never depends on the order in
- *  which items settled. Every reader of a post-join value expands it
- *  here: an agent's context and the parent's completion message. */
-export function expandJoinReferences(value: HandoffValue, contentOf: (attemptId: string) => HandoffValue | undefined): ExpandedJoin {
+ *  order. Every reader of a post-join value expands it here. An agent's
+ *  context gives no cap, so it holds every item result (ARCH-CONTEXT-020). The
+ *  parent's completion message gives `capBytes`: a reference whose content
+ *  does not fit beside the content already expanded stays a reference and is
+ *  returned in `unexpanded`, and a later, smaller one can still expand. A
+ *  reference without content stays as it is. Item order is the stable
+ *  manifest order, so the result never depends on the order in which items
+ *  settled. */
+export function expandJoinReferences(value: HandoffValue, contentOf: (attemptId: string) => HandoffValue | undefined, capBytes = Number.POSITIVE_INFINITY): ExpandedJoin {
   const items = value.items;
-  if (!Array.isArray(items)) return { value, unexpanded: [], shownBytes: 0 };
+  if (!Array.isArray(items)) return { value, unexpanded: [] };
   const expanded = new Map<unknown, unknown>();
   const unexpanded: string[] = [];
   let used = 0;
   for (const { item, reference, attemptId } of joinReferences(value)) {
     const content = contentOf(attemptId);
     if (content === undefined) continue;
-    const bytes = handoffBytes(content);
-    if (used + bytes > JOIN_EXPANSION_CAP_BYTES) {
+    const bytes = Buffer.byteLength(JSON.stringify(content), "utf8");
+    if (used + bytes > capBytes) {
       unexpanded.push(attemptId);
       continue;
     }
@@ -331,7 +302,7 @@ export function expandJoinReferences(value: HandoffValue, contentOf: (attemptId:
     expanded.set(item, { ...item, handoff: { ...reference, content } });
   }
   // oxlint-disable-next-line anti-slop/no-unknown-parameters -- boundary: one item of an agent's delivered handoff, kept as it was sent
-  return { value: { ...value, items: items.map((item: unknown) => expanded.get(item) ?? item) }, unexpanded, shownBytes: used };
+  return { value: { ...value, items: items.map((item: unknown) => expanded.get(item) ?? item) }, unexpanded };
 }
 
 /** One kept item or dropped entry of an earlier round. */
@@ -351,7 +322,7 @@ interface EarlierRoundsView {
  *  round freezes those entries when it expands, and each is the pure fold of
  *  its round's committed join, so the view never depends on the order in
  *  which items or rounds finished. The kept items of every round come first, then the
- *  dropped entries, each while it still fits {@link JOIN_EXPANSION_CAP_BYTES}
+ *  dropped entries, each while it still fits {@link EARLIER_ROUNDS_CAP_BYTES}
  *  beside the entries before it. */
 function earlierRoundsOf(scope: RecipientScope, shared: readonly HandoffEntry[]): EarlierRoundsView {
   const current = scope._tag === "item" && scope.earlierRounds === true ? roundOfNodeId(scope.listNodeId) : null;
@@ -367,7 +338,7 @@ function earlierRoundsOf(scope: RecipientScope, shared: readonly HandoffEntry[])
   const omitted = new Map<number, number>();
   const fits = (round: number) => (entry: ReportedEntry): boolean => {
     const bytes = Buffer.byteLength(JSON.stringify(entry), "utf8");
-    if (used + bytes > JOIN_EXPANSION_CAP_BYTES) {
+    if (used + bytes > EARLIER_ROUNDS_CAP_BYTES) {
       omitted.set(round, (omitted.get(round) ?? 0) + 1);
       return false;
     }
@@ -573,23 +544,15 @@ export function createContextAccumulator(): ContextAccumulator {
     return index;
   }
 
-  /** A post-join value with its references expanded through the shared
-   *  expansion. Each reference past the cap is listed as an exclusion, with
-   *  its item key, the size of the content that the cap withheld, the join
-   *  entry `join`, and the size of the content that the join shows. */
-  function expandJoin(join: string, value: HandoffValue, exclusions: ContextExclusion[]): HandoffValue {
+  /** A post-join value with every reference expanded to the full content of
+   *  its handoff. */
+  function expandJoin(value: HandoffValue): HandoffValue {
     const contents = new Map(entries.map(({ value: entry }) => [entry.entryId, entry.handoff]));
-    const expanded = expandJoinReferences(value, (attemptId) => contents.get(attemptId));
-    const withheld = new Set(expanded.unexpanded);
-    for (const { key, attemptId } of joinReferences(value)) {
-      const content = contents.get(attemptId);
-      if (content !== undefined && withheld.has(attemptId)) exclusions.push({ kind: "join_reference", id: attemptId, reason: "join_expansion_cap", key, bytes: handoffBytes(content), join, shownBytes: expanded.shownBytes });
-    }
-    return expanded.value;
+    return expandJoinReferences(value, (attemptId) => contents.get(attemptId)).value;
   }
 
-  function withExpandedJoin(entry: HandoffEntry, exclusions: ContextExclusion[]): HandoffEntry {
-    return joinedListNodeId(entry.entryId) === null ? entry : { ...entry, handoff: expandJoin(entry.entryId, entry.handoff, exclusions) };
+  function withExpandedJoin(entry: HandoffEntry): HandoffEntry {
+    return joinedListNodeId(entry.entryId) === null ? entry : { ...entry, handoff: expandJoin(entry.handoff) };
   }
 
   /** The prior handoff of one recipient, when the latest entry is addressed
@@ -618,13 +581,13 @@ export function createContextAccumulator(): ContextAccumulator {
    *  retired grammar's conversion made first finds a join where the retired
    *  grammar put it, and falls back to it for a retired record whose second
    *  place the conversion renamed. */
-  function readOutputs(reads: readonly AgentRead[], readerNodeId: string | undefined, visible: VisibleEntries, exclusions: ContextExclusion[]): ReadOutput[] {
+  function readOutputs(reads: readonly AgentRead[], readerNodeId: string | undefined, visible: VisibleEntries): ReadOutput[] {
     const readerRepeat = readerNodeId === undefined ? undefined : roundOfNodeId(readerNodeId)?.repeatNodeId;
     return reads.flatMap((read) => {
-      const retired = read.retired?.kind === "map" ? retiredOutput(read, visible, exclusions) : [];
+      const retired = read.retired?.kind === "map" ? retiredOutput(read, visible) : [];
       if (retired.length > 0) return retired;
-      const current = currentOutputs(read, readerRepeat, visible, exclusions);
-      return current.length > 0 || read.retired?.kind !== "step" ? current : retiredOutput(read, visible, exclusions);
+      const current = currentOutputs(read, readerRepeat, visible);
+      return current.length > 0 || read.retired?.kind !== "step" ? current : retiredOutput(read, visible);
     });
   }
 
@@ -634,17 +597,17 @@ export function createContextAccumulator(): ContextAccumulator {
    *  match, so a run that started
    *  in the phase grammar never finds another phase's output here. Remove
    *  after 2027-04-30. */
-  function retiredOutput(read: AgentRead, visible: VisibleEntries, exclusions: ContextExclusion[]): ReadOutput[] {
+  function retiredOutput(read: AgentRead, visible: VisibleEntries): ReadOutput[] {
     const source = read.retired;
     if (source === undefined) return [];
     const entry = visible.shared.findLast((candidate) => source.kind === "map"
       ? candidate.entryId === joinEntryId(source.nodeId) && candidate.definitionId === source.mapId
       : candidate.definitionId === source.stepId && attemptNodeIdOf(candidate.entryId) === source.nodeId); // key of the retired read
-    return entry === undefined ? [] : [{ id: read.id, entry: withExpandedJoin(entry, exclusions) }];
+    return entry === undefined ? [] : [{ id: read.id, entry: withExpandedJoin(entry) }];
   }
 
   /** The outputs of one read in the phase grammar (refer to {@link readOutputs}). */
-  function currentOutputs(read: AgentRead, readerRepeat: string | undefined, visible: VisibleEntries, exclusions: ContextExclusion[]): ReadOutput[] {
+  function currentOutputs(read: AgentRead, readerRepeat: string | undefined, visible: VisibleEntries): ReadOutput[] {
     const place = roundOfNodeId(read.nodeId);
     const sameNode = (nodeId: string): boolean => {
       if (nodeId === read.nodeId) return true;
@@ -661,20 +624,20 @@ export function createContextAccumulator(): ContextAccumulator {
     const everyRound = place !== null && place.repeatNodeId !== readerRepeat && read.cumulative !== true;
     if (!everyRound) {
       const entry = matches.at(-1);
-      return entry === undefined ? [] : [{ id: read.id, entry: withExpandedJoin(entry, exclusions) }];
+      return entry === undefined ? [] : [{ id: read.id, entry: withExpandedJoin(entry) }];
     }
     const whole = read.kind === "join" ? visible.shared.findLast((candidate) => candidate.entryId === joinEntryId(place.repeatNodeId) && candidate.definitionId === read.id) : undefined;
-    if (whole !== undefined) return [{ id: read.id, entry: withExpandedJoin(whole, exclusions) }];
+    if (whole !== undefined) return [{ id: read.id, entry: withExpandedJoin(whole) }];
     const latest = new Map<string, HandoffEntry>();
     for (const entry of matches) latest.set(attemptNodeIdOf(entry.entryId) ?? joinedListNodeId(entry.entryId) ?? entry.entryId, entry);
-    return [...latest.values()].map((entry) => ({ id: read.id, entry: withExpandedJoin(entry, exclusions) }));
+    return [...latest.values()].map((entry) => ({ id: read.id, entry: withExpandedJoin(entry) }));
   }
 
   function getContext(recipient: ContextRecipient = WORKFLOW_RECIPIENT): AccumulatedContext {
     const exclusions: ContextExclusion[] = [];
     const settled = joins();
     const visible = visibleEntries(recipient.scope, settled, exclusions);
-    const reads = readOutputs(recipient.reads ?? [], recipient.nodeId, visible, exclusions);
+    const reads = readOutputs(recipient.reads ?? [], recipient.nodeId, visible);
     const readIds = new Set(reads.map(({ entry }) => entry.entryId));
     const earlier = earlierRoundsOf(recipient.scope, visible.shared);
     // The artifact index reads only workflow-scope entries, so the durable
@@ -690,7 +653,7 @@ export function createContextAccumulator(): ContextAccumulator {
     const artifacts: AgentArtifactIndexEntry[] = [];
     for (const artifact of index.values()) {
       if (artifact.contract.lifetime === "durable" && !suppressedIds.has(artifact.id) && !readIds.has(artifact.writerEntryId) && !earlier.entryIds.has(artifact.writerEntryId)) {
-        artifacts.push(joinedListNodeId(artifact.writerEntryId) === null ? artifact : { ...artifact, value: expandJoin(artifact.writerEntryId, artifact.value, exclusions) });
+        artifacts.push(joinedListNodeId(artifact.writerEntryId) === null ? artifact : { ...artifact, value: expandJoin(artifact.value) });
       }
     }
     const latest = priorOf(recipient.scope, visible, recipient.attemptId);
@@ -704,7 +667,7 @@ export function createContextAccumulator(): ContextAccumulator {
     };
     return {
       request,
-      priorHandoff: prior === null ? null : withExpandedJoin(prior, exclusions),
+      priorHandoff: prior === null ? null : withExpandedJoin(prior),
       reads,
       earlierRounds: earlier.rounds,
       artifacts,

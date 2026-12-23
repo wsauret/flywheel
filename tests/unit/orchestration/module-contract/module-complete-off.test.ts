@@ -148,7 +148,7 @@ async function observe(composition: FirstPartyModuleComposition): Promise<Capabi
   const silentContinuations: string[] = [];
   for (const entry of composition.observers) {
     if (entry.seam === "workflow") {
-      const notice = await entry.observer({ getBudgetInfo: async () => ({ remainingCalls: 4, remainingTokens: 9_999 }), getContextPercent: async () => 0 }).onBatchSettled();
+      const notice = await entry.observer({ getBudgetInfo: async () => ({ remainingCalls: 4, remainingTokens: 9_999 }), getContextUse: async () => ({ promptTokens: 0, contextWindow: 0, resets: 0 }), capabilities: () => true }).onBatchSettled();
       if (notice !== null) messages.push(notice);
       continue;
     }

@@ -174,6 +174,10 @@ Automatic compaction starts only when the fresh context that follows is smaller 
 
 By default, automatic compaction runs when the context reaches 500,000 tokens, or 85% of the model's context window when that is smaller. A size that the person sets replaces the 500,000-token default, and the 85% limit still applies.
 
+## PI-AGENT-176: A workflow agent is warned before its context resets
+
+When a workflow agent's context passes 60% of the size at which it resets, Flywheel tells the agent once. The notice gives the current size and the reset size, and says to write results to a file, because a reset drops what the agent has read. Each new context can get its own notice. A notice never reaches an agent after the reset that it announces.
+
 ## PI-AGENT-092: Children receive the approved design intent
 
 A subagent, reviewer, or workflow agent that starts while its parent's design intent is approved receives that intent and the user's decisions, with their provenance, and cannot change the parent's checkpoint. The agents of one workflow receive the same snapshot, taken when the workflow starts. A child never receives a design intent that the user has not approved.
@@ -668,7 +672,7 @@ A root chat checks the original evidence before answering about earlier work, in
 
 ## PI-AGENT-152: A large context section reaches a workflow agent as a file
 
-When a section of a workflow agent's context is larger than 16 KB, the brief keeps its heading and Flywheel's directions. A file holds the exact text of its recorded items, with credentials masked, and the brief names the file with its size and outline. Such sections include the output of the phase before, read outputs, withheld join items, and recorded file edits. The agent receives the same context as before. An agent that cannot read the whole file gets the section in its brief. Every run, retry, reopen, or reset of the attempt finds the same file content.
+When a section of a workflow agent's context is larger than 16 KB, the brief keeps its heading and Flywheel's directions. A file holds the exact text of its recorded items, with credentials masked, and the brief names the file with its size and outline. The output of a join holds the full result of every item, whatever its size. Such sections include the output of the phase before, read outputs, and recorded file edits. An agent that cannot read the file gets the section in its brief. Every run, retry, reopen, or reset finds the same content.
 
 ## PI-AGENT-153: Memory curation proposes and an interactive review applies the person's choice
 

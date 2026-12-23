@@ -173,7 +173,7 @@ const workflowBudgetObserver = {
 
 const workflowContextPressureObserver = {
   seam: "workflow",
-  observer: (context) => createContextPressureObserver(context.getContextPercent),
+  observer: createContextPressureObserver,
 } as const satisfies NonNullable<FirstPartyModule["observers"]>[number]
 
 const workflowNoun = {

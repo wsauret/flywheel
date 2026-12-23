@@ -38,8 +38,6 @@ const log = Log.create({ service: "workflow-attempt" });
 
 
 interface AttemptRunHost {
-  /** The session of the workflow, which records every handoff of its agents. */
-  readonly workflowSessionId: string;
   readonly conversationId: string;
   readonly signal: AbortSignal;
   readonly committedControl: () => ReassessmentControl;
@@ -295,7 +293,6 @@ export function createAttemptExecutor(deps: AttemptExecutorDeps): AttemptExecuto
         if (context.request === null) throw new Error("Workflow context has no seeded user request");
         const contextBundle = await buildAttemptContextBundle(attempt, context, {
           signal: host.signal,
-          workflowSessionId: host.workflowSessionId,
           resolvedAgents: deps.resolvedAgents,
           buildArtifactContext: deps.buildArtifactContext,
           conversationsOf: host.conversationsOf,

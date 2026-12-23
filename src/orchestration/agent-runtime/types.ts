@@ -184,7 +184,7 @@ export interface AgentLifecycleCallbacks {
   readonly maintenance?: AgentLoopMaintenance;
   readonly onCompactionContinuation?: () => void | Promise<void>;
   readonly onTurnEnded?: (ctx: TurnEndedContext) => void | Promise<void>;
-  /** After each settled tool batch; a runtime notice enqueued here reaches the next request with the batch's results. */
+  /** After each settled tool batch outside a compaction's save round; a runtime notice enqueued here reaches the next request with the batch's results. */
   readonly onToolBatchSettled?: () => void | Promise<void>;
   readonly onTurnParked?: (ctx: TurnParkedContext) => void | Promise<void>;
   readonly onTurnResumed?: () => void;

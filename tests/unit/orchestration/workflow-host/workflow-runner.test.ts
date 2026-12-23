@@ -545,29 +545,35 @@ describe("a workflow agent's learning", () => {
   })
 })
 
-/** A one-agent run whose agent reads a file in each of its first `reads` requests, each of which reports the usage
- *  `usage`, then hands off; the messages of each request it sent, serialized. */
-async function agentRequests(config: Parameters<typeof captureRuntimeConfigRequest>[0]["config"], reads: number, usage: { readonly inputTokens: number; readonly outputTokens: number }) {
+/** A one-agent run whose agent calls one tool in each request, then hands off; the messages of each request it sent,
+ *  serialized. `usages` holds the usage that each request before the handoff reports. A request whose messages end in
+ *  the checkpoint instruction saves the checkpoint, and every other one reads a file. */
+async function agentRequests(config: Parameters<typeof captureRuntimeConfigRequest>[0]["config"], usages: readonly { readonly inputTokens: number; readonly outputTokens: number }[]) {
   const workflow = loadedWorkflow({
     id: "work", name: "Work", phases: [{ phase: "work", brief: "Do the work.", writes: [] }],
   })
   const base = makeWorkflowDeps()
   const requests: string[] = []
-  const respond = (): ProviderStreamEvent[] => requests.length <= reads
-    ? [
-        { kind: "tool_use", toolCall: { id: `read-${requests.length}`, name: "read", input: { file_path: "missing.txt" } } },
-        { kind: "usage", final: true, ...usage, cacheReadTokens: 0, cacheCreateTokens: 0, reasoningTokens: 0 },
-        { kind: "done", stopReason: "tool_use" },
-      ]
-    : [{ kind: "tool_use", toolCall: { id: "handoff-1", name: "handoff", input: { summary: "done" } } }, { kind: "done", stopReason: "tool_use" }]
+  const respond = (last: string): ProviderStreamEvent[] => {
+    const usage = usages[requests.length - 1]
+    if (usage) return [
+      { kind: "tool_use", toolCall: last.includes("context_window_reminder")
+        ? { id: `save-${requests.length}`, name: "checkpoint_replace", input: { section: "currentState", value: "Reading." } }
+        : { id: `read-${requests.length}`, name: "read", input: { file_path: `missing-${requests.length}.txt` } } },
+      { kind: "usage", final: true, ...usage, cacheReadTokens: 0, cacheCreateTokens: 0, reasoningTokens: 0 },
+      { kind: "done", stopReason: "tool_use" },
+    ]
+    return [{ kind: "tool_use", toolCall: { id: "handoff-1", name: "handoff", input: { summary: "done" } } }, { kind: "done", stopReason: "tool_use" }]
+  }
+  const captureRuntimeConfig = () => captureRuntimeConfigRequest({ revision: 0, config, warnings: [], diagnostics: [], sourceIdentity: "test", status: { kind: "valid" } }, "default")
   const workflowDeps: WorkflowDeps = {
     ...base,
-    captureRuntimeConfig: () => captureRuntimeConfigRequest({ revision: 0, config, warnings: [], diagnostics: [], sourceIdentity: "test", status: { kind: "valid" } }, "default"),
+    captureRuntimeConfig,
     createAgent: (options) => newTestRunner({ ...options, runtimeSurfaces: { ...options.runtimeSurfaces, launcher: refusingLauncher }, agentRegistry: new Map(), agentsMd: "" }, async () => asModelClient({
       accessProvider: "openai_api", modelFamily: "openai", model: "gpt-5.4", contextLimit: 100_000, outputLimit: 8_000, supportsReasoning: false,
       priceFor: () => ({ status: "unavailable", reason: "missing-rate-card" }),
-      async *streamWithTools(stream) { requests.push(JSON.stringify(stream.messages)); yield* respond() },
-    }), undefined, base.captureProviderConnection),
+      async *streamWithTools(stream) { requests.push(JSON.stringify(stream.messages)); yield* respond(JSON.stringify(stream.messages.at(-1))) },
+    }), undefined, async (...args) => ({ ...await base.captureProviderConnection(...args), runtimeConfig: captureRuntimeConfig() })), // Each request runs under the config that its provider capture carries.
   }
   const run = await workflowRun("pending", false, "Work", { workflow, workflowDeps })
   try {
@@ -582,18 +588,26 @@ async function agentRequests(config: Parameters<typeof captureRuntimeConfigReque
 }
 
 describe("a workflow agent's batch notices", () => {
-  it("gives a workflow agent whose own store reports 70 percent context the context-pressure notice after its tool batch", async () => {
+  it("warns a workflow agent once in each context before its reset, and never opens the fresh context with the warning", async () => {
     // The agent's session measures the context of each request as the request starts, from the usage that the
-    // provider reported for the one before it: the second request measures about 70 percent of 100,000 tokens.
-    const { requests } = await agentRequests(CONFIG_DEFAULTS, 2, { inputTokens: 70_000, outputTokens: 10 })
-    expect(requests).toHaveLength(3)
-    expect(requests[1]).not.toContain("context_pressure_notice")
-    expect(requests[2]).toContain("context_pressure_notice")
+    // provider reported for the one before it. The context resets at 50,000 of the window's 100,000 tokens.
+    const at = (inputTokens: number) => ({ inputTokens, outputTokens: 10 })
+    const { requests } = await agentRequests({ ...CONFIG_DEFAULTS, proactive_compaction_threshold: 50_000 }, [
+      at(35_000), at(36_000), at(60_000), // Read, read above the mark, read past the reset size.
+      at(45_000), // Save the checkpoint. The provider counts less than the estimate that started the save.
+      at(35_000), at(36_000), at(37_000), // Read in the fresh context.
+    ])
+    expect(requests).toHaveLength(8)
+    const notices = requests.map((messages) => messages.split("<context_pressure_notice>").length - 1)
+    expect(notices).toEqual([0, 0, 1, 1, 0, 0, 1, 1])
+    expect(requests[2]).toMatch(/Your context holds about 35,000 tokens and resets at about 50,000\..* to a file in your scratchpad directory/)
+    expect(requests[3]).toContain("context_window_reminder")
+    expect(requests[4]).toContain("A fresh context window has started")
   })
 
   it("reports the member totals against a workflow token budget of 1,000, and the remaining attempts that the gate reads", async () => {
     const budget = { max_invocations: 3, max_tokens: 1_000, max_wall_clock_minutes: 0 }
-    const { requests, run } = await agentRequests({ ...CONFIG_DEFAULTS, budget }, 1, { inputTokens: 800, outputTokens: 100 })
+    const { requests, run } = await agentRequests({ ...CONFIG_DEFAULTS, budget }, [{ inputTokens: 800, outputTokens: 100 }])
     // The gate counts the attempts that the workflow's own aggregate records.
     const attempts = run.ctx.store.read({ aggregateId: "workflow:child", types: ["budget.invocation.recorded"] }).length
     expect(attempts).toBe(1)

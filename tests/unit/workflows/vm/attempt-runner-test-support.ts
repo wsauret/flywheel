@@ -78,7 +78,6 @@ export async function run(
   control: () => Pick<CommittedWorkflowControl, "attempts" | "graph"> = committedControl,
 ): Promise<AttemptRunOutcome> {
   return createAttemptExecutor(deps(overrides)).run(input, {
-    workflowSessionId: "workflow-session",
     conversationId: "conversation-1",
     signal: new AbortController().signal,
     committedControl: control,

@@ -149,7 +149,8 @@ interface AgentLoopLifecycle {
   onCompactionContinuation?: () => void | Promise<void>;
   onTurnEnded?: (ctx: TurnEndedContext) => void | Promise<void>;
   /** Fires after each tool batch settles, before the loop drains queued input:
-   *  a runtime notice enqueued here reaches the next request with the batch's results. */
+   *  a runtime notice enqueued here reaches the next request with the batch's results.
+   *  It does not fire in the save round of a planned compaction. */
   onToolBatchSettled?: () => void | Promise<void>;
   /** Fires after the loop installs its input wait reservation. Distinct from
    *  onTurnEnded, which fires for both the 'continue' and 'park' branches;
