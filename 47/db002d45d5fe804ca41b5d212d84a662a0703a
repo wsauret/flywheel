@@ -1,0 +1,132 @@
+src/cli/events/event-search-format.ts
+  h_4b47e9e4a8b456 530,532-533
+bench/chat-ab/campaign-subject.ts
+  h_4b47e9e4a8b456 301
+tests/unit/bench/persona-benchmark-stored-records.test.ts
+  h_4b47e9e4a8b456 274,312,326
+  h_4b47e9e4a8b456 318
+src/orchestration/agent-runtime/loop/provider-request-audit-reconstruction.ts
+  h_4b47e9e4a8b456 157
+  h_4b47e9e4a8b456 42,48,50,52-53,74-75,84-87,91-98,164,170,175,184
+src/orchestration/modules/development/benchmark/records/ranking.ts
+  h_4b47e9e4a8b456 159
+src/orchestration/modules/development/benchmark/persona/results-pages.ts
+  h_4b47e9e4a8b456 223,276
+docs/architecture-intent/context.md
+  h_4b47e9e4a8b456 21
+  h_4b47e9e4a8b456 36
+tests/unit/orchestration/session/diagnostics/provider-request-audit-projection.test.ts
+  h_4b47e9e4a8b456 59,96,133,135
+  h_4b47e9e4a8b456 58,60,62-64,67-81,91-93,220,234,236-237,264,318,403
+tests/unit/bench/run-store.test.ts
+  h_4b47e9e4a8b456 119-121,123-124,143-145,177
+  h_4b47e9e4a8b456 8,35,114-115,117,122,125,133-141,156-166
+src/orchestration/modules/development/benchmark/records/regrade.ts
+  h_4b47e9e4a8b456 47
+src/orchestration/modules/development/benchmark/persona/persona-store.ts
+  h_4b47e9e4a8b456 5
+tests/helpers/harbor-trial-evidence.ts
+  h_4b47e9e4a8b456 15,17,58
+tests/unit/bench/benchmark-regrade.test.ts
+  h_4b47e9e4a8b456 48,53
+tests/unit/orchestration/session/diagnostics/execution-evidence.test.ts
+  h_4b47e9e4a8b456 4
+  h_4b47e9e4a8b456 100-102
+scripts/check-terminology.ts
+  h_4b47e9e4a8b456 396
+src/protocol/session/execution-evidence.ts
+  h_4b47e9e4a8b456 2
+  h_4b47e9e4a8b456 33-37,51-57,62-63
+bench/findings/README.md
+  h_4b47e9e4a8b456 13
+  h_4b47e9e4a8b456 9
+docs/architecture.md
+  h_4b47e9e4a8b456 230
+src/orchestration/modules/development/definitions/skills/session-debugging/SKILL.md
+  h_4b47e9e4a8b456 16
+src/orchestration/session/runtime-facts/provider-request-audit-types.ts
+  h_4b47e9e4a8b456 6-7
+  h_4b47e9e4a8b456 150,277,479-480,516
+src/orchestration/modules/development/benchmark/scoring/reports.ts
+  h_4b47e9e4a8b456 228-230,237-238,256
+tests/unit/orchestration/modules/papercuts/tools.test.ts
+  h_4b47e9e4a8b456 154
+  h_4b47e9e4a8b456 203
+src/orchestration/modules/development/benchmark/scoring/run-store.ts
+  h_4b47e9e4a8b456 33,162
+  h_4b47e9e4a8b456 95-96,132-135,254,299
+bench/prompt/native.ts
+  h_4b47e9e4a8b456 119
+scripts/build-review-fixtures.ts
+  h_4b47e9e4a8b456 21,23-24,268-269,272,280,286-287,291,303,333-334,338,355-356,359-360,382,414-415,421,428,495,534,558,560,568-570,574,583,612-614,642,666,712-713,716,720,723-724,751,803,813,819-820,830,834-836,839-842,845,854,864
+  h_4b47e9e4a8b456 7,25,281,496
+tests/unit/orchestration/session/provider-stream-gaps.test.ts
+  h_4b47e9e4a8b456 41-42
+  h_4b47e9e4a8b456 24-26,28,30-36,43-44,46-59,64-65,78,80,83-84,86
+tests/unit/workflows/vm/recovery/fact-fold.test.ts
+  h_4b47e9e4a8b456 196
+  h_4b47e9e4a8b456 197-198,216-220
+package.json
+  h_4b47e9e4a8b456 129
+src/orchestration/modules/development/benchmark/persona/persona-benchmark.ts
+  h_4b47e9e4a8b456 324
+tests/unit/bench/harbor-analyzer.test.ts
+  h_4b47e9e4a8b456 15
+bench/README.md
+  h_4b47e9e4a8b456 273,312,530
+  h_4b47e9e4a8b456 263,270,321,509
+tests/unit/orchestration/agent-runtime/runner/runtime-assembly-request-audit.test.ts
+  h_4b47e9e4a8b456 77
+knip.jsonc
+  h_4b47e9e4a8b456 10
+src/orchestration/session/runtime-facts/provider-request-audit-facts.ts
+  h_4b47e9e4a8b456 8
+  h_4b47e9e4a8b456 1,112,125,137,223-225,250,257
+src/orchestration/session/diagnostics/provider-stream-gaps.ts
+  h_4b47e9e4a8b456 4,286
+  h_4b47e9e4a8b456 7-8,41,76-78,107-108,151,156,163,171,194,229-232
+src/orchestration/modules/development/benchmark/scoring/scoring.ts
+  h_4b47e9e4a8b456 21
+  h_4b47e9e4a8b456 22
+tests/unit/orchestration/session/provider-request-audit-store.test.ts
+  h_4b47e9e4a8b456 20
+docs/architecture-intent/learning.md
+  h_4b47e9e4a8b456 61
+src/infra/substrate/facts/fact-recorder.ts
+  h_4b47e9e4a8b456 3-4
+src/infra/substrate/store/fact-retention-registry.ts
+  h_4b47e9e4a8b456 17,173-178
+src/orchestration/modules/development/benchmark/scoring/implement-scoring.ts
+  h_4b47e9e4a8b456 315-316
+src/orchestration/modules/development/diagnostics/step-efficiency-projection.ts
+  h_4b47e9e4a8b456 321-323
+src/orchestration/modules/learning.ts
+  h_4b47e9e4a8b456 182-183
+src/orchestration/modules/papercuts/drain.ts
+  h_4b47e9e4a8b456 45
+src/orchestration/session/diagnostics/provider-request-audit-projection.ts
+  h_4b47e9e4a8b456 67,280-282
+src/orchestration/session/persistence/storage/event-store-maintenance.ts
+  h_4b47e9e4a8b456 38-45
+src/workflows/vm/recovery/fact-fold.ts
+  h_4b47e9e4a8b456 37-38,44
+tests/unit/cli/events/event-search-reconstruct.test.ts
+  h_4b47e9e4a8b456 180,185
+tests/unit/orchestration/agent-runtime/loop/provider-request-audit-reconstruction.test.ts
+  h_4b47e9e4a8b456 10,477,515-545
+tests/unit/orchestration/modules/papercuts/backlog.test.ts
+  h_4b47e9e4a8b456 28
+tests/unit/orchestration/session/provider-request-audit-identity.test.ts
+  h_4b47e9e4a8b456 133-135,140-143,149
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "47db002d45d5fe804ca41b5d212d84a662a0703a",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
