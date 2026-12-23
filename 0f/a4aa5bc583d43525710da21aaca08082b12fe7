@@ -1,0 +1,38 @@
+docs/architecture.md
+  h_4b47e9e4a8b456 257
+docs/product-intent/interaction.md
+  h_4b47e9e4a8b456 181
+src/orchestration/app-service/account/projects/session-detail-publisher.ts
+  h_4b47e9e4a8b456 39
+src/orchestration/app-service/projections/catalog/account-totals.ts
+  h_4b47e9e4a8b456 11
+src/orchestration/session/control/session-catalog-row.ts
+  h_4b47e9e4a8b456 166
+src/orchestration/session/metadata/catalog/session-catalog-types.ts
+  h_4b47e9e4a8b456 52
+src/protocol/client/session/header/session-readings.ts
+  h_4b47e9e4a8b456 58
+src/protocol/client/session/known-totals.ts
+  h_4b47e9e4a8b456 19
+src/protocol/client/work/session-time.ts
+  h_4b47e9e4a8b456 24
+src/protocol/protocol-module.ts
+  h_4b47e9e4a8b456 159
+src/protocol/runtime/app-service-types.ts
+  h_4b47e9e4a8b456 680
+src/protocol/session/budget-protocol-types.ts
+  h_4b47e9e4a8b456 19
+webview/src/client/session/view-state.ts
+  h_4b47e9e4a8b456 206
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "0fa4aa5bc583d43525710da21aaca08082b12fe7",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
