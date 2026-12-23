@@ -1,0 +1,136 @@
+docs/architecture-intent/boundaries.md
+  h_4b47e9e4a8b456 27
+docs/architecture-intent/providers.md
+  h_4b47e9e4a8b456 431-436
+docs/product-intent/updates.md
+  h_4b47e9e4a8b456 15
+docs/provider-terms.md
+  h_4b47e9e4a8b456 82
+scripts/check-model-catalog.ts
+  h_4b47e9e4a8b456 4,24,30
+scripts/refresh-models-snapshot.ts
+  h_4b47e9e4a8b456 12,51
+scripts/role-model-freshness.ts
+  h_4b47e9e4a8b456 1,57
+src/infra/providers/auth/auth-profile-normalization.ts
+  h_4b47e9e4a8b456 5,14,19-21,40-42,51
+src/infra/providers/auth/provider-models/provider-model-catalog-store.ts
+  h_4b47e9e4a8b456 217-219,238-239,245-249,254-257,261,265-267
+src/infra/providers/auth/store/auth-profile-store.ts
+  h_4b47e9e4a8b456 9,153,227,271,277
+src/infra/providers/auth/store/auth-store-mutations.ts
+  h_4b47e9e4a8b456 9
+src/infra/providers/auth/store/auth-store-types.ts
+  h_4b47e9e4a8b456 94
+src/infra/providers/auth/store/auth-store.ts
+  h_4b47e9e4a8b456 8,142,182,187,197
+src/infra/providers/llm/access/access-provider.ts
+  h_4b47e9e4a8b456 4
+src/infra/providers/llm/models/model-relationships.ts
+  h_4b47e9e4a8b456 1,42
+src/infra/providers/llm/models/models-document-worker.ts
+  h_4b47e9e4a8b456 1,6
+src/infra/providers/llm/models/models-document.ts
+  h_4b47e9e4a8b456 113,118,126-127,129,132-137
+src/infra/providers/llm/models/models.ts
+  h_4b47e9e4a8b456 461
+src/infra/providers/llm/usage/subscription-usage-store-codec.ts
+  h_4b47e9e4a8b456 162,166-168,311
+src/infra/providers/llm/usage/subscription-usage-store-migration.ts
+  h_4b47e9e4a8b456 1,13-22,25-37,39
+src/infra/providers/llm/usage/subscription-usage-store.ts
+  h_4b47e9e4a8b456 177
+src/infra/providers/llm/usage/usage-authority-codec.ts
+  h_4b47e9e4a8b456 2-3,5
+src/infra/providers/llm/usage/usage-authority-migration.ts
+  h_4b47e9e4a8b456 2-3,43-46
+src/infra/providers/llm/usage/usage-authority.ts
+  h_4b47e9e4a8b456 1,8,14-16,118-139,153-156,158,168,170,227-229
+src/infra/providers/llm/usage/usage-entry.ts
+  h_4b47e9e4a8b456 55-56,60-61
+src/orchestration/app-service/auth/auth-runtime.ts
+  h_4b47e9e4a8b456 90,272,308-316,318
+src/orchestration/app-service/auth/headless/benchmark-auth-file.ts
+  h_4b47e9e4a8b456 73,82,312,331
+src/orchestration/auth/provider-observations/subscription-usage-service.ts
+  h_4b47e9e4a8b456 23-26,105-106,108-110,121,270,289,392,396,446,449,456-458,516-534,536-537,550
+src/orchestration/modules/provider-claude-agent-sdk/agent-host/host.ts
+  h_4b47e9e4a8b456 282
+src/orchestration/modules/provider-claude-agent-sdk/engine/session-id.ts
+  h_4b47e9e4a8b456 9
+src/orchestration/modules/provider-claude-agent-sdk/engine/transcript.ts
+  h_4b47e9e4a8b456 3,372,376-380,382-392,394,398-399,404,408-409,413
+tests/e2e/provider-fallback-proxy.py
+  h_4b47e9e4a8b456 55,58,65
+tests/helpers/subscription-usage-service-fixture.ts
+  h_4b47e9e4a8b456 13-16
+tests/integration/local/subscription-usage-store-coordination.test.ts
+  h_4b47e9e4a8b456 2
+tests/unit/bench/guidance-auth.test.ts
+  h_4b47e9e4a8b456 136,163
+tests/unit/bench/runtime.test.ts
+  h_4b47e9e4a8b456 87
+tests/unit/infra/providers/auth/auth-context.test.ts
+  h_4b47e9e4a8b456 105
+tests/unit/infra/providers/auth/provider-models/provider-model-catalog-store.test.ts
+  h_4b47e9e4a8b456 11,45,68,71,108-110,132,142,144-146
+tests/unit/infra/providers/auth/store/auth-condition-owner.test.ts
+  h_4b47e9e4a8b456 1
+tests/unit/infra/providers/auth/store/auth-store-loading.test.ts
+  h_4b47e9e4a8b456 16
+tests/unit/infra/providers/auth/store/auth-store.test.ts
+  h_4b47e9e4a8b456 44,297,300,302
+tests/unit/infra/providers/llm/access/model-listing-persistence.test.ts
+  h_4b47e9e4a8b456 32
+tests/unit/infra/providers/llm/access/model-listing-relationships.test.ts
+  h_4b47e9e4a8b456 333
+tests/unit/infra/providers/llm/access/model-listing.test.ts
+  h_4b47e9e4a8b456 35
+tests/unit/infra/providers/llm/models/models-document-job.test.ts
+  h_4b47e9e4a8b456 3,10
+tests/unit/infra/providers/llm/models/models-fetch.test.ts
+  h_4b47e9e4a8b456 7,9,45,60,66,165-166,168,172,217,433,475
+tests/unit/infra/providers/llm/models/models-index.test.ts
+  h_4b47e9e4a8b456 8,19-20,22,32,57,67,89-90,104,111,113
+tests/unit/infra/subscription-usage-store.test.ts
+  h_4b47e9e4a8b456 46,128,358-368
+tests/unit/infra/usage-authority.test.ts
+  h_4b47e9e4a8b456 2,9,37,42,78,108,204-205,207-208,210-211,213,215-216,218-219,221-225,227-228,230-231,233-243,246-251,254-262,265-276,360
+tests/unit/orchestration/agent-runtime/llm/routing/request-admission-diagnostics.test.ts
+  h_4b47e9e4a8b456 13,20
+tests/unit/orchestration/app-service/auth/headless/benchmark-auth-export.test.ts
+  h_4b47e9e4a8b456 41,45,119
+tests/unit/orchestration/app-service/auth/headless/benchmark-auth-file.test.ts
+  h_4b47e9e4a8b456 30,61-62,77,87,140-142,148-153,156,173,207,219,232,242,255,269,287,305
+tests/unit/orchestration/app-service/auth/headless/headless-cached-catalog-ownership.test.ts
+  h_4b47e9e4a8b456 18,76,120,123,146,149,245,248,254,303,313
+tests/unit/orchestration/app-service/headless/auth-profile.test.ts
+  h_4b47e9e4a8b456 74,123,194
+tests/unit/orchestration/app-service/usage-authority-lifecycle.test.ts
+  h_4b47e9e4a8b456 63
+tests/unit/orchestration/auth/provider-observations/subscription-usage-service-lifecycle.test.ts
+  h_4b47e9e4a8b456 1,3,158-192
+tests/unit/orchestration/auth/provider-observations/subscription-usage-service-pool.test.ts
+  h_4b47e9e4a8b456 18
+tests/unit/orchestration/config/model-listing-client.test.ts
+  h_4b47e9e4a8b456 145
+tests/unit/orchestration/modules/provider-claude-agent-sdk/engine/transcript.test.ts
+  h_4b47e9e4a8b456 18-24,211,219,222,224,228,232,244-246,270,272-287
+tests/unit/orchestration/modules/provider-google-antigravity/module.test.ts
+  h_4b47e9e4a8b456 80
+tests/unit/scripts/check-model-catalog.test.ts
+  h_4b47e9e4a8b456 56
+tests/unit/scripts/model-scores.test.ts
+  h_4b47e9e4a8b456 8,185
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "43082cdd38a9723f193afff1becb88af8e80d611",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
