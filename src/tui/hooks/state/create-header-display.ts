@@ -54,6 +54,9 @@ export interface HeaderDisplay {
   /** Saves an edit and shows it at once. A refused edit returns to the saved value with a notice. */
   readonly save: (edit: HeaderEdit) => Promise<void>
   readonly saving: Accessor<boolean>
+  /** True while the header editor is open: then a chosen reading with nothing
+   *  to say shows its placeholder (PI-INTERACTION-232). */
+  readonly setEditing: (editing: boolean) => void
   /** The chosen readings of another session, for the viewer that shows it. */
   readonly readingsOf: (session: Pick<SessionSurface, "sessionId" | "budget" | "summary" | "elapsed">) => readonly HeaderRow[]
 }
@@ -80,6 +83,7 @@ export function createHeaderDisplay(deps: HeaderDisplayDeps): HeaderDisplay {
   const { signals, settings } = deps
   const [draft, setDraft] = createSignal<HeaderEdit>()
   const [pending, setPending] = createSignal<readonly HeaderEdit[]>([])
+  const [editing, setEditing] = createSignal(false)
 
   // The configuration is unpublished while the runtime restarts. The header
   // stays as it was meanwhile (PI-INTERACTION-062).
@@ -92,10 +96,11 @@ export function createHeaderDisplay(deps: HeaderDisplayDeps): HeaderDisplay {
     return [...pending(), ...(edit === undefined ? [] : [edit])].reduce(applyEdit, base)
   })
 
-  const compose = (sessionId: Accessor<string | undefined>, statistics: HeaderStatistics | undefined) => {
+  const compose = (sessionId: Accessor<string | undefined>, statistics: HeaderStatistics | undefined, isEditing: boolean) => {
     const id = sessionId()
     return composeHeader({
       choice: values().choice,
+      editing: isEditing,
       enabled: signals.moduleSelection()?.moduleIds,
       views: {
         surface: "terminal", statistics,
@@ -129,7 +134,7 @@ export function createHeaderDisplay(deps: HeaderDisplayDeps): HeaderDisplay {
     return context === undefined ? null : contextGaugeCopy(context)
   })
 
-  const composed = createMemo(() => compose(signals.foregroundId, statistics()))
+  const composed = createMemo(() => compose(signals.foregroundId, statistics(), editing()))
   const withText = createMemo(() => composed().chosen.filter((row) => row.parts.length > 0))
   const layout = createMemo(() => layoutHeader({
     columns: deps.columns(), open: deps.openTabs(), keep: values().tabs,
@@ -171,11 +176,12 @@ export function createHeaderDisplay(deps: HeaderDisplayDeps): HeaderDisplay {
     preview: setDraft,
     save,
     saving: () => pending().length > 0,
+    setEditing,
     readingsOf: (session) => {
       const threshold = signals.display.compactionThreshold
       const loading = session.budget()?.totalsLoading === true || session.summary()?.totalsLoading === true
       // While an agent's totals load, its time is not known either.
-      return compose(session.sessionId, statisticsOf(session, threshold, () => loading ? 0 : elapsedOf(session))).chosen
+      return compose(session.sessionId, statisticsOf(session, threshold, () => loading ? 0 : elapsedOf(session)), false).chosen
     },
   }
 }

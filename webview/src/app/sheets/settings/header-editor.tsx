@@ -1,4 +1,4 @@
-import { createMemo, Show, untrack, type Accessor } from "solid-js"
+import { createMemo, onCleanup, onMount, Show, untrack, type Accessor } from "solid-js"
 
 import { KERNEL_COMMAND_NAMES } from "../../../../../src/protocol/commands/command-names.js"
 import { DEFAULT_HEADER_TABS, type HeaderChange } from "../../../../../src/protocol/client/session/header/header-choice.js"
@@ -24,10 +24,13 @@ const entryKey = ({ kind, id }: Entry) => `${kind}:${id}`
 const GROUP_NAMES = { shown: "Shown, left to right", "not-shown": "Not shown" } as const
 
 /** Opens the header editor, for the header command, the Header row in Settings,
- *  and the header's own list of the readings that it has no room for. */
+ *  and the header's own list of the readings that it has no room for. The
+ *  header previews every chosen reading while the editor is open. */
 export function openHeaderEditor(client: ClientContextValue): void {
   client.openLocalSheet(() => {
-    const { rows, move, hidden } = client.header
+    const { rows, move, hidden, setEditing } = client.header
+    onMount(() => setEditing(true))
+    onCleanup(() => setEditing(false))
     const settings = createSettingRowState(client)
     const change = (next: HeaderChange) => settings.apply({ kind: "change-header", change: next })
     const chosen = createMemo(() => rows().chosen.map(({ id }) => id))

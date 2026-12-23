@@ -54,8 +54,10 @@ function arrange(selection: HeaderSelection): Arranged<HeaderReading> {
 
 /** Every reading that the person can choose now, with what each says. The
  *  header draws the `chosen` rows that have parts, and the header editor lists
- *  `chosen` and then `others`. It reads only `views`, so it is safe per tick. */
-export function composeHeader(selection: HeaderSelection & { readonly views: Omit<HeaderViews, "hostCommand"> }): Arranged<HeaderRow> {
+ *  `chosen` and then `others`. While the person is `editing` the header, a
+ *  chosen reading with nothing to say has its placeholder as its parts. It
+ *  reads only `views`, so it is safe per tick. */
+export function composeHeader(selection: HeaderSelection & { readonly views: Omit<HeaderViews, "hostCommand">; readonly editing: boolean }): Arranged<HeaderRow> {
   const { chosen, others } = arrange(selection)
   const commands = enabledModules(selection).flatMap((module) => module.hostCommands ?? [])
   const views: HeaderViews = {
@@ -68,12 +70,15 @@ export function composeHeader(selection: HeaderSelection & { readonly views: Omi
   const select = ({ id, label, select: read }: HeaderReading) => ({ id, label, ...read(views) })
   const values = chosen.map(select)
   return {
-    chosen: values.map(({ remark, ...row }, index): HeaderRow => {
-      if (remark === undefined || values.findLastIndex((value) => value.remark === remark) !== index) return row
-      return { ...row, parts: [...row.parts, { text: row.parts.length === 0 ? remark : `· ${remark}` }] }
+    chosen: values.map(({ remark, placeholder, ...row }, index): HeaderRow => {
+      if (remark !== undefined && values.findLastIndex((value) => value.remark === remark) === index) {
+        return { ...row, parts: [...row.parts, { text: row.parts.length === 0 ? remark : `· ${remark}` }] }
+      }
+      if (!selection.editing || row.parts.length > 0 || placeholder === undefined) return row
+      return { ...row, parts: [{ text: placeholder, tone: "muted" }] }
     }),
     others: others.map((reading): HeaderRow => {
-      const { remark: _remark, ...row } = select(reading)
+      const { remark: _remark, placeholder: _placeholder, ...row } = select(reading)
       return row
     }),
   }

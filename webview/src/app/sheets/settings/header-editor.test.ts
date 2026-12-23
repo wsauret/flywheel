@@ -82,6 +82,26 @@ test("the header shows a move in the editor before its save lands, and both retu
   } finally { ui.dispose() }
 })
 
+test("the header previews every chosen reading of a new chat only while the editor is open", () => {
+  const ui = mountHeaderEditor(undefined, { withHeader: true, newChat: true })
+  try {
+    const all = ["0%", "$0.00", "~$0.00", "00s", "… tok/s"]
+    assert.deepEqual(ui.headerTexts(), all)
+    assert.deepEqual(ui.placeholders(), all)
+    assert.equal(ui.headerNodes()?.[0]?.properties["aria-label"], "Context: nothing in context yet")
+    const [, spent] = ui.headerNodes() ?? []
+    ui.publish(["money-spent", "time"])
+    assert.deepEqual(ui.headerTexts(), ["$0.00", "00s"])
+    ui.publish(["money-spent", "time", "context"])
+    assert.deepEqual(ui.headerTexts(), ["$0.00", "00s", "0%"])
+    assert.equal(ui.headerNodes()?.[0], spent, "a change keeps the control of a reading that stays")
+    ui.open()
+    assert.deepEqual(ui.headerTexts(), ["$0.00", "00s", "0%"], "a new editor in place of the open one keeps the preview")
+    ui.close()
+    assert.deepEqual(ui.headerTexts(), [])
+  } finally { ui.dispose() }
+})
+
 test("the tab count takes whole numbers only, and Reset restores the readings and the count", async () => {
   const ui = mountHeaderEditor()
   try {

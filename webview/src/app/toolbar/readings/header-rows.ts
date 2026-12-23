@@ -24,6 +24,9 @@ export interface HeaderRows {
   /** The ids of the chosen readings that the header has no room for. The header
    *  writes them as it measures, and the editor names them. */
   readonly hidden: Signal<readonly string[]>
+  /** True while the header editor is open: then a chosen reading with nothing
+   *  to say shows its placeholder (PI-INTERACTION-232). */
+  readonly setEditing: (editing: boolean) => void
 }
 
 /** The header readings of the chat in front. A client creates them once, so
@@ -83,13 +86,15 @@ export function createHeaderRows({ state, actions }: { readonly state: Accessor<
     })
   })
   const read = pageDomainReader(state)
+  const [editing, setEditing] = createSignal(false)
   const rows = createMemo(() => {
     const { directory, branch } = sessionLocationOf(state())
     return composeHeader({
       choice: choice(),
+      editing: editing(),
       enabled: state().settings?.moduleIds,
       views: { surface: "webview", statistics: statistics(), directory, branch, read },
     })
   })
-  return { chat, rows, statistics, move, hidden: createSignal<readonly string[]>([]) }
+  return { chat, rows, statistics, move, hidden: createSignal<readonly string[]>([]), setEditing }
 }

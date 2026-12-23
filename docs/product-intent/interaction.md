@@ -196,11 +196,11 @@ Terminal header statistics, including context usage, stay neutral colored regard
 
 ## PI-INTERACTION-232: The person chooses what the header shows
 
-The person chooses which readings the header shows and in what order. One choice applies to all projects and to the terminal, desktop web, phone, and editor, and takes effect at once. The header shows each change while the person makes it. With a mouse, dragging a reading in the header moves it. Until the person changes the choice, the header shows context, money spent, subscription value, time, and token speed. An empty choice shows no readings.
+The person chooses which readings the header shows and in what order. One choice applies to all projects and to the terminal, desktop web, phone, and editor, and takes effect at once. The header shows each change while the person makes it. While the header editor is open, the header previews every chosen reading, and one with nothing to say yet shows a dimmed placeholder. With a mouse, dragging a reading in the header moves it. Until the person changes the choice, the header shows context, money spent, subscription value, time, and token speed. An empty choice shows no readings.
 
 ## PI-INTERACTION-233: Header readings give way from the end
 
-In a narrow header, readings show in the person's order and stop at the first that does not fit. The terminal first keeps the tabs that the person chose to always show, and the web header keeps the chat's title readable. The web header holds the remaining readings behind one control. A reading with nothing to say takes no room. The header editor says why a chosen reading does not show.
+In a narrow header, readings show in the person's order and stop at the first that does not fit. The terminal first keeps the tabs that the person chose to always show, and the web header keeps the chat's title readable. The web header holds the remaining readings behind one control. A reading with nothing to say takes no room, except in the preview while the header editor is open. The header editor says why a chosen reading does not show.
 
 ## PI-INTERACTION-234: The header can show the branch's pull request and checks
 

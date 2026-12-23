@@ -1,7 +1,7 @@
 /** @jsxImportSource @opentui/solid */
 
 import type { ScrollBoxRenderable } from "@opentui/core"
-import { batch, createMemo, createSignal, For, Show, type Accessor } from "solid-js"
+import { batch, createMemo, createSignal, For, onCleanup, onMount, Show, type Accessor } from "solid-js"
 import { DEFAULT_HEADER_TABS } from "../../../../protocol/client/session/header/header-choice.js"
 import { headerRowWords, type HeaderRow } from "../../../../protocol/client/session/header/header-composition.js"
 import { KERNEL_COMMAND_NAMES } from "../../../../protocol/commands/command-names.js"
@@ -21,7 +21,7 @@ import type { HeaderDisplay } from "../../state/create-header-display.js"
 import { wrapHintRows } from "../../../terminal/hint-lines.js"
 import { displayWidth, truncateToWidth } from "../../../terminal/text.js"
 
-type EditedHeader = Pick<HeaderDisplay, "chosen" | "others" | "drawn" | "keptTabs" | "move" | "save" | "saving">
+type EditedHeader = Pick<HeaderDisplay, "chosen" | "others" | "drawn" | "keptTabs" | "move" | "save" | "saving" | "setEditing">
 
 type EditorLine =
   | { readonly kind: "reading"; readonly key: string; readonly row: HeaderRow; readonly shown: boolean }
@@ -49,9 +49,10 @@ function editorLines(header: EditedHeader): readonly EditorLine[] {
 
 const isControl = (line: EditorLine): line is ControlLine => line.kind !== "blank" && line.kind !== "heading"
 
-/** Opens the header editor under the header, which stays visible and follows
- *  each change: over Settings from its Header row, which passes `push`, and
- *  alone from the header command (PI-INTERACTION-232). */
+/** Opens the header editor under the header, which stays visible, previews
+ *  every chosen reading, and follows each change: over Settings from its
+ *  Header row, which passes `push`, and alone from the header command
+ *  (PI-INTERACTION-232). */
 export function createHeaderEditor(deps: { readonly modal: Pick<ModalContext, "replace">; readonly header: EditedHeader }): (request: SurfaceRequest) => void {
   const { header } = deps
   const dimensions = useTerminalSize()
@@ -122,6 +123,9 @@ function HeaderEditor(props: {
   const { theme } = useTheme()
   const dimensions = useTerminalSize()
   const [scrollbox, setScrollbox] = createSignal<ScrollBoxRenderable>()
+  // Solid cleans up a replaced popup before the next one mounts, so opening the editor again keeps the preview on.
+  onMount(() => props.header.setEditing(true))
+  onCleanup(() => props.header.setEditing(false))
   const lines = createMemo(() => props.lines())
   const byKey = createMemo(() => new Map(lines().map((line, index) => [line.key, { line, index }])))
   const keys = createMemo(() => lines().map(({ key }) => key))

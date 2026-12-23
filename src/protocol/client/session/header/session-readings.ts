@@ -46,12 +46,12 @@ export function headerStatistics(source: {
   }
 }
 
-const nothing = (reason: string): HeaderReadingValue => ({ parts: [], words: reason })
+const nothing = (reason: string, placeholder: string): HeaderReadingValue => ({ parts: [], words: reason, placeholder })
 
 const plain = (text: string) => ({ parts: [{ text }], words: text })
 
 function contextValue({ surface, statistics }: HeaderViews): HeaderReadingValue {
-  if (statistics === undefined) return nothing("nothing in context yet")
+  if (statistics === undefined) return nothing("nothing in context yet", "0% ctx")
   const { context } = statistics
   if (context === undefined) return { parts: [{ text: "… ctx" }], words: "loading" }
   // With compaction off there is no runway to measure against, so the terminal reads a size.
@@ -62,41 +62,40 @@ function contextValue({ surface, statistics }: HeaderViews): HeaderReadingValue 
   return { parts: [{ text: `${used} ctx` }], words: used.endsWith("k") ? `${used} tokens` : used, action: { kind: "context" } }
 }
 
-/** A cost reading. Both cost readings carry the remarks about the session's
- *  totals, because either can be the only one that the person chose. */
-function costValue(views: HeaderViews, amount: (statistics: HeaderStatistics) => string, none: string): HeaderReadingValue {
+/** A cost reading, whose text is `mark` and an amount. Both cost readings
+ *  carry the remarks about the session's totals, because either can be the
+ *  only one that the person chose. */
+function costValue(views: HeaderViews, mark: "" | "~", usd: (statistics: HeaderStatistics) => number, none: string): HeaderReadingValue {
   const { statistics } = views
-  if (statistics === undefined) return nothing(none)
+  const zero = nothing(none, `${mark}$0.00`)
+  const unknown = `${mark}$…`
+  if (statistics === undefined) return zero
   const action = views.hostCommand("sessionStatistics")
   const opens = action === undefined ? {} : { action }
-  if (statistics.loading) return { ...nothing(LOADING), remark: LOADING, ...opens }
-  const text = amount(statistics)
+  if (statistics.loading) return { ...nothing(LOADING, unknown), remark: LOADING, ...opens }
+  const cost = formatCost(usd(statistics))
+  const text = cost && `${mark}${cost}`
   if (statistics.priceUnavailable) {
-    return { parts: text ? [{ text }] : [], words: [text, PRICE_UNAVAILABLE].filter(Boolean).join(", "), remark: PRICE_UNAVAILABLE, ...opens }
+    const known = text ? { ...plain(text), words: `${text}, ${PRICE_UNAVAILABLE}` } : nothing(PRICE_UNAVAILABLE, unknown)
+    return { ...known, remark: PRICE_UNAVAILABLE, ...opens }
   }
-  return text ? { ...plain(text), ...opens } : nothing(none)
+  return text ? { ...plain(text), ...opens } : zero
 }
 
 /** The session readings that the kernel contributes to every client's header. */
 export const KERNEL_HEADER_READINGS = [
   { id: "context", label: "Context", select: contextValue },
-  { id: "money-spent", label: "Money spent", select: (views) => costValue(views, ({ billedCost }) => formatCost(billedCost), "nothing spent yet") },
-  {
-    id: "subscription-value", label: "Subscription value",
-    select: (views) => costValue(views, ({ cost, billedCost }) => {
-      const included = formatCost(cost - billedCost)
-      return included && `~${included}`
-    }, "nothing used yet"),
-  },
+  { id: "money-spent", label: "Money spent", select: (views) => costValue(views, "", ({ billedCost }) => billedCost, "nothing spent yet") },
+  { id: "subscription-value", label: "Subscription value", select: (views) => costValue(views, "~", ({ cost, billedCost }) => cost - billedCost, "nothing used yet") },
   {
     id: "time", label: "Time",
-    select: ({ statistics }) => statistics !== undefined && statistics.elapsedMs >= 1000 ? plain(formatClock(statistics.elapsedMs)) : nothing("no work yet"),
+    select: ({ statistics }) => statistics !== undefined && statistics.elapsedMs >= 1000 ? plain(formatClock(statistics.elapsedMs)) : nothing("no work yet", formatClock(0)),
   },
   {
     id: "token-speed", label: "Token speed",
     select: ({ statistics, hostCommand }) => {
       const average = statistics?.averageGenerationTokensPerSecond
-      if (average === undefined) return nothing("not measured yet")
+      if (average === undefined) return nothing("not measured yet", "… tok/s")
       const action = hostCommand("sessionStatistics")
       return { ...plain(`${Math.round(average)} tok/s`), ...(action === undefined ? {} : { action }) }
     },
@@ -104,9 +103,10 @@ export const KERNEL_HEADER_READINGS = [
   {
     id: "branch", label: "Branch",
     select: ({ surface, branch }) => {
-      // The web header names the branch beside the chat's title (PI-INTERACTION-084).
-      if (surface === "webview") return nothing("beside the chat title, when there is room")
-      return branch === undefined ? nothing("not on a branch") : plain(branch)
+      // The web header names the branch beside the chat's title (PI-INTERACTION-084),
+      // so this reading never shows there, not even as a placeholder.
+      if (surface === "webview") return { parts: [], words: "beside the chat title, when there is room" }
+      return branch === undefined ? nothing("not on a branch", "no branch") : plain(branch)
     },
   },
 ] as const satisfies readonly HeaderReading[]

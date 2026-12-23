@@ -165,7 +165,7 @@ export function ReadingsBar(props: {
     const row: Accessor<HeaderRow | undefined> = () => rows().get(id)
     const content = createMemo(() => {
       const current = row()
-      return new StyledText(current === undefined ? [] : readingChunks(current, theme, draggedId() === id ? theme.primary : theme.text))
+      return new StyledText(current === undefined ? [] : readingChunks(current, theme, draggedId() === id ? theme.primary : undefined))
     })
     return (
       <box flexDirection="row" height={TARGET_ROWS} flexShrink={0} selectable={false}

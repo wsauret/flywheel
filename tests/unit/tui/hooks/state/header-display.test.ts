@@ -73,7 +73,11 @@ describe("header readings", () => {
     const header = headerDisplay({ settings: headerSettings({ choice: ["time", "money-spent", "context"] }).settings })
     const child = { sessionId: () => "child", summary: () => null, elapsed: () => 65_000 }
     expect(readingsText(header.readingsOf({ ...child, budget: () => readyBudget({ cost: 1, billedCost: 1 }) }))).toBe("1m 05s · $1.00 · 24% ctx")
-    expect(readingsText(header.readingsOf({ ...child, budget: () => ({ totalsLoading: true }) }))).toBe("totals loading · … ctx")
+    const loading = { ...child, budget: () => ({ totalsLoading: true }) as const }
+    expect(readingsText(header.readingsOf(loading))).toBe("totals loading · … ctx")
+    header.setEditing(true)
+    expect(readingsText(header.drawn())).toBe("00s · $0.00 · 24% ctx")
+    expect(readingsText(header.readingsOf(loading)), "the editor previews the header, not the viewer").toBe("totals loading · … ctx")
   }))
 
   it("keeps the last header while the configuration is not published", () => owned(() => {

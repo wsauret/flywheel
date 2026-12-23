@@ -203,6 +203,8 @@
 .toolbar-reading.reading-held { color: var(--fw-link); cursor: grabbing; }
 .reading-success { color: var(--fw-success); }
 .reading-error { color: var(--fw-error); }
+/* A placeholder. Every reading already has the muted color, so this one fades. */
+.reading-muted { opacity: 0.8; }
 .context-ring svg { display: block; width: var(--fw-s4); height: var(--fw-s4); }
 .ring-track { fill: none; stroke: color-mix(in srgb, var(--fw-fg) 18%, transparent); stroke-width: 2.5; }
 .ring-fill { fill: none; stroke: var(--fw-success); stroke-width: 2.5; stroke-linecap: round; transition: stroke-dasharray var(--fw-motion-slow) ease, stroke var(--fw-motion-slow) ease; }

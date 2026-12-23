@@ -121,7 +121,7 @@ export const githubStatusProtocol = defineProtocolModule({
   id: "github-status",
   domains: [githubStatusDomain],
   header: [
-    { id: "pull-request", label: "Pull request", select: pullRequestValue },
-    { id: "ci", label: "CI", select: checksValue },
+    { id: "pull-request", label: "Pull request", select: (views) => ({ ...pullRequestValue(views), placeholder: "#…" }) },
+    { id: "ci", label: "CI", select: (views) => ({ ...checksValue(views), placeholder: "ci …" }) },
   ],
 })

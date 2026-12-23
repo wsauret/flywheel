@@ -19,7 +19,7 @@ import { createShellState, ShellStateProvider } from "../../../../src/tui/hooks/
 import { createHeaderEditor } from "../../../../src/tui/hooks/overlays/modals/header-editor.js"
 import { ShellHeader } from "../../../../src/tui/shell/shell-header.js"
 import { testRender } from "../../../helpers/tui-render.js"
-import { countedClient, headerDisplay, headerSettings, readyBudget } from "../header-fixtures.js"
+import { chatRow, countedClient, headerDisplay, headerSettings, readyBudget } from "../header-fixtures.js"
 
 const theme = resolveTheme(flywheelTheme, "dark")
 const renders: Awaited<ReturnType<typeof testRender>>[] = []
@@ -38,6 +38,8 @@ async function renderHeader(options: {
   readonly tabs?: number
   /** Drawn in place of the composed readings, for readings of other modules. */
   readonly drawn?: readonly HeaderRow[]
+  /** The chat in front is new, so it has no usage to read. */
+  readonly newChat?: boolean
 } = {}) {
   const width = options.width ?? 100
   const chats = options.chats ?? 4
@@ -61,7 +63,9 @@ async function renderHeader(options: {
     })
     const display = headerDisplay({
       columns: () => width - 2, openTabs: () => chats, settings: saved.settings,
-      signals: { elapsed, budgetView: () => readyBudget({ cost: 0.97, billedCost: 0.74, averageGenerationTokensPerSecond: 101 }) },
+      signals: options.newChat === true
+        ? { budgetView: () => undefined, foregroundSummary: () => chatRow({ title: "New Chat" }) }
+        : { elapsed, budgetView: () => readyBudget({ cost: 0.97, billedCost: 0.74, averageGenerationTokensPerSecond: 101 }) },
     })
     const shown = options.drawn === undefined ? display : { ...display, drawn: () => options.drawn ?? [] }
     header = shown
@@ -315,6 +319,31 @@ describe("the header editor", () => {
     expect(view.saved.saved()).toEqual({ choice: ["context", "money-spent", "subscription-value", "time", "token-speed"], tabs: 1 })
     await view.key("ESCAPE")
     expect(view.lines()[3]?.trim()).toBe("")
+  })
+
+  it("previews every chosen reading of a new chat, dimmed, only while it is open", async () => {
+    const view = await renderHeader({ width: 120, newChat: true })
+    const blank = view.text()
+    expect(blank).not.toMatch(/ctx|\$|00s|tok\/s/)
+    await view.openEditor()
+    expect(view.text()).toContain("│ 0% ctx · $0.00 · ~$0.00 · 00s · … tok/s")
+    for (const text of ["0% ctx", "$0.00", "… tok/s"]) expect(view.colorOf(text)?.equals(theme.textMuted)).toBe(true)
+    expect(popup(view.lines()).find((row) => row.includes("Money spent"))).toContain("nothing spent yet")
+    await view.key(" ")
+    expect(view.text()).toContain("│ $0.00 · ~$0.00 · 00s · … tok/s")
+    expect(view.text()).not.toContain("ctx")
+    await view.key(" ")
+    expect(view.text()).toContain("│ $0.00 · ~$0.00 · 00s · … tok/s · 0% ctx")
+    // The header command while the editor is open puts a new editor in its place.
+    await view.openEditor()
+    expect(view.text()).toContain("… tok/s · 0% ctx")
+    await view.key("ESCAPE")
+    expect(view.text()).toBe(blank)
+    // A press outside the popup closes it too.
+    await view.openEditor()
+    expect(view.text()).toContain("0% ctx")
+    await view.click(2, 26)
+    expect(view.text()).toBe(blank)
   })
 
   it("does not go below no tabs, and takes a click on a row and on each arrow", async () => {

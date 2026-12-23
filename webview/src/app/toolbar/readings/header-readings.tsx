@@ -87,9 +87,9 @@ export function HeaderReadings(props: { readonly children: JSX.Element }) {
     const { id } = untrack(row)
     const isContext = id === "context"
     const described = () => {
-      const copy = isContext ? context() : undefined
-      if (isContext) return copy === undefined ? "Context totals loading" : `Context usage ${Math.round(copy.used * 100)}%. ${copy.reading}`
-      return `${row().label}: ${row().words}`
+      if (!isContext || statistics() === undefined) return `${row().label}: ${row().words}`
+      const copy = context()
+      return copy === undefined ? "Context totals loading" : `Context usage ${Math.round(copy.used * 100)}%. ${copy.reading}`
     }
     const tooltip = () => {
       if (reorder.held(id) || (isContext && open() === "context")) return undefined
@@ -119,7 +119,7 @@ export function HeaderReadings(props: { readonly children: JSX.Element }) {
       >
         <Show when={isContext} fallback={
           <Index each={row().parts}>{(part) => <span class={`reading-${part().tone ?? "plain"}`}>{part().text}</span>}</Index>
-        }><ContextRing copy={context()} /></Show>
+        }><ContextRing copy={context()} empty={statistics() === undefined} /></Show>
       </button>
     )
   }

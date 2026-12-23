@@ -1,9 +1,10 @@
 import { StyledText, fg as stFg, link, type RGBA, type TextChunk } from "@opentui/core"
 import { countThatFit, type HeaderRow } from "../../../protocol/client/session/header/header-composition.js"
+import type { HeaderReadingPart } from "../../../protocol/protocol-module.js"
 import type { TuiTheme } from "../../context/theme/tui-theme.js"
 import { displayWidth } from "../../terminal/text.js"
 
-type ReadingColors = Pick<TuiTheme, "text" | "success" | "error">
+type ReadingColors = Pick<TuiTheme, "text" | "textMuted" | "success" | "error">
 
 const SEPARATOR = " · "
 
@@ -13,12 +14,15 @@ export function readingColumns(row: HeaderRow): number {
 }
 
 /** A reading as the terminal draws it: neutral text with colored marks
- *  (PI-INTERACTION-129). A reading that opens a page is also a terminal link.
+ *  (PI-INTERACTION-129), or a dimmed placeholder. `dragged` replaces every
+ *  color but a mark's. A reading that opens a page is also a terminal link.
  *  It has no underline, because the header is chrome and not text to read. */
-export function readingChunks(row: HeaderRow, theme: ReadingColors, plain: RGBA = theme.text): TextChunk[] {
+export function readingChunks(row: HeaderRow, theme: ReadingColors, dragged?: RGBA): TextChunk[] {
   const { action } = row
+  const color = (tone: HeaderReadingPart["tone"]) =>
+    tone === "success" || tone === "error" ? theme[tone] : dragged ?? (tone === "muted" ? theme.textMuted : theme.text)
   return row.parts.map(({ text, tone }, index) => {
-    const chunk = stFg(tone === undefined ? plain : theme[tone])(index === 0 ? text : ` ${text}`)
+    const chunk = stFg(color(tone))(index === 0 ? text : ` ${text}`)
     return action?.kind === "link" ? link(action.url)(chunk) : chunk
   })
 }

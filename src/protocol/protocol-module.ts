@@ -184,10 +184,11 @@ export interface HeaderViews {
  *  context explanation, and `link` opens an https page in the browser. */
 export type HeaderReadingAction = ModuleRowAction | { readonly kind: "context" } | { readonly kind: "link"; readonly url: string }
 
-/** One run of a reading's text. Only a mark has a tone (PI-INTERACTION-129). */
+/** One run of a reading's text. Only a mark takes color (PI-INTERACTION-129).
+ *  `muted` dims a placeholder, which `composeHeader` alone makes. */
 export interface HeaderReadingPart {
   readonly text: string
-  readonly tone?: "success" | "error"
+  readonly tone?: "success" | "error" | "muted"
 }
 
 /** What a reading says now. */
@@ -195,6 +196,10 @@ export interface HeaderReadingValue {
   /** Drawn with one space between them. Empty when the reading has nothing to
    *  say, and then it takes no room (PI-INTERACTION-233). */
   readonly parts: readonly HeaderReadingPart[]
+  /** What the header shows dimmed for a reading without parts while the person
+   *  edits the header (PI-INTERACTION-232). A value that is truly zero shows
+   *  zero, and an unknown one an ellipsis (PI-INTERACTION-006). */
+  readonly placeholder?: string
   /** The reading in words, or the reason that `parts` is empty. */
   readonly words: string
   /** A remark that several readings share. The header states it once, after the

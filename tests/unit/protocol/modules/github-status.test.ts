@@ -7,9 +7,9 @@ import type { HeaderViews } from "../../../../src/protocol/protocol-module.js"
 type Commit = Extract<GithubReading, { readonly kind: "commit" }>
 
 /** Both readings of the chat in /repo on branch feature, as a client's header composes them. */
-function rows(status: GithubStatusView | undefined, views: Partial<HeaderViews> = {}) {
+function rows(status: GithubStatusView | undefined, views: Partial<HeaderViews> = {}, editing = false) {
   const { chosen: [pullRequest, ci] } = composeHeader({
-    choice: ["pull-request", "ci"], enabled: ["github-status"],
+    choice: ["pull-request", "ci"], enabled: ["github-status"], editing,
     views: { surface: "terminal", statistics: undefined, directory: "/repo", branch: "feature", read: moduleDomainReader((domain) => domain.domain === "github_status" ? status : undefined), ...views },
   })
   if (pullRequest === undefined || ci === undefined) throw new Error("The module contributes both readings")
@@ -48,6 +48,17 @@ describe("the GitHub header readings", () => {
     expect(words).toEqual(["not pushed", "no GitHub remote", "gh is not installed", "signed out of gh", "GitHub did not answer"])
     expect(rows(undefined).ci).toMatchObject({ parts: [], words: "checked only while shown" })
     expect(rows(commit({}), { branch: undefined }).ci).toMatchObject({ parts: [], words: "not on a branch" })
+  })
+
+  test("while the person edits the header, every empty reading shows its placeholder", () => {
+    const empty = [
+      rows(commit({}), {}, true), rows(undefined, {}, true), rows(commit({}), { branch: undefined }, true), rows(commit({}), { branch: "next" }, true),
+      ...(["not-pushed", "no-github-remote", "gh-missing", "signed-out", "failed"] as const).map((reason) => rows(holding({ kind: "empty", reason }), {}, true)),
+    ]
+    for (const { pullRequest, ci } of empty) {
+      expect(pullRequest.parts).toEqual([{ text: "#…", tone: "muted" }])
+      expect(ci.parts).toEqual([{ text: "ci …", tone: "muted" }])
+    }
   })
 
   test("a reading of another branch or directory never shows", () => {

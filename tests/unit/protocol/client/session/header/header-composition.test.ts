@@ -16,7 +16,7 @@ function views(source: Partial<Parameters<typeof headerStatistics>[0]> = {}, fie
   }
 }
 
-const compose = (choice: readonly string[], from = views(), enabled?: Parameters<typeof composeHeader>[0]["enabled"]) => composeHeader({ choice, enabled, views: from })
+const compose = (choice: readonly string[], from = views(), enabled?: Parameters<typeof composeHeader>[0]["enabled"], editing = false) => composeHeader({ choice, enabled, views: from, editing })
 const text = (rows: readonly HeaderRow[]) => rows.filter((row) => row.parts.length > 0).map((row) => row.parts.map((part) => part.text).join(" ")).join(" · ")
 const row = (rows: readonly HeaderRow[], id: string) => {
   const found = rows.find((candidate) => candidate.id === id)
@@ -46,6 +46,29 @@ describe("header readings", () => {
     expect(blank.map(({ words }) => words)).toEqual(["nothing in context yet", "nothing spent yet", "nothing used yet", "no work yet", "not measured yet", "not on a branch"])
     expect(text(compose(DEFAULT_HEADER, views({ budget: unused, elapsedMs: 999 })).chosen)).toBe("0% ctx")
     expect(row(compose([], views({}, { surface: "webview" })).others, "branch")).toMatchObject({ parts: [], words: "beside the chat title, when there is room" })
+  })
+
+  test("while the person edits the header, a chosen reading with nothing to say shows a muted placeholder and keeps its reason", () => {
+    const choice = [...DEFAULT_HEADER, "branch", "pull-request", "ci"]
+    const empty = views({}, { statistics: undefined, branch: undefined })
+    const { chosen } = compose(choice, empty, undefined, true)
+    expect(text(chosen)).toBe("0% ctx · $0.00 · ~$0.00 · 00s · … tok/s · no branch · #… · ci …")
+    expect(row(chosen, "money-spent")).toEqual({ id: "money-spent", label: "Money spent", parts: [{ text: "$0.00", tone: "muted" }], words: "nothing spent yet" })
+    expect(chosen.flatMap(({ parts }) => parts.map(({ tone }) => tone))).toEqual(choice.map(() => "muted"))
+    expect(chosen.map(({ words }) => words)).toEqual(compose(choice, empty).chosen.map(({ words }) => words))
+    expect(headerRowWords(row(chosen, "time"), true)).toBe("no work yet")
+    expect(headerRowWords(row(chosen, "time"), false)).toBe("no room at this width")
+    expect(text(compose([], empty, undefined, true).others)).toBe("")
+    expect(compose(DEFAULT_HEADER, views(), undefined, true)).toEqual(compose(DEFAULT_HEADER))
+    expect(row(compose(["branch"], views({}, { surface: "webview" }), undefined, true).chosen, "branch").parts).toEqual([])
+  })
+
+  test("a placeholder never shows an unknown cost as zero, and a remark stands in for the placeholder of its own reading", () => {
+    const loading = views({ row: { totalsLoading: true } })
+    expect(text(compose(DEFAULT_HEADER, loading, undefined, true).chosen)).toBe("… ctx · $… · totals loading · 3m 09s · 18 tok/s")
+    const unpriced = views({ budget: { ...unused, priceUnavailable: true }, elapsedMs: 0 })
+    expect(text(compose(DEFAULT_HEADER, unpriced, undefined, true).chosen)).toBe("0% ctx · $… · price unavailable · 00s · … tok/s")
+    expect(text(compose(["subscription-value", "money-spent"], unpriced, undefined, true).chosen)).toBe("~$… · price unavailable")
   })
 
   test("the header marks loading totals once and keeps the time and the speed that it knows", () => {
@@ -98,7 +121,7 @@ describe("header readings", () => {
       id: "development", domains: [],
       header: [{ id: "bench", label: "Bench", select: ({ directory }) => ({ parts: [{ text: "bench" }, { text: "✓", tone: "success" }], words: `passed in ${directory}`, action: { kind: "link", url: "https://example.com" } }) }],
     })
-    const composed = (enabled: Parameters<typeof compose>[2]) => composeHeader({ choice: ["bench", "time"], enabled, modules: [module], views: views() })
+    const composed = (enabled: Parameters<typeof compose>[2]) => composeHeader({ choice: ["bench", "time"], enabled, modules: [module], views: views(), editing: false })
     expect(composed(["development"]).chosen[0]).toEqual({ id: "bench", label: "Bench", parts: [{ text: "bench" }, { text: "✓", tone: "success" }], words: "passed in /repo", action: { kind: "link", url: "https://example.com" } })
     expect(headerChoiceSummary({ choice: ["bench", "time"], enabled: ["development"], modules: [module] })).toBe("2 of 7 shown")
     expect(composed([]).chosen.map(({ id }) => id)).toEqual(["time"])
