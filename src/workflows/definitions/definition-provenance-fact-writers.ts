@@ -17,7 +17,6 @@ import {
   type SkillRecord,
 } from "../provenance/definition-provenance-facts.js"
 import { agentRecords, type WorkflowDefinition } from "../schema/workflow-schema.js"
-import { canonicalStepWorkflowRecord } from "../schema/retired-step-grammar/records.js"
 import type { WorkflowVerificationResult } from "../vm/compile/verify-types.js"
 
 interface WorkflowCompilationInput {
@@ -57,10 +56,7 @@ export function buildWorkflowCompilationFacts(input: WorkflowCompilationInput): 
     ? Schema.decodeUnknownSync(DefinitionProvenanceSchema, { onExcessProperty: "error" })(input.workflow.provenance)
     : undefined
 
-  // A file in the retired step grammar also records its step-grammar
-  // record, which a Resume converts again to read the same briefs.
-  const retired = input.workflow.retiredStepGrammar?.workflow
-  facts.push(loadedFact("workflow", workflow.id, workflow, provenance, retired === undefined ? undefined : canonicalStepWorkflowRecord(retired)), parseDefinitionProvenanceFact(hashRecordedFact("workflow", workflow.id, workflowHash)))
+  facts.push(loadedFact("workflow", workflow.id, workflow, provenance), parseDefinitionProvenanceFact(hashRecordedFact("workflow", workflow.id, workflowHash)))
 
   for (const { definition, hash } of agents) {
     // An agent record is authored inside the workflow file, so it carries
@@ -122,13 +118,12 @@ function loadedFact(
   id: string,
   definition: ReturnType<typeof canonicalWorkflowRecord> | AgentRecord | SkillRecord,
   provenance?: typeof DefinitionProvenanceSchema.Type,
-  retiredStepGrammar?: ReturnType<typeof canonicalStepWorkflowRecord>,
 ): DefinitionProvenanceFact {
   return parseDefinitionProvenanceFact({
     type: "definition.loaded",
     version: 9,
     actor: "flywheel",
-    payload: { kind, id, definition, ...(retiredStepGrammar === undefined ? {} : { retiredStepGrammar }), ...(provenance ? { provenance } : {}) },
+    payload: { kind, id, definition, ...(provenance ? { provenance } : {}) },
   })
 }
 

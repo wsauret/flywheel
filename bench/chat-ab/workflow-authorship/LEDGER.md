@@ -48,7 +48,7 @@ Original: implement.spec-create: output: bundled:contracts/implementation-plan.j
 
 Replacement: Inline the full implementation-plan.json contract.
 
-Reason: The workflow must be self-contained; the retained contract remains under src/workflows/workflows/contracts/implementation-plan.json.
+Reason: The workflow must be self-contained; the retained contract remains under src/orchestration/modules/development/benchmark/implement-task/implementation-plan.json.
 
 ## 7
 
@@ -72,7 +72,7 @@ Original: implement.spec-review: output: bundled:contracts/implementation-plan.j
 
 Replacement: Inline the full implementation-plan.json contract.
 
-Reason: The workflow must be self-contained; the retained contract remains under src/workflows/workflows/contracts/implementation-plan.json.
+Reason: The workflow must be self-contained; the retained contract remains under src/orchestration/modules/development/benchmark/implement-task/implementation-plan.json.
 
 ## 10
 

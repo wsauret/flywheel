@@ -93,7 +93,7 @@ async function resolveWorkflowVerifyInput(
     const loaded = loadWorkflowFile({
       file: input,
       content,
-      location: { root: { kind: "directory", dir: dirname(absolute) }, path: basename(absolute) },
+      location: { dir: dirname(absolute), path: basename(absolute) },
       provenance: { layer: "session", filePath: input },
       skills: dependencies.skills,
     })

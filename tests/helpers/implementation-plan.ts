@@ -1,5 +1,5 @@
 /** The smallest plan that the implementation plan contract
- *  (`src/workflows/workflows/contracts/implementation-plan.json`) accepts. */
+ *  (`implementation-plan.json` of the implement-task benchmark) accepts. */
 export const MINIMAL_IMPLEMENTATION_PLAN = {
   summary: "Make value two.",
   schema_version: 1,

@@ -22,7 +22,7 @@ export function declaredAgentRecords(lineage: Pick<DefinitionLineageView, "defin
   if (recorded?.kind !== "workflow" || recorded.provenance?.layer !== "session") return []
   let workflow: ReturnType<typeof recordedWorkflow>
   try {
-    workflow = recordedWorkflow(recorded.definition, "retiredStepGrammar" in recorded ? recorded.retiredStepGrammar : undefined, recorded.provenance)
+    workflow = recordedWorkflow(recorded.definition, recorded.provenance)
   } catch {
     // A later grammar can refuse a definition that an earlier binary
     // recorded; the run then cannot start an agent again.

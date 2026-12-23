@@ -1,7 +1,6 @@
 id: repair
 name: Repair
 description: Investigate, fix, and verify a small reported issue.
-confirmation_template: debug
 phases:
   - phase: investigate
     name: Investigate

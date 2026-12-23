@@ -14,7 +14,7 @@ import { makeContext } from "../_fixtures.js";
 import { handoffToolSchemaFromOutput } from "../../../../../../src/orchestration/agent-runtime/tools/sessions/handoff-tool-schema.js";
 import { compileOutput } from "../../../../../../src/workflows/output-contract/compile.js";
 import { decodeOutputObject, type OutputObject } from "../../../../../../src/workflows/output-contract/grammar.js";
-import implementationPlanContract from "../../../../../../src/workflows/workflows/contracts/implementation-plan.json" with { type: "json" };
+import implementationPlanContract from "../../../../../../src/orchestration/modules/development/benchmark/implement-task/implementation-plan.json" with { type: "json" };
 import { temporaryDirectories } from "../../../../../helpers/directories.js";
 import { ChatTurnMailbox } from "../../../../../../src/orchestration/chat/turn-mailbox.js";
 import { createHandoffTracker } from "../../../../../../src/orchestration/agent-runtime/loop/closure/agent-loop-handoff.js";

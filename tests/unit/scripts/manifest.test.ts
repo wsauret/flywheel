@@ -39,7 +39,6 @@ describe("binary manifest generation", () => {
     expect(assets).toEqual(await collectWorkflowAssets());
     expect(assets["agents/personas/reviewer-code-quality.md"]).toContain("reviewer-code-quality");
     expect(assets["references/reviewer-protocol.md"]).toContain("Reviewer Protocol");
-    expect(assets["workflows/contracts/implementation-plan.json"]).toBeDefined();
     expect(assets["docs/configuration.md"]).toBe(readFileSync(join(REPO_ROOT, "src", "workflows", "docs", "configuration.md"), "utf8"));
     for (const key of Object.keys(assets)) {
       expect(key).not.toStartWith("/");

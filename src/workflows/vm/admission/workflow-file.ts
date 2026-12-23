@@ -1,13 +1,14 @@
 import { Result, Schema, SchemaIssue } from "effect";
 import * as yaml from "js-yaml";
 import { errorMessage } from "../../../infra/diagnostics/error-message.js";
-import { definitionAssets, type AssetLocation, type DefinitionAssetReader } from "../../definitions/definition-assets.js";
+import type { AssetLocation } from "../../definitions/definition-assets.js";
 import type { DefinitionProvenance } from "../../provenance/definition-provenance.js";
-import { validateWorkflowDefinition } from "./definition-validation.js";
-import { normalizeAuthoredDocument, withLoadedContent, type NormalizedAuthoredDocument } from "../../definitions/loader.js";
-import { parseWorkflowYaml, UnsupportedWorkflowYamlError } from "../../../infra/parsing/yaml/workflow-yaml.js";
-import type { LoadedYaml } from "../../../infra/parsing/yaml/yaml-load.js";
-import type { AuthoredRepair } from "../../definitions/authored-repairs.js";
+import { validateAuthoredKeys, validateWorkflowDefinition } from "./definition-validation.js";
+import { withLoadedContent } from "../../definitions/loader.js";
+import { ContractError } from "../../definitions/brief.js";
+import { decodeContract } from "../../output-contract/grammar.js";
+import { parseWorkflowYaml, UnsupportedWorkflowYamlError, type WorkflowYaml } from "../../../infra/parsing/yaml/workflow-yaml.js";
+import { repairAuthoredDocument, type AuthoredRepair } from "../../definitions/authored-repairs.js";
 import type { SkillRegistryRevision } from "../../skills/skill-schema.js";
 import {
   agentLabel,
@@ -21,11 +22,12 @@ import {
   topNodeId,
   walkPhases,
   WorkflowDefinitionSchema,
+  type AgentRecordKeys,
   type AuthoredWorkflow,
+  type PhaseLocation,
   type WorkflowDefinition,
   type WorkflowPhase,
 } from "../../schema/workflow-schema.js";
-import type { StepGrammarConversion } from "../../schema/retired-step-grammar/convert.js";
 
 /** One problem with one workflow file, located for its author: the file,
  *  the label of the phase, agent, or repeat at fault when one is, and the
@@ -100,8 +102,7 @@ function issueDiagnostics(file: string, document: unknown, issue: SchemaIssue.Is
 
 const decodeStrictly = <S extends Schema.Decoder<unknown>>(schema: S) => Schema.decodeUnknownResult(schema, { onExcessProperty: "error", errors: "all" });
 
-/** The problems of a file with the problems of each repeat inside a
- *  repeat's `phases` replaced by one refusal that names the shape. A
+/** Replace only the structural errors of a nested repeat. A
  *  repeat's body decodes each element as a phase, so a nested repeat
  *  otherwise reads as a phase with unknown keys and no id. */
 function nestedRepeats(file: string, document: unknown, diagnostics: readonly WorkflowFileDiagnostic[]): readonly WorkflowFileDiagnostic[] {
@@ -112,7 +113,7 @@ function nestedRepeats(file: string, document: unknown, diagnostics: readonly Wo
   });
   if (nested.length === 0) return diagnostics;
   return [
-    ...diagnostics.filter(({ keyPath }) => !nested.some((at) => keyPath === at || keyPath.startsWith(`${at}.`))),
+    ...diagnostics.filter(({ keyPath }) => !nested.some((at) => keyPath === `${at}.repeat` || keyPath === `${at}.phases` || keyPath === `${at}.phase`)),
     ...nested.map((keyPath) => ({ file, keyPath, message: "is a repeat inside a repeat, which a workflow cannot hold; put its phases in the outer repeat's phases, or move it to its own place after the outer repeat" })),
   ];
 }
@@ -126,6 +127,10 @@ export interface WorkflowPhaseLocations {
   readonly byLabel: ReadonlyMap<string, string>;
   readonly byRecord: ReadonlyMap<string, { readonly label: string; readonly keyPath: string }>;
   readonly byNodeId: ReadonlyMap<string, { readonly label: string; readonly keyPath: string }>;
+}
+
+function phasePath(location: PhaseLocation): string {
+  return location.repeat === undefined ? `phases.${location.topIndex}` : `phases.${location.topIndex}.phases.${location.index}`;
 }
 
 export function workflowPhaseLocations(workflow: Pick<WorkflowDefinition, "id" | "phases">): WorkflowPhaseLocations {
@@ -143,7 +148,7 @@ export function workflowPhaseLocations(workflow: Pick<WorkflowDefinition, "id" |
     if (isRepeat(entry)) place(repeatLabel(topIndex), `phases.${topIndex}`, topNodeId(workflow.id, topIndex));
   }
   walkPhases(workflow.phases, (phase, location) => {
-    const keyPath = location.repeat === undefined ? `phases.${location.topIndex}` : `phases.${location.topIndex}.phases.${location.index}`;
+    const keyPath = phasePath(location);
     // A stream phase after its first compiles to no node of its own: the
     // list node of its stream holds its agents.
     const head = heads.get(phase);
@@ -206,16 +211,12 @@ function locatedMessage(file: string, message: string, locations: WorkflowPhaseL
   return { file, keyPath: "(root)", message };
 }
 
-/** A file that decoded, with what the loader's boundary rules changed. */
+/** A file that decoded. */
 export interface DecodedWorkflowFile {
   readonly definition: AuthoredWorkflow;
-  /** The step-grammar conversion, when the file states the retired step
-   *  grammar. */
-  readonly stepGrammar?: StepGrammarConversion;
-  /** The key path of each retired key that the loader dropped. A saved file
-   *  keeps loading with them; a launched file must not state them. */
-  readonly retiredKeys: readonly string[];
-  /** Each mistake with one reading that the loader repaired. */
+  /** Each mistake with one reading that the reader repaired (refer to
+   *  `authored-repairs.ts`), and each line whose indentation the YAML parse
+   *  raised. */
   readonly repairs: readonly AuthoredRepair[];
 }
 
@@ -239,65 +240,33 @@ function yamlErrorMessage(error: unknown): string {
   return `The file is not valid YAML${at}: ${error.reason}${remedy}`;
 }
 
-/** What the loader's boundary rules changed in one document, with each line
- *  whose indentation the YAML parse raised. */
-function conversions(normalized: NormalizedAuthoredDocument, raisedLines: readonly number[]): Omit<DecodedWorkflowFile, "definition"> {
-  return {
-    retiredKeys: normalized.retiredKeys,
-    repairs: [
-      ...raisedLines.map((line) => ({
-        keyPath: "(root)",
-        message: `line ${line} continues a flow collection or quoted text with less indentation than its key, so Flywheel read it as indented deeper; indent the line past its key`,
-      })),
-      ...normalized.repairs,
-    ],
-    ...(normalized.stepGrammar ? { stepGrammar: normalized.stepGrammar } : {}),
-  };
-}
-
-/** Parse and strictly decode the text of one workflow file. The loader's
- *  boundary rules apply first, so this accepts exactly what the registry
- *  loads, and every decode issue is located (refer to
- *  {@link WorkflowFileDiagnostic}). Excess keys still refuse the file, but
- *  a definition without those keys lets later checks report their problems.
- *  A session launch refuses retired bindings before conversion because its
- *  recorded workflow cannot rebuild skill-derived content ids. */
-export function decodeWorkflowFile(input: { readonly file: string; readonly content: string; readonly skills?: SkillRegistryRevision; readonly retiredBindings?: "refuse" }): WorkflowFileDecode {
+/** Parse, repair, and strictly decode the text of one workflow file. Every
+ *  decode issue is located (refer to {@link WorkflowFileDiagnostic}). Excess
+ *  keys still refuse the file, but a definition without those keys lets later
+ *  checks report their problems. */
+export function decodeWorkflowFile(input: { readonly file: string; readonly content: string }): WorkflowFileDecode {
   const { file } = input;
-  let parsed: LoadedYaml;
+  let parsed: WorkflowYaml;
   try {
     parsed = parseWorkflowYaml(input.content);
   } catch (error) {
     return { ok: false, diagnostics: [{ file, keyPath: "(root)", message: yamlErrorMessage(error) }] };
   }
-  const { document: raw, raisedLines } = parsed;
-  if (input.retiredBindings === "refuse" && isNode(raw) && "bindings" in raw) {
-    return { ok: false, diagnostics: [{ file, keyPath: "(root)", message: "the file uses the retired bindings form; write it in the phase grammar" }] };
-  }
-  let normalized: NormalizedAuthoredDocument;
-  try {
-    normalized = normalizeAuthoredDocument(raw, input.content, input.skills);
-  } catch (error) {
-    return { ok: false, diagnostics: [{ file, keyPath: "(root)", message: errorMessage(error) }] };
-  }
-  const decoded = decodeStrictly(WorkflowDefinitionSchema)(normalized.document);
-  if (Result.isFailure(decoded)) {
-    const diagnostics = nestedRepeats(file, normalized.document, issueDiagnostics(file, normalized.document, decoded.failure.issue));
-    let recovered: AuthoredWorkflow | undefined;
-    try {
-      recovered = Schema.decodeUnknownSync(WorkflowDefinitionSchema, { onExcessProperty: "ignore", errors: "all" })(normalized.document);
-    } catch {
-      // A shape defect is not an excess key, so later checks have no definition.
-    }
-    return {
-      ok: false,
-      diagnostics,
-      ...(recovered ? {
-        recovered: { definition: recovered, ...conversions(normalized, raisedLines) },
-      } : {}),
-    };
-  }
-  return { ok: true, definition: decoded.success, ...conversions(normalized, raisedLines) };
+  const repaired = repairAuthoredDocument(parsed);
+  const { document } = repaired;
+  const repairs = [
+    ...parsed.raisedLines.map((line) => ({
+      keyPath: "(root)",
+      message: `line ${line} continues a flow collection or quoted text with less indentation than its key, so Flywheel read it as indented deeper; indent the line past its key`,
+    })),
+    ...repaired.repairs,
+  ];
+  const decoded = decodeStrictly(WorkflowDefinitionSchema)(document);
+  if (Result.isSuccess(decoded)) return { ok: true, definition: decoded.success, repairs };
+  const diagnostics = nestedRepeats(file, document, issueDiagnostics(file, document, decoded.failure.issue));
+  const recovered = Schema.decodeUnknownResult(WorkflowDefinitionSchema, { onExcessProperty: "ignore", errors: "all" })(document);
+  // A shape defect is not an excess key, so later checks have no definition.
+  return { ok: false, diagnostics, ...(Result.isSuccess(recovered) ? { recovered: { definition: recovered.success, repairs } } : {}) };
 }
 
 export type WorkflowFileLoad =
@@ -318,25 +287,59 @@ export function loadDecodedWorkflow(input: {
   readonly location: AssetLocation | undefined;
   readonly provenance: DefinitionProvenance;
   readonly skills: SkillRegistryRevision;
-  readonly reader?: DefinitionAssetReader;
 }): WorkflowFileLoad {
-  const { file, decoded: { definition, stepGrammar } } = input;
+  const { file, decoded: { definition } } = input;
   const locations = workflowPhaseLocations(definition);
+  // Brief loading checks the first declaration of each name. Only file
+  // admission checks outputs beside a reused brief or a duplicate declaration.
+  const declarations = new Map<string, { entry: string; prefix: string }>();
+  const misplaced: WorkflowFileDiagnostic[] = [];
+  const checkOutput = (name: string, entry: string, path: string, keys: AgentRecordKeys): void => {
+    const prefix = `${path}.output`;
+    if (keys.brief !== undefined && !declarations.has(name)) {
+      declarations.set(name, { entry, prefix });
+      return;
+    }
+    if (typeof keys.output !== "object") return;
+    const result = decodeContract(keys.output, "output");
+    if (Result.isSuccess(result)) return;
+    for (const { keyPath, message } of result.failure) {
+      misplaced.push({ file, entry, keyPath: keyPath === "(root)" ? prefix : `${prefix}.${keyPath}`, message });
+    }
+  };
+  walkPhases(definition.phases, (phase, location) => {
+    const path = phasePath(location);
+    checkOutput(phase.phase, location.label, path, phase);
+    for (const [index, agent] of namedAgents(phase).entries()) {
+      checkOutput(agent.agent, agentLabel(agent.agent), `${path}.agents.${index}`, agent);
+    }
+  });
   let workflow: WorkflowDefinition;
   try {
-    workflow = withLoadedContent(definition, {
-      location: input.location,
-      reader: input.reader ?? definitionAssets,
-      provenance: input.provenance,
-      ...(stepGrammar ? { stepGrammar: stepGrammar.view } : {}),
-    });
+    workflow = withLoadedContent(definition, { location: input.location, provenance: input.provenance });
   } catch (error) {
     const failures = error instanceof AggregateError ? error.errors : [error];
-    return { ok: false, id: definition.id, diagnostics: failures.map((failure) => locatedMessage(file, errorMessage(failure), locations)) };
+    const diagnostics = failures.flatMap((failure: unknown) => {
+      const cause = failure instanceof Error ? failure.cause : undefined;
+      if (!(cause instanceof ContractError)) return [locatedMessage(file, errorMessage(failure), locations)];
+      // A reused brief owns the output, not the agent that runs it.
+      const declaration = cause.briefName === undefined ? undefined : declarations.get(cause.briefName);
+      const prefix = declaration?.prefix ?? "input";
+      return cause.issues.map(({ keyPath, message }) => ({
+        file,
+        ...(declaration === undefined ? {} : { entry: declaration.entry }),
+        keyPath: keyPath === "(root)" ? prefix : `${prefix}.${keyPath}`,
+        message: `${cause.where}: ${message}`,
+      }));
+    });
+    if (failures.some((failure: unknown) => failure instanceof Error && failure.cause instanceof ContractError)) {
+      validateAuthoredKeys({ ...definition, provenance: input.provenance }, (message) => diagnostics.push(locatedMessage(file, message, locations)));
+    }
+    return { ok: false, id: definition.id, diagnostics: [...diagnostics, ...misplaced] };
   }
   const semantic = validateWorkflowDefinition(workflow, input.skills);
-  if (semantic.length > 0) {
-    return { ok: false, id: definition.id, loaded: workflow, diagnostics: semantic.map(({ message }) => locatedMessage(file, message, locations)) };
+  if (semantic.length > 0 || misplaced.length > 0) {
+    return { ok: false, id: definition.id, loaded: workflow, diagnostics: [...semantic.map(({ message }) => locatedMessage(file, message, locations)), ...misplaced] };
   }
   return { ok: true, workflow };
 }
@@ -356,7 +359,6 @@ export function loadWorkflowFile(input: {
   readonly location: AssetLocation | undefined;
   readonly provenance: Omit<DefinitionProvenance, "id">;
   readonly skills: SkillRegistryRevision;
-  readonly reader?: DefinitionAssetReader;
 }): WorkflowFileLoad {
   const decoded = decodeWorkflowFile(input);
   if (!decoded.ok) {

@@ -31,7 +31,6 @@ describe("bundled default catalog", () => {
 
     expect(paths).toContain("skills/design/SKILL.md")
     expect(paths.filter((path) => /^workflows\/[^/]+\.ya?ml$/.test(path))).toEqual([])
-    expect(paths).toContain("workflows/contracts/implementation-plan.json")
     expect(paths).toContain("system-prompt.md")
   })
 

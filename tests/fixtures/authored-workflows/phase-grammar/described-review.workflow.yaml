@@ -1,5 +1,4 @@
-# The phase-grammar twin of ../described-review.workflow.yaml: every keyed
-# field states a description.
+# Every keyed field states a description.
 id: review-changes
 name: Review changes
 description: Review each changed file, merge duplicate findings, and verify each finding.

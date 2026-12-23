@@ -20,18 +20,6 @@ const workflowYaml = (id: string, recordLines: readonly string[]): string => [
   ...recordLines.map((line) => `    ${line}`),
 ].join("\n");
 
-/** A saved file of the retired step grammar whose one step is `work`.
- *  Remove after 2027-04-30 with the step-grammar conversion. */
-const stepWorkflowYaml = (id: string, stepLines: readonly string[]): string => [
-  `id: ${id}`,
-  `name: ${id}`,
-  "steps:",
-  "  work:",
-  ...stepLines.map((line) => `    ${line}`),
-  "flow:",
-  "  - step: work",
-].join("\n");
-
 function write(relativePath: string, text: string): string {
   const path = join(DIR, ...relativePath.split("/"));
   mkdirSync(dirname(path), { recursive: true });
@@ -203,7 +191,7 @@ describe("loadWorkflowDefinitions", () => {
 
     const { errors } = load();
     expect(errors).toHaveLength(1);
-    expect(errors[0]?.message).toContain("leaves the root");
+    expect(errors[0]?.message).toContain("leaves the folder of its definition");
   });
 
   it("loads a file whose mistake has one reading as that reading, and names each repair in one warning", () => {
@@ -243,13 +231,17 @@ describe("loadWorkflowDefinitions", () => {
     expect(results.get("key-wf")?.phases[0]).toMatchObject({ output: { fields: { note: { type: "string", description: "The change." } } } });
   });
 
-  it("refuses a null block-mapping key after a description instead of reading it as text", () => {
-    const text = workflowYaml("block-key", ["name: Inline", "brief: Do it.", "output:", "  fields:", "    note:", "      type: string", "      description: Evidence", "      requird: null"]);
+  it.each([
+    "    note:\n      type: string\n      description: Evidence\n      requird: null",
+    "    note: { type: string, description: Evidence, requird: null }",
+    "    note: { type: string, description: Evidence, requird: }",
+  ])("refuses an explicit null key after a description instead of reading it as text: %s", (note) => {
+    const text = workflowYaml("block-key", ["name: Inline", "brief: Do it.", "output:", "  fields:", "    other: { type: string, description: Evidence, requird }", ...note.split("\n")]);
     write("block-key.yaml", text);
     const loaded = load();
     expect(loaded.results.size).toBe(0);
-    expect(loaded.errors[0]?.message).toContain("requird");
-    expect(loaded.warnings).toEqual([]);
+    expect(loaded.errors[0]?.message).toContain("fields.note.requird");
+    expect(loaded.errors[0]?.message).not.toContain("fields.other.requird");
   });
 
   it.each(["string", "path", "number"])("drops files_modified only for an envelope-shaped list (item type %s)", (type) => {
@@ -258,7 +250,6 @@ describe("loadWorkflowDefinitions", () => {
     if (type === "number") {
       expect(loaded.results.size).toBe(0);
       expect(loaded.errors[0]?.message).toContain("files_modified");
-      expect(loaded.warnings).toEqual([]);
     } else {
       expect(loaded.errors).toEqual([]);
       expect(loaded.results.get("files")?.phases[0]).toMatchObject({ output: { fields: {} } });
@@ -266,12 +257,15 @@ describe("loadWorkflowDefinitions", () => {
     }
   });
 
-  it("refuses a numeric files_modified field instead of dropping it", () => {
-    write("files.yaml", workflowYaml("files", ["name: Inline", "brief: Do it.", "output:", "  fields:", "    files_modified: { type: number, description: Number of changed files. }"]));
+  it.each([
+    ["files_modified: { type: number, description: Number of changed files. }", "files_modified"],
+    ["files_modified: { type: list, of: { type: path, unexpected: true } }", "files_modified.of.unexpected"],
+    ["summary: { type: string, unexpected: true }", "summary.unexpected"],
+  ])("refuses an invalid envelope field instead of dropping it: %s", (field, path) => {
+    write("files.yaml", workflowYaml("files", ["name: Inline", "brief: Do it.", "output:", "  fields:", `    ${field}`]));
     const loaded = load();
     expect(loaded.results.size).toBe(0);
-    expect(loaded.errors[0]?.message).toContain("files_modified");
-    expect(loaded.warnings).toEqual([]);
+    expect(loaded.errors[0]?.message).toContain(`fields.${path}`);
   });
 
   it("rejects a workflow with no phases", () => {
@@ -282,13 +276,13 @@ describe("loadWorkflowDefinitions", () => {
     expect(errors[0]?.message).toContain("phases");
   });
 
-  it("refuses a repeat inside a repeat with one message that names the shape and the alternative", () => {
+  it("reports a nested repeat once and keeps unrelated key errors", () => {
     const result = decodeWorkflowFile({
       file: "nested.yaml",
-      content: "id: nested\nname: Nested\nphases:\n  - repeat: { while: a.f, max: 2 }\n    phases:\n      - repeat: { each: plan.items }\n        phases:\n          - phase: a\n            brief: A.\n",
+      content: "id: nested\nname: Nested\nphases:\n  - repeat: { while: a.f, max: 2 }\n    phases:\n      - repeat: { each: plan.items }\n        unexpected: true\n        phases:\n          - phase: a\n            brief: A.\n",
     });
     if (result.ok) throw new Error("a nested repeat decoded");
-    expect(result.diagnostics).toEqual([{
+    expect(result.diagnostics).toEqual([expect.objectContaining({ keyPath: "phases.0.phases.0.unexpected" }), {
       file: "nested.yaml",
       keyPath: "phases.0.phases.0",
       message: "is a repeat inside a repeat, which a workflow cannot hold; put its phases in the outer repeat's phases, or move it to its own place after the outer repeat",
@@ -317,49 +311,3 @@ describe("loadWorkflowDefinitions", () => {
     expect(errors[0]?.message).toContain("a phase or agent name must start with a lowercase letter");
   });
 });
-
-// A saved file of the step grammar loads converted to phases, with the
-// repairs that its build made. Remove after 2027-04-30 with the conversion.
-describe("loading a saved file of the retired step grammar", () => {
-  // Every agent gets the same tools and system prompt (ARCH-CONTEXT-018), so a file
-  // that still scopes a step's tools or marks it as a check loads without
-  // those keys, and one warning names each key path that it dropped.
-  it("drops a step's retired selfReview, kind and toolScoping keys and names each in one warning", () => {
-    write("scoped.yaml", stepWorkflowYaml("scoped-wf", ["name: Inline", "instructions: Do it.", "selfReview: false", "kind: check", "toolScoping:", "  read: true", "  ask_user: true"]));
-
-    const { results, errors, decoded } = load();
-    expect(errors).toEqual([]);
-    expect(results.get("scoped-wf")?.phases).toEqual([{ phase: "work", name: "Inline", brief: "Do it." }]);
-    expect(decoded.get("scoped-wf")?.retiredKeys).toEqual(["steps.work.selfReview", "steps.work.kind", "steps.work.toolScoping"]);
-    expect(decoded.get("scoped-wf")?.stepGrammar).toBeDefined();
-  });
-
-  it("names the repairs of a step-grammar file by their step key paths", () => {
-    write("split.yaml", stepWorkflowYaml("split-wf", ["name: Inline", "instructions: Do it.", "output:", "  fields:", "    note: { type: string, description: The change,\n        in one sentence. }"]));
-
-    const { results, errors, decoded } = load();
-    expect(errors).toEqual([]);
-    expect(results.get("split-wf")?.phases[0]).toMatchObject({ output: { fields: { note: { type: "string", description: "The change, in one sentence." } } } });
-    expect(decoded.get("split-wf")?.repairs).toContainEqual(expect.objectContaining({ keyPath: "steps.work.output.fields.note.description", message: expect.stringContaining("an unquoted comma split this text") }));
-  });
-
-  it.each([undefined, "[]", "[first]", "12", "[12]"])("moves flow reads only into absent or string-array step reads (%s)", (reads) => {
-    const text = stepWorkflowYaml("flow-reads", ["name: Inline", "instructions: Do it.", ...(reads === undefined ? [] : [`reads: ${reads}`])])
-      .replace("steps:\n", "steps:\n  first:\n    name: First\n    instructions: Start.\n")
-      .replace("  - step: work", "  - step: first\n  - step: work\n    reads: [first]");
-    const decoded = decodeWorkflowFile({ file: "flow-reads.yaml", content: text });
-    if (reads === "12" || reads === "[12]") {
-      expect(decoded.ok).toBe(false);
-      if (decoded.ok) throw new Error("invalid step reads decoded");
-      // The step grammar fails as one decode of the retired schema, whose
-      // message names the key at fault.
-      expect(decoded.diagnostics.map(({ message }) => message).join("\n")).toContain('at ["steps"]["work"]["reads"]');
-    } else {
-      expect(decoded.ok).toBe(true);
-      if (!decoded.ok) throw new Error(JSON.stringify(decoded.diagnostics));
-      expect(decoded.definition.phases[1]).toMatchObject({ phase: "work", reads: ["first"] });
-      expect(decoded.repairs.map(({ keyPath }) => keyPath)).toEqual(["flow.1.reads"]);
-    }
-  });
-});
-

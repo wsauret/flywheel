@@ -85,27 +85,40 @@ export async function run(
   });
 }
 
+const REPEAT = "workflow:node:2";
+
+/** The reassess attempt of {@link committedControl}. */
+export const reassessAttempt: AttemptExecutionInput = { ...attempt, logicalNodeId: `${REPEAT}:round:1:node:2` };
+
+/** Control in round 1 of a repeat over p1, p2, and p3, whose reassess agent
+ *  runs, so p2 and p3 wait for their rounds. */
 export function committedControl(): Pick<CommittedWorkflowControl, "attempts" | "graph"> {
-  const ownership = { _tag: "workflow", workflowDefinitionId: "workflow" } as const;
+  const workflow = { _tag: "workflow", workflowDefinitionId: "workflow" } as const;
+  const round = { _tag: "round", workflowDefinitionId: "workflow", parentNodeId: REPEAT, round: 1 } as const;
+  const items = [{ id: "p1", goal: "First" }, { id: "p2", goal: "Second" }, { id: "p3", goal: "Third" }];
   return {
     graph: {
       nodes: [
         {
-          kind: "agent", id: "node-1", workflowDefinitionId: "workflow", order: 0, ownership,
-          state: { _tag: "running" }, definitionId: "work", name: "Reassess", retry: null, condition: null,
+          kind: "agent", id: "node-1", workflowDefinitionId: "workflow", order: 0, ownership: workflow,
+          state: { _tag: "running" }, definitionId: "work", name: "Work", retry: null, condition: null,
         },
         {
-          kind: "for", id: "phase-node", workflowDefinitionId: "workflow", order: 1, ownership,
-          state: { _tag: "running" }, source: { step: "work", field: "phases" }, body: [{ step: "work" }],
+          kind: "repeat", id: REPEAT, workflowDefinitionId: "workflow", order: 1, ownership: workflow, state: { _tag: "running" }, name: "Repeat 2",
+          loop: { _tag: "each", source: { nodeId: "workflow:node:1", field: "items" }, width: 3, reassess: reassessAttempt.logicalNodeId, items },
+        },
+        {
+          kind: "agent", id: reassessAttempt.logicalNodeId, workflowDefinitionId: "workflow", order: 2, ownership: round,
+          state: { _tag: "running" }, definitionId: "work", name: "Reassess", retry: null, condition: null,
         },
       ],
       dependencies: [], joins: [], budgets: [],
     },
     attempts: [{
-      id: "phase-attempt", logicalNodeId: "phase-node", workflowDefinitionId: "workflow", definitionId: "work",
-      sequence: 1, iteration: 1, resumeRevertCount: 0, provenance: { _tag: "round", index: 1 }, ownership,
-      state: { _tag: "pending" }, parentAttemptId: null, conversationId: null, handoff: null,
-      priorRetryFeedback: null, item: { id: "phase-2" },
+      id: attempt.attemptId, logicalNodeId: reassessAttempt.logicalNodeId, workflowDefinitionId: "workflow", definitionId: "work",
+      sequence: 1, iteration: 1, resumeRevertCount: 0, provenance: { _tag: "authored" }, ownership: round,
+      state: { _tag: "running" }, parentAttemptId: null, conversationId: null, handoff: null,
+      priorRetryFeedback: null, item: { id: "p1", goal: "First" },
     }],
   };
 }

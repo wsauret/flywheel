@@ -3,7 +3,6 @@ import { fileURLToPath } from "node:url";
 import { errorMessage } from "../../infra/diagnostics/error-message.js";
 import { Log } from "../../infra/diagnostics/log.js";
 import { skillDefinitions as bundledSkillDefinitions, moduleSkillDefinitions } from "../provenance/asset-manifest.js";
-import { formerStepSkillWarnings } from "./retired-bindings.js";
 import type { DefinitionResolution } from "../../infra/definitions/definition-resolution.js";
 import type { DefinitionBundle } from "./loader.js";
 import { validateSkillDependencies } from "../skills/skill-closure.js";
@@ -146,7 +145,6 @@ export function createProjectDefinitionRegistry(options: ProjectDefinitionRegist
     const skills = publishSkillRevision(revision, skillsLoad.skills, skillsLoad.bundledCorpus);
     const errors = validateSkillDependencies(skills);
     if (errors.length > 0) throw new Error(`Definition errors:\n${errors.map(formatDefinitionError).join("\n")}`);
-    for (const warning of formerStepSkillWarnings(skills)) log.warn(warning);
     const personaRevision = personas.load(skills, authored.personas.user, authored.personas.project);
     return Object.freeze({
       skills,

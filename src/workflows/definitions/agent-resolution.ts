@@ -1,6 +1,5 @@
 import type { ArtifactContractsFrontmatterSchema } from "../schema/artifact-contracts.js";
 import type { BriefOutputRole, LoadedBrief } from "./brief.js";
-import { retiredStepReads, type RetiredReadSource } from "../schema/retired-step-grammar/reads.js";
 import { agentReads, agentRecords, type AgentRead, type AgentRecordRef, type WorkflowDefinition } from "../schema/workflow-schema.js";
 import type { TurnBudget } from "../../infra/definitions/turn-budget.js";
 import { latestReducer } from "../reducers/registry.js";
@@ -62,16 +61,6 @@ export function resolveWorkflowAgents(
   return resolved;
 }
 
-/** Where the retired step grammar found each read of a record that the
- *  loader converted from it: the reads of the retired record that the agent
- *  record replaces, which the converter rewrote in the same order. Remove
- *  after 2027-04-30. */
-function retiredReads(workflow: WorkflowDefinition, definitionId: string): readonly (RetiredReadSource | undefined)[] {
-  const view = workflow.retiredStepGrammar;
-  const retiredId = view?.stepIds.get(definitionId); // key of the retired step-grammar view
-  return view === undefined || retiredId === undefined ? [] : retiredStepReads(view.workflow, retiredId);
-}
-
 /** The writes of a record that declares none: one transient artifact named
  *  after the record, so the next phase still receives its output. */
 function defaultWrites(definitionId: string): ArtifactContracts {
@@ -84,7 +73,7 @@ function resolveAgent(
   brief: LoadedBrief,
 ): ResolvedAgent {
   const role: BriefOutputRole = brief.reassesses
-    ? { reassesses: true, output: brief.output, retiredOutput: brief.retiredOutput }
+    ? { reassesses: true, output: brief.output }
     : { reassesses: false, output: brief.output };
   const { keys } = record;
   return {
@@ -95,7 +84,7 @@ function resolveAgent(
     ...(keys.persona === undefined ? {} : { persona: keys.persona }),
     ...(keys.max_llm_calls === undefined ? {} : { maxLLMCalls: keys.max_llm_calls }),
     writes: keys.writes ?? defaultWrites(record.definitionId),
-    reads: agentReads(workflow, keys.reads, retiredReads(workflow, record.definitionId), (reducer) => latestReducer(reducer)?.cumulative === true),
+    reads: agentReads(workflow, keys.reads, (reducer) => latestReducer(reducer)?.cumulative === true),
     countedLists: brief.countedLists,
     admittedLists: brief.admittedLists,
   };

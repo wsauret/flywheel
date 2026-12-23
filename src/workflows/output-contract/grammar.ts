@@ -247,14 +247,21 @@ function issuePath(under: string | undefined, path: readonly (PropertyKey | { re
  *  the decoded value and leads every path; without it a top-level issue is
  *  located at `(root)`. */
 export function locatedIssues(issue: SchemaIssue.Issue, under?: string): readonly string[] {
-  return formatIssues(issue).issues.map((entry) => `${issuePath(under, entry.path)}: ${entry.message}`);
+  return issueLines(contractIssues(issue, under));
 }
 
-/** Decode an authored output object. Each failure line names its key path. */
-export function decodeOutputObject(input: unknown): Result.Result<OutputObject, readonly string[]> {
-  const decoded = Schema.decodeUnknownResult(OutputObjectSchema, { errors: "all" })(input);
-  if (Result.isSuccess(decoded)) return Result.succeed(decoded.success);
-  return Result.fail(locatedIssues(decoded.failure.issue));
+/** One error relative to the authored contract. */
+export interface ContractIssue {
+  readonly keyPath: string;
+  readonly message: string;
+}
+
+function contractIssues(issue: SchemaIssue.Issue, under?: string): ContractIssue[] {
+  return formatIssues(issue).issues.map(({ path, message }) => ({ keyPath: issuePath(under, path), message }));
+}
+
+function issueLines(issues: readonly ContractIssue[]): string[] {
+  return issues.map(({ keyPath, message }) => `${keyPath}: ${message}`);
 }
 
 /** The output-only keys of the grammar. A workflow input has no envelope, no
@@ -266,22 +273,30 @@ const outputOnlyKeys = {
   submit: "is an output key; a launch passes the workflow input directly",
 } as const satisfies { readonly [Key in Exclude<keyof OutputObject, "fields">]-?: string };
 
-/** Decode an authored workflow input contract. It is an output contract of
- *  the same closed field grammar that declares only `fields`, so one grammar
- *  and one compiler serve agent outputs and workflow inputs. Each failure line
- *  names its key path. */
-export function decodeInputObject(input: unknown): Result.Result<OutputObject, readonly string[]> {
-  const decoded = decodeOutputObject(input);
-  if (Result.isFailure(decoded)) return decoded;
+/** Decode either contract with the closed grammar, keeping issue paths relative to it. */
+export function decodeContract(input: unknown, kind: "input" | "output"): Result.Result<OutputObject, readonly ContractIssue[]> {
+  const decoded = Schema.decodeUnknownResult(OutputObjectSchema, { errors: "all" })(input);
+  if (Result.isFailure(decoded)) return Result.fail(contractIssues(decoded.failure.issue));
+  if (kind === "output") return Result.succeed(decoded.success);
   const issues = [
     ...Object.entries(outputOnlyKeys)
       .filter(([key]) => Object.hasOwn(decoded.success, key))
-      .map(([key, issue]) => `${key}: ${issue}`),
+      .map(([keyPath, message]) => ({ keyPath, message })),
     // A quote is verified against the submitting agent's own tool results,
     // and a launch has none (ARCH-WORKFLOWS-037).
-    ...quotePaths(decoded.success.fields ?? {}, "fields").map((at) => `${at}.type: quote is an output type; a workflow input has no tool results to quote`),
+    ...quotePaths(decoded.success.fields ?? {}, "fields").map((at) => ({ keyPath: `${at}.type`, message: "quote is an output type; a workflow input has no tool results to quote" })),
   ];
-  return issues.length === 0 ? decoded : Result.fail(issues);
+  return issues.length === 0 ? Result.succeed(decoded.success) : Result.fail(issues);
+}
+
+/** Decode an authored output object. Each failure line names its key path. */
+export function decodeOutputObject(input: unknown): Result.Result<OutputObject, readonly string[]> {
+  return Result.mapError(decodeContract(input, "output"), issueLines);
+}
+
+/** Decode a workflow input, which declares only fields. Each failure line names its key path. */
+export function decodeInputObject(input: unknown): Result.Result<OutputObject, readonly string[]> {
+  return Result.mapError(decodeContract(input, "input"), issueLines);
 }
 
 /** The key path of each `quote` field declared in `fields`, at any depth. */

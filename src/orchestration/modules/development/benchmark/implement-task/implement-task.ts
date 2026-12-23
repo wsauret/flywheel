@@ -9,7 +9,7 @@ import { containsSecret } from "../../../../../infra/redact-secrets.js";
 import { describeOutputIssues, schemaIssues } from "../../../../../workflows/output-contract/accept.js";
 import { compileOutput } from "../../../../../workflows/output-contract/compile.js";
 import { decodeOutputObject } from "../../../../../workflows/output-contract/grammar.js";
-import planContract from "../../../../../workflows/workflows/contracts/implementation-plan.json" with { type: "json" };
+import planContract from "./implementation-plan.json" with { type: "json" };
 import { bytesIdentity, directoryIdentity, structuredIdentity } from "../campaign/content-identity.js";
 import { containedPath, realDirectoryUnder, realFileUnder } from "../campaign/paths.js";
 import {

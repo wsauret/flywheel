@@ -22,6 +22,7 @@ import {
   streams,
   WORKFLOW_INPUT_SOURCE_ID,
   type AgentRecordRef,
+  type AuthoredWorkflow,
   type WorkflowDefinition,
 } from "../../schema/workflow-schema.js";
 
@@ -43,9 +44,7 @@ function validateWorkflows(
       errors.push(workflowError(workflow, message));
     };
     const before = errors.length;
-    validateNames(workflow, report);
-    validateRecordKeys(workflow, report);
-    validatePhaseKeys(workflow, report);
+    validateAuthoredKeys(workflow, report);
     const references = referenceIssues(workflow);
     for (const issue of references) report(issue);
     let agents: ReadonlyMap<string, ResolvedAgent>;
@@ -96,7 +95,7 @@ function validateStructure(workflow: WorkflowDefinition, agents: ReadonlyMap<str
  *  none takes the reserved id of the launch input. A reference names an
  *  output by this id alone, so two declarations of one name would make it
  *  name two outputs. */
-function validateNames(workflow: WorkflowDefinition, report: (message: string) => void): void {
+function validateNames(workflow: AuthoredWorkflow, report: (message: string) => void): void {
   const seen = new Set<string>();
   const claim = (id: string, label: string): void => {
     if (id === WORKFLOW_INPUT_SOURCE_ID) report(`Workflow "${workflow.id}": ${label} uses the reserved id "${WORKFLOW_INPUT_SOURCE_ID}", which names the launch input; give it another name`);
@@ -118,12 +117,19 @@ function recordLabel(record: AgentRecordRef): string {
 /** Content belongs to the record that states the inline brief. */
 const CONTENT_KEYS = ["output", "dependencies", "subagents"] as const;
 
+/** Check names and placement even when an invalid contract prevents brief loading. */
+export function validateAuthoredKeys(workflow: AuthoredWorkflow & Pick<WorkflowDefinition, "provenance">, report: (message: string) => void): void {
+  validateNames(workflow, report);
+  validateRecordKeys(workflow, report);
+  validatePhaseKeys(workflow, report);
+}
+
 /** The rules of one agent record's own keys: `runs` and `brief` exclude each
  *  other, a `runs` names what the record would not find without it, a named
  *  reused brief owns its content, and only a
  *  workflow file that a chat launches by path chooses a model or an effort
  *  (refer to "agent record" in docs/terminology.md). */
-function validateRecordKeys(workflow: WorkflowDefinition, report: (message: string) => void): void {
+function validateRecordKeys(workflow: AuthoredWorkflow & Pick<WorkflowDefinition, "provenance">, report: (message: string) => void): void {
   const session = workflow.provenance.layer === "session";
   for (const record of agentRecords(workflow).values()) {
     const where = `Workflow "${workflow.id}": ${recordLabel(record)}`;
@@ -135,7 +141,7 @@ function validateRecordKeys(workflow: WorkflowDefinition, report: (message: stri
     }
     // A phase's own content keys are judged once, at the phase
     // (validatePhaseKeys), not again at each agent that inherits them.
-    if (keys.brief === undefined) {
+    if (own.brief === undefined) {
       for (const key of CONTENT_KEYS) {
         if (own[key] !== undefined) report(`${where} ${key} stands beside a reused brief, which declares its own ${key}; write the brief inline to change it`);
       }
@@ -159,7 +165,7 @@ function validateRecordKeys(workflow: WorkflowDefinition, report: (message: stri
  *  phase states one of them. The phase's `output`, `dependencies`, and
  *  `subagents` belong to its inline brief, so they reach an agent only
  *  through a record that runs that brief. */
-function validatePhaseKeys(workflow: WorkflowDefinition, report: (message: string) => void): void {
+function validatePhaseKeys(workflow: AuthoredWorkflow, report: (message: string) => void): void {
   const briefsRun = new Set([...agentRecords(workflow).values()].map(({ briefName }) => briefName));
   const lastOfStream = new Set(streams(workflow).flatMap((stream) => {
     const last = stream.at(-1);

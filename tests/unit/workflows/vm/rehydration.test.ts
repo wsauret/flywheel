@@ -344,19 +344,18 @@ interface PreparedAttempt {
   readonly item: unknown
 }
 
-/** The step-grammar file of the stageReads root: a map whose second stage
- *  reads the first step. The base build recorded the root from it. */
+/** The workflow of the stageReads root: a list whose second stage reads the
+ *  first phase. */
 const STAGE_READS = JSON.stringify({
   id: "reads",
   name: "Reads",
-  steps: {
-    scope: { name: "scope", instructions: "State the scope." },
-    source: { name: "source", instructions: "List the items.", output: { fields: { items: { type: "list", max: 3, unique: "id", of: { type: "object", fields: { id: { type: "string", description: "The id." } } } } } } },
-    review: { name: "review", instructions: "Review one item." },
-    check: { name: "check", instructions: "Check the review against the scope.", reads: ["scope"] },
-    report: { name: "report", instructions: "Report." },
-  },
-  flow: [{ step: "scope" }, { step: "source" }, { map: "source.items", id: "reviews", do: ["review", "check"], join: { reducer: "collect" } }, { step: "report" }],
+  phases: [
+    { phase: "scope", brief: "State the scope." },
+    { phase: "source", brief: "List the items.", output: { fields: { items: { type: "list", max: 3, unique: "id", of: { type: "object", fields: { id: { type: "string", description: "The id." } } } } } } },
+    { phase: "review", over: "source.items", brief: "Review one item." },
+    { phase: "check", over: "review", reads: ["scope"], brief: "Check the review against the scope." },
+    { phase: "report", brief: "Report." },
+  ],
 })
 
 describe("history arms of control version 10", () => {
@@ -374,7 +373,7 @@ describe("history arms of control version 10", () => {
     expect(check).toHaveLength(2)
     for (const { sharedEntryIds } of check) expect(sharedEntryIds).toContain("reads:node:1:attempt:1")
 
-    // The converted definition gives the stage the read, and the context of
+    // The definition gives the stage the read, and the context of
     // the resumed stage holds the scope handoff under it.
     const loaded = loadWorkflowFile({ file: "reads.workflow.yaml", content: STAGE_READS, location: undefined, provenance: { layer: "session", filePath: "reads.workflow.yaml" }, skills: testSkillRevision([]) })
     if (!loaded.ok) throw new Error(JSON.stringify(loaded.diagnostics))

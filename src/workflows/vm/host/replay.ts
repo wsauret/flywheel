@@ -8,17 +8,9 @@ import type { CommittedWorkflowControl } from "../../control-facts/committed-con
 import {
   buildDefinitionIdentity,
   DEFINITION_IDENTITY_CAPABILITY_MARKERS_MIGRATION_ID,
-  DEFINITION_IDENTITY_DEFAULT_ADVISOR_MIGRATION_ID,
   DEFINITION_IDENTITY_EXPLORER_MODEL_CLAIM_MIGRATION_ID,
   DEFINITION_IDENTITY_LEAN_PERSONA_TEXT_MIGRATION_ID,
   DEFINITION_IDENTITY_FAMILY_ROLE_GRANTS_MIGRATION_ID,
-  DEFINITION_IDENTITY_LEXICON_PERSONAS_MIGRATION_ID,
-  DEFINITION_IDENTITY_PERSONA_BUDGET_MIGRATION_ID,
-  DEFINITION_IDENTITY_PERSONA_PROMPT_SWITCHES_MIGRATION_ID,
-  DEFINITION_IDENTITY_PHASE_GRAMMAR_MIGRATION_ID,
-  DEFINITION_IDENTITY_RETIRED_STEP_SCOPE_MIGRATION_ID,
-  DEFINITION_IDENTITY_SCENARIO_BUDGET_MIGRATION_ID,
-  DEFINITION_IDENTITY_TOOL_STEERING_MIGRATION_ID,
   DEFINITION_IDENTITY_UAT_REVIEW_TRIGGER_MIGRATION_ID,
   DEFINITION_IDENTITY_UAT_SCRATCHPAD_MIGRATION_ID,
   definitionIdentityMismatches,
@@ -29,25 +21,16 @@ import {
   type DefinitionIdentityOptions,
   type DefinitionIdentityMigrationId,
   type DefinitionIdentityVersionOverride,
-  type StepDefinitionIdentity,
 } from "../../control-facts/definition-identity.js"
-import { adoptPhaseGrammarIdentity, retiredStepIdentity, retiredStepView, withoutRetiredStepScopes } from "../../control-facts/retired-step-grammar/retired-step-identity.js"
 import {
-  acrossRetiredLexicon,
   withCapabilityMarkers,
-  withDefaultAdvisor,
   withFamilyRoleGrants,
   withoutExplorerModelClaim,
   withLeanPersonaText,
-  withoutRecordedTurnCaps,
-  withoutRetiredLexiconText,
-  withoutRetiredPromptSwitches,
-  withoutRetiredScenarioBudget,
-  withoutRetiredToolSteering,
   withUatReviewTrigger,
   withUatScratchpadRule,
 } from "../../control-facts/persona-identity-proofs.js"
-import { leanPromptDroppedSkills, skillsBeforeLeanPrompt, withoutLeanPromptDependencies } from "../../control-facts/skill-identity-proofs.js"
+import { leanPromptDroppedSkills, withoutLeanPromptDependencies } from "../../control-facts/skill-identity-proofs.js"
 import type { WorkflowEvent } from "../../control-facts/events.js"
 import { WorkflowDriftEvidencePersistenceError } from "./host-types.js"
 import { buildDefinitionIdentityAdoptedFact, buildDefinitionIdentityMigratedFact, type WorkflowControlFact } from "../../control-facts/family.js"
@@ -77,7 +60,7 @@ export async function continueWorkflowReplay(
   const agents = resolveWorkflowAgents(workflow)
   const options: DefinitionIdentityOptions = { skills: revision.skills, personas: revision.personas }
   const current = buildDefinitionIdentity(workflow, agents, options, identityOverride)
-  const proofs = provenIdentityAdoptions(control.definitionIdentity, { workflow, agents, options, current })
+  const proofs = provenIdentityAdoptions(control.definitionIdentity, { workflow, agents, options })
   const proven = proofs.at(-1)?.after ?? control.definitionIdentity
   const changes = definitionIdentityMismatches(proven, current)
   const [firstChange, ...remainingChanges] = changes
@@ -133,43 +116,21 @@ interface IdentityAdoption {
 }
 
 /** What the identity proofs of one Resume read: the current definition, its
- *  resolved agents, the composition revision, and its current identity. */
+ *  resolved agents, and the composition revision. */
 interface IdentityProofInput {
   readonly workflow: WorkflowDefinition
   readonly agents: ReadonlyMap<string, ResolvedAgent>
   readonly options: DefinitionIdentityOptions
-  readonly current: StepDefinitionIdentity
 }
 
 /** The definition-identity migrations that Resume proves against the current definitions, in chain order. Each
  *  adoption starts from the identity the one before it produced, and an adoption whose `after` is its `before`
- *  proved nothing and records no fact. A proof over the records of the retired step grammar reads the retired view
- *  of the definition (refer to `retiredStepView`). */
+ *  proved nothing and records no fact. */
 function provenIdentityAdoptions(recorded: DefinitionIdentity, input: IdentityProofInput): readonly IdentityAdoption[] {
-  const { workflow, agents, options, current } = input
+  const { workflow, agents, options } = input
   const personas = options.personas ?? new Map()
-  const view = retiredStepView(workflow)
   const dropped = leanPromptDroppedSkills(workflow.id, dispatchingAgents(agents), options)
-  // A run recorded before the lean-prompt edit composed the skills that edit dropped, so the phase grammar proof reads
-  // the skills as they read then, and leaves the dependency change to the lean-prompt proof.
-  const phaseOptions = (identity: DefinitionIdentity): DefinitionIdentityOptions =>
-    withoutLeanPromptDependencies(identity, dropped) === identity ? options : { ...options, skills: skillsBeforeLeanPrompt(options.skills) }
   const migrations: readonly (readonly [DefinitionIdentityMigrationId, (identity: DefinitionIdentity) => DefinitionIdentity])[] = [
-    [DEFINITION_IDENTITY_PERSONA_BUDGET_MIGRATION_ID, (identity) => withoutRecordedTurnCaps(identity, personas)],
-    [DEFINITION_IDENTITY_RETIRED_STEP_SCOPE_MIGRATION_ID, (identity) => withoutRetiredStepScopes(identity, view)],
-    [DEFINITION_IDENTITY_TOOL_STEERING_MIGRATION_ID, (identity) => withoutRetiredToolSteering(identity, personas)],
-    [DEFINITION_IDENTITY_PERSONA_PROMPT_SWITCHES_MIGRATION_ID, (identity) => withoutRetiredPromptSwitches(identity, personas)],
-    [DEFINITION_IDENTITY_SCENARIO_BUDGET_MIGRATION_ID, (identity) => withoutRetiredScenarioBudget(identity, personas)],
-    // The frozen identity of the retired grammar hashes the personas as that grammar read them, so the proof reads
-    // the recorded personas through the lexicon proof that follows it, and leaves the lexicon change to that proof.
-    [DEFINITION_IDENTITY_PHASE_GRAMMAR_MIGRATION_ID, (identity) => {
-      const phase = phaseOptions(identity)
-      const phaseCurrent = phase === options ? current : buildDefinitionIdentity(workflow, agents, phase)
-      return acrossRetiredLexicon(identity, personas, (lexical, retiredPersonas) =>
-        adoptPhaseGrammarIdentity(lexical, view === undefined ? undefined : retiredStepIdentity(view, workflow, agents, { ...phase, personas: retiredPersonas }), phaseCurrent))
-    }],
-    [DEFINITION_IDENTITY_LEXICON_PERSONAS_MIGRATION_ID, (identity) => withoutRetiredLexiconText(identity, personas)],
-    [DEFINITION_IDENTITY_DEFAULT_ADVISOR_MIGRATION_ID, (identity) => withDefaultAdvisor(identity, workflow.id, options)],
     [DEFINITION_IDENTITY_UAT_SCRATCHPAD_MIGRATION_ID, (identity) => withUatScratchpadRule(identity, personas)],
     [DEFINITION_IDENTITY_FAMILY_ROLE_GRANTS_MIGRATION_ID, (identity) => withFamilyRoleGrants(identity, workflow.id, dispatchingAgents(agents), options)],
     [DEFINITION_IDENTITY_CAPABILITY_MARKERS_MIGRATION_ID, (identity) => withCapabilityMarkers(identity, personas)],

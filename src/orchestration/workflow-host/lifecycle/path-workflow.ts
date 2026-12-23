@@ -8,8 +8,8 @@
  *  personas of the launching session, and runs the production verifier, all
  *  before any approval is consumed or any fact is written. The pipeline
  *  refuses only a file that cannot run, such as one that does not parse,
- *  because the author learns more from a run than from a refusal; everything else that it finds, such as a retired key
- *  or what the verifier did not prove, is a warning that the launch reports.
+ *  because the author learns more from a run than from a refusal; everything else that it finds, such as a mistake
+ *  that it repaired or what the verifier did not prove, is a warning that the launch reports.
  *  Each refusal and each warning names the file by its path in the session
  *  directory, the phase, agent, or repeat, and the schema key path at fault, and a
  *  refusal points the author at the `workflow-authoring` skill. */
@@ -22,13 +22,11 @@ import { errnoCode } from "../../../infra/platform/files/system-error.js"
 import { runInTaskSlices } from "../../../infra/process/task-scheduling.js"
 import { WORKFLOW_FILE_EXTENSION } from "../../../infra/substrate/output/tools/workflow-call-source.js"
 import type { ToolAction } from "../../../infra/definitions/workflow/workflow-types.js"
-import type { DefinitionAssetReader } from "../../../workflows/definitions/definition-assets.js"
 import { hashDefinition } from "../../../workflows/provenance/definition-hash.js"
 import { canonicalWorkflowRecord } from "../../../workflows/schema/definition-records.js"
 import type { ProjectDefinitionRegistryRevision } from "../../../workflows/definitions/definition-registry.js"
 import { inside, sessionWorkflowsDir } from "../../agent-runtime/tools/definitions/workflow-staging.js"
 import { resolveWorkflowAgents, type ResolvedAgent } from "../../../workflows/definitions/agent-resolution.js"
-import { stepGrammarWarning } from "../../../workflows/schema/retired-step-grammar/convert.js"
 import { verifyAuthoredWorkflowWork } from "../../../workflows/vm/compile/verify.js"
 import { structuralRemedy, type WorkflowStructureRejectedError } from "../../../workflows/vm/graph/structural-admission.js"
 import { launchVerificationWarnings, type WorkflowVerificationReport } from "../../../workflows/vm/compile/verify-types.js"
@@ -190,48 +188,40 @@ interface PathWorkflowRead {
 }
 
 /** Read one workflow file once and judge it: the path rules, strict
- *  decoding, the retired keys, the default `max` of a counted output list,
+ *  decoding, the default `max` of a counted output list,
  *  self-containment, the slug and collision rules, content loading, and
  *  semantic validation with structural admission. A path that cannot be
  *  read refuses at once. A malformed shape stops the later checks, but
  *  excess keys leave a definition to judge without those keys. The later
  *  checks are independent, so each reports what it found. */
-async function judgePathWorkflow(path: string, sessionDir: string, revision: ProjectDefinitionRegistryRevision, reader: DefinitionAssetReader | undefined, savedContent?: string): Promise<PathWorkflowRead | WorkflowDefinitionRefusal> {
+async function judgePathWorkflow(path: string, sessionDir: string, revision: ProjectDefinitionRegistryRevision, savedContent?: string): Promise<PathWorkflowRead | WorkflowDefinitionRefusal> {
   const resolved = resolveWorkflowFile(path, sessionDir, savedContent)
   if (!resolved.ok) return { ...resolved, recovery: WORKFLOW_FILE_RECOVERY }
   const { file, shown, content } = resolved
-  const result = decodeWorkflowFile({ file: shown, content, skills: revision.skills, retiredBindings: "refuse" })
+  const result = decodeWorkflowFile({ file: shown, content })
   const diagnostics = result.ok ? [] : result.diagnostics
   const decoded = result.ok ? result : result.recovered
   if (!decoded) return { ok: true, file, shown, diagnostics, warnings: [] }
-  // The retired step grammar converts as a pure function of the file's text, so a
-  // run rebuilds it from its record, and the file runs with a warning.
-  const converted = decoded.stepGrammar === undefined ? [] : [{ file: shown, keyPath: "(root)", message: stepGrammarWarning(decoded.stepGrammar.notes) }]
-  // A saved file keeps loading with a retired key, which means nothing now.
-  // A launched file is new, so a retired key in it is an author's mistake,
-  // but the loader drops it, so the file runs.
-  const retired = decoded.retiredKeys.map((keyPath) => ({ file: shown, keyPath, message: "this key is retired and does nothing; remove it" }))
   // A mistake with one reading runs as that reading, and its warning tells
   // the author what the file must say.
   const repaired = decoded.repairs.map(({ keyPath, message }) => ({ file: shown, keyPath, message }))
   const contained = selfContainmentDiagnostics(shown, decoded.definition)
   // A file reference cannot load without its file, so content loading and
-  // semantic validation judge only a file whose content is all inline. A
-  // retired key or an id problem does not stop them.
+  // semantic validation judge only a file whose content is all inline. An
+  // id problem does not stop them.
   const loaded = contained.some(({ keyPath }) => keyPath !== "id") ? undefined : loadDecodedWorkflow({
     file: shown,
     decoded,
     location: undefined,
     provenance: { layer: "session", filePath: file, id: decoded.definition.id },
     skills: revision.skills,
-    ...(reader ? { reader } : {}),
   })
   return {
     ok: true,
     file,
     shown,
     diagnostics: [...diagnostics, ...contained, ...(loaded?.ok === false ? loaded.diagnostics : [])],
-    warnings: [...converted, ...retired, ...repaired, ...(loaded?.ok === true ? countedListWarnings(shown, loaded.workflow) : [])],
+    warnings: [...repaired, ...(loaded?.ok === true ? countedListWarnings(shown, loaded.workflow) : [])],
     ...(loaded?.ok === true ? { loaded: loaded.workflow, workflow: loaded.workflow } : loaded?.loaded ? { loaded: loaded.loaded } : {}),
   }
 }
@@ -249,9 +239,8 @@ export async function readPathWorkflow(input: {
   readonly savedContent?: string
   readonly sessionDir: string
   readonly revision: ProjectDefinitionRegistryRevision
-  readonly reader?: DefinitionAssetReader
 }): Promise<WorkflowDefinitionResolution<PathWorkflow>> {
-  const read = await judgePathWorkflow(input.path, input.sessionDir, input.revision, input.reader, input.savedContent)
+  const read = await judgePathWorkflow(input.path, input.sessionDir, input.revision, input.savedContent)
   if (!read.ok) return read
   return valid(read) ?? { ok: false, reason: INVALID_FILE, diagnostics: read.diagnostics, recovery: WORKFLOW_FILE_RECOVERY }
 }
@@ -287,7 +276,7 @@ export async function loadPathWorkflow(input: {
   readonly authority: LaunchingSessionAuthority
 }): Promise<WorkflowDefinitionResolution<PathWorkflowLaunch>> {
   const { revision } = input
-  const read = await judgePathWorkflow(input.path, input.sessionDir, revision, undefined, input.savedContent)
+  const read = await judgePathWorkflow(input.path, input.sessionDir, revision, input.savedContent)
   if (!read.ok) return read
   const agents = read.loaded === undefined ? undefined : resolveWorkflowAgents(read.loaded)
   const escalations = agents === undefined || read.loaded === undefined ? [] : authorityDiagnostics(read.shown, read.loaded, agents.values(), input.authority)

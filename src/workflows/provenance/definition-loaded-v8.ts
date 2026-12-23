@@ -3,7 +3,6 @@ import { isWorkflowLocalId } from "../../infra/definitions/workflow/workflow-ide
 import { EffortSchema } from "../../infra/definitions/workflow/workflow-types.js"
 import { ArtifactContractFrontmatterItemSchema, ArtifactContractsFrontmatterSchema } from "../schema/artifact-contracts.js"
 import { DefinitionProvenanceSchema } from "./definition-provenance.js"
-import { StepGrammarWorkflowSchema } from "../schema/retired-step-grammar/schema.js"
 import { OutputRefSchema, SkillIdSchema, VotesSchema } from "../schema/workflow-schema.js"
 
 /** Frozen history for definition.loaded v8, including catalog metadata and
@@ -126,7 +125,7 @@ export const DefinitionLoadedV8PayloadSchema = Schema.Union([
     kind: Schema.Literal("workflow"),
     id: Schema.String,
     definition: WorkflowDefinitionSchema,
-    retiredStepGrammar: Schema.optionalKey(StepGrammarWorkflowSchema),
+    retiredStepGrammar: Schema.optionalKey(Schema.Unknown),
     provenance: Schema.optionalKey(DefinitionProvenanceSchema),
   }),
   Schema.Struct({

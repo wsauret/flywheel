@@ -5,7 +5,6 @@ import { fileURLToPath } from "node:url"
 
 import { systemPromptText } from "../../infra/definitions/agent-assets/manifest.js"
 import { agents, moduleSkillDefinitions, skillDefinitions, type WorkflowAssets } from "../provenance/asset-manifest.js"
-import { definitionAssets } from "./definition-assets.js"
 import { loadPersonaSources } from "../agents/persona-sources.js"
 import { BUNDLED_SKILL_DIR } from "../skills/skill-source-inventory.js"
 import type { DefinitionBundle } from "./loader.js"
@@ -100,12 +99,6 @@ export function loadBundledDefaultCatalog(bundles: readonly DefinitionBundle[]):
   const files: MutableBundledDefaultFiles = {}
   const prompt = systemPromptText || readFileSync(join(fileURLToPath(new URL("../../infra/definitions/agent-assets", import.meta.url)), "system-prompt.md"), "utf8")
   addFile(files, "system-prompt.md", "system-prompt.md", prompt)
-
-  // File workflows can still refer to the core contracts until brief lookup retires.
-  for (const path of definitionAssets.listCoreFiles()) {
-    const content = definitionAssets.read({ root: { kind: "core" }, path })
-    addFile(files, `workflows/${path}`, `workflows/${path}`, content)
-  }
 
   const personas = Object.keys(agents).length > 0 ? agents : loadPersonaSources()
   for (const [path, content] of Object.entries(personas).sort(([left], [right]) => left.localeCompare(right))) {

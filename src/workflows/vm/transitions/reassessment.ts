@@ -5,7 +5,7 @@ import type { ReassessmentChange, ReassessmentProposal } from "../../control-fac
 import { repeatRun, roundOfNodeId, type Attempt, type RepeatNode } from "../../control-facts/graph-types.js";
 import { replaceNode, withNodeState } from "../graph/graph-changes.js";
 import { admitStructureChange, queuedAttempts } from "../graph/structural-admission.js";
-import type { ReassessmentPayload, RetiredReassessmentPayload } from "../../definitions/reassessment-contract.js";
+import type { ReassessmentPayload } from "../../definitions/reassessment-contract.js";
 
 interface ReassessmentResult {
   readonly control: CommittedWorkflowControl;
@@ -298,186 +298,6 @@ function itemIdOf(item: Attempt["item"]): string | undefined {
   return typeof item.id === "string" ? item.id : undefined;
 }
 
-function phaseId(attempt: Pick<Attempt, "item">) {
-  return itemIdOf(attempt.item);
-}
-
-type ControlAttempt = ReassessmentControl["attempts"][number];
-
-/** The reassessment's own attempt and the settled phase it follows. */
-interface ReassessmentSource {
-  readonly ownerAttempt: ControlAttempt | undefined;
-  readonly sourcePhase: ControlAttempt | undefined;
-}
-
-function reassessmentSource(owner: ReassessmentOwner, control: ReassessmentControl): ReassessmentSource {
-  const ownerAttempt = control.attempts.find(({ id }) => id === owner.attemptId);
-  const parentAttemptId = ownerAttempt?.parentAttemptId ?? null;
-  const sourcePhase = parentAttemptId === null ? undefined : control.attempts.find(({ id }) => id === parentAttemptId);
-  return { ownerAttempt, sourcePhase };
-}
-
-/** Where one change acts in committed control. */
-interface ChangeRoute {
-  readonly target: ControlAttempt;
-  /** The change inserts after the settled phase this reassessment follows,
-   *  so the insertion anchors after the reassessment's own attempt. */
-  readonly anchorsAfterSource: boolean;
-}
-
-/** The committed attempt one change acts on, or undefined when no eligible
- *  phase work carries its `phase_id`. A drop acts on a queued phase. A
- *  replace acts on the blocked source phase it corrects, else on a queued
- *  phase. An insert acts on a queued phase, else on the settled source
- *  phase. Throws when two queued attempts carry the id, which the live-id
- *  rule makes impossible for committed control. */
-function changeRoute(change: RetiredReassessmentPayload["changes"][number], source: ReassessmentSource, control: ReassessmentControl): ChangeRoute | undefined {
-  const pendingTargets = control.attempts.filter((attempt) =>
-    attempt.state._tag === "pending" && phaseId(attempt) === change.phase_id
-  );
-  if (pendingTargets.length > 1) {
-    throw new Error(
-      `Workflow invariant rejected ambiguous reassessment target "${change.phase_id}": ${pendingTargets.length} pending phase attempts carry that id`,
-    );
-  }
-  const { ownerAttempt, sourcePhase } = source;
-  const settledSource = ownerAttempt
-    && (sourcePhase?.state._tag === "completed" || sourcePhase?.state._tag === "blocked")
-    && phaseId(sourcePhase) === change.phase_id
-      ? sourcePhase
-      : undefined;
-  const insertAnchor = change.action === "insert" ? settledSource : undefined;
-  const blockedSource = change.action === "replace" && settledSource?.state._tag === "blocked"
-    ? settledSource
-    : undefined;
-  // A blocked source outranks any pending attempt that carries the same phase
-  // id: the correction this reassessment owes belongs to the attempt that
-  // blocked, so lineage never points at unrelated queued work.
-  const target = blockedSource ?? pendingTargets[0] ?? insertAnchor;
-  return target ? { target, anchorsAfterSource: insertAnchor !== undefined } : undefined;
-}
-
-/** Committed-control invariants a reassessment payload must satisfy before it
- *  can become a proposal. They are proven from committed control, never from
- *  the payload's prose: every change names eligible phase work, a blocked
- *  parent phase must be corrected by this reassessment, and every proposed
- *  phase id must name at most one unit of live work so routing can never
- *  resolve to an attempt the author did not mean. Only a corrective chain that
- *  a build before blocked retirement committed has a blocked parent; remove
- *  that check with the replay arms after 2027-04-03. */
-function retiredReassessmentIssues(
-  payload: RetiredReassessmentPayload,
-  owner: ReassessmentOwner,
-  control: ReassessmentControl,
-): HandoffIssue[] {
-  const issues: HandoffIssue[] = [];
-  const source = reassessmentSource(owner, control);
-  for (const [index, change] of payload.changes.entries()) {
-    if (changeRoute(change, source, control)) continue;
-    issues.push({
-      path: `changes.${index}.phase_id`,
-      message: `Phase id "${change.phase_id}" names no phase work this change can act on`,
-      hint: "Name a queued phase. An insert can also name the phase this reassessment follows, and a replace can name that phase when it is blocked.",
-    });
-  }
-  const blockedPhase = source.sourcePhase?.state._tag === "blocked" ? phaseId(source.sourcePhase) : undefined;
-  // Only a blocked phase has a correction the control model can express; a
-  // blocked attempt without phase work has no `replace`/`insert` target, so it
-  // settles through the blocked node instead of through this reassessment.
-  if (typeof blockedPhase === "string") {
-    const corrects = payload.changes.some((change) =>
-      change.action !== "drop" && change.phase_id === blockedPhase
-    );
-    if (!corrects) {
-      issues.push({
-        path: "changes",
-        message: `Phase "${blockedPhase}" is blocked, so this reassessment must correct it`,
-        hint: `Add a change whose action is "replace" or "insert" and whose phase_id is "${blockedPhase}".`,
-      });
-    }
-  }
-  const livePhaseIds = new Set(
-    control.attempts
-      .filter(({ state }) => state._tag === "pending" || state._tag === "running")
-      .map((attempt) => phaseId(attempt)),
-  );
-  const proposedPhaseIds = new Set<string>();
-  for (const [index, change] of payload.changes.entries()) {
-    if (change.action === "drop") continue;
-    const proposedId = change.phase.id;
-    if (proposedPhaseIds.has(proposedId)) {
-      issues.push({
-        path: `changes.${index}.phase.id`,
-        message: `Phase id "${proposedId}" is proposed twice by this reassessment`,
-        hint: "Give every proposed phase its own id.",
-      });
-    }
-    proposedPhaseIds.add(proposedId);
-    // A replace that keeps its target's id renames nothing, so that target is
-    // the one live unit allowed to carry the proposed id. A replace that
-    // corrects the blocked phase targets that settled attempt instead, so live
-    // phase work carrying the same id stays a second unit and must be renamed.
-    const keepsTargetId = change.action === "replace"
-      && change.phase_id === proposedId
-      && change.phase_id !== blockedPhase;
-    if (!keepsTargetId && livePhaseIds.has(proposedId)) {
-      issues.push({
-        path: `changes.${index}.phase.id`,
-        message: `Phase id "${proposedId}" already names live phase work`,
-        hint: "Give the new phase an id no queued or running phase uses.",
-      });
-    }
-  }
-  return issues;
-}
-
-/** Map a decoded reassessment payload into a proposal over read-only
- *  committed control. An empty `changes` list confirms the remaining phases,
- *  so it proposes nothing. Call it only for a payload that
- *  {@link reassessmentIssues} accepted. */
-function retiredReassessmentProposal(
-  payload: RetiredReassessmentPayload,
-  owner: ReassessmentOwner,
-  control: ReassessmentControl,
-): ReassessmentProposal | null {
-  const source = reassessmentSource(owner, control);
-  const changes: ReassessmentChange[] = [];
-  for (const [index, change] of payload.changes.entries()) {
-    const route = changeRoute(change, source, control);
-    if (!route) throw new Error(`Reassessment target "${change.phase_id}" is not eligible phase work`);
-    const { target } = route;
-    if (change.action === "drop") {
-      changes.push({ kind: "skip", targetAttemptId: target.id, reason: `Reassess dropped phase "${change.phase_id}"` });
-      continue;
-    }
-    const attemptId = `${owner.attemptId}:reassessment:${index + 1}`;
-    changes.push(change.action === "replace"
-      ? {
-          kind: "replace",
-          targetAttemptId: target.id,
-          attemptId,
-          forItem: change.phase,
-          reason: `Reassess replaced phase "${change.phase_id}"`,
-        }
-      : {
-          kind: "insert_after",
-          targetAttemptId: target.id,
-          afterAttemptId: route.anchorsAfterSource && source.ownerAttempt ? source.ownerAttempt.id : target.id,
-          attemptId,
-          forItem: change.phase,
-          reason: `Reassess inserted a phase after "${change.phase_id}"`,
-        });
-  }
-  const first = changes[0];
-  if (!first) return null;
-  return {
-    proposalId: `${owner.attemptId}:reassessment`,
-    ownerNodeId: owner.logicalNodeId,
-    reason: payload.summary,
-    changes: [first, ...changes.slice(1)],
-  };
-}
-
 /** The repeat over items that one node id names. */
 type EachLoop = Extract<RepeatNode["loop"], { readonly _tag: "each" }>;
 
@@ -525,19 +345,13 @@ function withItemChange(control: CommittedWorkflowControl, change: Extract<Reass
   return replaceNode(control, change.repeatNodeId, (node) => node.kind === "repeat" && node.loop._tag === "each" ? { ...node, loop: { ...node.loop, items } } : node);
 }
 
-/** The repeat over items whose `reassess` agent an attempt runs, or
- *  undefined for any other attempt. */
-function reassessedRepeat(owner: ReassessmentOwner, control: ReassessmentControl): RepeatNode | undefined {
+/** The repeat over items whose `reassess` agent an attempt runs. Throws for
+ *  any other attempt. */
+function reassessedRepeat(owner: ReassessmentOwner, control: ReassessmentControl): RepeatNode {
   const place = roundOfNodeId(owner.logicalNodeId);
   const repeat = place === null ? undefined : control.graph.nodes.find(({ id }) => id === place.repeatNodeId);
-  return repeat?.kind === "repeat" && repeat.loop._tag === "each" ? repeat : undefined;
-}
-
-/** Whether a reassess attempt runs on a `for` node of control from before
- *  phases, which reads the frozen contract that named each item a phase.
- *  Remove after 2027-04-30. */
-export function reassessesRetiredFor(owner: Pick<ReassessmentOwner, "logicalNodeId">, control: Pick<ReassessmentControl, "graph">): boolean {
-  return control.graph.nodes.find(({ id }) => id === owner.logicalNodeId)?.kind === "for";
+  if (repeat?.kind !== "repeat" || repeat.loop._tag !== "each") throw new Error(`Workflow invariant rejected reassess attempt "${owner.attemptId}" outside a repeat over items`);
+  return repeat;
 }
 
 /** Committed-control invariants that an item reassessment must satisfy
@@ -594,29 +408,16 @@ function itemReassessmentProposal(payload: ReassessmentPayload, owner: Reassessm
   return { proposalId: `${owner.attemptId}:reassessment`, ownerNodeId: owner.logicalNodeId, reason: payload.summary, changes: [first, ...changes.slice(1)] };
 }
 
-/** The handoff of a reassess attempt, decoded with its contract: the item
- *  contract of a repeat, or the frozen phase contract of a `for` node of
- *  control from before phases. */
-export type ReassessmentHandoff =
-  | { readonly retired: false; readonly payload: ReassessmentPayload }
-  | { readonly retired: true; readonly payload: RetiredReassessmentPayload };
-
-/** Why a reassess attempt's handoff cannot become a proposal, as handoff
- *  issues; empty when it can. */
-export function reassessmentIssues(handoff: ReassessmentHandoff, owner: ReassessmentOwner, control: ReassessmentControl): HandoffIssue[] {
-  if (handoff.retired) return retiredReassessmentIssues(handoff.payload, owner, control);
-  const repeat = reassessedRepeat(owner, control);
-  if (repeat === undefined) throw new Error(`Workflow invariant rejected reassess attempt "${owner.attemptId}" outside a repeat over items`);
-  return itemReassessmentIssues(handoff.payload, repeat, control);
+/** Why a reassess attempt's decoded handoff cannot become a proposal, as
+ *  handoff issues; empty when it can. */
+export function reassessmentIssues(payload: ReassessmentPayload, owner: ReassessmentOwner, control: ReassessmentControl): HandoffIssue[] {
+  return itemReassessmentIssues(payload, reassessedRepeat(owner, control), control);
 }
 
 /** Map a decoded reassessment handoff into a proposal over read-only
  *  committed control. An empty `changes` list confirms the remaining items,
  *  so it proposes nothing. Call it only for a handoff that
  *  {@link reassessmentIssues} accepted. */
-export function reassessmentProposal(handoff: ReassessmentHandoff, owner: ReassessmentOwner, control: ReassessmentControl): ReassessmentProposal | null {
-  if (handoff.retired) return retiredReassessmentProposal(handoff.payload, owner, control);
-  const repeat = reassessedRepeat(owner, control);
-  if (repeat === undefined) throw new Error(`Workflow invariant rejected reassess attempt "${owner.attemptId}" outside a repeat over items`);
-  return itemReassessmentProposal(handoff.payload, owner, repeat);
+export function reassessmentProposal(payload: ReassessmentPayload, owner: ReassessmentOwner, control: ReassessmentControl): ReassessmentProposal | null {
+  return itemReassessmentProposal(payload, owner, reassessedRepeat(owner, control));
 }

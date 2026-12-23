@@ -14,7 +14,6 @@ import { cleanupProjectRoots, seedLaunchApproval, until, makeWorkflowDeps } from
 import { roleCapture } from "../../../helpers/role-capture.js"
 import { testDirectories } from "../../../helpers/directories.js"
 import { FILE, pathSetup } from "./_path-launch-fixtures.js"
-
 import { createLazyWorkflowController } from "../../../../src/orchestration/app-service/executor/execution/lazy-workflow-controller.js"
 import { createWorkflowToolCore } from "../../../../src/orchestration/agent-runtime/tools/definitions/workflow-tool.js"
 import { fullAuthority } from "../../../helpers/launch-authority.js"
@@ -107,16 +106,17 @@ describe("a model launch of a workflow file", () => {
     expect(second.workflowFile?.definitionSha256).not.toBe(result.workflowFile?.definitionSha256)
   })
 
-  it("starts a file with a retired key, answers each warning, and records them for the workflow card", async () => {
+  it("starts a file that Flywheel repaired, answers each warning, and records them for the workflow card", async () => {
     const setup = await pathSetup()
-    setup.write("retired.workflow.yaml", `development-only: true\n${FILE}`)
+    setup.write("repaired.workflow.yaml", FILE.concat("    output:\n      fields:\n        summary: { type: string }\n"))
+    const warning = "phases.0.output.fields.summary: summary is a key of the handoff envelope, which every handoff carries, so Flywheel dropped this field"
 
-    const result = await setup.launch("scratch/workflows/retired.workflow.yaml")
+    const result = await setup.launch("scratch/workflows/repaired.workflow.yaml")
 
     if ("error" in result) throw new Error(result.error)
-    expect(result.workflowFile?.warnings).toEqual(["development-only: this key is retired and does nothing; remove it"])
+    expect(result.workflowFile?.warnings).toEqual([warning])
     const compiled = (await readRunDefinitionLineage(asAsyncEventReadSurface(setup.store), result.workflowId)).compiledWorkflow
-    expect(compiled && "warnings" in compiled ? compiled.warnings : undefined).toEqual(["development-only: this key is retired and does nothing; remove it"])
+    expect(compiled && "warnings" in compiled ? compiled.warnings : undefined).toEqual([warning])
   })
 
   it("refuses a broken file with every problem located in it and the way to repair it, and starts nothing", async () => {

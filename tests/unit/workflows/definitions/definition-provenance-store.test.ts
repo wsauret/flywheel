@@ -12,7 +12,7 @@ import { buildDefinitionDriftRejectedFact, parseDefinitionProvenanceFact } from 
 import { readRunDefinitionLineage } from "../../../../src/workflows/run/definition-provenance-projection.js"
 import type { AttemptRow } from "../../../../src/workflows/view/types.js"
 import type { WorkflowDefinition } from "../../../../src/workflows/schema/workflow-schema.js"
-import { recordedWorkflow } from "../../../../src/workflows/definitions/loader.js"
+import { declaredAgentRecords } from "../../../../src/workflows/run/declared-agent-records.js"
 import { resolveWorkflowAgents } from "../../../../src/workflows/definitions/agent-resolution.js"
 import { testSkill } from "../../../helpers/skill-fixtures.js"
 import { loadedWorkflow } from "../../../helpers/workflow-files.js"
@@ -116,7 +116,7 @@ describe("definition provenance facts", () => {
   })
 
   // Remove after 2027-04-30 with the frozen v8 decoder.
-  it("reads a stored v8 file run with catalog keys and rebuilds it without them", () => {
+  it("reads a stored v8 file run with catalog keys", () => {
     const provenance = { layer: "session" as const, filePath: "/session/scratch/workflows/wf.workflow.yaml", id: "wf" }
     const definition = canonicalWorkflowRecord(workflowDefinition(provenance.filePath))
     const retired = {
@@ -129,9 +129,6 @@ describe("definition provenance facts", () => {
     })
     if (fact.type !== "definition.loaded" || fact.payload.kind !== "workflow") throw new Error("expected a workflow record")
     expect(fact.payload.definition).toMatchObject(retired)
-    const rebuilt = recordedWorkflow(fact.payload.definition, undefined, provenance)
-    expect(rebuilt.phases).toEqual(definition.phases)
-    for (const key of Object.keys(retired)) expect(rebuilt).not.toHaveProperty(key)
   })
 
   // Remove after 2027-04-30 with the frozen v8 decoder.
@@ -150,6 +147,39 @@ describe("definition provenance facts", () => {
       payload: { kind: "agent", id: "work", definition },
     })
     expect(fact.payload).toEqual({ kind: "agent", id: "work", definition })
+  })
+
+  // Compatibility: last written by v0.1.7.
+  it("reads a stored workflow row that holds the source record of a file from before phases, and declares its agents", async () => {
+    const projectRoot = mkdtempSync(join(tmpdir(), "flywheel-definition-step-source-"))
+    try {
+      using cleanup = new DisposableStack()
+      const handle = makeWriter("step-source", projectRoot)
+      cleanup.defer(handle.dispose)
+      const authored = workflowDefinition("/session/scratch/workflows/wf.workflow.yaml")
+      const workflow = { ...authored, provenance: { ...authored.provenance, layer: "session" as const } }
+      for (const fact of buildWorkflowCompilationFacts({
+        workflow,
+        agents: resolvedAgents(workflow),
+        skills: [planning, implementation],
+        attempts: [attempt("runtime-plan", "plan", "wf.plan"), attempt("runtime-implement", "implement", "wf.implement")],
+        userRequestSha256: hashContent("Old task").sha256,
+        worstCaseAttempts: 2,
+        verification: null,
+        warnings: [],
+      })) {
+        const stored = fact.type === "definition.loaded" && fact.payload.kind === "workflow"
+          ? { ...fact, payload: { ...fact.payload, retiredStepGrammar: { id: "wf", name: "Workflow", steps: { plan: { instructions: "Plan the work." } }, flow: [{ step: "plan" }] } } }
+          : fact
+        await handle.writer.record(parseDefinitionProvenanceFact(stored))
+      }
+
+      const lineage = await handle.loadLineage()
+      expect(lineage.definitions["workflow:wf"]?.definition).toEqual(canonicalWorkflowRecord(workflow))
+      expect(declaredAgentRecords(lineage, "wf").map(({ definitionId }) => definitionId)).toEqual(["plan", "implement"])
+    } finally {
+      rmSync(projectRoot, { recursive: true, force: true })
+    }
   })
 
   it("records the module bundle a workflow was loaded from", async () => {
@@ -310,8 +340,8 @@ describe("definition provenance facts", () => {
   })
 
   // Builds from 2026-10-11 to 2026-10-13 recorded a step's prompt profile as
-  // `kind` and `toolScoping`. A run that a workflow file started rebuilds its
-  // definition from this record at Resume, so the record must still decode.
+  // `kind` and `toolScoping`. The view of a run reads this record, so the
+  // record must still decode.
   // Remove after 2027-04-13 with the retired step keys.
   it("reads a v7 workflow snapshot whose step names the retired kind and tool scope", async () => {
     const projectRoot = mkdtempSync(join(tmpdir(), "flywheel-definition-step-kind-"))
@@ -335,9 +365,6 @@ describe("definition provenance facts", () => {
 
       const recorded = (await handle.loadLineage()).definitions["workflow:wf"]?.definition
       expect(recorded).toMatchObject({ steps: { plan: { kind: "check", toolScoping } } })
-      // Resume converts the step-grammar record of a file-launched run to
-      // phases and decodes the result strictly.
-      expect(recordedWorkflow(recorded, undefined, provenance).phases.map((element) => "phase" in element ? element.phase : null)).toEqual(["plan", "implement"])
       handle.dispose()
     } finally {
       rmSync(projectRoot, { recursive: true, force: true })

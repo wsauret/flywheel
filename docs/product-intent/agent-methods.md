@@ -460,7 +460,7 @@ In Ask mode, the person approves the file as the question showed it, and an edit
 
 ## PI-AGENT-113: Retired workflow forms are refused or stay viewable
 
-A workflow file that names an agent's tools or marks an agent as one that only checks work still runs, and the person is told that those keys do nothing. A file in a grammar from before phases is refused, and the refusal names the first key that the current grammar does not know. Past runs of retired named workflows remain viewable, and Resume, Restart, and messages refuse them and name the retired workflow. A stored approval for a retired named workflow cannot approve a file.
+A workflow file with a key that the current grammar does not know is refused, and the refusal names the key. This includes a file in a grammar from before phases and a file that names an agent's tools. Past runs of retired named workflows remain viewable, and Resume, Restart, and messages refuse them and name the retired workflow. A stored approval for a retired named workflow cannot approve a file.
 
 ## PI-AGENT-114: Parallel agents share one stored prompt
 

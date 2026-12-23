@@ -61,8 +61,7 @@ const HandoffRegistryIdentitySchema = Schema.Struct({
  *  version 11, whose roots and adoption facts hold this identity.
  *  - `policySha256` covers what only the workflow means for this agent (refer
  *    to `canonicalAgentPolicy`). An identity of the retired step grammar
- *    covered the policy of its retired record instead (refer to
- *    `canonicalStepPolicy`).
+ *    covered the policy of its retired record instead.
  *  - `contentSha256` covers the brief after precedence (refer to
  *    {@link briefContentSha256}).
  *  - `outputSha256` is the output's `schemaSha256`: what a payload must look
@@ -125,8 +124,7 @@ const BindingDefinitionIdentitySchema = Schema.Struct({
 /** The structure of one phase container of a retired step-grammar flow: its
  *  declared limits and its own flow. `phaseId` is the path of phase ids from
  *  the top-level flow, joined with "/". Only an identity that a build before
- *  the phase grammar recorded has them (refer to `retired-step-identity.ts`).
- *  Remove after 2027-04-30. */
+ *  the phase grammar recorded has them. Remove after 2027-04-30. */
 const PhaseIdentitySchema = Schema.Struct({
   phaseId: IdSchema,
   sha256: Sha256Schema,
@@ -250,53 +248,46 @@ const DEFINITION_IDENTITY_STEP_CONTENT_MIGRATION_ID = "workflow-definition-ident
 const DEFINITION_IDENTITY_STEP_CONTENT_MIGRATION_REASON =
   "Control recorded the binding and handoff registry identity of the build before step content; the session adopts the step identity because the graph, every binding, every handoff contract, and every skill the steps still compose equal what that build recorded." // stored reason text
 
-/** Persona identity stopped covering the turn cap. Resume records this
- *  adoption through `withoutRecordedTurnCaps`. Remove after 2027-04-13. */
-export const DEFINITION_IDENTITY_PERSONA_BUDGET_MIGRATION_ID = "workflow-definition-identity-persona-budget-v1"
+// The next eight adoptions have no writer any more. Replay reads them from the runs that recorded them.
+
+/** Persona identity stopped covering the turn cap. */
+const DEFINITION_IDENTITY_PERSONA_BUDGET_MIGRATION_ID = "workflow-definition-identity-persona-budget-v1"
 const DEFINITION_IDENTITY_PERSONA_BUDGET_MIGRATION_REASON =
   "Control recorded persona hashes that covered the turn cap; the session adopts the hashes of the same personas without it, because the current definitions prove the turn cap is the only difference."
 
-/** Agent records stopped reading `toolScoping` and `kind`. Resume records this
- *  adoption through `withoutRetiredStepScopes`. Remove after 2027-04-13. */
-export const DEFINITION_IDENTITY_RETIRED_STEP_SCOPE_MIGRATION_ID = "workflow-definition-identity-retired-step-scope-v1"
+/** Agent records stopped reading the retired `toolScoping` and `kind`. */
+const DEFINITION_IDENTITY_RETIRED_STEP_SCOPE_MIGRATION_ID = "workflow-definition-identity-retired-step-scope-v1"
 const DEFINITION_IDENTITY_RETIRED_STEP_SCOPE_MIGRATION_REASON =
   "Control recorded step policy hashes that covered the retired toolScoping and kind keys; the session adopts the hashes of the same steps without them, because every step now gets the same tools and system prompt and the current definition proves those keys are the only difference."
 
-/** Explorer and Advisor stopped steering agents to the file tools over the shell. Resume records this adoption
- *  through `withoutRetiredToolSteering`. Remove after 2027-04-13. */
-export const DEFINITION_IDENTITY_TOOL_STEERING_MIGRATION_ID = "workflow-definition-identity-tool-steering-v1"
+/** Explorer and Advisor stopped steering agents to the file tools over the shell. */
+const DEFINITION_IDENTITY_TOOL_STEERING_MIGRATION_ID = "workflow-definition-identity-tool-steering-v1"
 const DEFINITION_IDENTITY_TOOL_STEERING_MIGRATION_REASON =
   "Control recorded explorer and advisor personas that steered agents to the file tools over the shell; the session adopts the same personas without those clauses, because the current definitions prove the clauses are the only difference."
 
-/** Personas stopped setting a child's stable system prompt apart with the projectContext and engineeringDoctrine
- *  keys. Resume records this adoption through `withoutRetiredPromptSwitches`. Remove after 2027-04-13. */
-export const DEFINITION_IDENTITY_PERSONA_PROMPT_SWITCHES_MIGRATION_ID = "workflow-definition-identity-persona-prompt-switches-v1"
+/** Personas stopped setting a child's stable system prompt apart with keys of their own. */
+const DEFINITION_IDENTITY_PERSONA_PROMPT_SWITCHES_MIGRATION_ID = "workflow-definition-identity-persona-prompt-switches-v1"
 const DEFINITION_IDENTITY_PERSONA_PROMPT_SWITCHES_MIGRATION_REASON =
   "Control recorded personas that set the retired projectContext or engineeringDoctrine keys; the session adopts the same personas without them, because every subagent now shares a workflow step's system prompt and the current definitions prove those keys are the only difference."
 
-/** The reviewer-uat persona stopped capping a live scenario at ten minutes of wall-clock time. Resume records this
- *  adoption through `withoutRetiredScenarioBudget`. Remove after 2027-04-15. */
-export const DEFINITION_IDENTITY_SCENARIO_BUDGET_MIGRATION_ID = "workflow-definition-identity-scenario-budget-v1"
+/** The reviewer-uat persona stopped capping a live scenario at ten minutes of wall-clock time. */
+const DEFINITION_IDENTITY_SCENARIO_BUDGET_MIGRATION_ID = "workflow-definition-identity-scenario-budget-v1"
 const DEFINITION_IDENTITY_SCENARIO_BUDGET_MIGRATION_REASON =
   "Control recorded a reviewer-uat persona that capped a live scenario at ten minutes of wall-clock time; the session adopts the same persona without that cap, because the current definitions prove the budget clauses are the only difference."
 
-/** Workflows moved from the retired step grammar to the phase grammar. Resume
- *  records this adoption through `adoptPhaseGrammarIdentity`. Remove after
- *  2027-04-30. */
-export const DEFINITION_IDENTITY_PHASE_GRAMMAR_MIGRATION_ID = "workflow-definition-identity-phase-grammar-v1"
+/** Workflows moved from the retired step grammar to the phase grammar. */
+const DEFINITION_IDENTITY_PHASE_GRAMMAR_MIGRATION_ID = "workflow-definition-identity-phase-grammar-v1"
 const DEFINITION_IDENTITY_PHASE_GRAMMAR_MIGRATION_REASON =
   "Control recorded the identity of a step-grammar definition; the session adopts the identity of the same definition in the phase grammar, because the identity that the last step-grammar build computes for the definition before conversion equals the recorded identity, apart from edited briefs and skills and the renamed implementation plan contract." // stored reason text
 
-/** Explorer, reviewer-uat, and reviewer-plan-elegance moved to the workflow lexicon. Resume records this adoption
- *  through `withoutRetiredLexiconText`. Remove after 2027-04-30. */
-export const DEFINITION_IDENTITY_LEXICON_PERSONAS_MIGRATION_ID = "workflow-definition-identity-lexicon-personas-v1"
+/** Explorer, reviewer-uat, and reviewer-plan-elegance moved to the workflow lexicon. */
+const DEFINITION_IDENTITY_LEXICON_PERSONAS_MIGRATION_ID = "workflow-definition-identity-lexicon-personas-v1"
 const DEFINITION_IDENTITY_LEXICON_PERSONAS_MIGRATION_REASON =
   "Control recorded explorer, reviewer-uat, and reviewer-plan-elegance personas whose text used the retired workflow words; the session adopts the same personas in the workflow lexicon, because the current definitions prove those words are the only difference."
 
 /** Every agent of a workflow can dispatch the advisor without a grant, on trial (PI-AGENT-044), so identity pins
- *  the advisor for every run. Resume records this adoption through `withDefaultAdvisor`. Remove after
- *  2027-05-01. */
-export const DEFINITION_IDENTITY_DEFAULT_ADVISOR_MIGRATION_ID = "workflow-definition-identity-default-advisor-v1"
+ *  the advisor for every run. */
+const DEFINITION_IDENTITY_DEFAULT_ADVISOR_MIGRATION_ID = "workflow-definition-identity-default-advisor-v1"
 const DEFINITION_IDENTITY_DEFAULT_ADVISOR_MIGRATION_REASON =
   "Control recorded the personas that the agents could dispatch before every agent could dispatch the advisor; the session adopts the same identity with the current advisor persona added, because the advisor is the only difference."
 
@@ -475,10 +466,8 @@ function graphSha256(workflow: WorkflowDefinition): string {
 /** The content hash of one agent's brief (refer to the `contentSha256` of
  *  {@link StepIdentitySchema}): the brief id, the effective name, the
  *  description, the dependencies, the personas it may dispatch, the body
- *  with every reference expanded, and the canonical `output`. The keys are
- *  the ones that the retired step grammar hashed, so a brief that a paused run of
- *  that grammar ran hashes the same. */
-export function briefContentSha256(agent: Pick<ResolvedAgent, "briefId" | "name" | "description" | "dependencies" | "subagents" | "body">, output: ResolvedAgent["output"]): string {
+ *  with every reference expanded, and the canonical output. */
+function briefContentSha256(agent: ResolvedAgent): string {
   return hashDefinition({
     contentId: agent.briefId, // stored hash key: a new key would change every brief hash
     name: agent.name,
@@ -486,7 +475,7 @@ export function briefContentSha256(agent: Pick<ResolvedAgent, "briefId" | "name"
     dependencies: agent.dependencies,
     agents: agent.subagents,
     body: agent.body,
-    output: output.canonical,
+    output: agent.output.canonical,
   }).sha256
 }
 
@@ -548,7 +537,7 @@ export function buildDefinitionIdentity(
       return {
         stepId: agent.definitionId, // stored key of control v11
         policySha256: hashDefinition(canonicalAgentPolicy(record)).sha256,
-        contentSha256: briefContentSha256(agent, agent.output),
+        contentSha256: briefContentSha256(agent),
         outputSha256: agent.output.schemaSha256,
       }
     })
@@ -558,7 +547,7 @@ export function buildDefinitionIdentity(
     vmVersion: versionOverride?.vmVersion ?? WORKFLOW_VM_VERSION,
     steps: entries, // stored key of control v11
     // Identity pins every persona that dispatch can reach, so each agent composes what it may dispatch, not only
-    // its authored list. The frozen step-grammar identity composes the authored lists, as that build did.
+    // its authored list.
     ...composedIdentity(workflow.id, dispatchingAgents(agents), options),
   })
 }

@@ -5,7 +5,6 @@ import { cpSync, mkdtempSync, readFileSync } from "node:fs";
 import { dirname, basename, join } from "node:path";
 import { decodeWorkflowFile } from "../../src/workflows/vm/admission/workflow-file.js";
 import { withLoadedContent } from "../../src/workflows/definitions/loader.js";
-import { definitionAssets } from "../../src/workflows/definitions/definition-assets.js";
 import { testAccountHome, testDirectories } from "./directories.js";
 import type { AgentDefinition } from "../../src/infra/definitions/agent-definition.js";
 
@@ -111,15 +110,13 @@ export function fixedAvailability(fixed: Parameters<typeof fixedDefinitions>[0] 
   return definitionAvailabilityOf(fixedDefinitions(fixed).captureRevision(), moduleIds, disabledTypes);
 }
 
-/** Reads one test project's explicit workflow file with the captured skill and brief sources. Throws on an invalid file. */
-export function workflowIn(revision: Pick<ProjectDefinitionRegistryRevision, "skills">, workflowDefinitionId: string, projectRoot = fixtureDefinitions().projectRoot): WorkflowDefinition {
+/** Reads one test project's explicit workflow file. Throws on an invalid file. */
+export function workflowIn(workflowDefinitionId: string, projectRoot = fixtureDefinitions().projectRoot): WorkflowDefinition {
   const file = join(projectRoot, ".flywheel", "workflows", `${workflowDefinitionId}.yaml`);
-  const decoded = decodeWorkflowFile({ file, content: readFileSync(file, "utf8"), skills: revision.skills });
+  const decoded = decodeWorkflowFile({ file, content: readFileSync(file, "utf8") });
   if (!decoded.ok) throw new Error(JSON.stringify(decoded.diagnostics));
   return withLoadedContent(decoded.definition, {
-    location: { root: { kind: "directory", dir: dirname(file) }, path: basename(file) },
-    reader: definitionAssets,
+    location: { dir: dirname(file), path: basename(file) },
     provenance: { layer: "project", id: decoded.definition.id, filePath: file },
-    ...(decoded.stepGrammar ? { stepGrammar: decoded.stepGrammar.view } : {}),
   });
 }

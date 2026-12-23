@@ -24,7 +24,7 @@ export class UnsupportedWorkflowYamlError extends Error {}
  *  one string key, charged for each key that it joins before the join. The
  *  mapping joins a key once to find a duplicate and again to add it, so
  *  each join is charged. */
-function chargedLegacyMapTag(): typeof yaml.legacyMapTag {
+function chargedLegacyMapTag(mappings: object[]): typeof yaml.legacyMapTag {
   let joined = 0;
   const charge = (key: unknown): void => {
     if (!Array.isArray(key)) return;
@@ -33,6 +33,11 @@ function chargedLegacyMapTag(): typeof yaml.legacyMapTag {
   };
   return {
     ...yaml.legacyMapTag,
+    create: (tag) => {
+      const mapping = yaml.legacyMapTag.create(tag);
+      mappings.push(mapping);
+      return mapping;
+    },
     has: (carrier, key) => {
       charge(key);
       return yaml.legacyMapTag.has(carrier, key);
@@ -42,6 +47,53 @@ function chargedLegacyMapTag(): typeof yaml.legacyMapTag {
       return yaml.legacyMapTag.addPair(carrier, key, value);
     },
   };
+}
+
+/** The constructor creates mappings in parser order. Only a repair candidate
+ *  needs the source ranges: a bare key and `key:` both have an empty value
+ *  event, but only the former lies between a comma and the next delimiter. */
+function commaFragments(content: string, raisedLines: readonly number[], mappings: readonly object[]): Map<object, Set<string>> {
+  let source = content;
+  if (raisedLines.length > 0) {
+    // Indentation inside flow content is insignificant. Put each raised
+    // line beyond every key, so the event parser accepts the same document.
+    const lines = content.split(/(\r\n|\r|\n)/u);
+    const pad = " ".repeat(lines.reduce((width, line) => Math.max(width, line.length), 0) + 1);
+    for (const line of raisedLines) lines[2 * (line - 1)] = pad + lines[2 * (line - 1)];
+    source = lines.join("");
+  }
+  const fragments = new Map<object, Set<string>>();
+  const events = yaml.parseEvents(source, {});
+  const stack: (object | undefined)[] = [];
+  let index = 0;
+  for (const [i, event] of events.entries()) {
+    if (event.type === yaml.EVENT_ID.MAPPING) stack.push(mappings[index++]);
+    else if (event.type === yaml.EVENT_ID.SEQUENCE) stack.push(undefined);
+    else if (event.type === yaml.EVENT_ID.POP) stack.pop();
+    else if (event.type === yaml.EVENT_ID.SCALAR && event.style === yaml.SCALAR_STYLE.PLAIN && event.valueStart >= 0) {
+      const mapping = stack.at(-1);
+      const next = events[i + 1];
+      if (!mapping || next?.type !== yaml.EVENT_ID.SCALAR || next.valueStart !== -1) continue;
+      const prior = events[i - 1];
+      const previous = prior?.type === yaml.EVENT_ID.SCALAR && prior.valueStart === -1 ? events[i - 2] : prior;
+      if (previous?.type !== yaml.EVENT_ID.SCALAR || previous.style !== yaml.SCALAR_STYLE.PLAIN) continue;
+      if (source.slice(previous.valueEnd, event.valueStart).trim() !== "," || !/^\s*[,}]/u.test(source.slice(event.valueEnd))) continue;
+      const keys = fragments.get(mapping) ?? new Set<string>();
+      keys.add(yaml.getScalarValue(source, event));
+      fragments.set(mapping, keys);
+    }
+  }
+  return fragments;
+}
+
+/** A mapping before the workflow schema decodes its keys. */
+export interface WorkflowMapping {
+  readonly [key: string]: unknown;
+}
+
+export interface WorkflowYaml extends LoadedYaml {
+  /** True only for an unquoted fragment after a comma in this mapping. */
+  readonly isCommaFragment: (mapping: WorkflowMapping, key: string) => boolean;
 }
 
 /** Parse the YAML of a workflow document, which a model or a person wrote,
@@ -54,8 +106,9 @@ function chargedLegacyMapTag(): typeof yaml.legacyMapTag {
  *  {@link WORKFLOW_FILE_MAX_BYTES}, and a cyclic alias each throw an error
  *  that names the YAML feature and its fix. An ordinary anchor and alias
  *  still parse: a shared value counts at each place it occurs. */
-export function parseWorkflowYaml(content: string): LoadedYaml {
-  const loaded = loadYaml(content, { schema: yaml.CORE_SCHEMA.withTags(chargedLegacyMapTag()) });
+export function parseWorkflowYaml(content: string): WorkflowYaml {
+  const mappings: object[] = [];
+  const loaded = loadYaml(content, { schema: yaml.CORE_SCHEMA.withTags(chargedLegacyMapTag(mappings)) });
   const ancestors = new Set<object>();
   const stack: ({ value: unknown; exit: false } | { value: object; exit: true })[] = [{ value: loaded.document, exit: false }];
   let size = 0;
@@ -83,5 +136,12 @@ export function parseWorkflowYaml(content: string): LoadedYaml {
       stack.push({ value, exit: false });
     }
   }
-  return loaded;
+  let fragments: Map<object, Set<string>> | undefined;
+  return {
+    ...loaded,
+    isCommaFragment(mapping, key) {
+      fragments ??= commaFragments(content, loaded.raisedLines, mappings);
+      return fragments.get(mapping)?.has(key) === true;
+    },
+  };
 }

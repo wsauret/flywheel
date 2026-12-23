@@ -60,11 +60,9 @@ const WORKFLOW_PATHS: readonly RegExp[] = [
 ];
 
 /** Files whose job is to read the shapes that earlier releases stored: the
- *  converter of the step grammar, the frozen identities, codecs, and built-in
- *  definitions, and the dated conversions. A retired
- *  spelling there is the spelling that they convert. */
+ *  frozen identities and codecs, and the dated conversions. A retired spelling
+ *  there is the spelling that they convert. */
 const HISTORY_PATHS: readonly string[] = [
-  "src/workflows/schema/retired-step-grammar/",
   "/retired-",
   "/historical-",
   // The view of a run that the step grammar recorded, read for history only.
@@ -84,8 +82,6 @@ const STORED_LINES: readonly RegExp[] = [
   /["'`](\w+\.)*step\.[\w.@]+["'`]/,
   // Stored kind tokens.
   /(kind|_tag|component)\s*(:|===|!==)\s*["']step["']|Literals?\(\[[^\]]*["']step["']|TaggedStruct\("step"|case "step"/,
-  // Imports of history modules.
-  /from "[^"]*retired-step-/,
   // Recorded migration reasons.
   /^\s*"Control (recorded|was staged)/,
   // The ARIA token "step".
@@ -128,9 +124,6 @@ const STORED_STEP_KEY_READERS: readonly string[] = [
   // The stored keys of control v11: `steps[].stepId`, the handoff evidence
   // `stepId`, and the join slot `step_id`.
   "src/workflows/reducers/reducer.ts",
-  // Readers of the view that the step grammar recorded.
-  "src/workflows/definitions/agent-resolution.ts",
-  "src/workflows/context-bundle/context.ts",
   // The event search formatter and the decode-only schema of the older usage fact.
   "src/infra/substrate/runtime-facts/runtime-fact-types.ts",
   "src/cli/events/event-search-format.ts",

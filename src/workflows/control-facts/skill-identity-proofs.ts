@@ -15,7 +15,7 @@ const LEAN_PROMPT_DEPENDENCIES: ReadonlyMap<string, readonly string[]> = new Map
 /** The revision with each bundled skill's dependencies as they read before the lean-prompt edit. A skill that is not
  *  bundled, or a removed dependency that is not installed, stays as it is. Returns the same revision when nothing
  *  changes. Remove after 2027-05-14. */
-export function skillsBeforeLeanPrompt(revision: SkillRegistryRevision): SkillRegistryRevision {
+function skillsBeforeLeanPrompt(revision: SkillRegistryRevision): SkillRegistryRevision {
   const skills = new Map(revision.skills)
   for (const [skillId, removed] of LEAN_PROMPT_DEPENDENCIES) {
     const skill = skills.get(skillId)

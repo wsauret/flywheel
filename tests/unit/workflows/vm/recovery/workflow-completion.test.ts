@@ -226,7 +226,7 @@ describe("the workflow completion result", () => {
               : [],
           }
           const reassessment = input.definitionId === "reassess"
-            ? reassessmentProposal({ retired: false, payload }, input, replayWorkflowControl(store.events))
+            ? reassessmentProposal(payload, input, replayWorkflowControl(store.events))
             : null
           if (reassessment) changed = true
           return {

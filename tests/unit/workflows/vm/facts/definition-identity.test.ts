@@ -5,14 +5,6 @@ import { resolveWorkflowAgents } from "../../../../../src/workflows/definitions/
 import {
   buildDefinitionIdentity,
   DEFINITION_IDENTITY_CONTEXT_MIGRATION_ID,
-  DEFINITION_IDENTITY_PERSONA_BUDGET_MIGRATION_ID,
-  DEFINITION_IDENTITY_RETIRED_STEP_SCOPE_MIGRATION_ID,
-  DEFINITION_IDENTITY_TOOL_STEERING_MIGRATION_ID,
-  DEFINITION_IDENTITY_PERSONA_PROMPT_SWITCHES_MIGRATION_ID,
-  DEFINITION_IDENTITY_SCENARIO_BUDGET_MIGRATION_ID,
-  DEFINITION_IDENTITY_PHASE_GRAMMAR_MIGRATION_ID,
-  DEFINITION_IDENTITY_LEXICON_PERSONAS_MIGRATION_ID,
-  DEFINITION_IDENTITY_DEFAULT_ADVISOR_MIGRATION_ID,
   DEFINITION_IDENTITY_UAT_SCRATCHPAD_MIGRATION_ID,
   DEFINITION_IDENTITY_FAMILY_ROLE_GRANTS_MIGRATION_ID,
   DEFINITION_IDENTITY_CAPABILITY_MARKERS_MIGRATION_ID,
@@ -27,23 +19,9 @@ import {
   definitionIdentityMismatches,
   WorkflowDefinitionDriftError,
   DefinitionIdentitySchema,
-  personaIdentitySha256,
   type StepDefinitionIdentity,
 } from "../../../../../src/workflows/control-facts/definition-identity.js"
-import { hashDefinition } from "../../../../../src/workflows/provenance/definition-hash.js"
-import {
-  withDefaultAdvisor,
-  withoutRecordedTurnCaps,
-  withoutRetiredLexiconText,
-  withoutRetiredPromptSwitches,
-  withoutRetiredScenarioBudget,
-  withoutRetiredToolSteering,
-} from "../../../../../src/workflows/control-facts/persona-identity-proofs.js"
-import { repoDefinitions } from "../../../../helpers/project-definitions.js"
-import { beforeBudgetCut, beforeLexiconCut, beforePromptSwitchCut, beforeScenarioBudgetCut, beforeToolSteeringCut, personasAtCapabilityTextBase } from "../../../orchestration/workspace-state/migrations/_persona-budget.js"
-import { retiredStepIdentity, withoutRetiredStepScopes } from "../../../../../src/workflows/control-facts/retired-step-grammar/retired-step-identity.js"
 import { parseWorkflowSessionFact } from "../../../../../src/workflows/vm/facts/session-facts.js"
-import { StepGrammarWorkflowSchema, type StepGrammarWorkflow } from "../../../../../src/workflows/schema/retired-step-grammar/schema.js"
 import { testSkill, testSkillRevision } from "../../../../helpers/skill-fixtures.js"
 import type { WorkflowDefinition, WorkflowPhase } from "../../../../../src/workflows/schema/workflow-schema.js"
 import { nonEmpty } from "../../../../helpers/non-empty.js"
@@ -198,44 +176,6 @@ describe("workflow definition identity", () => {
   })
 })
 
-// Remove with withoutRetiredStepScopes after 2027-04-13.
-describe("a recorded step policy that held the retired toolScoping and kind keys", () => {
-  const scope = { read: true, bash: true, search: true, list: true, write: false, edit: false, subagent: false }
-  /** The step-grammar record that `workflow` stood for before phases. */
-  const encodedView = {
-    id: "workflow",
-    name: "Workflow",
-    steps: {
-      zeta: { instructions: "Do the zeta work.", name: "zeta", writes: [] },
-      alpha: { instructions: "Follow the alpha method.", name: "alpha", dependencies: ["alpha"], output: { summary: "Result", fields: { plan_path: { type: "string", description: "The plan." } } }, writes: [] },
-    },
-    flow: [{ step: "zeta" }, { step: "alpha" }],
-  }
-  const viewWith = (alpha: { readonly [key: string]: unknown }): StepGrammarWorkflow =>
-    Schema.decodeUnknownSync(StepGrammarWorkflowSchema)({ ...encodedView, steps: { ...encodedView.steps, alpha: { ...encodedView.steps.alpha, ...alpha } } })
-  const view = viewWith({})
-  const retiredIdentityOf = (recordedView: StepGrammarWorkflow) =>
-    retiredStepIdentity(recordedView, workflow, resolveWorkflowAgents(workflow), { skills })
-
-  it("adopts the current policy hash, because the retired keys are the only difference", () => {
-    const recorded = retiredIdentityOf(viewWith({ toolScoping: scope, kind: "check" }))
-    const current = retiredIdentityOf(view)
-    expect(stepOf(recorded, "alpha").policySha256).not.toBe(stepOf(current, "alpha").policySha256)
-
-    const proven = withoutRetiredStepScopes(recorded, view)
-    expect(proven).toEqual(current)
-    expect(definitionIdentityMismatches(proven, current)).toEqual([])
-  })
-
-  it("keeps a recorded hash whose step policy also changed in another key, so the change still reports as drift", () => {
-    const recorded = retiredIdentityOf(viewWith({ toolScoping: scope, writes: [{ id: "other", lifetime: "transient" }] }))
-
-    const proven = withoutRetiredStepScopes(recorded, view)
-    expect(proven).toBe(recorded)
-    expect(definitionIdentityMismatches(proven, retiredIdentityOf(view))).toContainEqual(expect.objectContaining({ component: "agent", definitionId: "alpha", aspect: "policy" }))
-  })
-})
-
 describe("workflow persona identity", () => {
   const personaWorkflow = loadedWorkflow({
     id: "workflow",
@@ -318,96 +258,6 @@ describe("workflow persona identity", () => {
   })
 })
 
-// Remove with withDefaultAdvisor after 2027-05-01.
-describe("a persona identity that a build before the advisor default recorded", () => {
-  const bundled = repoDefinitions().captureRevision().personas
-  const explorer = bundled.get("explorer")
-  const advisor = bundled.get("advisor")
-  if (!explorer || !advisor) throw new Error("Expected the bundled explorer and advisor")
-  const recordedWith = (personas: readonly (readonly [string, string])[]): StepDefinitionIdentity =>
-    ({ ...baseIdentity, personas: personas.map(([personaName, sha256]) => ({ personaName, sha256 })) })
-  const explorerEntry = ["explorer", personaIdentitySha256(explorer)] as const
-
-  const options = { skills, personas: bundled }
-
-  it("adds the current advisor, because a build before the default pinned only the authored lists", () => {
-    expect(withDefaultAdvisor(recordedWith([explorerEntry]), "workflow", options)).toEqual(recordedWith([["advisor", personaIdentitySha256(advisor)], explorerEntry]))
-  })
-
-  it("adds the skills an advisor override requires and keeps every skill hash the identity recorded", () => {
-    const required = { ...advisor, requiredSkills: ["alpha", "implementation"] }
-    const withImplementation = testSkillRevision([...skills.skills.values(), testSkill("implementation")])
-    const recorded = { ...recordedWith([explorerEntry]), skills: [{ skillId: "alpha", sha256: "a".repeat(64) }] }
-
-    const realm = { skills: withImplementation, personas: new Map(bundled).set("advisor", required) }
-    const adopted = withDefaultAdvisor(recorded, "workflow", realm)
-
-    // Against the current identity only the recorded hashes differ: the advisor and its implementation skill joined
-    // at their current hashes, and the recorded alpha hash and explorer entry stayed.
-    expect(definitionIdentityMismatches(adopted, buildDefinitionIdentity(workflow, resolveWorkflowAgents(workflow), realm))).toEqual([
-      { component: "skill", skillId: "alpha", recorded: "a".repeat(64), current: expect.any(String) },
-      { component: "persona", personaName: "explorer", recorded: explorerEntry[1], current: "<missing>" },
-    ])
-  })
-
-  it("keeps an identity that names the advisor, so an edited advisor or another missing persona still reports as drift", () => {
-    const edited = recordedWith([["advisor", "e".repeat(64)], explorerEntry])
-    expect(withDefaultAdvisor(edited, "workflow", options)).toBe(edited)
-
-    const current = recordedWith([["advisor", personaIdentitySha256(advisor)], explorerEntry])
-    expect(definitionIdentityMismatches(withDefaultAdvisor(recordedWith([]), "workflow", options), current)).toEqual([
-      { component: "persona", personaName: "explorer", recorded: "<missing>", current: explorerEntry[1] },
-    ])
-  })
-})
-
-describe("a persona hash that a build before the workflow lexicon recorded", () => {
-  // The personas as they read before the capability-text edit, as the proofs of older persona edits read them.
-  const bundled = personasAtCapabilityTextBase(repoDefinitions().captureRevision().personas)
-  const named = (name: string): AgentDefinition => {
-    const persona = bundled.get(name)
-    if (!persona) throw new Error(`Expected the bundled ${name}`)
-    return persona
-  }
-  const rewritten = ["explorer", "reviewer-plan-elegance", "reviewer-uat"] as const
-  const recordedWith = (hashes: readonly (readonly [string, string])[]): StepDefinitionIdentity =>
-    ({ ...baseIdentity, personas: hashes.map(([personaName, sha256]) => ({ personaName, sha256 })) })
-  const current = (name: string) => [name, personaIdentitySha256(named(name))] as const
-
-  it("adopts the current hash of explorer, reviewer-plan-elegance, and reviewer-uat, because the lexicon clauses are the only difference", () => {
-    const recorded = recordedWith(rewritten.map((name) => [name, personaIdentitySha256(beforeLexiconCut(named(name)))]))
-    expect(recorded.personas.some(({ personaName, sha256 }) => sha256 === personaIdentitySha256(named(personaName)))).toBe(false)
-
-    expect(withoutRetiredLexiconText(recorded, bundled)).toEqual(recordedWith(rewritten.map(current)))
-  })
-
-  it("still adopts a hash recorded before the scenario-budget, prompt-switch, tool-steering, or turn-cap edit, which also predates the lexicon", () => {
-    const uat = recordedWith([["reviewer-uat", personaIdentitySha256(beforeScenarioBudgetCut(beforeLexiconCut(named("reviewer-uat"))))]])
-    expect(withoutRetiredScenarioBudget(uat, bundled)).toEqual(recordedWith([current("reviewer-uat")]))
-
-    const steering = recordedWith([["explorer", hashDefinition(beforeToolSteeringCut(beforeLexiconCut(named("explorer")))).sha256]])
-    expect(withoutRetiredToolSteering(steering, bundled)).toEqual(recordedWith([current("explorer")]))
-
-    const switches = recordedWith([["explorer", hashDefinition(beforePromptSwitchCut(beforeToolSteeringCut(beforeLexiconCut(named("explorer"))))).sha256]])
-    expect(withoutRetiredPromptSwitches(switches, bundled)).toEqual(recordedWith([current("explorer")]))
-
-    const capped = recordedWith([["reviewer-plan-elegance", hashDefinition(beforeBudgetCut(beforeLexiconCut(named("reviewer-plan-elegance")))).sha256]])
-    expect(withoutRecordedTurnCaps(capped, bundled)).toEqual(recordedWith([current("reviewer-plan-elegance")]))
-  })
-
-  it("keeps a recorded hash whose persona also changed in another clause, so the change still reports as drift", () => {
-    const edited = (name: string): AgentDefinition => {
-      const persona = beforeLexiconCut(named(name))
-      return persona.kind === "persona" ? { ...persona, systemPrompt: `${persona.systemPrompt}\nEdited.` } : persona
-    }
-    const recorded = recordedWith(rewritten.map((name) => [name, personaIdentitySha256(edited(name))]))
-    expect(withoutRetiredLexiconText(recorded, bundled)).toBe(recorded)
-
-    const uat = recordedWith([["reviewer-uat", personaIdentitySha256(beforeScenarioBudgetCut(edited("reviewer-uat")))]])
-    expect(withoutRetiredScenarioBudget(uat, bundled)).toBe(uat)
-  })
-})
-
 describe("workflow definition identity migration", () => {
   const prior = baseIdentity
   const adopted = { ...prior, skills: [...prior.skills, { skillId: "implementation", sha256: "c".repeat(64) }] }
@@ -453,14 +303,14 @@ describe("workflow definition identity migration", () => {
     "workflow-definition-identity-command-citation-v1",
     "workflow-definition-identity-runtime-wording-v1",
     "workflow-definition-identity-step-content-v1",
-    DEFINITION_IDENTITY_PERSONA_BUDGET_MIGRATION_ID,
-    DEFINITION_IDENTITY_RETIRED_STEP_SCOPE_MIGRATION_ID,
-    DEFINITION_IDENTITY_TOOL_STEERING_MIGRATION_ID,
-    DEFINITION_IDENTITY_PERSONA_PROMPT_SWITCHES_MIGRATION_ID,
-    DEFINITION_IDENTITY_SCENARIO_BUDGET_MIGRATION_ID,
-    DEFINITION_IDENTITY_PHASE_GRAMMAR_MIGRATION_ID,
-    DEFINITION_IDENTITY_LEXICON_PERSONAS_MIGRATION_ID,
-    DEFINITION_IDENTITY_DEFAULT_ADVISOR_MIGRATION_ID,
+    "workflow-definition-identity-persona-budget-v1",
+    "workflow-definition-identity-retired-step-scope-v1",
+    "workflow-definition-identity-tool-steering-v1",
+    "workflow-definition-identity-persona-prompt-switches-v1",
+    "workflow-definition-identity-scenario-budget-v1",
+    "workflow-definition-identity-phase-grammar-v1",
+    "workflow-definition-identity-lexicon-personas-v1",
+    "workflow-definition-identity-default-advisor-v1",
     DEFINITION_IDENTITY_UAT_SCRATCHPAD_MIGRATION_ID,
     DEFINITION_IDENTITY_FAMILY_ROLE_GRANTS_MIGRATION_ID,
     DEFINITION_IDENTITY_CAPABILITY_MARKERS_MIGRATION_ID,

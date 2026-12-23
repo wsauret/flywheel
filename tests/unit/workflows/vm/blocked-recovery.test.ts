@@ -171,62 +171,6 @@ describe("blocked work survives a restart", () => {
     expect(vm.store.read().filter(({ type }) => type.startsWith("chat."))).toEqual([])
     await resumed.host.dispose()
   })
-
-  it("resumes a stored corrective chain and completes it through its reassessment step", async () => {
-    const vm = new SqliteVmDriver({ workflow, skills, control: launchedBeforePhases })
-    drivers.push(vm)
-    const { blockedAttemptId } = await seedPausedCorrectiveChain(vm, "operator pause")
-
-    const prompts = new Map<string, string[]>()
-    const resumedEvents: Parameters<EmitFake>[0][] = []
-    const afterRestart = restarted(vm, "operator_resume", async (step, brief) => {
-      const { userPrompt } = await brief(EVERY_CAPABILITY, UNWRITTEN_SCRATCH)
-      const seen = prompts.get(step.definitionId) ?? []
-      prompts.set(step.definitionId, [...seen, userPrompt])
-      if (step.definitionId === "reassess") {
-        return {
-          output: "completed",
-          handoffContent: seen.length === 0
-            ? {
-                summary: "Re-spec phase 1 around the file that exists.",
-                changes: [{ action: "replace", phase_id: "phase-1", phase: phase("phase-1-revised") }],
-              }
-            : { summary: "The remaining work is correct.", changes: [] },
-          durationMs: 1,
-        }
-      }
-      if (step.definitionId === "implement") {
-        return {
-          output: "completed",
-          handoffContent: {
-            summary: "Implemented the corrected phase against the file that exists.",
-            artifacts: { files_modified: ["src/x.ts"] },
-          },
-          durationMs: 1,
-        }
-      }
-      return { output: "completed", handoffContent: { summary: "done" }, durationMs: 1 }
-    }, (event) => { resumedEvents.push(event) })
-
-    const resumed = await afterRestart.host.run()
-
-    expect(resumed.kind, resumed.kind === "failed" ? resumed.failure.message : "").toBe("completed")
-    expect(prompts.get("reassess")?.[0]).toContain(blocker.reason)
-    expect(prompts.get("reassess")?.[0]).toContain(blocker.evidence)
-    expect(prompts.get("implement")?.[0]).not.toContain(blocker.reason)
-    expect(prompts.get("reassess")?.[1]).not.toContain(blocker.reason)
-
-    const settled = replayWorkflowControl(vm.events())
-    expect(settled.attempts.find(({ id }) => id === blockedAttemptId)?.state._tag).toBe("blocked")
-    expect(settled.attempts.filter(({ provenance }) => provenance._tag === "reassessment")).toMatchObject([
-      { parentAttemptId: blockedAttemptId, state: { _tag: "completed" } },
-    ])
-    expect(vm.events().filter(({ type }) => type === "attempt.blocked")).toHaveLength(1)
-    expect(vm.events()
-      .filter(({ type }) => type === "attempt.succeeded")
-      .map(({ payload }) => "attemptId" in payload ? payload.attemptId : undefined)).not.toContain(blockedAttemptId)
-    expect(resumedEvents.map(({ type }) => type)).toContain("workflow.run.completed")
-  })
 })
 
 type WorkerFake = Parameters<typeof createAttemptExecutor>[0]["worker"]

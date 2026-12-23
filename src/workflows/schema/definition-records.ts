@@ -70,6 +70,6 @@ export function phaseStructure(phases: readonly PhaseOrRepeat[]): readonly unkno
  *  durable record shape. A recorded definition that no loader attached
  *  content to has the same record. */
 export function canonicalWorkflowRecord(workflow: AuthoredWorkflow & Partial<Pick<WorkflowDefinition, "provenance" | "briefs" | "inputContract">>): typeof WorkflowDefinitionSchema.Type {
-  const { provenance: _provenance, briefs: _briefs, inputContract: _inputContract, retiredStepGrammar: _retiredStepGrammar, ...source } = workflow
+  const { provenance: _provenance, briefs: _briefs, inputContract: _inputContract, ...source } = workflow
   return Schema.decodeUnknownSync(WorkflowDefinitionSchema, { onExcessProperty: "error" })(source)
 }

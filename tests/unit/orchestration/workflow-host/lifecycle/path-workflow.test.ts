@@ -37,24 +37,6 @@ phases:
     brief: Fix it.
 `
 
-/** SURVEY in the retired step grammar, which the loader converts. */
-const STEP_SURVEY = `id: survey-routes
-name: Survey routes
-description: Survey the routes and fix one.
-steps:
-  survey:
-    name: Survey
-    instructions: List every route in src/routes and report each one.
-    output:
-      summary: The routes found.
-  fix:
-    name: Fix
-    instructions: Fix it.
-flow:
-  - step: survey
-  - step: fix
-`
-
 const authoredFixture = (name: string): string => readFileSync(join(import.meta.dir, "../../../../fixtures/authored-workflows", name), "utf8")
 
 /** A file with the mistakes that authors made in practice, each with one
@@ -63,16 +45,9 @@ const authoredFixture = (name: string): string => readFileSync(join(import.meta.
  *  that restates the default join. */
 const AUTHORED = authoredFixture("phase-grammar/fix-and-review.workflow.yaml")
 
-/** AUTHORED in the retired step grammar, which also states `reads` on a flow
- *  entry. */
-const STEP_AUTHORED = authoredFixture("fix-and-review.workflow.yaml")
-
 /** A file as an agent wrote it when every keyed field had to state a
  *  description. */
 const DESCRIBED = authoredFixture("phase-grammar/described-review.workflow.yaml")
-
-/** DESCRIBED in the retired step grammar, as a run launched it. */
-const STEP_DESCRIBED = authoredFixture("described-review.workflow.yaml")
 
 /** The output contract of a phase that the loaded definition holds. */
 function phaseOutput(workflow: WorkflowDefinition, index: number): WorkflowPhase["output"] {
@@ -144,50 +119,14 @@ describe("the path of a workflow file", () => {
     // launch runs the verifier, whose exploration of this list workflow
     // costs most of a second, so only the file that needs launch warnings launches.
     const described = await readPathWorkflow({ path: write(dir, "described.workflow.yaml", DESCRIBED), sessionDir, revision })
-    const stepDescribed = await readPathWorkflow({ path: write(dir, "step-described.workflow.yaml", STEP_DESCRIBED), sessionDir, revision })
     const undescribed = await loadPathWorkflow({ path: write(dir, "undescribed.workflow.yaml", DESCRIBED.replace(/, description: [^}]*\}/gu, " }").replace(/^ *description: .*\n/gmu, "").replace("      fields:\n        findings:", "      fields:\n        summary: { type: string }\n        findings:")), sessionDir, revision, authority: fullAuthority() })
 
-    if (!described.ok || !undescribed.ok || !stepDescribed.ok) throw new Error("a file was refused")
+    if (!described.ok || !undescribed.ok) throw new Error("a file was refused")
     expect(described.definitionSha256).toBe("a0c9d3485b74d48f218514d9ae7407690d167aa27dbfb7881e1f4ebf7011c287")
-    // The identity names the advisor default since 2026-11-01; Resume adopts it through workflow-definition-identity-default-advisor-v1.
+    // The pinned identity includes the default advisor.
     expect(identity(described.workflow)).toBe("889798f5e43e9548765eb85d8e00757b7cec43976a73f727e90d3efc8122c396")
-    // The stored step-grammar file converts to the same definition.
-    expect(stepDescribed.definitionSha256).toBe(described.definitionSha256)
     expect(phaseOutput(undescribed.workflow, 1)).toEqual({ fields: { verdict: { type: "enum", values: ["confirmed", "refuted"] }, evidence: { type: "string" } } })
     expect(undescribed.warnings.map(({ keyPath, message }) => [keyPath, message])).toContainEqual(["phases.0.output.fields.summary", "summary is a key of the handoff envelope, which every handoff carries, so Flywheel dropped this field"])
-  })
-
-  it("converts a step-grammar file with a warning, and drops a retired kind and toolScoping with a warning at each key", async () => {
-    const { sessionDir, dir } = session()
-    const plain = await loadPathWorkflow({ path: write(dir, "plain.workflow.yaml", SURVEY), sessionDir, revision, authority: fullAuthority() })
-    const steps = await loadPathWorkflow({ path: write(dir, "steps.workflow.yaml", STEP_SURVEY), sessionDir, revision, authority: fullAuthority() })
-    const retired = await loadPathWorkflow({ path: write(dir, "retired.workflow.yaml", STEP_SURVEY.replace("    name: Survey\n", "    name: Survey\n    kind: check\n    toolScoping: { read: true }\n")), sessionDir, revision, authority: fullAuthority() })
-
-    if (!plain.ok || !steps.ok || !retired.ok) throw new Error("a file was refused")
-    const conversion = { file: "scratch/workflows/steps.workflow.yaml", keyPath: "(root)", message: "This file uses the retired step grammar, which Flywheel converted when it read it: steps and flow became phases. Rewrite it in the phase grammar; load the workflow-authoring skill." }
-    expect(steps.warnings).toEqual([conversion])
-    expect(retired.warnings.map(({ keyPath }) => keyPath)).toEqual(["(root)", "steps.survey.kind", "steps.survey.toolScoping"])
-    expect(canonicalWorkflowRecord(retired.workflow).phases[0]).not.toHaveProperty("kind")
-    expect([steps.definitionSha256, retired.definitionSha256]).toEqual([plain.definitionSha256, plain.definitionSha256])
-  })
-
-  // Remove after 2027-04-30 with the retired catalog-key conversion.
-  it("launches a file with retired catalog keys and warns at each key", async () => {
-    const { sessionDir, dir } = session()
-    const content = `use_when: Investigate a problem.
-confirmation_template: debug
-requires_description: false
-user-invocable: false
-disable-model-invocation: true
-${SURVEY}`
-    const launched = await loadPathWorkflow({ path: write(dir, "retired-catalog.workflow.yaml", content), sessionDir, revision, authority: fullAuthority() })
-
-    if (!launched.ok) throw new Error("the file was refused")
-    expect(launched.warnings).toEqual(["use_when", "confirmation_template", "requires_description", "user-invocable", "disable-model-invocation"].map((keyPath) => ({
-      file: "scratch/workflows/retired-catalog.workflow.yaml", keyPath,
-      message: "this key is retired and does nothing; remove it",
-    })))
-    for (const { keyPath } of launched.warnings) expect(launched.workflow).not.toHaveProperty(keyPath)
   })
 
   it("refuses a name without the workflow extension, a file outside the session directory, and a missing file", async () => {
@@ -321,7 +260,7 @@ describe("the content of a workflow file", () => {
       .replace("name: Survey routes", malformed ? "name: 12" : "name: Survey routes")
       .concat("  - phase: summarize\n")
     const file = write(dir, "survey.workflow.yaml", content)
-    const decoded = decodeWorkflowFile({ file, content, skills: revision.skills })
+    const decoded = decodeWorkflowFile({ file, content })
     if (decoded.ok) throw new Error("excess keys decoded")
     expect(decoded.recovered !== undefined).toBe(!malformed)
     if (decoded.recovered) expect(decoded.recovered.definition.phases[0]).not.toHaveProperty("retries")
@@ -341,7 +280,7 @@ describe("the content of a workflow file", () => {
       const entry = nested ? `{ repeat: { each: input.files }, phases: [${scan}] }` : malformed ? scan : `{ repeat: { each: input.files }, phase: scan, phases: [${scan}] }`
       const competing = SURVEY.replace(/phases:\n[\s\S]*$/u, `input:\n  fields:\n    files: { type: list, max: 3, unique: path, of: { type: object, fields: { path: { type: string } } } }\nphases:\n  - ${entry}\n`)
       const competingFile = write(dir, "competing.workflow.yaml", competing)
-      const competingDecoded = decodeWorkflowFile({ file: competingFile, content: competing, skills: revision.skills })
+      const competingDecoded = decodeWorkflowFile({ file: competingFile, content: competing })
       if (competingDecoded.ok) throw new Error("competing keys decoded")
       expect(competingDecoded.recovered !== undefined).toBe(!malformed)
       if (competingDecoded.recovered) {
@@ -360,44 +299,58 @@ describe("the content of a workflow file", () => {
     }
   })
 
-  it("refuses the retired bindings form, which a run cannot rebuild from its record", async () => {
+  // A file from before phases has no reader of its own: the strict decoder
+  // names its unknown keys in the order of the file (PI-AGENT-113).
+  it("refuses a key that the grammar does not know, and names the first one first", async () => {
     const { sessionDir, dir } = session()
-    const retired = readFileSync(join(import.meta.dir, "../../../../fixtures/retired-workflows/implement.yaml"), "utf8")
-    for (const content of [
-      retired,
-      "id: retained\nname: Retained\nbindings:\n  fix: { skill: debug.fix }\nsteps:\n  - step: fix",
-      "id: custom\nname: Custom\nbindings:\n  work: { skill: acme.missing }\nsteps:\n  - step: work",
-    ]) {
-      const file = write(dir, "retired.workflow.yaml", content)
-      expect((await refusal({ path: file, sessionDir })).diagnostics).toEqual([{ file: "scratch/workflows/retired.workflow.yaml", keyPath: "(root)", message: "the file uses the retired bindings form; write it in the phase grammar" }])
-    }
+    const keyPaths = async (content: string) => (await refusal({ path: write(dir, "unknown.workflow.yaml", content), sessionDir })).diagnostics?.map(({ keyPath, message }) => [keyPath, message])
+    const unknown = (keyPath: string) => [keyPath, "Expected no excess property"]
+    const noPhases = ["phases", "Missing key"]
+
+    expect(await keyPaths("id: old\nname: Old\nsteps:\n  fix: { name: Fix, instructions: Fix it. }\nflow:\n  - step: fix\n")).toEqual([unknown("steps"), unknown("flow"), noPhases])
+    expect(await keyPaths("id: old\nname: Old\nbindings:\n  fix: { skill: acme.fix }\nsteps:\n  - step: fix\n")).toEqual([unknown("bindings"), unknown("steps"), noPhases])
+    expect(await keyPaths(`use_when: Investigate a problem.\n${SURVEY.replace("    name: Survey\n", "    name: Survey\n    kind: check\n    toolScoping: { read: true }\n")}`))
+      .toEqual([unknown("use_when"), unknown("phases.0.kind"), unknown("phases.0.toolScoping")])
+    const contracts = `input: {unexpected: true}\n${SURVEY.replace("      summary: The routes found.", "      summary: The routes found.\n      toolScoping: true")}`
+    expect((await keyPaths(contracts))?.map(([path]) => path)).toEqual(["input.unexpected", "phases.0.output.toolScoping"])
   })
 
-  it("launches a file with retired keys and warns at each key path", async () => {
+  it("reports each invalid output once at its declaration, even when no agent uses it", async () => {
     const { sessionDir, dir } = session()
-    const file = write(dir, "retired-keys.workflow.yaml", `development-only: true\n${SURVEY}`)
-    const steps = write(dir, "retired-step-keys.workflow.yaml", `development-only: true\n${STEP_SURVEY
-      .replace("  survey:\n", "  survey:\n    selfReview: true\n    toolScoping: { read: true, ask_user: true }\n")}`)
-
-    const launched = await loadPathWorkflow({ path: file, sessionDir, revision, authority: fullAuthority() })
-    const stepLaunched = await loadPathWorkflow({ path: steps, sessionDir, revision, authority: fullAuthority() })
-
-    if (!launched.ok) throw new Error(Object.values(describeDefinitionRefusal("", launched)).flat().join("\n"))
-    if (!stepLaunched.ok) throw new Error(Object.values(describeDefinitionRefusal("", stepLaunched)).flat().join("\n"))
-    expect(launched.warnings).toEqual([{ file: "scratch/workflows/retired-keys.workflow.yaml", keyPath: "development-only", message: "this key is retired and does nothing; remove it" }])
-    expect(stepLaunched.warnings.map(({ keyPath }) => keyPath)).toEqual(["(root)", "development-only", "steps.survey.selfReview", "steps.survey.toolScoping"])
+    const output = { toolScoping: true }
+    const work = { phase: "work", brief: "Shared." }
+    const second = { agent: "two", brief: "Second." }
+    const paths = async (phases: readonly unknown[]) => {
+      const path = write(dir, "shared.workflow.yaml", JSON.stringify({ id: "sample", name: "Sample", phases }))
+      return (await refusal({ path, sessionDir })).diagnostics?.map(({ keyPath }) => keyPath).sort()
+    }
+    expect(await paths([{ ...work, agents: [{ agent: "one", output }, second] }]))
+      .toEqual(["phases.0.agents.0.output", "phases.0.agents.0.output.toolScoping"])
+    expect(await paths([{ ...work, output, agents: [{ agent: "one", brief: "First." }, second] }]))
+      .toEqual(["phases.0.output", "phases.0.output.toolScoping"])
+    expect(await paths([work, { phase: "more", runs: "work", output }]))
+      .toEqual(["phases.1.output", "phases.1.output.toolScoping"])
+    expect(await paths([{ ...work, output, agents: ["one", "two"] }])).toEqual(["phases.0.output.toolScoping"])
+    expect(await paths([work, { ...work, output: { unexpected: true } }]))
+      .toEqual(["phases.0", "phases.1.output.unexpected"])
+    expect(await paths([{ ...work, output }, { ...work, output: { unexpected: true } }]))
+      .toEqual(["phases.0", "phases.0.output.toolScoping", "phases.1.output.unexpected"])
+    const first = { agent: "one", brief: "First." }
+    for (const phase of [
+      { phase: "work", agents: [first, { agent: "one", brief: "Second.", output }] },
+      { ...work, agents: [first, { agent: "one", output }] },
+    ]) {
+      expect(await paths([phase])).toEqual(["phases.0.agents.0", "phases.0.agents.1.output.toolScoping"])
+    }
   })
 
   it("launches a file whose author's intent is unambiguous, normalizes it once, and warns at each repaired key", async () => {
     const { sessionDir, dir } = session()
     const file = write(dir, "repaired.workflow.yaml", AUTHORED)
-    const steps = write(dir, "repaired-steps.workflow.yaml", STEP_AUTHORED)
 
     const launched = await loadPathWorkflow({ path: file, sessionDir, revision, authority: fullAuthority() })
-    const stepLaunched = await loadPathWorkflow({ path: steps, sessionDir, revision, authority: fullAuthority() })
 
     if (!launched.ok) throw new Error(Object.values(describeDefinitionRefusal("", launched)).flat().join("\n"))
-    if (!stepLaunched.ok) throw new Error(Object.values(describeDefinitionRefusal("", stepLaunched)).flat().join("\n"))
     const repaired = launched.warnings.filter(({ message }) => message.includes("so Flywheel "))
     expect(repaired.map(({ keyPath }) => keyPath)).toEqual([
       "phases.0.output.fields.changed_files.of.description",
@@ -410,19 +363,6 @@ describe("the content of a workflow file", () => {
     expect(repaired[4]?.message).toBe("an unquoted comma split this text in a YAML flow mapping, so Flywheel rejoined it as \"What you changed, or why you changed nothing.\"; quote a text value that holds a comma")
     expect(phaseOutput(launched.workflow, 0)).toEqual({ summary: "The fix and the test.", fields: { changed_files: { type: "list", description: "A repository-relative path.", of: { type: "string" } } } })
     expect(launched.workflow.phases.slice(1).map((phase) => "reads" in phase ? phase.reads : undefined)).toEqual([["implement"], ["review"]])
-    // The step-grammar copy repairs at its own key paths, also the reads of
-    // its flow entries, and converts to the same definition.
-    const stepRepaired = stepLaunched.warnings.filter(({ message }) => message.includes("so Flywheel "))
-    expect(stepRepaired.map(({ keyPath }) => keyPath)).toEqual([
-      "steps.implement.output.fields.changed_files.of.description",
-      "steps.implement.output.fields.summary",
-      "steps.review.output.fields.findings.of.fields.description.description",
-      "steps.fix.output.fields.findings.of.fields.change.description",
-      "flow.1.reads",
-      "flow.2.reads",
-    ])
-    expect(stepRepaired[4]?.message).toBe("reads is a key of the step record in the retired step grammar, so Flywheel moved it to steps.review.reads; rewrite the file in the phase grammar")
-    expect(stepLaunched.definitionSha256).toBe(launched.definitionSha256)
     const named = await loadPathWorkflow({ path: write(dir, "named.workflow.yaml", SURVEY.replace("  - phase: fix\n", "  - phase: fix\n    agents: [left, right]\n    join: { reducer: collect }\n")), sessionDir, revision, authority: fullAuthority() })
     if (!named.ok) throw new Error(Object.values(describeDefinitionRefusal("", named)).flat().join("\n"))
     expect(named.warnings.map(({ keyPath }) => keyPath)).toContain("phases.1.join")
@@ -430,16 +370,10 @@ describe("the content of a workflow file", () => {
 
   it("refuses what it cannot read as one intent, and names the remedy and the line", async () => {
     const { sessionDir, dir } = session()
-    const chain = write(dir, "chain.workflow.yaml", STEP_AUTHORED.replace("do: review, reads: [implement]", "do: [review, fix], reads: [implement]").replace("  - step: fix\n    reads: [reviews]\n", ""))
     const colon = write(dir, "colon.workflow.yaml", AUTHORED.replace("description: The site. }", "description: The site: one line. }"))
     // A join on a phase that a stream phase follows stands in the wrong place.
     const misplacedJoin = write(dir, "misplaced-join.workflow.yaml", AUTHORED.replace("    brief: Address each finding.\n    reads: [review]\n", "    over: review\n    brief: Address each finding.\n"))
 
-    // A step-grammar file that the step grammar refused stays refused, at the
-    // root of the file, with each decode problem.
-    const chained = (await refusal({ path: chain, sessionDir })).diagnostics
-    expect(chained?.map(({ keyPath }) => keyPath)).toEqual(["(root)"])
-    expect(chained?.[0]?.message).toContain('at ["flow"][1]["reads"]')
     expect((await refusal({ path: colon, sessionDir })).diagnostics?.[0]?.message).toBe("The file is not valid YAML at line 53, column 58: missed comma between flow collection entries; quote a text value in a { } flow mapping that holds a comma or a colon")
     expect((await refusal({ path: misplacedJoin, sessionDir })).diagnostics?.map(({ keyPath, message }) => [keyPath, message])).toContainEqual(["phases.1.join", "join stands on a phase that a stream phase follows; put the join on the last phase of the stream"])
   })
@@ -451,7 +385,11 @@ describe("the content of a workflow file", () => {
       .replace("          of:\n            type: object\n            fields:\n              site: { type: string, description: Exactly", "          of:\n            type: object\n            optional: true\n            fields:\n              site: { type: string, description: Exactly")
       .replace("              site: { type: string, description: The site. }", "              commands_run: { type: string, description: The commands. }"))
 
-    expect((await refusal({ path: file, sessionDir })).diagnostics?.map(({ keyPath }) => keyPath)).toEqual(["input", "phases.1", "phases.2"])
+    expect((await refusal({ path: file, sessionDir })).diagnostics?.map(({ keyPath }) => keyPath)).toEqual([
+      "input.fields.reviewers.of.optional",
+      "phases.1.output.fields.findings.of.optional",
+      "phases.2.output.fields.findings.commands_run",
+    ])
   })
 
   it("names every refused reads id at its phase and admits an empty reads list", async () => {
@@ -526,12 +464,12 @@ describe("the authority of a workflow file", () => {
 })
 
 describe("what a refusal tells the author", () => {
-  it("reports an id problem, a phase problem, and an escalation of one file together, each at its key, and no warning", async () => {
+  it("reports an id problem, a phase problem, and an escalation of one file together, each at its key", async () => {
     const { sessionDir, dir } = session()
-    const file = write(dir, "several.workflow.yaml", `development-only: true\n${SURVEY
+    const file = write(dir, "several.workflow.yaml", SURVEY
       .replace("id: survey-routes", "id: survey.routes")
       .replace("  - phase: survey\n", "  - phase: survey\n    reads: [absent]\n    writes: [{ id: evidence, lifetime: durable, supersedes: [absent] }]\n")
-      .concat("  - phase: publish\n    brief: Publish.\n    if: absent\n")}`)
+      .concat("  - phase: publish\n    brief: Publish.\n    if: absent\n"))
 
     const refused = await refusal({ path: file, sessionDir, authority: authority(["file_read", "search", "list"]) })
 
