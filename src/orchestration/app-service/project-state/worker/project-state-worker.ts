@@ -6,7 +6,7 @@ import { DebugLog } from "../../../../infra/diagnostics/debug-log.js"
 import { Log } from "../../../../infra/diagnostics/log.js"
 import { coalesceRepeats } from "../../../../infra/diagnostics/repeat-coalescer.js"
 import { durationMs } from "../../../../infra/diagnostics/operation-log.js"
-import { asAsyncEventReadSurface, CorruptEventRowError, InFlightSwapConflictError, pageReadQuery, type AsyncEventStateReadSurface, type EventStoreReadSurface, type EventStoreWriteItem, type FactQuery, type FoldEvidenceRequest, type GuardedAppendResult, type StoredFact } from "../../../../infra/substrate/store/event-store-types.js"
+import { asAsyncEventReadSurface, CorruptEventRowError, InFlightSwapConflictError, MAX_STATE_PAGE_EXAMINED_ROWS, pageReadQuery, type AsyncEventStateReadSurface, type EventStoreReadSurface, type EventStoreWriteItem, type FactQuery, type FoldEvidenceRequest, type GuardedAppendResult, type StoredFact } from "../../../../infra/substrate/store/event-store-types.js"
 import { EventReaderService, EventStoreLive, EventStoreWriterLaneService, EventStoreWriterService, LocalEventStoreService, type LocalEventStoreRuntime } from "../../../../infra/substrate/store/event-store-effect.js"
 import { isStorageFailure } from "../../../../infra/platform/files/system-error.js"
 import { resolveProjectionFoldCacheDbFile } from "../../../../infra/platform/files/paths.js"
@@ -348,7 +348,11 @@ export function createProjectStateService(ports: ProjectStateServicePorts) {
           const upperPosition = operation.upperPosition ?? reader.currentPosition()
           const bounds = pageReadQuery(operation.query, upperPosition, operation.afterPosition ?? 0, operation.maxRows)
           // Keep an idle replay as cheap as a position capture inside this request.
-          const facts = upperPosition <= bounds.after ? [] : (await recovery.reader.readSlice(bounds.query, operation.tolerant)).facts
+          // A tool-use id filter can examine a whole history for one match, so
+          // its page ends at the facts it examined and the reader asks on.
+          const examined = upperPosition > bounds.after ? reader.examinedThrough(bounds.query, MAX_STATE_PAGE_EXAMINED_ROWS) : undefined
+          const query = examined === undefined ? bounds.query : { ...bounds.query, beforePosition: examined + 1 }
+          const facts = upperPosition <= bounds.after ? [] : (await recovery.reader.readSlice(query, operation.tolerant)).facts
           const page: (StoredFact | CorruptEventRowError)[] = []
           const contentRows: ProjectStateContentRow[] = []
           let encodedBytes = 0
@@ -366,7 +370,7 @@ export function createProjectStateService(ports: ProjectStateServicePorts) {
             encodedBytes += bytes + content.encodedBytes
             if (!content.complete) break
           }
-          const continuationPosition = facts.length > page.length ? (page.at(-1)?.position ?? bounds.after) : null
+          const continuationPosition = facts.length > page.length ? (page.at(-1)?.position ?? bounds.after) : examined ?? null
           return { kind: "facts", facts: page, contentRows, upperPosition, continuationPosition, encodedBytes, ...evidence }
         }
         case "content.stage": {

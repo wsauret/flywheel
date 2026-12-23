@@ -10,6 +10,7 @@ import { WORKFLOW_FILE_MAX_BYTES } from "../../../../../src/infra/parsing/yaml/w
 import { resolveWorkflowAgents } from "../../../../../src/workflows/definitions/agent-resolution.js"
 import { decodeWorkflowFile, loadWorkflowFile } from "../../../../../src/workflows/vm/admission/workflow-file.js"
 import { compileWorkflowControl } from "../../../../../src/workflows/vm/compile/compile.js"
+import { verifyAuthoredWorkflow } from "../../../../../src/workflows/vm/compile/verify.js"
 import type { WorkflowDefinition, WorkflowPhase } from "../../../../../src/workflows/schema/workflow-schema.js"
 import { buildDefinitionIdentity } from "../../../../../src/workflows/control-facts/definition-identity.js"
 import { temporaryDirectories } from "../../../../helpers/directories.js"
@@ -104,6 +105,23 @@ describe("the path of a workflow file", () => {
     expect(relative.file).toBe(file)
     expect(absolute.file).toBe(file)
     expect(relative.verification.result).not.toBe("invalid")
+  })
+
+  it("serves another file read before a long launch verification ends", async () => {
+    const { sessionDir, dir } = session()
+    const path = write(dir, "survey.workflow.yaml", SURVEY)
+    const settled: string[] = []
+
+    const launch = loadPathWorkflow({ path: write(dir, "described.workflow.yaml", DESCRIBED), sessionDir, revision, authority: fullAuthority() })
+      .then((launched) => { settled.push("launch"); return launched })
+    const waiting = Bun.sleep(0).then(() => readPathWorkflow({ path, sessionDir, revision }))
+      .then((read) => { settled.push("read"); return read })
+    const [launched, read] = await Promise.all([launch, waiting])
+
+    expect(read.ok).toBe(true)
+    expect(settled).toEqual(["read", "launch"])
+    if (!launched.ok) throw new Error("the file was refused")
+    expect(launched.verification).toEqual(verifyAuthoredWorkflow(launched.workflow, resolveWorkflowAgents(launched.workflow), { skills: revision.skills, personas: revision.personas }))
   })
 
   it("keeps the definition hash of a file without model keys, and records the keys outside the agent policy identity", async () => {

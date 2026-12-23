@@ -1,3 +1,4 @@
+import { advanceTogether } from "../../../../infra/substrate/projection/advance-together.js"
 import { createEventProjection, parseProjectionFact, reduceEvents } from "../../../../infra/substrate/projection/event-projection.js"
 import type { AsyncEventStateReadSurface, StoredFact } from "../../../../infra/substrate/store/event-store-types.js"
 import { heldProjection } from "../../../../infra/substrate/projection/projection-registry.js"
@@ -33,6 +34,17 @@ export async function readSubagentRuns(
   sessionId: string,
 ): Promise<SubagentRunEntry[]> {
   return subagentRunsFromProjection(await subagentRunProjection(reader, sessionId).replay())
+}
+
+/** Reads the run ledger of each named child, from one read of every child. A
+ *  ledger that cannot be read rejects only its own child's outcome. */
+export async function readSubagentRunsOfEach(
+  reader: AsyncEventStateReadSurface,
+  sessionIds: readonly string[],
+): Promise<ReadonlyMap<string, PromiseSettledResult<SubagentRunEntry[]>>> {
+  const outcomes = await advanceTogether(reader, sessionIds.map((sessionId) => ({ aggregateId: `session:${sessionId}`, projection: subagentRunProjection(reader, sessionId) })), SUBAGENT_RUN_FACT_TYPES)
+  // SAFETY: one outcome answers each session, in order.
+  return new Map(outcomes.map((outcome, index) => [sessionIds[index]!, outcome.status === "rejected" ? outcome : { status: "fulfilled", value: subagentRunsFromProjection(outcome.value) }]))
 }
 
 function subagentRunProjection(reader: AsyncEventStateReadSurface, sessionId: string) {
