@@ -1,0 +1,50 @@
+scripts/antigravity-engine-release.ts
+  h_4b47e9e4a8b456 203-204
+scripts/readiness.ts
+  h_4b47e9e4a8b456 146,149-150
+scripts/release.ts
+  h_4b47e9e4a8b456 193
+src/infra/providers/auth/auth-profile-normalization.ts
+  h_4b47e9e4a8b456 33
+src/infra/providers/auth/provider-models/provider-model-catalog-store.ts
+  h_4b47e9e4a8b456 1-2,223-224,231
+src/infra/substrate/file-mutations/file-edit/edit-input.ts
+  h_4b47e9e4a8b456 14-16
+src/orchestration/agent-runtime/loop/provider-request-audit-reconstruction.ts
+  h_4b47e9e4a8b456 116
+src/orchestration/agent-runtime/tools/edit/edit.ts
+  h_4b47e9e4a8b456 1,39
+src/orchestration/agent-runtime/tools/edit/streaming-edit-validator.ts
+  h_4b47e9e4a8b456 44,125,131,143
+src/orchestration/modules/experiments/operation-owner.ts
+  h_4b47e9e4a8b456 67-68,72
+tests/unit/infra/providers/auth/provider-models/provider-model-catalog-store.test.ts
+  h_4b47e9e4a8b456 6,142
+tests/unit/orchestration/agent-runtime/tools/dispatch/tool-name-repair.test.ts
+  h_4b47e9e4a8b456 136
+tests/unit/orchestration/agent-runtime/tools/edit/streaming-edit-validator.test.ts
+  h_4b47e9e4a8b456 31,41,140
+tests/unit/orchestration/modules/experiments/chat-runtime-persistence.test.ts
+  h_4b47e9e4a8b456 157,160,211,213,280
+tests/unit/orchestration/modules/subagents/subagent-prompt-inspectability.test.ts
+  h_4b47e9e4a8b456 169
+tests/unit/scripts/antigravity-engine-release.test.ts
+  h_4b47e9e4a8b456 172
+tests/unit/scripts/readiness.test.ts
+  h_4b47e9e4a8b456 49,71,344-345
+webview/src/app/app-readiness.test.ts
+  h_4b47e9e4a8b456 613
+webview/src/app/screens/screen-stack.test.ts
+  h_4b47e9e4a8b456 14-16,466-467,469,480
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "5bfb3fa04e48e87c1e6fd5bed301650733aa4d2c",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
