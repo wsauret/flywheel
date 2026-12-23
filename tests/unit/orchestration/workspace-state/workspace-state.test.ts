@@ -23,8 +23,7 @@ import { startupPhase, type StartupReached } from "../../../../src/protocol/runt
 
 const tmpRoot = path.join(os.tmpdir(), `flywheel-workspace-state-${process.pid}-${Date.now()}`)
 
-/** One legacy overlay step definition, of the shape the one-time step catalog
- *  migration rewrites into a skill package and retires. */
+/** A user-authored step file from before skill packages. */
 const LEGACY_STEP = [
   "---",
   "name: Create Plan",
@@ -163,14 +162,28 @@ describe("prepareWorkspaceState", () => {
     expect(stateEntries(baseDir)).toEqual(["flywheel.sqlite"])
   })
 
-  it("refuses an invalid generation before it migrates the legacy overlay definitions beside it", () => {
+  it("opens a workspace without changing user or project step files", () => {
+    const projectRoot = makeWorkspace().projectRoot
+    const accountHome = path.join(tmpRoot, "home")
+    const userDataRoot = flywheelDir(accountHome)
+    const roots = [userDataRoot, flywheelDir(projectRoot)]
+    for (const root of roots) writeUnder(path.join(root, "steps", "flywheel"), "plan-create.md", LEGACY_STEP)
+
+    const directories = { projectRoot, accountHome, userDataRoot }
+    prepareWorkspaceState(directories).generation.release()
+
+    for (const root of roots) {
+      expect(fs.readFileSync(path.join(root, "steps", "flywheel", "plan-create.md"), "utf8")).toBe(LEGACY_STEP)
+      expect(fs.existsSync(path.join(root, "skills"))).toBe(false)
+    }
+  })
+
+  it("refuses a generation that a newer release wrote", () => {
     const directories = makeWorkspace()
     const baseDir = directories.projectRoot
     const dbFile = resolveEventStoreDbFile(baseDir)
     fs.mkdirSync(path.dirname(dbFile), { recursive: true })
     stampEpoch(dbFile, WORKSPACE_STATE_EPOCH + 5)
-    const legacyStep = path.join(flywheelDir(baseDir), "steps", "flywheel", "plan-create.md")
-    writeUnder(path.dirname(legacyStep), path.basename(legacyStep), LEGACY_STEP)
 
     // Only a later release stamps a higher epoch, so the refusal names that
     // cause for the person instead of the lane reset, which cannot open it.
@@ -178,11 +191,7 @@ describe("prepareWorkspaceState", () => {
     expect(refused).toMatchObject({ message: `workspace state cannot be prepared: a newer release wrote workspace state epoch ${WORKSPACE_STATE_EPOCH + 5}; this release reads epoch ${WORKSPACE_STATE_EPOCH}` })
     expect(startRefusalOf(refused)).toEqual({ kind: "state-from-newer-release", stateEpoch: WORKSPACE_STATE_EPOCH + 5, readableEpoch: WORKSPACE_STATE_EPOCH })
 
-    // The overlay is this project's own definitions: a start that cannot
-    // classify the generation they belong to rewrites none of them.
-    expect(fs.readFileSync(legacyStep, "utf8")).toBe(LEGACY_STEP)
-    expect(fs.existsSync(path.join(flywheelDir(baseDir), "skills"))).toBe(false)
-    expect(stateEntries(baseDir)).toEqual(["flywheel.sqlite", "steps"])
+    expect(stateEntries(baseDir)).toEqual(["flywheel.sqlite"])
   })
 
   it("creates private workspace storage in incremental auto-vacuum mode", () => {
@@ -239,8 +248,9 @@ describe("prepareWorkspaceState", () => {
     }
 
     const first = open()
-    expect(first.length).toBeGreaterThan(1)
+    expect(first.length).toBeGreaterThan(0)
     expectMemoryWriteUpgradedOnce(dbFile)
+    expect(first[0]!.label).toBe(`Upgrading stored facts, pass 1 of ${first.length}: chats in a retired format`)
     const progress = startupPhase({ step: "stored-facts" }).progress
     for (const [index, phase] of first.entries()) {
       expect(phase.label).toStartWith(`Upgrading stored facts, pass ${index + 1} of ${first.length}: `)
@@ -275,7 +285,7 @@ describe("prepareWorkspaceState", () => {
     // its id to examine rows below its old watermark, runs that pass again.
     const settle = new Database(dbFile)
     try {
-      settle.query("update event set payload = replace(payload, 'retired self-review policy, refused rows', 'retired self-review policy') where type = 'workspace.facts.settled'").run()
+      settle.query("update event set payload = json_set(payload, '$.passes[0]', 'earlier label') where type = 'workspace.facts.settled'").run()
     } finally {
       settle.close()
     }

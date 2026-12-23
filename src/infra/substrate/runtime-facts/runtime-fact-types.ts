@@ -1,11 +1,10 @@
-import { Schema, SchemaTransformation } from "effect";
+import { Schema } from "effect";
 import { MutationDiffSchema } from "../file-mutations/mutation-diff.js";
 import { ModelUsagePayloadV3, ModelUsagePayloadV4, ModelUsagePayloadV5, ModelUsagePayloadV6 } from "./usage-measured-payloads.js";
 import { evidenceResultPayload, evidenceOutputPayload, nestedContentWithinCap } from "./runtime-mutation-evidence.js";
 import { NotAppliedFilesSchema } from "../file-mutations/not-applied-files.js";
 import { ToolContentReferenceSchema, type ToolContentReference } from "./tool-content.js";
 import { TOOL_OUTCOME_VALUES } from "./tool-outcome.js";
-import { WorkflowLaunchAgentModelsSchema } from "../../definitions/workflow/workflow-types.js";
 
 const UnknownRecordSchema = Schema.Record(Schema.String, Schema.Unknown);
 const NonNegativeInt = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
@@ -91,48 +90,11 @@ const ToolInputCompletedV2 = defineRuntimeFact({
   }),
 });
 
-const RuntimeWorkflowLaunchInputFields = {
-  workflowDefinitionId: Schema.NonEmptyString,
-  summary: Schema.optionalKey(Schema.NonEmptyString),
-  description: Schema.NonEmptyString,
-  launchCwd: Schema.optionalKey(Schema.NonEmptyString),
-};
-
-const RuntimeWorkflowLaunchInputSchema = Schema.Struct({
-  ...RuntimeWorkflowLaunchInputFields,
-  // Invocations recorded before 2026-10-14 omit agents; they decode unchanged. Remove this note after 2027-04-14.
-  agents: Schema.optionalKey(WorkflowLaunchAgentModelsSchema),
-});
-
-/** A launch input of version 2, which named the fixed model choices
- *  `steps`. It decodes to the current input. Remove after 2027-04-30. */
-const RuntimeWorkflowLaunchInputV2Schema = Schema.Struct({
-  ...RuntimeWorkflowLaunchInputFields,
-  steps: Schema.optionalKey(WorkflowLaunchAgentModelsSchema),
-}).pipe(Schema.decodeTo(RuntimeWorkflowLaunchInputSchema, SchemaTransformation.transform({
-  decode: ({ steps, ...input }): typeof RuntimeWorkflowLaunchInputSchema.Type => steps === undefined ? input : { ...input, agents: steps },
-  encode: ({ agents, ...input }) => agents === undefined ? input : { ...input, steps: agents },
-})));
-
 const RuntimeWorkflowInvocationFields = {
   toolUseId: Schema.NonEmptyString,
   parentConversationId: Schema.NonEmptyString,
   parentEntryId: Schema.NonEmptyString,
 };
-
-function launchInvocationSchema<Input extends Schema.Top>(input: Input) {
-  return Schema.Struct({
-    ...RuntimeWorkflowInvocationFields,
-    initiator: Schema.Literals(["person", "headless"]),
-    operation: Schema.Struct({
-      kind: Schema.Literal("launch"),
-      input,
-    }),
-  });
-}
-
-const RuntimeWorkflowLaunchInvocationSchema = launchInvocationSchema(RuntimeWorkflowLaunchInputSchema);
-const RuntimeWorkflowLaunchInvocationV2Schema = launchInvocationSchema(RuntimeWorkflowLaunchInputV2Schema);
 
 const RuntimeWorkflowAdoptionInvocationSchema = Schema.Struct({
   ...RuntimeWorkflowInvocationFields,
@@ -145,58 +107,33 @@ const RuntimeWorkflowAdoptionInvocationSchema = Schema.Struct({
   }),
 });
 
-/** A non-model workflow call recorded in the parent's ordinary tool timeline.
- *  The union prevents a migration reference from claiming launch input, and a
- *  direct launch from claiming historical adoption. An adoption is stored
- *  history that the conversion in v0.1.0 to v0.1.7 wrote. It holds the words
- *  its card shows, the workflow's definition and goal, as a launch holds its
- *  input, so every reader of the call input treats both alike. */
-export const RuntimeWorkflowInvocationPayloadSchema = Schema.Union([
-  RuntimeWorkflowLaunchInvocationSchema,
-  RuntimeWorkflowAdoptionInvocationSchema,
-]);
-
-/** Historical shape. Its launch is the current launch, and its adoption
- *  records only the workflow id, so that card shows the tool name. Only
- *  unreleased builds after v0.0.12 wrote it. No conversion can add the
- *  words, because they live in the workflow's own metadata and an upgrade
- *  reads one payload. So the version stays readable as it is, and readers
- *  lower an adoption without words to an input that names only the
- *  workflow. Remove this registration after 2027-04-03. */
+/** The first adoption records only the workflow id, so its card shows the tool name. */
 const ToolRuntimeInvocationRecordedV1 = defineRuntimeFact({
   type: "tool.runtime_invocation.recorded",
   version: 1,
   actor: "flywheel",
-  payload: Schema.Union([
-    RuntimeWorkflowLaunchInvocationV2Schema,
-    Schema.Struct({
-      ...RuntimeWorkflowInvocationFields,
-      initiator: Schema.Literal("migration"),
-      operation: Schema.Struct({
-        kind: Schema.Literal("adoption"),
-        workflowSessionId: Schema.NonEmptyString,
-      }),
+  payload: Schema.Struct({
+    ...RuntimeWorkflowInvocationFields,
+    initiator: Schema.Literal("migration"),
+    operation: Schema.Struct({
+      kind: Schema.Literal("adoption"),
+      workflowSessionId: Schema.NonEmptyString,
     }),
-  ]),
+  }),
 });
 
-/** Version 2 named the fixed model choices of a launch `steps`; its codec
- *  reads them as `agents`. Remove this registration after 2027-04-30. */
 const ToolRuntimeInvocationRecordedV2 = defineRuntimeFact({
   type: "tool.runtime_invocation.recorded",
   version: 2,
   actor: "flywheel",
-  payload: Schema.Union([
-    RuntimeWorkflowLaunchInvocationV2Schema,
-    RuntimeWorkflowAdoptionInvocationSchema,
-  ]),
+  payload: RuntimeWorkflowAdoptionInvocationSchema,
 });
 
 const ToolRuntimeInvocationRecordedV3 = defineRuntimeFact({
   type: "tool.runtime_invocation.recorded",
   version: 3,
   actor: "flywheel",
-  payload: RuntimeWorkflowInvocationPayloadSchema,
+  payload: RuntimeWorkflowAdoptionInvocationSchema,
 });
 
 const ToolResultRecorded = defineRuntimeFact({
@@ -605,9 +542,6 @@ export type SessionRuntimeFact = SessionRuntimeFactDefinition extends infer D
       }
     : never
   : never;
-
-/** The runtime invocation a writer records now. */
-export type RuntimeWorkflowInvocationPayload = typeof RuntimeWorkflowInvocationPayloadSchema.Type;
 
 /** A runtime invocation of any recorded version, as readers replay it. */
 export type RecordedRuntimeInvocation = Extract<SessionRuntimeFact, { type: "tool.runtime_invocation.recorded" }>["payload"];

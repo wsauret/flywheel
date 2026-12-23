@@ -1,8 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test"
+import { subcommandDispatch } from "../../../src/cli/subcommands.js"
+import { createPersistentProcessManager } from "../../../src/infra/supervision/persistent/persistent-process-manager.js"
+import { refusingLauncher } from "../../helpers/launcher-fake.js"
 import { runWorkflowVerify } from "../../../src/orchestration/modules/workflows/cli/verify.js"
-import { fileTemporaryDirectory, testDirectories } from "../../helpers/directories.js"
+import { fileTemporaryDirectory, temporaryDirectories, testDirectories } from "../../helpers/directories.js"
 import { Database } from "bun:sqlite"
-import { prepareWorkspaceState } from "../../../src/orchestration/workspace-state/workspace-state.js"
 import * as fs from "node:fs"
 import * as os from "node:os"
 import * as path from "node:path"
@@ -16,18 +18,8 @@ import { startNext, wideControl } from "../workflows/vm/_tree-fixtures.js"
 import { verifyRecoveredWorkflow } from "../../../src/workflows/vm/compile/verify.js"
 import { buildWorkflowControlCommittedFact } from "../../../src/workflows/control-facts/family.js"
 
-/** One prepared project whose installed definitions every file verification reads. */
 const filesRoot = fileTemporaryDirectory("flywheel-workflow-verify-files-")
-let filesRootPrepared = false
-
-function project(): ReturnType<typeof testDirectories> {
-  const directories = testDirectories(filesRoot)
-  if (!filesRootPrepared) {
-    prepareWorkspaceState(directories).generation.release()
-    filesRootPrepared = true
-  }
-  return directories
-}
+const temporary = temporaryDirectories()
 
 /** Writes `content` at `relative` in the project and answers its path. */
 function draft(relative: string, content: string): string {
@@ -39,15 +31,21 @@ function draft(relative: string, content: string): string {
 
 /** Runs `flywheel workflow verify <file>` and answers its exit code, its
  *  standard output, and each line it wrote to standard error. */
-async function verifyFile(file: string): Promise<{ readonly code: number; readonly out: string; readonly errors: readonly string[] }> {
+async function verifyFile(file: string, projectRoot = filesRoot): Promise<{ readonly code: number; readonly out: string; readonly errors: readonly string[] }> {
   const out: string[] = []
   const errors: string[] = []
   const log = spyOn(console, "log").mockImplementation((...args: unknown[]) => { out.push(args.map(String).join(" ")) })
   const error = spyOn(console, "error").mockImplementation((...args: unknown[]) => { errors.push(args.map(String).join(" ")) })
+  const previousExitCode = process.exitCode ?? 0
   try {
-    const code = await runWorkflowVerify([file], project())
-    return { code, out: out.join("\n"), errors }
+    const dispatch = await subcommandDispatch("workflow") ?? expect.unreachable("workflow command not registered")
+    const noLaunch = (): Promise<never> => Promise.reject(new Error("verification cannot start a process"))
+    await dispatch(["verify", file], testDirectories(projectRoot), {
+      scope: refusingLauncher, guardian: { openGeneration: noLaunch, pid: noLaunch }, startGuardian: noLaunch,
+    }, { persistentProcessManager: createPersistentProcessManager({ launch: noLaunch }), allowPersistentProcesses: false })
+    return { code: Number(process.exitCode), out: out.join("\n"), errors }
   } finally {
+    process.exitCode = previousExitCode
     log.mockRestore()
     error.mockRestore()
   }
@@ -96,6 +94,25 @@ describe("workflow verification report rendering", () => {
 })
 
 describe("workflow verification input resolution", () => {
+  it("checks a draft without creating project state or requiring a readable store", async () => {
+    const projectRoot = temporary("flywheel-workflow-verify-")
+    const file = path.join(projectRoot, "draft.yaml")
+    fs.writeFileSync(file, "id: keyed\nname: Keyed\nphases:\n  - phase: work\n    name: Work\n    brief: Do the work.\n")
+    const verified = await verifyFile(file, projectRoot)
+    expect(verified.code).toBe(0)
+    expect(fs.readdirSync(projectRoot)).toEqual(["draft.yaml"])
+
+    const dbFile = resolveEventStoreDbFile(projectRoot)
+    fs.mkdirSync(path.dirname(dbFile))
+    const db = new Database(dbFile, { create: true })
+    try {
+      db.exec(`PRAGMA user_version = ${WORKSPACE_STATE_EPOCH + 1}`)
+    } finally {
+      db.close()
+    }
+    expect(await verifyFile(file, projectRoot)).toEqual(verified)
+  })
+
   it("refuses a definition with an unknown skill with one definition error", async () => {
     const file = draft("drafts/unknown.yaml", "id: unknown\nname: Unknown\nphases:\n  - phase: work\n    name: Work\n    brief: Do the work.\n    dependencies: [no.such-skill]\n")
     const verified = await verifyFile(file)
@@ -189,25 +206,6 @@ describe("workflow verification CLI errors", () => {
       fs.rmSync(projectRoot, { recursive: true, force: true })
     }
   })
-
-  it("refuses invalid workspace state before migrating legacy definitions", async () => {
-    const projectRoot = fs.mkdtempSync(path.join(os.tmpdir(), "flywheel-workflow-verify-"))
-    const dbFile = resolveEventStoreDbFile(projectRoot)
-    const legacyStep = path.join(projectRoot, ".flywheel", "steps", "flywheel", "plan-create.md")
-    fs.mkdirSync(path.dirname(legacyStep), { recursive: true })
-    fs.writeFileSync(legacyStep, "---\nname: Create Plan\ndescription: Legacy.\n---\nBody.")
-    const db = new Database(dbFile, { create: true })
-    db.exec(`PRAGMA user_version = ${WORKSPACE_STATE_EPOCH + 1}`)
-    db.close()
-
-    try {
-      expect(await runWorkflowVerify(["not-a-workflow"], testDirectories(projectRoot))).toBe(2)
-      expect(fs.readFileSync(legacyStep, "utf8")).toContain("name: Create Plan")
-      expect(fs.existsSync(path.join(projectRoot, ".flywheel", "skills"))).toBe(false)
-    } finally {
-      fs.rmSync(projectRoot, { recursive: true, force: true })
-    }
-  })
 })
 
 /** Verification is read-only inspection: it admits no optional capability and
@@ -216,7 +214,6 @@ describe("workflow verification and optional capabilities", () => {
   it("reconciles no global skill store while Learning is off", async () => {
     const projectRoot = fs.mkdtempSync(path.join(os.tmpdir(), "flywheel-workflow-verify-"))
     const accountHome = fs.mkdtempSync(path.join(os.tmpdir(), "flywheel-workflow-verify-account-"))
-    prepareWorkspaceState({ projectRoot, accountHome, userDataRoot: path.join(accountHome, ".flywheel") }).generation.release()
     fs.cpSync(path.join(import.meta.dir, "../../fixtures/workflow-project"), path.join(projectRoot, ".flywheel"), { recursive: true })
     const userDataRoot = path.join(accountHome, ".flywheel")
     fs.mkdirSync(userDataRoot, { recursive: true })

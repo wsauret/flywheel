@@ -325,6 +325,32 @@ const FACT_FAMILY_GROUPS: readonly FactFamilyGroup[] = [
   } },
 ]
 
+/** The retired versions of each fact family. When a project opens, a chat
+ *  that holds a row in one of them is deleted with its subagents and
+ *  workflows, before any reader runs (ARCH-SUBSTRATE-052), so no reader has to
+ *  know the version. A change that removes the reader of a version adds the
+ *  version here in the same unit. The list only grows: a store of any age can
+ *  still open. */
+const RETIRED_FACT_VERSIONS = {
+  // Every chat that a release before v0.1.0 (2026-10-20) created.
+  "session.created": [1, 2, 3, 4, 5],
+  // Every chat with a model request that a release before v0.1.2 (2026-10-31) made.
+  "model.usage.measured": [1, 2, 3, 4, 5],
+} satisfies { readonly [type: string]: readonly number[] }
+
+export function retiredFactVersions(): ReadonlyArray<readonly [string, readonly number[]]> {
+  return Object.entries(RETIRED_FACT_VERSIONS)
+}
+
+const RETIRED_FACT_VERSION_KEYS: ReadonlySet<string> = new Set(retiredFactVersions().flatMap(([type, versions]) => versions.map((version) => `${type}@${version}`)))
+
+/** Whether a row that does not read is one that the deletion of old chats
+ *  accounts for. Such a row is not damage, so a reader that passes over it
+ *  reports nothing. */
+export function isRetiredFactVersion(type: string, version: number): boolean {
+  return RETIRED_FACT_VERSION_KEYS.has(`${type}@${version}`)
+}
+
 interface FactFamily {
   readonly owner: FactOwner
   readonly retention: FactRetention

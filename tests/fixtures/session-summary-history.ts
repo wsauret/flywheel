@@ -1,5 +1,6 @@
 import { Database } from "bun:sqlite"
-import { join } from "node:path"
+import { tmpdir } from "node:os"
+import { join, resolve } from "node:path"
 
 import type { StoredFact } from "../../src/infra/substrate/store/event-store-types.js"
 import { configureSqliteEventStore } from "../../src/infra/substrate/store/sqlite-event-store-core.js"
@@ -88,7 +89,7 @@ export function createSessionSummaryHistoryFixture(projectRoot: string): Session
         )
         relevantFacts++
         sessions.add(fact.sessionId)
-        const semanticId = fact.version === 5 ? fact.payload.attemptId : fact.payload.usageEntryId
+        const semanticId = fact.payload.attemptId
         if (fact.type === "model.usage.measured" && typeof semanticId === "string") semanticUsageIds.add(semanticId)
       }
       let position = relevantFacts + 1
@@ -242,6 +243,12 @@ export function usageV5Fact(position: number, sessionId: string, sequence: numbe
   })
 }
 
+/** One settled request as the current release records it. */
+export function usageV6Fact(position: number, sessionId: string, sequence: number, cost = 3): StoredFact {
+  const fact = usageV5Fact(position, sessionId, sequence, cost)
+  return { ...fact, version: 6, payload: { ...fact.payload, coverage: "complete" } }
+}
+
 export function usageCumulativeFact(position: number, sessionId: string, cost: number): StoredFact {
   return sessionSummaryFact(position, sessionId, "model.usage.measured", 3, {
     totalCostUsd: cost,
@@ -255,29 +262,42 @@ export function usageCumulativeFact(position: number, sessionId: string, cost: n
   })
 }
 
+const FIXTURE_TIME = "2026-01-01T00:00:00.000Z"
+
+function fixtureParentIndex(index: number): number {
+  return Math.floor((index - 1) / 2)
+}
+
+/** The creation of fixture session `index` in the version that the current release writes. */
+function currentCreatedFact(position: number, index: number): StoredFact {
+  const sessionId = `session-${index}`
+  const kind = fixtureSessionKind(index)
+  return sessionSummaryFact(position, sessionId, "session.created", 6, {
+    kind, command: kind, conversationId: `conversation-${sessionId}`, label: sessionId, lastUpdated: FIXTURE_TIME, lifecycleState: "inactive",
+    ...(index === 0 ? {} : { launchedFrom: fixtureLaunch(index) }),
+    executionCwd: resolve(tmpdir()),
+  })
+}
+
+function fixtureLaunch(index: number) {
+  const parentSessionId = `session-${fixtureParentIndex(index)}`
+  return { parentSessionId, conversationId: `conversation-${parentSessionId}`, toolUseId: `tool-session-${index}` }
+}
+
 function* generateLargeSessionSummaryHistory(): Generator<StoredFact> {
   let position = 1
-  yield createdFact(position++, "session-0", "chat")
+  yield currentCreatedFact(position++, 0)
   for (let index = 1; index < LARGE_SESSION_SUMMARY_HISTORY.sessions; index++) {
     const sessionId = `session-${index}`
-    const kind = fixtureSessionKind(index)
-    const parentId = `session-${Math.floor((index - 1) / 2)}`
-    const semanticIndex = index - 1
-    yield linkedFact(position++, parentId, sessionId)
-    yield semanticIndex % 2 === 0
-      ? usageV4Fact(position++, sessionId, `usage-${semanticIndex}`, 1)
-      : usageV5Fact(position++, sessionId, semanticIndex, 1)
-    yield createdFact(position++, sessionId, kind, parentId)
+    yield linkedFact(position++, `session-${fixtureParentIndex(index)}`, sessionId)
+    yield usageV6Fact(position++, sessionId, index - 1, 1)
+    yield currentCreatedFact(position++, index)
   }
   for (let index = LARGE_SESSION_SUMMARY_HISTORY.sessions - 1; index < LARGE_SESSION_SUMMARY_HISTORY.semanticUsageIds; index++) {
-    yield index % 2 === 0
-      ? usageV4Fact(position++, `session-${index % LARGE_SESSION_SUMMARY_HISTORY.sessions}`, `usage-${index}`, 1)
-      : usageV5Fact(position++, `session-${index % LARGE_SESSION_SUMMARY_HISTORY.sessions}`, index, 1)
+    yield usageV6Fact(position++, `session-${index % LARGE_SESSION_SUMMARY_HISTORY.sessions}`, index, 1)
   }
   for (let index = 0; index < LARGE_SESSION_SUMMARY_HISTORY.semanticUsageIds; index++) {
-    yield index % 2 === 0
-      ? usageV4Fact(position++, `session-${index % LARGE_SESSION_SUMMARY_HISTORY.sessions}`, `usage-${index}`, 1)
-      : usageV5Fact(position++, `session-${index % LARGE_SESSION_SUMMARY_HISTORY.sessions}`, index, 1)
+    yield usageV6Fact(position++, `session-${index % LARGE_SESSION_SUMMARY_HISTORY.sessions}`, index, 1)
   }
   while (position <= LARGE_SESSION_SUMMARY_HISTORY.relevantFacts - 2) {
     const sessionId = `session-${position % LARGE_SESSION_SUMMARY_HISTORY.sessions}`
@@ -285,7 +305,7 @@ function* generateLargeSessionSummaryHistory(): Generator<StoredFact> {
     position++
   }
   yield linkedFact(position++, "session-0", "session-1")
-  yield createdFact(position, `session-${LARGE_SESSION_SUMMARY_HISTORY.sessions - 1}`, "subagent", "session-315")
+  yield currentCreatedFact(position, LARGE_SESSION_SUMMARY_HISTORY.sessions - 1)
 }
 
 function summaryFillerFact(position: number, sessionId: string): StoredFact {

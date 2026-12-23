@@ -12,13 +12,6 @@ export type AnsweredAskUserResult =
   | { readonly content: string; readonly outcome: "ok" }
   | { readonly content: string; readonly outcome: "cancelled" };
 
-/** The result of a launch approval that an earlier build asked for a workflow
- *  named by id. No answer grants a launch: the named workflow is retired.
- *  Remove after 2027-04-30. */
-export function retiredWorkflowLaunchText(definitionId: string): string {
-  return `The ${definitionId} workflow is retired. Flywheel no longer launches it.`;
-}
-
 /** Build the model-visible result from the durable answer authority. Only the
  *  decision's one exact approving choice returns a usable confirmation id. */
 export function answeredAskUserResult(
@@ -29,9 +22,6 @@ export function answeredAskUserResult(
 ): AnsweredAskUserResult {
   const content = formatAskUserAnswers(request, answers);
   if (!decision) return { content, outcome: "ok" };
-  if (decision.kind === "workflow_launch" && decision.source.kind === "registered") {
-    return { content: `${content}\n\n${retiredWorkflowLaunchText(decision.source.definitionId)}`, outcome: "cancelled" };
-  }
   const answer = answers[decision.question];
   const approved = answer?.kind === "choice"
     && answer.selections.length === 1

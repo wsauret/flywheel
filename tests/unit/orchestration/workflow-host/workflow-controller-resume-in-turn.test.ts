@@ -6,7 +6,6 @@ import { workflowRunner } from "../app-service/_frontend-projection-fixtures.js"
 import { createSqliteEventStore } from "../../../../src/infra/substrate/store/sqlite-event-store"
 import { resolveEventStoreDbFile } from "../../../../src/infra/platform/files/paths"
 import { asAsyncEventReadSurface } from "../../../../src/infra/substrate/store/event-store-types"
-import { loadQueueSnapshotFromReader } from "../../../../src/workflows/vm/recovery/workflow-view"
 import { createWorkflowController } from "../../../../src/orchestration/workflow-host/lifecycle/controller"
 import { createSessionManager } from "../../../../src/orchestration/session/manager"
 import { prepareWorkflowLaunch } from "../../../../src/orchestration/workflow-host/lifecycle/publish"
@@ -114,9 +113,7 @@ describe("WorkflowController resume while the parent's turn runs", () => {
         nextStart = undefined
         held?.reached()
         await held?.gate
-        const queue = await loadQueueSnapshotFromReader(reader, options.sessionId)
-        if (!queue) throw new Error("Missing published queue")
-        await options.onPrepared?.(queue)
+        await options.onPrepared?.()
         const aborted = Promise.withResolvers<void>()
         const run = (async () => {
           const acknowledgement = await options.onCoreCompleted?.(options.sessionId, result)

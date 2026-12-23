@@ -111,8 +111,7 @@ export async function completionCandidate(
   if (!toolUseId || launch.parentSessionId !== input.parentSessionId) return null
   const tool = prefetchedTool ?? (await readParentTools(context, [toolUseId])).get(toolUseId)
   if (!tool) return null
-  const adoption = tool.runtimeOrigin?.operation.kind === "adoption"
-    && tool.runtimeOrigin.operation.workflowSessionId === childSessionId
+  const adoption = tool.runtimeOrigin?.operation.workflowSessionId === childSessionId
     && tool.runtimeOrigin.parentConversationId === parent.conversationId
   if (!adoption && (launch.workflowDefinitionId !== child.workflowDefinitionId || launch.description === undefined
     || !eligibleTool(tool, child.workflowDefinitionId, launch.description))) return null

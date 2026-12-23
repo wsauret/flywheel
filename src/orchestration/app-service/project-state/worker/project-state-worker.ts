@@ -43,7 +43,6 @@ import {
 } from "../project-state-protocol.js"
 import { sessionsWrittenBy, type ProjectStateControlOperation, type ProjectStateOperation } from "../project-state-operation.js"
 import type { WorkerSelf } from "../../../../infra/process/workers/bun-worker-rpc.js"
-import { retainedOperationKinds } from "../../../session/control/module-session-operations.js"
 import { CAPACITY_WAIT_IN_FLIGHT_KIND } from "../../../session/control/capacity-wait-cell.js"
 import { projectStateFactReferences, readProjectStateContent } from "./project-state-content.js"
 import { createMutationEvidenceRecovery } from "../../../session/history/mutation-evidence-recovery.js"
@@ -222,13 +221,12 @@ export function createProjectStateService(ports: ProjectStateServicePorts) {
     first: (_, { error }) => log.error("commit notification failed", { error }),
     repeated: (_, repeats) => log.error("commit notification failed repeatedly", { count: repeats.count, windowMs: repeats.windowMs }),
   })
-  const admissionKinds = new Set([CAPACITY_WAIT_IN_FLIGHT_KIND, ...retainedOperationKinds()])
   async function appendAndPublishAdmission(item: EventStoreWriteItem): Promise<ProjectStateSettlement> {
     const result = await ports.appendWriteItem(item)
     if (result.kind === "stored") {
       const ids = new Set<string>()
       const affectsAdmission = (writes: EventStoreWriteItem["inFlight"]) =>
-        writes?.some((write) => write.op === "clear_session" || admissionKinds.has(write.kind))
+        writes?.some((write) => write.op === "clear_session" || write.kind === CAPACITY_WAIT_IN_FLIGHT_KIND)
       if (affectsAdmission(item.inFlight)) ids.add(item.sessionId)
       for (const event of item.events) if (affectsAdmission(event.inFlight)) ids.add(event.sessionId)
       if (ids.size) ports.notifySessionChange({ kind: "changed", sessionIds: [...ids] })

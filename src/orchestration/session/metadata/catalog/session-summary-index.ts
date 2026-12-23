@@ -1,4 +1,6 @@
 import { Database } from "bun:sqlite"
+import { createSettledDeletions } from "./stored-ownership.js"
+import { storedDeletionFacts } from "../session-metadata-projection.js"
 import { workflowRunOwner } from "../../../module-contract/module-catalog.js"
 import { mkdirSync } from "node:fs"
 import { basename, dirname, resolve } from "node:path"
@@ -86,6 +88,10 @@ const SESSION_SUMMARY_FACT_TYPES = [
 ] as const
 
 export function sessionSummaryFactTypes(): readonly string[] {
+  return [...summaryInputs(), ...storedDeletionFacts().types]
+}
+
+function summaryInputs(): readonly string[] {
   return [...SESSION_SUMMARY_FACT_TYPES, ...workflowRunOwner().accounting.factTypes]
 }
 
@@ -261,9 +267,11 @@ function createSessionSummaryIndex(dbFile: string, source: AsyncEventReadSurface
     }
   }
 
+  const deletionTypes = storedDeletionFacts().types
+  const settledDeletions = createSettledDeletions(source, deletionTypes)
   const retirements = createRetiredRepresentations(source)
 
-  async function sourceHeads(): Promise<{ source: number; relevant: number }> {
+  async function sourceHeads(): Promise<{ source: number; relevant: number; deletion: number }> {
     const end = initial ? timeline.begin("sourceHeads") : undefined
     try {
       const latestPosition = source.latestPosition
@@ -279,7 +287,8 @@ function createSessionSummaryIndex(dbFile: string, source: AsyncEventReadSurface
         ...sessionSummaryFactTypes().map((type) => latestPosition.call(source, type)),
       ])
       end?.("ready", { heads: heads.length + 1 })
-      return { source: sourcePosition, relevant: Math.max(0, ...heads) }
+      const deletion = Math.max(0, ...heads.slice(-deletionTypes.length))
+      return { source: sourcePosition, relevant: Math.max(0, ...heads), deletion }
     } catch (error) {
       end?.("failed")
       throw error
@@ -322,7 +331,8 @@ function createSessionSummaryIndex(dbFile: string, source: AsyncEventReadSurface
     // A retirement is itself a summary fact type, so a current index has none
     // after its watermark and needs no residuals.
     if (heads.relevant <= position) return
-    const { residuals, latest } = await retirements.through(upper)
+    const deleted = await settledDeletions(Math.min(upper, heads.deletion))
+    const { residuals, latest } = await retirements.through(upper, deleted)
     // A retirement moves the session's earlier facts to its residual
     // aggregate, so facts folded before it was known fold again.
     if (latest > position) {
@@ -338,7 +348,7 @@ function createSessionSummaryIndex(dbFile: string, source: AsyncEventReadSurface
       const endRead = initial ? timeline.begin("readPage") : undefined
       let page: Awaited<ReturnType<AsyncEventReadSurface["readPage"]>>
       try {
-        page = await source.readPage({ types: sessionSummaryFactTypes() }, upper, position, true)
+        page = await source.readPage({ types: summaryInputs() }, upper, position, true)
         endRead?.("ready", { pages: 1, facts: page.facts.length })
       } catch (error) {
         endRead?.("failed")
@@ -354,7 +364,9 @@ function createSessionSummaryIndex(dbFile: string, source: AsyncEventReadSurface
           local.beginPage()
           const current = readSummaryWatermark(db)
           if (current !== expected) return current ?? 0
-          for (const event of page.facts) foldSummaryEvent(db, local, event, residuals)
+          for (const event of page.facts) {
+            if (!deleted.has(event.sessionId)) foldSummaryEvent(db, local, event, residuals)
+          }
           if (!updateSummaryWatermark(db, expected, next)) return readSummaryWatermark(db) ?? 0
           folded = true
           return next
@@ -453,10 +465,11 @@ function createRetiredRepresentations(source: AsyncEventReadSurface) {
   return {
     /** Folds every retirement at or below `upper`. `latest` is the position
      *  of the last retirement, or 0 when there is none. */
-    async through(upper: number): Promise<{ residuals: ReadonlyMap<string, string>; latest: number }> {
+    async through(upper: number, deleted: ReadonlySet<string>): Promise<{ residuals: ReadonlyMap<string, string>; latest: number }> {
       while (readThrough < upper) {
         const page = await source.readPage({ types: ["session.representation.retired"] }, upper, readThrough, true, "deferred")
         for (const event of page.facts) {
+          if (deleted.has(event.sessionId)) continue
           if (event instanceof CorruptEventRowError) {
             // oxlint-disable-next-line eslint/no-throw-literal -- boundary: preserve the narrowed durable-row error and its evidence.
             if (event.row.type === "session.representation.retired") throw event

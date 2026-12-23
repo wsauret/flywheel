@@ -1,6 +1,6 @@
 import { describe, expect, jest, spyOn, test } from "bun:test"
 import { composeModuleServices } from "../../../../../src/infra/definitions/modules/module-service.js"
-import { bindRetainedOperationHost, composeRetainedOperationHosts } from "../../../../../src/infra/definitions/modules/retained-operation-hosts.js"
+import { bindModuleHost, composeModuleHosts } from "../../../../../src/infra/definitions/modules/retained-operation-hosts.js"
 import type { AgentOptions, AgentRunResult } from "../../../../../src/orchestration/agent-runtime/types.js"
 import { createProcessTool } from "../../../../../src/orchestration/agent-runtime/tools/sessions/process.js"
 import { createChildSessionControl } from "../../../../../src/orchestration/session/control/messaging/child-session-control.js"
@@ -81,7 +81,6 @@ async function parentWithChildren(harness: SubagentChildHarness, createAgent: Re
   let resumeWork: ((window: ResumeWindow) => Promise<ResumeAnswer>) | undefined
   const host: WorkflowLaunchHost = {
     restoreLaunchTracking: async () => { throw new Error("This fixture restores no workflow tracking") },
-    commitLaunch: async () => { throw new Error("This fixture launches no workflow") },
     stopLaunch: async (sessionId, by) => {
       workflowControls.push(`stop ${sessionId} ${by}`)
       const run = await workflowRunReader(harness.reader).read(sessionId)
@@ -104,7 +103,7 @@ async function parentWithChildren(harness: SubagentChildHarness, createAgent: Re
     manager: harness.manager, reader: harness.reader, projectionReader: harness.reader, writer: harness.writer, projectRoot: harness.projectRoot,
     modules: composeModuleServices([["subagents", continuation.service]]),
     deliverNotification: async () => false,
-    hosts: () => composeRetainedOperationHosts([bindRetainedOperationHost(workflowLaunchHost, host)]),
+    hosts: () => composeModuleHosts([bindModuleHost(workflowLaunchHost, host)]),
     interrupt: async (sessionId, address) => {
       addresses.push({ action: "interrupt", address })
       return sessionId === workflow ? false : interruptLiveChild(harness.reader, "agent")(sessionId)
@@ -143,7 +142,7 @@ describe("a parent's process control of its own children", () => {
       const notifications: string[] = []
       const children = createChildSessionControl({
         manager: harness.manager, reader: harness.reader, projectionReader: harness.reader, writer: harness.writer,
-        projectRoot: harness.projectRoot, modules: composeModuleServices([]), hosts: () => composeRetainedOperationHosts([]),
+        projectRoot: harness.projectRoot, modules: composeModuleServices([]), hosts: () => composeModuleHosts([]),
         interrupt: async () => false,
         deliverNotification: async (_parent, notification) => { notifications.push(notification.text); return false },
       })

@@ -46,6 +46,8 @@ export interface WorkflowRunReader {
   readDefinitionLineage(workflowId: string): Promise<DefinitionLineageView>
   /** Current launch bindings determine which runs a chat owns, including zero-member runs. */
   listForParent(parentSessionId: string): Promise<readonly { readonly workflowId: string; readonly run: WorkflowRunRecord }[]>
+  /** All owned run ids in registration order, or null if an owned run cannot be read. */
+  listForDeletion(parentSessionId: string): Promise<readonly string[] | null>
   list(): Promise<readonly { readonly workflowId: string; readonly run: WorkflowRunRecord }[]>
   /** Every run that can still take a turn, in registration order. */
   listOpen(): Promise<readonly { readonly workflowId: string; readonly run: WorkflowRunRecord }[]>

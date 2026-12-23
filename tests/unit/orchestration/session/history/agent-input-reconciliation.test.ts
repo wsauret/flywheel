@@ -228,11 +228,8 @@ describe("agent input reconciliation", () => {
 
     const result = await reconcile()
     const leaf = messages(result.entries).at(-1)
-    const suffix = kind === "registered"
-      ? "The debug workflow is retired. Flywheel no longer launches it."
-      : "Confirmation id for this decision: ask-approve"
-    const text = `User answered:\n- Launch the Debug workflow?: Start the Debug workflow\n\n${suffix}`
-    expect(leaf).toEqual({ kind: "toolResult", toolUseId: "ask-approve", content: [{ type: "text", text }], ...(kind === "registered" ? { isError: true } : {}) })
+    const text = `User answered:\n- Launch the Debug workflow?: Start the Debug workflow\n\nConfirmation id for this decision: ask-approve`
+    expect(leaf).toEqual({ kind: "toolResult", toolUseId: "ask-approve", content: [{ type: "text", text }] })
   })
 
   test.each(["path", "registered"] as const)("workflow recovery for a %s source denies every non-approval answer without an id", async (kind) => {
@@ -261,33 +258,9 @@ describe("agent input reconciliation", () => {
       if (toolResult.kind !== "toolResult") continue
       const text = toolResult.content[0]?.type === "text" ? toolResult.content[0].text : ""
       expect(toolResult.isError).toBe(true)
-      expect(text).toContain(kind === "registered" ? "The debug workflow is retired." : "did not approve")
+      expect(text).toContain("did not approve")
       expect(text).not.toContain("Confirmation id")
     }
-  })
-
-  // An earlier build asked to launch a workflow by name. Nobody answered it
-  // before the upgrade, and no answer can grant that launch now.
-  test("an unanswered named workflow approval is withdrawn and settles with the retired workflow", async () => {
-    await ctx.tree.appendMessage(userMessage("ask"))
-    await ctx.tree.appendMessage(askBatch(["ask-launch", "ask_user"]))
-    toolInput("ask-launch")
-    workflowRequest("ask-launch")
-
-    const outcome = await reconcile()
-    const again = await reconcile()
-
-    expect(outcome.protectedPending).toBe(false)
-    expect(outcome.pendingToolUseIds).toEqual([])
-    expect(outcome.completedLeaf).toBe(true)
-    expect((await loadAgentInputProjection(asAsyncEventReadSurface(ctx.store), ctx.sessionId)).get("ask-launch"))
-      .toMatchObject({ kind: "withdrawn", reason: "workflow_launch_retired", decision: WORKFLOW_DECISION })
-    const text = "The debug workflow is retired. Flywheel no longer launches it."
-    expect(messages(again.entries).filter((message) => message.kind === "toolResult"))
-      .toEqual([{ kind: "toolResult", toolUseId: "ask-launch", content: [{ type: "text", text }], isError: true }])
-    expect(inputFacts().filter((event) => event.type === "agent_input.withdrawn")).toHaveLength(1)
-    expect(ctx.store.read({ aggregateId: `session:${ctx.sessionId}`, types: ["tool.result.recorded"] }).map((event) => event.payload))
-      .toEqual([expect.objectContaining({ toolUseId: "ask-launch", outcome: "cancelled" })])
   })
 
   test("cancelled recovery emits an error result", async () => {
@@ -302,23 +275,26 @@ describe("agent input reconciliation", () => {
     expect(leaf).toEqual({ kind: "toolResult", toolUseId: "ask-1", content: [{ type: "text", text: ASK_USER_CANCELLED_RESULT }], isError: true })
   })
 
-  // Version 1 is the withdrawal an earlier build wrote when a planned
-  // replacement cut a waiting turn. It still reads as an interrupted ask, not
-  // as the retired step question of version 2.
-  test("a version-1 runtime withdrawal still reads as an interrupted ask", async () => {
+  // A restart can fall between the committed withdrawal and the ask's result.
+  test.each([
+    [1, "runtime_interrupted"],
+    [2, "workflow_launch_retired"],
+    [2, "child_question_retired"],
+  ] as const)("a v%i withdrawal for %s closes the ask with one interrupted result", async (version, reason) => {
     await ctx.tree.appendMessage(userMessage("ask"))
     await ctx.tree.appendMessage(askBatch(["ask-1", "ask_user"]))
     request("ask-1")
     ctx.store.append({
-      aggregateId: `session:${ctx.sessionId}`, sessionId: ctx.sessionId, type: "agent_input.withdrawn", version: 1, actor: "flywheel", timestamp: 2,
-      payload: { interactionId: "ask-1", reason: "runtime_interrupted" },
+      aggregateId: `session:${ctx.sessionId}`, sessionId: ctx.sessionId, type: "agent_input.withdrawn", version, actor: "flywheel", timestamp: 2,
+      payload: { interactionId: "ask-1", reason },
     })
 
-    expect((await loadAgentInputProjection(asAsyncEventReadSurface(ctx.store), ctx.sessionId)).get("ask-1")).toMatchObject({ kind: "withdrawn", reason: "runtime_interrupted" })
-    const result = messages((await reconcile()).entries).find((message) => message.kind === "toolResult" && message.toolUseId === "ask-1")
-    expect(result).toMatchObject({ isError: true })
-    expect(JSON.stringify(result)).toContain("interrupted")
-    expect(JSON.stringify(result)).not.toContain("message_session")
+    expect((await loadAgentInputProjection(asAsyncEventReadSurface(ctx.store), ctx.sessionId)).get("ask-1")).toMatchObject({ kind: "withdrawn", reason })
+    const results = messages((await reconcile()).entries).filter((message) => message.kind === "toolResult")
+    expect(results).toHaveLength(1)
+    expect(results[0]).toMatchObject({ toolUseId: "ask-1", isError: true, interrupted: true })
+    expect(JSON.stringify(results[0]?.content)).toContain("interrupted")
+    expect(JSON.stringify(results[0]?.content)).not.toContain("message_session")
   })
 
   test("a durable interruption marker after committed answers suppresses resume", async () => {

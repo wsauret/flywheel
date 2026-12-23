@@ -61,14 +61,12 @@ const WORKFLOW_PATHS: readonly RegExp[] = [
 
 /** Files whose job is to read the shapes that earlier releases stored: the
  *  converter of the step grammar, the frozen identities, codecs, and built-in
- *  definitions, the dated conversions, and the store migrations. A retired
+ *  definitions, and the dated conversions. A retired
  *  spelling there is the spelling that they convert. */
 const HISTORY_PATHS: readonly string[] = [
   "src/workflows/schema/retired-step-grammar/",
   "/retired-",
   "/historical-",
-  "/legacy-",
-  "/migrations/",
   // The view of a run that the step grammar recorded, read for history only.
   "src/workflows/vm/recovery/view-history-tree.ts",
 ];
@@ -87,7 +85,7 @@ const STORED_LINES: readonly RegExp[] = [
   // Stored kind tokens.
   /(kind|_tag|component)\s*(:|===|!==)\s*["']step["']|Literals?\(\[[^\]]*["']step["']|TaggedStruct\("step"|case "step"/,
   // Imports of history modules.
-  /from "[^"]*(retired-step-|\/migrations\/|legacy-step)/,
+  /from "[^"]*retired-step-/,
   // Recorded migration reasons.
   /^\s*"Control (recorded|was staged)/,
   // The ARIA token "step".

@@ -149,36 +149,6 @@ describe("SessionManager workflow relationships", () => {
     expect((await launch.manager.listMetadata()).sessions.filter(({ kind }) => kind === "chat")).toHaveLength(1);
   });
 
-  it("creates no member when adoption advances the run before its attempt commit", async () => {
-    const launch = await preparedStart();
-    const parentSessionId = await launch.manager.createChat({ name: "New owner" });
-    const parent = await launch.manager.read(parentSessionId);
-    if (parent?.kind !== "chat") throw new Error("expected chat");
-    expect(await launch.manager.adoptWorkflow({
-      workflowId: launch.workflowId, launchedFrom: { parentSessionId, conversationId: parent.conversationId, toolUseId: "adopt" },
-    })).toBe(true);
-    const result = await launch.manager.commitWorkflow({ workflowId: launch.workflowId, events: launch.events });
-    expect(result.kind).toBe("conflict");
-    expect(await workflowMembershipReader(launch.deps.projectionReader).list(launch.workflowId)).toEqual([]);
-    expect(launch.store.read({ aggregateId: "conversation:member-conversation" })).toEqual([]);
-  });
-
-  it("adopts live member edges without changing their immutable workflow membership", async () => {
-    const launch = await preparedStart();
-    expect((await launch.manager.commitWorkflow({ workflowId: launch.workflowId, events: launch.events })).kind).toBe("stored");
-    const member = (await workflowMembershipReader(launch.deps.projectionReader).list(launch.workflowId))[0]!;
-    const parentSessionId = await launch.manager.createChat({ name: "New owner" });
-    const parent = await launch.manager.read(parentSessionId);
-    if (parent?.kind !== "chat") throw new Error("expected chat");
-    expect(await launch.manager.adoptWorkflow({ workflowId: launch.workflowId, launchedFrom: { parentSessionId, conversationId: parent.conversationId, toolUseId: "adopt" } })).toBe(true);
-    expect((await launch.manager.read(launch.parentId))?.childSessionIds).toBeUndefined();
-    expect((await launch.manager.read(parentSessionId))?.childSessionIds).toEqual([member.sessionId]);
-    expect(await launch.manager.read(member.sessionId)).toMatchObject({
-      launchedFrom: { parentSessionId },
-      workflowMembership: { kind: "attempt", workflowId: launch.workflowId, attemptId: launch.attemptId },
-    });
-  });
-
   it("refuses a new member after its parent's deletion seals admission", async () => {
     const launch = await preparedStart();
     await launch.manager.admitDeletion(launch.parentId);

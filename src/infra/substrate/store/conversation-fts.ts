@@ -217,7 +217,8 @@ function createConversationSearchIndex(dbFile: string, source: AsyncEventReadSur
     removeDeletedSessions(db, deletedSessionIds)
     let position = initialWatermark.position
     while (position < upper) {
-      const page = await source.readPage({ types: ["chat.entries.appended"] }, upper, position)
+      // Tolerant, so a damaged row of a deleted session never stops the search of the project.
+      const page = await source.readPage({ types: ["chat.entries.appended"] }, upper, position, true)
       const next = page.continuationPosition ?? upper
       const expectedPosition = position
       const facts = page.facts
@@ -236,11 +237,11 @@ function createConversationSearchIndex(dbFile: string, source: AsyncEventReadSur
         const current = watermark.position
         if (current !== expectedPosition) return current
         for (const fact of facts) {
+          if (deletedSessionIds.has(fact.sessionId)) continue
           if (fact instanceof CorruptEventRowError) {
             // oxlint-disable-next-line eslint/no-throw-literal -- boundary: narrowed Error subclass
             throw fact
           }
-          if (deletedSessionIds.has(fact.sessionId)) continue
           indexChatEntriesForFts(db, fact, toolContent)
         }
         db.query("update conversation_index_position set position = ?").run(next)

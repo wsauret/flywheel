@@ -7,13 +7,11 @@ import { readChildSessionRunEvidence } from "../../../../../../src/orchestration
 import { readChatTurnEnd } from "../../../../../../src/orchestration/session/control/chat-session-run-evidence.js"
 import { createConversationTreeWriter } from "../../../../../../src/orchestration/session/conversation/tree/conversation-tree-writer.js"
 import { tryOpenConversationTree } from "../../../../../../src/orchestration/session/conversation/tree/conversation-tree-handle.js"
-import { finalizeTestSessionDeletion, publishTestWorkflow, startTestWorkflowMember } from "../../../session/_session-manager-fixtures.js"
+import { publishTestWorkflow, startTestWorkflowMember } from "../../../session/_session-manager-fixtures.js"
 import { closeFixtures } from "./_project-state-recovery-fixture.js"
 import { cutChat, laneFixture, launchSubagent, serveRecovery } from "./_project-state-recovery-lane-fixture.js"
 import { enqueue } from "../../_project-state-worker-fixture.js"
 import { workflowRunReader } from "../../../../../../src/orchestration/module-contract/module-catalog.js"
-import { buildRuntimeWorkflowInvocationAppend } from "../../../../../../src/orchestration/session/control/children/child-session-publication.js"
-import { WORKFLOW_LAUNCH_OPERATION_KIND } from "../../../../../../src/orchestration/workflow-host/lifecycle/launch-operation-contract.js"
 import { Log } from "../../../../../../src/infra/diagnostics/log.js"
 
 afterEach(closeFixtures)
@@ -92,47 +90,24 @@ test("generation recovery keeps the open child run and hosted workflows that can
   expect(await readOwedWork(reader, "running")).toEqual({ kind: "workflow", workflowId: "running" })
 })
 
-test.each(["workflow", "published", "foreign", "started", "deleted", "pending", "unknown"] as const)("startup converts a v0.1.7 replacement row for a %s workflow", async (scenario) => {
+test.each(["workflow", "chat", "unknown"] as const)("startup converts a v0.1.7 replacement row for a %s target", async (scenario) => {
   const state = laneFixture()
   const { reader, store, manager, directories } = state
   const parent = await cutChat(state, "legacy parent")
   const toolUseId = "launch"
   const workflowId = manager.allocateId()
-  const launch = { workflowDefinitionId: "fixture-workflow", description: "Check recovery." }
-  if (scenario === "pending") {
-    const kind = WORKFLOW_LAUNCH_OPERATION_KIND
-    await store.putInFlight(parent.sessionId, kind, "operation", {
-      kind, version: 1, operationId: "operation", parentSessionId: parent.sessionId,
-      parentConversationId: parent.conversationId, childSessionId: workflowId,
-      toolUseId, parentEntryId: "itb-settled-operation", acceptedAt: new Date().toISOString(),
-      initiator: "person", launch,
-    })
-  } else {
-    await publishTestWorkflow(manager, { id: workflowId, launchedFrom: { parentSessionId: parent.sessionId, conversationId: parent.conversationId, toolUseId } })
-    await store.append(buildRuntimeWorkflowInvocationAppend(parent.sessionId, {
-      toolUseId,
-      parentConversationId: parent.conversationId,
-      parentEntryId: "itb-settled-operation",
-      initiator: "person",
-      operation: { kind: "launch", input: launch },
-    }, Date.now()))
-    if (scenario === "started") await startTestWorkflowMember(manager, store, workflowId)
-    if (scenario === "deleted") await finalizeTestSessionDeletion(manager, workflowId)
-  }
+  await publishTestWorkflow(manager, { id: workflowId, launchedFrom: { parentSessionId: parent.sessionId, conversationId: parent.conversationId, toolUseId } })
   const kind = "session.planned_continuation"
   const target = { kind: "workflow", workflowId }
   const rowOwner = scenario === "workflow" ? workflowId : parent.sessionId
   await manager.updateLifecycleState(parent.sessionId, "inactive")
   const legacy = {
     version: 3, handoffId: "update",
-    ...(scenario === "workflow" ? { target } : {
-      target: { kind: "chat", sessionId: rowOwner },
+    target: scenario === "workflow" ? target : { kind: "chat", sessionId: rowOwner },
+    ...(scenario === "workflow" ? {} : {
       operations: [{
-        kind: scenario === "unknown" ? "future.operation" : WORKFLOW_LAUNCH_OPERATION_KIND,
-        key: scenario === "pending" ? "operation" : `published:${workflowId}`,
-        ownerSessionId: rowOwner,
-        bindingId: scenario === "foreign" ? "unrelated-call" : toolUseId,
-        target,
+        kind: scenario === "chat" ? "workflow.launch" : "future.operation",
+        key: "operation", ownerSessionId: rowOwner, bindingId: toolUseId, target,
       }],
     }),
   }
@@ -142,7 +117,8 @@ test.each(["workflow", "published", "foreign", "started", "deleted", "pending", 
   const result = await recoverProject({ directories, reader, writer: store }, true)
   expect(result.degraded).toEqual([])
 
-  const hosted = scenario === "workflow" || scenario === "published"
+  const hosted = scenario === "workflow"
+  if (scenario === "chat") expect((await manager.read(rowOwner))?.lifecycleState).toBe("active")
   expect(result.sessionIds.includes(workflowId)).toBe(hosted)
   expect(await isHostedWorkflow(reader, workflowId)).toBe(hosted)
   expect(await readOwedWork(reader, workflowId)).toEqual(hosted ? { kind: "workflow", workflowId } : undefined)
@@ -152,8 +128,5 @@ test.each(["workflow", "published", "foreign", "started", "deleted", "pending", 
     expect(warn).toHaveBeenCalledTimes(1)
   } else {
     expect(rows).toEqual([])
-  }
-  if (scenario === "pending") {
-    expect((await reader.readInFlight(rowOwner, WORKFLOW_LAUNCH_OPERATION_KIND)).map(({ key }) => key)).toEqual(["operation"])
   }
 })

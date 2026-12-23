@@ -50,7 +50,23 @@ export async function setupWorkflowParent(store: LocalSqliteEventStore, projectR
     ...(options.taskInput ?? { summary: "Reviewed change" }),
     description,
   }
-  if (!options.runtimeOrigin) await recordWorkflowCall(store, parentSessionId, toolUseId, input)
+  if (options.runtimeOrigin) {
+    const conversationId = `conversation${suffix}`
+    const parentEntryId = `workflow-command${suffix}`
+    const tree = await tryOpenConversationTree({ sessionId: parentSessionId, conversationId, store: asAsyncEventReadSurface(store), writer })
+    if (!tree) throw new Error("Missing parent conversation")
+    try {
+      await tree.appendMessage({ kind: "user", content: description, origin: "system" }, parentEntryId)
+    } finally {
+      tree.dispose()
+    }
+    store.append({
+      aggregateId: `session:${parentSessionId}`, sessionId: parentSessionId, timestamp: Date.now(),
+      type: "tool.runtime_invocation.recorded", version: 3, actor: "flywheel",
+      payload: { toolUseId, initiator: "migration", parentConversationId: conversationId, parentEntryId,
+        operation: { kind: "adoption", workflowSessionId: `child${suffix}`, workflowDefinitionId: "workflow", summary: "Reviewed change" } },
+    })
+  } else await recordWorkflowCall(store, parentSessionId, toolUseId, input)
   const decodeWorkflowFact = Schema.decodeUnknownSync(WorkflowSessionFactSchema)
   let facts = terminalWorkflowFacts(description, status).map((fact) => decodeWorkflowFact(fact))
   if (options.refusal) facts = refusedContinuationFacts()
@@ -65,21 +81,6 @@ export async function setupWorkflowParent(store: LocalSqliteEventStore, projectR
     launchedFrom: {
       parentSessionId, conversationId: `conversation${suffix}`, workflowDefinitionId: "workflow", toolUseId, description,
     },
-    ...(options.runtimeOrigin ? {
-      runtimeInvocation: {
-        payload: {
-          toolUseId,
-          initiator: "person" as const,
-          parentConversationId: `conversation${suffix}`,
-          parentEntryId: `workflow-command${suffix}`,
-          operation: {
-            kind: "launch" as const,
-            input: { workflowDefinitionId: "workflow", ...(options.taskInput ?? { summary: "Reviewed change" }), description },
-          },
-        },
-        anchor: { kind: "user" as const, content: `Launched the workflow workflow: ${description}`, origin: "human" as const },
-      },
-    } : {}),
     facts,
   })
   return { store, writer, parentSessionId, conversationId: `conversation${suffix}`, toolUseId, description }

@@ -252,9 +252,15 @@ export function racingPublicationWriter(
   };
 }
 
-/** Moves a workflow's live owner from `previousParentId` to `parentSessionId`
- *  with the facts the workflow children migration writes. That migration is
- *  the one writer that adopts a workflow. */
+/** Stored adoption facts from before file-only launches. */
+export function workflowAdoption(launchedFrom: WorkflowLaunchBinding, lastUpdated: string) {
+  return { type: "workflow.run.adopted", version: 1, actor: "flywheel", payload: { launchedFrom, lastUpdated } } as const;
+}
+
+export function sessionAdoption(parentSessionId: string, parentConversationId: string, toolUseId: string, lastUpdated: string) {
+  return { type: "session.ownership.adopted", version: 1, actor: "flywheel", payload: { parentSessionId, parentConversationId, toolUseId, lastUpdated } } as const;
+}
+
 export function adoptTestWorkflow(store: Pick<LocalSqliteEventStore, "appendBatch">, adoption: {
   readonly workflowSessionId: string;
   readonly previousParentId: string;
@@ -265,8 +271,8 @@ export function adoptTestWorkflow(store: Pick<LocalSqliteEventStore, "appendBatc
   const now = new Date().toISOString();
   store.appendBatch([{
     aggregateId: `workflow:${adoption.workflowSessionId}`, sessionId: adoption.workflowSessionId,
-    timestamp: Date.parse(now), type: "workflow.run.adopted", version: 1, actor: "flywheel",
-    payload: { launchedFrom: { parentSessionId: adoption.parentSessionId, conversationId: adoption.parentConversationId, toolUseId: adoption.toolUseId }, lastUpdated: now },
+    timestamp: Date.parse(now),
+    ...workflowAdoption({ parentSessionId: adoption.parentSessionId, conversationId: adoption.parentConversationId, toolUseId: adoption.toolUseId }, now),
   }]);
 }
 

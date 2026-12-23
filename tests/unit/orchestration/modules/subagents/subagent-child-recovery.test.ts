@@ -194,6 +194,15 @@ describe("durable subagent child recovery", () => {
     store.close()
   })
 
+  test("never reads the run history of a deleted session", async () => {
+    const { projectRoot, store, reader, writer } = await publishRunningChild({ unreadableRun: true })
+    store.append({ aggregateId: "session:unreadable", sessionId: "unreadable", timestamp: Date.now(), type: "session.deleted", version: 1, actor: "flywheel", payload: { lastUpdated: new Date().toISOString() } })
+    const counter = countStateRequests(reader)
+    await recoverOrphans({ directories: testDirectories(projectRoot), reader: counter.reader, writer })
+    expect(counter.take().filter(({ query }) => query?.types?.includes("child_run.created")).flatMap(({ query }) => query?.aggregateIds ?? [])).toEqual(["session:child"])
+    store.close()
+  })
+
   test("leaves an open run alone while its owner is alive, and settles it after the pass pauses its session", async () => {
     const { projectRoot, store, reader, writer, manager } = await publishRunningChild()
     expect(await recoverOrphans({ directories: testDirectories(projectRoot), reader, writer })).toBe(0)

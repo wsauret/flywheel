@@ -352,17 +352,3 @@ export function buildSessionChildUnlinkedFact(
 ): MetadataFact<"session.child.unlinked"> {
   return { type: "session.child.unlinked", version: 1, actor: "flywheel", payload: { childSessionId, lastUpdated } }
 }
-
-export function buildSessionOwnershipAdoptedFact(
-  parentSessionId: string,
-  parentConversationId: string,
-  toolUseId: string,
-  lastUpdated: string,
-): MetadataFact<"session.ownership.adopted"> {
-  return {
-    type: "session.ownership.adopted",
-    version: 1,
-    actor: "flywheel",
-    payload: { parentSessionId, parentConversationId, toolUseId, lastUpdated },
-  }
-}

@@ -4,7 +4,7 @@ import { workflowRunOwner } from "../../module-contract/module-catalog.js"
 import { workflowMembershipReader, type WorkflowMember } from "../metadata/workflow-membership.js"
 import type { ReplayedSession, RoleSettings, Session } from "../metadata/schemas.js"
 import { prepareChildExecutionOwner } from "../control/children/child-execution-owner.js"
-import { buildSessionChildLinkedFact, buildSessionChildUnlinkedFact, buildSessionCreatedFact, buildSessionOwnershipAdoptedFact, buildSessionRolesSnapshottedFact } from "../metadata/session-metadata-facts.js"
+import { buildSessionChildLinkedFact, buildSessionCreatedFact, buildSessionRolesSnapshottedFact } from "../metadata/session-metadata-facts.js"
 import { buildSessionMetadataAppend } from "../metadata/catalog/session-metadata-store.js"
 import { ConversationTreeStorage } from "../conversation/tree/conversation-tree-storage.js"
 
@@ -13,10 +13,6 @@ export interface WorkflowCommitPublication {
   readonly events: readonly GuardedEventStoreAppend[]
   /** A recovery successor may seed an explicit local choice once. Inherited run settings are never copied. */
   readonly localRoles?: RoleSettings
-}
-export interface WorkflowAdoption {
-  readonly workflowId: string
-  readonly launchedFrom: { readonly parentSessionId: string; readonly conversationId: string; readonly toolUseId: string }
 }
 interface WorkflowPublicationPorts {
   readonly projectRoot: string
@@ -89,7 +85,7 @@ export function createWorkflowPublication(ports: WorkflowPublicationPorts) {
       { ...buildSessionMetadataAppend(parentId, buildSessionChildLinkedFact(sessionId, now), Date.parse(now)), expectedSeq: parentSeq },
       ...(localRoles ? [buildSessionMetadataAppend(sessionId, buildSessionRolesSnapshottedFact({}, now, localRoles), Date.parse(now))] : []),
     ]
-    const owner = prepareChildExecutionOwner(sessionId, ports.projectRoot, false)
+    const owner = prepareChildExecutionOwner(sessionId, ports.projectRoot)
     let result: GuardedAppendResult
     try {
       result = await ports.append([...input.events, ...companions])
@@ -104,37 +100,5 @@ export function createWorkflowPublication(ports: WorkflowPublicationPorts) {
     ports.notifyChanged([sessionId, parentId])
     return { kind: "stored", events: result.events.filter((event) => event.aggregateId === aggregateId) }
   }
-
-  async function adopt(input: WorkflowAdoption): Promise<boolean> {
-    const aggregateId = `workflow:${input.workflowId}`
-    const expectedSeq = await ports.reader.aggregateSeq(aggregateId) + 1
-    const run = await runs.read(input.workflowId)
-    if (!run) return false
-    const previousParentId = run.launchedFrom.parentSessionId
-    const nextParentId = input.launchedFrom.parentSessionId
-    for (const id of [input.workflowId, previousParentId, nextParentId]) {
-      if (await ports.blocksLaunch(id)) throw new Error("Cannot adopt a workflow while deletion is in progress")
-    }
-    const parentGuards = await Promise.all([...new Set([previousParentId, nextParentId])].map(async (id) =>
-      ({ aggregateId: `session:${id}`, expectedSeq: await ports.reader.aggregateSeq(`session:${id}`) + 1 })))
-    const parent = await ports.read(nextParentId)
-    if (parent?.kind !== "chat" || parent.conversationId !== input.launchedFrom.conversationId) throw new Error("Workflow adoption requires a chat conversation")
-    const now = new Date().toISOString()
-    const appends: GuardedEventStoreAppend[] = [{
-      aggregateId, sessionId: input.workflowId, timestamp: Date.parse(now), expectedSeq, aggregateGuards: parentGuards,
-      ...runOwner.adoption(input.launchedFrom, now),
-    }]
-    const linked = await members.list(input.workflowId)
-    for (const member of linked) {
-      const memberSeq = await ports.reader.aggregateSeq(`session:${member.sessionId}`) + 1
-      appends.push({ ...buildSessionMetadataAppend(member.sessionId, buildSessionOwnershipAdoptedFact(nextParentId, parent.conversationId, input.launchedFrom.toolUseId, now)), expectedSeq: memberSeq })
-      if (previousParentId !== nextParentId) {
-        appends.push(buildSessionMetadataAppend(previousParentId, buildSessionChildUnlinkedFact(member.sessionId, now)), buildSessionMetadataAppend(nextParentId, buildSessionChildLinkedFact(member.sessionId, now)))
-      }
-    }
-    const result = await ports.append(appends)
-    if (result.kind === "stored") ports.notifyChanged([previousParentId, nextParentId, ...linked.map(({ sessionId }) => sessionId)])
-    return result.kind === "stored"
-  }
-  return { commit, adopt }
+  return { commit }
 }

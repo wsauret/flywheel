@@ -19,7 +19,6 @@ import { createSessionFactWriter } from "../../../../src/orchestration/session/p
 import { CONTINUATION_MESSAGES, interruptedTurnMessage, turnEndEntryId } from "../../../../src/orchestration/session/conversation/turn-end-record"
 import { tryOpenConversationTree } from "../../../../src/orchestration/session/conversation/tree/conversation-tree-handle"
 import type { AttemptRow } from "../../../../src/workflows/view/types"
-import { reconcileWorkflowAgentInput } from "../../../../src/orchestration/workflow-host/execution/agent-input-recovery.js"
 import { asAsyncEventReadSurface, asAsyncEventWriter, type AsyncEventWriter, type LocalSqliteEventStore } from "../../../../src/infra/substrate/store/event-store-types.js"
 import { createWorkflowAgentInputs, type WorkflowAgentInputs } from "../../../../src/orchestration/workflow-host/execution/agent-inputs"
 
@@ -510,51 +509,5 @@ describe("worker conversation tree", () => {
       "user",
       "assistant",
     ])
-  })
-})
-
-describe("worker agent-input recovery", () => {
-  it("resumes a step agent past an answered-while-dead question with the canonical result", async () => {
-    const conversationId = "conv-worker-ask"
-    const tree = await memberTree(conversationId)
-    await tree.appendMessage({ kind: "user", content: "do the work" })
-    await tree.appendMessage({ kind: "assistant", content: [{ type: "tool_use", id: "ask-restart", name: "ask_user", input: {} }] })
-    await tree.dispose()
-    store.append({
-      aggregateId: `session:${sessionId}`,
-      sessionId,
-      type: "agent_input.requested",
-      version: 3,
-      actor: "agent",
-      timestamp: 1,
-      payload: { interactionId: "ask-restart", conversationId, toolUseId: "ask-restart", request: [{ question: "Continue?", choices: [{ kind: "option", choiceId: "yes", label: "Yes" }], multiSelect: false }] },
-    })
-    store.append({
-      aggregateId: `session:${sessionId}`,
-      sessionId,
-      type: "agent_input.answered",
-      version: 3,
-      actor: "user",
-      timestamp: 2,
-      payload: { interactionId: "ask-restart", answers: { "Continue?": { kind: "choice", selections: [{ choiceId: "yes" }], text: "Yes" } } },
-    })
-
-    const recovered = await reconcileWorkflowAgentInput({ sessionId, store: asAsyncEventReadSurface(store), projectionReader: asAsyncEventReadSurface(store), writer: asAsyncEventWriter(store), conversationIds: [conversationId] })
-    expect(recovered.protectedToolUseIds.size).toBe(0)
-
-    const captured: CapturedRun[] = []
-    await makeWorker(makeCapturingFactory(captured, "continued"))(makeStep(), attemptBrief("do the work"), undefined, conversationId)
-
-    const prior = captured[0]!.priorMessages
-    const rendered = JSON.stringify(prior)
-    expect(rendered).not.toContain("conversationHistoryGap")
-    expect(rendered).not.toContain(CONTINUATION_MESSAGES.unexpected_exit)
-    expect(prior.map((message) => message.kind)).toEqual(["user", "assistant", "toolResult"])
-    expect(rendered).toContain("Yes")
-
-    const reopened = await tryOpenConversationTree({ conversationId, sessionId, store: asAsyncEventReadSurface(store) })
-    const results = (await reopened!.getBranch()).filter((entry) => entry.kind === "message" && entry.message.kind === "toolResult")
-    await reopened!.dispose()
-    expect(results).toHaveLength(1)
   })
 })

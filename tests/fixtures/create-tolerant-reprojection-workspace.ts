@@ -4,6 +4,7 @@ import { join } from "node:path"
 import type { StartupDirectories } from "../../src/infra/platform/files/directory-authorities.js"
 import { createSqliteEventStore } from "../../src/infra/substrate/store/sqlite-event-store.js"
 import { prepareWorkspaceState } from "../../src/orchestration/workspace-state/workspace-state.js"
+import { installedWorkspaceMigrations } from "../../src/orchestration/module-contract/module-catalog.js"
 
 export const tolerantWorkspaceSessions = {
   legacyV1: "legacy-v1",
@@ -20,7 +21,7 @@ export const tolerantWorkspaceSessions = {
 
 const NOW = "2023-11-14T22:13:20.000Z"
 
-/** Create one isolated historical workspace and run its normal startup preparation. */
+/** Create one isolated historical workspace and run its stored-fact conversions. */
 export function createTolerantReprojectionWorkspace(directories: StartupDirectories): { readonly dbFile: string; readonly beforeBytes: ReadonlyMap<string, string[]> } {
   mkdirSync(directories.projectRoot, { recursive: true })
   const initial = prepareWorkspaceState(directories)
@@ -68,12 +69,12 @@ export function createTolerantReprojectionWorkspace(directories: StartupDirector
   db.close()
 
   const beforeBytes = readSessionPayloadBytes(initial.dbFile)
-  const prepared = prepareWorkspaceState(directories)
-  prepared.generation.release()
-  const strictStore = createSqliteEventStore(prepared.dbFile)
+  // A full open deletes these retired chats before the historical readers can examine them.
+  for (const migration of installedWorkspaceMigrations("stored-facts")) migration.run({ dbFile: initial.dbFile, directories })
+  const strictStore = createSqliteEventStore(initial.dbFile)
   strictStore.append({ aggregateId: `workflow:${tolerantWorkspaceSessions.strictWorkflow}`, sessionId: tolerantWorkspaceSessions.strictWorkflow, type: "workflow.control.committed", version: 2, actor: "workflow", timestamp: Date.now(), payload: { malformed: true } })
   strictStore.close()
-  return { dbFile: prepared.dbFile, beforeBytes }
+  return { dbFile: initial.dbFile, beforeBytes }
 }
 
 export function readSessionPayloadBytes(dbFile: string): ReadonlyMap<string, string[]> {

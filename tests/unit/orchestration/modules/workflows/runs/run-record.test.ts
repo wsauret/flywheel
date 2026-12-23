@@ -3,7 +3,7 @@ import { asAsyncEventReadSurface, asAsyncEventWriter, type AsyncEventStateReadSu
 import { resolveEventStoreDbFile } from "../../../../../../src/infra/platform/files/paths.js"
 import { createSqliteEventStore } from "../../../../../../src/infra/substrate/store/sqlite-event-store.js"
 import { createWorkflowPlacements, createWorkflowRunReader } from "../../../../../../src/orchestration/modules/workflows/runs/run-record.js"
-import { workflowAdoption } from "../../../../../../src/orchestration/modules/workflows/run-facts.js"
+import { workflowAdoption } from "../../../session/_session-manager-fixtures.js"
 import { buildSessionMetadataAppend } from "../../../../../../src/orchestration/session/metadata/catalog/session-metadata-store.js"
 import { countStateRequests } from "../../../../../helpers/state-requests.js"
 import { temporaryDirectories } from "../../../../../helpers/directories.js"
@@ -54,6 +54,27 @@ describe("workflow run reader", () => {
       // costs the same at any position in the run.
       expect(wholeReads).toBe(1)
       expect(factsRead - historyRead).toBe(await base.aggregateSeq("workflow:wf") - seqBefore)
+    } finally {
+      store.close()
+    }
+  })
+
+  it("keeps a registration that does not read inside its own workflow, until its deletion", async () => {
+    const dir = temporary("flywheel-workflow-run-unreadable-")
+    const store = createSqliteEventStore(resolveEventStoreDbFile(dir))
+    try {
+      const base = asAsyncEventReadSurface(store)
+      await publishWorkerAttempt({ projectRoot: dir, reader: base, writer: asAsyncEventWriter(store), workflowId: "wf", attemptId: "a", conversationId: "conv-a" })
+      const append = (type: string, payload: { [key: string]: string }) => store.append({ aggregateId: "workflow:bad", sessionId: "bad", timestamp: 1, type, version: 1, actor: "flywheel", payload })
+      append("workflow.run.registered", {})
+      append("workflow.run.settings.updated", {})
+      const runs = createWorkflowRunReader(base)
+      expect((await runs.list()).map(({ workflowId }) => workflowId)).toEqual(["wf"])
+      expect(await createWorkflowPlacements(base).parent("wf")).toBeDefined()
+      await expect(runs.read("bad")).rejects.toThrow("workflow.run.registered")
+      append("workflow.run.deleted", { lastUpdated: "2026-01-02T00:00:00.000Z" })
+      expect(await runs.read("bad")).toBeNull()
+      expect((await runs.list()).map(({ workflowId }) => workflowId)).toEqual(["wf"])
     } finally {
       store.close()
     }

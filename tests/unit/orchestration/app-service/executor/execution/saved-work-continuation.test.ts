@@ -1,7 +1,6 @@
 import { afterEach, beforeEach, describe, expect, setSystemTime, spyOn, test } from "bun:test"
 
 import { NO_MODULE_RUNTIMES } from "../../../../../../src/infra/definitions/modules/module-runtime.js"
-import { bindRetainedOperationHost, composeRetainedOperationHosts } from "../../../../../../src/infra/definitions/modules/retained-operation-hosts.js"
 import { EventStoreWriterService } from "../../../../../../src/infra/substrate/store/event-store-effect.js"
 import { asAsyncEventReadSurface } from "../../../../../../src/infra/substrate/store/event-store-types.js"
 import { continueCapacityWaits } from "../../../../../../src/orchestration/app-service/executor/execution/capacity-wait-continuation.js"
@@ -9,8 +8,6 @@ import { adoptHandedOverCommands, composeExecutorCommandHandover } from "../../.
 import { continueOwedWork } from "../../../../../../src/orchestration/app-service/executor/execution/owed-work-continuation.js"
 import { createSavedWorkContinuation } from "../../../../../../src/orchestration/app-service/executor/execution/saved-work-continuation.js"
 import { createCommandKeeper } from "../../../../../../src/orchestration/app-service/runtime/command-keeper.js"
-import { createRuntimeSupervisor } from "../../../../../../src/orchestration/app-service/supervisor/runtime-supervisor.js"
-import { workflowLaunchRetainedOperation } from "../../../../../../src/orchestration/modules/workflows/launch-operation.js"
 import { COMMAND_HANDOVER_IN_FLIGHT_KIND } from "../../../../../../src/orchestration/session/command-handover.js"
 import { WHOLE_WORKFLOW } from "../../../../../../src/orchestration/session/conversation/addressed-workflow-messages.js"
 import { holdReplyWait, REPLY_WAIT_IN_FLIGHT_KIND } from "../../../../../../src/orchestration/session/conversation/reply-wait-cells.js"
@@ -24,8 +21,7 @@ import { readChatTurnEnd, readChatTurnEndEvidence } from "../../../../../../src/
 import { putHostedWorkflow } from "../../../../../../src/orchestration/session/control/hosted-workflow-cell.js"
 import { interruptOwedWork, readOwedWork } from "../../../../../../src/orchestration/session/control/owed-work.js"
 import { readSessionMetadata } from "../../../../../../src/orchestration/session/metadata/catalog/session-metadata-store.js"
-import { WORKFLOW_LAUNCH_OPERATION_KIND, workflowLaunchHost, type WorkflowLaunchOperation } from "../../../../../../src/orchestration/workflow-host/lifecycle/launch-operation-contract.js"
-import { createSupervisorTestContext, disposeSupervisorTestContext, mockRunner, resumeDispatch, supervisorBaseDeps, supervisorWithRunner, type SupervisorTestContext } from "../../../../../fixtures/runtime-supervisor-fixtures.js"
+import { createSupervisorTestContext, disposeSupervisorTestContext, mockRunner, resumeDispatch, supervisorWithRunner, type SupervisorTestContext } from "../../../../../fixtures/runtime-supervisor-fixtures.js"
 import { handedOverRow } from "../../../agent-runtime/_command-handover-fixtures.js"
 import { publishTestSubagent, publishTestWorkflow, startTestWorkflowMember } from "../../../session/_session-manager-fixtures.js"
 
@@ -81,15 +77,6 @@ describe("continuation of saved work", () => {
   const commitResume = (sessionId: string) => changeConversation(sessionId, async (tree) => {
     await tree.appendMessage({ kind: "user", content: CONTINUATION_MESSAGES.resumed, origin: "system" })
   })
-
-  function retainedLaunch(sessionId: string): WorkflowLaunchOperation {
-    return {
-      kind: WORKFLOW_LAUNCH_OPERATION_KIND, version: 1, operationId: "accepted", parentSessionId: sessionId,
-      parentConversationId: `${sessionId}-conversation`, childSessionId: "reserved", toolUseId: "launch",
-      parentEntryId: "launch-entry", acceptedAt: new Date().toISOString(), initiator: "person",
-      launch: { workflowDefinitionId: "fixture-workflow", description: "Accepted work" },
-    }
-  }
 
   function continueCuts(overrides: Partial<Parameters<typeof continueOwedWork>[0]> = {}) {
     return continueOwedWork({
@@ -308,10 +295,8 @@ describe("continuation of saved work", () => {
     expect(resumed).toEqual(["readable", "unreadable"])
   })
 
-  test("an interrupt already in the session lane wins over automatic resume and leaves retained work alone", async () => {
+  test("an interrupt already in the session lane wins over automatic resume", async () => {
     await cutChat("interrupt")
-    const operation = retainedLaunch("interrupt")
-    await writer().putInFlight("interrupt", WORKFLOW_LAUNCH_OPERATION_KIND, operation.operationId, { ...operation })
     const release = Promise.withResolvers<void>()
     const listed = Promise.withResolvers<void>()
     const interrupting = ctx.lanes.run("interrupt", async () => {
@@ -329,52 +314,6 @@ describe("continuation of saved work", () => {
     expect(await continuing).toBe(0)
     expect(resumed).toEqual([])
     expect(await readChatTurnEnd(reader(), "interrupt-conversation")).toMatchObject({ end: { reason: "paused", pausedBy: "person" } })
-    expect(ctx.store.readInFlight("interrupt", WORKFLOW_LAUNCH_OPERATION_KIND).map(({ key }) => key)).toEqual([operation.operationId])
-  })
-
-  test("an owed chat uses ordinary Resume to settle a retained launch without starting a model turn", async () => {
-    await cutChat("launching")
-    const operation = retainedLaunch("launching")
-    const commits: string[] = []
-    const authority = workflowLaunchRetainedOperation.bind({
-      reader: reader(), writer: writer(),
-      hosts: composeRetainedOperationHosts([bindRetainedOperationHost(workflowLaunchHost, {
-        commitLaunch: async (launch, cell) => {
-          commits.push(launch.operationId)
-          const retired = await writer().swapInFlight(cell.sessionId, cell.kind, cell.key, cell.raw, null)
-          return retired ? { kind: "committed", dispatch: () => {} } : { kind: "retained" }
-        },
-        restoreLaunchTracking: async () => {},
-        stopLaunch: async () => { throw new Error("Unexpected launch stop") },
-        launchCut: async () => undefined,
-        resumeLaunch: async () => { throw new Error("Unexpected launch resume") },
-      })]),
-    })
-    await authority.accept({ sessionId: "launching", conversationId: "launching-conversation", operation: {
-      kind: WORKFLOW_LAUNCH_OPERATION_KIND, key: operation.operationId, payload: operation,
-    } })
-    const supervisor = createRuntimeSupervisor({
-      ...supervisorBaseDeps(ctx, ctx.sessionStore, { createRunner: async ({ sessionId }) => mockRunner(sessionId, {
-        acceptRetainedOperation: async (held) => {
-          await changeConversation(sessionId, (tree) => createConversationTreeWriter({ tree }).acceptRetainedOperation(held))
-        },
-        resume: () => { throw new Error("Retained work must not resume a model turn") },
-        resumeCommitted: () => { throw new Error("Retained work must not resume a model turn") },
-      }) }),
-      retainedOperations: [authority],
-    })
-    try {
-      expect(await continueCuts({
-        dispatch: resumeDispatch(async ({ sessionId }) => {
-          const resumed = await supervisor.resumeChat(sessionId)
-          return resumed.ok ? { ok: true } : { ok: false, error: resumed.reason }
-        }),
-      })).toBe(0)
-      expect(commits).toEqual(["accepted"])
-      expect(ctx.store.readInFlight("launching", WORKFLOW_LAUNCH_OPERATION_KIND)).toEqual([])
-    } finally {
-      await supervisor.disposeAll()
-    }
   })
 
   test.each(["ahead", "expired", "reply", "recovery"] as const)("reattaches the saved background wait (%s) without resuming a model turn", async (kind) => {

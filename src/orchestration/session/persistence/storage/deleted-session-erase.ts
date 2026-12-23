@@ -5,8 +5,9 @@ import { CorruptEventRowError, type StoredFact } from "../../../../infra/substra
 import { factTypesOutlivingSession } from "../../../../infra/substrate/store/fact-retention-registry.js"
 import { createSqliteEventReadSurface } from "../../../../infra/substrate/store/sqlite-event-read-surface.js"
 import { factRowsChanged } from "../../../../infra/substrate/store/sqlite-event-store-core.js"
-import { installedConversationDeletionFacts, workflowRunOwner } from "../../../module-contract/module-catalog.js"
-import { decodeSessionMetadataFactForReplay } from "../../metadata/session-metadata-facts.js"
+import { workflowRunOwner } from "../../../module-contract/module-catalog.js"
+import { foldOwnership, ownershipFactTypes } from "../../metadata/catalog/stored-ownership.js"
+import { storedDeletionFacts } from "../../metadata/session-metadata-projection.js"
 import { openMaintenanceDb, tableExists } from "./event-store-maintenance.js"
 
 /* The erase of deleted chats (ARCH-SUBSTRATE-050). A session or workflow, both
@@ -30,12 +31,7 @@ const ERASE_READ_ROWS = 256
 
 /** The fact types that state a deletion of a session or a workflow. */
 export function sessionDeletionFactTypes(): readonly string[] {
-  return ["session.deleted", ...installedConversationDeletionFacts()]
-}
-
-/** The facts that name what a session belongs to. */
-function bindingFactTypes(): readonly string[] {
-  return ["session.created", "session.ownership.adopted", ...workflowRunOwner().accounting.factTypes]
+  return storedDeletionFacts().types
 }
 
 /** What the store on `db` lets an erase take, read within one transaction or
@@ -59,20 +55,13 @@ function erasableSessions(db: Database) {
    *  allowed. */
   function ownerOf(id: string): string | null | undefined {
     const run = newest(`workflow:${id}`, runTypes)
-    if (run) {
-      try { return run instanceof CorruptEventRowError ? undefined : workflowRunOwner().accounting.ancestry(run)?.parent } catch { return undefined }
-    }
-    const created = newest(`session:${id}`, ["session.created"])
-    if (!created) return null
-    const session = bindingFact(created)
-    if (session?.type !== "session.created") return undefined
-    if (session.payload.kind === "chat") return null
-    // Membership is immutable, so a workflow's agent follows its workflow.
-    if (session.payload.kind === "workflow-agent") return session.payload.workflowMembership.workflowId
-    const adopted = newest(`session:${id}`, ["session.ownership.adopted"])
-    if (!adopted) return session.payload.launchedFrom?.parentSessionId ?? null
-    const adoption = bindingFact(adopted)
-    return adoption?.type === "session.ownership.adopted" ? adoption.payload.parentSessionId : undefined
+    const binding = run ?? newest(`session:${id}`, ["session.created"])
+    if (!binding) return null
+    if (binding instanceof CorruptEventRowError) return undefined
+    const stated = foldOwnership(undefined, binding)
+    const adopted = run ? undefined : newest(`session:${id}`, ["session.ownership.adopted"])
+    if (!adopted) return stated?.owner
+    return adopted instanceof CorruptEventRowError ? undefined : foldOwnership(stated, adopted)?.owner
   }
 
   /** Whether `id` and the chat that owns it are both deleted. Anything that
@@ -105,11 +94,6 @@ function erasableSessions(db: Database) {
      *  a later run, once any other write follows. */
     holdsHead: (id: string): boolean => head?.sessionId === id && head.kept === 0,
   }
-}
-
-function bindingFact(fact: StoredFact | CorruptEventRowError) {
-  return fact instanceof CorruptEventRowError ? undefined
-    : decodeSessionMetadataFactForReplay({ type: fact.type, version: fact.version, actor: fact.actor, payload: fact.payload }, fact.timestamp)
 }
 
 /** The deleted sessions and workflows of a project whose rows can be erased
@@ -171,7 +155,7 @@ export function eraseDeletedSessionsStep(dbPath: string, sessionIds: readonly st
  *  The deletion itself clears the session's content and in-flight cells, but
  *  a write that settled after it can leave some, so they go here too. */
 function eraseSession(db: Database, id: string, deadline: number): number {
-  const bindings = bindingFactTypes()
+  const bindings = ownershipFactTypes()
   const stays = JSON.stringify([...factTypesOutlivingSession(), ...bindings])
   // Pinned, because the planner can prefer the type index and then sort every row of the session.
   const newestRows = db.query<{ position: number }, { $id: string; $stays: string }>(`

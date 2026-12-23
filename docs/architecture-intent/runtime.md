@@ -419,7 +419,7 @@ The successor's host for the same conversation adopts each command that a replac
 
 ## ARCH-RUNTIME-073: Role and root-command selection precede composition
 
-The executable selects internal roles and root help or version before application composition loads, and interactive runtimes complete required migrations and legacy cleanup before registries are built.
+The executable selects internal roles and root help or version before application composition loads, and interactive runtimes complete required migrations before registries are built.
 
 ## ARCH-RUNTIME-074: One account-level owner clones remote projects
 

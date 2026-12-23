@@ -3,9 +3,7 @@ import { errorDetail, errorMessage } from "../../../infra/diagnostics/error-mess
 import { Log } from "../../../infra/diagnostics/log.js"
 import { recordBackgroundFailure } from "../../../infra/diagnostics/operation-log.js"
 import type { PublishedWorkflowLaunch } from "../../agent-runtime/tools/definitions/workflow-tool.js"
-import type { RetainedOperationCell, RetainedOperationCommitResult } from "../../module-contract/module-seams.js"
 import { WorkflowParentRefusal, type WorkflowPublication } from "../../session/control/children/child-session-publication.js"
-import { turnEndEntryId } from "../../session/conversation/turn-end-record.js"
 import { workflowRunReader, workflowRunWriter, type FirstPartyModuleComposition } from "../../module-contract/module-catalog.js"
 import { executionCwdFromSession, requireSessionExecutionCwd } from "../../session/metadata/session-execution-directory.js"
 import type { ProjectDirectories } from "../../../infra/platform/files/directory-authorities.js"
@@ -17,8 +15,7 @@ import type { buildWorkflowDefinitionLineageFacts } from "./definition-lineage.j
 import { bindWorkflowDepsToSession, type AdmittedWorkflowDeps, type WorkflowDeps } from "../../agent-runtime/runner/workflow-deps.js"
 import { WorkflowStartClosed, type WorkflowHosts, type WorkflowStartOptions } from "../host-collection.js"
 import type { WorkflowLaunchLifecycle } from "./launch-lifecycle.js"
-import type { WorkflowLaunchOperation } from "./launch-operation-contract.js"
-import type { ModelWorkflowLaunchOrigin, ModelWorkflowLaunchRequest, WorkflowApprovalBinding } from "./launch-origin.js"
+import type { ModelWorkflowLaunchOrigin, ModelWorkflowLaunchRequest, WorkflowFileApproval } from "./launch-origin.js"
 import type { WorkflowLaunchRefusal } from "../../agent-runtime/tools/definitions/workflow-launch.js"
 import { prepareWorkflowLaunch, publishWorkflow, WorkflowInputRejectedError } from "./publish.js"
 import { stageStoredAttachments } from "../../../infra/substrate/stored-images.js"
@@ -86,7 +83,7 @@ interface PreparedLaunch {
 /** Why a launch cannot start, as the reason kind its decision records and
  *  the refusal its caller reads. */
 interface LaunchRefusal extends WorkflowLaunchRefusal {
-  readonly reasonKind: "admission" | "definition" | "origin" | "directory" | "input" | "config" | "parent" | "acceptance" | "publication"
+  readonly reasonKind: "admission" | "definition" | "origin" | "directory" | "input" | "config" | "parent" | "publication"
 }
 
 type Preparation = { readonly ok: true; readonly launch: PreparedLaunch } | ({ readonly ok: false } & LaunchRefusal)
@@ -97,8 +94,8 @@ type Preparation = { readonly ok: true; readonly launch: PreparedLaunch } | ({ r
  *  against `source`, the binding of what admission resolved, and answers the
  *  refusal, or undefined when the launch may proceed. */
 interface ModelLaunchApproval {
-  inspect(source: WorkflowApprovalBinding): Promise<WorkflowLaunchRefusal | undefined>
-  claim(source: WorkflowApprovalBinding): Promise<WorkflowLaunchRefusal | undefined>
+  inspect(source: WorkflowFileApproval): Promise<WorkflowLaunchRefusal | undefined>
+  claim(source: WorkflowFileApproval): Promise<WorkflowLaunchRefusal | undefined>
 }
 
 /** What the launch pipeline reads of the workflow host's composition. */
@@ -124,12 +121,11 @@ interface WorkflowLaunchPipeline {
   /** A model's workflow tool call: its committed call is the evidence, so the
    *  launch publishes under it and starts the child before it answers. */
   launchModel(request: ModelWorkflowLaunchRequest, approval: ModelLaunchApproval): Promise<StartWorkflowResult | WorkflowLaunchRefusal>
-  commitLaunch(operation: WorkflowLaunchOperation, cell: RetainedOperationCell): Promise<RetainedOperationCommitResult>
 }
 
 /** The one launch pipeline (ARCH-WORKFLOWS-017). Admission, directory resolution, auth
  *  admission, definition preparation, publication, dispatch, and the
- *  start-failure policy exist once; each origin supplies only its evidence. */
+ *  start-failure policy apply to every workflow file. */
 export function createWorkflowLaunchPipeline(
   deps: WorkflowLaunchPipelineDeps,
   lifecycle: WorkflowLaunchLifecycle,
@@ -138,11 +134,9 @@ export function createWorkflowLaunchPipeline(
   const { manager, workflowHosts, projectRoot, projectionReader } = deps
   const runs = workflowRunReader(projectionReader)
   const settings = workflowRunWriter(projectionReader, (input) => manager.commitWorkflow(input))
-  /** Prepare one launch of the definition admission resolved. Only a model
-   *  launch carries structured input, so a stored runtime intent never holds
-   *  any. A launch of a workflow file names `file`, so a refusal of its flow
-   *  or of its input contract is located in the file and tells the author
-   *  how to repair it. */
+  /** Prepare one launch of the definition admission resolved. The launch names
+   *  `file`, so a refusal of its flow or of its input contract is located in
+   *  the file and tells the author how to repair it. */
   async function prepare(intent: Pick<ModelWorkflowLaunchRequest, "description" | "launchCwd" | "input" | "attachments">, origin: ModelWorkflowLaunchOrigin, admission: Admitted, file: PathWorkflowLaunch): Promise<Preparation> {
     const { chatSessionId: parentSessionId, conversationId: parentConversationId } = origin
     const { workflow } = admission
@@ -208,10 +202,9 @@ export function createWorkflowLaunchPipeline(
   }
 
   /** One decision record per launch decision: ids and kinds only (F099). */
-  function decide(decision: "accepted" | "refused" | "committed" | "retained" | "start-failed" | "start-closed", fields: {
+  function decide(decision: "refused" | "committed" | "start-failed" | "start-closed", fields: {
     readonly childSessionId?: string
     readonly parentSessionId?: string
-    readonly operationId?: string
     readonly workflowDefinitionId?: string
     readonly source?: WorkflowLaunchApprovalSource["kind"]
     readonly origin: string
@@ -292,12 +285,7 @@ export function createWorkflowLaunchPipeline(
     }
     const { launchedFile } = admission
     const fields = { parentSessionId, workflowDefinitionId: admission.workflow.id, source: request.source.kind, origin: origin.kind }
-    const approvalSource: WorkflowApprovalBinding = {
-        kind: "path",
-        path: launchedFile.file,
-        definitionSha256: launchedFile.definitionSha256,
-        ...(launchedFile.retiredDefinitionSha256 === undefined ? {} : { retiredDefinitionSha256: launchedFile.retiredDefinitionSha256 }),
-      }
+    const approvalSource: WorkflowFileApproval = { kind: "path", path: launchedFile.file, definitionSha256: launchedFile.definitionSha256 }
     const unapproved = await approval.inspect(approvalSource)
     if (unapproved) return refuse({ reasonKind: "origin", ...unapproved }, fields)
     const preparation = await prepare(request, origin, admission, launchedFile)
@@ -368,54 +356,7 @@ export function createWorkflowLaunchPipeline(
     }
   }
 
-  /** Settle launches accepted by an earlier build without starting new work.
-   *  Published children stay intact. Remove this reader after 2027-04-30. */
-  async function commitLaunch(operation: WorkflowLaunchOperation, cell: RetainedOperationCell): Promise<RetainedOperationCommitResult> {
-    const fields = { operationId: operation.operationId, parentSessionId: operation.parentSessionId, childSessionId: operation.childSessionId, workflowDefinitionId: operation.launch.workflowDefinitionId, origin: operation.initiator }
-    // A commit whose cell is gone repeats one that already settled the
-    // launch: that commit published it or refused it, and retired the cell.
-    // A Resume that read the cell before then hands the writer the same
-    // launch again. It starts nothing and frees the writer's queue.
-    const settledEarlier = async (): Promise<RetainedOperationCommitResult | undefined> => {
-      if ((await deps.eventReader.readInFlight(cell.sessionId, cell.kind)).some((row) => row.key === cell.key)) return undefined
-      log.debug("workflow launch already settled", { operationId: operation.operationId, parentSessionId: operation.parentSessionId })
-      return { kind: "committed", dispatch: () => {} }
-    }
-    const repeated = await settledEarlier()
-    if (repeated) return repeated
-    const result = await commit(operation, cell, fields)
-    if (result.kind === "retained") {
-      // A concurrent commit of the same launch can settle it while this
-      // one runs. Only a cell that still waits is retained.
-      const settled = await settledEarlier()
-      if (settled) return settled
-      decide("retained", fields)
-    }
-    return result
-  }
-
-  async function commit(operation: WorkflowLaunchOperation, cell: RetainedOperationCell, fields: Parameters<typeof decide>[1]): Promise<RetainedOperationCommitResult> {
-    const existing = await runs.read(operation.childSessionId)
-    if (existing?.launchedFrom.parentSessionId === operation.parentSessionId && existing.launchedFrom.toolUseId === operation.toolUseId) {
-      // A repeated acceptance of a launch this parent already published: the
-      // child exists, so the commit only retires the cell and starts nothing.
-      if (!await deps.eventWriter.swapInFlight(cell.sessionId, cell.kind, cell.key, cell.raw, null)) return { kind: "retained" }
-      decide("committed", fields)
-      return { kind: "committed", dispatch: () => {} }
-    }
-    // A refusal settles the person's command with the reason, under the id
-    // the acknowledgement would have taken, and retires the cell with it.
-    decide("refused", { ...fields, reasonKind: "retired" })
-    const content = `The ${operation.launch.workflowDefinitionId} workflow could not start: Flywheel no longer launches a workflow by name. Ask the chat to write and launch a workflow file.`
-    return {
-      kind: "refused",
-      notice: { kind: "user", origin: "system", content },
-      noticeId: turnEndEntryId({ reason: "settled" }, operation.operationId),
-      retire: { op: "swap", kind: cell.kind, key: cell.key, expectedRaw: cell.raw, payload: null },
-    }
-  }
-
-  return { launchModel, commitLaunch }
+  return { launchModel }
 }
 
 

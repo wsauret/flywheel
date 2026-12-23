@@ -101,8 +101,6 @@ export function sessionsWrittenBy(command: ProjectStateSessionCommand): readonly
       return [command.sourceSessionId]
     case "session.unlink-child":
       return [command.parentId, command.childId]
-    case "session.adopt-workflow":
-      return [command.input.launchedFrom.parentSessionId]
     case "session.publish-workflow":
     case "session.commit-workflow":
     case "session.capture-roles":

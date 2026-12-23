@@ -88,37 +88,32 @@ describe("bundled defaults installer", () => {
     }
   })
 
-  test("removes only legacy manifest-listed personas, even when defaults are current", async () => {
-    const userDataRoot = await tempUserDataRoot()
-    const agentsDir = join(userDataRoot, "agents")
-    try {
-      await installBundledDefaults({ userDataRoot, binaryVersion: "1", catalog })
-      await mkdir(agentsDir, { recursive: true })
-      await writeFile(join(agentsDir, ".manifest.json"), JSON.stringify({ version: 1, sourceHash: hash("legacy"), files: ["explorer.md", "implementer.md"] }))
-      await writeFile(join(agentsDir, "explorer.md"), "legacy\n")
-      await writeFile(join(agentsDir, "implementer.md"), "legacy\n")
-      await writeFile(join(agentsDir, "mine.md"), "user override\n")
-      expect(await installBundledDefaults({ userDataRoot, binaryVersion: "1", catalog })).toEqual({ installed: 0, errors: [] })
-      expect(await Bun.file(join(agentsDir, "explorer.md")).exists()).toBe(false)
-      expect(await Bun.file(join(agentsDir, "implementer.md")).exists()).toBe(false)
-      expect(await Bun.file(join(agentsDir, ".manifest.json")).exists()).toBe(false)
-      expect(await readFile(join(agentsDir, "mine.md"), "utf8")).toBe("user override\n")
-    } finally {
-      await rm(userDataRoot, { recursive: true, force: true })
-    }
-  })
-
-  test("pre-creates the user override dirs with a README, and keeps an edited README", async () => {
+  test("creates override guides and keeps both an edited guide and the v0.0.12 workflow guide", async () => {
     const userDataRoot = await tempUserDataRoot()
     try {
       await installBundledDefaults({ userDataRoot, binaryVersion: "1", catalog })
       for (const dir of ["agents", "skills"]) {
         expect(await readFile(join(userDataRoot, dir, "README.md"), "utf8")).toContain("Precedence, highest first:")
       }
-      expect(existsSync(join(userDataRoot, "workflows"))).toBe(false)
+      const workflows = join(userDataRoot, "workflows")
+      expect(existsSync(workflows)).toBe(false)
+      const workflowGuide = join(workflows, "README.md")
+      const releasedBytes = Buffer.from([
+        "# Workflow Overrides (all projects)",
+        "",
+        "Workflow definitions in this directory override the bundled workflows for every project on this machine. The `id` field inside the `.yaml` file selects the workflow it replaces.",
+        "",
+        "Precedence, highest first: `<project>/.flywheel/workflows/`, this directory, the bundled defaults.",
+        "",
+        "The bundled definitions are published for reference under `../defaults/`. That tree is machine-owned: do not edit it, it is overwritten on upgrade. Copy a file from it into an override directory and edit the copy.",
+        "",
+      ].join("\n"))
+      await mkdir(workflows)
+      await writeFile(workflowGuide, releasedBytes)
       await writeFile(join(userDataRoot, "agents", "README.md"), "mine\n")
       await installBundledDefaults({ userDataRoot, binaryVersion: "2", catalog })
       expect(await readFile(join(userDataRoot, "agents", "README.md"), "utf8")).toBe("mine\n")
+      expect(await readFile(workflowGuide)).toEqual(releasedBytes)
     } finally {
       await rm(userDataRoot, { recursive: true, force: true })
     }
@@ -171,74 +166,6 @@ describe("bundled defaults installer", () => {
       expect((await installBundledDefaults({ userDataRoot, binaryVersion: "1", catalog })).errors).toEqual([])
       expect(await readFile(join(userDataRoot, "skills", "README.md"), "utf8")).toContain("Precedence, highest first:")
       expect(existsSync(join(userDataRoot, "workflows"))).toBe(false)
-    } finally {
-      await rm(userDataRoot, { recursive: true, force: true })
-    }
-  })
-
-  test("replaces a fully legacy agents dir with the fresh override dir", async () => {
-    const userDataRoot = await tempUserDataRoot()
-    const agentsDir = join(userDataRoot, "agents")
-    try {
-      await mkdir(agentsDir, { recursive: true })
-      await writeFile(join(agentsDir, ".manifest.json"), JSON.stringify({ version: 1, sourceHash: hash("legacy"), files: ["explorer.md"] }))
-      await writeFile(join(agentsDir, "explorer.md"), "legacy\n")
-      await installBundledDefaults({ userDataRoot, binaryVersion: "1", catalog })
-      expect(await readdir(join(userDataRoot, "agents"))).toEqual(["README.md"])
-    } finally {
-      await rm(userDataRoot, { recursive: true, force: true })
-    }
-  })
-
-  // These are the exact installer texts at 4e579573d9, df98df6504, and 0e90bd62ad. Remove after 2027-04-30.
-  test.each(["4e579573d9", "df98df6504", "0e90bd62ad"])("removes the machine-written workflow README from %s without removing a person's files", async (commit) => {
-    const userDataRoot = await tempUserDataRoot()
-    const dir = join(userDataRoot, "workflows")
-    const text = "# Workflow Overrides (all projects)\n\nWorkflow definitions in this directory override the bundled workflows for every project on this machine. The `id` field inside the `.yaml` file selects the workflow it replaces.\n\n"
-      + (commit === "0e90bd62ad" ? "A workflow here runs a brief from the `briefs/` folder in this directory before a bundled brief of the same name. To change a bundled brief, copy it from `../defaults/workflows/briefs/` into `briefs/` and edit the copy.\n\n" : "")
-      + "Precedence, highest first: `<project>/.flywheel/workflows/`, this directory, the bundled defaults.\n\nThe bundled definitions are published for reference under `../defaults/`. That tree is machine-owned: do not edit it, it is overwritten on upgrade. Copy a file from it into an override directory and edit the copy.\n"
-    try {
-      await mkdir(dir)
-      await writeFile(join(dir, "README.md"), text)
-      await installBundledDefaults({ userDataRoot, binaryVersion: "1", catalog })
-      expect(existsSync(dir)).toBe(false)
-      await mkdir(dir)
-      const bytes = new Uint8Array([0xff, 0x00, 0x61])
-      await writeFile(join(dir, "mine.yaml"), bytes)
-      await writeFile(join(dir, "README.md"), text)
-      await installBundledDefaults({ userDataRoot, binaryVersion: "1", catalog })
-      expect(await readFile(join(dir, "mine.yaml"))).toEqual(Buffer.from(bytes))
-      expect(existsSync(join(dir, "README.md"))).toBe(false)
-      await writeFile(join(dir, "README.md"), `${text}My notes.\n`)
-      await installBundledDefaults({ userDataRoot, binaryVersion: "1", catalog })
-      expect(await readFile(join(dir, "README.md"), "utf8")).toBe(`${text}My notes.\n`)
-    } finally {
-      await rm(userDataRoot, { recursive: true, force: true })
-    }
-  })
-
-  test("never deletes from a manifest that does not match the legacy shape exactly", async () => {
-    const userDataRoot = await tempUserDataRoot()
-    const agentsDir = join(userDataRoot, "agents")
-    const rejected = [
-      { version: 1, sourceHash: hash("x"), files: ["mine.md"], owner: "another-tool" },
-      { version: 1, sourceHash: "not-a-sha", files: ["mine.md"] },
-      { version: 2, sourceHash: hash("x"), files: ["mine.md"] },
-      { version: 1, sourceHash: hash("x"), files: ["/etc/passwd.md"] },
-      { version: 1, sourceHash: hash("x"), files: ["../escape.md"] },
-      { version: 1, sourceHash: hash("x"), files: ["..\\escape.md"] },
-      { version: 1, sourceHash: hash("x"), files: ["mine.txt"] },
-    ]
-    try {
-      for (const manifest of rejected) {
-        await mkdir(agentsDir, { recursive: true })
-        await writeFile(join(agentsDir, ".manifest.json"), JSON.stringify(manifest))
-        await writeFile(join(agentsDir, "mine.md"), "user override\n")
-        await installBundledDefaults({ userDataRoot, binaryVersion: "1", catalog })
-        expect(await readFile(join(agentsDir, "mine.md"), "utf8")).toBe("user override\n")
-        expect(await Bun.file(join(agentsDir, ".manifest.json")).exists()).toBe(true)
-        await rm(agentsDir, { recursive: true, force: true })
-      }
     } finally {
       await rm(userDataRoot, { recursive: true, force: true })
     }

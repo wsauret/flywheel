@@ -1,3 +1,4 @@
+import { loadQueueSnapshotFromReader } from "../../../../src/workflows/vm/recovery/workflow-view"
 import { expect } from "bun:test"
 import { ManagedRuntime } from "effect"
 import { mkdtempSync, rmSync } from "node:fs"
@@ -225,7 +226,7 @@ export async function fixture(queuedSuccessor = false, opening?: "before" | "ass
     capacityAttempt,
     control: liveWorkflowControl(runtime.runSync(EventReaderService), "session")!,
     async pair() {
-      const queue = await runner.readQueue()
+      const queue = (await loadQueueSnapshotFromReader(store, "session"))!
       const id = (key: string) => queue.attempts.find(({ definitionId }) => definitionId === key)!.id
       return { first: id("a"), second: id("b") }
     },

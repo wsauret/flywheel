@@ -13,7 +13,6 @@ import {
   WorkflowHostStorageError,
   WorkflowHostWorkerError,
   WorkflowMalformedStateError,
-  WorkflowPreCutoverError,
   type WorkflowVmHostFailure,
   type WorkflowVmHostRunResult,
 } from "./host-types.js"
@@ -38,7 +37,6 @@ export function toPublicFailure(error: unknown): WorkflowVmHostFailure {
       message: workflowDriftExplanation(publishedDefinitionDrift(error.workflowId, error.changes)),
     }
   }
-  if (error instanceof WorkflowPreCutoverError) return { kind: "pre_cutover", sessionId: error.sessionId, message: error.message }
   if (error instanceof WorkflowMalformedStateError) return { kind: "malformed_state", sessionId: error.sessionId, message: error.message }
   if (error instanceof WorkflowDriftEvidencePersistenceError) return { kind: "drift_evidence_persistence", workflowId: error.workflowId, message: error.message }
   if (error instanceof WorkflowCommitStorageError) return { kind: "storage", operation: "commit", message: error.message }
@@ -54,7 +52,6 @@ export function publicFailureCause(failure: WorkflowVmHostFailure): Error {
     case "interruption": return new WorkflowHostInterruptionError({ operation: failure.operation, message: failure.message })
     case "lifecycle": return new WorkflowHostLifecycleError({ operation: failure.operation, message: failure.message, failures: [...failure.failures] })
     case "definition_drift": return lifecycleError("definition_drift", failure.message)
-    case "pre_cutover": return new WorkflowPreCutoverError({ sessionId: failure.sessionId, message: failure.message })
     case "malformed_state": return new WorkflowMalformedStateError({ sessionId: failure.sessionId, message: failure.message })
     case "drift_evidence_persistence": return new WorkflowDriftEvidencePersistenceError({ workflowId: failure.workflowId, message: failure.message })
     case "workflow": return lifecycleError("workflow", failure.message)

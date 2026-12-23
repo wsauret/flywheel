@@ -4,7 +4,9 @@ import { createEventProjection, parseProjectionFact, type EventProjection, type 
 import { heldProjection } from "../../../infra/substrate/projection/projection-registry.js"
 import { CorruptEventRowError, type AsyncEventReadSurface, type AsyncEventStateReadSurface, type StoredFact } from "../../../infra/substrate/store/event-store-types.js"
 import { Log } from "../../../infra/diagnostics/log.js"
+import { isRetiredFactVersion } from "../../../infra/substrate/store/fact-retention-registry.js"
 import { canonicalRoleId, normalizeRoleAssignments } from "../../config/retired-config-names.js"
+import { installedConversationDeletionFacts } from "../../module-contract/module-catalog.js"
 import { normalizeRoleAssignmentSnapshot, recoverRoleAssignmentSnapshot, type ReplayedSession, type RoleAssignmentSnapshot } from "./schemas.js"
 import { decodeSessionMetadataFactForReplay, type ReplayedSessionMetadataFact } from "./session-metadata-facts.js"
 
@@ -47,15 +49,29 @@ const ACTIVE_SESSION_CANDIDATE_FACT_TYPES = [
 
 const log = Log.create({ service: "session-metadata-projection" })
 
+/** Module markers end a session's former representation without a session deletion fact. */
+export function storedDeletionFacts() {
+  const moduleTypes = installedConversationDeletionFacts()
+  return { moduleTypes, types: ["session.deleted", ...moduleTypes] }
+}
+
 /** The one workspace catalog: every session's metadata, for listing. A
  *  catch-up copies only the sessions its facts change, and a reader of a few
  *  sessions reads them through `sessionMetadataStateOf`. */
 export function createSessionMetadataProjection(reader: AsyncEventReadSurface): EventProjection<PerSessionMetadataState> {
-  return heldProjection(reader, "session-metadata", () => createEventProjection(reader, {
-    name: "session-metadata",
-    factTypes: SESSION_METADATA_FACT_TYPES,
-    ...PER_SESSION_METADATA_FOLD,
-  }))
+  return heldProjection(reader, "session-metadata", () => {
+    const { moduleTypes } = storedDeletionFacts()
+    return createEventProjection(reader, {
+      name: "session-metadata",
+      factTypes: [...SESSION_METADATA_FACT_TYPES, ...moduleTypes],
+      ...PER_SESSION_METADATA_FOLD,
+      // The final mark belongs to the replacement aggregate. It supersedes
+      // even an unreadable retirement of the old session representation.
+      reduce: (state, event) => moduleTypes.includes(event.type)
+        ? foldSessionEntries(state, event.sessionId, (draft) => endSession(draft, event.sessionId))
+        : PER_SESSION_METADATA_FOLD.reduce(state, event),
+    })
+  })
 }
 
 /** One session's metadata, folded from its own aggregate. Opening a chat and
@@ -251,12 +267,14 @@ export function reduceSessionMetadataEvent(
   try {
     fact = decodeStoredSessionMetadataFactForReplay(event)
   } catch (err) {
-    if (identity) return withError(state, id, errorMessage(err))
+    if (identity) return withError(state, id, errorMessage(err), !isRetiredFactVersion(event.type, event.version))
+    if (state.errors[id] !== undefined || state.deleted[id]) return state
     log.warn("session metadata decoration skipped", { sessionId: id, eventType: event.type, eventId: event.id, reason: errorMessage(err) })
     return state
   }
   if (!fact) {
-    if (identity) return withError(state, id, "unrecoverable session metadata")
+    if (identity) return withError(state, id, "unrecoverable session metadata", !isRetiredFactVersion(event.type, event.version))
+    if (state.errors[id] !== undefined || state.deleted[id]) return state
     log.warn("session metadata decoration skipped", { sessionId: id, eventType: event.type, eventId: event.id, reason: "no registered version reads it" })
     return state
   }
@@ -340,11 +358,15 @@ export function reduceSessionMetadataEvent(
       })
     case "session.representation.retired":
     case "session.deleted":
-      setEntry(state.sessions, id, undefined)
-      state.deleted[id] = true
-      setEntry(state.errors, id, undefined)
-      return state
+      return endSession(state, id)
   }
+}
+
+function endSession(state: SessionMetadataProjectionState, id: string): SessionMetadataProjectionState {
+  setEntry(state.sessions, id, undefined)
+  state.deleted[id] = true
+  setEntry(state.errors, id, undefined)
+  return state
 }
 
 function reduceActiveSessionCandidateEvent(
@@ -385,15 +407,17 @@ function putSession(state: SessionMetadataProjectionState, id: string, session: 
   return state
 }
 
-function withError(state: SessionMetadataProjectionState, id: string, reason: string): SessionMetadataProjectionState {
-  log.warn("session metadata projection error", { sessionId: id, reason })
+/** `report` is false for a row in a retired version, whose chat is deleted. */
+function withError(state: SessionMetadataProjectionState, id: string, reason: string, report = true): SessionMetadataProjectionState {
+  if (report) log.warn("session metadata projection error", { sessionId: id, reason })
   setEntry(state.sessions, id, undefined)
   state.errors[id] = reason
   return state
 }
 
 function withoutProducer(state: SessionMetadataProjectionState, event: StoredFact): SessionMetadataProjectionState {
-  if (state.deleted[event.sessionId]) return state
+  // An error that already removed the session explains this fact too.
+  if (state.deleted[event.sessionId] || state.errors[event.sessionId] !== undefined) return state
   return withError(state, event.sessionId, `session.created has not been observed for ${event.sessionId} (${event.id})`)
 }
 

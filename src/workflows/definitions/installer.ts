@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto"
-import { mkdir, readdir, readFile, rename, rm, rmdir, unlink, writeFile } from "node:fs/promises"
+import { mkdir, readdir, rename, rm, writeFile } from "node:fs/promises"
 import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
 
@@ -129,40 +129,6 @@ const OVERRIDE_DIR_READMES = {
   ].join("\n"),
 } satisfies OverrideReadmes
 
-// Installer texts from 4e579573d9 and 0e90bd62ad. Remove after 2027-04-30.
-const RETIRED_WORKFLOW_READMES = ["", "A workflow here runs a brief from the `briefs/` folder in this directory before a bundled brief of the same name. To change a bundled brief, copy it from `../defaults/workflows/briefs/` into `briefs/` and edit the copy.\n\n"].map((briefs) => Buffer.from([
-  "# Workflow Overrides (all projects)",
-  "",
-  "Workflow definitions in this directory override the bundled workflows for every project on this machine. The `id` field inside the `.yaml` file selects the workflow it replaces.",
-  "",
-  `${briefs}Precedence, highest first: \`<project>/.flywheel/workflows/\`, this directory, the bundled defaults.`,
-  "",
-  OVERRIDE_README_FOOTER,
-].join("\n")))
-
-/** Matches only byte-exact workflow README files written by the retired installer. Remove after 2027-04-30. */
-export function isRetiredWorkflowReadme(bytes: Uint8Array): boolean {
-  return RETIRED_WORKFLOW_READMES.some((readme) => readme.equals(bytes))
-}
-
-/** Removes only the old installer README and its empty folder. User files stay unchanged. Remove after 2027-04-30. */
-async function removeRetiredWorkflowReadme(userDataRoot: string): Promise<void> {
-  const dir = join(userDataRoot, "workflows")
-  const path = join(dir, "README.md")
-  try {
-    if (!isRetiredWorkflowReadme(await readFile(path))) return
-    await unlink(path)
-    try { await rmdir(dir) }
-    catch (error) {
-      if (typeof error === "object" && error !== null && "code" in error && (error.code === "ENOTEMPTY" || error.code === "EEXIST")) return
-      throw error
-    }
-  } catch (error) {
-    if (typeof error === "object" && error !== null && "code" in error && error.code === "ENOENT") return
-    log.warn("retired workflow README cleanup failed", { dir, error: errorMessage(error) })
-  }
-}
-
 /** Creates the user override directories so it is discoverable where overrides
  * go, with a README in each that names the layout and precedence. The README
  * is created exclusively (`wx`): one already present, whatever its content,
@@ -214,47 +180,6 @@ async function publishUserGuides(userDataRoot: string): Promise<void> {
       log.warn("user guide publication failed (non-fatal)", { file: target, error: errorMessage(error) })
     }
   }
-}
-
-/** Matches only the retired persona installer's manifest: exactly its historical
- * keys, a sha256 tree hash, and flat markdown persona names. A looser shape could
- * be some other tool's file and must never authorize deletion. */
-function legacyAgentManifestFiles(manifest: JsonValue): readonly string[] | null {
-  if (typeof manifest !== "object" || manifest === null || Array.isArray(manifest)) return null
-  if (Object.keys(manifest).sort().join(",") !== "files,sourceHash,version") return null
-  if (manifest.version !== 1) return null
-  const sourceHash = manifest.sourceHash
-  if (typeof sourceHash !== "string" || !/^[0-9a-f]{64}$/.test(sourceHash)) return null
-  const files = manifest.files
-  if (!Array.isArray(files)) return null
-  return files.filter((file): file is string => typeof file === "string").length === files.length && files.every((file) => typeof file === "string" && /^[\w.-]+(?:\/[\w.-]+)*\.md$/.test(file) && !file.split("/").includes("..")) ? files.filter((file): file is string => typeof file === "string") : null
-}
-
-/** Before defaults/ existed, personas were machine-installed into the top-level
- * agents/ dir under an rm-rf-on-upgrade contract, marked by this manifest. Those
- * leftovers would now shadow defaults/agents/ as phantom user overrides, so the
- * files the legacy manifest lists are removed once. User files it does not list stay. */
-export async function removeLegacyAgentInstall(userDataRoot: string): Promise<void> {
-  const agentsDir = join(userDataRoot, "agents")
-  const manifestPath = join(agentsDir, ".manifest.json")
-  let manifest: JsonValue
-  try {
-    manifest = await Bun.file(manifestPath).json()
-  } catch {
-    return
-  }
-  const files = legacyAgentManifestFiles(manifest)
-  if (!files) return
-  for (const file of files) {
-    await rm(join(agentsDir, file), { force: true })
-  }
-  await rm(manifestPath, { force: true })
-  try {
-    await rmdir(agentsDir)
-  } catch {
-    // The dir holds user files the legacy manifest did not list; keep it.
-  }
-  log.info("removed legacy machine-installed personas from agents/", { files: files.length })
 }
 
 async function warnForDrift(defaultsDir: string, manifest: DefaultsManifest | null, catalog: BundledDefaultCatalog): Promise<void> {
@@ -336,13 +261,7 @@ export async function installBundledDefaults(options: InstallBundledDefaultsOpti
   const manifest = expectedManifest(options.binaryVersion, catalog)
   const defaultsDir = join(options.userDataRoot, "defaults")
   const manifestPath = join(defaultsDir, ".manifest.json")
-  try {
-    await removeLegacyAgentInstall(options.userDataRoot)
-  } catch (error) {
-    log.warn("legacy persona cleanup failed", { error: errorMessage(error) })
-  }
   await ensureUserOverrideDirs(options.userDataRoot)
-  await removeRetiredWorkflowReadme(options.userDataRoot)
   await publishUserGuides(options.userDataRoot)
   const current = await readManifest(manifestPath)
   if (current && hasSameSources(current, manifest)) return { installed: 0, errors: [] }

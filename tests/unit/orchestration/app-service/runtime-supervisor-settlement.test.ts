@@ -1,54 +1,14 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test"
 import { DebugLog } from "../../../../src/infra/diagnostics/debug-log.js"
 import { OutputProjector } from "../../../../src/infra/substrate/output/projector/output-projector.js"
-import { createDeferred, createSupervisorTestContext, disposeSupervisorTestContext, mockRunner, supervisorBaseDeps, supervisorWithRunner, type SupervisorTestContext } from "../../../fixtures/runtime-supervisor-fixtures.js"
+import { createSupervisorTestContext, disposeSupervisorTestContext, mockRunner, supervisorBaseDeps, supervisorWithRunner, type SupervisorTestContext } from "../../../fixtures/runtime-supervisor-fixtures.js"
 import { createRuntimeSupervisor } from "../../../../src/orchestration/app-service/supervisor/runtime-supervisor.js"
-import { EventReaderService, EventStoreWriterService } from "../../../../src/infra/substrate/store/event-store-effect.js"
-import { workflowLaunchRetainedOperation } from "../../../../src/orchestration/modules/workflows/launch-operation.js"
 
 let ctx: SupervisorTestContext
 beforeEach(() => { ctx = createSupervisorTestContext() })
 afterEach(async () => { await disposeSupervisorTestContext(ctx) })
 
 describe("RuntimeSupervisor question settlement, compaction, and recall", () => {
-  test("joins accepted retained work through cold startup and the post-startup admission tail", async () => {
-    const startup = createDeferred<Awaited<ReturnType<ReturnType<typeof supervisorBaseDeps>["runnerCapabilities"]>>>()
-    const admitted = createDeferred<void>()
-    const accepting = createDeferred<void>()
-    const base = supervisorBaseDeps(ctx, ctx.sessionStore, { createRunner: async (deps) => mockRunner(deps.sessionId, {
-      acceptRetainedOperation: async () => { accepting.resolve(); await admitted.promise },
-    }) })
-    const authority = workflowLaunchRetainedOperation.bind({
-      reader: ctx.runtime.runSync(EventReaderService), writer: ctx.runtime.runSync(EventStoreWriterService),
-      hosts: { get: () => undefined },
-    })
-    const supervisor = createRuntimeSupervisor({ ...base, runnerCapabilities: () => startup.promise, retainedOperations: [authority], closeStartupGraceMs: 0 })
-    try {
-      const parent = await supervisor.openSessionRuntime()
-      const entry = ctx.sessionStore.get(parent)
-      if (entry?.kind !== "chat") throw new Error("Missing parent shell")
-      const operation = { kind: "workflow.launch", version: 1, operationId: "accepted", parentSessionId: parent,
-        parentConversationId: entry.conversationId, childSessionId: "child", toolUseId: "launch",
-        parentEntryId: "itb-settled-accepted", acceptedAt: new Date().toISOString(), initiator: "person",
-        launch: { workflowDefinitionId: "work", description: "accepted work" } }
-      expect(await supervisor.acceptRetainedOperation(parent, { kind: "workflow.launch", key: "accepted", payload: operation })).toBe(true)
-      let drained = false
-      const settlement = supervisor.awaitAcceptedWork([parent]).then(() => { drained = true })
-      await Promise.resolve()
-      expect(drained).toBe(false)
-      startup.resolve(await base.runnerCapabilities())
-      await accepting.promise
-      expect(drained).toBe(false)
-      admitted.resolve()
-      await settlement
-      expect(drained).toBe(true)
-      expect(supervisor.ownedSessionIds()).toContain(parent)
-    } finally {
-      admitted.resolve()
-      startup.resolve(await base.runnerCapabilities())
-      await supervisor.disposeAll()
-    }
-  })
   test("answer and cancel settle recorded questions without a live waiter", async () => {
     let resumes = 0
     const supervisor = supervisorWithRunner(ctx, async (deps) => mockRunner(deps.sessionId, {

@@ -31,7 +31,7 @@ import type { ModuleProcessServices, ModuleServiceInstance, PortableModuleServic
 import type { AccountModuleService, AccountModuleServiceInputs, AccountModuleServiceOptions, AccountProjectModuleServices, ControlModuleServices } from "../app-service/account/projects/account-module-services.js"
 import type { ModuleConfigSection } from "../config/schema/config-section.js"
 import type { AuthProviderStatus } from "../../protocol/auth/auth-status-protocol-types.js"
-import type { DefinitionContribution, DefinitionReconciliationInput, ToolDeclaration, ModuleChildSessionHistory, ModuleDefinitionReconciliation, ModuleMaintenanceInput, ManagedPackageWrites, MemoryContribution, ModuleChatObserver, ModuleChatObserverContext, ModuleRetainedOperationContribution, ModuleSessionHistory, ModuleSessionAdmission, ModuleSessionDeletion, ModuleChildSession, QuestionDecisionContribution, SessionHistoryRecoveryInput, SkillChildGrantContribution, SupersededFactInvalidationResult, WorkspaceMigration, ModuleRuntimeInvocationTool } from "./module-seams.js"
+import type { DefinitionContribution, DefinitionReconciliationInput, ToolDeclaration, ModuleChildSessionHistory, ModuleDefinitionReconciliation, ModuleMaintenanceInput, ManagedPackageWrites, MemoryContribution, ModuleChatObserver, ModuleChatObserverContext, ModuleSessionHistory, ModuleSessionAdmission, ModuleSessionDeletion, ModuleChildSession, QuestionDecisionContribution, SessionHistoryRecoveryInput, SkillChildGrantContribution, WorkspaceMigration, ModuleRuntimeInvocationTool } from "./module-seams.js"
 import type { ModuleRetainedDiagnostics } from "./module-diagnostics.js"
 import type { ModuleAgentTasks } from "./module-agent-tasks.js"
 import type { ToolExecutionGate } from "../agent-runtime/tools/dispatch/tool-dispatch.js"
@@ -52,7 +52,6 @@ export interface InstalledModuleHistory {
     readonly sessionSchemas?: () => readonly AnyFactSchema[]
     /** The fields of these families that name the folder where work runs. */
     readonly folders?: readonly FactFolder[]
-    readonly invalidateSuperseded?: (dbPath: string) => SupersededFactInvalidationResult
   }
   /** Fact types that delete a session's conversation without a
    *  `session.deleted` fact, so a derived transcript index drops that
@@ -468,8 +467,6 @@ export type FirstPartyModule = ModuleDescriptor<FirstPartyContributionMap, First
   readonly sessionDeletion?: ModuleSessionDeletion
   readonly childSession?: ModuleChildSession
   readonly sessionAdmission?: ModuleSessionAdmission
-  /** Durable module work restored only by an explicit consuming command. */
-  readonly retainedOperations?: readonly ModuleRetainedOperationContribution[]
   readonly retainedDiagnostics?: ModuleRetainedDiagnostics
   readonly headless?: { readonly order: number }
   /** The module serves a person who reads the conversation, so an unattended chat leaves it out (PI-AGENT-121). */
@@ -658,11 +655,6 @@ export async function recoverSessionHistory(input: SessionHistoryRecoveryInput, 
   const results = await Promise.allSettled(modules.map(async (module) => { await module.sessionHistory?.recover?.(input) }))
   const errors = results.flatMap((result) => result.status === "rejected" ? [result.reason] : [])
   if (errors.length) throw new AggregateError(errors, `Module session history recovery failed: ${errors.map((error) => error instanceof Error ? error.message : String(error)).join("; ")}`)
-}
-
-export function invalidateSupersededModuleFacts(dbPath: string, modules: readonly FirstPartyModule[] = installedModules()): SupersededFactInvalidationResult {
-  const results = modules.flatMap((module) => module.facts?.invalidateSuperseded ? [module.facts.invalidateSuperseded(dbPath)] : [])
-  return { dbPath, storeFound: results.some((result) => result.storeFound), invalidated: results.flatMap((result) => result.invalidated), rowsDeleted: results.reduce((sum, result) => sum + result.rowsDeleted, 0), upgradable: [...new Set(results.flatMap((result) => result.upgradable))] }
 }
 
 export function moduleIdForSettingControl(control: ModuleSettingControl["control"], modules: readonly FirstPartyModule[] = installedModules()): ModuleId {

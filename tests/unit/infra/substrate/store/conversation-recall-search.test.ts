@@ -226,6 +226,21 @@ describe("searchConversationRecall", () => {
     }
   })
 
+  test("a damaged row stops the index only while its session lives", async () => {
+    appendChat("kept", [userEntry("k", null, "kafka kept")])
+    appendChat("damaged", [userEntry("d", null, "kafka damaged")])
+    const raw = new Database(dbPath)
+    try { raw.query("update event set payload = '{' where session_id = 'damaged'").run() } finally { raw.close() }
+    const index = acquireConversationSearchIndex(path.join(tmpDir, "search.sqlite"), asAsyncEventReadSurface(store), [])
+    try {
+      await expect(index.through(store.currentPosition())).rejects.toThrow()
+      appendDeletion("damaged")
+      expect(indexedRows(await index.through(store.currentPosition())).fts).toEqual([{ conversation_id: "kept", entry_id: "k" }])
+    } finally {
+      await index.dispose()
+    }
+  })
+
   test("a generation 1 index rebuilds without deleted sessions and shrinks", async () => {
     const bulk = Array.from({ length: 2_000 }, (_, index) => `filler${index}`).join(" ")
     appendChat("kept", [userEntry("k", null, "kafka kept")])

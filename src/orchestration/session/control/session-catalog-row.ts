@@ -28,7 +28,6 @@ export interface SessionActionEvidence {
   readonly workflowDefinitionDrift?: WorkflowDefinitionDrift
   readonly childRun?: ChildSessionRunEvidence
   readonly chatTurnEnd?: ChatTurnEnd
-  readonly retainedInput?: boolean
   /** A workflow's committed control state, for a durable row listed without it. */
   readonly workflowState?: WorkflowView["status"]
   /** The turn end of the conversation of a workflow's current agent. */
@@ -104,7 +103,7 @@ export function projectSessionCatalogRow(session: DurableSessionCatalogRow, evid
     }
     : session.kind === "workflow-agent"
       ? { ...common, kind: "workflow-agent", inputMode: { kind: "message" }, workflowMembership: session.workflowMembership, admittedActions: evidence.memberActive ? ["session.send", ...chatSessionActions("workflow-agent", session.lifecycleState, evidence.chatTurnEnd, evidence.continuationOwed)] : ["session.delete"] }
-      : { ...common, kind: "chat", inputMode: { kind: "chat" }, admittedActions: chatSessionActions("chat", session.lifecycleState, evidence.chatTurnEnd, evidence.continuationOwed, evidence.retainedInput) }
+      : { ...common, kind: "chat", inputMode: { kind: "chat" }, admittedActions: chatSessionActions("chat", session.lifecycleState, evidence.chatTurnEnd, evidence.continuationOwed) }
   return mergeListMetadata(presentation, session)
 }
 

@@ -91,7 +91,6 @@ function treeWriterStub(): ConversationTreeWriterController {
     releaseMessageId() {},
     movedExecutionCwd: () => undefined,
     commitQueuedUserInput: async () => { throw new Error("unused") },
-    acceptRetainedOperation: async () => {},
     holdsForQuestion: () => false,
     newestSincePersonMessage: () => undefined,
     awaitsAnswer: async () => false,

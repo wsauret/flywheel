@@ -1,6 +1,6 @@
 import { Schema } from "effect"
 import type { EventStoreWriteItem, GuardedEventStoreAppend, InFlightWrite } from "../../../infra/substrate/store/event-store-types.js"
-import { EventStoreAppendSchema, InFlightSwapSchema, PublishSubagentInputSchema, PublishWorkflowInputSchema, projectStateSessionCommandSchema } from "./project-state-sessions.js"
+import { EventStoreAppendSchema, InFlightSwapSchema, PublishSubagentInputSchema, projectStateSessionCommandSchema } from "./project-state-sessions.js"
 import type { ProjectStateControlOperation, ProjectStateOperation } from "./project-state-operation.js"
 import { SessionContentNodeRowSchema } from "../../../infra/substrate/session-content.js"
 
@@ -20,7 +20,6 @@ export const WireWriteItem = Schema.Struct({
   sessionContentNodes: Schema.optionalKey(Schema.Array(SessionContentNodeRowSchema)),
 })
 export const WireSessionCommand = projectStateSessionCommandSchema(
-  PublishWorkflowInputSchema.mapFields((fields) => ({ ...fields, retainedOperation: Schema.optionalKey(WireSwap) })),
   PublishSubagentInputSchema.mapFields((fields) => ({ ...fields, runBinding: WireAppendSchema, promptFact: WireAppendSchema })),
   WireAppendSchema,
 )
@@ -64,10 +63,6 @@ export function encodeProjectStatePayloads(operation: ProjectStateOperation): Wi
     case "session.control": {
       const command = operation.command
       switch (command.kind) {
-        case "session.publish-workflow": {
-          const { retainedOperation, ...input } = command.input
-          return { ...operation, command: { ...command, input: { ...input, ...(retainedOperation ? { retainedOperation: encodeSwap(retainedOperation) } : {}) } } }
-        }
         case "session.publish-subagent": return { ...operation, command: { ...command, input: { ...command.input, runBinding: encodeAppend(command.input.runBinding), promptFact: encodeAppend(command.input.promptFact) } } }
         case "session.commit-workflow": return { ...operation, command: { ...command, input: { ...command.input, events: command.input.events.map(encodeAppend) } } }
         case "session.publish-activation": return { ...operation, command: { ...command, facts: command.facts.map(encodeAppend) } }
@@ -100,10 +95,6 @@ export function decodeProjectStatePayloads(operation: WireOperation): ProjectSta
     case "session.control": {
       const command = operation.command
       switch (command.kind) {
-        case "session.publish-workflow": {
-          const { retainedOperation, ...input } = command.input
-          return { ...operation, command: { ...command, input: { ...input, ...(retainedOperation ? { retainedOperation: { ...retainedOperation, payload: retainedOperation.payloadJson === null ? null : JSON.parse(retainedOperation.payloadJson) } } : {}) } } }
-        }
         case "session.publish-subagent": return { ...operation, command: { ...command, input: { ...command.input, runBinding: decodeAppend(command.input.runBinding), promptFact: decodeAppend(command.input.promptFact) } } }
         case "session.commit-workflow": return { ...operation, command: { ...command, input: { ...command.input, events: command.input.events.map(decodeAppend) } } }
         case "session.publish-activation": return { ...operation, command: { ...command, facts: command.facts.map(decodeAppend) } }

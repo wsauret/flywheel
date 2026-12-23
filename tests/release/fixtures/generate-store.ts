@@ -23,7 +23,6 @@
 import "../../../scripts/shipped-modules.js"
 import { mkdirSync, statSync } from "node:fs"
 import { join } from "node:path"
-import { Schema } from "effect"
 import { canonicalDirectory, FLYWHEEL_DIR_NAME, type ProjectDirectories } from "../../../src/infra/platform/files/directory-authorities.js"
 import { asAsyncEventReadSurface, asAsyncEventWriter, type AsyncEventWriter, type EventStoreAppend } from "../../../src/infra/substrate/store/event-store-types.js"
 import { resolveSessionSummaryDbFile } from "../../../src/infra/platform/files/paths.js"
@@ -36,7 +35,6 @@ import { createConversationTree } from "../../../src/orchestration/session/conve
 import { refreshSkillLoadStatsSnapshot } from "../../../src/orchestration/modules/learning/skills/skill-load-stats.js"
 import { acquireSessionSummaryIndex } from "../../../src/orchestration/session/metadata/catalog/session-summary-index.js"
 import { createSessionFactWriter, prepareSessionFactAppend, type SessionFact } from "../../../src/orchestration/session/persistence/session-fact-writer.js"
-import { SessionSchema } from "../../../src/orchestration/session/metadata/schemas.js"
 import { prepareWorkspaceState } from "../../../src/orchestration/workspace-state/workspace-state.js"
 import { historicalWorkflowPublicationFacts } from "./historical-workflow-publication.js"
 
@@ -122,23 +120,6 @@ function historicalFixtureWriter(store: ReturnType<typeof createSqliteEventStore
         payload: event.payload,
       })
       return { ...event, version: 2 }
-    }
-    if (event.type === "session.created" && event.version === 5) {
-      const session = Schema.decodeUnknownSync(SessionSchema)(event.payload)
-      if (!session.launchedFrom) return { ...event, version: 3, payload: session }
-      // The catalog wire schema of the published state Worker has no
-      // launchedFrom.conversationId, and the Worker stops the project when a
-      // launch has one. The current reader treats the key as optional, so the
-      // fixture drops it for every session kind.
-      const { toolUseId, conversationId: _conversationId, ...launchedFrom } = session.launchedFrom
-      return {
-        ...event,
-        version: 3,
-        payload: {
-          ...session,
-          launchedFrom: { ...launchedFrom, ...(toolUseId !== undefined ? { toolCallId: toolUseId } : {}) },
-        },
-      }
     }
     return event
   }
@@ -397,7 +378,7 @@ async function writeChatSession(
     aggregateId: `session:${sessionId}`,
     sessionId,
     type: "session.created",
-    version: 3,
+    version: 6,
     actor: "flywheel",
     timestamp: updatedMs,
     payload: {

@@ -120,22 +120,20 @@ describe("project state worker scheduler", () => {
     expect(batched).toEqual([...alone, repeatedResult])
   })
 
-  test("committed retained admission changes notify before acknowledgement, conflicts do not", async () => {
+  test("committed capacity wait changes notify before acknowledgement, conflicts do not", async () => {
     const { client } = await fixture()
     const changes: SessionMetadataChange[] = []
     const unsubscribe = client.sessions.subscribe((change) => changes.push(change))
     try {
-      for (const kind of ["workflow.launch", CAPACITY_WAIT_IN_FLIGHT_KIND]) {
-        const before = changes.length
-        const payload = kind === CAPACITY_WAIT_IN_FLIGHT_KIND ? { version: 1, continuesAt: 12_345 } : { version: 1 }
-        const item = { sessionId: "s", events: [], inFlight: [{ op: "swap" as const, kind, key: "pending", expectedRaw: null, payload }] }
-        expect(await client.control({ kind: "append", item })).toMatchObject({ kind: "stored", settlements: [{ kind: "stored" }] })
-        expect(changes.slice(before)).toEqual([{ kind: "changed", sessionIds: ["s"] }])
-        expect(await client.control({ kind: "append", item })).toMatchObject({ kind: "stored", settlements: [{ kind: "rejected" }] })
-        expect(changes).toHaveLength(before + 1)
-        await client.control({ kind: "append", item: { sessionId: "s", events: [], inFlight: [{ op: "drop", kind, key: "pending" }] } })
-        expect(changes).toHaveLength(before + 2)
-      }
+      const kind = CAPACITY_WAIT_IN_FLIGHT_KIND
+      const payload = { version: 1, continuesAt: 12_345 }
+      const item = { sessionId: "s", events: [], inFlight: [{ op: "swap" as const, kind, key: "pending", expectedRaw: null, payload }] }
+      expect(await client.control({ kind: "append", item })).toMatchObject({ kind: "stored", settlements: [{ kind: "stored" }] })
+      expect(changes).toEqual([{ kind: "changed", sessionIds: ["s"] }])
+      expect(await client.control({ kind: "append", item })).toMatchObject({ kind: "stored", settlements: [{ kind: "rejected" }] })
+      expect(changes).toHaveLength(1)
+      await client.control({ kind: "append", item: { sessionId: "s", events: [], inFlight: [{ op: "drop", kind, key: "pending" }] } })
+      expect(changes).toHaveLength(2)
       const before = changes.length
       await client.control({ kind: "append", item: { sessionId: "s", events: [], inFlight: [{ op: "put", kind: "unrelated", key: "pending", payload: {} }] } })
       expect(changes).toHaveLength(before)

@@ -475,7 +475,7 @@ export function projectSessionView(view: SessionView, executionCwd: string, evid
     ? { ...common, kind: view.kind, inputMode: { kind: "message" }, workflowMembership: view.workflowMembership, admittedActions: evidence.memberActive ? ["session.send", ...chatSessionActions(view.kind, view.lifecycleState, evidence.chatTurnEnd, evidence.continuationOwed)] : ["session.delete"] }
     : view.kind === "subagent"
       ? { ...common, kind: "subagent", inputMode: { kind: "message" }, admittedActions: subagentSessionActions(view.lifecycleState, evidence.childRun, evidence.continuationOwed), ...subagentRunOutcome(evidence.childRun), ...stopped }
-      : { ...common, kind: "chat", inputMode: { kind: "chat" }, admittedActions: chatSessionActions("chat", view.lifecycleState, evidence.chatTurnEnd, evidence.continuationOwed, evidence.retainedInput) }
+      : { ...common, kind: "chat", inputMode: { kind: "chat" }, admittedActions: chatSessionActions("chat", view.lifecycleState, evidence.chatTurnEnd, evidence.continuationOwed) }
 
   return { row }
 }

@@ -113,6 +113,31 @@ describe("flywheel maintain and a live runtime", () => {
     expect(await runCapturing(["--vacuum", "--force"], root)).toEqual({ errors: [], exitCode: 0 })
   })
 
+  test("full maintenance preserves unsupported and current queue history in the same workflow", async () => {
+    const root = repository()
+    const dbPath = closedStore(root)
+    const workflow = { aggregateId: "workflow:example", sessionId: "example", actor: "flywheel" }
+    const store = createSqliteEventStore(dbPath)
+    let history
+    try {
+      history = store.appendBatch([
+        { ...workflow, timestamp: 1, type: "queue.created", version: 2, payload: { queue: { steps: [] } } },
+        { ...workflow, timestamp: 2, type: "queue.mutated", version: 2, payload: { mutation: { index: 0 } } },
+        { ...workflow, timestamp: 3, type: "queue.created", version: 10, payload: { rows: { attempts: [], cursor: 0, status: "idle", mutationLog: [] } } },
+      ])
+    } finally {
+      store.close()
+    }
+
+    expect(await runCapturing(["--full"], root)).toEqual({ errors: [], exitCode: 0 })
+    const reopened = createSqliteEventStore(dbPath)
+    try {
+      expect(reopened.read({ aggregateId: workflow.aggregateId })).toEqual(history)
+    } finally {
+      reopened.close()
+    }
+  })
+
   test.each(["--stats", "--dry-run", "--full"])("%s refuses an earlier store before reading stats and hands the project back", async (option) => {
     const root = repository()
     const dbPath = resolveEventStoreDbFile(root)

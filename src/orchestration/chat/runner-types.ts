@@ -5,7 +5,6 @@ import type { AgentInputAnswers } from "../../protocol/session/question-protocol
 import type { ModuleRuntimes } from "../../infra/definitions/modules/module-runtime.js"
 import type { HeldBackgroundNotification } from "../session/conversation/queued-background-notifications.js"
 import type { ControlInterruption, ExitCutInterrupt, RuntimeInterruption } from "../session/conversation/turn-end-record.js"
-import type { HeldRetainedOperation } from "../module-contract/module-seams.js"
 import type { DeliveryOutcome, LiveRecipientState } from "../session/message-disposition.js"
 import type { BackgroundWorkTracking } from "../session/control/background-work/background-work.js"
 import type { ChatTurnEnding } from "./runner-completion.js"
@@ -53,8 +52,6 @@ export interface ChatRunner extends Runner, PooledRunner {
   /** The state a message from another session would meet now. */
   messageState(): Promise<LiveRecipientState>
   deliverCommitted(input: ChatInputLike): boolean
-  /** Admit already-durable module work to this runner's ordinary save point. */
-  acceptRetainedOperation?(operation: HeldRetainedOperation): Promise<void>
   deliverBackgroundNotification(notification: HeldBackgroundNotification): Promise<boolean>
   /** Runs one message with one-shot request context. False when the runner
    *  refuses it, also while a question waits for the person. */

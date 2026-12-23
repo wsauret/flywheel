@@ -1,4 +1,3 @@
-import type { WorkflowController } from "../../workflow-host/lifecycle/controller.js"
 import type { CommandKeeper } from "../runtime/command-keeper.js"
 import type { ChildSessionReconciliation, ChildSessionReconciliationOptions } from "../../session/control/children/child-session-reconciliation.js"
 import type { ChatInputLike } from "../../../infra/substrate/events/chat-input.js"
@@ -31,7 +30,6 @@ import type { ChatRunnerLoader } from "./chat-runner-loader.js"
 import type { RecallInput, RecallResult } from "../../../protocol/transcript/conversation-recall.js"
 import type { ControlInterruption, WorkflowInterruption } from "../../session/conversation/turn-end-record.js"
 import type { KeyedLanes } from "../../../infra/async/ordered-lane.js"
-import type { ModuleRetainedOperationAuthority, RetainedOperationAcceptance } from "../../module-contract/module-seams.js"
 import type { SessionStops } from "../../session/control/module-session-operations.js"
 import type { WorkflowDeliveryAddress } from "../../session/conversation/addressed-workflow-messages.js"
 
@@ -101,10 +99,6 @@ export interface RuntimeSupervisorDeps {
     settleAuthAdmission(): Promise<void>
   }
   readonly onRunnerError: (id: string, message: string) => void
-  /** Resumes a workflow after the person settles a question that an agent of
-   *  a workflow of an earlier build left open (PI-AGENT-024). Remove after 2027-04-03. */
-  readonly resumeWorkflow: WorkflowController["resumeWorkflow"]
-  readonly retainedOperations: readonly ModuleRetainedOperationAuthority[]
   /** Installed kind owners' Stop of a bound child (`bindSessionStops`). */
   readonly sessionStops: SessionStops
   readonly reconcileChildSessionCompletions: (
@@ -183,8 +177,6 @@ export interface RuntimeSupervisor {
   sessionKind(sessionId: string): Promise<SessionKind | undefined>
   /** A person's message to a chat, which starts or joins its turn. */
   sendChat(sessionId: string, input: ChatInputLike): Promise<SendChatOutcome>
-  /** Persist module work before admitting it to the chat's ordinary save point. */
-  acceptRetainedOperation(sessionId: string, operation: RetainedOperationAcceptance): Promise<boolean>
   /** Opens the session and attaches its runner. `shown` when a client shows it, which the client's hold keeps until its
    *  release (`releaseSession`); absent when the runtime opens it for work of its own. `forCommand` attaches the runner
    *  for a person's shell command, without a turn: it attaches also while the agent's current directory is gone,

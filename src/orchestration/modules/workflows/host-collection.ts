@@ -90,7 +90,7 @@ export function createWorkflowHosts(input: {
       const failure = await runner.prepare()
       if (failure) throw new WorkflowPreflightError(failure)
       requireOpen()
-      await options.onPrepared?.(await runner.readQueue())
+      await options.onPrepared?.()
       requireOpen()
       hosts.set(id, runner)
       const settlement = runner.run().then(

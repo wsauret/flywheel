@@ -15,7 +15,6 @@ import { TITLE_GENERATION_ROLE_ID } from "../../config/roles.js"
 import { createWorkflowHost } from "./factory.js"
 import { acquireSessionResources, type SessionResources } from "../../session/persistence/session-resources-service.js"
 import { repairInterruptedToolExecutions } from "../../session/persistence/tool-execution-store.js"
-import { loadAgentInputProjection } from "../../session/agent-input/agent-input-projection.js"
 import { reconcilePendingFileMutations } from "../../session/file-mutations/file-mutation-recovery.js"
 import type { WorkflowRunnerFactoryOptions } from "../host-collection.js"
 import { generateSessionTitle, type SessionTitleGeneration } from "../../agent-runtime/session-title-generation.js"
@@ -179,10 +178,7 @@ export function createWorkflowRunner(opts: WorkflowRunnerFactoryOptions): Workfl
       onPostPreflight: async () => {
         if (!resources) throw new Error("Workflow runtime infrastructure did not initialize")
         subscribeToAttemptEvents()
-        const protectedToolUseIds = new Set(
-          [...(await loadAgentInputProjection(opts.projectionReader, sessionId)).values()].map((interaction) => interaction.toolUseId),
-        )
-        await repairInterruptedToolExecutions(resources.toolExecutionStore, resources.sessionEventWriter, protectedToolUseIds)
+        await repairInterruptedToolExecutions(resources.toolExecutionStore, resources.sessionEventWriter)
         // A short title on the run record is its name: the one its launch
         // gave, or one generated before this run resumed.
         if ((await workflowRunReader(opts.projectionReader).read(sessionId))?.shortLabel !== undefined) return
@@ -671,7 +667,6 @@ export function createWorkflowRunner(opts: WorkflowRunnerFactoryOptions): Workfl
     compact,
     sessionId,
     prepare,
-    readQueue,
     dispose,
   }
 }

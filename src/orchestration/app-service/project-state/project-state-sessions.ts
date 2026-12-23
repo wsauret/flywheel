@@ -1,6 +1,5 @@
 import { ChatInputObjectSchema } from "../../../infra/substrate/events/chat-input-schema.js"
 import { Schema } from "effect"
-import { RuntimeWorkflowInvocationPayloadSchema } from "../../../infra/substrate/runtime-facts/runtime-fact-types.js"
 import type { SessionManager, SessionMetadataChange } from "../../session/manager.js"
 import { ReplayedSessionSchema } from "../../session/metadata/schemas.js"
 import { WorkflowMembershipSchema } from "../../../infra/definitions/workflow/session-workflow-membership.js"
@@ -97,10 +96,6 @@ const CatalogSchema = Schema.Struct({
 })
 
 export const InFlightSwapSchema = Schema.Struct({ op: Schema.Literal("swap"), kind: Schema.String, key: Schema.String, expectedRaw: Schema.NullOr(Schema.String), payload: Schema.Unknown, payloadJson: Schema.optionalKey(Schema.NullOr(Schema.String)), sessionId: Schema.optionalKey(Schema.String) })
-const RuntimeWorkflowInvocationSchema = Schema.Struct({
-  payload: RuntimeWorkflowInvocationPayloadSchema,
-  anchor: Schema.Struct({ kind: Schema.Literal("user"), content: Schema.String, origin: Schema.Literals(["human", "system"]) }),
-})
 /** Every workflow publishes under one chat call (ARCH-WORKFLOWS-015). */
 const WorkflowLaunchBindingSchema = Schema.Struct({
   parentSessionId: Id,
@@ -109,7 +104,7 @@ const WorkflowLaunchBindingSchema = Schema.Struct({
   toolUseId: Id,
   description: OptionalString,
 })
-export const PublishWorkflowInputSchema = Schema.Struct({
+const PublishWorkflowInputSchema = Schema.Struct({
   id: Id,
   host: Schema.optionalKey(Schema.Literal("fresh-served")),
   description: Schema.String,
@@ -121,8 +116,6 @@ export const PublishWorkflowInputSchema = Schema.Struct({
   initialRoles: RoleAssignmentsSchema,
   authProfileId: Schema.optionalKey(Schema.String),
   facts: Schema.Array(WorkflowSessionFactSchema),
-  runtimeInvocation: Schema.optionalKey(RuntimeWorkflowInvocationSchema),
-  retainedOperation: Schema.optionalKey(InFlightSwapSchema),
 })
 const InFlightWriteSchema = Schema.Union([
   Schema.Struct({ op: Schema.Literal("put"), kind: Schema.String, key: Schema.String, payload: Schema.Unknown, payloadJson: Schema.optionalKey(Schema.String) }),
@@ -216,10 +209,9 @@ const SessionReadSchema = Schema.Union([
   Schema.Struct({ kind: Schema.Literal("session.read"), id: Schema.String }),
 ])
 type SessionRead = typeof SessionReadSchema.Type
-export function projectStateSessionCommandSchema<W extends Schema.Top, S extends Schema.Top, A extends Schema.Top>(workflow: W, subagent: S, append: A) {
+export function projectStateSessionCommandSchema<S extends Schema.Top, A extends Schema.Top>(subagent: S, append: A) {
   return Schema.Union([
-  Schema.Struct({ kind: Schema.Literal("session.publish-workflow"), input: workflow }),
-  Schema.Struct({ kind: Schema.Literal("session.adopt-workflow"), input: Schema.Struct({ workflowId: Id, launchedFrom: WorkflowLaunchBindingSchema }) }),
+  Schema.Struct({ kind: Schema.Literal("session.publish-workflow"), input: PublishWorkflowInputSchema }),
   Schema.Struct({ kind: Schema.Literal("session.commit-workflow"), input: Schema.Struct({
     workflowId: Id,
     events: Schema.Array(append),
@@ -251,7 +243,7 @@ export function projectStateSessionCommandSchema<W extends Schema.Top, S extends
   Schema.Struct({ kind: Schema.Literal("session.close-owed"), id: Id }),
   ])
 }
-const ProjectStateSessionCommandSchema = projectStateSessionCommandSchema(PublishWorkflowInputSchema, PublishSubagentInputSchema, EventStoreAppendSchema)
+const ProjectStateSessionCommandSchema = projectStateSessionCommandSchema(PublishSubagentInputSchema, EventStoreAppendSchema)
 export type ProjectStateSessionCommand = typeof ProjectStateSessionCommandSchema.Type
 
 const SessionReadResultSchema = Schema.Union([
@@ -269,7 +261,6 @@ const SessionReadOutcomeSchema = Schema.Union([
 type SessionReadOutcome = typeof SessionReadOutcomeSchema.Type
 
 export const ProjectStateSessionResultSchema = Schema.Union([
-  Schema.Struct({ kind: Schema.Literal("session.adopt-workflow.result"), value: Schema.Boolean }),
   Schema.Struct({ kind: Schema.Literal("session.commit-workflow.result"), value: Schema.Union([
     Schema.Struct({ kind: Schema.Literal("stored"), events: Schema.Array(Schema.Struct({
       ...EventStoreAppendSchema.fields, position: Natural, id: Id, seq: Natural,
@@ -392,7 +383,6 @@ export function createProjectStateSessionsService(manager: SessionManager, work:
     async request(value: unknown): Promise<ProjectStateSessionResult> {
       const command = decodeCommand(value)
       switch (command.kind) {
-        case "session.adopt-workflow": return { kind: "session.adopt-workflow.result", value: await manager.adoptWorkflow(command.input) }
         case "session.commit-workflow": return { kind: "session.commit-workflow.result", value: await manager.commitWorkflow(command.input) }
         case "session.publish-workflow": {
           return {
@@ -586,7 +576,6 @@ export function createProjectStateSessionManager(transport: ProjectStateSessions
   return {
     allocateId: generateSessionId,
     publishWorkflow: (input) => stringValue({ kind: "session.publish-workflow", input }, "session.publish-workflow.result"),
-    adoptWorkflow: (input) => booleanValue({ kind: "session.adopt-workflow", input }, "session.adopt-workflow.result"),
     async commitWorkflow(input) {
       const result = await request({ kind: "session.commit-workflow", input })
       if (result.kind !== "session.commit-workflow.result") throw new Error(`Unexpected session result: ${result.kind}`)

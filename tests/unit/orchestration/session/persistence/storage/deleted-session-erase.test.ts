@@ -11,9 +11,9 @@ import { workflowRunWriter } from "../../../../../../src/orchestration/module-co
 import { createSessionManager } from "../../../../../../src/orchestration/session/manager.js"
 import { buildSessionMetadataAppend } from "../../../../../../src/orchestration/session/metadata/catalog/session-metadata-store.js"
 import { heldSessionLineage, sessionSubtree } from "../../../../../../src/orchestration/session/metadata/catalog/session-subtree.js"
-import { buildSessionChildLinkedFact, buildSessionChildUnlinkedFact, buildSessionOwnershipAdoptedFact } from "../../../../../../src/orchestration/session/metadata/session-metadata-facts.js"
+import { buildSessionChildLinkedFact, buildSessionChildUnlinkedFact } from "../../../../../../src/orchestration/session/metadata/session-metadata-facts.js"
 import { eraseDeletedSessions, eraseDeletedSessionsStep, planDeletedSessionErase } from "../../../../../../src/orchestration/session/persistence/storage/deleted-session-erase.js"
-import { cleanupTmpRoot, finalizeTestSessionDeletion, makeDepsWithStore, makeTmpDir, publishTestSubagent, publishTestWorkflow, startTestWorkflowMember } from "../../_session-manager-fixtures.js"
+import { workflowAdoption, sessionAdoption, cleanupTmpRoot, finalizeTestSessionDeletion, makeDepsWithStore, makeTmpDir, publishTestSubagent, publishTestWorkflow, startTestWorkflowMember } from "../../_session-manager-fixtures.js"
 import { usageEvent } from "../../_budget-store-fixtures.js"
 
 afterEach(cleanupTmpRoot)
@@ -160,11 +160,16 @@ describe("the erase of deleted chats", () => {
     const { chat, subagent, nested, workflow, member } = p.doomed
     const now = new Date(2).toISOString()
     p.store.appendBatch([
-      buildSessionMetadataAppend(subagent, buildSessionOwnershipAdoptedFact(p.kept.chat, `${p.kept.chat}-conversation`, "adopt-subagent", now)),
+      buildSessionMetadataAppend(subagent, sessionAdoption(p.kept.chat, `${p.kept.chat}-conversation`, "adopt-subagent", now)),
       buildSessionMetadataAppend(p.kept.chat, buildSessionChildLinkedFact(subagent, now)),
       buildSessionMetadataAppend(chat, buildSessionChildUnlinkedFact(subagent, now)),
     ])
-    expect(await p.manager.adoptWorkflow({ workflowId: workflow, launchedFrom: { parentSessionId: p.kept.chat, conversationId: `${p.kept.chat}-conversation`, toolUseId: "adopt-workflow" } })).toBe(true)
+    p.store.appendBatch([
+      { aggregateId: `workflow:${workflow}`, sessionId: workflow, timestamp: 2, ...workflowAdoption({ parentSessionId: p.kept.chat, conversationId: `${p.kept.chat}-conversation`, toolUseId: "adopt-workflow" }, now) },
+      buildSessionMetadataAppend(member, sessionAdoption(p.kept.chat, `${p.kept.chat}-conversation`, "adopt-workflow", now)),
+      buildSessionMetadataAppend(chat, buildSessionChildUnlinkedFact(member, now)),
+      buildSessionMetadataAppend(p.kept.chat, buildSessionChildLinkedFact(member, now)),
+    ])
     for (const id of [workflow, subagent, chat]) await finalizeTestSessionDeletion(p.manager, id)
 
     expect(planDeletedSessionErase(p.root)).toEqual([chat])

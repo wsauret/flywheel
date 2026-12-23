@@ -2,7 +2,7 @@ import { canonicalDirectory } from "../../infra/platform/files/directory-authori
 import { historyCorrected } from "./conversation/tree/conversation-history-correction-pass.js"
 import { workflowRunOwner } from "../module-contract/module-catalog.js"
 import { asAsyncEventReadSurface, asAsyncEventWriter, type AsyncEventStateReadSurface, type AsyncEventWriter, type EventStoreAppend, type EventStoreReadSurface, type LocalEventWrites, type GuardedAppendResult, type GuardedEventStoreAppend } from "../../infra/substrate/store/event-store-types.js"
-import { createWorkflowPublication, type WorkflowAdoption, type WorkflowCommitPublication } from "./publication/workflow-publication.js"
+import { createWorkflowPublication, type WorkflowCommitPublication } from "./publication/workflow-publication.js"
 import { Log } from "../../infra/diagnostics/log.js"
 import { recordBackgroundFailure } from "../../infra/diagnostics/operation-log.js"
 import { ensureSessionDir } from "../../infra/platform/files/paths.js"
@@ -10,7 +10,7 @@ import { startupTrace } from "../../infra/diagnostics/startup-trace.js"
 import { deleteSessionArtifacts, deleteWorkflowArtifacts } from "./persistence/storage/session-artifacts.js"
 import { settleUnreadMessages, type ReturnedNotice } from "./control/messaging/session-input-delivery.js"
 import { buildSessionChildUnlinkedFact } from "./metadata/session-metadata-facts.js"
-import { buildSessionMetadataAppend, createSessionMetadataStore, type SessionLabelSource } from "./metadata/catalog/session-metadata-store.js"
+import { buildSessionDeletionAppends, buildSessionMetadataAppend, createSessionMetadataStore, type SessionLabelSource } from "./metadata/catalog/session-metadata-store.js"
 import type { DurableSessionCatalog } from "./metadata/catalog/session-catalog-types.js"
 import { buildDurableSessionMetadataCatalog } from "./metadata/catalog/session-catalog-read.js"
 import { readCurrentExecutionCwd, readExecutionDirectoryMoves, recordedExecutionCwd } from "./metadata/session-execution-directory.js"
@@ -86,8 +86,6 @@ export interface SessionManager extends SessionMetadataReader {
   publishWorkflow(input: WorkflowPublication): Promise<string>
   /** Commits VM control and any started member under the same structural fence as deletion admission. */
   commitWorkflow(input: WorkflowCommitPublication): Promise<GuardedAppendResult>
-  /** Moves the run binding and all live member edges atomically under deletion admission's fence. */
-  adoptWorkflow(input: WorkflowAdoption): Promise<boolean>
   /** Atomically publishes a conversation-backed subagent, its parent link,
    * selected profile and roles, and the module-owned recoverable first run. */
   publishSubagent(input: SubagentSessionPublication): Promise<string>
@@ -277,18 +275,15 @@ export function createSessionManager(deps: SessionManagerDeps): SessionManager &
     projectRoot,
     executionCwd: deps.executionCwd,
     reader: projectionReader,
-    writer,
     metadata,
     blocksLaunch: childDeletion.blocksLaunch,
     append: appendChildPublication,
-    appendWorkflow: async (workflowId, parentSessionId, prepare) => {
+    appendWorkflow: async (workflowId, parentSessionId, [first, ...rest]) => {
+      if (!first) throw new Error("Workflow publication has no aggregate facts")
       for (let attempt = 1; attempt <= PARENT_PUBLICATION_ATTEMPTS; attempt += 1) {
         const expectedSeq = await projectionReader.aggregateSeq(`session:${parentSessionId}`) + 1
         if (await childDeletion.blocksLaunch(parentSessionId)) throw new Error(`Cannot publish a workflow below session ${parentSessionId} while deletion is in progress`)
         await metadata.readOrThrow(parentSessionId)
-        const events = await prepare()
-        const [first, ...rest] = events
-        if (!first) throw new Error("Workflow publication has no aggregate facts")
         const result = await metadata.appendGuardedFacts([
           { ...first, aggregateGuards: [{ aggregateId: `session:${parentSessionId}`, expectedSeq }] }, ...rest,
         ])
@@ -318,7 +313,6 @@ export function createSessionManager(deps: SessionManagerDeps): SessionManager &
     },
   })
   const commitWorkflow = (input: WorkflowCommitPublication) => serializeStructuralMutation(() => workflowPublication.commit(input))
-  const adoptWorkflow = (input: WorkflowAdoption) => serializeStructuralMutation(() => workflowPublication.adopt(input))
 
   async function createChat(opts: { id?: string; conversationId?: string; name?: string; executionCwd?: string; initialState?: SessionLifecycleState; initialRoles?: RoleAssignments; authProfileId?: string }): Promise<string> {
     startupTrace("session manager create start")
@@ -519,19 +513,7 @@ export function createSessionManager(deps: SessionManagerDeps): SessionManager &
       reason: "deleted",
       ...(parentSessionId ? { parent: { sessionId: parentSessionId } } : {}),
       end: async (parentReturn) => {
-        // The tombstone rides the write that empties the session's in-flight
-        // state: a deleted session has no operation left to resume, and a cell
-        // that survived it would make the workspace recovery sweep append fresh
-        // facts to the dead aggregate forever.
-        const facts: EventStoreAppend[] = [{
-          ...buildSessionMetadataAppend(id, {
-            type: "session.deleted",
-            version: 1,
-            actor: "flywheel",
-            payload: { lastUpdated: new Date(now).toISOString() },
-          }, now),
-          inFlight: [{ op: "clear_session" }],
-        }]
+        const facts = buildSessionDeletionAppends(id, session?.kind, now)
         if (parentSessionId) {
           facts.push({
             ...buildSessionMetadataAppend(parentSessionId, buildSessionChildUnlinkedFact(id, new Date(now).toISOString()), now),
@@ -584,7 +566,6 @@ export function createSessionManager(deps: SessionManagerDeps): SessionManager &
     allocateId: metadata.allocateId,
     publishWorkflow,
     commitWorkflow,
-    adoptWorkflow,
     publishSubagent,
     createChat,
     forkChat,

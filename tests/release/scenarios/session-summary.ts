@@ -162,15 +162,15 @@ export async function runSessionSummaryScenario(context: ScenarioContext): Promi
     runtimeClient.onLane(() => { connected = true })
     await waitFor("runtime connection", () => connected ? true : undefined)
     await runtimeClient.query({ type: "statusSnapshot", sessionIds: [] })
-    metrics["sessionSummary.migrationReadyMs"] = performance.now() - attachStarted
-    const migratedDb = new Database(resolveEventStoreDbFile(context.workDir), { readonly: true })
+    metrics["sessionSummary.attachReadyMs"] = performance.now() - attachStarted
+    const openedDb = new Database(resolveEventStoreDbFile(context.workDir), { readonly: true })
     let rebuildTarget: number
     try {
-      const tail = migratedDb.query<{ position: number }, []>("select max(position) as position from event").get()
-      if (!tail) throw new Error("migration left no event watermark")
+      const tail = openedDb.query<{ position: number }, []>("select max(position) as position from event").get()
+      if (!tail) throw new Error("the opened store has no event watermark")
       rebuildTarget = tail.position
     } finally {
-      migratedDb.close()
+      openedDb.close()
     }
     // The subscription is the first cold trigger. The elapsed measurement
     // includes lazy worker construction; page CPU budgets measure replay alone.

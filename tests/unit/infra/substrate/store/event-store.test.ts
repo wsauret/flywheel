@@ -89,15 +89,6 @@ describe("EventStore", () => {
     expect(fs.readdirSync(tmpDir).filter((name) => name.includes("memory"))).toEqual([])
   })
 
-  test("does not create prune evidence storage", () => {
-    const db = new Database(path.join(tmpDir, "flywheel.sqlite"), { readonly: true })
-    try {
-      expect(db.query("select name from sqlite_master where type = 'table' and name = 'event_prune'").get()).toBeNull()
-    } finally {
-      db.close()
-    }
-  })
-
   test("appends a batch with contiguous positions and per-session seq values", () => {
     const stored = store.appendBatch(Array.from({ length: 1_000 }, (_, index) => batchFact(index)))
     const nextSeqByAggregate = new Map<string, number>()

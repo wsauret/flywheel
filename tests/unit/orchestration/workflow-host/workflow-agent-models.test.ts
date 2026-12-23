@@ -5,7 +5,7 @@ import { resolveSessionRoles } from "../../../../src/orchestration/agent-runtime
 import { resolveWorkflowAgentRole } from "../../../../src/orchestration/config/models/role-selection.js"
 import { roleCapture } from "../../../helpers/role-capture.js"
 import type { RoleSettings, RoleAssignmentSnapshot } from "../../../../src/orchestration/session/metadata/schemas.js"
-import type { WorkflowLaunchAgentModels } from "../../../../src/infra/definitions/workflow/workflow-types.js"
+import type { AgentRecordKeys } from "../../../../src/workflows/schema/workflow-schema.js"
 import { createRoleAssignmentReader } from "../../../../src/orchestration/app-service/auth/models/role-assignment-projection.js"
 import { sessionServingSelection } from "../../../../src/protocol/auth/role-protocol-types.js"
 import { loadedWorkflow } from "../../../helpers/workflow-files.js"
@@ -24,11 +24,15 @@ async function publishedRoles(snapshot: RoleAssignmentSnapshot, capture: ReturnT
   return await readRoles("workflow")
 }
 
-const workflow = loadedWorkflow({
-  id: "demo", name: "Demo", description: "One agent.",
-  phases: [{ phase: "build", name: "Build", brief: "Build the task." }],
-})
-const resolvedAgents = resolveWorkflowAgents(workflow)
+type ModelKeys = Pick<AgentRecordKeys, "model" | "effort">
+function buildAgent(keys: ModelKeys = {}) {
+  const workflow = loadedWorkflow({
+    id: "demo", name: "Demo", description: "One agent.",
+    phases: [{ phase: "build", name: "Build", brief: "Build the task.", ...keys }],
+  })
+  return { workflow, resolvedAgents: resolveWorkflowAgents(workflow) }
+}
+const { resolvedAgents } = buildAgent()
 const agent = resolvedAgents.get("build")
 if (!agent) throw new Error("The build phase must resolve")
 
@@ -49,14 +53,14 @@ test("a member's explicit pair stays local across run edits and agrees with its 
   }
 })
 
-const cases: { readonly keys?: WorkflowLaunchAgentModels[string]; readonly stored: RoleSettings }[] = [
+const cases: { readonly keys?: ModelKeys; readonly stored: RoleSettings }[] = [
   { stored: {} },
   { keys: { model: "mid" }, stored: { "brief.demo.build.at.build.model": { model: "mid" } } },
   { keys: { model: "lost-model", effort: "low" }, stored: { "brief.demo.build.at.build": { model: "lost-model", effort: "low" } } },
 ]
 test.each(cases)("stores only authored launch fields: $keys", async ({ keys, stored }) => {
   const bound = await bindWorkflowAgentModels({
-    workflow, resolvedAgents, agents: keys ? { build: keys } : undefined,
+    ...buildAgent(keys),
     userDataRoot: "/scratch", capture: roleCapture(["gpt-6.1-sol"]), personas: new Map(),
   })
   expect(bound.roles).toEqual(stored)
@@ -71,7 +75,7 @@ test.each(cases)("stores only authored launch fields: $keys", async ({ keys, sto
 
 test("resolves profile edits at resume, while an authored effort-only field stays fixed and is normalized", async () => {
   const bound = await bindWorkflowAgentModels({
-    workflow, resolvedAgents, agents: { build: { effort: "max" } },
+    ...buildAgent({ effort: "max" }),
     userDataRoot: "/scratch", capture: roleCapture(["gpt-6.1-sol"]), personas: new Map(),
   })
   expect(bound.models.pairs).toEqual([{ model: "gpt-6.1-sol", effort: "high", definitionIds: ["build"] }])
@@ -144,7 +148,7 @@ test.each(["model", "effort"] as const)("an authored %s sets only that field, th
 
 test.each([false, true])("preserves an authored model with an empty catalog, access pending=%s", async (pending) => {
   const bound = await bindWorkflowAgentModels({
-    workflow, resolvedAgents, agents: { build: { model: "lost", effort: "low" } },
+    ...buildAgent({ model: "lost", effort: "low" }),
     userDataRoot: "/scratch", capture: roleCapture([], {}, pending), personas: new Map(),
   })
   // A saved model with no route binds as the agent's model, which waits for it; pending access binds nothing yet.

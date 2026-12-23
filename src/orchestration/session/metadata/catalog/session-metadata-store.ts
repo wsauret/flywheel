@@ -1,3 +1,5 @@
+import { workflowAggregateId } from "../../../../workflows/run/run-facts.js"
+import { buildQueueDeletedFact } from "../../../../workflows/view/view-facts.js"
 import { readRecordedExecutionCwd } from "../session-execution-directory.js"
 import { HashMap } from "effect"
 import type { AsyncEventReadSurface, AsyncEventStateReadSurface, AsyncEventWriter, EventStoreAppend, GuardedAppendResult, GuardedEventStoreAppend, StoredFact } from "../../../../infra/substrate/store/event-store-types.js"
@@ -156,6 +158,21 @@ export function buildSessionMetadataAppend(
     sessionId,
     payload: parsed.payload,
   }
+}
+
+/** The deletion marks of one session. They empty the session's in-flight
+ *  state in the same write: a deleted session has no operation left to
+ *  resume, and a cell that survived it would make the workspace recovery
+ *  sweep append fresh facts to the dead aggregate forever. A workflow that
+ *  an earlier release stored as a session also marks its queue. */
+export function buildSessionDeletionAppends(sessionId: string, kind: string | undefined, now: number): EventStoreAppend[] {
+  return [
+    {
+      ...buildSessionMetadataAppend(sessionId, { type: "session.deleted", version: 1, actor: "flywheel", payload: { lastUpdated: new Date(now).toISOString() } }, now),
+      inFlight: [{ op: "clear_session" }],
+    },
+    ...(kind === "workflow" ? [{ aggregateId: workflowAggregateId(sessionId), sessionId, timestamp: now, ...buildQueueDeletedFact() }] : []),
+  ]
 }
 
 export function createSessionMetadataStore(deps: SessionMetadataStoreDeps): SessionMetadataStore {

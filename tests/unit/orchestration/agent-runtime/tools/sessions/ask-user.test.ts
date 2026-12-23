@@ -5,7 +5,6 @@ import type { QuestionEntry } from "../../../../../../src/infra/substrate/events
 import type { AskUserController } from "../../../../../../src/orchestration/agent-runtime/tools/sessions/ask-user-controller.js";
 import type { ResolveWorkflowLaunchTarget } from "../../../../../../src/orchestration/agent-runtime/tools/definitions/workflow-launch.js";
 import { createAskUserTool } from "../../../../../../src/orchestration/agent-runtime/tools/sessions/ask-user.js";
-import { answeredAskUserResult } from "../../../../../../src/orchestration/session/history/ask-user-answer.js";
 import { normalizeAskUserInput } from "../../../../../../src/infra/substrate/output/tools/displays/ask-user.js";
 import type { DispatchedToolContext } from "../../../../../../src/orchestration/agent-runtime/tools/types.js";
 import type { AgentInputAnswer } from "../../../../../../src/protocol/session/question-protocol-types.js";
@@ -399,14 +398,6 @@ describe("ask_user tool", () => {
       expect(result.outcome).toBe("error");
       expect(result.content).toContain("no visible reply text");
       expect(asked).toBe(false);
-    });
-
-    it("settles a recorded named approval with a retirement notice and no confirmation id", () => {
-      const question = "Launch the Debug workflow?";
-      const result = answeredAskUserResult([{ question, header: "Workflow", choices: [{ kind: "option", choiceId: "approve", label: "Start" }], multiSelect: false }], { [question]: { kind: "choice", selections: [{ choiceId: "approve" }], text: "Start" } }, { kind: "workflow_launch", source: { kind: "registered", definitionId: "debug" }, question, approve: { choiceId: "approve", label: "Start" }, reject: { choiceId: "inline", label: "Inline" } }, "old-approval");
-      expect(result.outcome).toBe("cancelled");
-      expect(result.content).toContain("The debug workflow is retired. Flywheel no longer launches it.");
-      expect(result.content).not.toContain("Confirmation id");
     });
   });
 

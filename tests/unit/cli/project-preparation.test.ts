@@ -6,7 +6,7 @@ import { join } from "node:path"
 import { prepareProjectDefaults } from "../../../src/cli/project-preparation.js"
 import { canonicalTestDirectory } from "../../helpers/directories.js"
 
-test("interactive preparation removes legacy overrides before deferring reference publication", async () => {
+test("interactive preparation seeds config, leaves persona overrides intact and defers reference publication", async () => {
   const root = await mkdtemp(join(tmpdir(), "flywheel-deferred-defaults-"))
   const userDataRoot = join(root, ".flywheel")
   const agents = join(userDataRoot, "agents")
@@ -17,7 +17,7 @@ test("interactive preparation removes legacy overrides before deferring referenc
   try {
     const projectRoot = canonicalTestDirectory(root)
     await prepareProjectDefaults({ projectRoot, executionCwd: projectRoot, accountHome: root, userDataRoot }, { publishReferences: false })
-    expect(await Bun.file(join(agents, "legacy.md")).exists()).toBe(false)
+    expect(await readFile(join(agents, "legacy.md"), "utf8")).toBe("Retired machine persona")
     expect(await readFile(join(agents, "mine.md"), "utf8")).toBe("User override")
     expect(await Bun.file(join(userDataRoot, "flywheel.toml")).exists()).toBe(true)
     expect(await Bun.file(join(userDataRoot, "defaults", ".manifest.json")).exists()).toBe(false)

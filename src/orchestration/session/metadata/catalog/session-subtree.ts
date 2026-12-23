@@ -1,6 +1,7 @@
 import { createEventProjection, parseProjectionFact } from "../../../../infra/substrate/projection/event-projection.js"
 import type { AsyncEventReadSurface, StoredFact } from "../../../../infra/substrate/store/event-store-types.js"
 import { Log } from "../../../../infra/diagnostics/log.js"
+import { isRetiredFactVersion } from "../../../../infra/substrate/store/fact-retention-registry.js"
 import { heldProjection } from "../../../../infra/substrate/projection/projection-registry.js"
 import { decodeSessionMetadataFactForReplay, parseSessionMetadataFact } from "../session-metadata-facts.js"
 import { isLaunchedDescendantKind } from "./session-summary-index-sql.js"
@@ -79,7 +80,8 @@ export function heldSessionLineage(reader: AsyncEventReadSurface) {
       return state
     },
     reduceUnreadableFact: (state, event, violation) => {
-      reportSkipped({ ...event, eventId: event.id }, violation.kind)
+      // A row in a retired version belongs to a deleted chat and is no damage.
+      if (!isRetiredFactVersion(event.type, event.version)) reportSkipped({ ...event, eventId: event.id }, violation.kind)
       return state
     },
   }))

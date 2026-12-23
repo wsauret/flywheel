@@ -9,19 +9,6 @@ export const EffortSchema = Schema.Literals(EFFORT_VALUES)
 
 export type Effort = typeof EffortSchema.Type
 
-/** Default model choices of one workflow launch, keyed by agent record id.
- *  Each entry sets a model, an effort, or both as the agent's default for the
- *  run; an omitted field follows the run's auth profile. The protocol launch, the retained launch operation, and the
- *  recorded launch invocation all carry this one shape. */
-export const WorkflowLaunchAgentModelsSchema = Schema.Record(Schema.NonEmptyString,
-  Schema.Union([
-    Schema.Struct({ model: Schema.NonEmptyString, effort: Schema.optionalKey(EffortSchema) }),
-    Schema.Struct({ model: Schema.optionalKey(Schema.NonEmptyString), effort: EffortSchema }),
-  ]),
-)
-
-export type WorkflowLaunchAgentModels = typeof WorkflowLaunchAgentModelsSchema.Type
-
 // User-authored workflow and agent config (external boundary): a role with no tier config has
 // no overrides.
 const CanonicalModelIdSchema = Schema.String.pipe(Schema.decodeTo(

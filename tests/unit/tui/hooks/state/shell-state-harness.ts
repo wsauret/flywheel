@@ -159,7 +159,6 @@ export function managerStub(sessionStore: SessionStore, overrides: Partial<Sessi
     allocateId: () => "",
     publishWorkflow: async (input) => input.id,
     commitWorkflow: refuse("commitWorkflow"),
-    adoptWorkflow: refuse("adoptWorkflow"),
     publishSubagent: async (input) => input.id,
     createChat: async (opts) => opts.id ?? "",
     forkChat: refuse("forkChat"),

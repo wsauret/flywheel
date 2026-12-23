@@ -73,7 +73,7 @@ Definitions, briefs, output contracts, tool surfaces, model assignments, rubrics
 
 ## ARCH-WORKFLOWS-015: A launch originates only from an attested chat tool call
 
-A workflow launch requires an existing host-attested chat conversation and the model tool call that requested it, and the run commits with its launching-chat binding before execution. The client protocol has no workflow launch operation, and the command catalog publishes no workflow or brief. Adoption by another chat changes the run binding and member parentage atomically while preserving original provenance.
+A workflow launch requires an existing host-attested chat conversation and the model tool call that requested it, and the run commits with its launching-chat binding before execution. The client protocol has no workflow launch operation, and the command catalog publishes no workflow or brief.
 Not: A client-side launch mutation, a slash launch, or an originless runtime launch.
 
 ## ARCH-WORKFLOWS-016: Ask-mode confirmation admits exactly one launch

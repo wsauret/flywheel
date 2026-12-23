@@ -50,7 +50,7 @@ export interface SupervisorTestContext {
 
 type SupervisorOverrides =
   & Partial<Omit<RuntimeRunnerCapabilities, "runnerLoader">>
-  & Partial<Pick<RuntimeSupervisorDeps, "onRunnerError" | "resumeWorkflow" | "reconcileChildSessionCompletions">>
+  & Partial<Pick<RuntimeSupervisorDeps, "onRunnerError" | "reconcileChildSessionCompletions">>
   & {
     readonly createRunner?: (deps: ChatRunnerDeps) => Promise<ChatRunner>
     /** The one reader the supervisor, its transcript cache, and its session
@@ -110,15 +110,13 @@ export function supervisorConversationFixture(currentContext: () => SupervisorTe
 /** The supervisor collaborators a test does not exercise, each quiet: a child
  *  sweep reconciles nothing, no module work is retained, no stop of a bound
  *  child or kept command runs, no replacement is planned, a runner error is
- *  dropped, and a retired agent question's workflow resume refuses. */
-export function quietSupervisorCollaborators(): Pick<RuntimeSupervisorDeps, "retainedOperations" | "sessionStops" | "beginStop" | "keeper" | "onRunnerError" | "resumeWorkflow" | "reconcileChildSessionCompletions"> {
+ *  dropped. */
+export function quietSupervisorCollaborators(): Pick<RuntimeSupervisorDeps, "sessionStops" | "beginStop" | "keeper" | "onRunnerError" | "reconcileChildSessionCompletions"> {
   return {
-    retainedOperations: [],
     sessionStops: async () => undefined,
     beginStop: () => false,
     keeper: { terminate: () => false, pause: () => {}, close: async () => {} },
     onRunnerError: () => {},
-    resumeWorkflow: async () => { throw new Error("Supervisor test must inject resumeWorkflow") },
     reconcileChildSessionCompletions: async () => ({ reconciledCount: 0, workflowAggregateReads: 0 }),
   }
 }
@@ -175,7 +173,6 @@ export function supervisorBaseDeps(
     clientsHold: () => false,
     ...quietSupervisorCollaborators(),
     ...(overrides.onRunnerError ? { onRunnerError: overrides.onRunnerError } : {}),
-    ...(overrides.resumeWorkflow ? { resumeWorkflow: overrides.resumeWorkflow } : {}),
     ...(overrides.reconcileChildSessionCompletions ? { reconcileChildSessionCompletions: overrides.reconcileChildSessionCompletions } : {}),
   }
 }
@@ -295,7 +292,6 @@ export function mockWorkflowRunner(sessionId: string, overrides: Partial<Workflo
     continueHeldMessages: async () => {},
     run: async () => ({ completed: false, attemptsCompleted: 0, attemptsTotal: 1, cost: 0, tokens: 0 }),
     prepare: async () => null,
-    readQueue: async () => { throw new Error("not read") },
     abort: async () => {},
     applyProjectionEvent: () => {},
     interruptForExit: async () => {},

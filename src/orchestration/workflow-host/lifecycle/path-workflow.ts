@@ -28,7 +28,6 @@ import { canonicalWorkflowRecord } from "../../../workflows/schema/definition-re
 import type { ProjectDefinitionRegistryRevision } from "../../../workflows/definitions/definition-registry.js"
 import { inside, sessionWorkflowsDir } from "../../agent-runtime/tools/definitions/workflow-staging.js"
 import { resolveWorkflowAgents, type ResolvedAgent } from "../../../workflows/definitions/agent-resolution.js"
-import { canonicalStepWorkflowRecord } from "../../../workflows/schema/retired-step-grammar/records.js"
 import { stepGrammarWarning } from "../../../workflows/schema/retired-step-grammar/convert.js"
 import { verifyAuthoredWorkflowWork } from "../../../workflows/vm/compile/verify.js"
 import { structuralRemedy, type WorkflowStructureRejectedError } from "../../../workflows/vm/graph/structural-admission.js"
@@ -65,10 +64,6 @@ export interface PathWorkflow {
   /** The canonical definition hash: the hash the run records, and the hash
    *  an Ask approval of this file binds. */
   readonly definitionSha256: string
-  /** For a file in the retired step grammar, the canonical hash of its
-   *  retired step-grammar record, which an Ask approval asked before phases bound.
-   *  Remove after 2027-04-30. */
-  readonly retiredDefinitionSha256?: string
 }
 
 /** A workflow file that may launch, with the verifier's report of it and
@@ -265,14 +260,12 @@ export async function readPathWorkflow(input: {
 function valid(read: PathWorkflowRead): PathWorkflow & { readonly ok: true } | undefined {
   const { workflow, file, shown } = read
   if (workflow === undefined || read.diagnostics.length > 0) return undefined
-  const retired = workflow.retiredStepGrammar?.workflow
   return {
     ok: true,
     workflow,
     file,
     shown,
     definitionSha256: hashDefinition(canonicalWorkflowRecord(workflow)).sha256,
-    ...(retired === undefined ? {} : { retiredDefinitionSha256: hashDefinition(canonicalStepWorkflowRecord(retired)).sha256 }),
   }
 }
 

@@ -135,7 +135,6 @@ export function createMockWorkflowHosts() {
         handBack: async () => ({ kind: "not_parked" }),
         continueHeldMessages: async () => {}, prepare: async () => null,
         run: async () => ({ completed: false, attemptsCompleted: 0, attemptsTotal: 0, cost: 0, tokens: 0 }),
-        readQueue: async () => { throw new Error("No mock queue") },
         interruptForExit: async () => {},
         stepModuleRuntimes: async () => undefined, stepBackgroundTasks: () => undefined,
         releaseForegroundBash: () => false, transferForegroundForReplacement: async () => {},

@@ -1,4 +1,3 @@
-import { invalidateSupersededQueueFacts } from "../../../../../../src/orchestration/modules/workflows/queue-maintenance.js"
 import { afterEach, beforeEach, describe, expect, test } from "bun:test"
 import { Database } from "bun:sqlite"
 import { mkdtempSync, rmSync, statSync } from "node:fs"
@@ -87,75 +86,6 @@ describe("retired-family prune", () => {
     expect(shouldVacuum({ dbFileSize: 400 * MiB, reclaimableBytes: 80 * MiB })).toBe(true)
     // Above the 512 MiB absolute gate: always, even at a tiny ratio.
     expect(shouldVacuum({ dbFileSize: 100_000 * MiB, reclaimableBytes: 513 * MiB })).toBe(true)
-  })
-})
-
-describe("event-store maintenance", () => {
-  test("invalidates every queue fact in aggregates carrying superseded schema versions, and nothing else", () => {
-    // Modern aggregate poisoned by a pre-v4 creation fact.
-    appendTo("workflow:wf-old", "wf-old", "queue.created", 3, { queue: { supersededDescriptor: true } })
-    appendTo("workflow:wf-old", "wf-old", "queue.state.changed", 1, { status: "completed", cursor: 1 })
-    appendTo("workflow:wf-old", "wf-old", "workflow.control.initialized", 1, {})
-    appendTo("workflow:wf-old", "wf-old", "attempt.succeeded", 2, { attemptId: "attempt", toolUses: 3 })
-    // Legacy session-aggregate queue facts from the pre-workflow-aggregate era,
-    // with two distinct superseded descriptors in one aggregate.
-    appendTo("session:legacy", "legacy", "queue.created", 3, { queue: { supersededDescriptor: true } })
-    appendTo("session:legacy", "legacy", "queue.mutated", 3, { mutation: { supersededDescriptor: true } })
-    appendTo("session:legacy", "legacy", "chat.entries.appended", 1, durablePayload("chat.entries.appended"))
-    // Healthy current-version queue stays untouched.
-    appendTo("workflow:wf-current", "wf-current", "queue.created", 6, { queue: {} })
-
-    const result = invalidateSupersededQueueFacts(dbPath)
-
-    expect(result).toMatchObject({ storeFound: true, rowsDeleted: 4 })
-    expect(result.invalidated.map((entry) => entry.aggregateId).sort()).toEqual(["session:legacy", "workflow:wf-old"])
-    expect(result.invalidated.find((entry) => entry.aggregateId === "workflow:wf-old")).toMatchObject({
-      supersededFacts: ["queue.created@3"],
-      rowsDeleted: 2,
-    })
-    expect(result.invalidated.find((entry) => entry.aggregateId === "session:legacy")).toMatchObject({
-      supersededFacts: ["queue.created@3", "queue.mutated@3"],
-      rowsDeleted: 2,
-    })
-    // Non-queue facts survive in the affected aggregates; healthy queues survive whole.
-    expect(store.read({ aggregateId: "workflow:wf-old" }).map((event) => event.type)).toEqual(["workflow.control.initialized", "attempt.succeeded"])
-    expect(store.read({ aggregateId: "session:legacy" }).map((event) => event.type)).toEqual(["chat.entries.appended"])
-    expect(store.read({ aggregateId: "workflow:wf-current" }).map((event) => event.type)).toEqual(["queue.created"])
-
-    const second = invalidateSupersededQueueFacts(dbPath)
-    expect(second).toMatchObject({ rowsDeleted: 0, invalidated: [] })
-  })
-
-  test("keeps queue facts a registered migration upgrades, so an unmigrated store loses nothing", () => {
-    // A store that no Flywheel start has upgraded yet: v4 queue rows are history
-    // in transit, and the queue-step-skill-id pass owns bringing them forward.
-    appendTo("workflow:wf-pending", "wf-pending", "queue.created", 4, { queue: { supersededDescriptor: true } })
-    appendTo("workflow:wf-pending", "wf-pending", "queue.mutated", 4, { mutation: { supersededDescriptor: true } })
-    appendTo("workflow:wf-pending", "wf-pending", "queue.state.changed", 1, { status: "paused", cursor: 0 })
-    // Rows that name a step seat by `skillId` are in transit too: the
-    // step-row-content-id pass owns bringing them forward.
-    appendTo("workflow:wf-seat", "wf-seat", "queue.created", 7, { queue: { supersededDescriptor: true } })
-    appendTo("workflow:wf-seat", "wf-seat", "queue.mutated", 7, { mutation: { supersededDescriptor: true } })
-    appendTo("workflow:wf-seat", "wf-seat", "queue.plan.changed", 1, { plan: { supersededDescriptor: true } })
-    // Rows that name a loop body by `do` and `then` are in transit too: the
-    // loop-body-rows pass owns bringing them forward.
-    appendTo("workflow:wf-loop", "wf-loop", "queue.created", 8, { queue: { supersededDescriptor: true } })
-    appendTo("workflow:wf-loop", "wf-loop", "queue.mutated", 8, { mutation: { supersededDescriptor: true } })
-    // An unregistered version no migration upgrades still goes.
-    appendTo("workflow:wf-gone", "wf-gone", "queue.created", 3, { queue: { supersededDescriptor: true } })
-
-    const result = invalidateSupersededQueueFacts(dbPath)
-
-    expect(result).toMatchObject({ storeFound: true, rowsDeleted: 1 })
-    expect(result.upgradable).toEqual(["queue.created@4", "queue.created@7", "queue.created@8", "queue.mutated@4", "queue.mutated@7", "queue.mutated@8", "queue.plan.changed@1"])
-    expect(result.invalidated.map((entry) => entry.aggregateId)).toEqual(["workflow:wf-gone"])
-    expect(store.read({ aggregateId: "workflow:wf-pending" }).map((event) => event.type))
-      .toEqual(["queue.created", "queue.mutated", "queue.state.changed"])
-    expect(store.read({ aggregateId: "workflow:wf-seat" }).map((event) => `${event.type}@${event.version}`))
-      .toEqual(["queue.created@7", "queue.mutated@7", "queue.plan.changed@1"])
-    expect(store.read({ aggregateId: "workflow:wf-loop" }).map((event) => `${event.type}@${event.version}`))
-      .toEqual(["queue.created@8", "queue.mutated@8"])
-    expect(store.read({ aggregateId: "workflow:wf-gone" })).toEqual([])
   })
 })
 

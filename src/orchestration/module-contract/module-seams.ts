@@ -1,9 +1,9 @@
 import type { ProjectDirectories, StartupDirectories } from "../../infra/platform/files/directory-authorities.js"
 import type { LauncherScope } from "../../infra/process-supervisor.js"
-import type { AsyncEventReadSurface, AsyncEventStateReadSurface, AsyncEventWriter, EventPayload, EventStoreAppend, GuardedEventStoreAppend, InFlightSwap, StoredFact } from "../../infra/substrate/store/event-store-types.js"
+import type { AsyncEventReadSurface, AsyncEventStateReadSurface, AsyncEventWriter, EventPayload, EventStoreAppend, GuardedEventStoreAppend, StoredFact } from "../../infra/substrate/store/event-store-types.js"
 import type { ModuleRuntimes } from "../../infra/definitions/modules/module-runtime.js"
 import type { TurnBudget } from "../../infra/definitions/turn-budget.js"
-import type { RetainedOperationHosts } from "../../infra/definitions/modules/retained-operation-hosts.js"
+import type { ModuleHosts } from "../../infra/definitions/modules/retained-operation-hosts.js"
 import type { ModuleServices } from "../../infra/definitions/modules/module-service.js"
 import type { ChildCut } from "../session/control/child-continuation.js"
 import type { ResumeAnswer, ResumeWindow } from "../session/control/resume-deadline.js"
@@ -35,7 +35,7 @@ import type { ConversationMessage } from "../../infra/providers/llm/conversation
 import type { WorkflowDeliveryAddress } from "../session/conversation/addressed-workflow-messages.js"
 import type { ChildExecutionResources } from "../chat/children/child-execution-resources.js"
 import type { WorkflowRunCut, WorkflowRunReader, WorkflowRunWriter } from "../session/metadata/workflow-run-record.js"
-import type { WorkflowPublication, WorkflowLaunchBinding } from "../session/control/children/child-session-publication.js"
+import type { WorkflowPublication } from "../session/control/children/child-session-publication.js"
 import type { WorkflowSessionFact } from "../../workflows/vm/facts/session-facts.js"
 import type { ToolAction } from "../../infra/definitions/workflow/workflow-types.js"
 import type { ToolInteractionContract } from "../agent-runtime/request/prompt/model-interaction-profile.js"
@@ -78,7 +78,10 @@ export interface ModuleWorkflowRuns {
   placements(reader: AsyncEventReadSurface): WorkflowPlacements
   readonly accounting: {
     readonly factTypes: readonly string[]
-    ancestry(event: StoredFact): { readonly owner: string; readonly parent: string } | null
+    /** The workflow's aggregate and the session that launched it, or null for
+     *  a fact that names neither. It reads the parent id alone, so it answers
+     *  for every stored version of these facts. */
+    ancestry(event: Pick<StoredFact, "type" | "aggregateId" | "payload">): { readonly owner: string; readonly parent: string } | null
   }
   hosts(input: {
     readonly runtime: import("../../infra/substrate/store/event-store-effect.js").EventStoreRuntime
@@ -97,7 +100,6 @@ export interface ModuleWorkflowRuns {
   startedAttempt(facts: readonly WorkflowSessionFact[]): { readonly attemptId: string; readonly conversationId: string } | null
   /** The human title of the session that runs `attemptId`, which its creation writes as its label. */
   agentTitle(reader: AsyncEventStateReadSurface, workflowId: string, attemptId: string): Promise<string | undefined>
-  adoption(binding: WorkflowLaunchBinding, now: string): WorkflowSessionFact
   deletion(workflowId: string, now: number): readonly EventStoreAppend[]
   settleDeletion(input: Omit<Parameters<ModuleSessionDeletion["settle"]>[0], "sessionId" | "session"> & {
     readonly workflowId: string
@@ -119,9 +121,8 @@ export interface DefinitionReconciliationInput {
 export type ParentNotificationDelivery = (parentSessionId: string, notification: HeldBackgroundNotification) => Promise<boolean>
 
 /** The one tool whose call a runtime invocation records in a parent chat
- *  (`tool.runtime_invocation.recorded`): the call that a person's command, a
- *  headless run, or an adoption makes with no model. Kernel readers build the
- *  timeline entry of such a call from this owner and recognize the tool's
+ *  (`tool.runtime_invocation.recorded`). Kernel readers build the timeline
+ *  entry of an adopted workflow from this owner and recognize the tool's
  *  calls by it, so a runtime call and a model's call of the tool read alike
  *  in the card, the result display, and child reconciliation. */
 export interface ModuleRuntimeInvocationTool {
@@ -159,7 +160,7 @@ export interface SessionStorePorts {
 /** What a kind owner's control of one child reads and runs: the
  *  composition's hosts, module services, and store. */
 export interface ChildSessionPorts extends SessionStorePorts {
-  readonly hosts: RetainedOperationHosts
+  readonly hosts: ModuleHosts
   readonly modules: ModuleServices
   readonly deliverNotification: ParentNotificationDelivery
 }
@@ -293,16 +294,12 @@ export interface ManagedPackageWrites {
   applyProject(input: { readonly projectRoot: string; readonly mutation: ManagedPackageMutation; readonly writer: SessionFactWriter }): Promise<ManagedPackageWriteResult>
 }
 
-interface WorkspaceMigrationContext {
-  readonly dbFile: string
-  readonly directories: ProjectDirectories
-}
 export interface WorkspaceMigration {
-  readonly phase: "definition-overlays" | "stored-facts" | "startup-recovery"
+  readonly phase: "stored-facts" | "startup-recovery"
   readonly order: number
   readonly label: string
   readonly requiresExclusiveOwner?: true
-  run(context: WorkspaceMigrationContext): void
+  run(context: { readonly dbFile: string; readonly directories: ProjectDirectories }): void
 }
 
 /** Published transcript metadata. The module retains its private run ledger. */
@@ -640,90 +637,6 @@ export interface ModuleChildSessionHistory {
     readonly manager: Pick<SessionManager, "allocateId" | "publishSubagent" | "read" | "publishActivation">
     readonly attachProjection?: AttachChildSessionProjection
   }): ChildSessionAuthority
-}
-
-export interface SupersededFactInvalidationResult {
-  readonly storeFound: boolean
-  readonly dbPath: string
-  readonly invalidated: readonly { readonly aggregateId: string; readonly supersededFacts: readonly string[]; readonly rowsDeleted: number }[]
-  readonly rowsDeleted: number
-  readonly upgradable: readonly string[]
-}
-
-/** Opaque module-owned work that a conversation writer commits after its turn. */
-export interface RetainedOperationAcceptance {
-  readonly kind: string
-  readonly key: string
-  readonly payload: unknown
-}
-
-/** What a held operation's commit did with its cell:
- *  - `committed`: published; the writer then joins `dispatch` until the
- *    accepted work has registered with its live owner. A returned settlement
- *    belongs to the parent's accepted-work owner, not the writer drain:
- *    reconciliation can wait for that drain before delivering the result.
- *  - `retained`: a concurrent change contended the publication, so the cell
- *    and every id it reserved wait for the writer's next commit. A commit
- *    of work that an earlier commit already settled answers `committed`.
- *  - `refused`: the work can never start, for a reason the module states in
- *    `notice`. The writer appends the notice under `noticeId` and applies
- *    `retire` to the cell in one guarded batch, so the conversation tells the
- *    person and the model why, and no cell is left to admit a Resume. */
-export type RetainedOperationCommitResult =
-  | { readonly kind: "committed"; readonly dispatch: () => void | { readonly settlement: Promise<void> } | Promise<void | { readonly settlement: Promise<void> }> }
-  | { readonly kind: "retained" }
-  | { readonly kind: "refused"; readonly notice: ConversationMessage; readonly noticeId: string; readonly retire: InFlightSwap }
-
-/** The conversation writer orders this work without knowing its module payload. */
-export interface HeldRetainedOperation {
-  readonly kind: string
-  readonly key: string
-  commit(): Promise<RetainedOperationCommitResult>
-  /** The writer calls it once the commit's record is durable: after a
-   *  committed operation's dispatch, or after a refused one's notice lands.
-   *  The record lands outside the turn's own events, so the session's owner
-   *  reads the conversation again here to show it. */
-  readonly landed?: () => void
-}
-
-/** Where one accepted operation is stored, with the exact bytes its commit
- *  retires, so a commit never retires a cell another writer replaced. */
-export interface RetainedOperationCell {
-  readonly sessionId: string
-  readonly conversationId: string
-  readonly kind: string
-  readonly key: string
-  readonly raw: string
-}
-
-export interface ModuleRetainedOperationAuthority {
-  readonly kind: string
-  accept(input: {
-    readonly sessionId: string
-    readonly conversationId: string
-    readonly operation: RetainedOperationAcceptance
-  }): Promise<HeldRetainedOperation>
-  read(input: {
-    readonly sessionId: string
-    readonly conversationId: string
-  }): Promise<readonly HeldRetainedOperation[]>
-}
-
-/** A module owns decoding and its kind's host contract. Kernel code sees only
- *  held work. A composition binds every installed contribution over the hosts
- *  it runs (`bindRetainedOperations`), so the kinds the state Worker admits
- *  and the authorities a supervisor holds come from one installed list. */
-export interface ModuleRetainedOperationContribution {
-  readonly kind: string
-  /** Reads accepted work without consuming it or creating execution authority. */
-  pending(reader: AsyncEventStateReadSurface, sessionId: string, conversationId: string): Promise<boolean>
-  /** Reading cells uses only the reader. A commit reads its host from `hosts`
-   *  when it runs, so a composition that never commits never builds one. */
-  bind(input: {
-    readonly reader: AsyncEventStateReadSurface
-    readonly writer: AsyncEventWriter
-    readonly hosts: RetainedOperationHosts
-  }): ModuleRetainedOperationAuthority
 }
 
 /** The installed owner names the sessions whose control admission a fact changes. */

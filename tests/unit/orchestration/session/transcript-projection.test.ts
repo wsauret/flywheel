@@ -347,9 +347,9 @@ describe("SessionTranscriptProjection", () => {
     writer.dispose()
   })
 
-  it.each(["launch", "adoption"] as const)("anchors runtime-origin %s cards to the visible branch and refreshes settlement", async (origin) => {
+  it("anchors adopted workflow cards to the visible branch and refreshes settlement", async () => {
     const { sessionId, conversationId } = await createChat()
-    const childId = await publishWorkflowBinding(sessionId, conversationId, "runtime-workflow", origin === "adoption", origin === "launch" ? "Implement sessions" : "Workflow")
+    const childId = await publishWorkflowBinding(sessionId, conversationId, "runtime-workflow", true)
     const writer = await openExistingTree({ conversationId, sessionId, store })
     await writer.appendMessage({ kind: "user", content: "Start here", origin: "human" }, "runtime-root")
     const answer = await writer.appendMessage({ kind: "assistant", content: "Ready." }, "runtime-answer")
@@ -357,24 +357,17 @@ describe("SessionTranscriptProjection", () => {
       kind: "user",
       content: "Launched the implementation workflow: Implement the approved sessions design.",
       origin: "human",
-    }, "runtime-launch-anchor")
+    }, "runtime-adoption-anchor")
     appendSessionFact(sessionId, {
       type: "tool.runtime_invocation.recorded",
       version: 1,
       actor: "flywheel",
       payload: {
         toolUseId: "runtime-workflow",
-        initiator: origin === "adoption" ? "migration" : "person",
+        initiator: "migration",
         parentConversationId: conversationId,
-        parentEntryId: "runtime-launch-anchor",
-        operation: origin === "adoption" ? { kind: "adoption", workflowSessionId: childId } : {
-          kind: "launch",
-          input: {
-            workflowDefinitionId: "implementation",
-            summary: "Implement sessions",
-            description: "Implement the approved sessions design.",
-          },
-        },
+        parentEntryId: "runtime-adoption-anchor",
+        operation: { kind: "adoption", workflowSessionId: childId },
       },
     })
     const projection = new SessionTranscriptProjection({ conversationId, sessionId, store: asAsyncEventReadSurface(store), executionCwd: baseDir })
@@ -386,7 +379,7 @@ describe("SessionTranscriptProjection", () => {
       id: "runtime-workflow",
       toolUseId: "runtime-workflow",
       containerKind: "workflow",
-      label: origin === "launch" ? "Implement sessions" : "Workflow",
+      label: "Workflow",
       linkUri: `flywheel://workflow/${childId}`,
       status: "pending",
       totalToolCount: 0,
@@ -627,4 +620,3 @@ describe("SessionTranscriptProjection", () => {
     tree.dispose()
   })
 })
-

@@ -186,7 +186,7 @@ function reduceQueueEvent(state: QueueProjectionState, event: StoredFact): Queue
     case "step.resume_state.recorded":
       return { ...state, queue: updateResumeState(requireQueue(state.queue, event), attemptIdOf(fact), fact.payload.conversationId, event) }
     case "step.resume_revert.recorded":
-      return { ...state, queue: updateAttempt(requireQueue(state.queue, event), attemptIdOf(fact), event, (attempt) => ({ ...attempt, resumeRevertCount: fact.payload.count })) }
+      return { ...state, queue: updateAttempt(requireQueue(state.queue, event), fact.payload.attemptId, event, (attempt) => ({ ...attempt, resumeRevertCount: fact.payload.count })) }
     case "follow_up.resume_state.recorded":
       return { ...state, queue: applyFollowUpResumeState(requireQueue(state.queue, event), fact.payload.conversationId) }
   }
