@@ -1,0 +1,16 @@
+src/infra/providers/auth/subscription/subscription-spend-consent-store.ts
+  h_4b47e9e4a8b456 3,12,85-86,105,119-124,126-127,131-135,138-146,148,156,186-187,189,192
+tests/unit/infra/providers/auth/subscription/subscription-spend-consent-store.test.ts
+  h_4b47e9e4a8b456 1,42,57,61-66,72-81
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "d3aea48b7585b2a19c886560decf59163591acac",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}

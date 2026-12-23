@@ -1,0 +1,138 @@
+README.md
+  h_4b47e9e4a8b456 111,113,115,117,119,122
+docs/product-intent/remote-access.md
+  h_4b47e9e4a8b456 163,171,175,177,179,181,183,185,187-207
+scripts/aggregate-read-allowlist.ts
+  h_4b47e9e4a8b456 25-27
+src/cli/subcommands.ts
+  h_4b47e9e4a8b456 317-322,324,326-328
+src/infra/providers/auth/provider-models/provider-model-preference-file.ts
+  h_4b47e9e4a8b456 23
+src/infra/providers/auth/provider-models/provider-model-preference-store.ts
+  h_4b47e9e4a8b456 39-44
+src/infra/providers/auth/store/auth-profile-store.ts
+  h_4b47e9e4a8b456 148-149,452
+src/infra/substrate/facts/event-registry.ts
+  h_4b47e9e4a8b456 41-49
+src/infra/substrate/store/event-store-snapshot.ts
+  h_4b47e9e4a8b456 1-121
+src/orchestration/app-service/auth/login/auth-login-composition.ts
+  h_4b47e9e4a8b456 11-16,19
+src/orchestration/app-service/project-state/worker/cloned-project-state.ts
+  h_4b47e9e4a8b456 1-68
+src/orchestration/app-service/project-state/worker/project-state-recovery.ts
+  h_4b47e9e4a8b456 100-103,231-238
+src/orchestration/auth/auth-profile-manager.ts
+  h_4b47e9e4a8b456 3,16,140-171,336-350
+src/orchestration/config/loader.ts
+  h_4b47e9e4a8b456 6,498-505
+src/orchestration/config/policy/module-policy.ts
+  h_4b47e9e4a8b456 19,22,90-116,122-123,166
+src/orchestration/config/policy/module-selection-writer.ts
+  h_4b47e9e4a8b456 172-226,231-233
+src/orchestration/config/retired-config-tables.ts
+  h_4b47e9e4a8b456 37-38,61-69,77,79,101-123
+src/orchestration/config/schema/config-section.ts
+  h_4b47e9e4a8b456 32-37
+src/orchestration/module-contract/cli-contribution.ts
+  h_4b47e9e4a8b456 21
+src/orchestration/module-contract/module-catalog.ts
+  h_4b47e9e4a8b456 3,54-55,700-705
+src/orchestration/modules/experiments.ts
+  h_4b47e9e4a8b456 52-55
+src/orchestration/modules/mcp/cli/machine-setup.ts
+  h_4b47e9e4a8b456 3-4,6,19-22
+src/orchestration/modules/mcp/config.ts
+  h_4b47e9e4a8b456 247
+src/orchestration/modules/remote/cli/account/machine-account-service.ts
+  h_4b47e9e4a8b456 1-197
+src/orchestration/modules/remote/cli/account/machine-account.ts
+  h_4b47e9e4a8b456 1-172
+src/orchestration/modules/remote/cli/account/settings-adoption.ts
+  h_4b47e9e4a8b456 1-199
+src/orchestration/modules/remote/cli/clone/clone-source.ts
+  h_4b47e9e4a8b456 1-294
+src/orchestration/modules/remote/cli/clone/machine-clone.ts
+  h_4b47e9e4a8b456 1-203
+src/orchestration/modules/remote/cli/clone/machine-export.ts
+  h_4b47e9e4a8b456 1-184
+src/orchestration/modules/remote/cli/clone/machine-transfer.ts
+  h_4b47e9e4a8b456 1-266
+src/orchestration/modules/remote/cli/clone/transfer-progress.ts
+  h_4b47e9e4a8b456 1-56
+src/orchestration/modules/remote/cli/machine-files.ts
+  h_4b47e9e4a8b456 1-3,5,7-8,12,14-19,21-28,31-38,41-119,122-152,157-159,173-181,196
+src/orchestration/modules/remote/cli/machine-github-sign-in.ts
+  h_4b47e9e4a8b456 38-39,131-133,135-140,145
+src/orchestration/modules/remote/cli/machine-pairing.ts
+  h_4b47e9e4a8b456 1-317
+src/orchestration/modules/remote/cli/machine-repository.ts
+  h_4b47e9e4a8b456 1-2
+src/orchestration/modules/remote/cli/machine-setup-command.ts
+  h_4b47e9e4a8b456 1-155
+src/orchestration/modules/remote/cli/machine-setup.ts
+  h_4b47e9e4a8b456 1,4-5,8-9,11,13-23,25-26,29-30,32-33,40-57,66-67,73-75,82-83,85,88-95,98-113,121,124,126-129,132,134-152,154,158-161,163-167,169,171,177,181-184,187-193,196-201,203-216,220-230,232-236,240-254,256-260,262-265,267-279,282-283,286-299,301-302,304,310-317,319,321-322,324,326-327,330-342,344-373,376-382,385-388,392,394-396,398,404,406-407,412-416,419-426,430-438,441-453,455-463,465-470
+src/orchestration/modules/remote/cli/profile-send.ts
+  h_4b47e9e4a8b456 2,5,12-13,16,19,21,50,77,86-90,139,142-144,146,173,178-179,181-184,195,199-206,208,228
+src/orchestration/modules/remote/cli/registration.ts
+  h_4b47e9e4a8b456 26,32
+src/orchestration/modules/remote/cli/usage.ts
+  h_4b47e9e4a8b456 18-19,21-24,42-43,49-50,52-76,78-80,82-84,87-99,110-112,117-120,123-125
+src/orchestration/modules/remote/config.ts
+  h_4b47e9e4a8b456 11-12
+src/orchestration/modules/remote/terminal/profile-send.ts
+  h_4b47e9e4a8b456 60-61,70-73,97,108,135-138,140,227-230
+src/orchestration/modules/remote/terminal/ssh-run.ts
+  h_4b47e9e4a8b456 16,19-23,43-44,111,116-119,148-165
+src/orchestration/modules/subagents.ts
+  h_4b47e9e4a8b456 253
+src/orchestration/session/metadata/session-metadata-facts.ts
+  h_4b47e9e4a8b456 3,241-246
+src/orchestration/workspace-state/fact-folders.ts
+  h_4b47e9e4a8b456 1-72
+src/protocol/git/repository-reference.ts
+  h_4b47e9e4a8b456 66-68,70
+src/workflows/docs/cli.md
+  h_4b47e9e4a8b456 166
+src/workflows/run/run-facts.ts
+  h_4b47e9e4a8b456 3,79-82
+tests/unit/cli/module-nouns.test.ts
+  h_4b47e9e4a8b456 9-14,18,46-48,51,55-59,201-263
+tests/unit/infra/substrate/store/event-store-snapshot.test.ts
+  h_4b47e9e4a8b456 1-68
+tests/unit/orchestration/app-service/project-state/worker/_cloned-project-fixture.ts
+  h_4b47e9e4a8b456 1-8
+tests/unit/orchestration/app-service/project-state/worker/cloned-project-state.test.ts
+  h_4b47e9e4a8b456 1-170
+tests/unit/orchestration/modules/mcp/cli/machine-setup.test.ts
+  h_4b47e9e4a8b456 45
+tests/unit/orchestration/modules/remote/_machine-loopback.ts
+  h_4b47e9e4a8b456 1-54
+tests/unit/orchestration/modules/remote/machine-account.test.ts
+  h_4b47e9e4a8b456 1-220
+tests/unit/orchestration/modules/remote/machine-clone.test.ts
+  h_4b47e9e4a8b456 1-330
+tests/unit/orchestration/modules/remote/machine-setup.test.ts
+  h_4b47e9e4a8b456 3,6-8,16,31,82-95,97,100-106,119,126-127,132-133,141,162-175,177,180,204,211-220,222-267,269-271,273-279,282-292,295-306,309-396,400-401,428-429,453,456-458,470-473,477-481,484-493,497-504,509,519-520,533,551,555,568,572
+tests/unit/orchestration/modules/remote/machine-transfer.test.ts
+  h_4b47e9e4a8b456 1-145
+tests/unit/orchestration/modules/remote/profile-send.test.ts
+  h_4b47e9e4a8b456 231-235,243,253
+tests/unit/orchestration/modules/remote/settings-adoption.test.ts
+  h_4b47e9e4a8b456 1-162
+tests/unit/orchestration/modules/remote/ssh-run.test.ts
+  h_4b47e9e4a8b456 3,5-8,66-119
+website/src/pages/index.astro
+  h_4b47e9e4a8b456 236,242
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "198cb06bb0d6dbe89ad5d725a13db98654180723",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
