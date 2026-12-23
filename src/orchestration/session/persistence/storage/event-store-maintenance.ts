@@ -32,11 +32,6 @@ export const RETIRED_FACT_TYPES = [
   // wrote, so nothing folds either family.
   "chat.entry.provisional",
   "chat.provisionals.discarded",
-  // The core-cleanup lease and its cooldowns moved to the in-flight companion
-  // table; only skill.cleanup.completed remains a fact.
-  "skill.cleanup.claimed",
-  "skill.cleanup.renewed",
-  "skill.cleanup.deferred",
   // Dead registration: nothing emits it and every renderer maps it to null.
   "agent.waiting_on_subagents.recorded",
   "session.stats.snapshotted",

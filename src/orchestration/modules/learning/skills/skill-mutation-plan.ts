@@ -3,16 +3,16 @@ import type { SkillSemanticAuditResult } from "../../../agent-runtime/request/mo
  *  global, is normalized, admission-checked, and resolved to its exact
  *  resulting bytes here, before anything touches the filesystem. The plan is
  *  therefore the single source of truth for what a write produces: the store
- *  applies it locally, and the global operation manifest stages and publishes
- *  the very same plan after the user confirms it.
+ *  applies it locally, and the global operation manifest carries the very same
+ *  plan, so a recovery publishes what the original call prepared.
  *
- *  The plan's `proposalId` is the writer-prepared confirmation identity, and it
- *  is content-bound: it covers the action, the skill id, the reach, the source
- *  and destination directories, and the whole-package digest of the result,
- *  which itself folds every declared path, length, and byte. Changing one
- *  support-file byte after approval therefore produces a different identity and
- *  refuses the write. It names a proposal, never one run of it: the operation
- *  that applies a confirmed proposal carries its own identity. */
+ *  The plan's `proposalId` is content-bound: it covers the action, the skill
+ *  id, the reach, the source and destination directories, and the whole-package
+ *  digest of the result, which itself folds every declared path, length, and
+ *  byte. Changing one support-file byte of a stored plan therefore produces a
+ *  different identity, and the manifest that carries it authorizes nothing. It
+ *  names a proposal, never one run of it: the operation that publishes a global
+ *  proposal carries its own identity, bound to the publishing tool call. */
 
 import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
@@ -137,9 +137,9 @@ function resolvePlan(config: SkillStoreConfig, origin: SkillWriteOrigin, mutatio
       : `Skill "${mutation.name}" is not installed.`);
   }
 
-  // A promotion authors no bytes: it moves the package the user confirmed
-  // verbatim, so the read-before-write mark that guards authored content does
-  // not apply to it. The review can therefore recommend a promotion of a
+  // A promotion authors no bytes: it moves the installed package verbatim,
+  // so the read-before-write mark that guards authored content does not apply
+  // to it. The review can therefore recommend a promotion of a
   // package it wrote in this run; it still cannot publish one.
   const guard = mutation.kind === "promote" || mutation.kind === "replace_package" || mutation.kind === "remove_package" ? undefined : requireReadBeforeWrite(origin, mutation.name);
   if (guard) return refused(guard);
@@ -404,8 +404,8 @@ function planRestore(config: SkillStoreConfig, mutation: Extract<SkillMutation, 
 }
 
 /** Move one project package into the global store under the same id. The plan
- *  carries the destination's reach, so a promotion needs the same typed
- *  confirmation as any other global mutation, and its two locations can be two
+ *  carries the destination's reach, so a promotion is published as a global
+ *  operation like any other global mutation. Its two locations can be two
  *  filesystems, so the publisher stages rather than renames.
  *
  *  One id names one package: a promotion that would leave a second package
@@ -556,7 +556,7 @@ function summarize(input: FinishInput): string {
 /** What applying this plan changes, captured from the plan's own endpoints: the
  *  package the outgoing location holds now, and the exact bytes the plan
  *  produces. Nothing here rereads the filesystem, so the diff describes the
- *  mutation the caller confirms rather than whatever the tree looks like later.
+ *  mutation the caller publishes rather than whatever the tree looks like later.
  *
  *  A move is two changes at two paths, and both are retained: the package
  *  disappears from its source and appears at its destination. */
@@ -584,9 +584,9 @@ function endpoint(text: string | undefined): MutationDiffEndpoint {
  *  change anywhere in the package changes the identity.
  *
  *  The pre-state digest is deliberately NOT folded in: the identity names the
- *  proposed result, so the same proposal prepared twice is one proposal to ask
- *  about. The pre-state is carried beside the identity in the plan and enforced
- *  by the publisher under the package locks. */
+ *  proposed result, so the same proposal prepared twice is one proposal. The
+ *  pre-state is carried beside the identity in the plan and enforced by the
+ *  publisher under the package locks. */
 function proposalIdentity(
   action: SkillWriteAction,
   name: string,
@@ -728,7 +728,7 @@ export function destinationMatchesPlan(plan: SkillMutationPlan): boolean {
   const outcome = plan.outcome;
   if (outcome.kind === "archive") return !existsSync(outcome.source.dir) && existsSync(outcome.destination.dir);
   // A promotion is applied when the source is gone and the destination holds
-  // exactly the confirmed package: one visible authority, not two.
+  // exactly the prepared package: one visible authority, not two.
   if (outcome.kind === "promotion") {
     return !existsSync(outcome.source.dir) && packageDigestAt(outcome.destination.dir) === outcome.package.identity.sha256;
   }
@@ -745,8 +745,8 @@ export function destinationMatchesPlan(plan: SkillMutationPlan): boolean {
  *  - `move_conflict`: a package now stands where this plan would move one.
  *
  *  Every applier asks this under the package locks. The refusal wording belongs
- *  to the applier, because a project write is simply retried while a confirmed
- *  global write must be prepared and asked again. */
+ *  to the applier, because a refused project write left nothing behind,
+ *  while a refused global operation can also have a preserved copy to name. */
 export type PlanStaleness = "creation_conflict" | "base_absent" | "base_moved" | "move_conflict";
 
 export function planStaleness(plan: SkillMutationPlan): PlanStaleness | undefined {

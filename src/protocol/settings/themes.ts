@@ -86,16 +86,9 @@ export const THEMES = {
 
 export const THEME_NAMES: readonly string[] = Object.keys(THEMES)
 
-/** Releases before 2026-10-27 saved four themes under other ids, and a saved
- *  config can still hold one. Each old id reads as its renamed theme until
- *  the person picks a theme again. Remove this map after 2027-01-27. */
-export const RENAMED_THEME_IDS: ReadonlyMap<string, string> = new Map([["amp", "azure"], ["codex", "twilight"], ["cursor", "charcoal"], ["opencode", "peach"]])
-
-/** Resolve an authored id, including old spellings. An absent or unknown id leaves the host default in force. */
+/** Resolve an authored id. An absent or unknown id leaves the host default in force. */
 export function namedTheme(name: string | undefined): keyof typeof THEMES | undefined {
-  if (!name) return undefined
-  const id = RENAMED_THEME_IDS.get(name) ?? name
-  return isTheme(id) ? id : undefined
+  return name && isTheme(name) ? name : undefined
 }
 
 function isTheme(name: string): name is keyof typeof THEMES {

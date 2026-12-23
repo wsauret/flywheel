@@ -285,10 +285,6 @@ const FACT_FAMILY_GROUPS: readonly FactFamilyGroup[] = [
     "improvement.committed": HISTORY,
     "improvement.inspiration.recorded": HISTORY,
     "skill.loads.snapshotted": REPLACE_LATEST,
-    // The core-cleanup lease and its cooldowns moved to the in_flight table.
-    "skill.cleanup.claimed": RETIRED,
-    "skill.cleanup.renewed": RETIRED,
-    "skill.cleanup.deferred": RETIRED,
   } },
 
   { owner: "papercuts", families: {

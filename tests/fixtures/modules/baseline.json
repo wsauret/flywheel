@@ -1562,35 +1562,9 @@
       "subagents",
       "workflows"
     ],
-    "dependencyRejection": {
-      "ok": true,
-      "moduleIds": [
-        "computer-use",
-        "definition-overrides",
-        "experiments",
-        "image-generation",
-        "mcp",
-        "papercuts",
-        "persistent-mode",
-        "project-notifications",
-        "provider-anthropic-api",
-        "provider-chatgpt",
-        "provider-claude-agent-sdk",
-        "provider-deepseek",
-        "provider-github-copilot",
-        "provider-google-api",
-        "provider-google-vertex",
-        "provider-omp-pass",
-        "provider-openai-api",
-        "provider-opencode-go",
-        "provider-openrouter",
-        "provider-supergrok",
-        "reclaim-storage",
-        "side-question",
-        "spotlight",
-        "workflows"
-      ],
-      "warnings": []
+    "selectionRejection": {
+      "ok": false,
+      "error": "Unknown disabled_modules id(s): unknown"
     },
     "normalizationRejections": [
       {
@@ -1605,8 +1579,7 @@
         "ok": true,
         "moduleIds": [
           "workflows"
-        ],
-        "warnings": []
+        ]
       }
     ],
     "registeredModules": [

@@ -33,9 +33,8 @@ export interface SkillWriteRecord {
   /** Origin identity: "user", "session:<id>", or "review:<runId>". */
   origin: string;
   contentHash: string;
-  /** Whole-package identity after the write. Absent for writes recorded before
-   *  prepared package identities existed. */
-  packageSha256?: string;
+  /** Whole-package identity after the write. */
+  packageSha256: string;
 }
 
 const SKILL_MAINTENANCE_AGGREGATE = "session:skill-pruner";
@@ -231,7 +230,7 @@ function factEnvelope(event: StoredFact) {
 /** One skill's managed writes with origin identities, newest first. These are
  *  Flywheel-owned facts, so they are decoded through the registry: a payload
  *  the current schema does not accept is a store defect, not a value to guess
- *  at. Version upgrades run in `prepareWorkspaceState` before any reader. */
+ *  at. */
 export async function collectSkillWriteRecords(store: AsyncEventStateReadSurface, name: string): Promise<SkillWriteRecord[]> {
   const records: SkillWriteRecord[] = [];
   for await (const event of capturedFacts(store,{ types: ["skill.written"] })) {
@@ -244,7 +243,7 @@ export async function collectSkillWriteRecords(store: AsyncEventStateReadSurface
       reach: payload.reach,
       origin: originIdentity(payload.origin),
       contentHash: payload.contentHash,
-      ...(payload.identity.kind === "recorded" ? { packageSha256: payload.identity.packageIdentity.sha256 } : {}),
+      packageSha256: payload.identity.packageIdentity.sha256,
     });
   }
   return records.sort((a, b) => b.timestamp - a.timestamp);

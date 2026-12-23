@@ -42,12 +42,12 @@ describe("a runtime composition root's capability startup", () => {
 
     expect((await started.policy.admit(RECONCILE)).ok).toBe(true);
     // Absence is the canonical spelling of the complete catalog: a fresh
-    // install states no opt-outs, so migration has nothing to write.
+    // install states no opt-outs, so startup has nothing to write.
     expect(existsSync(globalConfigFile(root))).toBe(false);
   });
 
   test("refuses global skill reconciliation for an existing Learning opt-out", async () => {
-    const root = userDataRoot("[self_improvement]\nenabled = false\n");
+    const root = userDataRoot('disabled_modules = ["learning"]\n');
 
     const started = await startModulePolicy({ userDataRoot: root });
     const admission = await started.policy.admit(RECONCILE);

@@ -20,7 +20,7 @@ import { packageDigestAt } from "../../../../../../src/orchestration/modules/lea
 import { publishSkillRevision, SKILL_FILE } from "../../../../../../src/workflows/skills/skill-schema.js";
 import { planSkillMutation } from "../../../../../../src/orchestration/modules/learning/skills/skill-mutation-plan.js";
 import { runOperation } from "../../../../../../src/orchestration/modules/learning/skills/global-skill-mutation-protocol.js";
-import { operationIdentity, writeOperationManifest } from "../../../../../../src/orchestration/modules/learning/skills/skill-operation-manifest.js";
+import { OPENING_POINT, operationIdentity, writeOperationManifest } from "../../../../../../src/orchestration/modules/learning/skills/skill-operation-manifest.js";
 import { canonicalMutationPath } from "../../../../../../src/infra/process/locks/file-mutation-queue.js";
 import { countStateRequests, factsRead } from "../../../../../helpers/state-requests.js";
 
@@ -161,14 +161,14 @@ describe("audit outbox reconciliation", () => {
     expect(journalNames()).toEqual([]);
   });
 
-  it.each([1, 2] as const)("recovers actual protocol journals for manifest v%s, including the old workspace key", async (version) => {
+  it("recovers actual protocol journals in the workspace that opened them", async () => {
     const config = { projectRoot: workspace, userDataRoot: join(storeDir, "account"), registry: () => publishSkillRevision(1, new Map()) };
     const globalRoot = join(config.userDataRoot, "skills");
     const projectStoreDir = join(workspace, ".flywheel", "skills");
     const planned = planSkillMutation(config, { kind: "agent", sessionId: SESSION }, { kind: "save", name: "journal-test", description: "Use for journal tests.", body: "Body.", reach: "global" });
     if (planned.kind !== "planned") throw new Error(planned.error);
     const origin = { sessionId: SESSION, interactionId: "journal-operation" };
-    const manifest = { version, state: "claimed" as const, transition: 2, createdAt: Date.now(), updatedAt: Date.now(), globalStoreDir: globalRoot, projectStoreDir, origin, operationId: operationIdentity(origin, planned.plan.proposalId), plan: planned.plan };
+    const manifest = { version: 2 as const, ...OPENING_POINT, createdAt: Date.now(), updatedAt: Date.now(), globalStoreDir: globalRoot, projectStoreDir, origin, operationId: operationIdentity(origin, planned.plan.proposalId), plan: planned.plan };
     writeOperationManifest(globalRoot, manifest);
     const run = runOperation(globalRoot, manifest);
     expect(run.outcome.kind).toBe("published");
@@ -177,10 +177,6 @@ describe("audit outbox reconciliation", () => {
       const record = JSON.parse(readFileSync(pending.path, "utf8"));
       expect(record.workspace).toBe(canonicalMutationPath(workspace));
     }
-    const last = run.pending.at(-1);
-    if (!last) throw new Error("The protocol did not journal its publication");
-    const record = JSON.parse(readFileSync(last.path, "utf8"));
-    writeFileSync(last.path, JSON.stringify({ ...record, workspace: canonicalMutationPath(projectStoreDir) }));
     expect(await reconcilePendingAudits({ storeDir: globalRoot, workspace: join(workspace, "other"), writer, reader: asAsyncEventReadSurface(store) })).toBe(0);
     expect(await reconcilePendingAudits({ storeDir: globalRoot, workspace, writer, reader: asAsyncEventReadSurface(store) })).toBe(run.pending.length);
     expect(recordedCount("skill.operation.transitioned")).toBe(run.pending.length);
@@ -225,27 +221,17 @@ describe("audit outbox reconciliation", () => {
     expect(journalNames()).toEqual([]);
   });
 
-  // Identity keys the probe, not content: a later write that leaves the store
-  // in the same state is a different mutation and owes its own fact.
+  // Identity keys the probe, not content, so a replay could not tell an entry
+  // without one from an append the store already accepted.
   it("moves aside an entry with no mutation identity instead of risking a duplicate", async () => {
     const auditDir = join(storeDir, ".operations", "audit");
     mkdirSync(auditDir, { recursive: true });
+    const fact = memoryFact("dropped");
     writeFileSync(join(auditDir, "1-no-identity.json"), JSON.stringify({
       version: 1,
       workspace,
       intended: { kind: "file", path: memoryPath, sha256: MEMORY_HASH, previous: null },
-      fact: {
-        type: "memory.written",
-        version: 3,
-        actor: "agent",
-        payload: {
-          target: "project",
-          action: "add",
-          origin: { kind: "agent", sessionId: SESSION },
-          identity: { kind: "adopted_v1" },
-          contentHash: MEMORY_HASH,
-        },
-      },
+      fact: { ...fact, payload: { ...fact.payload, identity: undefined } },
     }));
 
     expect(await reconcile()).toBe(0);

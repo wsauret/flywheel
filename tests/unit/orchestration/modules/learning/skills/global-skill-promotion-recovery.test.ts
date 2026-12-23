@@ -5,10 +5,9 @@
  *  the global store, hides the project package inside the project store, and
  *  publishes with a rename inside the global store.
  *
- *  Each test prepares the promotion through the production path, records the
- *  confirmation and its durable claim, leaves the operation in one interrupted
- *  state on disk, and reconciles it the way the next process to read the shared
- *  global store does. */
+ *  Each test plans the promotion through the production path, leaves the
+ *  operation in one interrupted state on disk, and reconciles it the way the
+ *  next process to read the shared global store does. */
 
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
@@ -37,7 +36,6 @@ const DIRS = { projectRoot: CWD, accountHome: HOME, userDataRoot: join(HOME, ".f
 const DB = join(TMP, "flywheel.sqlite");
 const SESSION = "sess-promote-recovery";
 const NAME = "deploy-runbook";
-const INTERACTION = "ask-1";
 const BODY = "Step one.";
 const NOTE = "Reference note.\n";
 
@@ -67,7 +65,7 @@ function installProjectPackage(body = BODY): void {
   writeFileSync(join(projectDir(), "references", "note.md"), NOTE);
 }
 
-/** Copy the confirmed package the manifest carries into one directory, the way
+/** Copy the prepared package the manifest carries into one directory, the way
  *  staging or an already published destination holds it. */
 function writePackageInto(dir: string, manifest: OperationManifest): void {
   for (const file of manifest.plan.outcome.package.files) {
@@ -91,13 +89,9 @@ function preservedInProjectStore(): readonly string[] {
   return existsSync(dir) ? readdirSync(dir) : [];
 }
 
-/** Prepare, confirm, and claim the promotion, then leave it in the state a
- *  crash mid-protocol would have left. */
-async function interrupted(state: "claimed" | "staged" | "hidden" | "published"): Promise<OperationManifest> {
-  const proposalId = harness.prepare({ kind: "promote", name: NAME });
-  await harness.approve(proposalId, INTERACTION);
-  await harness.claim(harness.operationId(proposalId, INTERACTION), INTERACTION);
-  return harness.interrupt(proposalId, INTERACTION, state);
+/** Leave the promotion in the state a crash mid-protocol would have left. */
+function interrupted(state: "claimed" | "staged" | "hidden" | "published"): OperationManifest {
+  return harness.interrupt({ kind: "promote", name: NAME }, "call-1", state);
 }
 
 function expectPublished(): void {
@@ -122,25 +116,24 @@ afterEach(() => {
 });
 
 describe("an interrupted promotion reconciles to one authoritative package", () => {
-  it("finishes a claimed promotion whose source is still live", async () => {
-    const manifest = await interrupted("claimed");
+  it("finishes a claimed promotion whose source is still live", () => {
+    const manifest = interrupted("claimed");
 
-    reconcileGlobalSkillOperations(harness.globalRoot, await harness.claims());
+    reconcileGlobalSkillOperations(harness.globalRoot);
 
     expectPublished();
     expect(existsSync(stagingDir(harness.globalRoot, manifest.operationId))).toBe(false);
     expect(existsSync(rollbackDir(harness.projectRoot, manifest.operationId))).toBe(false);
     expect(harness.manifest(manifest.operationId).state).toBe("completed");
-    expect(harness.consumedClaimCount()).toBe(1);
   });
 
-  it("publishes a staged promotion and repeats without republishing it", async () => {
-    const manifest = await interrupted("staged");
+  it("publishes a staged promotion and repeats without republishing it", () => {
+    const manifest = interrupted("staged");
     writePackageInto(stagingDir(harness.globalRoot, manifest.operationId), manifest);
 
-    reconcileGlobalSkillOperations(harness.globalRoot, await harness.claims());
+    reconcileGlobalSkillOperations(harness.globalRoot);
     const published = statSync(globalDir()).ino;
-    reconcileGlobalSkillOperations(harness.globalRoot, await harness.claims());
+    reconcileGlobalSkillOperations(harness.globalRoot);
 
     expectPublished();
     // The repeat reads terminal evidence: the published directory is the very
@@ -150,8 +143,8 @@ describe("an interrupted promotion reconciles to one authoritative package", () 
     expect(existsSync(rollbackDir(harness.projectRoot, manifest.operationId))).toBe(false);
   });
 
-  it("publishes a hidden source from staging inside the global store", async () => {
-    const manifest = await interrupted("hidden");
+  it("publishes a hidden source from staging inside the global store", () => {
+    const manifest = interrupted("hidden");
     writePackageInto(stagingDir(harness.globalRoot, manifest.operationId), manifest);
     hideProjectSource(manifest.operationId);
 
@@ -159,19 +152,19 @@ describe("an interrupted promotion reconciles to one authoritative package", () 
     // no registry-visible package at all.
     expect(visiblePackages()).toEqual([]);
 
-    reconcileGlobalSkillOperations(harness.globalRoot, await harness.claims());
+    reconcileGlobalSkillOperations(harness.globalRoot);
 
     expectPublished();
     expect(harness.manifest(manifest.operationId).state).toBe("completed");
   });
 
-  it("clears the rollback copy of an already published promotion", async () => {
-    const manifest = await interrupted("published");
+  it("clears the rollback copy of an already published promotion", () => {
+    const manifest = interrupted("published");
     hideProjectSource(manifest.operationId);
     writePackageInto(globalDir(), manifest);
     const published = statSync(globalDir()).ino;
 
-    reconcileGlobalSkillOperations(harness.globalRoot, await harness.claims());
+    reconcileGlobalSkillOperations(harness.globalRoot);
 
     expectPublished();
     expect(statSync(globalDir()).ino).toBe(published);
@@ -182,11 +175,11 @@ describe("an interrupted promotion reconciles to one authoritative package", () 
 });
 
 describe("a promotion that cannot publish keeps every byte it moved", () => {
-  it("restores the hidden source when the staged copy is gone", async () => {
-    const manifest = await interrupted("hidden");
+  it("restores the hidden source when the staged copy is gone", () => {
+    const manifest = interrupted("hidden");
     hideProjectSource(manifest.operationId);
 
-    reconcileGlobalSkillOperations(harness.globalRoot, await harness.claims());
+    reconcileGlobalSkillOperations(harness.globalRoot);
 
     expect(existsSync(globalDir())).toBe(false);
     expect(readFileSync(join(projectDir(), SKILL_FILE), "utf8")).toContain(BODY);
@@ -198,14 +191,14 @@ describe("a promotion that cannot publish keeps every byte it moved", () => {
     expect(terminal.outcomeDetail).toContain("staged copy");
   });
 
-  it("preserves the hidden source when the project package was recreated", async () => {
-    const manifest = await interrupted("hidden");
+  it("preserves the hidden source when the project package was recreated", () => {
+    const manifest = interrupted("hidden");
     hideProjectSource(manifest.operationId);
     // The user recreated the package while the promotion was in flight. Its
     // bytes may not be overwritten, and the moved bytes may not be deleted.
     installProjectPackage("Recreated step.");
 
-    reconcileGlobalSkillOperations(harness.globalRoot, await harness.claims());
+    reconcileGlobalSkillOperations(harness.globalRoot);
 
     expect(existsSync(globalDir())).toBe(false);
     expect(readFileSync(join(projectDir(), SKILL_FILE), "utf8")).toContain("Recreated step.");

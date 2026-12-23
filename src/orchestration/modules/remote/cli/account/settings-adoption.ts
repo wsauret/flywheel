@@ -2,9 +2,8 @@ import { Redacted } from "effect"
 
 import { isRecord, type UnknownRecord } from "../../../../../infra/guards/record.js"
 import { hasInlineTableAncestor, quoteTomlKey, upsertSemanticAssignment } from "../../../../config/config-assignment.js"
-import { convertCapabilityModules } from "../../../../config/policy/module-selection-writer.js"
-import { patchRetiredConfigKeys } from "../../../../config/retired-config-names.js"
-import { canonicalizeProfileIds, convertRetiredConfigTables } from "../../../../config/retired-config-tables.js"
+import { moduleSelectionFromConfig } from "../../../../config/module-descriptor.js"
+import { withCurrentValues, withMovedAccountSettings } from "../../../../config/retired-config-tables.js"
 import { installedConfigSections, profileModuleSectionKeys } from "../../../../config/schema/config-section.js"
 import { CONFIG_DEFAULTS } from "../../../../config/schema/schema.js"
 import { settingDefinitions } from "../../../../config/schema/setting-definitions.js"
@@ -51,10 +50,9 @@ const UNWRITABLE = "This computer's settings hold a value that the machine's fly
  *  states a module selection or a retired setting that cannot be used. */
 export function portableSettings(source: string, profileId?: string): string {
   const { text } = parsedSettings(source, "This computer's flywheel.toml is not valid TOML. Fix it, then send the settings again.")
-  const moved = refusing("This computer's flywheel.toml states a setting of an earlier release with a value that Flywheel cannot use. Fix it, then send the settings again.",
-    () => convertRetiredConfigTables(text, profileId === undefined ? [] : [profileId]))
-  const config = refusing("This computer's flywheel.toml states a module selection that Flywheel cannot use. Fix it, then send the settings again.",
-    () => tomlTable(convertCapabilityModules(moved).text))
+  const config = refusing("This computer's flywheel.toml states a setting of an earlier release with a value that Flywheel cannot use. Fix it, then send the settings again.",
+    () => tomlTable(withMovedAccountSettings(text, profileId === undefined ? [] : [profileId])))
+  if (!moduleSelectionFromConfig(config).ok) throw new ConfigWriteError("This computer's flywheel.toml states a module selection that Flywheel cannot use. Fix it, then send the settings again.")
   const profile = profileId === undefined ? undefined : { from: profileId, to: profileId }
   return withSettings("", statedSettings(config).filter(({ path }) => pathOnMachine(path, profile) !== undefined))
 }
@@ -105,7 +103,7 @@ interface ParsedSettings {
 
 function parsedSettings(source: string, refusal: string): ParsedSettings {
   return refusing(refusal, () => {
-    const text = patchRetiredConfigKeys(canonicalizeProfileIds(source))
+    const text = withCurrentValues(source)
     return { text, config: tomlTable(text) }
   })
 }

@@ -39,9 +39,8 @@ async function maintainSkillCorpus(input: ModuleMaintenanceInput): Promise<void>
  *  configuration.
  *
  *  Pruning archives managed skill packages, so it is managed-learning mutation
- *  and needs Skills plus Learning. This Worker is its own realm, so it migrates
- *  the obsolete Learning opt-out and admits for itself rather than trusting the
- *  host that spawned it. */
+ *  and needs Skills plus Learning. This Worker is its own realm, so it admits
+ *  for itself rather than trusting the host that spawned it. */
 export async function maintainSkillLifecycleIfAdmitted(input: Pick<ModuleMaintenanceInput, "directories" | "reader" | "writer" | "signal">): Promise<{ readonly ran: boolean; readonly reason?: string }> {
   const { directories, signal } = input
   signal.throwIfAborted()
@@ -49,8 +48,6 @@ export async function maintainSkillLifecycleIfAdmitted(input: Pick<ModuleMainten
   let started: Awaited<ReturnType<typeof startModulePolicy>> | undefined
   try {
     started = await startModulePolicy({ userDataRoot: directories.userDataRoot }, runtimeConfig)
-    if (started.migrationError) log.warn("learning capability migration failed", { error: started.migrationError })
-    if (started.notice) log.warn(started.notice)
     const admission = await started.policy.admit({ operation: "skill lifecycle maintenance", required: moduleRequirementsForContribution("tools", "skill_manage") })
     if (!admission.ok) {
       log.info("startup skill lifecycle maintenance skipped", { reason: admission.reason })

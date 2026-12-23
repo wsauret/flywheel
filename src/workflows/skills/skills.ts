@@ -34,12 +34,6 @@ export interface SkillStoreRoot {
   readonly reach: LearningScope;
 }
 
-/** The project's own skill store. Named on its own because a consumer that
- *  identifies one workspace needs no account paths. */
-export function projectSkillStoreDir(projectRoot: string): string {
-  return join(projectRoot, ".flywheel", "skills");
-}
-
 interface OwnedSkillStoreDirs {
   readonly project: string;
   readonly user: string;
@@ -47,7 +41,7 @@ interface OwnedSkillStoreDirs {
 /** The two stores Flywheel owns and writes: the project's and the user's. */
 export function ownedSkillStoreDirs(directories: Pick<ProjectDirectories, "projectRoot" | "userDataRoot">): OwnedSkillStoreDirs {
   return {
-    project: projectSkillStoreDir(directories.projectRoot),
+    project: join(directories.projectRoot, ".flywheel", "skills"),
     user: join(directories.userDataRoot, "skills"),
   };
 }

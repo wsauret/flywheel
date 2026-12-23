@@ -116,7 +116,7 @@ Flywheel's filesystem tools follow directory links to inspect and change user-se
 
 ## PI-AGENT-007: Agents preserve protected memory
 
-Flywheel agents preserve durable memory that users mark as protected. Each memory entry has a protected flag that the user sets or clears by editing the memory file. Protected entries count toward the memory limit. Memory files from earlier releases stay readable and convert to the current format on the next memory change.
+Flywheel agents preserve durable memory that users mark as protected. Each memory entry has a protected flag that the user sets or clears by editing the memory file. Protected entries count toward the memory limit. Memory files from earlier releases convert to the current format when the project opens.
 
 ## PI-AGENT-008: Completed repository work is published
 

@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { canonicalCatalogModelId, canonicalModelId, dashedModelId, legacyDottedModelId, migrateModelId, preferredWireModelId } from "../../../../src/infra/providers/model-id.js";
+import { canonicalCatalogModelId, canonicalModelId, dashedModelId, preferredWireModelId } from "../../../../src/infra/providers/model-id.js";
 
 describe("model identity normalization", () => {
   test("uses dotted numeric segments for every model family", () => {
@@ -17,17 +17,6 @@ describe("model identity normalization", () => {
     expect(canonicalModelId("hy-mt2-1.8b")).toBe("hy-mt2-1.8b");
     expect(canonicalModelId("qwen3.8-2.4t-a95b")).toBe("qwen3.8-2.4t-a95b");
     expect(canonicalModelId("glm-4-5v")).toBe("glm-4.5v");
-  });
-
-  test("states the spelling earlier releases saved for a model", () => {
-    expect(legacyDottedModelId("qwen3-8b")).toBe("qwen3.8b");
-    expect(legacyDottedModelId("llama-3.3-70b-instruct")).toBe("llama-3.3.70b-instruct");
-    expect(legacyDottedModelId("claude-opus-4.5")).toBe("claude-opus-4.5");
-  });
-
-  test("can migrate only numeric version separators", () => {
-    expect(migrateModelId(" Vendor/Model-1-2 ")).toBe(" Vendor/Model-1.2 ");
-    expect(migrateModelId(" Claude-4-2025-05-14 ")).toBe(" Claude-4 ");
   });
 
   test("strips supported terminal date snapshots from canonical identity", () => {

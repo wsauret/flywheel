@@ -1522,7 +1522,7 @@ example = 0
 ### `profiles."*".providers."*"."*"`
 
 - Type: `number`
-- Constraints: integer, at least 0 or 0
+- Constraints: integer, at least 0
 - Default: unset
 - Application: `next-request`. Applies when the next provider request captures configuration.
 

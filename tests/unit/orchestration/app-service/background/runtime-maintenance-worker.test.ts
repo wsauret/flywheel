@@ -49,7 +49,7 @@ const WORKER_BOOT_TEST_TIMEOUT_MS = 60_000;
  *  until the case releases it. `requests` lists the maintenance requests that
  *  reach the writer, in order. */
 function maintainedProject(holdCorrection: Promise<void>, kind: "startup" | "idle-reclaim" = "startup") {
-  const directories = workspace("[]");
+  const directories = workspace('["skills", "learning"]');
   const correctionEntered = Promise.withResolvers<void>();
   const project = servedProjectState(directories, {
     maintenance: {
@@ -232,14 +232,14 @@ describe("the startup maintenance job", () => {
 
 /** One project with its own account data root, so the capability selection this
  *  case states is the only one the maintenance thread can read. */
-function workspace(features: string) {
+function workspace(disabled: string) {
   const home = canonicalTestDirectory(mkdtempSync(join(tmpdir(), "flywheel-maintenance-")));
   created.push(home);
   const projectRoot = join(home, "project");
   const userDataRoot = join(home, ".flywheel");
   mkdirSync(projectRoot, { recursive: true });
   mkdirSync(userDataRoot, { recursive: true });
-  writeFileSync(join(userDataRoot, "flywheel.toml"), `features = ${features}\n`);
+  writeFileSync(join(userDataRoot, "flywheel.toml"), `disabled_modules = ${disabled}\n`);
   return { projectRoot, executionCwd: projectRoot, userDataRoot, accountHome: home };
 }
 
@@ -251,7 +251,7 @@ function maintainLifecycle(directories: ReturnType<typeof workspace>, signal = n
 
 describe("startup maintenance under capability policy", () => {
   test("a cancelled pass leaves the skill untouched, then an enabled pass archives it with one durable audit", async () => {
-    const directories = workspace('["skills", "learning"]');
+    const directories = workspace("[]");
     const prepared = prepareWorkspaceState(directories);
     const skillDirectory = join(directories.projectRoot, ".flywheel", "skills", "ancient");
     mkdirSync(skillDirectory, { recursive: true });
@@ -279,7 +279,7 @@ describe("startup maintenance under capability policy", () => {
   });
 
   test("a failed lifecycle pass does not stop the corpus pass, unless the job was withdrawn", async () => {
-    const directories = workspace('["skills", "learning"]');
+    const directories = workspace("[]");
     const prepared = prepareWorkspaceState(directories);
     const launcher: LauncherScope = {
       async spawnOwned() { throw new Error("unexpected process"); },
@@ -312,7 +312,7 @@ describe("startup maintenance under capability policy", () => {
   });
 
   test("suppresses skill lifecycle maintenance while Skills is off", async () => {
-    const directories = workspace('["learning"]');
+    const directories = workspace('["skills"]');
     const prepared = prepareWorkspaceState(directories);
     try {
       const lifecycle = await maintainLifecycle(directories);
@@ -325,7 +325,7 @@ describe("startup maintenance under capability policy", () => {
   });
 
   test("suppresses skill lifecycle maintenance while Learning is off", async () => {
-    const directories = workspace('["skills"]');
+    const directories = workspace('["learning"]');
     const prepared = prepareWorkspaceState(directories);
     try {
       const lifecycle = await maintainLifecycle(directories);
@@ -338,7 +338,7 @@ describe("startup maintenance under capability policy", () => {
   });
 
   test("suppresses skill lifecycle maintenance for the Minimal selection", async () => {
-    const directories = workspace("[]");
+    const directories = workspace('["skills", "learning"]');
     const prepared = prepareWorkspaceState(directories);
     try {
       expect((await maintainLifecycle(directories)).ran).toBe(false);

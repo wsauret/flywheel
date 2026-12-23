@@ -5,6 +5,7 @@
 import { randomUUID } from "node:crypto"
 import { dirname } from "node:path"
 import type { LearningScope } from "../../../infra/definitions/learning/learning-scope.js"
+import { errorMessage } from "../../../infra/diagnostics/error-message.js"
 import { Log } from "../../../infra/diagnostics/log.js"
 import { requireContainedDirectory } from "../../../infra/platform/files/write-file-under.js"
 import type { AsyncEventStateReadSurface } from "../../../infra/substrate/store/event-store-types.js"
@@ -13,6 +14,7 @@ import type { MemoryWrittenFact } from "../../../workflows/learning/memory/memor
 import type { SessionFactWriter } from "../../session/persistence/session-fact-writer.js"
 import type { MemoryCurationApplyDeps } from "./curation/memory-curation-apply.js"
 import { applyMemoryBatch, memoryStorePath, type MemoryMutationResult, type MemoryPublication, type MemoryStoreConfig } from "./memory-store.js"
+import { convertMarkdownStore } from "./migrations/markdown-memory.js"
 import { openPendingAudit, reconcilePendingAudits, settlePendingAudit, type PendingAudit } from "./skills/learning-journal.js"
 
 const log = Log.create({ service: "memory-write" })
@@ -31,7 +33,8 @@ export type AuditedMemoryWrite = (
 /** One store write with its audit evidence. The audit fact is journalled
  *  beside the store before the bytes land, so a crash after publication loses
  *  no evidence, and anything an earlier crash left is replayed here by the
- *  next writer of the same workspace. */
+ *  next writer of the same workspace. A store whose Markdown file still cannot
+ *  be converted refuses the write. */
 export function auditedMemoryWrite(input: {
   readonly config: MemoryStoreConfig
   readonly origin: MemoryWrittenFact["payload"]["origin"]
@@ -45,6 +48,14 @@ export function auditedMemoryWrite(input: {
     const storeDir = dirname(memoryPath)
     const location = config.locations[target]
     requireContainedDirectory(location.baseDir, dirname(location.relativePath))
+    try {
+      convertMarkdownStore(config, target)
+    } catch (error) {
+      return {
+        result: { kind: "refused", error: `Refusing to write memory: ${errorMessage(error)}. A new store would hide the entries of that file, so nothing was changed. If the file was temporarily locked, retry in a moment; otherwise tell the user the memory file needs repair.` },
+        audit: { writer, pending: () => undefined },
+      }
+    }
     if (writer && reader) {
       await reconcilePendingAudits({ storeDir, workspace: projectRoot, writer, reader })
     }
@@ -72,7 +83,7 @@ export function auditedMemoryWrite(input: {
           kind: "file",
           path: memoryPath,
           sha256: publication.contentHash,
-          previous: publication.previousSha256,
+          previous: publication.previousContentHash,
         },
       })
     })

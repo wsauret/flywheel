@@ -1,55 +1,22 @@
 import { dirname } from "node:path";
 import { isRecord, type UnknownRecord } from "../../infra/guards/record.js";
+import { errorMessage } from "../../infra/diagnostics/error-message.js";
 import { authProfileId } from "../../infra/platform/auth-profile-id.js";
 import { AuthProfileStore, findLogicalAuthProfile } from "../../infra/providers/auth/store/auth-profile-store.js";
 import { Log } from "../../infra/diagnostics/log.js";
-import { configLines, escapeTomlString, findFieldIndex, keyPattern, patchSemanticAssignment, quoteTomlKey, removeAssignment, removeSemanticSubtree, rewriteSemanticAssignmentKeys, rootEndIndex, upsertSemanticAssignment } from "./config-assignment.js";
+import { configLines, findFieldIndex, keyPattern, patchSemanticAssignment, quoteTomlKey, removeAssignment, removeSemanticSubtree, renameSemanticTable, rewriteSemanticAssignmentKeys, rootEndIndex, upsertSemanticAssignment } from "./config-assignment.js";
 import { installedConfigSections, profileModuleSectionKeys } from "./schema/config-section.js";
 import type { ConfigFileLocation, ConfigOwnership, ConfigReadResult } from "./config-file.js";
-import { canonicalRoleId, renameTables } from "./retired-config-names.js";
-import { configRoleRetention, parentRoleId } from "./roles.js";
+
+const log = Log.create({ service: "config" });
 
 /** Whether a file needs a conversion under config ownership before decoding. */
-export function hasRetiredConfigTables(source: string): boolean {
-  const retired = retiredConfigTables(source);
-  return retired !== undefined && statesRetired(retired);
+export function hasRetiredConfig(source: string): boolean {
+  const parsed = parseTable(source);
+  return withCurrentValues(source) !== source || (parsed !== undefined && retiredAccountSettings(parsed).length > 0);
 }
 
-function statesRetired({ tables, settings }: NonNullable<ReturnType<typeof retiredConfigTables>>): boolean {
-  return tables.length > 0 || settings.length > 0;
-}
-
-function retiredConfigTables(source: string) {
-  const parsed = parseConfig(source);
-  if (parsed === undefined) return undefined;
-  // Remove after 2027-10-16, when account-wide roles and model effort memory leave the compatibility window.
-  const tables = (["roles", "model_efforts"] as const).filter((key) => Object.hasOwn(parsed, key));
-  const settings = installedConfigSections().flatMap(({ key, retiredAccountSetting }) => {
-    const section = parsed[key];
-    return retiredAccountSetting && isRecord(section) && Object.hasOwn(section, retiredAccountSetting.key)
-      ? [{ section, sectionKey: key, ...retiredAccountSetting }] : [];
-  });
-  return { tables, settings, parsed };
-}
-
-/** `source` with every auth profile named by its id: the profile tables, those of the module sections, and the project
- *  bindings. An earlier release wrote the name as the person typed it. A decode reads through this, and a commit writes
- *  it, so a setting is read from and written to one table. Text that does not parse comes back unchanged.
- *  Compatibility: last written by v0.1.7. */
-export function canonicalizeProfileIds(source: string): string {
-  const parsed = parseConfig(source);
-  if (parsed === undefined) return source;
-  const sections = [{ path: ["profiles"], profiles: parsed.profiles }, ...Array.from(profileModuleSectionKeys(), (key) => {
-    const section = parsed[key];
-    return { path: [key, "profiles"], profiles: isRecord(section) ? section.profiles : undefined };
-  })];
-  const renamed = sections.reduce((text, { path, profiles }) => isRecord(profiles) ? renameTables(text, path, Object.keys(profiles), authProfileId) : text, source);
-  const bindings = isRecord(parsed.auth) && isRecord(parsed.auth.project_profiles) ? Object.entries(parsed.auth.project_profiles) : [];
-  return bindings.reduce((text, [projectRoot, bound]) => typeof bound !== "string" || authProfileId(bound) === bound ? text
-    : patchSemanticAssignment(text, ["auth", "project_profiles", projectRoot], `"${escapeTomlString(authProfileId(bound))}"`) ?? text, renamed);
-}
-
-function parseConfig(source: string): UnknownRecord | undefined {
+function parseTable(source: string): UnknownRecord | undefined {
   try {
     const parsed: unknown = Bun.TOML.parse(source);
     return isRecord(parsed) ? parsed : undefined;
@@ -58,50 +25,40 @@ function parseConfig(source: string): UnknownRecord | undefined {
   }
 }
 
-/** `source` with each retired account-wide table and setting removed, and the roles and values that they state written
- *  to each profile of `profileIds` that states none of its own. `source` names its profiles by id. Text that states no
- *  retired table or setting, or that does not parse, comes back unchanged. Throws for a retired setting that no profile
- *  can take. */
-export function convertRetiredConfigTables(source: string, profileIds: readonly string[]): string {
-  const retired = retiredConfigTables(source);
-  return retired === undefined ? source : withoutRetiredTables(source, retired, profileIds);
-}
-
-/** Convert under already-held ownership. Validation precedes publication; returned text is committed, never a candidate. */
-export function retireConfigTables(ownership: ConfigOwnership, validate: (text: string) => void, location: ConfigFileLocation): ConfigReadResult {
+/** Convert under already-held ownership, in one publication. `validate` throws on text that the decoder refuses, and it
+ *  judges the converted text before the write, so a file with another fault keeps its bytes until the person corrects
+ *  it. A file that is not rewritten still reads with its current values, but an account setting that did not move throws:
+ *  it is never returned uncommitted. */
+export function convertRetiredConfig(ownership: ConfigOwnership, validate: (text: string) => void, location: ConfigFileLocation): ConfigReadResult {
   const read = ownership.read();
   if (read.kind !== "text") return read;
-  const source = canonicalizeProfileIds(read.text);
-  const retired = retiredConfigTables(source);
-  if (retired === undefined || (source === read.text && !statesRetired(retired))) return read;
-  const { tables, settings } = retired;
-  const ids = tables.includes("roles") || settings.length ? existingProfileIds(location) : [];
-  const next = withoutRetiredTables(source, retired, ids);
-  validate(next);
-  const durability = ownership.write(next);
-  if (source !== read.text) {
-    Log.create({ service: "config" }).info("Named auth profiles by their lowercase ids.", durability === undefined ? {} : { durability: "unconfirmed" });
+  const current = withCurrentValues(read.text);
+  const settings = retiredAccountSettings(parseTable(current) ?? {});
+  if (current === read.text && settings.length === 0) return read;
+  const ids = settings.length === 0 ? [] : existingProfileIds(location);
+  const next = withMovedAccountSettings(current, ids);
+  let durability: Error | undefined;
+  try {
+    validate(next);
+    durability = ownership.write(next);
+  } catch (error) {
+    if (settings.length > 0) throw error;
+    reportUnconverted(read.text, error);
+    return { kind: "text", text: current };
   }
+  const unconfirmed = durability === undefined ? {} : { durability: "unconfirmed" };
+  if (current !== read.text) log.info("Rewrote configuration values to their current spelling.", { bytesBefore: read.text.length, bytesAfter: current.length, ...unconfirmed });
   for (const { sectionKey, key } of settings) {
-    Log.create({ service: "config" }).info("Moved account setting to auth profiles.", {
-      sectionKey, key, profileCount: ids.length, ...(durability === undefined ? {} : { durability: "unconfirmed" }),
-    });
-  }
-  for (const table of tables) {
-    Log.create({ service: "config" }).warn(table === "roles"
-      ? "Moved retired account-wide role settings into the auth profiles."
-      : "Removed retired per-model effort memory; effort belongs to each role.", {
-      code: table === "roles" ? "config-root-roles-retired" : "config-model-efforts-retired",
-      ...(durability === undefined ? {} : { durability: "unconfirmed" }),
-    });
+    log.info("Moved account setting to auth profiles.", { sectionKey, key, profileCount: ids.length, ...unconfirmed });
   }
   return ownership.read();
 }
 
-function withoutRetiredTables(source: string, { tables, settings, parsed }: NonNullable<ReturnType<typeof retiredConfigTables>>, ids: readonly string[]): string {
-  let next = tables.reduce((text, key) => removeSemanticSubtree(text, [key]), source);
-  if (tables.includes("roles")) next = moveRootRoles(parsed, next, ids);
-  for (const { section, sectionKey, key, toProfileValue } of settings) {
+/** `source` with each retired account setting moved to every profile of `ids` that states none of its own. Text that states
+ *  no such setting comes back unchanged. Throws for a setting whose value no profile can take. */
+export function withMovedAccountSettings(source: string, ids: readonly string[]): string {
+  let next = source;
+  for (const { section, sectionKey, key, toProfileValue } of retiredAccountSettings(parseTable(source) ?? {})) {
     const value = toProfileValue(section[key]);
     const profiles = section.profiles;
     const path = [sectionKey, key];
@@ -121,6 +78,100 @@ function withoutRetiredTables(source: string, { tables, settings, parsed }: NonN
   return next;
 }
 
+function retiredAccountSettings(parsed: UnknownRecord) {
+  return installedConfigSections().flatMap(({ key, retiredAccountSetting }) => {
+    const section = parsed[key];
+    return retiredAccountSetting && isRecord(section) && Object.hasOwn(section, retiredAccountSetting.key)
+      ? [{ section, sectionKey: key, ...retiredAccountSetting }] : [];
+  });
+}
+
+const RENAMED_THEME_IDS: ReadonlyMap<unknown, string> = new Map([["amp", "azure"], ["codex", "twilight"], ["cursor", "charcoal"], ["opencode", "peach"]]);
+
+/** `source` with every value that has another spelling now: an auth profile that an earlier release named as the person
+ *  typed it, which is now its lowercase id, a renamed theme id, the module id `benchmark`, which is now `development`, and
+ *  `false` for a provider setting that is off, which is now 0. Every other byte stays. The releases that stopped saving
+ *  these values kept reading them in place, so a file can hold them after any of those releases. A command that only reads
+ *  the file uses this in memory. A value that the file states more than once stays as it is, and the decoder judges it.
+ *  Compatibility: last written by v0.1.7. */
+export function withCurrentValues(source: string): string {
+  let text = source;
+  try {
+    text = withProfileIds(source);
+    return respelledValues(parseTable(text) ?? {}).reduce((next, { path, literal }) => patchSemanticAssignment(next, path, literal) ?? next, text);
+  } catch {
+    return text;
+  }
+}
+
+interface RespelledValue {
+  readonly path: readonly string[];
+  readonly literal: string;
+}
+
+function respelledValues(parsed: UnknownRecord): readonly RespelledValue[] {
+  const theme = RENAMED_THEME_IDS.get(parsed.theme);
+  const disabled = parsed.disabled_modules;
+  return [
+    ...(theme === undefined ? [] : [{ path: ["theme"], literal: JSON.stringify(theme) }]),
+    ...(Array.isArray(disabled) && disabled.every((id) => typeof id === "string") && disabled.includes("benchmark")
+      ? [{ path: ["disabled_modules"], literal: `[${[...new Set(disabled.map((id) => JSON.stringify(id === "benchmark" ? "development" : id)))].join(", ")}]` }] : []),
+    ...(isRecord(parsed.auth) && isRecord(parsed.auth.project_profiles) ? Object.entries(parsed.auth.project_profiles) : []).flatMap(([projectRoot, bound]) =>
+      typeof bound !== "string" || authProfileId(bound) === bound ? [] : [{ path: ["auth", "project_profiles", projectRoot], literal: JSON.stringify(authProfileId(bound)) }]),
+    ...tables(parsed.profiles).flatMap(([profileId, profile]) => tables(profile.providers).flatMap(([providerId, settings]) =>
+      Object.entries(settings).flatMap(([key, value]) => value === false ? [{ path: ["profiles", profileId, "providers", providerId, key], literal: "0" }] : []))),
+  ];
+}
+
+/** Names each profile table, and each one of a module section, by the profile's id. */
+function withProfileIds(source: string): string {
+  const parsed = parseTable(source) ?? {};
+  const sections = [{ path: ["profiles"], profiles: parsed.profiles }, ...Array.from(profileModuleSectionKeys(), (key) => {
+    const section = parsed[key];
+    return { path: [key, "profiles"], profiles: isRecord(section) ? section.profiles : undefined };
+  })];
+  return sections.reduce((text, { path, profiles }) => isRecord(profiles) ? renameProfileTables(text, path, Object.keys(profiles)) : text, source);
+}
+
+/** Gives each profile table of `names` under `path` the profile's id as its name. A table that already has that name keeps
+ *  it, and the other spelling goes. */
+function renameProfileTables(source: string, path: readonly string[], names: readonly string[]): string {
+  const named = new Set(names);
+  return names.reduce((text, name) => {
+    const id = authProfileId(name);
+    if (id === name) return text;
+    if (named.has(id)) return removeSemanticSubtree(text, [...path, name]);
+    named.add(id);
+    return renameSemanticTable(text, [...path, name], quoteTomlKey(id));
+  }, source);
+}
+
+function tables(value: unknown): ReadonlyArray<readonly [string, UnknownRecord]> {
+  return isRecord(value) ? Object.entries(value).flatMap(([key, table]) => isRecord(table) ? [[key, table] as const] : []) : [];
+}
+
+/** What a reader uses when it could not take ownership for the conversion: the text with its current values. Undefined
+ *  when the file states an account setting that did not move, which refuses the read. */
+export function readUnconverted(source: string, error: unknown): string | undefined {
+  const parsed = parseTable(source);
+  if (parsed === undefined || retiredAccountSettings(parsed).length > 0) return undefined;
+  reportUnconverted(source, error);
+  return withCurrentValues(source);
+}
+
+// Every read tries the conversion again, so one unwritable file would repeat the warning at each of them.
+let reportedUnconverted: string | undefined;
+
+function reportUnconverted(source: string, error: unknown): void {
+  const identity = new Bun.CryptoHasher("sha256").update(source).digest("hex");
+  if (reportedUnconverted === identity) return;
+  reportedUnconverted = identity;
+  log.warn("flywheel.toml states a setting in the spelling of an earlier release, and Flywheel could not rewrite the file. Flywheel reads the current spelling and tries again at the next read.", {
+    code: "config-values-unconverted",
+    error: errorMessage(error),
+  });
+}
+
 const RETIRED_AUTO_DELETE_KEY = "auto_delete_session_days";
 
 // Remove after 2027-06-10, when the account-wide automatic deletion of unused chats leaves the compatibility window.
@@ -133,7 +184,7 @@ const RETIRED_AUTO_DELETE_KEY = "auto_delete_session_days";
  *  on, 0 for a value that turned nothing on. Undefined when `source` states no
  *  such key or does not parse. */
 export function withoutAccountAutoDelete(source: string): { readonly days: number; readonly text: string } | undefined {
-  const parsed = parseConfig(source);
+  const parsed = parseTable(source);
   if (parsed === undefined || !Object.hasOwn(parsed, RETIRED_AUTO_DELETE_KEY)) return undefined;
   const value = parsed[RETIRED_AUTO_DELETE_KEY];
   const lines = configLines(source);
@@ -153,27 +204,3 @@ function existingProfileIds(location: ConfigFileLocation): readonly string[] {
   if (logicalDefault !== undefined && !profiles.some(({ id }) => id === logicalDefault.id)) profiles.push(logicalDefault);
   return profiles.map(({ id }) => id);
 }
-
-function moveRootRoles(parsed: UnknownRecord, stripped: string, ids: readonly string[]): string {
-  let next = stripped;
-  if (!isRecord(parsed.roles)) return next;
-  const rootRoles = parsed.roles;
-  for (const id of ids) {
-    const profile = isRecord(parsed.profiles) ? parsed.profiles[id] : undefined;
-    const overrides = new Set(isRecord(profile) && isRecord(profile.roles) ? Object.keys(profile.roles).map(canonicalRoleId) : []);
-    for (const [roleId, role] of Object.entries(rootRoles)) {
-      const current = canonicalRoleId(roleId);
-      if (configRoleRetention(current) !== "retained") continue;
-      const parent = parentRoleId(current);
-      // Original profile entries outrank both root entries; a copied root parent does not.
-      if (overrides.has(current) || (parent !== undefined && overrides.has(parent))) continue;
-      if ((current !== roleId && Object.hasOwn(rootRoles, current)) || !isRecord(role)) continue;
-      // v0.0.12 selected a whole profile entry, not individual fields.
-      for (const field of ["model", "effort"]) {
-        if (role[field] !== undefined) next = upsertSemanticAssignment(next, ["profiles", id, "roles", current, field], JSON.stringify(role[field]));
-      }
-    }
-  }
-  return next;
-}
-

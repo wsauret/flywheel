@@ -3,9 +3,6 @@ import { canonicalize } from "./canonical-name.js";
 // A dash between numbers is a version separator (claude-opus-4-5 is 4.5) unless
 // the number after it is a parameter size: 70b, 1.8b, 2.4t, or 8x22b.
 const NUMERIC_DASH_SEPARATOR_RE = /(\d)-(?=\d+(?!\d|[bmtk](?![a-z])|x\d|\.\d))/gi;
-// Remove after 2026-12-22 with the dotted-spelling branch of migrateLegacyModelSpellings: the rule releases
-// used before 2026-09-22, which dotted parameter sizes (qwen3-8b as qwen3.8b).
-const LEGACY_NUMERIC_DASH_SEPARATOR_RE = /(\d)-(?=\d)/g;
 const NUMERIC_DOT_SEPARATOR_RE = /(\d)\.(?=\d)/g;
 const DATE_SNAPSHOT_SUFFIX_RE = /(-(?:20\d{6}|\d{4}-\d{2}-\d{2}))(\s*)$/;
 const GENERATION_PREFIX_RE = /^(\d+)(?:\.(\d+))?(?:-|$)/;
@@ -24,15 +21,7 @@ export interface CanonicalCatalogModel {
 
 /** Returns Flywheel's provider-neutral identity for model selection and routing. */
 export function canonicalModelId(model: string): string {
-  return migrateModelId(canonicalize(model));
-}
-
-/** Migrates persisted model spelling while preserving surrounding authored whitespace. */
-export function migrateModelId(model: string): string {
-  const match = model.match(DATE_SNAPSHOT_SUFFIX_RE);
-  if (!match?.[1]) return dottedModelVersion(model);
-  const trailingWhitespace = match[2] ?? "";
-  return dottedModelVersion(model.slice(0, -match[0].length)) + trailingWhitespace;
+  return dottedModelVersion(canonicalize(model).replace(DATE_SNAPSHOT_SUFFIX_RE, ""));
 }
 
 /** Classifies a provider catalog wire without changing generic model identity. */
@@ -71,15 +60,6 @@ function dottedModelVersion(model: string): string {
   const dateSuffix = model.match(DATE_SNAPSHOT_SUFFIX_RE)?.[0] ?? "";
   const stem = dateSuffix ? model.slice(0, -dateSuffix.length) : model;
   return stem.replace(NUMERIC_DASH_SEPARATOR_RE, "$1.") + dateSuffix;
-}
-
-/** Returns the spelling releases before 2026-09-22 saved for a canonical model
- *  identity. Remove after 2026-12-22 with the dotted-spelling branch of
- *  migrateLegacyModelSpellings. */
-export function legacyDottedModelId(model: string): string {
-  const dateSuffix = model.match(DATE_SNAPSHOT_SUFFIX_RE)?.[0] ?? "";
-  const stem = dateSuffix ? model.slice(0, -dateSuffix.length) : model;
-  return stem.replace(LEGACY_NUMERIC_DASH_SEPARATOR_RE, "$1.") + dateSuffix;
 }
 
 /** Returns a provider-facing dashed version from a canonical model identity. */

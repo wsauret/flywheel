@@ -1,12 +1,10 @@
 import { configurationReferenceFile } from "../../infra/platform/files/paths.js";
 import { errorMessage } from "../../infra/diagnostics/error-message.js";
-import { canonicalModelId, legacyDottedModelId, migrateModelId } from "../../infra/providers/model-id.js";
+import { canonicalModelId } from "../../infra/providers/model-id.js";
 import { withConfigOwnership, withConfigOwnershipBlocking, type ConfigOwnership } from "./config-file.js";
 import type { ModelAssignmentExpected, ModelAssignmentPatch, ModelSelectionSlot } from "../../protocol/auth/model-assignment-protocol-types.js";
 import { AGENT_ROLE_IDS, AUX_ROLE_IDS, DEFAULT_ROLES, type RoleId } from "./roles.js";
-import { parseBriefRoleId } from "../../protocol/auth/brief-role-id.js";
-import { canonicalRoleId, retiredBriefSeatWorkflow, patchRetiredConfigKeys } from "./retired-config-names.js";
-import { retireConfigTables } from "./retired-config-tables.js";
+import { convertRetiredConfig } from "./retired-config-tables.js";
 import { persistedDisabledModuleIds, persistedEnabledModuleIds } from "../../protocol/runtime/module-ids.js";
 import { CONFIG_DEFAULTS, type FlywheelConfig } from "./schema/schema.js";
 import { PERSISTED_SETTING_DEFINITIONS, persistedSettingDefinition } from "./schema/setting-definitions.js";
@@ -116,45 +114,21 @@ export function seedConfigDefaults(options: UpdateModelSelectionOptions): Config
   }, options);
 }
 
-/** Rewrite persisted model aliases to Flywheel's canonical identity, and
- *  retired role ids and settings to their current names.
- * Only the snapshot-date conversion of role pins is removed after 2026-12-17;
- * the alias and retired-name rewrites stay. */
-export function migrateModelAssignments(options: UpdateModelSelectionOptions): ConfigWriteResult {
-  return updateConfigText((source) => patchModelMigrations(patchRetiredConfigKeys(source)), options);
-}
-
-
-function patchModelMigrations(source: string): string {
-  const parsed: ParsedToml = source.length > 0 ? Bun.TOML.parse(source) : {};
-  if (!isRecord(parsed)) throw new ConfigWriteError("flywheel.toml must contain a TOML table");
-  return modelAssignmentPaths(parsed).reduce((next, { path, model }) => {
-    const canonical = migrateModelId(model);
-    if (canonical === model) return next;
-    return patchSemanticAssignment(next, path, tomlLiteral(canonical)) ?? next;
-  }, source);
-}
-
-/** Rewrites role pins saved under a former spelling of a current catalog
- *  model, given each catalog model with the wire ids of its offerings. Two
- *  former spellings exist:
- *  - Releases before 2026-09-22 dotted parameter sizes (qwen3-8b as qwen3.8b).
- *    Remove this spelling and legacyDottedModelId after 2026-12-22.
- *  - Releases before 2026-10-24 named each OpenCode Go model by its wire, so a
- *    free wire such as beam-free was its own model. The model is now the
- *    snapshot that models.dev records, and the free wire is one of its routes.
- *    A pin converts to the model, not to its free route: which route serves
- *    it follows the account's free-route toggle. Remove this spelling after
- *    2027-01-24.
- *  A spelling alone cannot say which model it meant, because a genuine name
- *  such as qwen3.5-0.8b has the same shape, so a saved model converts only when
- *  it is not a current catalog model and is the former spelling of exactly one.
+/** Rewrites role pins saved under the former spelling of a current catalog
+ *  model, given each catalog model with the wire ids of its offerings.
+ *  Releases before 2026-10-24 named each OpenCode Go model by its wire, so a
+ *  free wire such as beam-free was its own model. The model is now the
+ *  snapshot that models.dev records, and the free wire is one of its routes.
+ *  A pin converts to the model, not to its free route: which route serves
+ *  it follows the account's free-route toggle. Remove after 2027-01-24.
+ *  A saved model converts only when it is not a current catalog model and is
+ *  the former spelling of exactly one.
  *  A model with no wire ids still counts as current, so the caller can name
  *  models that no signed-in account lists. */
 export async function migrateLegacyModelSpellings(options: UpdateModelSelectionOptions, catalogModels: ReadonlyMap<string, Iterable<string>>): Promise<ConfigWriteResult & { readonly rewritten: boolean }> {
   const current = new Map<string, string | undefined>();
   for (const [model, wireModelIds] of catalogModels) {
-    const formers = new Set([legacyDottedModelId(model), ...[...wireModelIds].map(canonicalModelId)]);
+    const formers = new Set([...wireModelIds].map(canonicalModelId));
     for (const former of formers) {
       if (former === model || catalogModels.has(former)) continue;
       current.set(former, current.has(former) ? undefined : model);
@@ -219,16 +193,13 @@ export function updateModelAssignments(
   options: RoleWriteOptions,
 ): void {
   unwrapConfigWrite(updateConfigText((source) => {
-    // A save writes the current role ids, so the file must not keep a
-    // retired spelling of the same seat beside them.
-    const current = patchRetiredConfigKeys(source);
     const profileId = options.authProfileId();
     const stated = (batch.mutations ?? []).flatMap(({ slot, expected }) => expected === undefined ? [] : [{ roleId: slot.roleId, expected }]);
     if (stated.length > 0) {
-      const config = decodeConfigText(current, options.userDataRoot);
+      const config = decodeConfigText(source, options.userDataRoot);
       if (stated.some(({ roleId, expected }) => !sameExpectation(configuredRoleAssignment(config, profileId, roleId), expected))) throw new ConfigStaleWriteError();
     }
-    let next = batch.validity ? patchModelMigrations(current) : current;
+    let next = source;
     for (const mutation of batch.mutations ?? []) {
       next = patchModelAssignment(next, mutation.slot, mutation.patch, profileId);
     }
@@ -242,7 +213,7 @@ export function updateModelAssignments(
  *  role compares it with this value of the fresh bytes, so both sides read the
  *  one decode. */
 export function configuredRoleAssignment(config: FlywheelConfig, profileId: string, roleId: string): ModelAssignmentExpected {
-  const role = config.profiles[profileId]?.roles[canonicalRoleId(roleId)];
+  const role = config.profiles[profileId]?.roles[roleId];
   const model = role?.model ?? null;
   const effort = role?.effort ?? null;
   return model === null && effort === null ? { kind: "absent" } : { kind: "value", value: { model, effort } };
@@ -305,7 +276,7 @@ export async function updateConfigTextAwaited(
  *  fails to parse or decode is refused before the file is touched. */
 function commitConfigText(config: ConfigOwnership, patch: (source: string) => string, options: UpdateModelSelectionOptions): ConfigWriteResult {
   const { userDataRoot } = options;
-  const read = retireConfigTables(config, (candidate) => decodeConfigText(candidate, userDataRoot), options);
+  const read = convertRetiredConfig(config, (candidate) => decodeConfigText(candidate, userDataRoot), options);
   if (read.kind === "failure") throw new ConfigWriteError("Config file was refused or unreadable");
   const source = read.kind === "text" ? read.text : "";
   const next = patch(source);
@@ -349,9 +320,9 @@ function patchModelAssignment(source: string, slot: ModelSelectionSlot, patch: M
       .join("\n");
   }
 
-  // Retirement can create dotted assignments without an explicit role header.
+  // A role can be authored as dotted assignments without a role header.
   // Update semantic paths so a save does not redefine their TOML table.
-  let next = removeSemanticSubtree(source, [...path, "provider"]);
+  let next = source;
   for (const field of ["model", "effort"] as const) {
     const value = patch[field];
     if (value === undefined) continue;
@@ -385,21 +356,10 @@ interface ParsedSectionHeader {
 }
 
 function sectionIsValid(section: ParsedSectionHeader, validity: ConfigValidity): boolean {
-  const roleId = section.roleId === undefined ? undefined : canonicalRoleId(section.roleId);
+  const { roleId } = section;
   if (roleId && validity.roleIds && !validity.roleIds.has(roleId)) {
-    if (retiredBriefSeatWorkflow(roleId) !== undefined) return true;
-    if (AGENT_ROLE_IDS.includes(roleId)) return true;
-    if (roleId in DEFAULT_ROLES) return true;
     // Auxiliary roles remain config-only, so no slot list vouches for them.
-    if (AUX_ROLE_IDS.includes(roleId)) return true;
-    const selector = parseBriefRoleId(roleId);
-    if (selector) {
-      return selector.personaRole === undefined
-        || validity.roleIds.has(selector.personaRole)
-        || AGENT_ROLE_IDS.includes(selector.personaRole)
-        || selector.personaRole in DEFAULT_ROLES;
-    }
-    return false;
+    return AGENT_ROLE_IDS.includes(roleId) || roleId in DEFAULT_ROLES || AUX_ROLE_IDS.includes(roleId);
   }
   return true;
 }
@@ -508,41 +468,6 @@ export function patchProfileProviderSetting(source: string, profileId: string, p
   }
   const prefix = lines.length === 1 && lines[0] === "" ? [] : lines.slice(0, -1);
   return [...prefix, prefix.length > 0 ? "" : undefined, header, `${key} = ${tomlLiteral(value)}`, ""].filter((line): line is string => line !== undefined).join("\n");
-}
-
-/** Copy every retired root `providers.<provider>` numeric setting to each
- *  profile that does not state it, and remove the root table, in one commit.
- *  The retired root spelling `false` means off, which profiles spell 0. */
-export function migrateRootProviderSettings(profileIds: readonly string[], options: UpdateModelSelectionOptions): ConfigWriteResult {
-  return updateConfigText((source) => {
-    const parsed: ParsedToml = source.length === 0 ? {} : Bun.TOML.parse(source);
-    const providers = isRecord(parsed) ? parsed.providers : undefined;
-    if (!isRecord(providers)) return source;
-    let next = source;
-    for (const [providerId, table] of Object.entries(providers)) {
-      if (!isRecord(table)) continue;
-      for (const [key, raw] of Object.entries(table)) {
-        const value = raw === false ? 0 : raw;
-        if (!(typeof value === "number" && Number.isInteger(value) && value >= 0)) continue;
-        for (const profileId of profileIds) {
-          if (!hasConfigPath(parsed, ["profiles", profileId, "providers", providerId, key])) next = patchProfileProviderSetting(next, profileId, providerId, key, value);
-        }
-        const lines = configLines(next);
-        const section = lines.findIndex((line) => {
-          const path = sectionHeaderPath(line.trim());
-          return path?.length === 2 && path[0] === "providers" && path[1] === providerId;
-        });
-        if (section < 0) throw new Error("root provider settings must use their canonical provider table");
-        const end = findSectionEnd(lines, section);
-        const field = findFieldIndex(lines, section + 1, end, escapeRegex(key));
-        if (field < 0) continue;
-        const removed = removeAssignment(lines, field);
-        if (!sectionHasKeyLines(lines, section + 1, end - removed)) removeSection(lines, section, end - removed);
-        next = lines.join("\n");
-      }
-    }
-    return next;
-  }, options);
 }
 
 function patchAuthProjectProfile(source: string, projectRoot: string, expected: string | undefined, profile: string | undefined): string {

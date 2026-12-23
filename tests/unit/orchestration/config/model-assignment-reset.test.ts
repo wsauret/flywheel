@@ -27,19 +27,14 @@ const openaiModels = new Map<ModelFamily, ReadonlySet<string>>([
 const tierOptions = (dir: string) => ({ userDataRoot: USER_DATA_ROOT, authDirectory: () => join(dir, "auth"), authProfileId: () => "work", resolveKey: async () => undefined, config: CONFIG_DEFAULTS, moduleSelection: () => composeFirstPartyModules(), modelInfos: fakeModelsClient.modelInfos, modelsClient: fakeModelsClient });
 
 describe("resetRoleAssignmentsToDetectedDefaults", () => {
-  test("resets role overrides and clears explicit providers", async () => {
+  test("resets role overrides", async () => {
     await withTempDir(async (dir) => {
       await writeFile(join(dir, "flywheel.toml"), [
-        "[model_efforts]",
-        'gpt-5 = "max"',
-        '"claude-opus-4.1" = "high"',
-        "",
-        "[profiles.work.roles.step-agent]",
+        "[profiles.work.roles.workflow-agent]",
         'model = "gpt-5-mini"',
         'effort = "low"',
-        'provider = "github_copilot"',
         "",
-        "[profiles.work.roles.skill-review]",
+        "[profiles.work.roles.learning-review]",
         'model = "gpt-5-mini"',
         'effort = "low"',
         "",
@@ -55,9 +50,7 @@ describe("resetRoleAssignmentsToDetectedDefaults", () => {
       });
 
       const text = await readFile(join(dir, "flywheel.toml"), "utf8");
-      expect(text).not.toContain("provider =");
-      expect(text).not.toContain("[profiles.work.roles.skill-review]");
-      expect(Bun.TOML.parse(text)).not.toHaveProperty("model_efforts");
+      expect(text).not.toContain("[profiles.work.roles");
 
       const rows = await listModelAssignments({
         configPath: join(dir, "flywheel.toml"),

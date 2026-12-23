@@ -5,8 +5,8 @@ import { SkillFactSchemas } from "../../workflows/skills/skill-facts.js";
 import { createMemoryStoreConfig, memorySnapshotHasBlocks, renderMemorySnapshot } from "./learning/memory-store.js";
 import { createManagedPackageWrites } from "./learning/managed-package-writes.js";
 import { memoryConfigSection, skillsConfigSection } from "./learning/config.js";
+import { convertMarkdownMemory } from "./learning/migrations/markdown-memory.js";
 import { migrateMemoryWrittenFacts } from "./learning/migrations/memory-written.js";
-import { migrateSkillFactReach } from "./learning/migrations/skill-scope.js";
 import type { LearningScope } from "../../infra/definitions/learning/learning-scope.js";
 import { Log } from "../../infra/diagnostics/log.js";
 import { moduleRuntimeHandle } from "../../infra/definitions/modules/module-runtime.js";
@@ -116,9 +116,10 @@ const skillsCli = () => import("./learning/cli/skills.js")
 type SkillsCli = Awaited<ReturnType<typeof skillsCli>>
 
 /** Skill verbs write diagnostics while they read and repair the library, so
- *  the project's debug log opens before any of them runs; `memory show` is a
- *  pure read and opens none. Each verb loads its owner on first use, so the
- *  catalog never pulls the command line onto a runtime's startup path. */
+ *  the project's debug log opens before any of them runs. `memory show` opens
+ *  none: it only reads, after it converts a Markdown store of an earlier
+ *  release. Each verb loads its owner on first use, so the catalog never pulls
+ *  the command line onto a runtime's startup path. */
 function skillsVerb(syntax: string, description: string, run: (skills: SkillsCli, args: readonly string[], context: CliCommandContext) => Promise<void>): CliVerb {
   return {
     syntax,
@@ -181,15 +182,14 @@ export const learningModule = {
   runtime: { handle: learningRuntime, create: createLearningRuntime },
   // Memory, skill, and improvement families, defined in `src/workflows/`.
   facts: { prefixes: ["memory.", "skill.", "improvement."], sessionSchemas: () => [...ImprovementFactSchemas, ...MemoryFactSchemas, ...SkillFactSchemas] as const },
-  definitionReconciliation: { prepare: async (input) => (await import("./learning/definition-reconciliation.js")).prepareLearningDefinitionReconciliation(input) },
+  definitionReconciliation: { run: async (input) => { await (await import("./learning/definition-reconciliation.js")).reconcileLearningDefinitions(input) } },
   maintenance: async (input) => (await import("./learning/maintenance/maintenance.js")).maintainLearning(input),
-  retiredConfig: [{ section: "self_improvement", key: "enabled", label: "Learning" }],
   workspaceMigrations: [
     // The label keys the settlement of the passes, so it names the newest
     // version the pass produces: a workspace settled by an earlier pass runs
     // this one once.
     { phase: "stored-facts", order: 100, label: "memory facts v4", run: ({ dbFile }) => { migrateMemoryWrittenFacts(dbFile) } },
-    { phase: "stored-facts", order: 110, label: "skill reach", run: ({ dbFile }) => { migrateSkillFactReach(dbFile) } },
+    { phase: "startup-recovery", order: 110, label: "Markdown memory files", run: ({ directories }) => { convertMarkdownMemory(directories) } },
   ],
   contributions: [
     { domain: "chatHosts", id: "learning", value: { handle: learningChatHost, create: createChatLearningReview } },

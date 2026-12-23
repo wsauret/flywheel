@@ -115,7 +115,7 @@ Historical cleanup of project learned skills is a campaign separate from content
 
 ## ARCH-LEARNING-021: Historical cleanup is fenced and revalidated before it archives
 
-The cleanup campaign runs under one renewable claim recorded in the project's durable history, holds no package lock or database transaction across model work, and stops child work when it loses the claim. Its completion records the core-corpus identity and exact manifest, so an equal manifest runs no model work and only added or changed core packages reopen classification. Before it archives, it validates the core manifest, the candidates, and workflow protection again, archives serially through the ordinary journaled archive path, and records completion only after a final check proves the expected retained set.
+The cleanup campaign runs under one renewable claim kept as in-flight state in the project store, holds no package lock or database transaction across model work, and stops child work when it loses the claim. Its completion records the core-corpus identity and exact manifest, so an equal manifest runs no model work and only added or changed core packages reopen classification. Before it archives, it validates the core manifest, the candidates, and workflow protection again, archives serially through the ordinary journaled archive path, and records completion only after a final check proves the expected retained set.
 
 ## ARCH-LEARNING-024: Dependency packages are host-neutral
 

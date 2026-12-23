@@ -229,7 +229,7 @@ export interface ModuleChildSession extends ModuleWorkControl<ChildSessionTarget
   readonly kind: "subagent"
 }
 export interface ModuleDefinitionReconciliation {
-  prepare(input: DefinitionReconciliationInput): Promise<((reader?: AsyncEventStateReadSurface) => Promise<void>) | undefined>
+  run(input: DefinitionReconciliationInput): Promise<void>
 }
 export interface ModuleMaintenanceInput {
   readonly directories: StartupDirectories

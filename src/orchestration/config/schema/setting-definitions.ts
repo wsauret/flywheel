@@ -1,4 +1,4 @@
-import { Effect, Schema, SchemaTransformation } from "effect";
+import { Effect, Schema } from "effect";
 import { parseReleaseVersion } from "../../../infra/update/version-order.js";
 import { isAuthProfileName } from "../../../infra/platform/files/paths.js";
 import { TierConfigSchema } from "../../../infra/definitions/workflow/workflow-types.js";
@@ -17,13 +17,6 @@ const DEFAULT_FOREGROUND_BASH_HOLD_SECONDS = 240;
 const MAX_FOREGROUND_BASH_HOLD_SECONDS = 2_147_483;
 
 const NonNegativeInt = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
-/** A provider-scoped numeric setting as authored. `false` is the retired
- *  spelling of "off" (0), kept decoding so an existing profile table keeps
- *  its meaning; the writer never writes it again. */
-const ProviderSettingValueSchema = Schema.Union([
-  NonNegativeInt,
-  Schema.Literal(false).pipe(Schema.decodeTo(Schema.Literal(0), SchemaTransformation.transform({ decode: () => 0 as const, encode: () => false as const }))),
-]);
 const AuthProfileNameSchema = Schema.String.check(Schema.makeFilter((name) => isAuthProfileName(name) || "invalid auth profile name"));
 const described = <S extends Schema.Top>(schema: S, description: string) => schema.pipe(Schema.annotate({ description }));
 const BudgetConfigSchema = Schema.Struct({
@@ -210,7 +203,7 @@ function configProviderEntrySchema(noun: string) {
 // schema-fields map below; positional indexing broke silently three times.
 const RETAINED_CONFIG_SECTIONS = {
   cache_retention: retained("cache_retention", described(Schema.Record(Schema.String, CacheRetentionPolicySchema).pipe(Schema.withDecodingDefaultTypeKey(Effect.succeed({})), Schema.annotate({ exampleKey: "openai_api" })), "Prompt-cache retention keyed by API provider id. Omitted entries preserve existing defaults; provider selects the provider-managed policy."), "provider cache policy", [{ mode: "next-request", path: [] }], "ui-safe"),
-  profiles: retained("profiles", described(Schema.Record(Schema.String, Schema.Struct({ git_ai_attribution: described(Schema.Boolean.pipe(Schema.withDecodingDefaultTypeKey(Effect.succeed(PROFILE_BOOLEAN_SETTING_DEFINITIONS.gitAiAttribution.defaultValue))), "Add AI attribution to Git commits created for this profile."), allow_training_routes: described(Schema.Boolean.pipe(Schema.withDecodingDefaultTypeKey(Effect.succeed(PROFILE_BOOLEAN_SETTING_DEFINITIONS.allowTrainingRoutes.defaultValue))), "Allow model routes that may use requests for training for this profile."), roles: described(Schema.Record(Schema.String, TierConfigSchema).pipe(Schema.withDecodingDefaultTypeKey(Effect.succeed({})), Schema.annotate({ exampleKey: "review role" })), "Role overrides keyed by user-defined role name."), providers: described(Schema.Record(Schema.String, described(Schema.Record(Schema.String, ProviderSettingValueSchema), "Numeric settings the provider module declares, keyed by setting.")).pipe(Schema.withDecodingDefaultTypeKey(Effect.succeed({})), Schema.annotate({ exampleKey: "provider id" })), "Provider-scoped settings keyed by provider id; each provider module declares its keys and defaults.") })).pipe(Schema.withDecodingDefaultTypeKey(Effect.succeed({})), Schema.annotate({ exampleKey: "work" })), "Auth profile overlays keyed by profile name."), "auth profile overlays", [{ mode: "next-request", path: [] }], "ui-safe"),
+  profiles: retained("profiles", described(Schema.Record(Schema.String, Schema.Struct({ git_ai_attribution: described(Schema.Boolean.pipe(Schema.withDecodingDefaultTypeKey(Effect.succeed(PROFILE_BOOLEAN_SETTING_DEFINITIONS.gitAiAttribution.defaultValue))), "Add AI attribution to Git commits created for this profile."), allow_training_routes: described(Schema.Boolean.pipe(Schema.withDecodingDefaultTypeKey(Effect.succeed(PROFILE_BOOLEAN_SETTING_DEFINITIONS.allowTrainingRoutes.defaultValue))), "Allow model routes that may use requests for training for this profile."), roles: described(Schema.Record(Schema.String, TierConfigSchema).pipe(Schema.withDecodingDefaultTypeKey(Effect.succeed({})), Schema.annotate({ exampleKey: "review role" })), "Role overrides keyed by user-defined role name."), providers: described(Schema.Record(Schema.String, described(Schema.Record(Schema.String, NonNegativeInt), "Numeric settings the provider module declares, keyed by setting.")).pipe(Schema.withDecodingDefaultTypeKey(Effect.succeed({})), Schema.annotate({ exampleKey: "provider id" })), "Provider-scoped settings keyed by provider id; each provider module declares its keys and defaults.") })).pipe(Schema.withDecodingDefaultTypeKey(Effect.succeed({})), Schema.annotate({ exampleKey: "work" })), "Auth profile overlays keyed by profile name."), "auth profile overlays", [{ mode: "next-request", path: [] }], "ui-safe"),
   keybindings: retained("keybindings", described(Schema.Record(Schema.String, Schema.String.pipe(Schema.annotate({ exampleValue: "ctrl+g" }))).pipe(Schema.withDecodingDefaultTypeKey(Effect.succeed({})), Schema.annotate({ exampleKey: "help" })), "Key chords of TUI commands keyed by command id, such as help = \"ctrl+g\". keys.md lists the command ids."), "TUI keymap", [{ mode: "live", path: [] }], "ui-safe"),
   budget: retained("budget", BudgetConfigSchema, "workflow budget", [{ mode: "next-request", path: [] }], "ui-safe"),
   workflow: retained("workflow", Schema.Struct({ max_attempts: described(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 1000 })).pipe(Schema.withDecodingDefaultTypeKey(Effect.succeed(50))), "The most attempts that one workflow run can make, when its file declares no guardrails.max_attempts.") }).pipe(Schema.withDecodingDefaultType(Effect.succeed({ max_attempts: 50 }))), "workflow", [{ mode: "next-request", path: [] }], "ui-safe"),

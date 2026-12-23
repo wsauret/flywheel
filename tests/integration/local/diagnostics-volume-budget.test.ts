@@ -120,7 +120,7 @@ function writeAccountConfig(providerPort: number): void {
     `base_url = ${JSON.stringify(`http://127.0.0.1:${providerPort}/v1`)}`,
     `models = [${JSON.stringify(MODEL)}]`,
     "",
-    ...[...roles].flatMap((role) => [`[roles.${JSON.stringify(role)}]`, `model = ${JSON.stringify(MODEL)}`, 'effort = "low"', ""]),
+    ...[...roles].flatMap((role) => [`[profiles.default.roles.${JSON.stringify(role)}]`, `model = ${JSON.stringify(MODEL)}`, 'effort = "low"', ""]),
   ].join("\n"))
   fs.writeFileSync(path.join(authDirectory, "auth.json"), JSON.stringify({ fixture: { type: "api_key", key: "fixture-placeholder-key" } }), { mode: 0o600 })
 }

@@ -87,31 +87,6 @@ describe("default-pin normalization", () => {
     expect(rows.find((row) => row.slot.roleId === "explorer")).toMatchObject({ modelSource: "default", matchesInheritedPair: true });
   });
 
-  it("compares retired role keys through their canonical assignment", async () => {
-    const rootRows = await listModelAssignments({
-      ...deps({ "step-worker": { model: "gpt-6.2-sol", effort: "high" } }),
-      slots: [roleSlot("workflow-agent")],
-    });
-    const profileConfig = parseSchema(installedConfigSchema(), {
-      profiles: {
-        work: {
-          roles: {
-            "step-worker": { model: "gpt-6.2-sol", effort: "high" },
-          },
-        },
-      },
-    });
-    const profileRows = await listModelAssignments({
-      ...deps(),
-      config: profileConfig,
-      authProfileId: () => "work",
-      slots: [roleSlot("workflow-agent")],
-    });
-
-    expect(rootRows[0]).toMatchObject({ matchesInheritedPair: false });
-    expect(profileRows[0]).toMatchObject({ matchesInheritedPair: false });
-  });
-
   it("marks the role default model row in the slot options", async () => {
     const options = await listModelOptionsForSlot(roleSlot("reviewer"), deps());
     const marked = options.filter((option) => option.roleDefault);

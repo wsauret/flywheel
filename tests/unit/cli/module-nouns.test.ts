@@ -199,10 +199,8 @@ describe("a shipped module noun", () => {
     expect(process.exitCode).toBe(2)
   })
 
-  it.each([
-    ["the retired module list", 'modules = ["skills"]\n'],
-    ["a retired opt-out", "[self_improvement]\nenabled = false\n"],
-  ])("reads the selection that %s states, and leaves the file as it is", async (_state, config) => {
+  it("reads the selection that a file with an earlier spelling states, and leaves the file as it is", async () => {
+    const config = 'disabled_modules = ["benchmark", "learning"]\n'
     const directories = projectWith(config)
     const dispatch = await subcommandDispatch("memory") ?? expect.unreachable("the learning module declares the memory noun")
     await dispatch(["show"], directories, launcher, resources)
@@ -221,10 +219,9 @@ describe("a shipped module noun", () => {
   // An older release can serve this computer from the same files while setup
   // runs, so setup leaves every shape that this release would convert.
   it.each([
-    ["root roles", '[roles.chat]\nmodel = "claude-opus-5"\n'],
-    ["a module list", 'modules = ["remote", "mcp"]\n'],
+    ["an earlier theme and module id", 'theme = "codex"\ndisabled_modules = ["benchmark"]\n'],
+    ["an account setting that each profile now has", "[subscription_usage]\nalert_thresholds = [50, 90]\n"],
     ["a profile name with a capital letter", '[profiles.Work.roles.chat]\nmodel = "claude-opus-5"\n'],
-    ["a retired opt-out", "[self_improvement]\nenabled = false\n"],
   ])("sets up another machine without a change to this account's config with %s, its profiles or its stores", async (_state, config) => {
     const directories = projectWith(config)
     const projectRoot = join(directories.accountHome, "app")

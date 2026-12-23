@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { mkdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { fileTemporaryDirectory } from "../../../../../helpers/directories.js";
-import { asAsyncEventReadSurface, type EventStoreAppend, type LocalSqliteEventStore } from "../../../../../../src/infra/substrate/store/event-store-types.js";
+import { asAsyncEventReadSurface, type LocalSqliteEventStore } from "../../../../../../src/infra/substrate/store/event-store-types.js";
 import { createSqliteEventStore } from "../../../../../../src/infra/substrate/store/sqlite-event-store.js";
 import {
   createSkillCorpusCleanupState,
@@ -49,10 +49,6 @@ async function complete(corpus = CORPUS, manifest = MANIFEST) {
   const claim = await state.claim(corpus, manifest);
   if (claim.kind !== "claimed") throw new Error("claim failed");
   expect(await state.complete(corpus, manifest, claim.token)).toBe(true);
-}
-
-function append(type: string, payload: EventStoreAppend["payload"], timestamp = now, version = 4): void {
-  store.append({ aggregateId: CLEANUP_AGGREGATE_ID, type, version, actor: "flywheel", payload, timestamp, sessionId: "test" });
 }
 
 function aggregateFactCount(): number {
@@ -202,39 +198,5 @@ describe("skill core corpus cleanup authority", () => {
     const claim = await owner("recoverer").claim(CORPUS, MANIFEST);
     expect(claim.kind).toBe("claimed");
     expect(store.readInFlight("skill-core-cleanup-v2", "skill.cleanup.lease")).toHaveLength(1);
-  });
-
-  it("does not accept historical all-bundled v1 completion", async () => {
-    store.append({ aggregateId: "project:skill-cleanup", type: "skill.cleanup.completed", version: 1, actor: "flywheel", payload: { corpusIdentity: CORPUS, ownerId: "old", token: "old", completedAt: now }, timestamp: now, sessionId: "old" });
-    expect(await owner("new").claim(CORPUS, MANIFEST)).toMatchObject({ kind: "claimed", changedPackageIds: ["alpha", "beta"] });
-  });
-
-  it("preserves version 2 completion in the current cleanup authority", async () => {
-    const claim = { coreIdentity: CORPUS, coreManifest: MANIFEST, ownerId: "old", token: "old", claimedAt: now, expiresAt: now + SKILL_CORPUS_CLEANUP_LEASE_MS };
-    append("skill.cleanup.claimed", claim, now, 2);
-    now += 1;
-    append("skill.cleanup.completed", { coreIdentity: CORPUS, coreManifest: MANIFEST, ownerId: "old", token: "old", completedAt: now }, now, 2);
-
-    expect((await owner("new").claim(CORPUS, MANIFEST)).kind).toBe("already-complete");
-  });
-
-  it("does not let normal or forced work bypass a historical fact lease", async () => {
-    // A binary from before the lease moved to in-flight state may still hold
-    // it as facts; this binary must keep fencing on those until they expire.
-    append("skill.cleanup.claimed", { coreIdentity: CORPUS, coreManifest: MANIFEST, ownerId: "old", token: "old", claimedAt: now, expiresAt: now + SKILL_CORPUS_CLEANUP_LEASE_MS }, now, 2);
-
-    expect((await owner("normal").claim(CORPUS, MANIFEST)).kind).toBe("leased");
-    expect((await owner("forced").claim(CORPUS, MANIFEST, true)).kind).toBe("leased");
-    now += SKILL_CORPUS_CLEANUP_LEASE_MS + 1;
-    expect((await owner("after").claim(CORPUS, MANIFEST)).kind).toBe("claimed");
-  });
-
-  it("respects a historical fact cooldown unless the user forces a claim", async () => {
-    append("skill.cleanup.claimed", { coreIdentity: CORPUS, coreManifest: MANIFEST, ownerId: "old", token: "old", forced: false, claimedAt: now, expiresAt: now + SKILL_CORPUS_CLEANUP_LEASE_MS }, now, 4);
-    now += 1;
-    append("skill.cleanup.deferred", { coreIdentity: CORPUS, ownerId: "old", token: "old", deferredAt: now, cooldownUntil: now + COOLDOWN_MS, reason: "provider unavailable" }, now, 4);
-
-    expect((await owner("blocked").claim(CORPUS, MANIFEST)).kind).toBe("deferred");
-    expect((await owner("forced").claim(CORPUS, MANIFEST, true)).kind).toBe("claimed");
   });
 });

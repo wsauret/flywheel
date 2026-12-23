@@ -219,8 +219,6 @@ export function createWorkflowController(deps: WorkflowControllerDeps): Workflow
       store: projectionReader,
       sessionId: origin.chatSessionId,
       interactionId: confirmationId,
-      claimId: origin.toolUseId,
-      consumption: "exactly-once" as const,
       verify: (decision: Parameters<typeof workflowLaunchMismatch>[0]["decision"], interaction: { readonly conversationId: string }) => workflowLaunchMismatch({
         decision,
         conversationId: interaction.conversationId,
@@ -242,6 +240,7 @@ export function createWorkflowController(deps: WorkflowControllerDeps): Workflow
     try {
       const claim = await claimAnsweredDecision({
         ...modelLaunchDecisionRequest(request, source, approval.confirmationId),
+        claimId: request.origin.toolUseId,
         writer,
       })
       return claim.kind === "granted" ? undefined : workflowLaunchRefusal(claim.reason, approval.confirmationId)

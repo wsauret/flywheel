@@ -7,7 +7,6 @@ import { developmentModule } from "../../../../../src/orchestration/modules/deve
 import type { ModuleRuntimeServices } from "../../../../../src/orchestration/agent-runtime/request/module-services/module-runtime-services.js";
 import { composeFirstPartyModules, composeRealmModuleSnapshot } from "../../../../../src/orchestration/module-contract/module-composition.js";
 import { moduleSelectionFromConfig } from "../../../../../src/orchestration/config/module-descriptor.js";
-import { RETIRED_MODULE_ID_SPELLINGS } from "../../../../../src/orchestration/modules.js";
 import { SHIPPED_MODULES } from "../../../../../scripts/shipped-modules.js";
 import { createToolRegistry, installedPersonaToolEntries } from "../../../../../src/orchestration/agent-runtime/tools/dispatch/tool-catalog.js";
 import { composeModuleServices, NO_MODULE_SERVICES } from "../../../../../src/infra/definitions/modules/module-service.js";
@@ -92,14 +91,6 @@ describe("the development module", () => {
     expect(selection.moduleIds).not.toContain("development");
     const composition = composeRealmModuleSnapshot({ moduleIds: selection.moduleIds });
     expect(composition.enabledModuleIds).toEqual(DEFAULT_MODULE_IDS.filter((id) => id !== "development"));
-  });
-
-  test("the retired benchmark spelling selects the development module", () => {
-    expect(RETIRED_MODULE_ID_SPELLINGS.get("benchmark")).toBe("development");
-    const selection = moduleSelectionFromConfig({ disabled_modules: ["benchmark"] });
-    if (!selection.ok) throw new Error(selection.error);
-    expect(selection.moduleIds).not.toContain("development");
-    expect(selection.moduleIds).toContain("bash");
   });
 
   test("its definitions load from the bundle and require the module", () => {

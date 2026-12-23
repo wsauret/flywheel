@@ -26,7 +26,7 @@ describe("skill maintenance request hosts", () => {
     const projectRoot = join(root, "project");
     mkdirSync(userDataRoot, { recursive: true });
     mkdirSync(projectRoot, { recursive: true });
-    writeFileSync(join(userDataRoot, "flywheel.toml"), 'features = ["skills", "learning"]\n');
+    writeFileSync(join(userDataRoot, "flywheel.toml"), 'disabled_modules = ["background-commands", "subagents", "workflows"]\n');
     for (let index = 0; index < count; index += 1) {
       const dir = join(projectRoot, ".flywheel/skills", `candidate-${index}`);
       mkdirSync(dir, { recursive: true });

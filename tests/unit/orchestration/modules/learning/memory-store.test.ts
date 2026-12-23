@@ -53,11 +53,6 @@ function document(entries: readonly MemoryEntry[]): string {
   return `${JSON.stringify({ version: 1, entries }, null, 2)}\n`;
 }
 
-/** The `.md` name an earlier release gave the same store. */
-function legacyPath(reach: LearningScope): string {
-  return memoryStorePath(config, reach).replace(/\.json$/, ".md");
-}
-
 describe("createMemoryStoreConfig", () => {
   it("anchors each store at its trusted project or home root", () => {
     const resolved = createMemoryStoreConfig("/some/project", "/home/someone");
@@ -307,92 +302,6 @@ describe("applyMemoryOperation", () => {
   });
 });
 
-describe("legacy .md stores", () => {
-  it("reads the header grammar as protection metadata for the entry below each header", () => {
-    writeFileSync(legacyPath("project"), [
-      "§",
-      "Editable first.",
-      "§ protected",
-      "Protected middle.",
-      "§",
-      "Explicit editable.",
-      "§ protected",
-      "Protected final.",
-    ].join("\n"));
-
-    expect(recordsOnDisk("project")).toEqual([
-      { content: "Editable first.", protected: false },
-      { content: "Protected middle.", protected: true },
-      { content: "Explicit editable.", protected: false },
-      { content: "Protected final.", protected: true },
-    ]);
-  });
-
-  it("reads the delimiter grammar literally, CRLF included", () => {
-    writeFileSync(legacyPath("project"), "First.\r\n§\r\nLine one.\r\n§ protected\r\nLine two.\r\n");
-
-    expect(recordsOnDisk("project")).toEqual([
-      { content: "First.", protected: false },
-      { content: "Line one.\n§ protected\nLine two.", protected: false },
-    ]);
-  });
-
-  it("reads a JSON document that was saved under the old name", () => {
-    writeFileSync(legacyPath("project"), document([{ content: "Hand-migrated.", protected: true }]));
-
-    expect(recordsOnDisk("project")).toEqual([{ content: "Hand-migrated.", protected: true }]);
-  });
-
-  it("publishes the JSON document and removes the old file on the next mutation", async () => {
-    writeFileSync(legacyPath("project"), "§ protected\nKeep forever.\n§\nEditable.");
-
-    const result = await applyMemoryOperation(config, "project", { action: "add", content: "Added." });
-
-    expect(result.kind).toBe("written");
-    if (result.kind !== "written") throw new Error("expected written");
-    expect(existsSync(legacyPath("project"))).toBe(false);
-    expect(readFileSync(memoryStorePath(config, "project"), "utf8")).toBe(document([
-      { content: "Keep forever.", protected: true },
-      { content: "Editable.", protected: false },
-      { content: "Added.", protected: false },
-    ]));
-    expect(result.diff.files.map((file) => [file.path, file.change])).toEqual([
-      [legacyPath("project"), "removed"],
-      [memoryStorePath(config, "project"), "added"],
-    ]);
-  });
-
-  it("migrates on a mutation that makes no logical change", async () => {
-    writeFileSync(legacyPath("project"), "Existing.");
-    let previous: string | null | undefined;
-
-    const single = await applyMemoryOperation(config, "project", { action: "add", content: "Existing." }, (publication) => { previous = publication.previousSha256; });
-
-    expect(single.kind).toBe("written");
-    // The JSON document had no pre-state: the audit journal must see this as a
-    // fresh publication, not a replacement of bytes that never existed.
-    expect(previous).toBeNull();
-    expect(existsSync(legacyPath("project"))).toBe(false);
-    expect(entriesOnDisk("project")).toEqual(["Existing."]);
-
-    writeFileSync(legacyPath("global"), "Kept.");
-    const batch = await applyMemoryBatch(config, "global", [{ action: "add", content: "Kept." }]);
-    expect(batch.kind).toBe("written");
-    expect(existsSync(legacyPath("global"))).toBe(false);
-    expect(entriesOnDisk("global")).toEqual(["Kept."]);
-  });
-
-  it("ignores the old file once the JSON document exists", async () => {
-    writeFileSync(legacyPath("project"), "§\nStale legacy.");
-    writeFileSync(memoryStorePath(config, "project"), document([{ content: "Current.", protected: false }]));
-
-    expect(entriesOnDisk("project")).toEqual(["Current."]);
-    expect((await applyMemoryOperation(config, "project", { action: "add", content: "Added." })).kind).toBe("written");
-    expect(entriesOnDisk("project")).toEqual(["Current.", "Added."]);
-    expect(existsSync(legacyPath("project"))).toBe(true);
-  });
-});
-
 describe("applyMemoryBatch", () => {
   it("refuses an oversized batch before touching the store", async () => {
     const result = await applyMemoryBatch(
@@ -589,17 +498,6 @@ describe("renderMemorySnapshot", () => {
     expect(snapshot.global).toContain("0% - 0/120 chars");
   });
 
-  it("reads a legacy store for the snapshot without rewriting it", () => {
-    const raw = "§\nSame.\n§\nSame.\n§ protected\nOther.";
-    writeFileSync(legacyPath("project"), raw);
-
-    const snapshot = snapshotBlocks();
-
-    expect(snapshot.project.split("Same.").length - 1).toBe(1);
-    expect(snapshot.project).toContain("[protected] Other.");
-    expect(readFileSync(legacyPath("project"), "utf8")).toBe(raw);
-    expect(existsSync(memoryStorePath(config, "project"))).toBe(false);
-  });
 });
 
 describe("the diff a write captures", () => {

@@ -81,33 +81,19 @@ async function openPicker(dir: string, configPath: string, personaRevision: Pers
 }
 
 describe("step model assignments", () => {
-  test("migrates retained model ids and prunes only unknown roles, not inactive persona seats", async () => {
+  test("prunes unknown roles and brief seats, and keeps the authored spelling of a kept model", async () => {
     await withTempDir(async (dir) => {
       const configPath = join(dir, "flywheel.toml");
-      const valid = ["reviewer", "brief.plan", "brief.myflow.review.at.review", "brief.uuid-runtime-123.persona.reviewer", "custom-review", "brief.plan.persona.custom-review"];
-      const invalid = ["removed-role", "brief.plan.persona.removed-role"];
-      const legacy = '[profiles.personal.roles.chat]\nmodel = "claude-sonnet-4-5"\n\n[profiles.personal.roles.retired]\nmodel = "gpt-5-mini"\n';
+      const valid = ["reviewer", "custom-review"];
+      const invalid = ["removed-role", "step-agent", "brief.plan", "brief.myflow.review.at.review", "brief.plan.persona.custom-review"];
+      const chat = '[profiles.personal.roles.chat]\nmodel = "claude-sonnet-4-5"\n';
       const seats = [...valid, ...invalid].map((id) => `[profiles.personal.roles."${id}"]\nmodel = "gpt-5-mini"\n`).join("\n");
-      await writeFile(configPath, `${legacy}\n${seats}`);
+      await writeFile(configPath, `${chat}\n${seats}`);
       pruneStaleConfig({ roleIds: new Set(["custom-review"]) }, { configPath, authProfileId: () => "personal" });
       const text = await readFile(configPath, "utf8");
-      expect(text).toContain('[profiles.personal.roles.chat]\nmodel = "claude-sonnet-4.5"');
-      expect(text).not.toContain("[profiles.personal.roles.retired]");
+      expect(text).toContain(chat);
       for (const id of valid) expect(text).toContain(`[profiles.personal.roles."${id}"]`);
       for (const id of invalid) expect(text).not.toContain(`[profiles.personal.roles."${id}"]`);
-    });
-  });
-
-  test("keeps saved file and retired brief defaults through an unrelated model write", async () => {
-    await withTempDir(async (dir) => {
-      const configPath = join(dir, "flywheel.toml");
-      const valid = ["brief.myflow.review", "brief.debug.fix"];
-      await writeFile(configPath, valid.map((id) => `[profiles.personal.roles."${id}"]\nmodel = "gpt-5-mini"\n`).join("\n"));
-      await openPicker(dir, configPath, { revision: "none", personas: new Map(), resolutions: [] });
-      updateModelAssignments({ mutations: [{ slot: roleSlot("chat"), patch: { model: "gpt-5.5" } }] }, { configPath, authProfileId: () => "personal" });
-      const text = await readFile(configPath, "utf8");
-      for (const id of valid) expect(text).toContain(`[profiles.personal.roles."${id}"]`);
-      expect(text).toContain('model = "gpt-5.5"');
     });
   });
 
@@ -135,7 +121,7 @@ describe("step model assignments", () => {
     });
   });
 
-  test("failed validation commits neither migration nor pruning", async () => {
+  test("failed validation commits no pruning", async () => {
     await withTempDir(async (dir) => {
       const configPath = join(dir, "flywheel.toml");
       const source = '[profiles.personal.roles.chat]\nmodel = "claude-sonnet-4-5"\neffort = "invalid"\n\n[profiles.personal.roles.retired]\nmodel = "gpt-5-mini"\n';
@@ -145,13 +131,13 @@ describe("step model assignments", () => {
     });
   });
 
-  test("clearing the final field from a step-agent section removes that empty section from TOML", async () => {
+  test("clearing the final field of a role section removes that empty section from TOML", async () => {
     await withTempDir(async (dir) => {
       const configPath = join(dir, "flywheel.toml");
-      await updateModelAssignments({ mutations: [{ slot: roleSlot("brief.plan-review.persona.reviewer"), patch: { model: "gpt-5-mini" } }] }, { configPath, authProfileId: () => "personal" });
-      await updateModelAssignments({ mutations: [{ slot: roleSlot("brief.plan-review.persona.reviewer"), patch: { model: null } }] }, { configPath, authProfileId: () => "personal" });
+      await updateModelAssignments({ mutations: [{ slot: roleSlot("reviewer"), patch: { model: "gpt-5-mini" } }] }, { configPath, authProfileId: () => "personal" });
+      await updateModelAssignments({ mutations: [{ slot: roleSlot("reviewer"), patch: { model: null } }] }, { configPath, authProfileId: () => "personal" });
       const text = await readFile(configPath, "utf8");
-      expect(text).not.toContain("brief.plan-review.persona.reviewer");
+      expect(text).not.toContain("reviewer");
     });
   });
 });

@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, spyOn, test } from "bun:test";
 import { mkdir, writeFile } from "node:fs/promises";
 import { readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -7,7 +7,9 @@ import { AuthProfileManager } from "../../../../src/orchestration/auth/auth-prof
 import { temporaryDirectories } from "../../../helpers/directories.js";
 import { createRuntimeConfigOwner } from "../../../../src/orchestration/config/runtime-config-owner.js";
 import { loadConfig } from "../../../../src/orchestration/config/loader.js";
-import { migrateModelAssignments } from "../../../../src/orchestration/config/writer.js";
+import { publishedConfigIdentity } from "../../../../src/orchestration/config/config-file.js";
+import { Log } from "../../../../src/infra/diagnostics/log.js";
+import { heldDirectoryPrototype } from "../../../helpers/contained-directory-spies.js";
 
 const temporaryDirectory = temporaryDirectories();
 
@@ -18,44 +20,78 @@ async function writeConfig(path: string, text: string): Promise<void> {
 
 describe("one-shot runtime config boundaries", () => {
   test.each([
-    '[roles.chat]\nmodel = "retired"\n',
-    '["roles"."chat"]\nmodel = "retired"\n',
-    'roles.chat.model = "retired"\n',
-    'roles = { chat = { model = "retired" } }\n',
-    '[model_efforts]\n"gpt-6-luna" = "high"\n',
-    '["model_efforts"]\n"gpt-6-luna" = "high"\n',
-    'model_efforts."gpt-6-luna" = "high"\n',
-    'model_efforts = { "gpt-6-luna" = "high" }\n',
-    'model_efforts = { "gpt-6-luna" = "high" }\n[roles.chat]\nmodel = "retired"\n',
-  ])("shares root retirement with startup migration and blocking loads: %s", async (rootRoles) => {
-    const root = temporaryDirectory("config-retirement-");
+    ['theme = "amp"\n', 'theme = "azure"\n'],
+    ['"theme" = \'cursor\'\r\nshow_thinking = true\r\n', '"theme" = "charcoal"\r\nshow_thinking = true\r\n'],
+    ['disabled_modules = [\n  "benchmark", # noisy\n  "development",\n]\nshow_thinking = true\n', 'disabled_modules = ["development"]\nshow_thinking = true\n'],
+    ["[profiles]\nwork = { providers = { github_copilot = { monthly_credit_cap = false } } }\n", "[profiles]\nwork = { providers = { github_copilot = { monthly_credit_cap = 0 } } }\n"],
+    ['profiles."my work".providers.github_copilot.monthly_credit_cap = false\n', 'profiles."my work".providers.github_copilot.monthly_credit_cap = 0\n'],
+  ])("a blocking load and the runtime owner convert every authored form alike: %s", async (source, converted) => {
+    const root = temporaryDirectory("config-conversion-");
     const configPath = join(root, "flywheel.toml");
-    const sibling = '[profiles.personal.roles.chat]\nmodel = "gpt-6-luna"\neffort = "low"\n[profiles.other]\nallow_training_routes = true\n';
-    const source = `show_thinking = true\n${rootRoles}${sibling}`;
+    writeFileSync(configPath, source);
+    const { config } = loadConfig(configPath, {}, root);
+    expect(readFileSync(configPath, "utf8")).toBe(converted);
     writeFileSync(configPath, source);
     const owner = await createRuntimeConfigOwner({ configPath, userDataRoot: root, env: {}, watch: false });
-    const first = owner.snapshot();
+    expect(owner.snapshot().config).toEqual(config);
     await owner.dispose();
-    const committed = readFileSync(configPath, "utf8");
-    expect(Bun.TOML.parse(committed)).toEqual({
-      show_thinking: true,
-      profiles: {
-        ...(Object.hasOwn(Bun.TOML.parse(rootRoles), "roles") ? { default: { roles: { chat: { model: "retired" } } } } : {}),
-        personal: { roles: { chat: { model: "gpt-6-luna", effort: "low" } } },
-        other: { allow_training_routes: true },
-      },
-    });
-    expect(first.config.show_thinking).toBe(true);
-    expect(first.config.profiles.personal?.roles.chat?.model).toBe("gpt-6-luna");
-    expect(first.config.profiles.personal?.roles.chat?.effort).toBe("low");
-    expect(loadConfig(configPath, {}, root).config).toEqual(first.config);
-    expect(readFileSync(configPath, "utf8")).toBe(committed);
+    expect(readFileSync(configPath, "utf8")).toBe(converted);
+  });
+
+  test("a current file, and a retired list that is not a list of ids, are not written", async () => {
+    const root = temporaryDirectory("config-current-");
+    const configPath = join(root, "flywheel.toml");
+    for (const source of [
+      '# mine\r\ntheme   =   "azure"\ndisabled_modules = [ "mcp",\n "development" ] # off\nenabled_modules = []\n[updates]\nauto_install = true\n[profiles.work.providers.github_copilot]\nmonthly_credit_cap = 0\n[profiles.work.roles.chat]\nmodel = "claude-opus-4-6-20260201"\n',
+      'disabled_modules = ["benchmark", 1]\n[updates]\nauto_install = true\n',
+    ]) {
+      writeFileSync(configPath, source);
+      const before = publishedConfigIdentity({ configPath });
+      await (await createRuntimeConfigOwner({ configPath, userDataRoot: root, env: {}, watch: false })).dispose();
+      loadConfig(configPath, {}, root);
+      expect(publishedConfigIdentity({ configPath })).toBe(before);
+      expect(readFileSync(configPath, "utf8")).toBe(source);
+    }
+  });
+
+  test("a retired value beside an invalid setting is not rewritten until the setting is corrected", async () => {
+    const root = temporaryDirectory("config-invalid-sibling-");
+    const configPath = join(root, "flywheel.toml");
+    const start = async () => {
+      const owner = await createRuntimeConfigOwner({ configPath, userDataRoot: root, env: {}, watch: false });
+      await owner.dispose();
+      return owner;
+    };
+    using warning = spyOn(Log.create({ service: "config" }), "warn");
+
+    const malformed = 'theme = "codex"\nshow_thinking = 123\ndisabled_modules = ["benchmark"]\n[profiles.work.providers.github_copilot]\nmonthly_credit_cap = false\n';
+    writeFileSync(configPath, malformed);
+    expect(() => loadConfig(configPath, {}, root)).toThrow("show_thinking");
+    await start();
+    expect(readFileSync(configPath, "utf8")).toBe(malformed);
+
+    const unknownModule = 'theme = "opencode"\ndisabled_modules = ["unknown"]\n';
+    writeFileSync(configPath, unknownModule);
+    expect(loadConfig(configPath, {}, root).config.theme).toBe("peach");
+    expect((await start()).snapshot().config.theme).toBe("peach");
+    expect(readFileSync(configPath, "utf8")).toBe(unknownModule);
+    expect(warning.mock.calls.filter(([, fields]) => fields?.code === "config-values-unconverted")).toHaveLength(2);
+
+    writeFileSync(configPath, unknownModule.replace("unknown", "mcp"));
+    loadConfig(configPath, {}, root);
+    expect(readFileSync(configPath, "utf8")).toBe('theme = "peach"\ndisabled_modules = ["mcp"]\n');
+  });
+
+  test("a blocking load of a file that refuses the rewrite reads the current values, with one warning", () => {
+    const root = temporaryDirectory("config-refused-");
+    const configPath = join(root, "flywheel.toml");
+    const source = 'theme = "codex"\nshow_thinking = true\n[profiles.work.providers.github_copilot]\nmonthly_credit_cap = false\n';
     writeFileSync(configPath, source);
-    expect(migrateModelAssignments({ configPath, userDataRoot: root })).toEqual({ ok: true });
-    expect(readFileSync(configPath, "utf8")).toBe(committed);
-    writeFileSync(configPath, source);
-    expect(loadConfig(configPath, {}, root).config).toEqual(first.config);
-    expect(readFileSync(configPath, "utf8")).toBe(committed);
+    using _refused = spyOn(heldDirectoryPrototype(), "publishFileBytesThrough").mockReturnValue({ status: "not_applied", error: new Error("publication refused") });
+    using warning = spyOn(Log.create({ service: "config" }), "warn");
+    for (let start = 0; start < 2; start += 1) expect(loadConfig(configPath, {}, root).config).toMatchObject({ theme: "twilight", show_thinking: true });
+    expect(warning.mock.calls.map(([, fields]) => fields?.code)).toEqual(["config-values-unconverted"]);
+    expect(readFileSync(configPath, "utf8")).toBe(source);
   });
 
   test("AuthProfileManager uses an injected one-shot snapshot instead of disk loading", async () => {

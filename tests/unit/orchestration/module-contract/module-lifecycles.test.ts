@@ -2,7 +2,7 @@ import { expect, test } from "bun:test"
 import { asAsyncEventReadSurface } from "../../../../src/infra/substrate/store/event-store-types.js"
 import type { LauncherScope } from "../../../../src/infra/process-supervisor.js"
 import { NO_CAPABILITY_ACCESS } from "../../../../src/orchestration/agent-runtime/tools/types.js"
-import { installedWorkspaceMigrations, prepareDefinitionReconciliation, recoverSessionHistory, runModuleMaintenance, type FirstPartyModule } from "../../../../src/orchestration/module-contract/module-catalog.js"
+import { installedWorkspaceMigrations, reconcileModuleDefinitions, recoverSessionHistory, runModuleMaintenance, type FirstPartyModule } from "../../../../src/orchestration/module-contract/module-catalog.js"
 import type { ToolHistorySummary } from "../../../../src/orchestration/module-contract/module-seams.js"
 import { inMemoryEventReader } from "../../../helpers/in-memory-event-reader.js"
 import { refusingEventWriter } from "../../../helpers/event-writer-doubles.js"
@@ -82,31 +82,23 @@ test("maintenance joins every owner through failure and carries the owner's canc
   if (error instanceof AggregateError) expect(error.errors).toEqual(failures)
 })
 
-test("definition preparation waits for every owner and each later pass runs every prepared callback", async () => {
+test("definition reconciliation waits for every owner and reports every failure", async () => {
   const started = Promise.withResolvers<void>()
   const release = Promise.withResolvers<void>()
-  const failure = new Error("prepare failed")
+  const failures = [new Error("first failed"), new Error("second failed")]
   let settled = false
   let error: unknown
-  const completed = prepareDefinitionReconciliation({ directories, capabilities: NO_CAPABILITY_ACCESS }, [
-    owner("failed", { definitionReconciliation: { async prepare() { throw failure } } }),
-    owner("pending", { definitionReconciliation: { async prepare() { started.resolve(); await release.promise; return undefined } } }),
+  const completed = reconcileModuleDefinitions({ directories, capabilities: NO_CAPABILITY_ACCESS }, [
+    owner("first", { definitionReconciliation: { async run() { throw failures[0] } } }),
+    owner("pending", { definitionReconciliation: { async run() { started.resolve(); await release.promise } } }),
+    owner("second", { definitionReconciliation: { async run() { throw failures[1] } } }),
   ]).catch((cause: unknown) => { error = cause }).finally(() => { settled = true })
   await started.promise
   await Promise.resolve()
   expect(settled).toBe(false)
   release.resolve()
   await completed
-  expect(error).toBeInstanceOf(AggregateError)
-  if (error instanceof AggregateError) expect(error.errors).toEqual([failure])
-  const calls: string[] = []
-  const reconcile = await prepareDefinitionReconciliation({ directories, capabilities: NO_CAPABILITY_ACCESS }, [
-    owner("first", { definitionReconciliation: { async prepare() { return () => { calls.push("first"); throw new Error("first callback") } } } }),
-    owner("second", { definitionReconciliation: { async prepare() { return () => { calls.push("second"); throw new Error("second callback") } } } }),
-  ])
-  await expect(reconcile()).rejects.toThrow(AggregateError)
-  await expect(reconcile(reader)).rejects.toThrow(AggregateError)
-  expect(calls).toEqual(["first", "second", "first", "second"])
+  expect(error).toMatchObject({ errors: failures, message: "Module definition reconciliation failed: first failed; second failed" })
 })
 
 test("migration order collisions are refused before any migration runs", () => {

@@ -76,17 +76,17 @@ function openProject(directories: ProjectDirectories): ProjectDefinitionRegistry
  *  configuration, then open the project it will write.
  *
  *  Undefined means refused: the reason is printed and nothing on disk changed.
- *  The obsolete Learning opt-out migrates first, so this command decides from
- *  the canonical selection whether or not the TUI has ever run. */
+ *  An invalid module selection refuses too, because the default modules that
+ *  stand in for it are not what the person chose. */
 async function admitSkillMutation(directories: ProjectDirectories, operation: string, config?: RuntimeConfigOwner): Promise<ProjectDefinitionRegistry | undefined> {
   const started = await startModulePolicy({ userDataRoot: directories.userDataRoot }, config)
   try {
-    if (started.migrationError) {
-      console.error(`Cannot update global configuration: ${started.migrationError}`)
+    const { error } = started.policy.state()
+    if (error !== undefined) {
+      console.error(error)
       process.exitCode = 1
       return undefined
     }
-    if (started.notice) console.error(started.notice)
     const admission = await started.policy.admit({ operation, required: moduleRequirementsForContribution("tools", "skill_manage") })
     if (!admission.ok) {
       console.error(admission.reason)

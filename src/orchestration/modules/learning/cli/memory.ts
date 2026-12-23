@@ -12,6 +12,7 @@ import { asAsyncEventReadSurface } from "../../../../infra/substrate/store/event
 import { withEventStore } from "../../../../infra/substrate/store/with-event-store.js"
 import { prepareWorkspaceState } from "../../../workspace-state/workspace-state.js"
 import { memoryHistoryRows, memoryJournal, renderMemoryHistory } from "../curation/memory-journal.js"
+import { convertMarkdownMemory } from "../migrations/markdown-memory.js"
 import { renderMemoryCurationProposal } from "../curation/memory-curation.js"
 import { errorMessage } from "../../../../infra/diagnostics/error-message.js"
 import type { LearningScope } from "../../../../infra/definitions/learning/learning-scope.js"
@@ -59,6 +60,8 @@ export function runMemoryShow(args: readonly string[], directories: ProjectDirec
     process.exitCode = 1
     return
   }
+  // This verb opens no project, so it cannot rely on the conversion that an open runs.
+  convertMarkdownMemory(directories)
   const config = createMemoryStoreConfig(directories.projectRoot, directories.accountHome)
   const targets: readonly LearningScope[] = LEARNING_REACHES
   if (options.json) {

@@ -44,7 +44,7 @@ Equivalent provider spellings and stable route variants of one model appear and 
 
 ## PI-MODEL-047: Saved model choices survive identity changes
 
-A model pinned in Flywheel's configuration file, or chosen in an account's model preferences, under a spelling that an earlier release used keeps working. Flywheel rewrites it to the current identity once the catalog names that model.
+A model pinned in Flywheel's configuration file, or chosen in an account's model preferences, keeps working when its version is spelled another way or carries a snapshot date. When a release gives a model a new identity, Flywheel rewrites the saved choice once the catalog names that model.
 
 ## PI-MODEL-048: Model lists show only routes that can do coding work
 
@@ -326,7 +326,7 @@ Each request from a workflow agent resolves its model and effort from its sessio
 
 ## PI-MODEL-041: Briefs have no model defaults
 
-The default model picker does not list briefs. A defaults save to a brief is refused with guidance to set the Workflow Agent default or the agent's own session setting. Profile settings saved earlier for a brief stay saved but never apply, and Flywheel warns about them. The Workflow Agent picker saves to the profile and has no Inherit row.
+The default model picker does not list briefs. A defaults save to a brief is refused with guidance to set the Workflow Agent default or the agent's own session setting. A profile setting for a brief never applies. Flywheel warns about it, and removes it the next time that it lists the model defaults. The Workflow Agent picker saves to the profile and has no Inherit row.
 
 ## PI-MODEL-042: A model change in a workflow reaches only the sessions that inherit it
 

@@ -1,9 +1,8 @@
 // The module registry: every shipped module that claims no credential
-// provider id. Loading it publishes the shipped catalog and the module-id
-// vocabulary of selection decoding into the catalog (module-catalog.ts), which
-// the kernel reads. Only a process entry loads it (src/cli/composition/module-registries.ts),
+// provider id. Loading it publishes the shipped catalog into the catalog
+// (module-catalog.ts), which the kernel reads. Only a process entry loads it (src/cli/composition/module-registries.ts),
 // so no kernel file depends on a module home.
-import { publishModuleSelectionVocabulary, publishShippedOtherModules, type FirstPartyModule, type ModuleId } from "./module-contract/module-catalog.js"
+import { publishShippedOtherModules, type FirstPartyModule } from "./module-contract/module-catalog.js"
 import { askUserModule } from "./modules/ask-user.js"
 import { backgroundCommandsModule } from "./modules/background-commands.js"
 import { bashModule } from "./modules/bash/module.js"
@@ -39,30 +38,3 @@ import { workflowsModule } from "./modules/workflows.js"
  *  release bundle never contains it. */
 export const SHIPPED_OTHER_MODULES = [askUserModule, backgroundCommandsModule, bashModule, bugReportsModule, codeModeModule, computerUseModule, definitionOverridesModule, discoveryModule, experimentsModule, fileToolsModule, imageGenerationModule, learningModule, mcpModule, papercutsModule, persistentModule, projectNotificationsModule, recallModule, reclaimStorageModule, remoteModule, sideQuestionModule, skillsModule, spotlightModule, subagentsModule, subscriptionUsageModule, webModule, webChatgptModule, workflowsModule] as const satisfies readonly FirstPartyModule[]
 publishShippedOtherModules(SHIPPED_OTHER_MODULES)
-
-// Retired module-id spellings mapped to their canonical ids; a selection
-// stored under an old spelling keeps selecting the same capability.
-// `benchmark` became one contribution of the development module.
-export const RETIRED_MODULE_ID_SPELLINGS: ReadonlyMap<string, ModuleId> = new Map([["background_commands", "background-commands"], ["benchmark", "development"]])
-
-publishModuleSelectionVocabulary({
-  workflowsModuleId: workflowsModule.id,
-  retiredSpellings: RETIRED_MODULE_ID_SPELLINGS,
-  // The features vocabulary predates the kebab module ids.
-  legacyFeatureTokens: new Map([["workflows", "workflows"], ["skills", "skills"], ["subagents", "subagents"], ["learning", "learning"], ["background-commands", "background_commands"]]),
-  retiredExpansions: new Map([
-    ["core-tools", ["bash", "discovery", "file-tools"]],
-    ["runtime-tools", ["ask-user", "recall"]],
-  ]),
-  // IDs shipped after the retired `modules` snapshot format. A retired snapshot
-  // cannot state a decision about them, so migration and reads treat them as
-  // enabled. A default-off module keeps its default and is not listed.
-  enabledSinceModulesSnapshot: [
-    "computer-use", "definition-overrides", "experiments", "image-generation", "mcp", "papercuts", "persistent-mode", "project-notifications", "side-question", "reclaim-storage", "spotlight",
-    "provider-anthropic-api", "provider-chatgpt", "provider-claude-agent-sdk", "provider-deepseek", "provider-github-copilot", "provider-google-api",
-    "provider-google-vertex", "provider-omp-pass", "provider-openai-api", "provider-opencode-go", "provider-openrouter", "provider-supergrok",
-  ],
-  // Each is now on by default (`provider-claude-agent-sdk`) or replaced by one
-  // that is (`provider-claude-subscription`). Remove after 2027-04-08.
-  retiredOptInModuleIds: new Set(["provider-claude-agent-sdk", "provider-claude-subscription"]),
-})

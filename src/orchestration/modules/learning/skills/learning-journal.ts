@@ -83,8 +83,8 @@ export interface AuditWriter {
 export interface OpenPendingAuditInput {
   /** The learning store the artifact and this outbox live beside. */
   readonly storeDir: string;
-  /** The workspace that owes the append: its project learning store directory,
-   *  which names the one event store the fact belongs in. */
+  /** The workspace that owes the append: its project root, which names the one
+   *  event store the fact belongs in. */
   readonly workspace: string;
   readonly fact: AuditFact;
   readonly intended: IntendedState;
@@ -179,16 +179,7 @@ export async function reconcilePendingAudits(input: ReconcileAuditsInput): Promi
     // given. A drive-relative root makes those two spellings differ on Windows,
     // and a mismatch here erases the caller's own unpublished evidence.
     if (input.active !== undefined && resolve(entry.pending.path) === resolve(input.active.path)) continue;
-    if (entry.record.workspace !== workspace) {
-      // Remove after 2027-03-24: the operation producer formerly used the
-      // project skill-store path as its workspace key, for both manifest versions.
-      const intended = entry.record.intended;
-      if (entry.pending.fact.type !== "skill.operation.transitioned" || intended.kind !== "operation") continue;
-      const legacy = canonicalMutationPath(join(workspace, ".flywheel", "skills"));
-      if (entry.record.workspace !== legacy) continue;
-      const operation = readOperationManifest(input.storeDir, intended.operationId);
-      if (operation.kind !== "ok" || canonicalMutationPath(operation.manifest.projectStoreDir) !== legacy) continue;
-    }
+    if (entry.record.workspace !== workspace) continue;
     // The artifact an entry names must be one this store owns, or reading it
     // would measure a file outside the store to decide the entry's fate. Such an
     // entry is not this outbox's evidence: it is preserved, never read from.
@@ -247,8 +238,8 @@ function settlementOf(storeDir: string, intended: IntendedState): Settlement {
  *  durable write may still be this one. */
 function operationSettlement(globalRoot: string, intended: Extract<IntendedState, { kind: "operation" }>): Settlement {
   const read = readOperationManifest(globalRoot, intended.operationId);
-  // No usable manifest is no operation: it was quarantined or forgotten, and
-  // nothing it did can be attributed to a confirmation any more.
+  // No usable manifest is no operation: it was quarantined, and nothing it did
+  // can be attributed to a call any more.
   if (read.kind !== "ok") return "never_landed";
   if (read.manifest.transition >= intended.transition) return "landed";
   return isTerminalState(read.manifest.state) ? "never_landed" : "in_flight";
@@ -310,21 +301,19 @@ function storedAuditIdentities(reader: AsyncEventReadSurface) {
     factTypes: AUDIT_TYPES,
     initialState: () => new Set<string>(),
     reduce(identities, event) {
-      const identity = auditIdentity(parseProjectionFact(event, parseSessionFact<AuditFact>));
-      if (identity !== undefined) identities.add(identity);
-      return identities;
+      return identities.add(auditIdentity(parseProjectionFact(event, parseSessionFact<AuditFact>)));
     },
   }));
 }
 
-/** The writer-prepared identity of one append, or undefined when the fact
- *  carries none. The identity is what makes a replay probe exact: it names one
- *  append and never the bytes it describes, so a later mutation with identical
- *  content never matches, and one operation's states are distinct appends. */
-function auditIdentity(fact: AuditFact): string | undefined {
+/** The writer-prepared identity of one append. The identity is what makes a
+ *  replay probe exact: it names one append and never the bytes it describes, so
+ *  a later mutation with identical content never matches, and one operation's
+ *  states are distinct appends. */
+function auditIdentity(fact: AuditFact): string {
   if (fact.type === "skill.operation.transitioned") return `${fact.payload.operationId}:${fact.payload.state}`;
-  if (fact.type === "skill.written") return fact.payload.identity.kind === "recorded" ? fact.payload.identity.writeId : undefined;
-  return fact.payload.identity.kind === "recorded" ? fact.payload.identity.mutationId : undefined;
+  if (fact.type === "skill.written") return fact.payload.identity.writeId;
+  return fact.payload.identity.mutationId;
 }
 
 /** The ordering key of one entry: the wall clock, a per-process sequence that
@@ -429,9 +418,7 @@ function decodeRecord(text: string): Pick<JournalEntry, "record" | "identity"> {
   const intended = decodeIntended(parsed.intended);
   const fact = parseSessionFact<AuditFact>(parsed.fact);
   if (!AUDIT_TYPES.includes(fact.type)) throw new Error(`${fact.type} is not a learning audit fact`);
-  const identity = auditIdentity(fact);
-  if (identity === undefined) throw new Error(`${fact.type} carries no mutation identity`);
-  return { record: { version: 1, workspace: parsed.workspace, intended, fact }, identity };
+  return { record: { version: 1, workspace: parsed.workspace, intended, fact }, identity: auditIdentity(fact) };
 }
 
 function decodeIntended(value: unknown): IntendedState {

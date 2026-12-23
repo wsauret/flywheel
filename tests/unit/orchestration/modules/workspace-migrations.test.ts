@@ -17,7 +17,6 @@ test("installed owner migrations retain the historical semantic order across cat
     [40, "handoff filenames"],
     [80, "remove obsolete workflow prune evidence"],
     [100, "memory facts v4"],
-    [110, "skill reach"],
   ])
 })
 
@@ -32,5 +31,5 @@ test("a live peer excludes only the migration that requires exclusive ownership"
   const shared = installedWorkspaceMigrations("stored-facts", true, catalog)
   expect(exclusive.filter((migration) => !shared.includes(migration)).map(({ label }) => label))
     .toEqual(["remove obsolete workflow prune evidence"])
-  expect(shared.map(({ order }) => order)).toEqual([10, 15, 16, 17, 18, 19, 20, 40, 100, 110])
+  expect(shared.map(({ order }) => order)).toEqual([10, 15, 16, 17, 18, 19, 20, 40, 100])
 })
