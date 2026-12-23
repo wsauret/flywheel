@@ -3,10 +3,11 @@ import { Log } from "../../infra/diagnostics/log.js"
 import { chatInputText, normalizeChatInput, type ChatInput, type ChatInputLike } from "../../infra/substrate/events/chat-input.js"
 import { interruptedLabel, RESUMED_LABEL } from "../../infra/substrate/output/run-labels.js"
 import type { ConversationMessage } from "../../infra/providers/llm/conversation/conversation-message.js"
-import { isRuntimeInterruption, type ControlInterruption, type ExitCutInterrupt, type RuntimeInterruption, type TurnInterruption } from "../session/conversation/turn-end-record.js"
+import { isRuntimeInterruption, type ControlInterruption, type ExitCutInterrupt, type RuntimeInterruption } from "../session/conversation/turn-end-record.js"
 import type { ConversationTreeWriterController } from "./tree-writer.js"
 import type { ChatCallbacks, ChatSessionState } from "./types.js"
 import type { ChatPorts } from "./host-ports.js"
+import type { ChatInterruption } from "./runner-wait-state.js"
 import type { OutputSession } from "../session-store/output-session.js"
 import type { ChatSendResult } from "./runner-types.js"
 import { showMessageRow } from "./lifecycle/message-row.js"
@@ -76,7 +77,7 @@ interface ChatControlsInput {
    *  person's interrupt of a turn the exit cut already ended. The session
    *  tracks shutdown settlement and reports failures; the request awaits
    *  the write itself. */
-  recordInterruption: (by: TurnInterruption) => Promise<ConversationMessage> | void
+  recordInterruption: (by: ChatInterruption) => Promise<ConversationMessage> | void
   /** A person's new message is about to supersede whatever turn ended last.
    *  When that turn was interrupted, its standing typed-decision approvals
    *  are voided: a confirmation granted for work the person then left must

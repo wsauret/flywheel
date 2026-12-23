@@ -84,7 +84,7 @@ Interrupt, resume, and stop of a child are not concurrency-safe. They run only a
 
 ## ARCH-SESSIONS-018: Interrupt is the one cut inside a session, and its actor is a parameter
 
-Interrupt is the one cut inside every agent-shaped session: a chat turn, a subagent run, and a workflow agent. It is the ordinary per-session interrupt with its actor, the person, a parent agent, or the runtime, as a parameter that its turn-end record keeps (ARCH-SESSIONS-035). Interrupt never ends background work, which keeps its own Stop or Cancel through the parent's call, and interrupt and continuation of one session take turns in one lane where the person's latest decision wins.
+Interrupt is the one cut inside every agent-shaped session: a chat turn, a subagent run, and a workflow agent. It is the ordinary per-session interrupt with its actor, the person, a parent agent, or the runtime, as a parameter that its turn-end record keeps (ARCH-SESSIONS-035). A chat's Interrupt never ends background work, which keeps its own Stop or Cancel through the parent's call. A child's Interrupt by a person or its parent agent ends its commands and pauses its subagents, which Resume continues. Interrupt and continuation of one session take turns in one lane where the person's latest decision wins.
 Not: A person-facing pause beside Interrupt, or a separate interrupt-actor field beside the turn-end record.
 
 ## ARCH-SESSIONS-019: One predicate decides whether a parent may continue its child

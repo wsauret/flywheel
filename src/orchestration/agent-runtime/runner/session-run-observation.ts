@@ -66,8 +66,8 @@ export async function observeSessionRun<Options extends ObservedLoopOptions>(loo
         },
         onTurnResumed: () => {
           waits.resumed();
-          lifecycle?.onTurnResumed?.();
           lastText = undefined;
+          return lifecycle?.onTurnResumed?.();
         },
       },
     },

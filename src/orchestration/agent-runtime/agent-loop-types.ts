@@ -160,8 +160,9 @@ interface AgentLoopLifecycle {
   /** Symmetric with onTurnParked: fires immediately after the input wait
    *  returns non-null input that the loop will consume. Bridge layers
    *  translate this into `agent.turn.resumed` on the event bus, which drives
-   *  the idle → streaming transition on the entry. */
-  onTurnResumed?: () => void;
+   *  the idle → streaming transition on the entry. The loop consumes the
+   *  input once a returned promise settles. */
+  onTurnResumed?: () => void | Promise<void>;
   /** Brackets an account login wait outside the provider stream lifetime. */
   onLoginWait?: (waiting: boolean) => void;
   /** Fires when the loop consumes a queued/resumed message as a new logical

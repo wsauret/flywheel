@@ -67,20 +67,25 @@ describe("createBackgroundWorkRegistry (background index records)", () => {
     expect(records[1]?.state === "settled" ? records[1].settledAtMs : 0).toBeGreaterThanOrEqual(before);
   });
 
-  it("records a person's Stop as stopped and an agent's as cancelled", async () => {
+  it("records a person's Stop as stopped, and an agent's or its interrupt's as cancelled", async () => {
     const { registry, records } = recordingRegistry();
     const byPerson = Promise.withResolvers<BackgroundWorkResult>();
     const byAgent = Promise.withResolvers<BackgroundWorkResult>();
+    const byPause = Promise.withResolvers<BackgroundWorkResult>();
     registry.track({ done: byPerson.promise, meta: { id: "p", type: "background_command", description: "server", toolUseId: "toolu_p" }, kill: { run: () => {} } });
     registry.track({ done: byAgent.promise, meta: { id: "a", type: "benchmark", description: "bench", toolUseId: "toolu_a" }, kill: { run: () => {} } });
 
     registry.terminate("toolu_p");
     registry.terminateProcess("a", "agent");
+    registry.track({ done: byPause.promise, meta: { id: "i", type: "background_command", description: "tests", toolUseId: "toolu_i" }, kill: { run: () => {} } });
+    registry.pause();
     byPerson.resolve({ status: "failed", content: "terminated", exit: { code: 143 } });
     byAgent.resolve({ status: "failed", content: "terminated" });
-    await Promise.all([byPerson.promise, byAgent.promise]);
+    // A command that ends cleanly on the signal was stopped all the same.
+    byPause.resolve({ status: "completed", content: "terminated", exit: { code: 0 } });
+    await Promise.all([byPerson.promise, byAgent.promise, byPause.promise]);
 
-    expect(records.filter((record) => record.state === "settled").map((record) => [record.toolUseId, record.state === "settled" ? record.status : undefined])).toEqual([["toolu_p", "stopped"], ["toolu_a", "cancelled"]]);
+    expect(records.filter((record) => record.state === "settled").map((record) => [record.toolUseId, record.state === "settled" ? record.status : undefined])).toEqual([["toolu_p", "stopped"], ["toolu_a", "cancelled"], ["toolu_i", "cancelled"]]);
   });
 
   it("records a command that a person stops by a signal as stopped, with no exit code, and names the signal to the model", async () => {

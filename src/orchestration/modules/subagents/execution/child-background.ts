@@ -17,7 +17,8 @@ import type { WorkflowInjectionQueue } from "../../../workflow-host/execution/in
  *  exactly like an agent of a workflow. The registry gates handoff until every
  *  grandchild result commits to the child's conversation. The
  *  dispatch closes this when the child settles, so no grandchild outlives the
- *  child that started it. Every child gets an owner, since every child can
+ *  child that started it, and the close of an interrupted child pauses its
+ *  work first, so that work says why it stopped. Every child gets an owner, since every child can
  *  wait on a reply, and with `handover` its owner hands the child's running
  *  commands to the next build when a planned replacement pauses the child, and
  *  the resumed child adopts them. */
@@ -31,6 +32,8 @@ export function createChildBackgroundExecution(input: {
   /** The child's running background commands, each time they change. */
   readonly onCommandsChanged: (commands: readonly ActiveBackgroundCommandDescriptor[]) => void;
   readonly handover?: CommandHandoverScope;
+  /** Whether an interrupt pauses the child's work (`RegistryOptions.isPaused`). */
+  readonly isPaused?: () => boolean;
   /** Initial delivery retry delay; tests shorten it to observe owner shutdown. */
   readonly notificationRetryMs?: number;
 }) {
@@ -47,6 +50,7 @@ export function createChildBackgroundExecution(input: {
       return input.awaitDurableFacts();
     },
     onCommandRecorded: (record) => { emitBackgroundCommandRecorded(input.onChildEvent, record); },
+    isPaused: input.isPaused,
   }), input.handover && {
     ...input.handover,
     holder: "conversation",
@@ -57,6 +61,7 @@ export function createChildBackgroundExecution(input: {
     owner,
     adoptHandedOver: () => owner.adoptHandedOver(),
     async close() {
+      if (input.isPaused?.()) owner.tasks.pause();
       const endOwner = trackLoopSpan("subagent-teardown", "background-owner.close");
       try {
         await probeLoopUnit("subagent-teardown", "background-owner.close", () => owner.close());

@@ -185,7 +185,7 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
       tally.parks += 1;
       return lifecycle?.onTurnParked?.({ ...context, idleCache: compactionState.parkedCache() });
     },
-    onTurnResumed: () => { lifecycle?.onTurnResumed?.(); },
+    onTurnResumed: () => lifecycle?.onTurnResumed?.(),
     currentTurn: options.currentTurn,
   });
 

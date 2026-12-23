@@ -250,7 +250,7 @@ export interface TurnEndEntry {
  *  schema change every reader of the conversation pays for, and the
  *  interruption sweep already recognized its records by prefix. */
 export type TurnEnd =
-  | { readonly reason: "paused"; readonly pausedBy: PausedBy; readonly planned?: true; readonly closed?: true }
+  | { readonly reason: "paused"; readonly pausedBy: PausedBy; readonly planned?: true; readonly closed?: true; readonly withParent?: true }
   | { readonly reason: "crash"; readonly recovery?: true }
   | { readonly reason: "discarded" | "settled" }
 
@@ -260,19 +260,23 @@ export type TurnEnd =
  *  `close` is the runtime's cut when a person closes the chat: it is saved
  *  as the runtime's interrupt, marked closed, and waits for the person even
  *  when the turn waited on background work, because the close ended that
- *  work (PI-INTERACTION-119). */
-export type TurnInterruption = PausedBy | "exit" | "close"
+ *  work (PI-INTERACTION-119). `with-parent` is the pause of a subagent whose
+ *  own parent a person or a parent agent interrupted (ARCH-SESSIONS-018): it
+ *  is saved as the runtime's interrupt, marked, and the parent's Resume
+ *  continues exactly the subagents that hold the mark (PI-AGENT-177). */
+export type TurnInterruption = PausedBy | "exit" | "close" | "with-parent"
 
 /** How the runtime ends a running turn: `exit` for the stop of a served
  *  runtime, whose next start continues the turn, so no surface shows it;
  *  `runtime` for work that no start continues, such as a one-shot run's,
  *  which every surface shows with its Resume; or `close` for Close chat's
  *  stop, shown the same way. */
-export type RuntimeInterruption = Exclude<TurnInterruption, "person" | "agent">
+export type RuntimeInterruption = Exclude<TurnInterruption, "person" | "agent" | "with-parent">
 
 /** Who can end a workflow's run. Close chat ends only its chat's own work,
- *  and workflows keep running (PI-INTERACTION-119). */
-export type WorkflowInterruption = Exclude<TurnInterruption, "close">
+ *  and workflows keep running (PI-INTERACTION-119). Only a chat launches a
+ *  workflow, and a chat's interrupt pauses no work. */
+export type WorkflowInterruption = Exclude<TurnInterruption, "close" | "with-parent">
 
 /** Who can make the one Interrupt of a control: a person, or a child's
  *  parent agent. Both decide alike in every rule but one: the parent may
@@ -281,7 +285,8 @@ export type ControlInterruption = Exclude<PausedBy, "runtime">
 
 /** Whether the runtime made this cut. Every rule that depends on who cut a
  *  turn asks this, never whether a person did, so an agent's interrupt
- *  decides as a person's does. */
+ *  decides as a person's does, and so does the pause of a subagent with its
+ *  parent, which carries out such an interrupt. */
 export function isRuntimeInterruption(by: TurnInterruption): by is RuntimeInterruption {
   return by === "runtime" || by === "exit" || by === "close"
 }
@@ -301,6 +306,7 @@ export type ExitCutInterrupt = "recorded" | "running" | "ended"
 export function interruptedTurnEnd(by: TurnInterruption): Extract<TurnEnd, { reason: "paused" }> {
   return by === "exit" ? { reason: "paused", pausedBy: "runtime", planned: true }
     : by === "close" ? { reason: "paused", pausedBy: "runtime", closed: true }
+    : by === "with-parent" ? { reason: "paused", pausedBy: "runtime", withParent: true }
     : { reason: "paused", pausedBy: by }
 }
 
@@ -308,6 +314,13 @@ export function interruptedTurnEnd(by: TurnInterruption): Extract<TurnEnd, { rea
  *  continues the turn. */
 function isPlannedCut(end: TurnEnd | undefined): boolean {
   return end?.reason === "paused" && end.planned === true
+}
+
+/** Whether the cut also ended the background work that the turn waited on, so
+ *  that no completion can wake the turn: Close chat's, or the pause of a
+ *  subagent with its parent. */
+function endedItsWork(end: Extract<TurnEnd, { reason: "paused" }>): boolean {
+  return end.closed === true || end.withParent === true
 }
 
 /** Whether an exit of the runtime cut the turn and the next start continues
@@ -333,7 +346,7 @@ export const TURN_END_ID_PREFIX = "itb-"
 const LEGACY_USER_INTERRUPT_CONTENT = "Interrupted by user."
 
 export function turnEndEntryId(end: TurnEnd, key: string): string {
-  // A planned or closed cut keeps the `paused-runtime-` prefix, so a release
+  // A marked runtime cut keeps the `paused-runtime-` prefix, so a release
   // that predates its marker still reads it as the runtime's interrupt. An
   // agent's interrupt keeps the `paused-person-` prefix, so a release that
   // predates the agent actor reads it as the person's interrupt, which
@@ -341,7 +354,7 @@ export function turnEndEntryId(end: TurnEnd, key: string): string {
   const reason = end.reason === "crash" && end.recovery ? "crash-recovery"
     : end.reason !== "paused" ? end.reason
     : end.pausedBy === "agent" ? AGENT_INTERRUPT_REASON
-    : `paused-${end.pausedBy}${end.planned ? "-planned" : end.closed ? "-closed" : ""}`
+    : `paused-${end.pausedBy}${end.planned ? "-planned" : end.closed ? "-closed" : end.withParent ? "-with-parent" : ""}`
   return `${TURN_END_ID_PREFIX}${reason}-${key}`
 }
 
@@ -374,11 +387,12 @@ const AGENT_INTERRUPT_REASON = "paused-person-agent"
  *  never asks the model to continue; a Resume records its own continuation,
  *  and a new message starts a fresh turn. */
 export function interruptedTurnMessage(by: TurnInterruption, cutToolCall: boolean): string {
-  const who = by === "person" ? "The user interrupted this turn before it finished."
-    : by === "agent" ? "Your parent session interrupted this turn before it finished."
-    : by === "close" ? "The runtime interrupted this turn before it finished, because the user closed the chat."
-    : "The runtime interrupted this turn before it finished, at a planned stop."
-  return cutToolCall ? `${who} A tool call that was running was cut and may have partially executed.` : who
+  const who = by === "person" ? "The user" : by === "agent" ? "Your parent session" : "The runtime"
+  const why = by === "person" || by === "agent" ? ""
+    : by === "close" ? ", because the user closed the chat"
+    : by === "with-parent" ? ", because your parent session was interrupted" : ", at a planned stop"
+  const record = `${who} interrupted this turn before it finished${why}.`
+  return cutToolCall ? `${record} A tool call that was running was cut and may have partially executed.` : record
 }
 
 /** Whether the interrupt that ends `tail` cut a running tool call: the tool
@@ -389,9 +403,8 @@ export function interruptedTurnMessage(by: TurnInterruption, cutToolCall: boolea
  *  because a cut stream commits no assistant message and a finished step's
  *  results are no cut. */
 export function cutRunningToolCall(tail: readonly TurnEndEntry[]): boolean {
-  for (let index = tail.length - 1; index >= 0; index -= 1) {
-    const entry = tail[index]
-    const cut = entry && cutOfEntry(entry)
+  for (const entry of newestFirst(tail)) {
+    const cut = cutOfEntry(entry)
     if (cut !== undefined) return cut
   }
   return false
@@ -484,6 +497,9 @@ export function turnEndOfEntry(entry: TurnEndEntry): TurnEnd | undefined {
   // Added 2026-11-02; a record written before it has no marker and keeps
   // its meaning, so no conversion exists.
   if (tagged.startsWith("paused-runtime-closed-")) return { reason: "paused", pausedBy: "runtime", closed: true }
+  // Added 2026-12-22, with no conversion for the same reason: an older record
+  // names no subagent that its parent's Resume continues.
+  if (tagged.startsWith("paused-runtime-with-parent-")) return { reason: "paused", pausedBy: "runtime", withParent: true }
   if (tagged.startsWith("paused-runtime-")) return { reason: "paused", pausedBy: "runtime" }
   // Earlier releases read both as a crash. An unmarked crash never gains
   // authority from a row left behind by a different cut.
@@ -778,7 +794,7 @@ function openWaitBefore<Entry extends TurnEndEntry>(tail: readonly Entry[], end:
     const entry = tail[index]
     if (!entry || entry.kind === "compaction" || isSkippedByWalk(entry)) continue
     const turnEnd = turnEndOfEntry(entry)
-    if (turnEnd?.reason === "crash" || (turnEnd?.reason === "paused" && turnEnd.pausedBy === "runtime" && turnEnd.closed !== true)) {
+    if (turnEnd?.reason === "crash" || (turnEnd?.reason === "paused" && turnEnd.pausedBy === "runtime" && !endedItsWork(turnEnd))) {
       parkOnly ||= !isAutomaticCut(turnEnd)
       continue
     }
@@ -852,7 +868,7 @@ function chatTurnEndDecision<Entry extends TurnEndEntry>(tail: readonly Entry[],
     }
     if (end) {
       if (produced && !isResumableTurnEnd(end)) return unanswered
-      const found = end.reason === "crash" || (end.reason === "paused" && end.pausedBy === "runtime" && end.closed !== true)
+      const found = end.reason === "crash" || (end.reason === "paused" && end.pausedBy === "runtime" && !endedItsWork(end))
         ? backgroundWaitOf(tail, holdsWait) : undefined
       const wait = found === "older" ? undefined : found
       const turnEnd = { end, recorded: true, ...(wait ? { backgroundWait: true as const } : {}), ...(continuedSinceTurnEnd(tail) ? { resumed: true as const } : {}) }
@@ -948,7 +964,7 @@ export function lastExchangeOf<E extends TurnEndEntry>(entries: Iterable<E>): E[
   return walked.toReversed()
 }
 
-/** The entries of `branch`, newest first, for `lastExchangeOf`.
+/** The entries of `branch`, newest first.
  *  @yields {E} The next older entry of the branch. */
 export function* newestFirst<E>(branch: readonly E[]): Generator<E> {
   for (let index = branch.length - 1; index >= 0; index -= 1) {
@@ -966,9 +982,8 @@ export function* newestFirst<E>(branch: readonly E[]): Generator<E> {
  *  for any other tail. */
 export function questionExchangeOf(tail: readonly TurnEndEntry[]): "waiting" | "settled" | undefined {
   const results = new Set<string>()
-  for (let index = tail.length - 1; index >= 0; index -= 1) {
-    const entry = tail[index]
-    if (!entry || isSkippedByWalk(entry)) continue
+  for (const entry of newestFirst(tail)) {
+    if (isSkippedByWalk(entry)) continue
     const message = entry.message
     if (entry.kind !== "message" || !message) return undefined
     if (message.kind === "toolResult" && message.toolUseId !== undefined) {
@@ -988,9 +1003,8 @@ export function questionExchangeOf(tail: readonly TurnEndEntry[]): "waiting" | "
  *  nothing but notices and settled records after it: no request has run
  *  since the turn it records ended. */
 export function endsAtTurnEnd(tail: readonly TurnEndEntry[]): boolean {
-  for (let index = tail.length - 1; index >= 0; index -= 1) {
-    const entry = tail[index]
-    if (!entry || isSkippedByWalk(entry)) continue
+  for (const entry of newestFirst(tail)) {
+    if (isSkippedByWalk(entry)) continue
     return turnEndOfEntry(entry) !== undefined
   }
   return false
@@ -1061,8 +1075,9 @@ export function carriedTurnEndRecord(branch: readonly TurnEndEntry[]): CarriedTu
  *  (PI-INTERACTION-102). A turn that the runtime or an unexpected exit cut
  *  while it waited on background work (`backgroundWait`) does not wait for
  *  the person: it still waits on that work, so a completion wakes it, as it
- *  wakes a turn that no restart cut. Close chat's cut is not such a cut: the
- *  close ended that work, so the turn waits for the person. The unrecorded
+ *  wakes a turn that no restart cut. Close chat's cut and the pause with an
+ *  interrupted parent are not such cuts: they ended that work, so the turn
+ *  waits for its Resume. The unrecorded
  *  crash shape does not wait: an idle tail that a notification follows
  *  reads the same way. A recorded Resume does not end the wait before the
  *  resumed turn replies: a chat request that fails first records no turn
@@ -1131,9 +1146,3 @@ export const CONTINUATION_MESSAGES = {
     + "For a large handoff, build the result in your scratchpad in sections if file edits are available. Submit a path only when the brief allows it. If only handoff can run, make the call shorter. Keep all required fields. "
     + "For parallel work, send one small batch now. Resume normal batching after this response.",
 } as const
-
-/** The continuation of a failed workflow agent that a person or its parent
- *  resumed, with `failure`, the reason its attempt recorded. */
-export function reopenedContinuation(failure: string): string {
-  return `Your previous attempt at this work failed, and a person or your parent resumed you. The recorded failure: ${failure}\n\nContinue from where you stopped. Do not repeat work that finished. Finish with your handoff.`
-}

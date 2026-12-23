@@ -118,7 +118,7 @@ export function createWorkflowLaunchLifecycle(deps: WorkflowLaunchLifecycleDeps)
       const completion = Promise.withResolvers<BackgroundWorkResult>()
       // Only a person or the parent agent cancels a child. A runtime stop
       // interrupts it, and a later Resume continues it (PI-INTERACTION-115).
-      const terminate = (source: BackgroundKillSource) => source === "runtime" ? workflowHosts.remove(id, "runtime") : stopLaunch(id, source === "agent" ? "agent" : "person")
+      const terminate = (source: BackgroundKillSource) => source === "agent" || source === "user" ? stopLaunch(id, source === "agent" ? "agent" : "person") : workflowHosts.remove(id, "runtime")
       tracked = { done: completion.promise, terminate, interruption: interruption(id) }
       origins.set(id, { workflowName, resolve: completion.resolve, tracking: tracked, release: Promise.withResolvers<UnprovenEnd>(), retired: false })
     }

@@ -170,6 +170,34 @@ test.each(["attempt", "whole run"] as const)("a workflow interrupt of %s settles
   expect(await readOwedWork(reader, workflowId)).toBeUndefined()
 })
 
+test("an interrupt of a waiting agent pauses its commands and its waiting subagents with it, at every depth, and a chat's touches neither", async () => {
+  const project = fixture()
+  const { root, manager, reader, writer } = project
+  await manager.createChat({ id: "chat", conversationId: "chat-conversation", name: "Chat", initialState: "active" })
+  for (const [id, parent] of [["agent", "chat"], ["child", "agent"], ["grandchild", "child"], ["held-child", "agent"]] as const) await publishTestSubagent(manager, root, id, parent)
+  for (const id of ["chat", "agent", "child", "grandchild", "held-child"]) {
+    await withConversation(project, id, async (tree) => { await prompt(tree); await cut(tree, "exit") })
+  }
+  const paused: string[] = []
+  const interrupt = (id: string, by: "person" | "agent") => interruptOwedWork({ id, reader, writer, manager, by, pauseCommands: (sessionId) => { paused.push(sessionId) } })
+  const end = async (id: string) => (await readChatTurnEnd(reader, `${id}-conversation`))?.end
+
+  expect(await interrupt("held-child", "person")).toBe(true)
+  paused.length = 0
+  expect(await interrupt("chat", "person")).toBe(true)
+  expect(paused).toEqual([])
+  expect(await readOwedWork(reader, "agent")).toBeDefined()
+
+  expect(await interrupt("agent", "agent")).toBe(true)
+  expect(paused.toSorted()).toEqual(["agent", "child", "grandchild"])
+  expect(await end("agent")).toEqual({ reason: "paused", pausedBy: "agent" })
+  for (const id of ["child", "grandchild"]) {
+    expect(await end(id)).toEqual({ reason: "paused", pausedBy: "runtime", withParent: true })
+    expect(await awaitsContinuation(reader, id)).toBe(false)
+  }
+  expect(await end("held-child")).toEqual({ reason: "paused", pausedBy: "person" })
+})
+
 test("a failed capacity wait retirement does not commit the person's interrupt", async () => {
   const project = fixture()
   const { root, manager, reader, writer } = project
