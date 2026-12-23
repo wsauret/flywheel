@@ -1,7 +1,7 @@
 import { NO_MODULE_SERVICES } from "../../../../src/infra/definitions/modules/module-service.js"
 import { readFileSync, rmSync } from "node:fs"
 import { EventReaderService, EventStoreWriterService } from "../../../../src/infra/substrate/store/event-store-effect.js"
-import { bindRetainedOperationHost, composeRetainedOperationHosts } from "../../../../src/infra/definitions/modules/retained-operation-hosts.js"
+import { bindModuleHost, composeModuleHosts } from "../../../../src/infra/definitions/modules/retained-operation-hosts.js"
 import { createRuntimeSupervisor } from "../../../../src/orchestration/app-service/supervisor/runtime-supervisor.js"
 import { attachedRunnerDelivery } from "../../../../src/orchestration/app-service/supervisor/session-background-notifications.js"
 import type { RuntimeSupervisor } from "../../../../src/orchestration/app-service/supervisor/runtime-supervisor-types.js"
@@ -9,7 +9,7 @@ import { createConversationTreeWriterController, type ConversationTreeWriterCont
 import { createSessionViewLoader } from "../../../../src/orchestration/app-service/projections/session-view.js"
 import { tryOpenConversationTree } from "../../../../src/orchestration/session/conversation/tree/conversation-tree-handle.js"
 import type { SessionManager } from "../../../../src/orchestration/session/manager.js"
-import { bindRetainedOperations, bindSessionStops } from "../../../../src/orchestration/session/control/module-session-operations.js"
+import { bindSessionStops } from "../../../../src/orchestration/session/control/module-session-operations.js"
 import { createWorkflowController } from "../../../../src/orchestration/workflow-host/lifecycle/controller.js"
 import { workflowLaunchHost, type WorkflowLaunchHost } from "../../../../src/orchestration/workflow-host/lifecycle/launch-operation-contract.js"
 import { createSupervisorTestContext, mockRunner, mockWorkflowRunner, supervisorBaseDeps, supervisorConversationFixture, type SupervisorTestContext } from "../../../fixtures/runtime-supervisor-fixtures.js"
@@ -70,9 +70,9 @@ export async function cleanup(): Promise<void> {
   for (const dir of dirs) rmSync(dir, { recursive: true, force: true })
 }
 
-/** One executor composition over a real SQLite store: the supervisor whose
- *  chat actors accept launches, the workflow controller it binds as their
- *  host, and chat runners whose writers are real conversation tree writers.
+/** One executor composition over a real SQLite store: the supervisor, the
+ *  workflow controller it binds for child control, and chat runners with
+ *  real conversation tree writers.
  *  The runners never call a provider: a model turn would show as a call to
  *  `resume`, `resumeCommitted`, or `deliverCommitted`. */
 export function compose(ctx: SupervisorTestContext, options: {
@@ -118,11 +118,10 @@ export function compose(ctx: SupervisorTestContext, options: {
   // reaches the controller only when it is called, after both exist.
   const host: WorkflowLaunchHost = {
     restoreLaunchTracking: (childSessionId, tasks) => controller.restoreLaunchTracking(childSessionId, tasks),
-    commitLaunch: (operation, cell) => controller.commitLaunch(operation, cell), stopLaunch: (childSessionId, stoppedBy) => controller.stopLaunch(childSessionId, stoppedBy),
+    stopLaunch: (childSessionId, stoppedBy) => controller.stopLaunch(childSessionId, stoppedBy),
     launchCut: (childSessionId) => controller.launchCut(childSessionId), resumeLaunch: (childSessionId) => controller.resumeLaunch(childSessionId),
   }
-  const hosts = composeRetainedOperationHosts([bindRetainedOperationHost(workflowLaunchHost, host)])
-  const retainedOperations = bindRetainedOperations({ reader, writer, hosts })
+  const hosts = composeModuleHosts([bindModuleHost(workflowLaunchHost, host)])
   const supervisor = createRuntimeSupervisor({
     ...supervisorBaseDeps(ctx, ctx.sessionStore, {
       createRunner: async ({ sessionId }) => {
@@ -143,7 +142,6 @@ export function compose(ctx: SupervisorTestContext, options: {
           return stored.chat
         }
         return mockRunner(sessionId, {
-          acceptRetainedOperation: (held) => treeWriter.acceptRetainedOperation(held),
           resume: modelTurn,
           resumeCommitted: modelTurn,
           deliverCommitted: modelTurn,
@@ -160,7 +158,6 @@ export function compose(ctx: SupervisorTestContext, options: {
     }),
     workflowHosts: activeHosts,
     sessionViewLoader: createSessionViewLoader({ reader, projectionReader: reader }),
-    retainedOperations,
     sessionStops: bindSessionStops({ hosts, modules: NO_MODULE_SERVICES, reader, projectionReader: reader, writer, projectRoot: ctx.baseDir, read: (id) => { options.onStopRead?.(id); return (options.manager ?? ctx.manager).read(id) }, deliverNotification: attachedRunnerDelivery(ctx.sessionStore) }),
   })
   supervisors.push(supervisor)
@@ -192,7 +189,7 @@ export function compose(ctx: SupervisorTestContext, options: {
       ...(options.reconcilesThroughParentActor ? { reconcileChildSessionCompletions: async (parentSessionId: string) => { await options.beforeParentReconciliation?.(); return supervisor.reconcileChildSessionCompletions(parentSessionId) } } : {}),
     }),
   })
-  return { supervisor, controller, workflows, writers, reader, writer, retainedOperations, modelTurns: () => modelTurns }
+  return { supervisor, controller, workflows, writers, reader, writer, modelTurns: () => modelTurns }
 }
 
 export function context(baseDir?: string): SupervisorTestContext {
@@ -250,5 +247,3 @@ export const quietAgent: AgentFactory = () => ({
   send() {}, abort() {},
   done: Promise.resolve({ servedRequests: 0, durationMs: 0, terminal: { kind: "api_error", message: "no model request", recovery: { kind: "none" } } }),
 })
-
-

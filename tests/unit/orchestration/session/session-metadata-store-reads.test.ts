@@ -3,11 +3,12 @@ import { asAsyncEventReadSurface, asAsyncEventWriter } from "../../../../src/inf
 import { resolveEventStoreDbFile } from "../../../../src/infra/platform/files/paths.js"
 import { createSqliteEventStore } from "../../../../src/infra/substrate/store/sqlite-event-store.js"
 import { buildSessionMetadataAppend, createSessionMetadataStore, createSessionPlacements } from "../../../../src/orchestration/session/metadata/catalog/session-metadata-store.js"
-import { buildSessionCreatedFact, buildSessionOwnershipAdoptedFact } from "../../../../src/orchestration/session/metadata/session-metadata-facts.js"
+import { buildSessionCreatedFact } from "../../../../src/orchestration/session/metadata/session-metadata-facts.js"
 import { createSessionMetadataProjection, createSessionPlacementProjection, sessionMetadataStateOf } from "../../../../src/orchestration/session/metadata/session-metadata-projection.js"
 import { temporaryDirectories } from "../../../helpers/directories.js"
 import { entriesVisited } from "../../../helpers/entries-visited.js"
 import { countStateRequests, factsRead } from "../../../helpers/state-requests.js"
+import { sessionAdoption } from "./_session-manager-fixtures.js"
 import { minimalSession } from "./_session-persistence-fixtures.js"
 
 const temporary = temporaryDirectories()
@@ -63,7 +64,7 @@ describe("SessionMetadataStore targeted reads", () => {
         expect((await placements.placement(child))?.launchedFrom?.parentSessionId).toBe(first)
       }
       expect(take()).toEqual([])
-      placements.observe([store.append(buildSessionMetadataAppend(child, buildSessionOwnershipAdoptedFact(second, "second-conversation", "adopt", "2026-01-02T00:00:00.000Z")))])
+      placements.observe([store.append(buildSessionMetadataAppend(child, sessionAdoption(second, "second-conversation", "adopt", "2026-01-02T00:00:00.000Z")))])
       expect((await placements.placement(child))?.launchedFrom?.parentSessionId).toBe(second)
       expect(take().length).toBeGreaterThan(0)
     } finally {
@@ -89,7 +90,7 @@ describe("SessionMetadataStore targeted reads", () => {
         const placements = createSessionPlacements(reader)
         expect((await placements.placement(child))?.launchedFrom?.parentSessionId).toBe(first)
         return await entriesVisited(async () => {
-          placements.observe([store.append(buildSessionMetadataAppend(child, buildSessionOwnershipAdoptedFact(second, "second-conversation", "adopt", "2026-01-02T00:00:00.000Z")))])
+          placements.observe([store.append(buildSessionMetadataAppend(child, sessionAdoption(second, "second-conversation", "adopt", "2026-01-02T00:00:00.000Z")))])
           expect((await placements.placement(child))?.launchedFrom?.parentSessionId).toBe(second)
         }, { state: createSessionPlacementProjection(reader).getState() })
       } finally {
@@ -140,7 +141,7 @@ describe("SessionMetadataStore targeted reads", () => {
       const child = await metadata.create({ ...minimalSession({ label: "child" }), kind: "subagent", command: "subagent", launchedFrom: { parentSessionId: first, conversationId: "first-conversation", toolUseId: "dispatch" } })
       const placements = createSessionPlacements(reader)
       expect((await placements.placement(child))?.launchedFrom?.parentSessionId).toBe(first)
-      other.append(buildSessionMetadataAppend(child, buildSessionOwnershipAdoptedFact(second, "second-conversation", "adopt", "2026-01-02T00:00:00.000Z")))
+      other.append(buildSessionMetadataAppend(child, sessionAdoption(second, "second-conversation", "adopt", "2026-01-02T00:00:00.000Z")))
       placements.observe([store.append(buildSessionMetadataAppend(child, { type: "session.label.updated", version: 1, actor: "flywheel", payload: { label: "after", shortLabel: "after", name: "after", lastUpdated: "2026-01-03T00:00:00.000Z" } }))])
       expect((await placements.placement(child))?.launchedFrom?.parentSessionId).toBe(second)
     } finally {

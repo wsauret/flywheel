@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test"
 import { asAsyncEventReadSurface } from "../../../../../src/infra/substrate/store/event-store-types.js"
 import { composeModuleServices } from "../../../../../src/infra/definitions/modules/module-service.js"
-import { composeRetainedOperationHosts } from "../../../../../src/infra/definitions/modules/retained-operation-hosts.js"
+import { composeModuleHosts } from "../../../../../src/infra/definitions/modules/retained-operation-hosts.js"
 import { workflowWorkState } from "../../../../../src/orchestration/modules/workflows/child-session.js"
 import type { WorkflowRunRecord } from "../../../../../src/orchestration/session/metadata/workflow-run-record.js"
 import { createMemoryStore, initialFacts, recordProposal, testHost } from "../../../workflows/vm/host-test-support.js"
@@ -26,6 +26,6 @@ test("a completed workflow that an older runtime aborted afterward reads as sett
   }
   expect(await workflowWorkState({
     workflowId: "session", run, projectRoot: "/scratch", reader, projectionReader: reader, writer: store,
-    hosts: composeRetainedOperationHosts([]), modules: composeModuleServices([]), deliverNotification: async () => false,
+    hosts: composeModuleHosts([]), modules: composeModuleServices([]), deliverNotification: async () => false,
   })).toBe("settled")
 })

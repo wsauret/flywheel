@@ -1,6 +1,5 @@
 import type { TurnBudget } from "../../infra/definitions/turn-budget.js"
 import type { WorkflowDefinition } from "../../workflows/schema/workflow-schema.js"
-import type { WorkflowView } from "../../workflows/view/types.js"
 import type { SessionManager } from "../session/manager.js"
 import type { AdmittedWorkflowDeps } from "../agent-runtime/runner/workflow-deps.js"
 import type { EventStoreRuntime } from "../../infra/substrate/store/event-store-effect.js"
@@ -27,7 +26,7 @@ export interface WorkflowStartOptions {
   manager: SessionManager
   workflowDeps: AdmittedWorkflowDeps
   onSessionName?: (labels: { label: string; shortLabel: string }) => void
-  onPrepared?: (queue: WorkflowView) => void | Promise<void>
+  onPrepared?: () => void | Promise<void>
   onDefinitionAccepted?: () => void | Promise<void>
   onCoreCompleted?: (workflowId: string, result: WorkflowResult) => Promise<WorkflowCompletionAcknowledgement>
   onInterruptionChanged?: (workflowId: string) => void

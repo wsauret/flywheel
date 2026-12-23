@@ -83,15 +83,6 @@ export const WORKFLOW_RUNTIME_INVOCATION_TOOL: ModuleRuntimeInvocationTool = {
   name: "workflow",
   execution: { mode: "background", traceKind: "subagent", childHasOwnViewport: true },
   input(operation) {
-    // Recorded runtime launches still render their original cards. Remove after 2027-04-30.
-    if (operation.kind === "launch") {
-      return {
-        source: { kind: "registered", definition_id: operation.input.workflowDefinitionId },
-        ...(operation.input.summary ? { summary: operation.input.summary } : {}),
-        description: operation.input.description,
-        ...(operation.input.launchCwd ? { cwd: operation.input.launchCwd } : {}),
-      };
-    }
     return {
       workflow_session_id: operation.workflowSessionId,
       // A version-1 adoption recorded no words; its card shows the tool name.

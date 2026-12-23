@@ -22,7 +22,6 @@ import type { WorkflowDeliveryAddress } from "../../session/conversation/address
 import { entryActivity } from "../../session-store/activity.js"
 import { claimComposerReturns } from "../../session/control/messaging/composer-returns.js"
 import { isTurnAtRest } from "../../../protocol/runtime/app-service-types.js"
-import type { RetainedOperationAcceptance } from "../../module-contract/module-seams.js"
 import {
   executeChildSessionDeletionPlan as executeDeletionPlan,
   type ChildSessionDeletionPlan,
@@ -74,8 +73,6 @@ export function createRuntimeSupervisor(deps: RuntimeSupervisorDeps): RuntimeSup
     runtime: deps.runtime,
     runnerCapabilities: deps.runnerCapabilities,
     onRunnerError: deps.onRunnerError,
-    resumeWorkflow: deps.resumeWorkflow,
-    retainedOperations: deps.retainedOperations,
     reconcileChildSessionCompletions: deps.reconcileChildSessionCompletions,
     ...(deps.closeStartupGraceMs !== undefined ? { closeStartupGraceMs: deps.closeStartupGraceMs } : {}),
     isDisposed: () => disposed,
@@ -177,9 +174,6 @@ export function createRuntimeSupervisor(deps: RuntimeSupervisorDeps): RuntimeSup
     )
     if (outcome.ok) await markActive(sessionId)
     return outcome
-  }
-  async function acceptRetainedOperation(sessionId: string, operation: RetainedOperationAcceptance): Promise<boolean> {
-    return ensureActor(sessionId).dispatch({ kind: "operation.accept", operation })
   }
   async function requestChatContext(sessionId: string, input: ChatInputLike, context: string): Promise<boolean> {
     if (!isResidentChat(sessionId) && !(await activateChat(sessionId))) return false
@@ -493,5 +487,5 @@ export function createRuntimeSupervisor(deps: RuntimeSupervisorDeps): RuntimeSup
     }
     return removed
   }
-  return { claimComposerReturns: (sessionId, submissionIds) => claimComposerReturns({ reader, writer: eventWriter }, sessionId, submissionIds), reconcileChildSessionCompletions, openSessionRuntime, adoptBlankChat, forkSession, activateSession, releaseSession, hideSession, ensureChatRunner, sessionKind, sendChat, acceptRetainedOperation, closeChat, discardTransientChat, deleteSession, renameSession, reorderSession, dismissNotice, interruptSession, resumeChat, releaseForegroundBash, terminateBackgroundWork, answerQuestion, cancelQuestion, compactChat, reviewChat, requestChatContext, recallQueuedMessage, runtimeState, ownedSessionIds: () => [...actors.keys()], awaitAcceptedWork, warmChatRunner, disposeAll }
+  return { claimComposerReturns: (sessionId, submissionIds) => claimComposerReturns({ reader, writer: eventWriter }, sessionId, submissionIds), reconcileChildSessionCompletions, openSessionRuntime, adoptBlankChat, forkSession, activateSession, releaseSession, hideSession, ensureChatRunner, sessionKind, sendChat, closeChat, discardTransientChat, deleteSession, renameSession, reorderSession, dismissNotice, interruptSession, resumeChat, releaseForegroundBash, terminateBackgroundWork, answerQuestion, cancelQuestion, compactChat, reviewChat, requestChatContext, recallQueuedMessage, runtimeState, ownedSessionIds: () => [...actors.keys()], awaitAcceptedWork, warmChatRunner, disposeAll }
 }

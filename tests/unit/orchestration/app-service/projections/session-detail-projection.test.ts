@@ -22,7 +22,6 @@ import type { SessionManager } from "../../../../../src/orchestration/session/ma
 import { isInterruptible, offeredSessionControls } from "../../../../../src/protocol/client/work/session-controls.js"
 import { SessionCatalogRowSchema } from "../../../../../src/protocol/session/session-catalog-protocol-schemas.js"
 import type { RuntimeSessionDetailResult } from "../../../../../src/protocol/session/session-detail-protocol-types.js"
-import { WORKFLOW_LAUNCH_OPERATION_KIND, type WorkflowLaunchOperation } from "../../../../../src/orchestration/workflow-host/lifecycle/launch-operation-contract.js"
 import { createOutputSession } from "../../../../../src/orchestration/session-store/output-session.js"
 import { branchBlocks } from "../../../../helpers/branch-blocks.js"
 import { createSessionManager } from "../../../../../src/orchestration/session/manager.js"
@@ -155,33 +154,6 @@ describe("history query status projection", () => {
       await history.dispose()
       live.dispose()
       store.close()
-    }
-  })
-  test("retained deterministic input admits Resume without a model turn and retirement removes it", async () => {
-    const operation: WorkflowLaunchOperation = {
-      kind: WORKFLOW_LAUNCH_OPERATION_KIND, version: 1, operationId: "launch",
-      parentSessionId: "chat-1", parentConversationId: "conv-1",
-      childSessionId: "flow", toolUseId: "launch-tool", parentEntryId: "accepted",
-      acceptedAt: "2026-10-02T00:00:00.000Z", initiator: "person",
-      launch: { workflowDefinitionId: "work", description: "Do work" },
-    }
-    let pending = true
-    const reader: EventStoreReadSurface = {
-      ...inMemoryEventReader([]),
-      readInFlight: (_id, kind) => pending && kind === operation.kind
-        ? [{ kind: operation.kind, key: operation.operationId, payload: { ...operation }, raw: JSON.stringify(operation) }]
-        : [],
-    }
-    const history = createSessionDetailProjection({
-      projectRoot: FIXTURE_EXECUTION_CWD, sessionStore: { get: () => undefined },
-      manager: { read: async () => metadata("inactive") }, reader,
-    })
-    try {
-      expect((await history.sessionDetail("chat-1")).view?.row.admittedActions).toContain("chat.resume")
-      pending = false
-      expect((await history.sessionDetail("chat-1")).view?.row.admittedActions).not.toContain("chat.resume")
-    } finally {
-      await history.dispose()
     }
   })
   test.each([

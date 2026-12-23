@@ -8,7 +8,6 @@ import type { ConversationEntry } from "../conversation-entry-types.js";
 import { notRunToolResult } from "./conversation-history-correction.js";
 import type { QueuedUserInputCell, QueuedUserInputCommitResult } from "../queued-user-inputs.js";
 import { cutDecision, cutRunningToolCall, interruptedTurnEnd, interruptedTurnMessage, questionExchangeOf, turnEndEntryId, type TurnEndEntry, type TurnInterruption } from "../turn-end-record.js";
-import type { HeldRetainedOperation } from "../../../module-contract/module-seams.js";
 
 /** A swap of one finalized in-flight checkpoint that a canonical flush retires with its turn. */
 export interface FinalizedCheckpointSwap {
@@ -96,18 +95,6 @@ export interface ConversationTreeWriter {
    *  behind the question. The release after a question settles: input held
    *  behind it lands after its result. Idle only; a running turn rejects. */
   commitHeldInput(): Promise<void>;
-  /** Order module-owned durable work after the turn: it commits when the
-   *  turn ends, or at once while the writer is idle, after the same recovery
-   *  a person's message gets. It never commits behind a tool call awaiting
-   *  results, so a question that waits for the person holds it, past the
-   *  turn's end if a stop leaves that question open. A refused operation
-   *  lands its notice and retires its cell in one batch; one whose commit
-   *  throws is dropped from this writer and recorded, and never fails the
-   *  save point. One that a concurrent change retained stays held, and the
-   *  next commit point tries it again: the turn's end, or any acceptance
-   *  while the writer is idle, a repeat of the same operation (a Resume)
-   *  included. */
-  acceptRetainedOperation(operation: HeldRetainedOperation): Promise<void>;
   /** Mark the writer as in-turn. Subsequent enqueueMessage calls buffer. */
   beginTurn(): void;
   /** The turn owner's declaration that no more in-turn writes will arrive:
@@ -168,11 +155,7 @@ export function createConversationTreeWriter(deps: ConversationTreeWriterDeps): 
   // A turn-end record is held by who interrupted, not by text, because its
   // text depends on the results that land ahead of it.
   const held: HeldCommit[] = [];
-  const heldOperations: HeldRetainedOperation[] = [];
   let phase: WriterPhase = "idle";
-  // Set when work is accepted while a releasing drain runs, so the drain
-  // that ends the turn commits it once the writer is idle.
-  let acceptedDuringRelease = false;
   // Serializes drains: appendMessages is async, so two concurrent flushes would
   // each snapshot the same pending prefix and append it twice. The lane keeps a
   // single drain in flight; the next runs only after the prior splices. A
@@ -244,40 +227,18 @@ export function createConversationTreeWriter(deps: ConversationTreeWriterDeps): 
     await chainDrain((drained) => drainSavePoint(drained, {}));
   }
 
-  async function acceptRetainedOperation(operation: HeldRetainedOperation): Promise<void> {
-    // A repeat of held work, such as a Resume that read the same cell, adds
-    // no second copy. On an idle writer it is still a commit point: work that
-    // a concurrent change retained has no other trigger until a turn ends.
-    if (!heldOperations.some((heldOperation) =>
-      heldOperation.kind === operation.kind && heldOperation.key === operation.key)) heldOperations.push(operation);
-    acceptedDuringRelease = true;
-    if (phase === "idle") {
-      // The settled record the operation commits moves the interruption
-      // boundary, so a turn a dead process left unfinished is recorded first.
-      await prepareIdleCommit();
-      await chainDrain((drained) => drainSavePoint(drained, {}));
-    }
-  }
-
   function beginTurn(): void {
     phase = "in_turn";
   }
 
   function endTurn(): Promise<void> {
-    return chainDrain((drained) => releaseTurn(drained, { release: true }));
+    return chainDrain(releaseTurn);
   }
 
-  /** Ends a turn and makes the writer idle inside the same drain. Work
-   *  accepted while that drain ran found the writer busy and did not drain,
-   *  so it commits here, as it would have on an idle writer. */
-  async function releaseTurn(drained: number, options: DrainOptions): Promise<void> {
-    acceptedDuringRelease = false;
-    await drainSavePoint(drained, options);
+  /** Ends a turn and makes the writer idle inside the same drain. */
+  async function releaseTurn(drained: number): Promise<void> {
+    await drainSavePoint(drained, { release: true });
     phase = "idle";
-    if (!acceptedDuringRelease || heldOperations.length === 0) return;
-    acceptedDuringRelease = false;
-    await prepareIdleCommit();
-    await drainSavePoint(pending.length, {});
   }
 
   async function enqueueMessage(message: ConversationMessage, id?: string): Promise<void> {
@@ -331,8 +292,7 @@ export function createConversationTreeWriter(deps: ConversationTreeWriterDeps): 
     readonly protectedToolUseIds?: ReadonlySet<string>;
     readonly finalizedCheckpointSwaps?: readonly FinalizedCheckpointSwap[];
     /** The turn is over: release held notices even behind a tool call
-     *  awaiting results, because nothing will close that exchange, and
-     *  commit held operations once that exchange is closed. */
+     *  awaiting results, because nothing will close that exchange. */
     readonly release?: boolean;
   }
 
@@ -406,41 +366,6 @@ export function createConversationTreeWriter(deps: ConversationTreeWriterDeps): 
           throw new Error(`Session tree batch was not committed: ${reason}`);
         }
       }
-    }
-    // Held work commits only once the turn releases: at its end, or while
-    // the writer is idle. Its record settles the exchange it answers, so in
-    // the middle of a turn it would sit between a tool result and the
-    // model's answer, which the model would read as the person's words; its
-    // cell is durable, so it can wait. Nor does it land behind a tool call
-    // that awaits its result, not even at a turn's end, as a held notice
-    // can: a stop that suspends a turn on a question ends the turn while the
-    // question stays open, and the person's answer must follow the call.
-    if (options.release !== true && phase !== "idle") return;
-    if (questionWaits || awaitsToolResults(batch.at(-1) ?? tail)) return;
-    while (heldOperations.length > 0) {
-      const operation = heldOperations[0];
-      if (!operation) return;
-      // What follows once the operation's record is durable.
-      let landed: (() => void | Promise<void>) | undefined;
-      try {
-        const result = await operation.commit();
-        if (result.kind === "retained") return;
-        if (result.kind === "refused") {
-          const outcome = await tree.appendMessages([result.notice], [result.noticeId], [result.retire]);
-          if (outcome.kind === "notCommitted") throw outcome.cause;
-          landed = () => { operation.landed?.(); };
-        } else {
-          landed = async () => { await result.dispatch(); operation.landed?.(); };
-        }
-      } catch (error) {
-        // A failure the module did not state as a refusal never fails the
-        // save point: the turn still ends at idle, and no later drain retries
-        // the operation forever. Its cell stays, so a later Resume can try
-        // it again.
-        log.error("held operation commit failed", { kind: operation.kind, key: operation.key, errorName: error instanceof Error ? error.name : typeof error });
-      }
-      heldOperations.shift();
-      await landed?.();
     }
   }
 
@@ -568,7 +493,6 @@ function isDisplayOnly(entry: ConversationEntry): boolean {
     commitTurnEnd,
     commitQueuedUserInput,
     commitHeldInput,
-    acceptRetainedOperation,
     beginTurn,
     endTurn,
     enqueueMessage,

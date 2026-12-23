@@ -211,12 +211,12 @@ describe("tool execution identity projection", () => {
       ["repeated result", [inputFact("tool-1"), resultFact("tool-1"), resultFact("tool-1")]],
       ["interrupted guess replaced", [inputFact("guessed"), interrupted, resultFact("guessed")]],
       ["runtime invocation", [{
-        type: "tool.runtime_invocation.recorded", version: 1, actor: "flywheel",
+        type: "tool.runtime_invocation.recorded", version: 3, actor: "flywheel",
         payload: {
-          toolUseId: "runtime-launch", initiator: "person", parentConversationId: "conversation-1", parentEntryId: "entry-1",
-          operation: { kind: "launch", input: { workflowDefinitionId: "implementation", summary: "Implement", description: "Implement the design.", launchCwd: "worktree" } },
+          toolUseId: "runtime-adoption", initiator: "migration", parentConversationId: "conversation-1", parentEntryId: "entry-1",
+          operation: { kind: "adoption", workflowSessionId: "child", workflowDefinitionId: "implementation", summary: "Implement sessions" },
         },
-      }, resultFact("runtime-launch")]],
+      }, resultFact("runtime-adoption")]],
     ];
     for (const [sessionId, facts] of histories) {
       for (const fact of facts) appendFact(sessionId, fact);

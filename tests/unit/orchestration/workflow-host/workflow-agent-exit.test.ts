@@ -3,6 +3,7 @@ import { CONTINUATION_MESSAGES, interruptedTurnEnd, turnEndOfEntry } from "../..
 import { tryOpenConversationTree } from "../../../../src/orchestration/session/conversation/tree/conversation-tree-handle"
 import { readOwedWork } from "../../../../src/orchestration/session/control/owed-work"
 import { readPendingTurnEnd } from "../../../../src/orchestration/session/control/chat-session-run-evidence"
+import { loadQueueSnapshotFromReader } from "../../../../src/workflows/vm/recovery/workflow-view"
 import { fixture } from "./_workflow-agent-interruption-fixture"
 import { publishTestSubagent } from "../session/_session-manager-fixtures"
 
@@ -141,7 +142,7 @@ test("an exit keeps a person's Interrupt of an agent whose brief is not committe
     for (const { resolve } of f.finishes.values()) resolve()
     await reached.promise
     const c = await f.address("c")
-    const attempt = (await f.runner.readQueue()).attempts.find(({ definitionId }) => definitionId === "c")!.id
+    const attempt = (await loadQueueSnapshotFromReader(f.store, "session"))!.attempts.find(({ definitionId }) => definitionId === "c")!.id
     const { conversationId } = await f.member(attempt)
     await f.runner.interruptForExit()
     expect(await f.runner.interrupt("person", c)).toBe(true)

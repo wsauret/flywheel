@@ -7,7 +7,7 @@ import {
   executeChildSessionDeletionPlan,
 } from "../../../../../../src/orchestration/session/control/children/child-session-deletion"
 import { createSessionManager } from "../../../../../../src/orchestration/session/manager"
-import { advanceTestWorkflow, cleanupTmpRoot, makeDepsWithStore, makeTmpDir, publishTestSubagent, publishTestWorkflow, startTestWorkflowMember } from "../../_session-manager-fixtures"
+import { advanceTestWorkflow, cleanupTmpRoot, makeDepsWithStore, makeTmpDir, publishTestSubagent, adoptTestWorkflow, publishTestWorkflow, startTestWorkflowMember } from "../../_session-manager-fixtures"
 import { testDirectories } from "../../../../../helpers/directories"
 import { contentEvidence } from "../../../../../../src/infra/substrate/runtime-facts/content-evidence"
 import { createSessionFactWriter } from "../../../../../../src/orchestration/session/persistence/session-fact-writer"
@@ -206,7 +206,7 @@ describe("recursive child session deletion", () => {
     await manager.createChat({ id: "old", conversationId: "old-conversation", name: "old", initialState: "inactive" })
     await manager.createChat({ id: "adopter", conversationId: "adopter-conversation", name: "adopter", initialState: "inactive" })
     await publishTestWorkflow(manager, { id: "adopted", launchedFrom: { parentSessionId: "old", conversationId: "old-conversation", toolUseId: "old-tool" } })
-    await manager.adoptWorkflow({ workflowId: "adopted", launchedFrom: { parentSessionId: "adopter", conversationId: "adopter-conversation", toolUseId: "new-tool" } })
+    adoptTestWorkflow(store, { workflowSessionId: "adopted", previousParentId: "old", parentSessionId: "adopter", parentConversationId: "adopter-conversation", toolUseId: "new-tool" })
     store.putInFlight("old", "session.subagent_recursive_deletion", "old", { version: 2, rootSessionId: "old", targets: [{ kind: "root", rootSessionId: "old", sessionId: "old" }] })
     const ports = { projectRoot, reader: deps.projectionReader, projectionReader: deps.projectionReader, writer, read: manager.read, finalizeDeletionTarget: manager.finalizeDeletionTarget }
     await recoverProject({ directories: testDirectories(projectRoot), reader: deps.projectionReader, writer }, true)

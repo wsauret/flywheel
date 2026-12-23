@@ -1,3 +1,4 @@
+import { createWorkflowController } from "../../../../src/orchestration/workflow-host/lifecycle/controller.js"
 import { afterEach, describe, expect, it } from "bun:test"
 import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
@@ -10,7 +11,7 @@ import { prepareWorkflowLaunch, WorkflowInputRejectedError } from "../../../../s
 import { INPUT_GROUP, inputBranch, inputMapWorkflow, itemList, items } from "./_map-fixtures.js"
 import { createWorkflowContextStore } from "../../../../src/workflows/context-bundle/context-store.js"
 import { parseWorkflowSessionFact } from "../../../../src/workflows/vm/facts/session-facts.js"
-import { cleanupProjectRoots, composeModules, createCapabilities, createFixtureLaunchPort, createMockSessionStore, fixtureSource, FULL_AVAILABILITY, launchingController, makeWorkflowDeps, until } from "../../orchestration/workflow-host/_workflow-controller-fixtures.js"
+import { cleanupProjectRoots, composeModules, createCapabilities, createMockSessionStore, fixtureSource, FULL_AVAILABILITY, makeWorkflowDeps, until } from "../../orchestration/workflow-host/_workflow-controller-fixtures.js"
 import { fullAuthority } from "../../../helpers/launch-authority.js"
 import { modelWorkflowLaunchOrigin } from "../../../../src/orchestration/workflow-host/lifecycle/launch-origin.js"
 import { workflowParentBinding } from "../../../helpers/workflow-parent.js"
@@ -142,8 +143,7 @@ describe("workflow VM launch atomicity", () => {
     const directories = testDirectories(root)
     const reader = asAsyncEventReadSurface(store)
     const authProfiles = { inspect: () => ({ id: "default", persistedId: "default", displayName: "Default", source: "default" as const, directory: join(directories.userDataRoot, "auth", "profiles", "default"), availableProfiles: [{ id: "default", displayName: "Default" }], projectBinding: undefined, retirements: {} }) }
-    const controller = launchingController({
-      launchPort: createFixtureLaunchPort({ manager, reader: asAsyncEventReadSurface(store), writer }),
+    const controller = createWorkflowController({
       sessionStore,
       workflowHosts,
       manager,
@@ -259,8 +259,6 @@ describe("workflow VM launch atomicity", () => {
     expect(await refusal(inputMapWorkflow.id, { goal: 7, items: items("a") })).toContain("- input.goal: Expected string\n")
     expect(await refusal(inputMapWorkflow.id, { goal: "Ship.", items: items("a", "b", "c", "d") })).toContain("- input.items: Expected a value with a length of at most 3")
     expect(await refusal(inputMapWorkflow.id, { goal: "Ship.", items: items("a", "a") })).toContain("- input.items: each item must have a different \"id\"")
-    // A launch that passed no input, such as a person's slash launch, learns
-    // that only an agent launch can pass it.
     expect(await refusal(inputMapWorkflow.id, undefined)).toMatch(/requires structured input, and this launch passed none:\n- input\.items: Missing key\n- input\.goal: Missing key\nOnly an agent launch can pass input/)
 
     // A launch without input of a contract that requires no field keeps the

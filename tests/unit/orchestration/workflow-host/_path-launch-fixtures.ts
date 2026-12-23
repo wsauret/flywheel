@@ -1,3 +1,4 @@
+import { createWorkflowController } from "../../../../src/orchestration/workflow-host/lifecycle/controller.js"
 import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -18,10 +19,8 @@ import { fixtureDefinitions } from "../../../helpers/project-definitions.js"
 import {
   composeModules,
   createCapabilities,
-  createFixtureLaunchPort,
   createMockSessionStore,
   FULL_AVAILABILITY,
-  launchingController,
   makeWorkflowDeps,
   trackEventStore,
   trackProjectRoot,
@@ -59,8 +58,7 @@ export async function pathSetup(mode: "on" | "ask" = "on", suppliedDeps?: Workfl
   const deps = suppliedDeps ?? makeWorkflowDeps()
   const directories = testDirectories(root)
   const authProfiles = { inspect: () => ({ id: "default", persistedId: "default", displayName: "Default", source: "default" as const, directory: join(directories.userDataRoot, "auth", "profiles", "default"), availableProfiles: [{ id: "default", displayName: "Default" }], projectBinding: undefined, retirements: {} }) }
-  const controller = launchingController({
-    launchPort: createFixtureLaunchPort({ manager, reader, writer }),
+  const controller = createWorkflowController({
     sessionStore,
     workflowHosts,
     manager,

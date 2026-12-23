@@ -2,12 +2,10 @@ import { Result, Schema } from "effect"
 import { CAPACITY_WAIT_REASONS } from "../../../infra/substrate/events/error-presentation.js"
 import type { AsyncEventStateReadSurface, AsyncEventWriter, InFlightRecord } from "../../../infra/substrate/store/event-store-types.js"
 import { Log } from "../../../infra/diagnostics/log.js"
-import { readWorkflowRecovery } from "../../../workflows/vm/recovery/recovery-fold.js"
 import { putCapacityWait } from "../control/capacity-wait-cell.js"
 import { putHostedWorkflow } from "../control/hosted-workflow-cell.js"
 import type { createSessionManager } from "../manager.js"
 import type { WorkflowRunReader } from "../metadata/workflow-run-record.js"
-import { readToolExecution } from "../runtime-facts/tool-execution-projection.js"
 
 const log = Log.create({ service: "continuation-row-conversion" })
 
@@ -77,18 +75,6 @@ export async function convertContinuationRows(input: {
         if (await runs.readOpen(id)) await putHostedWorkflow(writer, id)
       } else if (owed && (kind === "chat" || kind === "subagent") && (await manager.read(id))?.kind === kind) {
         await manager.updateLifecycleState(id, "active")
-        for (const operation of row.operations ?? []) {
-          const { workflowId } = operation.target
-          const launch = (await runs.readOpen(workflowId))?.launchedFrom
-          // An unpublished launch still belongs to the conversation writer.
-          if (launch?.parentSessionId !== id || launch.toolUseId !== operation.bindingId || await manager.isPendingDeletion(workflowId)) continue
-          const invocation = (await readToolExecution(reader, id, operation.bindingId))?.runtimeOrigin
-          if (invocation?.operation.kind !== "launch" || invocation.parentConversationId !== launch.conversationId) continue
-          const { plan } = await readWorkflowRecovery(reader, workflowId)
-          if (plan.executable && plan.control.status === "ready" && plan.control.attempts.every((attempt) => attempt.state._tag === "pending" && attempt.conversationId === null)) {
-            await putHostedWorkflow(writer, workflowId)
-          }
-        }
       }
       await writer.dropInFlight(id, EARLIER_CONTINUATION_KIND, stored.key)
       log.info("an earlier continuation row was converted", { sessionId: id, capacity: capacity !== undefined, owed })

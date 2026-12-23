@@ -15,9 +15,7 @@ import type { TurnBudget } from "../../../infra/definitions/turn-budget.js"
 import type { ProjectDefinitionRegistry } from "../../../workflows/definitions/definition-registry.js"
 import type { AdmittedWorkflowDeps } from "../../agent-runtime/runner/workflow-deps.js"
 import { recordBackgroundFailure } from "../../../infra/diagnostics/operation-log.js"
-import { recoverSessionHistory, workflowRunOwner, workflowRunReader } from "../../module-contract/module-catalog.js"
-import { reconcileWorkflowAgentInput } from "../execution/agent-input-recovery.js"
-import { resumedWorkflowConversations } from "../../../workflows/view/live-conversations.js"
+import { workflowRunOwner, workflowRunReader } from "../../module-contract/module-catalog.js"
 import { prepareWorkflowAgents } from "./publish.js"
 import { bindWorkflowDepsToSession } from "../../agent-runtime/runner/workflow-deps.js"
 import { executionCwdFromSession } from "../../session/metadata/session-execution-directory.js"
@@ -30,7 +28,7 @@ import { personMessageKey } from "../../session/conversation/queued-user-inputs.
 import { recordPersonMessageReceipt, workflowPersonMessage } from "../../session/control/messaging/person-message-ledger.js"
 import type { WorkflowsMode } from "../../../protocol/runtime/module-protocol-types.js"
 import type { DefinitionAvailabilityOwner } from "../../config/policy/definition-availability.js"
-import { approvalRefusal, workflowLaunchMismatch, workflowLaunchRefusal, type ModelWorkflowLaunchRequest, type WorkflowApprovalBinding } from "./launch-origin.js"
+import { approvalRefusal, workflowLaunchMismatch, workflowLaunchRefusal, type ModelWorkflowLaunchRequest, type WorkflowFileApproval } from "./launch-origin.js"
 import type { WorkflowLaunchRefusal } from "../../agent-runtime/tools/definitions/workflow-launch.js"
 import { admitWorkflowOperation, workflowCapabilityAccess } from "./workflow-admission.js"
 import { runDefinition } from "./definition-source.js"
@@ -67,7 +65,6 @@ type ResumeWorkflowResult =
   | { kind: "not_found"; message: string }
   | { kind: "unavailable"; message: string }
   | { kind: "definition_drift"; message: string }
-  | { kind: "pre_cutover"; message: string }
   | { kind: "malformed_state"; message: string }
   /** Durable state that cannot execute, but that a person's Restart can run again from its recorded request. */
   | { kind: "recovery_required"; message: string }
@@ -110,8 +107,8 @@ type TerminalControl =
    *  it only waits for its parent to acknowledge the end. */
   | { readonly kind: "ended" }
 
-/** The workflow host. It is also the launch host its composition binds to the
- *  workflows module's retained launch operations. */
+/** The workflow host. It is also the launch host that its composition binds
+ *  for the workflows module. */
 export interface WorkflowController extends WorkflowLaunchHost {
   /** A model's workflow tool call. */
   startWorkflow(request: ModelWorkflowLaunchRequest): Promise<StartWorkflowResult | WorkflowLaunchRefusal>
@@ -197,7 +194,7 @@ export function createWorkflowController(deps: WorkflowControllerDeps): Workflow
 
   /** A source as the model reads it in an approval refusal. */
   const describeSource = (source: WorkflowLaunchApprovalSource): string => source.kind === "registered"
-    ? `the retired ${source.definitionId} workflow`
+    ? `the ${source.definitionId} workflow`
     : `the workflow file ${source.path}`
 
   /** What the live Workflows mode makes of one call's confirmation: a
@@ -213,7 +210,7 @@ export function createWorkflowController(deps: WorkflowControllerDeps): Workflow
     return mode === "on" && confirmation.kind === "supplied" ? CONFIRMATION_NOT_ACCEPTED : undefined
   }
 
-  function modelLaunchDecisionRequest(request: ModelWorkflowLaunchRequest, source: WorkflowApprovalBinding, confirmationId: string) {
+  function modelLaunchDecisionRequest(request: ModelWorkflowLaunchRequest, source: WorkflowFileApproval, confirmationId: string) {
     const { origin } = request
     return {
       store: projectionReader,
@@ -233,7 +230,7 @@ export function createWorkflowController(deps: WorkflowControllerDeps): Workflow
    *  ASK mediates model launches only. A granted claim is durable before any
    *  workflow side effect, so a later publication failure leaves the
    *  confirmation consumed and the model must ask again. */
-  async function confirmModelLaunch(request: ModelWorkflowLaunchRequest, source: WorkflowApprovalBinding): Promise<WorkflowLaunchRefusal | undefined> {
+  async function confirmModelLaunch(request: ModelWorkflowLaunchRequest, source: WorkflowFileApproval): Promise<WorkflowLaunchRefusal | undefined> {
     const approval = approvalOf(request)
     if (approval === undefined || "error" in approval) return approval
     const writer = createSessionFactWriter({ sessionId: request.origin.chatSessionId, writer: deps.eventWriter })
@@ -251,7 +248,7 @@ export function createWorkflowController(deps: WorkflowControllerDeps): Workflow
 
   /** Why the model's approval does not authorize this launch yet, read
    *  without consuming it, so a launch that fails preparation keeps it. */
-  async function inspectModelLaunch(request: ModelWorkflowLaunchRequest, source: WorkflowApprovalBinding): Promise<WorkflowLaunchRefusal | undefined> {
+  async function inspectModelLaunch(request: ModelWorkflowLaunchRequest, source: WorkflowFileApproval): Promise<WorkflowLaunchRefusal | undefined> {
     const approval = approvalOf(request)
     if (approval === undefined || "error" in approval) return approval
     const inspection = await inspectAnsweredDecision(modelLaunchDecisionRequest(request, source, approval.confirmationId))
@@ -433,30 +430,7 @@ export function createWorkflowController(deps: WorkflowControllerDeps): Workflow
         projectRoot,
         manager,
         workflowDeps: wfDeps,
-        onPrepared: async (queue) => {
-          // A subagent run recovers into the conversation stamped on it; only
-          // an unstamped historical run, from a serial build, falls back to
-          // the first live conversation.
-          const liveConversationIds = resumedWorkflowConversations(queue)
-          const recoveryConversationId = liveConversationIds[0]
-          const { protectedToolUseIds } = await reconcileWorkflowAgentInput({
-            sessionId,
-            store: deps.eventReader,
-            projectionReader,
-            writer: deps.eventWriter,
-            conversationIds: liveConversationIds,
-          })
-          await recoverSessionHistory({
-            sessionId,
-            reader: deps.eventReader,
-            projectionReader,
-            writer: deps.eventWriter,
-            projectRoot,
-            ...(recoveryConversationId ? { fallbackConversationId: recoveryConversationId } : {}),
-            ...(protectedToolUseIds.size > 0 ? { protectedToolUseIds } : {}),
-          })
-          await lifecycle.track(sessionId, admission.workflow.name, "new")
-        },
+        onPrepared: async () => { await lifecycle.track(sessionId, admission.workflow.name, "new") },
         onSessionName: (labels) => {
           void settings.update(sessionId, current => ({ ...current, ...labels, name: labels.label }), "generated")
             .catch((error: unknown) => recordBackgroundFailure(log, "record generated workflow name", { workflowId: sessionId }, error))
@@ -484,7 +458,6 @@ export function createWorkflowController(deps: WorkflowControllerDeps): Workflow
         log.info("workflow resume refused", { sessionId, attemptId: err.failure.attemptId, kind: err.failure.kind })
         return { kind: "unavailable", message: err.failure.message }
       case "definition_drift": return { kind: "definition_drift", message: err.failure.message }
-      case "pre_cutover": return { kind: "pre_cutover", message: err.failure.message }
       case "malformed_state": return await malformedStateRefusal(sessionId, err.failure.message)
       case "drift_evidence_persistence": return { kind: "drift_evidence_persistence", message: err.failure.message }
       case "follow_up": return { kind: "unavailable", message: err.failure.message }
@@ -630,7 +603,6 @@ export function createWorkflowController(deps: WorkflowControllerDeps): Workflow
   return {
     restoreLaunchTracking: lifecycle.restoreLaunchTracking,
     startWorkflow,
-    commitLaunch: pipeline.commitLaunch,
     stopLaunch: lifecycle.stopLaunch,
     launchCut,
     resumeLaunch,

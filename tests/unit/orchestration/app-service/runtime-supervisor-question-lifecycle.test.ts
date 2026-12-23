@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, expect, mock, test } from "bun:test"
+import { afterEach, beforeEach, expect, test } from "bun:test"
 import { mkdirSync, writeFileSync } from "node:fs"
 import { dirname } from "node:path"
 import { resolveOwnerPidPath } from "../../../../src/infra/platform/files/paths.js"
@@ -10,11 +10,7 @@ import { loadAgentInputProjection } from "../../../../src/orchestration/session/
 import { tryOpenConversationTree } from "../../../../src/orchestration/session/conversation/tree/conversation-tree-handle.js"
 import { removeOwnerPid } from "../../../../src/orchestration/session/pid-lock.js"
 import { createSessionViewLoader } from "../../../../src/orchestration/app-service/projections/session-view.js"
-import { entryRuntimeDefaults } from "../../../../src/orchestration/session-store/entry-defaults.js"
-import type { SessionEntry } from "../../../../src/orchestration/session-store/types.js"
-import type { ChatRunner } from "../../../../src/orchestration/chat/runner-types.js"
 import { publishTestWorkflow, startTestWorkflowMember } from "../session/_session-manager-fixtures.js"
-import { chatRunner } from "./_frontend-projection-fixtures.js"
 import { createDeferred, createSupervisorTestContext, disposeSupervisorTestContext, mockRunner, supervisorBaseDeps, type SupervisorTestContext } from "../../../fixtures/runtime-supervisor-fixtures.js"
 
 let ctx: SupervisorTestContext
@@ -83,73 +79,30 @@ test.each(["answer", "cancel"] as const)("child completion leaves the mailbox av
   }
 })
 
-const workflowQuestionCases = [
-  ["awaiting", "answer"],
-  ["awaiting", "cancel"],
-  ["idle", "answer"],
-  ["no-runner", "cancel"],
-  ["absent", "answer"],
-] as const
-
-// Only a chat asks the person (PI-AGENT-024). A workflow step of an earlier
-// build can still hold an open question: the person's settlement is durable
-// first, and the workflow resume folds it into the step. No workflow runner
-// takes the answer live.
-test.each(workflowQuestionCases)(
-  "a retired workflow question with %s runtime persists the %s before the resume",
-  async (state, action) => {
-    const workflowId = await publishTestWorkflow(ctx.manager, { id: `workflow-question-${state}-${action}` })
-    const sessionId = await startTestWorkflowMember(ctx.manager, ctx.store, workflowId)
-    const member = await ctx.manager.read(sessionId)
-    if (member?.kind !== "workflow-agent") throw new Error("Missing member")
-    await ctx.store.append({
-      aggregateId: `session:${sessionId}`, sessionId, type: "agent_input.requested", version: 3, actor: "agent", timestamp: 1,
-      payload: {
-        interactionId: "ask-1", conversationId: member.conversationId, toolUseId: "ask-1",
-        request: [{ question: "Continue?", choices: [{ kind: "option", choiceId: "yes", label: "Yes" }], multiSelect: false }],
-      },
-    })
-    const answers = { "Continue?": { kind: "choice" as const, selections: [{ choiceId: "yes" }], text: "Yes" } }
-    // The check reads the local store synchronously. An awaited projection fold
-    // would also see a fact that the supervisor appends after the callback
-    // returns, so it could not prove that the fact was durable before routing.
-    const settlements = () => ctx.store.read({ aggregateId: `session:${sessionId}`, types: ["agent_input.answered", "agent_input.cancelled"] })
-    const resumes: { id: string; facts: ReturnType<typeof settlements> }[] = []
-    const answerQuestion = mock<ChatRunner["answerQuestion"]>(() => {})
-    const cancelQuestion = mock<ChatRunner["cancelQuestion"]>(() => {})
-    const resumeWorkflow = async (id: string) => {
-      resumes.push({ id, facts: settlements() })
-      return { kind: "resumed" as const, sessionId: id }
-    }
-    const entry: SessionEntry = {
-      ...entryRuntimeDefaults(() => [], 0),
-      kind: "workflow-agent", workflowId, operations: null, description: sessionId, conversationId: member.conversationId,
-      runner: state === "no-runner" ? null : { ...chatRunner(sessionId), answerQuestion, cancelQuestion },
-      runnerState: state === "idle" ? "idle" : "awaiting_user",
-    }
-    const supervisor = createRuntimeSupervisor(supervisorBaseDeps(ctx, {
-      ...ctx.sessionStore,
-      get: () => state === "absent" ? undefined : entry,
-      activeRunner: () => state === "absent" ? null : entry.runner,
-    }, { resumeWorkflow }))
-    try {
-      expect(await (action === "answer"
-        ? supervisor.answerQuestion(sessionId, "ask-1", answers)
-        : supervisor.cancelQuestion(sessionId, "ask-1"))).toEqual({ ok: true })
-      expect(answerQuestion).not.toHaveBeenCalled()
-      expect(cancelQuestion).not.toHaveBeenCalled()
-      expect(resumes).toEqual([{ id: workflowId, facts: [expect.objectContaining({
-        type: action === "answer" ? "agent_input.answered" : "agent_input.cancelled",
-        payload: expect.objectContaining(action === "answer" ? { interactionId: "ask-1", answers } : { interactionId: "ask-1" }),
-      })] }])
-      const [resume] = resumes
-      if (resume === undefined) throw new Error("Expected the workflow to resume")
-      expect(settlements()).toEqual(resume.facts)
-    } finally {
-      await supervisor.disposeAll()
-    }
-  },
-)
+test.each(["answer", "cancel"] as const)("refuses to %s a stored question from a workflow agent", async (action) => {
+  const workflowId = await publishTestWorkflow(ctx.manager, { id: `workflow-question-${action}` })
+  const sessionId = await startTestWorkflowMember(ctx.manager, ctx.store, workflowId)
+  const member = await ctx.manager.read(sessionId)
+  if (member?.kind !== "workflow-agent") throw new Error("Missing member")
+  await ctx.store.append({
+    aggregateId: `session:${sessionId}`, sessionId, type: "agent_input.requested", version: 3, actor: "agent", timestamp: 1,
+    payload: {
+      interactionId: "ask-1", conversationId: member.conversationId, toolUseId: "ask-1",
+      request: [{ question: "Continue?", choices: [{ kind: "option", choiceId: "yes", label: "Yes" }], multiSelect: false }],
+    },
+  })
+  const answers = { "Continue?": { kind: "choice" as const, selections: [{ choiceId: "yes" }], text: "Yes" } }
+  const supervisor = createRuntimeSupervisor(supervisorBaseDeps(ctx))
+  try {
+    const result = action === "answer"
+      ? await supervisor.answerQuestion(sessionId, "ask-1", answers)
+      : await supervisor.cancelQuestion(sessionId, "ask-1")
+    expect(result).toEqual({ ok: false, refusal: "not_chat" })
+    expect((await loadAgentInputProjection(asAsyncEventReadSurface(ctx.store), sessionId)).get("ask-1")?.kind).toBe("pending")
+  } finally {
+    await supervisor.disposeAll()
+  }
+})
 
 test.each(["answer", "dismiss"] as const)("close during recovered question %s admission preserves settlement without resuming", async (action) => {
   const sessionId = `question-close-${action}`

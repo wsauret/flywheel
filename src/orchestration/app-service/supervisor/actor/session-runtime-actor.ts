@@ -87,16 +87,7 @@ export function createSessionRuntimeActor(sessionId: string, ctx: SessionRuntime
   const continuation = createSessionContinuation(sessionId, ctx, {
     isClosing: () => lifecycle.kind !== "open",
     clearFailure, admitsWork,
-    ensureChatRunner, backgroundNotifications, ownAcceptedWork,
-    // The runner's writer lands held work after its turn's output, so a turn
-    // parked on background work takes the record too. A turn that runs or
-    // asks again by now keeps its display, which is ahead of the log; the
-    // record then shows at the next refresh or attach.
-    refreshDisplay: () => {
-      void mailbox.run(() => refreshOpenChatDisplay(ctx, sessionId, { keep: "runningTurn" })).catch((error: unknown) => {
-        recordBackgroundFailure(log, "refresh the open display after held work landed", { sessionId }, error)
-      })
-    },
+    ensureChatRunner, backgroundNotifications,
   })
 
   function admitsWork(): boolean {
@@ -660,25 +651,10 @@ export function createSessionRuntimeActor(sessionId: string, ctx: SessionRuntime
     if (interaction.kind === "answered" || interaction.kind === "cancelled") return refuseQuestion(command.toolUseId, interaction.kind === "answered" ? "already_answered" : "already_skipped")
     if (interaction.kind !== "pending") return refuseQuestion(command.toolUseId, "not_pending")
     if (command.kind === "question.answer" && !validAgentInputAnswers(interaction, command.answers)) return refuseQuestion(command.toolUseId, "invalid_answer")
-    // Only a chat asks the person (PI-AGENT-024). An agent of a workflow of an
-    // earlier build can still hold an open question; the person's answer or
-    // cancel resumes the workflow, which folds it into the agent's conversation. A question
-    // nobody settles is withdrawn when the workflow resumes. Remove the
-    // workflow branch after 2027-04-03.
-    const session = await ctx.manager.read(sessionId)
-    const kind = session?.kind ?? ctx.sessionStore.get(sessionId)?.kind
-    const retiredWorkflowId = session?.kind === "workflow-agent" ? session.workflowMembership.workflowId : undefined
-    const retiredAgentQuestion = retiredWorkflowId !== undefined
-    if (kind !== "chat" && !retiredAgentQuestion) return refuseQuestion(command.toolUseId, "not_chat")
-    const late = await recordQuestionSettlement(ctx, sessionId, interaction, command, retiredAgentQuestion)
-    if (retiredAgentQuestion) {
-      // The durable fact above is the authority; the resume folds it into the
-      // agent's conversation before any agent of the workflow re-enters.
-      log.info("retired agent question settled", { sessionId, toolUseId: command.toolUseId, settlement: command.kind })
-      try { await ctx.resumeWorkflow(retiredWorkflowId) }
-      catch (error) { ctx.onRunnerError(sessionId, errorMessage(error)) }
-      return ready({ ok: true })
-    }
+    // Only a chat asks the person (PI-AGENT-024).
+    const kind = (await ctx.manager.read(sessionId))?.kind ?? ctx.sessionStore.get(sessionId)?.kind
+    if (kind !== "chat") return refuseQuestion(command.toolUseId, "not_chat")
+    const late = await recordQuestionSettlement(ctx, sessionId, interaction, command)
 
     // The live display follows the committed settlement on every path. A
     // question no tool waits on any more (suspended, then the conversation
@@ -750,8 +726,6 @@ export function createSessionRuntimeActor(sessionId: string, ctx: SessionRuntime
         return runSend(command.input)
       case "chat.resume":
         return continuation.resume()
-      case "operation.accept":
-        return continuation.accept(command.operation)
       case "chat.request_context":
         return runRequestContext(command.input, command.context)
       case "question.answer":

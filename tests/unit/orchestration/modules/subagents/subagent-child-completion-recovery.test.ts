@@ -8,7 +8,7 @@ import { contentEvidence } from "../../../../../src/infra/substrate/runtime-fact
 import { asAsyncEventReadSurface, asAsyncEventWriter, type AsyncEventStateReadSurface } from "../../../../../src/infra/substrate/store/event-store-types.js"
 import { resolveEventStoreDbFile } from "../../../../../src/infra/platform/files/paths.js"
 import { createSqliteEventStore } from "../../../../../src/infra/substrate/store/sqlite-event-store.js"
-import { composeRetainedOperationHosts } from "../../../../../src/infra/definitions/modules/retained-operation-hosts.js"
+import { composeModuleHosts } from "../../../../../src/infra/definitions/modules/retained-operation-hosts.js"
 import { buildDurableSubagentCreated, buildSubagentCompleted, buildSubagentPaused, buildSubagentPrompted, buildSubagentResumed } from "../../../../../src/orchestration/modules/subagents/history/subagent-run-fact-writers.js"
 import { readSubagentRuns } from "../../../../../src/orchestration/modules/subagents/history/subagent-run-projection.js"
 import { readSubagentRunsByToolUseId } from "../../../../../src/orchestration/modules/subagents/history/subagent-history.js"
@@ -404,7 +404,7 @@ describe("subagent Stop", () => {
           return page
         },
       }
-      const settle = await bindSessionStops({ hosts: composeRetainedOperationHosts([]), modules: NO_MODULE_SERVICES, reader, projectionReader, writer, projectRoot, read: manager.read, deliverNotification })(parentSessionId, toolUseId)
+      const settle = await bindSessionStops({ hosts: composeModuleHosts([]), modules: NO_MODULE_SERVICES, reader, projectionReader, writer, projectRoot, read: manager.read, deliverNotification })(parentSessionId, toolUseId)
       if (!settle) throw new Error("the Stop found no owner for the subagent child")
       await settle()
       if (pending) throw new Error("the Stop never read the child's runs")

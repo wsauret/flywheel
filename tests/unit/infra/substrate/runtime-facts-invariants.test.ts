@@ -468,23 +468,3 @@ describe("model.usage.measured versions", () => {
     });
   });
 });
-
-describe("tool.runtime_invocation.recorded versions", () => {
-  test("reads the model choices of a version 2 launch, which named them `steps`, as `agents`", () => {
-    // Builds before 2026-10-16 wrote version 2. Remove after 2027-04-30.
-    const fact = parseSessionRuntimeFact({
-      type: "tool.runtime_invocation.recorded",
-      version: 2,
-      actor: "flywheel",
-      payload: {
-        toolUseId: "runtime-launch",
-        initiator: "person",
-        parentConversationId: "conversation-1",
-        parentEntryId: "entry-1",
-        operation: { kind: "launch", input: { workflowDefinitionId: "implement", description: "Implement it.", steps: { implement: { model: "gpt-6-luna" } } } },
-      },
-    });
-    if (fact.type !== "tool.runtime_invocation.recorded" || fact.payload.operation.kind !== "launch") throw new Error("Expected a launch invocation");
-    expect(fact.payload.operation.input).toEqual({ workflowDefinitionId: "implement", description: "Implement it.", agents: { implement: { model: "gpt-6-luna" } } });
-  });
-});

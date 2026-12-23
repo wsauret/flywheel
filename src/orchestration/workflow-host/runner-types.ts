@@ -1,5 +1,4 @@
 import type { TurnBudget } from "../../infra/definitions/turn-budget.js"
-import type { WorkflowView } from "../../workflows/view/types.js"
 import type { WorkflowVmHostFailure } from "../../workflows/vm/host/host-types.js"
 import type { Runner } from "../agent-runtime/runner/runner-types.js"
 import type { ModuleRuntimes } from "../../infra/definitions/modules/module-runtime.js"
@@ -95,7 +94,6 @@ export interface WorkflowRunner extends Runner {
   continueHeldMessages(): Promise<void>
   run(): Promise<WorkflowResult>
   prepare(): Promise<WorkflowVmHostFailure | null>
-  readQueue(): Promise<WorkflowView>
   /** Ends the run in this runner: a Stop ends it for good, and a stop of the
    *  runtime leaves it to resume. `cause` names who ended it,
    *  and the run records it as the reason of its abort, so a runtime pause

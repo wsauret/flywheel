@@ -3,7 +3,7 @@ import { parseWorkflowRunFact, type WorkflowRunFact } from "../../../workflows/r
 import type { SessionManager } from "../../session/manager.js"
 import type { WorkflowRunCut, WorkflowRunWriter } from "../../session/metadata/workflow-run-record.js"
 import { createWorkflowRunReader } from "./runs/run-record.js"
-import type { WorkflowPublication, WorkflowLaunchBinding } from "../../session/control/children/child-session-publication.js"
+import type { WorkflowPublication } from "../../session/control/children/child-session-publication.js"
 import { parseWorkflowSessionFact, type WorkflowSessionFact } from "../../../workflows/vm/facts/session-facts.js"
 import { buildQueueDeletedFact } from "../../../workflows/view/view-facts.js"
 
@@ -57,10 +57,6 @@ export function workflowCutAppend(workflowId: string, cut: WorkflowRunCut | null
 
 export async function workflowIsDeleted(reader: AsyncEventStateReadSurface, workflowId: string): Promise<boolean> {
   return (await reader.readSlice({ aggregateId: `workflow:${workflowId}`, types: ["workflow.run.deleted"], limit: 1 })).facts.length > 0
-}
-
-export function workflowAdoption(binding: WorkflowLaunchBinding, now: string): WorkflowSessionFact {
-  return parseWorkflowRunFact({ type: "workflow.run.adopted", version: 1, actor: "flywheel", payload: { launchedFrom: binding, lastUpdated: now } })
 }
 
 export function workflowDeletion(workflowId: string, now: number): readonly EventStoreAppend[] {

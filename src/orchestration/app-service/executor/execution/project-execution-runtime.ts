@@ -27,11 +27,11 @@ import { queueStartupRecovery } from "../../../session/history/startup-recovery.
 import { reconcileChildSessionCompletions } from "../../../session/control/children/child-session-reconciliation.js"
 import { routeChildResultNotices } from "../../../session/control/children/child-reconciliation-fault.js"
 import { liveChildRuns, runningChildSessionIds, onLiveSessionRemoved, liveSessionControl } from "../../../session/control/live-session-control.js"
-import { bindRetainedOperations, bindSessionStops } from "../../../session/control/module-session-operations.js"
+import { bindSessionStops } from "../../../session/control/module-session-operations.js"
 import { attachedRunnerDelivery } from "../../supervisor/session-background-notifications.js"
 import { createChildSessionControl } from "../../../session/control/messaging/child-session-control.js"
 import { childSessionProjectionAttachment } from "../../../session-store/child-session-projection.js"
-import { bindRetainedOperationHost, composeRetainedOperationHosts } from "../../../../infra/definitions/modules/retained-operation-hosts.js"
+import { bindModuleHost, composeModuleHosts } from "../../../../infra/definitions/modules/retained-operation-hosts.js"
 import { workflowLaunchHost } from "../../../workflow-host/lifecycle/launch-operation-contract.js"
 import { createRuntimeConfigOwner, type RuntimeConfigSnapshot } from "../../../config/runtime-config-owner.js"
 import { publishCustomProvidersFromConfig } from "../../../config/custom-providers.js"
@@ -523,10 +523,8 @@ async function composeRuntime(options: RuntimeCompositionOptions, scope: Runtime
   // An Interrupt or a close of a session at rest and the runtime's
   // continuation of it each take the session's turn here.
   const lanes = createKeyedLanes()
-  // The hosts that run module-owned work here: the workflow controller
-  // commits launches that parents accepted, and stops launched workflows.
-  const moduleHosts = composeRetainedOperationHosts([bindRetainedOperationHost(workflowLaunchHost, workflows)])
-  const retainedOperations = bindRetainedOperations({ reader: projectionReader, writer: eventWriter, hosts: moduleHosts })
+  // The workflows module stops and resumes launched workflows through the controller.
+  const moduleHosts = composeModuleHosts([bindModuleHost(workflowLaunchHost, workflows)])
   const runtimeSupervisor = scope.own("runtime-supervisor", createRuntimeSupervisor({
     transcriptCache, sessionStore, manager, sessionOwnerPid, workflowHosts,
     directories,
@@ -534,8 +532,6 @@ async function composeRuntime(options: RuntimeCompositionOptions, scope: Runtime
     runnerCapabilities: () => runnerCapabilities,
     authProfileId: authRuntime.newSessionProfileId,
     onRunnerError,
-    resumeWorkflow: workflows.resumeWorkflow,
-    retainedOperations,
     sessionStops: bindSessionStops({ hosts: moduleHosts, modules: moduleServices.services, reader: eventReader, projectionReader, writer: eventWriter, projectRoot, read: manager.read, deliverNotification: attachedRunnerDelivery(sessionStore) }),
     reconcileChildSessionCompletions: (parentSessionId, sweep) => reconcileChildSessionCompletions({
       parentSessionId,
@@ -638,7 +634,6 @@ async function composeRuntime(options: RuntimeCompositionOptions, scope: Runtime
       if (host) return Boolean(await host.cut())
       const session = await manager.read(sessionId)
       if (!session || session.kind === "workflow") return false
-      if ((await Promise.all(retainedOperations.map((authority) => authority.read({ sessionId, conversationId: session.conversationId })))).some((cells) => cells.length > 0)) return true
       const end = (await readChatTurnEnd(projectionReader, session.conversationId))?.end
       return sessionId === rootSessionId ? isResumableTurnEnd(end) : end?.reason === "paused"
     },

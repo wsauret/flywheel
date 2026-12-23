@@ -23,7 +23,6 @@ import {
   recoverFinalizedToolResultCheckpoints,
 } from "../../../../src/orchestration/agent-runtime/loop/tool-calls/finalized-tool-result-checkpoint";
 import { createSessionFactWriter } from "../../../../src/orchestration/session/persistence/session-fact-writer";
-import { chatTurnEndOf, turnEndEntryId } from "../../../../src/orchestration/session/conversation/turn-end-record";
 
 // An interrupted turn is reported from the facts its actions already wrote, not
 // from a durable copy of its unfinished prose. A process attaching after the
@@ -140,31 +139,6 @@ describe("a turn a dead process left unfinished", () => {
     const records = (await next.getBranch()).filter((entry) => entry.kind === "message"
       && entry.message.kind === "user" && String(entry.message.content).includes("exited before"));
     expect(records).toHaveLength(1);
-  });
-
-  it("is recorded ahead of held work an idle writer commits, as it is ahead of a message, so Resume still finds it", async () => {
-    const writer = createConversationTreeWriter({ tree });
-    await writer.commitUserTurn(userMessage("fix the parser"));
-    writer.beginTurn();
-    recordToolCall("edit_file", "t1");
-    writer.enqueueMessage(assistantMessage("I have started on"));
-
-    await asAsyncEventWriter(ctx.store).swapInFlight(ctx.sessionId, "workflow.launch", "operation-1", null, { operationId: "operation-1" });
-    const [cell] = ctx.store.readInFlight(ctx.sessionId, "workflow.launch");
-    if (!cell) throw new Error("expected the accepted cell");
-    const noticeId = turnEndEntryId({ reason: "settled" }, "operation-1");
-    const resumed = await attachingProcess(ctx);
-    await createConversationTreeWriter({ tree: resumed }).acceptRetainedOperation({
-      kind: "workflow.launch",
-      key: "operation-1",
-      commit: async () => ({ kind: "refused", notice: { kind: "user", content: "The qa workflow could not start: required skills are missing", origin: "system" }, noticeId, retire: { op: "swap", kind: cell.kind, key: cell.key, expectedRaw: cell.raw, payload: null } }),
-    });
-
-    const branch = await resumed.getBranch();
-    expect(branch.at(-1)?.id).toBe(noticeId);
-    const record = branch.at(-2);
-    expect(record?.kind === "message" && record.message.kind === "user" ? String(record.message.content) : "").toContain("edit_file");
-    expect(chatTurnEndOf(branch)).toEqual({ end: { reason: "crash" }, recorded: true });
   });
 
   it("records nothing when the turn did nothing durable", async () => {

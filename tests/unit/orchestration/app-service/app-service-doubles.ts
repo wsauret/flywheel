@@ -170,7 +170,6 @@ export function workflowController(_sessionStore: SessionStore, _manager: Sessio
   return {
     restoreLaunchTracking: async () => {},
     startWorkflow: async () => ({ error: "Workflow starts are not used in this fixture" }),
-    commitLaunch: async () => ({ kind: "retained" }),
     stopLaunch: async () => { throw new Error("Workflow stops are not used in this fixture") },
     launchCut: async () => undefined,
     resumeLaunch: async () => ({ ok: false, error: "Workflow resumes are not used in this fixture" }),
@@ -339,7 +338,6 @@ export function fakeManager(overrides: Partial<FakeManager> = {}): FakeManager {
     allocateId: () => "allocated-id",
     publishWorkflow: async (opts) => opts.id,
     commitWorkflow: async () => { throw new Error("Workflow publication is not used by this fixture") },
-    adoptWorkflow: async () => false,
     publishSubagent: async (opts) => opts.id,
     createChat: async (opts) => opts.id ?? "created-id",
     createChatFromContext: async () => "created-id",
@@ -396,7 +394,6 @@ export function runtimeSupervisor(overrides: Partial<RuntimeSupervisor> = {}): R
     ensureChatRunner: async () => { throw new Error("chat runner is not used") },
     sessionKind: async () => "chat",
     sendChat: async (): Promise<SendChatOutcome> => ({ ok: true }),
-    acceptRetainedOperation: async () => true,
     activateSession: async () => true,
     releaseSession: async () => {},
     hideSession: async () => {},

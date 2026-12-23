@@ -55,7 +55,6 @@ export function makeMemoryTreeWriter(): ConversationTreeWriterController {
       return `e${entryId}`
     },
     async commitQueuedUserInput() { throw new Error("queued-input recovery requires the SQLite writer in this test") },
-    async acceptRetainedOperation() {},
     async commitTurnEnd() { return { kind: "user", content: "interrupted", origin: "system" } },
     async commitHeldMessage(input: ChatInputLike) {
       const producer = typeof input === "string" ? undefined : input.producer

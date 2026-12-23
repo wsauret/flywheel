@@ -130,16 +130,10 @@ const AgentInputWithdrawnV1Schema = defineFact({
   }),
 })
 
-/** A question that Flywheel closed because no answer can still act on it.
- *  `child_question_retired`: an agent of a workflow asked it in a build before
- *  such agents stopped asking the person (PI-AGENT-024). The workflow
- *  withdraws it when it resumes, and the ask settles with a result that tells
- *  the agent to message its parent instead. The withdrawal that writes it is
- *  removed after 2027-04-03.
- *  `workflow_launch_retired`: it asks to launch a workflow by name, which no
- *  workflow can be now. Recovery withdraws it, and the ask settles with a
- *  result that names the retired workflow. The withdrawal that writes it is
- *  removed after 2027-04-30. The fact stays readable as history. */
+/** History only: v0.1.0 to v0.1.7 wrote this when they closed a question of
+ *  an earlier build that no answer could act on: one that an agent of a
+ *  workflow asked, or one that asked to launch a workflow by name.
+ *  Compatibility: last written by v0.1.7. */
 const AgentInputWithdrawnSchema = defineFact({
   type: "agent_input.withdrawn",
   version: 2,

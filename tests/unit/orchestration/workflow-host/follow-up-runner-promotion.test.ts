@@ -1,3 +1,4 @@
+import { loadQueueSnapshotFromReader } from "../../../../src/workflows/vm/recovery/workflow-view"
 import { afterEach, expect, test } from "bun:test"
 import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
@@ -105,5 +106,5 @@ test("a completed workflow runner returns to its parent and refuses new conversa
   expect((await readWorkflowQueuedUserInputs(store, "session")).map(({ key }) => key)).toEqual(["retained"])
   // A completed run takes no live message: its control ended with the run.
   expect(liveWorkflowControl(runtime.runSync(EventReaderService), "session")).toBeUndefined()
-  expect(await runner.readQueue()).toMatchObject({ status: "completed" })
+  expect(await loadQueueSnapshotFromReader(store, "session")).toMatchObject({ status: "completed" })
 })

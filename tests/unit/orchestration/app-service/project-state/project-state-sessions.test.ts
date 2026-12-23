@@ -1,3 +1,4 @@
+import { createWorkflowController } from "../../../../../src/orchestration/workflow-host/lifecycle/controller.js"
 import { afterEach, describe, expect, test } from "bun:test"
 import { createProjectStateSessionManager, createProjectStateSessionsService, type ProjectStateSessionCommand } from "../../../../../src/orchestration/app-service/project-state/project-state-sessions.js"
 import { createSessionManager, ParentPublicationContendedError, type SessionManager, type SessionMetadataChange } from "../../../../../src/orchestration/session/manager.js"
@@ -11,7 +12,7 @@ import { readOwedWork } from "../../../../../src/orchestration/session/control/o
 import { readToolExecution } from "../../../../../src/orchestration/session/runtime-facts/tool-execution-projection.js"
 import { contentEvidence } from "../../../../../src/infra/substrate/runtime-facts/content-evidence.js"
 import { prepareSessionFactAppend } from "../../../../../src/orchestration/session/persistence/session-fact-writer.js"
-import { cleanupProjectRoots, createDeps, fixtureSource, launchingController, modelLaunch } from "../../workflow-host/_workflow-controller-fixtures.js"
+import { cleanupProjectRoots, createDeps, fixtureSource, modelLaunch } from "../../workflow-host/_workflow-controller-fixtures.js"
 
 const roles = { worker: { model: "claude-sonnet-4.5", effort: "high" } }
 const assignment = roles.worker
@@ -26,7 +27,6 @@ function fakeManager(rows: Awaited<ReturnType<SessionManager["listMetadata"]>> =
     allocateId: () => "manager-id",
     async publishWorkflow(input) { record("publishWorkflow", input); return "workflow-id" },
     async commitWorkflow(input) { record("commitWorkflow", input); return { kind: "stored", events: [] } },
-    async adoptWorkflow(input) { record("adoptWorkflow", input); return true },
     async publishSubagent(input) { record("publishSubagent", input); return "subagent-id" },
     async createChat(input) { record("createChat", input); return "chat-id" },
     async forkChat(id) { record("forkChat", id); return "fork-id" },
@@ -100,7 +100,7 @@ describe("project state session boundary", () => {
       await releaseAuth.promise
       throw new Error("Model sign-in refused")
     }
-    const controller = launchingController(deps)
+    const controller = createWorkflowController(deps)
     const origin = await modelLaunch(deps)
     const source = fixtureSource(deps)
     const input = { source, description: "Register a workflow" }
@@ -231,14 +231,11 @@ describe("project state session boundary", () => {
       id: "w", description: "work", summary: "Short work", workflowDefinitionId: "implementation", initialRoles: roles,
       facts: [],
       launchedFrom: { parentSessionId: "parent", conversationId: "conversation", toolUseId: "tool-use" },
-      retainedOperation: { op: "swap" as const, kind: "workflow.launch", key: "accepted", expectedRaw: "{\"accepted\":true}", payload: null },
     }
 
     expect(await client.publishWorkflow(workflow)).toBe("workflow-id")
     const commit = { workflowId: "w", events: [] }
     expect(await client.commitWorkflow(commit)).toEqual({ kind: "stored", events: [] })
-    const adoption = { workflowId: "w", launchedFrom: workflow.launchedFrom }
-    expect(await client.adoptWorkflow(adoption)).toBe(true)
     expect(await client.createChat({ id: "c", initialState: "inactive", initialRoles: roles })).toBe("chat-id")
     expect(await client.forkChat("source")).toBe("fork-id")
     const capturedContext = [
@@ -280,7 +277,6 @@ describe("project state session boundary", () => {
     expect(fake.calls).toEqual([
       ["publishWorkflow", workflow],
       ["commitWorkflow", commit],
-      ["adoptWorkflow", adoption],
       ["createChat", { id: "c", initialState: "inactive", initialRoles: roles }],
       ["forkChat", "source"], ["createChatFromContext", "source", capturedContext],
       ["read", "c"],

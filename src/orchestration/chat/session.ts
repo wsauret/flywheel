@@ -249,8 +249,6 @@ export function createChatSession(callbacks: ChatCallbacks, deps: ChatSessionDep
         return controls.deliverCommitted(input)
       })
     },
-    acceptRetainedOperation: (operation) =>
-      inSession(() => deps.treeWriter.acceptRetainedOperation(operation)),
     deliverBackgroundNotification: (notification) =>
       inSession(() => lifecycle.deliverBackgroundNotification(notification)),
     requestWithContext: (input, context) => inSession(() => {

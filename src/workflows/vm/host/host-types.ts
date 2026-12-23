@@ -44,11 +44,6 @@ export class WorkflowHostLifecycleError extends Schema.TaggedError<WorkflowHostL
   { operation: Schema.NonEmptyString, message: MessageSchema, failures: Schema.Array(Schema.String) },
 ) {}
 
-export class WorkflowPreCutoverError extends Schema.TaggedError<WorkflowPreCutoverError>()(
-  "WorkflowPreCutoverError",
-  { sessionId: IdSchema, message: MessageSchema },
-) {}
-
 export class WorkflowMalformedStateError extends Schema.TaggedError<WorkflowMalformedStateError>()(
   "WorkflowMalformedStateError",
   { sessionId: IdSchema, message: MessageSchema },
@@ -67,7 +62,6 @@ export type WorkflowVmHostFailure =
   | { readonly kind: "interruption"; readonly operation: string; readonly message: string }
   | { readonly kind: "lifecycle"; readonly operation: string; readonly message: string; readonly failures: readonly string[] }
   | { readonly kind: "definition_drift"; readonly workflowId: string; readonly message: string }
-  | { readonly kind: "pre_cutover"; readonly sessionId: string; readonly message: string }
   | { readonly kind: "malformed_state"; readonly sessionId: string; readonly message: string }
   | { readonly kind: "drift_evidence_persistence"; readonly workflowId: string; readonly message: string }
   | { readonly kind: "workflow"; readonly message: string }

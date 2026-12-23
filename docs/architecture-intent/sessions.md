@@ -61,7 +61,7 @@ Each workflow retry and overflow continuation runs in a new attempt session, and
 
 ## ARCH-SESSIONS-013: Live ownership is distinct from immutable ancestry
 
-A live child link exists only while the child's current binding names that parent, and the latest adoption supplies that binding without rewriting the launch. Only the live binding authorizes completion, direct-child control, settlement, and deletion. Immutable creation, link, adoption, and fork facts serve inspection and accounting, survive unlink, stay until their deleted chat is erased, and tolerate missing endpoints, and live child supervision is derived runtime state.
+A live child link exists only while the child's current binding names that parent. Replay uses the launch binding unless a recorded adoption exists. The latest such record supplies the current binding without rewriting the launch. Only the live binding authorizes completion, direct-child control, settlement, and deletion. Immutable creation, link, adoption, and fork facts serve inspection and accounting, survive unlink, stay until their deleted chat is erased, and tolerate missing endpoints. Live child supervision is derived runtime state.
 Because: Launch, adoption, and fork lineage is history, not current ownership.
 
 ## ARCH-SESSIONS-014: Deletion follows current work ownership under one fence
@@ -148,7 +148,7 @@ Not: A separate durable hop counter.
 
 ## ARCH-SESSIONS-034: No commit splits a tool exchange
 
-The turn owner alone declares when a conversation writer is inside a turn, and a save point within the turn never ends it. Only an idle writer appends directly and runs interruption recovery. Notices that arrive mid-turn and module-owned held work commit only when no tool call awaits results, the turn ends, or the writer is idle.
+The turn owner alone declares when a conversation writer is inside a turn, and a save point within the turn never ends it. Only an idle writer appends directly and runs interruption recovery. Notices that arrive mid-turn commit only when no tool call awaits results, the turn ends, or the writer is idle.
 Because: An empty buffer after the tool-call barrier is not the end of the turn, and recovery must never mistake a live turn's results for a dead process's.
 
 ## ARCH-SESSIONS-035: Turn ends are recorded in the conversation

@@ -3,7 +3,7 @@ import { asAsyncEventReadSurface, asAsyncEventWriter, type AsyncEventStateReadSu
 import { resolveEventStoreDbFile } from "../../../../../../src/infra/platform/files/paths.js"
 import { createSqliteEventStore } from "../../../../../../src/infra/substrate/store/sqlite-event-store.js"
 import { createWorkflowPlacements, createWorkflowRunReader } from "../../../../../../src/orchestration/modules/workflows/runs/run-record.js"
-import { workflowAdoption } from "../../../../../../src/orchestration/modules/workflows/run-facts.js"
+import { workflowAdoption } from "../../../session/_session-manager-fixtures.js"
 import { buildSessionMetadataAppend } from "../../../../../../src/orchestration/session/metadata/catalog/session-metadata-store.js"
 import { countStateRequests } from "../../../../../helpers/state-requests.js"
 import { temporaryDirectories } from "../../../../../helpers/directories.js"

@@ -34,7 +34,6 @@ import { readChatTurnEnd } from "../../session/control/chat-session-run-evidence
 import { awaitsContinuation } from "../../session/control/owed-work.js"
 import { readCapacityWait } from "../../session/control/capacity-wait-cell.js"
 import { capacityWaitNotice } from "../../session/control/capacity-wait.js"
-import { hasPendingRetainedOperation } from "../../session/control/module-session-operations.js"
 import { keptCommandsOf } from "../../session/command-handover.js"
 import { presentedTurn } from "./catalog/status-projection.js"
 import { readReplyWaitViews, toReplyWaitViews, type OpenReplyWaitView } from "../../session/control/messaging/reply-waits.js"
@@ -301,8 +300,7 @@ async function sessionActionEvidence({ reader, projectionReader }: EvidenceReads
   }
   if (kind === "chat" && conversationId !== undefined) {
     const chatTurnEnd = await readChatTurnEnd(projectionReader, conversationId)
-    const retainedInput = await hasPendingRetainedOperation(reader, sessionId, conversationId)
-    return { ...(chatTurnEnd ? { chatTurnEnd } : {}), retainedInput, ...owed }
+    return { ...(chatTurnEnd ? { chatTurnEnd } : {}), ...owed }
   }
   return owed
 }

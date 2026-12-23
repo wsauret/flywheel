@@ -7,7 +7,7 @@ import { createSqliteEventStore } from "../../../../src/infra/substrate/store/sq
 import { resolveEventStoreDbFile } from "../../../../src/infra/platform/files/paths"
 import { createBackgroundWorkRegistry } from "../../../../src/orchestration/session/control/background-work/background-work"
 import { buildSubagentCompleted } from "../../../../src/orchestration/modules/subagents/history/subagent-run-fact-writers"
-import { workflowAdoption } from "../../../../src/orchestration/modules/workflows/run-facts"
+import { workflowAdoption } from "./_session-manager-fixtures"
 import { reconcileChildSessionCompletions } from "../../../../src/orchestration/session/control/children/child-session-reconciliation"
 import { QUEUED_BACKGROUND_NOTIFICATION_IN_FLIGHT_KIND } from "../../../../src/orchestration/session/conversation/queued-background-notifications"
 import { registerLiveSessionControl } from "../../../../src/orchestration/session/control/live-session-control"

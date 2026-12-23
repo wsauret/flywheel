@@ -27,7 +27,6 @@ const refusingSessionManager: SessionManager = {
   allocateId: refuse("sessionManager.allocateId"),
   publishWorkflow: refuse("sessionManager.publishWorkflow"),
   commitWorkflow: refuse("sessionManager.commitWorkflow"),
-  adoptWorkflow: refuse("sessionManager.adoptWorkflow"),
   publishSubagent: refuse("sessionManager.publishSubagent"),
   createChat: refuse("sessionManager.createChat"),
   forkChat: refuse("sessionManager.forkChat"),

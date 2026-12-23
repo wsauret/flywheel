@@ -20,19 +20,17 @@ function questionSettlementFact(interactionId: string, command: QuestionSettleme
     : { type: "agent_input.cancelled", version: 1, actor: "user", payload: { interactionId, reason: "user_cancelled" } }
 }
 
-/** Records a person's answer or skip of one pending question. A chat's
- *  question first places its settlement in the conversation when an
- *  earlier build left it behind later entries (`settleLateQuestion`); the
- *  question of a retired workflow agent records only its fact. Answers how
- *  the settlement reaches the agent. */
+/** Records a person's answer or skip of one pending question. It first places
+ *  the settlement in the conversation when an earlier build left the question
+ *  behind later entries (`settleLateQuestion`). Answers how the settlement
+ *  reaches the agent. */
 export async function recordQuestionSettlement(
   ctx: Pick<SessionRuntimeActorContext, "projectionReader" | "eventWriter">,
   sessionId: string,
   interaction: Extract<AgentInputEntry, { kind: "pending" }>,
   command: QuestionSettlement,
-  retiredAgentQuestion: boolean,
 ): Promise<LateQuestionSettlement> {
-  const late = retiredAgentQuestion ? { kind: "in_place" as const } : await settleLateQuestion(
+  const late = await settleLateQuestion(
     { conversationId: interaction.conversationId, sessionId, store: ctx.projectionReader, projectionReader: ctx.projectionReader, writer: ctx.eventWriter },
     interaction,
     command.kind === "question.answer" ? { kind: "answered", answers: command.answers } : { kind: "cancelled" },

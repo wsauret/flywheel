@@ -9,7 +9,7 @@ import { join } from "node:path"
 import { createSqliteEventStore } from "../../../../src/infra/substrate/store/sqlite-event-store"
 import { resolveEventStoreDbFile } from "../../../../src/infra/platform/files/paths"
 import { workflowParentBinding } from "../../../helpers/workflow-parent.js"
-import { publishTestWorkflow } from "./_session-manager-fixtures"
+import { adoptTestWorkflow, publishTestWorkflow } from "./_session-manager-fixtures"
 
 export function transcriptStores(accept: (store: LocalSqliteEventStore, directory: string) => void): void {
   let directory: string
@@ -54,7 +54,7 @@ export function transcriptFixture(currentStore: () => LocalSqliteEventStore, dir
       ? await workflowParentBinding(manager, { workflowDefinitionId: "implementation" })
       : { parentSessionId, conversationId, toolUseId }
     await publishTestWorkflow(manager, { id: childId, name, workflowDefinitionId: "implementation", initialRoles: {}, launchedFrom })
-    if (adopted) await manager.adoptWorkflow({ workflowId: childId, launchedFrom: { parentSessionId, conversationId, toolUseId } })
+    if (adopted) adoptTestWorkflow(currentStore(), { workflowSessionId: childId, previousParentId: launchedFrom.parentSessionId, parentSessionId, parentConversationId: conversationId, toolUseId })
     return childId
   }
   function appendSessionFact(sessionId: string, fact: Omit<EventStoreAppend, "aggregateId" | "sessionId" | "timestamp">): void {

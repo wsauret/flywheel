@@ -196,7 +196,7 @@ Sessions have three kinds:
 
 A session owns one conversation tree. Subagent runs reuse their child's tree; each started workflow attempt receives a separate member session and tree. Session detail, budget, status, and output use `sessionId`. Workflow control, run detail, views, and live membership use `workflowId`.
 
-Session relationships have two meanings. Current workflow and subagent bindings authorize completion, control, settlement, and leaf-first deletion. Immutable creation, link, and adoption ancestry supports inspection and exact request accounting but never authorizes deletion. Adoption changes the live binding without rewriting the original launch. Ancestry facts stay until their deleted chat is erased (ARCH-SESSIONS-013). Independent forks survive parent deletion, and ancestry readers tolerate missing historical endpoints.
+Session relationships have two meanings. Current workflow and subagent bindings authorize completion, control, settlement, and leaf-first deletion. Replay uses the latest recorded adoption for the current binding, or the original launch binding if no adoption exists. Immutable creation, link, and adoption ancestry supports inspection and exact request accounting but never authorizes deletion. Ancestry facts stay until their deleted chat is erased (ARCH-SESSIONS-013). Independent forks survive parent deletion, and ancestry readers tolerate missing historical endpoints.
 
 Current persisted session state is intentionally small:
 
@@ -347,7 +347,7 @@ On a chat message:
 6. `runAgentTurn()` and resilience handling reconnect transient stream failures, surface provider failures, and reset connection state.
 7. On disposal, the chat runner awaits a final `flushSavePoint` so no in-flight save-point batch is lost.
 
-Chat sessions answer questions and launch workflows through the admitted workflow tool. SessionManager atomically publishes run registration, the parent invocation, and the current binding before execution. Launches retain host-attested evidence and Ask confirmation. The terminal keeps the parent foreground; a web workflow screen keeps the launching chat served.
+Chats launch workflows through the admitted workflow tool. In Ask mode, the host claims the confirmation before publication. SessionManager registers the run with a binding to the chat's existing tool call before execution. The terminal keeps the parent foreground; a web workflow screen keeps the launching chat served.
 
 ## Workflow Flow
 
@@ -355,7 +355,7 @@ When a chat agent writes and launches a workflow:
 
 1. **Tool dispatch** - the chat calls the workflow tool with content or a file path. Content is saved in the session's `scratch/workflows/` directory. A path outside that directory is copied there. The tool admits the saved file.
 2. **Dependency preparation** - `prepareWorkflowDeps()` loads config, resolves auth, creates the agent runner factory, and lists available models.
-3. **Compile and publish** - `prepareWorkflowLaunch()` compiles the definition. The writer atomically publishes run registration and settings, the parent invocation and binding, request seed, and initialized control. It creates no workflow session.
+3. **Compile and publish** - `prepareWorkflowLaunch()` compiles the definition. The writer atomically publishes the run registration and initialized control. The registration includes settings, the request seed, and the binding to the host-attested chat conversation and its existing tool call. It creates no workflow session.
 4. **Runner setup** - the executor's workflow-host collection owns the run's transient host outside SessionStore. Run bookkeeping resources remain distinct from each member's execution resources.
 5. **Host setup** - orchestration supplies the worker callback and other boundary dependencies to `createWorkflowVmHost()`. This is the one async host for the workflow. The host owns interruption, waiting, commits, and ordered disposal; it does not choose transitions. Its control surface returns Promises and typed failures, and the owning resource `Scope` stays in orchestration.
 6. **Strict preflight** - the host strictly replays `workflow:<workflowId>`, checks definition identity, reconstructs XState control, and derives views and context. No persisted queue or machine snapshot is authority.

@@ -1,5 +1,5 @@
 import { installedModules, workflowRunOwner, workflowRunReader, type FirstPartyModule } from "../../module-contract/module-catalog.js"
-import type { ChildSessionPorts, ChildStopAnswer, ModuleChildSession, ModuleChildSessionHistory, ModuleRetainedOperationAuthority, ModuleRetainedOperationContribution, ModuleSessionDeletion } from "../../module-contract/module-seams.js"
+import type { ChildSessionPorts, ChildStopAnswer, ModuleChildSession, ModuleChildSessionHistory, ModuleSessionDeletion } from "../../module-contract/module-seams.js"
 import type { SessionManager } from "../manager.js"
 import type { ReplayedSession } from "../metadata/schemas.js"
 import { readToolExecution } from "../runtime-facts/tool-execution-projection.js"
@@ -22,32 +22,6 @@ export function installedChildSessionHistory(modules: readonly FirstPartyModule[
 
 export function installedSessionAdmission() {
   return installedModules().flatMap((module) => module.sessionAdmission ? [module.sessionAdmission] : [])
-}
-
-/** In-flight kinds whose acceptance or retirement changes session controls. */
-export function retainedOperationKinds(): readonly string[] {
-  return installedModules().flatMap((module) => (module.retainedOperations ?? []).map((operation) => operation.kind))
-}
-
-/** Binds every installed module's retained-operation authority over one
- *  composition's reader, writer, and hosts. The kinds the state Worker admits
- *  (`retainedOperationKinds`) come from the same installed list, so each
- *  admitted kind has exactly one authority here. */
-export function bindRetainedOperations(input: Parameters<ModuleRetainedOperationContribution["bind"]>[0]): readonly ModuleRetainedOperationAuthority[] {
-  return installedModules().flatMap((module) => (module.retainedOperations ?? []).map((operation) => operation.bind(input)))
-}
-
-export async function hasPendingRetainedOperation(
-  reader: Parameters<ModuleRetainedOperationContribution["pending"]>[0],
-  sessionId: string,
-  conversationId: string,
-): Promise<boolean> {
-  for (const module of installedModules()) {
-    for (const operation of module.retainedOperations ?? []) {
-      if (await operation.pending(reader, sessionId, conversationId)) return true
-    }
-  }
-  return false
 }
 
 /** Settles the installed kind owner without granting execution authority. */

@@ -25,9 +25,9 @@ import { readReplyWaits } from "../conversation/reply-wait-cells.js"
  *  stops at the first tail that `decides` what its reader answers (the turn
  *  end, by default) or at the start of the conversation. Most turns end in their newest batch. The batches after the
  *  turn end hold only entries that decide nothing, such as labels a rename
- *  appended, notices a review committed, settled records a direct launch
- *  committed, or messages that other sessions sent to an interrupted chat,
- *  each in its own batch. No count of such batches bounds the read, because a
+ *  appended, notices a review committed, or messages that other sessions
+ *  sent to an interrupted chat, each in its own batch. No count of such
+ *  batches bounds the read, because a
  *  read that stops before the turn end answers other than the whole-branch
  *  read (`chatTurnEndOf`). Each read holds one batch, so a large batch, such
  *  as a message with images, never shares a slice with another batch, and the
@@ -357,8 +357,8 @@ function admitsResume(kind: "chat" | "workflow-agent", lifecycleState: SessionLi
  *  successor owes continuation. A chat has no terminal stop (PI-INTERACTION-043).
  *  A workflow agent's row (`kind`) takes the same actions, and its Resume
  *  follows the workflow agent's own rule (`admitsResume`). */
-export function chatSessionActions(kind: "chat" | "workflow-agent", lifecycleState: SessionLifecycleState, turnEnd?: ChatTurnEnd, continuationOwed = false, retainedInput = false): readonly ChatSessionAction[] {
-  const resume = !continuationOwed && (retainedInput || admitsResume(kind, lifecycleState, turnEnd)) ? ["chat.resume" as const] : []
+export function chatSessionActions(kind: "chat" | "workflow-agent", lifecycleState: SessionLifecycleState, turnEnd?: ChatTurnEnd, continuationOwed = false): readonly ChatSessionAction[] {
+  const resume = !continuationOwed && admitsResume(kind, lifecycleState, turnEnd) ? ["chat.resume" as const] : []
   return lifecycleState === "active" || continuationOwed ? ["chat.interrupt", ...resume, "session.delete"] : [...resume, "session.delete"]
 }
 

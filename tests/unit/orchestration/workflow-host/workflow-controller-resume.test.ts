@@ -8,14 +8,10 @@ import { join } from "node:path"
 import { createSqliteEventStore } from "../../../../src/infra/substrate/store/sqlite-event-store"
 import { resolveEventStoreDbFile } from "../../../../src/infra/platform/files/paths"
 import { asAsyncEventReadSurface } from "../../../../src/infra/substrate/store/event-store-types"
-import { loadQueueSnapshotFromReader } from "../../../../src/workflows/vm/recovery/workflow-view"
 import { createWorkflowController } from "../../../../src/orchestration/workflow-host/lifecycle/controller"
 import { createSessionManager } from "../../../../src/orchestration/session/manager"
 import { prepareWorkflowLaunch } from "../../../../src/orchestration/workflow-host/lifecycle/publish"
 import { commitWorkflowEvent, createMockWorkflowHosts } from "./_workflow-host-fixtures"
-import type { WorkflowView } from "../../../../src/workflows/view/types.js"
-import { plainAgentTree } from "../../../helpers/workflow-view.js"
-import { loadAgentInputProjection } from "../../../../src/orchestration/session/agent-input/agent-input-projection"
 import {
   cleanupProjectRoots,
   trackProjectRoot,
@@ -90,9 +86,7 @@ describe("WorkflowController", () => {
         prepare: async (profileId) => { preparedProfiles.push(profileId); return makeWorkflowDeps() },
       })
       const start = mock(async (options: Parameters<WorkflowHosts["start"]>[0]) => {
-        const queue = await loadQueueSnapshotFromReader(reader, options.sessionId)
-        if (!queue) throw new Error("Missing published queue")
-        await options.onPrepared?.(queue)
+        await options.onPrepared?.()
         return options.sessionId
       })
       const workflowHosts: WorkflowHosts = {
@@ -288,34 +282,6 @@ describe("WorkflowController", () => {
       expect(remove).toHaveBeenCalledTimes(1)
       expect(workflowHosts._startCalls.map(({ startMode }) => startMode)).toEqual(["operator_resume"])
     })
-    // A step of an earlier build could ask the person, and the workflow then
-    // refused to resume while the question was open. Steps no longer ask
-    // (PI-AGENT-024), so the resume withdraws the question and continues.
-    it("resumes over a step question an earlier build left open and withdraws it", async () => {
-      const manager = createMockManager()
-      const workflowHosts = createMockWorkflowHosts()
-      workflowHosts.start = mock(async (options) => {
-        await options.onDefinitionAccepted?.()
-        const attempts = [{ id: "step", definitionId: "work", briefId: "work", workflowDefinitionId: "asking", name: "Work", status: "pending", writes: [], resumeRevertCount: 0, lastConversationId: "step-conversation" }] as const
-        await options.onPrepared?.({ cursor: 0, attempts, tree: plainAgentTree(attempts), status: "paused", mutationLog: [] } satisfies WorkflowView)
-        return options.sessionId
-      })
-      const deps = createDeps({ manager, workflowHosts })
-      await seedWorkflowRequest(deps, "asking-workflow", "Asking workflow")
-      await deps.eventWriter.append({
-        aggregateId: "session:asking-workflow", sessionId: "asking-workflow", type: "agent_input.requested", version: 3, actor: "agent", timestamp: 2,
-        payload: {
-          interactionId: "ask-1", conversationId: "step-conversation", toolUseId: "ask-1",
-          request: [{ question: "Continue?", choices: [{ kind: "option", choiceId: "yes", label: "Yes" }], multiSelect: false }],
-        },
-      })
-
-      await expect(createWorkflowController(deps).resumeWorkflow("asking-workflow")).resolves.toEqual({ kind: "resumed", sessionId: "asking-workflow" })
-      const question = (await loadAgentInputProjection(deps.projectionReader, "asking-workflow")).get("ask-1")
-      expect(question).toMatchObject({ kind: "withdrawn", reason: "child_question_retired" })
-      expect(await manager.read("asking-workflow")).toBeNull()
-      expect(workflowHosts.start).toHaveBeenCalledTimes(1)
-    })
     it.each([
       { failure: { kind: "definition_drift" as const, workflowId: FIXTURE_WORKFLOW_ID, message: "Definition drift" }, result: "definition_drift" },
       { failure: { kind: "attempt_refused" as const, attemptId: "attempt-1", message: "Invocation budget exhausted (1/1)" }, result: "unavailable" },
@@ -411,9 +377,16 @@ describe("WorkflowController", () => {
         const wfDeps = makeWorkflowDeps()
         const prepared = await prepareWorkflowLaunch({
           authProfileId: wfDeps.activeProfileId ?? "default",
-          workflow: await fixtureWorkflow({ projectRoot }),
+          workflow: await fixtureWorkflow({ projectRoot }, `id: repair
+name: Repair
+phases:
+  - phase: investigate
+    name: Investigate
+    model: gpt-5.5
+    effort: low
+    brief: Investigate the reported issue.
+`),
           description: "Resume Target",
-          agents: { investigate: { model: "gpt-5.5", effort: "low" } },
           deps: wfDeps,
           projectRoot,
           definitionRevision: wfDeps.definitions.captureRevision(),

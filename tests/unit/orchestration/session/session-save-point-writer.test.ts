@@ -3,14 +3,10 @@ import { createConversationTreeWriter } from "../../../../src/orchestration/sess
 import { createConversationTreeWriterController } from "../../../../src/orchestration/chat/tree-writer";
 import { ConversationTree } from "../../../../src/orchestration/session/conversation/tree/conversation-tree";
 import type { ConversationMessage } from "../../../../src/infra/providers/llm/conversation/conversation-message.js";
-import type { HeldRetainedOperation } from "../../../../src/orchestration/module-contract/module-seams";
 import { asAsyncEventReadSurface, asAsyncEventWriter } from "../../../../src/infra/substrate/store/event-store-types";
-import { Log } from "../../../../src/infra/diagnostics/log";
-import { chatTurnEndOf, isResumableTurnEnd, turnEndEntryId } from "../../../../src/orchestration/session/conversation/turn-end-record";
 import {
   assistantMessage,
   assistantToolUseMessage,
-  attachingProcess,
   createSavePointContext,
   disposeSavePointContext,
   messageContent,
@@ -28,6 +24,8 @@ beforeEach(async () => {
   ctx = await createSavePointContext();
   tree = ctx.tree;
 });
+
+afterEach(() => disposeSavePointContext(ctx));
 
 describe("raw live conversation capture", () => {
   it("yields cooperatively while keeping one captured pending boundary", async () => {
@@ -103,229 +101,6 @@ describe("raw live conversation capture", () => {
     expect(await controller.captureCommittedForkMessages()).toEqual([userMessage("compacted context")]);
     await controller.dispose();
   });
-});
-
-describe("ConversationTreeWriter — retained operations", () => {
-  const launch = (key: string, commit: HeldRetainedOperation["commit"]): HeldRetainedOperation => ({ kind: "workflow.launch", key, commit });
-
-  it("commits held work when the busy turn ends, never at a save point inside it, and dispatches it once", async () => {
-    const writer = createConversationTreeWriter({ tree });
-    const order: string[] = [];
-    const dispatched = Promise.withResolvers<void>();
-    const registered = Promise.withResolvers<void>();
-    await writer.commitUserTurn(userMessage("start"));
-    writer.beginTurn();
-    writer.enqueueMessage(assistantToolUseMessage("t1"));
-    await writer.acceptRetainedOperation(launch("operation-1", async () => {
-      order.push("commit");
-      return { kind: "committed", dispatch: () => {
-        order.push("dispatch");
-        dispatched.resolve();
-        return registered.promise;
-      } };
-    }));
-
-    await writer.flushSavePoint(new Set(["t1"]));
-    writer.enqueueMessage(toolResultMessage("t1", "ok"));
-    await writer.flushSavePoint();
-    expect(order).toEqual([]);
-
-    writer.enqueueMessage(assistantMessage("done"));
-    const ending = writer.endTurn();
-    await dispatched.promise;
-    expect(await Promise.race([ending.then(() => "ended"), new Promise((resolve) => setTimeout(() => resolve("waiting"), 0))])).toBe("waiting");
-    registered.resolve();
-    await ending;
-    expect(order).toEqual(["commit", "dispatch"]);
-    expect((await readEntries(tree)).map((entry) => messageContent(entry)?.kind)).toEqual(["user", "assistant", "toolResult", "assistant"]);
-
-    await writer.flushSavePoint();
-    expect(order).toEqual(["commit", "dispatch"]);
-  });
-
-  it("commits work accepted while the turn's last drain runs, at any point of that drain, before the turn ends", async () => {
-    // The acceptance lands a few microtasks after the turn's batch commits,
-    // which sweeps the gap between the drain's held-work loop and idle.
-    for (let ticks = 0; ticks < 8; ticks += 1) {
-      const writer = createConversationTreeWriter({ tree });
-      await writer.commitUserTurn(userMessage(`start ${ticks}`));
-      writer.beginTurn();
-      writer.enqueueMessage(assistantMessage(`done ${ticks}`));
-      let commits = 0;
-      const { promise: accepted, resolve: accept } = Promise.withResolvers<void>();
-      const append = tree.appendMessages.bind(tree);
-      const restore = spyOn(tree, "appendMessages").mockImplementationOnce(async (...args) => {
-        const outcome = await append(...args);
-        let gap = Promise.resolve();
-        for (let tick = 0; tick < ticks; tick += 1) gap = gap.then(() => {});
-        void gap.then(() => accept(writer.acceptRetainedOperation(launch(`operation-${ticks}`, async () => {
-          commits += 1;
-          return { kind: "committed", dispatch: () => {} };
-        }))));
-        return outcome;
-      });
-      await writer.endTurn();
-      // No later save point: the acceptance itself is the only trigger. An
-      // acceptance during the drain resolves at once and the drain commits
-      // it; one after the drain commits before it resolves.
-      await accepted;
-      restore.mockRestore();
-      expect({ ticks, commits }).toEqual({ ticks, commits: 1 });
-    }
-  });
-
-  it("keeps an operation that contention retained, and an idle writer retries it once when a Resume hands it over again", async () => {
-    const writer = createConversationTreeWriter({ tree });
-    let contended = true;
-    let commits = 0;
-    let dispatches = 0;
-    const operation = launch("reserved-child-and-entry-ids", async () => {
-      commits += 1;
-      return contended ? { kind: "retained" } : { kind: "committed", dispatch: () => { dispatches += 1; } };
-    });
-
-    await writer.acceptRetainedOperation(operation);
-    expect([commits, dispatches]).toEqual([1, 0]);
-
-    // A Resume reads the same cell again and hands the writer its operation.
-    contended = false;
-    await writer.acceptRetainedOperation(launch("reserved-child-and-entry-ids", operation.commit));
-    expect([commits, dispatches]).toEqual([2, 1]);
-  });
-
-  /** Accepts a launch cell under `key`, and returns an operation that the
-   *  module refuses with `content` and that retires that exact cell. */
-  async function refusedLaunch(key: string, content: string) {
-    await asAsyncEventWriter(ctx.store).swapInFlight(ctx.sessionId, "workflow.launch", key, null, { operationId: key });
-    const cell = ctx.store.readInFlight(ctx.sessionId, "workflow.launch").find((candidate) => candidate.key === key);
-    if (!cell) throw new Error("expected the accepted cell");
-    const notice: ConversationMessage = { kind: "user", content, origin: "system" };
-    const noticeId = turnEndEntryId({ reason: "settled" }, key);
-    const retire = { op: "swap", kind: cell.kind, key: cell.key, expectedRaw: cell.raw, payload: null } as const;
-    return { notice, noticeId, operation: launch(key, async () => ({ kind: "refused", notice, noticeId, retire })) };
-  }
-
-  it("retires a refused operation's cell with its notice in one batch, settles the exchange, and goes on to the next", async () => {
-    const { notice, noticeId, operation } = await refusedLaunch("operation-1", "The QA workflow could not start: required skills are missing");
-    const order: string[] = [];
-    const writer = createConversationTreeWriter({ tree });
-    await writer.commitUserTurn(userMessage("start"));
-    writer.beginTurn();
-    // The owner learns of each record only once it is durable: the refusal's
-    // notice and its cell's retirement land in one batch.
-    const retired = () => !ctx.store.readInFlight(ctx.sessionId, "workflow.launch").some(({ key }) => key === "operation-1");
-    await writer.acceptRetainedOperation({ ...operation, landed: () => { order.push(`operation-1 landed, retired: ${retired()}`); } });
-    await writer.acceptRetainedOperation({
-      ...launch("operation-2", async () => ({ kind: "committed", dispatch: () => { order.push("operation-2 dispatched"); } })),
-      landed: () => { order.push("operation-2 landed"); },
-    });
-    await writer.enqueueMessage(assistantMessage("done"));
-
-    await writer.endTurn();
-
-    const branch = await readEntries(tree);
-    expect(branch.at(-1)).toMatchObject({ id: noticeId, message: notice });
-    expect(chatTurnEndOf(branch)).toEqual({ end: { reason: "settled" }, recorded: true });
-    expect(ctx.store.readInFlight(ctx.sessionId, "workflow.launch")).toEqual([]);
-    expect(order).toEqual(["operation-1 landed, retired: true", "operation-2 dispatched", "operation-2 landed"]);
-  });
-
-  it("drops an operation whose commit throws, records it, and still ends the turn at idle so the next message commits", async () => {
-    const error = spyOn(Log.create({ service: "conversation-tree-writer" }), "error").mockImplementation(() => {});
-    try {
-      const writer = createConversationTreeWriter({ tree });
-      let commits = 0;
-      await writer.commitUserTurn(userMessage("start"));
-      writer.beginTurn();
-      await writer.acceptRetainedOperation(launch("operation-1", async () => {
-        commits += 1;
-        throw new Error("required skills are missing");
-      }));
-      await writer.enqueueMessage(assistantMessage("done"));
-
-      await writer.endTurn();
-      expect(await writer.commitUserTurn(userMessage("next"))).toEqual(expect.any(String));
-      await writer.flushSavePoint();
-
-      expect(commits).toBe(1);
-      expect((await readEntries(tree)).map((entry) => messageContent(entry)?.kind)).toEqual(["user", "assistant", "user"]);
-      expect(error).toHaveBeenCalledTimes(1);
-      expect(error.mock.calls[0]?.[1]).toEqual({ kind: "workflow.launch", key: "operation-1", errorName: "Error" });
-    } finally {
-      error.mockRestore();
-    }
-  });
-
-  it("lands no settled record inside a turn, so a process that dies before the model answers leaves a crash that recovery records and Resume continues", async () => {
-    const { noticeId, operation } = await refusedLaunch("operation-1", "The qa workflow could not start: required skills are missing");
-    const writer = createConversationTreeWriter({ tree });
-    await writer.commitUserTurn(userMessage("start"));
-    writer.beginTurn();
-    await writer.enqueueMessage(assistantToolUseMessage("t1"));
-    await writer.flushSavePoint(new Set(["t1"]));
-    await writer.acceptRetainedOperation(operation);
-    await writer.enqueueMessage(toolResultMessage("t1", "ok"));
-    await writer.flushSavePoint();
-
-    // The owner dies here, before the model answers the tool result. The
-    // operation waits in its cell, so the branch ends at the unanswered result.
-    expect((await readEntries(tree)).map((entry) => messageContent(entry)?.kind)).toEqual(["user", "assistant", "toolResult"]);
-    expect(ctx.store.readInFlight(ctx.sessionId, "workflow.launch")).toHaveLength(1);
-
-    const recovered = await attachingProcess(ctx);
-    try {
-      await recovered.recordInterruptedTurn({ ownerDead: true });
-      const recorded = chatTurnEndOf(await recovered.getBranch());
-      expect(recorded).toEqual({ end: { reason: "crash" }, recorded: true });
-      expect(isResumableTurnEnd(recorded?.end)).toBe(true);
-
-      // Resume hands the waiting operation to an idle writer first. Its
-      // settled record lands after the crash record and keeps that turn resumable.
-      await createConversationTreeWriter({ tree: recovered }).acceptRetainedOperation(operation);
-      const branch = await recovered.getBranch();
-      expect(branch.at(-1)?.id).toBe(noticeId);
-      expect(chatTurnEndOf(branch)).toEqual({ end: { reason: "crash" }, recorded: true });
-    } finally {
-      recovered.dispose();
-    }
-  });
-
-  it("holds an operation behind a question that waits for the person, through a stop and an idle restart, and commits it after the answer", async () => {
-    let commits = 0;
-    const operation = launch("operation-1", async () => {
-      commits += 1;
-      return { kind: "committed", dispatch: () => {} };
-    });
-    const stopped = createConversationTreeWriter({ tree });
-    await stopped.commitUserTurn(userMessage("start"));
-    stopped.beginTurn();
-    await stopped.enqueueMessage({ kind: "assistant", content: [{ type: "tool_use", id: "ask-1", name: "ask_user", input: {} }] });
-    await stopped.flushSavePoint(new Set(["ask-1"]));
-    await stopped.acceptRetainedOperation(operation);
-    // A stop suspends the turn on its question, and disposal ends the turn.
-    stopped.suspendPending();
-    await stopped.endTurn();
-    expect(commits).toBe(0);
-
-    // The next runner's writer starts idle and reads the operation from its cell.
-    const writer = createConversationTreeWriter({ tree });
-    await writer.acceptRetainedOperation(operation);
-    expect(commits).toBe(0);
-
-    writer.beginTurn();
-    await writer.enqueueMessage(toolResultMessage("ask-1", "yes"));
-    await writer.flushSavePoint();
-    expect(commits).toBe(0);
-
-    await writer.enqueueMessage(assistantMessage("Thanks."));
-    await writer.endTurn();
-    expect(commits).toBe(1);
-    expect((await readEntries(tree)).map((entry) => messageContent(entry)?.kind)).toEqual(["user", "assistant", "toolResult", "assistant"]);
-  });
-});
-
-afterEach(async () => {
-  await disposeSavePointContext(ctx);
 });
 
 describe("ConversationTreeWriterController — commit ids", () => {

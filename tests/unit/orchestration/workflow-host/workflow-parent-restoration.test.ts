@@ -11,10 +11,10 @@ import { recordChildWorkflowStartFailure } from "../../../../src/orchestration/s
 import { readToolExecution } from "../../../../src/orchestration/session/runtime-facts/tool-execution-projection.js"
 import { createWorkflowController } from "../../../../src/orchestration/workflow-host/lifecycle/controller.js"
 import { chatRunner } from "../app-service/_frontend-projection-fixtures.js"
-import { cleanupProjectRoots, createDeps, createMockManager, makeResumeQueue, seedWorkflowRequest } from "./_workflow-controller-fixtures"
+import { cleanupProjectRoots, createDeps, createMockManager, seedWorkflowRequest } from "./_workflow-controller-fixtures"
 import { createMockWorkflowHosts } from "./_workflow-host-fixtures"
 import { seedModelWorkflowCall } from "./_workflow-progress-fixtures.js"
-import { bindRetainedOperationHost, composeRetainedOperationHosts } from "../../../../src/infra/definitions/modules/retained-operation-hosts.js"
+import { bindModuleHost, composeModuleHosts } from "../../../../src/infra/definitions/modules/retained-operation-hosts.js"
 import { workflowLaunchHost } from "../../../../src/orchestration/workflow-host/lifecycle/launch-operation-contract.js"
 import { createChildSessionControl } from "../../../../src/orchestration/session/control/messaging/child-session-control.js"
 import { createProcessTool } from "../../../../src/orchestration/agent-runtime/tools/sessions/process.js"
@@ -54,7 +54,7 @@ describe("workflow parent restoration", () => {
     let started: Parameters<typeof workflowHosts.start>[0] | undefined
     workflowHosts.start = mock(async (options) => {
       started = options
-      await options.onPrepared?.(makeResumeQueue())
+      await options.onPrepared?.()
       await restoreReplyWaits({
         projectionReader: deps.projectionReader, eventWriter: deps.eventWriter,
         addresseeState: async (id) => readRecipientState(deps, id, await manager.read(id)),
@@ -72,7 +72,7 @@ describe("workflow parent restoration", () => {
         const children = createChildSessionControl({
           manager, reader: deps.eventReader, projectionReader: deps.projectionReader, writer: deps.eventWriter,
           projectRoot: deps.projectRoot, modules: NO_MODULE_SERVICES, deliverNotification: async () => true,
-          hosts: () => composeRetainedOperationHosts([bindRetainedOperationHost(workflowLaunchHost, controller)]),
+          hosts: () => composeModuleHosts([bindModuleHost(workflowLaunchHost, controller)]),
           interrupt: async () => false,
         })
         try {

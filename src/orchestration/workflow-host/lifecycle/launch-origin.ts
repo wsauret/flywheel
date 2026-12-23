@@ -25,8 +25,7 @@ export interface ModelWorkflowLaunchOrigin extends ModelWorkflowLaunchContext {
 
 /** A model's launch: it answers with the live run its tool call follows.
  *  `input` is the structured launch input as the tool call passed it, before
- *  the workflow's input contract decodes it. A runtime launch is stored as
- *  a durable intent before it prepares, so only this launch carries input. */
+ *  the workflow's input contract decodes it. */
 export interface ModelWorkflowLaunchRequest extends ModelWorkflowLaunchIntent {
   readonly origin: ModelWorkflowLaunchOrigin
   readonly input?: unknown
@@ -66,12 +65,8 @@ export function workflowLaunchTargets(input: {
   }
 }
 
-/** What one launch would start, as an approval binds it. A workflow file
- *  that the loader converted from the retired step grammar also names the
- *  hash of its record in that retired grammar, which an approval asked before phases
- *  bound, so that approval still admits the file it showed. Remove the
- *  member after 2027-04-30. */
-export type WorkflowApprovalBinding = Extract<WorkflowLaunchApprovalSource, { kind: "path" }> & { readonly retiredDefinitionSha256?: string }
+/** The workflow file that one launch would start, as an approval binds it. */
+export type WorkflowFileApproval = Extract<WorkflowLaunchApprovalSource, { kind: "path" }>
 
 /** Why this approval does not authorize this launch, or undefined when it does.
  *  The binding names one source; approval of one source never authorizes a
@@ -84,18 +79,15 @@ export function workflowLaunchMismatch(input: {
   readonly conversationId: string
   readonly origin: ModelWorkflowLaunchOrigin
   /** What this launch would start, as its approval binds it. */
-  readonly source: WorkflowApprovalBinding
+  readonly source: WorkflowFileApproval
   readonly describe: (source: WorkflowLaunchApprovalSource) => string
 }): string | undefined {
   const { decision, source } = input
   if (decision.kind !== "workflow_launch") return "That confirmation carries no workflow_launch decision, and an ordinary answered question is not approval."
   if (input.conversationId !== input.origin.conversationId) return "That confirmation was answered in another conversation."
   const approved = decision.source
-  // Pending named approvals cannot authorize a file. Remove after 2027-04-30.
-  if (approved.kind === "registered") return `That confirmation approves the retired ${approved.definitionId} workflow, which Flywheel no longer launches, not ${input.describe(source)}.`
-  const same = approved.path === source.path
-  if (!same) return `That confirmation approves ${input.describe(approved)}, not ${input.describe(source)}.`
-  if (approved.kind === "path" && source.kind === "path" && approved.definitionSha256 !== source.definitionSha256 && approved.definitionSha256 !== source.retiredDefinitionSha256) {
+  if (approved.kind !== "path" || approved.path !== source.path) return `That confirmation approves ${input.describe(approved)}, not ${input.describe(source)}.`
+  if (approved.definitionSha256 !== source.definitionSha256) {
     return `That confirmation approves the workflow file ${source.path} as it was when the question was asked, and the file changed after that. Ask again to approve the file as it is now.`
   }
   return undefined

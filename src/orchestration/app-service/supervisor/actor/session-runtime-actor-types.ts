@@ -11,9 +11,7 @@ import type { SessionViewLoader } from "../../projections/session-view.js"
 import type { SessionRuntimeView, SessionTitlePatch } from "../../../../protocol/runtime/app-service-types.js"
 import type { QuestionSettlementOutcome, ResumeChatOutcome, RuntimeRunnerCapabilities, SendChatOutcome } from "../runtime-supervisor-types.js"
 import type { TranscriptProjectionCache } from "../../projections/output/transcript-projection-cache.js"
-import type { WorkflowController } from "../../../workflow-host/lifecycle/controller.js"
 import type { RuntimeInterruption } from "../../../session/conversation/turn-end-record.js"
-import type { ModuleRetainedOperationAuthority, RetainedOperationAcceptance } from "../../../module-contract/module-seams.js"
 import type { ChildSessionDeletionPlan } from "../../../session/control/children/child-session-deletion.js"
 
 export interface AgentInputAnswers {
@@ -45,7 +43,6 @@ export type SessionMutation =
   | { readonly kind: "session.hide" }
   | { readonly kind: "session.send"; readonly input: ChatInputLike }
   | { readonly kind: "chat.resume" }
-  | { readonly kind: "operation.accept"; readonly operation: RetainedOperationAcceptance }
   | { readonly kind: "chat.request_context"; readonly input: ChatInputLike; readonly context: string }
   | { readonly kind: "question.answer"; readonly toolUseId: string; readonly answers: AgentInputAnswers }
   | { readonly kind: "question.cancel"; readonly toolUseId: string }
@@ -101,10 +98,6 @@ export interface SessionRuntimeActorContext {
   readonly runtime: EventStoreRuntime
   readonly runnerCapabilities: () => Promise<RuntimeRunnerCapabilities>
   readonly onRunnerError: (id: string, message: string) => void
-  /** Resumes a workflow after the person settles a question that an agent of
-   *  a workflow of an earlier build left open (PI-AGENT-024). Remove after 2027-04-03. */
-  readonly resumeWorkflow: WorkflowController["resumeWorkflow"]
-  readonly retainedOperations: readonly ModuleRetainedOperationAuthority[]
   readonly reconcileChildSessionCompletions: (
     parentSessionId: string,
     options?: ChildSessionReconciliationOptions,

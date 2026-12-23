@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test"
 import { composeModuleServices } from "../../../../../src/infra/definitions/modules/module-service.js"
-import { composeRetainedOperationHosts } from "../../../../../src/infra/definitions/modules/retained-operation-hosts.js"
+import { composeModuleHosts } from "../../../../../src/infra/definitions/modules/retained-operation-hosts.js"
 import type { BackgroundWorkResult } from "../../../../../src/orchestration/session/control/background-work/background-work-types.js"
 import { readPendingTurnEnd } from "../../../../../src/orchestration/session/control/chat-session-run-evidence.js"
 import { liveChildRun, liveChildRuns } from "../../../../../src/orchestration/session/control/live-session-control.js"
@@ -25,7 +25,7 @@ test.each(["person", "agent"] as const)("an interrupt of a subagent by the %s en
   const children = createChildSessionControl({
     manager: harness.manager, reader: harness.reader, projectionReader: harness.reader, writer: harness.writer, projectRoot: harness.projectRoot,
     modules: composeModuleServices([["subagents", host.service]]), deliverNotification: async () => false,
-    hosts: () => composeRetainedOperationHosts([]), interrupt: async () => false,
+    hosts: () => composeModuleHosts([]), interrupt: async () => false,
   })
   const rootHost = continuationParentHost(harness, root.sessionId, root.conversationId, runner.createAgent, undefined, access, children)
   const context = makeContext({ projectRoot: harness.projectRoot, executionCwd: harness.projectRoot, conversationId: root.conversationId, availableTools: new Set(["read"]) })

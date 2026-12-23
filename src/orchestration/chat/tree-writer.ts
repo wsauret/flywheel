@@ -20,7 +20,6 @@ import type { ContextOpening, ConversationTree } from "../session/conversation/t
 import { createConversationMessageEntry } from "../session/conversation/tree/conversation-message-entry.js"
 import type { RecordCompaction } from "../agent-runtime/agent-loop-types.js"
 import { recoverFinalizedToolResultCheckpoints } from "../agent-runtime/loop/tool-calls/finalized-tool-result-checkpoint.js"
-import type { HeldRetainedOperation } from "../module-contract/module-seams.js"
 import { noteBackgroundNotificationHeld } from "../session/control/messaging/reply-waits.js"
 import { capacityWaitRetirement } from "../session/control/capacity-wait-cell.js"
 import { readQuestionMayWait } from "../session/control/chat-session-run-evidence.js"
@@ -93,7 +92,6 @@ export interface ConversationTreeWriterController {
   /** Commit original held input under its cell key at an idle boundary. Rejects
    * active turns and storage failures; reports exact-cell contention without delivery. */
   commitQueuedUserInput(cell: QueuedUserInputCell): Promise<QueuedUserInputCommitResult>
-  acceptRetainedOperation(operation: HeldRetainedOperation): Promise<void>
   /** Whether a question waits for the person, as this writer last read the
    *  conversation: its last exchange holds an `ask_user` call with no
    *  result. The conversation then takes only that exchange's results, and
@@ -355,11 +353,6 @@ export function createConversationTreeWriterController(
   async function commitQueuedUserInput(cell: QueuedUserInputCell): Promise<QueuedUserInputCommitResult> {
     const { writer } = await ensureResolved()
     return writer.commitQueuedUserInput(cell)
-  }
-
-  async function acceptRetainedOperation(operation: HeldRetainedOperation): Promise<void> {
-    const { writer } = await ensureResolved()
-    await writer.acceptRetainedOperation(operation)
   }
 
   function holdsForQuestion(): boolean {
@@ -630,7 +623,7 @@ export function createConversationTreeWriterController(
     }
   }
 
-  return { commitUserTurn, commitQueuedUserInput, acceptRetainedOperation, holdsForQuestion, awaitsAnswer, newestSincePersonMessage, readHeldMessages, releaseHeldInput, commitSystemTurn, commitBackgroundNotification, commitSystemMessage, commitTurnEnd, beginTurn, endTurn, recordCanonicalMessage, movedExecutionCwd: () => movedExecutionCwd, reserveMessageId, releaseMessageId, suspendPending, settleSuspendedTurn, holdQueuedUserInput, recordedPersonMessage, commitHeldMessage, holdBackgroundNotification, waitForBackgroundNotification, holdsBackgroundNotification: (key) => liveNotificationKeys.has(key), dropQueuedUserInputs, ownQueuedUserInputs: (owns) => { liveQueuedInputOwner = owns }, flushSavePoint, closeAbandonedExchange, buildContext, captureCommittedForkMessages, captureRawLiveMessages, recordCompaction, getLeafId, getState, recall, dispose }
+  return { commitUserTurn, commitQueuedUserInput, holdsForQuestion, awaitsAnswer, newestSincePersonMessage, readHeldMessages, releaseHeldInput, commitSystemTurn, commitBackgroundNotification, commitSystemMessage, commitTurnEnd, beginTurn, endTurn, recordCanonicalMessage, movedExecutionCwd: () => movedExecutionCwd, reserveMessageId, releaseMessageId, suspendPending, settleSuspendedTurn, holdQueuedUserInput, recordedPersonMessage, commitHeldMessage, holdBackgroundNotification, waitForBackgroundNotification, holdsBackgroundNotification: (key) => liveNotificationKeys.has(key), dropQueuedUserInputs, ownQueuedUserInputs: (owns) => { liveQueuedInputOwner = owns }, flushSavePoint, closeAbandonedExchange, buildContext, captureCommittedForkMessages, captureRawLiveMessages, recordCompaction, getLeafId, getState, recall, dispose }
 }
 
 /** Post-compaction working history, computed from a hypothetical rebuild BEFORE

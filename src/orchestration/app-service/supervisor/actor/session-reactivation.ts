@@ -34,7 +34,7 @@ type OpenDisplayDeps = DisplaySeedDeps & Pick<SessionRuntimeActorContext, "sessi
   readonly directories: Pick<SessionRuntimeActorContext["directories"], "projectRoot">
 }
 type DisplaySeed = Awaited<ReturnType<typeof readBoundedChatDisplaySeed>>
-type RefreshOptions = { readonly keep: "turnInFlight" | "runningTurn" }
+type RefreshOptions = { readonly keep: "turnInFlight" }
 
 // The last refresh of each open chat, per session store, until it settles.
 const refreshChains = new WeakMap<OpenDisplayDeps["sessionStore"], Map<string, Promise<void>>>()
@@ -170,17 +170,12 @@ export function readOpenChatDisplaySeed(deps: OpenDisplayDeps, sessionId: string
  *  a reconciliation settles. The queued rows of the display stay after the
  *  new tail.
  *
- *  With `keep`, a runner whose turn holds a display ahead of the log keeps
- *  it: text that streamed and tools that run reach the log only at the
- *  turn's own commits, and the replacement would drop them for good.
- *  - `turnInFlight`: the turn runs, or it is parked on a question or on
- *    background work. A caller that can come at any moment uses it, because
- *    a turn reports its park before its last commit lands.
- *  - `runningTurn`: the turn runs, or it waits on a question. A caller that
- *    follows a commit of the runner's own writer uses it: that writer commits
- *    after the turn's output, so a turn parked on background work shows
- *    nothing the log lacks, and its display takes the new record.
- *  The check runs in the synchronous frame that replaces the display, after
+ *  With `keep`, a runner whose turn runs, or is parked on a question or on
+ *  background work, keeps its display, which is ahead of the log: text that
+ *  streamed and tools that run reach the log only at the turn's own commits,
+ *  and the replacement would drop them for good. A caller that can come at
+ *  any moment uses it, because a turn reports its park before its last commit
+ *  lands. The check runs in the synchronous frame that replaces the display, after
  *  the read, so a turn that starts during the read also keeps its display.
  *
  *  Refreshes of one chat run in order: each reads only after the previous
@@ -206,8 +201,7 @@ async function refreshOnce(deps: OpenDisplayDeps, sessionId: string, options: Re
   const current = deps.sessionStore.get(sessionId)
   if (current?.kind !== "chat") return
   if (options) {
-    const runs = current.runnerState === "streaming" || current.runnerState === "awaiting_user"
-    const kept = current.runner !== null && (options.keep === "turnInFlight" ? turnInFlight(current) : runs)
+    const kept = current.runner !== null && turnInFlight(current)
     log.debug("open display refresh", { sessionId, keep: options.keep, runner: current.runner !== null, runnerState: current.runnerState, waitingOnBackgroundWork: current.waitingOnBackgroundWork, refreshed: !kept })
     if (kept) return
   }

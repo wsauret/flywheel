@@ -4,14 +4,12 @@ import type { ResolvedAgent } from "../../../../workflows/definitions/agent-reso
 import { agentRecords, type AgentRecordKeys, type WorkflowDefinition } from "../../../../workflows/schema/workflow-schema.js"
 import type { ProviderConnectionCapture } from "../model-runtime-capture.js"
 import type { RoleSettings } from "../../../session/metadata/schemas.js"
-import type { WorkflowLaunchAgentModels } from "../../../../infra/definitions/workflow/workflow-types.js"
 import type { ModelPair, WorkflowAgentModels } from "../../tools/definitions/workflow-launch.js"
 import { resolveSessionRoles } from "./session-roles.js"
 import { personaRoleChain, resolveWorkflowAgentRole } from "../../../config/models/role-selection.js"
 
 interface BindWorkflowAgentModelsInput {
   readonly workflow: WorkflowDefinition
-  readonly agents?: WorkflowLaunchAgentModels
   readonly resolvedAgents: ReadonlyMap<string, ResolvedAgent>
   readonly userDataRoot: string
   readonly capture: ProviderConnectionCapture
@@ -23,7 +21,7 @@ function defaultFields(keys: Pick<AgentRecordKeys, "model" | "effort">): BriefDe
   return keys.effort === undefined ? undefined : "effort"
 }
 
-/** Retains only file/client-authored fields. Unreachable choices never refuse launch.
+/** Retains only file-authored fields. Unreachable choices never refuse launch.
  * The preview uses current availability; every later request resolves the stored intent again. */
 export async function bindWorkflowAgentModels(input: BindWorkflowAgentModelsInput): Promise<{ readonly roles: RoleSettings; readonly models: WorkflowAgentModels }> {
   const ordered = [...input.resolvedAgents.values()].sort((left, right) => left.definitionId.localeCompare(right.definitionId))
@@ -39,7 +37,7 @@ export async function bindWorkflowAgentModels(input: BindWorkflowAgentModelsInpu
       roleIds.add(persona.role)
       roleIds.add(briefPersonaRoleId(agent.briefId, persona.role))
     }
-    const keys = input.agents?.[agent.definitionId] ?? records.get(agent.definitionId)?.keys ?? {}
+    const keys = records.get(agent.definitionId)?.keys ?? {}
     const fields = defaultFields(keys)
     if (fields !== undefined) roles[briefDefaultRoleId(agent.briefId, agent.definitionId, fields)] = {
       ...(keys.model === undefined ? {} : { model: keys.model }),

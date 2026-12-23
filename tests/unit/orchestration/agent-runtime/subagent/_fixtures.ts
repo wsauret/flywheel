@@ -419,7 +419,6 @@ function memoryConversation(): ConversationTreeWriterController {
     releaseMessageId() {},
     movedExecutionCwd: () => undefined,
     commitQueuedUserInput: async () => "committed",
-    acceptRetainedOperation: async () => {},
     holdsForQuestion: () => false,
     newestSincePersonMessage: () => undefined,
     awaitsAnswer: async () => false,

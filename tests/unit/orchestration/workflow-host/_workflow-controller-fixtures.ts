@@ -7,27 +7,17 @@ import { asAsyncEventReadSurface, asAsyncEventWriter } from "../../../../src/inf
 import { resolveEventStoreDbFile, resolveSessionDir } from "../../../../src/infra/platform/files/paths"
 import { createSqliteEventStore } from "../../../../src/infra/substrate/store/sqlite-event-store"
 import { EMPTY_OUTPUT_CHANGE_BATCH } from "../../../../src/infra/substrate/output/output-block-delta"
-import {
-  createWorkflowController,
-  type WorkflowController,
-  type WorkflowControllerDeps,
-} from "../../../../src/orchestration/workflow-host/lifecycle/controller"
-import type { AsyncEventStateReadSurface, AsyncEventWriter } from "../../../../src/infra/substrate/store/event-store-types"
-import { bindRetainedOperationHost, composeRetainedOperationHosts } from "../../../../src/infra/definitions/modules/retained-operation-hosts"
-import type { HeldRetainedOperation, RetainedOperationAcceptance, RetainedOperationCommitResult } from "../../../../src/orchestration/module-contract/module-seams"
-import { bindRetainedOperations } from "../../../../src/orchestration/session/control/module-session-operations"
-import { workflowLaunchHost, type WorkflowLaunchHost } from "../../../../src/orchestration/workflow-host/lifecycle/launch-operation-contract"
+import type { WorkflowControllerDeps } from "../../../../src/orchestration/workflow-host/lifecycle/controller"
 import { readPathWorkflow } from "../../../../src/orchestration/workflow-host/lifecycle/path-workflow"
 import { prepareWorkflowLaunch } from "../../../../src/orchestration/workflow-host/lifecycle/publish"
 import type { SessionStore, SessionEntry } from "../../../../src/orchestration/session-store/types"
 import { entryRuntimeDefaults } from "../../../../src/orchestration/session-store/entry-defaults"
 import { createSessionManager, type SessionManager } from "../../../../src/orchestration/session/manager"
-import type { WorkflowView } from "../../../../src/workflows/view/types"
 import type { WorkflowCapabilityBoundary } from "../../../../src/workflows/run/run-facts"
 import { CONFIG_DEFAULTS } from "../../../../src/orchestration/config/schema/schema"
 import { captureRuntimeConfigRequest } from "../../../../src/orchestration/config/request-config"
 import type { WorkflowDeps } from "../../../../src/orchestration/agent-runtime/runner/workflow-deps"
-import { fixtureDefinitions, FIXTURE_WORKFLOW_ID, repoModules } from "../../../helpers/project-definitions"
+import { fixtureDefinitions, repoModules } from "../../../helpers/project-definitions"
 import { testDirectories } from "../../../helpers/directories"
 import { testCapabilityModules, testEligibility, testProviderRegistry } from "../../../helpers/provider-authority"
 import { composeRealmModuleSnapshot } from "../../../../src/orchestration/module-contract/module-composition.js"
@@ -185,95 +175,6 @@ async function createAvailability(selected: readonly ModuleId[] = MODULE_IDS): P
  *  repository definitions, so nothing a controller test does can change it. */
 export const FULL_AVAILABILITY = await createAvailability()
 
-/** The launch port a composition supplies, as these tests drive it. The
- *  manager creates a launch's parent chat. The workflows module holds each
- *  accepted launch in the parent's durable cell, and a stand-in for the
- *  parent's writer commits it at once, or at `release` while the parent is
- *  busy. The stand-in dispatches a committed launch and keeps every commit
- *  result; it appends nothing itself, which the real writer owns. */
-export interface FixtureLaunchPort {
-  acceptLaunch(parentSessionId: string, operation: RetainedOperationAcceptance): Promise<boolean>
-  readonly accepted: RetainedOperationAcceptance[]
-  readonly results: RetainedOperationCommitResult[]
-  /** Commits that threw. The writer contains them, and the cell stays. */
-  readonly failures: unknown[]
-  /** Parents mid-turn: their writer holds each accepted launch. */
-  readonly busy: Set<string>
-  bind(host: WorkflowLaunchHost): void
-  /** The parent's turn ends, and its writer commits what it holds. */
-  release(parentSessionId: string): Promise<void>
-}
-
-export function createFixtureLaunchPort(input: {
-  readonly manager: Pick<SessionManager, "read" | "createChat">
-  readonly reader: AsyncEventStateReadSurface
-  readonly writer: AsyncEventWriter
-}): FixtureLaunchPort {
-  let host: WorkflowLaunchHost | undefined
-  const boundHost = (): WorkflowLaunchHost => {
-    if (!host) throw new Error("The fixture launch port has no bound workflow controller")
-    return host
-  }
-  const accepted: RetainedOperationAcceptance[] = []
-  const results: RetainedOperationCommitResult[] = []
-  const failures: unknown[] = []
-  const busy = new Set<string>()
-  const held = new Map<string, HeldRetainedOperation[]>()
-  const authorities = bindRetainedOperations({
-    reader: input.reader,
-    writer: input.writer,
-    hosts: composeRetainedOperationHosts([bindRetainedOperationHost(workflowLaunchHost, {
-      restoreLaunchTracking: (childSessionId, tasks) => boundHost().restoreLaunchTracking(childSessionId, tasks),
-      commitLaunch: (operation, cell) => boundHost().commitLaunch(operation, cell),
-      stopLaunch: (childSessionId, stoppedBy) => boundHost().stopLaunch(childSessionId, stoppedBy),
-      launchCut: (childSessionId) => boundHost().launchCut(childSessionId),
-      resumeLaunch: (childSessionId) => boundHost().resumeLaunch(childSessionId),
-    })]),
-  })
-  async function commit(operation: HeldRetainedOperation): Promise<void> {
-    let result: RetainedOperationCommitResult
-    try {
-      result = await operation.commit()
-    } catch (error) {
-      failures.push(error)
-      return
-    }
-    results.push(result)
-    if (result.kind === "committed") result.dispatch()
-  }
-  return {
-    accepted,
-    results,
-    failures,
-    busy,
-    bind: (bound) => { host = bound },
-    acceptLaunch: async (parentSessionId, operation) => {
-      const parent = await input.manager.read(parentSessionId)
-      const authority = authorities.find((candidate) => candidate.kind === operation.kind)
-      if (parent?.kind !== "chat" || !authority) return false
-      accepted.push(operation)
-      const operationHeld = await authority.accept({ sessionId: parentSessionId, conversationId: parent.conversationId, operation })
-      if (busy.has(parentSessionId)) held.set(parentSessionId, [...held.get(parentSessionId) ?? [], operationHeld])
-      else await commit(operationHeld)
-      return true
-    },
-    release: async (parentSessionId) => {
-      busy.delete(parentSessionId)
-      const waiting = held.get(parentSessionId) ?? []
-      held.delete(parentSessionId)
-      for (const operation of waiting) await commit(operation)
-    },
-  }
-}
-
-/** A controller whose fixture launch port commits through it, as a
- *  composition binds the controller as its workflow launch host. */
-export function launchingController(deps: FixtureControllerDeps): WorkflowController {
-  const controller = createWorkflowController(deps)
-  deps.launchPort.bind(controller)
-  return controller
-}
-
 /** Puts a parent chat in the fixture manager, unless it holds one under the
  *  id, and answers the trusted context of one model `workflow` call in it,
  *  as the parent's runner stamps it. */
@@ -313,16 +214,12 @@ export async function until(ready: () => boolean, label: string): Promise<void> 
   throw new Error(`Timed out waiting for ${label}`)
 }
 
-interface ControllerFixtureOverrides extends Partial<Omit<WorkflowControllerDeps, "launchPort">> {
+interface ControllerFixtureOverrides extends Partial<WorkflowControllerDeps> {
   readonly prepareWorkflowDeps?: (profileId?: string) => Promise<WorkflowDeps>
   readonly authProfiles?: { readonly inspect: () => AuthProfileResolution }
 }
 
-export interface FixtureControllerDeps extends WorkflowControllerDeps {
-  readonly launchPort: FixtureLaunchPort
-}
-
-export function createDeps(overrides?: ControllerFixtureOverrides): FixtureControllerDeps {
+export function createDeps(overrides?: ControllerFixtureOverrides): WorkflowControllerDeps {
   const {
     prepareWorkflowDeps = async () => makeWorkflowDeps(),
     authProfiles = { inspect: () => ({
@@ -343,7 +240,6 @@ export function createDeps(overrides?: ControllerFixtureOverrides): FixtureContr
   if (!controllerOverrides.projectRoot && !fixture) trackProjectRoot(projectRoot)
   const store = fixture?.store ?? trackEventStore(createSqliteEventStore(resolveEventStoreDbFile(projectRoot)))
   const eventReader = controllerOverrides.eventReader ?? asAsyncEventReadSurface(store)
-  const eventWriter = controllerOverrides.eventWriter ?? asAsyncEventWriter(store)
   const authAdmission = controllerOverrides.authAdmission ?? createSessionAuthAdmission({
     materialize: async () => { throw new Error("unexpected retirement") },
     manager,
@@ -365,11 +261,10 @@ export function createDeps(overrides?: ControllerFixtureOverrides): FixtureContr
     // The composition root prepares these from the account authorities and its
     // launch authority, so the controller never builds them.
     authAdmission,
-    eventReader: asAsyncEventReadSurface(store),
+    eventReader,
     projectionReader: eventReader,
     eventWriter: asAsyncEventWriter(store),
     ...controllerOverrides,
-    launchPort: createFixtureLaunchPort({ manager, reader: eventReader, writer: eventWriter }),
   }
 }
 
@@ -465,27 +360,6 @@ function answerOf(answer: ApprovalAnswer, decision: WorkflowLaunchDecision): App
       return { kind: "choice", selections: [{ choiceId: decision.approve.choiceId }, { choiceId: "direct" }], text: decision.approve.label }
     case "freeform":
       return { kind: "freeform", text: "yes go ahead" }
-  }
-}
-
-export function makeResumeQueue(): WorkflowView {
-  return {
-    tree: { nodes: [{ id: "step-1:phase", kind: "phase", form: "single", phaseId: "investigate", label: "Investigate", parentId: null, disposition: "pending" }, { id: "step-1", kind: "agent", definitionId: "investigate", label: "Investigate", parentId: "step-1:phase", disposition: "pending", attempts: 1, currentAttemptId: "step-1" }] },
-    attempts: [{
-      id: "step-1",
-      definitionId: "investigate",
-      workflowDefinitionId: FIXTURE_WORKFLOW_ID,
-      name: "Investigate",
-      briefId: "repair.investigate",
-      description: "Do work",
-      status: "pending",
-      writes: [],
-      resumeRevertCount: 0,
-    }],
-    cursor: 0,
-    status: "paused",
-    mutationLog: [],
-    maxAttempts: 50,
   }
 }
 

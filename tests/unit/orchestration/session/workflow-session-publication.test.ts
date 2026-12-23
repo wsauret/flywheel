@@ -1,12 +1,10 @@
 import { afterEach, describe, expect, it } from "bun:test";
-import { existsSync, lstatSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { asAsyncEventReadSurface, asAsyncEventWriter, type AsyncEventStateReadSurface, type LocalSqliteEventStore, type InFlightSwap } from "../../../../src/infra/substrate/store/event-store-types";
+import { lstatSync, writeFileSync } from "node:fs";
+import { asAsyncEventWriter } from "../../../../src/infra/substrate/store/event-store-types";
 import { resolveSessionDir } from "../../../../src/infra/platform/files/paths";
-import { chatSessionActions, readChatTurnEnd } from "../../../../src/orchestration/session/control/chat-session-run-evidence";
 import { tryOpenConversationTree } from "../../../../src/orchestration/session/conversation/tree/conversation-tree-handle";
-import { turnEndEntryId } from "../../../../src/orchestration/session/conversation/turn-end-record";
-import { createSessionManager, ParentPublicationContendedError } from "../../../../src/orchestration/session/manager";
-import { cleanupTmpRoot, makeDepsWithStore, racingPublicationWriter } from "./_session-manager-fixtures";
+import { createSessionManager } from "../../../../src/orchestration/session/manager";
+import { cleanupTmpRoot, makeDepsWithStore } from "./_session-manager-fixtures";
 import { temporaryDirectories } from "../../../helpers/directories";
 import { briefEntryId, isBriefEntry } from "../../../../src/orchestration/session/conversation/tree/brief-entry";
 import { workflowMembershipReader } from "../../../../src/orchestration/session/metadata/workflow-membership";
@@ -25,216 +23,44 @@ afterEach(() => {
   cleanupTmpRoot();
 });
 
-describe("runtime invocation publication", () => {
-  type ParentRace = (store: LocalSqliteEventStore, parentId: string, conversationId: string, attempt: number) => Promise<void>;
-
-  /** Commits one parent entry as another writer would: an assistant reply
-   *  for an `a` id, a person's message for a `u` id, so turns alternate. */
-  async function appendParentEntry(store: LocalSqliteEventStore, parentId: string, conversationId: string, id: string): Promise<void> {
-    const writerTree = await tryOpenConversationTree({ conversationId, sessionId: parentId, store: asAsyncEventReadSurface(store), writer: asAsyncEventWriter(store) });
-    await writerTree?.appendMessage(id.startsWith("u")
-      ? { kind: "user", content: `concurrent message ${id}`, origin: "human" }
-      : { kind: "assistant", content: `concurrent reply ${id}` }, id);
-  }
-
-  async function setupRace(options: {
-    /** Lands while preparation reads the conversation, before that read returns. */
-    readonly duringPreparation?: ParentRace
-    /** Lands after preparation, just before each guarded publication batch. */
-    readonly beforePublication?: ParentRace
-    readonly parentEntryId?: string
-  } = {}) {
-    const { duringPreparation, beforePublication, parentEntryId = "launch-entry" } = options;
+describe("workflow aggregate publication", () => {
+  async function setup() {
     const baseDir = tempDir("workflow-publication-");
     const { deps, store } = makeDepsWithStore(baseDir);
-    const parentId = await createSessionManager(deps).createChat({ name: "Parent" });
-    const parent = await createSessionManager(deps).read(parentId);
+    const manager = createSessionManager(deps);
+    const parentId = await manager.createChat({ name: "Parent" });
+    const parent = await manager.read(parentId);
     if (parent?.kind !== "chat") throw new Error("expected the parent chat");
     const conversationId = parent.conversationId;
-    const tree = await tryOpenConversationTree({ conversationId, sessionId: parentId, store: deps.projectionReader, writer: asAsyncEventWriter(store) });
-    await tree?.appendMessage({ kind: "user", content: "start", origin: "human" }, "u1");
-    let raced = false;
-    // The first read of the conversation's sequence is where publication
-    // starts preparing its parent entry. The race lands just before that
-    // read returns, after the parent's session guards were read.
-    const projectionReader: AsyncEventStateReadSurface = {
-      ...deps.projectionReader,
-      aggregateSeq: async (aggregateId) => {
-        if (duringPreparation && !raced && aggregateId === `conversation:${conversationId}`) {
-          raced = true;
-          await duringPreparation(store, parentId, conversationId, 1);
-        }
-        return deps.projectionReader.aggregateSeq(aggregateId);
-      },
-    };
-    const race = racingPublicationWriter(store, async (attempt) => {
-      await beforePublication?.(store, parentId, conversationId, attempt);
-    });
-    const manager = createSessionManager({ ...deps, projectionReader, writer: race.writer });
-    const publish = (childId: string, publisher = manager, retainedOperation?: InFlightSwap) => publisher.publishWorkflow({
-      ...(retainedOperation === undefined ? {} : { retainedOperation }),
+    const publish = (childId: string) => manager.publishWorkflow({
       id: childId,
       description: "verify",
       workflowDefinitionId: "qa",
       initialRoles: {},
       facts: [],
       launchedFrom: { parentSessionId: parentId, conversationId, workflowDefinitionId: "qa", description: "verify", toolUseId: "tool-1" },
-      runtimeInvocation: {
-        payload: {
-          toolUseId: "tool-1",
-          parentConversationId: conversationId,
-          parentEntryId,
-          initiator: "person",
-          operation: { kind: "launch", input: { workflowDefinitionId: "qa", description: "verify" } },
-        },
-        anchor: { kind: "user", content: "Launched the qa workflow: verify", origin: "human" },
-      },
     });
-    const branch = async () => (await (await tryOpenConversationTree({ conversationId, sessionId: parentId, store: deps.projectionReader }))?.getBranch())?.map((entry) => entry.id);
-    return { deps, store, manager, baseDir, parentId, conversationId, publish, branch, raced: () => raced, attempts: race.attempts };
+    return { store, manager, baseDir, parentId, publish };
   }
 
   it("publishes an aggregate without allocating or inspecting a workflow session directory", async () => {
-    const launch = await setupRace();
+    const launch = await setup();
     const childDir = resolveSessionDir("child-1", launch.baseDir);
     writeFileSync(childDir, "not a directory");
     await expect(launch.publish("child-1")).resolves.toBe("child-1");
 
     expect(launch.store.read({ aggregateId: "session:child-1" })).toEqual([]);
     expect(launch.store.read({ aggregateId: "workflow:child-1" }).some(({ type }) => type === "workflow.run.registered")).toBe(true);
-    expect(await launch.branch()).toEqual(["u1", "launch-entry"]);
     expect(lstatSync(childDir).isDirectory()).toBe(false);
   });
 
-  it("leaves neither aggregate facts nor session resources when parent preparation fails", async () => {
-    const refusal = new Error("parent refused");
-    const launch = await setupRace({ duringPreparation: async () => {
-      expect(existsSync(resolveSessionDir("child-1", launch.baseDir))).toBe(false);
-      throw refusal;
-    } });
-    const before = launch.store.read({ aggregateId: `session:${launch.parentId}` });
-
-    await expect(launch.publish("child-1")).rejects.toBe(refusal);
-
-    expect(launch.store.read({ aggregateId: "session:child-1" })).toEqual([]);
-    expect(launch.store.read({ aggregateId: "workflow:child-1" })).toEqual([]);
-    expect(launch.store.read({ aggregateId: `session:${launch.parentId}` })).toEqual(before);
-    expect(existsSync(resolveSessionDir("child-1", launch.baseDir))).toBe(false);
-  });
-
-  it("keeps an existing session directory when parent preparation fails", async () => {
-    const launch = await setupRace({ duringPreparation: async () => { throw new Error("parent refused"); } });
-    const childDir = resolveSessionDir("child-1", launch.baseDir);
-    mkdirSync(childDir);
-    writeFileSync(`${childDir}/retained`, "retained");
-
-    await expect(launch.publish("child-1")).rejects.toThrow("parent refused");
-
-    expect(readFileSync(`${childDir}/retained`, "utf8")).toBe("retained");
-  });
-
-  it("keeps the committed aggregate when another publisher loses the same retained launch", async () => {
-    // Both publishers retire the one retained launch cell, as a headless
-    // run and a resident resume of the same launch do.
-    const retainedLaunch = (store: LocalSqliteEventStore, parentId: string): InFlightSwap => {
-      const [cell] = store.readInFlight(parentId, "workflow.launch");
-      if (cell === undefined) throw new Error("expected the retained launch cell");
-      return { op: "swap", kind: cell.kind, key: cell.key, expectedRaw: cell.raw, payload: null };
-    };
-    const launch = await setupRace({ beforePublication: async (store, parentId) => {
-      await launch.publish("child-1", createSessionManager(launch.deps), retainedLaunch(store, parentId));
-    } });
-    launch.store.swapInFlightBatch(launch.parentId, [{ op: "swap", kind: "workflow.launch", key: "accepted", expectedRaw: null, payload: { accepted: true } }]);
-    const retained = retainedLaunch(launch.store, launch.parentId);
-
-    await expect(launch.publish("child-1", launch.manager, retained)).rejects.toThrow();
-
-    expect(await launch.manager.read("child-1")).toBeNull();
-    expect(await launch.branch()).toEqual(["u1", "launch-entry"]);
-    expect(launch.store.read({ aggregateId: "workflow:child-1" }).filter(({ type }) => type === "workflow.run.registered")).toHaveLength(1);
-    expect(existsSync(resolveSessionDir("child-1", launch.baseDir))).toBe(false);
-  });
-
   it("returns the committed child even when a change listener throws", async () => {
-    const launch = await setupRace();
+    const launch = await setup();
     launch.manager.subscribe(() => { throw new Error("listener failed"); });
 
     expect(await launch.publish("child-1")).toBe("child-1");
     expect(await launch.manager.read("child-1")).toBeNull();
     expect(launch.store.read({ aggregateId: `session:${launch.parentId}` }).some(({ type }) => type === "session.child.linked")).toBe(false);
-  });
-
-  it("appends the settled anchor after a concurrent reply during preparation, leaving nothing to resume or recover", async () => {
-    const anchorId = turnEndEntryId({ reason: "settled" }, "operation-1");
-    const launch = await setupRace({
-      parentEntryId: anchorId,
-      duringPreparation: (store, parentId, conversationId) => appendParentEntry(store, parentId, conversationId, "a1"),
-    });
-
-    await launch.publish("child-1");
-
-    expect(launch.raced()).toBe(true);
-    const tree = await tryOpenConversationTree({ conversationId: launch.conversationId, sessionId: launch.parentId, store: launch.deps.projectionReader, writer: asAsyncEventWriter(launch.store) });
-    if (!tree) throw new Error("expected the parent conversation");
-    expect((await tree.getBranch()).at(-1)).toMatchObject({
-      id: anchorId,
-      message: { kind: "user", content: "Launched the qa workflow: verify", origin: "human" },
-    });
-    const turnEnd = await readChatTurnEnd(launch.deps.projectionReader, launch.conversationId);
-    expect(turnEnd).toEqual({ end: { reason: "settled" }, recorded: true });
-    expect(chatSessionActions("chat", "inactive", turnEnd)).toEqual(["session.delete"]);
-    // Ownerless recovery over a parent whose owner died finds no turn to record.
-    await tree.recordInterruptedTurn({ ownerDead: true });
-    expect((await tree.getBranch()).map((entry) => entry.id)).toEqual(["u1", "a1", anchorId]);
-    tree.dispose();
-  });
-
-  it("retries onto the new leaf when a parent entry commits after preparation read the guard", async () => {
-    // The batch was prepared on u1, so only the conversation guard can
-    // refuse it; the retry reads a1 as the leaf and nothing is orphaned.
-    const race = await setupRace({ beforePublication: async (store, parentId, conversationId, attempt) => {
-      if (attempt === 1) await appendParentEntry(store, parentId, conversationId, "a1");
-    } });
-
-    await race.publish("child-1");
-
-    expect(race.attempts()).toBe(2);
-    expect(await race.branch()).toEqual(["u1", "a1", "launch-entry"]);
-  });
-
-  it("reports a contended parent with nothing written when every attempt loses to a parent entry", async () => {
-    const race = await setupRace({ beforePublication: (store, parentId, conversationId, attempt) =>
-      appendParentEntry(store, parentId, conversationId, `${attempt % 2 === 1 ? "a" : "u"}${attempt}`) });
-
-    const failure = await race.publish("child-1").then(() => undefined, (error: unknown) => error);
-
-    expect(failure).toBeInstanceOf(ParentPublicationContendedError);
-    expect(race.attempts()).toBe(3);
-    expect(await race.branch()).toEqual(["u1", "a1", "u2", "a3"]);
-    expect(race.store.read({ aggregateId: "session:child-1" })).toEqual([]);
-    expect(race.store.read({ aggregateId: "workflow:child-1" })).toEqual([]);
-  });
-
-  it("refuses publication when the parent is deleted during preparation", async () => {
-    const race = await setupRace({ duringPreparation: async (store, parentId) => {
-      store.append({
-        aggregateId: `session:${parentId}`,
-        type: "session.deleted",
-        version: 1,
-        timestamp: Date.now(),
-        actor: "flywheel",
-        sessionId: parentId,
-        payload: { lastUpdated: new Date().toISOString() },
-      });
-    } });
-
-    await expect(race.publish("child-1")).rejects.toThrow(`Session not found: ${race.parentId}`);
-
-    expect(race.raced()).toBe(true);
-    expect(race.store.read({ aggregateId: "session:child-1" })).toEqual([]);
-    expect(race.store.read({ aggregateId: "workflow:child-1" })).toEqual([]);
-    expect(race.store.read({ aggregateId: `conversation:${race.conversationId}` }).flatMap(({ payload }) =>
-      Array.isArray(payload.entries) ? payload.entries.map((entry: { readonly id: string }) => entry.id) : [])).toEqual(["u1"]);
   });
 });
 

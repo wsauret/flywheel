@@ -37,13 +37,12 @@ import type { FirstPartyModule } from "../module-contract/module-catalog.js"
 import type { CliNounContribution } from "../module-contract/cli-contribution.js"
 import { workflowLaunchTargets } from "../workflow-host/lifecycle/launch-origin.js"
 import { createBudgetAwarenessObserver, createContextPressureObserver } from "../agent-runtime/loop/batch-observers.js"
-import { workflowLaunchRetainedOperation } from "./workflows/launch-operation.js"
 import { workflowWorkControl, workflowWorkState } from "./workflows/child-session.js"
 import { parseProjectionFact } from "../../infra/substrate/projection/event-projection.js"
 import { parseSessionRuntimeFact } from "../../infra/substrate/runtime-facts/runtime-fact-parser.js"
 import { WorkflowRunFactSchemas, type WorkflowRunFact } from "../../workflows/run/run-facts.js"
 import { createWorkflowPlacements, createWorkflowRunReader, createWorkflowSettingsReader } from "./workflows/runs/run-record.js"
-import { createWorkflowRunWriter, workflowRegistration, startedWorkflowAttempt, workflowAdoption, workflowAccounting, workflowDeletion, workflowSettlement, workflowCutAppend, workflowIsDeleted } from "./workflows/run-facts.js"
+import { createWorkflowRunWriter, workflowRegistration, startedWorkflowAttempt, workflowAccounting, workflowDeletion, workflowSettlement, workflowCutAppend, workflowIsDeleted } from "./workflows/run-facts.js"
 import { settleWorkflowDeletion } from "./workflows/deletion.js"
 import { createWorkflowHosts } from "./workflows/host-collection.js"
 
@@ -222,7 +221,6 @@ export const workflowsModule = {
     { phase: "stored-facts", order: 80, label: "remove obsolete workflow prune evidence", requiresExclusiveOwner: true, run: ({ dbFile }) => { dropLegacyWorkflowPruneEvidence(dbFile) } },
   ],
   retainedDiagnostics: { attempts: readAttemptExecutionHistory },
-  retainedOperations: [workflowLaunchRetainedOperation],
   sessionHistory: { createToolSummaryReader: createWorkflowToolSummaryReader },
   sessionAdmission: {
     affectedSessions(fact) {
@@ -242,7 +240,7 @@ export const workflowsModule = {
     { domain: "workflowRuns", id: "runs", value: {
       protocolServices: workflowProtocolServices, cut: workflowCutAppend, deleted: workflowIsDeleted, settles: workflowSettlement,
       hasExecutionAfter: (facts, position) => facts.some(fact => isWorkflowExecutionFact(fact) && fact.position > position),
-      state: workflowWorkState, work: workflowWorkControl, deletion: workflowDeletion, settleDeletion: settleWorkflowDeletion, accounting: workflowAccounting, placements: createWorkflowPlacements, hosts: createWorkflowHosts, settings: createWorkflowSettingsReader, create: createWorkflowRunReader, writer: createWorkflowRunWriter, registration: workflowRegistration, startedAttempt: startedWorkflowAttempt, agentTitle: readWorkflowAgentSessionTitle, adoption: workflowAdoption,
+      state: workflowWorkState, work: workflowWorkControl, deletion: workflowDeletion, settleDeletion: settleWorkflowDeletion, accounting: workflowAccounting, placements: createWorkflowPlacements, hosts: createWorkflowHosts, settings: createWorkflowSettingsReader, create: createWorkflowRunReader, writer: createWorkflowRunWriter, registration: workflowRegistration, startedAttempt: startedWorkflowAttempt, agentTitle: readWorkflowAgentSessionTitle,
       roleChanges: (facts) => [...new Set(facts.filter((fact) => fact.type === "workflow.run.settings.updated").map((fact) => fact.aggregateId.slice("workflow:".length)))],
     } },
     { domain: "questionDecisions", id: "workflow-launch", value: {

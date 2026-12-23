@@ -3,9 +3,8 @@ import type { AsyncEventStateReadSurface, AsyncEventWriter } from "../../../infr
 import { InvariantViolation } from "../../../infra/guards/invariant.js"
 import { hydrateToolContentFact } from "../../../infra/substrate/store/tool-content-hydration.js"
 import { parseSessionRuntimeFact } from "../runtime-facts/session-runtime-event-types.js"
-import { Log } from "../../../infra/diagnostics/log.js"
 import { DebugLog } from "../../../infra/diagnostics/debug-log.js"
-import { retiredWorkflowLaunchText, answeredAskUserResult } from "./ask-user-answer.js"
+import { answeredAskUserResult } from "./ask-user-answer.js"
 import { ASK_USER_CANCELLED_RESULT } from "../../../infra/substrate/output/tools/displays/ask-user.js"
 import { abandonedExchangeResults } from "../conversation/tree/conversation-history-correction.js"
 import type { ConversationMessage } from "../../../infra/providers/llm/conversation/conversation-message.js"
@@ -19,17 +18,7 @@ import { isPersonShellEntry } from "../conversation/tree/conversation-message-en
 import { holdQueuedBackgroundNotification } from "../conversation/queued-background-notifications.js"
 import type { AgentInputAnswers } from "../../../protocol/session/question-protocol-types.js"
 
-const log = Log.create({ service: "agent-input-reconciliation" })
-
 type ToolResultMessage = Extract<ConversationMessage, { kind: "toolResult" }>
-
-/** The result of a question that an agent of a workflow asked before such
- *  agents stopped asking the person (PI-AGENT-024). Remove after 2027-04-03 with the
- *  withdrawal that writes it. */
-const RETIRED_CHILD_QUESTION_RESULT = {
-  content: "This question was withdrawn: only the root chat asks the person. If you still need the answer, send your parent the question with message_session and wait for its reply.",
-  outcome: "cancelled",
-} as const
 
 /** Who owns the open tool exchange at the end of a conversation
  *  (ARCH-SESSIONS-054). Only the turn owner writes there, so the caller
@@ -55,8 +44,8 @@ interface ReconcileAgentInputOptions {
   protectedToolUseIds?: ReadonlySet<string>
   /** "session" (the default) requires every interaction in the session to
    *  belong to this conversation, which is chat's one-conversation shape.
-   *  "conversation" considers only this conversation's interactions, for
-   *  workflow sessions that own one tree per agent plus a follow-up. */
+   *  "conversation" considers only this conversation's interactions, when
+   *  the state worker recovers one conversation at a time. */
   interactionScope?: "session" | "conversation"
 }
 
@@ -108,8 +97,7 @@ async function reconcileQuestions(
   tree: ConversationTree | null,
   skipEmpty = false,
 ): Promise<AgentInputReconciliation> {
-  const loaded = await conversationInteractions(options)
-  const current = options.exchangeOwner === "live" ? loaded : await withdrawRetiredWorkflowLaunches(options, loaded)
+  const current = await conversationInteractions(options)
   // Settlement facts name interactions, but the assistant exchange names calls.
   const interactions = new Map([...current.values()].map((interaction) => [interaction.toolUseId, interaction]))
   const interactionToolUseIds = [...interactions.keys()]
@@ -143,11 +131,8 @@ async function reconcileQuestions(
       .map((use) => use.id)
     const settledAskResults = new Map(askUses.flatMap((use) => {
       const state = interactions.get(use.id)
-      if (!state || state.kind === "pending" || state.kind === "unreadable") return []
-      if (state.kind === "withdrawn") {
-        const withdrawn = withdrawnAskResult(state)
-        return withdrawn ? [[use.id, withdrawn] as const] : []
-      }
+      // The ask of a withdrawn question reads as an interrupted tool call.
+      if (!state || state.kind === "pending" || state.kind === "unreadable" || state.kind === "withdrawn") return []
       const settled = state.kind === "answered"
         ? answeredAskUserResult(state.request, state.answers, state.decision, use.id)
         : { content: ASK_USER_CANCELLED_RESULT, outcome: "cancelled" as const }
@@ -267,45 +252,6 @@ async function conversationInteractions(options: ReconcileAgentInputOptions): Pr
     }
   }
   return interactions
-}
-
-/** Closes each open question of an earlier build that asks to launch a
- *  workflow by name. No answer can grant that launch now, so the question
- *  never holds the conversation, and its ask settles with the name of the
- *  retired workflow. Remove after 2027-04-30. */
-async function withdrawRetiredWorkflowLaunches(
-  options: ReconcileAgentInputOptions,
-  interactions: ReadonlyMap<string, AgentInputEntry>,
-): Promise<ReadonlyMap<string, AgentInputEntry>> {
-  const retired = [...interactions.values()].filter((interaction) => interaction.kind === "pending"
-    && interaction.decision?.kind === "workflow_launch" && interaction.decision.source.kind === "registered")
-  if (retired.length === 0) return interactions
-  const writer = createSessionFactWriter({ sessionId: options.sessionId, writer: options.writer })
-  try {
-    for (const { interactionId } of retired) {
-      await writer.record({ type: "agent_input.withdrawn", version: 2, actor: "flywheel", payload: { interactionId, reason: "workflow_launch_retired" } })
-    }
-  } finally {
-    writer.dispose()
-  }
-  log.info("retired workflow launch questions withdrawn", { sessionId: options.sessionId, count: retired.length, reason: "workflow_launch_retired" })
-  return conversationInteractions(options)
-}
-
-/** The settled result of a withdrawn question. A runtime interrupt settles
- *  none: its ask reads as an interrupted tool call, so the resumed turn asks
- *  again. */
-function withdrawnAskResult(state: Extract<AgentInputEntry, { kind: "withdrawn" }>): { readonly content: string; readonly outcome: "cancelled" } | undefined {
-  switch (state.reason) {
-    case "runtime_interrupted":
-      return undefined
-    case "child_question_retired":
-      return RETIRED_CHILD_QUESTION_RESULT
-    case "workflow_launch_retired":
-      return state.decision?.kind === "workflow_launch" && state.decision.source.kind === "registered"
-        ? { content: retiredWorkflowLaunchText(state.decision.source.definitionId), outcome: "cancelled" }
-        : undefined
-  }
 }
 
 interface RecoveredToolCallIdentity {

@@ -7,7 +7,6 @@ import type { WorkflowRunner, WorkflowResult } from "../../../../src/orchestrati
 import { createSessionStoreTestContext } from "./_session-store-fixtures.js"
 import { temporaryDirectories } from "../../../helpers/directories.js"
 import { makeWorkflowDeps } from "../workflow-host/_workflow-controller-fixtures.js"
-import { plainAgentTree } from "../../../helpers/workflow-view.js"
 import { loadedWorkflow } from "../../../helpers/workflow-files.js"
 import { isHostedWorkflow } from "../../../../src/orchestration/session/control/hosted-workflow-cell.js"
 
@@ -37,7 +36,6 @@ beforeEach(() => {
       return null
     },
     run: () => done.promise,
-    readQueue: async () => ({ attempts: [], tree: plainAgentTree([]), cursor: 0, status: "running", mutationLog: [] }),
     abort: async (cause) => { calls.push(`abort:${cause}`); done.resolve({ completed: false, attemptsCompleted: 0, attemptsTotal: 0, cost: 0, tokens: 0 }) },
     dispose: async () => {
       calls.push("dispose"); disposing.resolve(); await disposeWait

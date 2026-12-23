@@ -21,10 +21,10 @@ const rowId = (block: Awaited<ReturnType<IndexedTranscript["readBlock"]>>) => "i
 
 function appendLaunch(sessionId: string, conversationId: string, toolUseId: string, parentEntryId: string): void {
   appendSessionFact(sessionId, {
-    type: "tool.runtime_invocation.recorded", version: 1, actor: "flywheel",
+    type: "tool.runtime_invocation.recorded", version: 3, actor: "flywheel",
     payload: {
-      toolUseId, initiator: "person", parentConversationId: conversationId, parentEntryId,
-      operation: { kind: "launch", input: { workflowDefinitionId: "implementation", summary: "Implement sessions", description: "Implement the approved sessions design." } },
+      toolUseId, initiator: "migration", parentConversationId: conversationId, parentEntryId,
+      operation: { kind: "adoption", workflowSessionId: `workflow-child-${toolUseId}`, workflowDefinitionId: "implementation", summary: "Implement sessions" },
     },
   })
 }

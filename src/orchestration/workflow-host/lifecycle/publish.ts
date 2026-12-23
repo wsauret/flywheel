@@ -4,7 +4,7 @@ import { describeClosureFailure } from "../../../workflows/skills/skill-closure.
 import { buildContextInputSeededFact } from "../../../workflows/context-bundle/context-facts.js"
 import { queueFactsForState } from "../../../workflows/view/view-diff.js"
 import { resolveWorkflowAgents, type ResolvedAgent } from "../../../workflows/definitions/agent-resolution.js"
-import { agentRecords, type WorkflowDefinition } from "../../../workflows/schema/workflow-schema.js"
+import type { WorkflowDefinition } from "../../../workflows/schema/workflow-schema.js"
 import type { WorkflowVerificationResult } from "../../../workflows/vm/compile/verify-types.js"
 import { decodeWorkflowInput, type WorkflowInputValue } from "../../../workflows/output-contract/compile.js"
 import { commandEvidenceRefusal } from "../../../workflows/output-contract/envelope.js"
@@ -20,14 +20,12 @@ import { parseWorkflowSessionFact, type WorkflowSessionFact } from "../../../wor
 import { bindWorkflowAgentModels } from "../../agent-runtime/request/roles/workflow-agent-models.js"
 import type { WorkflowAgentModels } from "../../agent-runtime/tools/definitions/workflow-launch.js"
 import type { SessionManager } from "../../session/manager.js"
-import type { RuntimeWorkflowInvocation, WorkflowLaunchBinding, WorkflowPublication } from "../../session/control/children/child-session-publication.js"
-import type { InFlightSwap } from "../../../infra/substrate/store/event-store-types.js"
+import type { WorkflowLaunchBinding, WorkflowPublication } from "../../session/control/children/child-session-publication.js"
 import type { WorkflowCapabilityBoundary } from "../../../workflows/run/run-facts.js"
 import type { RoleSettings } from "../../session/metadata/schemas.js"
 import { buildWorkflowDefinitionLineageFacts } from "./definition-lineage.js"
 import type { WorkflowDeps } from "../../agent-runtime/runner/workflow-deps.js"
 import type { CommittedWorkflowControl } from "../../../workflows/control-facts/committed-control.js"
-import type { WorkflowLaunchAgentModels } from "../../../infra/definitions/workflow/workflow-types.js"
 import type { StoredAttachment } from "../../../infra/substrate/stored-images.js"
 
 /** A launch whose agents require a package the captured registry revision does
@@ -57,9 +55,7 @@ export class WorkflowInputRejectedError extends Schema.TaggedError<WorkflowInput
 /** Decode the structured input of one launch against the workflow's input
  *  contract, or refuse the launch. Null is a launch without input: a
  *  workflow without a contract, or a launch that passed none to a contract
- *  that requires no field. Only a model launch carries input, so a launch
- *  that passed none to a contract with a required field, such as a person's
- *  slash launch, is refused with words that say how an agent passes it. */
+ *  that requires no field. */
 function decodeLaunchInput(workflow: WorkflowDefinition, value: unknown): WorkflowInputValue | null {
   const contract = workflow.inputContract
   if (contract === null) {
@@ -120,7 +116,6 @@ interface PrepareWorkflowLaunchInput {
   /** The images of the launch, which the run keeps as its own copy: their
    *  stored form, whose trees the caller staged in the workflow's session. */
   attachments?: readonly StoredAttachment[]
-  agents?: WorkflowLaunchAgentModels
   /** The verifier result of a workflow file's launch. */
   verification?: WorkflowVerificationResult
   /** What the path pipeline warned about a workflow file, one short
@@ -129,20 +124,10 @@ interface PrepareWorkflowLaunchInput {
   buildDefinitionLineageFacts?: typeof buildWorkflowDefinitionLineageFacts
 }
 
-/** Prepare every fact of one launch without writing any. Unknown agent ids
- *  and overlapping file and launch keys are refused before compilation.
- *  A refused input throws `WorkflowInputRejectedError`. Model settings never refuse publication. */
+/** Prepare the launch facts without writing them. Invalid input throws `WorkflowInputRejectedError`. */
 export async function prepareWorkflowLaunch(input: PrepareWorkflowLaunchInput): Promise<PreparedWorkflowLaunch> {
   const revision = input.definitionRevision
   const { workflow } = input
-  const records = agentRecords(workflow)
-  for (const definitionId of Object.keys(input.agents ?? {})) {
-    const record = records.get(definitionId)
-    if (record === undefined) throw new Error(`Workflow "${workflow.id}" has no agent "${definitionId}".`)
-    if (record.keys.model !== undefined || record.keys.effort !== undefined) {
-      throw new Error(`Workflow "${workflow.id}" agent "${definitionId}" sets model or effort in both the file and the launch. Use only one source.`)
-    }
-  }
   const launchInput = decodeLaunchInput(workflow, input.input)
   const { control: compiled, resolvedAgents } = prepareControl(workflow, input, null, launchInput)
   refuseUncitableAgents(workflow, resolvedAgents, input.deps.moduleSelection(), revision.personas)
@@ -151,7 +136,6 @@ export async function prepareWorkflowLaunch(input: PrepareWorkflowLaunchInput): 
   const capture = await input.deps.captureProviderConnection()
   const bound = await bindWorkflowAgentModels({
     workflow,
-    ...(input.agents === undefined ? {} : { agents: input.agents }),
     resolvedAgents,
     userDataRoot: input.deps.userDataRoot,
     capture,
@@ -280,10 +264,8 @@ interface PublishWorkflowInput extends Pick<WorkflowPublication, "host"> {
   launchedFrom: WorkflowLaunchBinding
   capabilityBoundary?: WorkflowCapabilityBoundary
   summary?: string
-  runtimeInvocation?: RuntimeWorkflowInvocation
   executionCwd?: string
   workflowId?: string
-  retainedOperation?: InFlightSwap
 }
 
 export async function publishWorkflow(input: PublishWorkflowInput): Promise<string> {
@@ -300,7 +282,5 @@ export async function publishWorkflow(input: PublishWorkflowInput): Promise<stri
     launchedFrom: input.launchedFrom,
     ...(input.capabilityBoundary ? { capabilityBoundary: input.capabilityBoundary } : {}),
     ...(input.summary !== undefined ? { summary: input.summary } : {}),
-    ...(input.runtimeInvocation ? { runtimeInvocation: input.runtimeInvocation } : {}),
-    ...(input.retainedOperation ? { retainedOperation: input.retainedOperation } : {}),
   })
 }

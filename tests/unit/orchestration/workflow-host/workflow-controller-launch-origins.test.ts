@@ -1,15 +1,14 @@
+import { createWorkflowController } from "../../../../src/orchestration/workflow-host/lifecycle/controller.js"
 import { afterEach, describe, expect, it, mock } from "bun:test"
 import { asAsyncEventReadSurface, asAsyncEventWriter } from "../../../../src/infra/substrate/store/event-store-types.js"
 import { resolveEventStoreDbFile, resolveSessionDir } from "../../../../src/infra/platform/files/paths.js"
 import { createSqliteEventStore } from "../../../../src/infra/substrate/store/sqlite-event-store.js"
 import { fullAuthority } from "../../../helpers/launch-authority.js"
 import { approvalRefusal, workflowLaunchTargets } from "../../../../src/orchestration/workflow-host/lifecycle/launch-origin.js"
-import { WORKFLOW_LAUNCH_OPERATION_KIND, type WorkflowLaunchOperation } from "../../../../src/orchestration/workflow-host/lifecycle/launch-operation-contract.js"
 import { loadAgentInputProjection } from "../../../../src/orchestration/session/agent-input/agent-input-projection.js"
 import { createSessionManager } from "../../../../src/orchestration/session/manager.js"
 import { workflowRunReader } from "../../../../src/orchestration/module-contract/module-catalog.js"
-import { publishTestWorkflow } from "../session/_session-manager-fixtures.js"
-import { APPROVED_INTENT, cleanupProjectRoots, createDeps, fixtureSource, launchingController, makeWorkflowDeps, seedLaunchApproval, trackEventStore, until } from "./_workflow-controller-fixtures.js"
+import { APPROVED_INTENT, cleanupProjectRoots, createDeps, fixtureSource, makeWorkflowDeps, seedLaunchApproval, trackEventStore, until } from "./_workflow-controller-fixtures.js"
 import { createMockWorkflowHosts } from "./_workflow-host-fixtures.js"
 import { createConversationCheckpointOwner } from "../../../../src/orchestration/session/conversation-records/conversation-checkpoint.js"
 import { createSessionFactWriter } from "../../../../src/orchestration/session/persistence/session-fact-writer.js"
@@ -44,14 +43,14 @@ async function askSetup(overrides: Parameters<typeof createDeps>[0] = {}) {
   const source = fixtureSource(deps, CHAT)
   const target = await workflowLaunchTargets({ revision: () => deps.definitions.captureRevision(), sessionDir: resolveSessionDir(CHAT, deps.projectRoot), executionCwd: deps.projectRoot })(source)
   if ("error" in target) throw new Error(target.error)
-  const controller = launchingController(deps)
+  const controller = createWorkflowController(deps)
   const launch = (input: { confirmationId?: string | null; conversationId?: string; toolUseId?: string; summary?: string; description?: string; attachments?: readonly ChatAttachment[] } = {}) => controller.startWorkflow({
     source, summary: input.summary ?? APPROVED_INTENT.summary, description: input.description ?? APPROVED_INTENT.description,
     ...(input.attachments === undefined ? {} : { attachments: input.attachments }),
     origin: { kind: "model", chatSessionId: CHAT, conversationId: input.conversationId ?? CONVERSATION, toolUseId: input.toolUseId ?? TOOL_CALL, confirmation: input.confirmationId === null ? { kind: "absent" } : { kind: "supplied", confirmationId: input.confirmationId ?? CONFIRMATION }, authority: fullAuthority() },
   })
   const approve = (input: Partial<Parameters<typeof seedLaunchApproval>[0]> = {}) => seedLaunchApproval({ store, chatSessionId: CHAT, conversationId: CONVERSATION, confirmationId: CONFIRMATION, target, ...input })
-  return { deps, manager, rawManager, workflowHosts, store, controller, launch, approve, source, target, prepareCalls: () => prepareCalls }
+  return { deps, manager, workflowHosts, store, controller, launch, approve, source, target, prepareCalls: () => prepareCalls }
 }
 
 async function consumedBy(setup: Awaited<ReturnType<typeof askSetup>>) {
@@ -113,7 +112,6 @@ describe("model file launches under Workflows Ask", () => {
     if ("error" in result) throw new Error(result.error)
     expect(setup.manager.publishWorkflow).toHaveBeenCalledTimes(1)
     expect(setup.manager.publishWorkflow).toHaveBeenCalledWith(expect.objectContaining({ launchedFrom: { parentSessionId: CHAT, conversationId: CONVERSATION, workflowDefinitionId: "repair", description: "Changed request", toolUseId: TOOL_CALL } }))
-    expect(setup.manager.publishWorkflow).not.toHaveBeenCalledWith(expect.objectContaining({ runtimeInvocation: expect.anything() }))
     expect(await workflowRunReader(setup.deps.projectionReader).read(result.workflowId)).toMatchObject({ label: "Changed", shortLabel: "Changed", name: "Changed" })
     expect(await consumedBy(setup)).toBe(TOOL_CALL)
     const second = await setup.launch({ toolUseId: "second" })
@@ -151,7 +149,7 @@ describe("model file launches under Workflows Ask", () => {
       { aggregateId: `session:${CHAT}`, sessionId: CHAT, timestamp: 1, type: "agent_input.requested", version: 3, actor: "agent", payload: { interactionId: CONFIRMATION, conversationId: CONVERSATION, toolUseId: CONFIRMATION, request: [{ question, header: "Workflow", choices: [{ kind: "option", choiceId: "approve", label: "Start" }, { kind: "option", choiceId: "inline", label: "Inline" }], multiSelect: false }], decision: { kind: "workflow_launch", source: { kind: "registered", definitionId: "debug" }, question, approve: { choiceId: "approve", label: "Start" }, reject: { choiceId: "inline", label: "Inline" } } } },
       { aggregateId: `session:${CHAT}`, sessionId: CHAT, timestamp: 2, type: "agent_input.answered", version: 3, actor: "user", payload: { interactionId: CONFIRMATION, answers: { [question]: { kind: "choice", selections: [{ choiceId: "approve" }], text: "Start" } } } },
     ])
-    await refused(setup, await setup.launch(), `That confirmation approves the retired debug workflow, which Flywheel no longer launches, not the workflow file ${setup.source.path}.`)
+    await refused(setup, await setup.launch(), `That confirmation approves the debug workflow, not the workflow file ${setup.source.path}.`)
     expect(await consumedBy(setup)).toBeUndefined()
   })
 
@@ -208,36 +206,5 @@ describe("model file launches under Workflows Ask", () => {
     expect(setup.prepareCalls()).toBe(0)
     expect(await setup.launch({ confirmationId: null })).not.toHaveProperty("error")
     expect(setup.manager.publishWorkflow).toHaveBeenCalledTimes(1)
-  })
-})
-
-describe("retained named launch cells", () => {
-  async function retained(published: boolean) {
-    const setup = await askSetup()
-    const operation: WorkflowLaunchOperation = { kind: WORKFLOW_LAUNCH_OPERATION_KIND, version: 1, operationId: "old-launch", parentSessionId: CHAT, parentConversationId: CONVERSATION, childSessionId: "old-child", toolUseId: "old-call", parentEntryId: "itb-settled-old-launch", acceptedAt: "2026-10-01T00:00:00.000Z", initiator: "person", launch: { workflowDefinitionId: "debug", description: "Fix it" } }
-    if (published) await publishTestWorkflow(setup.rawManager, { id: operation.childSessionId, workflowDefinitionId: "debug", description: "Fix it", launchedFrom: { parentSessionId: CHAT, conversationId: CONVERSATION, toolUseId: operation.toolUseId } })
-    await setup.deps.launchPort.acceptLaunch(CHAT, { kind: operation.kind, key: operation.operationId, payload: operation })
-    return { ...setup, operation }
-  }
-
-  it("decodes a previous cell and refuses it under its original notice and retire swap", async () => {
-    const setup = await retained(false)
-    const [cell] = setup.store.readInFlight(CHAT, WORKFLOW_LAUNCH_OPERATION_KIND)
-    expect(setup.deps.launchPort.failures).toEqual([])
-    expect(setup.deps.launchPort.results).toEqual([{ kind: "refused", notice: { kind: "user", origin: "system", content: "The debug workflow could not start: Flywheel no longer launches a workflow by name. Ask the chat to write and launch a workflow file." }, noticeId: "itb-settled-old-launch", retire: { op: "swap", kind: WORKFLOW_LAUNCH_OPERATION_KIND, key: "old-launch", expectedRaw: cell!.raw, payload: null } }])
-    expect(setup.prepareCalls()).toBe(0)
-    expect(setup.manager.publishWorkflow).not.toHaveBeenCalled()
-    expect(setup.workflowHosts._startCalls).toEqual([])
-  })
-
-  it("only retires a cell whose parent already published its child", async () => {
-    const setup = await retained(true)
-    expect(setup.deps.launchPort.results.map(({ kind }) => kind)).toEqual(["committed"])
-    expect(setup.store.readInFlight(CHAT, WORKFLOW_LAUNCH_OPERATION_KIND)).toEqual([])
-    expect(setup.manager.publishWorkflow).not.toHaveBeenCalled()
-    expect(setup.workflowHosts._startCalls).toEqual([])
-    expect(await workflowRunReader(setup.deps.projectionReader).read("old-child")).toMatchObject({ workflowDefinitionId: "debug" })
-    await setup.controller.commitLaunch(setup.operation, { sessionId: CHAT, conversationId: CONVERSATION, kind: WORKFLOW_LAUNCH_OPERATION_KIND, key: "old-launch", raw: "already-settled" })
-    expect(setup.workflowHosts._startCalls).toEqual([])
   })
 })

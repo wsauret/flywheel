@@ -49,30 +49,10 @@ afterEach(() => {
 })
 
 describe("tool execution projection", () => {
-  it("rebuilds runtime-origin workflow launch and adoption calls without agent identity", async () => {
+  it("rebuilds runtime-origin workflow adoptions without agent identity", async () => {
     const store = createSqliteEventStore(resolveEventStoreDbFile(tmpDir))
     const sessionId = "runtime-workflow-invocations"
 
-    appendFact(store, sessionId, {
-      type: "tool.runtime_invocation.recorded",
-      version: 1,
-      actor: "flywheel",
-      payload: {
-        toolUseId: "runtime-launch",
-        initiator: "person",
-        parentConversationId: "conversation-1",
-        parentEntryId: "entry-1",
-        operation: {
-          kind: "launch",
-          input: {
-            workflowDefinitionId: "implementation",
-            summary: "Implement sessions",
-            description: "Implement the approved sessions design.",
-            launchCwd: "worktree",
-          },
-        },
-      },
-    })
     appendFact(store, sessionId, {
       type: "tool.runtime_invocation.recorded",
       version: 1,
@@ -110,29 +90,12 @@ describe("tool execution projection", () => {
     const state = await createToolExecutionProjection(store, sessionId).replay()
     store.close()
 
-    expect(state.toolCount).toBe(4)
-    expect(state.tools["runtime-launch"]).toMatchObject({
-      toolUseId: "runtime-launch",
-      toolName: "workflow",
-      status: "called",
+    expect(state.toolCount).toBe(3)
+    expect(state.tools["runtime-adoption"]).toMatchObject({
+      toolUseId: "runtime-adoption",
       executionMode: "background",
       traceKind: "subagent",
       childHasOwnViewport: true,
-      input: {
-        source: { kind: "registered", definition_id: "implementation" },
-        summary: "Implement sessions",
-        description: "Implement the approved sessions design.",
-        cwd: "worktree",
-      },
-      runtimeOrigin: {
-        initiator: "person",
-        parentConversationId: "conversation-1",
-        parentEntryId: "entry-1",
-        operation: { kind: "launch" },
-      },
-    })
-    expect(state.tools["runtime-adoption"]).toMatchObject({
-      toolUseId: "runtime-adoption",
       toolName: "workflow",
       status: "called",
       input: { workflow_session_id: "existing-workflow" },
@@ -149,8 +112,8 @@ describe("tool execution projection", () => {
     expect(state.tools["runtime-adoption-named"]?.input).toEqual({
       workflow_session_id: "named-workflow", source: { kind: "registered", definition_id: "implementation" }, summary: "Adopted goal",
     })
-    expect(state.tools["runtime-launch"]?.modelRequestId).toBeUndefined()
-    expect(state.tools["runtime-launch"]?.providerCallId).toBeUndefined()
+    expect(state.tools["runtime-adoption"]?.modelRequestId).toBeUndefined()
+    expect(state.tools["runtime-adoption"]?.providerCallId).toBeUndefined()
     expect(state.tools["agent-tool"]).toMatchObject({
       modelRequestId: "request-1",
       providerCallId: "provider-call-1",

@@ -20,7 +20,6 @@ import {
   cleanupProjectRoots,
   createDeps,
   createMockManager,
-  launchingController,
   makeWorkflowDeps,
   modelLaunch,
   fixtureSource,
@@ -60,7 +59,7 @@ describe("WorkflowController", () => {
       trackProjectRoot(executionCwd)
       const deps = createDeps({ workflowHosts, manager: createMockManager({ executionCwd }), executionCwd })
       const admitted = deps.availability.capture().snapshot.definitionRevision
-      const controller = launchingController(deps)
+      const controller = createWorkflowController(deps)
 
       const result = await controller.startWorkflow({ source: fixtureSource(deps), description: "Pinned launch", origin: await modelLaunch(deps) })
 
@@ -105,7 +104,7 @@ describe("WorkflowController", () => {
           return { ...makeWorkflowDeps(), activeProfileId: profileId }
         },
       })
-      const controller = launchingController(deps)
+      const controller = createWorkflowController(deps)
 
       const result = await controller.startWorkflow({ source: fixtureSource(deps), description: "Capture profile", origin: await modelLaunch(deps) })
 
@@ -138,7 +137,7 @@ describe("WorkflowController", () => {
           return { ...makeWorkflowDeps(), activeProfileId: profileId }
         },
       })
-      const controller = launchingController(deps)
+      const controller = createWorkflowController(deps)
 
       const result = await controller.startWorkflow({
         source: fixtureSource(deps),
@@ -184,7 +183,7 @@ describe("WorkflowController", () => {
           }
         },
       })
-      const controller = launchingController(controllerDeps)
+      const controller = createWorkflowController(controllerDeps)
 
       const result = await controller.startWorkflow({ source: fixtureSource(controllerDeps), description: "Live profile", origin: await modelLaunch(controllerDeps) })
       if ("error" in result) throw new Error(result.error)
@@ -218,7 +217,7 @@ describe("WorkflowController", () => {
       await manager.createChat({ id: "parent-chat", conversationId: "parent-conversation", executionCwd: parentCwd })
       const workflowHosts = createMockWorkflowHosts()
       const deps = createDeps({ manager, workflowHosts })
-      const controller = launchingController(deps)
+      const controller = createWorkflowController(deps)
 
       const result = await controller.startWorkflow({
         source: fixtureSource(deps),
@@ -242,7 +241,7 @@ describe("WorkflowController", () => {
       await manager.createChat({ id: "parent-chat", conversationId: "parent-conversation", executionCwd: parentCwd })
       const workflowHosts = createMockWorkflowHosts()
       const deps = createDeps({ manager, workflowHosts })
-      const controller = launchingController(deps)
+      const controller = createWorkflowController(deps)
 
       const result = await controller.startWorkflow({
         source: fixtureSource(deps),
@@ -278,8 +277,7 @@ describe("WorkflowController", () => {
         // bun test fails the running test on an unhandled rejection.
         await Bun.sleep(0)
 
-        // Other services of this process, such as the launch cells of earlier
-        // cases, can report a coalesced warning while this case waits.
+        // Other services can report a coalesced warning while this case waits.
         const controllerRecords = record.mock.calls.map(([input]) => input).filter((input) => (input.type === "log.warn" || input.type === "log.error") && typeof input.payload === "object" && input.payload !== null && "service" in input.payload && input.payload.service === "workflow-controller")
         expect(controllerRecords).toEqual([
           expect.objectContaining({ type: "log.warn", payload: expect.objectContaining({ workflowId: result.workflowId, error: "label write refused" }) }),
@@ -410,7 +408,7 @@ describe("WorkflowController", () => {
           return makeWorkflowDeps()
         },
       })
-      const controller = launchingController(deps)
+      const controller = createWorkflowController(deps)
 
       const admitted = await controller.startWorkflow({ source: fixtureSource(deps), description: "Pinned run", origin: await modelLaunch(deps) })
 
@@ -442,7 +440,7 @@ describe("WorkflowController", () => {
       const surfacesUnder = async (launcher: (capabilities: WorkflowControllerDeps["capabilities"]) => CapabilityAccess) => {
         const workflowHosts = createMockWorkflowHosts()
         const deps = createDeps({ workflowHosts })
-        const controller = launchingController(deps)
+        const controller = createWorkflowController(deps)
         const origin = { ...await modelLaunch(deps), capabilityAccess: launcher(deps.capabilities) }
         const result = await controller.startWorkflow({ source: fixtureSource(deps), description: "Bounded run", origin })
         if ("error" in result) throw new Error(result.error)
@@ -513,7 +511,7 @@ describe("WorkflowController", () => {
         const deps = createDeps({ workflowHosts, ...definitions })
         const origin = { ...await modelLaunch(deps), capabilityAccess: capabilityAccessFor(deps.capabilities, undefined, unattendedModuleIds(), true) }
 
-        const result = await launchingController(deps).startWorkflow({ source: fixtureSource(deps, "parent-chat", composing(skill)), description: "Design it", origin })
+        const result = await createWorkflowController(deps).startWorkflow({ source: fixtureSource(deps, "parent-chat", composing(skill)), description: "Design it", origin })
 
         expect(result).toEqual({ error: `the workflow file scratch/workflows/repair.workflow.yaml is unavailable: ${refusal}` })
         expect(deps.manager.publishWorkflow).not.toHaveBeenCalled()
@@ -524,7 +522,7 @@ describe("WorkflowController", () => {
     it("launches the same workflow from a chat that a person reads", async () => {
       const deps = createDeps()
 
-      const result = await launchingController(deps).startWorkflow({ source: fixtureSource(deps, "parent-chat", composing("design")), description: "Design it", origin: await modelLaunch(deps) })
+      const result = await createWorkflowController(deps).startWorkflow({ source: fixtureSource(deps, "parent-chat", composing("design")), description: "Design it", origin: await modelLaunch(deps) })
 
       expect("workflowId" in result).toBe(true)
     })
@@ -534,7 +532,7 @@ describe("WorkflowController", () => {
       for (const persona of ["designer", "design-reviewer"]) {
         const workflowHosts = createMockWorkflowHosts()
         const deps = createDeps({ workflowHosts, ...definitions })
-        const launch = async (capabilityAccess?: CapabilityAccess) => launchingController(deps).startWorkflow({
+        const launch = async (capabilityAccess?: CapabilityAccess) => createWorkflowController(deps).startWorkflow({
           source: fixtureSource(deps, "parent-chat", runningAs(persona)), description: "Design it", origin: { ...await modelLaunch(deps), authority: fullAuthority([persona]), ...(capabilityAccess ? { capabilityAccess } : {}) },
         })
 

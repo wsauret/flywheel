@@ -15,17 +15,6 @@ import { roleCapture } from "../../../helpers/role-capture.js"
 import { testDirectories } from "../../../helpers/directories.js"
 import { FILE, pathSetup } from "./_path-launch-fixtures.js"
 
-/** FILE in the step grammar of the builds before phases. */
-const STEP_FILE = `id: survey-routes
-name: Survey routes
-description: Survey the routes.
-steps:
-  survey:
-    name: Survey
-    instructions: List every route in src/routes and report each one.
-flow:
-  - step: survey
-`
 import { createLazyWorkflowController } from "../../../../src/orchestration/app-service/executor/execution/lazy-workflow-controller.js"
 import { createWorkflowToolCore } from "../../../../src/orchestration/agent-runtime/tools/definitions/workflow-tool.js"
 import { fullAuthority } from "../../../helpers/launch-authority.js"
@@ -326,25 +315,6 @@ describe("an Ask approval of a workflow file", () => {
     seedLaunchApproval({ store: setup.store, chatSessionId: setup.chatSessionId, conversationId: setup.conversationId, confirmationId: "toolu-approval", target })
     const { result } = await setup.launchContent(FILE, "toolu-approval")
     expect(result.outcome).toBe("ok")
-  })
-
-  // An approval that a build before phases asked binds the hash of the
-  // step-grammar record. The file still states that grammar, so the
-  // approval admits it. Remove after 2027-04-30.
-  it("launches a step-grammar file that a build before phases approved", async () => {
-    const setup = await pathSetup("ask")
-    const file = setup.write("survey.workflow.yaml", STEP_FILE)
-    const target = await workflowLaunchTargets({ revision: () => fixtureDefinitions().captureRevision(), sessionDir: setup.sessionDir, executionCwd: setup.root })({ kind: "path", path: file })
-    if ("error" in target || target.source.kind !== "path") throw new Error("expected a path target")
-    // The hash that 301e51b8b recorded for this file in its question.
-    const before = { ...target, source: { ...target.source, definitionSha256: "efda6257a276565779a583980e5c496b746f66c3a9e212c0f0fe2476dc269e52" } }
-    expect(before.source.definitionSha256).not.toBe(target.source.definitionSha256)
-    seedLaunchApproval({ store: setup.store, chatSessionId: setup.chatSessionId, conversationId: setup.conversationId, confirmationId: "toolu-approval", target: before })
-
-    const result = await setup.launch(file, "toolu-approval")
-
-    if ("error" in result) throw new Error(result.error)
-    expect(result.workflowFile?.path).toBe(file)
   })
 
   it("does not cover the file after an edit, and creates nothing", async () => {

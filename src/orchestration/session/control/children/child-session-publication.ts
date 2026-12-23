@@ -1,22 +1,19 @@
 import { canonicalDirectory } from "../../../../infra/platform/files/directory-authorities.js"
 import { errorDetail, errorMessage } from "../../../../infra/diagnostics/error-message.js"
-import type { AsyncEventStateReadSurface, AsyncEventWriter, EventStoreAppend, GuardedEventStoreAppend, InFlightSwap } from "../../../../infra/substrate/store/event-store-types.js"
+import type { AsyncEventStateReadSurface, EventStoreAppend, GuardedEventStoreAppend } from "../../../../infra/substrate/store/event-store-types.js"
 import { Log } from "../../../../infra/diagnostics/log.js"
-import type { RuntimeWorkflowInvocationPayload } from "../../../../infra/substrate/runtime-facts/runtime-fact-types.js"
 import { startupTrace } from "../../../../infra/diagnostics/startup-trace.js"
 import type { WorkflowSessionFact } from "../../../../workflows/vm/facts/session-facts.js"
-import { workflowAggregateId } from "../../../../workflows/run/run-facts.js"
-import type { WorkflowCapabilityBoundary } from "../../../../workflows/run/run-facts.js"
+import { workflowAggregateId, type WorkflowCapabilityBoundary } from "../../../../workflows/run/run-facts.js"
 import { workflowRunOwner } from "../../../module-contract/module-catalog.js"
 import { hostedWorkflowPut } from "../hosted-workflow-cell.js"
 import type { ConversationMessage } from "../../../../infra/providers/llm/conversation/conversation-message.js"
 import { chatInputContent, type ChatInputLike } from "../../../../infra/substrate/events/chat-input.js"
-import { tryOpenConversationTree } from "../../conversation/tree/conversation-tree-handle.js"
 import { createConversationMessageEntries } from "../../conversation/tree/conversation-message-entry.js"
 import { ConversationTreeStorage } from "../../conversation/tree/conversation-tree-storage.js"
 import { prepareChildExecutionOwner } from "./child-execution-owner.js"
 import type { SessionLaunchedFrom } from "../../metadata/catalog/session-catalog-types.js"
-import { sessionDisplayName, type ReplayedSession, type RoleSettings as RoleAssignments, type Session } from "../../metadata/schemas.js"
+import { sessionDisplayName, type RoleSettings as RoleAssignments, type Session } from "../../metadata/schemas.js"
 import { buildSessionAuthProfileSelectedFact, buildSessionChildLinkedFact, buildSessionCreatedFact, buildSessionRolesSnapshottedFact } from "../../metadata/session-metadata-facts.js"
 import { buildSessionMetadataAppend, type createSessionMetadataStore } from "../../metadata/catalog/session-metadata-store.js"
 import { readInheritedCheckpointIntent, readRecordedInheritedIntent } from "../../conversation-records/conversation-checkpoint.js"
@@ -33,8 +30,7 @@ export class WorkflowParentRefusal extends Error {
 }
 
 /** The parent chat call that owns a published workflow (ARCH-WORKFLOWS-015): every
- *  workflow publishes under one chat conversation and one tool call of it,
- *  a model's call or a runtime invocation. */
+ *  workflow publishes under one chat conversation and one tool call of it. */
 export interface WorkflowLaunchBinding extends SessionLaunchedFrom {
   readonly conversationId: string
   readonly toolUseId: string
@@ -58,48 +54,6 @@ export interface WorkflowPublication {
   readonly initialRoles: RoleAssignments
   readonly authProfileId?: string
   readonly facts: readonly WorkflowSessionFact[]
-  /** Non-model launch evidence committed in the parent aggregate with the
-   *  child metadata and live link. Model launches already own agent input. */
-  readonly runtimeInvocation?: RuntimeWorkflowInvocation
-  /** Exact retained operation retired by this publication's parent entry. */
-  readonly retainedOperation?: InFlightSwap
-}
-
-/** One runtime-origin workflow call's evidence in its parent chat: the
- *  invocation fact, and the message its card anchors to, which the
- *  publication appends under the fact's `parentEntryId`. The workflow host
- *  writes the message and chooses that id, a turn-end record's id when the
- *  message settles the exchange. The kernel only validates and appends them,
- *  so no workflow wording lives in the conversation tree. */
-export interface RuntimeWorkflowInvocation {
-  readonly payload: RuntimeWorkflowInvocationPayload
-  readonly anchor: RuntimeInvocationAnchor
-}
-
-/** A user-role message: a person's command reads as the person's own words,
- *  and a headless or migration record as produced input. */
-interface RuntimeInvocationAnchor {
-  readonly kind: "user"
-  readonly content: string
-  readonly origin: "human" | "system"
-}
-
-/** Builds the parent-owned timeline evidence that joins one guarded child
- *  publication. The publication caller supplies the trusted origin and anchor. */
-export function buildRuntimeWorkflowInvocationAppend(
-  parentSessionId: string,
-  payload: RuntimeWorkflowInvocationPayload,
-  timestamp: number,
-): EventStoreAppend {
-  return {
-    aggregateId: `session:${parentSessionId}`,
-    type: "tool.runtime_invocation.recorded",
-    version: 3,
-    timestamp,
-    actor: "flywheel",
-    sessionId: parentSessionId,
-    payload,
-  }
 }
 
 /** Expected next sequence for one session aggregate in an atomic publication. */
@@ -188,7 +142,6 @@ interface ChildSessionPublicationPorts {
   readonly projectRoot: string
   readonly executionCwd: string
   readonly reader: AsyncEventStateReadSurface
-  readonly writer: AsyncEventWriter
   readonly metadata: Pick<ReturnType<typeof createSessionMetadataStore>, "read" | "readOrThrow" | "allocateId">
   readonly blocksLaunch: (sessionId: string) => Promise<boolean>
   /** The manager's guarded append, which fences every parent aggregate. */
@@ -200,7 +153,7 @@ interface ChildSessionPublicationPorts {
     childConflictMessage: string,
   ) => Promise<void>
   readonly notifyChanged: (sessionIds: readonly string[]) => void
-  readonly appendWorkflow: (workflowId: string, parentSessionId: string, prepare: () => Promise<readonly GuardedEventStoreAppend[]>) => Promise<void>
+  readonly appendWorkflow: (workflowId: string, parentSessionId: string, events: readonly GuardedEventStoreAppend[]) => Promise<void>
 }
 
 export interface ChildSessionPublisher {
@@ -216,17 +169,15 @@ export function createChildSessionPublication(ports: ChildSessionPublicationPort
   const { metadata, projectRoot } = ports
 
   /** Prepares the child's owner directory before the atomic append. An abort
-   *  removes the directory only when this publication created it for an id
-   *  that it alone holds. A retained launch reserves its id, so another
-   *  process can commit the same child at any moment; its directory stays. */
+   *  removes the directory only when this publication created it. */
   async function publish(
-    child: { readonly id: string; readonly parentId: string; readonly now: string; readonly reserved: boolean },
+    child: { readonly id: string; readonly parentId: string; readonly now: string },
     operation: string,
     childConflictMessage: string,
     events: () => Promise<readonly EventStoreAppend[]>,
   ): Promise<string> {
-    const { id, parentId, now, reserved } = child
-    const owner = prepareChildExecutionOwner(id, projectRoot, reserved)
+    const { id, parentId, now } = child
+    const owner = prepareChildExecutionOwner(id, projectRoot)
     try {
       await ports.append(id, [parentId], async () => [
         ...await events(),
@@ -245,31 +196,6 @@ export function createChildSessionPublication(ports: ChildSessionPublicationPort
     return id
   }
 
-  async function prepareRuntimeInvocationEntry(
-    parentSessionId: string,
-    parent: ReplayedSession,
-    { payload, anchor }: RuntimeWorkflowInvocation,
-    retainedOperation?: InFlightSwap,
-  ): Promise<readonly EventStoreAppend[]> {
-    if (parent.kind !== "chat" || parent.conversationId !== payload.parentConversationId) {
-      throw new Error("Runtime workflow invocation must target its parent chat conversation")
-    }
-    const tree = await tryOpenConversationTree({
-      conversationId: parent.conversationId,
-      sessionId: parentSessionId,
-      store: ports.reader,
-      writer: ports.writer,
-    })
-    if (!tree) throw new Error(`Runtime workflow invocation parent conversation is missing: ${parent.conversationId}`)
-    try {
-      const [append, ...rest] = await tree.prepareMessagesAppend([{ id: payload.parentEntryId, message: anchor }])
-      if (!append) throw new Error(`Runtime workflow invocation entry already exists: ${payload.parentEntryId}`)
-      return [retainedOperation ? { ...append, inFlight: [retainedOperation] } : append, ...rest]
-    } finally {
-      tree.dispose()
-    }
-  }
-
   async function workflow(input: WorkflowPublication): Promise<string> {
     if (await ports.reader.aggregateSeq(workflowAggregateId(input.id)) >= 0) throw new Error(`Workflow already exists: ${input.id}`)
     const parentId = input.launchedFrom.parentSessionId
@@ -283,45 +209,24 @@ export function createChildSessionPublication(ports: ChildSessionPublicationPort
     if (parent?.kind !== "chat" || parent.conversationId !== input.launchedFrom.conversationId) {
       throw new WorkflowParentRefusal(`Workflow parent ${parentId} is not the host-attested chat conversation`)
     }
-    const invocation = input.runtimeInvocation
-    if (invocation) {
-      if (input.launchedFrom.toolUseId !== invocation.payload.toolUseId) {
-        throw new Error("Runtime workflow invocation must match the parent launch binding")
-      }
-      const { operation } = invocation.payload
-      if (operation.kind !== "launch"
-        || operation.input.workflowDefinitionId !== input.workflowDefinitionId
-        || operation.input.description !== input.description) {
-        throw new Error("Runtime workflow invocation does not match the workflow launch")
-      }
-    }
-    if (input.retainedOperation && !invocation) {
-      throw new Error("Retained workflow publication requires a runtime invocation")
-    }
     const now = new Date().toISOString()
     const timestamp = Date.parse(now)
     const facts = workflowRunOwner().registration(input,
       canonicalDirectory(input.executionCwd ?? parent.executionCwd ?? ports.executionCwd, "workflow execution directory"), now)
     const childEvents: EventStoreAppend[] = facts.map((fact, index) => ({
-        aggregateId: workflowAggregateId(input.id),
-        type: fact.type,
-        version: fact.version,
-        timestamp,
-        actor: fact.actor,
-        sessionId: input.id,
-        payload: fact.payload,
-        ...(index === 0 ? {
-          expectedSeq: 0,
-          ...(input.host === "fresh-served" ? { inFlight: [hostedWorkflowPut] } : {}),
-        } : {}),
-      }))
-    await ports.appendWorkflow(input.id, parentId, async () => [
-        ...childEvents,
-        ...(invocation ? [
-          ...await prepareRuntimeInvocationEntry(parentId, parent, invocation, input.retainedOperation),
-          buildRuntimeWorkflowInvocationAppend(parentId, invocation.payload, timestamp),
-        ] : []),
-    ])
+      aggregateId: workflowAggregateId(input.id),
+      type: fact.type,
+      version: fact.version,
+      timestamp,
+      actor: fact.actor,
+      sessionId: input.id,
+      payload: fact.payload,
+      ...(index === 0 ? {
+        expectedSeq: 0,
+        ...(input.host === "fresh-served" ? { inFlight: [hostedWorkflowPut] } : {}),
+      } : {}),
+    }))
+    await ports.appendWorkflow(input.id, parentId, childEvents)
     try { ports.notifyChanged([parentId]) } catch (error) {
       log.warn("committed workflow publication notification failed", { workflowId: input.id, parentSessionId: parentId, error: errorMessage(error) })
     }
@@ -390,7 +295,7 @@ export function createChildSessionPublication(ports: ChildSessionPublicationPort
       ?? await readRecordedInheritedIntent(ports.reader, parentId)
     const initialEntries = await createConversationMessageEntries([...input.forkHistory ?? [], assignment], null, () => metadata.allocateId(), () => now)
     const conversationEvents = ConversationTreeStorage.prepareCreateWithEntries({ conversationId: input.conversationId, sessionId: input.id, createdAt: now, entries: initialEntries })
-    return publish({ id: input.id, parentId, now, reserved: false }, "subagent publication", "subagent publication destination changed before publication", async () => [
+    return publish({ id: input.id, parentId, now }, "subagent publication", "subagent publication destination changed before publication", async () => [
       ...conversationEvents,
       { ...buildSessionMetadataAppend(input.id, buildSessionCreatedFact(sessionData), timestamp), expectedSeq: 0 },
       ...(input.authProfileId !== undefined

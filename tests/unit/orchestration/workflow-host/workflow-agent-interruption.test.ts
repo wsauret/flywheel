@@ -159,7 +159,7 @@ test("a person's addressed hand-back that starts its turn before the cut is clea
   const f = await fixture()
   try {
     const a = await f.address("a")
-    const first = (await f.runner.readQueue()).attempts.find(({ definitionId }) => definitionId === "a")!.id
+    const { first } = await f.pair()
     expect(await f.runner.interrupt("person")).toBe(true)
     await Promise.all([...f.parks.values()].map(({ promise }) => promise))
     // A durable append as slow as a live store's: the record that clears the
