@@ -1,0 +1,79 @@
+AGENTS.md
+  s_87a060f01c97fa::t_54c698b161c57a 8,27-28,119
+docs/architecture-intent/directories.md
+  s_87a060f01c97fa::t_a570beb9323f90 87,89,92-97
+docs/architecture-intent/tools.md
+  s_87a060f01c97fa::t_f54f5b04e6e7d3 109-110,301
+docs/product-intent/agent-methods.md
+  s_87a060f01c97fa::t_0b043fe46392cd 123,127-135
+src/agent-skills/code-review/SKILL.md
+  s_87a060f01c97fa::t_9ec2c3dc2b0010 34
+src/agent-skills/ship/SKILL.md
+  s_87a060f01c97fa::t_467015e9e74f95 9,18,23,25,28,34,38,40,42,44,53
+src/infra/definitions/agent-assets/engineering-doctrine.md
+  s_87a060f01c97fa::t_61620b6e5a9ecb 9-17,21
+src/orchestration/agent-runtime/llm/history/runtime-reminders.ts
+  s_87a060f01c97fa::t_93c7d76fad1930 47
+src/orchestration/agent-runtime/loop/nudges/worktree-reminder.ts
+  s_87a060f01c97fa::t_f9bd3f847f6e55 7,17-20,30,33
+src/orchestration/agent-runtime/request/prompt/persona-tool-rules.ts
+  s_87a060f01c97fa::t_3f617b310eb6ef 43
+src/orchestration/agent-runtime/request/request-kernel.ts
+  s_87a060f01c97fa::t_e63f4cfe69ea38 110
+src/orchestration/agent-runtime/tools/bash/policy/bash-command-policy.ts
+  s_87a060f01c97fa::t_d8be82122bdeeb 115-118,195,202,208,214,220
+src/orchestration/agent-runtime/tools/sessions/change-directory.ts
+  s_87a060f01c97fa::t_2a50ef952e3b47 15
+src/orchestration/modules/bash/definitions/skills/worktree-lifecycle/SKILL.md
+  s_87a060f01c97fa::t_bf4977dc3a76cf 2-3,9,11,13,15,17-19,21-39,41,44,47,49-65,67,69,73
+src/orchestration/modules/bash/module.ts
+  s_87a060f01c97fa::t_3529a21f05ef51 87
+src/orchestration/modules/experiments/definitions/skills/experiment-finalize/SKILL.md
+  s_87a060f01c97fa::t_a9a65f32974fa6 6,38,42
+src/orchestration/modules/subagents/execution/prompts.ts
+  s_87a060f01c97fa::t_5d0d3282d9eee3 29
+src/orchestration/modules/subagents/execution/publication-reminder.ts
+  s_87a060f01c97fa::t_53be8fe6ac9362 84
+src/orchestration/modules/subagents/execution/publication.ts
+  s_87a060f01c97fa::t_20bac48c661f9c 19,160
+src/orchestration/modules/workflows/definitions/skills/workflow-authoring/examples/build-review-loop.workflow.yaml
+  s_87a060f01c97fa::t_0dc0ab715165e3 53
+src/orchestration/modules/workflows/definitions/skills/workflow-authoring/references/implement-briefs.md
+  s_87a060f01c97fa::t_b69d09c85146a5 36,59,125
+src/workflows/agents/personas/ship.md
+  s_87a060f01c97fa::t_9390a84c3d4668 18
+tests/fixtures/modules/baseline.json
+  s_87a060f01c97fa::t_abfb81fa26b2ed 885
+tests/unit/orchestration/agent-runtime/persona-tool-grants.test.ts
+  s_87a060f01c97fa::t_c0a32e0d418caa 140
+tests/unit/orchestration/agent-runtime/request/prompt/commit-publication-prompt.test.ts
+  s_87a060f01c97fa::t_c1e27062c6c5c1 18,64-76
+tests/unit/orchestration/agent-runtime/request/unattended-chat-prompt.test.ts
+  s_87a060f01c97fa::t_d2afe7622adc2a 288-289,296-297,299,301
+tests/unit/orchestration/agent-runtime/subagent/prompts.test.ts
+  s_87a060f01c97fa::t_83abca7bf70b70 63,95
+tests/unit/orchestration/modules/experiments/experiment-skills.test.ts
+  s_87a060f01c97fa::t_94af3849d2fea6 120
+tests/unit/workflows/built-in-skill-capability-branches.test.ts
+  s_87a060f01c97fa::t_d30c3dc8c56e54 25
+tests/unit/workflows/built-in-skills.test.ts
+  s_87a060f01c97fa::t_4be70fef5eff61 223-225,227-230
+tests/unit/workflows/workflow-authoring-skill.test.ts
+  s_87a060f01c97fa::t_88717d804c6e13 92,101
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "08dd7eb3a3bb2e28f1d5a6d0e01ecd3f4a4d5d3e",
+  "prompts": {},
+  "sessions": {
+    "s_87a060f01c97fa": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "b3aae68a-2a75-4d19-8405-c16469cb4179",
+        "model": "unknown"
+      },
+      "human_author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
