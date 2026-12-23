@@ -70,8 +70,6 @@ const RETIRED_BY_MEMBER: ReadonlyMap<string, (recorded: string) => string> = new
   ["bindingId", retiredBindingId],
   ["step", retiredBindingId],
   ["skillId", retiredSkillId],
-  // A queue step names its seat by `contentId` once the step-row-content-id
-  // pass has rewritten it.
   ["contentId", retiredSkillId],
   // The flattened view names the seat `briefId` before the companions write
   // it as the `contentId` of a version 9 row.

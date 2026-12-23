@@ -207,9 +207,7 @@ const DefinitionLoadedV3FactSchema = defineFact({
   payload: DefinitionLoadedV3PayloadSchema,
 })
 
-/** v6 dropped the retired `ask_user` tool scope from binding snapshots. The
- *  retired-self-review and retired-child-ask-user passes rewrite every v4 and
- *  v5 row to v6 before a reader opens the store, so both stay unregistered. */
+/** v6 dropped the retired `ask_user` tool scope from binding snapshots. */
 const DefinitionLoadedV6FactSchema = defineFact({
   type: "definition.loaded",
   version: 6,
@@ -270,9 +268,7 @@ const WorkflowCompiledV2FactSchema = defineFact({
   payload: WorkflowCompiledV2PayloadSchema,
 })
 
-/** v5 dropped the retired `ask_user` tool scope from the compiled rows; the
- *  retired-self-review and retired-child-ask-user passes rewrite every v3 and
- *  v4 row to v5 before a reader opens the store. */
+/** v5 dropped the retired `ask_user` tool scope from the compiled rows. */
 const WorkflowCompiledV5FactSchema = defineFact({
   type: "workflow.compiled",
   version: 5,
@@ -280,12 +276,8 @@ const WorkflowCompiledV5FactSchema = defineFact({
   payload: WorkflowCompiledV5PayloadSchema,
 })
 
-/** v6 stored retired step ids in place of binding ids. v7 stored the seat of
- *  each compiled row by `contentId` in place of `skillId`, a retired key. v8
- *  stores the body of each compiled while row as one ordered list of its
- *  retired step records. The stored `step-row-content-id` and `loop-body-rows`
- *  passes rewrite every v6 and v7 row to v8 before a reader opens the store,
- *  so both stay unregistered. Remove v8 after 2027-04-30. */
+/** v8 stores each loop body as an ordered list of retired step records.
+ *  Remove v8 after 2027-04-30. */
 const WorkflowCompiledV8FactSchema = defineFact({
   type: "workflow.compiled",
   version: 8,

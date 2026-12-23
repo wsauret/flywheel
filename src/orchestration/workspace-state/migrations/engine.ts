@@ -105,26 +105,6 @@ export interface FactUpgrade {
   readonly rebuild: (legacyPayload: EventPayload, storedActor: string) => { readonly version: number; readonly actor: string; readonly payload: EventPayload } | { readonly kind: "unreadable" }
 }
 
-/** Keep a row the rebuild refuses as it is, instead of failing the page. A
- *  representation-only pass uses this: a row that today's strict parser
- *  already refused before the pass existed must not stop the project from
- *  opening, so it keeps its bytes and its version and readers report it as
- *  they did before. The refused row stays below the pass's watermark, so no
- *  later open examines it again. A change that teaches a wrapped rebuild a
- *  new shape must therefore change the pass id and its label. */
-export function unreadableWhenRefused(upgrade: FactUpgrade): FactUpgrade {
-  return {
-    ...upgrade,
-    rebuild: (payload, storedActor) => {
-      try {
-        return upgrade.rebuild(payload, storedActor)
-      } catch {
-        return { kind: "unreadable" }
-      }
-    },
-  }
-}
-
 export interface FactMigrationResult {
   readonly repaired: number
 }

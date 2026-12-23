@@ -241,10 +241,6 @@ async function composeRuntime(options: RuntimeCompositionOptions, scope: Runtime
   // Installed owners admit and run their optional store recovery before
   // definitions open.
   await reconcileModuleDefinitions({ directories, capabilities })
-  // The workspace store is prepared before the registry is built: preparation
-  // owns this project's state generation and migrates the legacy overlay
-  // definitions inside that gate, so the registry below reads what it settled
-  // on.
   // Construct the lazy lane before the executor kernel so every foreground
   // summary view shares it. Construction does not start its Worker.
   const backgroundClient = scope.own(

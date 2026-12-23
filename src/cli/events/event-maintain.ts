@@ -1,8 +1,6 @@
 #!/usr/bin/env bun
 
 import { existsSync } from "node:fs"
-import { invalidateSupersededModuleFacts } from "../../orchestration/module-contract/module-catalog.js"
-import type { SupersededFactInvalidationResult } from "../../orchestration/module-contract/module-seams.js"
 import { errorMessage } from "../../infra/diagnostics/error-message.js"
 import { Log } from "../../infra/diagnostics/log.js"
 import { resolveEventStoreDbFile } from "../../infra/platform/files/paths.js"
@@ -29,7 +27,6 @@ interface MaintainOptions {
   dryRun: boolean
   prune: boolean
   pruneSuperseded: boolean
-  invalidateQueues: boolean
   vacuum: boolean
   buildRequestIndex: boolean
   full: boolean
@@ -78,7 +75,7 @@ export async function runMaintain(argv: readonly string[], projectRoot: string):
     const generation = acquireProjectStateGeneration(flywheel)
     let lease: ProjectStateLease = generation
     try {
-      const writes = options.invalidateQueues || options.prune || options.pruneSuperseded || options.vacuum || options.buildRequestIndex || options.full
+      const writes = options.prune || options.pruneSuperseded || options.vacuum || options.buildRequestIndex || options.full
       if (writes && generation.otherOwnersLive) {
         console.error("A Flywheel process has this project open. Close its sessions, or run `flywheel kill`, then run this command again.")
         process.exitCode = 1
@@ -89,7 +86,7 @@ export async function runMaintain(argv: readonly string[], projectRoot: string):
       // gate until it finishes, or a live index could outlast the rows it read.
       if (!writes) lease = generation.downgrade()
       await Log.init({ dir: projectRoot })
-      await maintain(dbPath, readEventStoreMaintenanceStats(dbPath), options, { dbPath })
+      maintain(dbPath, readEventStoreMaintenanceStats(dbPath), options, { dbPath })
     } finally {
       lease.release()
     }
@@ -101,7 +98,7 @@ export async function runMaintain(argv: readonly string[], projectRoot: string):
   }
 }
 
-async function maintain(dbPath: string, stats: EventStoreMaintenanceStats, options: MaintainOptions, output: MaintenanceOutput): Promise<void> {
+function maintain(dbPath: string, stats: EventStoreMaintenanceStats, options: MaintainOptions, output: MaintenanceOutput): void {
   if (options.stats || options.full) {
     output.stats = stats
     if (!options.json) console.log(formatStats(stats))
@@ -110,11 +107,6 @@ async function maintain(dbPath: string, stats: EventStoreMaintenanceStats, optio
     const dryRun = dryRunReport(stats)
     output.dryRun = dryRun
     if (!options.json) console.log(formatDryRun(dryRun))
-  }
-  if (options.invalidateQueues || options.full) {
-    const result = invalidateSupersededModuleFacts(dbPath)
-    output.invalidateSupersededQueues = result
-    if (!options.json) console.log(formatQueueInvalidation(result))
   }
   if (options.prune || options.full) {
     const result = pruneRetiredFactFamilies(dbPath)
@@ -154,7 +146,6 @@ function parseArgsOrThrow(args: string[]): MaintainOptions {
     dryRun: false,
     prune: false,
     pruneSuperseded: false,
-    invalidateQueues: false,
     vacuum: false,
     buildRequestIndex: false,
     full: false,
@@ -182,9 +173,6 @@ function parseArgsOrThrow(args: string[]): MaintainOptions {
       case "--prune-superseded":
         options.pruneSuperseded = true
         break
-      case "--invalidate-superseded-queues":
-        options.invalidateQueues = true
-        break
       case "--vacuum":
         options.vacuum = true
         break
@@ -205,7 +193,7 @@ function parseArgsOrThrow(args: string[]): MaintainOptions {
     }
   }
 
-  if (!options.stats && !options.dryRun && !options.prune && !options.pruneSuperseded && !options.invalidateQueues && !options.vacuum && !options.buildRequestIndex && !options.full) options.stats = true
+  if (!options.stats && !options.dryRun && !options.prune && !options.pruneSuperseded && !options.vacuum && !options.buildRequestIndex && !options.full) options.stats = true
   return options
 }
 
@@ -260,15 +248,6 @@ function formatSupersededPrune(result: SupersededFactPruneResult): string {
   ].join("\n")
 }
 
-function formatQueueInvalidation(result: SupersededFactInvalidationResult): string {
-  if (result.invalidated.length === 0) return "Invalidate superseded queues:\n  no superseded queue facts found"
-  return [
-    "Invalidate superseded queues:",
-    ...result.invalidated.map((entry) => `  ${entry.aggregateId}: deleted ${entry.rowsDeleted} row(s) (${entry.supersededFacts.join(", ")})`),
-    `  total rows deleted: ${result.rowsDeleted}`,
-  ].join("\n")
-}
-
 function formatVacuum(result: VacuumResult): string {
   if (!result.storeFound) return `No Flywheel SQLite event store found at ${result.dbPath}`
   if (result.skippedReason) return `Vacuum skipped: ${result.skippedReason}; reclaimable ${formatBytes(result.before.reclaimableBytes)}`
@@ -309,10 +288,9 @@ function usage(): string {
     "      --dry-run                     Report what pruning would change without writing.",
     "      --prune-retired               Delete all rows of retired fact families, then run thresholded vacuum.",
     "      --prune-superseded            Delete rows a newer row of the same live value replaced, as the retention registry declares, and the tool content no remaining fact references, then run thresholded vacuum.",
-    "      --invalidate-superseded-queues  Delete workflow-queue facts whose schema versions are no longer registered.",
     "      --vacuum                      Run thresholded WAL checkpoint + VACUUM + checkpoint.",
     "      --build-request-index         Build the request-id index that stores created before it lack. Safe to re-run.",
-    "      --full                        Run stats, queue invalidation, both prunes, thresholded vacuum, then the request-id index build.",
+    "      --full                        Run stats, both prunes, thresholded vacuum, then the request-id index build.",
     "      --force                       Bypass vacuum thresholds when used with --vacuum or --full.",
     "      --json                        Print one JSON object.",
     "  -h, --help                        Show this help.",

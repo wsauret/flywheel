@@ -27,11 +27,7 @@ export interface WorkspaceStatePreparation {
  *  tightens its permissions only after it recognizes the generation.
  *  The gate and the generation check are therefore operations on one directory,
  *  so a `.flywheel` replaced after the gate was acquired cannot split the lock
- *  from the generation it guards.
- *
- *  The one-time overlay definition migration runs in the same window, so a
- *  generation this release cannot read refuses the start with this
- *  project's definitions exactly as they were. */
+ *  from the generation it guards. */
 export function prepareWorkspaceState(directories: ProjectDirectories, onStartupStep?: (reached: StartupReached) => void): WorkspaceStatePreparation {
   const projectRoot = directories.projectRoot
   // Every contained operation below is rooted at this base, so the base must
@@ -45,14 +41,6 @@ export function prepareWorkspaceState(directories: ProjectDirectories, onStartup
   try {
     const dbFile = resolveEventStoreDbFile(projectRoot)
     const settled = settleWorkspaceGeneration(flywheel, dbFile, generation.otherOwnersLive)
-    // Overlay definitions are this project's own durable state, so they are
-    // migrated only once the generation they belong to is admitted, and
-    // while the exclusive gate still holds every other start out. Nothing
-    // has read a definition registry yet, including the fact upgrades below,
-    // which capture the current definitions of this project.
-    for (const migration of installedWorkspaceMigrations("definition-overlays", generation.otherOwnersLive)) {
-      migration.run({ dbFile, directories })
-    }
     if (settled === "current") runMigrations(dbFile, directories, generation.otherOwnersLive, onStartupStep)
     for (const recovery of installedWorkspaceMigrations("startup-recovery", generation.otherOwnersLive)) {
       recovery.run({ dbFile, directories })

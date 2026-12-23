@@ -101,7 +101,7 @@ const EVENT_VERBS: KernelVerbs = {
   maintain: {
     answersHelp: true,
     run: async (args, directories) => {
-      const { runMaintain } = await importComposing(() => import("./events/event-maintain.js"))
+      const { runMaintain } = await import("./events/event-maintain.js")
       await runMaintain(args, directories.projectRoot)
     },
   },

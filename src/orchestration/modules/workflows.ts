@@ -5,22 +5,10 @@ import { workflowsProtocol } from "../../protocol/modules/workflows.js"
 import { settingCatalogRow } from "../../protocol/settings/setting-catalog.js"
 import { moduleProtocol } from "../app-service/module-protocol-host.js"
 import { createWorkflowsProtocol, workflowBackgroundReaders, workflowProtocolServices } from "./workflows/protocol/protocol.js"
-import { invalidateSupersededQueueFacts } from "./workflows/queue-maintenance.js"
-import { migrateLegacyStepCatalog } from "./workflows/migrations/legacy-step-catalog-filesystem.js"
-import { migrateQueueStepSkillId } from "./workflows/migrations/queue-step-skill-id.js"
-import { migrateRetiredSelfReview } from "./workflows/migrations/retired-self-review.js"
-import { migrateRetiredChildAskUser } from "./workflows/migrations/retired-child-ask-user.js"
-import { migrateStepRowContentId } from "./workflows/migrations/step-row-content-id.js"
-import { migrateLoopBodyRows } from "./workflows/migrations/loop-body-rows.js"
-import { migrateResumeRevertAttemptId } from "./workflows/migrations/resume-revert-attempt-id.js"
-import { migrateContextRecipientStepId } from "./workflows/migrations/context-recipient-step-id.js"
-import { migrateDefinitionLoadedHandoffFilename } from "./workflows/migrations/definition-loaded-handoff-filename.js"
-import { dropLegacyWorkflowPruneEvidence } from "./workflows/migrations/workflow-prune-evidence.js"
 import { DefinitionProvenanceFactSchemas } from "../../workflows/provenance/definition-provenance-facts.js"
 import { HandoffFactSchemas } from "../../workflows/output-contract/facts.js"
 import { isWorkflowExecutionFact } from "../../workflows/vm/recovery/workflow-completion.js"
 import { fileURLToPath } from "node:url"
-import { Log } from "../../infra/diagnostics/log.js"
 import { moduleRuntimeHandle, type ModuleRuntimes } from "../../infra/definitions/modules/module-runtime.js"
 import type { KernelToolDeps } from "../agent-runtime/tools/kernel-tool-deps.js"
 import type { ModuleRuntimeServices } from "../agent-runtime/request/module-services/module-runtime-services.js"
@@ -179,9 +167,6 @@ const workflowNoun = {
       syntax: "verify <file>",
       description: "Verify a workflow file compiles and is sound. With --workflow <id>, replay a workflow read-only.",
       run: async (args, { directories }) => {
-        // Skill and persona load diagnostics belong in the project's debug log.
-        // A workflow replay loads no definition and writes nothing, not even a log.
-        if (args[0] !== "--workflow") await Log.init({ dir: directories.projectRoot })
         const { runWorkflowVerify } = await import("./workflows/cli/verify.js")
         process.exitCode = await runWorkflowVerify(args, directories)
       },
@@ -206,20 +191,7 @@ export const workflowsModule = {
   facts: {
     prefixes: ["attempt.", "workflow.", "for.", "group.", "context.", "step_context.", "definition.", "handoff.", "follow_up.", "queue.", "step."],
     sessionSchemas: () => [...DefinitionProvenanceFactSchemas, ...HandoffFactSchemas, ...WorkflowRunFactSchemas] as const,
-    invalidateSuperseded: invalidateSupersededQueueFacts,
   },
-  workspaceMigrations: [
-    { phase: "definition-overlays", order: 10, label: "legacy step catalog", run: ({ directories }) => { migrateLegacyStepCatalog(directories) } },
-    { phase: "stored-facts", order: 10, label: "queue step skill ids", run: ({ dbFile }) => { migrateQueueStepSkillId(dbFile) } },
-    { phase: "stored-facts", order: 15, label: "retired self-review policy, refused rows", run: ({ dbFile }) => { migrateRetiredSelfReview(dbFile) } },
-    { phase: "stored-facts", order: 16, label: "retired child ask_user scope", run: ({ dbFile }) => { migrateRetiredChildAskUser(dbFile) } },
-    { phase: "stored-facts", order: 17, label: "step row content ids", run: ({ dbFile }) => { migrateStepRowContentId(dbFile) } },
-    { phase: "stored-facts", order: 18, label: "loop body rows", run: ({ dbFile }) => { migrateLoopBodyRows(dbFile) } },
-    { phase: "stored-facts", order: 19, label: "resume revert attempt ids", run: ({ dbFile }) => { migrateResumeRevertAttemptId(dbFile) } },
-    { phase: "stored-facts", order: 20, label: "context recipient step ids", run: ({ dbFile }) => { migrateContextRecipientStepId(dbFile) } },
-    { phase: "stored-facts", order: 40, label: "handoff filenames", run: ({ dbFile }) => { migrateDefinitionLoadedHandoffFilename(dbFile) } },
-    { phase: "stored-facts", order: 80, label: "remove obsolete workflow prune evidence", requiresExclusiveOwner: true, run: ({ dbFile }) => { dropLegacyWorkflowPruneEvidence(dbFile) } },
-  ],
   retainedDiagnostics: { attempts: readAttemptExecutionHistory },
   sessionHistory: { createToolSummaryReader: createWorkflowToolSummaryReader },
   sessionAdmission: {

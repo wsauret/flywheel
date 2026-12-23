@@ -291,16 +291,12 @@ export interface ManagedPackageWrites {
   applyProject(input: { readonly projectRoot: string; readonly mutation: ManagedPackageMutation; readonly writer: SessionFactWriter }): Promise<ManagedPackageWriteResult>
 }
 
-interface WorkspaceMigrationContext {
-  readonly dbFile: string
-  readonly directories: ProjectDirectories
-}
 export interface WorkspaceMigration {
-  readonly phase: "definition-overlays" | "stored-facts" | "startup-recovery"
+  readonly phase: "stored-facts" | "startup-recovery"
   readonly order: number
   readonly label: string
   readonly requiresExclusiveOwner?: true
-  run(context: WorkspaceMigrationContext): void
+  run(context: { readonly dbFile: string; readonly directories: ProjectDirectories }): void
 }
 
 /** Published transcript metadata. The module retains its private run ledger. */
@@ -638,14 +634,6 @@ export interface ModuleChildSessionHistory {
     readonly manager: Pick<SessionManager, "allocateId" | "publishSubagent" | "read" | "publishActivation">
     readonly attachProjection?: AttachChildSessionProjection
   }): ChildSessionAuthority
-}
-
-export interface SupersededFactInvalidationResult {
-  readonly storeFound: boolean
-  readonly dbPath: string
-  readonly invalidated: readonly { readonly aggregateId: string; readonly supersededFacts: readonly string[]; readonly rowsDeleted: number }[]
-  readonly rowsDeleted: number
-  readonly upgradable: readonly string[]
 }
 
 /** The installed owner names the sessions whose control admission a fact changes. */

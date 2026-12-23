@@ -595,8 +595,7 @@ export async function findCapabilityTermViolations(repoRoot: string, vocabulary:
   for (const relPath of [...files].toSorted()) {
     if (isUnderAny(relPath, UNSCANNED) || vocabulary.modules.some((module) => isUnderAny(relPath, module.harnesses.map((harness) => `${harness}/`)))) continue;
     const markdown = BUNDLED_SKILL_FILE.test(relPath) || (MARKDOWN_FILE.test(relPath) && MARKDOWN_ROOTS.some((root) => relPath.startsWith(`${root}/`)) && (!relPath.startsWith("src/orchestration/modules/") || MODULE_DEFINITIONS.test(relPath)));
-    // A migration holds the retired bytes it converts, which no current reader is shown.
-    const text = /\.tsx?$/.test(relPath) && !/\.(?:test|d)\.tsx?$/.test(relPath) && !relPath.includes("/migrations/") && (TEXT_FILES.test(relPath) || TEXT_ROOTS.some((root) => relPath.startsWith(`${root}/`)));
+    const text = /\.tsx?$/.test(relPath) && !/\.(?:test|d)\.tsx?$/.test(relPath) && (TEXT_FILES.test(relPath) || TEXT_ROOTS.some((root) => relPath.startsWith(`${root}/`)));
     if (!markdown && !text) continue;
     const requires = new Set(vocabulary.definitions.filter((definition) => isUnderAny(relPath, [definition.path])).flatMap((definition) => definition.requires));
     const homes = new Set([...vocabulary.modules, ...vocabulary.types].filter((module) => isUnderAny(relPath, module.homes)).map((module) => module.id));

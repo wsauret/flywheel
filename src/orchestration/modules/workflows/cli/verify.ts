@@ -25,7 +25,6 @@ import type { ReducerOutput, SelectionEntry } from "../../../../workflows/reduce
 import type { FieldMap } from "../../../../workflows/output-contract/grammar.js"
 import type { CommittedWorkflowControl } from "../../../../workflows/control-facts/committed-control.js"
 import { coverageText, selectionText, roundTarget } from "../../../../protocol/client/work/workflow/workflow-progress.js"
-import { prepareWorkspaceState } from "../../../workspace-state/workspace-state.js"
 import { createInstalledDefinitionRegistry } from "../../../app-service/definitions/definition-catalog.js"
 
 interface WorkflowVerifyDependencies {
@@ -333,9 +332,7 @@ export async function runWorkflowVerify(args: readonly string[], directories: Pr
     return 2
   }
 
-  let prepared: ReturnType<typeof prepareWorkspaceState> | undefined
   try {
-    prepared = prepareWorkspaceState(directories)
     const report = await resolveWorkflowVerifyInput(input, projectDependencies(directories))
     console.log(renderWorkflowVerificationReport(report))
     return report.result === "invalid" ? 1 : 0
@@ -343,8 +340,6 @@ export async function runWorkflowVerify(args: readonly string[], directories: Pr
     console.error(errorMessage(error))
     console.error(usage())
     return 2
-  } finally {
-    prepared?.generation.release()
   }
 }
 

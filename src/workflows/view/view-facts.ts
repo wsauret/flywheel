@@ -17,9 +17,7 @@ import {
 
 // v10 names the rows of attempts in the agent lexicon: `attempts`,
 // `briefId`, `item`, `attemptIds`, and `maxAttempts`. v9 stored retired names;
-// readers convert v9 rows, which the earlier queue passes also rebuild every
-// v4 to v8 row to. Older facts remain unregistered so incompatible persisted
-// state fails explicitly.
+// readers convert v9 rows. Older facts remain unregistered.
 const QueueCreatedV9FactSchema = defineFact({
   type: "queue.created",
   version: 9,
@@ -113,9 +111,7 @@ const QueueStateChangedFactSchema = defineFact({
 // The plan was one live value per workflow, replaced whole when it changed.
 // No build writes it now: the tree holds what is planned. A reader keeps the
 // last one only to rebuild the tree of a run whose control it cannot read.
-// v2 stores the seat of each planned row by the stored key `contentId` in place of
-// `skillId`; the stored `step-row-content-id` pass rewrites every v1 row before a
-// reader opens the store, so v1 stays unregistered. Remove after 2027-04-30.
+// Remove after 2027-04-30.
 const QueuePlanChangedFactSchema = defineFact({
   type: "queue.plan.changed",
   version: 2,
@@ -214,20 +210,7 @@ const StepResumeStateRecordedFactSchema = defineFact({
 
 // Persists the poison-cap counter so resume recovery's re-drive count survives
 // restart; without a durable fact the in-memory count resets to 0 each restart
-// and the cap is bypassed. Retention keeps the latest row of each attempt, so
-// the resume-revert-attempt-id pass rewrites every v1 row to v2 before
-// retention reads the new key; v1 stays registered for the facts that pass
-// leaves unreadable.
-const StepResumeRevertRecordedV1FactSchema = defineFact({
-  type: "step.resume_revert.recorded",
-  version: 1,
-  actor: Schema.Literal("flywheel"),
-  payload: Schema.Struct({
-    stepId: Schema.String, // stored key of version 1
-    count: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
-  }),
-})
-
+// and the cap is bypassed. Retention keeps the latest row of each attempt.
 const StepResumeRevertRecordedFactSchema = defineFact({
   type: "step.resume_revert.recorded",
   version: 2,
@@ -269,7 +252,6 @@ export const WorkflowQueueFactSchemas = [
   StepStatusChangedFactSchema,
   StepResumeStateRecordedV1FactSchema,
   StepResumeStateRecordedFactSchema,
-  StepResumeRevertRecordedV1FactSchema,
   StepResumeRevertRecordedFactSchema,
   FollowUpResumeStateRecordedFactSchema,
 ] as const
