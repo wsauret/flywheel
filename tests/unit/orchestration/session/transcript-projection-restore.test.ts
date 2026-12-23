@@ -146,6 +146,10 @@ describe("SessionTranscriptProjection restore", () => {
   })
 
   it("reopens a chat and publishes a message with work that grows with neither its settled subagent cards nor their runs", async () => {
+    // Page boundaries follow digests of keys that hold session and entry ids,
+    // so random ids would change the page counts from run to run.
+    let issued = 0
+    using _ids = spyOn(crypto, "randomUUID").mockImplementation(() => `${(issued++).toString(16).padStart(8, "0")}-0000-4000-8000-000000000000`)
     async function costOver(settled: number) {
       const ids = await createChat()
       const tree = await openExistingTree({ ...ids, store })
@@ -292,9 +296,8 @@ describe("SessionTranscriptProjection restore", () => {
     const small = await costOver(400)
     const large = await costOver(800)
     expect({ reopen: large.reopen.facts, oldCards: large.oldCards.facts, send: large.send.facts }).toEqual({ reopen: small.reopen.facts, oldCards: small.oldCards.facts, send: small.send.facts })
-    // Page boundaries follow digests of the random session ids, so one size
-    // reads a page or two more or fewer from run to run. A scan of every card
-    // read hundreds more at the larger size.
+    // The two sizes hold different keys, so one can read a page or two more or
+    // fewer. A scan of every card read hundreds more at the larger size.
     for (const phase of ["reopen", "send"] as const) expect(Math.abs(large[phase].pageReads - small[phase].pageReads)).toBeLessThanOrEqual(3)
     // A card reads its row, its call, and its run by lookups in those indexes,
     // so the window reads at most one more page per card where boundaries
