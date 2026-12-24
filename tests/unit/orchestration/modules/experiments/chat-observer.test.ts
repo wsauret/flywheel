@@ -20,7 +20,7 @@ function snapshot(overrides: Partial<ExperimentSnapshot> = {}): ExperimentSnapsh
   return {
     mode: { active: true, workDir: "/repo" },
     worktrees: [],
-    pendingDesign: null,
+    pendingWorktree: null,
     configuration: {
       segment: 0,
       name: "speed",

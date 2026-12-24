@@ -6,8 +6,8 @@ import type { ToolDeclaration, ToolRegistration } from "../module-contract/modul
 import type { FirstPartyModule } from "../module-contract/module-catalog.js"
 import { createExperimentChatObserver } from "./experiments/chat-observer.js"
 import { executeExperimentCommand } from "./experiments/experiment-command.js"
-import { createExperimentWorktree, validateExperimentWorktree } from "./experiments/git/git-worktree.js"
-import { experimentFilesAreTracked } from "./experiments/charter.js"
+import { createExperimentWorktree, locateExperimentWorktree, validateExperimentWorktree } from "./experiments/git/git-worktree.js"
+import { experimentFilesAreCommitted } from "./experiments/charter.js"
 import { experimentStopRetirement, findExperimentInterruption, findPendingResult } from "./experiments/operation-owner.js"
 import { createExperimentProjection } from "./experiments/state/projection.js"
 import { renderExperimentSystemPromptFragment } from "./experiments/system-prompt-fragment.js"
@@ -96,8 +96,9 @@ export const experimentsModule = {
             const file = Bun.file(join(executionCwd, ".experiment", "charter.md"))
             return await file.exists() ? file.text() : null
           },
+          locateWorktree: (workDir) => locateExperimentWorktree({ workDir, executionCwd, projectRoot, run }),
           validateWorktree: (workDir) => validateExperimentWorktree({ workDir, executionCwd, projectRoot, run }),
-          trackedFilesAreClean: (workDir) => experimentFilesAreTracked(workDir, run),
+          filesAreCommitted: (workDir) => experimentFilesAreCommitted(workDir, run),
           createWorktree: (goal) => createExperimentWorktree({ goal, from: executionCwd, projectRoot, run }),
           recordWorktree: async (worktree) => {
             const stored = await session.facts().record({ type: "experiment.worktree.created", version: 1, actor: "flywheel", payload: worktree })

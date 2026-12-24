@@ -8,6 +8,7 @@ import { measuredNoiseFloor } from "../state/result-analysis.js"
 import { MANDATORY_PROTECTED_PATHS, parseExperimentCharter, type ExperimentCharter } from "../charter.js"
 import { initExperimentSchema } from "../../../agent-runtime/tools/experiment-schemas.js"
 import type { RuntimeTool, RuntimeToolInput } from "../../../agent-runtime/tools/types.js"
+import { outsideWorktree } from "./run-experiment.js"
 
 /** The model restates the charter in the tool's snake_case argument names;
  *  absent optional fields take the same defaults the charter parser applies. */
@@ -30,7 +31,7 @@ type CharterConfiguration = Omit<ExperimentCharter, "baselineMetric" | "approval
 
 interface InitSnapshot {
   readonly mode: { readonly active: boolean; readonly workDir: string | null }
-  readonly pendingDesign: { readonly path: string } | null
+  readonly pendingWorktree: { readonly path: string } | null
   readonly configuration: unknown
   readonly segments: readonly { readonly workDir: string }[]
   readonly runs: readonly unknown[]
@@ -41,14 +42,14 @@ interface InitExperimentDependencies {
   /** Reads the charter in the given directory, the chat's current one. */
   readonly readCharter: (directory: string) => Promise<string>
   readonly validateWorktree: (input: { workDir: string; executionCwd: string; projectRoot: string }) => Promise<string>
-  /** True when Git tracks the charter and its scripts in the worktree. */
-  readonly filesAreTracked: (workDir: string) => Promise<boolean>
+  /** True when the worktree's HEAD holds the charter and its scripts. */
+  readonly filesAreCommitted: (workDir: string) => Promise<boolean>
   /** Measures the unchanged worktree the given number of times. */
   readonly measureBaseline: (input: { workDir: string; measureCommand: string; metricName: string; samples: number; signal?: AbortSignal }) => Promise<ExperimentMeasuredBaseline>
   /** Records the facts in one commit, the last with the in-flight writes
-   *  that retire the operation's hold: the activation of a designed
-   *  experiment when there is one, the segment's configuration, and its
-   *  measured baseline. */
+   *  that retire the operation's hold: the activation of experiment mode
+   *  in a created worktree when it is still off, the segment's
+   *  configuration, and its measured baseline. */
   readonly record: (facts: readonly ExperimentFact[], inFlight: readonly InFlightWrite[]) => Promise<void>
   readonly operation: ExperimentOperation
   readonly parseCharter?: (markdown: string) => ExperimentCharter
@@ -68,8 +69,10 @@ export function createInitExperimentTool(deps: InitExperimentDependencies): Runt
       try {
         admitted = await deps.operation.begin(async () => {
           const snapshot = await deps.snapshot()
-          const designed = !snapshot.mode.active && snapshot.pendingDesign !== null
-          if (!snapshot.mode.active && !designed) throw new Error("Experiment mode is not active.")
+          const created = snapshot.mode.active ? null : snapshot.pendingWorktree
+          if (!snapshot.mode.active && created === null) throw new Error("Experiment mode is not active.")
+          // Before any check of the current directory, which can be the person's checkout.
+          if (created !== null && context.executionCwd !== created.path) throw new Error(outsideWorktree(created.path))
           const charter = (deps.parseCharter ?? parseExperimentCharter)(await deps.readCharter(context.executionCwd))
           const { baselineRuns, ...supplied } = decodeInput(input)
           if (!sameConfig(charter, supplied)) throw new Error("init_experiment arguments do not match the active charter.")
@@ -78,16 +81,15 @@ export function createInitExperimentTool(deps: InitExperimentDependencies): Runt
             executionCwd: context.executionCwd,
             projectRoot: context.projectRoot,
           })
-          if (designed) {
-            // The charter method starts the loop it designed without a second
-            // confirmation (PI-AGENT-149). It turns experiment mode on only
-            // with the measured baseline, so a failed or stopped baseline
-            // leaves mode off and the scripts open to repair. Only
-            // `/experiment start` starts a loop again after a stop.
-            if (workDir !== snapshot.pendingDesign?.path) throw new Error("Experiment mode is not active, and this is not the worktree that /experiment design created. Run /experiment start.")
-            if (!(await deps.filesAreTracked(workDir))) throw new Error("Commit the experiment charter, measure script, and checks script before the loop starts.")
+          if (created !== null) {
+            // The command that created the worktree is the person's go-ahead
+            // for its loop (PI-AGENT-149). Mode turns on only with the
+            // measured baseline, so a failed or stopped baseline leaves mode
+            // off and the scripts open to repair. Only `/experiment start`
+            // starts a loop again after a stop.
+            if (!(await deps.filesAreCommitted(workDir))) throw new Error("Commit the experiment charter, measure script, and checks script before the loop starts.")
           } else if (snapshot.mode.workDir !== null && snapshot.mode.workDir !== workDir) throw new Error("The active experiment worktree does not match the charter.")
-          return { charter, workDir, segment: snapshot.segments.length + 1, baselineRuns, activate: designed, command: charter.measureCommand }
+          return { charter, workDir, segment: snapshot.segments.length + 1, baselineRuns, activate: created !== null, command: charter.measureCommand }
         })
       } catch (error) {
         return failure(errorText(error))

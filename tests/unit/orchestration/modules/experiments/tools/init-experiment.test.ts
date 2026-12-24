@@ -48,10 +48,10 @@ type InitDeps = Parameters<typeof createInitExperimentTool>[0]
 
 function initTool(facts: ExperimentFact[], sampleCounts: number[], samples: number[] = [10, 12, 11], operation = testExperimentOperation(), measured: () => Promise<void> = async () => {}, overrides: Partial<InitDeps> = {}) {
   return createInitExperimentTool({
-    snapshot: async () => ({ mode: { active: true, workDir: "/repo" }, pendingDesign: null, configuration: null, segments: [], runs: [] }),
+    snapshot: async () => ({ mode: { active: true, workDir: "/repo" }, pendingWorktree: null, configuration: null, segments: [], runs: [] }),
     readCharter: async () => charter,
     validateWorktree: async () => "/repo",
-    filesAreTracked: async () => true,
+    filesAreCommitted: async () => true,
     measureBaseline: async (input) => {
       sampleCounts.push(input.samples)
       await measured()
@@ -109,36 +109,37 @@ test("holds the operation while it measures, and a stop during the baseline reco
   expect(operation.snapshot().status).toBe("idle")
 })
 
-describe("an experiment that /experiment design created", () => {
+describe("an experiment whose worktree an /experiment command created", () => {
   const worktree = { path: "/repo-experiment-speed", branch: "experiment-loop/speed", baseCommit: "base000" }
-  const designed = (pendingDesign: typeof worktree | null = worktree) => async () => ({ mode: { active: false, workDir: null }, pendingDesign, configuration: null, segments: [], runs: [] })
+  const created = (pendingWorktree: typeof worktree | null = worktree) => async () => ({ mode: { active: false, workDir: null }, pendingWorktree, configuration: null, segments: [], runs: [] })
+
+  const moved = dispatchedToolContext({ executionCwd: worktree.path, userDataRoot: "/repo/.test-account", projectRoot: "/repo", artifactScopeId: "a", retrievalSessionId: "r" })
 
   test("a failed baseline leaves mode off until a retry starts the designed worktree with its segment and baseline", async () => {
     const facts: ExperimentFact[] = []
     let fail = true
-    const tool = initTool(facts, [], undefined, undefined, async () => { if (fail) throw new Error("measure.sh exited 1") }, { snapshot: designed(), validateWorktree: async () => worktree.path })
-    expect(await tool.execute(args, context)).toEqual({ outcome: "error", content: "measure.sh exited 1" })
+    const tool = initTool(facts, [], undefined, undefined, async () => { if (fail) throw new Error("measure.sh exited 1") }, { snapshot: created(), validateWorktree: async () => worktree.path })
+    expect(await tool.execute(args, moved)).toEqual({ outcome: "error", content: "measure.sh exited 1" })
     expect(facts).toEqual([])
     fail = false
-    expect((await tool.execute(args, context)).outcome).toBe("ok")
+    expect((await tool.execute(args, moved)).outcome).toBe("ok")
     expect(facts.map((fact) => fact.type)).toEqual(["experiment.mode.changed", "experiment.initialized", "experiment.baseline.measured"])
     expect(facts[0]?.payload).toEqual({ active: true, workDir: worktree.path })
   })
 
-  test("reads the charter after a move but refuses another worktree, uncommitted files and a consumed design", async () => {
+  test("sends a chat outside that worktree there before it reads anything, and refuses uncommitted files and a consumed start", async () => {
     const facts: ExperimentFact[] = []
     const read: string[] = []
-    const moved = dispatchedToolContext({ executionCwd: worktree.path, userDataRoot: "/repo/.test-account", projectRoot: "/repo", artifactScopeId: "a", retrievalSessionId: "r" })
     const tool = initTool(facts, [], undefined, undefined, undefined, {
-      snapshot: designed(),
+      snapshot: created(),
       readCharter: async (directory) => { read.push(directory); return charter },
       validateWorktree: async ({ executionCwd }) => executionCwd,
-      filesAreTracked: async () => false,
+      filesAreCommitted: async () => false,
     })
-    expect((await tool.execute(args, context)).content).toContain("Run /experiment start")
+    expect(await tool.execute(args, context)).toEqual({ outcome: "error", content: `The chat's current directory is not the experiment worktree ${worktree.path}. Call change_directory with that path first.` })
     expect((await tool.execute(args, moved)).content).toContain("Commit the experiment charter")
-    expect(read).toEqual(["/repo", worktree.path])
-    const consumed = initTool(facts, [], undefined, undefined, undefined, { snapshot: designed(null), validateWorktree: async () => worktree.path })
+    expect(read).toEqual([worktree.path])
+    const consumed = initTool(facts, [], undefined, undefined, undefined, { snapshot: created(null), validateWorktree: async () => worktree.path })
     expect((await consumed.execute(args, context)).content).toBe("Experiment mode is not active.")
     expect(facts).toEqual([])
   })

@@ -41,6 +41,8 @@ METRIC latency=10
 Measure one change.
 `
 
+/** A linked worktree that the chat moved into by itself. */
+const LINKED = "/repo-linked"
 const WORKTREE = { path: "/repo-experiment-make-it-fast", branch: "experiment-loop/make-it-fast", baseCommit: "c0ffee" }
 
 function harness(overrides: Partial<ExperimentCommandDeps> = {}) {
@@ -55,8 +57,9 @@ function harness(overrides: Partial<ExperimentCommandDeps> = {}) {
     currentDirectory: "/repo",
     snapshot: async () => ({ mode: { active: false, workDir: null }, worktrees: [] }),
     readCharter: async () => charter,
-    validateWorktree: async () => "/repo",
-    trackedFilesAreClean: async () => true,
+    locateWorktree: async () => "/repo",
+    validateWorktree: async () => LINKED,
+    filesAreCommitted: async () => true,
     createWorktree: async (goal: string) => {
       worktrees.push(`create:${goal}`)
       return { worktree: WORKTREE, discard: async () => { worktrees.push(`remove:${WORKTREE.path}`) } }
@@ -109,9 +112,9 @@ describe("experiment command", () => {
     expect(active.worktrees).toEqual([])
   })
 
-  test("finalize starts the finalize method with no argument, and names the experiment's worktree and the project root when it owns one", async () => {
+  test("finalize starts the finalize method with no argument, and names the newest worktree at the chat's path and the project root when the experiment owns one", async () => {
     const other = { ...WORKTREE, path: "/repo-experiment-other" }
-    const owned = harness({ currentDirectory: WORKTREE.path, snapshot: async () => ({ mode: { active: false, workDir: null }, worktrees: [WORKTREE, other] }) })
+    const owned = harness({ currentDirectory: WORKTREE.path, snapshot: async () => ({ mode: { active: false, workDir: null }, worktrees: [{ ...WORKTREE, baseCommit: "earlier" }, WORKTREE, other] }) })
     await executeExperimentCommand("finalize", owned.deps)
     expect(owned.methods).toEqual([{ skill: "experiment-finalize", label: "/experiment finalize", context: `This experiment owns the worktree ${WORKTREE.path} on the local branch ${WORKTREE.branch}, created from commit ${WORKTREE.baseCommit}. The project root is /repo.` }])
 
@@ -145,19 +148,46 @@ describe("experiment command", () => {
     expect(await executeExperimentCommand("override", standing.deps)).toEqual({ kind: "message", message: "Overrode the audit findings on abc:\n- Review: special case" })
   })
 
-  test("start validates the approved charter and records mode before the prompt", async () => {
+  test("start in the project's checkout creates the experiment's worktree from the committed charter and leaves activation to init_experiment there", async () => {
+    const h = harness({ validateWorktree: async () => { throw new Error("The experiment worktree must be clean.") } })
+    expect(await executeExperimentCommand("start", h.deps)).toEqual({ kind: "none" })
+    expect(h.worktrees).toEqual(["progress:Creating the experiment worktree...", "create:Speed", `record:${WORKTREE.path}`])
+    expect(h.activations).toEqual([])
+    expect(h.prompts).toEqual([{ text: expect.any(String), label: "/experiment start", context: expect.stringContaining(`call change_directory with path ${WORKTREE.path}, alone in its message`) }])
+    expect(h.prompts[0]?.context).toContain("call init_experiment")
+    expect(h.prompts[0]?.context).not.toContain("Experiment mode active")
+    expect(h.prompts[0]?.context).toContain("Never push the experiment branch")
+
+    const undelivered = harness({ prompt: async () => false })
+    expect(await executeExperimentCommand("start", undelivered.deps)).toEqual({ kind: "warning", message: "The experiment could not start, because this chat cannot take a turn." })
+    expect(undelivered.worktrees.at(-1)).toBe(`remove:${WORKTREE.path}`)
+  })
+
+  test("start in the project's checkout creates nothing for a charter that a new worktree would not hold or could not run", async () => {
+    const uncommitted = harness({ filesAreCommitted: async () => false })
+    expect(await executeExperimentCommand("start", uncommitted.deps)).toEqual({ kind: "warning", message: "Commit .experiment/charter.md, .experiment/measure.sh, and .experiment/checks.sh before the experiment starts." })
+    const absolute = harness({ readCharter: async () => charter.replace('work_dir = "."', 'work_dir = "/repo"') })
+    expect(await executeExperimentCommand("start", absolute.deps)).toEqual({ kind: "warning", message: 'The experiment runs in its own worktree, so the charter\'s work_dir must be ".", not "/repo".' })
+    expect([...uncommitted.worktrees, ...absolute.worktrees]).toEqual([])
+  })
+
+  test("start in a linked worktree validates the approved charter there and records mode before the prompt", async () => {
     const order: string[] = []
     const prompts: CommandPrompt[] = []
     const h = harness({
-      activate: async () => { order.push("mode") },
+      currentDirectory: LINKED,
+      validateWorktree: async () => { order.push("validate"); return LINKED },
+      activate: async (workDir) => { order.push(`mode:${workDir}`) },
       prompt: async (input) => { order.push("prompt"); prompts.push(input); return true },
     })
     expect(await executeExperimentCommand("start", h.deps)).toEqual({ kind: "none" })
-    expect(order).toEqual(["mode", "prompt"])
+    expect(order).toEqual(["validate", `mode:${LINKED}`, "prompt"])
+    expect(h.worktrees).toEqual([])
     expect(prompts).toEqual([{ text: expect.any(String), label: "/experiment start", context: expect.any(String) }])
     expect(prompts[0]?.context).toContain("init_experiment measures the unchanged code")
     expect(prompts[0]?.context).toContain("make your first change, call run_experiment")
     expect(prompts[0]?.context).not.toContain("run the baseline")
+    expect(prompts[0]?.context).toContain("Never push the experiment branch")
   })
 
   test("start refuses a missing charter or an active experiment", async () => {

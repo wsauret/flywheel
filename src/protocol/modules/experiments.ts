@@ -23,9 +23,9 @@ export interface FrontendExperimentMetric {
 /** One recorded run. `metrics` holds the secondary metric values the measure
  *  command reported; `confidence` is the advisory noise-floor multiple at the
  *  time the run was logged, null before enough runs exist. `label` is null for
- *  a crash and for every run of a segment that started without a measured
- *  baseline; `proxyValue` is the agent's proxy on the same tree, null when the
- *  run used no proxy. */
+ *  a crash, for failed checks, and for every run of a segment that started
+ *  without a measured baseline; `proxyValue` is the agent's proxy on the same
+ *  tree, null when the run used no proxy. */
 export interface FrontendExperimentRun {
   readonly run: number
   readonly segment: number

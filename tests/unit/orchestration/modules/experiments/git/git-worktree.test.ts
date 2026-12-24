@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test"
 import { mkdirSync, realpathSync } from "node:fs"
 import { dirname, join, resolve } from "node:path"
 import type { OwnedCommandRunner } from "../../../../../../src/infra/owned-command.js"
-import { createExperimentWorktree, validateExperimentWorktree } from "../../../../../../src/orchestration/modules/experiments/git/git-worktree.js"
+import { createExperimentWorktree, locateExperimentWorktree, validateExperimentWorktree } from "../../../../../../src/orchestration/modules/experiments/git/git-worktree.js"
 import { temporaryDirectories } from "../../../../../helpers/directories.js"
 
 const result = (stdout: string, exitCode = 0, stderr = "") => ({
@@ -45,6 +45,12 @@ test("admits the clean project checkout and a clean linked worktree of it that i
     ["git", "-C", ROOT, "rev-parse", "--path-format=absolute", "--git-common-dir"],
     ["git", "-C", LINKED, "status", "--porcelain", "--untracked-files=all"],
   ])
+})
+
+test("locates the checkout beside the person's uncommitted work, which only validation refuses", async () => {
+  const input = { workDir: ".", executionCwd: ROOT, projectRoot: ROOT, run: git("?? notes.txt\n"), canonicalize: async (path: string) => path }
+  await expect(locateExperimentWorktree(input)).resolves.toBe(ROOT)
+  await expect(validateExperimentWorktree(input)).rejects.toThrow("must be clean")
 })
 
 test("refuses a directory other than the current one, a dirty worktree, a non-root directory, a non-worktree, and another repository", async () => {

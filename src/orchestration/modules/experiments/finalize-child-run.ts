@@ -110,8 +110,8 @@ function standingFindings({ findings, overridden }: ExperimentAudit): readonly s
   return findings.filter((finding) => !overridden.includes(finding))
 }
 
-/** A finalize.sh run that created every branch of a designed experiment:
- *  the tree its branches rebuild, and whether it stashed changes that only
+/** A finalize.sh run that created every branch of an experiment that owns its
+ *  worktree: the tree its branches rebuild, and whether it stashed changes that only
  *  the worktree now holds. */
 interface ExperimentFinalization {
   readonly finalTree: string
@@ -243,7 +243,7 @@ function progressReport(progress: ((text: string) => void) | undefined): Report 
 type ExperimentWorktree = ExperimentSnapshot["worktrees"][number]
 
 /** The experiment that runs in the chat's current directory, with the
- *  worktree that `/experiment design` created for it, when it did. */
+ *  worktree that an `/experiment` command created for it, when one did. */
 type RecordedExperiment = ExperimentSnapshot & {
   readonly configuration: NonNullable<ExperimentSnapshot["configuration"]>
   readonly worktree: ExperimentWorktree | undefined

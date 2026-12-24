@@ -28,7 +28,7 @@ const configuration = {
 const snapshot: ExperimentSnapshot = {
   mode: { active: true, workDir: "/worktree" },
   worktrees: [],
-  pendingDesign: null,
+  pendingWorktree: null,
   configuration,
   segments: [configuration],
   runs: [],
@@ -99,14 +99,16 @@ test.each([
 ] as const)("accepts only the true status for a pending result with status %s, and names it", async (pendingStatus, failed, use) => {
   const state = await pending(pendingStatus)
   const settled: string[] = []
-  const tool = createLogExperimentTool({ replay: async () => snapshot, operation: state, captureTree: async () => "measured-tree", settle: async (_cwd, fact) => { settled.push(fact.payload.status) } })
+  const tool = createLogExperimentTool({ replay: async () => measuredSnapshot, operation: state, captureTree: async () => "measured-tree", settle: async (_cwd, fact) => { settled.push(fact.payload.status) } })
   for (const status of ["keep", "discard", "crash", "checks_failed"].filter((other) => other !== use)) {
     expect(await tool.execute({ commit: "ignored", metric: 8, status, theme: "cache", description: "unsafe" }, context)).toEqual({
       outcome: "error", content: `Cannot log status ${status} for an experiment whose ${failed} failed. Log it with status ${use}.`,
     })
     expect(state.snapshot().status).toBe("pending")
   }
-  expect((await tool.execute({ commit: "ignored", metric: 8, status: use, theme: "cache", description: "unsafe" }, context)).outcome).toBe("ok")
+  const logged = await tool.execute({ commit: "ignored", metric: 8, status: use, theme: "cache", description: "unsafe" }, context)
+  expect(logged.outcome).toBe("ok")
+  expect(JSON.parse(String(logged.content))).not.toHaveProperty("label")
   expect(settled).toEqual([use])
 })
 

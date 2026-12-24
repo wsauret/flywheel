@@ -103,8 +103,9 @@ const ExperimentProxyMeasuredFactSchema = defineFact({
   }),
 })
 
-/** The worktree that `/experiment design` created for one experiment, and
- *  that the experiment owns until finalize removes it (PI-AGENT-150). */
+/** The worktree that `/experiment design`, or `/experiment start` in the
+ *  project's checkout, created for one experiment, and that the experiment
+ *  owns until finalize removes it (PI-AGENT-150). */
 const ExperimentWorktreeCreatedFactSchema = defineFact({
   type: "experiment.worktree.created",
   version: 1,

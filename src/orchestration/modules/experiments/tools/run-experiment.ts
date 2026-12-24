@@ -3,12 +3,13 @@ import { captureExperimentTree } from "../git/git-operations.js"
 import { withCleanCheckout } from "../measurement/clean-checkout.js"
 import {
   runExperimentCommands,
+  type ExperimentCommandResult,
 } from "../measurement/experiment-command-runner.js"
 import { experimentProxyIdentity, measureExperimentProxy, type ExperimentProxy } from "../measurement/proxy.js"
 import type { ExperimentOperation } from "../operation-owner.js"
 import type { ExperimentProxyMeasuredFact } from "../state/facts.js"
 import type { ExperimentSnapshot } from "../state/projection.js"
-import { judgeResult, referenceProxyValue, withProxyReference } from "../state/result-analysis.js"
+import { FAILED_RESULT_STATUS, judgeResult, referenceProxyValue, withProxyReference } from "../state/result-analysis.js"
 import type { ExperimentProxyValue, ExperimentSegmentAnalysis } from "../state/types.js"
 import { runExperimentSchema } from "../../../agent-runtime/tools/experiment-schemas.js"
 import type { RuntimeTool, RuntimeToolInput, ShellCommand } from "../../../agent-runtime/tools/types.js"
@@ -137,7 +138,7 @@ export function createRunExperimentTool(deps: RunExperimentDependencies): Runtim
           resultTree,
           ...(candidateProxy === undefined ? {} : { proxy: candidateProxy }),
         })
-        const assessment = primary === undefined ? [] : assess(configuration, analysis, primary, candidateProxy)
+        const assessment = assess(configuration, analysis, result, candidateProxy)
         return { outcome: "ok", content: [result.modelOutput, ...assessment, ...notes].join("\n") }
       } catch (error) {
         deps.operation.failed()
@@ -183,20 +184,24 @@ async function screenReference(
 }
 
 /** What the agent reads about one full result: its label against the
- *  reference, and the proxy's agreement with it. */
-function assess(configuration: Configuration, analysis: ExperimentSegmentAnalysis, primary: number, candidateProxy: ExperimentProxyValue | undefined): string[] {
+ *  reference, or that a failure left it without one, and the proxy's
+ *  agreement with the measurement. */
+function assess(configuration: Configuration, analysis: ExperimentSegmentAnalysis, { status, metrics }: ExperimentCommandResult, candidateProxy: ExperimentProxyValue | undefined): string[] {
+  const failed = status === "passed" ? [] : [`Result: none, because the ${status === "checks_failed" ? "checks" : "measurement"} failed. Log it with status ${FAILED_RESULT_STATUS[status]}.`]
+  const primary = metrics[configuration.metricName]
   const { reference, noiseFloor } = analysis
+  if (status === "measurement_failed" || primary === undefined || reference === null) return failed
   const { label, inversion } = judgeResult(analysis, primary, candidateProxy)
-  if (reference === null || label === null) return []
+  if (label === null) return failed
   const unit = configuration.metricUnit
   const floor = noiseFloor === null ? "noise floor not measured" : `noise floor ${noiseFloor}${unit}`
-  const lines = [`Result: ${label.replace("_", " ")} (${primary}${unit} against ${reference.metric}${unit}${reference.commit === null ? "" : ` at ${reference.commit}`}, ${floor}).`]
-  if (label === "within_noise") lines.push("A keep of a result within noise needs simplification: true, and only for a genuine simplification.")
+  const lines = status === "checks_failed" ? failed : [`Result: ${label.replace("_", " ")} (${primary}${unit} against ${reference.metric}${unit}${reference.commit === null ? "" : ` at ${reference.commit}`}, ${floor}).`]
+  if (status === "passed" && label === "within_noise") lines.push("A keep of a result within noise needs simplification: true, and only for a genuine simplification.")
   if (candidateProxy === undefined) return lines
   const referenceProxy = referenceProxyValue(analysis, candidateProxy.identity)
   lines.push(`Proxy ${candidateProxy.identity}: ${candidateProxy.value} on this candidate${referenceProxy === undefined ? "" : `, ${referenceProxy} on the reference`}.`)
   if (inversion) {
-    lines.push("Proxy inversion: the proxy ranked this candidate above the reference, but the full measurement is a regression beyond the noise floor. The proxy is now suspect: rebuild it or stop using it before you screen more changes with it.")
+    lines.push("Proxy inversion: the proxy ranked this candidate above the reference, but the full measurement ranked it below by more than the noise floor. The proxy is now suspect: rebuild it or stop using it before you screen more changes with it.")
   } else if (analysis.proxy.inverted.has(candidateProxy.identity)) {
     lines.push("This proxy is suspect after an earlier inversion: rebuild it or stop using it.")
   }

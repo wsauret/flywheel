@@ -128,9 +128,10 @@ export function judgeResult(
 
 /** One run judged against the segment as it stood before the run, and the
  *  segment after the run. The label compares the run with the reference; it is
- *  null for a crash and for the first run of a legacy segment, which sets the
- *  baseline. The inversion compares the run's proxy value with the
- *  reference's on the same identity. */
+ *  null for a run that gave no result and for the first run of a legacy
+ *  segment, which sets the baseline. The inversion compares the run's proxy
+ *  value with the reference's on the same identity, also when the checks
+ *  failed, because they say nothing about how well the proxy ranks. */
 export interface AdvancedSegment {
   readonly analysis: ExperimentSegmentAnalysis;
   readonly label: ExperimentResultLabel | null;
@@ -141,7 +142,9 @@ export interface AdvancedSegment {
  *  confidence of a segment whose noise floor is unknown. */
 export function advanceSegment(analysis: ExperimentSegmentAnalysis, run: ExperimentRun): AdvancedSegment {
   const { direction, reference } = analysis;
-  const { label, inversion } = run.status === "crash" ? { label: null, inversion: false } : judgeResult(analysis, run.metric, run.proxy);
+  const judged = judgeResult(analysis, run.metric, run.proxy);
+  const label = isMeasured(run) ? judged.label : null;
+  const inversion = run.status !== "crash" && judged.inversion;
   const kept = run.status === "keep";
   const improvesBest = kept && (analysis.best === null || isBetter(run.metric, analysis.best, direction));
   const best = improvesBest ? run.metric : analysis.best;

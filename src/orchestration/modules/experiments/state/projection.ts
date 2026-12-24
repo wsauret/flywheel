@@ -29,13 +29,12 @@ interface ExperimentMode {
 
 export interface ExperimentSnapshot {
   readonly mode: ExperimentMode
-  /** Every worktree that `/experiment design` created in this session, oldest first. */
+  /** Every worktree that an `/experiment` command created in this session, oldest first. */
   readonly worktrees: readonly ExperimentWorktree[]
-  /** The newest designed worktree while experiment mode has not changed since
-   *  `/experiment design` created it: the charter method may start its loop
-   *  once, without `/experiment start`. Any mode change, `/experiment off`
-   *  included, consumes it. */
-  readonly pendingDesign: ExperimentWorktree | null
+  /** The newest created worktree while experiment mode has not changed since:
+   *  init_experiment may turn the mode on there once. Any mode change,
+   *  `/experiment off` included, consumes it. */
+  readonly pendingWorktree: ExperimentWorktree | null
   readonly configuration: ExperimentConfiguration | null
   /** False from a start of experiment mode until init_experiment records the
    *  segment of that start. The configuration is an earlier start's until then. */
@@ -64,7 +63,7 @@ interface ExperimentProjectionState {
   available: boolean
   mode: ExperimentMode
   worktrees: readonly ExperimentWorktree[]
-  pendingDesign: ExperimentWorktree | null
+  pendingWorktree: ExperimentWorktree | null
   initializedSinceStart: boolean
   configurations: readonly ExperimentConfiguration[]
   analysis: ExperimentState
@@ -102,7 +101,7 @@ function initialState(): ExperimentProjectionState {
     available: true,
     mode: { active: false, workDir: null },
     worktrees: [],
-    pendingDesign: null,
+    pendingWorktree: null,
     initializedSinceStart: false,
     configurations: [],
     analysis: emptyExperimentState(),
@@ -130,7 +129,7 @@ function reduce(state: ExperimentProjectionState, event: StoredFact): Experiment
   switch (fact.type) {
     case "experiment.mode.changed":
       state.mode = { ...fact.payload }
-      state.pendingDesign = null
+      state.pendingWorktree = null
       state.initializedSinceStart = false
       state.guardRevision += 1
       break
@@ -164,8 +163,8 @@ function reduce(state: ExperimentProjectionState, event: StoredFact): Experiment
       state.resumedTurns += 1
       break
     case "experiment.worktree.created":
-      state.pendingDesign = { ...fact.payload }
-      state.worktrees = [...state.worktrees, state.pendingDesign]
+      state.pendingWorktree = { ...fact.payload }
+      state.worktrees = [...state.worktrees, state.pendingWorktree]
       break
   }
   return state
@@ -183,7 +182,7 @@ function snapshot(state: ExperimentProjectionState): ExperimentSnapshot | undefi
   return {
     mode: state.mode,
     worktrees: state.worktrees,
-    pendingDesign: state.pendingDesign,
+    pendingWorktree: state.pendingWorktree,
     configuration,
     initializedSinceStart: state.initializedSinceStart,
     segments: state.configurations,

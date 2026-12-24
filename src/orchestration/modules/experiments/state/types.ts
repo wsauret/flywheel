@@ -50,9 +50,10 @@ export type ExperimentResultLabel = "gain" | "within_noise" | "regression";
 
 /** What the fold derives for one run. */
 export interface ExperimentRunAssessment {
-  /** Null for a crash, for the run that set a legacy segment's baseline, and
-   *  for every run of a segment without a measured baseline, so history
-   *  recorded before Flywheel measured baselines reads as it did. */
+  /** Null for a crash, for failed checks, for the run that set a legacy
+   *  segment's baseline, and for every run of a segment without a measured
+   *  baseline, so history recorded before Flywheel measured baselines reads
+   *  as it did. */
   readonly label: ExperimentResultLabel | null;
   /** The proxy ranked the candidate above the reference while the full
    *  measurement ranked it below the reference by more than the noise floor. */

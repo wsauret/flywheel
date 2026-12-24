@@ -4,7 +4,7 @@ import { basename, dirname, isAbsolute, join, resolve } from "node:path"
 import type { OwnedCommandResult, OwnedCommandRunner } from "../../../../infra/owned-command.js"
 import type { ExperimentWorktreeCreatedFact } from "../state/facts.js"
 
-interface ValidateExperimentWorktreeInput {
+interface ExperimentWorktreeInput {
   readonly workDir: string
   /** The chat's current directory, read at this use. */
   readonly executionCwd: string
@@ -13,10 +13,10 @@ interface ValidateExperimentWorktreeInput {
   readonly canonicalize?: (path: string) => Promise<string>
 }
 
-/** Admits only a clean Git worktree root of this project's repository that is
- *  also the chat's current directory: the project checkout itself, or a linked
- *  worktree that the chat moved into (PI-AGENT-150). */
-export async function validateExperimentWorktree(input: ValidateExperimentWorktreeInput): Promise<string> {
+/** The canonical path of a Git worktree root of this project's repository that
+ *  is also the chat's current directory: the project checkout itself, or a
+ *  linked worktree that the chat moved into. */
+export async function locateExperimentWorktree(input: ExperimentWorktreeInput): Promise<string> {
   const canonicalize = input.canonicalize ?? realpath
   const candidate = await canonicalize(isAbsolute(input.workDir) ? input.workDir : resolve(input.executionCwd, input.workDir))
   const executionCwd = await canonicalize(input.executionCwd)
@@ -31,10 +31,17 @@ export async function validateExperimentWorktree(input: ValidateExperimentWorktr
   if (project.exitCode !== 0 || !projectCommonDir || await canonicalize(commonDir) !== await canonicalize(projectCommonDir)) {
     throw new Error("Experiment work_dir must be a worktree of this project's repository.")
   }
-  const status = await input.run(["git", "-C", candidate, "status", "--porcelain", "--untracked-files=all"])
+  return candidate
+}
+
+/** Admits the worktree that `locateExperimentWorktree` finds only when it holds
+ *  no uncommitted or untracked change. */
+export async function validateExperimentWorktree(input: ExperimentWorktreeInput): Promise<string> {
+  const workDir = await locateExperimentWorktree(input)
+  const status = await input.run(["git", "-C", workDir, "status", "--porcelain", "--untracked-files=all"])
   if (status.exitCode !== 0) throw new Error("Git status failed for the experiment worktree.")
   if (status.stdout.length > 0) throw new Error("The experiment worktree must be clean.")
-  return candidate
+  return workDir
 }
 
 /** The worktree that one experiment owns: where it is, its branch, and the

@@ -12,7 +12,7 @@ import { createLogExperimentTool } from "./tools/log-experiment.js"
 import { createRunExperimentTool } from "./tools/run-experiment.js"
 import type { ExternalSkillChildGrant } from "../../agent-runtime/tools/definitions/skill.js"
 import type { ExperimentGuardSnapshot, RuntimeTool } from "../../agent-runtime/tools/types.js"
-import { EXPERIMENT_CHARTER_PATH, experimentFilesAreTracked } from "./charter.js"
+import { EXPERIMENT_CHARTER_PATH, experimentFilesAreCommitted } from "./charter.js"
 import type { ExperimentFact } from "./state/facts.js"
 import { createFinalizeChildGrant, overrideAudit, type ExperimentAudits, type ExperimentFinalizations } from "./finalize-child-run.js"
 import { captureExperimentTree, keepExperimentChanges, readExperimentHead, revertExperimentChanges } from "./git/git-operations.js"
@@ -107,17 +107,17 @@ export function createExperimentsRuntime(services: ModuleRuntimeServices): Exper
       initExperiment: createInitExperimentTool({
         snapshot: async () => (await snapshot()) ?? {
           mode: { active: false, workDir: null },
-          pendingDesign: null,
+          pendingWorktree: null,
           configuration: null,
           segments: [],
           runs: [],
         },
         readCharter: (directory) => Bun.file(join(directory, EXPERIMENT_CHARTER_PATH)).text(),
         validateWorktree: (input) => validateExperimentWorktree({ ...input, run: runOwnedCommand }),
-        filesAreTracked: (workDir) => experimentFilesAreTracked(workDir, runOwnedCommand),
+        filesAreCommitted: (workDir) => experimentFilesAreCommitted(workDir, runOwnedCommand),
         measureBaseline: (input) => measureExperimentBaseline({ ...input, platform: process.platform, run: runOwnedCommand }),
         // One commit, so a segment never exists without its measured baseline,
-        // a designed loop never starts without its segment, and the
+        // mode never turns on in a created worktree without its segment, and the
         // operation's hold retires with them.
         record: (facts, inFlight) => writer.transaction(() => {
           for (const [index, fact] of facts.entries()) void writer.record(fact, undefined, index === facts.length - 1 ? inFlight : undefined)

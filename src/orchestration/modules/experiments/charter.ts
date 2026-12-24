@@ -12,10 +12,12 @@ export const MANDATORY_PROTECTED_PATHS = [
   ".experiment/checks.sh",
 ] as const
 
-/** True when Git tracks the charter and both of its scripts in `workDir`. */
-export async function experimentFilesAreTracked(workDir: string, run: OwnedCommandRunner): Promise<boolean> {
-  const result = await run(["git", "-C", workDir, "ls-files", "--error-unmatch", "--", ...MANDATORY_PROTECTED_PATHS])
-  return result.exitCode === 0
+/** True when HEAD holds the charter and both of its scripts exactly as `workDir` has them. */
+export async function experimentFilesAreCommitted(workDir: string, run: OwnedCommandRunner): Promise<boolean> {
+  const tracked = await run(["git", "-C", workDir, "ls-files", "--error-unmatch", "--", ...MANDATORY_PROTECTED_PATHS])
+  if (tracked.exitCode !== 0) return false
+  const status = await run(["git", "-C", workDir, "status", "--porcelain", "--", ...MANDATORY_PROTECTED_PATHS])
+  return status.exitCode === 0 && status.stdout.length === 0
 }
 
 const CONFIG_KEYS: ReadonlySet<string> = new Set([

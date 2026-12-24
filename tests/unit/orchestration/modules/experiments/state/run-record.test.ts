@@ -19,7 +19,7 @@ function snapshot(runs: readonly RunInput[], overrides: Partial<ExperimentSnapsh
     workDir: "/repo", maxIterations: null, protectedPaths: [], sealedPaths: [],
   }
   return {
-    mode: { active: true, workDir: "/repo" }, worktrees: [], pendingDesign: null, configuration, segments: [configuration],
+    mode: { active: true, workDir: "/repo" }, worktrees: [], pendingWorktree: null, configuration, segments: [configuration],
     runs: state.results, currentSegment: 1, secondaryMetrics: [], resumedTurns: 0, analysis: state.segment, protectedPaths: [], sealedPaths: [], initializedSinceStart: true, guardRevision: 2,
     ...overrides,
   }

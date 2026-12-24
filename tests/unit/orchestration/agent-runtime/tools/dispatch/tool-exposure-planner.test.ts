@@ -107,7 +107,7 @@ function experimentsRuntime() {
   const operation = testExperimentOperation();
   return {
     tools: {
-      initExperiment: createInitExperimentTool({ snapshot: unused, readCharter: unused, validateWorktree: unused, filesAreTracked: unused, measureBaseline: unused, record: unused, operation }),
+      initExperiment: createInitExperimentTool({ snapshot: unused, readCharter: unused, validateWorktree: unused, filesAreCommitted: unused, measureBaseline: unused, record: unused, operation }),
       runExperiment: createRunExperimentTool({ replay: unused, operation, run: unused, platform: process.platform, scratchDir: "/scratch/unused", prepareScratch: unused, record: unused }),
       logExperiment: createLogExperimentTool({ replay: unused, operation, captureTree: unused, settle: unused }),
     },

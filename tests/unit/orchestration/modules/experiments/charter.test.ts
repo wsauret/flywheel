@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test"
-import { parseExperimentCharter } from "../../../../../src/orchestration/modules/experiments/charter.js"
+import { experimentFilesAreCommitted, parseExperimentCharter } from "../../../../../src/orchestration/modules/experiments/charter.js"
 
 const charter = `# Experiment
 
@@ -37,6 +37,19 @@ METRIC latency=12.5
 ## Search strategy
 Measure one change at a time.
 `
+
+test.each([
+  ["untracked", 1, "", false],
+  ["staged or edited after the commit", 0, "M  .experiment/charter.md\n", false],
+  ["committed", 0, "", true],
+] as const)("experiment files that are %s: committed is answered from those files alone", async (_state, trackedExit, status, committed) => {
+  const run = async (argv: readonly string[]) => {
+    expect(argv.slice(-4)).toEqual(["--", ".experiment/charter.md", ".experiment/measure.sh", ".experiment/checks.sh"])
+    const listing = argv.includes("ls-files")
+    return { exitCode: listing ? trackedExit : 0, stdout: listing ? "" : status, stderr: "", stdoutBytes: new Uint8Array(), timedOut: false }
+  }
+  expect(await experimentFilesAreCommitted("/repo", run)).toBe(committed)
+})
 
 describe("parseExperimentCharter", () => {
   test("strictly parses a complete charter and baseline proof", () => {

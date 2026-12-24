@@ -14,7 +14,7 @@ import { experimentInterruptionMessage, makeContext, stoppableExperimentOperatio
 const snapshot: ExperimentSnapshot = {
   mode: { active: true, workDir: "/experiment" },
   worktrees: [],
-  pendingDesign: null,
+  pendingWorktree: null,
   configuration: {
     segment: 1,
     name: "speed",
@@ -140,6 +140,28 @@ test("requires the primary metric even when later checks fail", async () => {
   expect(operation.snapshot()).toEqual({ status: "interrupted" })
 })
 
+test.each([
+  ["checks", 0, 1, "checks_failed"],
+  ["measurement", 1, 0, "crash"],
+] as const)("a better number whose %s failed reads as no result, never as a gain", async (failed, measureExit, checksExit, status) => {
+  const exits = [measureExit, checksExit]
+  const tool = createRunExperimentTool({
+    replay: async () => snapshot,
+    operation: testExperimentOperation(),
+    run: async () => ({ exitCode: exits.shift() ?? 0, stdout: "METRIC latency=1", stderr: "", stdoutBytes: new Uint8Array(), timedOut: false }),
+    platform: "linux",
+    scratchDir: "/scratch",
+    prepareScratch: async () => {}, record: async () => {},
+    captureTree: async () => "tree",
+  })
+
+  const response = await tool.execute({}, context)
+
+  expect(response.outcome).toBe("ok")
+  expect(response.content).toContain(`Result: none, because the ${failed} failed. Log it with status ${status}.`)
+  expect(response.content).not.toMatch(/gain|within noise|regression/)
+})
+
 test("records the operation marker before commands and blocks redispatch after an unknown outcome", async () => {
   const order: string[] = []
   const operation = createExperimentOperation({
@@ -187,7 +209,7 @@ function measuredAt(workDir: string, sealedPaths: readonly string[] = []): Exper
 
 /** Answers Git, the measure and checks commands, and the proxy, which scores
  *  the candidate in `workDir` and the reference anywhere else. */
-function proxyRunner(workDir: string, candidateMetric: number, proxyValues: { reference: number; candidate: number }, ignored = false) {
+function proxyRunner(workDir: string, candidateMetric: number, proxyValues: { reference: number; candidate: number }, ignored = false, checksExit = 0) {
   const commands: string[] = []
   const run: OwnedCommandRunner = async (command, options) => {
     const line = command.join(" ")
@@ -196,7 +218,7 @@ function proxyRunner(workDir: string, candidateMetric: number, proxyValues: { re
     if (line.includes("check-ignore")) return answer("", ignored ? 0 : 1)
     if (line.startsWith("git")) return answer("")
     if (line.endsWith("measure")) return answer(`METRIC latency=${candidateMetric}`)
-    if (line.endsWith("checks")) return answer("ok")
+    if (line.endsWith("checks")) return answer("checked", checksExit)
     const value = options?.cwd === workDir ? proxyValues.candidate : proxyValues.reference
     return answer(`METRIC latency=${value}`)
   }
@@ -210,6 +232,19 @@ async function proxySetup() {
   await Bun.write(proxyFile, "echo METRIC latency=1")
   return { workDir, proxyFile, scratchDir: temporary("experiment-scratch-") }
 }
+
+test("failed checks leave no result label but still show the proxy score and its inversion", async () => {
+  const { workDir, proxyFile, scratchDir } = await proxySetup()
+  const { run } = proxyRunner(workDir, 14, { reference: 50, candidate: 40 }, false, 1)
+  const tool = createRunExperimentTool({ replay: async () => measuredAt(workDir), operation: testExperimentOperation(), run, platform: "linux", scratchDir, prepareScratch: async () => {}, record: async () => {}, captureTree: async () => "tree" })
+
+  const { content } = await tool.execute({ proxy_command: `bash ${proxyFile}`, proxy_files: [proxyFile] }, inDirectory(workDir))
+
+  expect(content).toContain("Result: none, because the checks failed.")
+  expect(content).not.toMatch(/gain|within noise|regression/)
+  expect(content).toContain("40 on this candidate, 50 on the reference")
+  expect(content).toContain("Proxy inversion")
+})
 
 test("a new proxy identity screens the reference tree in a temporary worktree, records it, and reports an inversion", async () => {
   const { workDir, proxyFile, scratchDir } = await proxySetup()

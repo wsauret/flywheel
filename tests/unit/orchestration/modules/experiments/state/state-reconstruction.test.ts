@@ -61,10 +61,12 @@ describe("the experiment state fold", () => {
       run(0, 3, 9.5, "discard"),
       run(0, 4, 10.5, "discard"),
       run(0, 5, 0, "crash"),
+      run(0, 6, 1, "checks_failed"),
+      run(0, 7, 20, "checks_failed"),
     ]);
 
     expect(state.segment).toMatchObject({ baseline: 11, noiseFloor: 2, confidence: 1.5 });
-    expect(labels(state)).toEqual(["within_noise", "gain", "within_noise", "regression", null]);
+    expect(labels(state)).toEqual(["within_noise", "gain", "within_noise", "regression", null, null, null]);
   });
 
   test("compares raw values when one baseline sample leaves the noise floor unmeasured", () => {
@@ -127,7 +129,8 @@ describe("the experiment state fold", () => {
     expect(state.segment.proxy).toMatchObject({ inversions: 1, current: "p2" });
     expect(isProxySuspect(state.segment.proxy)).toBe(false);
 
-    recordExperimentRun(state, proxied(run(0, 3, 14, "discard"), "p2", 40));
+    // The checks say nothing about the proxy: the measurement still ranked this tree below the reference.
+    recordExperimentRun(state, proxied(run(0, 3, 14, "checks_failed"), "p2", 40));
     recordExperimentRun(state, proxied(run(0, 4, 11, "discard"), "p2", 55));
     expect(state.segment.proxy).toMatchObject({ inversions: 2, current: "p2" });
     expect(isProxySuspect(state.segment.proxy)).toBe(true);

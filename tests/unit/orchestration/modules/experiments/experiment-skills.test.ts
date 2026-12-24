@@ -289,7 +289,7 @@ describe("createFinalizeChildGrant", () => {
   const recorded: ExperimentSnapshot = {
     mode: { active: false, workDir: null },
     worktrees: [],
-    pendingDesign: null,
+    pendingWorktree: null,
     configuration,
     segments: [configuration],
     runs: [keptRun],
