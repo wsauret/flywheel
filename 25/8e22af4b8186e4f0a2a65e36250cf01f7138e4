@@ -1,0 +1,34 @@
+docs/architecture-intent/boundaries.md
+  h_4b47e9e4a8b456 53
+docs/architecture-intent/context.md
+  h_4b47e9e4a8b456 36-41,45,117-122,137,217,219
+docs/architecture-intent/directories.md
+  h_4b47e9e4a8b456 60
+docs/architecture-intent/providers.md
+  h_4b47e9e4a8b456 21,25,27,29,51,250,290,318-319,493-494
+docs/architecture-intent/runtime.md
+  h_4b47e9e4a8b456 271
+docs/product-intent/agent-methods.md
+  h_4b47e9e4a8b456 123,131,137,139,425-428
+docs/product-intent/capabilities.md
+  h_4b47e9e4a8b456 13-20,63,67
+docs/product-intent/interaction.md
+  h_4b47e9e4a8b456 25-28,41,43,119,215,317,323-326,361,399-402,661-664,891,929-932,945-948
+docs/product-intent/model-access.md
+  h_4b47e9e4a8b456 7,19-23,265-269,273-277,281,301,305,321,333,337,341,343,345,347,349,409,415,417,441
+docs/product-intent/remote-access.md
+  h_4b47e9e4a8b456 95,101-104,119,163,191
+docs/terminology.md
+  h_4b47e9e4a8b456 74,83,111-112
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "258e22af4b8186e4f0a2a65e36250cf01f7138e4",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
