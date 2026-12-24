@@ -13,7 +13,7 @@ import { runAgentLoop } from "../../../src/orchestration/agent-runtime/loop/agen
 import { createTurnUsageTracker } from "../../../src/orchestration/agent-runtime/request/usage/turn-usage-tracker.js"
 import { createRunnerBusBridge } from "../../../src/orchestration/agent-runtime/runner/bus-bridge.js"
 import { emitAgentStreamEvent } from "../../../src/orchestration/agent-runtime/runner/stream-events/runner-stream-events.js"
-import { textCodeModeOutput, type RuntimeTool } from "../../../src/orchestration/agent-runtime/tools/types.js"
+import type { RuntimeTool } from "../../../src/orchestration/agent-runtime/tools/types.js"
 import { ChatTurnMailbox } from "../../../src/orchestration/chat/turn-mailbox.js"
 import { describeCodeModeTools } from "../../../src/orchestration/modules/code-mode/descriptors.js"
 import { createCodeModeService } from "../../../src/orchestration/modules/code-mode/service.js"
@@ -102,7 +102,6 @@ export async function runTurn(project: Project, chat: Chat, mode: Mode, schedule
   const submit: RuntimeTool = {
     name: "submit", action: "shell_exec", description: "Submit one item", isConcurrencySafe: false,
     inputSchema: { type: "object", properties: { item: { type: "string", enum: ["A", "B"] } }, required: ["item"], additionalProperties: false },
-    codeMode: "shared", codeModeOutput: textCodeModeOutput,
     async execute({ item }, context) {
       assert.ok(item === "A" || item === "B")
       if (mode === "ordinary" && schedule === "saved") await assistant.promise

@@ -261,13 +261,13 @@ export async function planToolExposure(input: ToolExposureInput): Promise<ToolEx
 
     // A sibling inherits its settled direct tool's grant and refusal.
     for (const { direct, registrationId, refusal } of scriptSiblings) {
-      if (providerTools.get(direct)?.codeMode !== "shared") continue;
+      if (!providerTools.has(direct)) continue;
       const sibling = registry.get(registrationId);
       if (!sibling || sibling.tool !== registrationIdentities.get(direct)) throw new Error(`Script registration '${registrationId}' must serve the same tool as '${direct}'`);
       const admission = moduleAdmission(kernel, liveRegistry, registrationId, sibling);
       if ("omitted" in admission) continue;
       const alternate = sibling.create({ kernel, modules }).tool;
-      if (alternate?.codeMode !== "shared") continue;
+      if (alternate === undefined) continue;
       const reason = refusal ?? (admission.turnedOff && moduleDisabledReason(admission.turnedOff));
       for (const id of admission.turnedOff ?? []) turnedOff.add(id);
       const tool = admit(alternate, !ungranted.has(direct), reason);
@@ -283,11 +283,15 @@ export async function planToolExposure(input: ToolExposureInput): Promise<ToolEx
     providerTools.set(tool.name, tool);
     registrationIdentities.set(tool.name, surface.identity);
     registrationIds.set(tool.name, surface.registrationId);
-    // A shared tool with an output type says what a script call resolves to. It says so whether or not this agent
-    // may call the code tool, so every agent of a tree advertises the same bytes for the tool.
-    for (const [name, shared] of providerTools) {
-      if (shared.codeMode !== "shared" || shared.codeModeResolves === undefined) continue;
-      providerTools.set(name, { ...shared, description: `${shared.description.trim()}\n\n${tool.name}: \`tools.${name}(args)\` resolves to ${shared.codeModeResolves}.` });
+    // A tool with a script result says what a script call resolves to. It says so whether or not this agent may call
+    // the code tool, so every agent of a tree advertises the same bytes for the tool. A short form stays one line, so
+    // there the full contract says it (ARCH-CONTEXT-038).
+    for (const [name, direct] of providerTools) {
+      const { scriptResult, contract } = direct;
+      if (scriptResult === undefined) continue;
+      const line = `${tool.name}: \`tools.${name}(args)\` resolves to \`${scriptResult.type}\`.${scriptResult.note === undefined ? "" : ` ${scriptResult.note}`}`;
+      if (contract) providerTools.set(name, { ...direct, contract: () => `${contract()}\n\n${line}` });
+      else if (!direct.shortForm) providerTools.set(name, { ...direct, description: `${direct.description.trim()}\n\n${line}` });
     }
   }
 }
@@ -301,9 +305,10 @@ function grants(granted: ToolGrant | undefined, registration: RegisteredTool): b
 /** A tool the agent sees but may not call. Its advertised fields are the
  *  definition's, and its call returns the refusal before any body runs. A
  *  short-form tool keeps its short form but gives no contract, and it admits
- *  every input to the refusal. */
+ *  every input to the refusal. A script reads the refusal too, never the advice
+ *  to call the tool directly. */
 function refusedTool(tool: AdvertisedTool, refusal: string): RuntimeTool {
-  const { prepareAdmission: _admission, reservedPaths: _paths, contract: _contract, ...advertised } = tool;
+  const { prepareAdmission: _admission, reservedPaths: _paths, contract: _contract, directOnly: _directOnly, ...advertised } = tool;
   return {
     ...advertised,
     ...tool.shortForm ? { inputValidationSchema: { type: "object", additionalProperties: true } } : {},

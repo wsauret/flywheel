@@ -19,8 +19,8 @@ export interface CodeModeLimits {
   readonly defaultOutputTokens: number
   /** The most estimated tokens of result text that a script's `max_output_tokens` can ask for. */
   readonly maxOutputTokens: number
-  /** The estimated tokens of diagnostics (the error, the warnings, and the completed and running calls) that a
-   *  result keeps beside its output budget. */
+  /** The estimated tokens of diagnostics (the error, the warnings, and the failed, completed and running calls) that
+   *  a result keeps beside its output budget. */
   readonly maxDiagnosticTokens: number
 }
 
@@ -41,7 +41,7 @@ export const CODE_MODE_LIMITS: CodeModeLimits = Object.freeze({
   // applies its own budget, so this is the most one script can put into
   // context: about 100 KB of text. The turn's aggregate budget still applies.
   maxOutputTokens: 25_000,
-  // About 8 KB: a long error message and the names of every call that the
-  // tool-call limit allows.
+  // About 8 KB: a long error message, the failed call, the last ten calls that
+  // ran, and the names of every running call that the tool-call limit allows.
   maxDiagnosticTokens: 2_000,
 })

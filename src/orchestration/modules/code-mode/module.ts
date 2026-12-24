@@ -44,6 +44,6 @@ export const codeModeModule = {
   runtime: { handle: codeModeRuntime, create: createCodeModeRuntime },
   contributions: [
     { domain: "tools", id: "code", value: { kind: "tool", name: "code", declaration: code } },
-    { domain: "settings", id: "code-mode", value: { control: "binary", topic: "Tools & permissions", shortcutRank: 190, label: "Code mode", description: "Run file, shell, and external tools through JavaScript." } },
+    { domain: "settings", id: "code-mode", value: { control: "binary", topic: "Tools & permissions", shortcutRank: 190, label: "Code mode", description: "Run several tools in one step through JavaScript." } },
   ],
 } as const satisfies FirstPartyModule

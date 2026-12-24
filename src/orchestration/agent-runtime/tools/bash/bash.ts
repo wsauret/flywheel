@@ -164,10 +164,6 @@ interface BashAdvertisement {
  *  `retainedFullContent` then names the file, and a `fullContent` that is still present was not saved. */
 const bashCodeModeOutput: BoundedStringCodeModeOutput = Object.freeze({
   kind: "bounded-string",
-  signature: {
-    returns: "{ output: string; truncated: boolean; full_output_path?: string; full_output_error?: string; exit_code?: number; wall_time_seconds?: number; background?: true; mutation_report?: string }",
-    failure: "A nonzero exit resolves. Check exit_code or background. Rejects if no command ran.",
-  },
   encode: (result: ToolResult) => {
     const { content, outcome } = boundedStringCodeModeOutput.encode(result);
     let details: BashResultDetails;
@@ -204,9 +200,11 @@ export function advertisedBashTool(options: BashAdvertisement = {}): AdvertisedT
     // dispatcher's generic watchdog would either race that mechanism or
     // fire first on a legitimately long (up to 3600s) foreground command.
     unboundedDuration: true,
-    codeMode: "shared",
     codeModeOutput: bashCodeModeOutput,
-    codeModeResolves: "`{ output, truncated, full_output_path?, full_output_error?, exit_code?, wall_time_seconds?, background?, mutation_report? }`",
+    scriptResult: {
+      type: "{ output: string; truncated: boolean; full_output_path?: string; full_output_error?: string; exit_code?: number; wall_time_seconds?: number; background?: true; mutation_report?: string }",
+      note: "A nonzero exit resolves. Check exit_code or background. Rejects if no command ran.",
+    },
     // Each call is a fresh isolated owned process with no shared session
     // state; same-batch commands are self-selected independent by the model,
     // and residual conflicts fail loudly in the command's own output.

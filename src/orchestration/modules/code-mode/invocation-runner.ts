@@ -6,12 +6,13 @@ import { PersistenceWriteRefused } from "../../../infra/substrate/store/event-st
 import type { LlmToolOutputPart } from "../../../infra/providers/llm/tool-output-part-schema.js"
 import { redactSecretEntries, redactSecrets } from "../../../infra/redact-secrets.js"
 import type { NestedToolDispatchBatch } from "../../agent-runtime/tools/dispatch/nested-tool-dispatch.js"
-import { boundedStringCodeModeOutput, type CreateNestedToolDispatchBatch, type ToolContext, type ToolResult } from "../../agent-runtime/tools/types.js"
+import { directCodeModeOutput, type CreateNestedToolDispatchBatch, type ToolContext, type ToolResult } from "../../agent-runtime/tools/types.js"
 import type { CodeModeToolSet } from "./descriptors.js"
 import { GuestMessageSchema, type CallReply, type GuestMessage, type HostMessage, type VariablesRecord } from "./invocation-protocol.js"
 import { parseCodemodeSource } from "./script/source.js"
 import type { CodeModeLimits } from "./limits.js"
 import { codeModeSections, diagnosticText, sectionsText, type CodeModeResult, type CodeModeSections } from "./result-format.js"
+import { failedCall, ranCalls, type ExecuteCall } from "./script-calls.js"
 import type { InvocationWorker, InvocationWorkerPool, RetireReason } from "./worker-pool.js"
 
 const log = Log.create({ service: "code-mode" })
@@ -43,13 +44,12 @@ type Ended =
   | { readonly kind: "timeout" }
   | { readonly kind: "interrupted" }
 
-/** How an invocation ended, with the nested calls that still ran and the
- *  ones that had settled, as `name (outcome)`, at that moment. A command that
- *  a planned replacement moved still runs, so its entry says so instead. */
+/** How an invocation ended, with the names of the nested calls that still ran
+ *  and the state of every call that the script made, at that moment. */
 interface Ending {
   readonly ended: Ended
   readonly running: ReadonlyArray<string>
-  readonly settled: ReadonlyArray<string>
+  readonly calls: ReadonlyArray<ExecuteCall>
 }
 
 /** A script's options apply within the host's own bounds: the deadline can
@@ -83,20 +83,22 @@ function cutMiddle(text: string, maxChars: number): string {
 }
 
 /** The model text of one ending. A failed program keeps the effects of the
- *  calls it completed, so the text names them before the model decides what
- *  to run again, and it names every call still running, whose request may
- *  already have reached its server (ARCH-TOOLS-050). The program's selected
- *  output, its output items and logs, stays within its output budget, and the
- *  diagnostics (the error, the warnings, the notes, and those calls) within their own
- *  bound, so a small budget never hides them. While both fit, the text reads
- *  output, error, warnings, logs, calls; otherwise the cut output comes first
- *  under the truncation header, and the whole text is the payload that the
- *  tool-output boundary saves and names. */
-function resultText(sections: CodeModeSections, calls: Pick<Ending, "running" | "settled">, outcome: ToolResult["outcome"], budget: { readonly outputTokens: number; readonly diagnosticTokens: number }): Pick<ToolResult, "fullContent"> & { readonly text: string } {
-  const completed = outcome !== "ok" && calls.settled.length > 0 ? `Tool calls made before the failure (they are not undone): ${calls.settled.join(", ")}` : undefined
-  const running = calls.running.length > 0 ? `Calls still running when the program ended, whose effects may have completed: ${calls.running.join(", ")}. Check their effects before you run them again.` : undefined
+ *  calls it completed, so the text lists the latest of them, and the call that
+ *  failed it, before the model decides what to run again. It names every call
+ *  still running, whose request may already have reached its server
+ *  (ARCH-TOOLS-050). The program's selected output, its output items and logs,
+ *  stays within its output budget, and the diagnostics (the error, the
+ *  warnings, the notes, and those calls) within their own bound, so a small
+ *  budget never hides them. While both fit, the text reads output, error,
+ *  warnings, logs, calls; otherwise the cut output comes first under the
+ *  truncation header, and the whole text is the payload that the tool-output
+ *  boundary saves and names. A script that did not start has no ending. */
+function resultText(sections: CodeModeSections, ending: Ending | undefined, outcome: ToolResult["outcome"], budget: { readonly outputTokens: number; readonly diagnosticTokens: number }): Pick<ToolResult, "fullContent"> & { readonly text: string } {
+  const failed = ending?.ended.kind === "result" && ending.ended.toolFailure === true
+  const calls = ending === undefined || outcome === "ok" ? [] : [...failed ? failedCall(ending.calls) : [], ...ranCalls(ending.calls)]
+  const running = ending?.running.length ? `Calls still running when the program ended, whose effects may have completed: ${ending.running.join(", ")}. Check their effects before you run them again.` : undefined
   const withCalls = (text: string): string => {
-    const reported = completed === undefined ? text : text === "" ? completed : `${text}\n\n${completed}`
+    const reported = [text, calls.join("\n").trim()].filter((part) => part !== "").join("\n\n")
     return running === undefined ? reported : reported === "" ? running : `${reported}\n${running}`
   }
   const whole = withCalls(sectionsText(sections))
@@ -216,20 +218,19 @@ type LogMirror = ReturnType<typeof createLogMirror>
  *  resolves a name itself: a name that resolved to no tool of this
  *  invocation's callable map is `unresolved`. A tool whose encoding states how
  *  the script receives it resolves to its value or rejects; any other tool
- *  resolves to the `{ outcome, content }` envelope, and only such a tool's
- *  images reach the code result, which is the one way it shows them. An abort of `signal` ends
- *  the invocation like any other ending, so the result still names the nested
- *  calls that it leaves running.
+ *  resolves to the `{ outcome, content }` envelope. The images of every call
+ *  go to the code result, because a script receives text and data only. An
+ *  abort of `signal` ends the invocation like any other ending, so the result
+ *  still names the nested calls that it leaves running.
  *
  *  A planned replacement moves a held command to the background and then
  *  interrupts the turn. An answer in that window would let the script run its
  *  next step while the command still runs, so from the moved result on the
  *  bridge answers and dispatches nothing, and the interrupt or the script's
  *  deadline ends the invocation (ARCH-TOOLS-074). */
-function attachBridge(worker: InvocationWorker, signal: AbortSignal | undefined, batch: NestedToolDispatchBatch, logs: LogMirror, limits: CodeModeLimits, settled: string[], end: (ended: Ended) => void) {
+function attachBridge(worker: InvocationWorker, signal: AbortSignal | undefined, batch: NestedToolDispatchBatch, logs: LogMirror, limits: CodeModeLimits, calls: ExecuteCall[], end: (ended: Ended) => void) {
   let closed = false
   let replacing = false
-  let callIndex = 0
   let acceptedBytes = 0
   const collected: { readonly index: number; readonly toolUseId: string; readonly images: readonly ImagePart[] }[] = []
   const reply = (id: number, answer: CallReply): void => {
@@ -241,34 +242,38 @@ function attachBridge(worker: InvocationWorker, signal: AbortSignal | undefined,
   }
   // oxlint-disable-next-line anti-slop/no-unknown-parameters -- boundary: the argument that model-written Code Mode code passes to a tool, which the nested tool dispatch decodes
   const call = (id: number, name: string, input: unknown): void => {
-    const index = callIndex++
+    const made: ExecuteCall = { tool: name, input, status: "running" }
+    const index = calls.push(made) - 1
     void Effect.runPromise(batch.execute(name, input)).then(({ result, tool, toolUseId }) => {
-      if (tool === undefined) return reply(id, { kind: "unresolved" })
-      const encoded = (tool.codeModeOutput ?? boundedStringCodeModeOutput).encode(result)
-      settled.push(`${tool.name} (${encoded.script === "withhold" ? "moved to the background" : result.outcome})`)
+      if (tool === undefined) {
+        made.status = "error"
+        return reply(id, { kind: "unresolved" })
+      }
+      const encoded = (tool.codeModeOutput ?? directCodeModeOutput).encode(result)
+      const failed = encoded.script === undefined ? encoded.outcome !== "ok" : encoded.script === "reject"
+      made.tool = tool.name
+      made.status = encoded.script === "withhold" ? "moved" : result.outcome === "interrupted" ? "interrupted" : failed ? "error" : "completed"
       if (closed || replacing) return
       if (encoded.script === "withhold") {
         replacing = true
         log.info("script held for a planned replacement", { toolUseId, unsettledCalls: batch.unsettled().length })
         return
       }
-      const images = encoded.script !== undefined || typeof result.content === "string" ? [] : result.content.flatMap((part) => part.type === "image" ? [part] : [])
+      const images = typeof result.content === "string" ? [] : result.content.flatMap((part) => part.type === "image" ? [part] : [])
       const bytes = Buffer.byteLength(encoded.content, "utf8") + images.reduce((total, image) => total + Buffer.byteLength(image.data, "utf8"), 0)
       if (acceptedBytes + bytes > limits.maxAggregateResultBytes) {
         return reply(id, { kind: "refused", message: `Nested tool results exceeded the ${limits.maxAggregateResultBytes}-byte aggregate limit. Process fewer or smaller results.` })
       }
       acceptedBytes += bytes
-      if (encoded.script === undefined) {
-        if (images.length > 0 && toolUseId !== undefined) collected.push({ index, toolUseId, images })
-        return reply(id, { kind: "ok", outcome: encoded.outcome, content: encoded.content })
-      }
+      if (images.length > 0 && toolUseId !== undefined) collected.push({ index, toolUseId, images })
+      if (encoded.script === undefined) return reply(id, { kind: "ok", outcome: encoded.outcome, content: encoded.content })
       if (encoded.script === "reject") return reply(id, { kind: "refused", message: encoded.content || `Tool '${tool.name}' failed.` })
       reply(id, { kind: "value", content: encoded.content, json: encoded.script === "json" })
     }, (error: unknown) => {
       // The batch's close propagates the refusal to the turn. Do not let
       // guest code catch it as a tool error and issue more calls.
       if (error instanceof PersistenceWriteRefused) return end({ kind: "failed", message: error.message })
-      settled.push(`${name} (error)`)
+      made.status = "error"
       reply(id, { kind: "refused", message: `Tool '${name}' failed: ${errorMessage(error)}` })
     })
   }
@@ -330,7 +335,7 @@ export function runInvocation(invocation: CodeModeInvocation, context: ToolConte
   const { limits } = owner
   const options = scriptOptions(invocation.source, limits)
   if ("refusal" in options) {
-    const { text, ...recovery } = resultText({ failure: redactSecrets(options.refusal) }, { running: [], settled: [] }, "error", { outputTokens: limits.defaultOutputTokens, diagnosticTokens: limits.maxDiagnosticTokens })
+    const { text, ...recovery } = resultText({ failure: redactSecrets(options.refusal) }, undefined, "error", { outputTokens: limits.defaultOutputTokens, diagnosticTokens: limits.maxDiagnosticTokens })
     return Effect.succeed<ToolResult>({ outcome: "error", content: text, ...recovery })
   }
   return Effect.scoped(Effect.gen(function* () {
@@ -358,11 +363,11 @@ export function runInvocation(invocation: CodeModeInvocation, context: ToolConte
     // The first ending wins. Each records the calls still running as it
     // happens, before the abort that ends them can settle them.
     const finished = Promise.withResolvers<Ending>()
-    const settled: string[] = []
-    const endingOf = (ended: Ended): Ending => ({ ended, running: batch.unsettled(), settled: [...settled] })
+    const calls: ExecuteCall[] = []
+    const endingOf = (ended: Ended): Ending => ({ ended, running: batch.unsettled(), calls: calls.map((call) => ({ ...call })) })
     const end = (ended: Ended): void => finished.resolve(endingOf(ended))
     const bridge = yield* Effect.acquireRelease(
-      Effect.sync(() => attachBridge(worker, context.signal, batch, logs, limits, settled, end)),
+      Effect.sync(() => attachBridge(worker, context.signal, batch, logs, limits, calls, end)),
       (attached) => Effect.sync(() => attached.detach()),
     )
     const { maxToolCalls, maxLogBytes, maxTextBytes, maxHeapDeltaBytes, heapSampleMs } = limits

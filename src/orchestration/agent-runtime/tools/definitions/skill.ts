@@ -129,6 +129,9 @@ export const SKILL_TOOL_DEFINITION: AdvertisedTool = {
   // noise. Resource output is bounded by the read window instead.
   uncappedOutput: true,
   isConcurrencySafe: true,
+  // A child run takes no abort signal, so a script's end would wait for it.
+  directOnly: ({ action }) => action === "child-run" ? "A child run can run longer than a script may, and the end of a script does not stop it." : undefined,
+  scriptResult: { type: "string", note: "A script that loads a skill must return its text, or you never read the instructions." },
 };
 
 export function createSkillTool(deps: SkillToolDeps): RuntimeTool {

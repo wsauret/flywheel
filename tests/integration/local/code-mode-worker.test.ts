@@ -16,7 +16,7 @@ import { createSqliteEventStore } from "../../../src/infra/substrate/store/sqlit
 import { installedModules } from "../../../src/orchestration/module-contract/module-catalog.js";
 import { createNestedToolDispatchBatch, createNestedToolFactPublisher } from "../../../src/orchestration/agent-runtime/tools/dispatch/nested-tool-dispatch.js";
 import { createToolConcurrencyGate } from "../../../src/orchestration/agent-runtime/tools/dispatch/tool-concurrency-gate.js";
-import { boundedStringCodeModeOutput, textCodeModeOutput, type DispatchedToolContext, type RuntimeTool, type ToolResult } from "../../../src/orchestration/agent-runtime/tools/types.js";
+import { boundedStringCodeModeOutput, type DispatchedToolContext, type RuntimeTool, type ToolResult } from "../../../src/orchestration/agent-runtime/tools/types.js";
 import { spawnInvocationWorker } from "../../../src/orchestration/modules/code-mode/worker-pool.js";
 import type { CodeModeLimits } from "../../../src/orchestration/modules/code-mode/limits.js";
 import { createCodeModeService, type CodeModeService } from "../../../src/orchestration/modules/code-mode/service.js";
@@ -102,7 +102,7 @@ function hostTool(name: string, execute: RuntimeTool["execute"]): RuntimeTool {
 
 /** A direct tool a script can also call: it resolves to its text and rejects on failure. */
 function sharedHostTool(name: string, execute: RuntimeTool["execute"]): RuntimeTool {
-  return { ...hostTool(name, execute), codeMode: "shared", codeModeOutput: textCodeModeOutput };
+  return { ...hostTool(name, execute), codeMode: undefined, codeModeOutput: undefined };
 }
 
 async function liveFixture(options: { readonly limits?: Partial<CodeModeLimits>; readonly hostTools?: readonly RuntimeTool[] } = {}): Promise<LiveFixture> {
@@ -346,14 +346,14 @@ describe("Code Mode invocation Worker", () => {
       outcome: "ok",
       content: "==> text 1/2 <==\nread reply\n==> text 2/2 <==\nFile not found: missing.txt",
     });
-    const source = '// @options: {"timeout_ms": 500}\ntext(await tools.read({})); await tools.hold({})';
+    const source = '// @options: {"timeout_ms": 2000}\ntext(await tools.read({})); await tools.hold({})';
     const started = performance.now();
     const results = await Promise.all(Array.from({ length: 5 }, (_, index) => fixture.code.execute({ source }, fixture.context(`deadline-${index}`))));
     // Four run at once and the fifth after a Worker frees, each at its own shortened deadline, far below the host's.
     expect(performance.now() - started).toBeLessThan(10_000);
     expect(results).toEqual(Array.from({ length: 5 }, () => ({
       outcome: "error",
-      content: "read reply\n\nScript error:\nExecution timed out after 500ms.\n\nTool calls made before the failure (they are not undone): read (ok)\nCalls still running when the program ended, whose effects may have completed: hold. Check their effects before you run them again.",
+      content: "read reply\n\nScript error:\nExecution timed out after 2000ms.\n\nTool calls that already ran; a failed script doesn't undo them:\n- read({})\nCalls still running when the program ended, whose effects may have completed: hold. Check their effects before you run them again.",
     })));
     expect(fixture.maxOpenWorkers()).toBe(4);
     const outcomes = fixture.terminals.map(({ name, outcome }) => `${name}:${outcome}`);

@@ -16,7 +16,7 @@ import { createToolConcurrencyGate } from "../../../../../../src/orchestration/a
 import { callerToolGrant } from "../../../../../../src/orchestration/agent-runtime/tools/dispatch/tool-exposure-planner.js";
 import type { ExecutionWhitelist } from "../../../../../../src/orchestration/agent-runtime/tools/dispatch/tool-policy.js";
 import { settleFileMutationArtifact } from "../../../../../../src/orchestration/agent-runtime/tools/edit/file-mutation-artifact.js";
-import { textCodeModeOutput, type RuntimeTool, type ToolAttributionIdentity, type ToolResult } from "../../../../../../src/orchestration/agent-runtime/tools/types.js";
+import { directCodeModeOutput, type RuntimeTool, type ToolAttributionIdentity, type ToolResult } from "../../../../../../src/orchestration/agent-runtime/tools/types.js";
 import * as sessionArtifacts from "../../../../../../src/orchestration/session/persistence/storage/session-artifacts.js";
 import { temporaryDirectories } from "../../../../../helpers/directories.js";
 import { codeModeRuntimeOver, codeModeServices } from "../../../../../helpers/code-mode-worker.js";
@@ -35,7 +35,7 @@ describe("script calls of direct tools", () => {
 
   /** A direct tool without an output type, which the script calls by the name `bash`. */
   function textTool(execute: RuntimeTool["execute"]): RuntimeTool {
-    return { ...nestedTool("bash", execute), inputSchema: { type: "object", properties: { command: { type: "string" } } }, codeMode: "shared", codeModeOutput: textCodeModeOutput };
+    return { ...nestedTool("bash", execute), inputSchema: { type: "object", properties: { command: { type: "string" } } } };
   }
 
   async function scriptValue(bash: RuntimeTool, root: string, whitelist?: ExecutionWhitelist) {
@@ -47,7 +47,7 @@ describe("script calls of direct tools", () => {
     });
     const { result, tool: resolved } = await Effect.runPromise(batch.execute("bash", { command: "make" }));
     await Effect.runPromise(batch.close());
-    const encoded = resolved!.codeModeOutput!.encode(result); // SAFETY: bash resolves, and its definition carries the transport.
+    const encoded = (resolved?.codeModeOutput ?? directCodeModeOutput).encode(result);
     if (encoded.script !== "json") return { kind: encoded.script, text: encoded.content };
     const value: unknown = JSON.parse(encoded.content);
     return { kind: "value" as const, value };

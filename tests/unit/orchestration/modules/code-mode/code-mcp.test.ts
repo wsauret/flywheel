@@ -101,8 +101,9 @@ describe("code namespaced MCP", () => {
     const modules = composeModuleRuntimes([["mcp", mcpRuntimeOver(ports())], ["code-mode", codeModeRuntimeOver(service)]]);
     const kernel = testKernelToolDeps({ treeHosted: true, unattendedTree: true, fileEditContract: "apply_patch" });
     const selected = new Set(["code", "edit", "search"]);
+    const ambient = ["papercut_dispose", "papercut_log"];
     const discover = async (grants: string[], disabled: ModuleId[] = []) => {
-      const planned = await planToolExposure({ kernel, modules, selected, granted: callerToolGrant(grants), live: composeFirstPartyModules(undefined, disabled) });
+      const planned = await planToolExposure({ kernel, modules, selected, granted: callerToolGrant(grants, grants.length > 1 ? [] : ambient), live: composeFirstPartyModules(undefined, disabled) });
       const code = planned.tools.get("code");
       if (!code) throw new Error("missing code tool");
       const result = await code.execute({ input: `
@@ -114,8 +115,8 @@ describe("code namespaced MCP", () => {
     };
     const full = await discover([...selected]);
     expect(full.found).toEqual({
-      names: ["apply_patch", "edit", "search", "work"],
-      paths: ["tools.apply_patch", "tools.edit", "tools.search", "tools.work.lookup"],
+      names: ["apply_patch", "edit", "papercut_dispose", "papercut_log", "search", "work"],
+      paths: ["tools.apply_patch", "tools.edit", "tools.papercut_dispose", "tools.papercut_log", "tools.search", "tools.work.lookup"],
       search: expect.stringContaining("pattern: string; path?: string;"),
     });
     const limited = await discover(["code"]);

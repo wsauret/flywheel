@@ -50,7 +50,8 @@ interface NestedToolDispatch {
 export interface NestedToolDispatchBatch {
   // oxlint-disable-next-line anti-slop/no-unknown-parameters -- boundary: the argument that model-written Code Mode code passes to a tool, which the nested tool dispatch decodes
   execute(name: string, input: unknown): Effect.Effect<NestedToolDispatch, PersistenceWriteRefused>;
-  /** The names of the registered calls that have no terminal result yet. */
+  /** The names of the calls that can still have an effect: they have no terminal result yet, and they do not wait
+   *  for their message to commit. */
   unsettled(): ReadonlyArray<string>;
   /** Stops registration, interrupts and joins owned calls, then fills only missing terminal cells. */
   close(): Effect.Effect<void>;
@@ -159,6 +160,8 @@ export function executeDispatchedTool(options: ToolDispatchExecutionOptions): Ef
 
 interface NestedEntry {
   readonly call: ToolCall;
+  /** The call waits for its assistant message to commit, so it has not started. */
+  held?: true;
   refusal?: PersistenceWriteRefused;
   terminal?: ToolResult;
   fiber?: Fiber.Fiber<ToolResult, PersistenceWriteRefused>;
@@ -197,6 +200,20 @@ export function createNestedToolDispatchBatch(options: {
     );
   });
 
+  /** Holds a call until the message that holds its script is committed. False when the batch closed first: that
+   *  message may never commit, and the close waits for this call (ARCH-TOOLS-079). */
+  const heldUntilCommitted = async (entry: NestedEntry): Promise<boolean> => {
+    entry.held = true;
+    try {
+      await awaitWithAbortSignal(options.context.assistantCommitted(), abort.signal);
+    } catch (error) {
+      if (abort.signal.aborted) return false;
+      throw error;
+    }
+    entry.held = undefined;
+    return true;
+  };
+
   const execute = (name: string, rawInput: unknown): Effect.Effect<NestedToolDispatch, PersistenceWriteRefused> => Effect.suspend(() => {
     if (closed) return Effect.succeed<NestedToolDispatch>({ result: { content: "Code tool dispatch is closed.", outcome: "interrupted" }, tool: undefined });
     sequence += 1;
@@ -234,14 +251,22 @@ export function createNestedToolDispatchBatch(options: {
       // An unresolved name records a compact reason: the provider-level text lists every callable name, which
       // the caller's own diagnostic replaces (ARCH-TOOLS-009).
       if (tool === undefined) return yield* refuse({ content: `Unknown tool '${prepared.call.name}'.`, outcome: "error" });
-      if (prepared.validationResult !== undefined) return yield* refuse(prepared.validationResult);
+      // A contract read is an ordinary successful call, so it goes on.
+      if (prepared.validationResult?.outcome === "error") return yield* refuse(prepared.validationResult);
       // The input record holds the input that the handler runs with, after the tool's own asynchronous repair.
       yield* Effect.promise(() => ensureAdmissionPrepared(prepared, options.context, abort.signal));
+      const directOnly = typeof tool.directOnly === "function" ? tool.directOnly(prepared.input) : tool.directOnly;
+      if (directOnly !== undefined) return yield* refuse({ content: `Tool '${tool.name}' did not run. ${directOnly} Call it directly, outside the script.`, outcome: "error" });
       yield* Effect.tryPromise({
         try: async () => options.publisher.input({ ...prepared.call, input: prepared.input }, tool, meta),
         catch: toolInputRefusal,
       });
       options.onNestedStart?.(`-> ${toolExpression(prepared.call.name)} ${JSON.stringify(redactDeep(prepared.call.input))}`);
+      if (tool.deferUntilAssistantCommitted && !(yield* Effect.promise(() => heldUntilCommitted(entry)))) {
+        const notStarted: ToolResult = { content: `Tool '${tool.name}' never started: its script ended before the message that holds the script was saved.`, outcome: "interrupted" };
+        yield* publishTerminal(entry, notStarted);
+        return notStarted;
+      }
       const context: ToolDispatchContext = {
         ...options.context,
         signal: mergeAbortSignals(options.context.signal, abort.signal),
@@ -278,7 +303,7 @@ export function createNestedToolDispatchBatch(options: {
 
   return {
     execute,
-    unsettled: () => entries.flatMap((entry) => entry.terminal === undefined ? [entry.call.name] : []),
+    unsettled: () => entries.flatMap((entry) => entry.terminal === undefined && !entry.held ? [entry.call.name] : []),
     close: () => Effect.uninterruptible(Effect.gen(function* () {
       if (closed) return;
       closed = true;

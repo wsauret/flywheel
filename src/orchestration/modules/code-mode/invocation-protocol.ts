@@ -107,6 +107,8 @@ export const GuestMessageSchema = Schema.Union([
   /** The program's redacted result sections, which the host assembles into the model text within the output budget. */
   Schema.Struct({
     type: Schema.Literal("result"), outcome: Schema.Literals(["ok", "error"]), sections: Sections, ending: Ending,
+    /** A tool call that rejected is what failed the program. */
+    toolFailure: Schema.optionalKey(Schema.Literal(true)),
     /** The private changes of a program that returned or threw. */
     writes: Schema.optionalKey(ToolStateChangesSchema),
     variables: Schema.optionalKey(VariablesRecordSchema),

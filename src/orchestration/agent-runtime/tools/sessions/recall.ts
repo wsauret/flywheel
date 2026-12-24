@@ -56,6 +56,8 @@ export function createRecallTool(recall: RecallPort): RuntimeTool {
       "Search with 2 to 4 key words. Results show each entry's id, #coordinate, and the text around its match; expand reads entries by either one, and from with count reads on from one. " +
       "Scope project searches the project's earlier chats, action list lists them, and conversation reads one of them.",
     inputSchema: RECALL_INPUT_SCHEMA,
+    // The fields of `RecallResult`; a refusal rejects.
+    scriptResult: { type: "{ hits: Array<{ index: number; entryId: string; role: string; summary?: string; snippet?: string; text?: string; offset?: number; totalLength?: number; nextOffset?: number; files?: string[]; sessionId?: string; sessionTitle?: string; timestamp?: string }>; totalMatches?: number; hasMore?: boolean; nextIndex?: number; invalidExpand?: Array<number | string>; conversation?: { sessionId: string; title?: string }; chats?: Array<{ sessionId: string; title?: string; createdAt?: string; lastActivityAt: string; excerpt?: string; entryId?: string; snippet?: string }>; totalChats?: number }" },
     async execute(input: RuntimeToolInput, context: ToolContext): Promise<ToolResult> {
       return executeRecallTool(recall, input, context.signal);
     },
@@ -67,6 +69,10 @@ async function executeRecallTool(recall: RecallPort, input: RuntimeToolInput, si
   if ("error" in parsed) return { content: parsed.error, outcome: "error" };
   const result = await awaitWithAbortSignal(recall(parsed), signal);
   if (result.refusal !== undefined) return { content: result.refusal, outcome: "error" };
+  return { ...recallText(parsed, result), scriptValue: result };
+}
+
+function recallText(parsed: ParsedRecallInput, result: RecallResult): ToolResult {
   if (result.chats !== undefined) return { content: listRecallResult(parsed, result), outcome: "ok" };
   const conversation = result.conversation ? `Chat session:${result.conversation.sessionId}${result.conversation.title ? ` "${result.conversation.title}"` : ""}\n\n` : "";
   const query = parsed.query?.trim();

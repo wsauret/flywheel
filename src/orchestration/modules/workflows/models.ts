@@ -24,6 +24,7 @@ export const MODELS_TOOL_DEFINITION: AdvertisedTool = {
   isConcurrencySafe: true,
   // Truncation would corrupt the table; size is bounded by the account's model catalog.
   uncappedOutput: true,
+  scriptResult: { type: "{ models: { columns: string[]; rows: unknown[][] }; modelTiers?: { columns: string[]; rows: unknown[][] }; tiers: object; workflowAgentDefault: object; notes: string }" },
 };
 
 /** Reads current eligibility on execution. Catalog data never enters tool definitions or prompt guidance. */
@@ -70,25 +71,23 @@ export function createModelsTool(
         return [tier, resolved.kind === "selected" ? { model: resolved.role.model } : { unavailable: resolved.kind }];
       })));
       const workflowAgentDefault = selection(await catalog.resolve("workflow-agent", capture.runtimeConfig.profileRoles["workflow-agent"] ?? {}));
-      return {
-        outcome: "ok",
-        content: JSON.stringify({
-          models: { columns, rows }, tiers, workflowAgentDefault,
-          tiersUnavailableReason: scoresUnavailableReason,
-          attribution: "Tiers derived by Flywheel from Terminal-Bench and BenchLM.ai data.",
-          notes: "Each table's rows follow its columns; modelTiers join models by id and effort. All tiers range from 1 to 10: higher means better quality, faster speed, or lower cost. They are relative to recent first-party models, not the cheap/mid/powerful role preferences. Prices are USD per 1M tokens. Context windows are input tokens. Null means unavailable. Availability can change before launch; the launch result reports actual selections.",
-          ...(scoreSnapshot === undefined ? {} : {
-            modelTiers: {
-              columns: ["model", "effort", "qualityTier", "speedTier", "costTier"],
-              rows: plans.flatMap((plan, index) => (modelScores[index]?.scores ?? []).map((score) => [
-                plan.model, score.effort, score.qualityTier, score.speedTier, score.costTier,
-              ])),
-            },
-            tiersUpdatedAt: scoreSnapshot.fetchedAt,
-            terminalBenchAvailable: scoreSnapshot.terminalAvailable,
-          }),
+      const document = {
+        models: { columns, rows }, tiers, workflowAgentDefault,
+        tiersUnavailableReason: scoresUnavailableReason,
+        attribution: "Tiers derived by Flywheel from Terminal-Bench and BenchLM.ai data.",
+        notes: "Each table's rows follow its columns; modelTiers join models by id and effort. All tiers range from 1 to 10: higher means better quality, faster speed, or lower cost. They are relative to recent first-party models, not the cheap/mid/powerful role preferences. Prices are USD per 1M tokens. Context windows are input tokens. Null means unavailable. Availability can change before launch; the launch result reports actual selections.",
+        ...(scoreSnapshot === undefined ? {} : {
+          modelTiers: {
+            columns: ["model", "effort", "qualityTier", "speedTier", "costTier"],
+            rows: plans.flatMap((plan, index) => (modelScores[index]?.scores ?? []).map((score) => [
+              plan.model, score.effort, score.qualityTier, score.speedTier, score.costTier,
+            ])),
+          },
+          tiersUpdatedAt: scoreSnapshot.fetchedAt,
+          terminalBenchAvailable: scoreSnapshot.terminalAvailable,
         }),
       };
+      return { outcome: "ok", content: JSON.stringify(document), scriptValue: document };
     },
   };
 }

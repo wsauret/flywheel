@@ -60,6 +60,7 @@ test("models reads live eligibility while its request prefix stays byte-identica
   expect(typeof first.content).toBe("string");
   if (typeof first.content !== "string") throw new Error("models must return JSON text");
   const listed = JSON.parse(first.content);
+  expect(JSON.parse(JSON.stringify(first.scriptValue))).toEqual(listed);
   expect(listed.models).toEqual({
     columns: ["id", "name", "providers", "releaseDate", "knowledgeCutoff", "inputPerMillion", "cachedInputPerMillion", "outputPerMillion", "supportedEfforts", "contextWindow"],
     rows: [["gpt-6-luna", "gpt-6-luna", ["OpenAI API Key"], "2026-10-01", null, 2, null, 8, ["low", "medium", "high"], 200_000]],

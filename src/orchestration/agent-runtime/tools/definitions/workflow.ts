@@ -91,11 +91,12 @@ export const WORKFLOW_RUNTIME_INVOCATION_TOOL: ModuleRuntimeInvocationTool = {
   },
 };
 
-const WORKFLOW_BASE: Pick<RuntimeTool, "name" | "action" | "execution" | "isConcurrencySafe"> = {
+const WORKFLOW_BASE: Pick<RuntimeTool, "name" | "action" | "execution" | "isConcurrencySafe" | "directOnly"> = {
   name: WORKFLOW_RUNTIME_INVOCATION_TOOL.name,
   action: "ui_meta",
   execution: WORKFLOW_RUNTIME_INVOCATION_TOOL.execution,
   isConcurrencySafe: true,
+  directOnly: "It starts a workflow, which reports to a call of your message.",
 };
 
 

@@ -168,8 +168,6 @@ type ScriptResolution = "text" | "json" | "reject" | "withhold";
 
 export interface BoundedStringCodeModeOutput {
   readonly kind: "bounded-string";
-  /** TypeScript result and failure behavior when the encoder replaces the default script envelope. */
-  readonly signature?: { readonly returns: string; readonly failure: string };
   encode(result: ToolResult): { readonly outcome: ToolOutcome; readonly content: string; readonly script?: ScriptResolution };
 }
 
@@ -184,16 +182,17 @@ export const boundedStringCodeModeOutput: BoundedStringCodeModeOutput = Object.f
   }),
 });
 
-/** The transport of a direct tool that scripts also call and that has no output type: a call resolves to the text
- *  the model would read, recovery notice included, and rejects with that text when the call did not succeed. A
- *  result that holds an image rejects, because a script receives text only and the code result carries no output
- *  that the script did not select. */
-export const textCodeModeOutput: BoundedStringCodeModeOutput = Object.freeze({
+/** The transport of a direct tool without its own: a call resolves to the result's `scriptValue`, else to the text
+ *  the model would read, recovery notice included, and rejects with that text when the call did not succeed. */
+export const directCodeModeOutput: BoundedStringCodeModeOutput = Object.freeze({
   kind: "bounded-string",
-  signature: { returns: "string", failure: "Rejects on failure or an image result." },
-  encode: (result: ToolResult) => typeof result.content !== "string" && result.content.some((part) => part.type === "image")
-    ? { outcome: result.outcome, content: "The result is an image, which a script cannot receive. Call the tool directly to see it.", script: "reject" as const }
-    : { ...boundedStringCodeModeOutput.encode(result), script: result.outcome === "ok" ? "text" as const : "reject" as const },
+  encode: (result: ToolResult) => {
+    const { outcome, content } = boundedStringCodeModeOutput.encode(result);
+    if (outcome !== "ok") return { outcome, content, script: "reject" as const };
+    return result.scriptValue === undefined
+      ? { outcome, content, script: "text" as const }
+      : { outcome, content: JSON.stringify(result.scriptValue), script: "json" as const };
+  },
 });
 
 /** Synonyms of argument keys, by the declared key. */
@@ -231,16 +230,18 @@ export interface RuntimeTool {
   contract?: () => string;
   /** Provider wire presentation when the tool is more than a JSON function, such as a grammar-constrained custom tool. */
   wire?: ToolWirePresentation;
-  /** Script exposure. `exclusive`: a module's code-only tool, such as an external tool server's, which only scripts
-   *  call. `shared`: a direct tool that scripts also call, such as read or bash. Absence means provider-native only. */
-  codeMode?: "exclusive" | "shared";
-  /** Script-specific guidance when the function description promises a result the script cannot receive. */
-  codeModeDescription?: string;
-  /** JSON-compatible transport required by every script-eligible tool. */
+  /** `exclusive`: a module's code-only tool, such as an external tool server's, which only scripts call. Absent: a
+   *  direct tool, which scripts also call unless `directOnly` says why they cannot. */
+  codeMode?: "exclusive";
+  /** Why a script cannot call the tool, or the one action that this input asks for, as a full sentence that the
+   *  script reads in its refusal (ARCH-TOOLS-064). A tool states it when a call ends, parks, or moves the turn, must
+   *  be alone in its message, settles or reports to its own call in the conversation, or can outlast a script. */
+  directOnly?: string | ((input: Readonly<RuntimeToolInput>) => string | undefined);
+  /** What a script's call of a direct tool resolves to, when that is more than its text: the TypeScript type, and a
+   *  note that a script writer needs. The catalog signature and the direct tool text both read it. */
+  scriptResult?: { readonly type: string; readonly note?: string };
+  /** The transport to a script when it is not the default of a direct tool (`directCodeModeOutput`). */
   codeModeOutput?: BoundedStringCodeModeOutput;
-  /** The fields that a script call of a shared tool with an output type resolves to, such as "`{ output, exit_code }`".
-   *  The tool's direct description states them while the request offers the code tool. */
-  codeModeResolves?: string;
   /** Outer tools can bypass child admission because they own a nested batch. */
   gateAdmission?: "none";
   execution?: RuntimeToolExecution;
@@ -346,6 +347,9 @@ export interface ToolResult {
    *  before the exit line, and the report of a mutating command's landing. The notes that the model reads after
    *  them, such as a handoff citation or a recovery notice, are not part of it. */
   commandOutput?: { readonly output: string; readonly landingReport?: string };
+  /** The data of a successful result for a script call, in memory only: it is never stored and never sent to the
+   *  model, which reads `content`. It must survive `JSON.stringify`. */
+  scriptValue?: object;
   /** Tool signals the agent loop should exit cleanly after this batch.
    *  The loop honors handoff as final on success; other terminating
    *  tools still require batch unanimity. A pending injected input
@@ -559,6 +563,10 @@ export type ToolDispatchContext = ToolContext & {
   /** The number of tool calls of the assistant message that holds this call. Known only to a call that
    *  `deferUntilAssistantCommitted` holds until that message is committed. */
   messageCallCount?: () => number;
+  /** Settles once the assistant message that holds this call is committed and durable, and never for a message whose
+   *  append failed, so a waiter races it with the end of its own work. A nested batch holds a script's call of a
+   *  `deferUntilAssistantCommitted` tool on it (ARCH-TOOLS-079). */
+  assistantCommitted: () => Promise<void>;
 };
 
 /** The context a tool executes with: the dispatch seam (`executePreparedTool`) names the call. */

@@ -26,6 +26,8 @@ function runtimeToolManifest(tool: AdvertisedTool) {
     promptGuidelines: tool.promptGuidelines ?? [],
     promptExamples: tool.promptExamples ?? null,
     codeMode: tool.codeMode ?? null,
+    directOnly: typeof tool.directOnly === "function" ? "by input" : tool.directOnly ?? null,
+    scriptResult: tool.scriptResult ?? null,
     codeModeOutput: tool.codeModeOutput?.kind ?? null,
     gateAdmission: tool.gateAdmission ?? null,
     execution: tool.execution ?? { mode: "foreground", traceKind: "tool" },

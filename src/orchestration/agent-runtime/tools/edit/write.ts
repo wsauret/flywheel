@@ -12,7 +12,7 @@ import { FileEditRefusal } from "../file-edits/file-edit-operation.js";
 import { publishToolFileEdits } from "./file-edit-tool-adapter.js";
 import { RetainedFileEditAuthority } from "../file-edits/retained-file-edit-host.js";
 import { resolveToolPath, sessionPathInput } from "../files/tool-paths.js";
-import { textCodeModeOutput, type RuntimeTool, type RuntimeToolInput, type ToolContext, type ToolResult } from "../types.js";
+import type { RuntimeTool, RuntimeToolInput, ToolContext, ToolResult } from "../types.js";
 
 /** Read output pastes back as `N|text` on every line; a real file almost never does. */
 function looksLikeReadOutput(content: string): boolean {
@@ -55,8 +55,6 @@ function createWriteDefinition(updateTool?: string): RuntimeTool {
     action: "file_write",
     description: "Create a file or replace a whole existing file, including any parent directories. Replacement needs the file's current version, shown whole by the read tool or a shell command's output, or written by a file edit in this run; a search result or a partial view does not count. Use the file-editing tool to change part of a file. Never create documentation or README files unless asked.",
     inputSchema: WRITE_INPUT_SCHEMA,
-    codeMode: "shared",
-    codeModeOutput: textCodeModeOutput,
     // Mutates the filesystem: not gate-safe, but the target is declarable,
     // so disjoint writes in one batch overlap in time (path-scoped gate
     // admission, ARCH-TOOLS-004). The per-realpath queue below is defense in depth

@@ -63,6 +63,8 @@ export interface TurnSettlementRequest<A> {
    *  result is never appended for a call no durable message references, and
    *  never twice for one call. */
   commitAssistant: (exit: Exit.Exit<A>, notRun: readonly ToolResultMessage[]) => readonly ToolCall[] | Promise<readonly ToolCall[]>;
+  /** Makes the appended assistant message durable. It runs once for each message, before the dispatcher releases the
+   *  calls that must follow the message. */
   commitAssistantBarrier?: (calls: readonly ToolCall[]) => Promise<void>;
   /** Canonical conversation append of the settled results. Resolves when the
    *  host's durability barrier has run; publication waits for it. */

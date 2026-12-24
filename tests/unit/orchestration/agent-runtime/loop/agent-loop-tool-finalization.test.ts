@@ -203,7 +203,7 @@ describe("tool result finalization", () => {
       const refused = results.filter(m => (m.toolUseId === "left" || m.toolUseId === "right") && m.isError)
       expect(refused).toHaveLength(1)
       expect(JSON.stringify(refused)).toContain("store is full")
-      expect(JSON.stringify(refused)).toContain("effect (ok)")
+      expect(JSON.stringify(refused)).toContain("- effect({})")
       expect(reads).toBe(3)
       expect(ctx.store.readInFlight(ctx.sessionId, "finalized-tool-result")).toEqual([])
       expect(ctx.store.read({ sessionId: ctx.sessionId, types: ["tool.input.completed"] })).toHaveLength(9)

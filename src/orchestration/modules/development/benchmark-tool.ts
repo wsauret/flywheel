@@ -450,6 +450,7 @@ export function createBenchmarkTool(deps: BenchmarkAdmissionDeps): RuntimeTool {
     // execute() only validates, admits and launches; the matrix itself runs as a
     // tracked background task, so the launch shares the concurrency gate freely.
     isConcurrencySafe: true,
+    directOnly: "It starts a run that reports to a call of your message.",
     validatesOwnInput: true,
     execute: (input, context) => launch(deps, input, context),
   };

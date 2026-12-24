@@ -1,13 +1,13 @@
 import { describe, expect, it } from "bun:test";
 import { join } from "node:path";
-import { boundedStringCodeModeOutput, textCodeModeOutput, type BoundedStringCodeModeOutput, type RuntimeTool, type ToolResult } from "../../../../../src/orchestration/agent-runtime/tools/types.js";
+import { boundedStringCodeModeOutput, type BoundedStringCodeModeOutput, type RuntimeTool, type ToolResult } from "../../../../../src/orchestration/agent-runtime/tools/types.js";
 import { codeModeRuntimeOver, codeToolOver, InProcessInvocationWorker, scriptedWorker, workerLog } from "../../../../helpers/code-mode-worker.js";
 import { turnDispatchHarnesses } from "../../agent-runtime/_turn-dispatch.js";
 import { codeToolFixtures, runtimeTool } from "./_code-tool-fixtures.js";
 
-/** A direct tool that scripts also call, which resolves to its value and rejects on failure. */
-function sharedTool(name: string, execute: RuntimeTool["execute"], codeModeOutput: BoundedStringCodeModeOutput = textCodeModeOutput): RuntimeTool {
-  return { ...runtimeTool(name, execute), codeMode: "shared", codeModeOutput };
+/** A direct tool, which a script's call resolves to its value and rejects on failure. */
+function sharedTool(name: string, execute: RuntimeTool["execute"], codeModeOutput?: BoundedStringCodeModeOutput): RuntimeTool {
+  return { ...runtimeTool(name, execute), codeMode: undefined, codeModeOutput };
 }
 
 /** A shared tool's output type: the call resolves to the JSON document in its text, also when it failed. */
@@ -102,7 +102,8 @@ describe("code tool", () => {
     read.inputSchema = { type: "object", properties: { fail: { type: "boolean" } }, additionalProperties: false };
     const shell = sharedTool("bash", async () => ({ outcome: "error", content: '{"output":"oops","exit_code":2}' }), jsonOutput);
     const external = runtimeTool("server.lookup", async () => ({ outcome: "ok", content: '{"id":7}' }));
-    const run = fixture([read, shell, external]);
+    const data = sharedTool("data", async () => ({ outcome: "ok", content: "for the model", scriptValue: { auth: secret, rows: [1, 2] } }));
+    const run = fixture([read, shell, external, data]);
     const result = await run.tool.execute({
       source: [
         "const first = await tools.read({})",
@@ -110,7 +111,8 @@ describe("code tool", () => {
         "const failed = await tools.read({ fail: true }).then(() => 'resolved', (error) => btoa(error.message))",
         "const command = await tools.bash({})",
         "const envelope = await tools.server.lookup({})",
-        "return { text: first, failed, exit: command.exit_code, envelope }",
+        "const { auth, rows } = await tools.data({})",
+        "return { text: first, failed, exit: command.exit_code, envelope, auth: btoa(auth), rows: rows.length }",
       ].join("\n"),
     }, run.context);
     expect(result.outcome).toBe("ok");
@@ -119,11 +121,14 @@ describe("code tool", () => {
       failed: btoa("File not found: missing.txt, auth [redacted secret]"),
       exit: 2,
       envelope: { outcome: "ok", content: { id: 7 } },
+      auth: btoa("[redacted secret]"),
+      rows: 2,
     });
     // Every nested call keeps its ordinary child evidence.
     expect(run.facts).toEqual([
       "input:outer#1", "result:outer#1:ok", "input:outer#2", "result:outer#2:error",
       "input:outer#3", "result:outer#3:error", "input:outer#4", "result:outer#4:ok",
+      "input:outer#5", "result:outer#5:ok",
     ]);
   });
 
@@ -138,7 +143,45 @@ describe("code tool", () => {
     const failed = await run.tool.execute({ source: 'text(await tools.read({})); await tools.read({}); throw new Error("boom")' }, run.context);
     expect(failed.outcome).toBe("error");
     expect(failed.content).toStartWith("contents\n\nScript error:\nError: boom");
-    expect(failed.content).toEndWith("\n\nTool calls made before the failure (they are not undone): read (ok), read (ok)");
+    expect(failed.content).toEndWith("\n\nTool calls that already ran; a failed script doesn't undo them:\n- read({})\n- read({})");
+  });
+
+  it("names the one call that failed the script and the last ten calls that ran, with short redacted inputs", async () => {
+    const secret = ["Bearer", "fixturevalue123"].join(" ");
+    const step = sharedTool("step", async ({ id }) => id === "bad" ? { outcome: "error", content: "no such step" } : { outcome: "ok", content: "done" });
+    step.inputSchema = { type: "object", properties: { id: { type: "string" }, note: { type: "string" } } };
+    const run = fixture([step]);
+    const failed = await run.tool.execute({ source: `
+      for (let index = 1; index <= 12; index++) await tools.step({ id: String(index), note: index === 12 ? "${secret} " + "n".repeat(400) : "" })
+      await tools.step({ id: "bad" })` }, run.context);
+    const text = String(failed.content);
+    expect(text).toStartWith("Error: no such step");
+    expect(text).toContain('\n\nFailed call: step({"id":"bad"})\n\nTool calls that already ran; a failed script doesn\'t undo them:\n- … 2 earlier calls\n- step({"id":"3","note":""})\n');
+    const last = text.split("\n").at(-1);
+    expect(last).toStartWith('- step({"id":"12","note":"[redacted secret] nnn');
+    expect(last).toHaveLength("- step(".length + 150 + "…)".length);
+    // Another error after a caught failure did not come from that call.
+    const other = await run.tool.execute({ source: `await tools.step({ id: "1" }); await tools.step({ id: "bad" }).catch(() => {}); throw new Error("own")` }, run.context);
+    expect(other.content).not.toContain("Failed call");
+    expect(other.content).toEndWith('undo them:\n- step({"id":"1"})');
+  });
+
+  it("copies the call list from the pinned upstream slice with only its listed edits", async () => {
+    const upstream = await Bun.file(new URL("upstream-script-calls.txt", import.meta.url)).text();
+    expect(new Bun.CryptoHasher("sha256").update(upstream).digest("hex")).toBe("d90417219d6aaa2f771ffe3461f3f001faf79b992f6b5314bbfa2feb94a9adb2");
+    const copy = await Bun.file(new URL("../../../../../src/orchestration/modules/code-mode/script-calls.ts", import.meta.url)).text();
+    const edits = [
+      ["export function failedCall", "function failedCall"],
+      ["export function ranCalls", "function ranCalls"],
+      ["  const [failed, ...others] = calls", "  const failed = calls"],
+      ["if (failed === undefined || others.length > 0 || calls.length < 2)", "if (failed.length !== 1 || calls.length < 2)"],
+      ["callLine(failed, 300)", "callLine(failed[0], 300)"],
+      [' || call.status === "moved"', ""],
+      [`\${call.status === "moved" ? " (moved to the background)" : ""}`, ""],
+      ["redactDeep(call.input ?? {})", "call.input ?? {}"],
+      ["{head(input, limit)}", "{TextBoundary.head(input, limit)}"],
+    ] as const;
+    expect(edits.reduce((text, [edited, original]) => text.replace(edited, () => original), copy)).toEndWith(`\n${upstream}`);
   });
 
   it("ends at a shortened deadline with the output and completed calls so far, and names the call still running", async () => {
@@ -156,15 +199,15 @@ describe("code tool", () => {
     expect(performance.now() - started).toBeLessThan(5_000);
     expect(result).toEqual({
       outcome: "error",
-      content: "done\n\nScript error:\nExecution timed out after 30ms.\n\nTool calls made before the failure (they are not undone): read (ok)\nCalls still running when the program ended, whose effects may have completed: bash. Check their effects before you run them again.",
+      content: "done\n\nScript error:\nExecution timed out after 30ms.\n\nTool calls that already ran; a failed script doesn't undo them:\n- read({})\nCalls still running when the program ended, whose effects may have completed: bash. Check their effects before you run them again.",
     });
     // An output budget smaller than the diagnostics cuts only the output, and the diagnostics stay whole.
-    const diagnostics = "Script error:\nExecution timed out after 30ms.\n\nTool calls made before the failure (they are not undone): read (ok)\nCalls still running when the program ended, whose effects may have completed: bash. Check their effects before you run them again.";
+    const diagnostics = "Script error:\nExecution timed out after 30ms.\n\nTool calls that already ran; a failed script doesn't undo them:\n- read({})\nCalls still running when the program ended, whose effects may have completed: bash. Check their effects before you run them again.";
     const whole = `${"x".repeat(400)}\n\n${diagnostics}`;
     const small = await run.tool.execute({ source: '// @options: {"timeout_ms": 30, "max_output_tokens": 8}\ntext("x".repeat(400)); await tools.read({}); await tools.bash({})' }, run.context);
     expect(small).toEqual({
       outcome: "error",
-      content: `Warning: truncated output (original token count: ${Math.ceil(whole.length / 4)})\nTotal output lines: 7\n\n${"x".repeat(16)}…92 tokens truncated…${"x".repeat(16)}\n\n${diagnostics}`,
+      content: `Warning: truncated output (original token count: ${Math.ceil(whole.length / 4)})\nTotal output lines: 8\n\n${"x".repeat(16)}…92 tokens truncated…${"x".repeat(16)}\n\n${diagnostics}`,
       fullContent: whole,
     });
     // The deadline can only shorten: a longer option keeps the host's.
@@ -196,11 +239,19 @@ describe("code tool", () => {
     expect(caught).toEqual({ outcome: "ok", content: "Unknown tool 'nope'. A script cannot call it. If it is in your own tool list, call it directly, outside the script." });
   });
 
-  it("rejects a shared tool's image in the script and puts no image on the outer result", async () => {
-    const read = sharedTool("read", async () => ({ outcome: "ok", content: [{ type: "image", mediaType: "image/png", data: "aGk=" }, { type: "text", text: "(1x1)" }] }));
-    const run = fixture([read]);
-    const result = await run.tool.execute({ source: "return await tools.read({}).then(() => 'resolved', (error) => error.message)" }, run.context);
-    expect(result).toEqual({ outcome: "ok", content: "The result is an image, which a script cannot receive. Call the tool directly to see it." });
+  it("gives the script the text of a direct tool's image and attaches the image to the script's result, also when the call failed", async () => {
+    const shot = (data: string) => ({ type: "image", mediaType: "image/png", data }) as const;
+    const read = sharedTool("read", async () => ({ outcome: "ok", content: [shot("aGk="), { type: "text", text: "(1x1)" }] }));
+    const tap = sharedTool("tap", async () => ({ outcome: "error", content: [{ type: "text", text: "missed" }, shot("bm8=")] }));
+    const run = fixture([read, tap]);
+    const result = await run.tool.execute({ source: "return [await tools.read({}), await tools.tap({}).catch((error) => error.message)].join()" }, run.context);
+    expect(result).toEqual({ outcome: "ok", content: [{ type: "text", text: "(1x1),missed" }, shot("aGk="), shot("bm8=")], imageCalls: ["outer#1", "outer#2"] });
+  });
+
+  it("refuses a script inside a script with the reason", async () => {
+    const run = fixture([]);
+    const result = await run.tool.execute({ source: "return await tools.code({ input: 'return 1' }).catch((error) => error.message)" }, run.context);
+    expect(result).toEqual({ outcome: "ok", content: "Tool 'code' did not run. A script cannot start another script. Call it directly, outside the script." });
   });
 
   it("relays concurrent nested images in invocation order and keeps captions in the script result", async () => {

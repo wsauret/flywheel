@@ -51,9 +51,13 @@ export function tools(run: RunContext) {
   // between the console lines before and after it. The interpreter starts an
   // `async` host function only when the program next yields, so a call is a
   // synchronous one that returns a promise. The interpreter aborts the call's
-  // signal when the run stops. The nested tool dispatch decodes a tool's input.
+  // signal when the run stops, and would report the rejection of that stopped
+  // call as unhandled, so a stopped call, which no program reads, resolves.
+  // The nested tool dispatch decodes a tool's input.
   const call = (name: string, decode = (data: Json) => data) =>
-    Host.fn(async (args, { signal }) => await Effect.runPromise(run.call(name, run.admit(name, args, decode)), { signal }))
+    Host.fn(async (args, { signal }) => await Effect.runPromise(run.call(name, run.admit(name, args, decode)), { signal }).catch((error: unknown) => {
+      if (!signal.aborted) throw error
+    }))
   // A rejected promise, not a thrown failure, so `.catch` on the call recovers.
   const notCallable = (name: string) => Host.fn(() => Promise.reject(Host.fail("UnknownTool", `Tool '${name}' is not callable.`)))
   return Host.namespace({

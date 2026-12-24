@@ -54,6 +54,7 @@ export function createRunExperimentTool(deps: RunExperimentDependencies): Runtim
     inputSchema: runExperimentSchema,
     isConcurrencySafe: false,
     unboundedDuration: true,
+    directOnly: "Its measurements can run longer than a script may.",
     execute: async (input, context) => {
       let configuration: Configuration
       let snapshot: ExperimentSnapshot

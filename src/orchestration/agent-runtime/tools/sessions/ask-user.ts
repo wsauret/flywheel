@@ -121,7 +121,7 @@ function askUserInputSchema(deps: AskUserToolDeps): AskUserInput {
  *  only for a host that serves its own ask tool. */
 export const ASK_USER_DISCUSSION_RULE = "While the user is asking questions or discussing, reply in prose and keep the discussion going. Call `ask_user` only after the discussion settles, for a final confirmation or a decision you cannot make yourself.";
 
-const ASK_USER_BASE: Pick<RuntimeTool, "name" | "action" | "description" | "unboundedDuration" | "isConcurrencySafe" | "deferUntilAssistantCommitted"> = {
+const ASK_USER_BASE: Pick<RuntimeTool, "name" | "action" | "description" | "unboundedDuration" | "isConcurrencySafe" | "deferUntilAssistantCommitted" | "directOnly"> = {
   name: "ask_user",
   action: "ask_user",
   description: [
@@ -139,6 +139,7 @@ const ASK_USER_BASE: Pick<RuntimeTool, "name" | "action" | "description" | "unbo
   // Doesn't mutate shared state; runs freely alongside anything else.
   isConcurrencySafe: true,
   deferUntilAssistantCommitted: true,
+  directOnly: "It stops the turn until the person answers.",
 };
 
 const ASK_USER_NEEDS_VISIBLE_TEXT =

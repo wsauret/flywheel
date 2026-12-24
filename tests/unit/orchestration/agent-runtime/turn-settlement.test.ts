@@ -297,7 +297,8 @@ describe("settleTurn", () => {
     await Effect.runPromise(turn.settle([tc]))
     await turn.close()
 
-    expect(turn.log.slice(0, 4)).toEqual(["assistant-appended", "assistant-canonical:tool_gated", "assistant-acknowledged", "tool-ran"])
+    // The barrier is the one flush of the message; the dispatcher adds none.
+    expect(turn.log.slice(0, 3)).toEqual(["assistant-appended", "assistant-canonical:tool_gated", "tool-ran"])
   })
 
   it("keeps the handler's own interrupted result and waits for the handler to stop writing", async () => {

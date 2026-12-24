@@ -57,8 +57,8 @@ export const TEXT_LEDGER: readonly TextReplacement[] = [
   {
     text: "description",
     find: "the tools you are offered",
-    replace: "your permitted file and shell tools",
-    reason: "the tree advertises tools that an individual agent cannot call",
+    replace: "your permitted tools, except a few that refuse and say to call them directly",
+    reason: "a tool that holds, ends or moves the turn works only directly, and its refusal in a script says so (ARCH-TOOLS-064); no name depends on one agent's grant (ARCH-CONTEXT-018)",
   },
   {
     text: "description",
@@ -95,8 +95,8 @@ export const TEXT_LEDGER: readonly TextReplacement[] = [
   {
     text: "description",
     find: DISCOVERY_LINE,
-    replace: 'Before first use, `return searchCatalog({ includeNative: true, query: "name or keywords" })` shows exact paths, descriptions and signatures for all tools you can call. Omit `query` to browse.\n',
-    reason: "the synchronous searchCatalog global can include native tools, even with no external catalog",
+    replace: 'File and shell tools take the same input as a direct call, so call them without a lookup. For any other tool, `return searchCatalog({ includeNative: true, query: "name or keywords" })` shows its exact path, description and signature. Omit `query` to browse.\n',
+    reason: "the synchronous searchCatalog global can include native tools, even with no external catalog; a lookup before first use asked almost always for a tool that the model already had",
   },
   {
     text: "description",

@@ -14,12 +14,50 @@ import { testKernelToolDeps } from "../../../../../helpers/request-tool-surface.
 import { unusedSessionMessaging } from "../../../../../helpers/child-session-control.js";
 import type { ToolAction } from "../../../../../../src/infra/definitions/workflow/workflow-types.js";
 import { bashExecution } from "../bash/_bash-fixtures.js";
+import { asRecord } from "../../../../../../src/infra/guards/record.js";
+import { createWorkflowTool } from "../../../../../../src/orchestration/agent-runtime/tools/definitions/workflow.js";
+import { createAskUserTool } from "../../../../../../src/orchestration/agent-runtime/tools/sessions/ask-user.js";
+import { createRecallTool } from "../../../../../../src/orchestration/agent-runtime/tools/sessions/recall.js";
+import type { AdvertisedTool, RuntimeTool, RuntimeToolInput } from "../../../../../../src/orchestration/agent-runtime/tools/types.js";
+import { DEVELOPMENT_MODULES } from "../../../../../../src/orchestration/development-modules.js";
+import { installedModules } from "../../../../../../src/orchestration/module-contract/module-catalog.js";
+import { createBenchmarkTool } from "../../../../../../src/orchestration/modules/development/benchmark-tool.js";
+import { createIosSimulatorTool } from "../../../../../../src/orchestration/modules/development/ios-simulator-tool.js";
+import { createInitExperimentTool } from "../../../../../../src/orchestration/modules/experiments/tools/init-experiment.js";
+import { createLogExperimentTool } from "../../../../../../src/orchestration/modules/experiments/tools/log-experiment.js";
+import { createRunExperimentTool } from "../../../../../../src/orchestration/modules/experiments/tools/run-experiment.js";
+import { createMemoryTool } from "../../../../../../src/orchestration/modules/learning/tools/memory.js";
+import { createSkillManageTool } from "../../../../../../src/orchestration/modules/learning/tools/skill-manage.js";
+import { createArtifactTool } from "../../../../../../src/orchestration/modules/provider-claude-agent-sdk/artifact/artifact-tool.js";
+import { isWaitCall } from "../../../../../../src/orchestration/session/conversation/turn-end-record.js";
 const toolRegistrations = Object.fromEntries(createToolRegistry());
 
 function getRegistration(name: string): RegisteredTool {
   const value = toolRegistrations[name];
   if (value === undefined) throw new Error(`Missing tool registration: ${name}`);
   return value;
+}
+
+/** The dependencies of a tool that this file builds to read its definition and never runs. */
+function unusedDeps<Deps>(): Deps {
+  return JSON.parse("{}");
+}
+
+function reasonOf(tool: AdvertisedTool, input: RuntimeToolInput): string | undefined {
+  return typeof tool.directOnly === "function" ? tool.directOnly(input) : tool.directOnly;
+}
+
+/** One input for each action of a tool, and for each flag that it turns on, alone or with an action. A flag is listed
+ *  only where the action alone is not already refused. */
+function sampleInputs(tool: AdvertisedTool): { readonly label: string; readonly input: RuntimeToolInput }[] {
+  const properties = Object.entries(asRecord(tool.inputSchema.properties) ?? {}).map(([name, schema]) => [name, asRecord(schema) ?? {}] as const);
+  const actions = properties.flatMap(([name, schema]) => name === "action" && Array.isArray(schema.enum) ? schema.enum.map(String) : []);
+  const bases = actions.length > 0 ? actions.map((action) => ({ label: action, input: { action } })) : [{ label: "", input: {} }];
+  const flags = properties.flatMap(([name, schema]) => schema.type === "boolean" ? [name] : []);
+  return bases.flatMap((base) => [
+    ...base.label === "" ? [] : [base],
+    ...reasonOf(tool, base.input) === undefined ? flags.map((flag) => ({ label: `${base.label} ${flag}: true`.trim(), input: { ...base.input, [flag]: true } })) : [],
+  ]);
 }
 
 type RuntimeEntries = readonly (readonly [string, unknown])[];
@@ -222,6 +260,54 @@ describe("runtime tool exposure contract", () => {
       expect(result.tool.action).toBe(entry.action);
     }
     expect(built.toSorted()).toEqual(["apply_patch", "change_directory", "edit", "handoff", "list", "papercut_dispose", "papercut_log", "read", "search", "write"]);
+  });
+
+  it("has every tool that ends, parks, moves or outlasts a script's turn say why a script cannot call it", () => {
+    /** The calls of each tool that a script cannot make: every call, or the ones with these inputs. A tool whose call
+     *  ends, parks, suspends or moves the turn, must be alone in its message, settles or reports to its own call in
+     *  the conversation, or can outlast a script states `directOnly`: from a script it would report success and do
+     *  nothing, or be cut. A new tool fails here until one of these lists names it. */
+    const everyCall = ["ask_user", "handoff", "change_directory", "code", "subagent", "workflow", "benchmark", "run_experiment", "init_experiment", "generate_image"];
+    const someCalls = new Map([["process.native", ["wait", "resume"]], ["message_session", ["wait: true"]], ["artifact", ["watch on: true"]], ["skill", ["child-run"]]]);
+    const scriptable = [
+      "apply_patch", "bash", "checkpoint_decide", "checkpoint_read", "checkpoint_replace", "computer", "definition_overrides", "edit",
+      "ios_simulator", "list", "list_sessions", "log_experiment", "memory", "models", "papercut_dispose", "papercut_log", "read",
+      "recall", "search", "skill_manage", "web", "write",
+    ];
+    const registry = createToolRegistry([...installedModules().filter(({ id }) => id !== "development"), ...DEVELOPMENT_MODULES]);
+    const deps = { kernel: testKernelToolDeps({ userDataRoot }), modules: composeModuleRuntimes([["code-mode", codeModeRuntimeOver()]]) };
+    // Tools whose registration needs a live owner, built from their factories. No case runs one.
+    const unused = async () => { throw new Error("unused in this test"); };
+    const owned = new Map<string, RuntimeTool>(Object.entries({
+      artifact: createArtifactTool({ logins: [], run: unused, owners: new Map() }),
+      ask_user: createAskUserTool({ ask: unused, answerQuestion: () => {}, cancelQuestion: () => {}, suspendAll: () => false }, {}),
+      benchmark: createBenchmarkTool(unusedDeps()),
+      init_experiment: createInitExperimentTool(unusedDeps()),
+      ios_simulator: createIosSimulatorTool({ execute: unused }),
+      log_experiment: createLogExperimentTool(unusedDeps()),
+      memory: createMemoryTool(unusedDeps(), () => false),
+      recall: createRecallTool(unused),
+      run_experiment: createRunExperimentTool(unusedDeps()),
+      skill_manage: createSkillManageTool(unusedDeps()),
+      workflow: createWorkflowTool({ ...unusedDeps<Parameters<typeof createWorkflowTool>[0]>(), mode: "on", capabilities: () => false }),
+    }));
+    const found = new Map([...registry].map(([id, registration]) => {
+      const built = registration.create(deps);
+      const tool = owned.get(id) ?? built.tool ?? built.unusable?.tool ?? built.deferred?.(new Map(), new Set()).tool;
+      if (!tool) throw new Error(`Build '${id}' in this test, so that its script calls are judged.`);
+      const refused = typeof tool.directOnly === "string" ? ["every call"] : sampleInputs(tool).filter(({ input }) => reasonOf(tool, input) !== undefined).map(({ label }) => label);
+      for (const { label, input } of [{ label: "a plain call", input: {} }, ...sampleInputs(tool)]) {
+        const parks = isWaitCall({ id, name: tool.name, input }, () => false);
+        if (parks || tool.execution?.mode === "background") expect(reasonOf(tool, input), `${id}: ${label}`).toBeString();
+        // The refusal continues after the reason, so the reason is a sentence.
+        const reason = reasonOf(tool, input);
+        if (reason !== undefined) expect(reason, id).toMatch(/^[A-Z].*\.$/);
+      }
+      return [id, refused] as const;
+    }));
+    expect(Object.fromEntries(found)).toEqual(Object.fromEntries([
+      ...everyCall.map((id) => [id, ["every call"]] as const), ...someCalls, ...scriptable.map((id) => [id, []] as const),
+    ]));
   });
 
   it("grants self-improvement review execution to exactly the learning surfaces", () => {
