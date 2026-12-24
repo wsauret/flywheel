@@ -352,6 +352,7 @@ describe("request-owned fallback through SDK adapters and runtime settlement", (
       "github_copilot",
       "anthropic_api",
     ])
+    expect(f.audit.filter((fact) => fact.type === "prompt.assembled").map((fact) => fact.payload.tokenizer)).toEqual(["local:ClaudeV5", "local:ClaudeV5"])
   })
 
   test("wrapped Copilot quota continues the same logical turn on authorized Anthropic API", async () => {

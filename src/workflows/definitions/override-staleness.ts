@@ -3,7 +3,7 @@ import { dirname, join } from "node:path"
 
 import type { BundledDefaultCatalog } from "./bundled-defaults.js"
 import type { DefinitionFamily, DefinitionLayer, DefinitionResolution } from "../../infra/definitions/definition-resolution.js"
-import type { DefinitionOverrideBaselineRecords } from "./override-baselines.js"
+import type { DefinitionOverrideBaselineOwner, DefinitionOverrideBaselineRecords } from "./override-baselines.js"
 
 import type { MutationDiff } from "../../infra/substrate/file-mutations/mutation-diff.js"
 type DefinitionStalenessStatus = "current" | "upstream-changed"
@@ -98,8 +98,20 @@ export interface DefinitionOverrideOperations {
   finalizeSkillPublication(preparation: PreparedOverrideResolution): Promise<void>
 }
 
+/** The report of `resolutions` once their baselines are acknowledged. An override that the owner sees for the first time
+ *  was written against the default that ships now, so it needs no review. */
+export async function readDefinitionStalenessReport(
+  resolutions: readonly DefinitionResolution<unknown>[],
+  catalog: BundledDefaultCatalog,
+  baselines: Pick<DefinitionOverrideBaselineOwner, "observe" | "records">,
+): Promise<DefinitionStalenessReport> {
+  await baselines.observe(resolutions)
+  return deriveDefinitionStalenessReport(resolutions, catalog, baselines.records())
+}
+
 /** Derive override staleness from the same lossless records that selected the
- * runtime definitions. No directory is rediscovered here. */
+ * runtime definitions. No directory is rediscovered here. Overrides of one
+ * definition stay in precedence order, highest first. */
 export function deriveDefinitionStalenessReport(
   resolutions: readonly DefinitionResolution<unknown>[],
   catalog: BundledDefaultCatalog,

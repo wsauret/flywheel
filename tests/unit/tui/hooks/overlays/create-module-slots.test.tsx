@@ -3,7 +3,8 @@
 import { describe, expect, it, mock } from "bun:test"
 import { testRender } from "@opentui/solid"
 import { createRoot, createSignal, onCleanup } from "solid-js"
-import type { AttachedRuntimeClient, RuntimeClient } from "../../../../../src/protocol/runtime/app-service-types.js"
+import type { AttachedRuntimeClient, FrontendEvent, RuntimeClient } from "../../../../../src/protocol/runtime/app-service-types.js"
+import { workspaceDomainCursor } from "../../../../../src/protocol/runtime/runtime-ui-protocol-types.js"
 import { moduleDomainReader } from "../../../../../src/protocol/client/modules/module-domain.js"
 import { createSurfaceOpener } from "../../../../../src/protocol/client/commands/surface-presentation.js"
 import { experimentViewDomain } from "../../../../../src/protocol/modules/experiments.js"
@@ -16,6 +17,7 @@ import { createModalStack } from "../../../../../src/tui/components/modal-stack.
 import { ThemeProvider } from "../../../../../src/tui/context/theme.js"
 import { createModuleDomainIntakes } from "../../../../../src/tui/hooks/state/domains/create-module-domain-intakes.js"
 import { createModuleSlots, surfaceKeys } from "../../../../../src/tui/hooks/overlays/create-module-slots.js"
+import { TUI_MODULES } from "../../../../../src/tui/modules.js"
 import type { TuiModule, TuiNavigation, TuiComponentSurface } from "../../../../../src/tui/tui-module.js"
 import { fakeLanes } from "../../../../helpers/fake-lanes.js"
 import { runtimeQuery } from "../../../../helpers/runtime-dispatch.js"
@@ -348,6 +350,34 @@ describe("controlled module surfaces", () => {
 })
 
 describe("module status scope ownership", () => {
+  it("asks for the definition files again each time Status opens, so a file written since the last read shows", async () => {
+    const empty = { overrides: [], diagnostics: [], reviewCount: 0 }
+    const written = { ...empty, overrides: [{ family: "system-prompt", id: "system-prompt", layer: "user", path: "/home/me/.flywheel/system-prompt.md", status: "current", snapshotAvailable: true }] } as const
+    const service = fakeAppService()
+    const listeners = new Set<(event: FrontendEvent) => void>()
+    const intakeService = { ...service, subscribe: (listener: (event: FrontendEvent) => void) => { listeners.add(listener); return () => { listeners.delete(listener) } } }
+    // The runtime reads the files for the query and publishes the report that changed.
+    const query = runtimeQuery({ definitionStalenessSnapshot: async () => {
+      for (const listener of listeners) listener({ type: "patch", patch: { cursor: workspaceDomainCursor("definitionStaleness"), position: 1, prevPosition: 0, payload: { kind: "definitionStaleness.changed", definitionStaleness: written } } })
+      return { definitionStaleness: written, snapshotPosition: 1 }
+    } })
+    const built = createRoot((dispose) => ({ dispose, slots: createModuleSlots({ ...HOST, answering: () => true,
+      modules: TUI_MODULES.filter(({ id }) => id === "definition-overrides"), intakes: createModuleDomainIntakes({ appService: intakeService, hydration: intakeService }), foregroundId: () => "chat", enabled: () => ["definition-overrides"],
+      modal: createModalStack(), client: { ...CLIENT, query }, clipboard: CLIPBOARD, navigate: NAVIGATE, showToast: () => {},
+    }) }))
+    const tick = () => new Promise((resolve) => setTimeout(resolve, 0))
+    try {
+      await tick()
+      expect(built.slots.statusRows()).toEqual([{ id: "definition-overrides", label: "Definitions", value: "all current" }])
+      built.slots.refreshStatus()
+      await tick()
+      expect(built.slots.statusRows()).toEqual([{
+        id: "definition-overrides", label: "Definitions", value: "1 overridden",
+        hint: "/home/me/.flywheel/system-prompt.md replaces the opening text of subagents, workflow agents, and unattended runs. A chat does not use it.",
+      }])
+    } finally { built.dispose() }
+  })
+
   it("discards late profile, session, and disabled readings and reports active failures once", async () => {
     const [sessionId, setSessionId] = createSignal<string | undefined>("chat")
     const [profileId, setProfileId] = createSignal("personal")

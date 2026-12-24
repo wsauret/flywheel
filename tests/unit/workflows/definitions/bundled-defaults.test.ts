@@ -32,6 +32,7 @@ describe("bundled default catalog", () => {
     expect(paths).toContain("skills/design/SKILL.md")
     expect(paths.filter((path) => /^workflows\/[^/]+\.ya?ml$/.test(path))).toEqual([])
     expect(paths).toContain("system-prompt.md")
+    expect(paths).toContain("engineering-doctrine.md")
   })
 
   test("publishes clean bytes with deterministic shipped identities", () => {

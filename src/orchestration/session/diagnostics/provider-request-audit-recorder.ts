@@ -72,6 +72,7 @@ function buildProviderRequestFacts(
       messageCount: input.messageCount,
       estimatedContextTokens: input.estimatedContextTokens,
       attemptStaticTokens: input.attemptStaticTokens,
+      ...(input.tokenizer === undefined ? {} : { tokenizer: input.tokenizer }),
       contextWindow: input.contextWindow,
       // Body only when the hash is new in this conversation.
       ...(systemPromptChanged ? { systemPrompt: input.systemPrompt } : {}),
@@ -108,6 +109,7 @@ function buildProviderRequestFacts(
     identity: input.identity,
     turn: input.turn,
     model: input.model,
+    ...(input.wireModelId === undefined ? {} : { wireModelId: input.wireModelId }),
     accessProvider: input.accessProvider,
     modelFamily: input.modelFamily,
     interactionProfileId: input.interactionProfileId,

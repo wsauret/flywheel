@@ -43,11 +43,13 @@ export function createDefinitionOverridesProtocol(
   }
 }
 
-/** The view counts only overrides in effect. A rejected override reaches the
- *  person as its diagnostic, because the copy that runs is not that override. */
+/** The view counts only overrides in effect: the highest valid copy of each
+ *  definition. A rejected override reaches the person as its diagnostic, because
+ *  the copy that runs is not that override. */
 function toView(report: DefinitionStalenessReport): RuntimeDefinitionStalenessView {
   const overrides = report.overrides
     .filter((override) => override.valid)
+    .filter((override, index, valid) => valid.findIndex(({ family, id }) => family === override.family && id === override.id) === index)
     .map(({ family, id, layer, path, status, snapshotAvailable }) => ({ family, id, layer, path, status, snapshotAvailable }))
   return {
     overrides,

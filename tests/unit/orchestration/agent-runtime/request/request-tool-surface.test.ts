@@ -125,6 +125,7 @@ describe("request tool surface", () => {
     const policy = tokenCountingPolicy("gpt-5.4", "openai");
 
     expect(prepared.attemptStaticTokens).toBe(policy.countText(renderSystemPrompt(prepared.systemPrompt)) + policy.countText(JSON.stringify(prepared.tools)));
+    expect(prepared.tokenizer).toBe("local:O200kBase");
     const namespaced = surface.prepareAttempt({
       ...attempt,
       toolPresentation: { ...FUNCTION_TOOL_PRESENTATION, format: "mcp-function-schema", wireName: (name: string) => `mcp__runtime__${name}` },
@@ -159,6 +160,7 @@ describe("request tool surface", () => {
     });
 
     expect(prepared.attemptStaticTokens).toBe(1);
+    expect(prepared.tokenizer).toBe("heuristic:openai");
   });
 
   test("plans every hop, reuses equal projections and recounts only on tool, prompt or tokenizer changes", async () => {

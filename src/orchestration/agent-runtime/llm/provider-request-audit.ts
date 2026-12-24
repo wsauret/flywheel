@@ -29,6 +29,7 @@ import type { ProviderRequestOptions } from "../../../infra/providers/llm/access
 import type { ModelSpeed } from "../../../infra/providers/llm/models/model-speed.js";
 import type { RequestPurpose } from "../../../infra/providers/llm/usage/request-purpose.js";
 import type { ReasoningEffort } from "../../../infra/providers/llm/models/models.js";
+import type { TokenCountingPolicyIdentity } from "../compaction/token-counter.js";
 import type { CacheRetention, ProviderRequestAttribution } from "./types.js";
 import type { ConversationMessage } from "../../../infra/providers/llm/conversation/conversation-message.js";
 import type { PromptKind } from "../request/prompt/system-prompt.js";
@@ -61,6 +62,8 @@ export interface ProviderRequestAuditWriter {
     messageCount: number;
     estimatedContextTokens: number;
     attemptStaticTokens: number;
+    /** What counted the tokens above (`PreparedRequestAttempt.tokenizer`). */
+    tokenizer?: TokenCountingPolicyIdentity;
     reasoningEffort: ReasoningEffort | undefined;
     cacheRetention: CacheRetention | undefined;
     cacheKey: string | undefined;
@@ -157,10 +160,12 @@ export function createProviderRequestAuditWriter(
       messageCount: input.messageCount,
       estimatedContextTokens: input.estimatedContextTokens,
       attemptStaticTokens: input.attemptStaticTokens,
+      ...(input.tokenizer === undefined ? {} : { tokenizer: input.tokenizer }),
       contextWindow: input.attribution.contextLimit,
       tools: input.tools,
       omittedTools: input.omittedTools,
       model: input.attribution.model,
+      ...(input.attribution.candidateAttribution === undefined ? {} : { wireModelId: input.attribution.candidateAttribution.wireModelId }),
       accessProvider: input.attribution.accessProvider,
       accessProviderCandidate: input.attribution.accessProviderCandidate,
       ...(input.attribution.catalogProvenance === undefined ? {} : { catalogProvenance: input.attribution.catalogProvenance }),

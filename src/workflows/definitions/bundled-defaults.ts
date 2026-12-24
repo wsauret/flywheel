@@ -1,9 +1,8 @@
 import { createHash } from "node:crypto"
 import { existsSync, readdirSync, readFileSync } from "node:fs"
 import { join } from "node:path"
-import { fileURLToPath } from "node:url"
 
-import { systemPromptText } from "../../infra/definitions/agent-assets/manifest.js"
+import { bundledAgentAsset } from "../../infra/definitions/agent-assets/system-prompt.js"
 import { agents, moduleSkillDefinitions, skillDefinitions, type WorkflowAssets } from "../provenance/asset-manifest.js"
 import { loadPersonaSources } from "../agents/persona-sources.js"
 import { BUNDLED_SKILL_DIR } from "../skills/skill-source-inventory.js"
@@ -97,8 +96,7 @@ function addFile(
  * and rebases. A bundle that only a source run loads is never a default. */
 export function loadBundledDefaultCatalog(bundles: readonly DefinitionBundle[]): BundledDefaultCatalog {
   const files: MutableBundledDefaultFiles = {}
-  const prompt = systemPromptText || readFileSync(join(fileURLToPath(new URL("../../infra/definitions/agent-assets", import.meta.url)), "system-prompt.md"), "utf8")
-  addFile(files, "system-prompt.md", "system-prompt.md", prompt)
+  for (const name of ["system-prompt.md", "engineering-doctrine.md"] as const) addFile(files, name, name, bundledAgentAsset(name))
 
   const personas = Object.keys(agents).length > 0 ? agents : loadPersonaSources()
   for (const [path, content] of Object.entries(personas).sort(([left], [right]) => left.localeCompare(right))) {

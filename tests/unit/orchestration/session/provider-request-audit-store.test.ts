@@ -265,7 +265,10 @@ describe("provider request audit recorder", () => {
       requestId: "00000000-0000-4000-8000-000000000003",
       turn: 1,
       interactionProfileId: "default",
-      attribution: { accessProvider: "anthropic_api", accessProviderCandidate: { kind: "singleton", providerId: "anthropic_api", spendMode: "direct_api" }, modelFamily: "anthropic", model: "claude-test", contextLimit: 100_000 },
+      attribution: {
+        accessProvider: "anthropic_api", accessProviderCandidate: { kind: "singleton", providerId: "anthropic_api", spendMode: "direct_api" }, modelFamily: "anthropic", model: "claude-test-4.6", contextLimit: 100_000,
+        candidateAttribution: { candidate: { kind: "singleton", providerId: "anthropic_api", spendMode: "direct_api" }, wireModelId: "claude-test-4-6-20260301", dataUse: "standard" },
+      },
       systemPrompt: "system",
       messages: [{ kind: "user", content: "hello" }],
       tools: [tool("read")],
@@ -273,6 +276,7 @@ describe("provider request audit recorder", () => {
       messageCount: 1,
       attemptStaticTokens: 12,
       estimatedContextTokens: 42,
+      tokenizer: "local:ClaudeV47",
       reasoningEffort: "medium",
       cacheRetention: "1h",
       cacheKey: undefined,
@@ -292,7 +296,10 @@ describe("provider request audit recorder", () => {
     }
 
     const requested = events.find((event) => event.type === "model.requested")
+    expect(events.find((event) => event.type === "prompt.assembled")?.payload).toMatchObject({ estimatedContextTokens: 42, tokenizer: "local:ClaudeV47" })
     expect(requested?.payload).toMatchObject({
+      model: "claude-test-4.6",
+      wireModelId: "claude-test-4-6-20260301",
       providerOptions: {
         openai: { parallel_tool_calls: false, text_verbosity: "low" },
         anthropic: { thinking_display: "summarized" },

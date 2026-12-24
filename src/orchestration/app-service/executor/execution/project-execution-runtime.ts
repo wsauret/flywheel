@@ -74,7 +74,7 @@ import { createBreadcrumbMaintenance } from "../../../session/persistence/storag
 import { createCommandCatalogProjection } from "../../definitions/commands/command-catalog-projection.js"
 import { configuredAgentTypes, createDefinitionAvailability } from "../../../config/policy/definition-availability.js"
 import { loadBundledDefaultCatalog } from "../../../../workflows/definitions/bundled-defaults.js"
-import { deriveDefinitionStalenessReport } from "../../../../workflows/definitions/override-staleness.js"
+import { readDefinitionStalenessReport } from "../../../../workflows/definitions/override-staleness.js"
 import { createDefinitionOverrideService } from "../../definitions/definition-overrides/override-service.js"
 import { createDefinitionOverrideBaselineOwner } from "../../../../workflows/definitions/override-baselines.js"
 import { acquireSharedProviderAvailability, disposeSharedProviderAvailability, getSharedProviderAvailability } from "../../../agent-runtime/llm/routing/shared-provider-availability.js"
@@ -378,7 +378,7 @@ async function composeRuntime(options: RuntimeCompositionOptions, scope: Runtime
   const definitionOverrides = createDefinitionOverrideService({
     catalog: definitionCatalog,
     baselines: definitionBaselines,
-    load: async () => deriveDefinitionStalenessReport(definitions.resolutions(), definitionCatalog, definitionBaselines.records()),
+    load: () => readDefinitionStalenessReport(definitions.resolutions(), definitionCatalog, definitionBaselines),
   })
   await definitionOverrides.list()
   // A write in this realm publishes through the watch's ordered reload, so it
@@ -397,10 +397,7 @@ async function composeRuntime(options: RuntimeCompositionOptions, scope: Runtime
     publish: bus.publish,
     watch: definitionWatch,
     beforeDefinitionsReload: () => reconcileModuleDefinitions({ directories, capabilities }),
-    onDefinitionsReloaded: async () => {
-      await definitionBaselines.observe(definitions.resolutions())
-      await definitionOverrides.refresh()
-    },
+    onDefinitionsReloaded: definitionOverrides.refresh,
   }), (catalog) => catalog.dispose())
   const commandUsage = scope.own("command-usage-projection", createCommandUsageProjection({ filePath: commandUsageFile(userDataRoot), publish: bus.publish }), (projection) => { projection.dispose() })
   startupTrace("runtime command catalog created")

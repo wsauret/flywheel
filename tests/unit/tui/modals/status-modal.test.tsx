@@ -1,6 +1,7 @@
 /** @jsxImportSource @opentui/solid */
 
 import { describe, expect, it } from "bun:test"
+import { createSignal } from "solid-js"
 import { testRender } from "../../../helpers/tui-render.js"
 import { ThemeProvider } from "../../../../src/tui/context/theme.js"
 import flywheelTheme from "../../../../src/protocol/settings/themes/flywheel.json" with { type: "json" }
@@ -30,10 +31,41 @@ describe("StatusModal", () => {
       expect(frame).toContain("Papercuts   3 waiting  /papercuts  Pick this to work through them.")
       expect(frame).toContain("Definitions 1 problem  a.yaml (project): unreadable · b.yaml (user): unreadable")
       expect(frame.indexOf("Session")).toBeLessThan(frame.indexOf("Papercuts"))
+      // The frame ends one gap below its rows, whatever room the screen has left.
+      expect(frame).toMatch(/b\.yaml \(user\): unreadable +│ *\n│ +│ *\n│ +↑↓ highlight/)
       const spans = rendered.captureSpans().lines.flatMap((line) => line.spans)
       expect(spans.find((span) => span.text.includes("/papercuts"))?.fg.equals(theme.primary)).toBe(true)
       expect(spans.find((span) => span.text.includes("Definitions"))?.fg.equals(theme.warning)).toBe(true)
       expect(spans.find((span) => span.text.includes("Papercuts"))?.fg.equals(theme.text)).toBe(true)
+    } finally {
+      rendered.renderer.destroy()
+      await rendered.renderer.closed
+    }
+  })
+
+  it("wraps a long row whole, keeps the footer on a short screen and scrolls to the highlighted row", async () => {
+    const sentence = "/Users/someone/.flywheel/system-prompt.md replaces the opening text of subagents, workflow agents, and unattended runs. A chat does not use it."
+    const rows: readonly StatusRow[] = [
+      { label: "Definitions", value: "1 overridden", hint: sentence },
+      ...Array.from({ length: 24 }, (_, index) => ({ label: `Row ${index}`, value: "reading" })),
+    ]
+    const [cursor, setCursor] = createSignal(-1)
+    const rendered = await testRender(() => (
+      <ThemeProvider mode="dark">
+        <StatusModal rows={rows} cursor={cursor()} onClose={() => {}} onRowClick={() => {}} />
+      </ThemeProvider>
+    ), { width: 100, height: 24 })
+    const words = () => rendered.captureCharFrame().replace(/[│\s]+/g, " ")
+    try {
+      await rendered.renderOnce()
+      expect(words()).toContain(`Definitions 1 overridden ${sentence} Row 0 reading`)
+      expect(words()).toContain("Esc closes. ╰")
+      expect(words()).not.toContain("Row 23")
+      setCursor(rows.length - 1)
+      await rendered.renderOnce()
+      await rendered.renderOnce()
+      expect(words()).toContain("Row 23 reading")
+      expect(words()).toContain("Esc closes. ╰")
     } finally {
       rendered.renderer.destroy()
       await rendered.renderer.closed

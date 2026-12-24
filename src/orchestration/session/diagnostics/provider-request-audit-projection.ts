@@ -109,6 +109,7 @@ function reduceProviderRequestAuditEvent(
           messageCount: fact.payload.messageCount,
           estimatedContextTokens: fact.payload.estimatedContextTokens,
           attemptStaticTokens: fact.payload.attemptStaticTokens,
+          ...(fact.payload.tokenizer === undefined ? {} : { tokenizer: fact.payload.tokenizer }),
           contextWindow: fact.payload.contextWindow,
           promptSha256: fact.payload.promptSha256,
           systemPromptHash: fact.payload.systemPromptHash,
@@ -150,6 +151,7 @@ function reduceProviderRequestAuditEvent(
         entry.dispatchState = "prepared"
         entry.request = {
           model: fact.payload.model,
+          ...(fact.payload.wireModelId === undefined ? {} : { wireModelId: fact.payload.wireModelId }),
           accessProvider: fact.payload.accessProvider,
           modelFamily: fact.payload.modelFamily,
           interactionProfileId: fact.payload.interactionProfileId,
