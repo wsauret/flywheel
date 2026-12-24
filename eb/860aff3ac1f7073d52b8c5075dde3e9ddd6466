@@ -1,0 +1,18 @@
+THIRD-PARTY-LICENSES.txt
+  h_4b47e9e4a8b456 89846-89847
+bun.lock
+  h_4b47e9e4a8b456 30,1886
+package.json
+  h_4b47e9e4a8b456 161
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "eb860aff3ac1f7073d52b8c5075dde3e9ddd6466",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
