@@ -183,15 +183,15 @@ describe("model modal operation identity", () => {
       ])
       await flush()
       const state = harness.modelModal.modelModalState
-      harness.modal.input({ name: "f", ctrl: true })
+      harness.modal.input({ name: "tab" })
       expect(state().pendingSpeed).toBeUndefined()
 
       harness.modal.input({ name: "down" })
-      harness.modal.input({ name: "f", ctrl: true })
+      harness.modal.input({ name: "tab" })
       expect(state()).toMatchObject({ pendingSpeed: "fast", query: "", highestInputPrice: 12 })
-      harness.modal.input({ name: "f", ctrl: true })
+      harness.modal.input({ name: "tab" })
       expect(state()).toMatchObject({ pendingSpeed: "standard", highestInputPrice: 6 })
-      harness.modal.input({ name: "f", ctrl: true })
+      harness.modal.input({ name: "tab" })
       // The switch belongs to the role, so it stays while the highlight moves to another model.
       harness.modal.input({ name: "down" })
       harness.modal.input({ name: "left" })
@@ -236,7 +236,7 @@ describe("model modal operation identity", () => {
       harness.optionCalls[0]!.resolve([option])
       await flush()
       harness.modal.input({ name: "left" })
-      harness.modal.input({ name: "f", ctrl: true })
+      harness.modal.input({ name: "tab" })
       expect(harness.modelModal.modelModalState().pendingEfforts.get("gpt-x")).toBe("low")
       expect(harness.modelModal.modelModalState().pendingSpeed).toBe("fast")
       harness.modal.input(exit === "scope" ? { name: "g", ctrl: true } : { name: exit })

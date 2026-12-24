@@ -160,7 +160,7 @@ The terminal model picker shows the highlighted model's input price as a mark on
 
 ## PI-MODEL-102: The terminal model picker marks models with symbols
 
-The terminal model picker marks the role's default model and the current model with one symbol each, never with words in the row, so model names keep the space. A key beside the search text says what the symbols mean when the picker has room for it.
+The terminal model picker marks the role's default model, the current model, and each model that offers Fast with one symbol each, never with words in the row, so model names keep the space. The Fast symbol also shows whether Fast is on. A key beside the search text says what the symbols mean when the picker has room for it.
 
 ## PI-MODEL-099: Adaptive effort is opt-in
 

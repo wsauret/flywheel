@@ -71,7 +71,7 @@ export function modalHelpRows(state: ModelModalState, modalWidth: number, offers
     return actionHelpRows(state, selected?.kind === "available" ? "open" : "edit", resetLabel, confirmResetLabel, reviewerExpansionHelp(selected))
   }
   if (state.view.kind === "models") return [
-    [compactForWidth ? "↑↓ move" : "↑↓ select", "←→ effort", offersFast ? "ctrl+f fast" : "", "enter confirm"].filter(Boolean).join(compactForWidth ? "  " : " · "),
+    [compactForWidth ? "↑↓ move" : "↑↓ select", "←→ effort", offersFast ? "tab fast" : "", "enter confirm"].filter(Boolean).join(compactForWidth ? "  " : " · "),
     compactForWidth ? "home/end ends  pgup/pgdn page" : "home/end first/last · pgup/pgdn page",
     [state.query ? "bksp edit" : "bksp back", state.scopeToggleAvailable ? "ctrl+g scope" : "", "esc close"].filter(Boolean).join(compactForWidth ? "  " : " · "),
   ]

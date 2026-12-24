@@ -644,7 +644,7 @@ export function useModelModal(deps: ModelModalDeps): ModelModalHook {
         return true
       }
       if (state.view.kind === "models") {
-        if (evt.ctrl && evt.name === "f") { evt.preventDefault?.(); toggleFast(); return true }
+        if (evt.name === "tab") { evt.preventDefault?.(); toggleFast(); return true }
         if (evt.name === "left") { evt.preventDefault?.(); adjustEffort(-1); return true }
         if (evt.name === "right") { evt.preventDefault?.(); adjustEffort(1); return true }
         if (["home", "end", "pageup", "pagedown"].includes(evt.name)) {
