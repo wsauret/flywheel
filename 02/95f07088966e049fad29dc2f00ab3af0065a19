@@ -1,0 +1,34 @@
+scripts/binary-entries.ts
+  h_4b47e9e4a8b456 14
+scripts/check-worker-ownership.ts
+  h_4b47e9e4a8b456 58
+src/infra/process/workers/bounded-worker-spawner.ts
+  h_4b47e9e4a8b456 8
+src/infra/process/workers/worker-methods.ts
+  h_4b47e9e4a8b456 1-127
+src/infra/substrate/projection/event-projection.ts
+  h_4b47e9e4a8b456 12-13
+src/infra/substrate/projection/projection-fold-cache.ts
+  h_4b47e9e4a8b456 4,8-12,106-107,158-177,181-183,186-188,205-208,210-211,213-214,217-224,226,253-259,271,276-277,282-284,332-335,350-352,369-371
+src/infra/substrate/projection/projection-fold-file.ts
+  h_4b47e9e4a8b456 1-314
+src/infra/substrate/projection/projection-fold-worker.ts
+  h_4b47e9e4a8b456 1-4
+src/infra/substrate/projection/projection-page-store.ts
+  h_4b47e9e4a8b456 3-4,38,42-46,55-57,59,62-65,73-74,78-81,85,89-90,92-93,98-105,107,114,121-123,131-133,138-139,141,145-150,152-166,169,182,193-195,213
+src/orchestration/app-service/executor/execution/project-execution-composition.ts
+  h_4b47e9e4a8b456 8,40
+tests/unit/infra/substrate/projection/projection-fold-cache.test.ts
+  h_4b47e9e4a8b456 127,144
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "0295f07088966e049fad29dc2f00ab3af0065a19",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
