@@ -1,0 +1,24 @@
+bench/chat-ab/coding-trial.ts
+  h_4b47e9e4a8b456 1,39-52,120
+bench/evals/Dockerfile.coding
+  h_4b47e9e4a8b456 41,46-47
+bench/evals/suites/coding_worker.py
+  h_4b47e9e4a8b456 30,41-50,275
+bench/evals/tests/test_coding.py
+  h_4b47e9e4a8b456 296-323
+bench/evals/tests/test_coding_image.py
+  h_4b47e9e4a8b456 5,169-187
+tests/unit/bench/chat-ab-coding.test.ts
+  h_4b47e9e4a8b456 2,6,15-25
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "7d62626ec0ac93bf53906d202cb8e82f8ca1345f",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
