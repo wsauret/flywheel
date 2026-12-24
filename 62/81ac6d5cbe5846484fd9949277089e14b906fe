@@ -1,0 +1,98 @@
+docs/product-intent/interaction.md
+  h_4b47e9e4a8b456 195
+docs/product-intent/model-access.md
+  h_4b47e9e4a8b456 231
+src/infra/substrate/runtime-facts/runtime-event-payload-types.ts
+  h_4b47e9e4a8b456 2,114
+src/infra/substrate/runtime-facts/runtime-fact-mapper.ts
+  h_4b47e9e4a8b456 303
+src/infra/substrate/runtime-facts/runtime-fact-types.ts
+  h_4b47e9e4a8b456 2,231-232
+src/orchestration/agent-runtime/agent-loop-types.ts
+  h_4b47e9e4a8b456 15,326-328
+src/orchestration/agent-runtime/llm/provider-request-audit.ts
+  h_4b47e9e4a8b456 30,55
+src/orchestration/agent-runtime/loop/agent-loop.ts
+  h_4b47e9e4a8b456 436,487
+src/orchestration/agent-runtime/loop/budget-exhaust.ts
+  h_4b47e9e4a8b456 123,160,204,257
+src/orchestration/agent-runtime/loop/turn/assistant-turn-attempt.ts
+  h_4b47e9e4a8b456 33,40-41,276,315
+src/orchestration/agent-runtime/request/prompt/agent-purpose.ts
+  h_4b47e9e4a8b456 4,32-58
+src/orchestration/agent-runtime/request/usage/attempt-settlement.ts
+  h_4b47e9e4a8b456 4,20,29
+src/orchestration/agent-runtime/request/usage/runtime-usage.ts
+  h_4b47e9e4a8b456 1,32,36-37
+src/orchestration/agent-runtime/request/usage/turn-usage-tracker.ts
+  h_4b47e9e4a8b456 1,28,60,73,94
+src/orchestration/agent-runtime/runner/runtime-assembly.ts
+  h_4b47e9e4a8b456 25,55,154
+src/orchestration/agent-runtime/session-title-generation.ts
+  h_4b47e9e4a8b456 1,8,11,13,45,47,49-54,61,76-77,84-85,88-89,102,104-110,112,123-126,130-131,133-134,147,155,157-171,174,273-274,294-295,299-304,308-313,318,333-337
+src/orchestration/chat/session.ts
+  h_4b47e9e4a8b456 140-143,165,222,227,286-289
+src/orchestration/modules/subscription-usage/session-stats.ts
+  h_4b47e9e4a8b456 7-8,35,61,89-91,105,141-142,157-160,170,172-175,190-191,194,196,205,210,223-227,233,247
+src/orchestration/session/history/usage-settlement.ts
+  h_4b47e9e4a8b456 5,37,154,175,182
+src/orchestration/session/metadata/catalog/session-subtree.ts
+  h_4b47e9e4a8b456 6,10-13,19,25,44-46,54-58,61,72,82-83,86
+src/orchestration/session/runtime-facts/durable-usage.ts
+  h_4b47e9e4a8b456 37
+src/orchestration/session/runtime-facts/provider-request-audit-facts.ts
+  h_4b47e9e4a8b456 4,22-24
+src/orchestration/session/runtime-facts/provider-request-audit-types.ts
+  h_4b47e9e4a8b456 5,276,384
+src/orchestration/workflow-host/execution/runner.ts
+  h_4b47e9e4a8b456 244-245,257,261
+src/protocol/modules/subscription-usage.ts
+  h_4b47e9e4a8b456 4,151-153,173-174,237-264,374
+src/tui/modules/subscription-usage/stats-surface.tsx
+  h_4b47e9e4a8b456 6,40-43,83-87
+tests/fixtures/session-title-fixtures.ts
+  h_4b47e9e4a8b456 5-9,26-41
+tests/unit/orchestration/agent-runtime/context/loop-planned-compaction.test.ts
+  h_4b47e9e4a8b456 51,54,71-72
+tests/unit/orchestration/agent-runtime/core/chat-session-naming.test.ts
+  h_4b47e9e4a8b456 7,18,79,104,126
+tests/unit/orchestration/agent-runtime/core/session-title-resilience.test.ts
+  h_4b47e9e4a8b456 12,18-19,47,100,110-146,173,226,249,252-258,261-263,265-280,287
+tests/unit/orchestration/agent-runtime/request-owned-fallback.test.ts
+  h_4b47e9e4a8b456 42,538
+tests/unit/orchestration/agent-runtime/request/usage/usage-measured-emission.test.ts
+  h_4b47e9e4a8b456 32,41
+tests/unit/orchestration/agent-runtime/runner/runtime-assembly-usage-settlement.test.ts
+  h_4b47e9e4a8b456 226,296,302
+tests/unit/orchestration/agent-runtime/session-title-generation.test.ts
+  h_4b47e9e4a8b456 7,17
+tests/unit/orchestration/app-service/headless/_acp-fixture.ts
+  h_4b47e9e4a8b456 44
+tests/unit/orchestration/chat/chat-session.test.ts
+  h_4b47e9e4a8b456 271-323
+tests/unit/orchestration/headless-chat.test.ts
+  h_4b47e9e4a8b456 47
+tests/unit/orchestration/modules/learning/review/chat-review-run.test.ts
+  h_4b47e9e4a8b456 48-52,65
+tests/unit/orchestration/workflow-host/workflow-runner.test.ts
+  h_4b47e9e4a8b456 27,641-685
+tests/unit/protocol/modules/subscription-usage-stats.test.ts
+  h_4b47e9e4a8b456 3,36,47,49,57-72
+tests/unit/tui/modules/subscription-usage/stats-surface.test.tsx
+  h_4b47e9e4a8b456 40,46,67-73,78,80,86-91,102
+webview/src/modules/subscription-usage/stats-sheet.test.tsx
+  h_4b47e9e4a8b456 14,34,47-50,59,78-79,86,91
+webview/src/modules/subscription-usage/stats-sheet.tsx
+  h_4b47e9e4a8b456 4,33-36,60-66
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "6281ac6d5cbe5846484fd9949277089e14b906fe",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
