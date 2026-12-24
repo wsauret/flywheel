@@ -1,0 +1,56 @@
+docs/architecture-intent/runtime.md
+  h_4b47e9e4a8b456 225,236,238
+scripts/readiness-package-smoke.ts
+  h_4b47e9e4a8b456 5,35,165-168,234-235,284-291,335,345
+scripts/readiness-plan.ts
+  h_4b47e9e4a8b456 102
+src/cli/account-service/runtime-attach.ts
+  h_4b47e9e4a8b456 13,324-334,337,370,387-388
+src/cli/account-service/serve.ts
+  h_4b47e9e4a8b456 590-595
+src/orchestration/app-service/account/installation/account-service-installation.ts
+  h_4b47e9e4a8b456 14-15,123,208,242-248,250-263,265-270,272,277,293,295-297,407,409,592,599-603
+src/orchestration/app-service/account/installation/account-service-platform.ts
+  h_4b47e9e4a8b456 8-11,13-14,16-21,35-40,43-46,64,106-109
+src/orchestration/app-service/account/installation/account-service-systemd.ts
+  h_4b47e9e4a8b456 1,5,8,19-36,42,45-48,63-69,97-100,102-103,226,231
+src/orchestration/app-service/account/installation/service-manager-command.ts
+  h_4b47e9e4a8b456 2,27-30,35-36,47-48,50
+src/orchestration/modules/remote/cli/index.ts
+  h_4b47e9e4a8b456 32-33,39,46-48
+src/protocol/client/runtime/copy/runtime-fault-copy.ts
+  h_4b47e9e4a8b456 156-161
+src/protocol/runtime/serve-handshake.ts
+  h_4b47e9e4a8b456 25-28,34,36-37,203
+tests/integration/local/_launchd-reload-job.ts
+  h_4b47e9e4a8b456 40
+tests/unit/cli/account-service/runtime-attach-start-failure.test.ts
+  h_4b47e9e4a8b456 20-22,34,168-178
+tests/unit/cli/account-service/serve-operations.test.ts
+  h_4b47e9e4a8b456 43,48-55
+tests/unit/orchestration/app-service/_account-service-fixtures.ts
+  h_4b47e9e4a8b456 162,228,243
+tests/unit/orchestration/app-service/account/installation/account-service-installation.test.ts
+  h_4b47e9e4a8b456 7-10,241-244,246,248-269,451,457-465,471
+tests/unit/orchestration/modules/remote/remote-cli.test.ts
+  h_4b47e9e4a8b456 17,40
+tests/unit/protocol/client/runtime/copy/runtime-fault-copy.test.ts
+  h_4b47e9e4a8b456 29-39
+tests/unit/protocol/runtime/serve-handshake.test.ts
+  h_4b47e9e4a8b456 27
+tests/unit/scripts/readiness-package-smoke.test.ts
+  h_4b47e9e4a8b456 31,118-126
+tests/unit/scripts/readiness.test.ts
+  h_4b47e9e4a8b456 137
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "ec1d3e94260708988d6acd205e3bac000b2d2170",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
