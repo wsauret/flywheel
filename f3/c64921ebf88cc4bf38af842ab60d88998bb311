@@ -1,0 +1,56 @@
+docs/architecture.md
+  h_4b47e9e4a8b456 148
+src/infra/process/workers/worker-methods.ts
+  h_4b47e9e4a8b456 8-9,19-21,86,96,104,124-134,147-148
+src/infra/providers/llm/usage/subscription-usage-store.ts
+  h_4b47e9e4a8b456 8,100,227
+src/infra/providers/llm/usage/usage-authority-host.ts
+  h_4b47e9e4a8b456 32-36,40-46,50-59
+src/infra/providers/llm/usage/usage-authority-worker.ts
+  h_4b47e9e4a8b456 1-2
+src/infra/providers/llm/usage/usage-authority.ts
+  h_4b47e9e4a8b456 9,16,25-33,172,181
+src/orchestration/app-service/auth/auth-resident-scopes.ts
+  h_4b47e9e4a8b456 29,32
+src/orchestration/app-service/auth/auth-runtime.ts
+  h_4b47e9e4a8b456 36,282,364
+src/orchestration/auth/provider-observations/subscription-usage-service-pool.ts
+  h_4b47e9e4a8b456 13-18,42-43,45-47,76,85,90,100,112,114-115,121-124,144,146,153-156,204
+src/orchestration/auth/provider-observations/subscription-usage-service.ts
+  h_4b47e9e4a8b456 273-274,566-569,571-572,577
+src/orchestration/auth/provider-observations/usage-authority-leases.ts
+  h_4b47e9e4a8b456 1-33
+src/orchestration/modules/subscription-usage/queries.ts
+  h_4b47e9e4a8b456 183-186,188,190-193
+tests/unit/infra/usage-authority-worker.test.ts
+  h_4b47e9e4a8b456 1-138
+tests/unit/infra/usage-authority.test.ts
+  h_4b47e9e4a8b456 348-396
+tests/unit/orchestration/app-service/auth/auth-resident-scopes.test.ts
+  h_4b47e9e4a8b456 2,14,22,25-26,30-40,45,47,55-80
+tests/unit/orchestration/app-service/auth/headless/headless-usage-authority.test.ts
+  h_4b47e9e4a8b456 26
+tests/unit/orchestration/app-service/executor/execution/project-execution-runtime.test.ts
+  h_4b47e9e4a8b456 4,9,83,85-88,96,106-109,111-113,155,246
+tests/unit/orchestration/app-service/subscription-spend-consent-protocol.test.ts
+  h_4b47e9e4a8b456 66,78,87
+tests/unit/orchestration/app-service/usage-authority-lifecycle.test.ts
+  h_4b47e9e4a8b456 2,129-130,134-136
+tests/unit/orchestration/auth/provider-observations/subscription-usage-service-pool.test.ts
+  h_4b47e9e4a8b456 236-251
+tests/unit/orchestration/auth/provider-observations/subscription-usage-service.test.ts
+  h_4b47e9e4a8b456 3,9,191-228
+tests/unit/orchestration/session/history/usage-settlement.test.ts
+  h_4b47e9e4a8b456 57,228-240
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "f3c64921ebf88cc4bf38af842ab60d88998bb311",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
