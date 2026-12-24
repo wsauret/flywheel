@@ -279,11 +279,16 @@ export interface ProviderRequestAuditRequestInput {
   messageCount: number
   estimatedContextTokens: number
   attemptStaticTokens: number
+  /** What counted the tokens above: a local tokenizer (`local:<encoding>`) or the character estimate
+   *  (`heuristic:<model family>`). */
+  tokenizer?: string
   contextWindow: number
   tools: ReadonlyArray<ProviderRequestAuditTool>
   omittedTools: ReadonlyArray<ProviderRequestAuditOmittedTool>
   interactionProfileId: ModelInteractionProfileId
   model: string
+  /** The model id that the serving route sends to the provider. */
+  wireModelId?: string
   accessProvider: string
   accessProviderCandidate?: AccessProviderCandidate
   catalogProvenance?: AccessProviderCatalogProvenance
@@ -386,6 +391,8 @@ export interface ProviderRequestAuditEntry {
     estimatedContextTokens: number
     /** Exact static cost of the final attempt prompt and provider definitions. */
     attemptStaticTokens: number
+    /** What counted the tokens above. Absent when the record does not state it. */
+    tokenizer?: string
     contextWindow: number
     promptSha256: string
     systemPromptHash: string
@@ -405,6 +412,8 @@ export interface ProviderRequestAuditEntry {
   }
   request?: {
     model: string
+    /** The model id that the serving route sent. Absent when the record does not state it. */
+    wireModelId?: string
     accessProvider: string
     modelFamily: string
     accessProviderCandidate?: AccessProviderCandidate

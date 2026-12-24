@@ -1,8 +1,17 @@
 import { expect, test } from "bun:test"
+import { mkdirSync, rmSync, writeFileSync } from "node:fs"
+import { join } from "node:path"
 import type { RuntimeUiPatchInput } from "../../../../src/protocol/runtime/runtime-ui-protocol-types.js"
 import { createDefinitionOverridesProtocol } from "../../../../src/orchestration/modules/definition-overrides/protocol.js"
-import type { DefinitionOverrideOperations, DefinitionStalenessReport } from "../../../../src/workflows/definitions/override-staleness.js"
+import { createDefinitionOverrideService } from "../../../../src/orchestration/app-service/definitions/definition-overrides/override-service.js"
+import { loadBundledDefaultCatalog } from "../../../../src/workflows/definitions/bundled-defaults.js"
+import { createProjectDefinitionRegistry } from "../../../../src/workflows/definitions/definition-registry.js"
+import { createDefinitionOverrideBaselineOwner } from "../../../../src/workflows/definitions/override-baselines.js"
+import { readDefinitionStalenessReport, type DefinitionOverrideOperations, type DefinitionStalenessReport } from "../../../../src/workflows/definitions/override-staleness.js"
+import { temporaryDirectories, testDirectories } from "../../../helpers/directories.js"
 import { fixedDefinitions } from "../../../helpers/project-definitions.js"
+
+const temporaryDirectory = temporaryDirectories()
 
 /** Operations whose report a test sets, with the subscription the projection
  *  publishes from and a `list` that reloads the way the service does. */
@@ -75,6 +84,41 @@ test("publishes one view per change, counting only valid overrides and reporting
 
   projection.dispose()
   expect(ops.listeners.size).toBe(0)
+})
+
+test("reports only the copy that runs when a project copy and a user copy override one default", async () => {
+  const projectCopy = { ...override("current", 0), layer: "project" as const, path: "/repo/.flywheel/prompt-0.md" }
+  const projection = protocol(operations({ overrides: [projectCopy, override("upstream-changed", 0)], diagnostics: [] }).overrides, [])
+  const view = await projection.snapshot()
+  expect(view.overrides.map(({ path }) => path)).toEqual(["/repo/.flywheel/prompt-0.md"])
+  expect(view.reviewCount).toBe(0)
+  projection.dispose()
+})
+
+test("each snapshot reads the prompt files as they are now, without a definition reload", async () => {
+  const projectRoot = temporaryDirectory("override-status-project-")
+  const userDataRoot = temporaryDirectory("override-status-user-")
+  const definitions = createProjectDefinitionRegistry({ ...testDirectories(projectRoot), userDataRoot, bundles: [], skillRoots: [], bundledPersonaDir: temporaryDirectory("override-status-personas-") })
+  const catalog = loadBundledDefaultCatalog([])
+  const baselines = await createDefinitionOverrideBaselineOwner({ userDataRoot, resolutions: definitions.resolutions(), catalog })
+  const service = createDefinitionOverrideService({ catalog, baselines, load: () => readDefinitionStalenessReport(definitions.resolutions(), catalog, baselines) })
+  const published: RuntimeUiPatchInput[] = []
+  const projection = protocol(service, published)
+  const overrides = async () => (await projection.snapshot()).overrides.map(({ id, layer, path, status }) => ({ id, layer, path, status }))
+  expect(await overrides()).toEqual([])
+
+  const userFile = join(userDataRoot, "system-prompt.md")
+  writeFileSync(userFile, "Mine.")
+  // The person wrote it against the default that ships now, so nothing waits for review.
+  expect(await overrides()).toEqual([{ id: "system-prompt", layer: "user", path: userFile, status: "current" }])
+  expect(published).toHaveLength(2)
+
+  const doctrine = join(projectRoot, ".flywheel", "engineering-doctrine.md")
+  mkdirSync(join(projectRoot, ".flywheel"), { recursive: true })
+  writeFileSync(doctrine, "Ours.")
+  rmSync(userFile)
+  expect(await overrides()).toEqual([{ id: "engineering-doctrine", layer: "project", path: doctrine, status: "current" }])
+  projection.dispose()
 })
 
 test("a composition without override operations answers the empty view and publishes nothing", async () => {

@@ -437,6 +437,7 @@ function recordAuditRequest(
     messageCount: input.messageCount,
     estimatedContextTokens: input.estimatedContextTokens,
     attemptStaticTokens,
+    ...(prepared?.tokenizer === undefined ? {} : { tokenizer: prepared.tokenizer }),
     reasoningEffort: request.reasoningEffort,
     cacheRetention: input.cacheRetention,
     cacheKey: input.cacheRetention === "none" ? undefined : input.promptCacheKey,

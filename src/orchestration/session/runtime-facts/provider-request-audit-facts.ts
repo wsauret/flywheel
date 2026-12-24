@@ -26,6 +26,8 @@ const PromptAssembledSchema = defineFact({
     systemPromptHash: LowercaseSha256, systemPrompt: Schema.optionalKey(Schema.String),
     toolSurfaceHash: LowercaseSha256, promptSha256: LowercaseSha256, messageCount: NonNegativeInt,
     estimatedContextTokens: NonNegativeNumber, attemptStaticTokens: NonNegativeNumber,
+    // The tokenizer or the character estimate that counted those tokens. Absent on requests recorded through v0.1.7.
+    tokenizer: Schema.optionalKey(NonEmptyString),
     contextWindow: PositiveInt, treeLeafEntryId: Schema.optionalKey(Schema.NullOr(NonEmptyString)),
     parentToolUseId: Schema.optionalKey(NonEmptyString), staleMasking: Schema.optionalKey(PromptStaleMaskingSchema),
     toolHistoryProjection: Schema.optionalKey(PromptToolHistoryProjectionSchema),
@@ -52,7 +54,10 @@ const ModelRequestedSchema = defineFact({
   type: "model.requested", version: 6, actor: Schema.Literal("flywheel"),
   payload: Schema.Struct({
     requestId: NonEmptyString, identity: ProviderRequestIdentitySchema, turn: PositiveInt,
-    model: NonEmptyString, accessProvider: NonEmptyString, accessProviderCandidate: Schema.optionalKey(AccessProviderCandidateSchema),
+    model: NonEmptyString,
+    // The model id that the serving route sent. Absent on requests recorded through v0.1.7.
+    wireModelId: Schema.optionalKey(NonEmptyString),
+    accessProvider: NonEmptyString, accessProviderCandidate: Schema.optionalKey(AccessProviderCandidateSchema),
     catalogProvenance: Schema.optionalKey(AccessProviderCatalogProvenanceSchema), modelFamily: NonEmptyString,
     interactionProfileId: NonEmptyString,
     reasoningEffort: Schema.optionalKey(Schema.String), cacheRetention: Schema.optionalKey(Schema.String),

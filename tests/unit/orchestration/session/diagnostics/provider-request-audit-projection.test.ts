@@ -35,6 +35,19 @@ describe("provider-request-audit projection invariants", () => {
     expect(entries[1]?.prompt?.requestPurpose).toBe("compaction")
   })
 
+  test("projects the tokenizer and the wire model only for a request that recorded them", () => {
+    const current = requestedFact("current")
+    const entries = loadProviderRequestAuditFromEvents([
+      promptFact("v0.1.7"), toolSurfaceFact("v0.1.7"), requestedFact("v0.1.7"),
+      promptFact("current", { tokenizer: "local:O200kBase" }), { ...current, payload: { ...current.payload, wireModelId: "openai/gpt-6-luna" } },
+    ].map((fact, index) => storedFact(fact, index + 1)))
+
+    expect(entries.map(({ prompt, request }) => [prompt?.tokenizer, request?.model, request?.wireModelId])).toEqual([
+      [undefined, "gpt-6-luna", undefined],
+      ["local:O200kBase", "gpt-6-luna", "openai/gpt-6-luna"],
+    ])
+  })
+
   test("reads a request that v0.1.3 recorded with a context manifest, before and after its manifest row is pruned", () => {
     const prompt = storedFact({
       type: "prompt.assembled", version: 5, actor: "flywheel",

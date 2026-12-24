@@ -70,6 +70,14 @@ function plural(count: number, noun: string): string {
   return `${count} ${noun}${count === 1 ? "" : "s"}`
 }
 
+/** Which copy overrides a definition, in one line. An override of the system prompt names its readers, because a chat
+ *  with a person opens with its own text. */
+function overrideLine({ family, id, layer, path }: RuntimeDefinitionOverride): string {
+  return family === "system-prompt" && id === "system-prompt"
+    ? `${path} replaces the opening text of subagents, workflow agents, and unattended runs. A chat does not use it.`
+    : `${family} ${id} overridden by the ${layer} copy at ${path}`
+}
+
 /** The status row: what is overridden, what waits for review, and what the
  *  loader could not read, with each path spelled out in the hint. */
 function statusRow(view: RuntimeDefinitionStalenessView): ModuleRow {
@@ -82,7 +90,7 @@ function statusRow(view: RuntimeDefinitionStalenessView): ModuleRow {
   ].filter((part) => part !== undefined).join(", ")
   const hint = [
     ...view.diagnostics.map((diagnostic) => `${diagnostic.path} (${diagnostic.layer}): ${diagnostic.message}`),
-    ...view.overrides.map((override) => `${override.family} ${override.id} overridden by the ${override.layer} copy at ${override.path}`),
+    ...view.overrides.map(overrideLine),
   ].join("\n")
   return { id: "definition-overrides", label: "Definitions", value, ...(hint.length > 0 ? { hint } : {}), ...(problems > 0 ? { tone: "warning" } : {}) }
 }

@@ -135,6 +135,8 @@ export interface PreparedRequestAttempt {
   readonly tools: readonly ProviderToolDef[];
   readonly auditTools: readonly AuditToolDef[];
   readonly attemptStaticTokens: number;
+  /** What counted the prompt, the tools, and the messages of the attempt. Absent when the caller named no model family. */
+  readonly tokenizer?: TokenCountingPolicyIdentity;
   readonly interactionProfileId: ModelInteractionProfile["id"];
   readonly omittedTools: ReadonlyArray<{ readonly name: string; readonly reason: string }>;
 }
@@ -288,18 +290,19 @@ function renderedPrompt(held: HeldPreparation, tiers: SystemPromptTiers): string
   return held.prompt.rendered;
 }
 
-/** The static tokens of one attempt: its rendered prompt and its serialized definitions under the serving model's
- *  counting policy. They are counted again only when the prompt, the definitions, or the policy changed. */
-function staticTokens(held: HeldPreparation, tiers: SystemPromptTiers, definitions: PresentedDefinitions, attempt: Pick<ServingAttempt, "model"> & Partial<Pick<ServingAttempt, "modelFamily" | "tokenizerIdentity">>): number {
+/** The static tokens of one attempt, its rendered prompt and its serialized definitions under the serving model's
+ *  counting policy, with the identity of that policy. They are counted again only when the prompt, the definitions, or the policy changed. */
+function staticTokens(held: HeldPreparation, tiers: SystemPromptTiers, definitions: PresentedDefinitions, attempt: Pick<ServingAttempt, "model"> & Partial<Pick<ServingAttempt, "modelFamily" | "tokenizerIdentity">>): NonNullable<HeldPreparation["staticTokens"]> {
   const policy = attempt.modelFamily === undefined ? undefined : tokenCountingPolicy(attempt.model, attempt.modelFamily, attempt.tokenizerIdentity);
   const cached = held.staticTokens;
-  if (cached?.tiers === tiers && cached.definitions === definitions && cached.policyIdentity === policy?.identity) return cached.tokens;
+  if (cached?.tiers === tiers && cached.definitions === definitions && cached.policyIdentity === policy?.identity) return cached;
   const prompt = renderedPrompt(held, tiers);
   const tokens = policy?.kind === "local"
     ? policy.countText(prompt) + policy.countText(definitions.serializedDefinitions)
     : Math.ceil((prompt.length + definitions.serializedDefinitions.length) / 4);
-  held.staticTokens = { tiers, definitions, policyIdentity: policy?.identity, tokens };
-  return tokens;
+  const counted = { tiers, definitions, policyIdentity: policy?.identity, tokens };
+  held.staticTokens = counted;
+  return counted;
 }
 
 function sameTiers(left: SystemPromptTiers, right: SystemPromptTiers): boolean {
@@ -380,11 +383,13 @@ function pin(
       if (!stablePrompt) throw new Error("Prepare the request-stable prompt before preparing a serving attempt");
       const { systemPrompt, definitions } = stablePrompt;
       const presented = presentedDefinitions(held, plan, definitions, attempt.toolPresentation);
+      const { tokens, policyIdentity } = staticTokens(held, systemPrompt, presented, attempt);
       return {
         systemPrompt,
         tools: definitions,
         auditTools: presented.auditDefinitions,
-        attemptStaticTokens: staticTokens(held, systemPrompt, presented, attempt),
+        attemptStaticTokens: tokens,
+        ...(policyIdentity === undefined ? {} : { tokenizer: policyIdentity }),
         interactionProfileId: stablePrompt.interactionProfileId,
         omittedTools: stablePrompt.omittedTools,
       };

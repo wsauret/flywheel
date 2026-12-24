@@ -40,6 +40,8 @@ export interface ProjectDefinitionRegistryRevision {
   readonly skills: SkillRegistryRevision;
   readonly personaRevision: PersonaRegistryRevision;
   readonly personas: ReadonlyMap<string, AgentDefinition>;
+  /** The skill and persona decisions of this revision. The prompt files are in none, because each agent reads them
+   *  when it starts. */
   readonly resolutions: readonly DefinitionResolution<unknown>[];
 }
 
@@ -70,7 +72,8 @@ export interface ProjectDefinitionRegistry {
    *  or keep the last valid one. Only this registry changes; consumers that
    *  hold a snapshot of the definitions are not told. */
   reload(): DefinitionReload;
-  /** Current lossless decisions for every runtime definition family. */
+  /** Current lossless decisions for every runtime definition family: the published skills and personas, and the
+   *  prompt files as an agent that starts now reads them. Each call reads those files. */
   resolutions(): readonly DefinitionResolution<unknown>[];
   /** Runtime-owned override service, when the composition has attached it. */
   readonly definitionOverrides?: DefinitionOverrideOperations;
@@ -152,12 +155,7 @@ export function createProjectDefinitionRegistry(options: ProjectDefinitionRegist
       skills,
       personas: personaRevision.personas,
       personaRevision,
-      resolutions: Object.freeze([
-        ...skillsLoad.resolutions,
-        ...personaRevision.resolutions,
-        loadSystemPromptResolution({ projectRoot: options.projectRoot, userDataRoot }),
-        loadEngineeringDoctrineResolution({ projectRoot: options.projectRoot, userDataRoot }),
-      ]),
+      resolutions: Object.freeze([...skillsLoad.resolutions, ...personaRevision.resolutions]),
     });
   };
 
@@ -168,7 +166,11 @@ export function createProjectDefinitionRegistry(options: ProjectDefinitionRegist
     skills: () => published.skills,
     personas: () => published.personas,
     captureRevision: () => published,
-    resolutions: () => published.resolutions,
+    resolutions: () => [
+      ...published.resolutions,
+      loadSystemPromptResolution({ projectRoot: options.projectRoot, userDataRoot }),
+      loadEngineeringDoctrineResolution({ projectRoot: options.projectRoot, userDataRoot }),
+    ],
     reload: () => {
       const previous = published;
       try {
