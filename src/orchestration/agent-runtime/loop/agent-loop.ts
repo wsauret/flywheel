@@ -161,7 +161,6 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
       return consumed;
     },
     scheduleCompaction: compactionState.schedule,
-    onCompactionContinuation: lifecycle?.onCompactionContinuation,
     }, inputOptions);
 
   let continuedWait = lifecycle?.continuedWait;

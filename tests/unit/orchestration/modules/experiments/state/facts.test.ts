@@ -49,11 +49,13 @@ describe("experiment facts", () => {
     expect(() => parseExperimentFact({ ...run, payload: { ...run.payload, status: "unknown" } })).toThrow()
   })
 
-  test("decodes runs recorded before proxy values and simplification marks, and the new baseline and proxy facts", () => {
+  test("decodes runs recorded before proxy values, simplification marks, and themes, and the new baseline and proxy facts", () => {
     expect(parseExperimentFact(run)).toEqual(run)
-    const proxied: ExperimentFact = { ...run, payload: { ...run.payload, proxy: { identity: "p1", value: 3 }, simplification: true } }
+    const proxied: ExperimentFact = { ...run, payload: { ...run.payload, proxy: { identity: "p1", value: 3 }, simplification: true, theme: "startup" } }
     expect(parseExperimentFact(proxied)).toEqual(proxied)
     expect(() => parseExperimentFact({ ...run, payload: { ...run.payload, simplification: false } })).toThrow()
+    const resumed: ExperimentFact = { type: "experiment.resumed", version: 1, actor: "flywheel", payload: { turn: 2, reason: "compaction" } }
+    expect(parseExperimentFact(resumed)).toEqual(resumed)
     const baseline: ExperimentFact = { type: "experiment.baseline.measured", version: 1, actor: "flywheel", payload: { segment: 0, commit: "abc1234", samples: [10, 11] } }
     expect(parseExperimentFact(baseline)).toEqual(baseline)
     expect(() => parseExperimentFact({ ...baseline, payload: { ...baseline.payload, samples: [] } })).toThrow()

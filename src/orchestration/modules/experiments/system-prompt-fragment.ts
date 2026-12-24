@@ -12,9 +12,9 @@ export function renderExperimentSystemPromptFragment(
   let fragment =
     "## Experiment Mode (ACTIVE)" +
     "\nYou are in experiment mode. Optimize the primary metric through an autonomous experiment loop." +
-    "\nUse init_experiment, run_experiment, and log_experiment tools. NEVER STOP until interrupted." +
+    "\nUse init_experiment, run_experiment, and log_experiment tools. NEVER STOP until interrupted or until log_experiment returns a stop_reason." +
     "\nExperiment rules: .experiment/charter.md is read-only during the loop. Read this file at the start of every session and after compaction." +
-    "\nUse the session checkpoint as working memory for the theme ledger, ideas backlog, and what has been tried. Do not create parallel .auto files or JSONL state." +
+    "\nFlywheel keeps the run record and gives it back when your context resets. Use the session checkpoint only for the ideas backlog and open questions. Do not create parallel .auto files or JSONL state." +
     `\n${BENCHMARK_GUARDRAIL}` +
     "\ninit_experiment measures the unchanged code to set the baseline and the noise floor. Do not run or log a baseline yourself: after init_experiment, make your first change and call run_experiment." +
     "\nrun_experiment labels each full result as a gain, within noise, or a regression against the best kept result. log_experiment refuses to keep a result within noise unless you set simplification: true, and you set it only for a genuine simplification." +

@@ -25,7 +25,7 @@ const PendingExperimentResultSchema = Schema.Struct({
   resultTree: Schema.String,
   proxy: Schema.optionalKey(Schema.Struct({ identity: Schema.String, value: Schema.Finite })),
 })
-type PendingExperimentResult = typeof PendingExperimentResultSchema.Type
+export type PendingExperimentResult = typeof PendingExperimentResultSchema.Type
 
 /** The `experiment.operation` hold, the durable image of the operation
  *  state. `running` is a measurement whose outcome is unknown, `settling` the
@@ -276,6 +276,12 @@ export function createExperimentOperation(deps: ExperimentOperationDependencies)
  *  pending result is not interrupted: the runner that opens it settles it. */
 export async function findExperimentInterruption(listInFlight: ListInFlight): Promise<string | undefined> {
   return heldWork(await listInFlight([EXPERIMENT_OPERATION_KIND])).status === "interrupted" ? experimentInterruptionMessage : undefined
+}
+
+/** The measured result that no run holds yet, read from its durable hold. */
+export async function findPendingResult(listInFlight: ListInFlight): Promise<PendingExperimentResult | undefined> {
+  const held = heldWork(await listInFlight([EXPERIMENT_OPERATION_KIND]))
+  return held.status === "pending" ? held.value : undefined
 }
 
 /** What a stop retires of the holds a runner would open with: a pending

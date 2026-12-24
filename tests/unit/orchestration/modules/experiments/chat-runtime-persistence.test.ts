@@ -221,7 +221,7 @@ test("a running marker blocks every restart entry point without mutation until c
 
   expect((await reopened.tools.initExperiment.execute({}, context)).outcome).toBe("error")
   expect((await reopened.tools.runExperiment.execute({}, context)).outcome).toBe("error")
-  expect(await reopened.tools.logExperiment.execute({ metric: 1, status: "discard", description: "x" }, context)).toEqual({ outcome: "error", content: experimentInterruptionMessage })
+  expect(await reopened.tools.logExperiment.execute({ metric: 1, status: "discard", theme: "cache", description: "x" }, context)).toEqual({ outcome: "error", content: experimentInterruptionMessage })
   expect(await command("start")).toEqual({ kind: "warning", message: experimentInterruptionMessage })
   expect(target.commands).toHaveLength(beforeCommands)
   expect(target.store.countByAggregate("session:test")).toBe(beforeFacts)
@@ -246,7 +246,7 @@ test("a measured result survives a runtime restart and settles on the reopened r
   await producePendingRun(target)
   const reopened = reopen(target)
 
-  expect((await reopened.tools.logExperiment.execute({ metric: 8, status: "keep", description: "faster" }, toolContext(target, "log"))).outcome).toBe("ok")
+  expect((await reopened.tools.logExperiment.execute({ metric: 8, status: "keep", theme: "cache", description: "faster" }, toolContext(target, "log"))).outcome).toBe("ok")
 
   const runs = target.store.read({ aggregateId: "session:test", types: ["experiment.run.recorded"] })
   expect(runs.map((run) => [run.payload.status, run.payload.commit])).toEqual([["keep", "1234567"]])
@@ -304,6 +304,7 @@ test("a post-Git publication failure retains the durable run marker", async () =
     commit: "ignored",
     metric: 8,
     status: "discard",
+    theme: "cache",
     description: "discard",
   }, toolContext(target, "log"))
 
@@ -312,10 +313,12 @@ test("a post-Git publication failure retains the durable run marker", async () =
   expect(target.store.read({ aggregateId: "session:test", types: ["experiment.run.recorded"] })).toHaveLength(0)
 })
 
-for (const [label, maxIterations, expectedModeFacts] of [
-  ["normal", null, 1],
-  ["capped", 1, 2],
+for (const [label, maxIterations, earlierDiscards] of [
+  ["normal", null, 0],
+  ["capped", 1, 0],
+  ["stalled", null, 20],
 ] as const) {
+  const stops = label !== "normal"
   test(`${label} settlement atomically retires the marker with its expected facts`, async () => {
     const batches: EventStoreAppend[][] = []
     const target = await fixture("test", maxIterations, (actual) => ({
@@ -325,19 +328,23 @@ for (const [label, maxIterations, expectedModeFacts] of [
         return actual.appendBatch(events)
       },
     }))
+    for (let run = 1; run <= earlierDiscards; run++) {
+      await target.writer.record({ type: "experiment.run.recorded", version: 1, actor: "flywheel", payload: { run, segment: 0, commit: "1234567", metric: 9, metrics: {}, status: "discard", description: "earlier", confidence: null, durationMs: null } })
+    }
     await producePendingRun(target)
 
     expect((await target.runtime.tools.logExperiment.execute({
       commit: "ignored",
       metric: 8,
       status: "discard",
+      theme: "cache",
       description: "discard",
     }, toolContext(target, "log"))).outcome).toBe("ok")
 
     expect(target.store.readInFlight("test", EXPERIMENT_OPERATION_KIND)).toHaveLength(0)
-    expect(target.store.read({ aggregateId: "session:test", types: ["experiment.run.recorded"] })).toHaveLength(1)
-    expect(target.store.read({ aggregateId: "session:test", types: ["experiment.mode.changed"] })).toHaveLength(expectedModeFacts)
-    if (maxIterations === null) {
+    expect(target.store.read({ aggregateId: "session:test", types: ["experiment.run.recorded"] })).toHaveLength(earlierDiscards + 1)
+    expect(target.store.read({ aggregateId: "session:test", types: ["experiment.mode.changed"] })).toHaveLength(stops ? 2 : 1)
+    if (!stops) {
       const run = target.store.read({ aggregateId: "session:test", types: ["experiment.run.recorded"] })[0]
       expect(run?.payload.status).toBe("discard")
       expect(run?.payload.commit).toBe("1234567")
@@ -403,7 +410,7 @@ test("a restart sees interrupted Git work while a live stop waits for the kept r
   const head = commandGate((command) => command[0] === "git" && command[3] === "rev-parse")
   const target = await fixture("test", null, undefined, head)
   await producePendingRun(target)
-  const settling = target.runtime.tools.logExperiment.execute({ metric: 8, status: "keep", description: "faster" }, toolContext(target, "log"))
+  const settling = target.runtime.tools.logExperiment.execute({ metric: 8, status: "keep", theme: "cache", description: "faster" }, toolContext(target, "log"))
   await head.reached
 
   expect(await reopen(target).operation.blocker()).toBe(experimentInterruptionMessage)

@@ -60,6 +60,7 @@ Each entry: the canonical term, its definition, and the synonyms it retires. Ret
 
 - **experiment**: an autonomous optimization loop that changes one candidate at a time and measures it under one approved charter.
 - **run**: one measured candidate in an experiment, including its measurement and keep, discard, crash, or checks-failed outcome. It is neither a workflow run nor an attempt.
+- **theme**: the short tag that names the family of ideas a run belongs to. Runs that try the same idea share it.
 - **charter**: the user-owned repository definition that fixes an experiment's objective, metrics, gates, file access, commands, baseline procedure, and search strategy before the loop starts.
 - **protected path**: a path that an experiment can read but cannot write.
 - **sealed path**: a path that an experiment can neither read nor write.

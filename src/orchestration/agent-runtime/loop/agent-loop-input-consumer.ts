@@ -23,7 +23,6 @@ interface LoopInputEffects {
   scheduleCompaction(operation: PlannedCompactionOperation): void;
   canCompact(): boolean;
   refuseCompaction(): void;
-  onCompactionContinuation?(): void | Promise<void>;
   /** The wake hop of the session's turn, which each consumed input updates. */
   readonly turnHop?: TurnHopTracker;
 }
@@ -94,7 +93,6 @@ async function applyLoopInput(
       effects.scheduleCompaction(input.source === "idle"
         ? { kind: "idle", after: "park" }
         : { kind: "manual", after: options.compactAfter ?? "continue" });
-      await effects.onCompactionContinuation?.();
       return "continue";
     }
   }

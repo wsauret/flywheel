@@ -97,6 +97,15 @@ describe("experiment skill packages", () => {
     expect(loopRules).toContain("`proxy_files`")
   })
 
+  test("the charter method leaves the run record to Flywheel and only the ideas backlog and open questions to the checkpoint", () => {
+    const scripts = readFileSync(join(EXPERIMENT_SKILLS, "experiment-charter", "references", "scripts.md"), "utf8")
+    for (const document of [charter.body, loopRules, scripts]) {
+      expect(document).toContain("run record")
+      expect(document).not.toMatch(/theme ledger|what has been tried|only record that survives/)
+    }
+    for (const document of [charter.body, loopRules]) expect(document).toContain("ideas backlog and open questions")
+  })
+
   test("the finalize skill reads complete position-ordered store facts and freezes the groups before approval", () => {
     expect(finalize.resources.map(({ path }) => path)).toEqual(["finalize.sh", "references/gaming-audit.md", "references/groups-json.md"])
     expect(finalize.body).toContain("flywheel events search --type experiment.run.recorded --json --limit 0 --session <sessionId>")
@@ -290,7 +299,7 @@ describe("createFinalizeChildGrant", () => {
     analysis: advanceSegment(withMeasuredBaseline(emptySegmentAnalysis(1, "lower"), { commit: "abc1234", samples: [10.5, 11, 11.5] }), keptRun).analysis,
     protectedPaths: [],
     sealedPaths: [],
-    guardRevision: 0,
+    initializedSinceStart: true, guardRevision: 0,
   }
 
   /** Answers Git like a repository whose kept tip is HASH_B and whose groups

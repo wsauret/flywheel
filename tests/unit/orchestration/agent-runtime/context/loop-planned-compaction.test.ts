@@ -327,7 +327,7 @@ describe("planned agent-loop compaction", () => {
       lifecycle: { onToolBatchSettled: () => { observedResponses.push(capturedMessages.length); } },
       executionCwd: "/scratch", userDataRoot: "/scratch/.test-account", projectRoot: "/scratch",
       providerSessionKey: "save-round", promptCacheKey: "save-round", artifactScopeId: "save-round", retrievalSessionId: "save-round",
-      standingBrief: async () => ({ text: "The recorded brief.", images: [] }),
+      standingBrief: async () => ({ text: "The recorded brief.", images: [] }), resetContribution: async () => "The module's record.",
       persistence: { history: { append: (message) => { history.push(message); } } },
       seed: { kind: "fresh" }, onEvent: () => {},
       inputSource: { drainPending: () => null, prepareWaitForInput: () => ({ commit: async () => waits.shift() ?? null, cancel: async () => {} }) },
@@ -354,7 +354,7 @@ describe("planned agent-loop compaction", () => {
     const opening = history.at(-1);
     if (opening?.kind !== "user" || typeof opening.content !== "string") throw new Error("expected the reset opening");
     expect(opening.content).toContain(stored?.currentState ?? "");
-    expect(opening.content).toContain("# Brief\n\nThe recorded brief.");
+    expect(opening.content).toContain("# Brief\n\nThe recorded brief.\n\nThe module's record.\n\nA fresh context window has started");
     expect(opening.content).toEndWith(recovery);
   });
 

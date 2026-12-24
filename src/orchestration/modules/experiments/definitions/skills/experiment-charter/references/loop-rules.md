@@ -13,8 +13,8 @@ LOOP FOREVER. Never ask "should I continue?"; the user expects autonomous work.
 - Do not thrash. Repeatedly reverting the same idea means try something structurally different.
 - Crashes: fix if trivial, otherwise log and move on. Do not over-invest.
 - Think longer when stuck. Re-read source files, study the profiling data, reason about what the CPU is actually doing. The best ideas come from deep understanding, not from trying random variations.
-- Resuming: read `.experiment/charter.md`, the session notes, and `git log`, then continue looping.
+- Resuming: read `.experiment/charter.md`, the run record that opens your context, the session checkpoint, and `git log`, then continue looping.
 
-NEVER STOP. The user may be away for hours. Keep going until interrupted.
+NEVER STOP. The user may be away for hours. Keep going until interrupted or until `log_experiment` returns a `stop_reason`.
 
-The charter is read-only during the loop. Mutable working memory (theme ledger, ideas backlog, what has been tried) lives in the session checkpoint through `checkpoint_replace`, never in `.experiment/`. The dashboard is `/experiment dashboard`.
+The charter is read-only during the loop. Flywheel keeps the run record and gives it back when your context resets. Only the ideas backlog and open questions live in the session checkpoint, through `checkpoint_replace`, never in `.experiment/`. The dashboard is `/experiment dashboard`.

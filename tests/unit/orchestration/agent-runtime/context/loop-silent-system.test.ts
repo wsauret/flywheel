@@ -13,7 +13,6 @@ import type { RuntimeTool } from "../../../../../src/orchestration/agent-runtime
 import { makeCaptureClient, makeFakeLLMClient, throwLoopError, waitUntil } from "./_loop-fixtures.js";
 import type { AgentLoopTerminal } from "../../../../../src/orchestration/agent-runtime/agent-loop-types.js";
 import { RequestToolMap } from "../../../../helpers/request-tool-surface.js";
-import { consumeAgentLoopInput } from "../../../../../src/orchestration/agent-runtime/loop/agent-loop-input-consumer.js";
 import { stableSystemPrompt } from "../../../../../src/orchestration/agent-runtime/llm/system-prompt-tiers.js";
 import { createProcessTool } from "../../../../../src/orchestration/agent-runtime/tools/sessions/process.js";
 
@@ -40,28 +39,6 @@ found config
     { origin: "silent-system" },
   );
 }
-
-describe("experiment compaction continuation", () => {
-  test("records continuation before a parked compact resumes the loop", async () => {
-    const order: string[] = [];
-
-    const result = await consumeAgentLoopInput(
-      { kind: "compact" },
-      {
-        consumeMessage: () => "continue",
-        consumeResume: async () => "continue",
-        scheduleCompaction: () => { order.push("schedule"); },
-        canCompact: () => true,
-        refuseCompaction: () => {},
-        onCompactionContinuation: async () => { order.push("resume"); },
-      },
-      { compactAfter: "park" },
-    );
-
-    expect(result).toBe("continue");
-    expect(order).toEqual(["schedule", "resume"]);
-  });
-});
 
 describe("agent loop silent-system subagent batches", () => {
   test("treats the completed subagent batch as the next model turn", async () => {

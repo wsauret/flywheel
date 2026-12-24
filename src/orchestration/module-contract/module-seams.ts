@@ -256,7 +256,10 @@ export interface ModuleChatObserver {
    *  delivered. The chat subscribes to these only while an observer has this hook. */
   onToolInput?(toolUse: ToolCallEventData["tool_use"]): void
   onTurnComplete?(reason: "turn_end"): Promise<void>
-  onCompactionContinuation?(): Promise<void>
+  /** Bounded text for the message that opens the chat's fresh context after a
+   *  reset (ARCH-CONTEXT-027). It only reads: the chat also calls it to
+   *  measure a fresh context that it does not open. */
+  resetContribution?(): Promise<string | undefined>
   dispose?(): void | Promise<void>
 }
 

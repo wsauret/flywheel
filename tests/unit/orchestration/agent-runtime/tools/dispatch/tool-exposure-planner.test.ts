@@ -595,7 +595,7 @@ describe("every registered tool schema", () => {
     const requiredInputs = {
       definition_overrides: "action",
       init_experiment: "name, metric_name, measure_command, work_dir",
-      log_experiment: "commit, metric, status, description",
+      log_experiment: "commit, metric, status, theme, description",
     };
     const emptyCall = (name: string) => prepareToolCall({ id: name, name, input: {} }, tools, admitEveryTool).validationResult;
     for (const [name, inputs] of Object.entries(requiredInputs)) {
