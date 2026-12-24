@@ -1,7 +1,7 @@
 import { describe, expect, it } from "bun:test"
 import { Schema } from "effect"
 import { ToolStreamingTextSchema, type ProvisionalDiff, type ToolPresentation } from "../../../../../../src/infra/substrate/events/output-blocks.js"
-import { conflictMarkersNotice, disclosedCommand, notAppliedNotice, fileDiffFiles, rowHeadline, rowPresentation, rowWritePolicy, selectFileChangeBody, showsShellMutationOutput } from "../../../../../../src/protocol/client/chat/transcript/file-change-body.js"
+import { conflictMarkersNotice, disclosedCommand, notAppliedNotice, fileDiffFiles, rowHeadline, rowPresentation, rowWritePolicy, selectFileChangeBody, shellMutationFiles, showsShellMutationOutput, unlistedFilesText } from "../../../../../../src/protocol/client/chat/transcript/file-change-body.js"
 import { buildMutationEvidence, buildMutationFileEvidence, type MutationEvidence, type MutationFileEvidence } from "../../../../../../src/infra/substrate/file-mutations/mutation-evidence.js"
 import type { FrontendToolEntry } from "../../../../../../src/protocol/runtime/app-service-types.js"
 import { createRuntimeEvent } from "../../../../../../src/infra/substrate/runtime-facts/runtime-event-factory.js"
@@ -85,6 +85,21 @@ describe("file change body protocol", () => {
     expect(summary).toMatchObject({ applied: 2, retainedFiles: 1, omissions: 2, added: 2, conflictMarkers: 1, notApplied: 1 })
     expect(conflictMarkersNotice(summary)).toBe("Flywheel added conflict markers where the project changed the same lines as the command: long.ts")
     expect(notAppliedNotice(summary)).toBe("Not applied, because the project also changed these files: blocked (changed)")
+  })
+
+  it("states the files a change does not list as part of all its files, also when a removed directory already counts them", async () => {
+    const removed = await buildMutationFileEvidence({
+      path: "tree/0", mutationId: "m", before: { kind: "text", text: "held\n" }, after: { kind: "absent" },
+    }, async () => {})
+    const listed = await buildMutationEvidence([{ kind: "applied", file: removed! }], async () => {})
+    expect(unlistedFilesText(listed)).toBeUndefined()
+    const summary = await buildMutationEvidence([
+      { kind: "removed_directory", path: "tree", displayPath: "tree", files: 1005, bytes: 5025 },
+      ...Array.from({ length: 1005 }, (_, index) => ({ kind: "applied" as const, file: { ...removed!, path: `tree/${index}` } })),
+      { kind: "omitted", path: "zoo.bin", displayPath: "zoo.bin", reason: "call_over_budget" },
+    ], async () => {})
+    expect(shellMutationFiles({ mutationEvidence: summary })).toBe("tree/ (1005 files), zoo.bin")
+    expect(unlistedFilesText(summary)).toBe("6 of 1006 changed files not listed (limit 1000 per call)")
   })
 
   it("keeps canonical file keys, display headings, missing windows and sensitive omissions distinct", () => {

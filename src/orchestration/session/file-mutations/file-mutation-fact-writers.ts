@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto"
 import { contentEvidence, previewText, type ContentEvidence } from "../../../infra/substrate/runtime-facts/content-evidence.js"
 import type { InFlightWrite, StoredFact, InFlightPayload } from "../../../infra/substrate/store/event-store-types.js"
 import { MUTATION_DIFF_BOUND } from "../../../infra/substrate/file-mutations/mutation-diff.js"
-import { buildMutationFileEvidence, type MutationFileEvidence } from "../../../infra/substrate/file-mutations/mutation-evidence.js"
+import { buildMutationFileEvidence, createMutationDiffBudget, undiffedFileEvidence, type MutationDiffBudget, type MutationFileEvidence, type UndiffedPatch } from "../../../infra/substrate/file-mutations/mutation-evidence.js"
 import type { StageSessionContentNodes } from "../../../infra/substrate/session-content.js"
 import { redactSecretsPrefix } from "../../../infra/redact-secrets.js"
 import { parseFileMutationFact, type FileMutationFact, type FileMutationOrigin } from "./file-mutation-facts.js"
@@ -50,6 +50,8 @@ export interface PreparedFileMutation {
 export interface FileMutationContext {
   sessionEventWriter?: FileMutationFactWriter
   origin: FileMutationOrigin
+  /** The diffs that the tool call can still keep. An operation without one is its whole call. */
+  diffBudget?: MutationDiffBudget | undefined
 }
 
 type FileChange = Omit<FileChangeObservationInput, "mutationId" | "toolUseId" | "modelRequestId" | "parentToolUseId">
@@ -77,11 +79,12 @@ export async function prepareFileMutationOperation(
   }, context.origin))
   const writer = context.sessionEventWriter
   const stage = writer?.stageSessionContentNodes.bind(writer)
+  const budget = context.diffBudget ?? createMutationDiffBudget()
   const evidence: (MutationFileEvidence | undefined)[] = []
   for (const [index, fact] of facts.entries()) {
     // SAFETY: facts maps plans without filtering.
     const plan = plans[index]!
-    evidence.push(stage ? await prepareEvidence(fact, plan, stage) : undefined)
+    evidence.push(stage ? await prepareEvidence(fact, plan, stage, budget) : undefined)
   }
   const cell = {
     operationId,
@@ -100,17 +103,16 @@ export async function prepareFileMutationOperation(
   return facts.map((fact, index) => ({ mutationId: fact.payload.mutationId, operationId, fact, state, ...(evidence[index] ? { evidence: evidence[index] } : {}) }))
 }
 
-async function prepareEvidence(fact: FileMutationPreparedFact, plan: FileMutationPlan, stage: StageSessionContentNodes): Promise<MutationFileEvidence> {
+async function prepareEvidence(fact: FileMutationPreparedFact, plan: FileMutationPlan, stage: StageSessionContentNodes, budget: MutationDiffBudget): Promise<MutationFileEvidence> {
   const payload = fact.payload
-  const unavailable: MutationFileEvidence = {
-    version: 1, mutationId: payload.mutationId, path: payload.path, displayPath: payload.displayPath,
-    change: payload.changeKind === "created" ? "added" : payload.changeKind === "deleted" ? "removed" : "modified",
+  const undiffed = (patch: UndiffedPatch): MutationFileEvidence => undiffedFileEvidence({
+    mutationId: payload.mutationId, path: payload.path, displayPath: payload.displayPath,
     before: payload.before && { bytes: payload.before.bytes, sha256: payload.before.sha256 },
     after: payload.after && { bytes: payload.after.bytes, sha256: payload.after.sha256 },
-    retainedLines: 0, renderedLines: 0, omittedLines: 0, addedLines: 0, removedLines: 0,
-    patch: { kind: "unavailable" }, conflictMarkers: false,
-  }
-  if (exceedsDiffBound(plan)) return { ...unavailable, patch: { kind: "omitted", reason: "target_over_bound" } }
+    patch, conflictMarkers: plan.conflictMarkers ?? false,
+  })
+  if (exceedsDiffBound(plan)) return undiffed({ kind: "omitted", reason: "target_over_bound" })
+  if (budget.diffs === 0) return undiffed({ kind: "omitted", reason: "call_over_budget" })
   let before: string | null
   let after: string | null
   try {
@@ -118,14 +120,14 @@ async function prepareEvidence(fact: FileMutationPreparedFact, plan: FileMutatio
     after = plan.change.afterContent === null ? null : mutationText(plan.change.afterContent)
   } catch {
     // Binary Bash publications have exact identities but cannot supply a UTF-8 inverse.
-    return unavailable
+    return undiffed({ kind: "unavailable" })
   }
   return await buildMutationFileEvidence({
     mutationId: payload.mutationId, path: payload.path, displayPath: payload.displayPath,
     conflictMarkers: plan.conflictMarkers ?? false, bounded: plan.boundedDiff ?? false,
     before: before === null ? { kind: "absent" } : { kind: "text", text: before },
     after: after === null ? { kind: "absent" } : { kind: "text", text: after },
-  }, stage) ?? unavailable
+  }, stage, budget) ?? undiffed({ kind: "unavailable" })
 }
 
 /** Atomically records captured endpoint access and retires the cell after verified publication.

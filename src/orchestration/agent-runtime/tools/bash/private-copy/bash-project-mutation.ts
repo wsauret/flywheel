@@ -22,7 +22,8 @@ import type { ContainedFileMetadata } from "../../../../../infra/platform/files/
 import { DebugLog } from "../../../../../infra/diagnostics/debug-log.js";
 import { errorMessage } from "../../../../../infra/diagnostics/error-message.js";
 import { Log } from "../../../../../infra/diagnostics/log.js";
-import { buildMutationBytesEvidence, type MutationEvidenceEntry } from "../../../../../infra/substrate/file-mutations/mutation-evidence.js";
+import { buildMutationBytesEvidence, createMutationDiffBudget, undiffedFileEvidence, type MutationDiffBudget, type MutationEvidenceEntry } from "../../../../../infra/substrate/file-mutations/mutation-evidence.js";
+import { MUTATION_EVIDENCE_BUDGET } from "../../../../../infra/substrate/file-mutations/mutation-evidence-schema.js";
 import { formatConflictMarkers, formatFileSamples, formatNotAppliedFiles, summarizeFileSamples, summarizeNotAppliedFiles, type NotAppliedFile } from "../../../../../infra/substrate/file-mutations/not-applied-files.js";
 import { ownedCommandRunner, type OwnedCommandRunner } from "../../../../../infra/owned-command.js";
 import type { FileEditAuthority, FileEditPublication, FileEditPublicationOutcome, PlannedFileEdit } from "../../file-edits/file-edit-operation.js";
@@ -227,7 +228,7 @@ async function landRecordedCopy(input: Parameters<typeof handedOverPrivateCopy>[
     if (read.kind === "recorded") return await landPrivateCopy(context, read.copy, settlement, ownedCommandRunner({ spawnOwned: input.spawnOwned }), jobs, input.pool);
     const reason = read.kind === "missing" ? "is missing" : read.reason;
     recordMutation(context, { ...emptyFilesSummary("record_unavailable"), startedAt }, { fate: "retained" });
-    return await mergeSessionEvidence(context, jobs, home, undefined, unlandableCopy(context, home, { kind: read.kind, reason }));
+    return await mergeSessionEvidence(context, jobs, home, undefined, unlandableCopy(context, home, { kind: read.kind, reason }), createMutationDiffBudget());
   } finally {
     await jobs.close();
   }
@@ -255,8 +256,10 @@ async function landPrivateCopy(context: MutationLandingContext, copy: LandableCo
   let landed = false;
   const startedAt = performance.now();
   let summary = emptyFilesSummary("error");
+  // Publication spends the call's diffs first, and the session folder gets what is left.
+  const diffBudget = createMutationDiffBudget();
   const settle = (landing: ProjectMutationLanding, entries: readonly MutationEvidenceEntry[] = []) =>
-    mergeSessionEvidence(context, jobs, copy.home, copy.realRoot, withNote(copy, settlement, landing), entries, copy.observedSession);
+    mergeSessionEvidence(context, jobs, copy.home, copy.realRoot, withNote(copy, settlement, landing), diffBudget, entries, copy.observedSession);
   try {
     if (settlement.interrupted) {
       summary = emptyFilesSummary("interrupted");
@@ -286,7 +289,7 @@ async function landPrivateCopy(context: MutationLandingContext, copy: LandableCo
       summary = emptyFilesSummary(`repository_${rejection}`);
       return await settle(unlandableCopy(context, copy.home, { kind: rejection }));
     }
-    const files = await publishCopyChanges({ ...context, signal: settlement.signal }, copy, runGit, scan);
+    const files = await publishCopyChanges({ ...context, signal: settlement.signal, diffBudget }, copy, runGit, scan);
     summary = files.summary;
     const landing = await settle(files.landing, files.entries);
     landed = true;
@@ -308,21 +311,23 @@ async function landPrivateCopy(context: MutationLandingContext, copy: LandableCo
 }
 
 function sessionChangeLine(change: ObservedSessionChange): string {
-  const verb = change.kind === "over_bound"
+  const verb = change.kind === "fingerprinted"
     ? { added: "Created", modified: "Updated", removed: "Deleted" }[change.change]
-    : change.after === undefined ? "Deleted" : change.before === undefined ? "Created" : "Updated";
+    : change.after == null ? "Deleted" : change.before == null ? "Created" : "Updated";
   return `${verb} ${change.path}`;
 }
 
-/** Session-folder writes land in place, even when project publication is refused. */
-async function mergeSessionEvidence(context: Pick<MutationLandingContext, "sessionEventWriter">, jobs: PrivateCopyJobs, home: string, projectRoot: string | undefined, landing: ProjectMutationLanding, projectEntries: readonly MutationEvidenceEntry[] = [], snapshot?: SessionFolderSnapshot): Promise<ProjectMutationLanding> {
+/** Session-folder writes land in place, even when project publication is refused. Their evidence takes what the
+ *  published project files, the applied `projectEntries`, left of the call's evidence budget. */
+async function mergeSessionEvidence(context: Pick<MutationLandingContext, "sessionEventWriter">, jobs: PrivateCopyJobs, home: string, projectRoot: string | undefined, landing: ProjectMutationLanding, diffBudget: MutationDiffBudget, projectEntries: readonly MutationEvidenceEntry[] = [], snapshot?: SessionFolderSnapshot): Promise<ProjectMutationLanding> {
   const writer = context.sessionEventWriter;
   const stage = writer?.stageSessionContentNodes.bind(writer);
   const entries = [...projectEntries];
   const lines: string[] = [];
   let observed;
   try {
-    observed = await jobs.run({ kind: "session", home, projectRoot, ...(snapshot ? { snapshot } : {}) });
+    const limits = { diffs: diffBudget.diffs, files: Math.max(0, MUTATION_EVIDENCE_BUDGET.files - projectEntries.filter(entry => entry.kind === "applied").length) };
+    observed = await jobs.run({ kind: "session", home, projectRoot, limits, ...(snapshot ? { snapshot } : {}) });
   } catch (error) {
     lines.push(`Session-folder changes could not be verified: ${errorMessage(error)}`);
   }
@@ -333,11 +338,13 @@ async function mergeSessionEvidence(context: Pick<MutationLandingContext, "sessi
     if (stage) {
       entries.push(...observed.removedDirectories.map(directory => ({ kind: "removed_directory" as const, ...directory, displayPath: directory.path })));
       for (const change of observed.changes) {
-        if (change.kind === "over_bound") {
-          entries.push({ kind: "omitted", path: change.path, displayPath: change.path, reason: "target_over_bound" });
+        if (change.kind === "fingerprinted") {
+          entries.push({ kind: "omitted", path: change.path, displayPath: change.path, change: change.change, reason: change.reason });
           continue;
         }
-        const file = await buildMutationBytesEvidence({ ...change, mutationId: randomUUID() }, stage);
+        const file = change.kind === "identified"
+          ? undiffedFileEvidence({ ...change, mutationId: randomUUID() })
+          : await buildMutationBytesEvidence({ ...change, mutationId: randomUUID() }, stage, diffBudget);
         if (file) entries.push({ kind: "applied", file });
       }
     }
@@ -367,8 +374,11 @@ function emptyFilesSummary(status: string): FilesSummary {
   return { files: 0, rebased: 0, conflictMarkers: 0, notApplied: 0, unsupported: 0, status };
 }
 
+/** Every publication round of one landing spends the same diff budget. */
+type PublicationContext = MutationLandingContext & Pick<ToolContext, "signal"> & { readonly diffBudget: MutationDiffBudget };
+
 /** Lands what the command changed in its copy, as `scan` found it (see `detectCopyChanges`). */
-async function publishCopyChanges(context: MutationLandingContext & Pick<ToolContext, "signal">, copy: LandableCopy, runGit: OwnedCommandRunner, scan: { readonly scanned: ScannedChanges } | { readonly failure: unknown }): Promise<{ readonly landing: ProjectMutationLanding; readonly summary: FilesSummary; readonly entries: readonly MutationEvidenceEntry[] }> {
+async function publishCopyChanges(context: PublicationContext, copy: LandableCopy, runGit: OwnedCommandRunner, scan: { readonly scanned: ScannedChanges } | { readonly failure: unknown }): Promise<{ readonly landing: ProjectMutationLanding; readonly summary: FilesSummary; readonly entries: readonly MutationEvidenceEntry[] }> {
   if (!("scanned" in scan)) {
     return {
       landing: { report: `No project file changes were applied: could not read the private copy: ${errorMessage(scan.failure)}` },
@@ -502,7 +512,7 @@ function removedDirectoryLines(directories: readonly RemovedDirectory[]): string
 }
 
 /** Publishes one round of changes, each expected to find the real file in the state it names. */
-async function publishChanges(context: MutationLandingContext & Pick<ToolContext, "signal">, copy: Pick<LandableCopy, "realRoot">, changes: readonly CopyChange[], merges: ReadonlyMap<string, boolean>): Promise<FileEditPublicationOutcome<PlannedFileEdit>> {
+async function publishChanges(context: PublicationContext, copy: Pick<LandableCopy, "realRoot">, changes: readonly CopyChange[], merges: ReadonlyMap<string, boolean>): Promise<FileEditPublicationOutcome<PlannedFileEdit>> {
   const byPath = new Map(changes.map(change => [change.path, change]));
   return publishToolFileEditOutcome({ ...context, executionCwd: copy.realRoot }, {
     paths: changes.map(change => change.path),

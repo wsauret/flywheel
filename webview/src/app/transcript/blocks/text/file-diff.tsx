@@ -1,6 +1,6 @@
 import { createEffect, createMemo, createRenderEffect, createSignal, For, Index, on, onCleanup, onMount, Show, untrack, type JSX } from "solid-js"
 
-import { fileDiffFiles, missingDiffText, omittedDiffText, OMISSION_REASON_TEXT, removedDirectoryGroups, type FileChangeBody, type FileDiffFile, type FileWritePolicy } from "../../../../../../src/protocol/client/chat/transcript/file-change-body.js"
+import { fileDiffFiles, missingDiffText, omittedDiffText, OMISSION_REASON_TEXT, removedDirectoryGroups, unlistedFilesText, type FileChangeBody, type FileDiffFile, type FileWritePolicy } from "../../../../../../src/protocol/client/chat/transcript/file-change-body.js"
 import { renderCode } from "./markdown.js"
 import { patchMarkdownChildren } from "./markdown-dom.js"
 import { observeVisibility, previewClick } from "./tool-output.js"
@@ -147,6 +147,7 @@ function EvidenceDiff(props: FileDiffProps & { body: Extract<FileChangeBody, { m
       <Show when={files()?.status === "ready" && files()?.nextOffset !== null}>
         <DiffContinuation onContinue={() => { void handle()?.loadFiles() }} />
       </Show>
+      <Show when={pending() === undefined && unlistedFilesText(props.body.mutationEvidence)}>{text => <div class="mutation-omitted">{text()}</div>}</Show>
     </div>
   )
 }
@@ -278,7 +279,7 @@ function DiffFile(props: FileDiffProps & {
       </Show>
       <Show when={unavailable()}><div class="omitted">{missingDiffText(file())}</div></Show>
       <Show when={file().evidenceStatus === "error"}><div class="omitted">Could not load change evidence. <button onClick={() => props.onContinue?.()}>Retry</button></div></Show>
-      <Show when={file().evidenceStatus === "omitted" && file().omissionReason}>{reason => <div class="mutation-omitted">{file().path} not shown ({omittedDiffText(file(), reason())})</div>}</Show>
+      <Show when={file().evidenceStatus === "omitted" && file().omissionReason}>{reason => <div class="mutation-omitted">not shown ({omittedDiffText(file(), reason())})</div>}</Show>
       <Show when={file().expanded && props.patch?.status === "ready" && !props.patch.complete}>
         <DiffContinuation onContinue={() => props.onContinue?.()} />
       </Show>

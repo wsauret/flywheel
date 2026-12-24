@@ -125,6 +125,24 @@ test("a removed directory is one collapsed row that discloses the files it held"
   }
 })
 
+test("a call over its evidence budget shows its kept diffs, the listed names, and how many more files changed", async () => {
+  const stored = await retained([
+    { path: "src/kept.ts", patch: "@@ -1 +1 @@\n-const old = 1\n+const kept = 2\n" },
+    { path: "src/named.ts", omission: "call_over_budget", bytes: 2_048 },
+  ], { unlisted: 60_352 })
+  const row = fixture.mountToolRow(shellMutation, stored.reader)
+  try {
+    row.settle({ ...shellMutation, status: "completed", mutationEvidence: stored.evidence })
+    assert.doesNotMatch(row.text(), /not listed/)
+    row.open()
+    assert.match(row.text(), /^▾Editkept\.ts, named\.ts, and 60352 more files/)
+    // The header names the file and its note only gives the reason, with no other line between them.
+    assert.match(row.text(), /const kept = 2.*src\/named\.tsnot shown \(over the call's diff limit, 2 KB written\)60352 of 60354 changed files not listed \(limit 1000 per call\)$/s)
+  } finally {
+    row.dispose(); stored.reader.dispose()
+  }
+})
+
 test("a command that declares mutations is a running edit without its command while it runs, then names its files when they land, without its output", async () => {
   const stored = await retained(mutation)
   const row = fixture.mountToolRow(shellMutation, stored.reader)

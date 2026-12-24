@@ -96,9 +96,9 @@ globalThis.addEventListener("message", (event: MessageEvent<PrivateCopyRequest>)
     }
     // Changed bytes move to the owner instead of being copied; this Worker keeps no reference to them.
     if (job.kind === "session") {
-      const observed = scanSessionChanges(job.home, job.projectRoot, job.snapshot);
+      const observed = scanSessionChanges(job.home, job.projectRoot, job.snapshot, job.limits);
       const transfer = observed.kind === "observed"
-        ? [...new Set(observed.changes.flatMap(change => change.kind === "over_bound" ? [] : [change.before, change.after].flatMap(bytes => bytes?.buffer instanceof ArrayBuffer ? [bytes.buffer] : [])))]
+        ? [...new Set(observed.changes.flatMap(change => change.kind !== "text" ? [] : [change.before, change.after].flatMap(bytes => bytes?.buffer instanceof ArrayBuffer ? [bytes.buffer] : [])))]
         : [];
       answer({ kind: "done", value: observed }, transfer);
       return;

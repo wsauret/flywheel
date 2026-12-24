@@ -188,6 +188,8 @@ export function createRecordingFileMutationStore() {
     changes,
     prepared,
     writer,
+    /** How many distinct content rows were staged. */
+    stagedNodes: () => contentNodes.size,
     readContentNode: async (sha256: string) => contentNodes.get(sha256) ?? null,
     reader: asAsyncEventReadSurface({
       ...inMemoryEventReader([]),

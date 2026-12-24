@@ -90,15 +90,53 @@ it("records a change to a session file over the bound as omitted for size, and s
     fs.appendFileSync(path.join(scratchDir, "notes.md"), "after\n");
   }, {}, { scratchDir });
   const evidence = mutationOf(result.details);
-  expect(evidence).toMatchObject({ applied: 1, modified: 1, omissions: 1, unknownChanges: 1 });
+  expect(evidence).toMatchObject({ applied: 1, modified: 1, removed: 1, omissions: 1, unknownChanges: 1 });
   const page = await readMutationEvidenceFiles(evidence, 0, 100, store.readContentNode);
   if (page.kind !== "available") throw new Error("missing session-folder evidence");
   expect(page.files.filter(entry => entry.kind === "omitted")).toEqual([
-    { kind: "omitted", path: path.join(prefix, "large.bin"), displayPath: path.join(prefix, "large.bin"), reason: "target_over_bound" },
+    { kind: "omitted", path: path.join(prefix, "large.bin"), displayPath: path.join(prefix, "large.bin"), change: "removed", reason: "target_over_bound" },
   ]);
   const notes = page.files.flatMap(entry => entry.kind === "applied" ? [entry.file] : [])[0]!;
   expect(notes).toMatchObject({ displayPath: path.join(prefix, "notes.md"), change: "modified", patch: { kind: "retained" } });
   expect(result.content).toContain(`Deleted ${path.join(prefix, "large.bin")}`);
+});
+
+it("lands every file of a command past its evidence budget, and gives project files the diffs first", async () => {
+  const prefix = ".flywheel/sessions/session-1/scratch";
+  const run = async (projectFiles: number, sessionFiles: number) => {
+    const root = project([[`${prefix}/note.md`, "note\n"]]);
+    const { result, store } = await runMutation(root, cwd => {
+      for (let index = 0; index < sessionFiles; index++) fs.writeFileSync(path.join(cwd, prefix, `s${String(index).padStart(4, "0")}.txt`), `session ${index}\n`);
+      for (let index = 0; index < projectFiles; index++) fs.writeFileSync(path.join(cwd, `p${String(index).padStart(4, "0")}.txt`), `project ${index}\n`);
+    });
+    const evidence = mutationOf(result.details);
+    const files = [];
+    for (let offset: number | null = 0; offset !== null;) {
+      const page = await readMutationEvidenceFiles(evidence, offset, 128, store.readContentNode);
+      if (page.kind !== "available") throw new Error("evidence unavailable");
+      files.push(...page.files);
+      offset = page.nextOffset;
+    }
+    const kept = files.flatMap(entry => entry.kind === "applied" && entry.file.patch.kind === "retained" ? [path.basename(entry.file.path)] : []);
+    return { root, store, evidence, files, kept };
+  };
+
+  // More project files than one publication window holds, so every window must spend the same diffs.
+  const both = await run(260, 745);
+  expect(Array.from({ length: 260 }, (_, index) => fs.readFileSync(path.join(both.root, `p${String(index).padStart(4, "0")}.txt`), "utf8"))).toEqual(Array.from({ length: 260 }, (_, index) => `project ${index}\n`));
+  expect(both.store.changes).toHaveLength(260);
+  expect(both.kept).toEqual(Array.from({ length: 100 }, (_, index) => `p${String(index).padStart(4, "0")}.txt`));
+  expect(both.evidence).toMatchObject({ applied: 1000, unknownChanges: 5, unlistedFiles: 5, retainedFiles: 100, added: 1005 });
+  expect(both.files).toHaveLength(1000);
+  expect(both.files[100]).toMatchObject({ kind: "applied", file: { change: "added", after: { bytes: 12 }, patch: { kind: "omitted", reason: "call_over_budget" } } });
+  expect(both.files.at(-1)).toMatchObject({ kind: "applied", file: { displayPath: path.join(prefix, "s0739.txt"), after: { bytes: 12 }, patch: { kind: "omitted", reason: "call_over_budget" } } });
+
+  // Files past the list add no staged content.
+  const few = await run(0, 1005);
+  const many = await run(0, 1300);
+  expect(few.kept).toHaveLength(100);
+  expect([few.evidence.unlistedFiles, many.evidence.unlistedFiles]).toEqual([5, 300]);
+  expect(many.store.stagedNodes()).toBe(few.store.stagedNodes());
 });
 
 it("records each topmost removed directory once before its files and removes the emptied project directory", async () => {

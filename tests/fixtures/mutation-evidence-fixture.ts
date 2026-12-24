@@ -1,6 +1,7 @@
-import { buildMutationEvidence, type MutationEvidenceEntry, type MutationFileEvidence } from "../../src/infra/substrate/file-mutations/mutation-evidence.js"
+import { buildMutationEvidence, undiffedFileEvidence, type MutationEvidenceEntry, type MutationFileEvidence } from "../../src/infra/substrate/file-mutations/mutation-evidence.js"
 import { buildSessionContent, readSessionContentRange, type SessionContentNode, type StageSessionContentNodes } from "../../src/infra/substrate/session-content.js"
 import { createMutationEvidenceReader, type MutationEvidenceHandle } from "../../src/protocol/client/chat/transcript/mutation-evidence.js"
+import type { OmissionReason } from "../../src/protocol/client/chat/transcript/file-change-body.js"
 import type { RuntimeConnection } from "../../src/protocol/client/runtime/connection.js"
 import type { RuntimeQuery } from "../../src/protocol/runtime/app-service-types.js"
 import { unifiedDiffPreview, type MutationDiff } from "../../src/infra/substrate/file-mutations/mutation-diff.js"
@@ -22,27 +23,33 @@ export async function mutationEvidenceFixture(inputs: readonly {
   patch?: string
   lines?: number
   change?: MutationFileEvidence["change"]
-  omission?: "sensitive"
+  omission?: OmissionReason
   /** The size of the content after the change, which the evidence of a binary file states. */
   bytes?: number
-}[] | MutationDiff, options: { windowBytes?: number; pageFiles?: number; notApplied?: readonly { path: string; reason: string }[]; removedDirectories?: readonly { path: string; files: number; bytes: number }[] } = {}) {
+}[] | MutationDiff, options: { windowBytes?: number; pageFiles?: number; notApplied?: readonly { path: string; reason: string }[]; removedDirectories?: readonly { path: string; files: number; bytes: number }[]; /** Changed files that the call counted past its list. */ unlisted?: number } = {}) {
   const nodes = new Map<string, SessionContentNode>()
   const stage: StageSessionContentNodes = async rows => { for (const row of rows) nodes.set(row.sha256, row.node) }
   const entries: MutationEvidenceEntry[] = (options.removedDirectories ?? []).map(directory => ({ kind: "removed_directory", ...directory, displayPath: directory.path }))
   if ("version" in inputs) entries.push(...await buildMutationDiffEntries(inputs, "display-fixture", stage))
   for (const input of "version" in inputs ? [] : inputs) {
-    entries.push({ kind: "applied", file: {
-      version: 1, mutationId: `mutation:${input.path}`, path: input.path, displayPath: input.path,
-      change: input.change ?? "modified", before: null, after: input.bytes === undefined ? null : { bytes: input.bytes, sha256: "d".repeat(64) },
-      retainedLines: input.lines ?? 2, renderedLines: input.lines ?? 2, omittedLines: 0,
-      addedLines: 1, removedLines: input.change === "added" ? 0 : 1, conflictMarkers: false,
-      patch: input.omission !== undefined ? { kind: "omitted", reason: input.omission }
-        : input.patch === undefined ? { kind: "unavailable" }
-        : { kind: "retained", reference: await buildSessionContent(input.patch, stage) },
+    const undiffed = {
+      ...undiffedFileEvidence({
+        mutationId: `mutation:${input.path}`, path: input.path,
+        before: null, after: input.bytes === undefined ? null : { bytes: input.bytes, sha256: "d".repeat(64) },
+        patch: input.omission === undefined ? { kind: "unavailable" } : { kind: "omitted", reason: input.omission },
+      }),
+      change: input.change ?? "modified",
+    }
+    entries.push({ kind: "applied", file: input.omission !== undefined || input.patch === undefined ? undiffed : {
+      ...undiffed,
+      retainedLines: input.lines ?? 2, renderedLines: input.lines ?? 2,
+      addedLines: 1, removedLines: input.change === "added" ? 0 : 1,
+      patch: { kind: "retained", reference: await buildSessionContent(input.patch, stage) },
     } })
   }
   entries.push(...(options.notApplied ?? []).map(entry => ({ kind: "not_applied" as const, ...entry })))
-  const evidence = await buildMutationEvidence(entries, stage)
+  const listed = await buildMutationEvidence(entries, stage)
+  const evidence = options.unlisted === undefined ? listed : { ...listed, applied: listed.applied + options.unlisted, omissions: listed.omissions + options.unlisted, unlistedFiles: options.unlisted }
   const calls: RuntimeQuery[] = []
   const pending = new Set<Promise<unknown>>()
   let patchGate: Promise<void> | undefined

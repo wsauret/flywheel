@@ -1,6 +1,6 @@
 import { dirname } from "node:path"
 import { Schema } from "effect"
-import { buildMutationDiff, mutationDiffLineCounts, type MutationDiffTarget } from "./mutation-diff.js"
+import { buildMutationDiff, mutationDiffLineCounts, MUTATION_DIFF_BOUND, type MutationDiffTarget } from "./mutation-diff.js"
 import {
   buildSessionContent, buildSessionContentManifest, readSessionContentRecords, copySessionContentTree,
   assertSessionContentReferenceSync, assertSessionContentManifestSync,
@@ -9,13 +9,25 @@ import {
 } from "../session-content.js"
 import {
   MutationFileEvidenceSchema, MutationDisplayFileEvidenceSchema, MutationEvidenceEntrySchema,
-  MutationEvidenceSchema, MutationEvidenceSampleSchema, MUTATION_EVIDENCE_SUMMARY_BYTES,
+  MutationEvidenceSchema, MutationEvidenceSampleSchema, MUTATION_EVIDENCE_BUDGET, MUTATION_EVIDENCE_SUMMARY_BYTES,
 } from "./mutation-evidence-schema.js"
 
 export type MutationFileEvidence = typeof MutationFileEvidenceSchema.Type
 export type MutationDisplayFileEvidence = typeof MutationDisplayFileEvidenceSchema.Type
 export type MutationEvidenceEntry = typeof MutationEvidenceEntrySchema.Type
 export type MutationEvidence = typeof MutationEvidenceSchema.Type
+
+/** The diffs that one tool call can still keep. Every publication of the call spends the same budget. */
+export interface MutationDiffBudget {
+  diffs: number
+  bytes: number
+}
+
+/** The whole diff budget of one tool call. */
+export function createMutationDiffBudget(): MutationDiffBudget {
+  return { diffs: MUTATION_EVIDENCE_BUDGET.diffs, bytes: MUTATION_EVIDENCE_BUDGET.diffBytes }
+}
+
 const decodeFile = Schema.decodeUnknownSync(MutationFileEvidenceSchema, { onExcessProperty: "error" })
 const decodeEntry = Schema.decodeUnknownSync(MutationEvidenceEntrySchema, { onExcessProperty: "error" })
 const decodeSummary = Schema.decodeUnknownSync(MutationEvidenceSchema, { onExcessProperty: "error" })
@@ -44,8 +56,10 @@ export function assertMutationEvidence(value: unknown, read: ReadSessionContentN
     } else if (entry.kind === "omitted") unknownChanges += 1
     else notApplied += 1
   })
-  if (applied !== evidence.applied || retainedFiles !== evidence.retainedFiles || notApplied !== evidence.notApplied) throw new Error("Mutation evidence count mismatch")
-  if (unknownChanges !== (evidence.unknownChanges ?? 0)) throw new Error("Unknown change count mismatch")
+  if (retainedFiles !== evidence.retainedFiles || notApplied !== evidence.notApplied) throw new Error("Mutation evidence count mismatch")
+  const unlistedApplied = evidence.applied - applied
+  const unlistedUnknown = (evidence.unknownChanges ?? 0) - unknownChanges
+  if (unlistedApplied < 0 || unlistedUnknown < 0 || unlistedApplied + unlistedUnknown !== (evidence.unlistedFiles ?? 0)) throw new Error("Changed file count mismatch")
   if (removedDirectories !== (evidence.removedDirectories ?? 0)) throw new Error("Removed directory count mismatch")
 }
 
@@ -71,7 +85,26 @@ function identity(endpoint: MutationDiffTarget["before"]): MutationFileEvidence[
   }
 }
 
-/** Retain the existing patch policy, then stage all patch chunks before returning.
+/** Why a file's evidence holds no patch. */
+export type UndiffedPatch = Exclude<MutationFileEvidence["patch"], { readonly kind: "retained" }>
+
+/** The evidence of a change whose diff is not kept, from the identities of its endpoints. */
+export function undiffedFileEvidence(input: Pick<MutationFileEvidence, "mutationId" | "path" | "before" | "after"> & {
+  readonly patch: UndiffedPatch
+  readonly displayPath?: string; readonly conflictMarkers?: boolean
+}): MutationFileEvidence {
+  return {
+    version: 1, mutationId: input.mutationId, path: input.path, displayPath: input.displayPath ?? input.path,
+    change: input.before === null ? "added" : input.after === null ? "removed" : "modified",
+    before: input.before, after: input.after,
+    retainedLines: 0, renderedLines: 0, omittedLines: 0, addedLines: 0, removedLines: 0,
+    patch: input.patch, conflictMarkers: input.conflictMarkers ?? false,
+  }
+}
+
+/** Retain the existing patch policy within `budget`, then stage all patch chunks before returning.
+ * Each comparison spends one diff of the budget, also when its patch is not kept, so the budget bounds the
+ * comparisons too. With none left, no patch is built or staged.
  * Unchanged endpoints return null. This does not authorize or publish a file change. */
 export async function buildMutationFileEvidence(
   input: MutationDiffTarget & {
@@ -79,44 +112,48 @@ export async function buildMutationFileEvidence(
     readonly action?: string; readonly reach?: string; readonly name?: string
   },
   stage: StageSessionContentNodes,
+  budget: MutationDiffBudget = createMutationDiffBudget(),
 ): Promise<MutationFileEvidence | null> {
   if ((input.before.kind === "text" && !input.before.text.isWellFormed()) || (input.after.kind === "text" && !input.after.text.isWellFormed())) throw new Error("Mutation evidence must be strict UTF-8")
-  const diff = buildMutationDiff([input])
-  const file = diff.files[0]
-  const omission = diff.omissions[0]
-  let patch: MutationFileEvidence["patch"]
-  if (file) patch = { kind: "retained", reference: await buildSessionContent(file.unifiedDiff, stage) }
-  else if (omission) patch = { kind: "omitted", reason: omission.reason }
-  else return null
-  const counts = mutationDiffLineCounts(file?.unifiedDiff ?? "")
-  const omittedLines = file?.omittedLines ?? 0
-  const change = input.before.kind === "absent" ? "added" : input.after.kind === "absent" ? "removed" : "modified"
+  if (input.before.kind === "absent" ? input.after.kind === "absent" : input.after.kind === "text" && input.after.text === input.before.text) return null
+  let reason: Extract<UndiffedPatch, { readonly kind: "omitted" }>["reason"] = "call_over_budget"
+  let diff: { readonly unifiedDiff: string; readonly omittedLines?: number } | undefined
+  if (budget.diffs > 0) {
+    budget.diffs -= 1
+    const { files: [file], omissions: [omission] } = buildMutationDiff([input])
+    const refused = omission ? omission.reason : file && spendDiffBytes(file.unifiedDiff, budget)
+    if (refused) reason = refused
+    else diff = file
+  }
+  const counts = mutationDiffLineCounts(diff?.unifiedDiff ?? "")
+  const omittedLines = diff?.omittedLines ?? 0
   return decodeFile({
-    version: 1, mutationId: input.mutationId, path: input.path, displayPath: input.displayPath ?? input.path,
-    change, before: identity(input.before), after: identity(input.after),
+    ...undiffedFileEvidence({ ...input, before: identity(input.before), after: identity(input.after), patch: { kind: "omitted", reason } }),
+    ...(diff ? { patch: { kind: "retained", reference: await buildSessionContent(diff.unifiedDiff, stage) } } : {}),
     retainedLines: counts.rendered, renderedLines: counts.rendered + omittedLines, omittedLines,
-    addedLines: counts.added, removedLines: counts.removed, patch, conflictMarkers: input.conflictMarkers ?? false,
+    addedLines: counts.added, removedLines: counts.removed,
     ...(input.action === undefined ? {} : { action: input.action }),
     ...(input.reach === undefined ? {} : { reach: input.reach }),
     ...(input.name === undefined ? {} : { name: input.name }),
   })
 }
 
-/** Builds evidence for observed bytes. Binary identities must be computed by
- * the scanning Worker so large binary files never hash on the runtime thread. */
+/** Spends the bytes of `patch` from `budget`, or returns why the evidence does not keep it: it is over the byte
+ * bound of one diff, or it does not fit the bytes that the call has left. A patch that is not kept spends nothing. */
+export function spendDiffBytes(patch: string, budget: MutationDiffBudget): "target_over_bound" | "call_over_budget" | undefined {
+  const bytes = Buffer.byteLength(patch)
+  if (bytes > MUTATION_DIFF_BOUND.bytes) return "target_over_bound"
+  if (bytes > budget.bytes) return "call_over_budget"
+  budget.bytes -= bytes
+  return undefined
+}
+
+/** Builds evidence for observed bytes, which must be UTF-8 text. */
 export async function buildMutationBytesEvidence(
-  input: { readonly mutationId: string; readonly path: string; readonly displayPath?: string; readonly before: Uint8Array | undefined; readonly after: Uint8Array | undefined; readonly conflictMarkers?: boolean; readonly binary?: { readonly before: MutationFileEvidence["before"]; readonly after: MutationFileEvidence["after"] } },
+  input: { readonly mutationId: string; readonly path: string; readonly displayPath?: string; readonly before: Uint8Array | undefined; readonly after: Uint8Array | undefined; readonly conflictMarkers?: boolean },
   stage: StageSessionContentNodes,
+  budget?: MutationDiffBudget,
 ): Promise<MutationFileEvidence | null> {
-  if (input.binary) {
-    return decodeFile({
-      version: 1, mutationId: input.mutationId, path: input.path, displayPath: input.displayPath ?? input.path,
-      change: input.before === undefined ? "added" : input.after === undefined ? "removed" : "modified",
-      before: input.binary.before, after: input.binary.after,
-      retainedLines: 0, renderedLines: 0, omittedLines: 0, addedLines: 0, removedLines: 0,
-      patch: { kind: "unavailable" }, conflictMarkers: input.conflictMarkers ?? false,
-    })
-  }
   const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true })
   const before = input.before === undefined ? undefined : decoder.decode(input.before)
   const after = input.after === undefined ? undefined : decoder.decode(input.after)
@@ -125,16 +162,21 @@ export async function buildMutationBytesEvidence(
     conflictMarkers: input.conflictMarkers ?? false,
     before: before === undefined ? { kind: "absent" } : { kind: "text", text: before },
     after: after === undefined ? { kind: "absent" } : { kind: "text", text: after },
-  }, stage)
+  }, stage, budget)
 }
 
-/** Build one settled-prefix manifest. Applied files alone contribute change and
- * line totals. Not-applied entries carry reasons and no filesystem authority.
+/** Build one settled-prefix manifest. Applied files alone contribute line
+ * totals; an omitted entry that states its change also counts in the change
+ * totals. Not-applied entries carry reasons and no filesystem authority.
+ * The manifest lists the first `MUTATION_EVIDENCE_BUDGET.files` changed files; the
+ * totals also count the files past them, which `unlistedFiles` states. Every
+ * not-applied entry stays listed, because no other record names a refused change.
  * Each removed directory entry precedes the entries it holds; samples name the
  * directory in place of those entries. */
 export async function buildMutationEvidence(entries: Iterable<MutationEvidenceEntry>, stage: StageSessionContentNodes): Promise<MutationEvidence> {
   const totals = { applied: 0, retainedFiles: 0, omissions: 0, notApplied: 0, added: 0, modified: 0, removed: 0, addedLines: 0, removedLines: 0, conflictMarkers: 0 }
   let unknownChanges = 0
+  let unlistedFiles = 0
   const removedDirectories = new Set<string>()
   let filesInRemovedDirectories = 0
   const samples: (typeof MutationEvidenceSampleSchema.Type)[] = []
@@ -149,9 +191,10 @@ export async function buildMutationEvidence(entries: Iterable<MutationEvidenceEn
       }
       const grouped = removedDirectories.size > 0 && inRemovedDirectory(entry.kind === "applied" || entry.kind === "display" ? entry.file.path : entry.path, removedDirectories)
       if (grouped) filesInRemovedDirectories += 1
+      const listed = entry.kind === "not_applied" || totals.applied + unknownChanges < MUTATION_EVIDENCE_BUDGET.files
       if (entry.kind === "applied" || entry.kind === "display") {
         totals.applied += 1
-        if (entry.file.patch.kind === "retained") totals.retainedFiles += 1
+        if (listed && entry.file.patch.kind === "retained") totals.retainedFiles += 1
         totals[entry.file.change] += 1
         totals.addedLines += entry.file.addedLines
         totals.removedLines += entry.file.removedLines
@@ -160,17 +203,20 @@ export async function buildMutationEvidence(entries: Iterable<MutationEvidenceEn
       } else if (entry.kind === "omitted") {
         totals.omissions += 1
         unknownChanges += 1
+        if (entry.change) totals[entry.change] += 1
       } else totals.notApplied += 1
       if (!grouped && samples.length < 3) samples.push(entry.kind === "applied" || entry.kind === "display"
         ? { kind: "applied", path: entry.file.displayPath, ...(entry.file.conflictMarkers ? { conflictMarkers: true } : {}) }
         : { kind: entry.kind, path: entry.kind === "omitted" ? entry.displayPath : entry.path, reason: entry.reason })
-      yield JSON.stringify(entry)
+      if (listed) yield JSON.stringify(entry)
+      else unlistedFiles += 1
     }
   }
   const manifest = await buildSessionContentManifest(records(), stage)
   const summary = {
     version: 2 as const, manifest, ...totals, ...(unknownChanges > 0 ? { unknownChanges } : {}),
-    ...(removedDirectories.size > 0 ? { removedDirectories: removedDirectories.size, filesInRemovedDirectories } : {}), samples,
+    ...(removedDirectories.size > 0 ? { removedDirectories: removedDirectories.size, filesInRemovedDirectories } : {}),
+    ...(unlistedFiles > 0 ? { unlistedFiles } : {}), samples,
   }
   while (Buffer.byteLength(JSON.stringify(summary)) > MUTATION_EVIDENCE_SUMMARY_BYTES && samples.length > 0) samples.pop()
   return decodeSummary(summary)

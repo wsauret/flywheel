@@ -30,7 +30,7 @@ import { cloneEntry, entryKind, mirrorTree, PERMISSION_BITS, readListing, type C
 import { PRIVATE_INDEX, writePrivateCopyRecord, type CopiedProject, type PrivateCopyRecordRead, type RecordedCopy } from "./bash-private-copy-record.js";
 import type { RepositoryState } from "./bash-copy-repository-state.js";
 import { digestStateEntries, type StateDigest } from "./bash-copy-state-digest.js";
-import type { SessionFolderObservation, SessionFolderSnapshot } from "./bash-session-observation.js";
+import type { SessionEvidenceLimits, SessionFolderObservation, SessionFolderSnapshot } from "./bash-session-observation.js";
 
 /** How the copy reaches a shared entry. `link` places a symlink (a junction on
  *  Windows) to the real entry. `bind` places an empty entry of the same kind
@@ -172,7 +172,7 @@ export type PrivateCopyJob =
    *  entries of its record, as a later build that adopted its command scans
    *  it. */
   | { readonly kind: "scan"; readonly copy: Omit<CopiedProject, keyof CopiedEntries>; readonly home: string; readonly topology?: Omit<CopyTopologyRequest, "copyRoot" | "shared"> }
-  | { readonly kind: "session"; readonly home: string; readonly projectRoot: string | undefined; readonly snapshot?: SessionFolderSnapshot }
+  | { readonly kind: "session"; readonly home: string; readonly projectRoot: string | undefined; readonly snapshot?: SessionFolderSnapshot; readonly limits?: SessionEvidenceLimits }
   | { readonly kind: "read"; readonly home: string };
 
 /** Each job answers `done` with its value or `failed`. A copy job of a reused

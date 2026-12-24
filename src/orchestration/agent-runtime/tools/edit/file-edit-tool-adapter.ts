@@ -6,7 +6,8 @@ import { buildMutationEvidence, type MutationEvidenceEntry } from "../../../../i
 import { formatFileSamples, summarizeFileSamples } from "../../../../infra/substrate/file-mutations/not-applied-files.js"
 import { truncateUtf8Prefix } from "../../../../infra/substrate/output/text/truncate-output.js"
 import { readSessionContentRange, type StageSessionContentNodes } from "../../../../infra/substrate/session-content.js"
-import { FileEditRefusal, publishFileEdits, type FileEditOperationOptions, type FileEditPublication, type FileEditPublicationOutcome, type PlannedFileEdit } from "../file-edits/file-edit-operation.js"
+import { OMISSION_REASON_TEXT } from "../../../../protocol/client/chat/transcript/file-change-body.js"
+import { FileEditRefusal, publishFileEdits, type FileEditContext, type FileEditOperationOptions, type FileEditPublication, type FileEditPublicationOutcome, type PlannedFileEdit } from "../file-edits/file-edit-operation.js"
 import { settleFileMutationArtifact } from "./file-mutation-artifact.js"
 import type { FileReadStaleness, LineRange } from "../files/file-read-ledger.js"
 import { resolveToolPath } from "../files/tool-paths.js"
@@ -28,7 +29,7 @@ const MODEL_DIFF_LINE_LIMIT = 120
 const utf8Decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true })
 
 /** What publishing as a tool call reads of the call's context. */
-type ToolPublicationContext = Pick<ToolContext, "executionCwd" | "signal" | "sessionEventWriter" | "toolUseId" | "modelRequestId" | "parentToolUseId" | "readLedger" | "projectionReader" | "gitAiAttribution" | "attributionIdentity">
+type ToolPublicationContext = Pick<ToolContext, "executionCwd" | "signal" | "sessionEventWriter" | "toolUseId" | "modelRequestId" | "parentToolUseId" | "readLedger" | "projectionReader" | "gitAiAttribution" | "attributionIdentity"> & Pick<FileEditContext, "diffBudget">
 
 /** Publishes through the shared publisher as this tool call: every item carries the call's origin, and each
  * settled item feeds Git AI attribution and the read ledger. Paths resolve against `context.executionCwd`
@@ -40,6 +41,7 @@ export async function publishToolFileEditOutcome<Plan extends PlannedFileEdit>(c
     executionCwd: context.executionCwd,
     signal: context.signal,
     sessionEventWriter: context.sessionEventWriter,
+    diffBudget: context.diffBudget,
     ...(context.toolUseId ? { origin: {
       kind: "tool_call" as const,
       toolUseId: context.toolUseId,
@@ -233,7 +235,7 @@ async function describePublication(context: ToolContext, publication: FileEditPu
     return file ? describeUpdated(path, file.unifiedDiff, file.omittedLines ?? 0)
       : [`Updated ${path}`, mutation.omissions.length ? "(diff omitted: sensitive content)" : "(no textual change)"]
   }
-  if (evidence?.patch.kind === "omitted") return [`Updated ${path}`, "(diff omitted: sensitive content)"]
+  if (evidence?.patch.kind === "omitted") return [`Updated ${path}`, `(diff omitted: ${evidence.patch.reason === "sensitive" ? "sensitive content" : OMISSION_REASON_TEXT[evidence.patch.reason]})`]
   const reader = context.projectionReader ?? context.sessionEventStore
   const readNode = reader?.readSessionContentNode?.bind(reader)
   const sessionId = context.sessionId

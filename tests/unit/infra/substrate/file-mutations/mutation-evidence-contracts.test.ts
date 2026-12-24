@@ -43,9 +43,9 @@ describe("reference-backed mutation evidence contracts", () => {
     }
   })
 
-  test("reference-backed output preserves removed directory counts and samples", () => {
+  test("reference-backed output preserves removed directory counts and samples, and the count of unlisted files", () => {
     const withDirectories = {
-      ...evidence, removedDirectories: 1, filesInRemovedDirectories: 454,
+      ...evidence, removedDirectories: 1, filesInRemovedDirectories: 454, unlistedFiles: 4000,
       samples: [{ kind: "removed_directory", path: "scratch/dl", files: 454, bytes: 12_000_000 }],
     } satisfies MutationEvidence
     const output = fact("tool.execution_output.recorded", 4, { toolUseId: "tool", output: reference, mutationEvidence: withDirectories })
