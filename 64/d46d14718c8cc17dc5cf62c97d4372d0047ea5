@@ -1,0 +1,62 @@
+scripts/aggregate-read-allowlist.ts
+  h_4b47e9e4a8b456 20
+src/cli/account-service/serve.ts
+  h_4b47e9e4a8b456 394
+src/cli/root-help.ts
+  h_4b47e9e4a8b456 21
+src/cli/startup/startup-directories.ts
+  h_4b47e9e4a8b456 3-4,11,23-29,31,43,46-49,51,63-67,70-77,81-82,84,88-96,101-104,106
+src/cli/startup/startup.ts
+  h_4b47e9e4a8b456 9,109-121,134-135
+src/infra/substrate/store/event-store-snapshot.ts
+  h_4b47e9e4a8b456 2-4,7-8,46-73
+src/orchestration/app-service/account/account-project-registry.ts
+  h_4b47e9e4a8b456 3,21-23,42-43,50-57,183,185-192,196-222,235-242
+src/orchestration/app-service/account/account-service-runtime.ts
+  h_4b47e9e4a8b456 39,241-245,351-352,369,384,390,399,426,589,738
+src/orchestration/app-service/account/account-service.ts
+  h_4b47e9e4a8b456 39-40
+src/orchestration/app-service/account/known-projects.ts
+  h_4b47e9e4a8b456 1-36
+src/orchestration/app-service/account/projects/project-runtime.ts
+  h_4b47e9e4a8b456 45-56
+src/orchestration/modules/remote/cli/clone/clone-source.ts
+  h_4b47e9e4a8b456 1,5-6,9,15,24
+src/orchestration/modules/remote/cli/clone/machine-clone.ts
+  h_4b47e9e4a8b456 5,13,15,26,66,142-146
+src/orchestration/modules/remote/cli/machine-setup-command.ts
+  h_4b47e9e4a8b456 12,71
+src/orchestration/modules/remote/cli/machine-setup.ts
+  h_4b47e9e4a8b456 10,43,188,198,220,242
+src/orchestration/modules/remote/remote-access.ts
+  h_4b47e9e4a8b456 284
+src/workflows/docs/cli.md
+  h_4b47e9e4a8b456 15
+tests/integration/local/account-service-socket-runtime.test.ts
+  h_4b47e9e4a8b456 10,79-83,106-110,125
+tests/unit/cli/startup/startup.test.ts
+  h_4b47e9e4a8b456 301-302,336-390,409-410,414,421-422
+tests/unit/orchestration/app-service/account/account-project-registry.test.ts
+  h_4b47e9e4a8b456 84-112
+tests/unit/orchestration/app-service/account/known-projects.test.ts
+  h_4b47e9e4a8b456 1-55
+tests/unit/orchestration/modules/module-service.test.ts
+  h_4b47e9e4a8b456 68
+tests/unit/orchestration/modules/remote/remote-access-ownership.test.ts
+  h_4b47e9e4a8b456 69
+tests/unit/orchestration/modules/remote/remote-access.test.ts
+  h_4b47e9e4a8b456 491-501
+tests/unit/orchestration/modules/remote/service.test.ts
+  h_4b47e9e4a8b456 70
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "64d46d14718c8cc17dc5cf62c97d4372d0047ea5",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
