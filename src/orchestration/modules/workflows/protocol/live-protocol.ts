@@ -56,14 +56,29 @@ function composeAgent(workflow: Pick<HeldWorkflow, "conversationOf" | "durable" 
   const interruptedAt = live ? live.interruptedAt : prior?.interruptedAt
   const operations = workflow.conversationOf.has(attemptId) ? entry?.operations ?? prior?.operations ?? 0 : undefined
   if (entry) {
-    const time = { duration: entry.accumulatedActiveMs, ...(entry.streamingStartedAt === null ? {} : { activeStartedAt: entry.streamingStartedAt }) }
-    return agentLive(sessionId, attemptId, operations, entry.outputBlocks(), entryActivity(entry), time, interruptedAt)
+    return agentLive(sessionId, attemptId, operations, entry.outputBlocks(), entryActivity(entry), entryTime(entry), interruptedAt)
   }
   return {
     attemptId, sessionId, duration: workflow.recorded.get(sessionId) ?? 0, revision: 0,
     ...(operations === undefined ? {} : { operations }),
     ...(interruptedAt === undefined ? {} : { interruptedAt }),
   }
+}
+
+/** The active clock of a member that a live entry holds. */
+function entryTime(entry: Pick<SessionEntry, "accumulatedActiveMs" | "streamingStartedAt">): Pick<WorkflowAgentLive, "duration" | "activeStartedAt"> {
+  return { duration: entry.accumulatedActiveMs, ...(entry.streamingStartedAt === null ? {} : { activeStartedAt: entry.streamingStartedAt }) }
+}
+
+/** The held agent with its cut, or with the end of its cut, and with the
+ *  state and the clock that move with it. It never scans the agent's blocks:
+ *  a cut changes none of them. */
+function withCut(held: WorkflowAgentLive, interruptedAt: number | undefined, entry: ReturnType<LiveEntries["get"]>): WorkflowAgentLive {
+  const { interruptedAt: _interruptedAt, ...agent } = held
+  const cut = interruptedAt === undefined ? {} : { interruptedAt }
+  if (!entry) return { ...agent, ...cut }
+  const { activeStartedAt: _activeStartedAt, ...rest } = agent
+  return { ...rest, ...entryTime(entry), ...(held.runtimeActivity === undefined ? {} : { runtimeActivity: entryActivity(entry) }), ...cut }
 }
 
 /** Whether composing the named members reads recorded active time: only a
@@ -358,11 +373,15 @@ export function createWorkflowLiveProtocolProjection(deps: WorkflowLiveProtocolP
     for (const [workflowId, sessionIds] of touched) {
       const workflow = held.get(workflowId)
       if (!workflow) continue
-      const moved = sessionIds.filter((sessionId) => {
+      const moved = sessionIds.flatMap((sessionId) => {
         const live = liveSessionControl(deps.reader, sessionId)?.member
-        return live !== undefined && live.interruptedAt !== workflow.agents.get(sessionId)?.interruptedAt
+        const agent = workflow.agents.get(sessionId)
+        if (!live || !agent || live.interruptedAt === agent.interruptedAt) return []
+        const patched = withCut(agent, live.interruptedAt, deps.sessionStore.get(sessionId))
+        workflow.agents.set(sessionId, patched)
+        return [patched]
       })
-      if (moved.length > 0) compose(workflowId, workflow, moved)
+      if (moved.length > 0) deps.publish({ cursor: workflowLiveCursor(workflowId), payload: { kind: "workflow_live.changed", agents: moved } })
     }
     sync(async () => {
       for (const [workflowId, sessionIds] of touched) {

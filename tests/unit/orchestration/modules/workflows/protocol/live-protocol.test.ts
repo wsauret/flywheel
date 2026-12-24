@@ -490,9 +490,11 @@ describe("workflow live protocol projection", () => {
     })
     let storeChanged: (changed: ReadonlySet<string> | undefined) => void = () => {}
     const published: RuntimeUiPatchInput[] = []
+    let transcriptReads = 0
+    const entry: Pick<SessionEntry, "outputBlocks" | "runnerState" | "streamPhase" | "accumulatedActiveMs" | "streamingStartedAt"> & { operations: number } = { outputBlocks: () => { transcriptReads++; return [] }, runnerState: "streaming", streamPhase: "waiting", accumulatedActiveMs: 0, streamingStartedAt: 1, operations: 1 }
     const projection = liveProjection({
       reader, onStored: store.onStored,
-      sessionStore: { get: () => ({ outputBlocks: () => [], runnerState: "streaming", streamPhase: "waiting", accumulatedActiveMs: 0, streamingStartedAt: 1, operations: 1 }), onChange: (listener) => { storeChanged = listener; return () => {} } },
+      sessionStore: { get: () => entry, onChange: (listener) => { storeChanged = listener; return () => {} } },
       publish: (patch) => { published.push(patch); return undefined },
     })
     try {
@@ -503,8 +505,14 @@ describe("workflow live protocol projection", () => {
       const tree = (await tryOpenConversationTree({ conversationId: "conv-a", sessionId: member.sessionId, store: base, writer }))!
       await tree.appendMessage({ kind: "user", content: interruptedTurnMessage("person", true), origin: "system" }, turnEndEntryId({ reason: "paused", pausedBy: "person" }, "k"))
       interruptedAt = 42
+      Object.assign(entry, { runnerState: "idle", accumulatedActiveMs: 41, streamingStartedAt: null })
+      transcriptReads = 0
       storeChanged(new Set([member.sessionId]))
-      expect(client()?.agents).toMatchObject([{ attemptId: "a", interruptedAt: 42 }])
+      const [cut] = client()!.agents
+      expect(cut).toMatchObject({ attemptId: "a", interruptedAt: 42, duration: 41, runtimeActivity: "idle" })
+      expect(cut).not.toHaveProperty("activeStartedAt")
+      // The cut changes no block, so it reads none of the agent's transcript.
+      expect(transcriptReads).toBe(0)
 
       held.resolve()
       gate = undefined

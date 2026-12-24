@@ -6,7 +6,7 @@ import type { SessionEntry, SessionStore } from "../../../session-store/types.js
 import { runsWorkflowClock } from "../../../session-store/activity.js"
 import type { LiveWorkKey } from "../../../session/control/live-session-control.js"
 import type { CommandKeeper } from "../../runtime/command-keeper.js"
-import type { AgentGroupBlock, AnyBlock } from "../../../../infra/substrate/events/output-blocks.js"
+import { isAgentInFlight, type AgentGroupBlock, type AnyBlock } from "../../../../infra/substrate/events/output-blocks.js"
 import type { StoredFact } from "../../../../infra/substrate/store/event-store-types.js"
 import { Log } from "../../../../infra/diagnostics/log.js"
 import { recordBackgroundFailure } from "../../../../infra/diagnostics/operation-log.js"
@@ -14,7 +14,6 @@ import { probeLoopUnit } from "../../../../infra/diagnostics/event-loop-lag.js"
 import type { ProjectedBlockChange, ShippedOutput } from "./shipped-output.js"
 
 const log = Log.create({ service: "output-projection" })
-const WORKFLOW_KEY = "workflow:"
 
 export interface OutputProjection {
   /** Publish output changes currently committed for the requested session.
@@ -34,15 +33,19 @@ export interface OutputProjection {
 export interface OutputProjectionDeps {
   /** A projector for one pass of the session (`TranscriptProjectionCache.projector`). */
   readonly projector: (sessionId: string) => (block: AnyBlock) => Promise<AnyBlock>
+  /** The card of a session's row while a cut that still saves holds its
+   *  child, from memory alone (`TranscriptProjectionCache.cutCard`). */
+  readonly cutCard: (sessionId: string, identity: string) => AgentGroupBlock | undefined
   readonly onStored: (listener: (events: readonly StoredFact[]) => void) => () => void
   /** Live work changed (`onLiveWorkChanged`): an interrupt that holds a run
-   *  shows on its card although no agent and no stored fact moved. */
+   *  shows on its card although no agent and no stored fact moved. It reads
+   *  no store: the card's own state refreshes from the stored facts. */
   readonly onLiveWorkChanged: (listener: (key: LiveWorkKey) => void) => () => void
   readonly sessionStore: SessionStore
   readonly keptOutput: Pick<CommandKeeper, "liveOutput">
   /** The one publisher of the output cursor and owner of what the session's
    *  clients hold, shared with every other output publisher. */
-  readonly shipped: Pick<ShippedOutput, "ship" | "rebase" | "forget" | "watches" | "watch" | "onServed">
+  readonly shipped: Pick<ShippedOutput, "ship" | "replaceRow" | "rebase" | "forget" | "watches" | "watch" | "onServed">
 }
 
 /** The session store's output publish path. Output is a projection of the SessionStore --
@@ -95,6 +98,10 @@ export function createOutputProjection(deps: OutputProjectionDeps): OutputProjec
   // card states its whole state from its workflow's summary, so the held
   // card is the base its refresh projects, and no refresh reads the history.
   const historyCardsBySession = new Map<string, Map<number, AgentGroupBlock>>()
+  // The cards that show a cut from live state, by session and row identity.
+  // A card stays here after its cut is saved, until a pass that begins later
+  // projects it: a pass that began before can hold the run as it still ran.
+  const cutsBySession = new Map<string, Map<string, AgentGroupBlock>>()
 
   /** Forgets the parent's card links, all of them or those `keep` refuses. */
   const clearParent = (sessionId: string, keep?: KeepRow): void => {
@@ -103,6 +110,13 @@ export function createOutputProjection(deps: OutputProjectionDeps): OutputProjec
     const historyCards = historyCardsBySession.get(sessionId)
     if (historyCards && keep) for (const [index, card] of historyCards) { if (!keep(blockIdentity(card), index)) historyCards.delete(index) }
     if (!keep || historyCards?.size === 0) historyCardsBySession.delete(sessionId)
+    if (!keep) cutsBySession.delete(sessionId)
+  }
+
+  const keepCut = (sessionId: string, identity: string, cut: AgentGroupBlock): void => {
+    let cuts = cutsBySession.get(sessionId)
+    if (!cuts) { cuts = new Map(); cutsBySession.set(sessionId, cuts) }
+    cuts.set(identity, cut)
   }
 
   /** Records what the block at absolute `index` of the session's transcript
@@ -179,13 +193,23 @@ export function createOutputProjection(deps: OutputProjectionDeps): OutputProjec
     return { baseView, fullResync: changes.fullResync, kept, blocks, historyCards, changedTools: changes.changedTools, ownStreamingToolText, streamingOutputChars }
   }
 
+  /** The projected row, or the cut that landed on its child since the pass
+   *  read it as running. */
+  const overlayCut = (sessionId: string, identity: string, projected: AnyBlock): AnyBlock => {
+    if (projected.kind !== "agentGroup" || !isAgentInFlight(projected.status)) return projected
+    const cut = deps.cutCard(sessionId, identity)
+    if (cut) keepCut(sessionId, identity, cut)
+    return cut ?? cutsBySession.get(sessionId)?.get(identity) ?? projected
+  }
+
   /** The synchronous part of a pass after its awaits: it records the card
    *  links of the projected blocks and ships the delta. */
   const shipSession = (sessionId: string, drained: Drained, projectedBlocks: ReadonlyMap<AnyBlock, AnyBlock>): void => {
     const { baseView, kept } = drained
     const project = (block: AnyBlock, index: number): AnyBlock => {
-      const projected = projectedBlocks.get(block) ?? block
-      linkBlock(sessionId, projected, index, blockIdentity(block))
+      const identity = blockIdentity(block)
+      const projected = overlayCut(sessionId, identity, projectedBlocks.get(block) ?? block)
+      linkBlock(sessionId, projected, index, identity)
       return projected
     }
     // The keeper's tails pair with the keeper's own drains, so they are read
@@ -237,6 +261,13 @@ export function createOutputProjection(deps: OutputProjectionDeps): OutputProjec
     // id. The pass's blocks project together from one snapshot.
     const project = deps.projector(sessionId)
     const blocks = [...drained.blocks, ...drained.historyCards.map(({ card }) => card)]
+    for (const block of blocks) {
+      if (block.kind !== "agentGroup") continue
+      const identity = blockIdentity(block)
+      const cut = deps.cutCard(sessionId, identity)
+      if (cut) keepCut(sessionId, identity, cut)
+      else cutsBySession.get(sessionId)?.delete(identity)
+    }
     const projectedBlocks = new Map(await Promise.all(blocks.map(async (block) => [block, await project(block)] as const)))
     if (disposed) return
     probeLoopUnit("output-projection", "ship", () => shipSession(sessionId, drained, projectedBlocks))
@@ -342,11 +373,41 @@ export function createOutputProjection(deps: OutputProjectionDeps): OutputProjec
     for (const [parentId, cards] of cardsByParent) if (shipped.watches(parentId)) schedule(parentId, cards)
   }
 
+  /** Ships each card of the `children` whose cut landed, in this same step:
+   *  no store read and no pass in progress comes before it (ARCH-SESSIONS-055).
+   *  A card whose shown cut ended projects once more from the store, which
+   *  then holds the interrupt or the run that a Resume continued. */
+  const showCuts = (children: Iterable<string | undefined>): void => {
+    for (const childId of children) {
+      for (const [parentId, rows] of (childId === undefined ? undefined : parentsByChild.get(childId)) ?? []) {
+        const entry = deps.sessionStore.get(parentId)
+        if (!entry || !shipped.watches(parentId)) continue
+        for (const [identity, index] of rows) {
+          const shown = cutsBySession.get(parentId)?.get(identity)
+          const cut = deps.cutCard(parentId, identity)
+          if (cut === shown) continue
+          if (!cut) {
+            schedule(parentId, new Map([[identity, index]]))
+            continue
+          }
+          keepCut(parentId, identity, cut)
+          const view = outputView(entry)
+          const block = projectFrontendOutputBlock(cut)
+          shipped.replaceRow(parentId, { index: findLinkedBlock(view, identity, index)?.index ?? index, block, visibleMessageCount: view.visibleMessageCount })
+          const historyCards = historyCardsBySession.get(parentId)
+          if (block.kind === "agentGroup" && historyCards?.has(index)) historyCards.set(index, block)
+        }
+      }
+    }
+  }
+
   const sync = (changed?: ReadonlySet<string>): void => {
     if (disposed) return
     if (changed !== undefined) {
       for (const sessionId of changed) schedule(sessionId)
-      refreshParents([...changed].flatMap((id) => [movedSubagentCard(id), movedWorkflowCard(id)]))
+      const moved = [...changed].flatMap((id) => [movedSubagentCard(id), movedWorkflowCard(id)])
+      showCuts(moved)
+      refreshParents(moved)
       return
     }
     const active = new Set<string>()
@@ -368,9 +429,7 @@ export function createOutputProjection(deps: OutputProjectionDeps): OutputProjec
     const renamed = new Set(events.flatMap((event) => event.type === SESSION_TITLE_FACT_TYPE ? [event.sessionId] : []))
     refreshParents([...sessionIds].flatMap((id) => [id, storedWorkflowCard(id)]), renamed)
   })
-  const unsubscribeLiveWork = deps.onLiveWorkChanged((key) => {
-    if (key.startsWith(WORKFLOW_KEY)) refreshParents([key.slice(WORKFLOW_KEY.length)])
-  })
+  const unsubscribeLiveWork = deps.onLiveWorkChanged((key) => { showCuts([key.slice(key.indexOf(":") + 1)]) })
   // A client reads the blocks below the runtime view from history, and no
   // drained change ships them again. Each workflow card such a read served is
   // linked and held here, so it follows its workflow as a card of the view
@@ -382,6 +441,7 @@ export function createOutputProjection(deps: OutputProjectionDeps): OutputProjec
     if (!entry || range.kind !== "ok") return
     const start = range.window.startBlockIndex ?? 0
     const served: RowIndexes = new Map()
+    const workflowIds = new Set<string>()
     for (const [offset, block] of range.blocks.entries()) {
       const index = start + offset
       if (index >= entry.outputSequenceStart) break
@@ -392,7 +452,9 @@ export function createOutputProjection(deps: OutputProjectionDeps): OutputProjec
       if (!held) { held = new Map(); historyCardsBySession.set(sessionId, held) }
       held.set(index, block)
       served.set(blockIdentity(block), index)
+      workflowIds.add(workflowId)
     }
+    showCuts(workflowIds)
     if (served.size > 0) schedule(sessionId, served)
   })
   return {
@@ -416,6 +478,7 @@ export function createOutputProjection(deps: OutputProjectionDeps): OutputProjec
       parentsByChild.clear()
       rowsByNamedSession.clear()
       historyCardsBySession.clear()
+      cutsBySession.clear()
       childClocks.clear()
       agentClocks.clear()
       observedById.clear()

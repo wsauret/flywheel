@@ -6,7 +6,7 @@ import { projectFrontendOutputBlock } from "../../../../src/orchestration/app-se
 import type { AgentGroupBlock, AnyBlock } from "../../../../src/infra/substrate/events/output-blocks.js"
 import type { FrontendOutputBlock } from "../../../../src/protocol/runtime/app-service-types.js"
 import { EventReaderService } from "../../../../src/infra/substrate/store/event-store-effect.js"
-import { asAsyncEventReadSurface, asAsyncEventWriter, type AsyncEventStateReadSurface, type StoredFact } from "../../../../src/infra/substrate/store/event-store-types.js"
+import { asAsyncEventReadSurface, type AsyncEventStateReadSurface, type StoredFact } from "../../../../src/infra/substrate/store/event-store-types.js"
 import { resolveEventStoreDbFile } from "../../../../src/infra/platform/files/paths.js"
 import { createSqliteEventStore } from "../../../../src/infra/substrate/store/sqlite-event-store.js"
 import { createTranscriptProjectionCache } from "../../../../src/orchestration/app-service/projections/output/transcript-projection-cache.js"
@@ -14,9 +14,8 @@ import { buildSessionMetadataAppend } from "../../../../src/orchestration/sessio
 import { buildSessionCreatedFact } from "../../../../src/orchestration/session/metadata/session-metadata-facts.js"
 import { temporaryDirectories } from "../../../helpers/directories.js"
 import { registerTestChildRun } from "../../../helpers/live-child-run.js"
-import { notifyLiveWorkChanged, onLiveWorkChanged, registerLiveWorkflowControl } from "../../../../src/orchestration/session/control/live-session-control.js"
-import { publishWorkerAttempt } from "../workflow-host/_workflow-host-fixtures.js"
-import { workflowRunReader } from "../../../../src/orchestration/module-contract/module-catalog.js"
+import { notifyLiveWorkChanged } from "../../../../src/orchestration/session/control/live-session-control.js"
+import { interruptibleChildren } from "./_interruptible-children-fixture.js"
 import { countStateRequests } from "../../../helpers/state-requests.js"
 import { batch, deltas, outputProjectionRuntime, sink, textBlock, upsertChange } from "./_output-projection-fixtures.js"
 import { quietOutputCollaborators } from "../../../helpers/output-projection-deps.js"
@@ -248,6 +247,7 @@ describe("output projection child cards", () => {
       shipped: s.shipped,
       onStored: (listener) => { stored = listener; return () => {} },
       projector: cache.projector,
+      cutCard: cache.cutCard,
     })
     const card: AnyBlock = { kind: "agentGroup", containerKind: "subagent", id: "dispatch", toolUseId: "dispatch", label: "Agent", description: "Read files", children: [], totalToolCount: 0, status: "pending", timestamp: 1 }
     try {
@@ -323,64 +323,76 @@ describe("output projection child cards", () => {
     ["at rest", "an agent"],
     ["at rest", "no agent"],
     ["during a refresh", "an agent"],
-  ] as const)("a workflow card %s reads interrupted at the cut of its run with %s working while the store answers no read", async (when, working) => {
-    const root = directory("fw-workflow-card-cut-")
-    const events = createSqliteEventStore(resolveEventStoreDbFile(root))
-    const local = asAsyncEventReadSurface(events)
-    const { member } = await publishWorkerAttempt({ projectRoot: root, reader: local, writer: asAsyncEventWriter(events), workflowId: "wf", attemptId: "a", conversationId: "conv-a" })
-    const parentId = (await workflowRunReader(local).read("wf"))!.launchedFrom.parentSessionId
-    events.append({
-      aggregateId: `session:${parentId}`, sessionId: parentId, timestamp: Date.now(), actor: "agent", type: "tool.input.completed", version: 2, payload: {
-        toolUseId: "worker-launch", providerCallId: "worker-launch", providerToolName: "workflow", modelRequestId: "request-1", toolName: "workflow", input: { workflow: "worker-fixture" }, inputBytes: 2, inputSha256: "sha", inputPreview: "{}", executionMode: "background", traceKind: "subagent", childHasOwnViewport: true,
-      },
-    })
-    let gate: PromiseWithResolvers<void> | undefined
-    const held: typeof local = {
-      ...local,
-      capturePosition: async () => { await gate?.promise; return local.capturePosition() },
-      readSlice: async (query, tolerant) => { await gate?.promise; return local.readSlice(query, tolerant) },
-      readPage: async (query, upper, after, tolerant, content) => { await gate?.promise; return local.readPage(query, upper, after, tolerant, content) },
-    }
-    const store = createSessionStore(runtime, runtime.runSync(EventReaderService))
-    const cache = createTranscriptProjectionCache({ reader: held, projectionReader: held, sessionStore: store, projectRoot: SCRATCH })
-    const s = sink()
-    const projection = createOutputProjection({ ...quietOutputCollaborators(), sessionStore: store, shipped: s.shipped, onLiveWorkChanged: (listener) => onLiveWorkChanged(held, listener), projector: cache.projector })
-    let cutAt: number | undefined
-    const unregister = registerLiveWorkflowControl(held, {
-      kind: "workflow", workflowId: "wf", handBackMember: async () => false, memberHost: async () => undefined, state: async () => "running",
-      get unsavedInterrupt() { return cutAt === undefined ? undefined : { by: "person" as const, timestamp: cutAt } },
-      deliver: async () => ({ status: "refused", reason: "settled" }), notify: async () => false,
-    })
-    const card: AnyBlock = { kind: "agentGroup", containerKind: "workflow", id: "worker-launch", toolUseId: "worker-launch", label: "Run", description: "", children: [], totalToolCount: 0, status: "pending", timestamp: 1, linkUri: "flywheel://workflow/wf" }
+  ] as const)("a workflow card %s reads interrupted at the cut of its run with %s working while the store answers no read, and runs again once handed back", async (when, working) => {
+    const f = await interruptibleChildren(runtime, directory("fw-child-cut-"))
+    const { store, live, members } = f
     try {
-      store.openSessionRuntime({ sessionId: parentId, conversationId: "conv-parent" })
-      store.openSessionRuntime({ sessionId: member.sessionId, conversationId: "conv-a", kind: "workflow-agent", workflowId: "wf" })
-      store.updateChatEntry(member.sessionId, { runnerState: "streaming", streamingStartedAt: 5 })
-      store.updateChatEntry(parentId, { outputBlocks: [card], visibleMessageCountSuffix: 0, outputChanges: batch([upsertChange(0, card)]) })
-      await projection.flush(parentId)
-      const running = deltas(s.patches, parentId).at(-1)?.blocks[0]
-      if (running?.kind !== "upsert" || running.block.kind !== "agentGroup" || running.block.activeStartedAt === undefined) throw new Error("Expected a running workflow card")
-      s.patches.length = 0
-
-      gate = Promise.withResolvers()
+      const running = await f.show("workflow")
+      f.gates.store = Promise.withResolvers()
       if (when === "during a refresh") {
-        notifyLiveWorkChanged(held, "workflow:wf")
+        f.writeBefore("workflow")
         await Bun.sleep(0)
-        expect(deltas(s.patches, parentId)).toEqual([])
+        expect(f.cards()).toEqual([])
       }
-      cutAt = running.block.activeStartedAt + 3_000
-      if (working === "an agent") store.updateChatEntry(member.sessionId, { runnerState: "idle", streamingStartedAt: null })
-      if (working === "no agent" || when === "during a refresh") notifyLiveWorkChanged(held, "workflow:wf")
+      live.cutAt = running.activeStartedAt! + 3_000
+      if (working === "an agent") store.updateChatEntry(members[0]!, { runnerState: "idle", streamingStartedAt: null })
+      if (working === "no agent" || when === "during a refresh") notifyLiveWorkChanged(f.reader, "workflow:wf")
       await Bun.sleep(1)
-      const shown = deltas(s.patches, parentId).at(-1)?.blocks[0]
-      expect(shown).toMatchObject({ kind: "upsert", block: { containerKind: "workflow", status: "paused", pausedBy: "person", duration: 3_000 } })
-      expect(shown).not.toHaveProperty("block.activeStartedAt")
-    } finally {
-      gate?.resolve()
-      unregister()
-      projection.dispose()
-      await cache.dispose()
-      events.close()
+      const shown = f.cards().at(-1)
+      expect(shown).toMatchObject({ containerKind: "workflow", status: "paused", pausedBy: "person", duration: 3_000 })
+      expect(shown).not.toHaveProperty("activeStartedAt")
+
+      f.gates.store.resolve()
+      live.cutAt = undefined
+      store.updateChatEntry(members[0]!, { runnerState: "streaming", streamingStartedAt: Date.now() })
+      notifyLiveWorkChanged(f.reader, "workflow:wf")
+      await f.projection.flush(f.parentId)
+      expect(f.cards().at(-1)).toMatchObject({ status: "active", activeStartedAt: running.activeStartedAt })
+    } finally { await f.close() }
+  })
+
+  // The pass read the card as running before the cut, and waits for a row
+  // that has nothing to do with it, inserted before the card. The cut ships at
+  // the index the clients hold, and the save lands before that row is read.
+  test.each(["subagent", "workflow"] as const)("an interrupted %s shows at its cut while an earlier pass waits for another row, and its card keeps its state and times once saved", async (kind) => {
+    const f = await interruptibleChildren(runtime, directory("fw-child-cut-"), 3)
+    try {
+      expect(await f.show(kind)).toMatchObject({ status: "active" })
+      const row = { entered: Promise.withResolvers<void>(), release: Promise.withResolvers<void>() }
+      f.gates.row = row
+      f.writeBefore(kind)
+      await row.entered.promise
+      f.cut(kind)
+      const [shown] = f.cards()
+      expect(f.client()).toEqual([shown!])
+      expect(shown).toMatchObject({ status: "paused", pausedBy: "person" })
+      expect(shown?.duration).toBeGreaterThanOrEqual(129_000)
+      if (kind === "workflow") {
+        expect(shown?.card?.phases).toMatchObject([{ activeMs: 129_000 }])
+        expect(shown?.card?.phases[0]?.agents?.map(({ activeMs }) => activeMs! >= 129_000)).toEqual([true, true, true])
+      }
+      f.save(kind)
+      row.release.resolve()
+      await f.projection.flush(f.parentId)
+      await f.projection.flush(f.parentId)
+      expect(f.cards()).toEqual([shown!])
+      expect(f.client()).toEqual([projectFrontendOutputBlock(textBlock("beside")), shown!])
+      expect(projectFrontendOutputBlock(await f.cache.projector(f.parentId)(f.launch(kind)))).toEqual(shown!)
+    } finally { await f.close() }
+  })
+
+  test("a change of a workflow's live work reads no store for its card, whatever the number of its agents", async () => {
+    for (const agents of [2, 12]) {
+      const f = await interruptibleChildren(runtime, directory("fw-child-cut-"), agents)
+      try {
+        await f.show("workflow")
+        f.counter.take()
+        for (let change = 0; change < 5; change++) {
+          notifyLiveWorkChanged(f.reader, "workflow:wf")
+          await f.projection.flush(f.parentId)
+        }
+        expect(f.counter.take()).toEqual([])
+      } finally { await f.close() }
     }
   })
 

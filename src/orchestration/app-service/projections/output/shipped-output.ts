@@ -1,5 +1,5 @@
 import type { ToolStreamingText } from "../../../../infra/substrate/events/output-blocks.js"
-import type { StreamingToolTextOp } from "../../../../infra/substrate/output/output-block-delta.js"
+import { NO_CHANGED_TOOLS, type StreamingToolTextOp } from "../../../../infra/substrate/output/output-block-delta.js"
 import { diffStreamingEntry, diffValues } from "../../../../infra/substrate/output/streaming/streaming-text-diff.js"
 import type { FrontendOutputBlock } from "../../../../protocol/runtime/app-service-types.js"
 import { blockIdentity } from "../../../../protocol/transcript/block-identity.js"
@@ -45,6 +45,12 @@ export interface ShippedOutput {
    *  and publishes the result in one synchronous step, so the copies follow
    *  the cursor's order. */
   ship(sessionId: string, update: OutputUpdate): void
+  /** Ships `row.block` over the row of its identity that the clients hold,
+   *  ahead of the changes that a publisher drained and has not shipped. Those
+   *  changes can move the row, so it ships at the index of its shipped copy.
+   *  `row.index` and `row.visibleMessageCount`, which the session's store
+   *  states now, serve a row that the clients hold from a read alone. */
+  replaceRow(sessionId: string, row: { readonly index: number; readonly block: FrontendOutputBlock; readonly visibleMessageCount: number }): void
   /** Runs `read`, a read of the session's output whose blocks a client
    *  installs over the cursor position taken just before this call, and
    *  returns its result. `range` names the blocks and streaming text the read
@@ -136,11 +142,22 @@ export function createShippedOutput(deps: { readonly publish: (input: RuntimeUiP
     }
     return copies
   }
+  const ship = (sessionId: string, update: OutputUpdate): void => {
+    if (!watches(sessionId)) return
+    const delta = measure(copiesOf(sessionId), update)
+    if (delta) for (const part of partitionStreamingTextDelta(delta)) deps.publish({ cursor: outputCursor(sessionId), payload: { kind: "output.delta", delta: part } })
+  }
   return {
-    ship(sessionId, update) {
-      if (!watches(sessionId)) return
-      const delta = measure(copiesOf(sessionId), update)
-      if (delta) for (const part of partitionStreamingTextDelta(delta)) deps.publish({ cursor: outputCursor(sessionId), payload: { kind: "output.delta", delta: part } })
+    ship,
+    replaceRow(sessionId, { index, block, visibleMessageCount }) {
+      const copies = sessions.get(sessionId)
+      const blockId = blockIdentity(block)
+      ship(sessionId, {
+        visibleMessageCount: copies?.visibleMessageCount ?? visibleMessageCount,
+        blocks: { kind: "changes", changes: [{ kind: "upsert", index: copies?.indexById.get(blockId) ?? index, blockId, block }] },
+        streamingToolText: {},
+        changedTools: NO_CHANGED_TOOLS,
+      })
     },
     async serve(sessionId, read, range) {
       // Nothing ships for an unwatched session, so no copy measures against

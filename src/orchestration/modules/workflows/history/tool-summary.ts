@@ -14,7 +14,7 @@ import { workflowOutline, type WorkflowRunActivity } from "../../../../protocol/
 import { frontendAttempts, readLaunchedRunRecords, type WorkflowRunRecords } from "../../../session/metadata/frontend-attempts.js"
 import { interruptsRun, workflowAggregateId } from "../../../../workflows/run/run-facts.js"
 import type { WorkflowRunCut } from "../../../session/metadata/workflow-run-record.js"
-import type { AgentFailureDisplay, PausedBy } from "../../../../infra/substrate/events/output-blocks.js"
+import { isAgentInFlight, type AgentFailureDisplay, type PausedBy } from "../../../../infra/substrate/events/output-blocks.js"
 import type { SessionToolSummaryReader, SessionToolSummarySnapshot, ToolHistorySummary } from "../../../module-contract/module-seams.js"
 import { childCallOf, readChatTurnEnd } from "../../../session/control/chat-session-run-evidence.js"
 import { holdsForPerson, type ChatTurnEnd } from "../../../session/conversation/turn-end-record.js"
@@ -69,6 +69,9 @@ export function createWorkflowToolSummaryReader(reader: AsyncEventStateReadSurfa
   // The member times that each published card folded, by the version of the
   // held member fold's durations, so a card folds again only when they move.
   const timed = new Map<string, number>()
+  // The active time that each member of a live card recorded, which the held
+  // member fold advances in place.
+  const memberTimes = new Map<string, ReadonlyMap<string, number>>()
   // A child whose attempt rows this build cannot read shows no outline, and
   // the parent's transcript still reads.
   const queueReads = containSessionReads(log, "read workflow view")
@@ -248,6 +251,7 @@ export function createWorkflowToolSummaryReader(reader: AsyncEventStateReadSurfa
     liveMembers.delete(childId)
     activities.delete(childId)
     timed.delete(childId)
+    memberTimes.delete(childId)
   }
 
   async function resolveChild(run: ParentRun, head: number) {
@@ -324,7 +328,10 @@ export function createWorkflowToolSummaryReader(reader: AsyncEventStateReadSurfa
       card === undefined ? summary : memoizeSuccess(measurements, summary, async () => totalled(childId, card, await readWorkflowMemberTotals(reader, childId))),
       durationOf(childId, live, sourcesOf(childId)),
     ])
-    return timedSummary(measured, time, live)
+    const timedRun = timedSummary(measured, time, live)
+    if (!live && !isAgentInFlight(summary.status)) return timedRun
+    const running = live ? time : await durationOf(childId, true, sourcesOf(childId))
+    return { ...timedRun, atInterrupt: interruptedCard(cards.get(childId)?.plan, running, memberTimes.get(childId)) }
   }
 
   /** The full computation of a final card, from inputs read at or after
@@ -350,6 +357,7 @@ export function createWorkflowToolSummaryReader(reader: AsyncEventStateReadSurfa
    *  card that a client does not fold itself is one whose run does not run,
    *  so its phases read the run's intervals with no open one. */
   async function totalled(childId: string, card: CardEntry, totals: WorkflowMemberTotals): Promise<ToolHistorySummary> {
+    memberTimes.set(childId, totals.durations.bySession)
     const folded = card.plan === undefined ? undefined : foldCard(card.plan, totals.durations.bySession, await durationOf(childId, false, sourcesOf(childId)))
     return { ...card.summary, ...(folded === undefined ? {} : { card: folded }), ...figuresOf(totals) }
   }
@@ -424,6 +432,20 @@ interface CardEntry {
 function foldCard(plan: CardPlan, durations: ReadonlyMap<string, number>, activity: WorkflowRunActivity) {
   const live = plan.agents.map(({ attemptId, sessionId }) => ({ attemptId, sessionId, duration: durations.get(sessionId) ?? 0, revision: 0 }))
   return workflowCard(workflowOutline(plan.view, workflowCardCut(plan.status), live, activity), { settled: workflowCardSettled(plan.status) })
+}
+
+/** The card of a run in flight once an interrupt holds it, from what its
+ *  last measurement read: the run's open interval ends at the cut, and every
+ *  figure folds as the reader folds the saved interrupt. */
+function interruptedCard(plan: CardPlan | undefined, running: WorkflowRunTime, recorded: ReadonlyMap<string, number> | undefined): NonNullable<ToolHistorySummary["atInterrupt"]> {
+  return (at, activeMs) => {
+    const start = running.streamingStartedAt ?? at
+    const end = Math.max(start, at)
+    const duration = running.durationMs + end - start
+    if (plan === undefined) return { duration }
+    const durations = new Map(plan.agents.map(({ sessionId }) => [sessionId, activeMs(sessionId) ?? recorded?.get(sessionId) ?? 0]))
+    return { duration, card: foldCard({ ...plan, status: "paused" }, durations, { activeIntervals: [...running.activeIntervals, { start, end }], streamingStartedAt: null }) }
+  }
 }
 
 function tokensOf(totals: WorkflowMemberTotals): number {

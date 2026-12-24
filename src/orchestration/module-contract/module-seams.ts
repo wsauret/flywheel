@@ -318,6 +318,11 @@ interface ToolHistorySummaryBase {
   readonly agentType?: string
   /** A workflow run's bounded fold of its plan, which its card draws. */
   readonly card?: WorkflowCard
+  /** What an interrupt whose last agent was cut at `at` leaves the card to
+   *  state: the active time and the fold that the saved interrupt states
+   *  later. `activeMs` gives the active time of a member that is still live.
+   *  It reads no store. Only a measurement of a workflow run in flight has it. */
+  readonly atInterrupt?: (at: number, activeMs: (sessionId: string) => number | undefined) => { readonly card?: WorkflowCard; readonly duration?: number }
   /** A workflow run's name, which its card names in place of the name its
    *  launching call gave, such as the file name of a launched file. */
   readonly label?: string

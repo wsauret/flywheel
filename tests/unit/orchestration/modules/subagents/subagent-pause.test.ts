@@ -3,7 +3,7 @@ import { composeModuleServices } from "../../../../../src/infra/definitions/modu
 import { composeModuleHosts } from "../../../../../src/infra/definitions/modules/retained-operation-hosts.js"
 import type { BackgroundWorkResult } from "../../../../../src/orchestration/session/control/background-work/background-work-types.js"
 import { readPendingTurnEnd } from "../../../../../src/orchestration/session/control/chat-session-run-evidence.js"
-import { liveChildRun, liveChildRuns } from "../../../../../src/orchestration/session/control/live-session-control.js"
+import { liveChildRun, liveChildRuns, onLiveWorkChanged } from "../../../../../src/orchestration/session/control/live-session-control.js"
 import { readOwedWork } from "../../../../../src/orchestration/session/control/owed-work.js"
 import { createChildSessionControl } from "../../../../../src/orchestration/session/control/messaging/child-session-control.js"
 import { QUEUED_BACKGROUND_NOTIFICATION_IN_FLIGHT_KIND } from "../../../../../src/orchestration/session/conversation/queued-background-notifications.js"
@@ -105,7 +105,15 @@ test("an exit right after a person's interrupt of a subagent leaves its subagent
       chain.push(sessionId)
     }
 
+    // Each cut tells the live-work listeners, which show it on the parent's card.
+    const shown = new Set<string>()
+    const stopObserving = onLiveWorkChanged(harness.reader, (key) => {
+      const id = key.slice("session:".length)
+      if (liveChildRun(harness.reader, id)?.child.interruptedBy !== undefined) shown.add(id)
+    })
     const interrupted = liveChildRun(harness.reader, chain[0]!)!.child.interrupt("person")
+    stopObserving()
+    expect([...shown].toSorted()).toEqual(chain.toSorted())
     await Promise.all(liveChildRuns(harness.reader).map((control) => control.child.interrupt("exit")))
     expect(await interrupted).toBe(true)
 
