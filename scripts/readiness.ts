@@ -335,7 +335,7 @@ export function runReadiness(options: ReadinessOptions, dependencies: ReadinessD
   freshness("Claude engine freshness", "check:claude-engine", "claude engine");
   freshness("Antigravity engine freshness", "check:antigravity-engine", "antigravity engine");
   freshness("Role model freshness", "check:role-models", "role models");
-  run("lint", [bun, "run", "lint"]);
+  run("lint", [bun, "run", "lint", "--all"]);
   run("boundaries", [bun, "run", "check:boundaries"]);
   run("tracked ripgrep prebuilts", [bun, "run", "scripts/build-native-addon.ts", "--crate=ripgrep", "--verify"]);
   run("unit suite", [bun, "run", "test"]);

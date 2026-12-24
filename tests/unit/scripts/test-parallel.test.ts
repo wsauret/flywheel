@@ -2,7 +2,8 @@ import { describe, expect, it } from "bun:test";
 import { tmpdir } from "node:os";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join, sep } from "node:path";
-import { bandFileArguments, classifyBunTestArgs, createShardProgress, defaultHangGuardSeconds, failureOutput, fitsWindowsCommandLine, maxHangGuardSeconds, maxShardCount, parseHangGuardSeconds, parseShardCount, planRequestedTests, planTestBands, runTestBands, waitForShardExits } from "../../../scripts/test-parallel.js";
+import { bandFileArguments, classifyBunTestArgs, createShardProgress, defaultHangGuardSeconds, defaultShardCount, failureOutput, fitsWindowsCommandLine, maxHangGuardSeconds, maxShardCount, parseHangGuardSeconds, parseShardCount, planRequestedTests, planTestBands, runTestBands, waitForShardExits } from "../../../scripts/test-parallel.js";
+import { sharedRunWorkers } from "../../../scripts/validation-lane.js";
 import { temporaryDirectories } from "../../helpers/directories.js";
 
 const temporary = temporaryDirectories();
@@ -82,6 +83,19 @@ describe("parseShardCount", () => {
   );
 });
 
+describe("sharedRunWorkers", () => {
+  it.each([[4, 4], [8, 4], [11, 5], [22, 10], [64, 10]])("gives a shared run on %i cores %i workers", (cores, workers) => {
+    expect(sharedRunWorkers(cores)).toBe(workers);
+  });
+});
+
+describe("defaultShardCount", () => {
+  it("runs up to 20 files on one worker and a larger run on the workers of a shared run", () => {
+    expect(defaultShardCount(20, 11)).toBe(1);
+    expect(defaultShardCount(21, 11)).toBe(5);
+  });
+});
+
 describe("parseHangGuardSeconds", () => {
   it("keeps the development default when TEST_HANG_GUARD_SECONDS is unset or empty", () => {
     expect(parseHangGuardSeconds(undefined)).toBe(defaultHangGuardSeconds);
@@ -89,7 +103,7 @@ describe("parseHangGuardSeconds", () => {
   });
 
   it("gives a slower machine the time it names, up to the maximum", () => {
-    expect(parseHangGuardSeconds("600")).toBe(600);
+    expect(parseHangGuardSeconds("900")).toBe(900);
     expect(parseHangGuardSeconds(String(maxHangGuardSeconds))).toBe(maxHangGuardSeconds);
   });
 

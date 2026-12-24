@@ -6,7 +6,7 @@ import { selectRelatedTests } from "./related-tests.js";
 import { scanSourceImports } from "./source-imports.js";
 import { bandWeight, finishedFileDurations, readDurationRecord, recordDurations, writeDurationRecord } from "./test-durations.js";
 import { createTestTempGuard, formatTempLeaks, type TempLeak } from "./test-temp-guard.js";
-import { enterValidationLane } from "./validation-lane.js";
+import { enterValidationLane, sharedRunWorkers } from "./validation-lane.js";
 
 const testFileSuffixes = [".test.ts", ".test.tsx"] as const;
 
@@ -157,8 +157,19 @@ export function parseShardCount(raw: string | undefined, fallback: number): numb
   return parseCountOverride(raw, fallback, maxShardCount);
 }
 
+/** The most test files that a run gives to one worker by default. One worker
+ *  makes the run light, so a focused run does not queue behind the shared runs
+ *  of the validation lane. */
+export const maxLightRunFiles = 20;
+
+/** The worker count of a run of `fileCount` test files without a `TEST_SHARDS`
+ *  override. */
+export function defaultShardCount(fileCount: number, cores: number = navigator.hardwareConcurrency): number {
+  return fileCount <= maxLightRunFiles ? 1 : sharedRunWorkers(cores);
+}
+
 /** The hang guard ends a run whose test execution passes this many seconds. */
-export const defaultHangGuardSeconds = 180;
+export const defaultHangGuardSeconds = 600;
 
 /** Largest accepted `TEST_HANG_GUARD_SECONDS` override: one hour. A run that
  *  needs more than that is hung on any machine. */
@@ -432,10 +443,7 @@ async function main(): Promise<void> {
   files.sort();
   const uniqueFiles = [...new Set(files)];
 
-  // Keep a core free for timing-sensitive tests and cap process contention.
-  // TEST_SHARDS remains the explicit override for constrained or noisy machines.
-  const defaultShardCount = Math.max(4, Math.min(10, navigator.hardwareConcurrency - 1));
-  const shardCount = parseShardCount(process.env.TEST_SHARDS, defaultShardCount);
+  const shardCount = parseShardCount(process.env.TEST_SHARDS, defaultShardCount(uniqueFiles.length));
   if (shardCount === null) {
     process.stderr.write(`test-parallel: TEST_SHARDS must be a positive integer from 1 to ${maxShardCount}, got "${process.env.TEST_SHARDS}"\n`);
     process.exit(1);
@@ -476,7 +484,7 @@ async function main(): Promise<void> {
   const fits = process.platform === "win32" ? (band: readonly string[]) => fitsWindowsCommandLine(bandCommand(band, bandLabel(uniqueFiles.length))) : undefined;
   const bands = planTestBands(uniqueFiles, shardCount, bandWeight(uniqueFiles, durations, repoRoot, (file) => statSync(file).size), fits);
 
-  const leaveLane = await enterValidationLane("test");
+  const leaveLane = await enterValidationLane("test", { kind: shardCount === 1 ? "light" : "shared" });
   const start = performance.now();
   const tempGuard = createTestTempGuard();
   const tempLeaks: TempLeak[] = [];
@@ -501,8 +509,8 @@ async function main(): Promise<void> {
   };
   process.on("SIGTERM", killShards);
   process.on("SIGINT", killShards);
-  // The guard is far above a run on an idle development machine, which takes
-  // about 42 seconds, but a heavily loaded machine can reach it with no hang.
+  // The guard is far above a full run on an idle development machine, but a
+  // heavily loaded machine can reach it with no hang.
   // Bun's own per-test timeout ends a hung test body, hook, or child wait, so
   // this guard is for a file that never finishes loading, such as a top-level
   // await that never settles.

@@ -579,7 +579,7 @@ A challenge that loses still gets recorded in the findings document, so the next
 TypeScript harnesses and their unit tests type-check under a strict tsc gate that runs as part of `bun run lint`. The Python package has a separate uv command for Ruff formatting, lint, ty, and its fast tests. A test that takes more than 5 seconds has the `integration` mark, and `check:evals:integration` runs those. Run it after a change to the runner, the guidance suite, or the prompt treatment. Validate without provider spend:
 
 ```bash
-bun run lint:bench
+bun run lint:test-types
 bun run lint:bench-tables
 bun run lint:doc-coherence
 bun run lint:doc-src-paths

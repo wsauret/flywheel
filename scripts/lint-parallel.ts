@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { enterValidationLane } from "./validation-lane.js";
+import { enterValidationLane, sharedRunWorkers } from "./validation-lane.js";
 
 // A URL keeps its own separators and its leading slash, so `pathname` reads
 // `/C:/repo` on Windows and every `join` below it builds the invalid `\C:\repo`.
@@ -10,30 +10,38 @@ import { enterValidationLane } from "./validation-lane.js";
 const repoRoot = fileURLToPath(new URL("..", import.meta.url));
 mkdirSync(join(repoRoot, "node_modules/.cache"), { recursive: true });
 
+// `--all` goes to the linter step, which otherwise lints only the changed files.
+const args = process.argv.slice(2);
+const unknownArg = args.find((arg) => arg !== "--all");
+if (unknownArg !== undefined) {
+  process.stderr.write(`lint-parallel: unknown argument "${unknownArg}"; the only argument is --all\n`);
+  process.exit(1);
+}
+
 // Each step is declared as a `lint:*` script in package.json so its commands
 // and dependencies stay visible to knip's dependency analysis.
-const stepNames = ["tsc", "test-types", "bench", "bench-pins", "bench-tables", "model-catalog", "provider-model-literals", "oxlint", "knip", "knip-production", "files", "filenames", "terminal-io", "removal-dates", "safety", "lockfile", "boundaries", "owned-processes", "worker-ownership", "generated-docs", "doc-coherence", "doc-src-paths", "terminology", "intent", "diagnostics", "fact-retention", "module-containment", "projections", "skills", "vscode", "webview", "relay", "licenses"] as const;
+const stepNames = ["tsc", "test-types", "bench-pins", "bench-tables", "model-catalog", "provider-model-literals", "oxlint", "knip", "knip-production", "files", "filenames", "terminal-io", "removal-dates", "safety", "lockfile", "boundaries", "owned-processes", "worker-ownership", "generated-docs", "doc-coherence", "doc-src-paths", "terminology", "intent", "diagnostics", "fact-retention", "module-containment", "projections", "skills", "vscode", "webview", "relay", "licenses"] as const;
 
 // The maintainer's private companion checkout adds its check that the public
 // tree names no other coding-agent harness. A checkout without private/ has no
 // such step.
 const harnessNames = join(repoRoot, "private/scripts/check-harness-names.ts");
 const steps = [
-  ...stepNames.map((name) => ({ name, command: ["bun", "run", `lint:${name}`] })),
+  ...stepNames.map((name) => ({ name, command: ["bun", "run", `lint:${name}`, ...(name === "oxlint" ? args : [])] })),
   ...(existsSync(harnessNames) ? [{ name: "harness-names", command: ["bun", "run", harnessNames] }] : []),
 ];
 
-// Every step starts at once by default. Together they need about 10 GB, so a
-// machine with less memory, such as a hosted CI runner, sets LINT_CONCURRENCY
-// to run at most that many steps at a time.
+// Lint is a shared run of the validation lane, so by default it runs as many
+// steps at a time as a shared unit test run has workers. A machine with little
+// memory sets LINT_CONCURRENCY to run fewer steps at a time.
 const concurrencyOverride = process.env.LINT_CONCURRENCY?.trim() ?? "";
 if (concurrencyOverride !== "" && !/^[1-9][0-9]*$/.test(concurrencyOverride)) {
   process.stderr.write(`lint-parallel: LINT_CONCURRENCY must be a positive integer, got "${concurrencyOverride}"\n`);
   process.exit(1);
 }
-const concurrency = concurrencyOverride === "" ? steps.length : Number(concurrencyOverride);
+const concurrency = concurrencyOverride === "" ? sharedRunWorkers() : Number(concurrencyOverride);
 
-const leaveLane = await enterValidationLane("lint");
+const leaveLane = await enterValidationLane("lint", { kind: "shared" });
 const start = performance.now();
 const pending = [...steps];
 const results: { name: string; output: string; exitCode: number; elapsed: number }[] = [];

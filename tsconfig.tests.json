@@ -8,12 +8,15 @@
     // the case the flag exists for.
     "allowImportingTsExtensions": true
   },
+  // This project covers the tests, the scripts, and the benchmark tooling. The
+  // benchmark entries name single directories, because the task and fixture trees
+  // under bench/ are corpora, not code that this project compiles.
   // The ambient declarations come too. Nothing imports a global augmentation, so
   // it is reached by being included and no other way: without them this project
   // compiles the same `src` files against a different ambient world than
   // `tsconfig.json` does, and reports errors that are its own configuration's
   // rather than the code's.
-  "include": ["tests/**/*.ts", "tests/**/*.tsx", "scripts/**/*.ts", "private/scripts/**/*.ts", "src/**/*.d.ts", "bench/shared/native-persona-launcher.ts", "bench/shared/native-persona-worker.ts"],
+  "include": ["tests/**/*.ts", "tests/**/*.tsx", "scripts/**/*.ts", "private/scripts/**/*.ts", "src/**/*.d.ts", "bench/*.ts", "bench/shared/*.ts", "bench/ab-persona/*.ts", "bench/chat-ab/*.ts", "bench/harbor/*.ts", "bench/harbor/analysis/*.ts", "bench/linux-runtime-verification/*.ts"],
   // These fixtures are deliberate lint violations, which
   // tests/integration/oxlint-solid-bridge.test.ts lints; they are not meant to compile.
   // The sample shop of the website recordings holds planted defects, and each

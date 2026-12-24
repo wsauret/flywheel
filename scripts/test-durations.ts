@@ -12,7 +12,9 @@
  * a fraction of its work and the other bands the rest. It lives
  * outside the repository, so a run never changes a tracked file that a
  * concurrent agent also edits, and every worktree of the repository shares it.
- * Only the validation lane writes it, one run at a time. It is a cache: a
+ * Two full runs can finish at the same time. Each stores the whole record by
+ * rename from its own staging file, so the later writer wins, the record stays
+ * readable, and only the other run's samples are lost. It is a cache: a
  * missing or unreadable record plans by size, which is the behavior before any
  * measurement. A run that the hang guard ends still stores the files it
  * finished, so a machine whose first run is too slow does not plan by size
