@@ -1,0 +1,18 @@
+tests/unit/cli/module-nouns.test.ts
+  h_4b47e9e4a8b456 222
+tests/unit/orchestration/config/runtime-config-one-shot.test.ts
+  h_4b47e9e4a8b456 23,67,73,75-76,82,88,92
+tests/unit/orchestration/config/runtime-config-owner.test.ts
+  h_4b47e9e4a8b456 29-30,38,56,67,81,95,102,138,155,164,166,168
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "11b2a77628bc64d0f9d4207dee9cc9ae8cac2cab",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
