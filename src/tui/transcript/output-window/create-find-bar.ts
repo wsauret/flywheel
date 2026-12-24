@@ -3,7 +3,7 @@ import { compileFind, TRANSCRIPT_FIND_LIMIT, type FindMatcher } from "../../../p
 import type { TranscriptFindRequest, TranscriptFindResult } from "../../../protocol/transcript/transcript-protocol-types.js"
 import type { FindTarget } from "../../context/find/find-highlight.js"
 import type { OutputTranscriptView } from "../transcript-store/output-transcript-cache-types.js"
-import { createControlledTextEditor, SINGLE_LINE_TEXT_ENTRY_POLICY, type TextEditorPresentation, type TextEntryKeyEvent } from "../../terminal/keymap/text-entry.js"
+import { createControlledTextEditor, isLinefeedKey, SINGLE_LINE_TEXT_ENTRY_POLICY, type TextEditorPresentation, type TextEntryKeyEvent } from "../../terminal/keymap/text-entry.js"
 
 import { createTranscriptFind, type FindPage } from "../../../protocol/client/chat/transcript-find.js"
 
@@ -94,7 +94,7 @@ export function createFindBar(deps: FindBarDeps) {
     const name = event.name
     const handled = (): true => { event.preventDefault?.(); return true }
     if (name === "escape") { close(); return handled() }
-    if (name === "return" || name === "enter" || name === "kpenter" || name === "linefeed") { move(event.shift ? -1 : 1); return handled() }
+    if (name === "return" || name === "enter" || name === "kpenter" || isLinefeedKey(event)) { move(event.shift ? -1 : 1); return handled() }
     if (name === "down") { move(1); return handled() }
     if (name === "up") { move(-1); return handled() }
     if (event.meta && name === "r") { setRegex((enabled) => !enabled); return handled() }

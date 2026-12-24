@@ -69,6 +69,24 @@ describe("question dock Escape and number keys", () => {
     })
   })
 
+  it("adds a line to a text answer on Ctrl+J and sends both lines on Enter (PI-INTERACTION-245)", () => {
+    createRoot((dispose) => {
+      const onAnswer = mock(() => {})
+      const block: QuestionBlock = { kind: "question", toolUseId: "tool-question", questions: [singleQuestion("Name?", ["A"])], timestamp: 1 }
+      const form = createQuestionForm({ question: () => block, onAnswer, onCancel: () => {} })
+      form.handleKey({ name: "down" })
+      form.handlePaste("one")
+      form.handleKey({ name: "linefeed", sequence: "\n" })
+      form.handlePaste("two")
+      form.handleKey({ name: "j", ctrl: true, sequence: "j" })
+      form.handlePaste("three")
+      expect(onAnswer).not.toHaveBeenCalled()
+      form.handleKey({ name: "return" })
+      expect(onAnswer).toHaveBeenCalledWith({ "Name?": { kind: "freeform", text: "one\ntwo\nthree" } })
+      dispose()
+    })
+  })
+
   it("types a digit as text into an empty focused text option", () => {
     createRoot((dispose) => {
       const onAnswer = mock(() => {})

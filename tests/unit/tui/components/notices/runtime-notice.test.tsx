@@ -6,6 +6,7 @@ import { runtimeFaultCopy } from "../../../../../src/protocol/client/runtime/cop
 import flywheelTheme from "../../../../../src/protocol/settings/themes/flywheel.json" with { type: "json" }
 import { resolveTheme } from "../../../../../src/tui/context/theme/resolve.js"
 import { tuiFaultNotice } from "../../../../../src/tui/modules.js"
+import type { ToastInput } from "../../../../../src/tui/context/toast.js"
 import { runtimeQuery } from "../../../../helpers/runtime-dispatch.js"
 import type { RGBA } from "@opentui/core"
 
@@ -15,16 +16,17 @@ interface RenderedSpan { readonly text: string; readonly fg: { equals(other: RGB
 
 /** Renders the shell's runtime notice for one health, as the shell places it
  *  above the composer, and returns its styled spans. */
-async function renderNotice(health: Exclude<RuntimeHealth, { kind: "healthy" }>, copyReport = false): Promise<{ frame: string; spans: readonly RenderedSpan[]; copied: readonly string[]; queries: readonly RuntimeQuery[] }> {
+async function renderNotice(health: Exclude<RuntimeHealth, { kind: "healthy" }>, copyReport = false): Promise<{ frame: string; spans: readonly RenderedSpan[]; copied: readonly string[]; queries: readonly RuntimeQuery[]; toasts: readonly ToastInput[] }> {
   const [{ RuntimeNotice }, { ThemeProvider }] = await Promise.all([
     import("../../../../../src/tui/components/notices/runtime-notice.js"),
     import("../../../../../src/tui/context/theme.js"),
   ])
   const copied: string[] = []
   const queries: RuntimeQuery[] = []
+  const toasts: ToastInput[] = []
   const client: Pick<RuntimeClient, "query"> = { query: runtimeQuery({ "bugReport.failed": async (query) => { queries.push(query); return "account-assembled report" } }) }
   const notice = tuiFaultNotice(runtimeFaultCopy(health, "installed"), health, {
-    client, clipboard: { copy: async (text) => { copied.push(text) } }, showToast() {},
+    client, clipboard: { copy: async (text) => { copied.push(text); return "requested" } }, showToast: (toast) => { toasts.push(toast) },
   })
   const result = await testRender(
     () => createComponent(ThemeProvider, {
@@ -42,7 +44,7 @@ async function renderNotice(health: Exclude<RuntimeHealth, { kind: "healthy" }>,
       await result.mockMouse.click(lines[y]!.indexOf("Copy report") + 1, y)
       await Bun.sleep(0)
     }
-    return { frame: result.captureCharFrame(), spans: result.captureSpans().lines.flatMap((line) => line.spans), copied, queries }
+    return { frame: result.captureCharFrame(), spans: result.captureSpans().lines.flatMap((line) => line.spans), copied, queries, toasts }
   } finally {
     result.renderer.destroy()
   }
@@ -76,11 +78,12 @@ describe("RuntimeNotice", () => {
   })
 
   it.each(["crash_loop", "recovery_failed"] as const)("offers Copy of the account report after a %s report fails", async (kind) => {
-    const { frame, spans, copied, queries } = await renderNotice({ kind, cause: "failed", report: { kind: "failed" } }, true)
+    const { frame, spans, copied, queries, toasts } = await renderNotice({ kind, cause: "failed", report: { kind: "failed" } }, true)
     if (kind === "recovery_failed") expect(spans.find((span) => span.text.includes("could not restore"))?.fg.equals(theme.error)).toBe(true)
     expect(frame).toContain("Could not send bug report.")
     expect(frame).not.toContain("Report sent")
     expect(copied).toEqual(["account-assembled report"])
+    expect(toasts).toEqual([{ message: "Asked the terminal to copy the report", variant: "info" }])
     expect(queries).toEqual([{ type: "bugReport.failed", source: kind === "crash_loop" ? "service" : "executor" }])
   })
 

@@ -119,7 +119,7 @@ function startModals(published: Accessor<RuntimeAuthView | undefined>) {
   const { signals, services } = createShellState({ appService, runtimeConfig, now: () => 0, projectRoot: "/scratch/flywheel-test", setTerminalTitle: () => {}, showToast: () => {} })
   const modal = createModalStack()
   const modals = createModalModals({
-    directories: testDirectories(process.cwd()), launcher, clipboard: { copy: async () => {}, readImage: async () => null }, modal,
+    directories: testDirectories(process.cwd()), launcher, clipboard: { copy: async () => "clipboard", readImage: async () => null }, modal,
     signals: { ...signals, auth: published }, services, appService,
     tabs: () => [], activeSessionCount: () => 0, appVersion: "test", currentThemeName: () => "flywheel",
     startChat: refuse, switchForeground: refuse, activateSession: refuse, activateSessionById: refuse, closeSessionTab: () => {}, closeChat: refuse,

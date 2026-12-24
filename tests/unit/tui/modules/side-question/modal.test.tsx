@@ -5,6 +5,7 @@ import type { DomainReader } from "../../../../../src/protocol/protocol-module.j
 import { moduleDomainReader } from "../../../../../src/protocol/client/modules/module-domain.js"
 import { runtimeDispatch } from "../../../../helpers/runtime-dispatch.js"
 import type { FrontendMutation } from "../../../../../src/protocol/runtime/app-service-types.js"
+import type { ToastInput } from "../../../../../src/tui/context/toast.js"
 import type { TuiControllerHost } from "../../../../../src/tui/tui-module.js"
 import type { Renderable, TextareaRenderable, ScrollBoxRenderable as ScrollBox } from "@opentui/core"
 const { createSignal, createRoot } = await import("solid-js")
@@ -36,6 +37,7 @@ test("side question renders canonical streaming views and sends identity-bound a
   const [view, setView] = createSignal<SideQuestionView | null>(null)
   const requests: unknown[] = []
   const copied: string[] = []
+  const toasts: ToastInput[] = []
   const destinations: string[] = []
   let refusal: string | undefined
   const read = sideQuestionReader(view)
@@ -47,9 +49,9 @@ test("side question renders canonical streaming views and sends identity-bound a
   function Harness() {
     colors = useTheme().theme
     model = createSideQuestionModel({
-      enabled: () => true, read, client: { dispatch, query }, clipboard: { copy: async (text: string) => { copied.push(text) } },
+      enabled: () => true, read, client: { dispatch, query }, clipboard: { copy: async (text: string) => { copied.push(text); return "requested" } },
       navigate: { openSettings: async () => {}, openSurface: () => {}, navigateSession: (id: string) => { destinations.push(id) } },
-      showToast: () => {},
+      showToast: (toast) => { toasts.push(toast) },
     }, "parent", () => { closed++ })
     return <SideQuestionModal model={model} />
   }
@@ -96,6 +98,7 @@ test("side question renders canonical streaming views and sends identity-bound a
     expect(answerScroll.scrollTop).toBe(scrollBefore)
     await model.copy()
     expect(copied).toEqual([earlierAnswer])
+    expect(toasts).toEqual([{ message: "Asked the terminal to copy the answer", variant: "info" }])
     await model.clear()
     expect(requests.at(-1)).toEqual({ type: "side-question.clear", sessionId: "parent", revision: 4 })
     await model.keep()
@@ -153,7 +156,7 @@ test("surface owns typing, close, session-switch cleanup and stale request ident
   let dispose = () => {}
   const open = createRoot((release) => {
     dispose = release
-    return createSideQuestionSurface({ enabled, read, modal, client: { dispatch, query: async () => { throw new Error("No queries") } }, foregroundId: sessionId, auth: () => undefined, projectRoot: () => "", appVersion: "0.0.0-test", showToast: () => {}, clipboard: { copy: async () => {} }, navigate: { openSettings: async () => {}, openSurface: () => {}, navigateSession: () => {} } })
+    return createSideQuestionSurface({ enabled, read, modal, client: { dispatch, query: async () => { throw new Error("No queries") } }, foregroundId: sessionId, auth: () => undefined, projectRoot: () => "", appVersion: "0.0.0-test", showToast: () => {}, clipboard: { copy: async () => "clipboard" }, navigate: { openSettings: async () => {}, openSurface: () => {}, navigateSession: () => {} } })
   })
   open()
   const content = () => {
@@ -239,7 +242,7 @@ test.each([{ width: 100, height: 18 }, { width: 42, height: 20 }, { width: 90, h
   let colors: ReturnType<typeof useTheme>["theme"] | undefined
   function Harness() {
     colors = useTheme().theme
-    model = createSideQuestionModel({ enabled: () => true, read: sideQuestionReader(view), client: { dispatch: runtimeDispatch({}), query }, clipboard: { copy: async () => {} }, navigate: { openSettings: async () => {}, openSurface: () => {}, navigateSession: () => {} }, showToast: () => {} }, "parent", () => {})
+    model = createSideQuestionModel({ enabled: () => true, read: sideQuestionReader(view), client: { dispatch: runtimeDispatch({}), query }, clipboard: { copy: async () => "clipboard" }, navigate: { openSettings: async () => {}, openSurface: () => {}, navigateSession: () => {} }, showToast: () => {} }, "parent", () => {})
     return <SideQuestionModal model={model} />
   }
   const rendered = await testRender(() => <ThemeProvider mode="dark"><Harness /></ThemeProvider>, size)
@@ -264,7 +267,7 @@ test("automatic retirement during ask admission leaves the admitted request runn
   const requests: unknown[] = []
   const dispatch = runtimeDispatch({ "side-question.ask": (request) => { requests.push(request); return admitted.promise } })
   const [enabled, setEnabled] = createSignal(true)
-  const root = createRoot((dispose) => ({ dispose, model: createSideQuestionModel({ enabled, read: () => undefined, client: { dispatch, query }, clipboard: { copy: async () => {} }, navigate: { openSettings: async () => {}, openSurface: () => {}, navigateSession: () => {} }, showToast: () => {} }, "parent", dispose) }))
+  const root = createRoot((dispose) => ({ dispose, model: createSideQuestionModel({ enabled, read: () => undefined, client: { dispatch, query }, clipboard: { copy: async () => "clipboard" }, navigate: { openSettings: async () => {}, openSurface: () => {}, navigateSession: () => {} }, showToast: () => {} }, "parent", dispose) }))
   root.model.setDraft("question")
   const asking = root.model.ask()
   setEnabled(false)
@@ -280,7 +283,7 @@ test("closing during ask admission stops only the admitted request after disposa
   const answered = async (request: FrontendMutation) => { requests.push(request); return { ok: true as const } }
   const dispatch = runtimeDispatch({ "side-question.ask": (request) => { requests.push(request); return admitted.promise }, "side-question.clear": answered, "side-question.keep": answered, "side-question.stop": answered })
   const root = createRoot((dispose) => {
-    const model = createSideQuestionModel({ enabled: () => true, read: () => undefined, client: { dispatch, query }, clipboard: { copy: async () => {} }, navigate: { openSettings: async () => {}, openSurface: () => {}, navigateSession: () => {} }, showToast: () => {} }, "parent", dispose)
+    const model = createSideQuestionModel({ enabled: () => true, read: () => undefined, client: { dispatch, query }, clipboard: { copy: async () => "clipboard" }, navigate: { openSettings: async () => {}, openSurface: () => {}, navigateSession: () => {} }, showToast: () => {} }, "parent", dispose)
     return { model, dispose }
   })
   root.model.setDraft("question")

@@ -3,6 +3,7 @@ import type { TextareaRenderable } from "@opentui/core"
 import { readSideQuestionView } from "../../../protocol/modules/side-question.js"
 import type { TuiControllerHost } from "../../tui-module.js"
 import type { ListModalKeyEvent } from "../../components/modal/select/modal-list-keys.js"
+import { copyNotice } from "../../terminal/clipboard.js"
 import { createModalScrollController } from "../../components/modal/scroll/modal-scroll-controller.js"
 
 type Host = Pick<TuiControllerHost, "enabled" | "read" | "client" | "showToast" | "navigate" | "clipboard">
@@ -97,8 +98,8 @@ export function createSideQuestionModel(host: Host, sessionId: string, closeModa
   const copy = async () => {
     const answer = selected()?.answer
     if (!answer) return
-    try { await host.clipboard.copy(answer) }
-    catch { report("Could not copy the answer.") }
+    const outcome = await host.clipboard.copy(answer)
+    if (active) host.showToast(copyNotice(outcome, "answer"))
   }
   const browse = (direction: -1 | 1) => {
     const index = rows().findIndex((row) => row.id === selected()?.id)

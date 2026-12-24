@@ -1,3 +1,4 @@
+import { isLinefeedKey } from "../../../terminal/keymap/text-entry.js"
 import { moveCursor } from "./modal-select-helpers.js"
 
 /** The key-event shape the modal stack delivers to the top entry. */
@@ -63,7 +64,7 @@ export function createListModalKeys<R>(opts: ListModalKeyOptions<R>): (evt: List
       move(1)
       return
     }
-    if (name === "return" || name === "enter") {
+    if (name === "return" || name === "enter" || (opts.textInput !== undefined && isLinefeedKey(evt))) {
       evt.preventDefault?.()
       opts.onSelect(opts.cursor())
       return

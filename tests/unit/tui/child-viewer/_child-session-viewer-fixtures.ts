@@ -77,6 +77,6 @@ export function viewerComposer(overrides: Partial<ViewerComposerHost> = {}): Vie
     commandFrequency: () => new Map([["settings", 3]]),
     history: { entries: () => ["earlier message"], add: () => {} },
     projectFiles: async () => [],
-    clipboard: { copy: async () => {}, readImage: async () => null }, attachSlot: createComposerAttachSlot(), report: () => {}, ...overrides,
+    clipboard: { copy: async () => "clipboard", readImage: async () => null }, attachSlot: createComposerAttachSlot(), report: () => {}, ...overrides,
   }
 }

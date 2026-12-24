@@ -90,6 +90,8 @@ export function ComposerBody(props: {
       textColor={props.theme.text} focusedTextColor={props.theme.text}
       backgroundColor="transparent" focusedBackgroundColor="transparent"
       selectable={props.text.length > 0}
+      // The default also selects the cell under the caret, which no edit may take.
+      selectionOccupancy="boundary"
       placeholder={props.text ? null : new StyledText([stFg(props.theme.textMuted)(`  ${props.placeholder}`)])}
       onSubmit={() => props.onSubmit()}
       keyBindings={NATIVE_TEXT_ENTRY_KEY_BINDINGS}

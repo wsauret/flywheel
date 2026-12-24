@@ -1,6 +1,5 @@
 import { batch, createMemo, createSignal, onCleanup, untrack } from "solid-js"
-import { errorDetail, errorMessage as extractErrorMessage } from "../../../../../infra/diagnostics/error-message.js"
-import { Log } from "../../../../../infra/diagnostics/log.js"
+import { errorMessage as extractErrorMessage } from "../../../../../infra/diagnostics/error-message.js"
 import { isSessionId } from "../../../../../infra/substrate/session-id.js"
 import { effectiveSessionShortTitle, isActiveActivity, SHORT_TITLE_MAX_CHARS, type SessionCatalogError, type SessionCatalogRow } from "../../../../../protocol/runtime/app-service-types.js"
 import { dispatchInterrupt, isInterruptible, offeredSessionControls, resumeMutationType } from "../../../../../protocol/client/work/session-controls.js"
@@ -8,6 +7,7 @@ import { sessionTitleMatcher } from "../../../../../protocol/client/session/sess
 import { contentResults, createContentSearch, type ContentAnswer } from "../../../../../protocol/client/session/chat-content-search.js"
 import { createListModalKeys, type ListModalKeyEvent } from "../../../../components/modal/select/modal-list-keys.js"
 import { createControlledTextEditor, SINGLE_LINE_TEXT_ENTRY_POLICY, type TextEditorPresentation } from "../../../../terminal/keymap/text-entry.js"
+import { copyNotice } from "../../../../terminal/clipboard.js"
 import { SESSION_ROW_KEYS } from "../../../../terminal/keymap/session-list-keys.js"
 import { firstSelectableRow, matchAction, MAX_RENDERED_ROWS } from "../../../../components/modal/select/modal-select-helpers.js"
 import { flattenSessionRows, formatCompactTimeAgo, parseSessionIdQuery, pickerRowLastActive, timeAgoColumnWidth } from "../../../../modals/session-picker/picker-helpers.js"
@@ -17,8 +17,6 @@ import { groupSessionList, type GroupedChat } from "../../../../../protocol/clie
 import { isWorkingStatus } from "../../../../../protocol/session/status-protocol-types.js"
 import type { SessionModalAction, SessionModalDeps, SessionModalHook, SessionRenameState } from "./use-session-modal-types.js"
 import { createKeyedListSelection } from "../create-keyed-list-selection.js"
-
-const log = Log.create({ service: "session-modal" })
 
 /** Name a session in durable feedback: its title, or its id when untitled. */
 function sessionSubject(session: SessionCatalogRow): string {
@@ -251,11 +249,7 @@ export function useSessionModal(deps: SessionModalDeps, contentSearchDelayMs?: n
   function copySessionId(sessionId: string): void {
     const opened = entry
     void deps.clipboard.copy(sessionId)
-      .then(() => { if (opened?.isOpen()) showToast({ message: `Copied: ${sessionId}`, variant: "info" }) })
-      .catch((err) => {
-        log.info("session id clipboard copy failed", { sessionId, error: extractErrorMessage(err), errorDetail: errorDetail(err) })
-        if (opened?.isOpen()) showToast({ message: `Copy failed for ${sessionId}`, variant: "error" })
-      })
+      .then((outcome) => { if (opened?.isOpen()) showToast(copyNotice(outcome, "session ID")) })
   }
 
   function commitRename(): void {

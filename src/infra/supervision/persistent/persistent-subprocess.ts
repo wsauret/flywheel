@@ -38,7 +38,7 @@ interface PersistentLaunchRequest {
   readonly command: readonly string[]
   readonly cwd: string | undefined
   readonly env: PersistentEnvironment | undefined
-  readonly stdin: "ignore"
+  readonly stdin: "ignore" | Uint8Array
   readonly stdoutFd: number
   readonly stderrFd: number
   readonly detached: true
@@ -128,6 +128,9 @@ export interface PersistentLaunchData {
 }
 
 export interface PersistentLaunchOptions extends PersistentLaunchData {
+  /** The command's whole standard input, which it reads while this process
+   *  runs. A Windows launch outside every job passes none. */
+  readonly stdin?: string
   /** Runs the command, and all it starts, at this priority. A self-managed
    *  command, or one outside every job, takes none. */
   readonly priority?: ProcessPriority
@@ -255,6 +258,7 @@ export async function launchPersistentSubprocess(command: readonly string[], opt
   // long synchronous import, starts after this process is already starting.
   const spool = platform.createSpool()
   const supervised = platform.kind === "posix" && options.selfManaged !== true
+  const stdin = options.stdin === undefined ? "ignore" : Buffer.from(options.stdin)
   // A persistent process outlives the container of the process that starts
   // it, so it never carries that container's mark. A supervised one is a
   // container of its own, and its stop reaches what it started by its own
@@ -268,7 +272,7 @@ export async function launchPersistentSubprocess(command: readonly string[], opt
       ? commandSupervisorArgv(command, { lifetime: "persistent", killGraceMs: WINDOWS_STOP_GRACE_MS, container: { kind: "process-group" }, ...(options.priority === undefined ? {} : { priority: options.priority }) })
       : command
     if (platform.kind === "posix") {
-      const launched = await platform.launch({ command: launchedCommand, cwd: options.cwd, env, stdin: "ignore", stdoutFd: spool.stdoutFd, stderrFd: spool.stderrFd, detached: true })
+      const launched = await platform.launch({ command: launchedCommand, cwd: options.cwd, env, stdin, stdoutFd: spool.stdoutFd, stderrFd: spool.stderrFd, detached: true })
       child = launched
       // A self-managed command reads no admission; its control end closes at once.
       if (supervised) control = launched.control
@@ -278,7 +282,7 @@ export async function launchPersistentSubprocess(command: readonly string[], opt
       const breakaway = platform.launchBreakaway(request)
       child = breakaway.kind === "started" ? breakaway.child : await platform.launchOutsideJobs(request)
     } else {
-      child = await platform.launch({ command: launchedCommand, cwd: options.cwd, env, stdin: "ignore", stdoutFd: spool.stdoutFd, stderrFd: spool.stderrFd, detached: true }, options.priority)
+      child = await platform.launch({ command: launchedCommand, cwd: options.cwd, env, stdin, stdoutFd: spool.stdoutFd, stderrFd: spool.stderrFd, detached: true }, options.priority)
     }
   } catch (error) {
     try { await platform.closeSpool(spool) } catch { /* preserve the launch error */ }

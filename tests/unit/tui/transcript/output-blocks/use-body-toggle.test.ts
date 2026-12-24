@@ -2,6 +2,7 @@ import { describe, expect, it } from "bun:test"
 import { BoxRenderable, MouseEvent, ScrollBoxRenderable, TextBufferRenderable, TextRenderable } from "@opentui/core"
 import { createComponent } from "solid-js/web"
 import type { ClickToggleHook } from "../../../../../src/tui/transcript/output-blocks/use-body-toggle.js"
+import type { CopyOutcome } from "../../../../../src/tui/terminal/clipboard.js"
 import { hitsDrawnContent, hitsLabel } from "../../../../../src/tui/terminal/content-hit.js"
 
 /** A press on the first glyph of `target`, a text drawn at the origin. */
@@ -349,8 +350,8 @@ describe("useClickToggle body area", () => {
 
 })
 
-async function selectableBody(clickable = true) {
-  const [{ testRender }, { ThemeProvider }, { ToastProvider }, { useBodyToggle }, { useCopySelection }] = await Promise.all([
+async function selectableBody(clickable = true, outcome: CopyOutcome = "clipboard") {
+  const [{ testRender }, { ThemeProvider }, { ToastProvider, useToast }, { useBodyToggle }, { useCopySelection }] = await Promise.all([
     import("@opentui/solid"),
     import("../../../../../src/tui/context/theme.js"),
     import("../../../../../src/tui/context/toast.js"),
@@ -359,6 +360,7 @@ async function selectableBody(clickable = true) {
   ])
   let hook: ClickToggleHook | undefined
   let copySelection: (() => boolean) | undefined
+  let toast: ReturnType<typeof useToast> | undefined
   let toggles = 0
   const copied: string[] = []
   const result = await testRender(
@@ -368,8 +370,9 @@ async function selectableBody(clickable = true) {
         return createComponent(ToastProvider, {
           get children() {
             hook = useBodyToggle(() => clickable, () => { toggles += 1 })
+            toast = useToast()
             copySelection = useCopySelection({
-              copy: async (text) => { copied.push(text) },
+              copy: async (text) => { copied.push(text); return outcome },
               readImage: async () => null,
             })
             return null
@@ -397,7 +400,7 @@ async function selectableBody(clickable = true) {
   shell.add(body)
   result.renderer.root.add(shell)
   await result.renderOnce()
-  return { ...result, toggles: () => toggles, copied, body, text }
+  return { ...result, toggles: () => toggles, copied, notice: () => toast?.current, body, text }
 }
 
 describe("useBodyToggle native text selection", () => {
@@ -417,13 +420,20 @@ describe("useBodyToggle native text selection", () => {
     })
   }
 
-  it("copies a long drag without toggling", async () => {
-    const result = await selectableBody()
+  it.each([
+    ["clipboard", { message: "Copied to clipboard", variant: "info" }],
+    ["tmux", { message: "Copied to the tmux buffer", variant: "info" }],
+    ["requested", { message: "Asked the terminal to copy the text", variant: "info" }],
+    ["nothing", { message: "Nothing was copied", variant: "warning" }],
+  ] as const)("copies a long drag without toggling and says where the text went: %s", async (outcome, notice) => {
+    const result = await selectableBody(true, outcome)
     try {
       await result.mockMouse.pressDown(1, 0)
       await result.mockMouse.moveTo(4, 0)
       await result.mockMouse.release(4, 0)
       expect(result.copied).toEqual(["ello"])
+      await Promise.resolve()
+      expect(result.notice()).toEqual(notice)
       expect(result.toggles()).toBe(0)
     } finally {
       await result.renderer.destroy()

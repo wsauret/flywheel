@@ -420,13 +420,14 @@ export function Composer(props: ComposerProps) {
       return
     }
     const plain = !key.ctrl && !key.meta && !key.super
-    if (plain && (key.name === "return" || key.name === "tab")) {
-      const control = key.name === "return" ? "\n" : "\t"
+    const lineEnd = key.name === "return" || key.name === "linefeed"
+    if (plain && (lineEnd || key.name === "tab")) {
+      const control = lineEnd ? "\n" : "\t"
       if (pasteBurst.onControl(control, now)) {
         key.preventDefault?.()
         return
       }
-      if (key.name === "return" && pasteBurst.newlineShouldInsert(now)) {
+      if (lineEnd && pasteBurst.newlineShouldInsert(now)) {
         key.preventDefault?.()
         prompt.insertText("\n")
         syncComposerText()

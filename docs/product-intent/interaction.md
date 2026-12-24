@@ -18,6 +18,10 @@ Flywheel text fields provide consistent, discoverable terminal editing controls 
 
 In the terminal, every editable chat, subagent, and workflow agent prompt offers the same editing controls, history, command completion, and file mentions. A leading slash lists only commands available in that view. Enter completes and executes the highlighted command. Tab completes it without executing it. When no suggestion is available, Enter submits the command text as typed. An open list handles its keys before the surrounding view, so Escape dismisses the list and keeps the draft.
 
+## PI-INTERACTION-245: Ctrl+J adds a line in every terminal
+
+In the terminal, Ctrl+J adds a line to a prompt or to a text answer, also in terminal programs that do not report Shift+Enter. In a field of one line, it submits as Enter does. The shortcuts list names it.
+
 ## PI-INTERACTION-216: The terminal shows an inline hint for the highlighted command
 
 While the command list is open for a leading slash, the hint follows the highlighted command. If its name or alias starts with the text typed after the slash, the rest appears in muted text after the caret. A hint appears only where no text follows the caret on its line. Right Arrow accepts the hint once. Escape hides the list and the hint.
@@ -379,6 +383,10 @@ On the web client, Mod+K opens the session list with its search ready to type in
 ## PI-INTERACTION-028: Messages and code blocks can be copied on the web client
 
 Where there is a pointer, every message on the web client has a Copy control at its top right that copies its source text and takes no line of its own. On a touch device, dragging the transcript to the left reveals a Copy control beside each message until the person drags back or taps the transcript. Every fenced code block has its own Copy control that copies the code alone. A copy that succeeds says so briefly on the control it came from.
+
+## PI-INTERACTION-244: A copy says where the text went
+
+In the terminal, a copy notice says only what Flywheel knows: that the text is on the clipboard, that it is in the tmux buffer, or that the terminal program was asked to take it. When no way to copy exists, the notice says that nothing was copied.
 
 ## PI-INTERACTION-122: Transcript rows show when they started and how long they ran on the web client
 

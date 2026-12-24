@@ -1,6 +1,5 @@
 import type { Accessor, JSX } from "solid-js"
 import { createSignal } from "solid-js"
-import { errorMessage } from "../../../../infra/diagnostics/error-message.js"
 import { formatCostSplit, formatTokens } from "../../../../protocol/client/format.js"
 import { describeUpdateStatus } from "../../../../protocol/client/runtime/copy/update-status-copy.js"
 import type { BudgetView } from "../../../../protocol/session/budget-protocol-types.js"
@@ -9,6 +8,7 @@ import type { SessionLifecycleState } from "../../../../orchestration/session/me
 import type { ModuleRowAction } from "../../../../protocol/protocol-module.js"
 import { createListModalKeys } from "../../../components/modal/select/modal-list-keys.js"
 import type { ModalContext, ModalHandle } from "../../../components/modal-stack.js"
+import { copyNotice, type Clipboard } from "../../../terminal/clipboard.js"
 import type { ShellServices } from "../../state/shell-state.js"
 import type { StatusRow } from "../../../modals/status-modal-types.js"
 
@@ -91,7 +91,7 @@ interface StatusModalDeps {
   renderModal: () => JSX.Element
   rows: () => readonly StatusRow[]
   /** Clipboard writer (Clipboard.copy in production; injected for tests). */
-  copy: (text: string) => Promise<void>
+  copy: Clipboard["copy"]
   /** Runs a row's action once the modal has closed. */
   activate: (action: ModuleRowAction) => void
   showToast: ShellServices["showToast"]
@@ -122,8 +122,7 @@ export function useStatusModal(deps: StatusModalDeps): StatusModalHook {
     const owner = entry
     copyChain = copyChain
       .then(() => deps.copy(row.copy ?? row.value))
-      .then(() => { if (owner?.isOpen()) deps.showToast({ message: `${row.label} copied to clipboard`, variant: "info" }) })
-      .catch((err) => { if (owner?.isOpen()) deps.showToast({ message: `Copy failed: ${errorMessage(err)}`, variant: "error" }) })
+      .then((outcome) => { if (owner?.isOpen()) deps.showToast(copyNotice(outcome, row.label)) })
   }
 
   /** A row with an action runs it in place of the copy; the modal closes

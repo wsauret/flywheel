@@ -655,7 +655,9 @@ export function useModelModal(deps: ModelModalDeps): ModelModalHook {
           return true
         }
         if (evt.name === "backspace" && !state.query) { evt.preventDefault?.(); goBack(); return true }
-        return searchEditor.handleKey(evt) === "handled"
+        const result = searchEditor.handleKey(evt)
+        if (result === "submit") activateCurrent()
+        return result === "handled" || result === "submit"
       } else if (evt.name === "left" || evt.name === "h") {
         evt.preventDefault?.()
         goBack()

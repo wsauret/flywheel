@@ -67,7 +67,7 @@ export async function mountPrompt(options: MountOptions) {
   // The prompt holds no clipboard of its own: the shell injects one, so the test
   // injects a fake with the same surface.
   const clipboard = {
-    copy: async () => {},
+    copy: async () => "clipboard" as const,
     readImage: () => clipboardImage,
   }
   return testRender(

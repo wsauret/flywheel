@@ -45,7 +45,7 @@ function fakeAppService() {
 
 /** Kernel destinations no surface under test reaches. */
 const NAVIGATE: TuiNavigation = { openSettings: async () => {}, openSurface: () => {}, navigateSession: () => {} }
-const CLIPBOARD = { copy: async (_text: string) => {} }
+const CLIPBOARD = { copy: async (_text: string) => "clipboard" as const }
 /** The controller host values no surface under test reads. */
 const HOST = { auth: () => undefined, projectRoot: () => "/scratch/project", appVersion: "0.0.0-test", settings: { configBoolean: () => undefined, updateConfigBoolean: async () => ({ ok: true } as const) } }
 const CLIENT: Pick<RuntimeClient, "dispatch" | "query"> = { query: async () => { throw new Error("no query in this test") }, dispatch: async () => { throw new Error("no mutation is dispatched in this test") } }

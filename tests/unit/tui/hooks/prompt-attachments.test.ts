@@ -62,7 +62,7 @@ function createFakeTextarea(initialText = "") {
   }
 }
 
-const noClipboard = { copy: async () => {}, readImage: async () => null }
+const noClipboard = { copy: async () => "clipboard" as const, readImage: async () => null }
 const syntax = () => ({ resolveStyleId: () => undefined })
 const temporaryDirectories: string[] = []
 
@@ -480,7 +480,7 @@ describe("createPromptAttachments", () => {
   it("drops a clipboard image that resolves after the textarea is destroyed", async () => {
     let resolveImage!: (image: { mediaType: string; data: string }) => void
     const image = new Promise<{ mediaType: string; data: string }>((resolve) => { resolveImage = resolve })
-    const clipboard = { copy: async () => {}, readImage: () => image }
+    const clipboard = { copy: async () => "clipboard" as const, readImage: () => image }
     const { textarea, destroy } = createFakeTextarea("keep")
     const images = createPromptAttachments(syntax, () => "chat-1", clipboard)
     images.attach(textarea)
@@ -496,7 +496,7 @@ describe("createPromptAttachments", () => {
   it("drops a clipboard image when the textarea is replaced before it resolves", async () => {
     let resolveImage!: (image: { mediaType: string; data: string }) => void
     const image = new Promise<{ mediaType: string; data: string }>((resolve) => { resolveImage = resolve })
-    const clipboard = { copy: async () => {}, readImage: () => image }
+    const clipboard = { copy: async () => "clipboard" as const, readImage: () => image }
     const first = createFakeTextarea("first")
     const replacement = createFakeTextarea("replacement")
     const images = createPromptAttachments(syntax, () => "chat-1", clipboard)

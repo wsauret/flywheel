@@ -116,7 +116,7 @@ export function createModal(authOverride?: AuthModalDeps["auth"]) {
     },
     openBrowser: async () => true,
     signInPage: LOCAL_SIGN_IN,
-    clipboard: { copy: async () => {}, readImage: async () => null },
+    clipboard: { copy: async () => "clipboard", readImage: async () => null },
   } satisfies AuthModalDeps)
   return {
     modal,

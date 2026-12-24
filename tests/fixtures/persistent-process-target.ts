@@ -30,8 +30,9 @@ function endWithOwner(pid: number): void {
 
 endWithOwner(Number(owner))
 
-/** Starts the descendant in this process's own group or job and records its pid. */
-const startDescendant = (): void => {
+/** Starts the descendant and records its pid. Unless it is detached, it is in this process's own group or job, and on
+ *  Windows it then ends with this process. */
+const startDescendant = (detached: boolean): void => {
   const descendant = Bun.spawn([process.execPath, import.meta.path, "descendant", directory, owner], {
     stdin: "ignore",
     // Not inherited: this payload is launched detached, so by the time it starts
@@ -40,6 +41,7 @@ const startDescendant = (): void => {
     // to show that failure, which outlives the test that caused it.
     stdout: "ignore",
     stderr: "ignore",
+    detached,
     windowsHide: true,
   })
   descendant.unref()
@@ -48,7 +50,7 @@ const startDescendant = (): void => {
 
 if (mode === "payload") {
   writeFileSync(file("payload.pid"), String(process.pid))
-  startDescendant()
+  startDescendant(false)
   let tick = 0
   setInterval(() => {
     process.stdout.write(`stdout-${tick}\n`)
@@ -58,7 +60,8 @@ if (mode === "payload") {
 } else if (mode === "immediate") {
   process.exit(23)
 } else if (mode === "daemonize") {
-  startDescendant()
+  writeFileSync(file("stdin"), await Bun.stdin.text())
+  startDescendant(true)
   process.exit(0)
 } else if (mode === "descendant") {
   setInterval(() => {

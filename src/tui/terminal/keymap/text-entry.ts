@@ -70,7 +70,10 @@ export const TEXT_ENTRY_KEY_BINDINGS: readonly TextEntryKeyBinding[] = [
   { name: "enter", action: "submit" },
   { name: "linefeed", shift: true, action: "newline" },
   { name: "linefeed", ctrl: true, action: "newline" },
-  { name: "linefeed", action: "submit" },
+  // Ctrl+J adds a line in every terminal. A terminal sends it as a linefeed, or
+  // as the key itself once the Kitty keyboard protocol is on.
+  { name: "linefeed", action: "newline" },
+  { name: "j", ctrl: true, action: "newline" },
   { name: "kpenter", shift: true, action: "newline" },
   { name: "kpenter", ctrl: true, action: "newline" },
   { name: "kpenter", action: "submit" },
@@ -112,6 +115,13 @@ export interface TextEntryKeyEvent extends PrintableTextKeyEvent {
 /** Resolves a terminal key without consuming application-owned control chords. */
 export function resolveTextEntryAction(event: TextEntryKeyEvent): TextEntryAction | undefined {
   return TEXT_ENTRY_KEY_BINDINGS.find((binding) => bindingMatches(binding, event))?.action
+}
+
+/** Whether the key is Ctrl+J in either form that a terminal sends. A field of
+ *  one line has no line to add, so there the key is Enter (PI-INTERACTION-245). */
+export function isLinefeedKey(event: Pick<TextEntryKeyEvent, "name" | "ctrl" | "shift" | "meta" | "super">): boolean {
+  if (event.shift || event.meta || event.super) return false
+  return event.name === "linefeed" || (event.name === "j" && event.ctrl === true)
 }
 
 function bindingMatches(binding: TextEntryKeyBinding, event: TextEntryKeyEvent): boolean {
@@ -293,7 +303,7 @@ export function createControlledTextEditor(options: ControlledTextEditorOptions)
 
   return {
     handleKey(event) {
-      const action = resolveTextEntryAction(event)
+      const action = options.policy.kind === "single-line" && isLinefeedKey(event) ? "submit" : resolveTextEntryAction(event)
       if (action !== undefined) {
         if (!options.policy.actions.has(action)) return "unhandled"
         event.preventDefault?.()

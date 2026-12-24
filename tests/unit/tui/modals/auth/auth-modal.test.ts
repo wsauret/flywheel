@@ -135,6 +135,11 @@ describe("useAuthModal", () => {
       expect(sent("auth.login.answer")).toEqual([{ type: "auth.login.answer", providerId: "github_copilot", operationId: "copilot-operation", answer: "" }])
       expect(modal.authView()).toMatchObject({ kind: "device-code", userCode: "COPI-LOT1", url: "https://github.com/login/device" })
       expect(clipboard.copy).toHaveBeenCalledWith("COPI-LOT1")
+      expect(showToast).toHaveBeenLastCalledWith({ message: "Code copied to clipboard", variant: "info" })
+      clipboard.copy.mockImplementationOnce(async () => "tmux")
+      modals.input({ name: "c" })
+      await flush()
+      expect(showToast).toHaveBeenLastCalledWith({ message: "Code copied to the tmux buffer", variant: "info" })
       expect(sent("auth.refresh")).toEqual([])
 
       showToast.mockClear()

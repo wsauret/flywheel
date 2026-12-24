@@ -59,7 +59,7 @@ async function renderDock(question: QuestionBlock, reads: ReturnType<typeof read
   }
   const result = await testRender(() => (
     <ToastProvider><ThemeProvider mode="dark"><QuestionInputProvider><QuestionImagesProvider value={reads}>
-      <ModalProvider><Harness /><OverlayHost clipboard={{ copy: async () => {}, readImage: async () => null }} /></ModalProvider>
+      <ModalProvider><Harness /><OverlayHost clipboard={{ copy: async () => "clipboard", readImage: async () => null }} /></ModalProvider>
     </QuestionImagesProvider></QuestionInputProvider></ThemeProvider></ToastProvider>
   ), { width: 80, height })
   return { result, handles: { get input() { return input }, get overlay() { return overlay } } }

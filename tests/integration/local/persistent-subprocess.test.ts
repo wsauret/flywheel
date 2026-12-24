@@ -202,10 +202,14 @@ describe("persistent subprocess host contract", () => {
   }, 20_000)
 
   // An owned container would end the process with the command that starts it.
-  test("a daemonizing command answers its exit code, and the process that it leaves running stays", async () => {
+  test("a daemonizing command reads its input and answers its exit code, and the process that it leaves running stays", async () => {
     const scratch = fixture("persistent-daemonizing")
+    // More than a pipe holds at once.
+    const stdin = "copied line\n".repeat(20_000)
 
-    expect(await runDaemonizingCommand(target("daemonize", scratch), { timeoutMs: 10_000 })).toBe(0)
+    expect(await runDaemonizingCommand(target("daemonize", scratch), { stdin, timeoutMs: 10_000 })).toBe(0)
+    // A Windows launch outside every job passes no input.
+    expect(await Bun.file(scratch.file("stdin")).text()).toBe(process.platform === "win32" ? "" : stdin)
     const left = await pidFrom(scratch, "descendant.pid")
     await Bun.sleep(100)
     expect(processAlive(left)).toBe(true)

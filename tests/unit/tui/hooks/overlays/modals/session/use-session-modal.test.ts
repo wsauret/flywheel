@@ -62,7 +62,7 @@ describe("useSessionModal", () => {
       modals.input({ name: "Enter" })
       await Promise.resolve()
       expect(activateSession).toHaveBeenCalledWith(selected)
-      expect(showToast).toHaveBeenCalledWith({ message: "Copied: chat-1", variant: "info" })
+      expect(showToast).toHaveBeenCalledWith({ message: "Session ID copied to clipboard", variant: "info" })
       dispose()
     })
   })

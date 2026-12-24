@@ -10,10 +10,11 @@ import { createShellState, type ShellSignals } from "../../../../src/tui/hooks/s
 import { createModalStack } from "../../../../src/tui/components/modal-stack.js"
 import type { SessionActivationResult } from "../../../../src/tui/hooks/foreground/session-activation.js"
 import { useSessionModal } from "../../../../src/tui/hooks/overlays/modals/session/use-session-modal.js"
+import type { CopyOutcome } from "../../../../src/tui/terminal/clipboard.js"
 import { fakeLanes } from "../../../helpers/fake-lanes.js"
 import { runtimeDispatch, runtimeQuery, type QueryAnswer } from "../../../helpers/runtime-dispatch.js"
 
-export const mockClipboardCopy = mock(async (_text: string) => {})
+export const mockClipboardCopy = mock(async (_text: string): Promise<CopyOutcome> => "clipboard")
 
 type LoadingCatalogRow = Extract<SessionCatalogRow, { readonly totalsLoading: true }>
 

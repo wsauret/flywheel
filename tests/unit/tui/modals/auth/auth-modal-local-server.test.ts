@@ -32,7 +32,7 @@ function createModal(providers: readonly AuthProviderStatus[], suggestion: Promi
     appService: { subscribe: () => () => {}, onLane: fakeLanes().onLane, dispatch: recordedDispatch(dispatch, runtimeDispatch({ "auth.local.add": add, "auth.local.remove": remove })), query: runtimeQuery({ localProviderSuggestion: () => suggestion }) },
     openBrowser: async () => true,
     signInPage: LOCAL_SIGN_IN,
-    clipboard: { copy: async () => {}, readImage: async () => null },
+    clipboard: { copy: async () => "clipboard", readImage: async () => null },
   })
   modal.openAuthModal()
   const moveTo = (kind: "add-local" | "provider") => { while (modal.authRows()[modal.authModalCursor()]?.kind !== kind) modals.input({ name: "down" }) }

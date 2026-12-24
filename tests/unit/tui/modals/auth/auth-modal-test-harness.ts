@@ -8,6 +8,7 @@ import { createModalStack } from "../../../../../src/tui/components/modal-stack.
 import { useAuthModal } from "../../../../../src/tui/hooks/overlays/modals/auth/use-auth-modal.js"
 import type { AuthModalDeps, AuthModalHook } from "../../../../../src/tui/hooks/overlays/modals/auth/auth-modal-types.js"
 import type { ProviderModelView } from "../../../../../src/protocol/auth/provider-model-preference-protocol-types.js"
+import type { CopyOutcome } from "../../../../../src/tui/terminal/clipboard.js"
 import { fakeLanes } from "../../../../helpers/fake-lanes.js"
 import { recordedDispatch, runtimeDispatch, runtimeQuery, type DispatchAnswer, type DispatchAnswers, type QueryAnswer, type QueryAnswers } from "../../../../helpers/runtime-dispatch.js"
 
@@ -141,7 +142,7 @@ export function createModal(profileId: "default" | "work" = "default", authOverr
   const dispatch = mock((_request: FrontendMutation) => {})
   const runtime = runtimeAnswers()
   const dispatchRuntime = recordedDispatch(dispatch, runtimeDispatch(runtime))
-  const clipboard = { copy: mock(async () => {}), readImage: mock(async () => null) }
+  const clipboard = { copy: mock(async (): Promise<CopyOutcome> => "clipboard"), readImage: mock(async () => null) }
   const [notice, setNotice] = createSignal<AuthOperationNotice | undefined>()
   const auth = authOverride ?? (() => ({ providers: mockAuthStatuses, warnings: [], authFilePath: "/scratch/auth/auth.json", profile: { id: profileId, displayName: profileId === "default" ? "Default" : "Work", source: profileId === "default" ? "default" as const : "sticky" as const, availableProfiles: [{ id: "default", displayName: "Default" }, { id: "work", displayName: "Work" }] }, subscriptionSpendConsent: { kind: "available" as const, profileId, usageGeneration: 0, authorityIncarnation: "test-authority", authorityRevision: 0, accounts: [] }, ...noticeFields(notice()) }))
   const queries = queryAnswers(auth)

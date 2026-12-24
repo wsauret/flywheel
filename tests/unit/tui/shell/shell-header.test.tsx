@@ -90,7 +90,7 @@ async function renderHeader(options: {
     </box></ShellStateProvider>
   }
   const result = await testRender(() => <ToastProvider><ThemeProvider mode="dark"><TickPoolProvider><QuestionInputProvider>
-    <ModalProvider><Harness /><OverlayHost clipboard={{ copy: async () => {}, readImage: async () => null }} /></ModalProvider>
+    <ModalProvider><Harness /><OverlayHost clipboard={{ copy: async () => "clipboard", readImage: async () => null }} /></ModalProvider>
   </QuestionInputProvider></TickPoolProvider></ThemeProvider></ToastProvider>, { width, height: options.height ?? 28, kittyKeyboard: true })
   renders.push(result)
   await result.flush()

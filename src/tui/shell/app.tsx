@@ -28,6 +28,7 @@ import { createTuiErrorReports } from "../modules.js"
 import { setExitHandler, setRendererHandoff } from "../terminal/exit.js"
 import { releaseHandoffScreen } from "../terminal/handoff-screen.js"
 import { ownedCommandRunner } from "../../infra/owned-command.js"
+import { runDaemonizingCommand } from "../../infra/supervision/persistent/daemonizing-command.js"
 import type { LauncherScope } from "../../infra/process-supervisor.js"
 import { createClipboard } from "../terminal/clipboard.js"
 import { createTerminalOutput, type TerminalOutput } from "../terminal/terminal-output.js"
@@ -94,7 +95,7 @@ export async function startTUI(options: TUIOptions): Promise<void> {
 
   // One clipboard for this TUI: the console overlay, the crash screen, and the
   // shell all copy through the same owned commands.
-  const clipboard = createClipboard(ownedCommandRunner(options.launcher))
+  const clipboard = createClipboard(ownedCommandRunner(options.launcher), runDaemonizingCommand)
   const output = createTerminalOutput()
   const stdout = output.rendererConfig.stdout ?? process.stdout
   const nativeSession = new NativeSession(stdout)
@@ -177,9 +178,7 @@ export async function startTUI(options: TUIOptions): Promise<void> {
         consoleOptions: {
           keyBindings: [{ name: "y", ctrl: true, action: "copy-selection" }],
           onCopySelection: (text) => {
-            clipboard.copy(text).catch((error) => {
-              Log.create({ service: "app" }).error("clipboard copy failed", { error: errorMessage(error) })
-            })
+            void clipboard.copy(text)
           },
         },
       },

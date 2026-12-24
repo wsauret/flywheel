@@ -432,7 +432,7 @@ describe("child session viewer input owner", () => {
     expect(input.text()).toBe("")
   })
   it("pastes a clipboard image on ctrl+v", async () => {
-    const composer = viewerComposer({ clipboard: { copy: async () => {}, readImage: async () => ({ mediaType: "image/png", data: "aW1n" }) } })
+    const composer = viewerComposer({ clipboard: { copy: async () => "clipboard", readImage: async () => ({ mediaType: "image/png", data: "aW1n" }) } })
     const sent: ChatInput[] = []
     const input = await createChildSessionViewerInput({ onClose: () => {}, onSubmit: async (message) => { sent.push(message); return true }, composer })
     input.onKey({ name: "v", ctrl: true })

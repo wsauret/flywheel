@@ -15,7 +15,7 @@ async function renderStats(read: () => UsageSessionStats, size: { width: number;
     createStatsSurface({
       modal, client: { query, dispatch: runtimeDispatch({}) },
       foregroundId: () => "session-a", auth: () => undefined, projectRoot: () => "/scratch", appVersion: "0.0.0-test", enabled: () => true,
-      read: () => undefined, clipboard: { copy: async () => {} }, navigate: { openSettings: async () => {}, openSurface: () => {}, navigateSession: () => {} }, showToast: () => {},
+      read: () => undefined, clipboard: { copy: async () => "clipboard" }, navigate: { openSettings: async () => {}, openSurface: () => {}, navigateSession: () => {} }, showToast: () => {},
     })()
     const entry = modal.stack[0]
     if (!entry) throw new Error("Stats did not open")

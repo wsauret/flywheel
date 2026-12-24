@@ -322,7 +322,7 @@ describe("sent image previews", () => {
         images: [{ mediaType: "image/png", data: twoColorPng(800, 600) }] }} />
     }
     const result = await testRender(() => <ToastProvider><ThemeProvider mode="dark"><QuestionInputProvider>
-      <ModalProvider><Harness /><OverlayHost clipboard={{ copy: async () => {}, readImage: async () => null }} /></ModalProvider>
+      <ModalProvider><Harness /><OverlayHost clipboard={{ copy: async () => "clipboard", readImage: async () => null }} /></ModalProvider>
     </QuestionInputProvider></ThemeProvider></ToastProvider>, { width: 90, height: 40 })
     try {
       const [preview] = await loadImages(result)

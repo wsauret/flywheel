@@ -2,7 +2,7 @@
 
 import { beforeEach, describe, expect, it, mock } from "bun:test"
 
-const copy = mock(async (_text: string) => {})
+const copy = mock(async (_text: string) => "clipboard" as const)
 // The modals holds no clipboard of its own: the shell injects one, so the test
 // injects a fake with the same surface.
 const clipboard = { copy, readImage: async () => null }

@@ -1,13 +1,14 @@
 import { describe, expect, it, mock } from "bun:test"
 import type { BugReportResult } from "../../../../../src/protocol/modules/bug-reports.js"
 import { createSendReport } from "../../../../../src/tui/modules/bug-reports/send-report.js"
+import type { CopyOutcome } from "../../../../../src/tui/terminal/clipboard.js"
 import type { ToastInput } from "../../../../../src/tui/context/toast.js"
 import { runtimeDispatch, runtimeQuery } from "../../../../helpers/runtime-dispatch.js"
 
 function harness(foregroundId: string | undefined) {
   const dispatch = mock(async (): Promise<BugReportResult> => ({ ok: true, reportId: "FW-1234" }))
   const showToast = mock((_toast: ToastInput) => {})
-  const copy = mock(async (_text: string) => {})
+  const copy = mock(async (_text: string): Promise<CopyOutcome> => "clipboard")
   const send = createSendReport({
     client: { dispatch: runtimeDispatch({ "bugReport.submit": dispatch }), query: runtimeQuery({}) },
     foregroundId: () => foregroundId, clipboard: { copy }, showToast, appVersion: "1.2.3",
@@ -27,7 +28,11 @@ describe("Report a bug in the terminal", () => {
     h.dispatch.mockImplementationOnce(async () => ({ ok: false, kind: "unavailable", error: "offline", reportText: "account-assembled report" }))
     expect(await h.send(undefined)).toBe(false)
     expect(h.copy).toHaveBeenCalledWith("account-assembled report")
-    expect(h.showToast).toHaveBeenLastCalledWith({ message: "Could not send bug report: offline Report copied to the clipboard.", variant: "error" })
+    expect(h.showToast).toHaveBeenLastCalledWith({ message: "Could not send bug report: offline Report copied to clipboard.", variant: "error" })
+    h.dispatch.mockImplementationOnce(async () => ({ ok: false, kind: "unavailable", error: "offline" }))
+    h.copy.mockImplementationOnce(async () => "nothing")
+    expect(await h.send(undefined)).toBe(false)
+    expect(h.showToast).toHaveBeenLastCalledWith({ message: "Could not send bug report: offline Nothing was copied.", variant: "error" })
   })
 
   it("sends before a session exists and refuses an oversized note without sending, so the prompt keeps it", async () => {

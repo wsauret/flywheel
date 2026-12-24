@@ -5,6 +5,7 @@ import { errorDetail, errorMessage } from "../../infra/diagnostics/error-message
 import { Log } from "../../infra/diagnostics/log.js"
 import type { OwnedCommandRunner } from "../../infra/owned-command.js"
 import { windowsClipboard } from "../../infra/platform/windows/clipboard.js"
+import type { DaemonizingCommandOptions } from "../../infra/supervision/persistent/daemonizing-command.js"
 
 const log = Log.create({ service: "clipboard" })
 
@@ -20,26 +21,62 @@ async function deleteClipboardTempFile(path: string, source: string): Promise<vo
   }
 }
 
-/** One copy shape for every platform tool: run it in an owned container with
- *  the text on its standard input, and await the exit. */
-function pipeCopy(run: OwnedCommandRunner, argv: readonly string[]): (text: string) => Promise<void> {
-  return async (text) => {
-    const result = await run(argv, { stdin: text, timeoutMs: CLIPBOARD_LEASE_MS })
-    if (result.exitCode !== 0) {
-      log.info("clipboard command failed", { command: argv[0], exitCode: result.exitCode, timedOut: result.timedOut })
-    }
+/** Where a copy is known to be. `requested` means that the terminal program was
+ *  asked to take the text, which it can refuse without an answer. */
+export type CopyOutcome = "clipboard" | "tmux" | "requested" | "nothing"
+
+interface CopyNotice {
+  readonly message: string
+  readonly variant: "info" | "warning"
+}
+
+/** The notice of a copy, in the one set of words that every caller shows
+ *  (PI-INTERACTION-244). `subject` names what was copied without an article,
+ *  such as "code". */
+export function copyNotice(outcome: CopyOutcome, subject?: string): CopyNotice {
+  const copied = subject === undefined ? "Copied" : `${subject.charAt(0).toUpperCase()}${subject.slice(1)} copied`
+  switch (outcome) {
+    case "clipboard": return { message: `${copied} to clipboard`, variant: "info" }
+    case "tmux": return { message: `${copied} to the tmux buffer`, variant: "info" }
+    case "requested": return { message: `Asked the terminal to copy the ${subject ?? "text"}`, variant: "info" }
+    case "nothing": return { message: "Nothing was copied", variant: "warning" }
   }
 }
 
-function writeOsc52(text: string): void {
-  if (!process.stdout.isTTY) return
-  const base64 = Buffer.from(text).toString("base64")
-  const osc52 = `\x1b]52;c;${base64}\x07`
-  const passthrough = process.env.TMUX || process.env.STY
-  const sequence = passthrough ? `\x1bPtmux;\x1b${osc52}\x1b\\` : osc52
-  process.stdout.write(sequence)
+/** Runs one copy command and answers its exit code, or undefined when it did
+ *  not end within its time. */
+type CopyCommandRunner = (argv: readonly string[], options: { readonly stdin: string; readonly timeoutMs: number }) => Promise<number | null | undefined>
+
+/** One copy shape for every command: run it with the text on its standard
+ *  input, and answer whether it took the text. */
+function pipeCopy(run: CopyCommandRunner, argv: readonly string[]): (text: string) => Promise<boolean> {
+  return async (text) => {
+    try {
+      const exitCode = await run(argv, { stdin: text, timeoutMs: CLIPBOARD_LEASE_MS })
+      if (exitCode === 0) return true
+      log.info("clipboard command failed", { command: argv[0], exitCode, timedOut: exitCode === undefined })
+    } catch (err) {
+      log.info("clipboard command failed", { command: argv[0], error: errorMessage(err), errorDetail: errorDetail(err) })
+    }
+    return false
+  }
 }
 
+/** One part of a sequence for GNU screen, which drops a control string that is
+ *  longer than its buffer. Screen 4.0 takes 250 bytes and drops 256. */
+const SCREEN_PART = /[^]{1,76}/g
+
+/** Asks the terminal program to take the text (OSC 52). tmux and GNU screen
+ *  hand a sequence to the terminal only inside a control string of their own
+ *  form. False when standard output is no terminal. */
+function writeOsc52(text: string): boolean {
+  if (!process.stdout.isTTY) return false
+  const osc52 = `\x1b]52;c;${Buffer.from(text).toString("base64")}\x07`
+  if (process.env.TMUX) process.stdout.write(`\x1bPtmux;\x1b${osc52}\x1b\\`)
+  else if (process.env.STY) process.stdout.write(osc52.replace(SCREEN_PART, "\x1bP$&\x1b\\"))
+  else process.stdout.write(osc52)
+  return true
+}
 
 interface ClipboardImage {
   readonly mediaType: string
@@ -47,27 +84,55 @@ interface ClipboardImage {
 }
 
 export interface Clipboard {
-  copy(text: string): Promise<void>
+  /** Copies by every way that this terminal has, and answers the surest place
+   *  that took the text. Never rejects: a way that fails is logged. */
+  copy(text: string): Promise<CopyOutcome>
   readImage(): Promise<ClipboardImage | null>
 }
 
 /** The platform's clipboard tools, resolved once per instance. The platform and
- *  its tools are fixed for the process, so the resolution is memoized; the owned
- *  command runner is injected, because the clipboard holds no launch authority
+ *  its tools are fixed for the process, so the resolution is memoized; both
+ *  command runners are injected, because the clipboard holds no launch authority
  *  of its own. */
-export function createClipboard(run: OwnedCommandRunner): Clipboard {
-  let copyMethod: ((text: string) => Promise<void>) | undefined
+export function createClipboard(
+  run: OwnedCommandRunner,
+  runDaemonizing: (command: readonly string[], options: DaemonizingCommandOptions) => Promise<number | undefined>,
+): Clipboard {
+  let copyMethod: ((text: string) => Promise<boolean>) | undefined
   let imageReadMethod: (() => Promise<ClipboardImage | null>) | undefined
 
-  const resolveCopyMethod = (): ((text: string) => Promise<void>) => {
+  const runOwned: CopyCommandRunner = async (argv, options) => {
+    const { exitCode, timedOut } = await run(argv, options)
+    return timedOut ? undefined : exitCode
+  }
+
+  // With -w, tmux also hands the text to the terminal's clipboard itself. Its
+  // default settings refuse that to an escape sequence. A tmux before 3.2 does
+  // not know -w and fails.
+  const loadTmuxBuffer = pipeCopy(runOwned, ["tmux", "load-buffer", "-w", "-"])
+
+  const copyThroughTerminal = async (text: string): Promise<CopyOutcome> => {
+    if (process.env.TMUX && Bun.which("tmux") && await loadTmuxBuffer(text)) return "tmux"
+    return writeOsc52(text) ? "requested" : "nothing"
+  }
+
+  const resolveCopyMethod = (): ((text: string) => Promise<boolean>) => {
     const os = process.platform
 
-    if (os === "darwin" && Bun.which("pbcopy")) return pipeCopy(run, ["pbcopy"])
+    if (os === "darwin" && Bun.which("pbcopy")) return pipeCopy(runOwned, ["pbcopy"])
 
+    // A Linux clipboard holds text only while the process that offers it lives.
+    // Each tool leaves a process of its own for that, which an owned container
+    // would end with the tool: it reports success, and the clipboard is empty.
     if (os === "linux") {
-      if (process.env.WAYLAND_DISPLAY && Bun.which("wl-copy")) return pipeCopy(run, ["wl-copy"])
-      if (Bun.which("xclip")) return pipeCopy(run, ["xclip", "-selection", "clipboard"])
-      if (Bun.which("xsel")) return pipeCopy(run, ["xsel", "--clipboard", "--input"])
+      const wayland = Boolean(process.env.WAYLAND_DISPLAY)
+      if (wayland && Bun.which("wl-copy")) return pipeCopy(runDaemonizing, ["wl-copy", "--type", "text/plain"])
+      const tool = Bun.which("xclip") ? ["xclip", "-selection", "clipboard"] : Bun.which("xsel") ? ["xsel", "--clipboard", "--input"] : undefined
+      if (tool !== undefined) {
+        const copy = pipeCopy(runDaemonizing, tool)
+        // Only some Wayland compositors take over the X11 clipboard, and none says so.
+        return wayland ? async (text) => { await copy(text); return false } : copy
+      }
     }
 
     // Windows has no clipboard command, so the only other way to reach it is
@@ -77,12 +142,14 @@ export function createClipboard(run: OwnedCommandRunner): Clipboard {
       const clipboard = windowsClipboard()
       if (clipboard) {
         return async (text) => {
-          if (!await clipboard.writeText(text)) log.info("clipboard was held by another process for too long to take")
+          const written = await clipboard.writeText(text)
+          if (!written) log.info("clipboard was held by another process for too long to take")
+          return written
         }
       }
     }
 
-    return async (_text: string) => {}
+    return async () => false
   }
 
   const resolveImageReadMethod = (): (() => Promise<ClipboardImage | null>) => {
@@ -189,10 +256,10 @@ export function createClipboard(run: OwnedCommandRunner): Clipboard {
   }
 
   return {
-    async copy(text: string): Promise<void> {
-      writeOsc52(text)
+    async copy(text: string): Promise<CopyOutcome> {
       copyMethod ??= resolveCopyMethod()
-      await copyMethod(text)
+      const [onClipboard, throughTerminal] = await Promise.all([copyMethod(text), copyThroughTerminal(text)])
+      return onClipboard ? "clipboard" : throughTerminal
     },
     async readImage(): Promise<ClipboardImage | null> {
       imageReadMethod ??= resolveImageReadMethod()

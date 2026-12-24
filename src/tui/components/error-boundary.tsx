@@ -6,7 +6,7 @@ import { createSignal, For, Show } from "solid-js"
 import type { RuntimeClient } from "../../protocol/runtime/app-service-types.js"
 import type { TuiErrorReport, TuiErrorReportProps } from "../tui-module.js"
 import { Button } from "./controls/button.js"
-import type { Clipboard } from "../terminal/clipboard.js"
+import { copyNotice, type Clipboard, type CopyOutcome } from "../terminal/clipboard.js"
 
 interface ErrorComponentProps {
   error: Error
@@ -24,7 +24,7 @@ interface ErrorComponentProps {
 
 export function ErrorComponent(props: ErrorComponentProps) {
   const { theme } = useTheme()
-  const [copied, setCopied] = createSignal(false)
+  const [copied, setCopied] = createSignal<CopyOutcome>()
   // eslint-disable-next-line solid/reactivity -- createReports is a static factory from the composition root; the reports read the other props through getters
   const reports = props.createReports({
     get client() { return props.appService },
@@ -37,8 +37,7 @@ export function ErrorComponent(props: ErrorComponentProps) {
     const errorText = reports.length > 0
       ? reports.map((report) => report.copyText()).join("\n\n")
       : `Flywheel Error:\n\n${props.error.stack || props.error.message}`
-    await props.clipboard.copy(errorText)
-    setCopied(true)
+    setCopied(await props.clipboard.copy(errorText))
   }
 
   const handleExit = () => {
@@ -52,7 +51,8 @@ export function ErrorComponent(props: ErrorComponentProps) {
     <box flexDirection="column" flexGrow={1} gap={1} padding={2}>
       <box flexDirection="row" flexShrink={0} gap={2} alignItems="center">
         <text fg={theme.error} attributes={BOLD} flexShrink={0}>Fatal Error</text>
-        <Button label={copied() ? "Copied!" : "Copy Report"} onPress={() => { void copyError() }} />
+        <Button label="Copy Report" onPress={() => { void copyError() }} />
+        <Show when={copied()}>{(outcome) => <text fg={copyNotice(outcome()).variant === "warning" ? theme.warning : theme.textMuted}>{copyNotice(outcome(), "report").message}</text>}</Show>
       </box>
       <For each={reports}>{(report) => <>
         <Show when={report.status()}>{(status) => <text fg={report.failed() ? theme.error : theme.textMuted} flexShrink={0}>{status()}</text>}</Show>

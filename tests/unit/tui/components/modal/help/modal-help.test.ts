@@ -18,7 +18,7 @@ describe("ModalHelp shortcuts", () => {
     expect(rendered).toEqual([
       ["Prompt", [
         "alt+enter / enter - Send prompt",
-        "shift+enter / ctrl+enter - Insert new line",
+        "shift+enter / ctrl+enter / ctrl+j - Insert new line",
         "esc - Close/cancel/interrupt",
         "! command - Run in the project directory · esc returns to chat",
         "up arrow (column 1) - Open prompt history",

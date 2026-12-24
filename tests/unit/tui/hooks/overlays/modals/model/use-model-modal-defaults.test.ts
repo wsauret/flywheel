@@ -75,7 +75,8 @@ describe("model modal global defaults", () => {
         expect(hook.modelModalState().scope).toBe("session")
         expect(hook.modelModalState().view.kind).toBe("models")
       }
-      modals.input({ name: "return" })
+      // The search field has one line, so Ctrl+J is Enter (PI-INTERACTION-245).
+      modals.input(roleId === "chat" ? { name: "j", ctrl: true } : { name: "return" })
       for (let turn = 0; turn < 20; turn++) await Promise.resolve()
       expect(saves).toEqual([{ type: "model.save_effort", scope: { kind: "session", sessionId: "session-a" }, slot: { kind: "role", roleId }, model: "gpt-6-luna", effort: "low", expected: { kind: "value", value: { model: "lost-model", effort: null } } }])
       expect(toasts.at(-1)).toBe(roleId === "workflow-agent" ? `Updated ${roleId} for this auth profile` : record ? "Updated Plan for this subagent" : "Updated chat for this chat")

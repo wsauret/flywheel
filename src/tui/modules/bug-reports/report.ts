@@ -6,6 +6,7 @@ import {
   type BugReportConsentResult, type BugReportInput, type BugReportResult,
 } from "../../../protocol/modules/bug-reports.js"
 import { createSignal, onMount, onCleanup } from "solid-js"
+import { copyNotice } from "../../terminal/clipboard.js"
 import type { TuiErrorReport, TuiErrorReportProps, TuiFaultNotice, TuiFaultNoticeHost } from "../../tui-module.js"
 
 /** The results that kept a report local on purpose, which the screen states in muted text. */
@@ -132,8 +133,7 @@ export function reportFaultNotice(notice: TuiFaultNotice, health: RuntimeHealth,
           try {
             const text = await host.client.query({ type: "bugReport.failed", source: health.kind === "crash_loop" ? "service" : "executor" })
             if (text === null) { host.showToast({ message: "This fault report is no longer available.", variant: "warning" }); return }
-            await host.clipboard.copy(text)
-            host.showToast({ message: "Report copied.", variant: "success" })
+            host.showToast(copyNotice(await host.clipboard.copy(text), "report"))
           } catch (error) {
             host.showToast({ message: `Could not copy the report: ${errorMessage(error)}`, variant: "error" })
           }

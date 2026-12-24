@@ -50,7 +50,7 @@ const ACTION_HELP = {
 } satisfies ActionHelp
 
 function displayKey(name: string): string {
-  if (["return", "enter", "linefeed", "kpenter"].includes(name)) return "enter"
+  if (["return", "enter", "kpenter"].includes(name)) return "enter"
   if (name === "escape") return "esc"
   if (["left", "right", "up", "down"].includes(name)) return `${name} arrow`
   return name
@@ -65,6 +65,8 @@ interface DisplayBinding {
 }
 
 function displayBinding(binding: DisplayBinding): string {
+  // A person has no linefeed key: the byte is what a terminal sends for Ctrl+J.
+  if (binding.name === "linefeed") return "ctrl+j"
   return [
     binding.ctrl ? "ctrl" : undefined,
     binding.meta ? "alt" : undefined,

@@ -60,6 +60,16 @@ describe("createListModalKeys", () => {
     expect(h.cursor()).toBe(2)
   })
 
+  it("activates the cursor row on Ctrl+J only while the list has a text field (PI-INTERACTION-245)", () => {
+    const field = harness({ textInput: () => {} })
+    field.handleKey({ name: "linefeed" })
+    field.handleKey({ name: "j", ctrl: true })
+    expect(field.onSelect.mock.calls).toEqual([[1], [1]])
+    const list = harness()
+    list.handleKey({ name: "linefeed" })
+    expect(list.onSelect).not.toHaveBeenCalled()
+  })
+
   it("lets extra consume a key before the shared dispatch", () => {
     const h = harness({ extra: (evt) => evt.name === "escape" })
     h.handleKey({ name: "escape" })

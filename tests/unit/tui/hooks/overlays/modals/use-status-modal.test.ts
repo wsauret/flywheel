@@ -3,6 +3,7 @@ import { createRoot } from "solid-js"
 import { createModalStack, type ModalContext } from "../../../../../../src/tui/components/modal-stack.js"
 import type { ModuleRowAction } from "../../../../../../src/protocol/protocol-module.js"
 import { statusRows, useStatusModal, type StatusModalHook } from "../../../../../../src/tui/hooks/overlays/modals/use-status-modal.js"
+import type { CopyOutcome } from "../../../../../../src/tui/terminal/clipboard.js"
 import type { StatusRow } from "../../../../../../src/tui/modals/status-modal-types.js"
 import type { UpdateAutoInstall, UpdateStatus, UpdateStatusView } from "../../../../../../src/protocol/runtime/update-protocol-types.js"
 
@@ -29,7 +30,7 @@ interface Harness {
   readonly dispose: () => void
 }
 
-function harness(rows: readonly StatusRow[] = ROWS): Harness {
+function harness(rows: readonly StatusRow[] = ROWS, outcome: CopyOutcome = "clipboard"): Harness {
   const copied: string[] = []
   const toasts: string[] = []
   const activated: ModuleRowAction[] = []
@@ -40,7 +41,7 @@ function harness(rows: readonly StatusRow[] = ROWS): Harness {
       modal,
       renderModal: () => null,
       rows: () => rows,
-      copy: async (text) => { copied.push(text) },
+      copy: async (text) => { copied.push(text); return outcome },
       activate: (action) => { activated.push(action) },
       showToast: ({ message }) => { toasts.push(message) },
     })

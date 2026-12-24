@@ -41,7 +41,7 @@ function createModal(providers: readonly AuthProviderStatus[], profileId: "defau
     appService: { subscribe: () => () => {}, onLane: fakeLanes().onLane, dispatch: recordedDispatch(dispatch, runtime), query },
     openBrowser: async () => true,
     signInPage: LOCAL_SIGN_IN,
-    clipboard: { copy: async () => {}, readImage: async () => null },
+    clipboard: { copy: async () => "clipboard", readImage: async () => null },
   })
   /** The requests of one type the modal sent to the runtime. */
   const sent = (type: FrontendMutation["type"]) => dispatch.mock.calls.flatMap(([request]) => request.type === type ? [request] : [])

@@ -1,5 +1,6 @@
 import type { TuiControllerHost } from "../../tui-module.js"
 import { crashReportText, reportStatus, submitTuiReport } from "./report.js"
+import { copyNotice } from "../../terminal/clipboard.js"
 import { errorMessage } from "../../../infra/diagnostics/error-message.js"
 
 /** The terminal's Report a bug: it sends a manual report at once, with the
@@ -18,10 +19,8 @@ export function createSendReport(host: Pick<TuiControllerHost, "client" | "foreg
     const result = await submitTuiReport(host.client, { kind: "manual", error, sessionId, note })
     let message = reportStatus(result, "manual")
     if (!result.ok) {
-      try {
-        await host.clipboard.copy(crashReportText({ kind: "manual", error, version: host.appVersion, sessionId, note, result }))
-        message += " Report copied to the clipboard."
-      } catch (cause) { message += ` Could not copy the report: ${errorMessage(cause)}` }
+      const outcome = await host.clipboard.copy(crashReportText({ kind: "manual", error, version: host.appVersion, sessionId, note, result }))
+      message += ` ${copyNotice(outcome, "report").message}.`
     }
     host.showToast({ message, variant: result.ok ? "success" : "error" })
     return result.ok

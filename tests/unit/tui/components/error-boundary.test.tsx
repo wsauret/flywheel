@@ -4,6 +4,7 @@ import { testRender } from "@opentui/solid"
 import { createSignal } from "solid-js"
 import type { FrontendMutation, RuntimeClient } from "../../../../src/protocol/runtime/app-service-types.js"
 import { AUTOMATIC_REPORTS_OFF_STATUS, AUTOMATIC_REPORTS_QUESTION, DO_NOT_TRACK_REPORT_STATUS, type BugReportConsentResult, type BugReportResult } from "../../../../src/protocol/modules/bug-reports.js"
+import type { CopyOutcome } from "../../../../src/tui/terminal/clipboard.js"
 import { ErrorComponent } from "../../../../src/tui/components/error-boundary.js"
 import { createTuiErrorReports } from "../../../../src/tui/modules.js"
 import { ThemeProvider } from "../../../../src/tui/context/theme.js"
@@ -24,7 +25,7 @@ async function crashScreen(crash = new TypeError("render failed")) {
   const dispatch = mock(async (_command: FrontendMutation) => await sending.promise)
   const consent = mock(async (command: FrontendMutation): Promise<BugReportConsentResult> => ({ ok: true, automatic: "allow" in command && command.allow === true }))
   const client: Pick<RuntimeClient, "dispatch"> = { dispatch: runtimeDispatch({ "bugReport.submit": dispatch, "bugReport.consent": consent }) }
-  const copy = mock(async (_text: string) => {})
+  const copy = mock(async (_text: string): Promise<CopyOutcome> => "clipboard")
   const [version, setVersion] = createSignal("1.2.3")
   const result = await testRender(() => <ThemeProvider mode="dark">
     <ErrorComponent error={crash} appService={client} appVersion={version()} sessionId="chat-1"
@@ -122,7 +123,12 @@ describe("crash report screen", () => {
           surface: "tui", sessionId: "chat-1", failure: "offline",
         })
       }
-      expect(screen.captureCharFrame()).toContain("Copied!")
+      expect(screen.captureCharFrame()).toContain("Report copied to clipboard")
+      screen.copy.mockImplementationOnce(async () => "nothing")
+      await press(screen, "Copy Report")
+      const notice = screen.captureSpans().lines.flatMap((line) => line.spans).find((span) => span.text.includes("Nothing was copied"))
+      expect(notice?.fg.equals(theme.warning)).toBe(true)
+      expect(screen.captureCharFrame()).not.toContain("Report copied")
     } finally { screen.renderer.destroy() }
   })
 

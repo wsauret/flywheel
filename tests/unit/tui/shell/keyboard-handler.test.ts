@@ -237,6 +237,17 @@ describe("createKeyboardHandler", () => {
     expect(preventDefault).toHaveBeenCalledTimes(1)
   })
 
+  it("keeps a chord bound to tab cycling from the prompt, but leaves Tab to it", () => {
+    const preventDefault = mock(() => {})
+    const switchForeground = mock((_id: string) => {})
+    const tabs = () => [tab("chat-1", true), tab("chat-2", false)] satisfies ReturnType<KeyboardDeps["tabs"]>
+    createKeyboardHandler(createDeps({ tabs, switchForeground })).handleKey({ name: "tab", preventDefault })
+    expect(preventDefault).not.toHaveBeenCalled()
+    createKeyboardHandler(createDeps({ tabs, switchForeground, keymap: createKeymap({ "tab.next": "ctrl+j" }).keymap })).handleKey({ name: "j", ctrl: true, preventDefault })
+    expect(preventDefault).toHaveBeenCalledTimes(1)
+    expect(switchForeground.mock.calls).toEqual([["chat-2"], ["chat-2"]])
+  })
+
   it("resumes the foreground session with Ctrl+R while its resume hint shows", () => {
     const resume = mock(() => {})
     const preventDefault = mock(() => {})

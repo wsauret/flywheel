@@ -137,6 +137,15 @@ export function createKeyboardHandler(deps: KeyboardHandlerDeps) {
     }
   }
 
+  // Tab stays with the composer, which must see one inside a paste. A chord that
+  // a person bound instead can also be an editing key, such as Ctrl+J.
+  function tabCycle(direction: 1 | -1): (evt: KeyboardEventLike) => void {
+    return (evt) => {
+      if (evt.name !== "tab") evt.preventDefault?.()
+      cycleSession(direction)
+    }
+  }
+
   function tabActivation(index: number): (evt: KeyboardEventLike) => void {
     return (evt) => {
       evt.preventDefault?.()
@@ -151,7 +160,7 @@ export function createKeyboardHandler(deps: KeyboardHandlerDeps) {
   // Actions that consume a chord the focused textarea also binds must
   // preventDefault (Ctrl+w previously both closed the tab AND deleted a word
   // from the draft - close is async, so the renderable's default still
-  // fired). Tab cycling deliberately does not, matching prior behavior.
+  // fired).
   const bindingActions: BindingActions = {
     help: (evt) => { evt.preventDefault?.(); deps.openCommandPalette() },
     new: (evt) => { evt.preventDefault?.(); promptBarActions.newChat() },
@@ -171,8 +180,8 @@ export function createKeyboardHandler(deps: KeyboardHandlerDeps) {
       evt.preventDefault?.()
       deps.sessionControls.resume()
     },
-    "tab.next": promptBarActions.nextTab,
-    "tab.previous": () => cycleSession(-1),
+    "tab.next": tabCycle(1),
+    "tab.previous": tabCycle(-1),
     "tab.1": tabActivation(0),
     "tab.2": tabActivation(1),
     "tab.3": tabActivation(2),
