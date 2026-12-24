@@ -1,0 +1,66 @@
+src/orchestration/modules/experiments.ts
+  h_4b47e9e4a8b456 9-10,99,101
+src/orchestration/modules/experiments/charter.ts
+  h_4b47e9e4a8b456 15-20
+src/orchestration/modules/experiments/definitions/skills/experiment-charter/references/loop-rules.md
+  h_4b47e9e4a8b456 10
+src/orchestration/modules/experiments/experiment-command.ts
+  h_4b47e9e4a8b456 1,15,24,29,38-42,44-45,48,69-71,75-94,123,135,152-166,169
+src/orchestration/modules/experiments/finalize-child-run.ts
+  h_4b47e9e4a8b456 113-114,246
+src/orchestration/modules/experiments/git/git-worktree.ts
+  h_4b47e9e4a8b456 7,16-19,34-41,44
+src/orchestration/modules/experiments/runtime.ts
+  h_4b47e9e4a8b456 15,110,117,120
+src/orchestration/modules/experiments/state/facts.ts
+  h_4b47e9e4a8b456 106-108
+src/orchestration/modules/experiments/state/projection.ts
+  h_4b47e9e4a8b456 32,34-37,66,104,132,166-167,185
+src/orchestration/modules/experiments/state/result-analysis.ts
+  h_4b47e9e4a8b456 131-134,145-147
+src/orchestration/modules/experiments/state/types.ts
+  h_4b47e9e4a8b456 53-56
+src/orchestration/modules/experiments/system-prompt-fragment.ts
+  h_4b47e9e4a8b456 20
+src/orchestration/modules/experiments/tools/init-experiment.ts
+  h_4b47e9e4a8b456 11,34,45-46,50-52,72-75,84-90,92
+src/orchestration/modules/experiments/tools/run-experiment.ts
+  h_4b47e9e4a8b456 6,12,141,187-191,193,195,198-199,204
+src/protocol/modules/experiments.ts
+  h_4b47e9e4a8b456 26-28
+tests/unit/orchestration/agent-runtime/tools/dispatch/tool-exposure-planner.test.ts
+  h_4b47e9e4a8b456 110
+tests/unit/orchestration/modules/experiments/charter.test.ts
+  h_4b47e9e4a8b456 2,41-53
+tests/unit/orchestration/modules/experiments/chat-observer.test.ts
+  h_4b47e9e4a8b456 23
+tests/unit/orchestration/modules/experiments/experiment-command.test.ts
+  h_4b47e9e4a8b456 44-45,60-62,115,117,151-174,178-180,184-185,190
+tests/unit/orchestration/modules/experiments/experiment-skills.test.ts
+  h_4b47e9e4a8b456 292
+tests/unit/orchestration/modules/experiments/git/git-worktree.test.ts
+  h_4b47e9e4a8b456 5,50-55
+tests/unit/orchestration/modules/experiments/state/projection.test.ts
+  h_4b47e9e4a8b456 128,133,136
+tests/unit/orchestration/modules/experiments/state/run-record.test.ts
+  h_4b47e9e4a8b456 22
+tests/unit/orchestration/modules/experiments/state/state-reconstruction.test.ts
+  h_4b47e9e4a8b456 64-65,69,132-133
+tests/unit/orchestration/modules/experiments/tools/init-experiment.test.ts
+  h_4b47e9e4a8b456 51,54,112,114-116,121-122,125,130,134,137,139,141-142
+tests/unit/orchestration/modules/experiments/tools/log-experiment.test.ts
+  h_4b47e9e4a8b456 31,102,109-111
+tests/unit/orchestration/modules/experiments/tools/run-experiment.test.ts
+  h_4b47e9e4a8b456 17,143-164,212,221,236-248
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "a47ca2ece50fa6f475f296af0ac12443186f719a",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
