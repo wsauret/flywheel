@@ -1,0 +1,144 @@
+docs/architecture-intent/agency.md
+  h_4b47e9e4a8b456 73
+docs/architecture.md
+  h_4b47e9e4a8b456 257-258,630
+docs/product-intent/agent-methods.md
+  h_4b47e9e4a8b456 191-195,431
+docs/terminology.md
+  h_4b47e9e4a8b456 48
+src/infra/definitions/agent-assets/person-words.ts
+  h_4b47e9e4a8b456 1-27
+src/infra/substrate/events/chat-input.ts
+  h_4b47e9e4a8b456 60-61,67
+src/infra/substrate/events/output-blocks.ts
+  h_4b47e9e4a8b456 483-484
+src/orchestration/agent-runtime/compaction/token-counter.ts
+  h_4b47e9e4a8b456 23,295-297
+src/orchestration/agent-runtime/llm/history/provider-history.ts
+  h_4b47e9e4a8b456 1,66-68,70-73
+src/orchestration/agent-runtime/loop/agent-loop.ts
+  h_4b47e9e4a8b456 80
+src/orchestration/agent-runtime/loop/tool-calls/agent-loop-tool-context.ts
+  h_4b47e9e4a8b456 21-23,45,69
+src/orchestration/agent-runtime/tools/definitions/workflow-launch.ts
+  h_4b47e9e4a8b456 26-28
+src/orchestration/agent-runtime/tools/definitions/workflow-tool.ts
+  h_4b47e9e4a8b456 16,101-103,214,235-236,250
+src/orchestration/agent-runtime/tools/definitions/workflow.ts
+  h_4b47e9e4a8b456 61,128
+src/orchestration/agent-runtime/tools/sessions/message-session.ts
+  h_4b47e9e4a8b456 6-7,14-17,190-191,202
+src/orchestration/agent-runtime/tools/types.ts
+  h_4b47e9e4a8b456 24,572-576
+src/orchestration/agent-runtime/types.ts
+  h_4b47e9e4a8b456 93-95
+src/orchestration/app-service/project-state/project-state-sessions.ts
+  h_4b47e9e4a8b456 171-172
+src/orchestration/module-contract/module-seams.ts
+  h_4b47e9e4a8b456 490-493
+src/orchestration/modules/subagents.ts
+  h_4b47e9e4a8b456 168-169
+src/orchestration/modules/subagents/execution/dispatch/control-actions.ts
+  h_4b47e9e4a8b456 57-58
+src/orchestration/modules/subagents/execution/dispatch/dispatch-deps.ts
+  h_4b47e9e4a8b456 44-48
+src/orchestration/modules/subagents/execution/prompts.ts
+  h_4b47e9e4a8b456 66,70
+src/orchestration/modules/subagents/execution/session-authority.ts
+  h_4b47e9e4a8b456 257-258
+src/orchestration/modules/subagents/execution/tool.ts
+  h_4b47e9e4a8b456 5,157-158,176-178
+src/orchestration/modules/subagents/tool.ts
+  h_4b47e9e4a8b456 91
+src/orchestration/modules/workflows/definitions/skills/workflow-authoring/references/implement-briefs.md
+  h_4b47e9e4a8b456 18
+src/orchestration/modules/workflows/definitions/skills/workflow-authoring/references/review-briefs.md
+  h_4b47e9e4a8b456 10,28-29
+src/orchestration/modules/workflows/definitions/skills/workflow-authoring/references/spec-briefs.md
+  h_4b47e9e4a8b456 9,54
+src/orchestration/session/control/children/child-session-publication.ts
+  h_4b47e9e4a8b456 20,140-145,296,300
+src/orchestration/session/conversation/conversation-entry-schemas.ts
+  h_4b47e9e4a8b456 139,146-151,154-171,328-331,376,378,388-390
+src/orchestration/session/conversation/conversation-facts.ts
+  h_4b47e9e4a8b456 6,99-112,203,218,340-341,343,345-346
+src/orchestration/session/conversation/tree/brief-entry.ts
+  h_4b47e9e4a8b456 1,43-44,48-54
+src/orchestration/session/conversation/tree/conversation-tree-content-extraction.ts
+  h_4b47e9e4a8b456 26
+src/orchestration/session/history/ask-user-answer.ts
+  h_4b47e9e4a8b456 4-11,16
+src/orchestration/session/history/person-words.ts
+  h_4b47e9e4a8b456 1-100
+src/orchestration/workflow-host/execution/agent-callback.ts
+  h_4b47e9e4a8b456 37-38,181,213,257-260,462
+src/orchestration/workflow-host/lifecycle/launch-pipeline.ts
+  h_4b47e9e4a8b456 182
+src/orchestration/workflow-host/lifecycle/publish.ts
+  h_4b47e9e4a8b456 115-116,155
+src/workflows/context-bundle/context-facts.ts
+  h_4b47e9e4a8b456 77-91,274,288-297,304,306-314
+src/workflows/context-bundle/context-files.ts
+  h_4b47e9e4a8b456 32,38-40,46,140,147,179
+src/workflows/context-bundle/context-projection.ts
+  h_4b47e9e4a8b456 88-92
+src/workflows/context-bundle/context.ts
+  h_4b47e9e4a8b456 27,63-66,73,160,367,615
+src/workflows/context-bundle/workflow-request.ts
+  h_4b47e9e4a8b456 1,8,37,40,42-43,52-53,57,63-66,69-80
+src/workflows/vm/host/attempt-runner.ts
+  h_4b47e9e4a8b456 22,86-88,330
+tests/fixtures/modules/baseline.json
+  h_4b47e9e4a8b456 858,906
+tests/unit/orchestration/agent-runtime/llm/llm-converters.test.ts
+  h_4b47e9e4a8b456 9-10,83-96
+tests/unit/orchestration/agent-runtime/subagent/_fixtures.ts
+  h_4b47e9e4a8b456 26,77
+tests/unit/orchestration/agent-runtime/tools/definitions/workflow-tool.test.ts
+  h_4b47e9e4a8b456 21,116-126
+tests/unit/orchestration/modules/subagents/_script-agent-fixtures.ts
+  h_4b47e9e4a8b456 16,105,110,119,156
+tests/unit/orchestration/modules/subagents/_subagent-child-fixtures.ts
+  h_4b47e9e4a8b456 99,106
+tests/unit/orchestration/modules/subagents/launch-inheritance.test.ts
+  h_4b47e9e4a8b456 1-189
+tests/unit/orchestration/modules/subagents/script-agent.test.ts
+  h_4b47e9e4a8b456 46-61
+tests/unit/orchestration/modules/subagents/subagent-prompt-inspectability.test.ts
+  h_4b47e9e4a8b456 18,24,27,114,135,172-173
+tests/unit/orchestration/session/control/messaging/session-messaging.test.ts
+  h_4b47e9e4a8b456 5-7,60-72,82,149-167
+tests/unit/orchestration/session/conversation-block-projection.test.ts
+  h_4b47e9e4a8b456 122-129
+tests/unit/orchestration/session/conversation-image-content.test.ts
+  h_4b47e9e4a8b456 14-15,90-111
+tests/unit/orchestration/workflow-host/worker-opening-turn.test.ts
+  h_4b47e9e4a8b456 5,17-19,101-133
+tests/unit/orchestration/workflow-host/workflow-controller-launch-origins.test.ts
+  h_4b47e9e4a8b456 47,50,80,89
+tests/unit/workflows/definitions/prompt-assembly.test.ts
+  h_4b47e9e4a8b456 27,49,53,62,67
+tests/unit/workflows/queue/attempt-artifacts.test.ts
+  h_4b47e9e4a8b456 33-35,38-39,76,86,89,95-113
+tests/unit/workflows/queue/context-store.test.ts
+  h_4b47e9e4a8b456 142-169
+tests/unit/workflows/queue/pipeline-audit.test.ts
+  h_4b47e9e4a8b456 107
+tests/unit/workflows/vm/host/attempt-runner-prompt-parity.test.ts
+  h_4b47e9e4a8b456 26-27
+tests/unit/workflows/vm/pipeline-ordering.test.ts
+  h_4b47e9e4a8b456 685
+tests/unit/workflows/vm/recovery/recovery.test.ts
+  h_4b47e9e4a8b456 134
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "d83ddcc0b7736e17f237fa82538cbe6cd0675428",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
