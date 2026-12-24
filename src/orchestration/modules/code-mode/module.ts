@@ -36,9 +36,9 @@ const code = {
       capabilities: [],
       scriptFunction: "llm",
       callSummary: ({ label }) => ({ label }),
-      create: ({ modules }) => {
+      create: ({ kernel, modules }) => {
         const runtime = modules.get(codeModeRuntime)
-        return runtime ? { tool: modelCallWith(runtime.callModel) } : { reason: "code mode is not wired" }
+        return runtime ? { tool: modelCallWith(runtime.callModel, kernel.treeCapabilities) } : { reason: "code mode is not wired" }
       },
     },
   },

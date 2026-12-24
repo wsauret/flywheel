@@ -3,6 +3,7 @@ import { DebugLog } from "../../../../../src/infra/diagnostics/debug-log.js"
 import { isRecord } from "../../../../../src/infra/guards/record.js"
 import { OutputProjector } from "../../../../../src/infra/substrate/output/projector/output-projector.js"
 import { createToolResultDisplayMetaCursorReader } from "../../../../../src/orchestration/session/conversation/transcript/tool-result-meta.js"
+import { modelCallWith } from "../../../../../src/orchestration/modules/code-mode/model-call.js"
 import { codeModeServices } from "../../../../helpers/code-mode-worker.js"
 import { CALL_MODEL, modelCallHarnesses, ROOT, SESSION } from "./_model-call-fixtures.js"
 
@@ -12,6 +13,13 @@ const open = modelCallHarnesses(() => services())
 const SCHEMA = `{ type: "object", properties: { kind: { type: "string", enum: ["bug", "feature"] } }, required: ["kind"], additionalProperties: false }`
 
 describe("llm() in a script", () => {
+  it("tells the agent that it is for a few calls, and names the workflow only in a tree that has one", () => {
+    const guide = (workflows: boolean): string => modelCallWith(async () => ({ outcome: "ok", content: "" }), (term) => workflows && term === "workflow").description
+    expect(guide(true)).toContain("It is for a one-off judgement or a few calls. For model work over many items, use a workflow, so that the person sees and controls it.")
+    expect(guide(false)).toContain("It is for a one-off judgement or a few calls. Ask the person before model work over many items.")
+    expect(guide(false)).not.toContain("workflow")
+  })
+
   it("gives parallel calls their text, on the role of these calls, with the requests and the priced usage on the session of the script", async () => {
     const fixture = open(({ text }) => text.includes("ONE") ? "first" : "second")
     try {

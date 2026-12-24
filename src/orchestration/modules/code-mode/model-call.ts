@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto"
 import { Result, Schema } from "effect"
+import type { CapabilityCheck } from "../../../infra/definitions/capability-text.js"
 import { answerSchema, checkAnswer, type AnswerSchema } from "../../../infra/definitions/answer-schema.js"
 import { Log } from "../../../infra/diagnostics/log.js"
 import { coalesceRepeats } from "../../../infra/diagnostics/repeat-coalescer.js"
@@ -26,7 +27,7 @@ const SYSTEM_PROMPT = `You answer one task that a program gives you. A program r
 
 The message holds the task in <prompt>. When it holds <instructions>, follow them in how you do the task. When it holds <answer_schema>, answer with exactly one JSON object that matches that JSON Schema, with no code fence and no other text. Otherwise answer with only what the task asks for: no preamble, no comment, and no question back. When <problems> is there, your previous answer had those problems, so answer again without them.`
 
-const GUIDE = `\`await llm(prompt, { system?, schema?, label? })\` in a script makes one model call that runs no tools and sees only what you pass, not this conversation. It resolves to the answer text, or with \`schema\` (a JSON Schema) to the checked value, so do not parse it. \`system\` is an instruction separate from \`prompt\`, and \`label\` names the call on its row. Use it for judgement that code cannot make over data that the script already has: classify, extract or summarize. Each call carries a fixed overhead, so one call over a list is better than one call for each short item. The call rejects when it gets no answer, or no answer that matches \`schema\` after ${ATTEMPTS} attempts.`
+const guide = (has: CapabilityCheck): string => `\`await llm(prompt, { system?, schema?, label? })\` in a script makes one model call that runs no tools and sees only what you pass, not this conversation. It resolves to the answer text, or with \`schema\` (a JSON Schema) to the checked value, so do not parse it. \`system\` is an instruction separate from \`prompt\`, and \`label\` names the call on its row. Use it for judgement that code cannot make over data that the script already has: classify, extract or summarize. Each call carries a fixed overhead, so one call over a list is better than one call for each short item. It is for a one-off judgement or a few calls. ${has("workflow") ? "For model work over many items, use a workflow, so that the person sees and controls it." : "Ask the person before model work over many items."} The call rejects when it gets no answer, or no answer that matches \`schema\` after ${ATTEMPTS} attempts.`
 
 const ModelCallInput = Schema.Struct({
   prompt: Schema.String,
@@ -36,11 +37,11 @@ const ModelCallInput = Schema.Struct({
 
 /** The function that scripts call as `llm()`, with the given handler behind it. Every agent of a tree reads the same
  *  bytes (ARCH-CONTEXT-018). */
-export function modelCallWith(execute: RuntimeTool["execute"]): RuntimeTool {
+export function modelCallWith(execute: RuntimeTool["execute"], has: CapabilityCheck): RuntimeTool {
   return {
     name: "llm",
     action: "shell_exec",
-    description: GUIDE,
+    description: guide(has),
     inputSchema: {
       type: "object",
       properties: {
