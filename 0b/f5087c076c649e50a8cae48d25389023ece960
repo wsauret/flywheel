@@ -1,0 +1,406 @@
+bench/chat-ab/campaign-subject.ts
+  h_4b47e9e4a8b456 173
+bun.lock
+  h_4b47e9e4a8b456 36,41-43,46,302,304,306,514,516,518,520,522,524,526,528,530,532,534,536,538,540,542,544,546,548,550,552,554,556,558,560,562,564,566,568,570,572,574,576,578,580,582,584,586,588,590,592,594,596,598,600,602,604,606,608,610,612,614,616,618,620,622,624,626,628,630,1096,1098,1146,1166,1196,1202-1204,1326,1354,1494,1496,1498,1502,1514-1516,1724,1728,1766-1767,1908-1909,1970,1972,1974,2020-2021
+knip.jsonc
+  h_4b47e9e4a8b456 37-40
+package.json
+  h_4b47e9e4a8b456 167,172-174,177
+relay/worker/src/admission.test.ts
+  h_4b47e9e4a8b456 13
+relay/worker/test/relay-runtime.test.ts
+  h_4b47e9e4a8b456 89
+relay/worker/test/relay-sockets.ts
+  h_4b47e9e4a8b456 30
+scripts/anti-slop-llm/diff-rules/backends.ts
+  h_4b47e9e4a8b456 138
+scripts/binary-native-assets.ts
+  h_4b47e9e4a8b456 348
+scripts/build-claude-plugin.ts
+  h_4b47e9e4a8b456 243
+scripts/claude-engine-asset.ts
+  h_4b47e9e4a8b456 49
+scripts/generate-third-party-licenses.ts
+  h_4b47e9e4a8b456 59,315
+scripts/oxlint-plugin-anti-slop/effect/shared/effect-modules.ts
+  h_4b47e9e4a8b456 185
+scripts/readiness-package-smoke.ts
+  h_4b47e9e4a8b456 48,73,79,107
+scripts/regenerate-output-seam-corpus.ts
+  h_4b47e9e4a8b456 124,139,142,492,495
+scripts/release-acceptance.ts
+  h_4b47e9e4a8b456 349
+scripts/release-repo.ts
+  h_4b47e9e4a8b456 69
+scripts/review-bun-runtime-licenses.ts
+  h_4b47e9e4a8b456 248,268
+src/cli/account-service/runtime-attach.ts
+  h_4b47e9e4a8b456 300
+src/cli/remote-terminal.ts
+  h_4b47e9e4a8b456 128
+src/infra/providers/auth/provider-models/provider-model-preference-store.ts
+  h_4b47e9e4a8b456 324
+src/infra/providers/auth/store/auth-profile-retirements.ts
+  h_4b47e9e4a8b456 34
+src/infra/providers/llm/usage/usage-authority-codec.ts
+  h_4b47e9e4a8b456 191
+src/infra/substrate/projection/projection-fold-cache.ts
+  h_4b47e9e4a8b456 746,773,780
+src/infra/substrate/session-content.ts
+  h_4b47e9e4a8b456 59
+src/infra/substrate/stored-images.ts
+  h_4b47e9e4a8b456 116
+src/infra/supervision/persistent/persistent-process-bridge.ts
+  h_4b47e9e4a8b456 317,338
+src/infra/update/distribution/automation-pin.ts
+  h_4b47e9e4a8b456 29,64
+src/infra/update/distribution/source-snapshot.ts
+  h_4b47e9e4a8b456 557,561
+src/orchestration/agent-runtime/llm/adapters/openai/chatgpt-adapter/websocket-session.ts
+  h_4b47e9e4a8b456 146
+src/orchestration/modules/development/benchmark-tool.ts
+  h_4b47e9e4a8b456 152,184
+src/orchestration/modules/development/benchmark/campaign/content-identity.ts
+  h_4b47e9e4a8b456 10
+src/orchestration/modules/development/benchmark/catalog.ts
+  h_4b47e9e4a8b456 224-227,265,272-273
+src/orchestration/modules/development/benchmark/records/harness-names.ts
+  h_4b47e9e4a8b456 71
+src/orchestration/modules/development/benchmark/tasks/task-schema.ts
+  h_4b47e9e4a8b456 49,71
+src/orchestration/modules/experiments/tools/log-experiment.ts
+  h_4b47e9e4a8b456 178
+src/orchestration/modules/learning/maintenance/skill-corpus-cleanup-classifier.ts
+  h_4b47e9e4a8b456 278
+src/orchestration/modules/remote/relay-control-channel.ts
+  h_4b47e9e4a8b456 517
+src/orchestration/session/conversation/tree/conversation-tree-storage.ts
+  h_4b47e9e4a8b456 127,130-148
+src/orchestration/session/persistence/storage/deleted-session-erase.ts
+  h_4b47e9e4a8b456 27
+src/protocol/modules/remote/relay-protocol.ts
+  h_4b47e9e4a8b456 454
+src/tui/components/lazy-tui-view.tsx
+  h_4b47e9e4a8b456 55
+src/tui/context/theme/oklab.ts
+  h_4b47e9e4a8b456 187-189
+src/tui/hooks/composer/composer-history-loader.ts
+  h_4b47e9e4a8b456 29
+src/tui/hooks/state/create-settings-store.ts
+  h_4b47e9e4a8b456 297
+src/workflows/reducers/coverage.ts
+  h_4b47e9e4a8b456 210
+src/workflows/reducers/group.ts
+  h_4b47e9e4a8b456 64
+src/workflows/reducers/list-selection.ts
+  h_4b47e9e4a8b456 54
+src/workflows/reducers/quorum.ts
+  h_4b47e9e4a8b456 127
+src/workflows/vm/graph/frontier.ts
+  h_4b47e9e4a8b456 236-238
+tests/integration/local/dev-source-snapshot.test.ts
+  h_4b47e9e4a8b456 152
+tests/integration/local/project-lane-failure-recovery.test.ts
+  h_4b47e9e4a8b456 109,129
+tests/integration/local/rpc-lane-pong-tolerance.test.ts
+  h_4b47e9e4a8b456 71
+tests/integration/orchestration/agent-runtime/tools/bash/search-shims.test.ts
+  h_4b47e9e4a8b456 31
+tests/integration/orchestration/modules/provider-claude-agent-sdk/engine-conformance.test.ts
+  h_4b47e9e4a8b456 109
+tests/integration/output-seam-corpus.test.ts
+  h_4b47e9e4a8b456 218-219
+tests/release/lib/metrics.ts
+  h_4b47e9e4a8b456 145
+tests/release/scenarios/session-summary.ts
+  h_4b47e9e4a8b456 106
+tests/unit/bench/chat-ab-claude-code-test1.test.ts
+  h_4b47e9e4a8b456 51,140
+tests/unit/bench/persona-run-accounting.test.ts
+  h_4b47e9e4a8b456 174
+tests/unit/bench/strategy.test.ts
+  h_4b47e9e4a8b456 417,582,596,605
+tests/unit/bench/workflow-authorship-fixtures.test.ts
+  h_4b47e9e4a8b456 118
+tests/unit/cli/readline-prompt.test.ts
+  h_4b47e9e4a8b456 200
+tests/unit/infra/platform/files/atomic-write.test.ts
+  h_4b47e9e4a8b456 41
+tests/unit/infra/process/crash-policy.test.ts
+  h_4b47e9e4a8b456 66
+tests/unit/infra/process/kernel/process-memory.test.ts
+  h_4b47e9e4a8b456 65
+tests/unit/infra/process/workers/bun-worker-rpc.test.ts
+  h_4b47e9e4a8b456 22
+tests/unit/infra/providers/auth/copilot-token-refresh.test.ts
+  h_4b47e9e4a8b456 60
+tests/unit/infra/providers/auth/store/auth-profile-store.test.ts
+  h_4b47e9e4a8b456 219
+tests/unit/infra/providers/auth/store/locked-json-store.test.ts
+  h_4b47e9e4a8b456 35
+tests/unit/infra/providers/llm/access/openai-oauth.test.ts
+  h_4b47e9e4a8b456 48
+tests/unit/infra/substrate/output/render-probe.test.ts
+  h_4b47e9e4a8b456 71
+tests/unit/infra/substrate/output/tools/tool-contracts-registry.test.ts
+  h_4b47e9e4a8b456 41
+tests/unit/infra/substrate/runtime-facts-invariants.test.ts
+  h_4b47e9e4a8b456 15
+tests/unit/infra/substrate/store/event-store-in-flight.test.ts
+  h_4b47e9e4a8b456 43
+tests/unit/infra/substrate/store/event-store-query.test.ts
+  h_4b47e9e4a8b456 103,116,133
+tests/unit/infra/substrate/store/event-store-service.test.ts
+  h_4b47e9e4a8b456 82,124,173
+tests/unit/orchestration/agent-runtime/context/_loop-fixtures.ts
+  h_4b47e9e4a8b456 203
+tests/unit/orchestration/agent-runtime/context/loop-planned-compaction.test.ts
+  h_4b47e9e4a8b456 478
+tests/unit/orchestration/agent-runtime/llm/_provider-chain-harness.ts
+  h_4b47e9e4a8b456 210
+tests/unit/orchestration/agent-runtime/llm/adapter-boundary-regressions.test.ts
+  h_4b47e9e4a8b456 37,79,111,133,143,153,189,199,353
+tests/unit/orchestration/agent-runtime/llm/adapters/anthropic/anthropic-error-classification.test.ts
+  h_4b47e9e4a8b456 43,51
+tests/unit/orchestration/agent-runtime/llm/adapters/chat-completions/openrouter-request-shape.test.ts
+  h_4b47e9e4a8b456 398,470,497
+tests/unit/orchestration/agent-runtime/llm/adapters/openai/chatgpt-backend/request.test.ts
+  h_4b47e9e4a8b456 31
+tests/unit/orchestration/agent-runtime/llm/adapters/openai/openai-chatgpt-account-affinity.test.ts
+  h_4b47e9e4a8b456 285
+tests/unit/orchestration/agent-runtime/llm/adapters/openai/openai-chatgpt-adapter.test.ts
+  h_4b47e9e4a8b456 55
+tests/unit/orchestration/agent-runtime/llm/adapters/openai/openai-error-classification.test.ts
+  h_4b47e9e4a8b456 62,86,93,111,122,127,146,164,186,190,219,238,246,317,338,371
+tests/unit/orchestration/agent-runtime/llm/routing/client-factory.test.ts
+  h_4b47e9e4a8b456 580
+tests/unit/orchestration/agent-runtime/llm/routing/failover-client-auth.test.ts
+  h_4b47e9e4a8b456 201,325,338
+tests/unit/orchestration/agent-runtime/llm/routing/failover-client-failover.test.ts
+  h_4b47e9e4a8b456 307,361,395,412,481,579
+tests/unit/orchestration/agent-runtime/llm/routing/failover-client-model-access.test.ts
+  h_4b47e9e4a8b456 41
+tests/unit/orchestration/agent-runtime/llm/routing/failover-client-outage.test.ts
+  h_4b47e9e4a8b456 146,266,302,333,376,392,422
+tests/unit/orchestration/agent-runtime/llm/routing/failover-client-retry.test.ts
+  h_4b47e9e4a8b456 225,248
+tests/unit/orchestration/agent-runtime/llm/routing/failover-client-usage-limit.test.ts
+  h_4b47e9e4a8b456 109
+tests/unit/orchestration/agent-runtime/llm/stream/provider-attempt-boundary.test.ts
+  h_4b47e9e4a8b456 12,31
+tests/unit/orchestration/agent-runtime/llm/stream/reasoning-repetition.test.ts
+  h_4b47e9e4a8b456 57,83
+tests/unit/orchestration/agent-runtime/llm/stream/stream-watchdog.test.ts
+  h_4b47e9e4a8b456 241
+tests/unit/orchestration/agent-runtime/loop/agent-loop-tool-finalization.test.ts
+  h_4b47e9e4a8b456 382
+tests/unit/orchestration/agent-runtime/runner/runtime-assembly-development-tools.test.ts
+  h_4b47e9e4a8b456 227,259,290,367,521
+tests/unit/orchestration/agent-runtime/runner/runtime-assembly-model-selection.test.ts
+  h_4b47e9e4a8b456 176
+tests/unit/orchestration/agent-runtime/runner/runtime-assembly-persistent.test.ts
+  h_4b47e9e4a8b456 31
+tests/unit/orchestration/agent-runtime/runtime-assembly-tree-host.test.ts
+  h_4b47e9e4a8b456 139
+tests/unit/orchestration/agent-runtime/subagent/execute-lifecycle.test.ts
+  h_4b47e9e4a8b456 110
+tests/unit/orchestration/agent-runtime/tools/_fixtures.ts
+  h_4b47e9e4a8b456 110
+tests/unit/orchestration/agent-runtime/tools/bash/private-copy/tools-bash-mutations.test.ts
+  h_4b47e9e4a8b456 306,341
+tests/unit/orchestration/agent-runtime/tools/bash/tools-bash-auto-yield.test.ts
+  h_4b47e9e4a8b456 358
+tests/unit/orchestration/agent-runtime/tools/bash/tools-bash-background.test.ts
+  h_4b47e9e4a8b456 354
+tests/unit/orchestration/agent-runtime/tools/bash/tools-bash.test.ts
+  h_4b47e9e4a8b456 686
+tests/unit/orchestration/agent-runtime/tools/definitions/skill.test.ts
+  h_4b47e9e4a8b456 53
+tests/unit/orchestration/agent-runtime/tools/dispatch/nested-tool-script-calls.test.ts
+  h_4b47e9e4a8b456 98
+tests/unit/orchestration/agent-runtime/tools/read/tools-read.test.ts
+  h_4b47e9e4a8b456 125,175,198,215
+tests/unit/orchestration/agent-runtime/tools/search/search-paths.test.ts
+  h_4b47e9e4a8b456 30
+tests/unit/orchestration/agent-runtime/tools/search/tools-list.test.ts
+  h_4b47e9e4a8b456 213
+tests/unit/orchestration/agent-runtime/tools/search/tools-search-ranking.test.ts
+  h_4b47e9e4a8b456 12
+tests/unit/orchestration/agent-runtime/tools/search/tools-search.test.ts
+  h_4b47e9e4a8b456 96,427,531,607
+tests/unit/orchestration/agent-runtime/tools/sessions/process.test.ts
+  h_4b47e9e4a8b456 243
+tests/unit/orchestration/agent-runtime/tools/sessions/session-note-tools.test.ts
+  h_4b47e9e4a8b456 112,180,207,255,265
+tests/unit/orchestration/agent-runtime/workflow-agent-prompt-prefix.test.ts
+  h_4b47e9e4a8b456 76,90
+tests/unit/orchestration/app-service/_account-service-fixtures.ts
+  h_4b47e9e4a8b456 141,146
+tests/unit/orchestration/app-service/account-service-lifecycle.test.ts
+  h_4b47e9e4a8b456 35,88
+tests/unit/orchestration/app-service/account/connections/runtime-protocol-socket-server.test.ts
+  h_4b47e9e4a8b456 141
+tests/unit/orchestration/app-service/auth/headless/benchmark-auth-file.test.ts
+  h_4b47e9e4a8b456 116
+tests/unit/orchestration/app-service/executor/project-executor-generations.test.ts
+  h_4b47e9e4a8b456 268
+tests/unit/orchestration/app-service/fixtures/account-attach-token-peer.ts
+  h_4b47e9e4a8b456 31
+tests/unit/orchestration/app-service/projections/changes/mutation-evidence-service.test.ts
+  h_4b47e9e4a8b456 291,311
+tests/unit/orchestration/app-service/runtime-worker-resilience.test.ts
+  h_4b47e9e4a8b456 119,269
+tests/unit/orchestration/chat/chat-session-agent-runtime-reconnect.test.ts
+  h_4b47e9e4a8b456 366
+tests/unit/orchestration/modules/computer-use/desktop.test.ts
+  h_4b47e9e4a8b456 219
+tests/unit/orchestration/modules/development/benchmark-tool-execution.test.ts
+  h_4b47e9e4a8b456 325,359
+tests/unit/orchestration/modules/development/benchmark/execution/headless-execution.test.ts
+  h_4b47e9e4a8b456 211
+tests/unit/orchestration/modules/development/ios-simulator-service.test.ts
+  h_4b47e9e4a8b456 80,134
+tests/unit/orchestration/modules/learning/tools/memory-tool.test.ts
+  h_4b47e9e4a8b456 42,45,52
+tests/unit/orchestration/modules/provider-claude-agent-sdk/_bridge-harness.ts
+  h_4b47e9e4a8b456 186
+tests/unit/orchestration/modules/provider-claude-agent-sdk/agent-host/host.test.ts
+  h_4b47e9e4a8b456 334
+tests/unit/orchestration/modules/provider-google-antigravity/engine/step-gate.test.ts
+  h_4b47e9e4a8b456 141
+tests/unit/orchestration/modules/provider-google-antigravity/module.test.ts
+  h_4b47e9e4a8b456 179,238,241
+tests/unit/orchestration/modules/workflows/models.test.ts
+  h_4b47e9e4a8b456 61,82,90,116
+tests/unit/orchestration/session/control/children/child-session-reconciliation.test.ts
+  h_4b47e9e4a8b456 273
+tests/unit/orchestration/session/conversation/redact-message.test.ts
+  h_4b47e9e4a8b456 62,70
+tests/unit/orchestration/session/diagnostics/provider-request-audit-projection.test.ts
+  h_4b47e9e4a8b456 70
+tests/unit/orchestration/session/interrupted-turn-record.test.ts
+  h_4b47e9e4a8b456 69
+tests/unit/orchestration/session/persistence/tool-execution-store.test.ts
+  h_4b47e9e4a8b456 436
+tests/unit/orchestration/session/projection-invariants.test.ts
+  h_4b47e9e4a8b456 434
+tests/unit/orchestration/session/subagent-run-projection.test.ts
+  h_4b47e9e4a8b456 86
+tests/unit/protocol/client/runtime/_connection-fixtures.ts
+  h_4b47e9e4a8b456 33
+tests/unit/tui/chat-auth-guard.test.ts
+  h_4b47e9e4a8b456 81,96,112
+tests/unit/tui/components/composer/prompt-area-draft.test.ts
+  h_4b47e9e4a8b456 94
+tests/unit/tui/components/workflow-card-viewer.test.tsx
+  h_4b47e9e4a8b456 109
+tests/unit/tui/context/theme/theme-contrast.test.ts
+  h_4b47e9e4a8b456 88,166
+tests/unit/tui/hooks/composer/use-commands-async.test.ts
+  h_4b47e9e4a8b456 56
+tests/unit/tui/hooks/create-output-transcript-cache.test.ts
+  h_4b47e9e4a8b456 529,568,598
+tests/unit/tui/modals/session-picker/session-picker-row.test.ts
+  h_4b47e9e4a8b456 57,151,204,256
+tests/unit/tui/modules/remote/modal.test.tsx
+  h_4b47e9e4a8b456 49,127,232
+tests/unit/tui/modules/subscription-usage/use-usage-modal.test.ts
+  h_4b47e9e4a8b456 50,100,169
+tests/unit/tui/transcript/output-blocks/tools/diff-preview-reactivity.test.ts
+  h_4b47e9e4a8b456 91
+tests/unit/tui/transcript/output-blocks/tools/diff-preview.test.ts
+  h_4b47e9e4a8b456 428
+tests/unit/workflows/definitions/installer.test.ts
+  h_4b47e9e4a8b456 184,210
+tests/unit/workflows/queue/queue-projection.test.ts
+  h_4b47e9e4a8b456 140,162
+tests/unit/workflows/vm/compile/compile.test.ts
+  h_4b47e9e4a8b456 214
+tests/unit/workflows/vm/host/commit-host.test.ts
+  h_4b47e9e4a8b456 175
+tests/unit/workflows/vm/launch-atomicity.test.ts
+  h_4b47e9e4a8b456 254
+webview/src/app/composer/composer-submission-fixture.tsx
+  h_4b47e9e4a8b456 284
+webview/src/app/composer/menus/attach-menu-fixture.tsx
+  h_4b47e9e4a8b456 28
+webview/src/app/composer/menus/command-panel-controls-fixture.tsx
+  h_4b47e9e4a8b456 175,192,199,205
+webview/src/app/composer/menus/option-picker-interaction-fixture.tsx
+  h_4b47e9e4a8b456 36
+webview/src/app/composer/questions/question-panel-fixture.tsx
+  h_4b47e9e4a8b456 46,86
+webview/src/app/sessions/copy/session-copy-interaction-fixture.ts
+  h_4b47e9e4a8b456 76
+webview/src/app/sessions/preview/session-preview.test.ts
+  h_4b47e9e4a8b456 14
+webview/src/app/sheets/models/models-sheet-fast.test.ts
+  h_4b47e9e4a8b456 11
+webview/src/app/sheets/models/models-sheet-interaction-fixture.ts
+  h_4b47e9e4a8b456 128
+webview/src/app/sheets/providers/providers-sheet-interaction-fixture.ts
+  h_4b47e9e4a8b456 118,224
+webview/src/app/sheets/settings/appearance-fixture.tsx
+  h_4b47e9e4a8b456 44
+webview/src/app/sheets/settings/capability-preset-interaction-fixture.ts
+  h_4b47e9e4a8b456 145,154,160,166,173,191,195
+webview/src/app/sheets/settings/header-editor-fixture.tsx
+  h_4b47e9e4a8b456 44
+webview/src/app/sheets/workspace/background-sheet-interaction-fixture.ts
+  h_4b47e9e4a8b456 103
+webview/src/app/toolbar/toolbar-fixture.tsx
+  h_4b47e9e4a8b456 92
+webview/src/app/toolbar/toolbar-update-fixture.tsx
+  h_4b47e9e4a8b456 32
+webview/src/app/transcript/blocks/tools/tool-stretch-ownership.test.ts
+  h_4b47e9e4a8b456 17,32,108,301,457,485
+webview/src/app/transcript/blocks/tools/write-evidence-render.test.ts
+  h_4b47e9e4a8b456 171
+webview/src/app/transcript/reading/find-bar.test.ts
+  h_4b47e9e4a8b456 26,31,36
+webview/src/app/transcript/reading/history-lead.test.ts
+  h_4b47e9e4a8b456 49,98,157
+webview/src/app/transcript/reading/row-time-copy.test.ts
+  h_4b47e9e4a8b456 62
+webview/src/app/transcript/render-ownership-fixture.ts
+  h_4b47e9e4a8b456 212,217,330,515,527
+webview/src/app/transcript/render-ownership.test.ts
+  h_4b47e9e4a8b456 120
+webview/src/app/transcript/transcript-window-ownership.test.ts
+  h_4b47e9e4a8b456 87,94,217,288,382,420,518
+webview/src/client/input/input-reload.test.ts
+  h_4b47e9e4a8b456 38
+webview/src/modules/bug-reports/surfaces-fixture.ts
+  h_4b47e9e4a8b456 73,78
+webview/src/modules/mcp/sheet-interaction-fixture.ts
+  h_4b47e9e4a8b456 39,45
+webview/src/modules/reclaim-storage/sheet-fixture.ts
+  h_4b47e9e4a8b456 51
+webview/src/modules/side-question/sheet-fixture.ts
+  h_4b47e9e4a8b456 52
+webview/src/modules/subscription-usage/sheet.test.tsx
+  h_4b47e9e4a8b456 26
+webview/src/modules/subscription-usage/usage-render-fixture.tsx
+  h_4b47e9e4a8b456 48
+webview/src/modules/workflows/screen/agent-header-fixture.tsx
+  h_4b47e9e4a8b456 77
+webview/src/modules/workflows/screen/card-screen-fixture.tsx
+  h_4b47e9e4a8b456 27,56,58
+webview/src/modules/workflows/stability-fixture.tsx
+  h_4b47e9e4a8b456 169,175,338,347,391,394,410,521
+webview/src/test-support/budget-render-fixture.tsx
+  h_4b47e9e4a8b456 162,397,509
+webview/src/test-support/solid-transform.ts
+  h_4b47e9e4a8b456 43
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "0bf5087c076c649e50a8cae48d25389023ece960",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
