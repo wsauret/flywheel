@@ -135,7 +135,7 @@ describe("workflow aggregate detail controls", () => {
       const detail = createWorkflowDetailReader({ projectRoot: root, manager, reader, isRunning: () => true })
       const cut = (workflowId: string, timestamp: number, recorded: { readonly by: "person"; readonly timestamp: number; readonly scope?: "unstarted" } | null) =>
         store.append({ aggregateId: `workflow:${workflowId}`, sessionId: workflowId, type: "workflow.run.cut.updated", version: 1, actor: "flywheel", timestamp, payload: { cut: recorded } })
-      const workflowId = await publishTestWorkflow(manager, { id: "held" })
+      const workflowId = await publishTestWorkflow(manager, { id: "held", laterPhase: true })
       await startTestWorkflowMember(manager, store, workflowId)
       expect((await detail(workflowId))?.admittedActions).not.toContain("workflow.resume")
       cut(workflowId, 2000, { by: "person", timestamp: 2000 })
@@ -153,6 +153,16 @@ describe("workflow aggregate detail controls", () => {
       const unstarted = await publishTestWorkflow(manager, { id: "unstarted" })
       cut(unstarted, 2000, { by: "person", timestamp: 2000 })
       expect((await detail(unstarted))?.admittedActions).toContain("workflow.resume")
+
+      // Every agent of this run started and a person continued it, so the hold keeps nothing from its start.
+      const started = await publishTestWorkflow(manager, { id: "started" })
+      await startTestWorkflowMember(manager, store, started)
+      cut(started, 2000, { by: "person", timestamp: 2000 })
+      cut(started, 5000, { by: "person", timestamp: 2000, scope: "unstarted" })
+      const continued = await detail(started)
+      expect(continued).not.toHaveProperty("startsHeld")
+      expect(continued?.admittedActions).toContain("workflow.interrupt")
+      expect(continued?.admittedActions).not.toContain("workflow.resume")
     } finally { clock.mockRestore(); store.close() }
   })
   test("a member's interrupt never moves the member's evidence ahead of the queued release of a run cut", async () => {

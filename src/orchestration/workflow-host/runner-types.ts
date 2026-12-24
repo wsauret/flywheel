@@ -69,7 +69,9 @@ export interface WorkflowRunner extends Runner {
   continueCapacity(conversationIds: ReadonlySet<string>): ReadonlySet<string>
   /** Cuts reached attempts as `by` and retains addressed coverage for workers still assembling.
    * Refuses the whole addressed request when any target has not started.
-   * Missing address means the whole workflow. Sibling cuts remain independent. */
+   * Missing address means the whole workflow. Sibling cuts remain independent.
+   * The cut applies and shows before the call returns. The promise resolves once the store holds it:
+   * the run's cut, or the interrupted turn end of each reached agent that did not end first. */
   interrupt(by: ControlInterruption, address?: WorkflowDeliveryAddress): Promise<boolean>
   /** Person-first aggregate actor only when every committed started attempt is cut. */
   interruption(): ControlInterruption | undefined

@@ -177,12 +177,6 @@ interface WorkerCallbackControls {
   releaseForegroundBash(toolUseId: string): boolean
   transferForegroundForReplacement(): Promise<void>
   worker: (attempt: AttemptRow, brief: ComposeAttemptBrief, signal?: AbortSignal, conversationId?: string, onToolUses?: (count: number) => void, inheritedIntent?: string, turnBudget?: TurnBudget) => Promise<AgentOutput>
-  /** Cuts every running agent's worker, each of which parks in its attempt
-   *  and records its turn end as interrupted by `by`. The attempts whose
-   *  cuts it accepted, including workers still assembling their generation. */
-  interruptWorkers(by: TurnInterruption, attemptIds?: readonly string[]): readonly string[]
-  /** Whether an agent shows an interrupt that the store does not hold yet. */
-  savesInterrupt(): boolean
   continueMemberMessages(): Promise<void>
   /** Waits for an admitted agent's assembly or settlement; the caller cancels if the workflow ends first. */
   workerModules(conversationId: string, signal: AbortSignal): Promise<ModuleRuntimes | undefined>
@@ -428,14 +422,12 @@ export function createWorkerCallback(
         await treeWriter.flushSavePoint()
         await resources.awaitDurableFacts()
       }
-      slot.interruptions.parked(ctx.userResumeRequired)
       agentInput.parked(ctx.park)
       busBridge.lifecycle.onTurnParked(ctx)
     }
     const onTurnResumed = async (): Promise<void> => {
       const handedBack = parkedByInterrupt
       parkedByInterrupt = false
-      slot.interruptions.settled()
       agentInput.resumed()
       busBridge.lifecycle.onTurnResumed()
       // The loop discards pending interrupts when it consumes a hand-back.
@@ -584,7 +576,7 @@ export function createWorkerCallback(
       if (failures.length > 1) throw new AggregateError(failures, "worker tree finalization failed")
     }
 
-    const slot: WorkerSlot = { resources, foreground: foregroundBashHold, input: agentInput, conversationId, interruptions: createWorkflowTurnInterruptions(agentInput.interruptionToRecord, () => { emitAgent("agent.turn.interrupted", { sessionId, data: {}, timestamp: agentInput.cut?.timestamp }) }, (saved) => { resources.eventWriter.openInterruptWindow(saved) }), background, recovery, runner: null, modules: undefined, continueHeldInput: privateInputs.continueHeld }
+    const slot: WorkerSlot = { resources, foreground: foregroundBashHold, input: agentInput, conversationId, interruptions: createWorkflowTurnInterruptions(agentInput, () => { emitAgent("agent.turn.interrupted", { sessionId, data: {}, timestamp: agentInput.cut?.timestamp }) }, (saved) => { resources.eventWriter.openInterruptWindow(saved) }), background, recovery, runner: null, modules: undefined, continueHeldInput: privateInputs.continueHeld }
     try {
     // The brief renders for the check of the agent's first request, which its
     // run's own tool plan answers. A fresh brief commits before the live view
@@ -614,6 +606,7 @@ export function createWorkerCallback(
     const capacity = !fresh && await readCapacityWait(opts.projectionReader, sessionId) !== undefined
     agentInput.initialize(startedAgents(initialQueue).find(({ attemptId }) => attemptId === attempt.id)?.agent, initialEnd?.turnEnd, initialEnd?.timestamp, capacity)
     slots.set(attempt.id, slot)
+    const endStop = agentInput.onInterrupt((by) => { stopTurn(slot, by) })
     const unregister = registerLiveSessionControl(eventStore, {
       sessionId,
       member: {
@@ -621,8 +614,12 @@ export function createWorkerCallback(
         modules: async () => slot.modules,
         backgroundTasks: background.tasks,
         compact: async () => { if (injectionQueue.isHandingOff) return false; injectionQueue.enqueueCompact(); return true },
-        interrupt: (by) => interruptSlot(slot, by),
-        get savingInterrupt() { return slot.interruptions.saving },
+        interrupt: async (by) => {
+          if (!agentInput.interrupt(by)) return false
+          await agentInput.saving
+          return true
+        },
+        get savingInterrupt() { return agentInput.saving },
         get interruptedAt() { return agentInput.cut && isVisibleTurnEnd(interruptedTurnEnd(agentInput.cut.by)) ? agentInput.cut.timestamp : undefined },
         releaseForegroundBash: (id) => foregroundBashHold.release(id),
         transferForegroundForReplacement: () => foregroundBashHold.transferForReplacement(),
@@ -715,8 +712,8 @@ export function createWorkerCallback(
       }
     } finally {
       unregister()
+      endStop()
       slot.runner = null
-      slot.interruptions.settled()
       releaseConversation()
       slots.delete(attempt.id)
       for (const resolve of moduleWaiters.get(conversationId) ?? []) resolve(undefined)
@@ -737,15 +734,14 @@ export function createWorkerCallback(
     }
   }
 
-  // Between runs, recovery records and parks a cut wait without opening a generation. Otherwise the generation
-  // takes the interrupt, or it remains pending while the first generation opens.
-  function interruptSlot(slot: WorkerSlot, by: TurnInterruption): boolean {
-    if (!slot.input.interrupt(by)) return false
+  // Stops the turn that a cut of the agent's input landed on. Between runs, recovery records and parks a cut wait
+  // without opening a generation. Otherwise the generation takes the interrupt, or it remains pending while the first
+  // generation opens.
+  function stopTurn(slot: WorkerSlot, by: TurnInterruption): void {
     slot.interruptions.cut()
     if (!isRuntimeInterruption(by)) slot.background.tasks.pause()
-    if (slot.recovery.cutWait(by)) return true
+    if (slot.recovery.cutWait(by)) return
     if (slot.runner?.interruptGeneration?.()) slot.input.takeOpeningInterrupt()
-    return true
   }
 
   return {
@@ -753,8 +749,6 @@ export function createWorkerCallback(
     releaseForegroundBash: (id) => [...slots.values()].some((slot) => slot.foreground.release(id)),
     transferForegroundForReplacement: async () => { await Promise.all([...slots.values()].map((slot) => slot.foreground.transferForReplacement())) },
     worker,
-    interruptWorkers: (by, attemptIds) => [...slots].flatMap(([attemptId, slot]) => (attemptIds === undefined || attemptIds.includes(attemptId)) && interruptSlot(slot, by) ? [attemptId] : []),
-    savesInterrupt: () => [...slots.values()].some((slot) => slot.interruptions.saving !== undefined),
     continueMemberMessages: async () => { await Promise.all([...slots.values()].map(slot => slot.continueHeldInput())) },
     workerModules: async (conversationId, signal) => {
       const modules = [...slots.values()].find((slot) => slot.conversationId === conversationId)?.modules

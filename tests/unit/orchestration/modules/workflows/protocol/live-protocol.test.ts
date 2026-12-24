@@ -484,7 +484,7 @@ describe("workflow live protocol projection", () => {
       sessionId: member.sessionId, state: async () => "running", deliver: async () => ({ status: "refused", reason: "settled" }), notify: async () => false,
       member: {
         workflowId: "wf", modules: async () => undefined, backgroundTasks: createBackgroundWorkRegistry({ kind: "workflow", enqueueNotification: () => {} }),
-        compact: async () => false, interrupt: () => true, get interruptedAt() { return interruptedAt },
+        compact: async () => false, interrupt: async () => true, get interruptedAt() { return interruptedAt },
         releaseForegroundBash: () => false, transferForegroundForReplacement: async () => {}, terminateBackgroundWork() {},
       },
     })

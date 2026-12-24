@@ -6,7 +6,7 @@ import { decodeRuntimeEvent } from "../../../helpers/runtime-events"
 import { mapRuntimeEventToSessionRuntimeFacts } from "../../../../src/infra/substrate/runtime-facts/runtime-fact-mapper"
 import { asAsyncEventReadSurface, asAsyncEventWriter } from "../../../../src/infra/substrate/store/event-store-types"
 import { publishWorkerAttempt } from "./_workflow-host-fixtures"
-import { CONVERSATION, handoffCall, handoverWorker, publishStep, readCall, scriptedWorker, STEP, WORKFLOW } from "./_worker-step-fixtures"
+import { CONVERSATION, handoffCall, handoverWorker, publishStep, readCall, scriptedWorker, STEP, streamsUntilCut, WORKFLOW } from "./_worker-step-fixtures"
 import type { SessionManager } from "../../../../src/orchestration/session/manager"
 import type { Agent, AgentFactory } from "../../../../src/orchestration/agent-runtime/types"
 import type { AgentDefinition } from "../../../../src/infra/definitions/agent-definition"
@@ -197,7 +197,7 @@ describe("a step's loop notices", () => {
       await tree.appendMessage({ kind: "user", origin: "system", content: interruptedTurnMessage(end.pausedBy, false) }, turnEndEntryId(end, "wait-cut"))
     } finally { setSystemTime() }
     tree.dispose()
-    const run = createWorkflowRunCut({ sessionId: WORKFLOW, save: async () => {}, onChange() {}, unstartedAgents: () => 0 })
+    const run = createWorkflowRunCut({ sessionId: WORKFLOW, save: async () => {}, agentsSaved: async () => {}, onChange() {}, unstartedAgents: () => 0 })
     if (by === "person") run.interrupt("person")
     const inputs = workflowAgentInputs(authority.projectionReader, WORKFLOW, run)
     const stop = new AbortController()
@@ -277,6 +277,39 @@ describe("a step's loop notices", () => {
       // Without the wait, the text answer would draw the pending-work nudge first.
       expect(requests).toBe(1)
     } finally { stop.abort(); task.resolve({ status: "completed", content: "" }); await run; store.close() }
+  })
+
+  it("keeps an Interrupt that overtakes the loop's wake on a Resume pending, with its own save window, until the loop parks on it", async () => {
+    const dir = temporary("worker-overtaking-interrupt-")
+    const store = await agentStore(dir)
+    const windows: Promise<unknown>[] = []
+    const windowStates = () => windows.map((saved) => Bun.peek.status(saved))
+    const authority = handoverAuthority({ reader: store, writer: { ...asAsyncEventWriter(store), openInterruptWindow: (_sessionId, saved) => { windows.push(saved) } } })
+    const { agentInputs } = workflowAgentInputs(authority.projectionReader, WORKFLOW)
+    const member = () => liveSessionControl(authority.reader, sessionId)!.member!
+    const parks = [Promise.withResolvers<void>(), Promise.withResolvers<void>()]
+    const events: string[] = []
+    const emit: EmitFn = (type) => {
+      if (type === "agent.turn.parked") parks[events.push("parked") === 2 ? 0 : 1]!.resolve()
+      if (type === "agent.turn.resumed") events.push(member().savingInterrupt === undefined ? "resumed" : "resumed with a pending save")
+    }
+    const requested = Promise.withResolvers<void>()
+    const stop = new AbortController()
+    const run = scriptedWorker(dir, authority, [streamsUntilCut], () => { events.push("request"); requested.resolve() }, { agentInputs }, emit)(STEP, attemptBrief("work"), stop.signal, CONVERSATION)
+    try {
+      await requested.promise
+      void member().interrupt("person")
+      await parks[0]!.promise
+      expect(windowStates()).toEqual(["fulfilled"])
+      // The Resume wakes the loop, and the person interrupts again before the loop reads it.
+      agentInputs.resume()
+      const overtaking = member().interrupt("person")
+      expect(windowStates()).toEqual(["fulfilled", "pending"])
+      expect(await overtaking).toBe(true)
+      await parks[1]!.promise
+      expect(events).toEqual(["request", "parked", "resumed with a pending save", "parked"])
+      expect([...windowStates(), member().savingInterrupt]).toEqual(["fulfilled", "fulfilled", undefined])
+    } finally { stop.abort(); await run; store.close() }
   })
 
   it("propagates worker Stop to a production account login wait without resending", async () => {
@@ -575,8 +608,9 @@ describe("a step's recovery between failed runs", () => {
     let requests = 0
     const step = await waitingStep("interrupt", { emit, onRequest: () => { requests += 1 } })
     try {
-      expect(step.control?.member?.interrupt("person")).toBe(true)
+      const interrupted = step.control?.member?.interrupt("person")
       expect(await Promise.race([parked.promise, step.run.then(() => "ended" as const)])).toBe("parked")
+      expect(await interrupted).toBe(true)
       expect(requests).toBe(1)
       step.stop.abort()
       await step.run

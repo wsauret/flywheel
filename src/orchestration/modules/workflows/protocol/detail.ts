@@ -10,6 +10,8 @@ import { workflowActionEvidence } from "../../../session/control/session-catalog
 import { awaitsContinuation } from "../../../session/control/owed-work.js"
 import { assessWorkflowRecovery } from "../../../workflow-host/recovery-commit.js"
 import { recordedExecutionCwd } from "../../../session/metadata/session-execution-directory.js"
+import { loadQueueSnapshotFromReader } from "../../../../workflows/vm/recovery/workflow-view.js"
+import { unstartedWork } from "../../../workflow-host/execution/run-cut.js"
 import { createWorkflowRunReader } from "../runs/run-record.js"
 import { readWorkflowStatees } from "../../../../workflows/view/view-store.js"
 import type { SessionManager } from "../../../session/manager.js"
@@ -31,6 +33,7 @@ interface WorkflowRecord {
   readonly restartable: boolean
   readonly childCall: Awaited<ReturnType<typeof readChildCall>>
   readonly continuationOwed: boolean
+  /** Whether an interrupt keeps work of the run from its start now. */
   readonly startsHeld: boolean
   readonly controlState: WorkflowDetail["workflowState"]
   readonly executionCwd: string
@@ -71,8 +74,10 @@ export function createWorkflowDetailPartsReader(input: WorkflowDetailReaderInput
     if (!run) return null
     // A planned replacement's cut is not an interrupt: its successor continues the run.
     const cut = await runs.readCut(workflowId)
-    const startsHeld = cut !== null && cut.by !== "replacement"
+    const held = cut !== null && cut.by !== "replacement"
     const classification = await readWorkflowRecovery(input.reader, workflowId)
+    const startsHeld = held && classification.plan.executable
+      && unstartedWork(await loadQueueSnapshotFromReader(input.reader, workflowId) ?? undefined)?.length !== 0
     const recovery = classification.plan.executable ? undefined : await assessWorkflowRecovery(input.reader, workflowId)
     const childCall = await readChildCall(input.reader, run.launchedFrom)
     const continuationOwed = await awaitsContinuation(input.reader, workflowId)

@@ -165,6 +165,43 @@ test("a capacity wake of a live run continues each named agent the runtime cut, 
   expect(runtimeCut!.queue.drainPending()).toBeNull()
 })
 
+test("an opened agent holds its one cut itself, and a cut waits only for an agent that has not opened", () => {
+  const { inputs, open } = fixture()
+  const a = open(0)
+  expect(a.interrupt("person")).toBe(true)
+  expect(inputs.interrupt(item(1), "person")).toBe(false)
+  expect(inputs.hasPending(WHOLE_WORKFLOW)).toBe(false)
+  expect(inputs.interrupt(WHOLE_WORKFLOW, "person")).toBe(true)
+  expect([inputs.hasPending(item(1)), inputs.hasPending(item(2))]).toEqual([false, true])
+  expect(inputs.interrupt(WHOLE_WORKFLOW, "person")).toBe(false)
+  const b = open(1)
+  expect(b.cut?.by).toBe("person")
+  expect(inputs.hasPending(WHOLE_WORKFLOW)).toBe(false)
+  inputs.resume(WHOLE_WORKFLOW)
+  expect([a.cut, b.cut]).toEqual([undefined, undefined])
+})
+
+test("an interrupt that lands as an attempt ends, so that no loop parks on it, cuts the agent's next attempt", () => {
+  const { inputs, open, attempts } = fixture()
+  const ending = open(0)
+  expect(ending.interrupt("person")).toBe(true)
+  ending.release()
+  expect(inputs.saving(() => true)).toBe(true)
+  const retry = inputs.open({ attemptId: "retry", conversationId: "retry-conversation" })
+  retry.initialize(attempts[0]!.agent, undefined)
+  expect(retry.takeOpeningInterrupt()?.by).toBe("person")
+})
+
+test("an interrupt that lands as an agent's last attempt ends leaves nothing pending once the agent finished", () => {
+  const { inputs, open, attempts } = fixture()
+  const ending = open(0)
+  ending.interrupt("person")
+  ending.release()
+  expect(inputs.pendingCut(WHOLE_WORKFLOW)?.by).toBe("person")
+  inputs.releaseFinished(new Set([attempts[0]!.agent.id]))
+  expect(inputs.pendingCut(WHOLE_WORKFLOW)).toBeUndefined()
+})
+
 test("released initialized uncut evidence cannot inherit a pending cut before its success commits", () => {
   const { inputs, open, attempts } = fixture()
   const a = open(0)

@@ -364,7 +364,7 @@ export function createWorkflowVmHost(deps: WorkflowVmHostDeps): WorkflowVmHost {
           if (liveResume && command.kind === "none") {
             const request = liveResume
             liveResume = null
-            const admits = abortState === "idle" && current.result.state.lifecycle === "executing" && resumesLiveFailedAgents(current.result.state.context.committed)
+            const admits = abortState === "idle" && resumesLiveFailedAgents(current.result.state.context.committed)
             if (admits) current = drive(current.result, resumeEvent(request.turnBudget))
             request.resolve(admits)
             continue
@@ -495,8 +495,9 @@ export function createWorkflowVmHost(deps: WorkflowVmHostDeps): WorkflowVmHost {
   /** A person's Resume of the failed agents while other agents of the run
    *  still run: the loop proposes RESUME at its next turn, which reopens
    *  each failed agent in a continuation of its conversation, and its
-   *  dependents run once it completes. False when the run does not execute
-   *  now, an abort is under way, or control holds no failed agent to run
+   *  dependents run once it completes. An interrupt that holds the agents
+   *  that have not started keeps holding them. False when the run has no work
+   *  left, an abort is under way, or control holds no failed agent to run
    *  again; a run that already ended takes the Resume of a failed run. */
   function resumeFailedAgents(turnBudget?: TurnBudget): Promise<boolean> {
     if (!acceptingInputs || abortState !== "idle" || !activeRun || !current || !resumesLiveFailedAgents(current.result.state.context.committed)) return Promise.resolve(false)

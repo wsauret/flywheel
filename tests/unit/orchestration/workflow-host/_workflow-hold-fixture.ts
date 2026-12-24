@@ -1,3 +1,4 @@
+import { Database } from "bun:sqlite"
 import { expect } from "bun:test"
 import { ManagedRuntime } from "effect"
 import { mkdtempSync, rmSync } from "node:fs"
@@ -7,6 +8,7 @@ import { resolveEventStoreDbFile } from "../../../../src/infra/platform/files/pa
 import { EventReaderService, EventStoreLive, EventStoreService, LocalEventStoreService } from "../../../../src/infra/substrate/store/event-store-effect"
 import type { StoredFact } from "../../../../src/infra/substrate/store/event-store-types"
 import { workflowRunOwner, workflowRunReader } from "../../../../src/orchestration/module-contract/module-catalog"
+import { readPendingTurnEnd } from "../../../../src/orchestration/session/control/chat-session-run-evidence"
 import { liveSessionControl, liveWorkflowControl } from "../../../../src/orchestration/session/control/live-session-control"
 import { resolveWorkflowDeliveryAddress } from "../../../../src/orchestration/session/control/messaging/workflow-addressing"
 import { createSessionManager } from "../../../../src/orchestration/session/manager"
@@ -39,10 +41,15 @@ export async function heldItems({ items: count, maxParallel, failsFirst = false 
     phases: [{ phase: "work", over: "input.items", label: "title", brief: "Do one item.", name: "Work", output: { summary: "Done." }, writes: [] }],
   })
   const root = mkdtempSync(join(tmpdir(), "workflow-hold-"))
-  const runtime = ManagedRuntime.make(EventStoreLive(resolveEventStoreDbFile(root)))
-  const store = await runtime.runPromise(EventStoreService)
-  const eventReader = runtime.runSync(EventReaderService)
-  const manager = createSessionManager({ projectRoot: root, executionCwd: root, projectionReader: store, writer: store })
+  const open = async (dbFile: string) => {
+    const runtime = ManagedRuntime.make(EventStoreLive(dbFile))
+    const store = await runtime.runPromise(EventStoreService)
+    return {
+      dbFile, runtime, store, eventReader: runtime.runSync(EventReaderService), localStore: runtime.runSync(LocalEventStoreService),
+      manager: createSessionManager({ projectRoot: root, executionCwd: root, projectionReader: store, writer: store }),
+    }
+  }
+  let { dbFile, runtime, store, eventReader, localStore, manager } = await open(resolveEventStoreDbFile(root))
   await manager.createChat({ id: "parent", conversationId: "parent-conversation", name: "Parent" })
   const base = makeWorkflowDeps()
   const capabilities = createCapabilities()
@@ -57,7 +64,7 @@ export async function heldItems({ items: count, maxParallel, failsFirst = false 
   const failed: string[] = []
   const recordedCuts: unknown[] = []
   let onStored: ((fact: StoredFact) => void) | undefined
-  const stopWatching = runtime.runSync(LocalEventStoreService).onStored((facts) => {
+  const watch = () => localStore.onStored((facts) => {
     for (const fact of facts) {
       if (fact.type === "attempt.started") started.push(keyOf(String(fact.payload.attemptId)))
       if (fact.type === "attempt.succeeded") succeeded.push(keyOf(String(fact.payload.attemptId)))
@@ -66,15 +73,21 @@ export async function heldItems({ items: count, maxParallel, failsFirst = false 
       onStored?.(fact)
     }
   })
+  let stopWatching = watch()
   /** The model requests of each item. */
   const requests = new Map<string, number>()
   const finishes = new Map(keys.map((key) => [key, Promise.withResolvers<void>()]))
   /** The sessions whose view showed an interrupt, in order. */
   const shown: string[] = []
+  let onAttach: () => Promise<void> = async () => {}
+  const heldTurnEnds = new Set<() => void>()
   let failNext = failsFirst
   const makeRunner = (startMode: "launch" | "operator_resume", wake?: WorkflowWake) => createWorkflowRunner({
     sessionId: "session", workflow: definition, startMode, wake, description: "task", projectRoot: root, executionCwd: root, runtime, projectionReader: store, manager,
-    attachChildProjection: async ({ sessionId }) => ({ onEvent({ type }) { if (type === "agent.turn.interrupted") shown.push(sessionId) }, applyProjectionEvent() {}, queueUserMessage() {}, lifecycle: {}, updateMetrics() {}, updateBackgroundCommands() {}, updateForegroundBash() {}, updateOperations() {}, dispose: async () => {} }),
+    attachChildProjection: async ({ sessionId }) => {
+      await onAttach()
+      return { onEvent({ type }) { if (type === "agent.turn.interrupted") shown.push(sessionId) }, applyProjectionEvent() {}, queueUserMessage() {}, lifecycle: {}, updateMetrics() {}, updateBackgroundCommands() {}, updateForegroundBash() {}, updateOperations() {}, dispose: async () => {} }
+    },
     workflowDeps: {
       ...base, definitionRevision: revision,
       capabilityAccess: { available: () => true, admit: async (request) => capabilities.admit(request) },
@@ -127,8 +140,10 @@ export async function heldItems({ items: count, maxParallel, failsFirst = false 
       await new Promise<void>((resolve) => { setTimeout(resolve, 1) })
     }
   }
+  const memberOf = async (key: string) => (await workflowMembershipReader(store).list("session")).find(({ membership }) => keyOf(membership.attemptId) === key)!
   return {
-    store, manager, runtime, started, succeeded, failed, recordedCuts, requests, shown, run, until, control, eventReader,
+    get store() { return store }, get manager() { return manager }, get eventReader() { return eventReader },
+    started, succeeded, failed, recordedCuts, requests, shown, run, until, control,
     get runner() { return runner }, get running() { return running },
     readCut: () => workflowRunReader(store).readCut("session"),
     recordCut: (cut: Parameters<ReturnType<typeof workflowRunOwner>["cut"]>[1]) => store.append(workflowRunOwner().cut("session", cut)),
@@ -153,8 +168,45 @@ export async function heldItems({ items: count, maxParallel, failsFirst = false 
     },
     members: () => workflowMembershipReader(store).list("session"),
     async memberControl(key: string) {
-      const member = (await workflowMembershipReader(store).list("session")).find(({ membership }) => keyOf(membership.attemptId) === key)!
-      return liveSessionControl(eventReader, member.sessionId)!
+      return liveSessionControl(eventReader, (await memberOf(key)).sessionId)!
+    },
+    /** Runs `hook` while each agent opens, before its worker can take a cut. */
+    onAttach(hook: () => Promise<void>) { onAttach = hook },
+    /** Keeps the interrupted turn end of item `key` from the store until `release`. */
+    async holdTurnEnd(key: string) {
+      const { conversationId } = await memberOf(key)
+      const [reached, released] = [Promise.withResolvers<void>(), Promise.withResolvers<void>()]
+      heldTurnEnds.add(released.resolve)
+      const append = localStore.appendBatchGuarded
+      localStore.appendBatchGuarded = async (events) => {
+        if (events.some(({ aggregateId, payload }) => aggregateId === `conversation:${conversationId}` && JSON.stringify(payload).includes("itb-paused-"))) {
+          reached.resolve()
+          await released.promise
+        }
+        return append(events)
+      }
+      return { reached: reached.promise, release: released.resolve, savedEnd: () => readPendingTurnEnd(store, conversationId) }
+    },
+    /** The process ends now, with no graceful exit, and the next one starts from what the store held. */
+    async crash(wake: WorkflowWake) {
+      const next = `${dbFile}.next`
+      using db = new Database(dbFile)
+      db.query("vacuum into ?").run(next)
+      stopWatching()
+      for (const release of heldTurnEnds) release()
+      await runner.abort("runtime")
+      await runner.dispose()
+      await runtime.dispose();
+      ({ dbFile, runtime, store, eventReader, localStore, manager } = await open(next))
+      stopWatching = watch()
+      await this.start(wake)
+    },
+    /** Waits until the restarted agent of item `key` either parks or sends request number `request`. */
+    async reopened(key: string, request: number) {
+      await until(async () => {
+        const member = await memberOf(key)
+        return (requests.get(key) ?? 0) >= request || await liveSessionControl(eventReader, member.sessionId)?.state() === "interrupted"
+      }, `the reopened ${key}`)
     },
     async exit() { await runner.interruptForExit(); await runner.abort("exit"); await running; await runner.dispose() },
     async start(wake: WorkflowWake) { runner = makeRunner("operator_resume", wake); await run() },
@@ -165,6 +217,7 @@ export async function heldItems({ items: count, maxParallel, failsFirst = false 
       expect(new Set(started).size).toBe(count)
     },
     async dispose() {
+      for (const release of heldTurnEnds) release()
       await runner.abort("runtime")
       await runner.dispose()
       stopWatching()

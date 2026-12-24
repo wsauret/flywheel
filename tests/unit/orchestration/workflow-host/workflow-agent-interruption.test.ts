@@ -165,15 +165,15 @@ test("a person's addressed hand-back that starts its turn before the cut is narr
     await Promise.all([...f.parks.values()].map(({ promise }) => promise))
     // A durable append as slow as a live store's: the record that narrows the
     // cut lands only after the woken agent started its hand-back turn.
-    const append = f.localStore.append.bind(f.localStore)
+    const append = f.localStore.appendBatch.bind(f.localStore)
     const handBackTurn = f.resumed.get(first)!.promise
     let narrowedCuts = 0
-    f.localStore.append = async (event) => {
-      if (event.type === "workflow.run.cut.updated" && isRecord(event.payload.cut) && event.payload.cut.scope === "unstarted") {
+    f.localStore.appendBatch = async (events) => {
+      if (events.some(({ type, payload }) => type === "workflow.run.cut.updated" && isRecord(payload.cut) && payload.cut.scope === "unstarted")) {
         narrowedCuts += 1
         await handBackTurn
       }
-      return append(event)
+      return append(events)
     }
     const person = (state: Parameters<typeof messageDisposition>[0]["state"]) => messageDisposition({ state, origin: "human", hop: 0, self: false })
     await holdAddressedWorkflowMessage(f.store, "session", "agent-view-a", { text: "Continue agent a." }, a)

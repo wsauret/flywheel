@@ -6,20 +6,22 @@ import type { HeldBackgroundNotification } from "../../session/conversation/queu
 import { heldAtWakeLimit, type DeliveryOutcome } from "../../session/message-disposition.js"
 import { WorkflowInjectionQueue } from "./injection-queue.js"
 import type { WorkflowRunCutOwner } from "./run-cut.js"
+import { Log } from "../../../infra/diagnostics/log.js"
 import { interruptsRun } from "../../../workflows/run/run-facts.js"
 import { createHeldCellClaims, type HeldCellClaims } from "../../session/conversation/queued-user-inputs.js"
 import { consumeWorkflowRecoveryInputs } from "./recovery-input.js"
 import { addressesWholeWorkflow, readHeldAddressedMessages, WHOLE_WORKFLOW, type HeldAddressedMessage, type WorkflowDeliveryAddress } from "../../session/conversation/addressed-workflow-messages.js"
-import { isAutomaticCut, type ChatTurnEnd, type TurnInterruption } from "../../session/conversation/turn-end-record.js"
+import { interruptedTurnEnd, isAutomaticCut, isRuntimeInterruption, isVisibleTurnEnd, type ChatTurnEnd, type TurnInterruption } from "../../session/conversation/turn-end-record.js"
 import type { WorkflowWake } from "../runner-types.js"
 import { conversationHoldsEntries } from "../../session/conversation/session-message-entries.js"
 import { addressReachesAgent } from "../../../workflows/context-bundle/context-facts.js"
 import { loadQueueSnapshotFromReader } from "../../../workflows/vm/recovery/workflow-view.js"
 import { startedAgents, type StartedAgent } from "../../../workflows/vm/host/host-commit-controller.js"
-import { workflowInterruptRefusal } from "../../session/control/messaging/workflow-addressing.js"
 import { strongestInterrupt, interruptRank } from "../../session/metadata/workflow-run-record.js"
 import { maxLLMCallsOf, type TurnBudget } from "../../../infra/definitions/turn-budget.js"
 import type { TurnBudgetOverride } from "../../agent-runtime/agent-loop-types.js"
+
+const log = Log.create({ service: "workflow-agent-inputs" })
 
 /** The attempt of one agent that runs, which a held message's address
  *  reaches or not. */
@@ -34,7 +36,16 @@ export interface WorkflowAgentInput {
   /** Initializes once, before context mutation; undefined evidence is explicitly uncut. */
   initialize(agent: StartedAgent["agent"] | undefined, end: ChatTurnEnd | undefined, timestamp?: number, capacity?: boolean): void
   readonly cut: AttemptInterrupt | undefined
+  /** Cuts this agent alone, and stops its worker in the same call. */
   interrupt(by: TurnInterruption, timestamp?: number): boolean
+  /** Sets what stops the agent's worker at each new cut, until the returned
+   *  function removes it. */
+  onInterrupt(stop: (by: TurnInterruption) => void): () => void
+  /** The save of the agent's cut that the store does not hold yet. It
+   *  settles once the loop parked on the cut, which saves it first, once no
+   *  loop will park on it after a hand-back, or once the agent ended. Absent
+   *  for a cut that no surface shows, such as an exit's (PI-INTERACTION-102). */
+  readonly saving: Promise<void> | undefined
   /** Authorizes only this member after an agent/runtime cut. Person and replacement cuts keep their owner. */
   resumeFromParent(): boolean
   /** A person's admitted private message releases only this member's cut. The message supplies the wake. */
@@ -57,7 +68,8 @@ export interface WorkflowAgentInput {
   adopt(treeWriter: ConversationTreeWriterController): Promise<boolean>
   /** The agent's loop parked as its `TurnParkedContext.park` states. */
   parked(state: TurnParkState): void
-  /** The agent's loop left its park. */
+  /** The agent's loop left its park. A cut that came after the hand-back
+   *  that ended the park keeps its pending save. */
   resumed(): void
   /** Called once by the agent when it ends, after its writes are durable:
    *  the cells it took and did not read wait for the next agent. */
@@ -82,7 +94,20 @@ export interface WorkflowAgentInput {
 export interface WorkflowAgentInputs {
   /** The park state of one admitted attempt, including its effective interrupt. */
   stateOf(attemptId: string): WorkflowAgentInputs["state"] | "handing_off"
+  /** Cuts each running agent that `address` reaches, by one decision for
+   *  each: an agent whose slot is initialized takes the cut there, and for
+   *  every other one the cut waits until its slot opens. It stops every
+   *  reached worker before it publishes the change once. Runtime cuts never
+   *  wait for a slot, because the stop that follows ends the run. Whether an
+   *  agent holds a new cut now. */
   interrupt(address: WorkflowDeliveryAddress, by: TurnInterruption): boolean
+  /** Whether an agent that `reached` admits holds a cut that its own turn
+   *  end does not record yet, also while its worker still opens or after its
+   *  attempt ended before its loop parked. */
+  saving(reached: (agent: StartedAgent["agent"]) => boolean): boolean
+  /** Drops each cut that waits for a next attempt of an agent in `agentIds`,
+   *  which finished and gets none. */
+  releaseFinished(agentIds: ReadonlySet<string>): void
   evidence(attemptId: string): { readonly cut: AttemptInterrupt | undefined } | undefined
   effective(agent: StartedAgent["agent"]): AttemptInterrupt | undefined
   /** Whether an open agent still has to save the exit's own turn end. */
@@ -147,6 +172,10 @@ interface Slot {
   park: TurnParkState | undefined
   /** The slot's own cut and its generation-opening action. Only `advanceCut` produces its next value. */
   cut: SlotCut
+  /** Pending from a cut that surfaces show until `WorkflowAgentInput.saving` settles. */
+  saving?: PromiseWithResolvers<void> | undefined
+  /** Stops the agent's worker, while it has one. */
+  stop?: ((by: TurnInterruption) => void) | undefined
   announcement: AttemptInterrupt | undefined
   wakeHandBack?: () => void
   budgetOverride?: TurnBudgetOverride
@@ -161,7 +190,8 @@ interface AttemptInterrupt {
  *  durable turn end. A hand-back that lands meanwhile cannot clear a cut that
  *  is not restored yet, and the slot does not know its agent yet, so it keeps
  *  the hand-back's address; `initialize` restores the durable cut only when
- *  no kept address reaches the agent. No generation exists before
+ *  no kept address reaches the agent. It also takes over the cut that waited
+ *  for the slot, which a hand-back releases itself. No generation exists before
  *  `initialize`, so an unread slot has applied no cut and its first
  *  generation always takes the effective cut at its opening. Once read,
  *  `opening` says whether the next generation still takes it: an applied cut
@@ -171,7 +201,7 @@ type SlotCut =
   | { readonly kind: "read"; readonly own: AttemptInterrupt | undefined; readonly opening: boolean }
 
 type SlotCutEvent =
-  | { readonly kind: "initialize"; readonly agent: StartedAgent["agent"] | undefined; readonly restored: AttemptInterrupt | undefined }
+  | { readonly kind: "initialize"; readonly agent: StartedAgent["agent"] | undefined; readonly restored: AttemptInterrupt | undefined; readonly pending: AttemptInterrupt | undefined }
   | { readonly kind: "interrupt"; readonly interrupt: AttemptInterrupt }
   | { readonly kind: "authorize"; readonly address: WorkflowDeliveryAddress }
   | { readonly kind: "opened" }
@@ -183,7 +213,7 @@ const UNREAD: SlotCut = { kind: "unread", handedBack: [] }
 function advanceCut(state: SlotCut, event: SlotCutEvent): SlotCut {
   if (state.kind === "unread") {
     switch (event.kind) {
-      case "initialize": return { kind: "read", own: state.handedBack.some((address) => reaches(address, event.agent)) ? undefined : event.restored, opening: true }
+      case "initialize": return { kind: "read", own: strongestInterrupt([state.handedBack.some((address) => reaches(address, event.agent)) ? undefined : event.restored, event.pending]), opening: true }
       case "authorize": return { kind: "unread", handedBack: [...state.handedBack, event.address] }
       case "interrupt": case "opened": return state
     }
@@ -195,6 +225,8 @@ function advanceCut(state: SlotCut, event: SlotCutEvent): SlotCut {
     case "opened": return { ...state, opening: false }
   }
 }
+
+const isShown = (by: TurnInterruption): boolean => isVisibleTurnEnd(interruptedTurnEnd(by))
 
 const reaches = (address: WorkflowDeliveryAddress, agent: StartedAgent["agent"] | undefined): boolean => addressesWholeWorkflow(address) || (agent !== undefined && addressReachesAgent(address.addressedTo, agent))
 
@@ -220,13 +252,36 @@ export function createWorkflowAgentInputs(input: {
   const slots = new Map<string, Slot>()
   const closed = new Map<string, { readonly cut: AttemptInterrupt | undefined }>()
   type RunningAgent = StartedAgent["agent"]
-  // The cuts of agents whose start is committed, until a slot holds each.
+  // The cuts of agents whose start is committed and that have no initialized
+  // slot. The slot takes its agent's cut over when it initializes.
   const pending: { readonly agent: RunningAgent; readonly cut: AttemptInterrupt }[] = []
   const runningAgents = () => input.runningAgents?.() ?? [...slots.values()].flatMap(({ agent }) => agent ? [agent] : [])
   function pendingAt(agent: StartedAgent["agent"] | undefined): AttemptInterrupt | undefined {
     return strongestInterrupt(pending.filter((entry) => entry.agent.id === agent?.id).map(({ cut }) => cut))
   }
-  const effective = (slot: Slot) => strongestInterrupt([slot.cut.kind === "read" ? slot.cut.own : undefined, pendingAt(slot.agent)])
+  const effective = (slot: Slot) => slot.cut.kind === "read" ? slot.cut.own : pendingAt(slot.agent)
+  /** The cut that `agent` opens with, while no initialized slot holds its own. */
+  const unopened = (agent: RunningAgent) => strongestInterrupt([pendingAt(agent), input.run?.covering(agent)])
+  /** The initialized slots by the id of their agent. */
+  const initialized = () => new Map([...slots.values()].flatMap((slot) => slot.cut.kind === "read" && slot.agent ? [[slot.agent.id, slot] as const] : []))
+  function saved(slot: Slot): void {
+    slot.saving?.resolve()
+    slot.saving = undefined
+  }
+  /** Cuts each slot that takes `cut`, then stops their workers. The caller publishes the change. */
+  function cutSlots(reached: readonly Slot[], cut: AttemptInterrupt): boolean {
+    const taken = reached.filter((slot) => {
+      if (slot.queue.isHandingOff || slot.cut.kind === "unread") return false
+      const prior = effective(slot)
+      if (prior !== undefined && interruptRank(prior.by) <= interruptRank(cut.by)) return false
+      slot.cut = advanceCut(slot.cut, { kind: "interrupt", interrupt: cut })
+      // A loop that is parked on an interrupt saved its turn end already.
+      if (slot.park !== "interrupted" && isShown(cut.by)) slot.saving ??= Promise.withResolvers()
+      return true
+    })
+    for (const slot of taken) slot.stop?.(cut.by)
+    return taken.length > 0
+  }
   const selected = (address: WorkflowDeliveryAddress) => [...slots.values()].filter(({ agent, queue }) => !queue.isHandingOff && reaches(address, agent))
   function pendingFor(address: WorkflowDeliveryAddress): AttemptInterrupt | undefined {
     return strongestInterrupt(pending.filter((entry) => reaches(address, entry.agent)).map(({ cut }) => cut))
@@ -247,6 +302,8 @@ export function createWorkflowAgentInputs(input: {
   function handBack(slot: Slot, address: WorkflowDeliveryAddress): void {
     // The generation took the cut and its loop did not park on it yet.
     if (slot.announcement && slot.cut.kind === "read" && !slot.cut.opening && slot.park !== "interrupted") slot.queue.holdForPark()
+    // No generation took the cut, so no loop parks on it.
+    if (slot.cut.kind === "read" && slot.cut.opening) saved(slot)
     slot.cut = advanceCut(slot.cut, { kind: "authorize", address })
     // This park cannot satisfy a later exit cut while the Resume waits in the queue.
     if (slot.park === "interrupted") slot.park = undefined
@@ -329,25 +386,35 @@ export function createWorkflowAgentInputs(input: {
       return effective(slot) !== undefined ? "interrupted" : slot.park ?? "running"
     },
     interrupt(address, by) {
-      const agents = runningAgents()
-      if (workflowInterruptRefusal(address, agents) !== undefined) return false
-      // A pending cut waits for an agent that no slot holds yet. An agent that
-      // hands off can no longer be cut, and nothing would consume its entry.
-      const handingOff = new Set([...slots.values()].flatMap(({ agent, queue }) => agent && queue.isHandingOff ? [agent.id] : []))
-      const uncovered = agents.filter((agent) => reaches(address, agent) && !handingOff.has(agent.id)
-        && !pending.some((entry) => interruptRank(entry.cut.by) <= interruptRank(by) && entry.agent.id === agent.id))
-      if (uncovered.length === 0) return false
       const cut = { by, timestamp: Date.now() }
-      pending.push(...uncovered.map((agent) => ({ agent, cut })))
+      const opened = initialized()
+      const opening = isRuntimeInterruption(by) ? [] : runningAgents().filter((agent) => {
+        if (!reaches(address, agent) || opened.has(agent.id)) return false
+        const prior = unopened(agent)
+        return prior === undefined || interruptRank(prior.by) > interruptRank(by)
+      })
+      pending.push(...opening.map((agent) => ({ agent, cut })))
+      const stopped = cutSlots(selected(address), cut)
+      if (opening.length > 0) log.info("an interrupt waits for the reached agents to open", { sessionId: input.sessionId, by, agents: opening.length })
+      if (!stopped && opening.length === 0) return false
       input.onChange?.()
       return true
     },
+    saving(reached) {
+      const opened = initialized()
+      return pending.some(({ agent }) => reached(agent)) || runningAgents().some((agent) => {
+        if (!reached(agent)) return false
+        const slot = opened.get(agent.id)
+        return slot === undefined ? unopened(agent) !== undefined : slot.saving !== undefined
+      })
+    },
+    releaseFinished(agentIds) { release(({ id }) => agentIds.has(id)) },
     evidence(attemptId) {
       const slot = slots.get(attemptId)
       if (slot === undefined) return closed.get(attemptId)
       return slot.cut.kind === "unread" ? undefined : { cut: effective(slot) }
     },
-    effective: (agent) => strongestInterrupt([pendingAt(agent), input.run?.covering(agent)]),
+    effective: unopened,
     hasEnded: (attemptId) => closed.has(attemptId),
     awaitsPark: () => [...slots.values()].some((slot) => slot.park !== "interrupted" && effective(slot)?.by === "exit"),
     hasPending: (address) => pendingFor(address) !== undefined,
@@ -373,7 +440,11 @@ export function createWorkflowAgentInputs(input: {
             : parked && !reaches(wake, agent)
           const own = input.restore !== false && actor !== undefined && kept ? { by: actor, timestamp } : undefined
           const restored = strongestInterrupt<AttemptInterrupt>([own, agent && input.run?.covering(agent)])
-          slot.cut = advanceCut(slot.cut, { kind: "initialize", agent, restored })
+          slot.cut = advanceCut(slot.cut, { kind: "initialize", agent, restored, pending: pendingAt(agent) })
+          release(({ id }) => id === agent?.id)
+          const cut = effective(slot)
+          // The agent's own restored cut comes from the store.
+          if (cut !== undefined && cut !== own && isShown(cut.by)) slot.saving = Promise.withResolvers()
           input.onChange?.()
         },
         get cut() { return effective(slot) },
@@ -407,13 +478,15 @@ export function createWorkflowAgentInputs(input: {
         },
         interruptionToRecord: () => effective(slot)?.by ?? slot.announcement?.by ?? "person",
         interrupt(by, timestamp = Date.now()) {
-          if (slot.queue.isHandingOff || slot.cut.kind === "unread") return false
-          const prior = effective(slot)
-          if (prior !== undefined && interruptRank(prior.by) <= interruptRank(by)) return false
-          slot.cut = advanceCut(slot.cut, { kind: "interrupt", interrupt: { by, timestamp } })
+          if (!cutSlots([slot], { by, timestamp })) return false
           input.onChange?.()
           return true
         },
+        onInterrupt(stop) {
+          slot.stop = stop
+          return () => { slot.stop = undefined }
+        },
+        get saving() { return slot.saving?.promise },
         takeOpeningInterrupt() {
           // A cut that an ended generation took leads to no park in this one.
           slot.queue.releaseHold()
@@ -434,12 +507,27 @@ export function createWorkflowAgentInputs(input: {
           }
           return refresh
         },
-        parked(state) { slot.park = state; slot.queue.releaseHold(); input.onChange?.() },
-        resumed() { slot.park = undefined; slot.announcement = undefined; slot.queue.releaseHold(); input.onChange?.() },
+        parked(state) {
+          slot.park = state
+          slot.queue.releaseHold()
+          if (state === "interrupted") saved(slot)
+          input.onChange?.()
+        },
+        resumed() {
+          slot.park = undefined
+          slot.announcement = undefined
+          slot.queue.releaseHold()
+          if (effective(slot) === undefined) saved(slot)
+          input.onChange?.()
+        },
         release() {
           if (slots.get(attempt.attemptId) !== slot) return
           if (slot.cut.kind !== "unread") closed.set(attempt.attemptId, { cut: effective(slot) })
           slots.delete(attempt.attemptId)
+          // A cut that no loop parked on waits for the agent's next attempt, such as a retry.
+          const own = effective(slot)
+          if (slot.agent && slot.saving && own && !isRuntimeInterruption(own.by)) pending.push({ agent: slot.agent, cut: own })
+          saved(slot)
           input.onChange?.()
           for (const key of slot.sole) soleOwners.delete(key)
           for (let index = personMessages.length - 1; index >= 0; index -= 1) {

@@ -187,6 +187,10 @@ const workflowMachine = createMachine({
         PAUSE: { to: ({ context, event }, enq) => proposalRoute(context, event, enq) },
         ABORT: { to: ({ context, event }, enq) => proposalRoute(context, event, enq) },
         RECOVER: { to: ({ context, event }, enq) => proposalRoute(context, event, enq) },
+        // As in `executing`, while an interrupt keeps every agent that has
+        // not started and no other agent runs. Before this arm the machine
+        // ignored the event, so no earlier history holds one.
+        RESUME: { to: ({ context, event }, enq) => proposalRoute(context, event, enq) },
       },
     },
     awaiting_commit: {

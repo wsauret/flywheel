@@ -3,6 +3,8 @@ import { WHOLE_WORKFLOW } from "../../../../src/orchestration/session/conversati
 import { messageDisposition, type LiveRecipientState } from "../../../../src/orchestration/session/message-disposition"
 import { PERSON_INTERRUPT_REFUSAL } from "../../../../src/orchestration/session/control/child-continuation"
 import { createWorkflowController } from "../../../../src/orchestration/workflow-host/lifecycle/controller"
+import { onLiveWorkChanged } from "../../../../src/orchestration/session/control/live-session-control"
+import { interruptedTurnEnd } from "../../../../src/orchestration/session/conversation/turn-end-record"
 import { heldItems } from "./_workflow-hold-fixture"
 import { cleanupProjectRoots, createDeps } from "./_workflow-controller-fixtures"
 import { createMockWorkflowHosts } from "./_workflow-host-fixtures"
@@ -168,6 +170,71 @@ test("an exit after the save of the run's cut, and before an agent saved its own
   })
 })
 
+test.each(["ends", "lives"] as const)("the store narrows a run's cut to a Resume of one agent only after the interrupted sibling saved its own, when the process %s meanwhile", async (process) => {
+  await withItems({ items: 4, maxParallel: 2 }, async (f) => {
+    await f.run()
+    await Promise.all([f.working("i1"), f.working("i2")])
+    const sibling = await f.holdTurnEnd("i2")
+    expect(await f.runner.interrupt("person")).toBe(true)
+    await sibling.reached
+    const resumed = f.runner.handBack(await f.address("i1"))
+    // The Resume continues its agent at once. Only its record waits.
+    await f.working("i1", 2)
+    await Promise.race([resumed, Bun.sleep(20)])
+    if (process === "ends") {
+      await f.crash("exit")
+      await f.reopened("i2", 2)
+      expect(f.requests.get("i2")).toBe(1)
+      expect(await f.runner.cut(await f.address("i2"))).toEqual({ kind: "interrupt", by: "person" })
+    } else {
+      expect(await f.readCut()).toEqual({ by: "person", timestamp: expect.any(Number) })
+      sibling.release()
+      expect(await resumed).toEqual({ kind: "continued" })
+      expect(await f.readCut()).toMatchObject({ by: "person", scope: "unstarted" })
+    }
+    expect(await f.runner.handBack()).toEqual({ kind: "continued" })
+    await f.expectEachItemOnce()
+  })
+})
+
+test("a Resume of one agent that starts the run again saves the interrupt of its sibling first, so a second restart keeps the sibling interrupted", async () => {
+  await withItems({ items: 4, maxParallel: 2 }, async (f) => {
+    await f.run()
+    await Promise.all([f.working("i1"), f.working("i2")])
+    await f.exit()
+    // The process ended after the save of the run's cut, and before an agent saved its own.
+    await f.recordCut({ by: "person", timestamp: 1 })
+    await f.start(await f.address("i1"))
+    await f.crash("exit")
+    await f.reopened("i2", 2)
+    expect(f.requests.get("i2")).toBe(1)
+    expect(await f.runner.cut(await f.address("i2"))).toEqual({ kind: "interrupt", by: "person" })
+    expect(await f.readCut()).toMatchObject({ by: "person", scope: "unstarted" })
+    expect(await f.runner.handBack()).toEqual({ kind: "continued" })
+    await f.expectEachItemOnce()
+  })
+})
+
+test("a whole-run Interrupt is saved at once while the record of a Resume before it still waits", async () => {
+  await withItems({ items: 4, maxParallel: 2 }, async (f) => {
+    await f.run()
+    await Promise.all([f.working("i1"), f.working("i2")])
+    const sibling = await f.holdTurnEnd("i2")
+    expect(await f.runner.interrupt("person")).toBe(true)
+    await sibling.reached
+    const resumed = f.runner.handBack(await f.address("i1"))
+    await f.working("i1", 2)
+    const first = (await f.readCut())!.timestamp
+    expect(await f.runner.interrupt("person")).toBe(true)
+    expect(await f.readCut()).toEqual({ by: "person", timestamp: expect.any(Number) })
+    expect((await f.readCut())!.timestamp).toBeGreaterThan(first)
+    expect(await resumed).toEqual({ kind: "continued" })
+    sibling.release()
+    await f.atRest()
+    expect(f.started).toEqual(["i1", "i2"])
+  })
+})
+
 test("an Interrupt while the only running agent hands off is accepted, and the next agent does not start", async () => {
   await withItems({ items: 2, maxParallel: 1 }, async (f) => {
     const commit = f.manager.commitWorkflow
@@ -206,6 +273,31 @@ test("a Resume of a held run also continues its failed agent", async () => {
   })
 })
 
+// Only an agent that has not finished is a target, so the Resume here chose its agent just before that agent failed.
+test("a Resume of one agent that failed meanwhile runs it again and leaves the hold on the agents that have not started", async () => {
+  await withItems({ items: 4, maxParallel: 2, failsFirst: true }, async (f) => {
+    await f.run()
+    await f.working("i2")
+    const failing = await f.address("i1")
+    await f.runner.interrupt("person")
+    f.finish("i1")
+    await f.until(() => f.failed.length === 1, "the failure of i1")
+    expect(await f.runner.handBack(await f.address("i2"))).toEqual({ kind: "continued" })
+    f.finish("i2")
+    await f.until(() => f.succeeded.includes("i2"), "the end of i2")
+    await f.atRest()
+    expect(await f.runner.handBack(failing)).toEqual({ kind: "continued" })
+    await f.working("i1")
+    expect(await f.readCut()).toMatchObject({ by: "person", scope: "unstarted" })
+    f.finish("i1")
+    await f.until(() => f.succeeded.includes("i1"), "the end of i1")
+    await f.atRest()
+    expect(f.started).toEqual(["i1", "i2", "i1"])
+    expect(await f.runner.handBack()).toEqual({ kind: "continued" })
+    await f.expectEachItemOnce()
+  })
+})
+
 test("the parent agent releases its own hold, and never a person's", async () => {
   try {
     for (const by of ["person", "agent"] as const) {
@@ -241,7 +333,7 @@ test("an Interrupt cuts and shows each running agent before any store read, and 
     await Promise.all([f.working("i1"), f.working("i2")])
     const [first, second] = await Promise.all([f.memberControl("i1"), f.memberControl("i2")])
     // The Interrupt from the agent's own view. A store read would end this tick, so each effect is in place at once.
-    expect(first.member!.interrupt("person")).toBe(true)
+    const own = first.member!.interrupt("person")
     expect(f.shown).toEqual([first.sessionId])
     expect(first.member!.interruptedAt).toEqual(expect.any(Number))
     expect(second.member!.interruptedAt).toBeUndefined()
@@ -251,6 +343,7 @@ test("an Interrupt cuts and shows each running agent before any store read, and 
     // The run names its author until the store holds the interrupt, and what a control needs without a store read.
     expect(f.control()).toMatchObject({ unsavedInterrupt: { by: "person", timestamp: second.member!.interruptedAt }, parentSessionId: "parent" })
     expect(await answer).toBe(true)
+    expect(await own).toBe(true)
     await f.until(() => f.control().unsavedInterrupt === undefined, "every saved interrupt")
     expect(f.control().view?.attempts.filter(({ status }) => status === "running")).toHaveLength(2)
     expect(f.runner.interruption()).toBe("person")
@@ -265,4 +358,70 @@ test("an Interrupt cuts and shows each running agent before any store read, and 
     await f.start("exit")
     await f.expectEachItemOnce()
   })
+})
+
+test.each(["its own view", "its workflow"] as const)("an Interrupt of one agent from %s shows at once, and answers once the store holds the agent's turn end", async (from) => {
+  await withItems({ items: 1 }, async (f) => {
+    await f.run()
+    await f.working("i1")
+    const agent = await f.memberControl("i1")
+    const address = await f.address("i1")
+    const save = await f.holdTurnEnd("i1")
+    let answered = false
+    const interrupt = async () => {
+      const accepted = await (from === "its workflow" ? f.runner.interrupt("person", address) : agent.member!.interrupt("person"))
+      answered = true
+      return accepted
+    }
+    // A reader that the change notifies finds the unsaved interrupt of the agent and of its run.
+    const notified: unknown[] = []
+    const stop = onLiveWorkChanged(f.eventReader, (key) => { if (key === "workflow:session") notified.push([agent.member!.savingInterrupt !== undefined, f.control().unsavedInterrupt?.by]) })
+    const answer = interrupt()
+    stop()
+    expect(notified).toEqual([[true, "person"]])
+    expect(f.shown).toEqual([agent.sessionId])
+    expect(agent.member!.interruptedAt).toEqual(expect.any(Number))
+    await save.reached
+    await Bun.sleep(5)
+    expect({ answered, saved: await save.savedEnd() }).toEqual({ answered: false, saved: undefined })
+    save.release()
+    expect(await answer).toBe(true)
+    expect(await save.savedEnd()).toEqual(interruptedTurnEnd("person"))
+  })
+})
+
+test("an Interrupt of one agent whose worker still opens answers once the agent opened and saved it", async () => {
+  await withItems({ items: 1 }, async (f) => {
+    const opening = Promise.withResolvers<void>()
+    const reached = Promise.withResolvers<void>()
+    f.onAttach(async () => { reached.resolve(); await opening.promise })
+    await f.run()
+    await reached.promise
+    const save = await f.holdTurnEnd("i1")
+    let answered = false
+    const answer = f.runner.interrupt("person", await f.address("i1")).then((accepted) => { answered = true; return accepted })
+    await Bun.sleep(5)
+    const answeredWhileOpening = answered
+    opening.resolve()
+    save.release()
+    expect(answeredWhileOpening).toBe(false)
+    expect(await answer).toBe(true)
+    expect(await save.savedEnd()).toEqual(interruptedTurnEnd("person"))
+    expect(f.requests.size).toBe(0)
+  })
+})
+
+test("a whole-run Interrupt stops every agent and then publishes the run's change once, whatever the count of agents", async () => {
+  for (const items of [2, 6]) {
+    await withItems({ items }, async (f) => {
+      await f.run()
+      await f.until(() => f.requests.size === items, "every request")
+      const stoppedAtPublication: number[] = []
+      const stop = onLiveWorkChanged(f.eventReader, (key) => { if (key === "workflow:session") stoppedAtPublication.push(f.shown.length) })
+      const answer = f.runner.interrupt("person")
+      expect(stoppedAtPublication).toEqual([items])
+      stop()
+      expect(await answer).toBe(true)
+    })
+  }
 })

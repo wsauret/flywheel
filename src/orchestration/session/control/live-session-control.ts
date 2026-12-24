@@ -63,7 +63,10 @@ export interface LiveSessionControl {
     modules(): Promise<ModuleRuntimes | undefined>
     readonly backgroundTasks: BackgroundWorkTracking
     compact(): Promise<boolean>
-    interrupt(by: TurnInterruption): boolean
+    /** Cuts the agent, and shows the cut, before it returns. Resolves with
+     *  true once the store holds the agent's interrupted turn end or the
+     *  agent ended, and with false when the agent takes no new cut. */
+    interrupt(by: TurnInterruption): Promise<boolean>
     /** The save of an interrupt that surfaces show already and the store does not hold yet. */
     readonly savingInterrupt?: Promise<void> | undefined
     /** When the interrupt that surfaces show now cut the agent, also before it is saved. */

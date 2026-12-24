@@ -114,7 +114,33 @@ describe("a host whose starts are held", () => {
     await run.host.dispose()
   })
 
-  // A Resume that reaches a failed agent is one of the whole run, so it ends the hold just before.
+  it("reopens a failed agent while the hold keeps every other start, and starts none of them", async () => {
+    const run = heldHost()
+    const result = run.host.run()
+    await waitFor(() => run.running.size === 2)
+    run.state.hold = true
+    run.host.admissionChanged()
+    run.answer("a", "fatal")
+    await run.ended("a")
+    run.answer("b")
+    await run.ended("b")
+    await settled()
+    expect(run.control().status).toBe("ready")
+    expect(await run.host.resumeFailedAgents()).toBe(true)
+    await waitFor(() => run.running.has("a"))
+    run.answer("a")
+    await waitFor(() => run.control().attempts.some(({ definitionId, state }) => definitionId === "a" && state._tag === "completed"))
+    await settled()
+    expect(run.ran).toEqual(["a", "b", "a"])
+    expect(run.host.hasRunnableWork()).toBe(false)
+
+    run.release()
+    await waitFor(() => run.running.size === 2)
+    run.answer("c")
+    run.answer("d")
+    expect((await result).kind).toBe("completed")
+  })
+
   it("reopens a failed agent for a Resume that ends the hold after every running agent ended", async () => {
     const run = heldHost()
     const result = run.host.run()

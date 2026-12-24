@@ -40,7 +40,7 @@ export async function publishStep(dir: string) {
 /** A member worker built with the executor's command handover. */
 export function handoverWorker(dir: string, createAgent: AgentFactory, commandHandover: CommandHandoverAuthority, emit: EmitFn = createEmit(new EventBus()), inputs = workflowAgentInputs(commandHandover.projectionReader, WORKFLOW), resolvedAgents: ReadonlyMap<string, ResolvedAgent> = resolveWorkflowAgents(loadedWorkflow({
   id: "wf", name: "Workflow", phases: [{ phase: "work", brief: "Do the work.", name: "Work" }],
-})), personas: ReadonlyMap<string, AgentDefinition> = new Map(), onBackgroundCommandsChanged?: (commands: readonly ActiveBackgroundCommandDescriptor[]) => void, workflowId = WORKFLOW, overrides: Partial<Pick<Parameters<typeof createWorkerCallback>[0], "attachChildProjection" | "planCapabilities" | "capabilityAccess" | "commandEvidenceSource" | "resolvedAgents">> = {}) {
+})), personas: ReadonlyMap<string, AgentDefinition> = new Map(), onBackgroundCommandsChanged?: (commands: readonly ActiveBackgroundCommandDescriptor[]) => void, workflowId = WORKFLOW, overrides: Partial<Pick<Parameters<typeof createWorkerCallback>[0], "agentInputs" | "attachChildProjection" | "planCapabilities" | "capabilityAccess" | "commandEvidenceSource" | "resolvedAgents">> = {}) {
   const { accountHome, userDataRoot } = testDirectories(dir)
   const manager = createSessionManager({ projectRoot: dir, executionCwd: dir, projectionReader: commandHandover.projectionReader, writer: commandHandover.writer })
   return createWorkerCallback({
@@ -78,7 +78,7 @@ export function handoverWorker(dir: string, createAgent: AgentFactory, commandHa
 }
 
 /** A worker whose real runner serves the scripted responses in order, one per model request, under a turn budget of `maxLLMCalls`. */
-export function scriptedWorker(dir: string, authority: CommandHandoverAuthority, responses: readonly (() => ProviderStreamEvent[])[], onRequest: (request?: StreamOptions) => void = () => {}, overrides: Parameters<typeof handoverWorker>[9] = {}, emit?: EmitFn, maxLLMCalls?: number) {
+export function scriptedWorker(dir: string, authority: CommandHandoverAuthority, responses: readonly ((request: StreamOptions) => Iterable<ProviderStreamEvent> | AsyncIterable<ProviderStreamEvent>)[], onRequest: (request?: StreamOptions) => void = () => {}, overrides: Parameters<typeof handoverWorker>[9] = {}, emit?: EmitFn, maxLLMCalls?: number) {
   let request = 0
   return handoverWorker(dir, (options) => newTestRunner({ ...options, ...(maxLLMCalls === undefined ? {} : { maxLLMCalls }), runtimeSurfaces: { ...options.runtimeSurfaces, launcher: refusingLauncher }, agentsMd: "", memorySnapshot: null, resolveEnvSnapshot: undefined }, async () => asModelClient({
     accessProvider: "anthropic_api", modelFamily: "anthropic", model: "test-model", contextLimit: 100_000, outputLimit: 8_000, supportsReasoning: false,
@@ -87,10 +87,15 @@ export function scriptedWorker(dir: string, authority: CommandHandoverAuthority,
       onRequest(streamOptions)
       const respond = responses[Math.min(request, responses.length - 1)]!
       request += 1
-      yield* respond()
+      yield* respond(streamOptions)
     },
   })), authority, emit, undefined, undefined, undefined, undefined, undefined, overrides)
 }
 
+// A response that streams until its request is aborted.
+export async function* streamsUntilCut({ signal }: StreamOptions): AsyncGenerator<ProviderStreamEvent> {
+  yield { kind: "text_delta", text: "working", blockKey: "text" }
+  await new Promise<void>((resolve) => { if (signal?.aborted) resolve(); else signal?.addEventListener("abort", () => resolve(), { once: true }) })
+}
 export const readCall = (id: string) => (): ProviderStreamEvent[] => [{ kind: "tool_use", toolCall: { id, name: "read", input: { file_path: "missing.txt" } } }, { kind: "done", stopReason: "tool_use" }]
 export const handoffCall = (input: { [key: string]: unknown } = { summary: "done" }) => (): ProviderStreamEvent[] => [{ kind: "tool_use", toolCall: { id: "handoff-1", name: "handoff", input } }, { kind: "done", stopReason: "tool_use" }]

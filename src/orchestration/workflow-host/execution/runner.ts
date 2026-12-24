@@ -30,8 +30,10 @@ import { addressesWholeWorkflow, retireAddressedWorkflowMessages, WHOLE_WORKFLOW
 import { addressReachesFailedAgent, addressReachesStartedAgent, workflowInterruptRefusal } from "../../session/control/messaging/workflow-addressing.js"
 import { dropQueuedUserInput, readWorkflowQueuedUserInputs } from "../../session/conversation/queued-user-inputs.js"
 import type { CapabilityAdmission } from "../../config/policy/module-policy.js"
+import { addressReachesAgent } from "../../../workflows/context-bundle/context-facts.js"
 import { createWorkflowAgentInputs } from "./agent-inputs.js"
 import { createWorkflowRunCut, unstartedWork } from "./run-cut.js"
+import { createStateWaits } from "./state-waits.js"
 import { interruptsRun } from "../../../workflows/run/run-facts.js"
 import { strongestInterrupt } from "../../session/metadata/workflow-run-record.js"
 import { workflowRunReader, workflowRunOwner } from "../../module-contract/module-catalog.js"
@@ -58,13 +60,14 @@ export function createWorkflowRunner(opts: WorkflowRunnerFactoryOptions): Workfl
   let resources: SessionResources | null = null
   const runCut = createWorkflowRunCut({
     sessionId,
-    save: async (next) => { await eventWriter.append(workflowRunOwner().cut(sessionId, next)) },
-    onChange: () => { createdRuntime?.host.admissionChanged(); publishInterruption(); notifyLiveWorkChanged(opts.projectionReader, `workflow:${sessionId}`) },
-    unstartedAgents: () => unstarted()?.filter(({ kind }) => kind === "agent").length ?? 0,
+    save: async (changes) => { await eventWriter.appendBatch(changes.map((next) => workflowRunOwner().cut(sessionId, next))) },
+    agentsSaved,
+    onChange: () => { createdRuntime?.host.admissionChanged(); publishCuts() },
+    unstartedAgents: () => unstartedWork(committedQueue)?.filter(({ kind }) => kind === "agent").length ?? 0,
   })
   const agentInputs = createWorkflowAgentInputs({
     store: opts.projectionReader, sessionId, wake: opts.wake, restore: opts.startMode !== "launch", run: runCut,
-    onChange: () => { interruptAtRest(); publishInterruption(); settleExitWait(); notifyLiveWorkChanged(opts.projectionReader, `workflow:${sessionId}`) },
+    onChange: publishCuts,
     runningAgents: () => startedAgents(committedQueue).flatMap(({ agent, attemptId }) => agentInputs.hasEnded(attemptId) ? [] : [agent]),
   })
   // The one live-runtime binding: null before ensureHost and after dispose.
@@ -78,7 +81,6 @@ export function createWorkflowRunner(opts: WorkflowRunnerFactoryOptions): Workfl
   // Whether the run is live: from `run()` until it settles.
   let running = false
   let committedQueue: WorkflowView | undefined
-  const unstarted = () => unstartedWork(committedQueue?.tree, new Set(startedAgents(committedQueue).map(({ agent }) => agent.id)))
   // Immutable, so `prepare` reads it once and no control waits for the store.
   let parentSessionId: string | undefined
   let publishedInterruption: ControlInterruption | undefined
@@ -102,6 +104,28 @@ export function createWorkflowRunner(opts: WorkflowRunnerFactoryOptions): Workfl
     opts.onInterruptionChanged?.(sessionId)
   }
 
+  // Set while one control changes several cuts, which it publishes once.
+  let publication: { owed: boolean } | null = null
+  /** Publishes a change of the agents' cuts or of the run's. */
+  function publishCuts(): void {
+    if (publication) {
+      publication.owed = true
+      return
+    }
+    interruptAtRest()
+    publishInterruption()
+    interruptWaits.settle()
+    notifyLiveWorkChanged(opts.projectionReader, `workflow:${sessionId}`)
+  }
+  function publishOnce<T>(control: () => T): T {
+    const held = { owed: false }
+    publication = held
+    try { return control() } finally {
+      publication = null
+      if (held.owed) publishCuts()
+    }
+  }
+
   /** Interrupts a held run again once the agents that single hand-backs
    *  continued have ended or are interrupted: nothing works, so the run's
    *  time stops and it offers its Resume. */
@@ -119,11 +143,22 @@ export function createWorkflowRunner(opts: WorkflowRunnerFactoryOptions): Workfl
   // Whether an exit of the service ends the run. A run that starts during the
   // exit gets only the abort, not the cut before it.
   let exiting = false
-  // Open while an exit waits for the interrupted agents to park.
-  let exitWait: PromiseWithResolvers<void> | undefined
-  function settleExitWait(): void {
-    if (exitWait && !agentInputs.awaitsPark()) exitWait.resolve()
+  // What waits for agents to save their interrupts. Each change of an agent, of the run's cut, and of the plan checks it.
+  const interruptWaits = createStateWaits()
+
+  // Open until `dispose` ended the host, after which no loop holds an agent.
+  const hostEnded = Promise.withResolvers<void>()
+  /** Resolves once each agent that the whole run's cut still covers holds
+   *  its own interrupted turn end. In a run, the agents' loops save them.
+   *  Before the run, and after a run that ended first, the missing ones are
+   *  saved here. */
+  async function agentsSaved(): Promise<void> {
+    if (runSettled !== null) await Promise.race([hostEnded.promise, interruptWaits.whileOpen(() => runCut.cut?.scope !== undefined && agentInputs.saving((agent) => runCut.covering(agent) !== undefined))])
+    if (runSettled === null || createdRuntime === null) await saveInterrupts()
   }
+  /** Waits for the save of a hand-back, or for the end of the run, which
+   *  leaves that save to `dispose`. */
+  const handBackSaved = (): Promise<void> => Promise.race([runCut.saved(), runSettled ?? hostEnded.promise])
 
   async function cut(address = WHOLE_WORKFLOW): Promise<ChildCut | undefined> {
     const evidence = await readWorkflowAgentTurnEnds(opts.projectionReader, sessionId)
@@ -148,6 +183,7 @@ export function createWorkflowRunner(opts: WorkflowRunnerFactoryOptions): Workfl
   const readQueue = async (): Promise<WorkflowView> => {
     if (!createdRuntime) throw new Error("Workflow queue is unavailable before VM preflight")
     committedQueue = await createdRuntime.readQueue()
+    agentInputs.releaseFinished(new Set(committedQueue.tree.nodes.flatMap(({ id, disposition }) => disposition === "completed" || disposition === "failed" || disposition === "skipped" ? [id] : [])))
     publishInterruption()
     return committedQueue
   }
@@ -155,6 +191,7 @@ export function createWorkflowRunner(opts: WorkflowRunnerFactoryOptions): Workfl
   const subscribeToAttemptEvents = (): void => {
     for (const type of ["workflow.attempt.started", "workflow.attempt.completed", "workflow.attempt.failed", "workflow.attempt.interrupted"] as const) eventBus.subscribeToType(type, async () => {
       await readQueue()
+      interruptWaits.settle()
       notifyLiveWorkChanged(opts.projectionReader, `workflow:${sessionId}`)
     }, { delivery: "direct", deliveryClass: "critical", label: "workflow-committed-attempt-projection" })
   }
@@ -258,11 +295,11 @@ export function createWorkflowRunner(opts: WorkflowRunnerFactoryOptions): Workfl
       kind: "workflow",
       parentSessionId,
       get view() { return committedQueue },
-      get unsavedInterrupt() { return runCut.saving || createdRuntime?.savesInterrupt() ? shownInterrupt() : undefined },
+      get unsavedInterrupt() { return runCut.saving || agentInputs.saving(() => true) ? shownInterrupt() : undefined },
       handBackMember: async (continueMember) => {
         if (await handBackRefusal()) return undefined
         if (!continueMember()) return false
-        await runCut.saved()
+        await handBackSaved()
         return true
       },
       memberHost: async (conversationId) => {
@@ -350,15 +387,10 @@ export function createWorkflowRunner(opts: WorkflowRunnerFactoryOptions): Workfl
   /** Whether the run takes an Interrupt: it runs, and nothing ends it. */
   const acceptsInterrupt = (): boolean => running && abortPromise === null && disposePromise === null
 
-  /** Cuts started attempts, retaining cuts for workers still assembling.
-   *  Runtime cuts are never retained because the stop that follows ends the
-   *  run. Whether the address reached an agent that a new cut holds now. */
+  /** Cuts the started agents that `address` reaches, or none when it also
+   *  names one that has not started. Whether a new cut holds an agent now. */
   function interruptTurns(by: TurnInterruption, address = WHOLE_WORKFLOW): boolean {
-    if (workflowInterruptRefusal(address, startedAgents(committedQueue).map(({ agent }) => agent)) !== undefined) return false
-    const cutAttempts = createdRuntime?.interruptWorkers(by, agentInputs.reached(address)) ?? []
-    const pending = !isRuntimeInterruption(by) && agentInputs.interrupt(address, by)
-    if (pending && cutAttempts.length === 0) log.info("an interrupt waits for the reached agents to open", { sessionId, by, addressKinds: address.addressedTo.map(({ _tag }) => _tag) })
-    return cutAttempts.length > 0 || pending
+    return workflowInterruptRefusal(address, startedAgents(committedQueue).map(({ agent }) => agent)) === undefined && agentInputs.interrupt(address, by)
   }
 
   /** The emitter that shows a notice in the transcript of the agent of
@@ -371,17 +403,22 @@ export function createWorkflowRunner(opts: WorkflowRunnerFactoryOptions): Workfl
   /** Interrupts the agents that `address` reaches. A whole-run Interrupt also
    *  holds every agent that has not started and stops the run's time, until a
    *  hand-back of the whole workflow. All of it applies, and shows, before
-   *  the first wait; the answer waits until the run's cut is saved. It is
-   *  accepted when it cut an agent or holds work that has not started. */
+   *  the first wait. The answer waits for the save: of the run's cut, which
+   *  covers its agents, or of the turn end of each reached agent, unless the
+   *  run ends first. It is accepted when it cut an agent or holds work that
+   *  has not started. */
   function interrupt(by: ControlInterruption, address = WHOLE_WORKFLOW): Promise<boolean> {
     return Log.runWithSession(sessionId, async () => {
       if (!acceptsInterrupt()) return false
       const whole = addressesWholeWorkflow(address)
-      const cutAgents = interruptTurns(by, address)
-      const holds = whole && (cutAgents || unstarted()?.length !== 0) && runCut.interrupt(by)
-      publishInterruption()
+      const accepted = publishOnce(() => {
+        const cutAgents = interruptTurns(by, address)
+        const holds = whole && (cutAgents || unstartedWork(committedQueue)?.length !== 0) && runCut.interrupt(by)
+        return cutAgents || holds
+      })
       if (whole) await runCut.saved()
-      return cutAgents || holds
+      else if (accepted) await Promise.race([interruptWaits.whileOpen(() => agentInputs.saving((agent) => addressReachesAgent(address.addressedTo, agent))), runSettled])
+      return accepted
     })
   }
 
@@ -396,10 +433,8 @@ export function createWorkflowRunner(opts: WorkflowRunnerFactoryOptions): Workfl
     exiting = true
     const ended = runSettled
     if (ended === null) return
-    if (acceptsInterrupt()) Log.runWithSession(sessionId, () => { interruptTurns("exit"); publishInterruption() })
-    exitWait = Promise.withResolvers<void>()
-    settleExitWait()
-    await Promise.race([exitWait.promise, ended])
+    if (acceptsInterrupt()) Log.runWithSession(sessionId, () => { interruptTurns("exit") })
+    await Promise.race([interruptWaits.whileOpen(agentInputs.awaitsPark), ended])
   }
 
   /** Continues the agent a person interrupted inside its own attempt and
@@ -410,7 +445,7 @@ export function createWorkflowRunner(opts: WorkflowRunnerFactoryOptions): Workfl
       if (!createdRuntime) return false
       const waited = agentInputs.hasPending(address) || (addressesWholeWorkflow(address) && runCut.cut !== null)
       const resumed = agentInputs.resume(address)
-      await runCut.saved()
+      await handBackSaved()
       return waited || resumed.length > 0
     })
   }
@@ -455,7 +490,7 @@ export function createWorkflowRunner(opts: WorkflowRunnerFactoryOptions): Workfl
       .map(({ key, text, attachments, invocation, submissionIds, producer }): ChatInput => ({ text, dispatchIds: [key], ...(attachments ? { attachments } : {}), ...(invocation ? { invocation } : {}), ...(submissionIds ? { submissionIds } : {}), ...(producer ? { producer } : {}) }))
     const handed = await agentInputs.handOver(retained, ({ producer, dispatchIds = [] }) => producer?.kind !== "session" && !dispatchIds.some((key) => except.includes(key)), PERSON_HAND_OVER, address)
     if (handed === 0) return false
-    await runCut.saved()
+    await handBackSaved()
     log.info("workflow held messages continued the agents", { sessionId, messages: handed })
     return true
   }
@@ -486,8 +521,16 @@ export function createWorkflowRunner(opts: WorkflowRunnerFactoryOptions): Workfl
         await handOverHeldMessages(address)
         await resume(address)
       }
+      const held = runCut.cut
       const reopened = failed && await (createdRuntime?.host.resumeFailedAgents(turnBudget) ?? false)
-      if (reopened) log.info("workflow resumed its failed agents", { sessionId, addressKinds: address.addressedTo.map(({ _tag }) => _tag) })
+      if (reopened) {
+        log.info("workflow resumed its failed agents", { sessionId, addressKinds: address.addressedTo.map(({ _tag }) => _tag) })
+        // The reopened agent opens uncut, unless an Interrupt landed since. It
+        // is handed back once the host runs it again, because a held run with
+        // nothing at work is interrupted as a whole (`interruptAtRest`).
+        if (runCut.cut === held) runCut.handBack(address)
+        await handBackSaved()
+      }
       if (parked || reopened) return { kind: "continued" as const }
       return failed ? { kind: "ended" as const } : { kind: "not_parked" as const }
     })
@@ -550,7 +593,7 @@ export function createWorkflowRunner(opts: WorkflowRunnerFactoryOptions): Workfl
       // agent takes both together and none waits for its next park.
       if (handsBack) {
         agentInputs.resume(reached)
-        await runCut.saved()
+        await handBackSaved()
       }
       showQueuedMessage(input, taken)
       // Each agent that took the message shows it in its own view, so the
@@ -631,10 +674,11 @@ export function createWorkflowRunner(opts: WorkflowRunnerFactoryOptions): Workfl
     return agentInputs.compact()
   }
 
-  /** Saves each accepted interrupt that no loop saved before the exit ended
-   *  the agents: the agent had no loop yet, or its loop had already parked on
-   *  the exit's cut. Without it, the next start continues the agent
-   *  (PI-INTERACTION-102). Every agent has ended, so nothing else writes. */
+  /** Saves each accepted interrupt that no loop saved before the run ended,
+   *  or before it starts again: the agent had no loop yet, its loop had
+   *  already parked on the exit's cut, or the process ended first. Without
+   *  it, the next start continues the agent (PI-INTERACTION-102). No loop
+   *  holds an agent then, so nothing else writes. */
   async function saveInterrupts(): Promise<void> {
     const reader = opts.projectionReader
     const ports = { reader, writer: eventWriter, manager: opts.manager }
@@ -652,7 +696,7 @@ export function createWorkflowRunner(opts: WorkflowRunnerFactoryOptions): Workfl
         continue
       }
       await endOwedTurn(ports, { by, kind: "workflow-agent", sessionId: member.sessionId, conversationId })
-      log.info("the exit saved an interrupt that the agent had not saved", { sessionId, attemptId, by })
+      log.info("the run saved an interrupt that the agent had not saved", { sessionId, attemptId, by })
     }
   }
 
@@ -662,8 +706,9 @@ export function createWorkflowRunner(opts: WorkflowRunnerFactoryOptions): Workfl
       completionAcknowledged.resolve()
       await runSettled
       if (exiting) await saveInterrupts()
-      await settleRunCut()
       createdRuntime = null
+      hostEnded.resolve()
+      await settleRunCut()
       if (hostDisposal?.kind === "failed") throw new Error(hostDisposal.failure.message)
     })
     return disposePromise

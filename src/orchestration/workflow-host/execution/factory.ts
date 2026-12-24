@@ -1,6 +1,5 @@
 import { createEmit, type EventBus, type EmitFn } from "../../../infra/substrate/events/event-bus.js"
 import { personaRoleIds } from "../../../workflows/definitions/definition-registry.js"
-import type { TurnInterruption } from "../../session/conversation/turn-end-record.js"
 import type { ModuleRuntimes } from "../../../infra/definitions/modules/module-runtime.js"
 import type { AsyncEventStateReadSurface, AsyncEventWriter } from "../../../infra/substrate/store/event-store-types.js"
 import type { SessionManager } from "../../session/manager.js"
@@ -81,10 +80,6 @@ interface CreateWorkflowHostResult {
   host: WorkflowVmHost
   resolveRoles: RoleResolver
   readQueue: () => Promise<WorkflowView>
-  /** The addressed workers whose attempt cuts were accepted, including generation assembly. */
-  interruptWorkers: (by: TurnInterruption, attemptIds?: readonly string[]) => readonly string[]
-  /** Whether an agent shows an interrupt that the store does not hold yet. */
-  savesInterrupt: () => boolean
   continueMemberMessages(): Promise<void>
   /** Waits for an admitted agent's host, bounded by the caller's live workflow. */
   workerModules: (conversationId: string, signal: AbortSignal) => Promise<ModuleRuntimes | undefined>
@@ -288,8 +283,6 @@ export function createWorkflowHost(input: CreateWorkflowHostInput): CreateWorkfl
     host,
     resolveRoles,
     readQueue,
-    interruptWorkers: (by, attemptIds) => workerCallback?.interruptWorkers(by, attemptIds) ?? [],
-    savesInterrupt: () => workerCallback?.savesInterrupt() ?? false,
     continueMemberMessages: async () => { await workerCallback?.continueMemberMessages() },
     workerModules: (conversationId, signal) => getWorkerCallback().workerModules(conversationId, signal),
     workerBackgroundTasks: (conversationId) => getWorkerCallback().workerBackgroundTasks(conversationId),
