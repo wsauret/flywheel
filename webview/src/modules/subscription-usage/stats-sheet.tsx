@@ -3,6 +3,7 @@ import { Key } from "@solid-primitives/keyed"
 
 import { formatUsd, generationSpeedLines, ownRequestLines, type UsageSessionStats, USAGE_SPEND_SURFACE, USAGE_STATS_COMMAND_NAME } from "../../../../src/protocol/modules/subscription-usage.js"
 import { readRetainedQuery, type QueryReading } from "../../../../src/protocol/client/modules/retained-query.js"
+import { actionKey } from "../../client/action-key.js"
 import { useClient } from "../../app/client-context.js"
 import { Sheet, SheetEmpty, SheetLoading, SheetRow } from "../../app/sheets/sheet.js"
 import { describeFailure } from "../../client/format/failure-message.js"
@@ -17,10 +18,13 @@ export function StatsSheet() {
     (id, { value }): Promise<QueryReading<UsageSessionStats>> =>
       readRetainedQuery(id, () => client.connection.query({ type: "usage.stats", sessionId: id }), value),
   )
-  const refresh = () => { if (sessionId() && !stats.loading) void refetch() }
+  // The sheet reads again on its own every few seconds, in silence: a line that came and went with each read would move
+  // every row. A read that the person asked for shows on its button.
+  const refreshKey = actionKey("subscription-usage.stats")
+  const refresh = () => { void client.actions.run(refreshKey, async () => { await refetch() }) }
   createEffect(on(sessionId, (id) => {
     if (id === undefined) return
-    const timer = setInterval(refresh, 5_000)
+    const timer = setInterval(() => { if (!stats.loading) void refetch() }, 5_000)
     onCleanup(() => clearInterval(timer))
   }))
   const reading = () => stats.latest?.key === sessionId() ? stats.latest : undefined
@@ -35,11 +39,10 @@ export function StatsSheet() {
     return data === undefined ? undefined : ownRequestLines(data)
   })
   return (
-    <Sheet title={USAGE_STATS_COMMAND_NAME} onClose={client.closeSheet} tools={<button class="ghost-text" onClick={refresh}>{error() ? "Retry" : "Refresh"}</button>}>
+    <Sheet title={USAGE_STATS_COMMAND_NAME} onClose={client.closeSheet} tools={<button class="ghost-text" aria-busy={client.actions.working(refreshKey) || undefined} onClick={refresh}>{error() ? "Retry" : "Refresh"}</button>}>
       <Show when={sessionId() !== undefined} fallback={<SheetEmpty>No active session. Select a session to see its stats.</SheetEmpty>}>
         <div class="usage-summary">This session, including descendant work</div>
         <Show when={error()}>{(message) => <div class="usage-summary" role="alert">Could not read stats: {describeFailure(message())}. Retry to update.</div>}</Show>
-        <Show when={stats.loading && current()}><div class="usage-summary" aria-live="polite">Refreshing…</div></Show>
         <Show when={current()} fallback={<Show when={stats.loading} fallback={<SheetEmpty>Stats unavailable. Retry to update.</SheetEmpty>}><SheetLoading /></Show>}>
           {(data) => (
             <>

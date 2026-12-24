@@ -1,5 +1,6 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
+import { jest } from "bun:test"
 
 import type { UsageSessionStats, UsageAccountsResult } from "../../../../src/protocol/modules/subscription-usage.js"
 import { loadStatsRenderFixture } from "./stats-render-test-loader.js"
@@ -19,9 +20,11 @@ function stats(sessionId: string): UsageSessionStats {
   }
 }
 
-test("Stats retains model and effort readings through refresh but clears them while another session loads", async () => {
+test("Stats keeps every row in place through a refresh but clears the readings while another session loads", async () => {
   const fixture = await loadStatsRenderFixture()
+  jest.useFakeTimers()
   const pending = Promise.withResolvers<UsageSessionStats>()
+  let held = Promise.resolve()
   let fail = false
   let speedValue = 18.24
   let counters = 100
@@ -29,6 +32,7 @@ test("Stats retains model and effort readings through refresh but clears them wh
   const mounted = fixture.mountStatsBudget(async (sessionId) => {
     requested.push(sessionId)
     if (sessionId === "session-b") return pending.promise
+    await held
     if (fail) throw new Error("Stats read failed")
     const value = stats(sessionId)
     return { ...value, ownRequests: value.ownRequests.map(own => ({ ...own, attempts: counters })), totals: { ...value.totals, tokens: { ...value.totals.tokens, input: counters } }, models: value.models.map(model => ({ ...model, tokens: { ...model.tokens, input: counters } })), tools: value.tools.map(tool => ({ ...tool, calls: counters })), generation: { ...value.generation, models: value.generation.models.map((row, index) => index === 0 ? { ...row, averageTokensPerSecond: speedValue } : row) } }
@@ -81,6 +85,28 @@ test("Stats retains model and effort readings through refresh but clears them wh
     assert.equal(mounted.rowText("Calls"), "Calls250")
     assert.match(text(modelInput), /250/)
 
+    // The sheet reads again every five seconds. No read adds a line, which would move the rows, and only a tap shows its work.
+    const shown = mounted.elements()
+    const button = shown.find(node => node.tag === "button" && text(node) === "Refresh")
+    assert.ok(button)
+    const busyDuring = async (read: () => void) => {
+      const release = Promise.withResolvers<void>()
+      held = release.promise
+      read()
+      await mounted.settle()
+      const during = mounted.elements()
+      assert.equal(during.length, shown.length)
+      assert.ok(during.every((node, index) => node === shown[index]))
+      const busy = button.properties["aria-busy"]
+      release.resolve()
+      await mounted.settle()
+      assert.equal(button.properties["aria-busy"], undefined)
+      return busy
+    }
+    assert.equal(await busyDuring(() => { jest.advanceTimersByTime(5_000) }), undefined)
+    assert.equal(await busyDuring(mounted.refresh), true)
+    assert.equal(requested.length, 5)
+
     mounted.setSession("session-b")
     assert.doesNotMatch(mounted.text(), /comparison-model|30\.0 avg tok\/s/)
     pending.resolve({ ...stats("session-b"), ownRequests: [], generation: {
@@ -92,7 +118,7 @@ test("Stats retains model and effort readings through refresh but clears them wh
     assert.equal(mounted.rowText("Generation speed"), "Generation speedNot measured")
     assert.match(mounted.text(), /Single-chunk output has no measurable streaming duration\. Historical requests are not backfilled\./)
     assert.doesNotMatch(mounted.text(), /0\.0 avg tok\/s|comparison-model/)
-  } finally { mounted.dispose() }
+  } finally { mounted.dispose(); jest.useRealTimers() }
 })
 
 test("usage refresh keeps the open account and its focused control while reading its new label", async () => {
