@@ -3,7 +3,7 @@ import { defineFact } from "../../../infra/substrate/facts/event-registry.js"
 import { ToolStateReferenceSchema, type ToolStateReference } from "../../../infra/substrate/session-content-schema.js"
 import { REASONING_EFFORTS } from "../../../infra/providers/llm/models/models.js"
 import { ChatExecutionDirectoryMovedFactSchema } from "../metadata/session-metadata-facts.js"
-import { ConversationEntrySchema, StoredConversationEntryV5Schema, StoredConversationEntryV6Schema, StoredConversationEntryV7Schema, StoredConversationEntryV8Schema, StoredConversationEntryV9Schema } from "./conversation-entry-schemas.js"
+import { ConversationEntrySchema, StoredConversationEntryV5Schema, StoredConversationEntryV6Schema, StoredConversationEntryV7Schema, StoredConversationEntryV8Schema, StoredConversationEntryV9Schema, StoredConversationEntryV10Schema } from "./conversation-entry-schemas.js"
 
 const DateTimeStringSchema = Schema.String.check(
   Schema.makeFilter((value) => !Number.isNaN(Date.parse(value)) || "Expected ISO datetime string"),
@@ -93,6 +93,20 @@ const ChatEntriesAppendedV9FactSchema = defineFact({
   payload: Schema.Struct({
     conversationId: Schema.NonEmptyString,
     entries: Schema.mutable(Schema.Array(StoredConversationEntryV9Schema)).check(Schema.isNonEmpty()),
+  }),
+})
+
+/** Version 10 also stores the words of the person that a launch carries. The
+ *  writer uses it only for a batch that holds such a launch, which is the
+ *  publication of a subagent. An earlier build shows that batch as a gap,
+ *  never as a launch without the words. */
+const ChatEntriesAppendedV10FactSchema = defineFact({
+  type: "chat.entries.appended",
+  version: 10,
+  actor: Schema.Literal("flywheel"),
+  payload: Schema.Struct({
+    conversationId: Schema.NonEmptyString,
+    entries: Schema.mutable(Schema.Array(StoredConversationEntryV10Schema)).check(Schema.isNonEmpty()),
   }),
 })
 
@@ -186,6 +200,7 @@ export const ConversationTreeFactSchemas = [
   ChatEntriesAppendedV7FactSchema,
   ChatEntriesAppendedV8FactSchema,
   ChatEntriesAppendedV9FactSchema,
+  ChatEntriesAppendedV10FactSchema,
   ChatReasoningReportedFactSchema,
   ChatReasoningEffortRecordedFactSchema,
   ChatExecutionDirectoryMovedFactSchema,
@@ -200,7 +215,7 @@ export type ConversationTreeFact = typeof ConversationTreeFactSchema.Type
 /** The fold sees only hydrated entries, regardless of the stored history version. */
 export type InlineConversationTreeFact = Exclude<ConversationTreeFact, { type: "chat.entries.appended" | "chat.entries.corrected" }> | {
   readonly type: "chat.entries.appended"
-  readonly version: 3 | 5 | 6 | 7 | 8 | 9
+  readonly version: 3 | 5 | 6 | 7 | 8 | 9 | 10
   readonly actor: "flywheel"
   readonly payload: {
     readonly conversationId: string
@@ -322,11 +337,13 @@ function batchFacts(conversationId: string, batch: readonly StoredBatchEntry[]):
 
 /** The version a current writer gives a batch of entries: the lowest version
  *  that stores every producer in it, so an earlier build still reads every
- *  other batch. A content-substitution decision requires 8; otherwise reference-backed
+ *  other batch. A launch with the words of the person requires 10; otherwise a
+ *  content-substitution decision requires 8, reference-backed
  *  review evidence requires 7, a launch producer requires 6, a session producer
- *  requires 5, and other entries use 3. The storage extraction raises a batch
+ *  requires 5, and other entries use 3. The storage extraction raises a lower batch
  *  that holds an image to 9 (`extractTreeFactStorage`). */
-function chatEntriesAppendedVersion(entries: readonly { readonly kind: string; readonly message?: { readonly kind: string; readonly contentRepair?: unknown; readonly mutationEvidence?: unknown; readonly producer?: { readonly kind: string } } }[]): 3 | 5 | 6 | 7 | 8 {
+function chatEntriesAppendedVersion(entries: readonly { readonly kind: string; readonly message?: { readonly kind: string; readonly contentRepair?: unknown; readonly mutationEvidence?: unknown; readonly producer?: { readonly kind: string; readonly personWords?: string } } }[]): 3 | 5 | 6 | 7 | 8 | 10 {
+  if (entries.some(entry => entry.kind === "message" && entry.message?.kind === "user" && entry.message.producer?.personWords !== undefined)) return 10
   if (entries.some(entry => entry.kind === "message" && entry.message?.kind === "system" && entry.message.contentRepair !== undefined)) return 8
   if (entries.some(entry => entry.kind === "message" && entry.message?.kind === "system" && entry.message.mutationEvidence !== undefined)) return 7
   const producers = new Set(entries.flatMap((entry) => entry.kind === "message" && entry.message?.kind === "user" && entry.message.producer ? [entry.message.producer.kind] : []))

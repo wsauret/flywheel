@@ -104,7 +104,7 @@ function assertAttempt(
   expect(task).toContain(bodyHeading);
   expect(task).toContain(bundledPromptContent);
   expect(userPrompt).not.toContain("## Brief");
-  expect(count(userPrompt, "## User Request")).toBe(1);
+  expect(count(userPrompt, "## Launch Description")).toBe(1);
   expect(userPrompt).not.toContain("## Output of the Phase Before");
   expect(count(userPrompt, "## Inherited Artifacts")).toBe(expected.artifacts.length === 0 ? 0 : 1);
 }

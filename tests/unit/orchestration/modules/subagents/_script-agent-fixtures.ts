@@ -13,6 +13,7 @@ import type { CodeModeService, CodeModeServiceOptions } from "../../../../../src
 import type { SubagentDispatchDeps } from "../../../../../src/orchestration/modules/subagents/execution/dispatch/dispatch-deps.js"
 import { createScriptAgent } from "../../../../../src/orchestration/modules/subagents/script-agent.js"
 import { createSubagentDispatch } from "../../../../../src/orchestration/modules/subagents/execution/tool.js"
+import { createConversationTreeWriterController } from "../../../../../src/orchestration/chat/tree-writer.js"
 import { createSubagentTool, scriptAgentWith } from "../../../../../src/orchestration/modules/subagents/tool.js"
 import { QUEUED_BACKGROUND_NOTIFICATION_IN_FLIGHT_KIND } from "../../../../../src/orchestration/session/conversation/queued-background-notifications.js"
 import { createBackgroundWorkRegistry } from "../../../../../src/orchestration/session/control/background-work/background-work.js"
@@ -101,11 +102,12 @@ export function scriptAgentHarnesses(codeModeService: (options: CodeModeServiceO
       ...dispatch,
     })
     const writer = createSessionFactWriter({ sessionId: root.sessionId, writer: harness.writer })
+    const conversation = createConversationTreeWriterController({ ...root, projectRoot: harness.projectRoot, store: harness.reader, projectionReader: harness.reader, writer: harness.writer })
     const session = new AbortController()
     const context = dispatchedToolContext({
       ...makeContext({ conversationId: root.conversationId }),
       executionCwd: harness.projectRoot, projectRoot: harness.projectRoot, userDataRoot: "/scratch/none", retrievalSessionId: root.sessionId,
-      artifactScopeId: root.sessionId, sessionId: root.sessionId, sessionEventWriter: writer, backgroundTasks, backgroundSignal: session.signal,
+      artifactScopeId: root.sessionId, sessionId: root.sessionId, sessionEventWriter: writer, committedTree: conversation.getState, backgroundTasks, backgroundSignal: session.signal,
       capabilityAccess: capabilityAccessHolding(["subagents", "background-commands"]),
     })
     const agent = scriptAgentWith(createScriptAgent(deps), () => true)
@@ -114,7 +116,7 @@ export function scriptAgentHarnesses(codeModeService: (options: CodeModeServiceO
     const code = codeModeRuntimeOver(service).createTool(undefined)(new Map([[direct.name, direct]]), [], undefined, functions).tool
     let scripts = 0
     return {
-      harness, root, deps, requests, ownNotices, backgroundTasks, outputs,
+      harness, root, conversation, deps, requests, ownNotices, backgroundTasks, outputs,
       acquisitions: () => acquisitions,
       /** Runs one script of the root chat as its `code` call. */
       script(input: string, signal?: AbortSignal): Promise<ToolResult> {
@@ -151,6 +153,7 @@ export function scriptAgentHarnesses(codeModeService: (options: CodeModeServiceO
         await backgroundTasks.terminateAll()
         session.abort()
         writer.dispose()
+        await conversation.dispose()
         await harness.authority.settleReconciliation()
         await harness.close()
       },

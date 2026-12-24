@@ -139,6 +139,34 @@ describe("createWorkflowContextStore", () => {
     ])
   })
 
+  // The person's words reach every agent of the run, and a run that an earlier build launched reads as it did (PI-AGENT-187).
+  test("gives the request the person's words that its seed holds, with and without images, and none to a seed of an earlier version", async () => {
+    const attachment = { marker: "[Image #1]", mediaType: "image/png", data: "iVBORw0KGgo=" }
+    const stored = planStoredAttachment(attachment)
+    const seeds: readonly (readonly [string, WorkflowContextFact])[] = [
+      ["words", buildContextInputSeededFact("wf", "exact request", null, undefined, [], "Fix login.")],
+      ["words-and-images", buildContextInputSeededFact("wf", "exact request", { ticket: 7 }, "Keep intent.", [stored.stored], "Fix login.")],
+      ["none", buildContextInputSeededFact("wf", "exact request", null, "Keep intent.")],
+    ]
+    const stores = makeQueueStores(root, "session-words")
+    stores.store.stageSessionContentNodes("words-and-images", stored.nodes)
+    const requests = []
+    for (const [sessionId, seed] of seeds) {
+      appendWorkflowFacts(stores.store, sessionId, [seed])
+      const context = createWorkflowContextStore({ sessionId, reader: asAsyncEventReadSurface(stores.store) })
+      requests.push((await context.getContext()).request)
+      context.dispose()
+    }
+    stores.writer.dispose()
+    stores.store.close()
+    expect(seeds.map(([, { version }]) => version)).toEqual([6, 6, 3])
+    expect(requests).toEqual([
+      { original: "exact request", personWords: "Fix login.", addenda: [] },
+      { original: "exact request", input: { ticket: 7 }, inheritedIntent: "Keep intent.", personWords: "Fix login.", attachments: [attachment], addenda: [] },
+      { original: "exact request", inheritedIntent: "Keep intent.", addenda: [] },
+    ])
+  })
+
   // A message to the workflow keeps its attachments for every agent that its address reaches (PI-INTERACTION-193).
   test("gives the request the attachments of an addressed message, and a stored message of the previous shape its count", async () => {
     const attachments = [{ marker: "[Image #1]", mediaType: "image/png", data: "iVBORw0KGgo=" }] as const

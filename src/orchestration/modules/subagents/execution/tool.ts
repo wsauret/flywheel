@@ -2,6 +2,7 @@ import { Result } from "effect";
 import { answerSchema, type AnswerSchema } from "../../../../infra/definitions/answer-schema.js";
 import type { ChildSlotReservation } from "../../../agent-runtime/request/module-services/child-slot-registry.js";
 import { canonicalModuleIds } from "../../../../protocol/runtime/module-ids.js";
+import { launchPersonWords } from "../../../session/history/person-words.js";
 import { prepareSessionFactAppend } from "../../../session/persistence/session-fact-writer.js";
 import { buildDurableSubagentCreated, buildSubagentPrompted } from "../history/subagent-run-fact-writers.js";
 import { scopedAgentRegistry } from "./dispatch/dispatch-configuration.js";
@@ -153,6 +154,8 @@ async function launchPrepared(prepared: PreparedLaunch, acquireSlot: SubagentDis
   // activation of the child, and the run never takes the Resume's window.
   const { resumeWindow, ...runContext } = context;
   const commit = resumeWindow ? { commit: () => resumeWindow.commit() } : {};
+  const tree = continuation ? undefined : await context.committedTree?.();
+  const personWords = tree && launchPersonWords(tree, deps.briefedPersonWords);
   const published = continuation?.attempt.kind === "same_run"
     ? await deps.subagentSessions.publishResume({ ...publication, ...commit, expectedSeq: continuation.attempt.expectedSeq, maxTurns: tools.maxTurns })
     : freshAttempt
@@ -170,6 +173,9 @@ async function launchPrepared(prepared: PreparedLaunch, acquireSlot: SubagentDis
         })
       : await deps.subagentSessions.publish({
           ...publication,
+          ...(deps.inheritedIntent === undefined ? {} : { inheritedIntent: deps.inheritedIntent }),
+          // Read now, not at preparation: a script's launch can wait for a slot while the person says more.
+          ...(personWords === undefined ? {} : { personWords }),
           runBinding: prepareSessionFactAppend(childSessionId, created),
         });
   onPublished?.(childSessionId);

@@ -13,6 +13,7 @@ import { stageWorkflowSource } from "./workflow-staging.js";
 import type { VerificationUncertaintyKind, WorkflowVerificationResult } from "../../../../workflows/vm/compile/verify-types.js";
 
 import type { CapabilityAccess, RuntimeToolInput, ToolContext } from "../types.js";
+import { launchPersonWords } from "../../../session/history/person-words.js";
 import { resolveForwardedImages } from "../read/forwarded-images.js";
 /** Result of an atomic workflow aggregate publication. The parent is the
  * invocation-owning chat, not a workflow/session alias. */
@@ -97,8 +98,9 @@ export interface WorkflowToolResult {
 
 /** Trusted context of one model `workflow` call. The tool attests it; it never
  *  reads identity out of the model's own input. The images that the call's
- *  request served and the caller's tools resolve `images`. */
-interface WorkflowToolCallContext extends Pick<ToolContext, "servedImages" | "availableTools"> {
+ *  request served and the caller's tools resolve `images`, and the caller's
+ *  held conversation gives the words of the person. */
+interface WorkflowToolCallContext extends Pick<ToolContext, "servedImages" | "availableTools" | "committedTree"> {
   readonly toolUseId?: string;
   readonly modelRequestId?: string;
   readonly parentToolUseId?: string;
@@ -209,7 +211,7 @@ export function createWorkflowToolCore(deps: LaunchableWorkflowToolDeps): Workfl
       const description = input.description;
 
       if (typeof description !== "string" || !description) {
-        return refuse({ error: "The workflow tool requires a 'description' string with detailed task instructions for the agents of the workflow." });
+        return refuse({ error: "The workflow tool requires a 'description' string with the background that every agent of the workflow reads beside its brief." });
       }
       if (input.cwd !== undefined && (typeof input.cwd !== "string" || input.cwd.length === 0)) {
         return refuse({ error: "The workflow tool requires 'cwd' to be a non-empty string when supplied." });
@@ -230,6 +232,8 @@ export function createWorkflowToolCore(deps: LaunchableWorkflowToolDeps): Workfl
       const images = await resolveForwardedImages(input.images, { ...context, executionCwd: deps.executionCwd });
       if (!images.ok) return refuse({ error: images.error });
 
+      const tree = await context.committedTree?.();
+      const personWords = tree && launchPersonWords(tree);
       const launch = await deps.startWorkflow({
         source,
         ...(launched.savedContent === undefined ? {} : { savedContent: launched.savedContent }),
@@ -243,6 +247,7 @@ export function createWorkflowToolCore(deps: LaunchableWorkflowToolDeps): Workfl
           toolUseId,
           confirmation: suppliedConfirmation(input),
           authority: deps.authority,
+          ...(personWords === undefined ? {} : { personWords }),
           ...(context.capabilityAccess ? { capabilityAccess: context.capabilityAccess } : {}),
         },
       });

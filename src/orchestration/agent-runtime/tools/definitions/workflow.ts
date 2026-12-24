@@ -58,7 +58,7 @@ function workflowInputSchema(confirmation: ConfirmationField): RuntimeToolInput 
       source: sourceSchema(),
       description: {
         type: "string",
-        description: "Background that every agent reads beside its brief, not its task: the goal, the files, acceptance criteria, and constraints that the briefs and input do not hold, and any binding documents under PROJECT CONTEXT PATHS. It must be self-contained: the workflow has no access to your chat history. Point to earlier results by scratch file path or pass them as `input` instead of pasting them.",
+        description: "Background that every agent reads beside its brief, not its task: the goal, the files, acceptance criteria, and constraints that the briefs and input do not hold, and any binding documents under PROJECT CONTEXT PATHS. It must be self-contained: from your chat, every agent reads only this text, your approved design intent, and the user's messages and answers word for word. Do not copy the last two into it. Point to earlier results by scratch file path or pass them as `input` instead of pasting them.",
       },
       cwd: {
         type: "string",
@@ -125,6 +125,7 @@ export function createWorkflowTool(deps: LaunchableWorkflowToolDeps & { readonly
       ...(context.capabilityAccess ? { capabilityAccess: context.capabilityAccess } : {}),
       ...(context.servedImages ? { servedImages: context.servedImages } : {}),
       ...(context.availableTools ? { availableTools: context.availableTools } : {}),
+      ...(context.committedTree ? { committedTree: context.committedTree } : {}),
     }),
   };
 }

@@ -119,9 +119,14 @@ describe("tree -> output blocks re-projection", () => {
     }])
   })
 
-  it("renders the assignment that launched a subagent as a row from its parent, not from the person", () => {
-    const message = entry({ kind: "user", content: "Inspect the parser", producer: { kind: "launch", sessionId: "parent-1", toolUseId: "call-launch", name: "Root" } })
-    expect(project([message])).toMatchObject([{ kind: "userMessage", content: "Inspect the parser", from: { sessionId: "parent-1", name: "Root", relation: "parent" } }])
+  it("renders the assignment that launched a subagent as a row from its parent, with the words of the person that the launch carried", () => {
+    const producer = { kind: "launch", sessionId: "parent-1", toolUseId: "call-launch", name: "Root" } as const
+    const rows = [producer, { ...producer, personWords: "use the old one" }].map((launch) => project([entry({ kind: "user", content: "Inspect the parser", producer: launch })])[0])
+    const from = { sessionId: "parent-1", name: "Root", relation: "parent" }
+    expect(rows).toEqual([
+      expect.objectContaining({ kind: "userMessage", content: "Inspect the parser", from }),
+      expect.objectContaining({ kind: "userMessage", content: "Inspect the parser", from: { ...from, personWords: "use the old one" } }),
+    ])
   })
 
   it("renders an invocation user entry as a step boundary plus the raw args, hiding the expanded prompt", () => {

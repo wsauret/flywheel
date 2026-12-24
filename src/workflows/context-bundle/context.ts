@@ -24,6 +24,7 @@ const WorkflowInputArtifactIndexEntrySchema = Schema.Struct({
   value: Schema.String,
   input: Schema.optionalKey(WorkflowInputValueSchema),
   inheritedIntent: Schema.optionalKey(Schema.NonEmptyString),
+  personWords: Schema.optionalKey(Schema.NonEmptyString),
   attachments: Schema.optionalKey(Schema.Array(ChatAttachmentSchema)),
   timestamp: Schema.Number,
 });
@@ -59,14 +60,17 @@ export interface AccumulatorState {
   addenda: ContextAddendum[];
 }
 
-/** The run's request: the verbatim launch request, the structured launch
- *  input when the launch passed one, then each addendum in recorded order.
+/** The run's request: the verbatim launch request, which the launching chat
+ *  wrote, the structured launch input when the launch passed one, everything
+ *  the person said that the launching chat held, then each addendum in
+ *  recorded order.
  *  An addendum never replaces the original. The input is workflow scope:
  *  every recipient, on every item, reads it. */
 export interface WorkflowRequest {
   readonly original: string;
   readonly input?: WorkflowInputValue;
   readonly inheritedIntent?: string;
+  readonly personWords?: string;
   /** The images of the launch, which open every agent of the run. */
   readonly attachments?: readonly ChatAttachment[];
   readonly addenda: readonly ContextAddendum[];
@@ -153,6 +157,7 @@ interface WorkflowInputSeed {
    *  request only. */
   input?: WorkflowInputValue;
   inheritedIntent?: string;
+  personWords?: string;
   attachments?: readonly ChatAttachment[];
   timestamp: number;
 }
@@ -359,6 +364,7 @@ export function createContextAccumulator(): ContextAccumulator {
       value: input.userRequest,
       ...(input.input === undefined ? {} : { input: input.input }),
       ...(input.inheritedIntent === undefined ? {} : { inheritedIntent: input.inheritedIntent }),
+      ...(input.personWords === undefined ? {} : { personWords: input.personWords }),
       ...(input.attachments === undefined ? {} : { attachments: input.attachments }),
       timestamp: input.timestamp,
     });
@@ -606,6 +612,7 @@ export function createContextAccumulator(): ContextAccumulator {
       original: seed.value,
       ...(seed.input === undefined ? {} : { input: seed.input }),
       ...(seed.inheritedIntent === undefined ? {} : { inheritedIntent: seed.inheritedIntent }),
+      ...(seed.personWords === undefined ? {} : { personWords: seed.personWords }),
       ...(seed.attachments === undefined ? {} : { attachments: seed.attachments }),
       addenda: visibleAddenda(recipient, settled, exclusions),
     };

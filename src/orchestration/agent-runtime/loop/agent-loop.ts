@@ -77,7 +77,7 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
     snapshotConversation,
     contextAdmission,
     turnHasVisibleText: replyNudge.turnHasVisibleText,
-    turnHop: turnHop.current, conversationHistory: () => preparation.messages,
+    turnHop: turnHop.current, conversationHistory: () => preparation.messages, committedTree: persistence.committedTree,
     // One synchronous step, so parallel calls cannot take the same remaining request.
     chargeModelRequest: () => {
       if (!withinTurnBudget(1)) return false;

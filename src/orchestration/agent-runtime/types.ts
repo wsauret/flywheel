@@ -90,6 +90,9 @@ export type AgentPurpose =
       readonly workflowAttemptId: string;
       /** Approved parent intent retained by the launch seed, shared by every agent of this workflow. */
       readonly inheritedIntent?: string;
+      /** What the person said that this agent's brief holds, for the agents that it launches. The agent itself reads
+       *  it in its brief, and no prompt renders it from here. */
+      readonly briefedPersonWords?: string;
     }
   | { readonly kind: "workflow-follow-up" }
   | {

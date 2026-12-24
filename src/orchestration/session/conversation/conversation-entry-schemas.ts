@@ -136,14 +136,38 @@ const SessionProducerSchema = Schema.Struct({
 });
 
 /** The parent whose launching tool call gave a subagent its assignment. */
-const LaunchProducerSchema = Schema.Struct({
+const WordlessLaunchProducerSchema = Schema.Struct({
   kind: Schema.Literal("launch"),
   sessionId: Schema.NonEmptyString,
   toolUseId: Schema.NonEmptyString,
   name: Schema.String,
 });
 
+/** The launching parent, with the words of the person that it held. */
+const LaunchProducerSchema = Schema.Struct({
+  ...WordlessLaunchProducerSchema.fields,
+  personWords: Schema.optionalKey(Schema.NonEmptyString),
+});
+
 const CurrentProducerSchema = Schema.Union([HumanProducerSchema, SessionProducerSchema, LaunchProducerSchema]);
+
+/** The producer vocabulary of `chat.entries.appended` versions 6 to 9, whose
+ *  launch producer holds no words of the person. A current writer uses
+ *  version 10 only for a batch with a launch that carries them, so an
+ *  earlier build reads every other batch and never drops the words silently. */
+const ProducerV9VocabularySchema = Schema.Union([HumanProducerSchema, SessionProducerSchema, WordlessLaunchProducerSchema]);
+
+/** Every version 9 producer is a current one, so it decodes unchanged. A
+ *  launch with the words of the person has no version 9 shape, so its
+ *  encoding is refused. */
+const producerV9ToCurrent = SchemaTransformation.transformEffect<typeof CurrentProducerSchema.Type, typeof ProducerV9VocabularySchema.Type>({
+  decode: (producer) => Effect.succeed(producer),
+  encode: (producer) => producer.kind === "launch" && producer.personWords !== undefined
+    ? Effect.fail(new SchemaIssue.Forbidden({ message: "chat.entries.appended version 9 cannot store the person's words of a launch" }))
+    : Effect.succeed(producer),
+});
+
+const ProducerV9Schema = ProducerV9VocabularySchema.pipe(Schema.decodeTo(CurrentProducerSchema, producerV9ToCurrent));
 
 /** The producer vocabulary of `chat.entries.appended` versions 3 and 5, which
  *  has no launch producer. A current writer uses version 3 for a batch with
@@ -301,9 +325,10 @@ function entrySchemas<P extends Schema.Codec<typeof CurrentProducerSchema.Type, 
 }
 
 const current = entrySchemas(CurrentProducerSchema, AssistantAgentMessageSchema, Schema.Union([ReferenceSystemAgentMessageSchema, ContentSubstitutionSystemAgentMessageSchema]));
-const v9 = entrySchemas(CurrentProducerSchema, StoredAssistantAgentMessageSchema, Schema.Union([ReferenceSystemAgentMessageSchema, ContentSubstitutionSystemAgentMessageSchema]), "stored");
-const v7 = entrySchemas(CurrentProducerSchema, StoredAssistantAgentMessageSchema, ReferenceSystemAgentMessageSchema, "stored");
-const v6 = entrySchemas(CurrentProducerSchema, StoredAssistantAgentMessageSchema, SystemAgentMessageSchema, "stored");
+const v10 = entrySchemas(CurrentProducerSchema, StoredAssistantAgentMessageSchema, Schema.Union([ReferenceSystemAgentMessageSchema, ContentSubstitutionSystemAgentMessageSchema]), "stored");
+const v9 = entrySchemas(ProducerV9Schema, StoredAssistantAgentMessageSchema, Schema.Union([ReferenceSystemAgentMessageSchema, ContentSubstitutionSystemAgentMessageSchema]), "stored");
+const v7 = entrySchemas(ProducerV9Schema, StoredAssistantAgentMessageSchema, ReferenceSystemAgentMessageSchema, "stored");
+const v6 = entrySchemas(ProducerV9Schema, StoredAssistantAgentMessageSchema, SystemAgentMessageSchema, "stored");
 const v5 = entrySchemas(ProducerV5Schema, StoredAssistantAgentMessageSchema, SystemAgentMessageSchema, "stored");
 
 export const PersistedAgentMessageSchema = current.PersistedAgentMessageSchema;
@@ -348,9 +373,9 @@ export const ConversationEntrySchema = Schema.Union([current.MessageEntrySchema,
 
 /** Every stored entry: the entries of ConversationEntrySchema, except that
  *  toolResult content parts may be tool-content references and the images of
- *  a version 9 entry are references. The fold hydrates this one back to ConversationEntry before
+ *  a version 9 or 10 entry are references. The fold hydrates this one back to ConversationEntry before
  *  anything downstream sees it. */
-const StoredConversationEntrySchema = Schema.Union([current.StoredMessageEntrySchema, v9.StoredMessageEntrySchema, ...otherEntrySchemas]);
+const StoredConversationEntrySchema = Schema.Union([current.StoredMessageEntrySchema, v10.StoredMessageEntrySchema, ...otherEntrySchemas]);
 
 /** Inline entries for the project-open pass only. Version 8 and correction
  *  version 1 use the vocabulary of version 9 before image extraction.
@@ -359,6 +384,9 @@ export function inlineEntrySchema(version: 3 | 5 | 6 | 7 | 8) {
   const source = { 3: v5, 5: v5, 6: v6, 7: v7, 8: v9 }[version];
   return Schema.Union([source.storedEntry("inline"), ...otherEntrySchemas]);
 }
+
+/** Version 10 also stores the words of the person that a launch carries. */
+export const StoredConversationEntryV10Schema = Schema.Union([v10.StoredMessageEntrySchema, ...otherEntrySchemas]);
 
 /** Version 9 stores each image of a user or toolResult message as a
  *  reference to its bytes in the session content tree, and refuses inline

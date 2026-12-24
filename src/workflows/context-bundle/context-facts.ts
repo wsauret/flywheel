@@ -74,6 +74,21 @@ const StoredAttachedContextInputSeededFactSchema = defineFact({
   }),
 })
 
+// v6: the launch also carried the words of the person that the launching chat
+// held. A launch without them keeps the bytes of version 1, 2, 3, or 5, so an
+// earlier build reads it, and that build refuses version 6 instead of running
+// the workflow without the words.
+const PersonWordsContextInputSeededFactSchema = defineFact({
+  type: "context.input.seeded",
+  version: 6,
+  actor: Schema.Literal("flywheel"),
+  payload: Schema.Struct({
+    ...StoredAttachedContextInputSeededFactSchema.fields.payload.fields,
+    attachments: Schema.optionalKey(Schema.NonEmptyArray(StoredAttachmentSchema)),
+    personWords: Schema.NonEmptyString,
+  }),
+})
+
 const PositiveInt = Schema.Int.check(Schema.isGreaterThanOrEqualTo(1))
 const NonEmpty = Schema.NonEmptyString
 
@@ -256,6 +271,7 @@ export const WorkflowContextFactSchemas = [
   InheritedContextInputSeededFactSchema,
   AttachedContextInputSeededFactSchema,
   StoredAttachedContextInputSeededFactSchema,
+  PersonWordsContextInputSeededFactSchema,
   ContextAccumulatedFactSchema,
   ContextInputAddedV4FactSchema,
   StoredAttachedContextInputAddedFactSchema,
@@ -269,23 +285,33 @@ const WorkflowContextFactSchema = Schema.Union(WorkflowContextFactSchemas)
 /** A workflow context fact as it is stored, at any version. */
 export type WorkflowContextFact = typeof WorkflowContextFactSchema.Type
 
-/** Retains the launch request, approved checkpoint snapshot, and launch images once for all agents.
- * The images are references whose trees the caller staged in the workflow's session.
- * Launches without images retain the version 1, 2, or 3 shape. */
+/** The lowest seed version that holds what a launch carries, so an earlier build reads every seed that it can. */
+function seedVersion(carried: { readonly input?: unknown; readonly inheritedIntent?: unknown; readonly attachments?: unknown; readonly personWords?: unknown }): 1 | 2 | 3 | 5 | 6 {
+  if (carried.personWords !== undefined) return 6
+  if (carried.attachments !== undefined) return 5
+  if (carried.inheritedIntent !== undefined) return 3
+  return carried.input === undefined ? 1 : 2
+}
+
+/** Retains the launch request, approved checkpoint snapshot, launch images, and the person's words once for all agents.
+ * The images are references whose trees the caller staged in the workflow's session. */
 export function buildContextInputSeededFact(
   workflowDefinitionId: string,
   userRequest: string,
   input: WorkflowInputValue | null = null,
   inheritedIntent?: string,
   attachments: readonly StoredAttachment[] = [],
+  personWords?: string,
 ): Extract<WorkflowContextFact, { type: "context.input.seeded" }> {
-  const fact = parseWorkflowContextFact(attachments.length > 0
-    ? { type: "context.input.seeded", version: 5, actor: "flywheel", payload: { workflowDefinitionId, userRequest, ...(input === null ? {} : { input }), ...(inheritedIntent === undefined ? {} : { inheritedIntent }), attachments } }
-    : inheritedIntent !== undefined
-    ? { type: "context.input.seeded", version: 3, actor: "flywheel", payload: { workflowDefinitionId, userRequest, ...(input === null ? {} : { input }), inheritedIntent } }
-    : input === null
-    ? { type: "context.input.seeded", version: 1, actor: "flywheel", payload: { workflowDefinitionId, userRequest } }
-    : { type: "context.input.seeded", version: 2, actor: "flywheel", payload: { workflowDefinitionId, userRequest, input } })
+  const payload = {
+    workflowDefinitionId,
+    userRequest,
+    ...(input === null ? {} : { input }),
+    ...(inheritedIntent === undefined ? {} : { inheritedIntent }),
+    ...(attachments.length === 0 ? {} : { attachments }),
+    ...(personWords === undefined ? {} : { personWords }),
+  }
+  const fact = parseWorkflowContextFact({ type: "context.input.seeded", version: seedVersion(payload), actor: "flywheel", payload })
   if (fact.type !== "context.input.seeded") throw new Error("Context input fact parser returned the wrong type")
   return fact
 }

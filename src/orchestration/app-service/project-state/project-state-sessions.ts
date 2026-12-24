@@ -168,6 +168,8 @@ export const PublishSubagentInputSchema = Schema.Struct({
   // command frame stays small (ARCH-SUBSTRATE-021).
   forkHistory: Schema.optionalKey(Schema.Array(ImageReferenceAgentMessageSchema)),
   assignment: Schema.Union([Schema.String, ImageReferenceChatInputSchema]),
+  inheritedIntent: Schema.optionalKey(Schema.NonEmptyString),
+  personWords: Schema.optionalKey(Schema.NonEmptyString),
 })
 const CreateChatInputSchema = Schema.Struct({
   id: Schema.optionalKey(Schema.String),

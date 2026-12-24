@@ -96,14 +96,14 @@ export function subagentChildHarnesses(): (createRunner: (options: AgentOptions)
 }
 
 /** Uses real session admission and continuation ownership with a local provider seam. */
-export function continuationParentHost(harness: SubagentChildHarness, sessionId: string, conversationId: string, createAgent: WorkflowDeps["createAgent"], existingOwner?: BackgroundExecutionOwner, capabilityAccess: CapabilityAccess | undefined = makeContext().capabilityAccess, children: ChildSessionControl = unusedChildSessionControl()) {
+export function continuationParentHost(harness: SubagentChildHarness, sessionId: string, conversationId: string, createAgent: WorkflowDeps["createAgent"], existingOwner?: BackgroundExecutionOwner, capabilityAccess: CapabilityAccess | undefined = makeContext().capabilityAccess, children: ChildSessionControl = unusedChildSessionControl(), purpose: ModuleRuntimeServices["purpose"] = { kind: "interactive-chat" }) {
   const base = makeDeps()
   const owner = existingOwner ?? createBackgroundExecutionOwner(harness.backgroundTasks)
   const foregroundBashHold = createForegroundBashHoldController(() => {})
   const services: ModuleRuntimeServices = {
     ...base, dispatchOwner: owner, subagentSessions: harness.authority, sessionId,
     conversation: { aggregateId: conversationId, providerSessionKey: conversationId, artifactScopeId: sessionId },
-    modules: NO_MODULE_SERVICES, childSlots: base.childSlots, purpose: { kind: "interactive-chat" },
+    modules: NO_MODULE_SERVICES, childSlots: base.childSlots, purpose,
     projectRoot: harness.projectRoot, executionCwd: harness.projectRoot,
     definitions: repoDefinitions(), personas: repoDefinitions().personas(), promptKind: "chat",
     servingModel: { model: base.parentModel, modelFamily: base.modelFamily, availableModels: base.availableModels },

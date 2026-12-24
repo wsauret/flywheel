@@ -6,6 +6,8 @@ import { toOpenAIResponsesRequestInput } from "../../../../../src/orchestration/
 import { toAnthropicMessagesRequest } from "../../../../../src/orchestration/agent-runtime/llm/conversions/anthropic-messages.js";
 import { toGoogleGenerativeAiRequest } from "../../../../../src/orchestration/agent-runtime/llm/conversions/google-generative-ai.js";
 import { chatCompletionsTarget, toChatCompletionsMessages } from "../../../../../src/orchestration/agent-runtime/llm/adapters/chat-completions/chat-completions-messages.js";
+import { assignmentPersonWords } from "../../../../../src/infra/definitions/agent-assets/person-words.js";
+import { estimateConversationTokens, tokenCountingPolicy } from "../../../../../src/orchestration/agent-runtime/compaction/token-counter.js";
 import { ProviderIdConversionError } from "../../../../../src/orchestration/agent-runtime/llm/conversions/provider-id.js";
 
 const openai = { sharedHost: false, accessProvider: "openai_api" as const, provider: "openai" as const, api: "openai-responses" as const, model: "o4" };
@@ -76,6 +78,20 @@ describe("canonical shell replay", () => {
       producer: { ...producer, envelope: { name: "Parser \"fix\"", relation: "child", waits: false, personWords: "use the old one" } },
     });
     expect(lowerProviderHistory([forwarded], anthropic)).toEqual([{ ...forwarded, content: [{ type: "text", text: expected }, image] }]);
+  });
+
+  test("the assignment that launched a subagent reads with the words of the person after its text and images, and counts them", () => {
+    const producer = { kind: "launch", sessionId: "parent-1", toolUseId: "call-1", name: "Root", personWords: "use the old one" } as const;
+    const words = assignmentPersonWords("use the old one");
+    const image = { type: "image" as const, mediaType: "image/png", data: "iVBORw0KGgo=" };
+    const text: ConversationMessage = { kind: "user", content: "Inspect the parser", producer };
+    const withImage: ConversationMessage = { kind: "user", content: [{ type: "text", text: "Inspect the parser" }, image], producer };
+    expect(lowerProviderHistory([text, withImage], anthropic)).toEqual([
+      { ...text, content: `Inspect the parser\n\n${words}` },
+      { ...withImage, content: [{ type: "text", text: "Inspect the parser" }, image, { type: "text", text: words }] },
+    ]);
+    const policy = tokenCountingPolicy("claude-test", "anthropic");
+    expect(estimateConversationTokens([text], policy)).toBe(estimateConversationTokens([{ kind: "user", content: `Inspect the parser\n\n${words}` }], policy));
   });
 
   test("every provider reads the assignment that launched a subagent as its plain text", () => {

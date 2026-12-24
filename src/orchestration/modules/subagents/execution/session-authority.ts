@@ -254,6 +254,8 @@ export function createSubagentSessionAuthority(input: SessionStorePorts & {
         promptFact: publication.promptFact,
         ...(publication.forkHistory ? { forkHistory: publication.forkHistory } : {}),
         assignment: publication.assignment,
+        ...(publication.inheritedIntent === undefined ? {} : { inheritedIntent: publication.inheritedIntent }),
+        ...(publication.personWords === undefined ? {} : { personWords: publication.personWords }),
       })
       const prompts = await readCapturedFacts(input.projectionReader, { aggregateId: `session:${publication.childSessionId}`, types: ["subagent.prompted"] })
       const prompt = prompts.find((fact) => fact.payload.childRunId === publication.promptFact.payload.childRunId)

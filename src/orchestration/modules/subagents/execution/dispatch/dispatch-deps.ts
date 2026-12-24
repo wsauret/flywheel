@@ -41,6 +41,11 @@ export interface SubagentDispatchDeps {
   parentPromptKind: PromptKind
   resolveRoles: RoleResolver
   briefScope?: BriefScope
+  /** The approved intent that the dispatcher inherited, which its child inherits when the dispatcher's own checkpoint
+   *  holds none (PI-AGENT-092). */
+  inheritedIntent?: string
+  /** What the person said in the brief of a dispatching workflow agent (`launchPersonWords`). */
+  briefedPersonWords?: string
   onRenderEvent: (event: import("../../../../../infra/substrate/runtime-facts/runtime-event-types.js").RuntimeEvent) => void
   onChildRenderEvent: (childSessionId: string, event: import("../../../../../infra/substrate/runtime-facts/runtime-event-types.js").RuntimeEvent) => void
   backgroundTasks: BackgroundWorkRegistry

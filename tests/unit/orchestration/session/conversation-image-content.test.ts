@@ -11,6 +11,8 @@ import { createConversationTreeProjection } from "../../../../src/orchestration/
 import { extractTreeFactStorage } from "../../../../src/orchestration/session/conversation/tree/conversation-tree-content-extraction"
 import { parseConversationTreeFact } from "../../../../src/orchestration/session/conversation/conversation-facts"
 import { planStoredAttachment, readStoredImages, sessionContentReferencesIn } from "../../../../src/infra/substrate/stored-images"
+import { createConversationMessageEntry } from "../../../../src/orchestration/session/conversation/tree/conversation-message-entry"
+import { tryOpenConversationTree } from "../../../../src/orchestration/session/conversation/tree/conversation-tree-handle"
 import { createImageIds } from "../../../../src/orchestration/agent-runtime/llm/image-ids"
 import { temporaryDirectories } from "../../../helpers/directories"
 
@@ -83,6 +85,28 @@ describe("conversation images in the session content tree", () => {
     const { store, path } = openStore()
     await appendEntries(store, "c-1", "tu-1", [])
     expect(counts(path).fact?.version).toBeLessThan(9)
+  })
+
+  // An earlier build must show such a launch as a gap, never as a launch without the words.
+  test("a launch with the person's words takes version 10, also with an image, and no lower version stores it", async () => {
+    const { store, path } = openStore()
+    const launch = (personWords?: string) => ({ kind: "user" as const, content: [{ type: "text" as const, text: "Inspect" }, image(1, 400)],
+      producer: { kind: "launch" as const, sessionId: "parent", toolUseId: "tool", name: "Parent", ...(personWords === undefined ? {} : { personWords }) } })
+    const publish = (conversationId: string, message: ReturnType<typeof launch>) => {
+      store.appendBatch(ConversationTreeStorage.prepareCreateWithEntries({ conversationId, sessionId: SESSION, createdAt: "2026-12-01T00:00:00.000Z",
+        entries: [createConversationMessageEntry(message, "u", null, "2026-12-01T00:00:00.000Z")] }))
+      return counts(path).fact?.version
+    }
+    expect([publish("c-plain", launch()), publish("c-words", launch("Fix login."))]).toEqual([9, 10])
+    const tree = await tryOpenConversationTree({ conversationId: "c-words", sessionId: SESSION, store: asAsyncEventReadSurface(store), writer: asAsyncEventWriter(store) })
+    const entry = await tree?.getEntry("u")
+    tree?.dispose()
+    expect(entry).toMatchObject({ message: launch("Fix login.") })
+    const [stored] = store.read({ aggregateId: "conversation:c-words", types: ["chat.entries.appended"] })
+    if (!stored) throw new Error("expected the stored launch")
+    const at = (version: number) => ({ type: stored.type, version, actor: stored.actor, payload: stored.payload })
+    expect(() => parseConversationTreeFact(at(10))).not.toThrow()
+    for (const version of [6, 7, 8, 9]) expect(() => parseConversationTreeFact(at(version))).toThrow()
   })
 
   test("an inline batch must use the producer vocabulary of its recorded version", () => {

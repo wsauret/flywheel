@@ -23,8 +23,8 @@ describe("attempt runner prompt parity", () => {
 
     const outcome = await run({
       earlierCheckpoint: async () => { throw new Error("only a continuation reads a checkpoint"); },
-      worker: async (row, brief, _signal, _conversationId, _onToolUses, intent) => {
-        inheritedIntent = intent;
+      worker: async (row, brief, _signal, _conversationId, _onToolUses, request) => {
+        inheritedIntent = request?.inheritedIntent;
         seenAttempt = row;
         seenPrompt = await brief(EVERY_CAPABILITY, UNWRITTEN_SCRATCH);
         return completed();

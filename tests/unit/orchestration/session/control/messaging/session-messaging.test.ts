@@ -2,6 +2,9 @@ import { afterEach, describe, expect, jest, test } from "bun:test"
 import { asAsyncEventReadSurface, asAsyncEventWriter } from "../../../../../../src/infra/substrate/store/event-store-types"
 import type { ChatInput, SessionInputProducer } from "../../../../../../src/infra/substrate/events/chat-input"
 import type { ConversationMessage } from "../../../../../../src/infra/providers/llm/conversation/conversation-message.js"
+import type { ConversationEntry } from "../../../../../../src/orchestration/session/conversation/conversation-entry-types.js"
+import type { CommittedTree } from "../../../../../../src/orchestration/session/conversation/conversation-projection.js"
+import { createConversationMessageEntry } from "../../../../../../src/orchestration/session/conversation/tree/conversation-message-entry.js"
 import { createBackgroundWorkRegistry } from "../../../../../../src/orchestration/session/control/background-work/background-work"
 import { createListSessionsTool } from "../../../../../../src/orchestration/agent-runtime/tools/sessions/list-sessions"
 import { createMessageSessionTool } from "../../../../../../src/orchestration/agent-runtime/tools/sessions/message-session"
@@ -54,7 +57,19 @@ function startedHop(input: ChatInput): number {
   return trackTurnHop(() => history).current()
 }
 
-function context(sessionId: string, toolUseId: string, history: readonly ConversationMessage[] = [], hop = 0): DispatchedToolContext {
+/** The held tree of a sender that read `history`, where "reset" is a context reset. */
+function treeOf(history: readonly (ConversationMessage | "reset")[]): CommittedTree {
+  const timestamp = "2026-12-24T00:00:00.000Z"
+  const entries = history.map((item, index): ConversationEntry => {
+    const base = { id: `entry-${index}`, parentId: index === 0 ? null : `entry-${index - 1}`, timestamp }
+    return item === "reset"
+      ? { ...base, kind: "compaction", mode: "reset", sourceLeafId: `entry-${index - 1}`, tokensBefore: 10, tokensAfter: 1 }
+      : { ...createConversationMessageEntry(item, base.id, base.parentId, timestamp) }
+  })
+  return { leafId: entries.at(-1)?.id ?? null, entriesById: Object.fromEntries(entries.map((entry) => [entry.id, entry])) }
+}
+
+function context(sessionId: string, toolUseId: string, history: readonly (ConversationMessage | "reset")[] = [], hop = 0): DispatchedToolContext {
   const toolContext = dispatchedToolContext({
     executionCwd: "/scratch",
     userDataRoot: "/scratch/.test-account", projectRoot: "/scratch",
@@ -64,7 +79,7 @@ function context(sessionId: string, toolUseId: string, history: readonly Convers
     conversationId: `${sessionId}-conversation`,
     toolUseId,
     turnHop: () => hop,
-    conversationHistory: () => history,
+    committedTree: async () => treeOf(history),
   })
   return toolContext
 }
@@ -129,6 +144,25 @@ describe("the words of the person", () => {
       { name: "Root", relation: "parent", waits: false, personWords: "User answered:\n- Which file?: main.ts\n\nand keep the tests green" },
       { name: "Root", relation: "parent", waits: false },
     ])
+  })
+
+  // The person's messages from before a reset are the ones that the sender can no longer pass on itself.
+  test("a message after a context reset carries the words from before it, and those that the sender's parent relayed", async () => {
+    const { root, manager, messaging, producers } = project()
+    const parent = await manager.createChat({ name: "Root" })
+    const child = await publishTestSubagent(manager, root, "child", parent)
+    const history: (ConversationMessage | "reset")[] = [
+      person("start the work"),
+      assistantCall("child-tool", "subagent", { kind: "spawn" }),
+      toolResult("child-tool", "launched"),
+      person("keep the tests green"),
+      { kind: "user", content: "Agent text.", producer: { kind: "session", sessionId: "above", conversationId: "above-conversation", toolUseId: "send-0", hop: 0, envelope: { name: "Above", relation: "parent", waits: false, personWords: "use main.ts" } } },
+      "reset",
+      { kind: "user", origin: "system", content: "Fresh context." },
+      assistantCall("send-1", "message_session", { to: child, text: "go on" }),
+    ]
+    await createMessageSessionTool(messaging).execute({ target: "session", to: child, text: "go on" }, context(parent, "send-1", history))
+    expect(producers(child).map((producer) => producer.envelope.personWords)).toEqual(["keep the tests green\n\nuse main.ts"])
   })
 
   test("a sender with no earlier exchange with the recipient attaches nothing", async () => {
