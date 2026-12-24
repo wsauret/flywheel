@@ -1773,8 +1773,8 @@
       },
       {
         "id": "omp_pass",
-        "displayName": "omp pass Subscription",
-        "shortName": "omp pass",
+        "displayName": "OMP Pass Subscription",
+        "shortName": "OMP Pass",
         "billing": "subscription",
         "catalogId": "openrouter"
       },

@@ -15,7 +15,7 @@ function assertSuccess(outcome: SubscriptionUsageOutcome): asserts outcome is Ex
   if (outcome.kind !== "success") throw new Error(`expected success, received ${outcome.kind}`);
 }
 
-test("reads the omp pass windows that the reply states and rejects a malformed one", async () => {
+test("reads the OMP Pass windows that the reply states and rejects a malformed one", async () => {
   const requests: { url: string; authorization: string | null }[] = [];
   const read = (windows: SubscriptionUsageJson, plan: SubscriptionUsageJson = { status: "active", tier: "t1", name: "Core" }) => createOmpPassUsageReader(Object.assign(async (input: string | URL | Request, init?: RequestInit) => {
     requests.push({ url: String(input), authorization: new Headers(init?.headers).get("authorization") });
@@ -28,7 +28,7 @@ test("reads the omp pass windows that the reply states and rejects a malformed o
   const used = await read({ rolling5h: rolling, weekly7d: weekly });
   expect(requests).toEqual([{ url: "https://cloud.stencil.so/v1/usage", authorization: "Bearer sk-omp-secret" }]);
   assertSuccess(used);
-  expect(used.report).toMatchObject({ plan: "omp pass Core", providerStatus: "warning", spendSources: [] });
+  expect(used.report).toMatchObject({ plan: "OMP Pass Core", providerStatus: "warning", spendSources: [] });
   // Both windows opened at the first request, 1797918390.
   expect(used.report.metrics).toEqual([
     { metricKey: "rolling5h", label: "5 hours", scope: { kind: "account" }, rank: 0, usedFraction: 0.25, providerStatus: "ok", timing: { kind: "exact", startMs: 1_797_918_390_000, endMs: 1_797_936_390_000 } },
@@ -37,7 +37,7 @@ test("reads the omp pass windows that the reply states and rejects a malformed o
 
   const fresh = await read({ rolling5h: unused, weekly7d: unused }, null);
   assertSuccess(fresh);
-  expect(fresh.report).toMatchObject({ plan: "omp pass", providerStatus: "ok" });
+  expect(fresh.report).toMatchObject({ plan: "OMP Pass", providerStatus: "ok" });
   expect(fresh.report.metrics.map(({ usedFraction, timing }) => ({ usedFraction, timing }))).toEqual([{ usedFraction: 0, timing: { kind: "unavailable" } }, { usedFraction: 0, timing: { kind: "unavailable" } }]);
 
   const spent = await read({ rolling5h: { ...rolling, usedFraction: 1.2, state: "exhausted" }, weekly7d: weekly });

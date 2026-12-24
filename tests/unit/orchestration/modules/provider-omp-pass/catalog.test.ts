@@ -30,7 +30,7 @@ const routerModel = (id: string, output: number, efforts: readonly string[]) => 
   modalities: { input: ["text"], output: ["text"] }, cost: { input: 9, output: 99 }, limit: { context: 200_000, output },
 });
 
-/** The omp pass account's catalog when the service answers the model list with `answer`. */
+/** The OMP Pass account's catalog when the service answers the model list with `answer`. */
 async function accountCatalog(answer: () => Response) {
   const document = modelsDevDocument();
   const models = [
@@ -63,7 +63,7 @@ async function accountCatalog(answer: () => Response) {
   }
 }
 
-test("omp pass lists its usable models under their shared identity, with its own facts first and OpenRouter metadata for the rest", async () => {
+test("OMP Pass lists its usable models under their shared identity, with its own facts first and OpenRouter metadata for the rest", async () => {
   const candidate = await accountCatalog(() => Response.json({ object: "list", data: LISTING }));
 
   expect(candidate?.outcome).toMatchObject({ kind: "catalog", provenance: "first-party" });
@@ -97,7 +97,7 @@ test("omp pass lists its usable models under their shared identity, with its own
   });
 });
 
-test("omp pass shows no model when its list fails, although models.dev describes OpenRouter models", async () => {
+test("OMP Pass shows no model when its list fails, although models.dev describes OpenRouter models", async () => {
   const candidate = await accountCatalog(() => new Response("unavailable", { status: 503 }));
 
   expect(candidate?.outcome).toMatchObject({ kind: "unavailable", reason: "discovery-failed" });

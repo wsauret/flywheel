@@ -13,7 +13,7 @@ That principle is what makes the rest possible:
   not start over and it does not lose the thread.
 
 - **Your subscription, not another bill.** Sign in with what you already pay
-  for: ChatGPT, GitHub Copilot, SuperGrok, OpenCode Go, or omp pass. Sign in to
+  for: ChatGPT, GitHub Copilot, SuperGrok, OpenCode Go, or OMP Pass. Sign in to
   several accounts of the same subscription and turns rotate automatically when one hits
   its cap, falling back to your API keys. Which provider served each turn is a
   recorded fact rather than a guess.

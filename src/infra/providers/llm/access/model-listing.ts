@@ -159,7 +159,7 @@ interface AccessProviderModelCatalogs {
 type ModelsDevBaselineForListing = (contribution: ModelCatalogContribution) => SharedModelsDevBaseline;
 
 /** Whether two contributions derive the same baseline (`modelsDevBaseline`): they read the same models.dev rows within
- *  the same limits and name each model in the same way. omp pass and OpenRouter read the same rows but name them
+ *  the same limits and name each model in the same way. OMP Pass and OpenRouter read the same rows but name them
  *  differently, so neither can take the other's baseline. */
 function sharesBaseline(left: ModelCatalogContribution, right: ModelCatalogContribution): boolean {
   return left.canonicalizeWireId === right.canonicalizeWireId && left.isFreeWire === right.isFreeWire && left.modelIdentity === right.modelIdentity

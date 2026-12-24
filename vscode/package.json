@@ -1,7 +1,7 @@
 {
   "name": "flywheel",
   "displayName": "Flywheel",
-  "description": "The coding agent that keeps working, inside VS Code. Durable workflows run phases of agents that build, review, repair, and verify, and a run survives a window reload, a crash, an update, or an empty quota. Sign in with the subscriptions you already pay for (Claude, ChatGPT, GitHub Copilot, SuperGrok, OpenCode Go, omp pass), add several accounts of the same paid subscription, and fall back to API keys only when no subscription can serve. Flywheel installs itself the first time the extension starts.",
+  "description": "The coding agent that keeps working, inside VS Code. Durable workflows run phases of agents that build, review, repair, and verify, and a run survives a window reload, a crash, an update, or an empty quota. Sign in with the subscriptions you already pay for (Claude, ChatGPT, GitHub Copilot, SuperGrok, OpenCode Go, OMP Pass), add several accounts of the same paid subscription, and fall back to API keys only when no subscription can serve. Flywheel installs itself the first time the extension starts.",
   "version": "0.0.3",
   "publisher": "flywheel-core-team",
   "author": "Wesley Sauret",
