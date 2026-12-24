@@ -1,100 +1,51 @@
-docs/architecture.md
-  h_4b47e9e4a8b456 544
 src/tui/hooks/create-launch-state.ts
-  h_4b47e9e4a8b456 8
+  s_e2ad13debb3f47::t_187705619aa619 8
 src/tui/hooks/create-tab-closer.ts
-  h_4b47e9e4a8b456 8
+  s_e2ad13debb3f47::t_ccf8f3af586089 8
 src/tui/hooks/create-tabs.ts
-  h_4b47e9e4a8b456 7
+  s_e2ad13debb3f47::t_9f529c2e4dfd5f 7
 src/tui/hooks/foreground/session-activation.ts
-  h_4b47e9e4a8b456 5
-src/tui/hooks/overlays/modals/model/use-model-modal.ts
-  h_4b47e9e4a8b456 19
+  s_e2ad13debb3f47::t_9d33c0538a6f09 5
 src/tui/hooks/sessions/create-session-creator.ts
-  h_4b47e9e4a8b456 9
-src/tui/hooks/state/shell-state.ts
-  h_4b47e9e4a8b456 60
-src/tui/modals/model/model-modal-chrome.ts
-  h_4b47e9e4a8b456 5
-src/tui/modals/model/model-modal-helpers.ts
-  h_4b47e9e4a8b456 4
-src/tui/modals/model/model-modal-types.ts
-  h_4b47e9e4a8b456 11
-src/tui/modals/model/model-modal.tsx
-  h_4b47e9e4a8b456 17
-src/tui/shell/app.tsx
-  h_4b47e9e4a8b456 6
-src/tui/shell/create-keyboard-handler.ts
-  h_4b47e9e4a8b456 6
-src/tui/shell/question-dock.tsx
-  h_4b47e9e4a8b456 6
-src/tui/shell/shell-composer.tsx
-  h_4b47e9e4a8b456 25,89-95,108
+  s_e2ad13debb3f47::t_16fd888f7a97f8 9
 src/tui/shell/shell-navigation.ts
-  h_4b47e9e4a8b456 14
+  s_e2ad13debb3f47::t_d8f728052d8015 14
 src/tui/shell/shell-places.ts
-  h_4b47e9e4a8b456 8-9,26
-src/tui/shell/terminal/project-shell.tsx
-  h_4b47e9e4a8b456 26,51
-src/tui/shell/terminal/terminal-attention.ts
-  h_4b47e9e4a8b456 4
+  s_e2ad13debb3f47::t_ddde46631f47d3 8-9,26
 src/tui/shell/terminal/terminal-navigation.ts
-  h_4b47e9e4a8b456 3
-src/tui/shell/terminal/terminal-projects.ts
-  h_4b47e9e4a8b456 12
-src/tui/shell/terminal/terminal-shell.tsx
-  h_4b47e9e4a8b456 5
-src/tui/terminal/terminal-reports.ts
-  h_4b47e9e4a8b456 6,56-67
+  s_e2ad13debb3f47::t_3d5da54176e533 3
 tests/helpers/terminal-places.ts
-  h_4b47e9e4a8b456 2
+  s_e2ad13debb3f47::t_6e00ce536312a7 2
 tests/unit/tui/chat-default-landing.test.ts
-  h_4b47e9e4a8b456 16
+  s_e2ad13debb3f47::t_c1f934a328c149 16
 tests/unit/tui/components/composer/prompt-area-draft.test.ts
-  h_4b47e9e4a8b456 13
-tests/unit/tui/components/composer/prompt-area-fixture.ts
-  h_4b47e9e4a8b456 11
-tests/unit/tui/components/modal/modal.test.tsx
-  h_4b47e9e4a8b456 103,105-106,108
+  s_e2ad13debb3f47::t_22e578dfaf04b2 13
 tests/unit/tui/hooks/create-launch-state.test.ts
-  h_4b47e9e4a8b456 6
+  s_e2ad13debb3f47::t_bb2eb2e7d3d9d1 6
 tests/unit/tui/hooks/create-tab-closer.test.ts
-  h_4b47e9e4a8b456 7
+  s_e2ad13debb3f47::t_49b1c191c8c6aa 7
 tests/unit/tui/hooks/create-tabs.test.ts
-  h_4b47e9e4a8b456 14
+  s_e2ad13debb3f47::t_d1fd7e1a182840 14
 tests/unit/tui/hooks/foreground/session-activation.test.ts
-  h_4b47e9e4a8b456 8
+  s_e2ad13debb3f47::t_de34b118ad098d 8
 tests/unit/tui/hooks/sessions/create-session-creator.test.ts
-  h_4b47e9e4a8b456 8
-tests/unit/tui/modals/model/modal-disclosure.test.ts
-  h_4b47e9e4a8b456 9
-tests/unit/tui/shell/keyboard-handler.test.ts
-  h_4b47e9e4a8b456 9
-tests/unit/tui/shell/question-dock-fixture.tsx
-  h_4b47e9e4a8b456 8
-tests/unit/tui/shell/question-dock-images.test.tsx
-  h_4b47e9e4a8b456 8
-tests/unit/tui/shell/question-dock.test.tsx
-  h_4b47e9e4a8b456 9
-tests/unit/tui/shell/question-input.test.ts
-  h_4b47e9e4a8b456 2
-tests/unit/tui/shell/shell-header.test.tsx
-  h_4b47e9e4a8b456 93,95
-tests/unit/tui/shell/terminal/terminal-shell.test.tsx
-  h_4b47e9e4a8b456 12
+  s_e2ad13debb3f47::t_8d7f66f163e021 8
 tests/unit/tui/terminal/terminal-places.test.ts
-  h_4b47e9e4a8b456 4-5
-tests/unit/tui/transcript/output-blocks/messages/user-message-block.test.tsx
-  h_4b47e9e4a8b456 323,325
+  s_e2ad13debb3f47::t_c401ca9b74072a 4-5
 ---
 {
   "schema_version": "authorship/3.0.0",
   "git_ai_version": "1.7.6",
   "base_commit_sha": "ed127d5a47fffc4bc353aaf289a3867f4552bf07",
   "prompts": {},
-  "humans": {
-    "h_4b47e9e4a8b456": {
-      "author": "Wesley Sauret <w.sauret@gmail.com>"
+  "sessions": {
+    "s_e2ad13debb3f47": {
+      "agent_id": {
+        "tool": "opencode",
+        "id": "chat",
+        "model": "m1"
+      },
+      "human_author": "Wesley Sauret <w.sauret@gmail.com>"
     }
   }
 }
