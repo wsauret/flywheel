@@ -178,6 +178,44 @@
         }
       },
       {
+        "name": "glob_files",
+        "tool": "list",
+        "policy": {
+          "action": "list",
+          "personaBaseline": true
+        },
+        "category": "core",
+        "capabilities": [],
+        "cloneInheritance": "inherit",
+        "learningReviewExecutable": false,
+        "semanticBundle": "file-media",
+        "creation": {
+          "kind": "tool",
+          "tool": {
+            "name": "list",
+            "action": "list",
+            "description": "`new Bun.Glob(pattern).scan({ cwd?, dot?, absolute?, onlyFiles? })` in a script finds every matching file. It does not enter artifact or ignored directories below `cwd`, so to look inside one, name it in `cwd`.",
+            "promptGuidelines": [],
+            "promptExamples": null,
+            "codeMode": null,
+            "directOnly": null,
+            "scriptResult": null,
+            "codeModeOutput": null,
+            "gateAdmission": null,
+            "execution": {
+              "mode": "foreground",
+              "traceKind": "tool"
+            },
+            "deferUntilAssistantCommitted": false,
+            "isConcurrencySafe": true,
+            "hasReservedPaths": false,
+            "uncappedOutput": false,
+            "validatesOwnInput": false,
+            "unboundedDuration": false
+          }
+        }
+      },
+      {
         "name": "read",
         "tool": "read",
         "policy": {
@@ -195,6 +233,44 @@
             "name": "read",
             "action": "file_read",
             "description": "Read a file's contents; given a directory, read returns its entries. Each text line starts with its 1-based number and |, as in 42|const x = 1. Path suffixes select lines (path:5-16, path:50+20 for 20 lines from 50, path:5-16,960-973) or verbatim text without line numbers (path:raw); they combine, as in path:5-16:raw. Without a suffix or option, a read returns up to 2000 lines or one result's size limit from line 1, or a large code file as a structural summary that names the elided line ranges to re-read. Images (PNG, JPG, GIF, WebP) are returned as images.",
+            "promptGuidelines": [],
+            "promptExamples": null,
+            "codeMode": null,
+            "directOnly": null,
+            "scriptResult": null,
+            "codeModeOutput": null,
+            "gateAdmission": null,
+            "execution": {
+              "mode": "foreground",
+              "traceKind": "tool"
+            },
+            "deferUntilAssistantCommitted": false,
+            "isConcurrencySafe": true,
+            "hasReservedPaths": false,
+            "uncappedOutput": false,
+            "validatesOwnInput": false,
+            "unboundedDuration": false
+          }
+        }
+      },
+      {
+        "name": "read_file",
+        "tool": "read",
+        "policy": {
+          "action": "file_read",
+          "personaBaseline": true
+        },
+        "category": "core",
+        "capabilities": [],
+        "cloneInheritance": "inherit",
+        "learningReviewExecutable": false,
+        "semanticBundle": "file-media",
+        "creation": {
+          "kind": "tool",
+          "tool": {
+            "name": "read",
+            "action": "file_read",
+            "description": "`Bun.file(path)` in a script reads exact file content, with no line numbers and no output limit: `await` its `text()`, `json()`, `bytes()`, `arrayBuffer()`, `exists()` or `stat()`. `slice(start, end)` names a part. A missing file rejects with `error.code` \"ENOENT\".",
             "promptGuidelines": [],
             "promptExamples": null,
             "codeMode": null,
@@ -285,6 +361,44 @@
             "deferUntilAssistantCommitted": false,
             "isConcurrencySafe": false,
             "hasReservedPaths": true,
+            "uncappedOutput": false,
+            "validatesOwnInput": false,
+            "unboundedDuration": false
+          }
+        }
+      },
+      {
+        "name": "write_file",
+        "tool": "write",
+        "policy": {
+          "action": "file_write",
+          "personaBaseline": true
+        },
+        "category": "core",
+        "capabilities": [],
+        "cloneInheritance": "inherit",
+        "learningReviewExecutable": false,
+        "semanticBundle": "file-media",
+        "creation": {
+          "kind": "tool",
+          "tool": {
+            "name": "write",
+            "action": "file_write",
+            "description": "`await Bun.write(path, data)` in a script writes a string, bytes or a `Bun.file(...)` and creates missing directories. A string takes the line endings of the file that it replaces; bytes are written as they are. An existing file must be read whole before it is replaced, or removed with `Bun.file(path).delete()`.",
+            "promptGuidelines": [],
+            "promptExamples": null,
+            "codeMode": null,
+            "directOnly": null,
+            "scriptResult": null,
+            "codeModeOutput": null,
+            "gateAdmission": null,
+            "execution": {
+              "mode": "foreground",
+              "traceKind": "tool"
+            },
+            "deferUntilAssistantCommitted": false,
+            "isConcurrencySafe": false,
+            "hasReservedPaths": false,
             "uncappedOutput": false,
             "validatesOwnInput": false,
             "unboundedDuration": false
@@ -710,6 +824,48 @@
             "uncappedOutput": false,
             "validatesOwnInput": false,
             "unboundedDuration": false
+          }
+        }
+      },
+      {
+        "name": "subagent.script",
+        "tool": "subagent",
+        "policy": {
+          "action": "task_subagent",
+          "personaBaseline": false
+        },
+        "category": "opt-in",
+        "capabilities": [
+          "subagents"
+        ],
+        "cloneInheritance": "reconstruct",
+        "learningReviewExecutable": false,
+        "semanticBundle": null,
+        "creation": {
+          "kind": "unusable",
+          "reason": "no subagent registry available",
+          "tool": {
+            "name": "subagent",
+            "action": "task_subagent",
+            "description": "`await agent(prompt, { persona?, label?, schema?, cwd?, max_llm_calls? })` in a script runs one subagent and waits for it. It has tools and its own session, but no history of this conversation. It resolves to the subagent's handoff object, whose `summary` is its report, or with `schema` (a JSON Schema) to the checked value. `persona` is an agent type, `general` by default, and `label` names the subagent on its card. The call rejects when the subagent did not finish. The result of a subagent that completed reaches only the script, so return what you need. One that did not complete, or that still runs when the script ends, also reports to the conversation in a notice.\n\nCalls that start before you await one run together, and the rest wait for a free slot. Use `Promise.allSettled`, so that one failure does not lose the other results:\n```js\nconst settled = await Promise.allSettled(items.map((item) => agent(`Review ${item.id}`, { label: item.id })))\nreturn settled.map((r, i) => r.status === \"fulfilled\" ? { item: items[i].id, report: r.value.summary } : { failed: items[i].id, reason: String(r.reason) })\n```\nSubagents that edit the same files overwrite each other, so give each one its own files. Use agent() when code decides which subagents run and only the combined result matters. Use a workflow when a later agent reads an earlier agent's output and the steps must be inspected, resumed or verified. Use one direct subagent for one agent's work.",
+            "promptGuidelines": [],
+            "promptExamples": null,
+            "codeMode": null,
+            "directOnly": null,
+            "scriptResult": null,
+            "codeModeOutput": null,
+            "gateAdmission": "none",
+            "execution": {
+              "mode": "background",
+              "traceKind": "subagent",
+              "childHasOwnViewport": true
+            },
+            "deferUntilAssistantCommitted": false,
+            "isConcurrencySafe": true,
+            "hasReservedPaths": false,
+            "uncappedOutput": false,
+            "validatesOwnInput": false,
+            "unboundedDuration": true
           }
         }
       },

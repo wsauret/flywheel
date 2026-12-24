@@ -1,3 +1,5 @@
+import { MAX_CALL_DATA_BYTES } from "../../agent-runtime/tools/types.js"
+
 /** Every bound one Code Mode invocation runs under. The host owns time,
  *  results, and previews; the guest receives only the bounds it enforces
  *  itself. The heap budget is a sampled soft budget on the growth of the
@@ -16,7 +18,8 @@ export interface CodeModeLimits {
   readonly maxTotalSuspendedBytes: number
   /** The nested calls of one script, which end a script that never stops calling. */
   readonly maxToolCalls: number
-  /** The bytes of the nested results that one script did not take yet, and of the images that its result keeps. */
+  /** The bytes of the nested results that one script did not take yet, of the data that its running calls hold, and of
+   *  the images that its result keeps. */
   readonly maxAggregateResultBytes: number
   readonly maxHeapDeltaBytes: number
   readonly heapSampleMs: number
@@ -44,7 +47,7 @@ export const CODE_MODE_LIMITS: CodeModeLimits = Object.freeze({
   // Each call writes its facts and a transcript row, about 8 KB of store for a result of 2 KB, at a cost that does not
   // grow with the calls before it.
   maxToolCalls: 1_000,
-  maxAggregateResultBytes: 50 * 1024 * 1024,
+  maxAggregateResultBytes: MAX_CALL_DATA_BYTES,
   maxHeapDeltaBytes: 512 * 1024 * 1024,
   heapSampleMs: 25,
   maxLogBytes: 50 * 1024,

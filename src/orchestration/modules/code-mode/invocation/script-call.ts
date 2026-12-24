@@ -14,9 +14,10 @@ import type { BackgroundWorkResult } from "../../../session/control/background-w
 import { backgroundScriptMeta, SCRIPT_NOTICE_TAG } from "../../../session/control/background-work/background-scripts.js"
 import type { CodeModeToolSet } from "../descriptors.js"
 import type { CodeModeLimits } from "../limits.js"
+import { parse as parseInputBlocks } from "../script/input-blocks.js"
 import { parseCodemodeSource } from "../script/source.js"
 import { resultText } from "./result-text.js"
-import { startScript, type ScriptHost, type ScriptRun } from "./script-run.js"
+import { startScript, type ScriptHost, type ScriptLaunch, type ScriptRun } from "./script-run.js"
 
 const log = Log.create({ service: "code-mode" })
 
@@ -34,19 +35,26 @@ export interface CodeModeInvocation {
 type Move = "requested" | "runtime_cap"
 
 interface ScriptOptions {
+  readonly program: ScriptLaunch["program"]
+  /** The source without its options line and its input blocks. */
   readonly code: string
   readonly timeoutMs: number | undefined
   readonly outputTokens: number
   readonly background: boolean
 }
 
-/** A script's options within the host's own output ceiling. A malformed
- *  options line is the model's text for a script that did not start. */
+/** A script's program and its options within the host's own output ceiling. A
+ *  malformed input block or options line is the model's text for a script that did not start. */
 function scriptOptions(source: string, limits: CodeModeLimits): ScriptOptions | { readonly refusal: string } {
   try {
-    const { code, options } = parseCodemodeSource(source)
+    // The text of a block can hold a line that looks like an options line.
+    const blocks = parseInputBlocks(source)
+    if (!blocks.ok) return { refusal: blocks.error.message }
+    const { inputs, collision } = blocks
+    const { code, options } = parseCodemodeSource(blocks.code)
     return {
       code,
+      program: { source: code, ...(inputs ? { inputs } : {}), ...(collision ? { collision } : {}) },
       timeoutMs: options.timeoutMs,
       outputTokens: Math.min(options.maxOutputTokens ?? limits.defaultOutputTokens, limits.maxOutputTokens),
       background: options.background === true,
@@ -76,7 +84,7 @@ export async function callScript(invocation: CodeModeInvocation, context: ToolCo
 
   const identity = toolCallIdentity(context)
   const run = startScript({
-    code: options.code,
+    program: options.program,
     // Without a registry nothing can own the script after the hold, so the hold is its deadline.
     timeoutMs: registry ? options.timeoutMs : Math.min(options.timeoutMs ?? holdMs, holdMs),
     outputTokens: options.outputTokens,

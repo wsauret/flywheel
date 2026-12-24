@@ -481,12 +481,12 @@ type SessionPathTarget = PathKind | "new-file";
  * folder keeps every new file. Another target redirects only when the session
  * path exists with that kind.
  */
-function sessionPathFor(scope: ToolAdmissionContext, rawPath: string, target: SessionPathTarget): string | undefined {
+function sessionPathFor(scope: ToolAdmissionContext, rawPath: string, target: SessionPathTarget, resolvePath = resolveToolPath): string | undefined {
   const { executionCwd, scratchDir } = scope;
   if (scratchDir === undefined || isAbsolute(rawPath) || rawPath.startsWith("~")) return undefined;
   const normalized = normalize(rawPath);
   const [first] = normalized.split(sep);
-  if (first !== basename(scratchDir) || existsSync(resolveToolPath(executionCwd, rawPath))) return undefined;
+  if (first !== basename(scratchDir) || existsSync(resolvePath(executionCwd, rawPath))) return undefined;
   const sessionDir = dirname(scratchDir);
   const sessionPath = join(sessionDir, normalized);
   if (target === "new-file") return existsSync(join(executionCwd, first)) || !hasKind(sessionDir, "directory") ? undefined : sessionPath;
@@ -498,12 +498,15 @@ function sessionPathFor(scope: ToolAdmissionContext, rawPath: string, target: Se
  * input (see `sessionPathFor`) for its absolute session-directory path,
  * keeping any selector suffix `split` separates. Every later resolution of
  * the call, including its reserved paths, then sees that one file.
+ * `resolvePath` is the resolution of a tool that takes its paths as they are
+ * written.
  */
 export function sessionPathInput(
   input: Readonly<RuntimeToolInput>,
   context: ToolAdmissionContext,
   target: SessionPathTarget,
   split: PathSplit = wholePath,
+  resolvePath = resolveToolPath,
 ): PathInputRepair {
   if (typeof input.path !== "string") return {};
   const { path: requested, suffix } = split(input.path);
@@ -512,7 +515,7 @@ export function sessionPathInput(
     input: { ...input, path: `${expanded}${suffix}` },
     notice: `[Path '${requested}' was expanded to '${expanded}' in the user's home directory.]`,
   } };
-  const sessionPath = sessionPathFor(context, requested, target);
+  const sessionPath = sessionPathFor(context, requested, target, resolvePath);
   if (sessionPath === undefined) return {};
   return {
     repair: {

@@ -1,3 +1,4 @@
+import { resolve } from "node:path"
 import { errorMessage } from "../../../../infra/diagnostics/error-message.js"
 import { PersistenceWriteRefused } from "../../../../infra/substrate/store/event-store-types.js"
 import { buildMutationDiff, type MutationDiffEndpoint, truncateUnifiedDiff } from "../../../../infra/substrate/file-mutations/mutation-diff.js"
@@ -15,6 +16,13 @@ interface ToolFileEditPlan extends PlannedFileEdit {
   readonly changedLines?: LineRange
 }
 
+/** The presentation of a publication to a script, in place of the text for a model. Its paths are also literal. */
+export interface ScriptPublication {
+  readonly published: (publication: FileEditPublication) => string
+  /** What the script gets for an error that kept its file unchanged, or undefined for the text of the native tool. */
+  readonly failed: (error: unknown) => Pick<ToolResult, "content" | "errorFields"> | undefined
+}
+
 const MODEL_DIFF_LINE_LIMIT = 120
 
 const utf8Decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true })
@@ -24,9 +32,10 @@ type ToolPublicationContext = Pick<ToolContext, "executionCwd" | "signal" | "ses
 
 /** Publishes through the shared publisher as this tool call: every item carries the call's origin, and each
  * settled item feeds Git AI attribution and the read ledger. Paths resolve against `context.executionCwd`
- * and stay the display paths. Throws what the publisher throws. */
-export async function publishToolFileEditOutcome<Plan extends PlannedFileEdit>(context: ToolPublicationContext, options:Pick<FileEditOperationOptions<Plan>, "paths" | "admit" | "plan" | "withQueues" | "onPrepared" | "expected">): Promise<FileEditPublicationOutcome<Plan>> {
-  const resolvedPaths = new Map(options.paths.map(path => [path, resolveToolPath(context.executionCwd, path)]))
+ * and stay the display paths. `resolvePath` replaces the native tools' path repair. Throws what the publisher throws. */
+export async function publishToolFileEditOutcome<Plan extends PlannedFileEdit>(context: ToolPublicationContext, options:Pick<FileEditOperationOptions<Plan>, "paths" | "admit" | "plan" | "withQueues" | "onPrepared" | "expected" | "resolvePath">): Promise<FileEditPublicationOutcome<Plan>> {
+  const resolvePath = options.resolvePath ?? resolveToolPath
+  const resolvedPaths = new Map(options.paths.map(path => [path, resolvePath(context.executionCwd, path)]))
   return publishFileEdits({
     executionCwd: context.executionCwd,
     signal: context.signal,
@@ -48,7 +57,7 @@ export async function publishToolFileEditOutcome<Plan extends PlannedFileEdit>(c
         afterContent: publication.bytes ?? "",
       })
       if (publication.bytes === undefined) context.readLedger?.forget(authority.canonicalPath)
-      else context.readLedger?.recordPublished(authority.canonicalPath, publication.bytes, await context.projectionReader?.capturePosition() ?? 0)
+      else context.readLedger?.recordPublished(authority.canonicalPath, publication.sha256.after ?? publication.bytes, await context.projectionReader?.capturePosition() ?? 0)
     },
   })
 }
@@ -89,14 +98,15 @@ function textEndpoint(bytes: Uint8Array | undefined): MutationDiffEndpoint | und
   try { return { kind: "text", text: utf8Decoder.decode(bytes) } } catch { return undefined }
 }
 
-/** Adapts the shared publisher to model result text, read evidence and settled attribution. */
-export async function publishToolFileEdits(context: ToolContext, options: Pick<FileEditOperationOptions<ToolFileEditPlan>, "paths" | "admit" | "plan" | "withQueues"> & { readonly label: string }): Promise<ToolResult> {
+/** Adapts the shared publisher to model result text, or to `script`, and to read evidence and settled attribution. */
+export async function publishToolFileEdits(context: ToolContext, { script, ...options }: Pick<FileEditOperationOptions<ToolFileEditPlan>, "paths" | "admit" | "plan" | "withQueues"> & { readonly label: string; readonly script?: ScriptPublication | undefined }): Promise<ToolResult> {
   const warnings: string[] = []
   try {
     const writer = context.sessionEventWriter
     const stage = writer?.stageSessionContentNodes.bind(writer)
     const result = await publishToolFileEditOutcome(context, {
       ...options,
+      ...(script ? { resolvePath: resolve } : {}),
       onPrepared: async (publications) => {
         for (const publication of publications) {
           const warning = await readWarning(context, publication)
@@ -117,7 +127,7 @@ export async function publishToolFileEdits(context: ToolContext, options: Pick<F
     }
     if (result.status === "completed") {
       return {
-        content: boundedMutationReport([...(await Promise.all(result.committedPrefix.slice(0, 3).map(publication => describePublication(context, publication)))).flat(), ...(changedFiles.length > 3 ? [`and ${changedFiles.length - 3} more files`] : []), ...warnings].join("\n")),
+        content: script ? result.committedPrefix.map(script.published).join("\n") : boundedMutationReport([...(await Promise.all(result.committedPrefix.slice(0, 3).map(publication => describePublication(context, publication)))).flat(), ...(changedFiles.length > 3 ? [`and ${changedFiles.length - 3} more files`] : []), ...warnings].join("\n")),
         outcome: "ok",
         details: { ...details, indeterminateFiles: summarizeFileSamples([]) },
       }
@@ -149,6 +159,7 @@ export async function publishToolFileEdits(context: ToolContext, options: Pick<F
         ...(retirementError === undefined ? [] : [`Checkpoint retirement failed: ${retirementError}`]),
         ...progress,
       ].join("\n")),
+      ...(result.reason === "publication" ? script?.failed(result.error) : {}),
       outcome: result.reason === "cancelled" && retirementError === undefined ? "interrupted" : "error",
       details: {
         ...details, indeterminateFiles: summarizeFileSamples([]),
@@ -158,6 +169,8 @@ export async function publishToolFileEdits(context: ToolContext, options: Pick<F
   } catch (error) {
     if (error instanceof PersistenceWriteRefused) throw error
     if (error instanceof FileEditRefusal) return { content: boundedMutationReport(error.message), outcome: "error" }
+    const failure = script?.failed(error)
+    if (failure) return { ...failure, outcome: context.signal?.aborted ? "interrupted" : "error" }
     let message = errorMessage(error)
     if (context.sessionEventWriter && !context.toolUseId && message === "File mutation publication requires an origin") message = "file-mutating tool dispatched without toolUseId"
     for (const path of options.paths) message = message.replaceAll(resolveToolPath(context.executionCwd, path), path)
@@ -166,10 +179,10 @@ export async function publishToolFileEdits(context: ToolContext, options: Pick<F
 }
 
 /** Read evidence informs the model but never blocks publication. Per-item CAS owns race refusal. */
-async function readWarning(context: ToolContext, { plan, before }: FileEditPublication<ToolFileEditPlan>): Promise<string | undefined> {
+async function readWarning(context: ToolContext, { plan, before, sha256 }: FileEditPublication<ToolFileEditPlan>): Promise<string | undefined> {
   const { authority } = plan.admitted
   if (!context.readLedger || !before) return undefined
-  const staleness = context.readLedger.staleness(authority.canonicalPath, before.content, plan.changedLines)
+  const staleness = context.readLedger.staleness(authority.canonicalPath, sha256.before ?? before.content, plan.changedLines)
   if (!staleness) return undefined
   return describeStaleness(context, plan.admitted.path, authority.canonicalPath, staleness)
 }

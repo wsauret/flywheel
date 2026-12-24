@@ -32,13 +32,13 @@ export const PRUNED_DIR_GLOBS = PRUNED_DIR_NAMES.map((dir) => `**/${dir}`);
 const PRUNED_EXAMPLES_SHOWN = 5;
 
 /** The footer line that names the directories a walk pruned without
- *  entering, so the model can name one in `path` when it needs its contents.
+ *  entering, so the model can name one in `place` when it needs its contents.
  *  `display` renders one directory for the model. Undefined when none. */
-export function prunedDirectoriesNote(directories: readonly string[], display: (directory: string) => string): string | undefined {
+export function prunedDirectoriesNote(directories: readonly string[], display: (directory: string) => string, place = "'path'"): string | undefined {
   if (directories.length === 0) return undefined;
   const shown = directories.slice(0, PRUNED_EXAMPLES_SHOWN).map((directory) => `${display(directory)}/`).join(", ");
   const more = directories.length > PRUNED_EXAMPLES_SHOWN ? ` and ${directories.length - PRUNED_EXAMPLES_SHOWN} more` : "";
-  return `Did not enter ${directories.length} artifact or ignored director${directories.length === 1 ? "y" : "ies"}: ${shown}${more}; name one in 'path' to look inside it.`;
+  return `Did not enter ${directories.length} artifact or ignored director${directories.length === 1 ? "y" : "ies"}: ${shown}${more}; name one in ${place} to look inside it.`;
 }
 
 // A wildcard or a brace alternation marks a path segment as a glob. A lone

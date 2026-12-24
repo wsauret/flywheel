@@ -9,7 +9,8 @@
  * retained hunk content contains a recognized credential are omitted whole.
  * Every other changed target retains up to 1,000 rendered patch lines,
  * regardless of source-file or collection size, and states the exact remainder
- * so a large source can never hide a small change. */
+ * so a large source can never hide a small change. A `bounded` target instead
+ * omits a patch that passes `MUTATION_DIFF_BOUND`. */
 
 import { createPatch } from "diff";
 import { Schema } from "effect";
@@ -19,6 +20,11 @@ const MUTATION_DIFF_VERSION = 1;
 
 /** Maximum rendered hunk lines retained for one file's expanded disclosure. */
 export const MUTATION_DIFF_RENDERED_LINE_LIMIT = 1_000;
+
+/** The most that a bounded diff compares: the bytes of both sides, which also bound the patch that it keeps, their
+ * lines, and the lines that differ. The search for a diff grows with the product of the last two. At this bound it takes
+ * less than one task slice, where two texts of 2,000 lines with nothing in common take half a second. */
+export const MUTATION_DIFF_BOUND = { bytes: 256 * 1024, lines: 10_000, edits: 250 } as const;
 
 /** Lines of unchanged context each patch hunk keeps. */
 const PATCH_CONTEXT_LINES = 3;
@@ -60,6 +66,8 @@ export interface MutationDiffTarget {
   readonly path: string;
   readonly before: MutationDiffEndpoint;
   readonly after: MutationDiffEndpoint;
+  /** Set for a target whose texts are within `MUTATION_DIFF_BOUND.bytes` and whose diff must be cheap. */
+  readonly bounded?: boolean;
 }
 
 interface MutationFileDiff {
@@ -81,7 +89,11 @@ export function buildMutationDiff(targets: readonly MutationDiffTarget[]): Mutat
   for (const target of targets) {
     const change = changeOf(target);
     if (!change) continue;
-    const patch = createPatch(target.path, textOf(target.before), textOf(target.after), "", "", { context: PATCH_CONTEXT_LINES });
+    const patch = patchOf(target);
+    if (patch === undefined) {
+      omissions.push({ path: target.path, reason: "target_over_bound" });
+      continue;
+    }
     const retained = truncateUnifiedDiff(patch, MUTATION_DIFF_RENDERED_LINE_LIMIT);
     if (containsSensitiveHunkContent(retained.text)) {
       omissions.push({ path: target.path, reason: "sensitive" });
@@ -95,6 +107,16 @@ export function buildMutationDiff(targets: readonly MutationDiffTarget[]): Mutat
     });
   }
   return { version: MUTATION_DIFF_VERSION, files, omissions };
+}
+
+/** The whole patch, or undefined for a bounded target over the bound. */
+function patchOf({ path, before, after, bounded = false }: MutationDiffTarget): string | undefined {
+  const [from, to] = [textOf(before), textOf(after)];
+  if (!bounded) return createPatch(path, from, to, "", "", { context: PATCH_CONTEXT_LINES });
+  if (from.split("\n").length + to.split("\n").length > MUTATION_DIFF_BOUND.lines) return undefined;
+  // A file that is new or gone needs no search, however many lines it has.
+  const search = from === "" || to === "" ? {} : { maxEditLength: MUTATION_DIFF_BOUND.edits };
+  return createPatch(path, from, to, "", "", { context: PATCH_CONTEXT_LINES, ...search });
 }
 
 function changeOf(target: MutationDiffTarget): MutationFileChange | undefined {

@@ -68,7 +68,7 @@ The Computer use setting explains that agents can control apps across projects a
 
 ## PI-CAP-027: Code mode includes native tools
 
-With Code mode on, an agent can use its permitted tools directly or from a script. A tool that must hold or end the turn, or stand alone in its message, works only directly, and its refusal in a script says so. An agent permitted to apply patches can also make structured replacements from scripts. Turning Code mode off leaves direct use unchanged.
+With Code mode on, an agent can use its permitted tools directly or from a script. A tool that must hold or end the turn, or stand alone in its message, works only directly, and its refusal in a script says so. A script can also read and write exact file content and find files by pattern, with the same permissions. An agent permitted to apply patches can also make structured replacements from scripts. Turning Code mode off leaves direct use unchanged.
 
 ## PI-CAP-028: Code mode remembers values on a branch
 
@@ -85,6 +85,10 @@ An update that changes the script engine can reset script variables. The next sc
 ## PI-CAP-034: Long scripts continue in the background
 
 A script that runs longer than the foreground limit continues in the background while the agent goes on, and its result reaches the agent when it ends. An agent can also start a script there. A script that only waits does not delay the scripts of other chats.
+
+## PI-CAP-035: A script takes multi-line text from an input block
+
+An agent can put multi-line text before a script and use it in the script without escaping. A block that is not closed, or a name used twice, is reported before the script starts.
 
 ## PI-CAP-029: Scripts can inspect callable tools
 

@@ -1,6 +1,6 @@
 //! Native ripgrep search engine for Flywheel.
 //!
-//! Exposes `grep()`, `listFiles()`, and `prunedDirectoryOnPath()` via N-API.
+//! Exposes `grep()`, `listFiles()`, `listTree()`, and `prunedDirectoryOnPath()` via N-API.
 
 mod budget;
 mod fs_walk;

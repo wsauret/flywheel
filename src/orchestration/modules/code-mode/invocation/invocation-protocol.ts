@@ -25,8 +25,11 @@ const Descriptor = Schema.Struct({
 
 const Namespace = Schema.Struct({ name: Schema.String, description: Schema.String, instructions: Schema.optionalKey(Schema.String) })
 
-/** The whole state of a suspended script. Its buffer is transferred, never copied. */
-export const SuspendedState = Schema.declare((value): value is Uint8Array<ArrayBuffer> => value instanceof Uint8Array && value.buffer instanceof ArrayBuffer)
+/** Bytes with a buffer of their own, which a message can transfer. */
+export const OwnedBytes = Schema.declare((value): value is Uint8Array<ArrayBuffer> => value instanceof Uint8Array && value.buffer instanceof ArrayBuffer)
+
+/** What crosses beside a call's input or its result (ARCH-TOOLS-085). */
+const CallDataSchema = Schema.Struct({ bytes: OwnedBytes })
 
 /** The bounds the guest enforces itself. Time is the host's alone. */
 const GuestLimits = Schema.Struct({
@@ -40,11 +43,11 @@ const GuestLimits = Schema.Struct({
 
 const CallReplySchema = Schema.Union([
   Schema.Struct({ kind: Schema.Literal("ok"), outcome: Schema.Literals(TOOL_OUTCOME_VALUES), content: Schema.String }),
-  /** The call rejects in the script with `message` as its error text. */
-  Schema.Struct({ kind: Schema.Literal("refused"), message: Schema.String }),
+  /** The call rejects in the script with `message` as its error text, and with `fields` as the error's own fields. */
+  Schema.Struct({ kind: Schema.Literal("refused"), message: Schema.String, fields: Schema.optionalKey(Schema.Record(Schema.String, Schema.Union([Schema.String, Schema.Number]))) }),
   /** A direct tool's call resolves to its value itself, not to the `{ outcome, content }` envelope of a code-only
    *  tool: its text, or the JSON document in `content` when `json`. */
-  Schema.Struct({ kind: Schema.Literal("value"), content: Schema.String, json: Schema.Boolean }),
+  Schema.Struct({ kind: Schema.Literal("value"), content: Schema.String, json: Schema.Boolean, data: Schema.optionalKey(CallDataSchema) }),
   /** The dispatcher resolved the name to no tool of the callable map, so the
    *  guest answers with its interpreter's own UnknownTool diagnostic. */
   Schema.Struct({ kind: Schema.Literal("unresolved") }),
@@ -59,8 +62,19 @@ export const HostMessageSchema = Schema.Union([
    *  revision whose runtime the guest already holds. */
   Schema.Struct({
     type: Schema.Literal("start"),
-    /** The script's source, or the state of a `suspended` message, from which the script continues. */
-    program: Schema.Union([Schema.Struct({ source: Schema.String }), Schema.Struct({ state: SuspendedState })]),
+    /** The script's source with the text of its input blocks, or the state of a `suspended` message, from which the
+     *  script continues. */
+    program: Schema.Union([
+      Schema.Struct({
+        source: Schema.String,
+        inputs: Schema.optionalKey(Schema.Array(Schema.Tuple([Schema.String, Schema.String]))),
+        /** The lines of the source that a parse error names, when an input block may have ended early. */
+        collision: Schema.optionalKey(Schema.Struct({ line: Schema.Number, opener: Schema.Number })),
+      }),
+      Schema.Struct({ state: OwnedBytes }),
+    ]),
+    /** The directory that the script's relative paths start from. */
+    cwd: Schema.String,
     /** The calls that the script made before this start and that count toward the limit. */
     toolCalls: Schema.Number,
     /** The same at every start of one script. An omitted snapshot starts empty, also on a reused Worker. */
@@ -122,17 +136,18 @@ export const GuestMessageSchema = Schema.Union([
   Schema.Struct({ type: Schema.Literal("text"), ...retained }),
   /** The program passed every check that can refuse it, and starts or continues now. */
   Schema.Struct({ type: Schema.Literal("started") }),
-  /** The program made a call. The key names it for as long as the script runs, on every Worker. */
+  /** The program made a call. The key names it for as long as the script runs, on every Worker. The buffer of `data` is
+   *  transferred. */
   Schema.Struct({
-    type: Schema.Literal("call"), key: Schema.String, name: Schema.String, input: Schema.Unknown,
+    type: Schema.Literal("call"), key: Schema.String, name: Schema.String, input: Schema.Unknown, data: Schema.optionalKey(CallDataSchema),
     scriptFunction: Schema.optionalKey(Schema.Literal(true)), uncounted: Schema.optionalKey(Schema.Literal(true)),
   }),
   /** The program took the reply of this call, so the host drops it. */
   Schema.Struct({ type: Schema.Literal("taken"), key: Schema.String }),
   /** The program has only waited on its calls for `suspendAfterMs`. */
   Schema.Struct({ type: Schema.Literal("waiting") }),
-  /** The whole script, which no longer runs here. */
-  Schema.Struct({ type: Schema.Literal("suspended"), state: SuspendedState }),
+  /** The whole script, which no longer runs here. Its buffer is transferred, never copied. */
+  Schema.Struct({ type: Schema.Literal("suspended"), state: OwnedBytes }),
   /** The script still runs here: it went on before the request came, or it could not be suspended. `bytes` is the size
    *  of a state over `maxBytes`. */
   Schema.Struct({ type: Schema.Literal("kept"), bytes: Schema.optionalKey(Schema.Number) }),

@@ -2,10 +2,10 @@ import { Effect, Schema } from "effect"
 import type { HostFailure, Runtime } from "psychoscript/effect"
 import { errorMessage } from "../../../../infra/diagnostics/error-message.js"
 import { redactDeep, redactSecrets } from "../../../../infra/redact-secrets.js"
-import { CodeToolResultSchema, type CodeToolResult } from "../descriptors.js"
-import { HostMessageSchema, SuspendedState, type CallReply, type GuestMessage, type HostMessage } from "./invocation-protocol.js"
+import { CodeToolResultSchema } from "../descriptors.js"
+import { HostMessageSchema, OwnedBytes, type CallReply, type GuestMessage, type HostMessage } from "./invocation-protocol.js"
 import { programSections, type CodeModeResult } from "../result-format.js"
-import type { ScriptCall } from "../script/globals/run-context.js"
+import { CallError, type CallAnswer, type ScriptCall } from "../script/globals/run-context.js"
 import { makeScriptRuntime, toolFailure, unknownTool, type RetainedView, type ScriptRuntime, type ScriptWait } from "../script/runtime.js"
 
 /** The guest's side of its Worker's channel: the Worker global scope, or a
@@ -32,21 +32,23 @@ function parseJsonDocument(content: string): string | JsonDocument {
   }
 }
 
-function replyEffect(name: string, reply: CallReply): Effect.Effect<CodeToolResult | JsonValue, HostFailure> {
+function replyEffect(name: string, reply: CallReply): Effect.Effect<CallAnswer, HostFailure | CallError> {
   // A failed tool's text can quote a credential, and the script can transform it past the final redaction.
-  if (reply.kind === "refused") return Effect.fail(toolFailure(redactSecrets(reply.message)))
+  if (reply.kind === "refused") {
+    const message = redactSecrets(reply.message)
+    return Effect.fail(reply.fields ? new CallError(message, redactDeep(reply.fields)) : toolFailure(message))
+  }
   if (reply.kind === "unresolved") return Effect.fail(unknownTool(name))
   // The host encoded a JSON value with JSON.stringify. Parse before redacting, as below.
   if (reply.kind === "value") {
-    return Effect.sync((): JsonValue => {
-      if (!reply.json) return redactSecrets(reply.content)
-      const value: JsonValue = JSON.parse(reply.content)
-      return redactDeep(value)
+    return Effect.sync(() => {
+      const value: JsonValue = reply.json ? JSON.parse(reply.content) : reply.content
+      return { value: redactDeep(value), ...(reply.data ? { data: reply.data } : {}) }
     })
   }
   // Parse before redacting: JSON escapes can hide a credential from the text
   // redactor and re-materialize it after JSON.parse.
-  return Effect.sync(() => Schema.decodeUnknownSync(CodeToolResultSchema)({ outcome: reply.outcome, content: redactDeep(parseJsonDocument(reply.content)) }))
+  return Effect.sync(() => ({ value: Schema.decodeUnknownSync(CodeToolResultSchema)({ outcome: reply.outcome, content: redactDeep(parseJsonDocument(reply.content)) }) }))
 }
 
 /** Streams newly retained console lines or `text()` items to the host.
@@ -166,7 +168,7 @@ export function runGuest(port: GuestPort): () => void {
     if (current.toolCalls > current.maxToolCalls) return current.overLimit.resolve()
     current.logs.flush(line)
     current.texts.flush()
-    port.postMessage({ type: "call", ...call })
+    port.postMessage({ type: "call", ...call }, { transfer: call.data ? [call.data.bytes.buffer] : [] })
   }
   // The reply counts as taken only in the step that gives it to the program. A suspension before that step leaves it
   // with the host, which sends it to the next guest.
@@ -219,7 +221,7 @@ export function runGuest(port: GuestPort): () => void {
     const baseline = baselineHeapBytes
     const onStart = start.confirmStart ? () => port.postMessage({ type: "started" }) : undefined
     const overLimit = { result: callLimitResult(current.maxToolCalls), ending: "call-limit" as const }
-    const execution = prepare(start).execute(start.program, start.snapshot, onStart)
+    const execution = prepare(start).execute(start.program, { cwd: start.cwd, snapshot: start.snapshot, onStart })
       .pipe(Effect.map((result) => "suspended" in result ? result : current.toolCalls > current.maxToolCalls ? overLimit : { result, ending: "returned" as const }))
     const heapWatchdog = Effect.gen(function* () {
       while (true) {
@@ -233,7 +235,7 @@ export function runGuest(port: GuestPort): () => void {
     current.texts.flush()
     current.ended = true
     if ("suspended" in outcome) {
-      const state = Schema.decodeUnknownSync(SuspendedState)(outcome.suspended)
+      const state = Schema.decodeUnknownSync(OwnedBytes)(outcome.suspended)
       return port.postMessage({ type: "suspended", state }, { transfer: [state.buffer] })
     }
     const { result, ending } = outcome

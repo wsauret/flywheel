@@ -37,13 +37,13 @@ export function scriptRuntime({ call, ...options }: ScriptFixtureOptions) {
     onText: (text, view) => { texts.add(text, view); options.onText?.(text, view); },
     calls: {
       start: ({ key, input }) => { inputs.set(key, input); },
-      wait: (key, name) => Effect.suspend(() => call(name, inputs.get(key))),
+      wait: (key, name) => Effect.suspend(() => call(name, inputs.get(key))).pipe(Effect.map((value) => ({ value }))),
     },
   });
   return {
     execute: (source: string, snapshot?: ToolStateSnapshot, onStart?: () => void) => Effect.suspend(() => {
       [logs, texts] = [collect(), collect()];
-      return runtime.execute({ source }, snapshot, onStart);
+      return runtime.execute({ source }, { cwd: "/scratch", snapshot, onStart });
     }).pipe(Effect.map((result) => {
       if ("suspended" in result) throw new Error("no test of this fixture suspends its script");
       return { ...result, ...output() };

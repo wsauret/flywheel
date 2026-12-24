@@ -55,6 +55,10 @@ pub(crate) struct WalkOptions<'a> {
 	/// stays reachable.
 	pub exclude: Option<&'a GlobSet>,
 	pub protected_roots: &'a [PathBuf],
+	/// A root-relative directory. The walk goes only to it and below it, so it
+	/// yields nothing beside the way. Every other rule applies from the root,
+	/// also to the directories on the way.
+	pub within: Option<&'a Path>,
 }
 
 pub struct WalkResult {
@@ -197,6 +201,7 @@ fn build_walker(
 	let pruning = Pruning::new(options.exclude, options.ignore);
 
 	let root = root.to_path_buf();
+	let within = options.within.map(|directory| root.join(directory));
 	let max_depth = options.max_depth;
 	// Compare protected roots in the representation the walk itself produces.
 	// Both sides must come from `canonicalize`: on Windows it returns a `\\?\`
@@ -212,6 +217,9 @@ fn build_walker(
 	let explicit_root_is_protected = std::fs::canonicalize(&root)
 		.is_ok_and(|target| protected_roots.iter().any(|protected| target.starts_with(protected)));
 	builder.filter_entry(move |entry| {
+		if within.as_ref().is_some_and(|target| !target.starts_with(entry.path()) && !entry.path().starts_with(target)) {
+			return false;
+		}
 		let cached = match entry.file_type() {
 			Some(cached) => cached,
 			None => return true,
@@ -334,7 +342,7 @@ mod tests {
 	}
 
 	fn options<'a>(exclude: Option<&'a GlobSet>, protected_roots: &'a [PathBuf]) -> WalkOptions<'a> {
-		WalkOptions { include_hidden: true, ignore: IgnoreRules::Directories, max_depth: None, exclude, protected_roots }
+		WalkOptions { include_hidden: true, ignore: IgnoreRules::Directories, max_depth: None, exclude, protected_roots, within: None }
 	}
 
 	#[test]
@@ -370,6 +378,13 @@ mod tests {
 		assert_eq!(paths, [".git", ".gitignore", "debug.log", "node_modules", "results", "src", "src/a.ts"]);
 		assert_eq!(result.pruned, [".git", "node_modules", "results"]);
 		assert!(!result.stopped);
+
+		let inside = |directory: &str| {
+			let result = walk_directory(&root, &WalkOptions { within: Some(Path::new(directory)), ..options(Some(&exclude), &[]) }, &budget());
+			(result.entries.into_iter().map(|entry| entry.path).collect::<Vec<_>>(), result.pruned)
+		};
+		assert_eq!(inside("src"), (vec!["src".to_string(), "src/a.ts".to_string()], vec![]));
+		assert_eq!(inside("node_modules/dep"), (vec!["node_modules".to_string()], vec!["node_modules".to_string()]));
 
 		fs::create_dir_all(root.join("src/build")).unwrap();
 		fs::write(root.join("src/dist"), "a file that shares a pruned name").unwrap();

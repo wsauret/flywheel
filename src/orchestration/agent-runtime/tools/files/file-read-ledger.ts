@@ -24,8 +24,9 @@ export type FileReadStaleness =
   | { readonly kind: "changed"; readonly sincePosition: number }
   | { readonly kind: "uncovered"; readonly lines: LineRange }
 
-function sha256Hex(bytes: Uint8Array): string {
-  return createHash("sha256").update(bytes).digest("hex")
+/** The SHA-256 hex digest of a file version, given as its bytes or as the digest that the caller already has. */
+function digestOf(version: Uint8Array | string): string {
+  return typeof version === "string" ? version : createHash("sha256").update(version).digest("hex")
 }
 
 /** Maps byte spans in `bytes` to the one-based line range they touch. */
@@ -81,8 +82,8 @@ export class FileReadLedger {
   }
 
   /** A publication this loop verified is as good as a full read of the new content. */
-  recordPublished(canonicalPath: string, content: Uint8Array, position: number): void {
-    const sha256 = sha256Hex(content)
+  recordPublished(canonicalPath: string, content: Uint8Array | string, position: number): void {
+    const sha256 = digestOf(content)
     this.#records.set(canonicalPath, { sha256, verifiedSha256: sha256, coverage: "full", position })
   }
 
@@ -90,20 +91,20 @@ export class FileReadLedger {
     this.#records.delete(canonicalPath)
   }
 
-  staleness(canonicalPath: string, current: Uint8Array, changed?: LineRange): FileReadStaleness | undefined {
+  staleness(canonicalPath: string, current: Uint8Array | string, changed?: LineRange): FileReadStaleness | undefined {
     const record = this.#records.get(canonicalPath)
     if (!record) return { kind: "unread" }
-    if (record.sha256 !== undefined && record.sha256 !== sha256Hex(current)) return { kind: "changed", sincePosition: record.position }
+    if (record.sha256 !== undefined && record.sha256 !== digestOf(current)) return { kind: "changed", sincePosition: record.position }
     if (changed && record.coverage !== "full" && !covers(record.coverage, changed)) return { kind: "uncovered", lines: changed }
     return undefined
   }
 
   /** Whether this loop provably saw the exact bytes `current` holds, which a whole-file replacement needs. Search
    *  matches and inferred shell reads prove no version, so a path seen only through them counts as unread. */
-  versionStaleness(canonicalPath: string, current: Uint8Array): "unread" | "changed" | undefined {
+  versionStaleness(canonicalPath: string, current: Uint8Array | string): "unread" | "changed" | undefined {
     const sha256 = this.#records.get(canonicalPath)?.verifiedSha256
     if (sha256 === undefined) return "unread"
-    return sha256 === sha256Hex(current) ? undefined : "changed"
+    return sha256 === digestOf(current) ? undefined : "changed"
   }
 }
 

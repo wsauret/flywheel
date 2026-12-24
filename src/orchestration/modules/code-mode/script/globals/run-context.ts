@@ -1,23 +1,46 @@
 import { Effect } from "effect"
 import { Host } from "psychoscript/effect"
 import type { Json } from "psychoscript/effect"
+import type { CallData } from "../../../../agent-runtime/tools/types.js"
 import type { makeScriptStorage } from "../storage.js"
 import { toJson } from "../tool-argument.js"
 import type { ToolCatalog } from "../tool-catalog.js"
 import type { ToolTree } from "./tools.js"
 
-/** One call that the program made. */
-export interface ScriptCall {
-  /** Names the call for as long as the script runs, also after it was suspended. */
-  readonly key: string
+/** What a call asks of the nested tool dispatch. */
+export interface CallRequest {
   readonly name: string
   readonly input: Json
-  /** The console lines that the run kept before the program made the call. */
-  readonly line: number
+  /** What crosses beside the recorded input (ARCH-TOOLS-085). Its buffer moves to the host, so it is never the memory of
+   *  an argument, which a suspension saves. */
+  readonly data?: CallData
   /** Set when `name` is a function that only scripts call, not a tool. */
   readonly scriptFunction?: true
   /** Set for a call that the limit on nested calls leaves out, because its own owner bounds it (ARCH-TOOLS-082). */
   readonly uncounted?: true
+}
+
+/** One call that the program made. */
+export interface ScriptCall extends CallRequest {
+  /** Names the call for as long as the script runs, also after it was suspended. */
+  readonly key: string
+  /** The console lines that the run kept before the program made the call. */
+  readonly line: number
+}
+
+/** What a call gives the program: its value, and what crosses beside the recorded result. */
+export interface CallAnswer {
+  readonly value: unknown
+  readonly data?: CallData
+}
+
+/** A failed call whose error has fields of its own, such as the `code` of a file error. The program can read them,
+ *  which the interpreter does not allow for a `HostFailure`. */
+export class CallError extends Error {
+  constructor(message: string, fields: { readonly [field: string]: string | number }) {
+    super(message)
+    Object.assign(this, fields)
+  }
 }
 
 /** The two halves of a call. A script that is suspended between them waits again when it continues, so `start` runs
@@ -25,11 +48,13 @@ export interface ScriptCall {
 export interface ScriptCalls {
   readonly start: (call: ScriptCall) => void
   /** The answer of a started call. It fails with what the script sees. */
-  readonly wait: (key: string, name: string) => Effect.Effect<unknown, unknown>
+  readonly wait: (key: string, name: string) => Effect.Effect<CallAnswer, unknown>
 }
 
 /** What the globals of one run share. */
 export interface RunContext {
+  /** The directory that relative paths start from. */
+  readonly cwd: string
   readonly tools: ToolTree
   /** The search index over the same tools, prepared on first use. */
   readonly catalog: () => ToolCatalog
@@ -49,7 +74,7 @@ type CallArguments = <Input>(name: string, args: ReadonlyArray<unknown>, decode:
  *  The interpreter starts a call when the program next stops, at most one slice after the program made it. `line` gives
  *  the console line of the call then, so a function that is built where the program calls it gives the line of that
  *  moment, and one that is built before the program starts gives the newest line. */
-export const nestedCall = (run: RunContext, call: Pick<ScriptCall, "name" | "scriptFunction" | "uncounted">, input: (args: ReadonlyArray<unknown>) => Json, line: () => number) =>
+export const nestedCall = (run: RunContext, call: Pick<CallRequest, "name" | "scriptFunction" | "uncounted">, input: (args: ReadonlyArray<unknown>) => Json, line: () => number) =>
   Host.durableFn({
     start: (args, { key }) => Effect.try({
       try: () => {
@@ -58,10 +83,17 @@ export const nestedCall = (run: RunContext, call: Pick<ScriptCall, "name" | "scr
       },
       catch: (error) => error,
     }),
-    wait: (_data, { key }) => run.calls.wait(key, call.name),
+    wait: (_data, { key }) => Effect.map(run.calls.wait(key, call.name), ({ value }) => value),
     // The host's nested batch owns the call and ends it with the script.
     cancel: () => Effect.void,
   })
+
+/** Makes one call and waits for its answer inside another host function. The script keeps its Worker during it, because
+ *  the interpreter cannot suspend a script around such a function. */
+export const ask = (run: RunContext, key: string, request: CallRequest): Effect.Effect<CallAnswer, unknown> => Effect.suspend(() => {
+  run.calls.start({ ...request, key, line: run.loggedLines() })
+  return run.calls.wait(key, request.name)
+})
 
 /** Reads the arguments of one call, where no argument is an empty object. */
 export const callArgument: CallArguments = (name, args, decode) => {

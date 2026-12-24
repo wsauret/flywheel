@@ -1,7 +1,7 @@
 /**
  * Native ripgrep search wrapper.
  *
- * The Rust addon's grep() and listFiles() return promises that the addon's
+ * The Rust addon's grep(), listFiles() and listTree() return promises that the addon's
  * own threads settle, so a call never blocks the JS event loop or a thread
  * of the N-API pool. The addon's bounded worker pool is the only admission,
  * and a call waiting for it still settles by its own wall-clock limit. Each
@@ -93,7 +93,7 @@ export interface GrepResult {
   prunedDirectories?: string[];
 }
 
-interface ListFilesOptions {
+export interface ListFilesOptions {
   path: string;
   pattern?: string;
   depth?: number;
@@ -127,6 +127,33 @@ export interface ListFilesResult {
   prunedDirectories?: string[];
 }
 
+interface ListTreeOptions {
+  path: string;
+  /** A root-relative directory with forward slashes. The walk goes only to it and below it, with every rule applied
+   *  from `path`. */
+  within?: string;
+  /** The levels below `path` to walk; omitted walks every level. */
+  depth?: number;
+  hidden: boolean;
+  /** Glob patterns of directories the walk gives but does not enter, as it does an ignored directory. */
+  excludeGlobs?: readonly string[];
+  protectedTraversalRoots?: readonly string[];
+  cpuLimitMs: number;
+  timeoutMs: number;
+}
+
+interface NativeTree {
+  entries: string;
+  entryLimitReached: boolean;
+  prunedDirectories: string[];
+}
+
+interface ListTreeResult extends Omit<NativeTree, "entries"> {
+  /** Every entry of the walk: `d` for a directory, `l` for a link that is no directory, or `f`, and then its
+   *  root-relative path. */
+  entries: string[];
+}
+
 interface PrunedOnPathOptions {
   root: string;
   path: string;
@@ -136,6 +163,7 @@ interface PrunedOnPathOptions {
 interface NativeAddon {
   grep(options: GrepOptions, signal?: AbortSignal): Promise<GrepResult>;
   listFiles(options: ListFilesOptions): Promise<ListFilesResult>;
+  listTree(options: ListTreeOptions, signal?: AbortSignal): Promise<NativeTree>;
   prunedDirectoryOnPath(options: PrunedOnPathOptions): string | null;
 }
 
@@ -245,6 +273,21 @@ export async function listFiles(options: ListFilesOptions): Promise<ListFilesRes
   try {
     return await addon.listFiles(options);
   } catch (err) {
+    return rethrowNative(err);
+  }
+}
+
+/** Every entry of one walk, for a caller that matches the paths itself, with the pruning, protection and limits of
+ *  `listFiles`. */
+export async function listTree(options: ListTreeOptions, signal?: AbortSignal): Promise<ListTreeResult> {
+  const addon = loadAddon();
+  if (!addon) throw new Error("Ripgrep native addon not available");
+  if (signal?.aborted) throw abortError();
+  try {
+    const { entries, ...walk } = await addon.listTree(options, signal);
+    return { ...walk, entries: entries.split("\0").slice(0, -1) };
+  } catch (err) {
+    if (signal?.aborted) throw abortError();
     return rethrowNative(err);
   }
 }

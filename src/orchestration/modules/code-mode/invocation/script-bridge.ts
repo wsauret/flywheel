@@ -2,7 +2,9 @@ import { Effect, Exit, Schema } from "effect"
 import { errorMessage } from "../../../../infra/diagnostics/error-message.js"
 import { probeLoopUnit } from "../../../../infra/diagnostics/event-loop-lag.js"
 import { Log } from "../../../../infra/diagnostics/log.js"
+import { runInTaskSlices } from "../../../../infra/process/task-scheduling.js"
 import type { LlmToolOutputPart } from "../../../../infra/providers/llm/tool-output-part-schema.js"
+import { redactSecrets } from "../../../../infra/redact-secrets.js"
 import { PersistenceWriteRefused } from "../../../../infra/substrate/store/event-store-types.js"
 import type { NestedToolDispatchBatch } from "../../../agent-runtime/tools/dispatch/nested-tool-dispatch.js"
 import { directCodeModeOutput } from "../../../agent-runtime/tools/types.js"
@@ -20,6 +22,18 @@ const log = Log.create({ service: "code-mode" })
 interface Suspension {
   readonly state: Uint8Array<ArrayBuffer>
   readonly ms: number
+}
+
+/** The bytes of one step of a copy, which take far less than one task slice. */
+const COPY_STEP_BYTES = 4 * 1024 * 1024
+
+function* copyWork(bytes: Uint8Array): Generator<void, Uint8Array<ArrayBuffer>> {
+  const copy = new Uint8Array(bytes.byteLength)
+  for (let start = 0; start < bytes.byteLength; start += COPY_STEP_BYTES) {
+    if (start > 0) yield
+    copy.set(bytes.subarray(start, start + COPY_STEP_BYTES), start)
+  }
+  return copy
 }
 
 type ImagePart = Extract<LlmToolOutputPart, { type: "image" }>
@@ -57,12 +71,15 @@ export function createBridge({ batch, logs, limits, share, calls, over, end, scr
   /** The Worker that the script runs on; absent while it is suspended. */
   let worker: InvocationWorker | undefined
   let replacing = false
-  /** The replies that the script did not take yet, by call, with the bytes of their results and what records that the
-   *  script took one. The images stay for the script's result. */
+  /** The replies that the script did not take yet, by call, with the bytes of their results and data and what records
+   *  that the script took one. The images stay for the script's result. */
   const untaken = new Map<string, { readonly answer: CallReply; readonly bytes: number; readonly onTaken: () => void }>()
   /** The calls that count toward the limit on nested calls. */
   let countedCalls = 0
   let heldBytes = 0
+  /** The messages of the calls that failed with an error of their own fields, as the script reads them. The engine gives
+   *  such an error no kind, so its text at the end of the script tells that a call stopped it. */
+  const callErrors = new Set<string>()
   let replied = Promise.withResolvers<void>()
   let refusedForSize = false
   /** Records the first time that a size limit keeps the script on its Worker. `bytes` is absent when nothing was left to ask for. */
@@ -73,6 +90,15 @@ export function createBridge({ batch, logs, limits, share, calls, over, end, scr
   }
   const collected: { readonly index: number; readonly toolUseId: string; readonly images: readonly ImagePart[] }[] = []
   const post = (to: InvocationWorker, key: string, answer: CallReply): void => {
+    // The Worker gets a copy of the data, because the untaken reply stays the one that a later Worker would get.
+    if (answer.kind === "value" && answer.data) {
+      const { bytes } = answer.data
+      void runInTaskSlices("code-mode-reply-copy", copyWork(bytes)).then((copy) => {
+        if (worker !== to || !untaken.has(key)) return
+        to.postMessage({ type: "call-result", key, reply: { ...answer, data: { bytes: copy } } } satisfies HostMessage, { transfer: [copy.buffer] })
+      }).catch((error: unknown) => end({ kind: "failed", message: `Code runtime failed: ${errorMessage(error)}` }))
+      return
+    }
     // The post clones the whole result on this thread, which takes several
     // milliseconds for a result of some megabytes, so it is a probed loop unit.
     // oxlint-disable-next-line unicorn/require-post-message-target-origin -- boundary: Bun Worker.postMessage has no target origin
@@ -87,11 +113,26 @@ export function createBridge({ batch, logs, limits, share, calls, over, end, scr
   // The batch's close propagates the refusal to the turn. Do not let guest
   // code catch it as a tool error and issue more calls.
   const recordRefused = ({ message }: PersistenceWriteRefused): void => end({ kind: "failed", message })
-  const call = ({ key, name, input, scriptFunction, uncounted }: Extract<GuestMessage, { type: "call" }>): void => {
+  const tooLarge = `exceeded the ${limits.maxAggregateResultBytes}-byte aggregate limit. Process fewer or smaller`
+  const call = ({ key, name, input, data, scriptFunction, uncounted }: Extract<GuestMessage, { type: "call" }>): void => {
     if (!uncounted) countedCalls += 1
     const made: ExecuteCall = { tool: name, input: callInput(input), status: "running" }
     const index = calls.push(made) - 1
-    void Effect.runPromise(batch.execute(name, input, scriptFunction)).then(({ result, tool, toolUseId, settle }) => {
+    const sentBytes = data?.bytes.byteLength ?? 0
+    if (heldBytes + sentBytes > limits.maxAggregateResultBytes) {
+      made.status = "error"
+      return reply(key, { kind: "refused", message: `The data of the running calls ${tooLarge} data at a time.` })
+    }
+    heldBytes += sentBytes
+    /** What the call holds for its reply, from its own reservation until the script took the reply. */
+    let held = 0
+    const hold = (bytes: number): string | undefined => {
+      if (heldBytes - held + bytes > limits.maxAggregateResultBytes) return `Nested tool results ${tooLarge} results at a time.`
+      heldBytes += bytes - held
+      held = bytes
+      return undefined
+    }
+    void Effect.runPromise(batch.execute(name, input, scriptFunction, { ...(data ? { data } : {}), reserveReply: hold })).finally(() => { heldBytes -= sentBytes }).then(({ result, tool, toolUseId, settle }) => {
       const settled = (refused?: string): void => {
         if (settle) void Effect.runPromise(Effect.match(settle(refused), { onSuccess: () => {}, onFailure: recordRefused }))
       }
@@ -111,21 +152,24 @@ export function createBridge({ batch, logs, limits, share, calls, over, end, scr
         return
       }
       const images = typeof result.content === "string" ? [] : result.content.flatMap((part) => part.type === "image" ? [part] : [])
-      const bytes = Buffer.byteLength(encoded.content, "utf8")
+      const bytes = Buffer.byteLength(encoded.content, "utf8") + (result.data?.bytes.byteLength ?? 0)
       const imageBytes = images.reduce((total, image) => total + Buffer.byteLength(image.data, "utf8"), 0)
-      if (heldBytes + bytes + imageBytes > limits.maxAggregateResultBytes) {
-        const message = `Nested tool results exceeded the ${limits.maxAggregateResultBytes}-byte aggregate limit. Process fewer or smaller results at a time.`
-        settled(message)
-        return reply(key, { kind: "refused", message })
+      const refusal = hold(bytes + imageBytes)
+      if (refusal !== undefined) {
+        hold(0)
+        made.status = "error"
+        settled(refusal)
+        return reply(key, { kind: "refused", message: refusal })
       }
-      heldBytes += bytes + imageBytes
+      if (encoded.script === "reject" && result.errorFields) callErrors.add(`Error: ${redactSecrets(encoded.content)}`)
       if (images.length > 0 && toolUseId !== undefined) collected.push({ index, toolUseId, images })
       const answer: CallReply = encoded.script === undefined ? { kind: "ok", outcome: encoded.outcome, content: encoded.content }
-        : encoded.script === "reject" ? { kind: "refused", message: encoded.content || `Tool '${tool.name}' failed.` }
-        : { kind: "value", content: encoded.content, json: encoded.script === "json" }
+        : encoded.script === "reject" ? { kind: "refused", message: encoded.content || `Tool '${tool.name}' failed.`, ...(result.errorFields ? { fields: result.errorFields } : {}) }
+        : { kind: "value", content: encoded.content, json: encoded.script === "json", ...(result.data ? { data: result.data } : {}) }
       reply(key, answer, bytes, settled)
     }, (error: unknown) => {
       if (error instanceof PersistenceWriteRefused) return recordRefused(error)
+      hold(0)
       made.status = "error"
       reply(key, { kind: "refused", message: `Tool '${name}' failed: ${errorMessage(error)}` })
     })
@@ -190,7 +234,8 @@ export function createBridge({ batch, logs, limits, share, calls, over, end, scr
           case "ready": return end({ kind: "failed", message: "Code runtime failed: it reported a reset that no one requested." })
           case "result": {
             const { type: _type, ...result } = message
-            return end({ kind: "result", ...result })
+            const stoppedByCall = result.sections.failure !== undefined && [...callErrors].some((text) => result.sections.failure?.startsWith(text))
+            return end({ kind: "result", ...result, ...(stoppedByCall ? { toolFailure: true } : {}) })
           }
         }
       }

@@ -109,7 +109,7 @@ export function createFileMutationOperationItem(
   if ((snapshot === null) !== (prepared.payload.before === null)) throw new Error("File mutation before snapshot does not match content presence")
   return {
     evidence: prepared.payload,
-    precondition: snapshot ? snapshotToFileObjectProof(snapshot) : { kind: "absent" },
+    precondition: snapshot ? snapshotToFileObjectProof(snapshot, prepared.payload.before?.sha256) : { kind: "absent" },
     postcondition: expectedPostcondition(prepared, snapshot, evidence.postconditionAccess),
     mayCreateMissingParents: evidence.mayCreateMissingParents === true,
   }
@@ -202,11 +202,12 @@ function expectedPostcondition(
   }
 }
 
-export function snapshotToFileObjectProof(snapshot: ContainedFileSnapshot): FileObjectProof {
+/** The proof of one read version. `sha256` is the digest of its content when the caller already has it. */
+export function snapshotToFileObjectProof(snapshot: ContainedFileSnapshot, sha256 = createHash("sha256").update(snapshot.content).digest("hex")): FileObjectProof {
   return {
     kind: "file",
     bytes: snapshot.content.byteLength,
-    sha256: createHash("sha256").update(snapshot.content).digest("hex"),
+    sha256,
     identity: snapshot.identity,
     linkCount: snapshot.linkCount,
     executable: snapshot.executable,

@@ -172,12 +172,14 @@ export const boundedStringCodeModeOutput: BoundedStringCodeModeOutput = Object.f
 });
 
 /** The transport of a direct tool without its own: a call resolves to the result's `scriptValue`, else to the text
- *  the model would read, recovery notice included, and rejects with that text when the call did not succeed. */
+ *  the model would read, recovery notice included, and rejects with that text when the call did not succeed. A result
+ *  that is only data has no text to give. */
 export const directCodeModeOutput: BoundedStringCodeModeOutput = Object.freeze({
   kind: "bounded-string",
   encode: (result: ToolResult) => {
     const { outcome, content } = boundedStringCodeModeOutput.encode(result);
     if (outcome !== "ok") return { outcome, content, script: "reject" as const };
+    if (result.data && result.scriptValue === undefined) return { outcome, content: "", script: "text" as const };
     return result.scriptValue === undefined
       ? { outcome, content, script: "text" as const }
       : { outcome, content: JSON.stringify(result.scriptValue), script: "json" as const };
@@ -305,6 +307,25 @@ export interface RetainedFullContent {
   readonly sha256: string;
 }
 
+/** What crosses between a script and its nested call beside the recorded input or result (ARCH-TOOLS-085). It lives in
+ *  memory only: no fact, log, or model text holds it, so the call's input and result state its size and hash. */
+export interface CallData {
+  readonly bytes: Uint8Array<ArrayBuffer>;
+}
+
+/** The memory that a script and one of its nested calls share while the call runs. */
+export interface CallExchange {
+  /** What the script sent beside the input. */
+  readonly data?: CallData;
+  /** Holds room for a reply of `bytes` in place of the room that the call held before, until the script took the reply
+   *  or the call failed. A call asks before it allocates a reply that can be large. Gives the refusal when the script's
+   *  replies leave no such room. */
+  readonly reserveReply?: (bytes: number) => string | undefined;
+}
+
+/** The most bytes that one call takes or gives beside its record. */
+export const MAX_CALL_DATA_BYTES = 50 * 1024 * 1024;
+
 interface ReservedToolState {
   readonly owner: string;
   readonly changes: ToolStateChanges;
@@ -342,6 +363,14 @@ export interface ToolResult {
   /** The data of a successful result for a script call, in memory only: it is never stored and never sent to the
    *  model, which reads `content`. It must survive `JSON.stringify`. */
   scriptValue?: object | string | number | boolean | null;
+  /** For a script that made the call: the data that it gets beside `scriptValue`, or alone when that is absent. */
+  data?: CallData;
+  /** For a call of a function with `recordsWhenTaken`: runs in the step in which the script took the result, before any
+   *  later call of the script. It does not run for a result that the script never got. */
+  whenTaken?: () => void;
+  /** For a script that made the call: the own fields of the error that a failed call rejects with, such as the `code`
+   *  of a file error. */
+  errorFields?: { readonly [field: string]: string | number };
   /** Tool signals the agent loop should exit cleanly after this batch.
    *  The loop honors handoff as final on success; other terminating
    *  tools still require batch unanimity. A pending injected input
@@ -561,7 +590,7 @@ export type CreateNestedToolDispatchBatch = (options: {
 }) => NestedToolDispatchBatch;
 
 /** The script behind a nested call, for a call whose work can outlive it. */
-interface CallingScript {
+interface CallingScript extends CallExchange {
   /** Settles with the outcome on the call's record once that record is stored, or with undefined when the store refused
    *  it. The calls that the end of their script leaves to record settle together, after the last one. */
   readonly recorded: Promise<ToolOutcome | undefined>;

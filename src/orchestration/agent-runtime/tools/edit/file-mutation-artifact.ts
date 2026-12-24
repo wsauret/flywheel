@@ -26,17 +26,23 @@ interface FileMutationArtifactAccumulator {
 
 const accumulators = new WeakMap<GitAiAttributionService, Map<string, FileMutationArtifactAccumulator>>()
 
+const utf8Decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true })
+
+/** Keeps one settled file for attribution, which compares lines of text. A file that is no text on either side has none,
+ *  and its bytes decoded with replacement characters could make two versions look the same, so it is left out. */
 export function settleFileMutationArtifact(
   context: FileMutationArtifactContext,
   file: FileMutationArtifactInput,
 ): void {
   const artifact = accumulator(context)
   if (!artifact) return
-  const settledFile = Object.freeze({
-    path: file.path,
-    beforeContent: artifactText(file.beforeContent),
-    afterContent: artifactText(file.afterContent),
-  })
+  const beforeContent = artifactText(file.beforeContent)
+  const afterContent = artifactText(file.afterContent)
+  if (beforeContent === undefined || afterContent === undefined) {
+    artifact.settled.delete(file.path)
+    return
+  }
+  const settledFile = { path: file.path, beforeContent, afterContent }
   const prior = artifact.settled.get(settledFile.path)
   artifact.settled.set(settledFile.path, Object.freeze({
     ...settledFile,
@@ -71,8 +77,9 @@ export function publishFileMutationAttribution(context: FileMutationArtifactCont
   }
 }
 
-function artifactText(content: string | Uint8Array): string {
-  return typeof content === "string" ? content : Buffer.from(content).toString("utf8")
+function artifactText(content: string | Uint8Array): string | undefined {
+  if (typeof content === "string") return content
+  try { return utf8Decoder.decode(content) } catch { return undefined }
 }
 
 function accumulator(context: FileMutationArtifactContext): FileMutationArtifactAccumulator | undefined {

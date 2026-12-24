@@ -144,6 +144,14 @@ export const CODE_TOOL_GUIDELINE = ledgered("guideline", { form: "custom" })
 
 const CODE_EDIT_GUIDANCE = ledgered("editGuidelines", { form: "custom" })
 
+/** Teaches input blocks. Adapted from the description in opencode `packages/core/src/codemode/tool.ts`. The example calls
+ *  no tool, so the text is the same for every tree. */
+export const INPUT_BLOCK_GUIDE = `Put multi-line text, such as file content, a shell command or a prompt, in an input block before the program and read it as \`inputs.<name>\`; nothing in it needs escaping. Pick a tag absent from the text and close with a line of just that tag, not a comment. For a trailing newline, leave an empty line before it.
+// @input: readme <<'END'
+Run \`npm run \${task}\` from C:\\work\\app
+END
+return inputs.readme`
+
 /** The tree shares this paragraph, so check the planned names, including refusal wrappers (ARCH-CONTEXT-018). */
 export function codeEditGuidance(callable: CodeModeToolSet["callable"]): string | undefined {
   return callable.has(PATCH_TOOL) && callable.has(STRUCTURED_TOOL) ? CODE_EDIT_GUIDANCE : undefined
