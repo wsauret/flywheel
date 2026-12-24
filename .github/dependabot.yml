@@ -25,6 +25,11 @@ updates:
   # client compiles with, declares a peer of @babel/core 7. Remove the rule
   # once the preset accepts the new major.
   #
+  # Major bumps of solid-js, babel-preset-solid, and @solid-primitives/keyed
+  # are ignored because @opentui/solid, which renders the terminal client,
+  # declares a peer of solid-js 1, and the next major of the other two needs
+  # solid-js 2. Remove the rules once @opentui/solid accepts solid-js 2.
+  #
   # web-tree-sitter is ignored because @opentui/core pins it as an exact peer
   # and builds that version into its parser worker; it moves by hand in the
   # opentui upgrade that raises the peer.
@@ -49,7 +54,8 @@ updates:
           - "knip"
           - "eslint-plugin-solid"
         update-types: ["minor", "patch"]
-      # @opentui/solid pins solid-js exactly, so they move together.
+      # @opentui/solid pins @opentui/core exactly and declares a solid-js peer,
+      # and the Solid compiler follows solid-js, so they move together.
       opentui:
         patterns: ["@opentui/*", "solid-js", "babel-preset-solid"]
       # Lint tool bumps add findings, which one pull request fixes together.
@@ -60,6 +66,12 @@ updates:
       - dependency-name: "@types/vscode"
       - dependency-name: "web-tree-sitter"
       - dependency-name: "@babel/*"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "solid-js"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "babel-preset-solid"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "@solid-primitives/keyed"
         update-types: ["version-update:semver-major"]
   - package-ecosystem: github-actions
     directory: /
