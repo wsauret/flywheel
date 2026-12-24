@@ -196,7 +196,7 @@ Flywheel resolves each role once at agent startup. A saved pair always applies. 
 
 ## PI-MODEL-110: Scripts' model calls have a role of their own
 
-The role of a script's model calls appears in model settings like every other role. A script cannot choose the model. The default is an inexpensive model at low effort.
+The role of a script's model calls appears in model settings like every other role. A script cannot choose the model. Its default models and efforts are those of the Explorer role.
 
 ## PI-MODEL-087: An agent never changes its model on its own
 
