@@ -1,0 +1,86 @@
+src/infra/substrate/output/tools/tool-display-registry.ts
+  h_4b47e9e4a8b456 31,76
+src/orchestration/agent-runtime/tools/dispatch/tool-exposure-planner.ts
+  h_4b47e9e4a8b456 313,417-419,422-423
+src/orchestration/agent-runtime/tools/types.ts
+  h_4b47e9e4a8b456 1,315-331,342
+tests/helpers/code-mode-script.ts
+  h_4b47e9e4a8b456 41-42
+tests/unit/orchestration/modules/code-mode/script/upstream-fetch.txt
+  h_4b47e9e4a8b456 1-22
+src/orchestration/modules/bash/module.ts
+  h_4b47e9e4a8b456 11,14-15,57,75-81
+docs/architecture-intent/tools.md
+  h_4b47e9e4a8b456 21,45,63-66
+docs/product-intent/capabilities.md
+  h_4b47e9e4a8b456 71,79,83
+tests/unit/orchestration/modules/code-mode/code-suspension.test.ts
+  h_4b47e9e4a8b456 425-426
+src/orchestration/modules/code-mode/script/globals/script-globals.ts
+  h_4b47e9e4a8b456 5,28
+src/orchestration/modules/code-mode/invocation/invocation-protocol.ts
+  h_4b47e9e4a8b456 32-33,118,148-153
+src/orchestration/modules/code-mode/invocation/invocation-guest.ts
+  h_4b47e9e4a8b456 182-186,216
+tests/fixtures/modules/baseline.json
+  h_4b47e9e4a8b456 64-102
+src/orchestration/modules/code-mode/script/globals/run-context.ts
+  h_4b47e9e4a8b456 4,16,34,52-55
+tests/unit/orchestration/agent-runtime/tools/dispatch/tool-exposure-code-mode.test.ts
+  h_4b47e9e4a8b456 137,140,144,161,168-169
+tests/unit/orchestration/agent-runtime/tools/dispatch/tool-exposure-contract.test.ts
+  h_4b47e9e4a8b456 69,248-249
+src/orchestration/modules/code-mode/script/fetch-checks.ts
+  h_4b47e9e4a8b456 1-42
+src/orchestration/modules/code-mode/invocation/script-bridge.ts
+  h_4b47e9e4a8b456 1,11,14,40-69,109-110,126,128-129,132,136,142,148-210,234-248,254,260-261,278,280,318-321,323,335-337,350-351
+src/orchestration/modules/code-mode/script/globals/bun-file.ts
+  h_4b47e9e4a8b456 25-26,38,49,63-65,137
+src/orchestration/agent-runtime/tools/dispatch/tool-catalog.ts
+  h_4b47e9e4a8b456 34-38
+src/orchestration/modules/code-mode/script/runtime.ts
+  h_4b47e9e4a8b456 199-202,206,208,215,217,245,248
+tests/unit/orchestration/modules/code-mode/script/variables.test.ts
+  h_4b47e9e4a8b456 3-5,13-19,22-32,35,102-134
+docs/product-intent/interaction.md
+  h_4b47e9e4a8b456 113,115
+src/orchestration/modules/bash/fetch.ts
+  h_4b47e9e4a8b456 1-163
+tests/unit/orchestration/modules/code-mode/_file-script-fixtures.ts
+  h_4b47e9e4a8b456 6,15,22-23,26-27,33,38,59-60,62,64,73
+src/orchestration/agent-runtime/tools/dispatch/nested-tool-dispatch.ts
+  h_4b47e9e4a8b456 20,120-126,128-129,142-146,323-326
+tests/unit/orchestration/modules/code-mode/code-fetch.test.ts
+  h_4b47e9e4a8b456 1-221,224-565
+  h_4b47e9e4a8b456 222-223
+src/infra/substrate/output/projector/structured-event-tool-results.ts
+  h_4b47e9e4a8b456 239-240
+tests/unit/orchestration/modules/code-mode/code.test.ts
+  h_4b47e9e4a8b456 371
+tests/unit/infra/substrate/output/tools/tool-contracts-registry.test.ts
+  h_4b47e9e4a8b456 26
+src/infra/substrate/output/tools/displays/fetch.ts
+  h_4b47e9e4a8b456 1-14,16-18
+  h_4b47e9e4a8b456 15
+THIRD-PARTY-NOTICES.md
+  h_4b47e9e4a8b456 48
+src/orchestration/agent-runtime/tools/dispatch/tool-dispatch.ts
+  h_4b47e9e4a8b456 123
+src/orchestration/modules/code-mode/script/globals/fetch.ts
+  h_4b47e9e4a8b456 1-142
+src/orchestration/module-contract/module-seams.ts
+  h_4b47e9e4a8b456 744-745
+src/orchestration/modules/code-mode/script/variables.ts
+  h_4b47e9e4a8b456 24,30,64-88,102-103,120-127,195,201-204,206-208,211,213-215,221,223-229,241-246,258,290-293,297-299,307-309,315-318,322-326,328-333,337,349,368
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "01747e3dbbf827cf8d0aaa7abdf451ab629fe93a",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
