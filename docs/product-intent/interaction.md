@@ -440,6 +440,10 @@ When a supported model provides a user-facing progress update, every client show
 
 Flywheel keeps typing, rendering, navigation, session and tab controls, Stop and Cancel, and connection liveness responsive while agents, tools, searches, indexing, builds, and tests run.
 
+## PI-INTERACTION-239: An interrupt comes before all other work
+
+An interrupt comes before all other work. It cuts the work at once, and every client shows it at the cut, before it is saved, however busy the project or the machine is.
+
 ## PI-INTERACTION-036: A recovered connection is invisible and a lost one is explained
 
 A dropped connection to the runtime that recovers is invisible: nothing is announced, and the transcript and composer stay in place while output that arrived meanwhile appears. When recovery fails, one notice says in plain words what is wrong and what to do about it, and the notice disappears on its own once the runtime answers again.
@@ -533,6 +537,10 @@ Sending a new message to an interrupted chat starts a fresh turn instead of resu
 ## PI-INTERACTION-044: A workflow can be interrupted and resumed without a message
 
 Interrupt stops the agents it names at once: from an agent view, that agent alone, and from the card's header, every running agent. The person and the workflow's parent agent can each interrupt and resume a workflow, but the parent never resumes a workflow that a person interrupted. Resume continues each interrupted agent without a new message and without starting its phase again, also after an unexpected exit or a planned replacement. When a workflow's saved progress is damaged and its request is still readable, its card offers Restart, which runs the workflow again from that request.
+
+## PI-INTERACTION-240: An interrupted workflow starts no further agent
+
+After an Interrupt from the card's header, no further agent of the workflow starts until a Resume of the workflow or a person's message to it. This also holds after a restart. An Interrupt of one agent stops only that agent.
 
 ## PI-INTERACTION-114: An interrupted workflow waits for a module it needs
 
