@@ -180,6 +180,13 @@ describe("session statistics", () => {
     expect((await f.stats("sibling")).descendants.tokens.input).toBe(23)
   })
 
+  test("counts the calls that a fork made, not the ones that it copied", async () => {
+    const f = fixture()
+    f.tool("fork", 1, "error")
+    f.append("fork", "session.forked", 1, "flywheel", {})
+    f.tool("fork", 2, "ok")
+    expect((await f.stats("fork")).tools).toMatchObject([{ name: "search", calls: 1, errors: 0 }])
+  })
   test("skips an unreadable link or creation and reports each once per process by id and kind", async () => {
     const warn = spyOn(Log.create({ service: "session-lineage" }), "warn").mockImplementation(() => {})
     try {

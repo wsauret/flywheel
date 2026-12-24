@@ -2,7 +2,7 @@ import { isDeepStrictEqual } from "node:util"
 
 import type { AsyncEventAppender, AsyncEventStateReadSurface, AsyncEventWriter } from "../../../../infra/substrate/store/event-store-types.js"
 import { copyMutationEvidence } from "../../../../infra/substrate/file-mutations/mutation-evidence.js"
-import { copySessionContentTree, type StageSessionContentNodes } from "../../../../infra/substrate/session-content.js"
+import { copySessionContentTree, type ReadSessionContentNode, type StageSessionContentNodes } from "../../../../infra/substrate/session-content.js"
 import type { ConversationEntry } from "../conversation-entry-types.js"
 import { runInTaskSlices } from "../../../../infra/process/task-scheduling.js"
 import { validateRawForkBranchWork, withoutOpenToolExchangeWork } from "./conversation-tree-context.js"
@@ -86,12 +86,17 @@ export async function forkConversationTree(options: ForkConversationTreeOptions)
   }
 }
 
+/** Reads the content nodes of the session that a fork copies. Each read rejects when the store serves no nodes. */
+export function sessionContentNodeReader(store: AsyncEventStateReadSurface, sourceSessionId: string): ReadSessionContentNode {
+  return async (sha256) => {
+    if (!store.readSessionContentNode) throw new Error("This store cannot read the content that the fork copies")
+    return store.readSessionContentNode(sourceSessionId, sha256)
+  }
+}
+
 /** The destination session must prove the references in its own content tree. */
 async function copyReferencedContent(entries: readonly ConversationEntry[], options: ForkConversationTreeOptions, writer: Pick<AsyncEventWriter, "stageSessionContentNodes">): Promise<void> {
-  const read = (sha256: string) => {
-    if (!options.store.readSessionContentNode) throw new Error("This store cannot read the content that the fork copies")
-    return options.store.readSessionContentNode(options.sourceSessionId, sha256)
-  }
+  const read = sessionContentNodeReader(options.store, options.sourceSessionId)
   const stage: StageSessionContentNodes = (nodes) => writer.stageSessionContentNodes(options.destinationSessionId, nodes)
   const staged = new Set<string>()
   for (const entry of entries) {

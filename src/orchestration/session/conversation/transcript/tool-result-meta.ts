@@ -16,19 +16,14 @@ import { memoizeSuccess } from "../../../../infra/async/success-memo.js"
 import { createOrderedLane } from "../../../../infra/async/ordered-lane.js"
 import { createMicrotaskBatch } from "../../../../infra/async/microtask-batch.js"
 import { resultImageCalls } from "../../../../infra/substrate/output/tools/row-images.js"
-import { parseStoredSessionRuntimeFact, type SessionRuntimeFact, type ToolContentReferenceFact } from "../../runtime-facts/session-runtime-event-types.js"
-import { loadToolExecutionTimelineFromEvents, TOOL_EXECUTION_FACT_TYPES } from "../../runtime-facts/tool-execution-projection.js"
+import { parseStoredSessionRuntimeFact } from "../../runtime-facts/session-runtime-event-types.js"
+import { loadToolExecutionTimelineFromEvents, TOOL_EVIDENCE_FACT_TYPES, type ToolEvidenceFact } from "../../runtime-facts/tool-execution-projection.js"
 import type { ToolExecutionEntry } from "../../runtime-facts/tool-execution-types.js"
 import { projectHistoricalContainerChild, projectHistoricalExecuteChild } from "./tool-child-presentation.js"
 import { measuredBodies, measuredSite, recordCommandMeta, salvageToolResultDisplayFact, type ResultBodyDigests, type RowResultMeta, type ToolResultDisplayMeta } from "./tool-result-display-meta.js"
 import { insertTool, toolIdAt, toolSourceTable, visiblePrefix, type Branches, type ToolSpan } from "./tool-source-index.js"
 
 const TOOL_RESULT_DISPLAY_META_FACT_TYPES = ["tool.result.recorded", "tool.execution_output.recorded", "tool.background_command.recorded"] as const
-
-/** The facts a tool's display source holds: its execution facts, and the
- *  background index record of a command it left running, which states when
- *  that command ended. */
-const TOOL_DISPLAY_SOURCE_FACT_TYPES = [...TOOL_EXECUTION_FACT_TYPES, "tool.background_command.recorded"] as const
 
 export interface ToolResultDisplayMetaCatchUp {
   /** Latest tool-execution fact position read from this session, or zero. */
@@ -149,7 +144,7 @@ export interface ToolResultDisplayMetaSetReader {
  * read or retained index covers a session that no reader asked about. */
 export function createToolResultDisplayMetaSetReader(reader: AsyncEventStateReadSurface): ToolResultDisplayMetaSetReader {
   const owner = toolSourceOwner(reader)
-  const open = (id: string) => openProjectionPages(reader, `tool-display-sources:${id}`, TOOL_SOURCE_PAGES_VERSION, { aggregateId: `session:${id}`, types: TOOL_DISPLAY_SOURCE_FACT_TYPES })
+  const open = (id: string) => openProjectionPages(reader, `tool-display-sources:${id}`, TOOL_SOURCE_PAGES_VERSION, { aggregateId: `session:${id}`, types: TOOL_EVIDENCE_FACT_TYPES })
   return { replay: (sessionIds) => owner.lane.run(async () => {
     const ids = [...new Set(sessionIds)]
     if (ids.length === 0) return new Map()
@@ -195,7 +190,7 @@ export function createToolResultDisplayMetaSetReader(reader: AsyncEventStateRead
     // One read for each group of sessions whose pages end at one position.
     async function restore([afterPosition, batch]: [number, string[]], failed: string[]) {
       const slice = afterPosition === through ? { facts: [], toolContent: NO_CONTENT } : await reader.readSlice({
-        aggregateIds: batch.map((id) => `session:${id}`), types: TOOL_DISPLAY_SOURCE_FACT_TYPES, afterPosition, beforePosition: through + 1,
+        aggregateIds: batch.map((id) => `session:${id}`), types: TOOL_EVIDENCE_FACT_TYPES, afterPosition, beforePosition: through + 1,
       }, true)
       seedBatch(batch, slice, failed)
     }
@@ -225,7 +220,7 @@ export function createToolResultDisplayMetaSetReader(reader: AsyncEventStateRead
       await Promise.all([...groups].map((group) => restore(group, failed)))
       if (unseeded.length > 0) {
         seedBatch(unseeded, await reader.readSlice({
-          aggregateIds: unseeded.map((id) => `session:${id}`), types: TOOL_DISPLAY_SOURCE_FACT_TYPES, beforePosition: through + 1,
+          aggregateIds: unseeded.map((id) => `session:${id}`), types: TOOL_EVIDENCE_FACT_TYPES, beforePosition: through + 1,
         }, true), failed)
       }
       for (const id of failed) pages.delete(id)
@@ -244,7 +239,7 @@ function toolSourceOwner(reader: AsyncEventStateReadSurface) {
     const indexes = new Map<string, ToolSourceIndex>()
     return Object.assign(createEventProjection<{ changed: Map<string, StoredFact[]>; errors: Map<string, CorruptEventRowError> }>(reader, {
       aggregatePrefix: "session:",
-      factTypes: TOOL_DISPLAY_SOURCE_FACT_TYPES,
+      factTypes: TOOL_EVIDENCE_FACT_TYPES,
       initialState: () => ({ changed: new Map(), errors: new Map() }),
       seed: async () => ({ state: { changed: new Map(), errors: new Map() }, position: await reader.capturePosition() }),
       reduce: (state, event) => {
@@ -595,11 +590,9 @@ function createSourceFactReader(reader: AsyncEventStateReadSurface, sessionId: s
   })
 }
 
-type ToolDisplayFact = Extract<SessionRuntimeFact | ToolContentReferenceFact, { type: (typeof TOOL_DISPLAY_SOURCE_FACT_TYPES)[number] }>
-
-function salvageStoredDisplayFact(event: StoredFact): ToolDisplayFact | undefined {
+function salvageStoredDisplayFact(event: StoredFact): ToolEvidenceFact | undefined {
   try {
-    return parseProjectionFact(event, (value) => parseStoredSessionRuntimeFact<ToolDisplayFact>(value))
+    return parseProjectionFact(event, (value) => parseStoredSessionRuntimeFact<ToolEvidenceFact>(value))
   } catch {
     return undefined
   }

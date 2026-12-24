@@ -95,9 +95,22 @@ function projectSkillLoadStats(store: AsyncEventStateReadSurface): Promise<Skill
   return cache.folds.run(async () => {
     const projection = await latestSkillLoadProjection(store, cache.projection);
     const upper = await store.capturePosition();
-    for await (const event of capturedFacts(store, { types: ["tool.input.completed"] }, { upperPosition: upper, afterPosition: projection.throughPosition })) {
+    const loadedBySession = new Map<string, string[]>();
+    for await (const event of capturedFacts(store, { types: ["tool.input.completed", "session.forked"] }, { upperPosition: upper, afterPosition: projection.throughPosition })) {
+      if (event.type === "session.forked") {
+        // The calls that a fork holds before this fact are copies of its source's calls. A pass that ends in the
+        // moment between the two keeps counting them, which costs a few loads in a count and moves no last load.
+        for (const skillId of loadedBySession.get(event.sessionId) ?? []) {
+          const entry = projection.stats.get(skillId);
+          if (entry) projection.stats.set(skillId, { ...entry, loads: entry.loads - 1 });
+        }
+        continue;
+      }
       const skillId = skillLoadId(event);
       if (!skillId) continue;
+      const loaded = loadedBySession.get(event.sessionId);
+      if (loaded) loaded.push(skillId);
+      else loadedBySession.set(event.sessionId, [skillId]);
       const entry = projection.stats.get(skillId);
       projection.stats.set(skillId, {
         loads: (entry?.loads ?? 0) + 1,
@@ -185,10 +198,16 @@ const LOAD_PAIR_WINDOW_MS = 60_000;
 /** One skill's loads with session and request identities, newest first. A load of an erased chat and a learning review's
  *  own load have no tool input, so their `skill.loaded` row stands for them, without a request identity. */
 export async function collectSkillLoadRecords(store: AsyncEventStateReadSurface, skillId: string): Promise<SkillLoadRecord[]> {
-  const records: SkillLoadRecord[] = [];
+  let records: SkillLoadRecord[] = [];
   const loaded: StoredFact[] = [];
   const unpairedInputs = new Map<string, number[]>();
-  for await (const event of capturedFacts(store, { types: ["tool.input.completed", "skill.loaded"] })) {
+  for await (const event of capturedFacts(store, { types: ["tool.input.completed", "skill.loaded", "session.forked"] })) {
+    if (event.type === "session.forked") {
+      // The calls that a fork holds before this fact are copies of its source's calls.
+      records = records.filter(({ sessionId }) => sessionId !== event.sessionId);
+      unpairedInputs.delete(event.sessionId);
+      continue;
+    }
     if (event.type === "skill.loaded") {
       if (parseProjectionFact(event, parseSessionFact<SkillLoadedFact>).payload.name === skillId) loaded.push(event);
       continue;

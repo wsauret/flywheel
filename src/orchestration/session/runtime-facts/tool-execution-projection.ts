@@ -24,6 +24,15 @@ export const TOOL_EXECUTION_FACT_TYPES = [
   "tool.validation.failed",
 ] as const
 
+/** The evidence of a call: its execution facts, and the background index
+ *  record of a command it left running, which states when that command ended.
+ *  The transcript reads a call from these facts only, and a fork copies them
+ *  (`copyForkEvidence`), so evidence of a new kind that a row can show joins
+ *  this list, and the fork then does not compile until it decides about it. */
+export const TOOL_EVIDENCE_FACT_TYPES = [...TOOL_EXECUTION_FACT_TYPES, "tool.background_command.recorded"] as const
+
+export type ToolEvidenceFact = Extract<SessionRuntimeFact | ToolContentReferenceFact, { type: (typeof TOOL_EVIDENCE_FACT_TYPES)[number] }>
+
 interface ToolExecutionProjectionState extends ToolExecutionState {
   providerAliasByIdentity: Map<string, string>
   activeSubagentToolUseIds: Set<string>

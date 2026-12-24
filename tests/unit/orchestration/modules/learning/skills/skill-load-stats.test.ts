@@ -110,6 +110,19 @@ describe("incremental skill load stats", () => {
     expect(readAfter).toBe(100);
   });
 
+  it("does not count the calls that a fork copied", async () => {
+    const load = { action: "load", skill_id: "planning" };
+    const fork = { aggregateId: "session:fork", sessionId: "fork" };
+    const store = reader([
+      toolInput(load, { timestamp: 100 }),
+      toolInput(load, { ...fork, position: 2, timestamp: 100 }),
+      stored("session.forked", {}, { ...fork, position: 3, timestamp: 200 }),
+      toolInput(load, { ...fork, position: 4, timestamp: 300 }),
+    ]);
+
+    expect((await collectSkillLoadStats(store)).get("planning")).toEqual({ loads: 2, lastLoadedAt: 300 });
+    expect((await collectSkillLoadRecords(store, "planning")).map(({ sessionId, timestamp }) => [sessionId, timestamp])).toEqual([["fork", 300], ["s-1", 100]]);
+  });
   it("retains a serialized high-water mark and stable results between overlapping reads", async () => {
     const events = [toolInput({ action: "load", skill_id: "planning" }, { position: 10, timestamp: 10 })];
     const readPositions: number[] = [];

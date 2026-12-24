@@ -81,7 +81,7 @@ function reduceLeaf(initial: Leaf, event: StoredFact): Leaf {
 const BUDGET_TYPES: ReadonlySet<string> = new Set(BUDGET_FACT_TYPES)
 const GENERATION_TYPES: ReadonlySet<string> = new Set(GENERATION_EVIDENCE_FACT_TYPES)
 const TOOL_TYPES: ReadonlySet<string> = new Set(TOOL_EXECUTION_FACT_TYPES)
-const MEMBER_FACT_TYPES = [...new Set([...BUDGET_FACT_TYPES, ...GENERATION_EVIDENCE_FACT_TYPES, ...TOOL_EXECUTION_FACT_TYPES])]
+const MEMBER_FACT_TYPES = [...new Set([...BUDGET_FACT_TYPES, ...GENERATION_EVIDENCE_FACT_TYPES, ...TOOL_EXECUTION_FACT_TYPES, "session.forked"])]
 
 /** One session of a subtree: its folded facts, and the statistics they give,
  *  which are derived again only after a fact of that session folds. */
@@ -107,6 +107,8 @@ function foldMember(member: Member, fact: StoredFact): void {
   const usage = BUDGET_TYPES.has(fact.type) ? reduceLeaf(member.usage, fact) : member.usage
   if (GENERATION_TYPES.has(fact.type)) reduceGenerationEvidence(member.generation, fact)
   if (TOOL_TYPES.has(fact.type)) recordToolCallOutcome(member.tools, fact)
+  // The calls before this fact are the source's, which the fork only shows.
+  if (fact.type === "session.forked") member.tools.clear()
   member.usage = usage
   member.view = undefined
 }
