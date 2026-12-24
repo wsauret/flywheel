@@ -1,0 +1,14 @@
+tests/unit/tui/shell/keyboard-handler.test.ts
+  h_4b47e9e4a8b456 210-211,213,215
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "6c15dd387ea80baaebe679f2882ddde9404f627e",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
