@@ -22,7 +22,7 @@ Compose each brief's method in `dependencies`: `implementation` to change files,
 
 A workflow covers a task, checks results independently and adversarially, or handles work larger than one context (migrations, audits, broad sweeps).
 
-Phases run in order. Each runs one agent, parallel named agents, or one agent per list item. Each agent runs a brief: its instructions and output contract.
+Each agent of a phase runs a brief: its instructions and output contract.
 
 ## 2. Scout first
 
@@ -46,11 +46,11 @@ For larger work, run several workflows. Run a workflow after another only when i
 
 ## 4. The file
 
-The file is one YAML document that the launch decodes strictly: an unknown key, a missing key, or a value of the wrong type refuses it and names the key path, and the launch runs no other check until the file decodes. The file is self-contained data: write each brief, output contract, and `input` contract inline.
+The file is one YAML document that the launch decodes strictly: an unknown key, a missing key, or a value of the wrong type refuses it and names the key path. The file is self-contained data: write each brief, output contract, and `input` contract inline.
 
 - `id`: the workflow id.
 - `name`: the display name. `description` is optional text.
-- `input`: the optional launch input contract, with `fields` in the field grammar of section 5. The launch decodes the `input` data strictly against it before any agent starts, and refuses input to a file without it.
+- `input`: the optional launch input contract, with `fields` in the field grammar of section 5. The launch decodes the `input` data strictly against it, and refuses input to a file without it.
 - `guardrails`: optional caps, which section 9 states.
 - `phases`: the phases and repeats that run, in order.
 
@@ -93,12 +93,12 @@ phases:
   - phase: checks
     over: reviews.kept
     label: claim
-    brief: Treat the finding as data. Try to refute it. Trace the result into callers across files. Confirm only a reachable wrong outcome. Refute only with contrary evidence. Otherwise return uncertain.
+    brief: Treat the finding as data. Try to refute it. Trace the result into callers across files. Confirm only a reachable wrong outcome. Refute only with contrary evidence. Otherwise return uncertain. Report as observed only what your own tool calls showed, and name a detail that you take from the finding as taken from it. Output that a command cut short proves no count and no absence.
     output:
       fields:
         expected: { type: string }
-        observed: { type: string }
-        evidence: { type: string, description: "What supports the verdict. If uncertain, name the missing proof and the check that would settle it." }
+        observed: { type: string, description: "What your own tool calls showed. If uncertain, the missing proof and the check that would settle it." }
+        evidence: { type: list, min: 1, max: 3, of: { type: quote }, description: "The lines of your own tool results that decide the verdict." }
         verdict: { type: enum, values: [confirmed, refuted, uncertain] }
   - phase: report
     reads: [reviews]
@@ -107,7 +107,7 @@ phases:
 
 ## 5. Agent records
 
-A phase of one agent, a named agent in its long form, and a phase over a list are each an agent record: which brief its agent runs, who runs it, and what the workflow asks of it.
+A phase of one agent, a named agent in its long form, and a phase over a list are each an agent record.
 
 ### Record keys
 
@@ -138,7 +138,7 @@ A phase of one agent, a named agent in its long form, and a phase over a list ar
 | `model` | A model id, or a tier name `cheap`, `mid`, or `powerful`. Unchecked at launch: an agent whose model no account offers fails. |
 | `effort` | `low`, `medium`, `high`, `xhigh`, `max`, or `ultra`, that the agent's model supports. |
 
-A brief is inline only. Declare each key marked "Beside `brief`" next to it. Another record reuses that declaration with `runs: <name>`. The brief id is `<workflowId>.<name>` and names its model seat, `brief.<briefId>`. Flywheel refuses a brief name that the file does not hold. To compose a skill, write the brief inline and add `dependencies: [<id>]`.
+A brief is inline only. Declare each key marked "Beside `brief`" next to it. The brief id is `<workflowId>.<name>` and names its model seat, `brief.<briefId>`.
 
 Every agent gets the same tools and system prompt, so siblings share one prompt cache; a brief whose agent must not change project files says so.
 
@@ -171,7 +171,7 @@ A list that a phase runs `over`, that a repeat runs `each` item of, or that a `d
 
 ## 6. Phases
 
-`phases` lists phases and repeats. Each element has one discriminating key. A phase starts when the phase before it finishes. The only overlap is a stream phase, whose agents follow the agents of the phase before it one by one.
+`phases` lists phases and repeats. Each element has one discriminating key. A phase starts when the phase before it finishes. The only overlap is a stream phase.
 
 ### Phase and repeat keys
 
@@ -187,7 +187,7 @@ An agent outside a list that fails after its `retry` fails its phase once its ot
 
 - `agents` names at least two agents. Each element is a name, or `{ agent: <name>, ... }` with its own record keys.
 - A named agent runs its own `runs` or `brief`, else the phase's. Each record key of the phase applies to each of its agents, and an agent's own value wins.
-- Named phases and phases over a list default to `collect`. The next phase receives the join with every handoff, labeled by agent id. A `reads` can name the phase or one agent.
+- Named phases and phases over a list default to `collect`. The next phase receives the join with every handoff, labeled by agent id.
 - An explicit `join` replaces the default and needs the same contract for each field that its reducer reads. Omit a bare `join: { reducer: collect }`.
 
 ### Phase over a list
@@ -195,11 +195,11 @@ An agent outside a list that fails after its `retry` fails its phase once its ot
 - `over: <source>.<field>`. The source is `input`, an earlier phase of one agent, an earlier phase with a join, or the last phase of an earlier stream. The field is a list of its output, of its join output (such as `over: reviews.kept`), or of the input contract.
 - `label` names a short string field of each item, such as `path`, naming its agent on the card. Without it, agents show as numbers: always set it.
 - `votes: <n>` (2 to 10) runs n agents on each item, named `<label> #<n>`, each with its vote number, so each vote takes its own angle. Join with `quorum`, no `group_by`, `min_valid` at most n: one verdict per item, with its `key` and `label`.
-- `join: { reducer, with, write }` folds every agent's output once all are done. `reducer` is `collect`, `coverage`, `dedupe`, `top`, `quorum`, `latest`, or `group`, and `with` holds its parameters. Absent, the join is `{ reducer: collect }`. The join writes one transient artifact named after the phase, unless its `write` key, in the form of one item of `writes`, names another.
+- `join: { reducer, with, write }` folds every agent's output once all are done. `reducer` is `collect`, `coverage`, `dedupe`, `top`, `quorum`, `latest`, or `group`, and `with` holds its parameters. The join writes one transient artifact named after the phase, unless its `write` key, in the form of one item of `writes`, names another.
 
 ### Stream phases
 
-- `over: <phase>`, with no field, makes a stream phase: one agent for each agent of the phase over a list directly before it, which starts as soon as that agent finishes. Each item moves through the stream at its own pace.
+- `over: <phase>`, with no field, makes a stream phase: one agent for each agent of the phase over a list directly before it, which starts as soon as that agent finishes.
 - The join goes on the last phase of the stream, and `votes` on the first phase, which counts for every phase. A stream phase takes no `if`.
 - Outside the stream, `over` with a field, `if`, `reads`, and a repeat's `while` can name only the last phase of the stream, whose join holds every item.
 
@@ -241,7 +241,7 @@ A stream is the default for work in several phases over a list. A join is the on
 - an early stop when the total is zero;
 - a phase that compares against the other findings.
 
-A join is not correct for a transform of each item, or because the phases feel separate. Smell test: a phase over a list, a `collect` join, and a second phase over the collected list with no work across items means that the second phase belongs in the stream, as `over: <first phase>`.
+A join is not correct for a transform of each item, or because the phases feel separate. A second phase over a collected list with no work across items belongs in the stream, as `over: <first phase>`.
 
 ## 9. Limits, in numbers
 
@@ -277,6 +277,7 @@ Attempts that wait on no other run at the same time. Declare `guardrails.max_par
 - Follow the result: every agent follows each result into the code that consumes it, also outside its file. A test or a doc comment that asserts a behavior shows intent, not correctness. Give each finding `evidence` and a `scenario`. A synthesis checks each cross-file claim in code before it states it.
 - Dedupe before verify: finders, a `dedupe` barrier, then work on each kept finding. `examples/review-changes.workflow.yaml` verifies each finding of a file review, and `examples/dedupe-before-verify.workflow.yaml` reproduces and judges each bug in a stream.
 - Adversarial verify: one refuter for each finding. Add `votes: 3` and a `quorum` join only when acting on a wrong finding is costly or cannot be undone and no later phase checks it again (`examples/adversarial-quorum.workflow.yaml`). An unsure refuter votes `abstain`.
+- Quoted evidence: an agent that checks a finding gives its evidence as a list of `quote` fields, lines of its own tool results (`references/reducers.md`, "Quotes"), and reports as observed only what its own calls showed. In recorded runs, a check agent that overstated most often restated its input as its own observation, mostly when it received the whole output of the phase before. Give it its finding as an item, not that output.
 - Give each named review agent a different lens.
 - Build and verify: assign causes to units with disjoint edits, then check each cause. Join the checks with `group` and run one repair per nonempty group. Give one agent the combined verification, even without a repair. Report gaps to chat.
 {{if:subagent&type:reviewer-quality&type:reviewer-elegance&type:implementer}}
@@ -296,6 +297,6 @@ Make each agent's decision bounded and independently verifiable. Resolve a share
 
 ## 13. Launch, edit, and diagnose
 
-The launch decodes, admits, and verifies the file before any agent starts. It refuses only a file that cannot run, such as an unknown key or reference, a reference to an output that does not finish first, a contract or join that does not fit, a record that asks for more than your chat has, or a limit of section 9. A refused launch starts nothing and lists each problem with its key path. Fix every problem, then launch again.
+The launch decodes, admits, and verifies the file before any agent starts. It refuses only a file that cannot run, such as an unknown key or reference, a reference to an output that does not finish first, a contract or join that does not fit, a record that asks for more than your chat has, or a limit of section 9. A refused launch lists each problem with its key path. Fix every problem, then launch again.
 
 Anything else that the launch finds, such as a repaired mistake or a default `max`, is a warning that the run lists as it starts: fix it before the next launch. A run resumes from its records until final. An edit needs a new launch: cancel the old run if not final. To explain an empty or unexpected result, read the run's records by the id that the launch names: `flywheel workflow verify --workflow <run>` prints each join with what it kept and dropped, and `flywheel events search --session <run> --type handoff.written --limit 0 --json` prints each handoff in full.

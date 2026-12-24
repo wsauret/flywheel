@@ -302,7 +302,8 @@ phases:
         if (check === undefined) throw new Error(`No check for ${item}`)
         if (check.verdict === "failed") return { kind: "fatal", attemptId, conversationId, reason: "Check agent failed." }
         if (check.verdict === "invalid") {
-          return { ...success, handoff: { ...handoff, verdict: "confirmed", evidence: 1 }, issues: [{ path: "evidence", message: "Expected a string." }] }
+          const reason = "occurs in no completed tool result of the submitting agent's own conversation"
+          return { ...success, handoff: { ...handoff, verdict: "confirmed", evidence: [{ quote: "a line that no tool printed", verified: false, reason }] }, issues: [{ path: "evidence.0", message: `quote ${reason}` }] }
         }
         const verdict = buildReview === "no-match" && check.verdict === "confirmed" ? "refuted" : check.verdict
         return { ...success, handoff: { ...handoff, verdict } }
