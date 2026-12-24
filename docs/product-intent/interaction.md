@@ -208,7 +208,7 @@ Terminal header statistics, including context usage, stay neutral colored regard
 
 ## PI-INTERACTION-232: The person chooses what the header shows
 
-The person chooses which readings the header shows and in what order. One choice applies to all projects and clients and takes effect at once. With a mouse, dragging a reading in the header moves it, also while the header editor is open. The open editor previews every chosen reading in the header, with a dimmed placeholder for one with nothing to say, and a press on a reading neither runs its action nor closes the editor. By default, the header shows context, money spent, subscription value, time, and token speed. An empty choice shows no readings.
+The person chooses which readings the header shows and in what order. One choice applies to all projects and clients and takes effect at once. With a mouse, dragging a reading in the header moves it, also while the header editor is open. The open editor previews every chosen reading in the header, with a dimmed placeholder for one with nothing to say, and a press on a reading neither runs its action nor closes the editor. By default, the header shows the project, context, money spent, subscription value, time, and token speed. An empty choice shows no readings.
 
 ## PI-INTERACTION-233: Header readings give way from the end
 
@@ -286,7 +286,7 @@ A blank chat opens on a card that states the model, the project, the branch of t
 
 ## PI-INTERACTION-113: A chat's card shows the backend's version and optional build
 
-The card shows the currently connected backend's version, including at the top of an existing session after an in-place backend update. A per-project Show build setting, off by default, adds the backend's eight-character build identifier beside the version, as in "(v0.0.10 build 3029f1ab)". The identifier names the running build or source snapshot, and the display says "build unavailable" when the backend cannot identify its build. Version, build, and visibility update in existing cards without reopening the session.
+The card shows the currently connected backend's version, including at the top of an existing session after an in-place backend update. A Show build setting, off by default, adds the backend's eight-character build identifier beside the version, as in "(v0.0.10 build 3029f1ab)". The identifier names the running build or source snapshot, and the display says "build unavailable" when the backend cannot identify its build. Version, build, and visibility update in existing cards without reopening the session.
 
 ## PI-INTERACTION-017: The web command menu opens on settings in expected-use order and shows commands to typing
 
@@ -394,7 +394,7 @@ On every client, Find can match every occurrence of text or a regular expression
 
 ## PI-INTERACTION-178: The session list search finds a chat by what was said in it
 
-On every client, the session list search finds a chat whose title, short title, or id has a word that starts with each typed word. Those matches show first, as the person types. Below them, chats with a person or agent message that holds every typed word show best first, each with the matching words, when the chat was last active, and where it stands. Opening such a row lands its transcript on the best match and briefly marks it.
+On every client, the session list search finds a chat whose title, short title, or id has a word that starts with each typed word, as the person types. Below those, chats with a person or agent message that holds every typed word show best first, each with the matching words, when the chat was last active, and where it stands. Opening such a row lands its transcript on the best match and briefly marks it. In a list of several projects, messages match in projects with an open tab, and one row searches the others.
 
 ## PI-INTERACTION-180: Typing in the Sessions modal always searches
 
@@ -724,7 +724,7 @@ The web session list shows Needs you, then Working, then Recent. Needs you holds
 
 ## PI-INTERACTION-184: The terminal session picker leads with chats that need an answer
 
-The terminal session picker shows Needs you, then Working, then Recent. Needs you holds every chat of the project with a question that waits for the person's answer, then every chat that stopped and that the person has not read, closed chats included. Working holds the chats whose agent still works. Each row carries the mark that a tab in that state carries. While a chat other than the one in front needs the person, the terminal shows how many do.
+The terminal session picker shows Needs you, then one group for each project. Needs you holds every chat of every project with a question that waits for the person's answer, then every chat that stopped unread, closed chats included. Its rows name their project. A project's group shows Working, then its newest chats with a row for the rest, and offers a new chat there. Each row carries the mark that a tab in that state carries. While a chat other than the one in front needs the person, the terminal shows how many do.
 
 ## PI-INTERACTION-196: The terminal tells its terminal program what needs the person
 
@@ -744,7 +744,7 @@ A chat with agent messages that the person has not read shows an unread mark on 
 
 ## PI-INTERACTION-189: Session lists order chats by their latest turn
 
-In Working and Recent, every client lists chats by the time their latest turn started or stopped, newest first. Opening, closing, or reading a chat does not move it, and neither does a restart of the service. A chat with no recorded turn takes the time of its newest message.
+In Working and Recent, every client lists chats by the time their latest turn started or stopped, newest first. Opening, closing, or reading a chat does not move it, and neither does a restart of the service. A chat with no recorded turn takes the time of its newest message. The terminal lists the project of the chat in front first, then the other projects by their latest turn.
 
 ## PI-INTERACTION-084: The web header names the open session and where it works
 
@@ -812,7 +812,7 @@ Each settings control shows the saved value, and while a change is being saved t
 
 ## PI-INTERACTION-199: Settings show what each setting applies to
 
-Settings marks changes to this chat, new chats, both, this project or one named auth profile. Unmarked settings apply to all projects. A change affects only its stated scope.
+Settings marks changes to this chat, new chats, both, one named project or one named auth profile. The project is that of the chat in front. Unmarked settings apply to all projects. A change affects only its stated scope.
 
 ## PI-INTERACTION-204: Settings groups controls by task
 
@@ -836,7 +836,15 @@ A launch with the project root option, else a nonempty matching environment sett
 
 ## PI-INTERACTION-069: The account home opens as a project only when named
 
-A launch that opens a project, such as a terminal launch, a headless launch, or the web command, never finds or falls back to the account home as its project. Such a launch refuses when the account home is the only candidate. The refusal says that the account home holds the account's settings and that running Flywheel elsewhere starts a project there. A paired terminal can open a project on a paired machine instead. Commands that work on the account, such as the serve and kill commands, still run from the account home.
+A launch never finds or falls back to the account home as its project. From there, a terminal opens the project used last on this machine, else offers a project on a paired machine. A headless launch, the web command, and a terminal with neither refuse when the account home is the only candidate. The refusal says that the account home holds the account's settings and that running Flywheel elsewhere starts a project there. Commands that work on the account, such as the serve and kill commands, still run from the account home.
+
+## PI-INTERACTION-242: One terminal holds the chats of every project
+
+One terminal lists the chats of every project that this machine has opened, and its tabs can hold chats of several projects. Its start folder sets only the project of the first chat. Everything on the screen follows the chat in front: project, branch, shell directory, file mentions, settings, models and profile. A notice from another project names it, and its login or cost questions wait until one of its chats is in front. A terminal on another machine shows one project.
+
+## PI-INTERACTION-243: A project that is asleep keeps its chats in the list
+
+The terminal lists the chats of a project that is asleep as they are now, also after another Flywheel process changed them. Showing them starts nothing. Opening a chat there, or another action on its row, starts the project. When a project cannot open, its group says why, such as another Flywheel that has it open, and its chats stay listed. A project that is asleep can be removed from the list until this machine opens it again.
 
 ## PI-INTERACTION-070: Status names the working directory apart from the project
 

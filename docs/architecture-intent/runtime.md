@@ -119,9 +119,15 @@ Not: A migration mark that refuses the rollback after a conversion.
 
 ## ARCH-RUNTIME-016: Passive reads never start an executor; transcripts come only from the executor
 
-Passive catalog, detail, workflow-view, change-summary, and module reads for sessions with no published execution activity are served by the account's history Worker and never acquire an executor generation. Only the executor builds a transcript, and an open tab's transcript is its runner's, so a transcript read starts or waits for an executor and the transcript is built once. Any executor-published activity keeps all of that session's reads on the executor.
+Passive catalog, detail, workflow-view, change-summary, and module reads for sessions with no published execution activity are served by the account's history Worker and never acquire an executor generation. The same Worker reads the listed chats of a closed project from its store, which opens no project. Only the executor builds a transcript, and an open tab's transcript is its runner's, so a transcript read starts or waits for an executor and the transcript is built once. Any executor-published activity keeps all of that session's reads on the executor.
 
 Because: Browsing history must not wake execution, and live tail and settlement state stay intact only where they are produced.
+
+## ARCH-RUNTIME-092: A read of a closed project's store claims nothing
+
+A read of a closed project's store is read-only and short, holds no state lease, and tries again when an open or a close is in progress. While a client reads the account feed, the service checks each closed store at a fixed interval for changes by another process, and folds only those changes.
+Because: A reader that holds the lease makes an open beside it skip its maintenance.
+Not: A file watch, which misses the commits of a process that keeps its store open.
 
 ## ARCH-RUNTIME-017: Executor readiness never resolves a serving profile
 
@@ -143,7 +149,7 @@ Process exit, observed through owned-process supervision, is the only death sign
 
 ## ARCH-RUNTIME-021: Tool commands run at lower priority inside a normal service class
 
-Tool commands and their supervisors run at a lower OS scheduling priority established before their payload starts. The account process, the state Worker, and the executor are not lowered, and the event loops that carry an interrupt are scheduled ahead of tool commands. On Windows, the account process and the executor run one priority class above normal, which no command that they start inherits. Every service registration runs the service tree at the normal interactive class, with no manager stop for elapsed time or battery state and no stop timeout shorter than the service's own drain.
+Tool commands and their supervisors run at a lower OS scheduling priority established before their payload starts. The account process, the state Worker, and the executor are not lowered, and event loops that carry an interrupt or settle a turn's usage are scheduled ahead of tool commands. On Windows, the account process, the executor, and the terminal client run one priority class above normal, which no command inherits. Every service registration runs the service tree at the normal interactive class, with no manager stop for elapsed time or battery state and no stop timeout shorter than the service's own drain.
 
 Not: A background-class service registration, which throttles every descendant with no way out.
 

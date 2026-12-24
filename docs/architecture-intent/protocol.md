@@ -32,7 +32,7 @@ The account socket requires owner-only filesystem access and the private account
 
 ## ARCH-PROTOCOL-006: Protocol bytes flow only after an authenticated, ready attach
 
-Every account socket connection authenticates, selects its canonical project, and waits for that project to become ready before it carries runtime protocol bytes. A client's call deadlines start only after the attach completes.
+Every account socket connection authenticates, and one that carries runtime protocol bytes first selects its canonical project and waits for that project to become ready. A client's call deadlines start only after the attach completes.
 
 Because: A cold project open can run a historical migration for longer than any control-read deadline.
 
@@ -96,7 +96,7 @@ Not: Replaying every call that was in flight when a lane ended.
 
 ## ARCH-PROTOCOL-017: Residency decides what a client keeps live
 
-A client that keeps several sessions resident has one shared residency, which is the only listener on the connection's lanes and hands each session its lanes. At a lane break, every resident session that no surface shows goes dormant: it reads nothing on the next lane and the client holds no runner and no detail on the runtime for it. A dormant session wakes when a surface shows it, first adopting any coordinate rebase withheld while it slept. Receivers that serve the whole client attach to lanes directly.
+A client that keeps several sessions resident has one shared residency for each connection, which is the only listener on that connection's lanes and hands each session its lanes. At a lane break, every resident session that no surface shows goes dormant: it reads nothing on the next lane and the client holds no runner and no detail on the runtime for it. A dormant session wakes when a surface shows it, first adopting any coordinate rebase withheld while it slept. Receivers that serve the whole client attach to lanes directly.
 
 ## ARCH-PROTOCOL-081: A workflow reading outlives the card that shows it
 
@@ -336,6 +336,11 @@ UI state is owned by the client surface that shows it, never by the runtime or t
 
 Not: Replacing surface state with a fresh snapshot after reconnect.
 
+## ARCH-PROTOCOL-082: A terminal owns once what its projects share
+
+A terminal owns once the frame, theme, keymap, tab list, chat in front, key and paste routing, title, notices, paging, presence, chat list, and restart place. Each project with an open tab owns one connection and what is read through it: settings, drafts, prompt history, commands, and its view. That view stays mounted while the project has a tab, and takes keys and focus only while its chat is in front. A failure in one project's view leaves the others in place.
+Not: A complete shell for each project, whose hidden copies compete for focus, title, and keys.
+
 ## ARCH-PROTOCOL-063: Client effects track causes, not the state they reconcile
 
 A client store reflects domain slices fed by the protocol, not component trees. A client effect's tracked reads are its input contract. An effect that writes a target never also tracks that target. Reconciliation is idempotent. A fresh but semantically equal object from a snapshot or patch is never new authority. Pure derivation is a memo, not an effect.
@@ -387,15 +392,15 @@ The web app manifest fields and the home-screen head tags that a phone records w
 Because: iOS records these fields once, at Add to Home Screen, and never reads them again, so a change reaches only new installs and strands every existing one.
 Not: A change to a manifest field or a home-screen head tag that asks people to add the app to the Home Screen again.
 
-## ARCH-PROTOCOL-071: One account activity feed reports projects and questions
+## ARCH-PROTOCOL-071: One account feed reports projects and their chats
 
-The account socket offers one feed of known projects with their state, and of each question that starts or ends in an open project, read from the open compositions without holding them. Hosts that page across projects read this feed.
-Because: A session waiting on a question keeps its project open, so the open compositions already hold every question that can page.
-Not: A host that holds every project open to hear its questions.
+The account socket offers one feed of known projects with their state and of each project's listed chats: title, latest turn, working, question, stop, and unread state. It follows open projects from the state that their compositions already hold, without holding them open. It reads a closed project's chats from that project's own store with the same folds. Its rows are whole values, and a reconnect starts from a new snapshot. A client that lists or pages across projects reads this feed.
+Because: A finished chat does not keep its project open, so a closed project can hold chats that need the person.
+Not: A saved copy of a closed project's list, which any other process that opens the project makes wrong.
 
 ## ARCH-PROTOCOL-072: Stopped and unread chats cross as one project set
 
-The account service holds, beside the set of sessions with a pending question, the project's stopped chats and each chat's unread state. It folds them from committed stop, start, receipt, and conversation facts as they are stored, with no read per change and none per listed session. It also holds the time of each chat's latest turn, from the same facts. It publishes them with the workspace snapshot and its patches. Clients derive every stopped and unread mark, count, and notification from it.
+The account service holds, beside the set of sessions with a pending question, the project's stopped chats and each chat's unread state. It folds them from committed stop, start, receipt, and conversation facts as they are stored, with no read per change and none per listed session. It also holds the time of each chat's latest turn, from the same facts. It publishes them with the workspace snapshot and its patches, and in the account feed. Clients derive every stopped and unread mark, count, and notification from these views.
 Not: A client that compares its own transcript with a local read position.
 
 ## ARCH-PROTOCOL-074: Opening the session list prepares message search
@@ -404,5 +409,5 @@ When the session list appears, the shared client asks the search owner to bring 
 
 ## ARCH-PROTOCOL-073: One selector groups the session list for every client
 
-One shared selector files every listed chat under Needs you, Working, or Recent and orders each group. The terminal and the web client draw its result and hold no grouping or ordering rule of their own.
+One shared selector files every listed chat under Needs you, or under Working or Recent of its project, and orders the projects, the groups, and their chats. A client that lists one project draws the same result without the project level. The terminal and the web client hold no grouping or ordering rule of their own.
 Not: A grouping rule in each client that tests keep in step.
