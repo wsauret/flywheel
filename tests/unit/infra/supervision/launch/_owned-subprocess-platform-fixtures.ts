@@ -123,6 +123,7 @@ function fakeJobs(script: JobScript) {
       order.push(`let children leave ${name}`)
       return true
     },
+    raisePriority() { order.push(`raise ${name}`) },
     terminate() {
       order.push(`terminate ${name}`)
       record.terminated = true
@@ -240,7 +241,10 @@ export function recordingHost(
       const diagnostics = script.neverConnects === true ? new ReadableStream<Uint8Array>({ start(controller) { unconnected = controller } }) : script.diagnostics
       return {
         diagnostics,
-        say: (word) => { said.push(word.trim()) },
+        say: (word) => {
+          said.push(word.trim())
+          jobs.order.push(`say ${word.trim()}`)
+        },
         supervisorExited: () => { unconnected?.close(); unconnected = undefined },
         close: (after) => { closedAfter.push(after); said.push("<closed>") },
       }

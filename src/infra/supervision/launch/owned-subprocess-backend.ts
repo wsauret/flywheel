@@ -7,9 +7,9 @@ import { namedExitStatus } from "./exit-status.js"
 import {
   controlledContainer,
   emptied,
-  endAtOnce,
   identifyGuardian,
   reachCommand,
+  stopContainer,
   type AddressedContainer,
   type ControlledContainer,
   type HandedOverCommand,
@@ -589,10 +589,7 @@ function launchedContainer(
         return status
       },
       say: (line) => { channel.say(line) },
-      stop(end) {
-        control.stop()
-        if (end !== undefined) endAtOnce(container, end)
-      },
+      stop: (end) => { stopContainer(container, control.stop, end) },
       letGo() {
         void diagnosticsDrained.release()
         channel.close()

@@ -143,6 +143,24 @@ describe("reaching a handed-over command", () => {
     expect(recorded.calls).toContain("group 4242")
   })
 
+  test("on Windows, raises an adopted command's job when it asks the supervisor to stop", async () => {
+    const channel = supervisorChannel("adopted")
+    const recorded = recordingHost()
+    // The supervisor's own handle, which holds the job after a handover.
+    recorded.jobs.api.create(windowsContainerName(TOKEN))
+    const reached = await createOwnedProcessBackend(recorded.windows).reach({ token: TOKEN, pid: 4242, channel: channel.address, recordPath: channel.recordPath }, 20)
+    const adoption = await reached?.adopt(999, 1_000, handBack(channel))
+    if (adoption?.kind !== "adopted") throw new Error("expected an adoption")
+    expect(recorded.jobs.order).not.toContain(`raise ${windowsContainerName(TOKEN)}`)
+
+    adoption.container.stop()
+
+    expect(recorded.jobs.order).toContain(`raise ${windowsContainerName(TOKEN)}`)
+    await until(() => channel.heard.length === 2)
+    expect(channel.heard[1]).toBe("stop")
+    channel.end()
+  })
+
   test("hands an adopted command over again on its channel and closes that channel once acknowledged", async () => {
     const channel = supervisorChannel("adopted")
     const reached = await createOwnedProcessBackend(recordingHost(kernel()).posix).reach({ token: TOKEN, pid: 4242, channel: channel.address, recordPath: channel.recordPath }, 20)
