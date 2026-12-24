@@ -68,7 +68,7 @@ describe("code tool text drift", () => {
   test("a request without code-only tools reads the file and shell tool description", () => {
     const tool = codeTool(false)
     expect(tool.description).toBe([
-      "Run JavaScript in a confined interpreter: the input is the raw body of an async function (not JSON, no code fence). Tools are `await tools.<name>(args)`: your permitted file and shell tools. Calls resolve to JSON values, or text for tools without an output type, and reject on failure, unless a tool with an output type resolves with a value reporting it (check its fields). Only what you `return` or `text()` comes back, so filter, join and count inside the script.",
+      "Run JavaScript in a confined interpreter: the input is the raw body of an async function (not JSON, no code fence). Tools are `await tools.<name>(args)`: your permitted file and shell tools. Calls resolve to JSON values, or text for tools without an output type, and reject on failure, unless a tool with an output type resolves with a value reporting it (check its fields). A promise in an argument is awaited. Only what you `return` or `text()` comes back, so filter, join and count inside the script.",
       'Before first use, `return searchCatalog({ includeNative: true, query: "name or keywords" })` shows exact paths, descriptions and signatures for all tools you can call. Omit `query` to browse.',
       'Also: `console.log()`, `store(key, value)`/`load(key)` across calls, an optional first line `// @options: {"max_output_tokens": 10000, "timeout_ms": 60000}`. The most that `max_output_tokens` can ask for is 25000.',
     ].join("\n"))

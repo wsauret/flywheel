@@ -10,7 +10,7 @@ import { boundedStringCodeModeOutput, type CreateNestedToolDispatchBatch, type T
 import type { CodeModeToolSet } from "./descriptors.js"
 import { GuestMessageSchema, type CallReply, type GuestMessage, type HostMessage } from "./invocation-protocol.js"
 import { parseCodemodeSource } from "./script/source.js"
-import { makeStorageReservation } from "./script/storage.js"
+import { makeStorageReservation } from "./script/storage-quota.js"
 import type { CodeModeLimits } from "./limits.js"
 import { codeModeSections, diagnosticText, sectionsText, type CodeModeResult, type CodeModeSections } from "./result-format.js"
 import type { InvocationWorker, InvocationWorkerPool, RetireReason } from "./worker-pool.js"

@@ -113,7 +113,7 @@ describe("code tool logs and live output", () => {
     const run = fixture([]);
     const result = await run.tool.execute({ source: 'console.log("observed"); Promise.reject(new Error("boom")); return "done"' }, run.context);
 
-    expect(result.content).toBe("done\n\nWarnings:\n- [ExecutionFailure] Unhandled rejection from an un-awaited promise: Error: boom\n\nLogs:\nobserved");
+    expect(result.content).toBe("done\n\nWarnings:\n- [ExecutionFailure] Unhandled rejection from an un-awaited promise: Error: boom\n    at <program>:1:41\n\nLogs:\nobserved");
     expect(result.details).toBeUndefined();
   });
 

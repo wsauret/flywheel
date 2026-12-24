@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test"
 import { Effect } from "effect"
-import { Host, Runtime } from "psychoscript/effect"
-import { makeScriptStorage, makeStorageReservation } from "../../../../../../src/orchestration/modules/code-mode/script/storage.js"
+import { makeScriptRuntime } from "../../../../../../src/orchestration/modules/code-mode/script/runtime.js"
+import { makeStorageReservation } from "../../../../../../src/orchestration/modules/code-mode/script/storage-quota.js"
 
 test("the upstream storage slices match the pinned source", async () => {
   const bytes = await Bun.file(new URL("upstream-storage.txt", import.meta.url)).bytes()
@@ -9,16 +9,10 @@ test("the upstream storage slices match the pinned source", async () => {
 })
 
 async function run(source: string, snapshot: readonly (readonly [string, string])[] = []) {
-  const storage = makeScriptStorage(snapshot)
-  const runtime = Runtime.make({
-    globals: () => ({
-      store: Host.fn(([key, value]) => storage.store(key, value)),
-      load: Host.fn(([key]) => storage.load(key)),
-    }),
-  })
-  const result = await Effect.runPromise(runtime.execute(source))
+  const runtime = makeScriptRuntime({ descriptors: [], call: () => Effect.die("no tools"), maxToolCalls: 0, maxLogBytes: 0, maxTextBytes: 0 })
+  const result = await Effect.runPromise(runtime.execute(source, snapshot))
   if (!result.ok) throw new Error(result.error.message)
-  return { value: result.value, writes: storage.writes() }
+  return { value: result.value, writes: result.writes ?? [] }
 }
 
 test("a script reads fresh copies and retains only its last write per string key", async () => {
@@ -43,11 +37,20 @@ test("a script reads fresh copies and retains only its last write per string key
 test("invalid script data and non-string keys fail synchronously without changing pending writes", async () => {
   expect(await run(`
     store("keep", 1);
-    return [() => store(0, 1), () => load({}), () => store("keep", { fn: () => 1 }),
-      () => store("keep", Promise.resolve(2)), () => store("keep", 1n)].map(fn => {
+    return [() => store(0, 1), () => load({}), () => store("keep", 1n)].map(fn => {
         try { fn() } catch (e) { return e.name }
       });
-  `)).toEqual({ value: Array.from({ length: 5 }, () => "TypeError"), writes: [["keep", "1"]] })
+  `)).toEqual({ value: Array.from({ length: 3 }, () => "TypeError"), writes: [["keep", "1"]] })
+})
+
+test("refuses a function at any depth with what to do instead, and saves the value of a promise", async () => {
+  const refusal = ["TypeError", "store() cannot save a function. Save JSON data, and define the function again in each script that needs it."]
+  expect(await run(`
+    store("keep", Promise.resolve(2));
+    return [() => 1, { list: [() => 1] }, new Map([["fn", () => 1]]), new Set([() => 1])].map(value => {
+      try { store("keep", value) } catch (e) { return [e.name, e.message] }
+    });
+  `)).toEqual({ value: Array.from({ length: 4 }, () => refusal), writes: [["keep", "2"]] })
 })
 
 test("rejects secrets in decoded keys, field names and string values without echoing them", async () => {

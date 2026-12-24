@@ -76,6 +76,12 @@ export const TEXT_LEDGER: readonly TextReplacement[] = [
   },
   {
     text: "description",
+    find: "Only what you `return`",
+    replace: "A promise in an argument is awaited. Only what you `return`",
+    reason: "the interpreter awaits a promise inside an argument, so a script can pass one call's result to the next",
+  },
+  {
+    text: "description",
     find: DISCOVERY_LINE,
     replace: 'Before first use, `return searchCatalog({ includeNative: true, query: "name or keywords" })` shows exact paths, descriptions and signatures for all tools you can call. Omit `query` to browse.\n',
     reason: "the synchronous searchCatalog global can include native tools, even with no external catalog",

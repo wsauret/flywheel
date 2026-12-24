@@ -4,16 +4,17 @@ import { importChain } from "../../helpers/import-graph.js";
 
 const REPO_ROOT = resolve(import.meta.dir, "../../..");
 
-/** The entries whose static imports load before chat input is ready: the account service and the project
- *  executor. Each process parses and runs every module its entry reaches through static imports. */
-const READINESS_ENTRIES = ["src/cli/account-service/serve.ts", "src/orchestration/app-service/executor/execution/project-executor-main.ts"] as const;
+/** The entries whose static imports load before chat input is ready: the account service, the project executor, and
+ *  the module registry, which both load through a dynamic import that the walk does not follow. Each process parses
+ *  and runs every module its entry reaches through static imports. */
+const READINESS_ENTRIES = ["src/cli/account-service/serve.ts", "src/orchestration/app-service/executor/execution/project-executor-main.ts", "src/orchestration/modules.ts"] as const;
 
 /** Modules that serve no part of readiness. A provider's SDK and its adapter load when the provider opens its
  *  first connection, the Agent SDK bridge loads when the Claude engine is first built, the Antigravity client and
  *  bridge load when its first client is built, its tool listener when its first engine launches, and the MCP SDK
- *  loads when the first MCP server connects. */
+ *  loads when the first MCP server connects. The script interpreter loads only inside a Code Mode Worker. */
 const DEFERRED_PACKAGES: ReadonlySet<string> = new Set([
-  "@anthropic-ai/claude-agent-sdk", "@anthropic-ai/sdk", "openai", "@google/genai", "@modelcontextprotocol/sdk",
+  "@anthropic-ai/claude-agent-sdk", "@anthropic-ai/sdk", "openai", "@google/genai", "@modelcontextprotocol/sdk", "psychoscript",
 ]);
 const DEFERRED_FILES: ReadonlySet<string> = new Set([
   resolve(REPO_ROOT, "src/orchestration/modules/provider-claude-agent-sdk/bridge/bridge.ts"),
@@ -25,7 +26,7 @@ const DEFERRED_FILES: ReadonlySet<string> = new Set([
 
 describe("the readiness entries", () => {
   for (const entry of READINESS_ENTRIES) {
-    test(`${entry} loads no model provider SDK, Agent SDK bridge, or MCP SDK before it first needs one`, () => {
+    test(`${entry} loads no model provider SDK, Agent SDK bridge, MCP SDK, or script interpreter before it first needs one`, () => {
       const chain = importChain(resolve(REPO_ROOT, entry), "evaluated", (module) => module.kind === "package"
         ? DEFERRED_PACKAGES.has(module.name)
         : DEFERRED_FILES.has(module.path));

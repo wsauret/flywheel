@@ -72,7 +72,7 @@ With Code mode on, an agent can use its permitted file and shell tools directly 
 
 ## PI-CAP-028: Code mode remembers small values on a branch
 
-Successful scripts can save, load and delete small JSON values on the current branch. Values survive compaction and resume. A chat fork inherits the values at its fork point and changes them independently. Other sessions start empty. Parallel scripts see the same starting values and their own changes. The last accepted call in call order wins for each key. A refused save reports the failure.
+Successful scripts can save, load and delete small JSON values on the current branch. Values survive compaction and resume. A chat fork inherits the values at its fork point and changes them independently. Other sessions start empty. Parallel scripts see the same starting values and their own changes. The last accepted call in call order wins for each key. A refused save reports the failure, and a save that holds a function is refused.
 
 ## PI-CAP-029: Scripts can inspect callable tools
 
