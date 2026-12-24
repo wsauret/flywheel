@@ -8,7 +8,7 @@ Every optional capability is one module that a user can turn off. A module adds 
 
 ## PI-CAP-021: Agents read only guidance that they can follow
 
-When a module or an agent type is off, or Workflows is Off, no Flywheel instruction, tool text, skill, agent role, reminder, or tool result that an agent reads afterward mentions that capability. Text that needs it says what to do without it, or is absent. Refusals and stop statements still name it. A running agent keeps the instructions it shares with its chat tree and is told once what it lost. Agent roles keep their remaining tools. A command rule that needs a skill applies only while that skill is available. Text that people or repositories wrote is unchanged.
+When a module or agent type is off, or Workflows is Off, no Flywheel instruction, tool text, skill, agent role, reminder, or tool result mentions it or asks for work that only it can do. Text that needs it says what to do without it, or is absent. Refusals and stop statements still name it. A running agent keeps instructions shared with its chat tree and is told once what it lost. Agent roles keep their remaining tools. A command rule that needs a skill applies only while it is available. Text that people or repositories wrote is unchanged.
 
 ## PI-CAP-022: A person can turn off agent types
 

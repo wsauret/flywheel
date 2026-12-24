@@ -1,3 +1,4 @@
+import { startsAgents, type CapabilityCheck } from "../../../../infra/definitions/capability-text.js";
 import { createTerminalOutputSanitizer } from "../../../../infra/substrate/output/control-characters.js";
 import type { PersistentProcessRecord } from "../../../../infra/supervision/persistent/persistent-process-manager.js";
 import type { ChildRow, ChildSessionControl, ChildStatus } from "../../../session/control/messaging/child-session-control.js";
@@ -236,26 +237,43 @@ function processId(input: RuntimeToolInput, action: string): string | ToolResult
 /** The actions that change work. Each waits for its own turn at the gate. */
 const CONTROL_ACTIONS: ReadonlySet<unknown> = new Set(["stop", "interrupt", "resume"]);
 
-const PROCESS_SCOPE = "Manage the work that you started: your managed commands and your children.";
-const PROCESS_ACTIONS = "list returns the ids of your work; never guess an id from a log suffix. status shows one process, with a child's state and progress, or lists all without process_id. wait parks after the turn's other tool calls until the next process completes or soft_timeout expires; it waits on every process, but never on a child that you or the runtime interrupted, and never on standing work such as a comment watch, which wakes you with a notice instead. interrupt pauses a running child, and its work stays where it stopped until a resume or a message continues it. Interrupt is the default way to stop a child. stop cancels a child for good: a canceled child is final and never resumes. Cancel a child only when nobody will continue its work, such as a child that you replaced with a new launch, work that you finished another way, or work that you were told to drop. Do not cancel to pause, to free capacity, or because a child failed or stalled: interrupt a stalled child, resume a failed one, or report the blocker. For a managed command, stop ends the command. resume continues your interrupted child, or starts a new attempt of a child whose run failed or ended partial, unless a person made its latest interrupt; a completed or canceled child is final. read_output reads a command's retained output.";
+const CHILD_ACTIONS = "interrupt pauses a running child, and its work stays where it stopped until a resume or a message continues it. Interrupt is the default way to stop a child. stop cancels a child for good: a canceled child is final and never resumes. Cancel a child only when nobody will continue its work, such as a child that you replaced with a new launch, work that you finished another way, or work that you were told to drop. Do not cancel to pause, to free capacity, or because a child failed or stalled: interrupt a stalled child, resume a failed one, or report the blocker.";
+const CHILD_RESUME = "resume continues your interrupted child, or starts a new attempt of a child whose run failed or ended partial, unless a person made its latest interrupt; a completed or canceled child is final.";
+
+/** What the tool does for a tree whose check is `has`: the rules about children need a tool that starts one, and the
+ *  rules about commands need the shell. */
+function processDescription(unattendedChat: boolean, has: CapabilityCheck): string {
+  const children = startsAgents(has);
+  const commands = has("bash");
+  const work = [...(commands ? ["your managed commands"] : []), ...(children ? ["your children"] : [])].join(" and ");
+  return [
+    `Manage the work that you started${work === "" ? "" : `: ${work}`}.`,
+    ...(unattendedChat ? [] : ["Sessions that you did not start are in list_sessions."]),
+    `list returns the ids of your work; never guess an id from a log suffix. status shows one process,${children ? " with a child's state and progress," : ""} or lists all without process_id. wait parks after the turn's other tool calls until the next process completes or soft_timeout expires; it waits on every process, but ${children ? "never on a child that you or the runtime interrupted, and " : ""}never on standing work such as a comment watch, which wakes you with a notice instead.`,
+    ...(children ? [CHILD_ACTIONS] : []),
+    ...(commands ? ["For a managed command, stop ends the command."] : []),
+    ...(children ? [CHILD_RESUME] : []),
+    commands ? "read_output reads a command's retained output." : "read_output reads retained output.",
+    ...(children && !unattendedChat ? ["The person sees each interrupt, resume, and stop of a child."] : []),
+  ].join(" ");
+}
 
 /** The advertised form of the native process tool. It names no background
  *  owner, so an agent without one advertises the same bytes. An unattended
  *  chat lists no session that it did not start and has no person who reads
  *  its transcript (PI-AGENT-121), so its form names neither.
- *  `workflowTargets` is false only for a tree that no person reads and whose
- *  capture has no workflow tool, where no child has addresses (ARCH-CONTEXT-033). */
-export function processToolDefinition(unattendedChat: boolean, workflowTargets: boolean): AdvertisedTool {
+ *  `has` is the tree check: only a workflow child has addresses, so
+ *  `targets` needs the workflow tool (ARCH-CONTEXT-033). The tool validates
+ *  its own input, so a child that started earlier still takes them. */
+export function processToolDefinition(unattendedChat: boolean, has: CapabilityCheck): AdvertisedTool {
   return {
     name: PROCESS_TOOL_NAME,
     action: "ui_meta",
-    description: unattendedChat
-      ? `${PROCESS_SCOPE} ${PROCESS_ACTIONS}`
-      : `${PROCESS_SCOPE} Sessions that you did not start are in list_sessions. ${PROCESS_ACTIONS} The person sees each interrupt, resume, and stop of a child.`,
+    description: processDescription(unattendedChat, has),
     promptGuidelines: [
       PROCESS_WAIT_GUIDANCE,
     ],
-    inputSchema: processInputSchema(workflowTargets),
+    inputSchema: processInputSchema(has("workflow")),
     // `limit` counts lines of output here, which another tool's `limit` need not (ARCH-TOOLS-069).
     inputKeySynonyms: new Map([["limit", ["max_lines"]]]),
     validatesOwnInput: true,
@@ -274,11 +292,11 @@ export function processToolDefinition(unattendedChat: boolean, workflowTargets: 
  *  project's session authority. A run without that authority, such as a
  *  headless task, starts no children, so it has none to list or control.
  *  `unattendedChat` selects the form and the list text of an unattended chat,
- *  which names no list_sessions. `workflowTargets` is described at
+ *  which names no list_sessions. `has` is described at
  *  `processToolDefinition`. */
-export function createProcessTool(backgroundTasks: BackgroundWorkRegistry, children?: ChildSessionControl, unattendedChat = false, workflowTargets = true): RuntimeTool {
+export function createProcessTool(backgroundTasks: BackgroundWorkRegistry, children?: ChildSessionControl, unattendedChat = false, has: CapabilityCheck = () => true): RuntimeTool {
   return {
-    ...processToolDefinition(unattendedChat, workflowTargets),
+    ...processToolDefinition(unattendedChat, has),
     async execute(input, context): Promise<ToolResult> {
       if (input.action === undefined) {
         const result = await this.execute({ ...input, action: "status" }, context);

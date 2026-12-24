@@ -19,6 +19,9 @@
 /** Whether one capability term holds. Pure: the same term gives the same answer for the life of the check. */
 export type CapabilityCheck = (term: string) => boolean;
 
+/** Whether `has` holds a tool that starts another agent, which every sentence about delegated work and children needs. */
+export const startsAgents = (has: CapabilityCheck): boolean => has("subagent") || has("workflow");
+
 const IF_MARKER = /^\{\{if:([^}]*)\}\}$/;
 const ELSE_MARKER = "{{else}}";
 const END_MARKER = "{{end}}";

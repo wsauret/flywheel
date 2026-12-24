@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { startsAgents, type CapabilityCheck } from "../../../../infra/definitions/capability-text.js";
 import { canonicalDirectory, resolveExecutionDirectoryInput } from "../../../../infra/platform/files/directory-authorities.js";
 import { errorMessage } from "../../../../infra/diagnostics/error-message.js";
 import { Log } from "../../../../infra/diagnostics/log.js";
@@ -8,11 +9,12 @@ const CHANGE_DIRECTORY_TOOL_NAME = "change_directory";
 
 const log = Log.create({ service: "change-directory" });
 
-/** The advertised form of the tool that moves a chat to another existing directory (ARCH-DIRECTORIES-027). */
-const CHANGE_DIRECTORY_TOOL_DEFINITION: AdvertisedTool = {
+/** The advertised form of the tool that moves a chat to another existing directory (ARCH-DIRECTORIES-027), for the
+ *  tree check `has` (ARCH-CONTEXT-033). */
+const changeDirectoryToolDefinition = (has: CapabilityCheck): AdvertisedTool => ({
   name: CHANGE_DIRECTORY_TOOL_NAME,
   action: "ui_meta",
-  description: "Move this chat to an existing directory, for example a worktree that you created. Relative paths resolve from the current directory. The calls of your next message run there, and new children start there; running children keep theirs. Make it the only tool call of its message. Before you remove a worktree that you work in, move back out of it.",
+  description: `Move this chat to an existing directory${has("bash") ? ", for example a worktree that you created" : ""}. Relative paths resolve from the current directory. The calls of your next message run there${startsAgents(has) ? ", and new children start there; running children keep theirs" : ""}. Make it the only tool call of its message.${has("bash") ? " Before you remove a worktree that you work in, move back out of it." : ""}`,
   inputSchema: {
     type: "object",
     properties: { path: { type: "string", description: "The directory to move to." } },
@@ -21,7 +23,7 @@ const CHANGE_DIRECTORY_TOOL_DEFINITION: AdvertisedTool = {
   },
   isConcurrencySafe: false,
   directOnly: "It must be the only call of its message.",
-};
+});
 
 /** A short, content-free identity of a directory for diagnostics. */
 const directoryId = (directory: string): string => createHash("sha256").update(directory).digest("hex").slice(0, 12);
@@ -42,8 +44,8 @@ function refuse(kind: "shared-message" | "invalid-target", sessionId: string | u
  * The result carries the canonical target in `executionDirectory`; the conversation records it, and the move takes
  * effect when that result is recorded. Fails with a reason for a missing target or one that is not a directory.
  */
-export const changeDirectoryTool: RuntimeTool = {
-  ...CHANGE_DIRECTORY_TOOL_DEFINITION,
+export const createChangeDirectoryTool = (has: CapabilityCheck): RuntimeTool => ({
+  ...changeDirectoryToolDefinition(has),
   deferUntilAssistantCommitted: true,
   async execute(input, context): Promise<ToolResult> {
     const calls = context.messageCallCount?.() ?? 1;
@@ -65,4 +67,4 @@ export const changeDirectoryTool: RuntimeTool = {
       executionDirectory: target,
     };
   },
-};
+});

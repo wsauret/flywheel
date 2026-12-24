@@ -5,7 +5,7 @@ import { processToolDefinition } from "../../../../../src/orchestration/agent-ru
 import { ChatTurnMailbox } from "../../../../../src/orchestration/chat/turn-mailbox.js";
 
 /** The name a model calls the process tool by. */
-const PROCESS_TOOL_NAME = processToolDefinition(false, true).name;
+const PROCESS_TOOL_NAME = processToolDefinition(false, () => true).name;
 const waitCall: ToolCall = { id: "t1", name: PROCESS_TOOL_NAME, input: { action: "wait" } };
 
 describe("wait tool policy delivery", () => {

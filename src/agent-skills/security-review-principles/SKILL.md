@@ -14,7 +14,7 @@ Use this lens with exactly one active target: a direct review of implemented cod
 Map trust boundaries and identities. Check authentication, authorization, privilege changes, secret creation and exposure, untrusted input normalization, injection paths, filesystem and subprocess boundaries, abuse cases, and safe defaults. A finding needs a concrete path from an attacker-controlled source to impact; do not substitute a desired threat model for the system's actual one. Preserve confirmed security constraints through the smallest complete remedy.
 
 {{if:type:reviewer}}
-This package supplies security principles only. Do not acquire target evidence, define severity or locations, select reviewers, route workflow work, synthesize findings, or own generic retention policy.
+This package supplies security principles only. Do not acquire target evidence, define severity or locations, select reviewers, route work, synthesize findings, or own generic retention policy.
 {{else}}
-This package supplies security principles only. Do not acquire target evidence, define severity or locations, route workflow work, synthesize findings, or own generic retention policy.
+This package supplies security principles only. Do not acquire target evidence, define severity or locations, route work, synthesize findings, or own generic retention policy.
 {{end}}

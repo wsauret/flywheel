@@ -3,9 +3,9 @@ import { canonicalModuleIds, MODULE_IDS, moduleDisabledReason, type ModuleId } f
 import type { RegisteredTool, ToolDeclaration, ToolDeps, ToolExposureCategory, ToolFactoryResult, ToolPolicy, ToolRegistration } from "../../../module-contract/module-seams.js";
 import type { FirstPartyModuleComposition } from "../../../module-contract/module-catalog.js";
 import type { RuntimeToolSurfaces, RunnerToolSurfaces } from "../../types.js";
-import { createHandoffTool, handoffDefinition } from "../sessions/handoff.js";
-import { changeDirectoryTool } from "../sessions/change-directory.js";
-import { createListSessionsTool, LIST_SESSIONS_TOOL_DEFINITION } from "../sessions/list-sessions.js";
+import { createHandoffTool } from "../sessions/handoff.js";
+import { createChangeDirectoryTool } from "../sessions/change-directory.js";
+import { createListSessionsTool, listSessionsToolDefinition } from "../sessions/list-sessions.js";
 import { createMessageSessionTool, messageSessionToolDefinition } from "../sessions/message-session.js";
 import { createProcessTool, processToolDefinition } from "../sessions/process.js";
 import { checkpointToolDefinition, createCheckpointTool, type CheckpointToolKind } from "../sessions/session-checkpoint.js";
@@ -23,23 +23,17 @@ function sessionCheckpoint(kind: CheckpointToolKind, registryOrder: number): Too
   };
 }
 
-/** Whether the tree's kernel tool text names workflow targets. Only an unattended tree whose capture has no workflow
- *  tool can never reach a workflow; in an attended tree a peer can message a live workflow even with Workflows off
- *  (PI-INTERACTION-050), so its text keeps them. Read from the tree check, so every agent of a tree agrees
- *  (ARCH-CONTEXT-018, ARCH-CONTEXT-033). */
-function workflowTargets(kernel: ToolDeps["kernel"]): boolean {
-  return kernel.unattendedTree !== true || kernel.treeCapabilities("workflow");
-}
-
+// Kernel tool text renders from the tree check, so every agent of a tree reads the same bytes (ARCH-CONTEXT-018,
+// ARCH-CONTEXT-033).
 function nativeProcess({ kernel }: ToolDeps): ToolFactoryResult {
   const unattendedChat = kernel.unattendedTree === true;
-  const workflows = workflowTargets(kernel);
-  if (!kernel.backgroundTasks) return { unusable: { tool: processToolDefinition(unattendedChat, workflows), reason: "no background execution owner available" } };
+  const has = kernel.treeCapabilities;
+  if (!kernel.backgroundTasks) return { unusable: { tool: processToolDefinition(unattendedChat, has), reason: "no background execution owner available" } };
   const producers = canonicalModuleIds(kernel.moduleSnapshot.backgroundWorkProducerIds);
   if (producers.some((capability) => kernel.capabilities.available(capability)) || kernel.backgroundTasks.activeTaskCount() > 0) {
-    return { tool: createProcessTool(kernel.backgroundTasks, kernel.sessions?.children, unattendedChat, workflows) };
+    return { tool: createProcessTool(kernel.backgroundTasks, kernel.sessions?.children, unattendedChat, has) };
   }
-  return { unusable: { tool: processToolDefinition(unattendedChat, workflows), reason: `no background task is running, and ${moduleDisabledReason(producers)}` } };
+  return { unusable: { tool: processToolDefinition(unattendedChat, has), reason: `no background task is running, and ${moduleDisabledReason(producers)}` } };
 }
 
 /** An unattended chat is the root of its tree and serves no person (PI-AGENT-121), so it coordinates with no peer
@@ -53,9 +47,9 @@ function startsChildSession(planned: ReadonlyMap<string, RuntimeTool>, registry:
 
 function messageSession({ kernel }: ToolDeps): ToolFactoryResult {
   const unattendedTree = kernel.unattendedTree === true;
-  const workflows = workflowTargets(kernel);
-  if (!kernel.sessions) return { unusable: { tool: messageSessionToolDefinition(unattendedTree, workflows), reason: "no session messaging available" } };
-  const tool = createMessageSessionTool(kernel.sessions, kernel.backgroundTasks, unattendedTree, workflows);
+  const has = kernel.treeCapabilities;
+  if (!kernel.sessions) return { unusable: { tool: messageSessionToolDefinition(unattendedTree, has), reason: "no session messaging available" } };
+  const tool = createMessageSessionTool(kernel.sessions, kernel.backgroundTasks, unattendedTree, has);
   // Only the root reaches no session that it did not start; a child keeps the channel to its parent.
   if (kernel.purpose.kind !== "unattended-chat") return { tool };
   const registry = toolRegistryFromComposition(kernel.moduleSnapshot);
@@ -71,9 +65,10 @@ const KERNEL_TOOLS = {
     registrations: {
       // The agent's output contract validates its input but never changes its
       // advertised bytes, so the generic definition stands for every agent.
-      handoff: { capabilities: [], create: ({ kernel }) => !kernel.handoff
-        ? { unusable: { tool: handoffDefinition, reason: "no handoff capture configured" } }
-        : { tool: kernel.handoff.schema ? createHandoffTool({ schema: kernel.handoff.schema }) : handoffDefinition } },
+      handoff: { capabilities: [], create: ({ kernel }) => {
+        const tool = createHandoffTool({ schema: kernel.handoff?.schema, has: kernel.treeCapabilities });
+        return kernel.handoff ? { tool } : { unusable: { tool, reason: "no handoff capture configured" } };
+      } },
     },
   },
   process: {
@@ -98,8 +93,8 @@ const KERNEL_TOOLS = {
       list_sessions: { capabilities: [], create: ({ kernel }) => kernel.purpose.kind === "unattended-chat"
         ? { reason: UNATTENDED_CHAT_PEERS }
         : kernel.sessions
-          ? { tool: createListSessionsTool(kernel.sessions) }
-          : { unusable: { tool: LIST_SESSIONS_TOOL_DEFINITION, reason: "no session messaging available" } } },
+          ? { tool: createListSessionsTool(kernel.sessions, kernel.treeCapabilities) }
+          : { unusable: { tool: listSessionsToolDefinition(kernel.treeCapabilities), reason: "no session messaging available" } } },
     },
   },
   // Only a chat records a move: an agent of a workflow runs in its workflow's directory, and a subagent in the one
@@ -108,7 +103,7 @@ const KERNEL_TOOLS = {
     ...kernelPolicy("ambient", "ui_meta", "reconstruct", false, 24),
     registrations: {
       change_directory: { capabilities: [], create: ({ kernel }) => kernel.purpose.kind === "interactive-chat" || kernel.purpose.kind === "unattended-chat"
-        ? { tool: changeDirectoryTool }
+        ? { tool: createChangeDirectoryTool(kernel.treeCapabilities) }
         : { reason: "only a chat moves its directory" } },
     },
   },

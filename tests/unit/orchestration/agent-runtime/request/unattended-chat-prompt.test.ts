@@ -204,9 +204,9 @@ describe("system prompt of an unattended chat", () => {
     expect(withChildren.parts.map((part) => part.label)).not.toContain("session identity");
   });
 
-  // ARCH-CONTEXT-033: an unattended tree whose capture has no workflow tool can reach no workflow, so its kernel tool
-  // text names none. An attended tree keeps the words, because a peer can message a live workflow (PI-INTERACTION-050).
-  test("names no workflow in message_session or process of an unattended tree without the workflow tool, where an attended tree keeps them", async () => {
+  // ARCH-CONTEXT-033: the kernel tool text of a tree without the workflow tool names no workflow (PI-CAP-021). A message
+  // to a workflow that still runs is delivered all the same (session-messaging.test.ts).
+  test("names workflows in message_session and process only of a tree with the workflow tool", async () => {
     const withoutWorkflows = composeFirstPartyModules(undefined, ["workflows"]);
     const workflowWords = async (purpose: AgentPurpose, capture?: FirstPartyModuleComposition) => {
       const { planned } = await request(purpose, capture ? { capture } : {});
@@ -214,11 +214,12 @@ describe("system prompt of an unattended chat", () => {
       // An unattended tree offers message_session in short form, whose words are its contract (ARCH-CONTEXT-038).
       return { messaging: messageSession?.contract?.() ?? JSON.stringify([messageSession?.description, messageSession?.inputSchema]), processTargets: JSON.stringify(planned.tools.get("process")?.inputSchema).includes('"targets"') };
     };
-    const unattended = await workflowWords(UNATTENDED, withoutWorkflows);
-    expect(unattended.messaging).not.toMatch(/workflow/i);
-    expect(unattended.messaging).toContain('"enum":["session"]');
-    expect(unattended.processTargets).toBe(false);
-    for (const kept of [await workflowWords(INTERACTIVE, withoutWorkflows), await workflowWords(UNATTENDED)]) {
+    for (const purpose of [UNATTENDED, INTERACTIVE]) {
+      const without = await workflowWords(purpose, withoutWorkflows);
+      expect(without.messaging).not.toMatch(/workflow/i);
+      expect(without.messaging).toContain('"enum":["session"]');
+      expect(without.processTargets).toBe(false);
+      const kept = await workflowWords(purpose);
       expect(kept.messaging).toContain("To direct a workflow that you launched, target its workflow id");
       expect(kept.processTargets).toBe(true);
     }

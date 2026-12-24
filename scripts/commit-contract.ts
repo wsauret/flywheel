@@ -1,6 +1,6 @@
 /** The changelog commit contract, in code.
  *
- *  The `ship` skill (src/agent-skills/ship/SKILL.md) states the contract
+ *  The `ship` skill (src/orchestration/modules/bash/definitions/skills/ship/SKILL.md) states the contract
  *  for authors: `<type>(<scope>)?: <subject>`, where a feat, fix, or perf
  *  subject reads as a standalone release-note entry and a `Changelog:` trailer
  *  carries the user-facing sentence when it differs from the engineering

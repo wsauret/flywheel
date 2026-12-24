@@ -11,6 +11,7 @@
  * because a custom tool call enters Flywheel as `{ input: <raw text> }` and both wire forms then read one field.
  */
 
+import type { CapabilityCheck } from "../../../infra/definitions/capability-text.js"
 import type { CodeModeToolSet } from "./descriptors.js"
 import { CODE_MODE_LIMITS } from "./limits.js"
 import upstream from "./script/upstream-text.json" with { type: "json" }
@@ -33,6 +34,8 @@ interface TextReplacement {
 }
 
 const DISCOVERY_LINE = `Before first use, \`return await api(...)\` shows APIs: a namespace (signatures, or its tool names when it is large), tools by name (with their whole documentation), or \`{ query: "what you want to do", namespace? }\` to search. Ask for everything you need in one call; "…" marks text cut short.\n`
+
+const DIRECT_CALL_LINE = "File and shell tools take the same input as a direct call, so call them without a lookup.\n"
 
 const PATCH_TOOL = "apply_patch"
 const STRUCTURED_TOOL = "edit"
@@ -79,7 +82,7 @@ export const TEXT_LEDGER: readonly TextReplacement[] = [
   {
     text: "description",
     find: DISCOVERY_LINE,
-    replace: "File and shell tools take the same input as a direct call, so call them without a lookup.\n",
+    replace: DIRECT_CALL_LINE,
     reason: "a lookup before first use asked almost always for a tool that the model already had; the search paragraph after this text states all of searchCatalog",
   },
   {
@@ -128,9 +131,12 @@ function ledgered(text: TextReplacement["text"], variant: DescriptionVariant): s
   return TEXT_LEDGER.filter((entry) => entry.text === text && applies(entry, variant)).reduce<string>((result, entry) => result.replace(entry.find, () => entry.replace), UPSTREAM[text])
 }
 
-/** The description of one variant. */
-export function codeToolDescription(variant: DescriptionVariant): string {
-  return ledgered("description", variant)
+/** The description of one variant, whose line about direct calls names the tools that the tree check `has` holds
+ *  (ARCH-CONTEXT-033). */
+export function codeToolDescription(variant: DescriptionVariant, has: CapabilityCheck): string {
+  const named = [...(["read", "edit", "write"].some((term) => has(term)) ? ["file"] : []), ...(has("bash") ? ["shell"] : [])].join(" and ")
+  const line = named === "" ? "" : DIRECT_CALL_LINE.replace("File and shell", `${named.charAt(0).toUpperCase()}${named.slice(1)}`)
+  return ledgered("description", variant).replace(DIRECT_CALL_LINE, line)
 }
 
 /** The prompt guideline, which the system prompt states with the other tool guidelines. */
@@ -139,8 +145,8 @@ export const CODE_TOOL_GUIDELINE = ledgered("guideline", { form: "custom" })
 const CODE_EDIT_GUIDANCE = ledgered("editGuidelines", { form: "custom" })
 
 /** Teaches input blocks. Adapted from the description in opencode `packages/core/src/codemode/tool.ts`. The example calls
- *  no tool, so the text is the same for every tree. */
-export const INPUT_BLOCK_GUIDE = `Put multi-line text, such as file content, a shell command or a prompt, in an input block before the program and read it as \`inputs.<name>\`; nothing in it needs escaping. Pick a tag absent from the text and close with a line of just that tag, not a comment. For a trailing newline, leave an empty line before it.
+ *  no tool. */
+export const inputBlockGuide = (has: CapabilityCheck): string => `Put multi-line text, such as file content${has("bash") ? ", a shell command" : ""} or a prompt, in an input block before the program and read it as \`inputs.<name>\`; nothing in it needs escaping. Pick a tag absent from the text and close with a line of just that tag, not a comment. For a trailing newline, leave an empty line before it.
 // @input: readme <<'END'
 Run \`npm run \${task}\` from C:\\work\\app
 END

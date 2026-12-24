@@ -101,7 +101,7 @@ describe("the development module", () => {
     }
     expect(moduleRequirementsForContribution("definitions", "development", SOURCE_CATALOG)).toEqual(["development"]);
 
-    const without = registry([]).captureRevision();
+    const without = registry(installedDefinitionBundles(SHIPPED_MODULES)).captureRevision();
     for (const id of BUNDLE_SKILL_IDS) expect(without.skills.skills.has(id), id).toBe(false);
   });
 });

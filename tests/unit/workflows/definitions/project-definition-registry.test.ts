@@ -1,3 +1,4 @@
+import { installedDefinitionBundles } from "../../../../src/orchestration/module-contract/module-catalog.js";
 import { afterEach, describe, expect, test } from "bun:test";
 import { POSIX_FAILURE_STAGING } from "../../../helpers/posix-failure-staging.js";
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -60,8 +61,8 @@ describe("createProjectDefinitionRegistry", () => {
     const skillRoot = tempDir();
     writePersonaFile(join(one, ".flywheel", "agents"), "only-here", "reviewer");
 
-    const first = createProjectDefinitionRegistry({ bundles: [], ...testDirectories(one), skillRoots: projectRoots(skillRoot) });
-    const second = createProjectDefinitionRegistry({ bundles: [], ...testDirectories(tempDir()), skillRoots: projectRoots(tempDir()) });
+    const first = createProjectDefinitionRegistry({ bundles: installedDefinitionBundles(), ...testDirectories(one), skillRoots: projectRoots(skillRoot) });
+    const second = createProjectDefinitionRegistry({ bundles: installedDefinitionBundles(), ...testDirectories(tempDir()), skillRoots: projectRoots(tempDir()) });
 
     expect(first.personas().has("only-here")).toBe(true);
     expect(second.personas().has("only-here")).toBe(false);
@@ -83,7 +84,7 @@ describe("createProjectDefinitionRegistry", () => {
     const projectRoot = tempDir();
     const skillRoot = tempDir();
     const directories = { ...testDirectories(projectRoot), userDataRoot: tempDir() };
-    const registry = createProjectDefinitionRegistry({ bundles: [], ...directories, skillRoots: projectRoots(skillRoot) });
+    const registry = createProjectDefinitionRegistry({ bundles: installedDefinitionBundles(), ...directories, skillRoots: projectRoots(skillRoot) });
     const roots = definitionRoots(directories, projectRoots(skillRoot));
     expect(roots.map(({ dir }) => dir)).toEqual([
       skillRoot,
@@ -121,7 +122,7 @@ describe("createProjectDefinitionRegistry", () => {
     const skillRoot = tempDir();
     const personaDir = join(projectRoot, ".flywheel", "agents");
     writePersonaFile(personaDir, "own-reviewer", "reviewer-design");
-    const registry = createProjectDefinitionRegistry({ bundles: [], ...testDirectories(projectRoot), skillRoots: projectRoots(skillRoot) });
+    const registry = createProjectDefinitionRegistry({ bundles: installedDefinitionBundles(), ...testDirectories(projectRoot), skillRoots: projectRoots(skillRoot) });
     const published = registry.captureRevision();
     writeSkill(skillRoot, "late-arrival", "Saved beside the broken edit.");
     writeFileSync(join(personaDir, "own-reviewer.md"), "---\nname: own-reviewer\n");
@@ -163,7 +164,7 @@ describe("createProjectDefinitionRegistry", () => {
   test("captures one immutable project revision and retains it on late candidate failure", () => {
     const projectRoot = tempDir();
     const skillRoot = tempDir();
-    const registry = createProjectDefinitionRegistry({ bundles: [], ...testDirectories(projectRoot), skillRoots: projectRoots(skillRoot) });
+    const registry = createProjectDefinitionRegistry({ bundles: installedDefinitionBundles(), ...testDirectories(projectRoot), skillRoots: projectRoots(skillRoot) });
     const published = registry.captureRevision();
     expect(registry.captureRevision()).toBe(published);
     expect(published.skills).toBe(registry.skills());
@@ -183,7 +184,7 @@ describe("createProjectDefinitionRegistry", () => {
   test.skipIf(!POSIX_FAILURE_STAGING)("a reload that cannot read a root keeps the last complete revision", () => {
     const skillRoot = tempDir();
     writeSkill(skillRoot, "present", "Installed before the root became unreadable.");
-    const registry = createProjectDefinitionRegistry({ bundles: [], ...testDirectories(tempDir()), skillRoots: projectRoots(skillRoot) });
+    const registry = createProjectDefinitionRegistry({ bundles: installedDefinitionBundles(), ...testDirectories(tempDir()), skillRoots: projectRoots(skillRoot) });
     const published = registry.skills();
 
     chmodSync(skillRoot, 0o000);
@@ -204,7 +205,7 @@ describe("createProjectDefinitionRegistry", () => {
     writeWorkflow(projectRoot, "needs-skill-flow", "needs-skill", "project-only");
     const kept = join(projectRoot, ".flywheel", "workflows", "needs-skill-flow.yaml");
     const before = readFileSync(kept);
-    const registry = createProjectDefinitionRegistry({ bundles: [], ...testDirectories(projectRoot), skillRoots: projectRoots(skillRoot) });
+    const registry = createProjectDefinitionRegistry({ bundles: installedDefinitionBundles(), ...testDirectories(projectRoot), skillRoots: projectRoots(skillRoot) });
     expect(registry.skills().skills.has("project-only")).toBe(true);
 
     rmSync(join(skillRoot, "project-only"), { recursive: true, force: true });

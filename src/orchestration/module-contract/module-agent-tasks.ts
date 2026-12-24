@@ -14,8 +14,9 @@ export interface ModuleAgentTasks {
   readonly toolId: string
   readonly handoffSchema: HandoffToolSchema
   /** The agent-facing reminder for a task whose agent finished but whose outcome needs follow-up before the chat
-   *  can close. The person never sees it. Undefined lets the turn end. */
-  completionReminder?(reader: AsyncEventStateReadSurface, sessionId: string, messages: readonly ConversationMessage[], conversationId?: string): Promise<string | undefined>
+   *  can close, for the agent check `has` of the request that reads it. The person never sees it. Undefined lets the
+   *  turn end. */
+  completionReminder?(reader: AsyncEventStateReadSurface, sessionId: string, messages: readonly ConversationMessage[], conversationId?: string, has?: CapabilityCheck): Promise<string | undefined>
   /** The session-tier roster section that names the agent types a dispatcher may use. */
   roster(agents: ReadonlyMap<string, AgentDefinition>): string
   /** The dispatch tool exactly as the model sees it, with `execute` in place of

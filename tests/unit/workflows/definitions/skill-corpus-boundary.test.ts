@@ -61,14 +61,14 @@ describe("production core skill boundary", () => {
     expect([...revision.corePackages.keys()].sort()).toEqual([
       "code-review", "code-review-method", "codebase-orientation", "data-integrity-review-principles", "design", "elegance-review-principles",
       "implementation", "implementation-planning", "interface-design", "mechanism-verification", "performance-review-principles", "plan-review",
-      "research", "root-cause-analysis", "security-review-principles", "ship", "surface-mapping",
+      "research", "root-cause-analysis", "security-review-principles", "surface-mapping",
       "systematic-debugging", "test-driven-development", "uat", "verification",
     ]);
     expect(revision.coreManifest.map(({ id }) => id)).toEqual([...revision.corePackages.keys()].sort());
     expect(revision.coreManifest.every((entry) => Object.isFrozen(entry))).toBe(true);
     expect(Object.isFrozen(revision.coreManifest)).toBe(true);
     expect("set" in revision.corePackages).toBe(false);
-    for (const [id, bundle] of [["effect-lifecycle", "development"], ["worktree-lifecycle", "bash"]] as const) {
+    for (const [id, bundle] of [["effect-lifecycle", "development"], ["worktree-lifecycle", "bash"], ["ship", "bash"]] as const) {
       const skill = revision.skills.get(id);
       expect(skill?.source.kind === "filesystem" ? skill.source.bundle : undefined).toBe(bundle);
       expect(revision.bundledCorpus.get(id)?.sourceKind).toBe("module");

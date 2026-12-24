@@ -47,18 +47,30 @@ A text answer that rejects the approach, not a detail, returns the work to step 
 
 ## Challenge
 
+{{if:subagent|workflow}}
 When a challenge from the user changes a design decision, update the checkpoint Design intent and every affected artifact before further delegation, and verify the affected behavior again; a revised explanation alone does not complete the revision.
+{{else}}
+When a challenge from the user changes a design decision, update the checkpoint Design intent and every affected artifact before further work, and verify the affected behavior again; a revised explanation alone does not complete the revision.
+{{end}}
 
 ## Reshape
 
+{{if:bash}}
 When the user asks about the shape of published code, explain the code first. A local objection, such as a name, a misplaced function, or a missing case, is an ordinary fix: verify it and publish it to the same change. An objection to the structure starts a reshape: record the user's shape guidance as a dated decision, and treat the behavioral proof that the change already passed, its tests, probes, and measurements, as a fixed contract. Spike new structures under that guidance, and publish the reshaped code to the same change only after the same proof passes again. When you cannot tell a local objection from a structural one, ask.
+{{else}}
+When the user asks about the shape of finished code, explain the code first. A local objection, such as a name, a misplaced function, or a missing case, is an ordinary fix: fix it and verify it in the same change. An objection to the structure starts a reshape: record the user's shape guidance as a dated decision, and treat the behavioral proof that the change already passed, its tests, probes, and measurements, as a fixed contract. Spike new structures under that guidance, and keep the reshaped code only after the same proof passes again. When you cannot tell a local objection from a structural one, ask.
+{{end}}
 
 ## Result
 
 {{if:type:reviewer}}
 Return one design headed **Design intent**. Approval fixes everything under that label. Store the intent and the user's dated decisions in the conversation checkpoint; mark it approved on user approval. The runtime carries approved intent and decisions to children read-only; do not copy them into launch descriptions, briefs, or reviewer prompts. Outside Design intent, evidence and illustration remain revisable. State decisions as outcomes and ownership, and name files or shapes only as decisions. Mark each part of Design intent that the user did not state `(inferred)`.
-{{else}}
+{{end}}
+{{if:subagent&!type:reviewer|workflow&!type:reviewer}}
 Return one design headed **Design intent**. Approval fixes everything under that label. Store the intent and the user's dated decisions in the conversation checkpoint; mark it approved on user approval. The runtime carries approved intent and decisions to children read-only; do not copy them into launch descriptions or briefs. Outside Design intent, evidence and illustration remain revisable. State decisions as outcomes and ownership, and name files or shapes only as decisions. Mark each part of Design intent that the user did not state `(inferred)`.
+{{end}}
+{{if:!subagent&!workflow&!type:reviewer}}
+Return one design headed **Design intent**. Approval fixes everything under that label. Store the intent and the user's dated decisions in the conversation checkpoint; mark it approved on user approval. Outside Design intent, evidence and illustration remain revisable. State decisions as outcomes and ownership, and name files or shapes only as decisions. Mark each part of Design intent that the user did not state `(inferred)`.
 {{end}}
 
 **Design intent**
@@ -90,4 +102,8 @@ Every route, inline included, returns a first draft; its recorded deviations are
 
 ## Stop and failure
 
+{{if:bash}}
 A decisive no-change conclusion completes the request without approval or delivery. Design is complete when every material choice is fixed, no open questions remain, and existing scope approval or explicit design approval covers the work and route. Otherwise, the change is complete when the revised draft is verified and reviewed. Unless the user explicitly restricted the task to design-only, persist any approved product-intent changes and immediately execute the approved route through the host's delivery tools and consent rules. Do not stop at approval or intent publication, or make the user advance the process. After a revision, present the updated design and route; ask the person again only when the result exceeds existing approval or introduces a user-owned decision.
+{{else}}
+A decisive no-change conclusion completes the request without approval or delivery. Design is complete when every material choice is fixed, no open questions remain, and existing scope approval or explicit design approval covers the work and route. Otherwise, the change is complete when the revised draft is verified and reviewed. Unless the user explicitly restricted the task to design-only, persist any approved product-intent changes and immediately execute the approved route through the host's delivery tools and consent rules. Do not stop at approval or make the user advance the process. After a revision, present the updated design and route; ask the person again only when the result exceeds existing approval or introduces a user-owned decision.
+{{end}}

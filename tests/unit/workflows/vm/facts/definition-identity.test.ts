@@ -245,6 +245,7 @@ describe("workflow definition identity migration", () => {
     "workflow-definition-identity-explorer-model-claim-v1",
     "workflow-definition-identity-lean-persona-text-v1",
     DEFINITION_IDENTITY_UAT_REVIEW_TRIGGER_MIGRATION_ID,
+    "workflow-definition-identity-uat-agent-runs-v1",
   ] as const satisfies readonly DefinitionIdentityMigrationId[]
   const covered: [Exclude<DefinitionIdentityMigrationId, typeof chain[number]>] extends [never] ? true : false = true
 

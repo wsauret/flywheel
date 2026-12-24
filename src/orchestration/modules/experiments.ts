@@ -46,7 +46,8 @@ function declaration(name: string, action: "shell_exec" | "ui_meta", tool: keyof
 
 export const experimentsModule = {
   id: "experiments",
-  dependencies: [],
+  // Every method of the module runs Git and the person's own commands in a shell.
+  dependencies: ["bash"],
   runtime: { handle: experimentsRuntime, create: createExperimentsRuntime },
   protocol: moduleProtocol({ contract: experimentsProtocol, create: createExperimentsProtocol, background: experimentsBackgroundReaders }),
   facts: {

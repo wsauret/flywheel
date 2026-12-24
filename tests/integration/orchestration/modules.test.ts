@@ -21,7 +21,7 @@ import { pathToFileURL } from "node:url";
 import type { ContainedDirectory } from "../../../src/infra/platform/files/descriptor-directory/descriptor-directory-contract.js";
 import { heldDirectoryPrototype } from "../../helpers/contained-directory-spies.js";
 import { LOAD_SHIPPED_CATALOG } from "../../helpers/child-module-catalog.js";
-import { moduleProtocolRows, type ModuleId, effectiveModuleIds } from "../../../src/orchestration/module-contract/module-catalog.js";
+import { installedDefinitionBundles, moduleProtocolRows, type ModuleId, effectiveModuleIds } from "../../../src/orchestration/module-contract/module-catalog.js";
 import { composeFirstPartyModules, composeRealmModuleSnapshot } from "../../../src/orchestration/module-contract/module-composition.js";
 import { SHIPPED_MODULES } from "../../../scripts/shipped-modules.js";
 import { decodeModuleState } from "../../../src/orchestration/config/module-descriptor.js";
@@ -122,7 +122,7 @@ async function startHarness(configSource = ""): Promise<Harness> {
   const skillRoots = [{ dir: skillRoot, owned: true, reach: "global" }] as const;
   const definitionWatch = watchDefinitionRoots({ roots: skillRoots, debounceMs: POLL_MS });
   disposals.push(() => definitionWatch.dispose());
-  const definitions = createProjectDefinitionRegistry({ bundles: [], ...directories, skillRoots });
+  const definitions = createProjectDefinitionRegistry({ bundles: installedDefinitionBundles(), ...directories, skillRoots });
   const availability = await createDefinitionAvailability({ definitions, capabilities });
   const unsubscribe = capabilities.onChange(() => { void availability.refresh() });
   disposals.push(unsubscribe);

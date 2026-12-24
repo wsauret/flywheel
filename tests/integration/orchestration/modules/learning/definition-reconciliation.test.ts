@@ -1,3 +1,4 @@
+import { installedDefinitionBundles } from "../../../../../src/orchestration/module-contract/module-catalog.js";
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -58,7 +59,7 @@ function writeSkill(root: string, dirName: string, description: string): void {
  *  or in an event. The registry then names what a change runs. */
 function startWatcher(onReloaded: () => void | Promise<void>, roots: readonly SkillStoreRoot[], capabilities?: Pick<ModulePolicy, "admit">): void {
   watcher = watchDefinitionRoots({ roots, debounceMs: DEBOUNCE_MS });
-  definitions = createProjectDefinitionRegistry({ bundles: [], projectRoot: join(caseDir, "project"), accountHome: join(caseDir, "home"), userDataRoot: join(caseDir, "home", ".flywheel"), skillRoots: roots });
+  definitions = createProjectDefinitionRegistry({ bundles: installedDefinitionBundles(), projectRoot: join(caseDir, "project"), accountHome: join(caseDir, "home"), userDataRoot: join(caseDir, "home", ".flywheel"), skillRoots: roots });
   watcher.bind({
     reload: () => skillOwner().reload(),
     onReloaded,

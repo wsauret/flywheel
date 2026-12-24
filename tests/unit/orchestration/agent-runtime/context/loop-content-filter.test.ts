@@ -133,7 +133,7 @@ describe("agent loop content_filter recovery", () => {
     const result = await runAgentLoop({
       client, tools: new RequestToolMap([
         ["handoff", testBaseTools().get("handoff")!],
-        ["message_session", { ...messageSessionToolDefinition(false, true), execute: async () => ({ content: "", outcome: "ok" }) }],
+        ["message_session", { ...messageSessionToolDefinition(false, () => true), execute: async () => ({ content: "", outcome: "ok" }) }],
       ]),
       systemPrompt: stableSystemPrompt("test"), instruction: "work",
       executionCwd: "/scratch", userDataRoot: "/scratch/.test-account", projectRoot: "/scratch",

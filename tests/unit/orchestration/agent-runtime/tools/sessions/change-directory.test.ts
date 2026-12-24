@@ -1,11 +1,12 @@
 import { describe, expect, it } from "bun:test"
 import { mkdirSync, realpathSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
-import { changeDirectoryTool } from "../../../../../../src/orchestration/agent-runtime/tools/sessions/change-directory"
+import { createChangeDirectoryTool } from "../../../../../../src/orchestration/agent-runtime/tools/sessions/change-directory"
 import type { DispatchedToolContext } from "../../../../../../src/orchestration/agent-runtime/tools/types"
 import { temporaryDirectories } from "../../../../../helpers/directories"
 import { makeContext } from "../_fixtures"
 
+const changeDirectoryTool = createChangeDirectoryTool(() => true)
 const tempDir = temporaryDirectories()
 
 function context(executionCwd: string, calls: number): DispatchedToolContext {

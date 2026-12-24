@@ -40,7 +40,7 @@ If you accidentally need to know what a public surface looks like (CLI flags, HT
 
 ## The Live Scenario Budget
 
-Allow a live scenario to take as long as the product needs. There is no fixed wall-clock cap. Keep each drive command short, observe its result, then choose the next action. Long model responses or agents of a workflow do not justify a blind end-to-end script.
+Allow a live scenario to take as long as the product needs. There is no fixed wall-clock cap. Keep each drive command short, observe its result, then choose the next action. Long model responses or agent runs do not justify a blind end-to-end script.
 
 The implication: **be surgical**. You are not running the full validation suite. You are picking the smallest set of commands that produces decisive evidence against the acceptance criteria.
 

@@ -98,7 +98,9 @@ export interface ProjectDefinitionRegistryOptions extends ProjectDirectories {
   readonly skillRoots?: readonly SkillStoreRoot[];
   /** Module definition bundles loaded beside the built-in roots. Production
    *  passes the installed catalog's through `createInstalledDefinitionRegistry`;
-   *  a caller that means none states `[]`, so no caller loses them by omission. */
+   *  a caller that means none states `[]`, so no caller loses them by omission.
+   *  A built-in persona can require a package of a bundle, as `ship` does, so
+   *  such a caller also states its own `bundledPersonaDir`. */
   readonly bundles: readonly DefinitionBundle[];
   readonly personaToolEntries?: readonly PersonaToolRegistryEntry[];
   /** Built-in persona source for this runtime revision. Tests inject a fixture;

@@ -14,7 +14,7 @@ Use this lens with exactly one active target: a direct review of implemented cod
 Trace each durable value from creation through validation, mapping, storage, reads, updates, migration, retention, deletion, replay, rollback, and repair. Check schema and referential constraints, transaction and publication boundaries, atomicity, idempotency, corruption handling, privacy retention, compatibility, and recovery after partial failure. A loss scenario needs a concrete normal-operation trigger; physical possibility alone is not established risk. Preserve data constraints while choosing the smallest complete remedy.
 
 {{if:type:reviewer}}
-This package supplies data-integrity principles only. Do not acquire target evidence, define severity or locations, select reviewers, route workflow work, synthesize findings, or broaden into generic security.
+This package supplies data-integrity principles only. Do not acquire target evidence, define severity or locations, select reviewers, route work, synthesize findings, or broaden into generic security.
 {{else}}
-This package supplies data-integrity principles only. Do not acquire target evidence, define severity or locations, route workflow work, synthesize findings, or broaden into generic security.
+This package supplies data-integrity principles only. Do not acquire target evidence, define severity or locations, route work, synthesize findings, or broaden into generic security.
 {{end}}

@@ -1,3 +1,4 @@
+import { startsAgents, type CapabilityCheck } from "../../../../infra/definitions/capability-text.js";
 import { errorMessage } from "../../../../infra/diagnostics/error-message.js";
 import type { ChatAttachment } from "../../../../infra/substrate/events/chat-input.js";
 import { isImageId, type ImagePart } from "../../llm/image-ids.js";
@@ -25,8 +26,9 @@ export function shownImageSchema(subject: string) {
 }
 
 /** The one statement, in the guidelines of every tool with the `images` field, that an agent forwards an image
- *  itself and not a description of it (PI-AGENT-142). The guidelines of a request state it once (ARCH-CONTEXT-035). */
-export const FORWARD_IMAGES_GUIDELINE = "When work that you delegate or a message that you send concerns an image that you can see, such as one that the user attached, pass the image itself in `images`, by the id shown next to it, and never only a description of it.";
+ *  itself and not a description of it (PI-AGENT-142). The guidelines of a request state it once (ARCH-CONTEXT-035), so
+ *  each of those tools renders it from the one tree check `has`. */
+export const forwardImagesGuideline = (has: CapabilityCheck): string => `When ${startsAgents(has) ? "work that you delegate or a message that you send" : "a message that you send"} concerns an image that you can see, such as one that the user attached, pass the image itself in \`images\`, by the id shown next to it, and never only a description of it.`;
 
 type ForwardedImages =
   | { readonly ok: true; readonly attachments: readonly ChatAttachment[] }

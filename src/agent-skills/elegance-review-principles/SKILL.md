@@ -60,7 +60,7 @@ Lead a structural finding's Failure with one of these names. A finding that lead
 | **Concrete Dependency** | Business logic imports infrastructure directly | Depend on abstraction, inject the impl |
 
 {{if:type:reviewer}}
-This package supplies principles only. Do not acquire target evidence, assign severity or locations, select reviewers, route workflow work, or combine findings.
+This package supplies principles only. Do not acquire target evidence, assign severity or locations, select reviewers, route work, or combine findings.
 {{else}}
-This package supplies principles only. Do not acquire target evidence, assign severity or locations, route workflow work, or combine findings.
+This package supplies principles only. Do not acquire target evidence, assign severity or locations, route work, or combine findings.
 {{end}}

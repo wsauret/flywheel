@@ -37,4 +37,4 @@ Return `Findings:` with one block per actionable issue: Title, Severity, Locatio
 - P2 (major): concrete defect, structural debt, missing behavioral tests, or an unsafe assumption with a real trigger.
 - P3 (minor): bounded correctness or elegance improvement supported by evidence, including a redundant or vacuous test, never style preference or hypothetical hardening. A redundant test that forces a test-only production seam is P2.
 
-Return `Clean:` with the target and evidence only when no actionable finding remains. Return `Blocked:` with missing intent, diff, access, or decisive evidence and the narrowest action needed. Do not emit workflow handoffs or continue into implementation.
+Return `Clean:` with the target and evidence only when no actionable finding remains. Return `Blocked:` with missing intent, diff, access, or decisive evidence and the narrowest action needed. Do not hand work to another agent or continue into implementation.

@@ -4,7 +4,7 @@ import { applyPatchDefinition } from "../agent-runtime/tools/edit/apply-patch.js
 import { editDefinition } from "../agent-runtime/tools/edit/edit.js"
 import { readDefinition, wholeFileReadDefinition } from "../agent-runtime/tools/read/read.js"
 import { readFileDefinition } from "../agent-runtime/tools/read/read-file.js"
-import { writeDefinition } from "../agent-runtime/tools/edit/write.js"
+import { shelllessWriteDefinition, writeDefinition } from "../agent-runtime/tools/edit/write.js"
 import { writeFileDefinition } from "../agent-runtime/tools/edit/write-file.js"
 import type { FirstPartyModule } from "../module-contract/module-catalog.js"
 
@@ -31,7 +31,8 @@ const edit = {
       capabilities: [],
       interactionContract: "file-edit:apply_patch",
       scriptSibling: editDefinition.name,
-      create: () => ({ tool: applyPatchDefinition }),
+      // Its one guideline keeps the agent from the shell's patch command.
+      create: ({ kernel }) => ({ tool: kernel.treeCapabilities("bash") ? applyPatchDefinition : { ...applyPatchDefinition, promptGuidelines: undefined } }),
     },
   },
 } satisfies ToolDeclaration
@@ -56,7 +57,7 @@ const read = {
 const write = {
   ...policy(writeDefinition, 6),
   registrations: {
-    [writeDefinition.name]: { capabilities: [], create: () => ({ tool: writeDefinition }) },
+    [writeDefinition.name]: { capabilities: [], create: ({ kernel }) => ({ tool: kernel.treeCapabilities("bash") ? writeDefinition : shelllessWriteDefinition }) },
     write_file: { capabilities: [], scriptFunction: "Bun.write", create: () => ({ tool: writeFileDefinition }) },
   },
 } satisfies ToolDeclaration

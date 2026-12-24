@@ -15,7 +15,7 @@ import { GLOBAL_GUIDELINE_ID, renderGlobalGuidelines, type GlobalGuidelineId } f
 import { systemPromptText as bundledSystemPrompt } from "../../../../infra/definitions/agent-assets/manifest.js";
 import { bundledAgentAsset, type AgentAssetName } from "../../../../infra/definitions/agent-assets/system-prompt.js";
 import type { RuntimeTool } from "../../tools/types.js";
-import { renderCapabilityText, type CapabilityCheck } from "../../../../infra/definitions/capability-text.js";
+import { renderCapabilityText, startsAgents, type CapabilityCheck } from "../../../../infra/definitions/capability-text.js";
 import type { SessionIdentity } from "../../../session/control/messaging/session-messaging.js";
 import { renderSessionIdentity } from "./session-identity-prompt.js";
 import { FLYWHEEL_CHAT_HOST, orchestrationRule, renderAgentGuidance, renderChatBody, type ModelGuidance } from "./model-chat-body.js";
@@ -98,8 +98,8 @@ function renderAgentAsset(text: string, name: AgentAssetName, has: CapabilityChe
 }
 
 /** Renders only for a request whose options carry `selfDebug`, which `requestSystemPromptOptions` gives to chat
- *  and workflow agents. */
-const SELF_DEBUG_GUIDELINE = "To debug session, workflow, or provider behavior, query session facts and traces with `flywheel events search` (see --help). Before you rerun completed background work after a missed notification, search its completion facts, its handoff facts, and `chat.entries.appended`; a completion fact can hold only a preview and a hash.";
+ *  and workflow agents. `workflows`: the reader can start a workflow or is an agent of one. */
+const selfDebugGuideline = (workflows: boolean): string => `To debug ${workflows ? "session, workflow, or provider" : "session or provider"} behavior, query session facts and traces with \`flywheel events search\` (see --help). Before you rerun completed background work after a missed notification, search its completion facts, its handoff facts, and \`chat.entries.appended\`; a completion fact can hold only a preview and a hash.`;
 
 /** The one home of the worktree rule that both child-starting tools share (ARCH-CONTEXT-035). */
 const WORKTREE_OWNERSHIP_GUIDELINE = "When cwd targets a Git worktree, the parent keeps ownership of integrating and cleaning up that worktree.";
@@ -219,8 +219,8 @@ export function buildSystemPromptParts(opts: BuildSystemPromptOptions): SystemPr
   const baseGuidelines = renderGlobalGuidelines(selectedGuidelineIds ?? Object.values(GLOBAL_GUIDELINE_ID), has);
   const guidelines = [
     ...baseGuidelines,
-    ...(selectedGuidelineIds === null && opts.selfDebug === true && hasShell ? [SELF_DEBUG_GUIDELINE] : []),
-    ...(tools.some((tool) => CHILD_STARTING_TOOLS.has(tool.name)) ? [WORKTREE_OWNERSHIP_GUIDELINE] : []),
+    ...(selectedGuidelineIds === null && opts.selfDebug === true && hasShell ? [selfDebugGuideline(has("workflow") || opts.purpose?.kind === "workflow-agent")] : []),
+    ...(hasShell && tools.some((tool) => CHILD_STARTING_TOOLS.has(tool.name)) ? [WORKTREE_OWNERSHIP_GUIDELINE] : []),
   ];
   const toolContext = renderToolContext(tools, guidelines);
 
@@ -244,7 +244,7 @@ export function buildSystemPromptParts(opts: BuildSystemPromptOptions): SystemPr
     if (engineeringDoctrine) stable("engineering doctrine", engineeringDoctrine);
     // The chat body states the same rule as a commitment. It appears only when the request can dispatch work through
     // the subagent or workflow tool: the actual request surface, not the runner kind, is the authority.
-    if (has("subagent") || has("workflow")) stable("proportionality", `PROPORTIONALITY:\n${orchestrationRule(has)}`);
+    if (startsAgents(has)) stable("proportionality", `PROPORTIONALITY:\n${orchestrationRule(has)}`);
   }
   if (toolContext) stable("tool context", toolContext);
   for (const tool of tools) if (tool.promptCatalog) stable(`${tool.name} catalog`, tool.promptCatalog, "catalog");
@@ -263,7 +263,7 @@ export function buildSystemPromptParts(opts: BuildSystemPromptOptions): SystemPr
     if (opts.scratchDir && (hasShell || writesFiles)) append("scratchpad", renderScratchpadBlock(opts.scratchDir));
     // The section states how a session reaches the sessions around it that it did not start, which list_sessions
     // lists; an unattended chat that messages only its own children has neither.
-    if (opts.sessionIdentity && listsSessions) append("session identity", renderSessionIdentity(opts.sessionIdentity));
+    if (opts.sessionIdentity && listsSessions) append("session identity", renderSessionIdentity(opts.sessionIdentity, has));
   };
   if (!workflowAgent) privateContext();
   if ((opts.purpose?.kind === "workflow-agent" || opts.purpose?.kind === "subagent") && opts.purpose.inheritedIntent !== undefined) {

@@ -1,5 +1,5 @@
 // Adapted from the token-budget messages in OpenAI Codex `codex-rs/models-manager/models.json` (Apache-2.0). Flywheel changed this text; the replacement ledger in tests/unit/orchestration/agent-runtime/session-notes-prompts.test.ts records each change. Credited in THIRD-PARTY-NOTICES.md.
-import type { CapabilityCheck } from "../capability-text.js";
+import { startsAgents, type CapabilityCheck } from "../capability-text.js";
 import { CHECKPOINT_PART_LIMIT_BYTES } from "../checkpoint-sections.js";
 
 /** A root conversation records the user's design intent in its checkpoint. A child (a subagent or a workflow
@@ -43,7 +43,7 @@ const CHILD_CHECKPOINT_ORIGIN = "Your own checkpoint starts empty and holds only
  *  (ARCH-AGENCY-015, ARCH-AGENCY-024), so the checkpoint names it and labels it. Children receive the approved
  *  version at launch (PI-AGENT-092), so a root chat writes it live only at the approval points; a draft and its
  *  refinements wait for the save round, where the whole conversation is still in context (PI-AGENT-151). */
-const DESIGN_INTENT_GUIDANCE = 'Keep a clearly labeled "Design intent" section and keep it first: the user\'s request in their own words and the current understood design (purpose, feature set, key decisions, non-goals, constraints, and each rejected alternative with its reason). Write it when you ask the user to approve a design, mark it approved when the user approves it or tells you to go ahead, and write it again when the user changes it, because the agents that you start receive the approved version. Write a draft, and the changes that discussion, inspection, and experiments make to the understood intent, only in the save round before a compaction. Record each later user decision with `checkpoint_decide` when the user makes it. When the task changes, remove intent and decisions that no longer apply with `checkpoint_replace`. Keep what still applies, including rejected alternatives and replaced decisions. Never shorten what still applies just to save space. After compaction this section is the exact design intent you revise drafts against; do not reconstruct it from memory.';
+const DESIGN_INTENT_GUIDANCE = 'Keep a clearly labeled "Design intent" section and keep it first: the user\'s request in their own words and the current understood design (purpose, feature set, key decisions, non-goals, constraints, and each rejected alternative with its reason). Write it when you ask the user to approve a design, mark it approved when the user approves it or tells you to go ahead, and write it again when the user changes it{approved_intent_readers}. Write a draft, and the changes that discussion, inspection, and experiments make to the understood intent, only in the save round before a compaction. Record each later user decision with `checkpoint_decide` when the user makes it. When the task changes, remove intent and decisions that no longer apply with `checkpoint_replace`. Keep what still applies, including rejected alternatives and replaced decisions. Never shorten what still applies just to save space. After compaction this section is the exact design intent you revise drafts against; do not reconstruct it from memory.';
 
 function renderTemplate(template: string, { has, role }: SessionNotesPromptInput): string {
   const recall = has("recall");
@@ -52,6 +52,7 @@ function renderTemplate(template: string, { has, role }: SessionNotesPromptInput
     .replace("{skill_checkpoint_guidance}", skill ? SKILL_CHECKPOINT_GUIDANCE : "")
     .replace("{checkpoint_origin_guidance}", role === "child" ? CHILD_CHECKPOINT_ORIGIN : "")
     .replace("{design_intent_guidance}", role === "root" ? DESIGN_INTENT_GUIDANCE : "")
+    .replace("{approved_intent_readers}", startsAgents(has) ? ", because the agents that you start receive the approved version" : "")
     .replace("{recall_save_guidance}", recall ? RECALL_SAVE_GUIDANCE : "")
     .replace("{recall_recovery_source}", recall ? ", and durable conversation recall" : "")
     .replace("{recall_bookkeeping}", recall ? " or recall" : "")

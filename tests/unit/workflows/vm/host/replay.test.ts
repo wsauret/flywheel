@@ -3,6 +3,7 @@ import type { AsyncEventWriter, GuardedEventStoreAppend, StoredFact } from "../.
 import { compileWorkflowControl } from "../../../../../src/workflows/vm/compile/compile.js"
 import type { AgentDefinition } from "../../../../../src/infra/definitions/agent-definition.js"
 import {
+  DEFINITION_IDENTITY_UAT_AGENT_RUNS_MIGRATION_ID,
   DEFINITION_IDENTITY_UAT_REVIEW_TRIGGER_MIGRATION_ID,
   personaIdentitySha256,
   WorkflowDefinitionDriftError,
@@ -209,33 +210,57 @@ describe("workflow fact replay", () => {
     expect(rejected[0]).toMatchObject({ payload: { changes: [{ component: "persona", personaName: "project-security" }] } })
   })
 
-  it("adopts the reviewer-uat hash recorded with its earlier trigger sentence once, and keeps any other change as drift", async () => {
+  it("adopts each later edit of the reviewer-uat persona that a run recorded once, and keeps any other change as drift", async () => {
     const uat = repoDefinitions().captureRevision().personas.get("reviewer-uat")
-    if (!uat) throw new Error("Expected the bundled reviewer-uat")
+    if (uat?.kind !== "persona") throw new Error("Expected the bundled reviewer-uat")
     const workflowWithUat = loadedWorkflow({ ...workflow, phases: [{ ...workPhase, subagents: ["reviewer-uat"] }] })
     const personas = new Map<string, AgentDefinition>([["reviewer-uat", uat]])
     const uatSkills = testSkillRevision([testSkill("work", { name: "Work" }), testSkill("uat")])
     const compiled = compileWorkflowControl(workflowWithUat, resolveWorkflowAgents(workflowWithUat), { skills: uatSkills, personas })
-    const recordedSha256 = personaIdentitySha256({ ...uat, description: uat.description.replace(
+    const recordedBy = (persona: AgentDefinition): StoredFact[] => pausedFacts(compiled, { ...compiled.definitionIdentity, personas: compiled.definitionIdentity.personas.map((entry) => entry.personaName === "reviewer-uat" ? { ...entry, sha256: personaIdentitySha256(persona) } : entry) })
+    const beforeAgentRuns = { ...uat, systemPrompt: uat.systemPrompt.replace("Long model responses or agent runs do not justify", "Long model responses or agents of a workflow do not justify") }
+    const beforeReviewTrigger = { ...beforeAgentRuns, description: uat.description.replace(
       "Use it when an acceptance requirement needs direct observation or a user-facing behavior stays unproven, not for a changed surface alone.",
       "Use it when the change touches an exercisable surface (CLI, UI, HTTP, file output), not for internal refactors.",
-    ) })
-    expect(recordedSha256).not.toBe(personaIdentitySha256(uat))
-    const facts = pausedFacts(compiled, { ...compiled.definitionIdentity, personas: compiled.definitionIdentity.personas.map((entry) => entry.personaName === "reviewer-uat" ? { ...entry, sha256: recordedSha256 } : entry) })
+    ) }
+    expect(new Set([uat, beforeAgentRuns, beforeReviewTrigger].map(personaIdentitySha256)).size).toBe(3)
 
-    const appends: GuardedEventStoreAppend[] = []
-    const result = await replayFromFacts(facts, { type: "RESUME", readers: {} }, deps(appends, uatSkills, personas, workflowWithUat))
-    expect(appends).toMatchObject([{ type: "workflow.definition_identity.migrated", payload: { migrationId: DEFINITION_IDENTITY_UAT_REVIEW_TRIGGER_MIGRATION_ID } }])
-    expect(result.state.context.committed.definitionIdentity).toEqual(compiled.definitionIdentity)
-    const adoptions = appends.map(({ expectedSeq: _expectedSeq, ...persisted }, index) => ({ ...persisted, id: `adoption-${index}`, position: facts.length + index + 1, seq: facts.length + index }))
-    const resumedAgain: GuardedEventStoreAppend[] = []
-    await replayFromFacts([...facts, ...adoptions], { type: "RESUME", readers: {} }, deps(resumedAgain, uatSkills, personas, workflowWithUat))
-    expect(resumedAgain).toEqual([])
+    for (const [recorded, migrationIds] of [
+      [beforeReviewTrigger, [DEFINITION_IDENTITY_UAT_REVIEW_TRIGGER_MIGRATION_ID, DEFINITION_IDENTITY_UAT_AGENT_RUNS_MIGRATION_ID]],
+      [beforeAgentRuns, [DEFINITION_IDENTITY_UAT_AGENT_RUNS_MIGRATION_ID]],
+    ] as const) {
+      const facts = recordedBy(recorded)
+      const appends: GuardedEventStoreAppend[] = []
+      const result = await replayFromFacts(facts, { type: "RESUME", readers: {} }, deps(appends, uatSkills, personas, workflowWithUat))
+      expect(appends).toMatchObject(migrationIds.map((migrationId) => ({ type: "workflow.definition_identity.migrated", payload: { migrationId } })))
+      expect(result.state.context.committed.definitionIdentity).toEqual(compiled.definitionIdentity)
+      const adoptions = appends.map(({ expectedSeq: _expectedSeq, ...persisted }, index) => ({ ...persisted, id: `adoption-${index}`, position: facts.length + index + 1, seq: facts.length + index }))
+      const resumedAgain: GuardedEventStoreAppend[] = []
+      await replayFromFacts([...facts, ...adoptions], { type: "RESUME", readers: {} }, deps(resumedAgain, uatSkills, personas, workflowWithUat))
+      expect(resumedAgain).toEqual([])
+    }
 
     const rejected: GuardedEventStoreAppend[] = []
     const edited = new Map(personas).set("reviewer-uat", { ...uat, description: `${uat.description} Edited.` })
-    await expect(replayFromFacts(facts, { type: "RESUME", readers: {} }, deps(rejected, uatSkills, edited, workflowWithUat))).rejects.toBeInstanceOf(WorkflowDefinitionDriftError)
+    await expect(replayFromFacts(recordedBy(beforeReviewTrigger), { type: "RESUME", readers: {} }, deps(rejected, uatSkills, edited, workflowWithUat))).rejects.toBeInstanceOf(WorkflowDefinitionDriftError)
     expect(rejected.map(({ type }) => type)).toEqual(["definition.drift_rejected"])
+  })
+
+  it("resumes a run that recorded the ship skill in the shared agent skills after the skill moved to the shell's module", async () => {
+    const { skills: revision, personas } = repoDefinitions().captureRevision()
+    const ship = revision.skills.get("ship")
+    if (ship?.source.kind !== "filesystem") throw new Error("Expected the bundled ship skill")
+    const { bundle, ...source } = ship.source
+    expect(bundle).toBeDefined()
+    const sharedDirectory = "/scratch/src/agent-skills/ship"
+    const before = { ...revision, skills: new Map(revision.skills).set("ship", { ...ship, source: { ...source, packageDir: sharedDirectory, canonicalDir: sharedDirectory } }) }
+    const publishing = loadedWorkflow({ ...workflow, phases: [{ phase: "publish", brief: "Publish the files.", name: "Publish", persona: "ship", writes: [] }] })
+    const compiled = compileWorkflowControl(publishing, resolveWorkflowAgents(publishing), { skills: before, personas })
+    expect(compiled.definitionIdentity.skills.map(({ skillId }) => skillId)).toContain("ship")
+
+    const appends: GuardedEventStoreAppend[] = []
+    await replayFromFacts(pausedFacts(compiled, compiled.definitionIdentity), { type: "RESUME", readers: {} }, deps(appends, revision, personas, publishing))
+    expect(appends).toEqual([])
   })
 })
 

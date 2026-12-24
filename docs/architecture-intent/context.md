@@ -101,7 +101,7 @@ The catalog of dispatchable personas is part of the dispatch tool's contract whe
 
 ## ARCH-CONTEXT-033: Prompt text names only capabilities its reader holds
 
-An agent type that a person can turn off is an optional capability. Flywheel-owned text that a model reads names an optional capability only in that capability's own text, or where it renders from a capability check that holds it. Shared text names the goal, such as asking the person or waiting for managed work. A method that needs one capability ships in that capability's definitions. Text that every agent of a chat tree shares checks the tree's capture of modules and agent types. Text that one agent alone reads checks the tools that it may call.
+An agent type is an optional capability. Flywheel-owned text that a model reads names an optional capability, or asks for work that only it can do, only in that capability's own text or where a check holds it. Shared text names the goal, such as asking the person or waiting for managed work. A method that needs one capability ships in that capability's definitions. Text that a chat tree shares checks the tree's capture of modules and types. Text for one agent checks the tools it may call. The render matrix proves it with each module off and all off.
 Because: guidance about a missing capability makes an agent call refused tools or follow a method that it cannot run.
 Not: A separate capability flag kept at each render site.
 

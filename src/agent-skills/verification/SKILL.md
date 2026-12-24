@@ -10,7 +10,11 @@ Choose the fewest focused checks that prove the change. Do not add verification 
 
 For ordinary changes, prefer unit tests plus a dedicated testing script that exercises the changed behavior through its real boundary. Do not assume integration tests exist or that their name implies a particular cost or scope. If repository instructions specify test tiers, required gates, or execution rules, follow them. Otherwise, use this default.
 
+{{if:subagent}}
 State the expected outcome for each claim before you check it. Prior test output, subagent results, and review reports do not prove the current state. Run the selected checks yourself on the current implementation. Read the output and exit status, cite the evidence and compare what you observed with what you expected.
+{{else}}
+State the expected outcome for each claim before you check it. Prior test output and review reports do not prove the current state. Run the selected checks yourself on the current implementation. Read the output and exit status, cite the evidence and compare what you observed with what you expected.
+{{end}}
 
 A verdict is VERIFIED, NOT VERIFIED, or INCONCLUSIVE. Inconclusive is not a pass. Don't hide a negative. Use the brief's labels for these outcomes. Confirm a claim only when the evidence supports it and refute it only when the evidence contradicts it. If neither holds, report the gap separately, not as a repair target. Name the next check that would settle it.
 
@@ -36,8 +40,12 @@ Report the result to whoever owns the fix. A check alone does not authorize a re
 
 {{if:type:reviewer}}
 A claim of "verified" from a subagent, a reviewer, or an earlier pass is itself a hypothesis. Read the cited evidence, not the verdict, and look for these smells:
-{{else}}
+{{end}}
+{{if:subagent&!type:reviewer}}
 A claim of "verified" from a subagent or an earlier pass is itself a hypothesis. Read the cited evidence, not the verdict, and look for these smells:
+{{end}}
+{{if:!subagent&!type:reviewer}}
+A claim of "verified" from an earlier pass is itself a hypothesis. Read the cited evidence, not the verdict, and look for these smells:
 {{end}}
 
 - The cited evidence does not demonstrate the claim: the artifact shows a different session, a different state, or nothing of the sort.

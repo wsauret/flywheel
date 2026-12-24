@@ -346,7 +346,7 @@ describe("deterministic composition", () => {
     expect(revision.modelInvocable.some((skill) => skill.id === "ship")).toBe(false);
     // The cross-harness keys stay absent, so a harness without the Ship agent
     // reads an ordinary invocable skill.
-    const frontmatter = readFileSync(join(REPO_ROOT, "src", "agent-skills", "ship", "SKILL.md"), "utf8").split("---")[1] ?? "";
+    const frontmatter = readFileSync(join(REPO_ROOT, "src", "orchestration", "modules", "bash", "definitions", "skills", "ship", "SKILL.md"), "utf8").split("---")[1] ?? "";
     expect(frontmatter).not.toContain("disable-model-invocation");
     expect(frontmatter).not.toContain("user-invocable");
     const persona = personas.get("ship");

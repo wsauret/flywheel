@@ -42,7 +42,11 @@ id: spec-change
 name: Spec the change
 input:
   fields:
+{{if:bash}}
     revision: { type: string, description: The commit that the design applies to. }
+{{else}}
+    revision: { type: string, description: The state of the repository that the design applies to. }
+{{end}}
 phases:
   - phase: spec
     dependencies: [implementation-planning]
