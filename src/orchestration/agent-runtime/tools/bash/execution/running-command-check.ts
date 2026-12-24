@@ -16,7 +16,7 @@ import { redactSecrets } from "../../../../../infra/redact-secrets.js";
 import { isPersonShellId } from "../../../../../infra/substrate/person-shell.js";
 import { formatDuration } from "../../../../../protocol/client/format.js";
 import type { BackgroundWorkRegistry } from "../../../../session/control/background-work/background-work.js";
-import { escapeXml } from "../../../../session/control/background-work/runtime-notifications.js";
+import { escapeXml } from "../../../../../infra/providers/llm/runtime-notifications.js";
 import { DEFAULT_WAIT_SECONDS, type WaitExpiry } from "../../../../session/conversation/turn-end-record.js";
 import type { ManagedCommand } from "./managed-command.js";
 import { armUnheldDeadline } from "./processor-claims.js";

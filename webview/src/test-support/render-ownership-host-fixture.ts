@@ -330,7 +330,9 @@ function createNode(tag: string | undefined, text?: string): Node {
   return created
 }
 
-/** An in-memory host for real Solid component updates, without a browser. */
+/** An in-memory host for real Solid component updates, without a browser. The
+ *  JSX that `solid-transform.ts` compiles imports these names from this file.
+ *  @externalHost */
 export const {
   createElement, createTextNode, insertNode, insert, spread,
   setProp, mergeProps, effect, memo, createComponent, use,

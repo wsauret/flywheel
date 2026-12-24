@@ -3,7 +3,7 @@ import { Redacted } from "effect";
 import { Log } from "../../diagnostics/log.js";
 import { captureOwnedSecret, type OwnedSecretResult } from "../../owned-command.js";
 import type { LauncherScope } from "../../process-supervisor.js";
-import { shellCommandLaunch } from "../../platform/shell-command.js";
+import { shellCommandLaunch } from "../../process/shell-command.js";
 
 const log = Log.create({ service: "resolve-key" });
 

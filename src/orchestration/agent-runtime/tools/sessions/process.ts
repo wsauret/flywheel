@@ -5,7 +5,7 @@ import type { ChildStopAnswer } from "../../../module-contract/module-seams.js";
 import type { BackgroundWorkRegistry } from "../../../session/control/background-work/background-work.js";
 import type { BackgroundOutputRequest, BackgroundProcessRecord } from "../../../session/control/background-work/background-work-processes.js";
 import { NEW_COMMAND_SECONDS } from "../bash/execution/running-command-check.js";
-import { formatRuntimeNotification } from "../../../session/control/background-work/runtime-notifications.js";
+import { formatRuntimeNotification } from "../../../../infra/providers/llm/runtime-notifications.js";
 import { readBoundedSpoolTail, type BoundedSpoolTail, type RandomAccessSpool } from "../bash/execution/bash-output-tail.js";
 import type { AdvertisedTool, ToolContext, RuntimeTool, RuntimeToolInput, ToolResult } from "../types.js";
 import { parseWorkflowTargets } from "./workflow-targets.js";

@@ -1,6 +1,6 @@
 import { messageInput, type AgentLoopInput, type InputWaitReservation, type TurnParkedContext, type TurnParkState } from "../../../infra/substrate/events/agent-loop-events.js";
 import { mergeAbortSignals } from "../../../infra/timing/abort.js";
-import { formatRuntimeNotification } from "../../session/control/background-work/runtime-notifications.js";
+import { formatRuntimeNotification } from "../../../infra/providers/llm/runtime-notifications.js";
 import { Log } from "../../../infra/diagnostics/log.js";
 import type { BackgroundWorkRegistry } from "../../session/control/background-work/background-work.js";
 import { armEarlyLook, checkedCommands, NEW_COMMAND_SECONDS, runningCommandFacts, runningCommandQuestion } from "../tools/bash/execution/running-command-check.js";

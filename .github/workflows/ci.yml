@@ -149,8 +149,5 @@ jobs:
           "HOME=$userProfile" >> $env:GITHUB_ENV
           "TEMP=$temp" >> $env:GITHUB_ENV
           "TMP=$temp" >> $env:GITHUB_ENV
-      # Bun's 5-second test deadline assumes a development machine. On a
-      # hosted runner, healthy slow cases take up to about 8 seconds, so CI
-      # uses the 20-second deadline that Windows already gets locally.
       - name: Unit tests
-        run: bun run test --timeout 20000
+        run: bun run test

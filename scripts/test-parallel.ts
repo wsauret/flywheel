@@ -458,14 +458,13 @@ async function main(): Promise<void> {
   const traceTimings = process.env.TEST_SHARD_TIMINGS === "1";
   const readsHeadings = measures || traceTimings;
 
-  // Cases that run a real shell are the slowest in the suite, and starting
-  // powershell.exe costs far more than starting bash, so Windows gets a wider
-  // default deadline than Bun's own. An explicit --timeout still wins, and POSIX
-  // keeps the tighter default that catches a genuinely hung case.
-  const defaultTimeout = process.platform === "win32"
-    && !plan.passThrough.some((arg) => arg === "--timeout" || arg.startsWith("--timeout="))
-    ? ["--timeout", "20000"]
-    : [];
+  // Bun's own deadline of 5 seconds is wall time, so it also counts the time
+  // that a healthy case waits for a busy processor. The slowest healthy cases
+  // pass it on a loaded machine, and on Windows the start of powershell.exe
+  // adds seconds. An explicit --timeout still wins.
+  const defaultTimeout = plan.passThrough.some((arg) => arg === "--timeout" || arg.startsWith("--timeout="))
+    ? []
+    : ["--timeout", "20000"];
 
   const bandLabel = (bandNumber: number): string => `band-${bandNumber}`;
   // --conditions=browser: solid-js must resolve to its browser runtime so

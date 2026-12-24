@@ -1,4 +1,4 @@
-import { escapeXml, formatRuntimeNotification } from "./runtime-notifications.js"
+import { escapeXml, formatRuntimeNotification } from "../../../../infra/providers/llm/runtime-notifications.js"
 import type { BackgroundWorkMeta, BackgroundWorkResult } from "./background-work-types.js"
 import { WATCH_ENDED_TAG, WATCH_EVENT_TAG, WATCH_SUMMARY_ELEMENT, watchLabel } from "../../../../infra/substrate/events/watch-notices.js"
 import { PERSON_STOP_INSTRUCTION } from "../../../../infra/substrate/runtime-facts/tool-outcome.js"
