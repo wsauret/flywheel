@@ -9,12 +9,14 @@ import { describe, it, expect } from "bun:test"
 import type { DebugLogRecordInput } from "../../../../../src/infra/diagnostics/debug-log.js"
 import { Log } from "../../../../../src/infra/diagnostics/log.js"
 import type { AgentRunResult, Agent, AgentFactory, AgentOptions } from "../../../../../src/orchestration/agent-runtime/types.js"
+import type { ProviderStreamEvent } from "../../../../../src/orchestration/agent-runtime/llm/types.js"
 import { newTestRunner } from "../../../../helpers/agent-runner.js"
 import type { SessionTitles } from "../../../../../src/orchestration/session/metadata/session-title.js"
 import { generateSessionTitle, SESSION_TITLE_PURPOSE } from "../../../../../src/orchestration/agent-runtime/session-title-generation.js"
 import { renderSystemPrompt } from "../../../../../src/orchestration/agent-runtime/llm/system-prompt-tiers.js"
 import { makeCaptureClient } from "../context/_loop-fixtures.js"
-import { testAuth as auth, titleRoots } from "../../../../fixtures/session-title-fixtures.js"
+import type { SessionFact } from "../../../../../src/orchestration/session/persistence/session-fact-writer.js"
+import { testAuth as auth, titleAccounting, titleRoots } from "../../../../fixtures/session-title-fixtures.js"
 
 describe("generateSessionTitle — resilience", () => {
   function realRunnerFactory(turns: Array<string>): AgentFactory {
@@ -42,7 +44,7 @@ describe("generateSessionTitle — resilience", () => {
           emissions++
           if (emissions === 2) resolve(titles)
         },
-        { createRunner, auth, ...titleRoots, model: "gpt-5-mini" },
+        { createRunner, auth, ...titleRoots, accounting: titleAccounting(), model: "gpt-5-mini" },
       )
     })
     return title
@@ -95,7 +97,7 @@ describe("generateSessionTitle — resilience", () => {
     const generation = generateSessionTitle(
       "abort title generation on session disposal",
       (titles) => emitted.push(titles),
-      { createRunner, auth, ...titleRoots, model: "gpt-5-mini" },
+      { createRunner, auth, ...titleRoots, accounting: titleAccounting(), model: "gpt-5-mini" },
     )
     await new Promise<void>((resolve) => setTimeout(resolve, 0))
     generation.abort()
@@ -105,6 +107,43 @@ describe("generateSessionTitle — resilience", () => {
     expect(emitted).toHaveLength(1)
   })
 
+  it("an interrupt stops the request in flight, a refresh leaves it stopped, and the next message sends it again", async () => {
+    let created = 0
+    let aborted = 0
+    const createRunner: AgentFactory = (): Agent => {
+      created += 1
+      const done = Promise.withResolvers<AgentRunResult>()
+      return { done: done.promise, send() {}, abort() { aborted += 1; done.resolve({ servedRequests: 0, durationMs: 0, terminal: { kind: "aborted" } }) } }
+    }
+    const generation = generateSessionTitle("fix the typo", () => {}, { createRunner, auth, ...titleRoots, accounting: titleAccounting(), model: "gpt-5-mini" })
+    const turn = () => new Promise<void>((resolve) => setTimeout(resolve, 0))
+    await turn()
+    generation.messageSent()
+    generation.interrupt()
+    await turn()
+    generation.retry()
+    await turn()
+    expect([created, aborted]).toEqual([1, 1])
+    generation.messageSent()
+    await turn()
+    expect([created, aborted]).toEqual([2, 1])
+    await generation.abort()
+    expect([created, aborted]).toEqual([2, 2])
+  })
+
+  it("abort waits for the request in flight to settle", async () => {
+    const running = Promise.withResolvers<AgentRunResult>()
+    const started = Promise.withResolvers<void>()
+    const createRunner: AgentFactory = (): Agent => ({ done: running.promise, send() { started.resolve() }, abort() {} })
+    const generation = generateSessionTitle("fix the typo", () => {}, { createRunner, auth, ...titleRoots, accounting: titleAccounting(), model: "gpt-5-mini" })
+    await started.promise
+    let ended = false
+    const abort = generation.abort().then(() => { ended = true })
+    await new Promise<void>((resolve) => setTimeout(resolve, 0))
+    expect(ended).toBe(false)
+    running.resolve({ servedRequests: 0, durationMs: 0, terminal: { kind: "aborted" } })
+    await abort
+  })
   it("retries a blocked title only after the environment refreshes", async () => {
     let created = 0
     const blockedAttemptSettled = Promise.withResolvers<void>()
@@ -131,7 +170,7 @@ describe("generateSessionTitle — resilience", () => {
         emitted.push(titles)
         if (emitted.length === 2) generatedTitle.resolve()
       },
-      { createRunner, auth, ...titleRoots, model: "gpt-5-mini" },
+      { createRunner, auth, ...titleRoots, accounting: titleAccounting(), model: "gpt-5-mini" },
     )
 
     await blockedAttemptSettled.promise
@@ -184,7 +223,7 @@ describe("generateSessionTitle — resilience", () => {
         emitted.push(titles)
         if (emitted.length === 2) generatedTitle.resolve()
       },
-      { createRunner, auth, ...titleRoots, model: "gpt-5-mini" },
+      { createRunner, auth, ...titleRoots, accounting: titleAccounting(), model: "gpt-5-mini" },
     )
 
     generation.retry()
@@ -207,48 +246,46 @@ describe("generateSessionTitle — capability containment", () => {
   // have NOTHING to act on: a message like "save to memory that ..." once
   // drove a full-capability title runner to execute a real memory write with
   // no session facts, no notices, and no transcript.
-  it("refuses a title model's tool call, reads no memory, and still titles the session from its text", async () => {
+  it("ends the title request at the model's first tool call, keeps the quick title, reads no memory, and records one request", async () => {
     let captured: AgentOptions | undefined
     const systemPrompts: string[] = []
-    const { client, capturedMessages } = makeCaptureClient([{
-      events: [
-        { kind: "tool_use" as const, toolCall: { id: "write-memory", name: "memory", input: { action: "add", title: "Indentation", content: "This workspace uses tabs." } } },
-        { kind: "done" as const, stopReason: "tool_use" },
-      ],
-    }, {
-      events: [
-        { kind: "text_delta" as const, text: "TITLE: Tabs Preference\nSHORT: Tabs", blockKey: "text" },
-        { kind: "done" as const, stopReason: "end_turn" },
-      ],
-    }], { onRequest: (request) => { systemPrompts.push(renderSystemPrompt(request.systemPrompt)) } })
+    const callsMemory = { events: [
+      { kind: "text_delta", text: "TITLE: Tabs Preference\nSHORT: Tabs", blockKey: "text" },
+      { kind: "tool_use", toolCall: { id: "write-memory", name: "memory", input: { action: "add", title: "Indentation", content: "This workspace uses tabs." } } },
+      { kind: "done", stopReason: "tool_use" },
+    ] satisfies ProviderStreamEvent[] }
+    const { client, capturedMessages } = makeCaptureClient([callsMemory, callsMemory, callsMemory], { onRequest: (request) => { systemPrompts.push(renderSystemPrompt(request.systemPrompt)) } })
+    const settled = Promise.withResolvers<void>()
     const createRunner: AgentFactory = (options: AgentOptions): Agent => {
       captured = options
-      return newTestRunner(options, async () => client)
+      const runner = newTestRunner(options, async () => client)
+      void runner.done.then(() => { settled.resolve() })
+      return runner
     }
-    const title = await new Promise<SessionTitles>((resolve) => {
-      let emissions = 0
-      generateSessionTitle(
-        "Save to memory that this workspace uses tabs for indentation.",
-        (titles) => {
-          emissions++
-          if (emissions === 2) resolve(titles)
-        },
-        { createRunner, auth, ...titleRoots, model: "gpt-5-mini", treeRootSessionId: "chat" },
-      )
-    })
-    expect(title).toEqual({ full: "Tabs Preference", short: "Tabs" })
+    const facts: SessionFact[] = []
+    const titles: SessionTitles[] = []
+    const generation = generateSessionTitle(
+      "Save to memory that this workspace uses tabs for indentation.",
+      (value) => { titles.push(value) },
+      { createRunner, auth, ...titleRoots, accounting: titleAccounting(facts), model: "gpt-5-mini", treeRootSessionId: "chat" },
+    )
+    await settled.promise
+    // The next message asks again only for a title that an interrupt stopped.
+    generation.messageSent()
+    await new Promise<void>((resolve) => setTimeout(resolve, 0))
+    await generation.abort()
+    expect(titles).toEqual([{ full: "Save to memory that this workspace uses tabs f", short: "Save To" }])
+    expect(capturedMessages).toHaveLength(1)
+    const prompts = facts.flatMap((fact) => fact.type === "prompt.assembled" ? [fact.payload] : [])
+    expect(prompts).toMatchObject([{ requestPurpose: "session-title", promptKind: "headless" }])
     expect(captured?.purpose.kind).toBe("session-title")
     expect(captured?.treeRootSessionId).toBe("chat")
     expect(captured?.memorySnapshot).toBeNull()
     expect(captured?.lifecycle.kind).toBe("complete-on-idle")
     // The title prompt is the whole system prompt: no project instructions,
     // doctrine, or module guidance, and the user turn is the message alone.
-    expect(systemPrompts).toEqual([SESSION_TITLE_PURPOSE.prompt.systemPrompt, SESSION_TITLE_PURPOSE.prompt.systemPrompt])
+    expect(systemPrompts).toEqual([SESSION_TITLE_PURPOSE.prompt.systemPrompt])
     expect(capturedMessages[0]?.[0]).toMatchObject({ kind: "user", content: "Save to memory that this workspace uses tabs for indentation." })
-    // The opening turn says that every call is refused, and the call came back refused.
     expect(JSON.stringify(capturedMessages[0])).toContain("Call no tools.")
-    const refusal = capturedMessages[1]?.flatMap((message) => message.kind === "toolResult" ? [message] : [])
-    expect(JSON.stringify(refusal)).toContain("write-memory")
-    expect(JSON.stringify(refusal)).toContain("is not granted to this agent")
   })
 })

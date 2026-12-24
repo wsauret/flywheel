@@ -1,4 +1,5 @@
 import { Schema } from "effect";
+import { RequestPurposeSchema } from "../../providers/llm/usage/request-purpose.js";
 import { UsageEntrySchema } from "../../providers/llm/usage/usage-entry.js";
 import { LlmToolOutputPartSchema } from "../../providers/llm/tool-output-part-schema.js";
 import { ContentBlockSchema } from "./runtime-content-blocks.js";
@@ -110,6 +111,7 @@ export const UsageMeasuredEventDataSchema = Schema.Struct({
   usage_entry: UsageEntrySchema,
   parent_tool_use_id: Schema.optionalKey(Schema.String),
   budget_stream_id: Schema.NonEmptyString,
+  request_purpose: Schema.optionalKey(RequestPurposeSchema),
 });
 export const RateLimitEventDataSchema = Schema.StructWithRest(Schema.Struct({
   rate_limit_info: Schema.optionalKey(Schema.StructWithRest(Schema.Struct({

@@ -1,29 +1,19 @@
 import { afterEach, describe, expect, it } from "bun:test"
-import { contentEvidence } from "../../../../src/infra/substrate/runtime-facts/content-evidence.js"
 import { EventReaderService, EventStoreWriterService } from "../../../../src/infra/substrate/store/event-store-effect.js"
-import type { AsyncEventStateReadSurface } from "../../../../src/infra/substrate/store/event-store-types.js"
-import { reconcileChildSessionCompletions } from "../../../../src/orchestration/session/control/children/child-session-reconciliation.js"
-import { tryOpenConversationTree } from "../../../../src/orchestration/session/conversation/tree/conversation-tree-handle.js"
-import { redactMessage } from "../../../../src/orchestration/session/conversation/redact-message.js"
-import { createSessionFactWriter } from "../../../../src/orchestration/session/persistence/session-fact-writer.js"
-import { recordChildWorkflowStartFailure } from "../../../../src/orchestration/session/control/children/child-workflow-result.js"
 import { liveWorkflowControl, liveWorkflowControls } from "../../../../src/orchestration/session/control/live-session-control.js"
 import { QUEUED_BACKGROUND_NOTIFICATION_IN_FLIGHT_KIND } from "../../../../src/orchestration/session/conversation/queued-background-notifications.js"
-import { createWorkflowLaunchLifecycle } from "../../../../src/orchestration/workflow-host/lifecycle/launch-lifecycle.js"
 import { prepareWorkflowLaunch } from "../../../../src/orchestration/workflow-host/lifecycle/publish.js"
-import type { WorkflowHosts } from "../../../../src/orchestration/workflow-host/host-collection.js"
 import { createWorkflowHosts } from "../../../../src/orchestration/modules/workflows/host-collection.js"
 import { workflowRunReader } from "../../../../src/orchestration/module-contract/module-catalog.js"
 import { childSessionProjectionAttachment } from "../../../../src/orchestration/session-store/child-session-projection.js"
-import type { WorkflowDefinition } from "../../../../src/workflows/schema/workflow-schema.js"
 import type { WorkflowDeps } from "../../../../src/orchestration/agent-runtime/runner/workflow-deps.js"
 import { CONFIG_DEFAULTS } from "../../../../src/orchestration/config/schema/schema.js"
 import { captureRuntimeConfigRequest } from "../../../../src/orchestration/config/request-config.js"
 import { readWorkflowControl } from "../../../../src/workflows/vm/recovery/recovery-fold.js"
-import { createSupervisorTestContext, disposeSupervisorTestContext } from "../../../fixtures/runtime-supervisor-fixtures.js"
-import { cleanupProjectRoots, createCapabilities, createDeps, fixtureWorkflow, makeWorkflowDeps, seedWorkflowRequest, until } from "./_workflow-controller-fixtures.js"
+import { createCapabilities, createDeps, fixtureWorkflow, makeWorkflowDeps, seedWorkflowRequest, until } from "./_workflow-controller-fixtures.js"
 import { capabilityAccessFor } from "../../../../src/orchestration/agent-runtime/tools/types.js"
 import type { ProviderStreamEvent } from "../../../../src/orchestration/agent-runtime/llm/types.js"
+import { createSessionStatsReader } from "../../../../src/orchestration/modules/subscription-usage/session-stats.js"
 import { newTestRunner } from "../../../helpers/agent-runner"
 import { refusingLauncher } from "../../../helpers/launcher-fake"
 import { asModelClient } from "../agent-runtime/_model-client"
@@ -32,135 +22,9 @@ import { createWorkflowController } from "../../../../src/orchestration/workflow
 import { readOwedWork } from "../../../../src/orchestration/session/control/owed-work.js"
 import { HOSTED_WORKFLOW_IN_FLIGHT_KIND, isHostedWorkflow, putHostedWorkflow } from "../../../../src/orchestration/session/control/hosted-workflow-cell.js"
 import { WHOLE_WORKFLOW } from "../../../../src/orchestration/session/conversation/addressed-workflow-messages.js"
+import { disposeWorkflowRuns, runContext, servedHosts, workflowRun } from "./_workflow-run-fixture.js"
 
-const contexts: ReturnType<typeof createSupervisorTestContext>[] = []
-const hosts: WorkflowHosts[] = []
-afterEach(async () => {
-  for (const host of hosts.splice(0)) await host.disposeAll("runtime")
-  cleanupProjectRoots()
-  for (const ctx of contexts.splice(0)) {
-    await ctx.sessionStore.disposeAll()
-    await disposeSupervisorTestContext(ctx)
-  }
-})
-
-function servedHosts(ctx: ReturnType<typeof createSupervisorTestContext>, reader: AsyncEventStateReadSurface): WorkflowHosts {
-  const collection = createWorkflowHosts({ runtime: ctx.runtime, projectionReader: reader, writer: ctx.store, attachChildProjection: childSessionProjectionAttachment(ctx.sessionStore), served: true })
-  hosts.push(collection)
-  return collection
-}
-
-/** A launched run of `options.workflow` on `options.workflowDeps`, by default a zero-agent workflow over an empty list.
- *  `options.beforeStart` runs after publication, before the host starts the run. */
-async function workflowRun(firstReport: "pending" | "fails" | "delayed", resumeStartFailure = false, summary?: string, options: { readonly workflow?: WorkflowDefinition; readonly workflowDeps?: WorkflowDeps; readonly beforeStart?: () => void } = {}) {
-  const ctx = createSupervisorTestContext()
-  contexts.push(ctx)
-  const reader = ctx.runtime.runSync(EventReaderService)
-  const parentSessionId = await ctx.manager.createChat({ id: "parent", name: "Parent" })
-  const parent = await ctx.manager.read(parentSessionId)
-  if (parent?.kind !== "chat") throw new Error("missing parent")
-  const workflow = options.workflow ?? loadedWorkflow({
-    id: "empty-list", name: "Empty list",
-    input: { fields: { items: { type: "list", description: "Targets", max: 1, unique: "id", of: { type: "object", fields: { id: { type: "string", description: "Target" } } } } } },
-    phases: [{ phase: "work", over: "input.items", brief: "Do the work.", writes: [] }],
-  })
-  const base = options.workflowDeps ?? makeWorkflowDeps()
-  const definitionRevision = base.definitions.captureRevision()
-  const prepared = await prepareWorkflowLaunch({
-    workflow, description: "No targets", deps: base, authProfileId: "default", projectRoot: ctx.baseDir, definitionRevision,
-    ...options.workflow === undefined ? { input: { items: resumeStartFailure ? [{ id: "one" }] : [] } } : {},
-  })
-  const input = { source: { kind: "path", path: `${workflow.id}.workflow.yaml` }, description: "No targets", summary: "No targets" }
-  const evidence = contentEvidence(JSON.stringify(input))
-  const writer = createSessionFactWriter({ sessionId: parentSessionId, writer: ctx.store })
-  await writer.record({
-    type: "tool.input.completed", version: 2, actor: "agent",
-    payload: {
-      toolUseId: "launch", providerCallId: "launch", providerToolName: "workflow", toolName: "workflow", input,
-      inputBytes: evidence.bytes, inputSha256: evidence.sha256, inputPreview: evidence.preview,
-      executionMode: "background", traceKind: "subagent", childHasOwnViewport: true, modelRequestId: "request",
-    },
-  })
-  writer.dispose()
-  await ctx.manager.publishWorkflow({
-    id: "child", ...prepared, ...(summary === undefined ? {} : { summary }),
-    launchedFrom: { parentSessionId, conversationId: parent.conversationId, workflowDefinitionId: workflow.id, toolUseId: "launch", description: "No targets" },
-    facts: prepared.workflowFacts,
-  })
-  // The parent is a live chat whose one conversation writer commits each
-  // offered completion in turn and retires its hold, as its runner does.
-  let commits = Promise.resolve()
-  const commitNotification = async ({ key, text }: { key?: string; text: string }) => {
-    const tree = key === undefined ? undefined : await tryOpenConversationTree({ conversationId: parent.conversationId, sessionId: parentSessionId, store: reader, writer: ctx.store })
-    if (!tree || key === undefined) return false
-    const [append] = await tree.prepareMessagesAppend([{ id: key, message: redactMessage({ kind: "user", content: text, replyRequired: true }, false) }])
-    tree.dispose()
-    if (append) await ctx.store.appendBatch([{ ...append, inFlight: [{ op: "drop", kind: QUEUED_BACKGROUND_NOTIFICATION_IN_FLIGHT_KIND, key }] }])
-    return true
-  }
-  const reconcile = () => reconcileChildSessionCompletions({
-    parentSessionId, reader, projectionReader: reader, writer: ctx.store,
-    deliverNotification: (notification) => {
-      const committed = commits.then(() => commitNotification(notification))
-      commits = committed.then(() => {}, () => {})
-      return committed
-    },
-  })
-  if (resumeStartFailure) {
-    await recordChildWorkflowStartFailure({
-      parentSessionId, reader, projectionReader: reader, writer: ctx.store, toolUseId: "launch", childSessionId: "child", workflowDefinitionId: workflow.id,
-    })
-    // The parent reads the start failure before the person resumes the run.
-    await reconcile()
-  }
-  const resumed = Promise.withResolvers<void>()
-  const continueRun = Promise.withResolvers<void>()
-  let reconcilePriorFailure = resumeStartFailure
-  const projectionReader = {
-    ...reader,
-    readSlice: async (slice: Parameters<typeof reader.readSlice>[0]) => {
-      if (reconcilePriorFailure && slice.aggregateId === "workflow:child" && liveWorkflowControl(reader, "child")) {
-        reconcilePriorFailure = false
-        await reconcile()
-        resumed.resolve()
-        await continueRun.promise
-      }
-      return reader.readSlice(slice)
-    },
-  }
-  const reported = Promise.withResolvers<void>()
-  const releaseReport = Promise.withResolvers<void>()
-  let reports = 0
-  const workflowHosts = servedHosts(ctx, resumeStartFailure ? projectionReader : reader)
-  const lifecycle = createWorkflowLaunchLifecycle(createDeps({
-    ...ctx, workflowHosts, projectRoot: ctx.baseDir, executionCwd: ctx.baseDir,
-    eventReader: reader, projectionReader: reader, eventWriter: ctx.store,
-    reconcileChildSessionCompletions: async () => {
-      reports += 1
-      if (reports > 1) return reconcile()
-      if (firstReport === "delayed") await releaseReport.promise
-      if (firstReport === "fails") throw new Error("parent writer unavailable")
-      return { reconciledCount: 0, workflowAggregateReads: 0, durableTerminalChildSessionIds: [] }
-    },
-  }))
-  const tracking = await lifecycle.track("child", workflow.name, "new")
-  options.beforeStart?.()
-  const ended = Promise.withResolvers<void>()
-  const names: { label: string; shortLabel: string }[] = []
-  await workflowHosts.start({
-    sessionId: "child", description: "No targets", workflow, startMode: resumeStartFailure ? "operator_resume" : "launch",
-    projectRoot: ctx.baseDir, executionCwd: ctx.baseDir, manager: ctx.manager,
-    workflowDeps: { ...base, definitionRevision },
-    onSessionName: (labels) => { names.push(labels) },
-    onCoreCompleted: async (id, result) => {
-      try { return await lifecycle.notifyOriginCoreCompleted(id, result) }
-      finally { reported.resolve() }
-    },
-    onRunnerDone: async (id, result) => { await lifecycle.handleRunnerDone(id, result); ended.resolve() },
-    onRunnerError: async (id, error) => { await lifecycle.handleRunnerError(id, error); ended.resolve() },
-  })
-  return { ctx, workflowHosts, reader, lifecycle, tracking, resumed: resumed.promise, continueRun: continueRun.resolve, reported: reported.promise, releaseReport: releaseReport.resolve, ended: ended.promise, reconcile, reports: () => reports, names }
-}
+afterEach(disposeWorkflowRuns)
 
 function abortReasons(run: Awaited<ReturnType<typeof workflowRun>>) {
   return run.ctx.store.read({ aggregateId: "workflow:child", types: ["workflow.aborted"] }).map(({ payload }) => payload.reason)
@@ -334,8 +198,7 @@ describe("continuing a served workflow after exit", () => {
 
 describe("served workflow host ownership on state failure", () => {
   it.each(["exit", "person", "earlier exit"] as const)("settles a preparation overtaken by %s without starting the run", async (cause) => {
-    const ctx = createSupervisorTestContext()
-    contexts.push(ctx)
+    const ctx = runContext()
     const reader = ctx.runtime.runSync(EventReaderService)
     const id = "preparing-workflow"
     const deps = createDeps({ manager: ctx.manager, projectRoot: ctx.baseDir, eventReader: reader, projectionReader: reader, eventWriter: ctx.store })
@@ -380,8 +243,7 @@ describe("served workflow host ownership on state failure", () => {
   })
 
   it.each(["hosted read", "preparation drop", "settlement drop"] as const)("releases the host after a refused %s", async (failure) => {
-    const ctx = createSupervisorTestContext()
-    contexts.push(ctx)
+    const ctx = runContext()
     const reader = ctx.runtime.runSync(EventReaderService)
     const workflow = loadedWorkflow({
       id: "empty-list", name: "Empty list",
@@ -633,6 +495,51 @@ describe("workflow naming", () => {
       await run.reported
       expect(await workflowRunReader(run.reader).read("child")).toMatchObject({ label: "No targets", name: "No targets" })
       expect(run.names[0]).toEqual({ label: "No targets", shortLabel: "No Targets" })
+    } finally {
+      await run.workflowHosts.disposeAll("runtime")
+    }
+  })
+
+  it("records a run's title request in the workflow and charges it there, and the launching chat's Stats count it", async () => {
+    const base = makeWorkflowDeps()
+    const titled = Promise.withResolvers<void>()
+    const workflowDeps: WorkflowDeps = {
+      ...base,
+      createAgent: (options) => {
+        const agent = newTestRunner({
+          ...options, agentRegistry: new Map(), agentsMd: "", runtimeSurfaces: { ...options.runtimeSurfaces, launcher: refusingLauncher },
+          usageProfile: {
+            profileId: "default", authorityIncarnation: "test",
+            acquireAuthority: async (profileId) => ({ profileId, authorityIncarnation: "test", append: async () => ({ kind: "appended" as const }), release: async () => {} }),
+          },
+        }, async () => asModelClient({
+          accessProvider: "openai_api", modelFamily: "openai", model: "gpt-5.4", contextLimit: 100_000, outputLimit: 8_000, supportsReasoning: false,
+          accessProviderCandidate: { kind: "singleton", providerId: "openai_api", spendMode: "direct_api" }, credentialLineage: "00000000-0000-4000-8000-000000000002",
+          priceFor: () => ({ status: "unavailable", reason: "missing-rate-card" }),
+          async *streamWithTools() {
+            yield { kind: "text_delta", text: "TITLE: Empty target sweep\nSHORT: Sweep", blockKey: "title" }
+            yield { kind: "usage", final: true, inputTokens: 40, outputTokens: 8, cacheReadTokens: 0, cacheCreateTokens: 0, reasoningTokens: 0 }
+            yield { kind: "done", stopReason: "end_turn" }
+          },
+        }), undefined, base.captureProviderConnection)
+        if (options.purpose.kind === "session-title") void agent.done.then(() => { titled.resolve() })
+        return agent
+      },
+    }
+    const run = await workflowRun("pending", false, undefined, { workflowDeps })
+    try {
+      await run.reported
+      await titled.promise
+      await until(() => run.names.length === 2, "the generated title")
+      expect(run.names[1]).toEqual({ label: "Empty target sweep", shortLabel: "Sweep" })
+      const recorded = (aggregateId: string) => run.ctx.store.read({ aggregateId, types: ["prompt.assembled", "model.usage.measured"] }).map(({ type, payload }) => [type, payload.requestPurpose])
+      expect(recorded("workflow:child")).toEqual([["prompt.assembled", "session-title"], ["model.usage.measured", "session-title"]])
+      expect(recorded("session:child")).toEqual([])
+      expect(await createSessionStatsReader(run.reader)("parent")).toMatchObject({
+        descendantCount: 0, totals: { attempts: 1, tokens: { input: 40, output: 8 } }, ownRequests: [{ purpose: "session-title", attempts: 1 }],
+      })
+      // The facts of the title stand between the run's control facts, and the run still replays as completed.
+      expect((await readWorkflowControl(run.reader, "child")).status).toBe("completed")
     } finally {
       await run.workflowHosts.disposeAll("runtime")
     }

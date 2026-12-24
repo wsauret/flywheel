@@ -30,13 +30,15 @@ import { type AssistantTurnResult, createResponseEvidence, handleStreamEvent, se
 import { hasAssistantOutput } from "./assistant-output.js";
 import { createRequestStreamTelemetry } from "./stream-telemetry.js";
 import { isProviderResponseEvent, type PrefixHoldTicket } from "./prompt-prefix-hold.js";
+import type { RequestPurpose } from "../../../../infra/providers/llm/usage/request-purpose.js";
 import { settlementDraft, usageAttempt, type UsageSettlementContext } from "../../request/usage/attempt-settlement.js";
 
 const log = Log.create({ service: "assistant-turn-stream" });
 
 export interface AssistantAttemptInput {
   interactionProfile: ModelInteractionProfile;
-  requestPurpose?: "compaction";
+  /** Why Flywheel sends the request. Undefined for a request of the conversation itself. */
+  requestPurpose?: RequestPurpose | undefined;
   messages: ConversationMessage[];
   tools?: StreamOptions["tools"];
   systemPrompt?: SystemPromptTiers;
@@ -271,7 +273,7 @@ export function createAssistantAttempt(candidate: AttemptCandidate, input: Assis
         const settlement = input.usageSettlement;
         if (settlement) {
           unmeasured = { ...usageAttempt(attemptId, new Date().toISOString(), settlement.profileId, serving), coverage: "unmeasured" };
-          await settlement.settlement.begin(settlementDraft(settlement, attemptId, input.turn, unmeasured));
+          await settlement.settlement.begin(settlementDraft(settlement, attemptId, input.turn, unmeasured, input.requestPurpose));
         }
         const options: StreamOptions = {
           ...request,
@@ -310,7 +312,7 @@ export function createAssistantAttempt(candidate: AttemptCandidate, input: Assis
       if (telemetryRecorded) await telemetryRecorded;
       if (canonicalEvent.kind === "provider_response_started") responseStarted = true;
       if (canonicalEvent.kind === "usage" && input.usageSettlement && unmeasured && attemptId) {
-        await input.usageSettlement.settlement.checkpoint(settlementDraft(input.usageSettlement, attemptId, input.turn, measuredEntry(unmeasured, serving, canonicalEvent)));
+        await input.usageSettlement.settlement.checkpoint(settlementDraft(input.usageSettlement, attemptId, input.turn, measuredEntry(unmeasured, serving, canonicalEvent), input.requestPurpose));
       }
       // The terminal event is retained on the result, never forwarded: the
       // turn's terminal runtime projection belongs after the assistant and its

@@ -1,6 +1,7 @@
 import { Schema } from "effect"
 import { defineFact } from "../../../infra/substrate/facts/event-registry.js"
 import { ImageRequestAuditSchema, ProviderRequestErrorSchema, ProviderRequestIdentitySchema, ProviderRequestOmittedToolSchema, ProviderRequestOutcomeSchema, LowercaseSha256, ProviderRequestToolSchema, ProviderStreamSummarySchema, PromptStaleMaskingSchema, PromptToolHistoryProjectionSchema, PromptHistoryLoweringSchema, ProviderRequestAuditOptionsSchema, ProviderRequestServedSpeedSchema, ProviderTransportContextSchema } from "./provider-request-audit-types.js"
+import { RequestPurposeSchema } from "../../../infra/providers/llm/usage/request-purpose.js"
 import { ModelSpeedSchema } from "../../../infra/providers/llm/models/model-speed.js"
 import { AccessProviderCandidateSchema, AccessProviderCatalogProvenanceSchema } from "../../../infra/providers/llm/access/access-provider.js"
 
@@ -18,7 +19,10 @@ const PromptAssembledSchema = defineFact({
   type: "prompt.assembled", version: 5, actor: Schema.Literal("flywheel"),
   payload: Schema.Struct({
     requestId: NonEmptyString, identity: ProviderRequestIdentitySchema, turn: PositiveInt,
-    promptKind: NonEmptyString, requestPurpose: Schema.optionalKey(Schema.Literal("compaction")),
+    promptKind: NonEmptyString,
+    // Absent for a request of the conversation itself. Records through v0.1.7 state `compaction` and no other purpose, so
+    // the title and review requests of that release have none.
+    requestPurpose: Schema.optionalKey(RequestPurposeSchema),
     systemPromptHash: LowercaseSha256, systemPrompt: Schema.optionalKey(Schema.String),
     toolSurfaceHash: LowercaseSha256, promptSha256: LowercaseSha256, messageCount: NonNegativeInt,
     estimatedContextTokens: NonNegativeNumber, attemptStaticTokens: NonNegativeNumber,

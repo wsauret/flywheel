@@ -2,6 +2,7 @@ import { Schema } from "effect"
 import { InFlightSwapConflictError } from "../../../infra/substrate/store/event-store-types.js"
 import type { AsyncEventStateReadSurface, InFlightPayload, InFlightWrite } from "../../../infra/substrate/store/event-store-types.js"
 import type { UsageAuthority } from "../../../infra/providers/llm/usage/usage-authority.js"
+import { RequestPurposeSchema, type RequestPurpose } from "../../../infra/providers/llm/usage/request-purpose.js"
 import { decodeUsageEntry, UsageEntrySchema, type UsageEntry } from "../../../infra/providers/llm/usage/usage-entry.js"
 import { Log } from "../../../infra/diagnostics/log.js"
 import { coalesceRepeats } from "../../../infra/diagnostics/repeat-coalescer.js"
@@ -33,6 +34,7 @@ const UsageSettlementDraftSchema = Schema.Struct({
   /** The attempt of an agent of a workflow that made the request. */
   workflowAttemptId: Schema.optionalKey(NonEmptyString),
   parentToolUseId: Schema.optionalKey(NonEmptyString),
+  requestPurpose: Schema.optionalKey(RequestPurposeSchema),
 })
 
 /** One attempt's settlement record: the entry it settles as, with the request identity its session facts need. */
@@ -149,6 +151,7 @@ export function createSessionUsageSettlement(options: SessionUsageSettlementOpti
               ...entry,
               ...(draft.parentToolUseId ? { parentToolUseId: draft.parentToolUseId } : {}),
               budgetStreamId: draft.budgetStreamId,
+              ...(draft.requestPurpose ? { requestPurpose: draft.requestPurpose } : {}),
             },
           }, undefined, [guardedRetirement])
         })
@@ -169,14 +172,14 @@ export function createSessionUsageSettlement(options: SessionUsageSettlementOpti
  * request because no session exists to own a recoverable checkpoint. */
 export function createProcessUsageSettlement(options: {
   readonly acquireAuthority: (profileId: string) => Promise<UsageSettlementAuthorityLease>
-  readonly onCommitted: (entry: UsageSettlementDraft["entry"]) => void
+  readonly onCommitted: (entry: UsageSettlementDraft["entry"], requestPurpose: RequestPurpose | undefined) => void
 }): UsageSettlement {
   return createUsageSettlement({
     putInFlight: () => Promise.resolve(),
     retire: () => Promise.resolve(),
     acquireAuthority: options.acquireAuthority,
     publish: (draft) => {
-      options.onCommitted(draft.entry)
+      options.onCommitted(draft.entry, draft.requestPurpose)
       return Promise.resolve({ kind: "published" })
     },
   })

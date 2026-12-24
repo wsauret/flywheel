@@ -192,7 +192,7 @@ When Flywheel must recalculate a project's session totals, each session keeps sh
 
 ## PI-INTERACTION-126: Stats shows the session's usage readings
 
-Users can inspect the current session's live cache reuse, token and request usage, tool outcomes, and cost breakdowns, including descendant work, from Stats on every client. Each reading names its scope and any missing data. Cache reuse is the share of reported input read from cache, and missing cache detail reads as unavailable, never zero. When a refresh fails, Stats keeps that session's latest reading, shows the failure, and offers Retry, and it never shows another session's reading.
+Users can inspect the current session's live cache reuse, token and request usage, tool outcomes, and cost breakdowns, including descendant work, from Stats on every client. Requests that Flywheel sent by itself, such as titles and learning reviews, count in the totals and also show by kind. Each reading names its scope and any missing data. Cache reuse is the share of reported input read from cache, and missing cache detail reads as unavailable, never zero. When a refresh fails, Stats keeps that session's latest reading, shows the failure, and offers Retry, and it never shows another session's reading.
 
 ## PI-INTERACTION-127: Generation speed is measured and comparable
 

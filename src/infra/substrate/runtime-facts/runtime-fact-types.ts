@@ -1,4 +1,5 @@
 import { Schema } from "effect";
+import { RequestPurposeSchema } from "../../providers/llm/usage/request-purpose.js";
 import { MeasuredUsageEntrySchema, UnmeasuredUsageEntrySchema } from "../../providers/llm/usage/usage-entry.js";
 import { evidenceResultPayload, evidenceOutputPayload, nestedContentWithinCap } from "./runtime-mutation-evidence.js";
 import { ToolContentReferenceSchema } from "./tool-content.js";
@@ -227,6 +228,8 @@ const ModelContextMeasured = defineRuntimeFact({
 const UsageMeasuredStreamFields = {
   parentToolUseId: Schema.optionalKey(Schema.String),
   budgetStreamId: Schema.NonEmptyString,
+  // Absent for a request of the conversation itself, and on every record through v0.1.7, which stated no purpose.
+  requestPurpose: Schema.optionalKey(RequestPurposeSchema),
 } as const;
 
 /** The settled entry of one provider attempt. */

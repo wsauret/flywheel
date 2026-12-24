@@ -120,6 +120,7 @@ interface BudgetExhaustionInput {
   pushUser(content: string | ContentBlock[]): void | Promise<void>;
   pushToolResults(results: ReadonlyArray<ToolResultEntry>): void | Promise<void>;
   usageSettlement?: AssistantAttemptInput["usageSettlement"];
+  requestPurpose?: AssistantAttemptInput["requestPurpose"];
   flushCanonicalMessages?: AgentLoopOptions["flushCanonicalMessages"];
   awaitDurableFacts?: AgentLoopOptions["awaitDurableFacts"];
 }
@@ -156,6 +157,7 @@ export async function runBudgetExhaustionTurn(input: BudgetExhaustionInput): Pro
     providerSessionKey: input.providerSessionKey,
     promptCacheKey: input.promptCacheKey,
     usageSettlement: input.usageSettlement,
+    requestPurpose: input.requestPurpose,
     turn: input.turn,
     toolContext: input.toolContext,
     background: input.background,
@@ -199,6 +201,7 @@ interface ExhaustionStreamInput {
   onLoginWait?: (waiting: boolean) => void;
   waitForEventCapacity?: AssistantAttemptInput["waitForEventCapacity"];
   usageSettlement?: AssistantAttemptInput["usageSettlement"];
+  requestPurpose?: AssistantAttemptInput["requestPurpose"];
   turn: OwnedTurn;
   toolContext: ToolContext;
   background: AgentLoopOptions["background"];
@@ -251,6 +254,7 @@ async function attemptExhaustionTurn(input: ExhaustionStreamInput & BudgetReques
         speed: input.speed,
         requestAudit: input.requestAudit,
         usageSettlement: input.usageSettlement,
+        requestPurpose: input.requestPurpose,
         toolHistoryProjection: outgoing.toolHistoryProjection,
         waitForEventCapacity: input.waitForEventCapacity,
         turn: input.turnOrdinal,

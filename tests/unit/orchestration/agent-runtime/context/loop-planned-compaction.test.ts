@@ -48,8 +48,10 @@ describe("planned agent-loop compaction", () => {
     let compactions = 0;
     let parks = 0;
     const notices: string[] = [];
+    const purposes: (string | undefined)[] = [];
     const result = await runAgentLoop({
       client, ...notes, systemPrompt: stableSystemPrompt("test"), instruction: "original request",
+      requestAudit: { recordRequest: ({ requestId, turn, requestPurpose }) => { purposes.push(requestPurpose); return { requestId, turn }; }, recordResponse: () => {}, recordStreamStarted: () => {}, recordStreamEvent: () => {}, recordStreamCompleted: () => {} },
       executionCwd: "/scratch", userDataRoot: "/scratch/.test-account", projectRoot: "/scratch", artifactScopeId: "idle-checkpoint", retrievalSessionId: "idle-checkpoint",
       providerSessionKey: "idle-checkpoint", promptCacheKey: "idle-checkpoint",
       seed: { kind: "fresh" }, onEvent: (event) => { if (event.kind === "compaction_done" && event.success) compactions++; }, signal: abort.signal,
@@ -66,6 +68,8 @@ describe("planned agent-loop compaction", () => {
     expect(result.kind).toBe(outcome === "interrupted" ? "aborted" : "input_closed");
     expect(compactions).toBe(saved ? 1 : 0);
     expect(capturedMessages).toHaveLength(2);
+    // The turn's own request has no purpose; the save round's names its own.
+    expect(purposes).toEqual([undefined, "compaction"]);
     expect(parks).toBe(outcome === "interrupted" ? 1 : 2);
     if (outcome === "interrupted") expect(notices).not.toContain("Idle checkpoint did not save session notes. Context has been kept.");
   });

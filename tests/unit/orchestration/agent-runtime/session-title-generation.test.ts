@@ -4,7 +4,7 @@ import { generateSessionTitle } from "../../../../src/orchestration/agent-runtim
 import { resolveSessionRoles } from "../../../../src/orchestration/agent-runtime/request/roles/session-roles.js"
 import { newTestRunner } from "../../../helpers/agent-runner.js"
 import { roleCapture } from "../../../helpers/role-capture.js"
-import { testAuth as auth, titleRoots } from "../../../fixtures/session-title-fixtures.js"
+import { testAuth as auth, titleAccounting, titleRoots } from "../../../fixtures/session-title-fixtures.js"
 import { asModelClient } from "./_model-client.js"
 
 it("resolves title requests again when the catalog changes during a validation retry", async () => {
@@ -14,7 +14,7 @@ it("resolves title requests again when the catalog changes during a validation r
   const generation = generateSessionTitle("name this session", (value) => {
     if (requested.length === 2) title.resolve(value)
   }, {
-    auth, ...titleRoots, model: "gpt-6-luna",
+    auth, ...titleRoots, accounting: titleAccounting(), model: "gpt-6-luna",
     resolveRoles: (capture) => resolveSessionRoles({ defaults: {}, overrides: {} }, capture ?? roleCapture(models), titleRoots.userDataRoot),
     createRunner: (options) => newTestRunner(options, async (model) => asModelClient({
       model, modelFamily: model.startsWith("claude") ? "anthropic" : "openai", accessProvider: "openai_api",

@@ -37,12 +37,13 @@ it("keeps long model labels, rates, missing measurements and coverage readable a
   let stats: UsageSessionStats = {
     sessionId: "session-a", asOf: 1, partial: true, descendantCount: 1,
     direct: summary, descendants: summary, totals: { ...summary, unmeasuredAttempts: 2, partialAttempts: 1, cacheComplete: false }, models: [{ ...summary, model: "measured-model" }], tools: [{ name: "read", calls: 1, errors: 0, blocked: 0, cancelled: 0, interrupted: 0, stopped: 0 }],
+    ownRequests: [{ ...summary, purpose: "session-title", attempts: 1 }, { ...summary, purpose: "learning-review" }],
     generation: { basis: "O200kBase", totals: measured, coverageComplete: false, models: [
       { ...measured, model, reasoningEffort: "high" },
       { ...measured, model: "unmeasured-model", reasoningEffort: "medium", averageTokensPerSecond: null },
     ] },
   }
-  const { rendered, modal } = await renderStats(() => stats, { width: 80, height: 60 })
+  const { rendered, modal } = await renderStats(() => stats, { width: 80, height: 72 })
   try {
     const frame = rendered.captureCharFrame()
     const lines = frame.split("\n")
@@ -63,18 +64,31 @@ it("keeps long model labels, rates, missing measurements and coverage readable a
     expect(readable).toContain("Reported cache hit rate  Unavailable (not reported for every request)")
     expect(readable).toContain("Cached Unavailable · Uncached Unavailable")
     expect(readable).toContain("Not billed provider tokens.")
+    const own = lines.findIndex((line) => line.includes("Sent by Flywheel"))
+    expect(lines.slice(own, own + 6).map((line) => line.replace(/[│┃]/g, "").trim())).toEqual([
+      "Sent by Flywheel",
+      "Titles", "1 request · $0.25 billed · $0.00 subscription-equivalent value",
+      "Learning reviews", "3 requests · $0.25 billed · $0.00 subscription-equivalent value",
+      "Requests that Flywheel sent by itself. The totals include them.",
+    ])
     modal.stack[0]?.onKey?.({ name: "m" })
     modal.stack[0]?.onKey?.({ name: "t" })
     await rendered.renderOnce()
     const descendants = (node: Renderable): Renderable[] => [node, ...node.getChildren().flatMap(descendants)]
-    const held = descendants(rendered.renderer.root).filter(node => node instanceof TextRenderable && /measured-model|read  |avg tok/.test(node.plainText))
+    const held = descendants(rendered.renderer.root).filter(node => node instanceof TextRenderable && /measured-model|read  |avg tok|Titles/.test(node.plainText))
     expect(held.length).toBeGreaterThan(2)
-    stats = { ...structuredClone(stats), tools: stats.tools.map(tool => ({ ...tool, calls: 7 })), generation: { ...stats.generation, models: stats.generation.models.map(row => ({ ...row, averageTokensPerSecond: 30 })) } }
+    stats = { ...structuredClone(stats), ownRequests: stats.ownRequests.map(row => ({ ...row, attempts: 9 })), tools: stats.tools.map(tool => ({ ...tool, calls: 7 })), generation: { ...stats.generation, models: stats.generation.models.map(row => ({ ...row, averageTokensPerSecond: 30 })) } }
     modal.stack[0]?.onKey?.({ name: "r" })
     await Promise.resolve()
     await rendered.renderOnce()
     expect(held.every(node => descendants(rendered.renderer.root).includes(node))).toBe(true)
     expect(rendered.captureCharFrame()).toContain("7 calls")
+    expect(rendered.captureCharFrame()).toContain("9 requests")
+    stats = { ...stats, ownRequests: [] }
+    modal.stack[0]?.onKey?.({ name: "r" })
+    await Promise.resolve()
+    await rendered.renderOnce()
+    expect(rendered.captureCharFrame()).not.toContain("Sent by Flywheel")
     expect(rendered.captureCharFrame()).toContain("30.0 avg tok/s")
   } finally {
     modal.clear()
@@ -85,7 +99,7 @@ it("keeps long model labels, rates, missing measurements and coverage readable a
 it.each([[40, 24], [80, 24]])("keeps every key whole and the frame on a %sx%s screen (PI-INTERACTION-192)", async (width, height) => {
   const summary = { attempts: 1, unmeasuredAttempts: 0, partialAttempts: 0, cacheComplete: true, tokens: { input: 100, output: 50, cacheRead: 0, cacheWrite: 0, reasoning: 0, total: 150 }, estimatedBilledUsd: 0.25, includedValueUsd: 0, priceUnavailable: false }
   const stats: UsageSessionStats = {
-    sessionId: "session-a", asOf: 1, partial: false, descendantCount: 0, direct: summary, descendants: summary, totals: summary, models: [{ ...summary, model: "model" }], tools: [],
+    sessionId: "session-a", asOf: 1, partial: false, descendantCount: 0, direct: summary, descendants: summary, totals: summary, models: [{ ...summary, model: "model" }], tools: [], ownRequests: [],
     generation: { basis: "O200kBase", totals: { outputTokens: 0, durationMs: 0, measuredRequests: 0, unmeasuredRequests: 0, measuredBlocks: 0, excludedBlocks: 0, averageTokensPerSecond: null }, coverageComplete: true, models: [] },
   }
   const { rendered, modal } = await renderStats(() => stats, { width, height })

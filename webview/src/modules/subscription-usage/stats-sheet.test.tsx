@@ -11,6 +11,7 @@ function stats(sessionId: string): UsageSessionStats {
   return {
     sessionId, asOf: 1, partial: false, descendantCount: 1,
     direct: summary, descendants: summary, totals: summary, models: [{ ...summary, model: "reported-model" }], tools: [{ name: "read", calls: 1, errors: 0, blocked: 0, cancelled: 0, interrupted: 0, stopped: 0 }],
+    ownRequests: [{ ...summary, purpose: "session-title" }],
     generation: { basis: "O200kBase", totals, coverageComplete: false, models: [
       { ...totals, model: "comparison-model", reasoningEffort: "medium", averageTokensPerSecond: 18.24 },
       { ...totals, model: "comparison-model", reasoningEffort: "high", averageTokensPerSecond: 24.56 },
@@ -30,7 +31,7 @@ test("Stats retains model and effort readings through refresh but clears them wh
     if (sessionId === "session-b") return pending.promise
     if (fail) throw new Error("Stats read failed")
     const value = stats(sessionId)
-    return { ...value, totals: { ...value.totals, tokens: { ...value.totals.tokens, input: counters } }, models: value.models.map(model => ({ ...model, tokens: { ...model.tokens, input: counters } })), tools: value.tools.map(tool => ({ ...tool, calls: counters })), generation: { ...value.generation, models: value.generation.models.map((row, index) => index === 0 ? { ...row, averageTokensPerSecond: speedValue } : row) } }
+    return { ...value, ownRequests: value.ownRequests.map(own => ({ ...own, attempts: counters })), totals: { ...value.totals, tokens: { ...value.totals.tokens, input: counters } }, models: value.models.map(model => ({ ...model, tokens: { ...model.tokens, input: counters } })), tools: value.tools.map(tool => ({ ...tool, calls: counters })), generation: { ...value.generation, models: value.generation.models.map((row, index) => index === 0 ? { ...row, averageTokensPerSecond: speedValue } : row) } }
   })
   try {
     await mounted.settle()
@@ -43,6 +44,10 @@ test("Stats retains model and effort readings through refresh but clears them wh
     assert.match(mounted.text(), /O200kBase local comparison tokens\. Assistant text and streamed tool arguments only\. Not billed provider tokens\./)
     assert.match(mounted.text(), /Reported usage/)
     assert.match(mounted.text(), /Cost by session/)
+    assert.match(mounted.text(), /Sent by Flywheel/)
+    assert.match(mounted.text(), /Requests that Flywheel sent by itself\. The totals include them\./)
+    assert.equal(mounted.rowText("Titles"), "Titles100 requests · $0.25 billed · $0.00 subscription-equivalent value")
+    const titles = mounted.row("Titles")
     const details = mounted.elements().find(node => node.tag === "details")
     const speed = mounted.row("comparison-model · medium")
     const input = mounted.row("Input tokens")
@@ -51,7 +56,7 @@ test("Stats retains model and effort readings through refresh but clears them wh
     const tool = mounted.row("Calls")?.parent
     const modelInput = model?.children.find(node => node.properties.class === "sheet-row" && text(node).startsWith("Input tokens"))
     const calls = mounted.row("Calls")
-    assert.ok(details && speed && input && model && tool && modelInput && calls)
+    assert.ok(details && titles && speed && input && model && tool && modelInput && calls)
     details.properties.open = true
     fail = true
     mounted.refresh()
@@ -70,18 +75,20 @@ test("Stats retains model and effort readings through refresh but clears them wh
     assert.equal(mounted.row("comparison-model · medium"), speed)
     assert.equal(mounted.rowText("comparison-model · medium"), "comparison-model · medium30.0 avg tok/s")
     assert.equal(details.properties.open, true)
-    for (const node of [input, model, tool, modelInput, calls]) assert.ok(mounted.elements().includes(node))
+    for (const node of [titles, input, model, tool, modelInput, calls]) assert.ok(mounted.elements().includes(node))
+    assert.equal(mounted.rowText("Titles"), "Titles250 requests · $0.25 billed · $0.00 subscription-equivalent value")
     assert.equal(mounted.rowText("Input tokens"), "Input tokens250")
     assert.equal(mounted.rowText("Calls"), "Calls250")
     assert.match(text(modelInput), /250/)
 
     mounted.setSession("session-b")
     assert.doesNotMatch(mounted.text(), /comparison-model|30\.0 avg tok\/s/)
-    pending.resolve({ ...stats("session-b"), generation: {
+    pending.resolve({ ...stats("session-b"), ownRequests: [], generation: {
       basis: "O200kBase", coverageComplete: false, models: [],
       totals: { outputTokens: 0, durationMs: 0, measuredRequests: 0, unmeasuredRequests: 2, measuredBlocks: 0, excludedBlocks: 1, averageTokensPerSecond: null },
     } })
     await mounted.settle()
+    assert.doesNotMatch(mounted.text(), /Sent by Flywheel/)
     assert.equal(mounted.rowText("Generation speed"), "Generation speedNot measured")
     assert.match(mounted.text(), /Single-chunk output has no measurable streaming duration\. Historical requests are not backfilled\./)
     assert.doesNotMatch(mounted.text(), /0\.0 avg tok\/s|comparison-model/)

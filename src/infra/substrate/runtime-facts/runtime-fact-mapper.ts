@@ -300,6 +300,7 @@ function mapUsageMeasured(event: MapperEvent<"model.usage.measured", UsageMeasur
       ...event.data.usage_entry,
       ...(event.data.parent_tool_use_id ? { parentToolUseId: event.data.parent_tool_use_id } : {}),
       budgetStreamId: event.data.budget_stream_id,
+      ...(event.data.request_purpose ? { requestPurpose: event.data.request_purpose } : {}),
     },
   }]
 }

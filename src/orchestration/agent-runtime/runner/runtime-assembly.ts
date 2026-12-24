@@ -22,6 +22,7 @@ import { createRuntimeStreamEvents } from "./stream-events/runtime-stream-events
 import { workflowPromptPrefixHold } from "../loop/turn/prompt-prefix-hold.js";
 import { openRequestInputs, type RequestInputsSource } from "../request/request-inputs.js";
 import { isChatFacing } from "../request/prompt/request-system-prompt.js";
+import { requestPurposeOf } from "../request/prompt/agent-purpose.js";
 
 interface AssembleInput extends RequestInputsSource {
   signal: AbortSignal;
@@ -51,6 +52,7 @@ function resolveParentToolUseId(options: AgentOptions): string | undefined {
 export async function assembleRuntimeForTurn(input: AssembleInput): Promise<AgentLoopOptions> {
   const { options, signal, conversation } = input;
   const parentId = resolveParentToolUseId(options);
+  const requestPurpose = requestPurposeOf(options.purpose);
   const { runtimeSurfaces } = options;
   const usage = await prepareRuntimeUsage(options, conversation, parentId);
   const { usageTracker, usageSettlement } = usage;
@@ -149,6 +151,7 @@ export async function assembleRuntimeForTurn(input: AssembleInput): Promise<Agen
     ...(options.requestCaller ? { requestCaller: options.requestCaller } : {}),
     requestAudit,
     ...(usageSettlement ? { usageSettlement } : {}),
+    ...(requestPurpose ? { requestPurpose } : {}),
     ...(requestAttribution ? { requestAttribution } : {}),
     sessionEventWriter: options.sessionEventWriter,
     ...(options.capabilityAccess ? { capabilityAccess: options.capabilityAccess } : {}),

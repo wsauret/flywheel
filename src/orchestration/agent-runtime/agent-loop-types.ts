@@ -12,6 +12,7 @@ import type { HandoffRejection, HandoffToolSchema } from "./tools/sessions/hando
 import type { InputSource, LogicalTurnStartedContext, TurnEndedContext, TurnParkedContext } from "../../infra/substrate/events/agent-loop-events.js";
 import type { ProviderRequestAuditWriter } from "./llm/provider-request-audit.js";
 import type { UsageSettlementContext } from "./request/usage/attempt-settlement.js";
+import type { RequestPurpose } from "../../infra/providers/llm/usage/request-purpose.js";
 import type { BackgroundExecutionOwner } from "./background-execution/background-execution-owner.js";
 import type { AfterToolCallHook } from "./loop/tool-calls/agent-loop-tools.js";
 import type { CacheRetention, RequestCaller, ServingAttempt, StreamEvent, TurnModelClient } from "./llm/types.js";
@@ -322,6 +323,9 @@ export interface AgentLoopOptions {
   };
   sessionEventWriter?: SessionFactWriter;
   usageSettlement?: UsageSettlementContext;
+  /** Why Flywheel sends this run's requests (`requestPurposeOf`). Absent for a run that is a conversation, whose
+   *  requests name a purpose only while they save a checkpoint for a compaction. */
+  requestPurpose?: RequestPurpose;
   /** The shared runtime event store; tools writing non-session aggregates
    *  funnel through its single writer lane instead of opening a connection. */
   sessionEventStore?: AsyncEventStateReadSurface;

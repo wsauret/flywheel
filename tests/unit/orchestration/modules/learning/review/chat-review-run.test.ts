@@ -45,7 +45,11 @@ it("saves what a review's tool call writes and keeps the call itself out of the 
     ]),
     reviewConfig: { memory: { review_interval_turns: 0 }, skills: { notifications: "off", review_interval_iterations: 0, stale_after_days: 30, archive_after_days: 90 } },
   })
-  deps.infra.sessionEventWriter = { ...writer, record: (fact, ...rest) => { facts.push(fact); return writer.record(fact, ...rest) } }
+  deps.infra.sessionEventWriter = {
+    ...writer,
+    record: (fact, ...rest) => { facts.push(fact); return writer.record(fact, ...rest) },
+    recordBatch: (batch) => { facts.push(...batch); return writer.recordBatch(batch) },
+  }
   await deps.treeWriter.commitUserTurn("Keep your answers short.")
   await deps.treeWriter.recordCanonicalMessage({ kind: "assistant", content: "Understood." })
   const chat = createChatSession({ onError: () => {}, onEnded: () => {} }, deps)
@@ -58,6 +62,7 @@ it("saves what a review's tool call writes and keeps the call itself out of the 
     expect(readMemoryStore(createMemoryStoreConfig(directories.projectRoot, directories.accountHome), "project")).toMatchObject({ entries: [{ content: "The user wants short answers." }] })
     expect(requests).toHaveLength(2)
     expect(facts.map((fact) => fact.type)).not.toContain("tool.input.completed")
+    expect(facts.flatMap((fact) => fact.type === "prompt.assembled" ? [fact.payload.requestPurpose] : [])).toEqual(["learning-review", "learning-review"])
   } finally {
     await chat.dispose()
   }

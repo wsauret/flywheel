@@ -137,7 +137,10 @@ export function createChatSession(callbacks: ChatCallbacks, deps: ChatSessionDep
   let titleGeneration: SessionTitleGeneration | null = null
 
   function markFirstMessageSent(input: ChatInputLike): void {
-    if (firstMessageSent) return
+    if (firstMessageSent) {
+      titleGeneration?.messageSent()
+      return
+    }
     firstMessageSent = true
     if (deps.suppressTitleGeneration) return
     // Without a consumer for the generated labels, generation would only
@@ -159,6 +162,7 @@ export function createChatSession(callbacks: ChatCallbacks, deps: ChatSessionDep
           accountHome: deps.accountHome,
           // A chat is the root of its tree.
           treeRootSessionId: sessionId,
+          accounting: { owner: { kind: "session", sessionId }, writer: infra.sessionEventWriter, reader: infra.projectionReader },
         }
       },
       deps.headless,
@@ -215,11 +219,12 @@ export function createChatSession(callbacks: ChatCallbacks, deps: ChatSessionDep
 
   async function dispose(): Promise<void> {
     await inSession(async () => {
-      titleGeneration?.abort()
+      const titleSettled = titleGeneration?.abort()
       prepareForShutdown("runtime")
       // Tree writer flush must complete before the resource scope closes;
       // output/budget/transcript dispose after the tree.
       await end()
+      await titleSettled
       await Effect.runPromise(Scope.close(deps.resourceScope, Exit.void))
       // Only session deletion removes scratch. Even a chat with no message
       // can have handed a running command and its output to the next build.
@@ -278,7 +283,10 @@ export function createChatSession(callbacks: ChatCallbacks, deps: ChatSessionDep
     // controls.interrupt() pushes the "Interrupted" message itself, placed
     // before drainQueued so the transcript reads: queued ticket ->
     // Interrupted -> now-unqueued message.
-    interrupt: () => inSession(() => controls.interrupt()),
+    interrupt: () => inSession(() => {
+      titleGeneration?.interrupt()
+      return controls.interrupt()
+    }),
     resume: (options) => inSession(() => controls.resume(options)),
     terminateBackgroundWork: (toolUseId) => inSession(() => { lifecycle.terminateBackgroundWork(toolUseId) }),
     releaseForegroundBash: (toolUseId) => inSession(() => lifecycle.releaseForegroundBash(toolUseId)),

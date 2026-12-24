@@ -1,3 +1,4 @@
+import type { RequestPurpose } from "../../../../infra/providers/llm/usage/request-purpose.js";
 import type { UsageEntry } from "../../../../infra/providers/llm/usage/usage-entry.js";
 import type { RuntimeConversation } from "../runtime-conversation.js";
 import { createTurnUsageTracker, type TurnUsageTracker } from "./turn-usage-tracker.js";
@@ -28,13 +29,12 @@ export async function prepareRuntimeUsage(
   const { requestAccounting, sessionId, aggregateId } = conversation;
   const budgetStreamId = budgetStreamIdOf(conversation);
   const usageTracker = createTurnUsageTracker({ emit: options.onEvent, budgetStreamId, ...(parentToolUseId ? { parentToolUseId } : {}) });
-  const commitUsage = (entry: UsageEntry, published: boolean): boolean => {
-    const committed = published ? usageTracker.commitPublishedEntry(entry) : usageTracker.commitEntry(entry);
+  const observeCommitted = (entry: UsageEntry, committed: boolean): boolean => {
     if (committed) options.usageObserver?.(entry);
     return committed;
   };
-  const commitPublishedUsage = (entry: UsageEntry): boolean => commitUsage(entry, true);
-  const commitProcessUsage = (entry: UsageEntry): boolean => commitUsage(entry, false);
+  const commitPublishedUsage = (entry: UsageEntry): boolean => observeCommitted(entry, usageTracker.commitPublishedEntry(entry));
+  const commitProcessUsage = (entry: UsageEntry, requestPurpose: RequestPurpose | undefined): boolean => observeCommitted(entry, usageTracker.commitEntry(entry, requestPurpose));
   const usageProfile = options.usageProfile;
   const durable: { owner: DurableOwner; reader: AsyncEventStateReadSurface; writer: SessionFactWriter } | undefined = requestAccounting
     ?? (options.sessionEventWriter && sessionId && aggregateId

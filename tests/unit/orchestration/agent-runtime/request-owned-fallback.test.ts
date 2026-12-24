@@ -39,6 +39,7 @@ import { testDirectories } from "../../../helpers/directories.js"
 import { fakeModelsClient, modelInfo } from "../../../helpers/model-tier-fixtures.js"
 import { fakeAvailability } from "./llm/_provider-chain-harness.js"
 import { authProviders } from "../../../helpers/auth-context.js"
+import { titleAccounting } from "../../../fixtures/session-title-fixtures.js"
 import { stableSystemPrompt } from "../../../../src/orchestration/agent-runtime/llm/system-prompt-tiers.js"
 import { requireModelMetadata } from "../../../../src/orchestration/agent-runtime/llm/provider-description.js"
 
@@ -534,7 +535,7 @@ describe("request-owned fallback through SDK adapters and runtime settlement", (
     const titles = Promise.withResolvers<SessionTitles>()
     let updates = 0
     const generation = generateSessionTitle("work", (value) => { if (++updates === 2) titles.resolve(value) }, {
-      ...testDirectories(f.root), createRunner: f.createRunner,
+      ...testDirectories(f.root), accounting: titleAccounting(), createRunner: f.createRunner,
       auth: { ...auth, providers: authProviders({ base: auth.providers, without: ["github_copilot"] }),}, model: "claude-haiku-4.5",
     })
     try {

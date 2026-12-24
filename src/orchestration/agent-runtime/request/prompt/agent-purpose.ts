@@ -1,6 +1,7 @@
 import { assertNever } from "../../../../infra/guards/assert-never.js";
 import type { PromptKind } from "./system-prompt.js";
 import type { AgentPurpose } from "../../types.js";
+import type { RequestPurpose } from "../../../../infra/providers/llm/usage/request-purpose.js";
 import type { CheckpointRole } from "../../../../infra/definitions/agent-assets/session-notes.js";
 
 export function promptKindForPurpose(purpose: AgentPurpose): PromptKind {
@@ -23,6 +24,33 @@ export function promptKindForPurpose(purpose: AgentPurpose): PromptKind {
       return "subagent";
     case "subagent":
       return purpose.renderAs;
+    default:
+      return assertNever(purpose);
+  }
+}
+
+/** Why Flywheel sends the requests of a run beside a conversation's own turns, or undefined for a run that is a
+ *  conversation. */
+export function requestPurposeOf(purpose: AgentPurpose): RequestPurpose | undefined {
+  switch (purpose.kind) {
+    case "session-title":
+      return "session-title";
+    case "chat-learning-review":
+    case "learning-review-audit":
+      return "learning-review";
+    case "chat-side-call":
+      return "side-call";
+    case "script-model-call":
+      return "script-call";
+    case "interactive-chat":
+    case "unattended-chat":
+    case "subagent":
+    case "workflow-agent":
+    case "workflow-follow-up":
+    case "headless-task":
+    case "chat-routing-benchmark":
+    case "persona-benchmark":
+      return undefined;
     default:
       return assertNever(purpose);
   }

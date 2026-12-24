@@ -4,7 +4,8 @@ import { createOrderedLane } from "../../../infra/async/ordered-lane.js"
 import { heldProjection } from "../../../infra/substrate/projection/projection-registry.js"
 import { yieldToNextTask } from "../../../infra/process/task-scheduling.js"
 import type { GenerationStatistics } from "../../../protocol/session/generation-statistics.js"
-import { sumUsageTokens, type UsageModelSummary, type UsageSessionStats, type UsageStatsSummary, type UsageToolStats, type UsageTokens } from "../../../protocol/modules/subscription-usage.js"
+import { REQUEST_PURPOSES, type RequestPurpose } from "../../../infra/providers/llm/usage/request-purpose.js"
+import { sumUsageTokens, type UsageModelSummary, type UsageOwnRequests, type UsageSessionStats, type UsageStatsSummary, type UsageToolStats, type UsageTokens } from "../../../protocol/modules/subscription-usage.js"
 import { BUDGET_FACT_TYPES, initialBudgetProjectionState, reduceBudgetEvent } from "../../session/runtime-facts/budget-projection.js"
 import { heldSessionLineage, sessionSubtree, type SessionLineage } from "../../session/metadata/catalog/session-subtree.js"
 import { parseSessionRuntimeFact } from "../../session/runtime-facts/session-runtime-event-types.js"
@@ -31,6 +32,7 @@ function addSummary(left: UsageStatsSummary, right: UsageStatsSummary): UsageSta
 type Leaf = {
   summary: UsageStatsSummary
   models: { [model: string]: UsageStatsSummary }
+  ownRequests: { [purpose in RequestPurpose]?: UsageStatsSummary }
   attemptIds: { [attemptId: string]: true }
   partial: boolean
   budget: ReturnType<typeof initialBudgetProjectionState>
@@ -56,6 +58,7 @@ function reduceLeaf(initial: Leaf, event: StoredFact): Leaf {
     return {
       ...state, summary: addSummary(state.summary, contribution),
       models: { ...state.models, [entry.model]: addSummary(state.models[entry.model] ?? zeroSummary(), contribution) },
+      ...(entry.requestPurpose ? { ownRequests: { ...state.ownRequests, [entry.requestPurpose]: addSummary(state.ownRequests[entry.requestPurpose] ?? zeroSummary(), contribution) } } : {}),
       attemptIds: { ...state.attemptIds, [entry.attemptId]: true },
     }
   }
@@ -83,8 +86,9 @@ const GENERATION_TYPES: ReadonlySet<string> = new Set(GENERATION_EVIDENCE_FACT_T
 const TOOL_TYPES: ReadonlySet<string> = new Set(TOOL_EXECUTION_FACT_TYPES)
 const MEMBER_FACT_TYPES = [...new Set([...BUDGET_FACT_TYPES, ...GENERATION_EVIDENCE_FACT_TYPES, ...TOOL_EXECUTION_FACT_TYPES, "session.forked"])]
 
-/** One session of a subtree: its folded facts, and the statistics they give,
- *  which are derived again only after a fact of that session folds. */
+/** One session of a subtree, or one workflow that such a session launched: its
+ *  folded facts, and the statistics they give, which are derived again only
+ *  after a fact of that aggregate folds. */
 interface Member {
   usage: Leaf
   readonly generation: GenerationEvidence
@@ -98,7 +102,7 @@ interface MemberView {
   readonly generation: GenerationStatistics
 }
 
-const emptyLeaf = (): Leaf => ({ summary: zeroSummary(), models: {}, attemptIds: {}, partial: false, budget: initialBudgetProjectionState() })
+const emptyLeaf = (): Leaf => ({ summary: zeroSummary(), models: {}, ownRequests: {}, attemptIds: {}, partial: false, budget: initialBudgetProjectionState() })
 const emptyMember = (): Member => ({ usage: emptyLeaf(), generation: initialGenerationEvidence(), tools: new Map() })
 
 /** Folds one fact into its member. Each reducer reads the fact before it
@@ -134,7 +138,8 @@ function memberView(member: Member): MemberView {
 
 /** Sums members in subtree order, the session first, so every total adds
  *  its values in one stable order. */
-function summarize(sessionId: string, members: readonly Member[]): Omit<UsageSessionStats, "asOf"> {
+function summarize(sessionId: string, descendantCount: number, members: readonly Member[]): Omit<UsageSessionStats, "asOf"> {
+  const ownRequests = new Map<RequestPurpose, UsageStatsSummary>()
   const models = new Map<string, UsageStatsSummary>()
   const tools = new Map<string, UsageToolStats>()
   let totals = zeroSummary()
@@ -149,6 +154,10 @@ function summarize(sessionId: string, members: readonly Member[]): Omit<UsageSes
     if (index === 0) direct = usage.summary
     else descendantTotals = addSummary(descendantTotals, usage.summary)
     for (const [model, summary] of Object.entries(usage.models)) models.set(model, addSummary(models.get(model) ?? zeroSummary(), summary))
+    for (const purpose of REQUEST_PURPOSES) {
+      const summary = usage.ownRequests[purpose]
+      if (summary) ownRequests.set(purpose, addSummary(ownRequests.get(purpose) ?? zeroSummary(), summary))
+    }
     for (const tool of view.tools.values()) {
       const previous = tools.get(tool.name) ?? zeroTool(tool.name)
       tools.set(tool.name, { name: tool.name, calls: previous.calls + tool.calls, errors: previous.errors + tool.errors,
@@ -158,8 +167,12 @@ function summarize(sessionId: string, members: readonly Member[]): Omit<UsageSes
   }
   return {
     sessionId, partial,
-    descendantCount: members.length - 1, direct, descendants: descendantTotals, totals,
+    descendantCount, direct, descendants: descendantTotals, totals,
     models: [...models].sort(([a], [b]) => a.localeCompare(b)).map(([model, summary]): UsageModelSummary => ({ model, ...summary })),
+    ownRequests: REQUEST_PURPOSES.flatMap((purpose): UsageOwnRequests[] => {
+      const summary = ownRequests.get(purpose)
+      return summary ? [{ purpose, ...summary }] : []
+    }),
     tools: [...tools.values()].sort((a, b) => a.name.localeCompare(b.name)),
     generation: mergeGenerationStatistics(members.map((member) => memberView(member).generation)),
   }
@@ -174,27 +187,27 @@ function summarize(sessionId: string, members: readonly Member[]): Omit<UsageSes
  *  each poll once a subtree outgrew the registry. One held fold per queried
  *  session folds its whole subtree once, then reads only the facts committed
  *  after its position, in one query for every member, and loads no tool
- *  content. A session that joins the subtree folds its history once, through
- *  the same position. */
+ *  content. A session or workflow that joins the subtree folds its history
+ *  once, through the same position. */
 export function createSessionStatsReader(reader: AsyncEventReadSurface): (sessionId: string) => Promise<UsageSessionStats> {
   const subtree = (sessionId: string) => heldProjection(reader, `usage-stats-subtree:${sessionId}`, () => {
+    /** By aggregate, in subtree order: the sessions, then their workflows. */
     let members = new Map<string, Member>()
-    let order: readonly string[] = []
+    let descendantCount = 0
     let ancestry: SessionLineage | undefined
     let position = 0
     let published: Omit<UsageSessionStats, "asOf"> | undefined
     /** Folds the facts of `folding` in (after, upper] and reports the
      *  position of each fact it folded, so a failure keeps the facts before it. */
     async function fold(folding: ReadonlyMap<string, Member>, after: number, upper: number, folded: (through: number) => void): Promise<void> {
-      const byAggregate = new Map([...folding].map(([id, member]) => [`session:${id}`, member]))
       let cursor = after
       while (cursor < upper) {
-        const page = await reader.readPage({ aggregateIds: [...byAggregate.keys()], types: MEMBER_FACT_TYPES }, upper, cursor, false, "deferred")
+        const page = await reader.readPage({ aggregateIds: [...folding.keys()], types: MEMBER_FACT_TYPES }, upper, cursor, false, "deferred")
         for (const fact of page.facts) {
           // oxlint-disable-next-line eslint/no-throw-literal -- boundary: preserve the narrowed durable-row Error and its identity
           if (fact instanceof CorruptEventRowError) throw fact
           // SAFETY: the query reads only these members' aggregates.
-          foldMember(byAggregate.get(fact.aggregateId)!, fact)
+          foldMember(folding.get(fact.aggregateId)!, fact)
           folded(fact.position)
         }
         if (page.continuationPosition === null) return
@@ -207,14 +220,17 @@ export function createSessionStatsReader(reader: AsyncEventReadSurface): (sessio
       if (published && upper <= position) return
       const current = await heldSessionLineage(reader).replay()
       if (current !== ancestry) {
-        const next = sessionSubtree(current, sessionId)
-        // A joining session folds its history through the subtree's position,
+        const sessions = sessionSubtree(current, sessionId)
+        // A workflow's own aggregate holds the requests that none of its
+        // agents made, such as the one for its title.
+        const next = [...sessions.map((id) => `session:${id}`), ...sessions.flatMap((id) => current.workflows.get(id) ?? [])]
+        // A joining member folds its history through the subtree's position,
         // and the read below folds every member after it.
         const kept = new Map(next.map((id) => [id, members.get(id) ?? emptyMember()]))
         const joining = new Map([...kept].filter(([id]) => !members.has(id)))
         if (joining.size > 0) await fold(joining, 0, position, () => {})
         members = kept
-        order = next
+        descendantCount = sessions.length - 1
         ancestry = current
         published = undefined
       }
@@ -228,8 +244,7 @@ export function createSessionStatsReader(reader: AsyncEventReadSurface): (sessio
     return {
       read: () => lane.run(async (): Promise<UsageSessionStats> => {
         await advance()
-        // SAFETY: the subtree's members hold every id of its order.
-        published ??= summarize(sessionId, order.map((id) => members.get(id)!))
+        published ??= summarize(sessionId, descendantCount, [...members.values()])
         return { ...published, asOf: Date.now() }
       }),
     }

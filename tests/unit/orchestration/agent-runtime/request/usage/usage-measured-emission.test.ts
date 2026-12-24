@@ -29,7 +29,7 @@ describe("model.usage.measured emission", () => {
     expect(events).toEqual([]);
     expect(tracker.getTotals()).toMatchObject({ cost: 0, billedCost: 0, inputTokens: 10, outputTokens: 5 });
 
-    expect(tracker.commitEntry(baseEntry)).toBe(true);
+    expect(tracker.commitEntry(baseEntry, "learning-review")).toBe(true);
     expect(tracker.commitEntry(baseEntry)).toBe(false);
     expect(tracker.getTotals()).toMatchObject({ cost: 0.25, billedCost: 0.25 });
     expect(events).toEqual([{
@@ -38,6 +38,7 @@ describe("model.usage.measured emission", () => {
         usage_entry: baseEntry,
         budget_stream_id: "session:one",
         parent_tool_use_id: "parent-1",
+        request_purpose: "learning-review",
       },
     }]);
   });
