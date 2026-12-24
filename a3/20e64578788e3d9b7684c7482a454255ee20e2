@@ -1,0 +1,26 @@
+src/orchestration/app-service/rewind/file-restore.ts
+  h_4b47e9e4a8b456 1-169
+src/orchestration/session/conversation-records/conversation-checkpoint.ts
+  h_4b47e9e4a8b456 7,52-63
+src/orchestration/session/conversation/tree/conversation-tree-storage.ts
+  h_4b47e9e4a8b456 241-248
+src/orchestration/session/conversation/tree/rewind-point.ts
+  h_4b47e9e4a8b456 1-41
+src/orchestration/session/file-mutations/file-mutation-facts.ts
+  h_4b47e9e4a8b456 31-33,36
+src/orchestration/session/metadata/rewind-ranges.ts
+  h_4b47e9e4a8b456 1-55
+tests/unit/orchestration/app-service/rewind/file-restore.test.ts
+  h_4b47e9e4a8b456 1-83
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "a320e64578788e3d9b7684c7482a454255ee20e2",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
