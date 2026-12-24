@@ -1,0 +1,32 @@
+bench/README.md
+  h_4b47e9e4a8b456 115,121-124,131,133,135,148,181
+bench/evals/coding_cases.json
+  h_4b47e9e4a8b456 476-497,535-555,574-597,616-634,710-729,747-771,847-868
+bench/evals/coding_checks/dateutil-rfc5545-timezone-interop/check.py
+  h_4b47e9e4a8b456 1-384
+bench/evals/coding_checks/helm-array-merge-strategies/check_test.go
+  h_4b47e9e4a8b456 1-403
+bench/evals/coding_checks/ink-grid-box-layout/check.py
+  h_4b47e9e4a8b456 1-166
+bench/evals/coding_checks/ipython-session-bundle-replay/check.py
+  h_4b47e9e4a8b456 1-384
+bench/evals/coding_checks/meriyah-explicit-resource-declarations/check.py
+  h_4b47e9e4a8b456 1-200
+bench/evals/coding_checks/python-statemachine-state-data-scoping/check.py
+  h_4b47e9e4a8b456 1-473
+bench/evals/coding_checks/sqlfmt-create-table-ddl-formatting/check.py
+  h_4b47e9e4a8b456 1-224
+bench/evals/tests/test_coding.py
+  h_4b47e9e4a8b456 420-424,433,442-453,495
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "104f2c55cffdcf29fa3610da4e4d5e54235e3dbf",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
