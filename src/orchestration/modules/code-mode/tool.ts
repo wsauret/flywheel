@@ -3,7 +3,7 @@ import type { RuntimeTool, ToolResult } from "../../agent-runtime/tools/types.js
 import { namespaceCatalog, SEARCH_RULES } from "./catalog.js"
 import type { CodeModeToolSet } from "./descriptors.js"
 import type { CodeModeService } from "./service.js"
-import { codeEditGuidance, CODE_TOOL_GUIDELINE, codeToolDescription, UPSTREAM, type DescriptionVariant } from "./tool-text.js"
+import { codeEditGuidance, CODE_TOOL_GUIDELINE, codeToolDescription, INPUT_BLOCK_GUIDE, UPSTREAM, type DescriptionVariant } from "./tool-text.js"
 
 /** `input` is the script. `source` is the field that calls recorded before the script moved to `input`, which a
  *  conversation's history still holds. */
@@ -22,7 +22,7 @@ export interface CodeToolOptions {
  *  every other provider receives it as the `input` string of a JSON call. */
 export function createCodeTool(options: CodeToolOptions): RuntimeTool {
   const guides = [...options.tools.functions.values()].map(({ tool: { description } }) => description)
-  const extras = [codeEditGuidance(options.tools.callable), ...guides, SEARCH_RULES].filter(text => text !== undefined)
+  const extras = [INPUT_BLOCK_GUIDE, codeEditGuidance(options.tools.callable), ...guides, SEARCH_RULES].filter(text => text !== undefined)
   const promptCatalog = namespaceCatalog(options.tools.namespaces)
   const described = (form: DescriptionVariant["form"]) => [codeToolDescription({ form }), ...extras].join("\n\n")
   const tool: RuntimeTool = {

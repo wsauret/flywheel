@@ -86,11 +86,11 @@ test("reference evidence keeps Write palettes, display paths, and actual failure
     applied: 1, retainedFiles: 1, omissions: 0, notApplied: 0, added: 1, modified: 0, removed: 0,
     addedLines: 1, removedLines: 0, conflictMarkers: 0, samples: [{ kind: "applied", path: "src/evidence.ts" }],
   }
-  for (const status of ["ready", "unavailable"] as const) {
+  for (const status of ["ready", "unavailable", "binary", "omitted"] as const) {
     // A collapsed file renders its page preview; the runtime serves unreadable stored bytes as an unavailable patch.
     const served: MutationFilesView["files"][number] = status === "ready"
       ? { ...file, preview: "@@ -0,0 +1 @@\n+const answer = '<tag>'" }
-      : { kind: "applied", file: { ...file.file, patch: { kind: "unavailable" } } }
+      : { kind: "applied", file: { ...file.file, patch: status === "omitted" ? { kind: "omitted", reason: "target_over_bound" } : { kind: "unavailable" }, ...(status !== "unavailable" ? { after: { bytes: 300_000, sha256: "d".repeat(64) } } : {}) } }
     const idle: MutationPatchView = { status: "idle", reference, text: "", nextOffset: 0, complete: false }
     const passiveOnly = () => { throw new Error("Render must not request evidence") }
     const reader: MutationEvidenceReader = {
@@ -115,7 +115,7 @@ test("reference evidence keeps Write palettes, display paths, and actual failure
       // Browser refs mount diff rows. file-diff.test.ts owns their syntax and escaping checks.
       assert.doesNotMatch(html, /diff-marker|Proposed changes/)
     } else {
-      assert.match(html, />Change evidence is unavailable</)
+      assert.match(html, status === "omitted" ? /not shown \(too large to record, 293 KB written\)/ : status === "binary" ? />293 KB written, no diff to show</ : />Change evidence is unavailable</)
       assert.doesNotMatch(html, /Expand diff|Load more diff/)
     }
     const closed = renderBlock(entry, { mutationEvidence: reader, collapsed: true })

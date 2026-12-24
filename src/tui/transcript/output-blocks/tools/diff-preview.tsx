@@ -6,7 +6,7 @@ import { RGBA, ScrollBoxRenderable, StyledText, bg as stBg, fg as stFg, type Box
 import { renderHunk, renderTypedDiffRows, type DiffSyntaxHighlighter } from "@tui/adapters/color-diff"
 import { parseUnifiedDiff, type Hunk, type TypedDiffRow } from "@tui/adapters/diff-parser"
 import { fileName } from "@infra/substrate/output/tools/tool-row-header.js"
-import { fileDiffFiles, OMISSION_REASON_TEXT, removedDirectoryGroups, type FileChangeBody, type FileDiffFile, type FileWritePolicy } from "../../../../protocol/client/chat/transcript/file-change-body.js"
+import { fileDiffFiles, missingDiffText, omittedDiffText, OMISSION_REASON_TEXT, removedDirectoryGroups, type FileChangeBody, type FileDiffFile, type FileWritePolicy } from "../../../../protocol/client/chat/transcript/file-change-body.js"
 import { useBlockDisclosure } from "@tui/context/transcript/block-disclosure.js"
 import type { MutationEvidence } from "../../../../infra/substrate/file-mutations/mutation-evidence.js"
 import { useMutationEvidence } from "@tui/context/mutation-evidence.js"
@@ -40,6 +40,7 @@ export interface ParsedDiffs {
     readonly omittedLines: number
     readonly expanded: boolean
     readonly hideHeading: boolean
+    readonly evidence?: FileDiffFile["evidence"]
     readonly evidenceStatus?: FileDiffFile["evidenceStatus"]
     readonly omissionReason?: FileDiffFile["omissionReason"]
     readonly moreBytes?: boolean
@@ -273,9 +274,9 @@ export function DiffPreview(props: DiffPreviewProps) {
           {loading() ? <text fg={theme.textMuted}>{"  Loading..."}</text> : null}
           <Switch>
             <Match when={fileProps.file.evidenceStatus === "omitted"}>
-              <text fg={theme.textMuted}>{`  ${fileProps.file.path}  (diff omitted: ${fileProps.file.omissionReason && OMISSION_REASON_TEXT[fileProps.file.omissionReason]})`}</text>
+              <text fg={theme.textMuted}>{`  ${fileProps.file.path}  (diff omitted: ${fileProps.file.omissionReason && omittedDiffText(fileProps.file, fileProps.file.omissionReason)})`}</text>
             </Match>
-            <Match when={fileProps.file.evidenceStatus === "unavailable"}><text fg={theme.textMuted}>{"  Change evidence is unavailable"}</text></Match>
+            <Match when={fileProps.file.evidenceStatus === "unavailable"}><text fg={theme.textMuted}>{`  ${missingDiffText(fileProps.file)}`}</text></Match>
             <Match when={fileProps.file.evidenceStatus === "error"}>
               <box flexDirection="row" paddingLeft={2}><text fg={theme.textMuted}>Could not load change evidence.</text><Button label="Retry" onPress={() => props.onRetryFile?.(fileProps.index)} /></box>
             </Match>

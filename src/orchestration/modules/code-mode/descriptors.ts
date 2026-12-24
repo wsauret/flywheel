@@ -12,7 +12,6 @@ export const CodeToolResultSchema = Schema.Struct({
     description: "Parsed data when the tool's text output is a JSON object or array; otherwise the raw string.",
   }),
 })
-export type CodeToolResult = typeof CodeToolResultSchema.Type
 
 /** Plain data that names one callable tool. It crosses to the guest and
  *  grants nothing: the host resolves every call against its own map. */

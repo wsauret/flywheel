@@ -254,15 +254,17 @@ describe("Code Mode invocation Worker", () => {
     const probing = [
       `const probe = (read) => { try { return typeof read() } catch { return "unavailable" } }`,
       `const names = { leakedVar: probe(() => leakedVar), leakedLet: probe(() => leakedLet), leakedFn: probe(() => leakedFn), garbage: probe(() => garbage),`,
-      `  globalThis: probe(() => globalThis), self: probe(() => self), process: probe(() => process), Bun: probe(() => Bun),`,
+      `  globalThis: probe(() => globalThis), self: probe(() => self), process: probe(() => process),`,
       `  setTimeout: probe(() => setTimeout), postMessage: probe(() => postMessage), onmessage: probe(() => onmessage) }`,
       `const echoed = await tools.echo({})`,
-      `return { names, echoed: echoed.content, allocated: ${allocate}.length }`,
+      `return { names, bun: Object.keys(Bun), echoed: echoed.content, allocated: ${allocate}.length }`,
     ].join("\n");
     const probed = await fixture.code.execute({ source: probing }, fixture.context("isolation", { output: (text) => outputs.push(text) }));
     expect(probed.outcome).toBe("ok");
     expect(JSON.parse(String(probed.content))).toEqual({
-      names: Object.fromEntries(["leakedVar", "leakedLet", "leakedFn", "garbage", "globalThis", "self", "process", "Bun", "setTimeout", "postMessage", "onmessage"].map((name) => [name, "unavailable"])),
+      names: Object.fromEntries(["leakedVar", "leakedLet", "leakedFn", "garbage", "globalThis", "self", "process", "setTimeout", "postMessage", "onmessage"].map((name) => [name, "unavailable"])),
+      // The file functions of a script, not the runtime of the Worker.
+      bun: ["file", "write", "Glob"],
       echoed: "fresh reply",
       allocated: items + 1,
     });

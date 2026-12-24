@@ -252,8 +252,9 @@ export function makeScriptVariables(entries: ReadonlyMap<string, string>) {
 
     /** Restores the saved session and prepares one script in it. A script that needs a dropped variable gives its
      *  failure instead. `start.onStart` hears that the script starts, before its first step, because a script that never
-     *  yields could not report it later; `start.hostNames` are the names of the host globals. */
-    start: Effect.fnUntraced(function* <R>(runtime: Runtime.Runtime<R>, source: string, start?: { readonly hostNames: readonly string[]; readonly onStart: () => void }) {
+     *  yields could not report it later; `start.hostNames` are the names of the host globals. The script reads the text
+     *  of its input blocks as `inputs`, before a saved variable of that name. */
+    start: Effect.fnUntraced(function* <R>(runtime: Runtime.Runtime<R>, { source, inputs }: { readonly source: string; readonly inputs?: readonly (readonly [string, string])[] | undefined }, start?: { readonly hostNames: readonly string[]; readonly onStart: () => void }) {
       const restoring = performance.now()
       const root = entries.get(ROOT)
       // The engine refuses a snapshot of another engine build, so the first script after such an update finds none.
@@ -266,14 +267,16 @@ export function makeScriptVariables(entries: ReadonlyMap<string, string>) {
         restoreMs: performance.now() - restoring,
       })
 
-      const refusal = dropped.size === 0 ? undefined : droppedUse(runtime, source, dropped, bindings, groups)
+      // The input blocks give their own value to a dropped name.
+      const missing = inputs ? new Map([...dropped].filter(([name]) => name !== "inputs")) : dropped
+      const refusal = missing.size === 0 ? undefined : droppedUse(runtime, source, missing, bindings, groups)
       if (refusal !== undefined) {
         const [name, reason] = refusal
         const message = `The script did not start, because it uses '${name}', which was not saved: ${REASONS[reason]}. Declare it again before you use it.`
         return { refused: { ok: false as const, error: { kind: "ExecutionFailure" as const, message } } }
       }
       if (start && canStart(runtime, source, start.hostNames)) start.onStart()
-      return { session, program: session.program(source) } satisfies OpenScript<R>
+      return { session, program: session.program(source, inputs && { bindings: { inputs: Object.fromEntries(inputs) } }) } satisfies OpenScript<R>
     }),
 
     /** The suspended script, ready to continue. */

@@ -23,6 +23,8 @@ export async function mutationEvidenceFixture(inputs: readonly {
   lines?: number
   change?: MutationFileEvidence["change"]
   omission?: "sensitive"
+  /** The size of the content after the change, which the evidence of a binary file states. */
+  bytes?: number
 }[] | MutationDiff, options: { windowBytes?: number; pageFiles?: number; notApplied?: readonly { path: string; reason: string }[]; removedDirectories?: readonly { path: string; files: number; bytes: number }[] } = {}) {
   const nodes = new Map<string, SessionContentNode>()
   const stage: StageSessionContentNodes = async rows => { for (const row of rows) nodes.set(row.sha256, row.node) }
@@ -31,7 +33,7 @@ export async function mutationEvidenceFixture(inputs: readonly {
   for (const input of "version" in inputs ? [] : inputs) {
     entries.push({ kind: "applied", file: {
       version: 1, mutationId: `mutation:${input.path}`, path: input.path, displayPath: input.path,
-      change: input.change ?? "modified", before: null, after: null,
+      change: input.change ?? "modified", before: null, after: input.bytes === undefined ? null : { bytes: input.bytes, sha256: "d".repeat(64) },
       retainedLines: input.lines ?? 2, renderedLines: input.lines ?? 2, omittedLines: 0,
       addedLines: 1, removedLines: input.change === "added" ? 0 : 1, conflictMarkers: false,
       patch: input.omission !== undefined ? { kind: "omitted", reason: input.omission }

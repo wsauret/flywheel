@@ -250,10 +250,12 @@ describe("tool entry mutation rendering", () => {
     } finally { remount.renderer.destroy(); fixture.reader.dispose() }
   })
 
-  it("does not read omitted sensitive bytes and states unavailable patches inside their file", async () => {
+  it("does not read omitted sensitive bytes, and states unavailable patches and the size of a binary write inside their file", async () => {
     const fixture = await mutationEvidenceFixture([
       { path: "secrets.env", omission: "sensitive" },
       { path: "missing.ts" },
+      { path: "copy.bin", change: "added", bytes: 300_000 },
+      { path: "token.env", omission: "sensitive", bytes: 2_048 },
     ])
     const result = await renderToolEntry({ ...editEntry(), mutationEvidence: fixture.evidence }, {
       height: 32, evidenceReader: fixture.reader,
@@ -263,6 +265,8 @@ describe("tool entry mutation rendering", () => {
       for (let frame = 0; frame < 3; frame++) { await result.renderOnce(); await fixture.settle() }
       expect(result.captureCharFrame()).toContain("secrets.env  (diff omitted: sensitive)")
       expect(result.captureCharFrame()).toContain("Change evidence is unavailable")
+      expect(result.captureCharFrame()).toContain("293 KB written, no diff to show")
+      expect(result.captureCharFrame()).toContain("token.env  (diff omitted: sensitive, 2 KB written)")
       expect(fixture.calls.filter(call => call.type === "mutationPatchWindow")).toHaveLength(0)
       await result.mockMouse.click(8, 2)
       await result.renderOnce()

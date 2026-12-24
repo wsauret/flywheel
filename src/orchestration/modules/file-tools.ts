@@ -3,7 +3,9 @@ import type { ToolDeclaration } from "../module-contract/module-seams.js"
 import { applyPatchDefinition } from "../agent-runtime/tools/edit/apply-patch.js"
 import { editDefinition } from "../agent-runtime/tools/edit/edit.js"
 import { readDefinition, wholeFileReadDefinition } from "../agent-runtime/tools/read/read.js"
+import { readFileDefinition } from "../agent-runtime/tools/read/read-file.js"
 import { writeDefinition } from "../agent-runtime/tools/edit/write.js"
+import { writeFileDefinition } from "../agent-runtime/tools/edit/write-file.js"
 import type { FirstPartyModule } from "../module-contract/module-catalog.js"
 
 function policy(tool: RuntimeTool, order: number): Omit<ToolDeclaration, "registrations"> {
@@ -17,10 +19,6 @@ function policy(tool: RuntimeTool, order: number): Omit<ToolDeclaration, "regist
     personaOrder: order,
     registryOrder: order,
   }
-}
-
-function declaration(tool: RuntimeTool, order: number): ToolDeclaration {
-  return { ...policy(tool, order), registrations: { [tool.name]: { capabilities: [], create: () => ({ tool }) } } }
 }
 
 /** One file edit tool. The serving model's interaction profile selects the
@@ -51,6 +49,15 @@ const read = {
       capabilities: [],
       create: ({ kernel }) => ({ tool: kernel.purpose.kind === "workflow-agent" ? wholeFileReadDefinition : readDefinition }),
     },
+    read_file: { capabilities: [], scriptFunction: "Bun.file", recordsWhenTaken: true, create: () => ({ tool: readFileDefinition }) },
+  },
+} satisfies ToolDeclaration
+
+const write = {
+  ...policy(writeDefinition, 6),
+  registrations: {
+    [writeDefinition.name]: { capabilities: [], create: () => ({ tool: writeDefinition }) },
+    write_file: { capabilities: [], scriptFunction: "Bun.write", create: () => ({ tool: writeFileDefinition }) },
   },
 } satisfies ToolDeclaration
 
@@ -60,7 +67,7 @@ export const fileToolsModule = {
   contributions: [
     { domain: "tools" as const, id: editDefinition.name, value: { kind: "tool" as const, name: editDefinition.name, declaration: edit } },
     { domain: "tools" as const, id: readDefinition.name, value: { kind: "tool" as const, name: readDefinition.name, declaration: read } },
-    { domain: "tools" as const, id: writeDefinition.name, value: { kind: "tool" as const, name: writeDefinition.name, declaration: declaration(writeDefinition, 6) } },
+    { domain: "tools" as const, id: writeDefinition.name, value: { kind: "tool" as const, name: writeDefinition.name, declaration: write } },
     { domain: "settings", id: "file-tools", value: { control: "binary", topic: "Tools & permissions", shortcutRank: 190, label: "File tools", description: "Disabling File tools removes model file access." } },
   ],
 } as const satisfies FirstPartyModule

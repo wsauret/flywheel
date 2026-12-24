@@ -384,6 +384,10 @@ describe("direct mutation attribution", () => {
       identity,
       files: [{ path: "/repo/a.ts", beforeContent: "", afterContent: "b" }],
     }])
+    // Attribution compares text, and these two versions would read the same with replacement characters.
+    settleFileMutationArtifact(context, { path: "/repo/a.bin", beforeContent: new Uint8Array([0xff]), afterContent: new Uint8Array([0xfe]) })
+    publishFileMutationAttribution(context)
+    expect(offered).toHaveLength(1)
     await service.dispose()
   })
 })

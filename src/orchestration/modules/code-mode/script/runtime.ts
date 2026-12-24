@@ -5,9 +5,10 @@ import type { CodeNamespace } from "../../../module-contract/module-seams.js"
 import type { CodeModeToolDescriptor } from "../descriptors.js"
 import { ToolStateChangesSchema, type ToolStateSnapshot } from "../../../../infra/substrate/session-content-schema.js"
 import type { CodeModeResult } from "../result-format.js"
-import type { ScriptCalls } from "./globals/run-context.js"
-import { scriptGlobals } from "./globals/script-globals.js"
+import { CallError, type ScriptCalls } from "./globals/run-context.js"
+import { globalNames, MODULES, scriptGlobals } from "./globals/script-globals.js"
 import { toolTree } from "./globals/tools.js"
+import { explain, type Parsed } from "./input-blocks.js"
 import { makeScriptStorage, MAX_STORE_TOTAL_CHARS, VARIABLES_PREFIX } from "./storage.js"
 import { toJson } from "./tool-argument.js"
 import { prepareToolCatalog, type ToolCatalog } from "./tool-catalog.js"
@@ -44,8 +45,8 @@ export interface ScriptRuntimeOptions {
   readonly descriptors: readonly CodeModeToolDescriptor[]
   readonly namespaces?: readonly CodeNamespace[] | undefined
   /** Runs the calls. A `HostFailure` of a wait reaches the script with its
-   *  own kind and message; any other failure or defect reaches it as a
-   *  ToolFailure with no detail, so no host text leaks into the program. */
+   *  own kind and message, and a `CallError` with its message and fields;
+   *  any other failure or defect reaches it as a ToolFailure with no detail, so no host text leaks into the program. */
   readonly calls: ScriptCalls
   readonly onWait?: (wait: ScriptWait) => void
   /** UTF-8 bytes of whole console lines that a run keeps, one byte per line included. */
@@ -65,13 +66,22 @@ export interface ScriptRuntime {
   /** Runs one program against the supplied snapshot, which holds the store() values and the saved variables. A
    *  program that returned or threw returns its private changes; one that did not start changes nothing. A program
    *  failure is a result. A suspended program continues from its state, against the snapshot that it started with.
-   *  `onStart` hears that the program passed every check that can refuse it, or continues. The Effect fails on an
-   *  interruption, and when the engine cannot load or save its state. */
-  readonly execute: (program: ScriptProgram, snapshot?: ToolStateSnapshot, onStart?: () => void) => Effect.Effect<CodeModeResult | SuspendedScript, SnapshotError | Runtime.SuspendError>
+   *  The Effect fails on an interruption, and when the engine cannot load or save its state. */
+  readonly execute: (program: ScriptProgram, options: ScriptRunOptions) => Effect.Effect<CodeModeResult | SuspendedScript, SnapshotError | Runtime.SuspendError>
 }
 
-/** A script as `execute` takes it: its source, or the state that `ScriptWait.suspend` took of it. */
-export type ScriptProgram = { readonly source: string } | { readonly state: Uint8Array }
+interface ScriptRunOptions {
+  /** The directory that relative paths start from. */
+  readonly cwd: string
+  readonly snapshot?: ToolStateSnapshot | undefined
+  /** Hears that the program passed every check that can refuse it, or continues. */
+  readonly onStart?: (() => void) | undefined
+}
+
+type InputBlocks = Extract<Parsed, { ok: true }>
+
+/** A script as `execute` takes it: its source with its input blocks, or the state that `ScriptWait.suspend` took of it. */
+export type ScriptProgram = { readonly source: string } & Partial<Pick<InputBlocks, "inputs" | "collision">> | { readonly state: Uint8Array }
 
 interface SuspendedScript {
   readonly suspended: Uint8Array
@@ -167,9 +177,9 @@ class RetainedPrefix {
   }
 }
 
-const hostFailure = (cause: Cause.Cause<unknown>): HostFailure => {
+const hostFailure = (cause: Cause.Cause<unknown>): HostFailure | CallError => {
   const error = Cause.squash(cause)
-  return error instanceof HostFailure ? error : toolFailure("Tool execution failed")
+  return error instanceof HostFailure || error instanceof CallError ? error : toolFailure("Tool execution failed")
 }
 
 export function makeScriptRuntime(options: ScriptRuntimeOptions): ScriptRuntime {
@@ -181,15 +191,14 @@ export function makeScriptRuntime(options: ScriptRuntimeOptions): ScriptRuntime 
   }
 
   return {
-    execute: (script, given, onStart) => Effect.gen(function* () {
-      const snapshot = given ?? []
+    execute: (script, { cwd, snapshot = [], onStart }) => Effect.gen(function* () {
       const logs = new RetainedPrefix(options.maxLogBytes, "console lines")
       const texts = new RetainedPrefix(options.maxTextBytes, "text() items")
       const isVariable = ([key]: ToolStateSnapshot[number]) => key.startsWith(VARIABLES_PREFIX)
       const storage = makeScriptStorage(snapshot.filter((entry) => !isVariable(entry)))
       const variables = makeScriptVariables(new Map(snapshot.filter(isVariable)))
       const globals = scriptGlobals({
-        tools, catalog, storage,
+        cwd, tools, catalog, storage,
         calls: {
           start: options.calls.start,
           wait: (key, name) => options.calls.wait(key, name).pipe(Effect.catchCause((cause) => Effect.fail(hostFailure(cause)))),
@@ -206,6 +215,7 @@ export function makeScriptRuntime(options: ScriptRuntimeOptions): ScriptRuntime 
       })
       const runtime = Runtime.make({
         typescript: true,
+        modules: MODULES,
         // Each global decides what a function in its arguments means, so a function crosses as a marker.
         translate: { functions: "mark", promises: "await", arrayBuffers: "preserve" },
         globals: (run) => {
@@ -230,7 +240,7 @@ export function makeScriptRuntime(options: ScriptRuntimeOptions): ScriptRuntime 
       })
       const opened = "state" in script
         ? yield* variables.resume(runtime, script.state)
-        : yield* variables.start(runtime, script.source, onStart && { hostNames: Object.keys(globals), onStart })
+        : yield* variables.start(runtime, script, onStart && { hostNames: globalNames(globals), onStart })
       if ("refused" in opened) return opened.refused
       if ("state" in script) onStart?.()
       const { session, program } = opened
@@ -243,7 +253,7 @@ export function makeScriptRuntime(options: ScriptRuntimeOptions): ScriptRuntime 
         ...(writes.length ? { writes } : {}),
         ...(saved ? { variables: saved.record } : {}),
       }
-      if (!result.ok) return { ok: false, error: result.error, ...output }
+      if (!result.ok) return { ok: false, error: "source" in script ? explain({ collision: script.collision }, result.error) : result.error, ...output }
       return { ok: true, value: toJson(result.value) ?? null, ...output, ...(result.warnings === undefined ? {} : { warnings: result.warnings }) }
     }),
   }

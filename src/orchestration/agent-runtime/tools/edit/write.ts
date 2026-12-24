@@ -8,20 +8,20 @@
 
 import { LineEndingRestorer } from "../../../../infra/substrate/file-mutations/file-edit/text-file.js";
 import { canonicalMutationPath } from "../../../../infra/process/locks/file-mutation-queue.js";
-import { FileEditRefusal } from "../file-edits/file-edit-operation.js";
-import { publishToolFileEdits } from "./file-edit-tool-adapter.js";
+import { type FileEditAuthority, FileEditRefusal } from "../file-edits/file-edit-operation.js";
+import { errnoCode } from "../../../../infra/platform/files/system-error.js";
+import { sha256Of } from "../../../../infra/substrate/runtime-facts/content-evidence.js";
+import { publishToolFileEdits, type ScriptPublication } from "./file-edit-tool-adapter.js";
 import { RetainedFileEditAuthority } from "../file-edits/retained-file-edit-host.js";
 import { resolveToolPath, sessionPathInput } from "../files/tool-paths.js";
 import type { RuntimeTool, RuntimeToolInput, ToolContext, ToolResult } from "../types.js";
 
 /** Read output pastes back as `N|text` on every line; a real file almost never does. */
 function looksLikeReadOutput(content: string): boolean {
+  // The first line decides for almost every file, without a split of the whole text.
+  if (!/^\s*\d+\|/.test(content)) return false;
   const lines = content.split("\n").filter((line) => line !== "");
   return lines.length > 0 && lines.every((line) => /^\s*\d+\|/.test(line));
-}
-
-function isErrnoCode(error: unknown, code: string): boolean {
-  return typeof error === "object" && error !== null && "code" in error && error.code === code;
 }
 
 /** A replacement is an edit of the whole file (PI-AGENT-049): an existing BOM stays, and each line ending in
@@ -31,6 +31,74 @@ function replacementText(before: string, content: string): string {
   const bom = before.startsWith("\uFEFF") && !content.startsWith("\uFEFF") ? "\uFEFF" : "";
   const body = /[\r\n]/.test(before) ? new LineEndingRestorer(before).restore(content, { start: 0, end: before.length }) : content;
   return bom + body;
+}
+
+interface WholeFileTarget {
+  readonly path: string;
+  /** The tool that a refusal names for a change of a part of the file. */
+  readonly updateTool?: string | undefined;
+  /** Set for a change that a script makes: how it learns of the publication. */
+  readonly script?: ScriptPublication;
+}
+
+interface WholeFileChange extends WholeFileTarget {
+  /** The largest existing file that the change can replace, when it is not the bound of a text edit. */
+  readonly maxBytes?: number;
+  /** The new content, or undefined to delete the file. */
+  readonly after: (authority: FileEditAuthority) => string | Uint8Array | undefined;
+}
+
+/** Creates, replaces or deletes one whole file. An existing file changes only at the version that this agent loop
+ *  verifiably read or wrote (ARCH-TOOLS-016), and a symbolic link never changes. */
+export function publishWholeFile(context: ToolContext, { path, updateTool, script, maxBytes, after }: WholeFileChange): Promise<ToolResult> {
+  const editTool = updateTool ?? context.toolNames?.presented("edit") ?? "edit";
+  const readTool = context.toolNames?.presented("read") ?? "read";
+  return publishToolFileEdits(context, {
+    label: "Write",
+    paths: [path],
+    script,
+    admit: (resolvedPath) => {
+      try {
+        return RetainedFileEditAuthority.admitWritable(resolvedPath, undefined, maxBytes);
+      } catch (error) {
+        // A symlink in the final position opens as ELOOP under O_NOFOLLOW; write never replaces a link.
+        if (errnoCode(error) === "ELOOP") throw new FileEditRefusal(`write refused: ${path} is a symbolic link. Write to the file it points to instead.`);
+        throw error;
+      }
+    },
+    plan: async ([admitted]) => {
+      if (!admitted) throw new Error(`${path} was not admitted`);
+      const { authority } = admitted;
+      const boundedDiff = script !== undefined;
+      const before = authority.admittedSnapshot();
+      if (!before) {
+        const metadata = authority.defaultPublicationMetadata();
+        const content = after(authority);
+        if (content === undefined) throw Object.assign(new Error(`${path} does not exist`), { code: "ENOENT" });
+        return [{ admitted, after: content, boundedDiff, ...(metadata ? { metadata } : {}) }];
+      }
+      // A context without a ledger has seen nothing, so it may only create.
+      switch (context.readLedger ? context.readLedger.versionStaleness(authority.canonicalPath, await sha256Of(before.content)) : "unread") {
+        case "unread":
+          throw new FileEditRefusal(`write refused: ${path} already exists, and this run has no verified version of it: no ${readTool} tool read, shell output that showed it whole, or file edit. Read it with ${readTool} before you replace the whole file, or use ${editTool} to change part of it.`);
+        case "changed":
+          throw new FileEditRefusal(`write refused: ${path} differs from the version that this run last read or wrote. Read it again with ${readTool}, then write.`);
+      }
+      return [{ admitted, after: after(authority), boundedDiff }];
+    },
+  });
+}
+
+/** Publishes `content` as the whole text of a file, by the rules of a text write. */
+export async function publishWholeText(context: ToolContext, { content, ...target }: WholeFileTarget & { readonly content: string }): Promise<ToolResult> {
+  if (looksLikeReadOutput(content)) {
+    return { content: "write refused: every line of the content starts with a read line-number prefix such as 12|. Send the file text without the prefixes.", outcome: "error" };
+  }
+  return publishWholeFile(context, { ...target, after: (authority) => {
+    if (authority.admittedFile === undefined) return content;
+    if (authority.text === undefined) throw new FileEditRefusal(`write refused: ${target.path} is not valid UTF-8 text, so write cannot replace it.`);
+    return replacementText(authority.text, content);
+  } });
 }
 
 const WRITE_INPUT_SCHEMA = {
@@ -72,44 +140,7 @@ function createWriteDefinition(updateTool?: string): RuntimeTool {
       if (typeof input.content !== "string") {
         return { content: "write requires a 'content' string. Provide the complete file contents as 'content'. Write creates or replaces the file; it does not append.", outcome: "error" };
       }
-      const path = input.path;
-      const content = input.content;
-      const editTool = updateTool ?? context.toolNames?.presented("edit") ?? "edit";
-      const readTool = context.toolNames?.presented("read") ?? "read";
-      if (looksLikeReadOutput(content)) {
-        return { content: "write refused: every line of the content starts with a read line-number prefix such as 12|. Send the file text without the prefixes.", outcome: "error" };
-      }
-      return publishToolFileEdits(context, {
-        label: "Write",
-        paths: [path],
-        admit: (resolvedPath) => {
-          try {
-            return RetainedFileEditAuthority.admitWritable(resolvedPath);
-          } catch (error) {
-            // A symlink in the final position opens as ELOOP under O_NOFOLLOW; write never replaces a link.
-            if (isErrnoCode(error, "ELOOP")) throw new FileEditRefusal(`write refused: ${path} is a symbolic link. Write to the file it points to instead.`);
-            throw error;
-          }
-        },
-        plan: ([admitted]) => {
-          if (!admitted) throw new Error(`${path} was not admitted`);
-          const { authority } = admitted;
-          const before = authority.admittedSnapshot();
-          if (!before) {
-            const metadata = authority.defaultPublicationMetadata();
-            return [metadata ? { admitted, after: content, metadata } : { admitted, after: content }];
-          }
-          // A context without a ledger has seen nothing, so it may only create.
-          switch (context.readLedger ? context.readLedger.versionStaleness(authority.canonicalPath, before.content) : "unread") {
-            case "unread":
-              throw new FileEditRefusal(`write refused: ${path} already exists, and this run has no verified version of it: no ${readTool} tool read, shell output that showed it whole, or file edit. Read it with ${readTool} before you replace the whole file, or use ${editTool} to change part of it.`);
-            case "changed":
-              throw new FileEditRefusal(`write refused: ${path} differs from the version that this run last read or wrote. Read it again with ${readTool}, then write.`);
-          }
-          if (authority.text === undefined) throw new FileEditRefusal(`write refused: ${path} is not valid UTF-8 text, so write cannot replace it.`);
-          return [{ admitted, after: replacementText(authority.text, content) }];
-        },
-      });
+      return publishWholeText(context, { path: input.path, content: input.content, updateTool });
     },
   };
 }

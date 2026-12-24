@@ -54,6 +54,24 @@ export const OMISSION_REASON_TEXT = {
   target_over_bound: "too large to record",
 } as const satisfies { readonly [reason in OmissionReason]: string }
 
+/** The size of the content that a change wrote or removed, such as `293 KB written`, when its evidence holds it. */
+function changedSizeText({ evidence }: Pick<FileDiffFile, "evidence">): string | undefined {
+  const written = evidence?.after
+  const size = written ?? evidence?.before
+  return size ? `${formatBytes(size.bytes)} ${written ? "written" : "removed"}` : undefined
+}
+
+/** What every client states in place of the diff of a file whose evidence holds none, such as a binary file. */
+export function missingDiffText(file: Pick<FileDiffFile, "evidence">): string {
+  const size = file.evidence?.patch.kind === "unavailable" ? changedSizeText(file) : undefined
+  return size === undefined ? "Change evidence is unavailable" : `${size}, no diff to show`
+}
+
+/** Why every client shows no diff of a file whose patch was omitted, with the size of its change. */
+export function omittedDiffText(file: Pick<FileDiffFile, "evidence">, reason: OmissionReason): string {
+  return [OMISSION_REASON_TEXT[reason], changedSizeText(file)].filter((part) => part !== undefined).join(", ")
+}
+
 /** Selects actual metadata without reading patches. A pendingProposal remains explicitly
  * proposed until the caller has actual bytes to show; it is never an applied diff.
  * A review notice shown as a row discloses the skill files the review wrote. */

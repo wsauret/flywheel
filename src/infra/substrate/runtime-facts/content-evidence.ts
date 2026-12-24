@@ -14,6 +14,13 @@ export function previewText(value: string): string {
   return value.length > MAX_PREVIEW ? `${value.slice(0, MAX_PREVIEW)}...` : value
 }
 
+/** The SHA-256 of bytes as hex, computed off this thread, for content that can be large. */
+export async function sha256Of(bytes: Uint8Array): Promise<string> {
+  // SAFETY: the digest type excludes only shared memory, and file content is never in shared memory.
+  // oxlint-disable-next-line typescript/consistent-type-assertions -- boundary: no Flywheel content is shared memory, which the digest type excludes
+  return new Uint8Array(await crypto.subtle.digest("SHA-256", bytes as Uint8Array<ArrayBuffer>)).toHex()
+}
+
 export interface ContentEvidence {
   bytes: number
   sha256: string

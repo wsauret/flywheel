@@ -36,7 +36,7 @@ export interface ScriptHost {
 
 /** One script with everything of its launch that it keeps for as long as it runs. */
 export interface ScriptLaunch {
-  readonly code: string
+  readonly program: Extract<HostMessage, { type: "start" }>["program"]
   /** The hard deadline from the launch, which includes every wait of the script (ARCH-TOOLS-082). */
   readonly timeoutMs: number | undefined
   readonly outputTokens: number
@@ -168,7 +168,8 @@ export function startScript(launch: ScriptLaunch, host: ScriptHost): ScriptRun {
     const held = revision !== undefined && heldRevisions.get(worker) === revision
     const start: HostMessage = {
       type: "start",
-      program: state === undefined ? { source: launch.code } : { state },
+      program: state === undefined ? launch.program : { state },
+      cwd: context.executionCwd,
       toolCalls: bridge.countedCalls(),
       ...(snapshot.length ? { snapshot } : {}),
       ...(revision === undefined ? {} : { revision }),

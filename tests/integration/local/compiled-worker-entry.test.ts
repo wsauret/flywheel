@@ -38,6 +38,7 @@ const CODE_MODE_ENTRY = BINARY_ENTRIES.find((entry) => basename(entry) === "code
 const CODE_MODE_START: HostMessage = {
   type: "start",
   program: { source: "const typed: number = 6 * 7; return typed" },
+  cwd: REPO_ROOT,
   toolCalls: 0,
   descriptors: [],
   limits: { ...CODE_MODE_LIMITS, maxToolCalls: 1, maxLogBytes: 1024, maxTextBytes: 1024 },

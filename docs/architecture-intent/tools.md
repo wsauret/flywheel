@@ -42,15 +42,19 @@ Not: Treating the gate as an approval step or as containment.
 
 ## ARCH-TOOLS-009: Code Mode is an ordinary tool whose nested calls admit separately
 
-Code Mode's outer invocation holds no concurrency permit, and each nested call enters the ordinary safe, reserved-path, or exclusive admission independently. Nested calls resolve only against the callable map, grants, gates and execution directory of the request that launched the script, for as long as it runs. The interpreter grants the program no ambient filesystem, network, process, import, timer, or evaluation capability, and its Worker isolates the executor's event loop without being a sandbox. Code Mode admission has its own bound, separate from processor admission of shell containers.
+Code Mode's outer invocation holds no concurrency permit, and each nested call enters the ordinary safe, reserved-path, or exclusive admission independently. Nested calls resolve only against the callable map, grants, gates and execution directory of the request that launched the script, throughout its run. The interpreter grants the program no ambient filesystem, network, process, import, timer, or evaluation capability, and its Worker isolates the executor's event loop without being a sandbox. A file global is a nested call under another name. An import names only a global that the program already has. Script admission is bounded separately from shell admission.
 
 ## ARCH-TOOLS-064: Native script calls share the direct tool boundary
 
-The request plan offers eligible native tools directly and to scripts. A tool, or one action of a tool, is unavailable to scripts only when its registration states the reason, and the nested dispatch boundary returns that reason. Each nested call keeps its direct permissions, publication rules and transcript evidence.
+The request plan offers eligible native tools directly and to scripts. A tool, or one action of a tool, is unavailable to scripts only when its registration states the reason, and the nested dispatch boundary returns that reason. A native tool can have a registration that only scripts reach, which carries the tool's identity, grant and refusal. Each nested call keeps its direct permissions, publication rules and transcript evidence.
 
 ## ARCH-TOOLS-083: A function that only scripts call registers like a tool
 
 A module registers a function that only scripts can call as a script-only registration in the tool planner. The call enters the same nested boundary as every other script call, with the same evidence, row, grants and gates. No agent receives it as a direct tool. agent() is the script-only form of the subagent tool. The subagents module owns it, and it exists only for an agent that may call the subagent tool. An answer schema that a script gives goes in the child's task turn and is checked at its handoff (ARCH-CONTEXT-018).
+
+## ARCH-TOOLS-085: Data crosses beside the record
+
+File bytes, request bodies and header values cross between a script and its nested call in memory, beside the recorded input and result. The record holds the path or address, the method, header names, sizes, a content hash and how the transfer ended. Content enters the conversation only when the script returns or logs it.
 
 ## ARCH-TOOLS-086: A script's model call is one nested call
 
@@ -102,7 +106,7 @@ An agent is read-only exactly when its own persona grants neither the edit tool 
 
 ## ARCH-TOOLS-012: One publication path owns every file mutation
 
-Edit presentations, the write and image tools, and declared mutating shell commands publish file mutations through one shared path. That path admits current state, prepares the durable operation, publishes under compare-and-swap, verifies readback, and settles facts. Parsing and planning take text and caller-owned snapshots, enforce bounds, and return plans, but never take a filesystem path or hold write authority. Publication refuses final targets that are symbolic links or reparse points. It keys on each target's physical identity, while tool output and mutation history keep the logical path. Git attribution keys on that identity and rejects results outside the selected repository.
+Edit presentations, the write and image tools, script file writes, and declared mutating shell commands publish file mutations through one shared path. It admits current state, prepares the durable operation, publishes under compare-and-swap, verifies readback, and settles facts. Parsing and planning take text and caller-owned snapshots, enforce bounds, and return plans, but never take a filesystem path or hold write authority. Publication refuses a final symbolic link or reparse point. It keys on each target's physical identity, while tool output and mutation history keep the logical path. Git attribution keys on that identity and rejects results outside the selected repository.
 Because: One owner of filesystem authority is what lets two edit grammars and shell landings share one race guard, one record of changes, and one recovery.
 
 ## ARCH-TOOLS-013: Only Flywheel's own state is created owner-only

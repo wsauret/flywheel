@@ -1,6 +1,7 @@
 import { resolve } from "node:path"
 import { PersistenceWriteRefused } from "../../../../infra/substrate/store/event-store-types.js"
 import { ContainedPathError, type ContainedFileMetadata, type ContainedFileSnapshot, type FileMutationAttemptResult } from "../../../../infra/platform/files/descriptor-directory/descriptor-directory-contract.js"
+import { sha256Of } from "../../../../infra/substrate/runtime-facts/content-evidence.js"
 import { withMutationQueueKeys } from "../../../../infra/process/locks/file-mutation-queue.js"
 import { runInTaskSlices } from "../../../../infra/process/task-scheduling.js"
 import { prepareFileMutationOperation, retireFileMutationNotApplied, settleFileMutation, type FileMutationFactWriter, type FileMutationPlan, type PreparedFileMutation } from "../../../session/file-mutations/file-mutation-fact-writers.js"
@@ -40,6 +41,8 @@ export interface AdmittedFileEdit {
 /** An undefined after deletes the target. Text is encoded by the authority; bytes publish exactly. */
 export interface PlannedFileEdit {
   readonly conflictMarkers?: boolean
+  /** Bounds the diff that the change record keeps (`FileMutationPlan.boundedDiff`). */
+  readonly boundedDiff?: boolean
   readonly admitted: AdmittedFileEdit
   readonly after: string | Uint8Array | undefined
   readonly metadata?: ContainedFileMetadata
@@ -69,6 +72,8 @@ export interface FileEditPublication<Plan extends PlannedFileEdit = PlannedFileE
    *  old bytes shares it instead of copying them again. Undefined when no file was there. */
   readonly before: ContainedFileSnapshot | undefined
   readonly bytes: Buffer | undefined
+  /** The digests of both versions, so that no later reader hashes them again. */
+  readonly sha256: { readonly before?: string; readonly after?: string }
   readonly mutation: PreparedFileMutation | undefined
 }
 
@@ -176,6 +181,11 @@ async function publishAdmitted<Plan extends PlannedFileEdit>(context: FileEditCo
 async function preparePublications<Plan extends PlannedFileEdit>(context: FileEditContext, plans: readonly Plan[]): Promise<readonly FileEditPublication<Plan>[]> {
   const outputs = plans.map(plan => plan.after === undefined ? undefined : typeof plan.after === "string" ? plan.admitted.authority.encode(plan.after) : Buffer.from(plan.after.buffer, plan.after.byteOffset, plan.after.byteLength))
   const befores = plans.map(plan => plan.admitted.authority.admittedSnapshot())
+  const digests: FileEditPublication["sha256"][] = []
+  for (const [index, output] of outputs.entries()) {
+    const before = befores[index]
+    digests.push({ ...(before ? { before: await sha256Of(before.content) } : {}), ...(output ? { after: await sha256Of(output) } : {}) })
+  }
   const mutationPlans: FileMutationPlan[] = plans.map((plan, index) => {
     const { authority } = plan.admitted
     const before = befores[index]
@@ -187,12 +197,14 @@ async function preparePublications<Plan extends PlannedFileEdit>(context: FileEd
         beforeContent: before?.content ?? null,
         afterContent: outputs[index] ?? null,
       },
+      sha256: digests[index],
       evidence: {
         beforeSnapshot: before ?? null,
         ...(plan.metadata ?? before?.metadata ? { postconditionAccess: plan.metadata ?? before?.metadata } : {}),
         ...(authority.mayCreateMissingParents ? { mayCreateMissingParents: true } : {}),
       },
       ...(plan.conflictMarkers === undefined ? {} : { conflictMarkers: plan.conflictMarkers }),
+      ...(plan.boundedDiff ? { boundedDiff: true } : {}),
     }
   })
   if (context.sessionEventWriter && !context.origin) throw new Error("File mutation publication requires an origin")
@@ -201,6 +213,7 @@ async function preparePublications<Plan extends PlannedFileEdit>(context: FileEd
     plan,
     before: befores[index],
     bytes: outputs[index],
+    sha256: digests[index] ?? {},
     mutation: mutations[index],
   }))
 }
@@ -257,7 +270,7 @@ async function publishPrepared<Plan extends PlannedFileEdit>(context: FileEditCo
       if (current.bytes === undefined) {
         authority.verifyAbsent()
         after = { kind: "absent" }
-      } else after = snapshotToFileObjectProof(authority.readBackAndVerify(current.bytes, metadata))
+      } else after = snapshotToFileObjectProof(authority.readBackAndVerify(current.bytes, metadata), current.sha256.after)
       stage = "settlement"
       if (current.mutation) await settleFileMutation(context, current.mutation, after)
       stage = "observer"

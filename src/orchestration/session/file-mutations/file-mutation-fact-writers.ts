@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto"
 import { contentEvidence, previewText, type ContentEvidence } from "../../../infra/substrate/runtime-facts/content-evidence.js"
 import type { InFlightWrite, StoredFact, InFlightPayload } from "../../../infra/substrate/store/event-store-types.js"
+import { MUTATION_DIFF_BOUND } from "../../../infra/substrate/file-mutations/mutation-diff.js"
 import { buildMutationFileEvidence, type MutationFileEvidence } from "../../../infra/substrate/file-mutations/mutation-evidence.js"
 import type { StageSessionContentNodes } from "../../../infra/substrate/session-content.js"
 import { redactSecretsPrefix } from "../../../infra/redact-secrets.js"
@@ -55,7 +56,12 @@ type FileChange = Omit<FileChangeObservationInput, "mutationId" | "toolUseId" | 
 
 export interface FileMutationPlan {
   readonly conflictMarkers?: boolean
+  /** Keeps only the sizes of the change when its diff passes `MUTATION_DIFF_BOUND`, because a program can write far more
+   *  than a model. Without it, every diff is kept to its line limit. */
+  readonly boundedDiff?: boolean
   readonly change: FileChange
+  /** The digests of the change's contents, when the caller already has them. */
+  readonly sha256?: { readonly before?: string; readonly after?: string } | undefined
   readonly evidence: FileMutationOperationEvidence
 }
 
@@ -66,8 +72,8 @@ export async function prepareFileMutationOperation(
 ): Promise<readonly PreparedFileMutation[]> {
   if (plans.length === 0) throw new Error("File mutation operation has no items")
   const operationId = context.origin.kind === "tool_call" ? context.origin.toolUseId : randomUUID()
-  const facts = plans.map(({ change, evidence }) => preparedFact(randomUUID(), operationId, {
-    ...change, beforeContent: evidence.beforeSnapshot?.content ?? null,
+  const facts = plans.map((plan) => preparedFact(randomUUID(), operationId, {
+    ...plan, change: { ...plan.change, beforeContent: plan.evidence.beforeSnapshot?.content ?? null },
   }, context.origin))
   const writer = context.sessionEventWriter
   const stage = writer?.stageSessionContentNodes.bind(writer)
@@ -104,6 +110,7 @@ async function prepareEvidence(fact: FileMutationPreparedFact, plan: FileMutatio
     retainedLines: 0, renderedLines: 0, omittedLines: 0, addedLines: 0, removedLines: 0,
     patch: { kind: "unavailable" }, conflictMarkers: false,
   }
+  if (exceedsDiffBound(plan)) return { ...unavailable, patch: { kind: "omitted", reason: "target_over_bound" } }
   let before: string | null
   let after: string | null
   try {
@@ -115,7 +122,7 @@ async function prepareEvidence(fact: FileMutationPreparedFact, plan: FileMutatio
   }
   return await buildMutationFileEvidence({
     mutationId: payload.mutationId, path: payload.path, displayPath: payload.displayPath,
-    conflictMarkers: plan.conflictMarkers ?? false,
+    conflictMarkers: plan.conflictMarkers ?? false, bounded: plan.boundedDiff ?? false,
     before: before === null ? { kind: "absent" } : { kind: "text", text: before },
     after: after === null ? { kind: "absent" } : { kind: "text", text: after },
   }, stage) ?? unavailable
@@ -209,11 +216,13 @@ export function fileMutationSettledFact(mutationId: string, outcome: FileMutatio
 function preparedFact(
   mutationId: string,
   operationId: string,
-  change: FileChange,
+  plan: FileMutationPlan,
   origin: FileMutationOrigin,
 ): FileMutationPreparedFact {
-  const before = change.beforeContent === null ? null : contentPolicy(change.beforeContent)
-  const after = change.afterContent === null ? null : contentPolicy(change.afterContent)
+  const { change, sha256 } = plan
+  const preview = !exceedsDiffBound(plan)
+  const before = change.beforeContent === null ? null : contentPolicy(change.beforeContent, preview, sha256?.before)
+  const after = change.afterContent === null ? null : contentPolicy(change.afterContent, preview, sha256?.after)
   const fact: FileMutationPreparedFact = {
     type: "file.mutation.prepared",
     version: 2,
@@ -237,8 +246,16 @@ function mutationText(content: FileMutationContent): string {
   return typeof content === "string" ? content : new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(content)
 }
 
-function contentPolicy(content: FileMutationContent): ContentEvidence {
-  const evidence = contentEvidence(content)
+const contentBytes = (content: FileMutationContent | null): number => content === null ? 0 : Buffer.byteLength(content)
+
+/** Whether a bounded change is too large to decode and compare. The sizes decide before any of that work. */
+function exceedsDiffBound({ boundedDiff, change, evidence }: FileMutationPlan): boolean {
+  return boundedDiff === true && contentBytes(evidence.beforeSnapshot?.content ?? null) + contentBytes(change.afterContent) > MUTATION_DIFF_BOUND.bytes
+}
+
+function contentPolicy(content: FileMutationContent, preview: boolean, sha256: string | undefined): ContentEvidence {
+  const evidence = sha256 === undefined ? contentEvidence(content) : { bytes: contentBytes(content), sha256 }
+  if (!preview) return { ...evidence, preview: "" }
   let text: string
   try {
     text = mutationText(content)

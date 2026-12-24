@@ -421,12 +421,12 @@ function guest(options: Partial<ScriptRuntimeOptions> = {}) {
     descriptors: [{ name: "slow", path: ["slow"], description: "slow", inputSchema: { type: "object" } }],
     calls: {
       start: ({ key, name, line }) => { calls.set(key, { name, line, answer: Promise.withResolvers() }); },
-      wait: (key) => Effect.promise(async () => await calls.get(key)?.answer.promise),
+      wait: (key) => Effect.promise(async () => ({ value: await calls.get(key)?.answer.promise })),
     },
     maxLogBytes: 10, maxTextBytes: 10,
     ...options,
   });
-  return { calls, execute: (program: ScriptProgram, snapshot: [string, string][] = []) => Effect.runPromise(runtime.execute(program, snapshot)) };
+  return { calls, execute: (program: ScriptProgram, snapshot: [string, string][] = []) => Effect.runPromise(runtime.execute(program, { cwd: "/scratch", snapshot })) };
 }
 
 describe("the state of a suspended script", () => {

@@ -110,6 +110,10 @@ A tool result that holds images previews them in its opened row on every client,
 
 A script the agent runs through the code tool has no row of its own while it runs in its call. A script that continues in the background has one row, named by its first line of code, that shows its state and offers Stop. On every client a script's calls follow the same grouping rules as direct calls (PI-INTERACTION-157). Their call summaries show at most two displayed lines, with an ellipsis for omitted input, a limit that ordinary shell command rows do not have.
 
+## PI-INTERACTION-241: A script's file work shows as rows
+
+On every client, a script's file read, file write and file search each show as a row under the script. A file write shows its change or its size.
+
 ## PI-INTERACTION-150: A subagent reads as one compact row
 
 A subagent appears in the parent transcript as a header and one agent line like a workflow card's (PI-INTERACTION-164). The header names the persona and goal, plus model, effort and operations where they fit (PI-INTERACTION-151). It holds Open, Interrupt or Resume as its state admits, and Cancel while it is not final. The agent line marks its handoff summary as partial when the subagent stopped at its turn budget. The parent transcript renders none of the subagent's tool output, and the subagent's own session keeps its normal tool views.

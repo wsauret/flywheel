@@ -5,6 +5,7 @@ import { describe, expect, it } from "bun:test";
 import { Schema } from "effect";
 import {
   buildMutationDiff,
+  MUTATION_DIFF_BOUND,
   MutationDiffSchema,
   type MutationDiff,
 } from "../../../../../src/infra/substrate/file-mutations/mutation-diff.js";
@@ -109,6 +110,22 @@ describe("the diff of one mutation", () => {
     expect(diff.files[0]?.unifiedDiff).toContain(`-${before}\n`);
     expect(diff.files[0]?.unifiedDiff).toContain(`+${after}\n`);
     expect(diff.files[0]?.omittedLines ?? 0).toBe(0);
+  });
+
+  it("omits a bounded target with too many lines or edits, and keeps every other bounded diff whole", () => {
+    const text = (count: number, line: (index: number) => string) => ({ kind: "text" as const, text: Array.from({ length: count }, (_, index) => `${line(index)}\n`).join("") });
+    const bounded = (path: string, before: ReturnType<typeof text> | { kind: "absent" }, after: ReturnType<typeof text>) => ({ path, before, after, bounded: true });
+    const { lines, edits } = MUTATION_DIFF_BOUND;
+    const targets = [
+      bounded("rewritten", text(2_000, (index) => `old ${index}`), text(2_000, (index) => `new ${index}`)),
+      bounded("long", { kind: "absent" }, text(lines, (index) => `${index}`)),
+      bounded("small", text(2_000, (index) => `${index}`), text(2_000, (index) => index % 100 === 0 ? "changed" : `${index}`)),
+      bounded("created", { kind: "absent" }, text(edits * 2, (index) => `${index}`)),
+    ];
+    const diff = decoded(buildMutationDiff(targets));
+    expect(diff.omissions).toEqual([{ path: "rewritten", reason: "target_over_bound" }, { path: "long", reason: "target_over_bound" }]);
+    expect(diff.files).toEqual(buildMutationDiff(targets.slice(2).map(({ bounded: _, ...target }) => target)).files);
+    expect(buildMutationDiff([{ ...targets[0]!, bounded: false }]).files).toHaveLength(1);
   });
 
   it("is refused by its own schema when a field it does not declare appears", () => {

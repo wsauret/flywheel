@@ -66,7 +66,7 @@ function plan(kernel: Partial<KernelToolDeps> = {}, runtimes: RuntimeEntries = [
 }
 
 const expected = {
-  core: ["apply_patch", "bash", "edit", "list", "read", "search", "write"],
+  core: ["apply_patch", "bash", "edit", "glob_files", "list", "read", "read_file", "search", "write", "write_file"],
   ambient: ["change_directory", "handoff", "list_sessions", "message_session", "models", "init_experiment", "log_experiment", "checkpoint_read", "checkpoint_replace", "checkpoint_decide", "papercut_dispose", "papercut_log", "process.native", "run_experiment", "skill"],
   "opt-in": ["artifact", "computer", "definition_overrides", "generate_image", "memory", "recall", "skill_manage", "ask_user", "code", "code.llm", "subagent", "subagent.script", "web", "workflow"],
 } as const;
@@ -245,8 +245,9 @@ describe("runtime tool exposure contract", () => {
     const built: string[] = [];
     for (const [name, entry] of Object.entries(toolRegistrations)) {
       const result = entry.create(deps);
+      const recordedName = entry.scriptFunction === undefined ? entry.exposedName ?? name : entry.tool;
       if (result.unusable) {
-        expect(result.unusable.tool.name, name).toBe(entry.scriptFunction === undefined ? entry.exposedName ?? name : entry.tool);
+        expect(result.unusable.tool.name, name).toBe(recordedName);
         expect(result.unusable.tool.action, name).toBe(displayActions.get(name) ?? entry.action);
         expect(result.unusable.reason, name).toBeString();
         continue;
@@ -256,10 +257,10 @@ describe("runtime tool exposure contract", () => {
         continue;
       }
       built.push(name);
-      expect(result.tool.name).toBe(entry.exposedName ?? name);
+      expect(result.tool.name).toBe(recordedName);
       expect(result.tool.action).toBe(entry.action);
     }
-    expect(built.toSorted()).toEqual(["apply_patch", "change_directory", "edit", "handoff", "list", "papercut_dispose", "papercut_log", "read", "search", "write"]);
+    expect(built.toSorted()).toEqual(["apply_patch", "change_directory", "edit", "glob_files", "handoff", "list", "papercut_dispose", "papercut_log", "read", "read_file", "search", "write", "write_file"]);
   });
 
   it("has every tool that ends, parks, moves or outlasts a script's turn say why a script cannot call it", () => {

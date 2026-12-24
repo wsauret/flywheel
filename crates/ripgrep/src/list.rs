@@ -1,7 +1,8 @@
 //! File listing exported via N-API.
 //!
-//! Walks the filesystem using `ignore::WalkBuilder` (same engine as ripgrep),
-//! filters by glob pattern, and returns relative paths.
+//! Walks the filesystem using `ignore::WalkBuilder` (same engine as ripgrep)
+//! and returns relative paths: one filtered page, or the whole walk for a
+//! caller that matches the paths itself.
 
 use std::{
 	path::{Path, PathBuf},
@@ -123,18 +124,26 @@ fn format_entry(path: &str, file_type: fs_walk::FileType) -> String {
 	}
 }
 
-fn list_sync(options: ListOptions, budget: &SearchBudget) -> Result<ListResult> {
-	let root = resolve_list_path(&options.path)?;
+/// The absolute path of the directory to walk.
+fn list_root(path: &str) -> Result<PathBuf> {
+	let root = resolve_list_path(path)?;
 	let metadata = std::fs::metadata(&root)
 		.map_err(|err| Error::from_reason(format!("Path not found: {err}")))?;
 
 	if !metadata.is_dir() {
 		return Err(Error::from_reason(format!(
-			"'{}' is not a directory",
-			options.path
+			"'{path}' is not a directory"
 		)));
 	}
+	Ok(root)
+}
 
+fn protected_roots(paths: Option<&[String]>) -> Vec<PathBuf> {
+	paths.unwrap_or_default().iter().map(PathBuf::from).collect()
+}
+
+fn list_sync(options: ListOptions, budget: &SearchBudget) -> Result<ListResult> {
+	let root = list_root(&options.path)?;
 	let has_pattern = options
 		.pattern
 		.as_deref()
@@ -161,13 +170,7 @@ fn list_sync(options: ListOptions, budget: &SearchBudget) -> Result<ListResult> 
 		None
 	};
 
-	let protected_roots: Vec<PathBuf> = options
-		.protected_traversal_roots
-		.as_deref()
-		.unwrap_or_default()
-		.iter()
-		.map(PathBuf::from)
-		.collect();
+	let protected_roots = protected_roots(options.protected_traversal_roots.as_deref());
 	let walk = fs_walk::walk_directory(
 		&root,
 		&fs_walk::WalkOptions {
@@ -176,6 +179,7 @@ fn list_sync(options: ListOptions, budget: &SearchBudget) -> Result<ListResult> 
 			max_depth: Some(depth),
 			exclude: exclude.as_ref(),
 			protected_roots: &protected_roots,
+			within: None,
 		},
 		budget,
 	);
@@ -248,4 +252,77 @@ pub fn list_files<'env>(env: &'env Env, options: ListOptions) -> Result<Object<'
 		Duration::from_millis(u64::from(options.timeout_ms)),
 	);
 	fs_worker::run_request(env, "list", budget, None, move |budget| list_sync(options, budget))
+}
+
+#[napi(object)]
+pub struct TreeOptions {
+	pub path: String,
+	/// A root-relative directory with forward slashes. The walk goes only to it
+	/// and below it, with every rule applied from `path`.
+	pub within: Option<String>,
+	/// The levels below `path` to walk; none walks every level.
+	pub depth: Option<u32>,
+	pub hidden: bool,
+	#[napi(js_name = "excludeGlobs")]
+	pub exclude_globs: Option<Vec<String>>,
+	#[napi(js_name = "protectedTraversalRoots")]
+	pub protected_traversal_roots: Option<Vec<String>>,
+	#[napi(js_name = "cpuLimitMs")]
+	pub cpu_limit_ms: u32,
+	#[napi(js_name = "timeoutMs")]
+	pub timeout_ms: u32,
+}
+
+#[napi(object)]
+pub struct TreeResult {
+	/// Every entry in walk order: `d` for a directory, `l` for a link that is no
+	/// directory, or `f`, then the root-relative path, then a NUL, which no path
+	/// holds. One string crosses to JavaScript faster than an array.
+	pub entries: String,
+	#[napi(js_name = "entryLimitReached")]
+	pub entry_limit_reached: bool,
+	#[napi(js_name = "prunedDirectories")]
+	pub pruned_directories: Vec<String>,
+}
+
+fn list_tree_sync(options: TreeOptions, budget: &SearchBudget) -> Result<TreeResult> {
+	let root = list_root(&options.path)?;
+	let exclude = glob_util::compile_glob_set(options.exclude_globs.as_deref())?;
+	let walk = fs_walk::walk_directory(
+		&root,
+		&fs_walk::WalkOptions {
+			include_hidden: options.hidden,
+			ignore: fs_walk::IgnoreRules::Directories,
+			max_depth: options.depth.map(|depth| depth as usize),
+			exclude: exclude.as_ref(),
+			protected_roots: &protected_roots(options.protected_traversal_roots.as_deref()),
+			within: options.within.as_deref().map(Path::new),
+		},
+		budget,
+	);
+	if walk.stopped {
+		return Err(budget.stop_error());
+	}
+	let mut entries = String::new();
+	for entry in &walk.entries {
+		entries.push(match entry.file_type {
+			fs_walk::FileType::Dir => 'd',
+			fs_walk::FileType::Link => 'l',
+			fs_walk::FileType::File => 'f',
+		});
+		entries.push_str(&entry.path);
+		entries.push('\0');
+	}
+	Ok(TreeResult { entries, entry_limit_reached: walk.entry_limit_reached, pruned_directories: walk.pruned })
+}
+
+/// Every path of one walk, with the pruning and protection rules of
+/// `listFiles`. An abort of `signal` cancels it.
+#[napi(js_name = "listTree")]
+pub fn list_tree<'env>(env: &'env Env, options: TreeOptions, signal: Option<AbortSignal>) -> Result<Object<'env>> {
+	let budget = SearchBudget::new(
+		Some(Duration::from_millis(u64::from(options.cpu_limit_ms))),
+		Duration::from_millis(u64::from(options.timeout_ms)),
+	);
+	fs_worker::run_request(env, "tree", budget, signal, move |budget| list_tree_sync(options, budget))
 }

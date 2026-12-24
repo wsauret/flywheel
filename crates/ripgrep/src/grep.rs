@@ -1609,6 +1609,7 @@ fn grep_with_matcher<M: SearchMatcher + Sync>(
 			max_depth: None,
 			exclude: exclude_set.as_ref(),
 			protected_roots: &protected_roots,
+			within: None,
 		},
 		budget,
 	);

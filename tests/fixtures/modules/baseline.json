@@ -178,6 +178,44 @@
         }
       },
       {
+        "name": "glob_files",
+        "tool": "list",
+        "policy": {
+          "action": "list",
+          "personaBaseline": true
+        },
+        "category": "core",
+        "capabilities": [],
+        "cloneInheritance": "inherit",
+        "learningReviewExecutable": false,
+        "semanticBundle": "file-media",
+        "creation": {
+          "kind": "tool",
+          "tool": {
+            "name": "list",
+            "action": "list",
+            "description": "`new Bun.Glob(pattern).scan({ cwd?, dot?, absolute?, onlyFiles? })` in a script finds every matching file. It does not enter artifact or ignored directories below `cwd`, so to look inside one, name it in `cwd`.",
+            "promptGuidelines": [],
+            "promptExamples": null,
+            "codeMode": null,
+            "directOnly": null,
+            "scriptResult": null,
+            "codeModeOutput": null,
+            "gateAdmission": null,
+            "execution": {
+              "mode": "foreground",
+              "traceKind": "tool"
+            },
+            "deferUntilAssistantCommitted": false,
+            "isConcurrencySafe": true,
+            "hasReservedPaths": false,
+            "uncappedOutput": false,
+            "validatesOwnInput": false,
+            "unboundedDuration": false
+          }
+        }
+      },
+      {
         "name": "read",
         "tool": "read",
         "policy": {
@@ -195,6 +233,44 @@
             "name": "read",
             "action": "file_read",
             "description": "Read a file's contents; given a directory, read returns its entries. Each text line starts with its 1-based number and |, as in 42|const x = 1. Path suffixes select lines (path:5-16, path:50+20 for 20 lines from 50, path:5-16,960-973) or verbatim text without line numbers (path:raw); they combine, as in path:5-16:raw. Without a suffix or option, a read returns up to 2000 lines or one result's size limit from line 1, or a large code file as a structural summary that names the elided line ranges to re-read. Images (PNG, JPG, GIF, WebP) are returned as images.",
+            "promptGuidelines": [],
+            "promptExamples": null,
+            "codeMode": null,
+            "directOnly": null,
+            "scriptResult": null,
+            "codeModeOutput": null,
+            "gateAdmission": null,
+            "execution": {
+              "mode": "foreground",
+              "traceKind": "tool"
+            },
+            "deferUntilAssistantCommitted": false,
+            "isConcurrencySafe": true,
+            "hasReservedPaths": false,
+            "uncappedOutput": false,
+            "validatesOwnInput": false,
+            "unboundedDuration": false
+          }
+        }
+      },
+      {
+        "name": "read_file",
+        "tool": "read",
+        "policy": {
+          "action": "file_read",
+          "personaBaseline": true
+        },
+        "category": "core",
+        "capabilities": [],
+        "cloneInheritance": "inherit",
+        "learningReviewExecutable": false,
+        "semanticBundle": "file-media",
+        "creation": {
+          "kind": "tool",
+          "tool": {
+            "name": "read",
+            "action": "file_read",
+            "description": "`Bun.file(path)` in a script reads exact file content, with no line numbers and no output limit: `await` its `text()`, `json()`, `bytes()`, `arrayBuffer()`, `exists()` or `stat()`. `slice(start, end)` names a part. A missing file rejects with `error.code` \"ENOENT\".",
             "promptGuidelines": [],
             "promptExamples": null,
             "codeMode": null,
@@ -285,6 +361,44 @@
             "deferUntilAssistantCommitted": false,
             "isConcurrencySafe": false,
             "hasReservedPaths": true,
+            "uncappedOutput": false,
+            "validatesOwnInput": false,
+            "unboundedDuration": false
+          }
+        }
+      },
+      {
+        "name": "write_file",
+        "tool": "write",
+        "policy": {
+          "action": "file_write",
+          "personaBaseline": true
+        },
+        "category": "core",
+        "capabilities": [],
+        "cloneInheritance": "inherit",
+        "learningReviewExecutable": false,
+        "semanticBundle": "file-media",
+        "creation": {
+          "kind": "tool",
+          "tool": {
+            "name": "write",
+            "action": "file_write",
+            "description": "`await Bun.write(path, data)` in a script writes a string, bytes or a `Bun.file(...)` and creates missing directories. A string takes the line endings of the file that it replaces; bytes are written as they are. An existing file must be read whole before it is replaced, or removed with `Bun.file(path).delete()`.",
+            "promptGuidelines": [],
+            "promptExamples": null,
+            "codeMode": null,
+            "directOnly": null,
+            "scriptResult": null,
+            "codeModeOutput": null,
+            "gateAdmission": null,
+            "execution": {
+              "mode": "foreground",
+              "traceKind": "tool"
+            },
+            "deferUntilAssistantCommitted": false,
+            "isConcurrencySafe": false,
+            "hasReservedPaths": false,
             "uncappedOutput": false,
             "validatesOwnInput": false,
             "unboundedDuration": false

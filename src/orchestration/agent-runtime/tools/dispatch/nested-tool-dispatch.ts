@@ -22,7 +22,7 @@ import { ensureAdmissionPrepared, executePreparedTool, prepareToolCall, prepared
 import type { ToolConcurrencyGate } from "./tool-concurrency-gate.js";
 import type { ToolOutcome } from "../../../../infra/substrate/runtime-facts/tool-outcome.js";
 import { nestedToolUseId } from "../../../../infra/substrate/runtime-facts/runtime-tool-records.js";
-import type { RuntimeTool, RuntimeToolInput, ScriptFunction, ToolContext, ToolDispatchContext, ToolResult } from "../types.js";
+import type { CallExchange, RuntimeTool, RuntimeToolInput, ScriptFunction, ToolContext, ToolDispatchContext, ToolResult } from "../types.js";
 import type { ToolCall } from "../../llm/types.js";
 import { writeToolLifecycleDiagnostic } from "./tool-lifecycle-diagnostics.js";
 import { limitOutput } from "../results/truncation.js";
@@ -55,11 +55,12 @@ interface NestedToolDispatch {
 
 export interface NestedToolDispatchBatch {
   /** Runs one call of a tool, or with `scriptFunction` of a function that only scripts call, which has no repair of its
-   *  name. The records of a function's call name the tool that the function is a form of. */
+   *  name. The records of a function's call name the tool that the function is a form of. `exchange` crosses beside
+   *  the recorded input and result. */
   // oxlint-disable-next-line anti-slop/no-unknown-parameters -- boundary: the argument that model-written Code Mode code passes to a tool, which the nested tool dispatch decodes
-  execute(name: string, input: unknown, scriptFunction?: true): Effect.Effect<NestedToolDispatch, PersistenceWriteRefused>;
-  /** The names of the calls that can still have an effect: they have no terminal result yet, they do not wait for
-   *  their message to commit, and `outliving` does not state their work. */
+  execute(name: string, input: unknown, scriptFunction?: true, exchange?: CallExchange): Effect.Effect<NestedToolDispatch, PersistenceWriteRefused>;
+  /** The names of the calls that can still have an effect: they still run, they do not wait for their message to
+   *  commit, and `outliving` does not state their work. */
   unsettled(): ReadonlyArray<string>;
   /** The work that calls without a terminal result leave running when the batch closes (`CallingScript.outlives`). */
   outliving(): ReadonlyArray<string>;
@@ -246,6 +247,7 @@ export function createNestedToolDispatchBatch(options: {
     const result = entry.untaken;
     if (result === undefined || callSignal.aborted) return Effect.void;
     entry.untaken = undefined;
+    if (refused === undefined) result.whenTaken?.();
     // The script has its answer, so its end leaves nothing of this call behind.
     entry.outlives = [];
     return Fiber.join(fork(entry, publishTerminal(entry, refused === undefined ? result : { content: refused, outcome: "error" }))).pipe(
@@ -271,7 +273,7 @@ export function createNestedToolDispatchBatch(options: {
     return true;
   };
 
-  const execute = (name: string, rawInput: unknown, scriptFunction?: true): Effect.Effect<NestedToolDispatch, PersistenceWriteRefused> => Effect.suspend(() => {
+  const execute = (name: string, rawInput: unknown, scriptFunction?: true, exchange?: CallExchange): Effect.Effect<NestedToolDispatch, PersistenceWriteRefused> => Effect.suspend(() => {
     if (closed) return Effect.succeed<NestedToolDispatch>({ result: { content: "Code tool dispatch is closed.", outcome: "interrupted" }, tool: undefined });
     sequence += 1;
     const input = asRecord(typeof rawInput === "string" ? readJsonValue(rawInput)?.value : rawInput);
@@ -342,7 +344,7 @@ export function createNestedToolDispatchBatch(options: {
         parentToolUseId: meta.parentToolUseId,
         ...(options.modelRequestId ? { modelRequestId: options.modelRequestId } : {}),
         onExecutionOutput: (output) => { options.publisher.output(prepared.call, output, meta); },
-        script: { recorded: entry.recorded.promise, outlives: (names) => { entry.outlives = names; } },
+        script: { ...exchange, recorded: entry.recorded.promise, outlives: (names) => { entry.outlives = names; } },
       };
       const executed = yield* executeDispatchedTool({
         prepared,
@@ -371,7 +373,7 @@ export function createNestedToolDispatchBatch(options: {
 
   return {
     execute,
-    unsettled: () => [...entries].flatMap((entry) => entry.terminal === undefined && !entry.held && entry.outlives === undefined ? [entry.call.name] : []),
+    unsettled: () => [...entries].flatMap((entry) => entry.terminal === undefined && entry.untaken === undefined && !entry.held && entry.outlives === undefined ? [entry.call.name] : []),
     outliving: () => [...entries].flatMap((entry) => entry.terminal === undefined && entry.outlives !== undefined ? entry.outlives : []),
     close: () => Effect.uninterruptible(Effect.gen(function* () {
       if (closed) return;

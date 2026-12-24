@@ -260,7 +260,7 @@ class PosixContainedDirectory implements ContainedDirectory {
     if (fd === undefined) return undefined;
     try {
       const stats = fstatSync(fd);
-      if (!stats.isFile()) throw new ContainedPathError("the contained read target is not a regular file");
+      if (!stats.isFile()) throw Object.assign(new ContainedPathError("the contained read target is not a regular file"), stats.isDirectory() ? { code: "EISDIR" } : {});
       if (stats.size > maxBytes) throw new ContainedFileTooLargeError(maxBytes);
       const content = Buffer.allocUnsafe(stats.size);
       let filled = 0;

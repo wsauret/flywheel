@@ -1,6 +1,6 @@
 // Copied from upstream codemode `source.ts` (MIT), credited in THIRD-PARTY-NOTICES.md. Flywheel edits: the
-// provider grammar lives with the `code` tool's wire presentation, so this file holds only the parser; nothing
-// else exports; the record guard and a set of supported keys avoid casts; `background` is a supported
+// provider grammar lives with the `code` tool's wire presentation, so this file holds only the parser and
+// exports only it and the prefix; the record guard and a set of supported keys avoid casts; `background` is a supported
 // field. The host applies its own ceilings.
 import { isRecord } from "../../../../infra/guards/record.js"
 
@@ -14,7 +14,7 @@ import { isRecord } from "../../../../infra/guards/record.js"
  * ```
  */
 
-const CODEMODE_OPTIONS_PREFIX = "// @options:";
+export const CODEMODE_OPTIONS_PREFIX = "// @options:";
 
 const SUPPORTED_FIELDS = new Set(["max_output_tokens", "timeout_ms", "background"]);
 const SUPPORTED_FIELDS_TEXT = "`max_output_tokens`, `timeout_ms` and `background`";

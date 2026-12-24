@@ -98,6 +98,18 @@ describe("script variables of a chat", () => {
     expect(await reopened.request("return [rows, add(1)]")).toEqual([`ok: ${JSON.stringify(["new", 4], null, 2)}`])
   })
 
+  it("give the name inputs to the input blocks of one script, also after its value was dropped", async () => {
+    using store = chats()
+    const chat = await store.open("a")
+    const block = "// @input: note <<'END'\nnew\nEND\nreturn inputs.note"
+    await chat.request("let inputs = 'old'")
+    expect(await chat.request(block)).toEqual(["ok: new"])
+    expect(await chat.request("return inputs")).toEqual(["ok: old"])
+    expect(await chat.request("inputs = ['ghp_', 'a'.repeat(36)].join('')")).toEqual([expect.stringContaining("Variables not saved for later scripts: inputs")])
+    expect(await chat.request("return inputs")).toEqual([expect.stringContaining("it uses 'inputs', which was not saved")])
+    expect(await chat.request(block)).toEqual(["ok: new"])
+  })
+
   it("follow the branch through a fork and a rewind", async () => {
     using store = chats()
     const source = await store.open("source")

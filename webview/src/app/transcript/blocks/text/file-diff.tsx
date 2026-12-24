@@ -1,6 +1,6 @@
 import { createEffect, createMemo, createRenderEffect, createSignal, For, Index, on, onCleanup, onMount, Show, untrack, type JSX } from "solid-js"
 
-import { fileDiffFiles, OMISSION_REASON_TEXT, removedDirectoryGroups, type FileChangeBody, type FileDiffFile, type FileWritePolicy } from "../../../../../../src/protocol/client/chat/transcript/file-change-body.js"
+import { fileDiffFiles, missingDiffText, omittedDiffText, OMISSION_REASON_TEXT, removedDirectoryGroups, type FileChangeBody, type FileDiffFile, type FileWritePolicy } from "../../../../../../src/protocol/client/chat/transcript/file-change-body.js"
 import { renderCode } from "./markdown.js"
 import { patchMarkdownChildren } from "./markdown-dom.js"
 import { observeVisibility, previewClick } from "./tool-output.js"
@@ -276,9 +276,9 @@ function DiffFile(props: FileDiffProps & {
         </Show>
         <Show when={file().evidenceStatus === "idle" || file().evidenceStatus === "loading"}><div class="omitted">Loading...</div></Show>
       </Show>
-      <Show when={unavailable()}><div class="omitted">Change evidence is unavailable</div></Show>
+      <Show when={unavailable()}><div class="omitted">{missingDiffText(file())}</div></Show>
       <Show when={file().evidenceStatus === "error"}><div class="omitted">Could not load change evidence. <button onClick={() => props.onContinue?.()}>Retry</button></div></Show>
-      <Show when={file().evidenceStatus === "omitted" && file().omissionReason}>{reason => <div class="mutation-omitted">{file().path} not shown ({OMISSION_REASON_TEXT[reason()]})</div>}</Show>
+      <Show when={file().evidenceStatus === "omitted" && file().omissionReason}>{reason => <div class="mutation-omitted">{file().path} not shown ({omittedDiffText(file(), reason())})</div>}</Show>
       <Show when={file().expanded && props.patch?.status === "ready" && !props.patch.complete}>
         <DiffContinuation onContinue={() => props.onContinue?.()} />
       </Show>
