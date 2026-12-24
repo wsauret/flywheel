@@ -275,7 +275,6 @@ export function processClaudeEngine(launch: () => Promise<ClaudeEngineSession>):
     connections.add(live);
     schedulePoll();
     return {
-      instructions: undefined,
       tools: () => current.tools,
       callTool: (input) => callThroughEngine(engine, current.qualified, input, request.secrets),
       onClose(callback) { closeCallback = callback; },

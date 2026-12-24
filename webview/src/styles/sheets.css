@@ -142,6 +142,9 @@
 .sheet-row-button:hover:not([aria-disabled="true"]) { background: var(--fw-list-hover); }
 .sheet-row-button[aria-disabled="true"] { color: var(--fw-fg-muted); cursor: default; }
 .sheet-row-main { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+/* A row's column of text buttons keeps the width of its longest label, and the text beside it wraps in the rest. */
+.sheet-row-actions { flex: 0 0 auto; display: flex; flex-direction: column; gap: var(--fw-s1); }
+.sheet-row-actions > button { white-space: nowrap; }
 .sheet-row-label { font-weight: 500; overflow-wrap: anywhere; }
 .sheet-row-topic { color: var(--fw-fg-muted); font-size: var(--fw-text-xs); overflow-wrap: anywhere; }
 .sheet-row-topic.tone-warn,

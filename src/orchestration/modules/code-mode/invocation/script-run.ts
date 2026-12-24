@@ -164,7 +164,7 @@ export function startScript(launch: ScriptLaunch, host: ScriptHost): ScriptRun {
       ({ detach }) => Effect.sync(detach),
     )
     const { maxToolCalls, maxLogBytes, maxTextBytes, maxHeapDeltaBytes, heapSampleMs, suspendAfterMs } = limits
-    const { revision, descriptors } = launch.tools
+    const { revision, descriptors, namespaces } = launch.tools
     const held = revision !== undefined && heldRevisions.get(worker) === revision
     const start: HostMessage = {
       type: "start",
@@ -172,7 +172,7 @@ export function startScript(launch: ScriptLaunch, host: ScriptHost): ScriptRun {
       toolCalls: calls.length,
       ...(snapshot.length ? { snapshot } : {}),
       ...(revision === undefined ? {} : { revision }),
-      ...(held ? {} : { descriptors }),
+      ...(held ? {} : { descriptors, namespaces }),
       limits: { maxToolCalls, maxLogBytes, maxTextBytes, maxHeapDeltaBytes, heapSampleMs, suspendAfterMs },
       bash,
       ...(launch.confirmStart || state !== undefined ? { confirmStart: true } : {}),

@@ -1,5 +1,6 @@
 import { Schema } from "effect"
 import type { RuntimeTool, ToolResult } from "../../agent-runtime/tools/types.js"
+import { namespaceCatalog, SEARCH_RULES } from "./catalog.js"
 import type { CodeModeToolSet } from "./descriptors.js"
 import type { CodeModeService } from "./service.js"
 import { codeEditGuidance, CODE_TOOL_GUIDELINE, codeToolDescription, UPSTREAM, type DescriptionVariant } from "./tool-text.js"
@@ -9,8 +10,6 @@ import { codeEditGuidance, CODE_TOOL_GUIDELINE, codeToolDescription, UPSTREAM, t
 const CodeInput = Schema.Struct({ input: Schema.optionalKey(Schema.String), source: Schema.optionalKey(Schema.String) })
 
 export interface CodeToolOptions {
-  /** The catalog text of the request's code-only tools; absent while the request has none. */
-  readonly catalog: string | undefined
   readonly tools: CodeModeToolSet
   readonly service: CodeModeService
   /** How long a script may hold its call. */
@@ -22,14 +21,16 @@ export interface CodeToolOptions {
  *  provider with grammar-constrained custom tools receives the raw script;
  *  every other provider receives it as the `input` string of a JSON call. */
 export function createCodeTool(options: CodeToolOptions): RuntimeTool {
-  const extras = [codeEditGuidance(options.tools.callable), options.catalog].filter(text => text !== undefined)
-  const described = (form: DescriptionVariant["form"]) => [codeToolDescription({ form, catalog: options.catalog !== undefined }), ...extras].join("\n\n")
+  const extras = [codeEditGuidance(options.tools.callable), SEARCH_RULES].filter(text => text !== undefined)
+  const promptCatalog = namespaceCatalog(options.tools.namespaces)
+  const described = (form: DescriptionVariant["form"]) => [codeToolDescription({ form }), ...extras].join("\n\n")
   const tool: RuntimeTool = {
     name: "code",
     action: "shell_exec",
     description: described("custom"),
     wire: { kind: "custom", grammar: { syntax: "lark", definition: UPSTREAM.sourceGrammar }, functionDescription: described("function") },
     promptGuidelines: [CODE_TOOL_GUIDELINE],
+    ...(promptCatalog === undefined ? {} : { promptCatalog }),
     inputSchema: {
       type: "object",
       properties: { input: { type: "string", description: UPSTREAM.inputDescription } },

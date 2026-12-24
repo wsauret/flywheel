@@ -3,10 +3,11 @@
 import { StyledText, fg as stFg, type TextRenderable, type ScrollBoxRenderable } from "@opentui/core"
 import { createEffect, createMemo, createSignal, Show } from "solid-js"
 import { Key } from "@solid-primitives/keyed"
-import { mcpClientAction, mcpClientDetail, mcpClientReason, mcpEnabledAction, mcpProjectEnabledAction, mcpRemovable, mcpRemovalConfirmation, mcpRepairAction, mcpScopeDetail, type McpStatusRow, MCP_CLAUDE_AI_CONNECTORS, MCP_COMMAND_NAME } from "../../../protocol/modules/mcp.js"
+import { MCP_DESCRIPTION_FIELD, MCP_DESCRIPTION_LIMIT, mcpClientAction, mcpClientDetail, mcpClientReason, mcpDescriptionLabel, mcpDescriptionProblem, mcpEnabledAction, mcpProjectEnabledAction, mcpRemovable, mcpRemovalConfirmation, mcpRepairAction, mcpScopeDetail, type McpStatusRow, MCP_CLAUDE_AI_CONNECTORS, MCP_COMMAND_NAME } from "../../../protocol/modules/mcp.js"
 import { Button } from "../../components/controls/button.js"
+import { ControlledTextField } from "../../components/controls/controlled-text-field.js"
 import { ModalFooter } from "../../components/modal/modal-footer.js"
-import { ModalFrame } from "../../components/modal/modal-frame.js"
+import { MODAL_FRAME_HORIZONTAL_INSET, ModalFrame } from "../../components/modal/modal-frame.js"
 import { useListSelectionReveal } from "../../components/modal/scroll/use-list-selection-reveal.js"
 import { useTheme } from "../../context/theme.js"
 import type { TuiTheme } from "../../context/theme/tui-theme.js"
@@ -20,7 +21,7 @@ import type { McpList } from "./list.js"
 export function McpModal(props: { list: McpList }) {
   const { theme } = useTheme()
   const review = () => props.list.review()
-  const footerRows = () => [review() ? "←→/tab select · enter choose · esc cancel" : props.list.pending() ? "esc/q close" : "↑↓/j/k navigate · u connectors · esc/q close"]
+  const footerRows = () => [props.list.description() ? "enter save · esc cancel" : review() ? "←→/tab select · enter choose · esc cancel" : props.list.pending() ? "esc/q close" : "↑↓/j/k navigate · u connectors · esc/q close"]
   const { modalWidth, listMaxHeight } = useModalDimensions(72, { footerRows })
   const rows = () => props.list.rows()
   const cursor = () => props.list.cursor()
@@ -31,19 +32,31 @@ export function McpModal(props: { list: McpList }) {
   })
   const menu = createMemo(() => {
     const row = props.list.selected()
-    return row && !review() && !props.list.pending() ? menuActions(row, props.list) : []
+    return row && !review() && !props.list.description() && !props.list.pending() ? menuActions(row, props.list) : []
   })
   const keyWidth = () => Math.max(0, ...menu().map((action) => displayWidth(action.key)))
   /** Why the selected server connects through Claude; it word-wraps inside the row indent, `modalWidth() - 10` columns. */
   const reason = createMemo(() => { const row = props.list.selected(); return row && !review() ? mcpClientReason(row) : undefined })
   const wrappedLines = useWrappedLineCount()
   const reasonHeight = () => { const text = reason(); return text === undefined ? 0 : wrappedLines(text, Math.max(1, modalWidth() - 10)) }
+  /** Each description takes one line under its server's facts, and the selected one all of its lines. */
+  const descriptionHeight = () => {
+    const lines = (rows() ?? []).filter((row) => row.description).length
+    const text = props.list.selected()?.description
+    return text ? lines - 1 + wrappedLines(text, Math.max(1, modalWidth() - 10)) : lines
+  }
+  const contentWidth = () => Math.max(1, modalWidth() - MODAL_FRAME_HORIZONTAL_INSET)
+  /** The room of the refusal of a long description, held while there is none, so that no line moves when it shows. */
+  const problemHeight = () => wrappedLines(mcpDescriptionProblem("x".repeat(MCP_DESCRIPTION_LIMIT + 1)) ?? "", contentWidth())
+  /** What a question or the description field takes from the list. The field has a blank line, its title and detail, a
+   *  box of three lines, the refusal and the buttons. */
+  const panelHeight = () => review() ? 8 : props.list.description() ? 6 + wrappedLines(MCP_DESCRIPTION_FIELD.detail, contentWidth()) + problemHeight() : 0
   /** The switch line, its description word-wrapped under the label (`modalWidth() - 11` columns), and one blank line. */
   const switchHeight = () => 2 + wrappedLines(MCP_CLAUDE_AI_CONNECTORS.description, Math.max(1, modalWidth() - 11))
   useListSelectionReveal({
     viewport,
     revision: () => props.list.navigationRevision(),
-    layout: () => [rows(), menu().length, reasonHeight(), switchHeight(), modalWidth(), listMaxHeight()],
+    layout: () => [rows(), menu().length, reasonHeight(), descriptionHeight(), switchHeight(), modalWidth(), listMaxHeight()],
     elements: (scroll) => rows()?.flatMap((row) => { const element = scroll.content.findDescendantById(`mcp:${row.name}`); return element ? [element] : [] }) ?? [],
     reveal: (scroll) => {
       const row = props.list.selected()
@@ -60,10 +73,11 @@ export function McpModal(props: { list: McpList }) {
       <box paddingLeft={5}><text fg={theme.textMuted} wrapMode="word">{MCP_CLAUDE_AI_CONNECTORS.description}</text></box>
       <box height={1} />
       <Show when={servers().length > 0} fallback={<text fg={theme.textMuted}>No MCP servers configured.</text>}>
-        <scrollbox ref={setViewport} height={Math.min(Math.max(2, listMaxHeight() - switchHeight() - (review() ? 8 : 0)), servers().length * 2 + reasonHeight() + menu().length)} scrollbarOptions={{ visible: false }}>
+        <scrollbox ref={setViewport} height={Math.min(Math.max(2, listMaxHeight() - switchHeight() - panelHeight()), servers().length * 2 + descriptionHeight() + reasonHeight() + menu().length)} scrollbarOptions={{ visible: false }}>
           <Key each={servers()} by="name">{(row, index) => <box id={`mcp:${row().name}`}>
             <McpRow row={row()} active={cursor() === index()} width={modalWidth() - 9} onSelect={() => { props.list.select(index()); props.list.repair() }} />
             <box paddingLeft={4}><text fg={theme.textMuted} wrapMode="none" overflow="hidden">{[mcpClientDetail(row()), mcpScopeDetail(row())].filter((part) => part !== undefined).join(" · ")}</text></box>
+            <Show when={row().description}>{(text) => <box paddingLeft={4}><text fg={theme.textMuted} wrapMode="word">{cursor() === index() ? text() : truncateToWidth(text(), modalWidth() - 10)}</text></box>}</Show>
             <Show when={cursor() === index() && reason()}>{(text) => <box paddingLeft={4}><text fg={theme.textMuted} wrapMode="word">{text()}</text></box>}</Show>
             <Show when={cursor() === index()}>
               <Key each={menu()} by="key">{(action) => <McpActionLine action={action()} keyWidth={keyWidth()} />}</Key>
@@ -81,6 +95,18 @@ export function McpModal(props: { list: McpList }) {
           <Button label="Remove" focused={state().focus === 1} onPress={props.list.confirm} />
         </box>
       </box>}</Show>
+      <Show when={props.list.description()}>{(edit) => <box paddingTop={1}>
+        <text fg={theme.text} wrapMode="none" overflow="hidden">{`${MCP_DESCRIPTION_FIELD.title}: ${edit().name}`}</text>
+        <text fg={theme.textMuted} wrapMode="word">{MCP_DESCRIPTION_FIELD.detail}</text>
+        <box border={["top", "bottom", "left", "right"]} borderStyle="rounded" borderColor={theme.primary} paddingLeft={1} paddingRight={1}>
+          <ControlledTextField presentation={edit().presentation} focused selectionForeground={theme.selectionForeground} selectionBackground={theme.selectionBackground} width={Math.max(1, contentWidth() - 4)} textColor={theme.text} />
+        </box>
+        <text height={problemHeight()} fg={theme.error} wrapMode="word">{edit().problem ?? " "}</text>
+        <box flexDirection="row" gap={1}>
+          <Button label="Cancel" onPress={props.list.cancelDescription} />
+          <Button label="Save" focused disabled={edit().problem !== undefined} onPress={props.list.saveDescription} />
+        </box>
+      </box>}</Show>
       <box paddingTop={1}><ModalFooter rows={footerRows()} /></box>
     </ModalFrame>
   )
@@ -96,6 +122,7 @@ interface McpMenuAction {
 function menuActions(row: McpStatusRow, list: McpList): readonly McpMenuAction[] {
   const project = mcpProjectEnabledAction(row)
   const client = mcpClientAction(row)
+  const description = mcpDescriptionLabel(row)
   const action = mcpRepairAction(row)
   const repair = action === undefined ? undefined : { key: action.kind === "reconnect" ? "enter/r" : "enter", label: action.label }
   return [
@@ -103,6 +130,7 @@ function menuActions(row: McpStatusRow, list: McpList): readonly McpMenuAction[]
     { key: "e", label: mcpEnabledAction(row).label, destructive: false, run: () => list.setEnabled() },
     ...(project ? [{ key: "p", label: project.label, destructive: false, run: () => list.setEnabled(true) }] : []),
     ...(client ? [{ key: "c", label: client.label, destructive: false, run: list.setClient }] : []),
+    ...(description ? [{ key: "t", label: description, destructive: false, run: list.describe }] : []),
     ...(mcpRemovable(row) ? [{ key: "d", label: "Remove", destructive: true, run: list.remove }] : []),
   ]
 }

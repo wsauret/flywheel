@@ -293,7 +293,7 @@ describe("runtime tool exposure contract", () => {
     }));
     const found = new Map([...registry].map(([id, registration]) => {
       const built = registration.create(deps);
-      const tool = owned.get(id) ?? built.tool ?? built.unusable?.tool ?? built.deferred?.(new Map(), new Set()).tool;
+      const tool = owned.get(id) ?? built.tool ?? built.unusable?.tool ?? built.deferred?.(new Map(), []).tool;
       if (!tool) throw new Error(`Build '${id}' in this test, so that its script calls are judged.`);
       const refused = typeof tool.directOnly === "string" ? ["every call"] : sampleInputs(tool).filter(({ input }) => reasonOf(tool, input) !== undefined).map(({ label }) => label);
       for (const { label, input } of [{ label: "a plain call", input: {} }, ...sampleInputs(tool)]) {

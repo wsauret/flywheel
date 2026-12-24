@@ -274,7 +274,6 @@ export function createMcpConnectors(logins: () => Promise<readonly ClaudeLoginHo
     };
     call.connections.add(lost);
     return {
-      instructions: undefined,
       tools: () => tools.tools,
       // A connector's URL and headers stay inside the engine, so no output of a call holds a secret of Flywheel's.
       callTool: (input) => callThroughEngine(call.control, tools.qualified, input, []),

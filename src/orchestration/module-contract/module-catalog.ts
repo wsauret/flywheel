@@ -31,7 +31,7 @@ import type { ModuleProcessServices, ModuleServiceInstance, PortableModuleServic
 import type { AccountModuleService, AccountModuleServiceInputs, AccountModuleServiceOptions, AccountProjectModuleServices, ControlModuleServices } from "../app-service/account/projects/account-module-services.js"
 import type { ModuleConfigSection } from "../config/schema/config-section.js"
 import type { AuthProviderStatus } from "../../protocol/auth/auth-status-protocol-types.js"
-import type { DefinitionContribution, DefinitionReconciliationInput, ToolDeclaration, ModuleChildSessionHistory, ModuleDefinitionReconciliation, ModuleMaintenanceInput, ManagedPackageWrites, MemoryContribution, ModuleChatObserver, ModuleChatObserverContext, ModuleSessionHistory, ModuleSessionAdmission, ModuleSessionDeletion, ModuleChildSession, QuestionDecisionContribution, SessionHistoryRecoveryInput, SkillChildGrantContribution, WorkspaceMigration, ModuleRuntimeInvocationTool } from "./module-seams.js"
+import type { CodeNamespace, DefinitionContribution, DefinitionReconciliationInput, ToolDeclaration, ModuleChildSessionHistory, ModuleDefinitionReconciliation, ModuleMaintenanceInput, ManagedPackageWrites, MemoryContribution, ModuleChatObserver, ModuleChatObserverContext, ModuleSessionHistory, ModuleSessionAdmission, ModuleSessionDeletion, ModuleChildSession, QuestionDecisionContribution, SessionHistoryRecoveryInput, SkillChildGrantContribution, WorkspaceMigration, ModuleRuntimeInvocationTool } from "./module-seams.js"
 import type { ModuleRetainedDiagnostics } from "./module-diagnostics.js"
 import type { ModuleAgentTasks } from "./module-agent-tasks.js"
 import type { ToolExecutionGate } from "../agent-runtime/tools/dispatch/tool-dispatch.js"
@@ -348,9 +348,9 @@ interface PromptRosterContribution {
  *  registration. A module that owns no such tools that request returns none. */
 interface CodeToolsContribution {
   readonly create: (deps: { readonly kernel: KernelToolDeps; readonly modules: ModuleRuntimes }) => readonly RuntimeTool[]
-  /** The namespaces the contribution serves, known before their tools arrive. The Code Mode catalog names each one
-   *  from the first request, so tools that arrive later leave the system prompt and its prompt cache unchanged. */
-  readonly namespaces?: (deps: { readonly kernel: KernelToolDeps; readonly modules: ModuleRuntimes }) => readonly string[]
+  /** The namespaces the contribution serves, known before their tools arrive. Each code-only tool belongs to one. The
+   *  system prompt lists them, so tools that arrive later leave it unchanged (ARCH-CONTEXT-050). */
+  readonly namespaces: (deps: { readonly kernel: KernelToolDeps; readonly modules: ModuleRuntimes }) => readonly CodeNamespace[]
   /** Advances whenever `create` or `namespaces` can return a different list, so a request preparation that holds
    *  what they returned reads them again only when it changed. A contribution without it is read on every request. */
   readonly generation?: (deps: { readonly kernel: KernelToolDeps; readonly modules: ModuleRuntimes }) => number

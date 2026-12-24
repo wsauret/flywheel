@@ -16,6 +16,7 @@ export function createMcpNestedTool(mcp: McpPorts, hit: McpToolHit): RuntimeTool
     description: hit.description ?? `Call ${hit.name} on the ${hit.server} MCP server.`,
     inputSchema: isRuntimeToolInput(hit.inputSchema) ? hit.inputSchema : { type: hit.inputSchema },
     codeMode: "exclusive",
+    codeNamespace: hit.server,
     codeModeOutput: boundedStringCodeModeOutput,
     // Remote effects belong to the server, which owns its own consistency;
     // read-only annotations do not change local admission.

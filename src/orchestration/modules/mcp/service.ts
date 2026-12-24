@@ -11,10 +11,13 @@ import { createMcpAuthenticationService, type McpAuthenticationService } from ".
 import { liveMcpCredentials } from "./oauth/credentials.js"
 import { accountEngineSession, processClaudeEngine } from "./claude-engine/claude-engine.js"
 import { resolveMcpClient } from "./clients.js"
-import { isMcpConnector, mcpConfigSection, resolveMcpConfig, withMcpConnectors, type McpConfig, type McpConnectorServer } from "./config.js"
-import { mcpExpectedToken, removeMcpServer, setMcpClaudeAiConnectors, setMcpClient, setMcpEnabled, type McpSelectedMutation } from "./config-mutation.js"
+import { isMcpConnector, mcpConfigSection, mcpDescriptionScope, resolveMcpConfig, withMcpConnectors, type McpConfig, type McpConnectorServer, type McpRegistry } from "./config.js"
+import { mcpExpectedToken, removeMcpServer, setMcpClaudeAiConnectors, setMcpClient, setMcpDescription, setMcpEnabled, type McpSelectedMutation } from "./config-mutation.js"
 import { createMcpConnectors } from "./claude-engine/connectors.js"
 import { createMcpManager } from "./manager/manager.js"
+import { connectionFingerprint } from "./manager/registry-owner.js"
+import { serverNamespace } from "./manager/server-namespace.js"
+import type { McpServerText } from "./connection.js"
 import type { McpManager, McpManagerOptions, McpPorts } from "./manager-types.js"
 
 const log = Log.create({ service: "mcp" })
@@ -44,6 +47,8 @@ export interface McpService extends ModuleServiceInstance {
   subscribe(listener: () => void): () => void
   setEnabled(request: Omit<McpSelectedMutation, "projectRoot"> & { readonly enabled: boolean }): Promise<ConfigMutationResult>
   setClient(request: Omit<McpSelectedMutation, "projectRoot"> & { readonly client: "flywheel" | "claude" }): Promise<ConfigMutationResult>
+  /** Changes the text that the server's row shows, in the scope that holds it. */
+  setDescription(request: Omit<McpSelectedMutation, "projectRoot" | "scope"> & { readonly description: string }): Promise<ConfigMutationResult>
   setClaudeAiConnectors(enabled: boolean): Promise<ConfigMutationResult>
   remove(request: Omit<McpSelectedMutation, "projectRoot">): Promise<ConfigMutationResult>
 }
@@ -55,10 +60,14 @@ export const mcpService = moduleServiceHandle<McpService>("mcp")
 export const CLAUDE_PROVIDER_MODULE_ID = "provider-claude-agent-sdk"
 export const claudeLoginEngines = moduleServiceHandle<ClaudeLoginEngines>(CLAUDE_PROVIDER_MODULE_ID)
 
+/** The configuration in force and the servers that it gives this project, none while the module is off. */
+interface AppliedMcp {
+  readonly config: McpConfig
+  readonly registry: McpRegistry
+}
+
 export function createMcpService(services: PortableModuleServices, options: Pick<McpManagerOptions, "connect" | "claudeEngine" | "connectors"> = {}): McpService {
   const projectRoot = services.directories.projectRoot
-  // Scope and expectations describe settled resources, not the latest desired publication.
-  let applied = configSection(services.config.snapshot().config, mcpConfigSection)
   /** The connectors of the last applied read, by server name. Empty while the switch is off. */
   let connectorList: { readonly [name: string]: McpConnectorServer["connector"] } = {}
   /** The login keys of the last applied read, so a selection change sees that the Claude logins changed. */
@@ -75,14 +84,19 @@ export function createMcpService(services: PortableModuleServices, options: Pick
   const claudeEngine = options.claudeEngine ?? processClaudeEngine(accountEngineSession(authDir, services.launcher))
   const claudeLogins = async () => await services.modules.get(claudeLoginEngines)?.logins() ?? []
   const connectors = options.connectors ?? createMcpConnectors(claudeLogins)
-  const registry = (source: McpConfig) => withMcpConnectors(resolveMcpConfig(source, projectRoot), source, projectRoot, source.claude_ai_connectors ? connectorList : {})
+  const formApplied = (config: McpConfig, enabled: boolean): AppliedMcp => ({
+    config,
+    registry: enabled ? withMcpConnectors(resolveMcpConfig(config, projectRoot), config, projectRoot, config.claude_ai_connectors ? connectorList : {}) : { servers: {}, metadata: {} },
+  })
+  // It changes in the step in which the manager takes its servers, so every join of the two is of one moment.
+  let applied = formApplied(configSection(services.config.snapshot().config, mcpConfigSection), services.enabled())
   const credentials = liveMcpCredentials(authDir, (name) => {
     void manager.credentialUpdated(name).catch(() => {
       // The manager publishes a failed connection, including another refusal.
     })
   })
   const manager = createMcpManager({
-    servers: services.enabled() ? registry(applied).servers : {},
+    servers: applied.registry.servers,
     executionCwd: services.directories.executionCwd,
     authDir,
     credentialStore: credentials.store,
@@ -93,44 +107,63 @@ export function createMcpService(services: PortableModuleServices, options: Pick
     connectors,
   })
   const observe = (): readonly McpStatusRow[] => {
-    const { servers, metadata } = registry(applied)
+    const { config, registry: { servers, metadata } } = applied
     return Object.freeze(manager.status().map((row) => {
-      // SAFETY: Applied source describes the manager's settled registry, including retained rows after refusal.
+      // SAFETY: The applied registry is the one that the manager holds, including retained rows after refusal.
       const server = servers[row.name]!
-      // SAFETY: As above, every row of the settled registry has its applied metadata.
+      // SAFETY: As above, every server of the applied registry has its metadata.
       const source = metadata[row.name]!
       if (isMcpConnector(server)) {
-        return Object.freeze({ ...row, ...source, expected: mcpExpectedToken(applied, projectRoot, row.name, "connectors"), source: { kind: "claude.ai" as const, login: server.connector.identity } })
+        return Object.freeze({ ...row, ...source, expected: mcpExpectedToken(config, projectRoot, row.name, "connectors"), source: { kind: "claude.ai" as const, login: server.connector.identity } })
       }
       const client = resolveMcpClient(server, process.env)?.choice
       return Object.freeze({
         ...row,
         ...source,
-        expected: mcpExpectedToken(applied, projectRoot, row.name),
+        expected: mcpExpectedToken(config, projectRoot, row.name),
         ...(client === undefined ? {} : { client }),
       })
     }))
   }
   const isConnectorServer = (name: string): boolean => {
-    const server = registry(applied).servers[name]
+    const server = applied.registry.servers[name]
     return server !== undefined && isMcpConnector(server)
   }
   let status = observe()
-  // A publication that leaves the servers and their tool lists equal keeps the generation.
-  const toolsFingerprint = (): string => JSON.stringify([manager.servers(), manager.tools()])
-  let tools = { fingerprint: toolsFingerprint(), generation: 0 }
-  const advanceToolsGeneration = (): void => {
-    const fingerprint = toolsFingerprint()
-    if (fingerprint !== tools.fingerprint) tools = { fingerprint, generation: tools.generation + 1 }
+  /** What each server of the manager said of itself when it last connected, and the settings of that connection. A
+   *  server that reconnects keeps its text; one whose settings changed can be another server, so it starts without. */
+  let said: ReadonlyMap<string, { readonly settings: string; readonly text: McpServerText }> = new Map()
+  const readTools = () => {
+    const { servers, metadata } = applied.registry
+    said = new Map(manager.entries().flatMap(({ name, state }) => {
+      // SAFETY: The applied registry is the one that the manager holds.
+      const settings = connectionFingerprint(servers[name]!)
+      if (state.tag === "ready") {
+        const { title, description, instructions } = state.connection
+        return [[name, { settings, text: { title, description, instructions } }] as const]
+      }
+      const last = said.get(name)
+      return last?.settings === settings ? [[name, last] as const] : []
+    }))
+    const namespaces = manager.servers().map((name) => serverNamespace(name, metadata[name]?.description, said.get(name)?.text))
+    const hits = manager.tools()
+    return { namespaces, hits, fingerprint: JSON.stringify([namespaces, hits]) }
+  }
+  // Scripts read the lists and their generation from this one value. A publication that leaves the namespaces, with
+  // their text, and the tool lists equal keeps it.
+  let tools = { ...readTools(), generation: 0 }
+  const advanceTools = (): void => {
+    const next = readTools()
+    if (next.fingerprint !== tools.fingerprint) tools = { ...next, generation: tools.generation + 1 }
   }
   const publish = (): void => {
     status = observe()
     credentials.follow(status.flatMap((row) => row.status === "needs_auth" && !row.source ? [row.name] : []))
-    advanceToolsGeneration()
+    advanceTools()
     for (const listener of listeners) listener()
   }
   // A held replacement defers the status publication, but the ports already serve the changed lists.
-  const stopManager = manager.subscribe(() => { if (replacing) advanceToolsGeneration(); else publish() })
+  const stopManager = manager.subscribe(() => { if (replacing) advanceTools(); else publish() })
   /** Applies `source` to the manager with the connectors of the last read. A switch that is off stops every
    *  connector engine and forgets the list. */
   const apply = async (source: McpConfig, enabled: boolean): Promise<void> => {
@@ -143,8 +176,8 @@ export function createMcpService(services: PortableModuleServices, options: Pick
     connectorsApplied = connectorsOn
     replacing = true
     try {
-      await manager.replaceServers(enabled ? registry(source).servers : {})
-      applied = source
+      const next = formApplied(source, enabled)
+      await manager.replaceServers(next.registry.servers, () => { applied = next })
     } finally {
       replacing = false
       publish()
@@ -165,7 +198,7 @@ export function createMcpService(services: PortableModuleServices, options: Pick
           if (generation !== readGeneration || !connectorsApplied) return
           connectorList = read.connectors
           readLogins = read.logins.join("\0")
-          await apply(applied, services.enabled())
+          await apply(applied.config, services.enabled())
         })
         await afterApply?.()
       } finally {
@@ -189,10 +222,10 @@ export function createMcpService(services: PortableModuleServices, options: Pick
   ]
   return {
     manager,
-    ports: { servers: manager.servers, tools: manager.tools, call: manager.call, toolsGeneration: () => tools.generation },
+    ports: { namespaces: () => tools.namespaces, tools: () => tools.hits, call: manager.call, toolsGeneration: () => tools.generation },
     authentication: createMcpAuthenticationService({ manager, launcher: services.launcher }),
     status: () => status,
-    claudeAiConnectors: () => applied.claude_ai_connectors,
+    claudeAiConnectors: () => applied.config.claude_ai_connectors,
     async reconnectConnector(name) {
       await connectors.restart(name)
       const reconnect = () => manager.credentialUpdated(name)
@@ -201,7 +234,7 @@ export function createMcpService(services: PortableModuleServices, options: Pick
     start() {
       // The list is read when the service starts with the switch on, once the Claude provider's service exists; the
       // configured servers connect meanwhile.
-      connectorsApplied = services.enabled() && applied.claude_ai_connectors
+      connectorsApplied = services.enabled() && applied.config.claude_ai_connectors
       if (connectorsApplied) void readConnectors()
     },
     async settleStartup() {
@@ -220,6 +253,7 @@ export function createMcpService(services: PortableModuleServices, options: Pick
     subscribe(listener) { listeners.add(listener); return () => { listeners.delete(listener) } },
     setEnabled: (request) => setMcpEnabled(services.config, { ...request, projectRoot, connector: isConnectorServer(request.server) }),
     setClient: (request) => setMcpClient(services.config, { ...request, projectRoot }, process.env),
+    setDescription: (request) => setMcpDescription(services.config, { ...request, projectRoot, scope: mcpDescriptionScope(applied.config, projectRoot, request.server) }),
     setClaudeAiConnectors: (enabled) => setMcpClaudeAiConnectors(services.config, enabled),
     remove: (request) => removeMcpServer(services.config, { ...request, projectRoot }),
     async dispose() {

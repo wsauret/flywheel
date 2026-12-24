@@ -40,7 +40,7 @@ Flywheel is the MCP client of a server by default, but an HTTP server can use Cl
 
 ## PI-CAP-014: MCP connections have explicit scope and account identity
 
-Users can manage global MCP servers and project-specific definitions and enabled-state overrides on every client. Project-specific choices are private to the user's account. Distinct server names can use separate accounts at the same endpoint, and the same name and URL share one sign-in across projects. Removing a server keeps its sign-in.
+Users can manage global MCP servers and project-specific definitions and enabled-state overrides on every client, and can describe a server in one line that agents read when they choose tools. Project-specific choices are private to the user's account. Distinct server names can use separate accounts at the same endpoint, and the same name and URL share one sign-in across projects. Removing a server keeps its sign-in.
 
 ## PI-CAP-015: A project MCP definition takes precedence over the global one
 
@@ -88,7 +88,7 @@ A script that runs longer than the foreground limit continues in the background 
 
 ## PI-CAP-029: Scripts can inspect callable tools
 
-A script can inspect the input and result types of every tool it can call. Discovery lists only tools available to that agent.
+A script can inspect the input and result types of every tool it can call. Discovery lists only tools available to that agent. Searching one external server also returns the instructions that the server gives for its tools.
 
 ## PI-CAP-030: An agent can make a picture
 

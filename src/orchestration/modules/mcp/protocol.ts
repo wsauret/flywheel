@@ -34,6 +34,11 @@ export function createMcpProtocol(services: ModuleProtocolServices): ModuleProto
         if (!current) return { ok: false, error: "MCP servers are off" }
         return runMcpMutation(() => current.setClient(mutation))
       },
+      "mcp.setDescription": async (mutation) => {
+        const current = service()
+        if (!current) return { ok: false, error: "MCP servers are off" }
+        return runMcpMutation(() => current.setDescription(mutation))
+      },
       "mcp.setClaudeAiConnectors": async ({ enabled }) => {
         const current = service()
         if (!current) return { ok: false, error: "MCP servers are off" }

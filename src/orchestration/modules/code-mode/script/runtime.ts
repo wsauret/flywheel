@@ -1,6 +1,7 @@
 import { Cause, Effect, Schema } from "effect"
 import { Host, HostFailure, Runtime, toBytes } from "psychoscript/effect"
 import type { SnapshotError } from "psychoscript/effect"
+import type { CodeNamespace } from "../../../module-contract/module-seams.js"
 import type { CodeModeToolDescriptor } from "../descriptors.js"
 import { ToolStateChangesSchema, type ToolStateSnapshot } from "../../../../infra/substrate/session-content-schema.js"
 import type { CodeModeResult } from "../result-format.js"
@@ -41,6 +42,7 @@ export interface ScriptWait {
 
 export interface ScriptRuntimeOptions {
   readonly descriptors: readonly CodeModeToolDescriptor[]
+  readonly namespaces?: readonly CodeNamespace[] | undefined
   /** Runs the calls. A `HostFailure` of a wait reaches the script with its
    *  own kind and message; any other failure or defect reaches it as a
    *  ToolFailure with no detail, so no host text leaks into the program. */
@@ -174,7 +176,7 @@ export function makeScriptRuntime(options: ScriptRuntimeOptions): ScriptRuntime 
   const tools = toolTree(options.descriptors)
   let prepared: ToolCatalog | undefined
   const catalog = () => {
-    prepared ??= prepareToolCatalog(options.descriptors)
+    prepared ??= prepareToolCatalog(options.descriptors, options.namespaces)
     return prepared
   }
 

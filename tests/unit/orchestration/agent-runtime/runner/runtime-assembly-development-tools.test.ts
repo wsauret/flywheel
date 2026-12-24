@@ -484,7 +484,7 @@ describe("development tool runtime assembly", () => {
     let materializations = 0
     const hit = { server: "github", name: "issue_get", inputSchema: { type: "object" }, annotations: { readOnlyHint: true } }
     const ports = {
-      servers: () => ["github"],
+      namespaces: () => [{ name: "github", description: "external tools" }],
       tools: () => {
         materializations += 1
         return [hit]
@@ -567,7 +567,7 @@ describe("runtime tool surface completion", () => {
     const childRuns: string[] = []
     const externalSkillChildGrant = { skillIds: ["fixture.child"], run: async (input: { skillId: string }) => { childRuns.push(input.skillId); return { skillId: input.skillId, output: {} } } }
     const ports = {
-      servers: () => ["github"],
+      namespaces: () => [{ name: "github", description: "external tools" }],
       tools: () => [{ server: "github", name: "issue_get", inputSchema: { type: "object" }, annotations: { readOnlyHint: true } }],
       call: async () => { throw new Error("unused in this test") },
       toolsGeneration: () => 0,

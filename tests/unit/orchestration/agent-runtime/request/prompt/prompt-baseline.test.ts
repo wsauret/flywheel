@@ -99,6 +99,19 @@ describe("a conversation's fixed system prompt", () => {
     expect(third).toEqual({ prompt: first.prompt, entries: [] })
   })
 
+  it("states the heading of a catalog that the prompt does not hold with its first lines, and only then", async () => {
+    const chat = conversation()
+    chat.history.push(person("first"))
+    await chat.request({ ...OPENING, skills: [] })
+    const added = await chat.request({ ...OPENING, skills: [["team:review", "Review a diff"]] })
+    const changed = await chat.request({ ...OPENING, skills: [["team:review", "Review a plan"]] })
+    const none = await chat.request({ ...OPENING, skills: [] })
+
+    expect(added.entries).toEqual([catalog("Installed skills:", "+ team:review: Review a diff")])
+    expect(changed.entries).toEqual([catalog("~ team:review: Review a plan")])
+    expect(none.entries).toEqual([catalog("- team:review")])
+  })
+
   it("states a removed part, and that a part is current again when it returns to the prompt's text", async () => {
     const chat = conversation()
     chat.history.push(person("first"))

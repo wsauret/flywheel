@@ -59,6 +59,40 @@ describe("MCP config", () => {
     expect(overridden.servers.shared).toEqual({ ...config.servers.shared!, enabled: false });
   });
 
+  it("takes the person's text for a server from the project first, never for a project's own definition from the global text", () => {
+    const config = Schema.decodeUnknownSync(McpConfigSchema)({
+      servers: { shared: { command: "a" }, off: { command: "b" }, own: { command: "c" }, plain: { command: "d" } },
+      descriptions: { shared: "Global shared", off: "Global off", own: "Global own" },
+      projects: { "/a": { servers: { off: { enabled: false }, own: { command: "local" } }, descriptions: { shared: "Project shared" } } },
+    });
+    const texts = (root: string) => Object.entries(resolveMcpConfig(config, root).metadata).map(([name, source]) => [name, source.description]);
+    expect(texts("/a")).toEqual([["shared", "Project shared"], ["off", "Global off"], ["own", undefined], ["plain", undefined]]);
+    expect(texts("/b")).toEqual([["shared", "Global shared"], ["off", "Global off"], ["own", "Global own"], ["plain", undefined]]);
+  });
+
+  it("ignores the text of a name that no definition has, with one warning, and keeps the file and every server", () => {
+    const file = join(temporaryDirectory("flywheel-mcp-config-"), "flywheel.toml");
+    const source = `[mcp.servers.work]
+command = "bun"
+[mcp.descriptions]
+work = "Tickets"
+gone = "private words"
+[mcp.projects."/a".descriptions]
+work = "Project tickets"
+lost = "private words"
+`;
+    writeFileSync(file, source);
+    const loaded = loadConfig(file);
+    const config = configSection(loaded.config, mcpConfigSection);
+    expect(resolveMcpConfig(config, "/a").metadata.work?.description).toBe("Project tickets");
+    expect(Object.keys(resolveMcpConfig(config, "/a").metadata)).toEqual(["work"]);
+    expect(loaded.warnings).toHaveLength(2);
+    expect(loaded.warnings[0]).toContain("mcp.descriptions.gone");
+    expect(loaded.warnings[1]).toContain('mcp.projects."/a".descriptions.lost');
+    expect(loaded.warnings.join(" ")).not.toContain("private words");
+    expect(readFileSync(file, "utf8")).toBe(source);
+  });
+
   it("normalizes stdio and HTTP servers", () => {
     const stdio = Schema.decodeUnknownSync(McpServerConfigSchema)({ command: "bun" });
     expect(stdio).toEqual({ command: "bun", args: [], env: {}, enabled: true });

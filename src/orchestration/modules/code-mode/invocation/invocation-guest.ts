@@ -206,7 +206,7 @@ export function runGuest(port: GuestPort): () => void {
         current.suspend = undefined
       })
     }
-    const runtime = makeScriptRuntime({ descriptors: start.descriptors, calls: { start: startCall, wait: waitForCall }, onWait, maxLogBytes, maxTextBytes, onLog, onText })
+    const runtime = makeScriptRuntime({ descriptors: start.descriptors, namespaces: start.namespaces, calls: { start: startCall, wait: waitForCall }, onWait, maxLogBytes, maxTextBytes, onLog, onText })
     if (start.revision !== undefined) held = { revision: start.revision, runtime }
     return runtime
   }

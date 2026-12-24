@@ -7,7 +7,6 @@ import { editDefinition } from "../../../../../src/orchestration/agent-runtime/t
 import { readDefinition } from "../../../../../src/orchestration/agent-runtime/tools/read/read.js";
 import { searchDefinition } from "../../../../../src/orchestration/agent-runtime/tools/search/search.js";
 import { boundedStringCodeModeOutput, type RuntimeTool, type RuntimeToolInput } from "../../../../../src/orchestration/agent-runtime/tools/types.js";
-import { createCatalogRenderer } from "../../../../../src/orchestration/modules/code-mode/catalog.js";
 import { describeCodeModeTools } from "../../../../../src/orchestration/modules/code-mode/descriptors.js";
 import { toolFailure } from "../../../../../src/orchestration/modules/code-mode/script/runtime.js";
 import { prepareToolCatalog } from "../../../../../src/orchestration/modules/code-mode/script/tool-catalog.js";
@@ -74,7 +73,7 @@ describe("describeCodeModeTools", () => {
     expect(search?.description).toContain("Call with {}");
   });
 
-  it("isolates denied names in the guest revision but keeps host refusals and the shared provider catalog", async () => {
+  it("isolates denied names in the guest revision but keeps host refusals", async () => {
     const eligible = new Map([readDefinition, searchDefinition, tool("read.lookup"), tool("other.hidden")].map((entry) => [entry.name, entry]));
     const full = describeCodeModeTools(eligible, "mcp:1");
     const denied = new Set(["read", "search", "other.hidden"]);
@@ -84,8 +83,6 @@ describe("describeCodeModeTools", () => {
     expect(limited.revision).not.toBe(externalOnly.revision);
     expect(describeCodeModeTools(eligible, "mcp:1", denied).revision).toBe(limited.revision);
     expect(describeCodeModeTools(eligible, undefined, denied).revision).toBeUndefined();
-    const render = createCatalogRenderer();
-    expect(render(limited, [])).toBe(render(full, []));
     expect(limited.callable.get("read") === readDefinition).toBe(true);
     const runtime = scriptRuntime({
       descriptors: limited.descriptors, maxLogBytes: 1024, maxTextBytes: 1024,

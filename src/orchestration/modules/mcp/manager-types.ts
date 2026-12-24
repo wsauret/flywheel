@@ -1,6 +1,7 @@
 /** The contract of the MCP manager: what its callers, its registry owner, and each per-registry resource share. */
 import type { Deferred, Scope } from "effect";
 import type { McpConnectionStatusRow } from "../../../protocol/modules/mcp.js";
+import type { CodeNamespace } from "../../module-contract/module-seams.js";
 import type { McpClaudeEngine } from "./claude-engine/claude-engine.js";
 import type { McpServerRegistry } from "./config.js";
 import type { McpConnectors } from "./claude-engine/connectors.js";
@@ -58,17 +59,21 @@ export interface McpManager {
    *  the start of a registry handoff, which empties tools(); read the current
    *  lists with status() and tools(). */
   subscribe(listener: () => void): () => void;
-  replaceServers(servers: McpServerRegistry): Promise<void>;
+  /** Connects `servers` and retires the previous registry. `adopted` runs at the moment that this manager holds
+   *  `servers`, before any observer hears of it, so its caller can change what it joins to them in the same step. */
+  replaceServers(servers: McpServerRegistry, adopted?: () => void): Promise<void>;
   dispose(): Promise<void>;
 }
 
 export type McpManagerResource = Omit<McpManager, "replaceServers">;
 
 /** What a runner reaches through the module's handle: the catalog and the call, never a connection. */
-export interface McpPorts extends Pick<McpManager, "servers" | "tools" | "call"> {
-  /** Advances whenever `servers` or `tools` returns a different list, so a
-   *  holder of what they returned reads them again only when it changed. Read
-   *  it before the lists it covers. */
+export interface McpPorts extends Pick<McpManager, "tools" | "call"> {
+  /** One namespace for every configured server that is not disabled, whatever its connection state. */
+  namespaces(): readonly CodeNamespace[];
+  /** Names one pair of `namespaces` and `tools` lists: it advances exactly when
+   *  either returns a different list, so a holder of what they returned reads
+   *  them again only when it changed. Read it before the lists it covers. */
   toolsGeneration(): number;
 }
 

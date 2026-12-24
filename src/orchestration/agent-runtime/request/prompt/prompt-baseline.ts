@@ -40,7 +40,8 @@ type Stated =
   | { readonly change: "replace"; readonly text: string | undefined }
   | { readonly change: "catalog"; readonly lines: ReadonlyMap<string, string | undefined> };
 
-const catalogId = (line: string): string | undefined => /^([^:\n]+): /.exec(line)?.[1];
+/** The id of an `id: text` line. An id can hold a colon, as the name of an MCP server can. */
+const catalogId = (line: string): string | undefined => /^(.+?): /.exec(line)?.[1];
 
 /** The `id: text` lines of a catalog part by id. The first line is the catalog's heading. */
 function catalogLines(text: string | undefined): Map<string, string> {
@@ -67,7 +68,7 @@ function applyEntry(stated: Map<string, Stated>, content: string): void {
     for (const line of body.split("\n").slice(1)) {
       const entry = line.slice(2);
       if (line.startsWith("- ")) lines.set(entry, undefined);
-      else {
+      else if (line.startsWith("+ ") || line.startsWith("~ ")) {
         const id = catalogId(entry);
         if (id !== undefined) lines.set(id, entry);
       }
@@ -96,7 +97,8 @@ function replaceUpdate(label: string, fixed: string | undefined, current: string
 }
 
 /** The body of the entry that brings a `catalog` part from the lines that the model holds to its `current` lines, or
- *  undefined when the model holds them. */
+ *  undefined when the model holds them. The first entry of a part that the prompt does not hold also states the part's
+ *  heading, which says what the lines are. */
 function catalogUpdate(label: string, fixed: string | undefined, current: string | undefined, stated: Stated | undefined): string | undefined {
   if (stated === undefined && current === fixed) return undefined;
   const held = catalogLines(fixed === undefined ? undefined : redactSecrets(fixed));
@@ -111,7 +113,8 @@ function catalogUpdate(label: string, fixed: string | undefined, current: string
     ...[...next].flatMap(([id, line]) => held.get(id) === undefined ? [`+ ${line}`] : held.get(id) === line ? [] : [`~ ${line}`]),
     ...[...held.keys()].flatMap((id) => next.has(id) ? [] : [`- ${id}`]),
   ];
-  return lines.length === 0 ? undefined : [catalogHeading(label), ...lines].join("\n");
+  const heading = fixed === undefined && stated === undefined && current !== undefined ? [current.slice(0, current.indexOf("\n"))] : [];
+  return lines.length === 0 ? undefined : [catalogHeading(label), ...heading, ...lines].join("\n");
 }
 
 // ── The fixed prompt ─────────────────────────────────────────────

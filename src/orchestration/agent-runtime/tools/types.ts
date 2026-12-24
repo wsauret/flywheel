@@ -233,6 +233,9 @@ export interface RuntimeTool {
   /** `exclusive`: a module's code-only tool, such as an external tool server's, which only scripts call. Absent: a
    *  direct tool, which scripts also call unless `directOnly` says why they cannot. */
   codeMode?: "exclusive";
+  /** The name of the `CodeNamespace` that a code-only tool belongs to. A dotted tool name does not tell it, because a
+   *  namespace name can hold a dot. */
+  codeNamespace?: string;
   /** Why a script cannot call the tool, or the one action that this input asks for, as a full sentence that the
    *  script reads in its refusal (ARCH-TOOLS-064). A tool states it when a call ends, parks, or moves the turn, must
    *  be alone in its message, settles or reports to its own call in the conversation, or can outlast a script. */

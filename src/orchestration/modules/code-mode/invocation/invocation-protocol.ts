@@ -16,11 +16,14 @@ const Descriptor = Schema.Struct({
   path: Schema.Array(Schema.String),
   description: Schema.String,
   inputSchema: Schema.declare(isJsonSchema),
+  namespace: Schema.optionalKey(Schema.String),
   direct: Schema.optionalKey(Schema.Literal(true)),
   refused: Schema.optionalKey(Schema.Literal(true)),
   compact: Schema.optionalKey(Schema.Literal(true)),
   returns: Schema.optionalKey(Schema.String),
 })
+
+const Namespace = Schema.Struct({ name: Schema.String, description: Schema.String, instructions: Schema.optionalKey(Schema.String) })
 
 /** The whole state of a suspended script. Its buffer is transferred, never copied. */
 export const SuspendedState = Schema.declare((value): value is Uint8Array<ArrayBuffer> => value instanceof Uint8Array && value.buffer instanceof ArrayBuffer)
@@ -51,8 +54,8 @@ export type CallReply = typeof CallReplySchema.Type
 export const HostMessageSchema = Schema.Union([
   /** `bash` is whether the calling agent may run shell commands, which the
    *  heap-limit result names as the place for heavy computation. The guest
-   *  prepares the program's runtime from `descriptors` and holds it when the
-   *  start names a `revision`. A start without `descriptors` names the
+   *  prepares the program's runtime from `descriptors` and `namespaces`, which
+   *  come together, and holds it when the start names a `revision`. A start without `descriptors` names the
    *  revision whose runtime the guest already holds. */
   Schema.Struct({
     type: Schema.Literal("start"),
@@ -64,6 +67,7 @@ export const HostMessageSchema = Schema.Union([
     snapshot: Schema.optionalKey(ToolStateSnapshotSchema),
     revision: Schema.optionalKey(Schema.String),
     descriptors: Schema.optionalKey(Schema.Array(Descriptor)),
+    namespaces: Schema.optionalKey(Schema.Array(Namespace)),
     limits: GuestLimits,
     bash: Schema.Boolean,
     /** Asks for `started`. */

@@ -463,8 +463,14 @@ example = "example"
 [mcp.projects."/workspace/project".connectors.claude_ai_Claude_Docs]
 enabled = true
 
+[mcp.projects."/workspace/project".descriptions]
+"local tool" = "example"
+
 [mcp.connectors.claude_ai_Claude_Docs]
 enabled = true
+
+[mcp.descriptions]
+"local tool-3" = "example"
 ```
 
 ### `mcp.connectors."*".enabled`
@@ -498,8 +504,55 @@ example = "example"
 [mcp.projects."/workspace/project".connectors.claude_ai_Claude_Docs]
 enabled = true
 
+[mcp.projects."/workspace/project".descriptions]
+"local tool" = "example"
+
+[mcp.descriptions]
+"local tool-3" = "example"
+
 [mcp.connectors.claude_ai_Claude_Docs]
 enabled = true
+```
+
+### `mcp.descriptions."*"`
+
+- Type: `string`
+- Default: unset
+- Application: `replace-resource`. Applies after the replacement resource is ready.
+
+What each server is for, keyed by server name, in one line of at most 160 characters. Agents read it when they choose tools. It replaces the description that the server sends.
+
+```toml
+[mcp]
+claude_ai_connectors = false
+
+[mcp.servers."local tool-3"]
+command = "example"
+args = []
+enabled = true
+
+[mcp.servers."local tool-3".env]
+example = "example"
+
+[mcp.projects."/workspace/project".servers."local tool"]
+command = "example"
+args = []
+enabled = true
+
+[mcp.projects."/workspace/project".servers."local tool".env]
+example = "example"
+
+[mcp.projects."/workspace/project".connectors.claude_ai_Claude_Docs]
+enabled = true
+
+[mcp.projects."/workspace/project".descriptions]
+"local tool" = "example"
+
+[mcp.connectors.claude_ai_Claude_Docs]
+enabled = true
+
+[mcp.descriptions]
+"local tool-3" = "example"
 ```
 
 ### `mcp.projects."*".connectors."*".enabled`
@@ -525,6 +578,9 @@ example = "example"
 [mcp.connectors.claude_ai_Claude_Docs]
 enabled = true
 
+[mcp.descriptions]
+"local tool-3" = "example"
+
 [mcp.projects."/workspace/project".servers."local tool"]
 command = "example"
 args = []
@@ -535,6 +591,44 @@ example = "example"
 
 [mcp.projects."/workspace/project".connectors.claude_ai_Claude_Docs]
 enabled = true
+```
+
+### `mcp.projects."*".descriptions."*"`
+
+- Type: `string`
+- Default: unset
+- Application: `replace-resource`. Applies after the replacement resource is ready.
+
+What each server is for in this project, keyed by server name. A text here replaces the text for all projects.
+
+```toml
+[mcp]
+claude_ai_connectors = false
+
+[mcp.servers."local tool-3"]
+command = "example"
+args = []
+enabled = true
+
+[mcp.servers."local tool-3".env]
+example = "example"
+
+[mcp.connectors.claude_ai_Claude_Docs]
+enabled = true
+
+[mcp.descriptions]
+"local tool-3" = "example"
+
+[mcp.projects."/workspace/project".servers."local tool"]
+command = "example"
+args = []
+enabled = true
+
+[mcp.projects."/workspace/project".servers."local tool".env]
+example = "example"
+
+[mcp.projects."/workspace/project".descriptions]
+"local tool" = "example"
 ```
 
 ### `mcp.projects."*".servers."*".args`
@@ -561,6 +655,9 @@ example = "example"
 
 [mcp.connectors.claude_ai_Claude_Docs]
 enabled = true
+
+[mcp.descriptions]
+"local tool-3" = "example"
 
 [mcp.projects."/workspace/project".servers."local tool-1"]
 command = "example"
@@ -596,6 +693,9 @@ example = "example"
 [mcp.connectors.claude_ai_Claude_Docs]
 enabled = true
 
+[mcp.descriptions]
+"local tool-3" = "example"
+
 [mcp.projects."/workspace/project".servers."local tool-2"]
 url = "example"
 enabled = true
@@ -630,6 +730,9 @@ example = "example"
 [mcp.connectors.claude_ai_Claude_Docs]
 enabled = true
 
+[mcp.descriptions]
+"local tool-3" = "example"
+
 [mcp.projects."/workspace/project".servers."local tool-1"]
 args = []
 enabled = true
@@ -663,6 +766,9 @@ example = "example"
 [mcp.connectors.claude_ai_Claude_Docs]
 enabled = true
 
+[mcp.descriptions]
+"local tool-3" = "example"
+
 [mcp.projects."/workspace/project".servers."local tool-2"]
 url = "example"
 enabled = true
@@ -694,6 +800,9 @@ example = "example"
 
 [mcp.connectors.claude_ai_Claude_Docs]
 enabled = true
+
+[mcp.descriptions]
+"local tool-3" = "example"
 
 [mcp.projects."/workspace/project".servers."local tool-1"]
 command = "example"
@@ -728,6 +837,9 @@ example = "example"
 [mcp.connectors.claude_ai_Claude_Docs]
 enabled = true
 
+[mcp.descriptions]
+"local tool-3" = "example"
+
 [mcp.projects."/workspace/project".servers."local tool-3"]
 enabled = true
 ```
@@ -755,6 +867,9 @@ example = "example"
 
 [mcp.connectors.claude_ai_Claude_Docs]
 enabled = true
+
+[mcp.descriptions]
+"local tool-3" = "example"
 
 [mcp.projects."/workspace/project".servers."local tool-1"]
 command = "example"
@@ -789,6 +904,9 @@ example = "example"
 [mcp.connectors.claude_ai_Claude_Docs]
 enabled = true
 
+[mcp.descriptions]
+"local tool-3" = "example"
+
 [mcp.projects."/workspace/project".servers."local tool-2"]
 url = "example"
 enabled = true
@@ -821,6 +939,9 @@ example = "example"
 
 [mcp.connectors.claude_ai_Claude_Docs]
 enabled = true
+
+[mcp.descriptions]
+"local tool-3" = "example"
 
 [mcp.projects."/workspace/project".servers."local tool-2"]
 url = "example"
@@ -858,6 +979,9 @@ example = "example"
 [mcp.connectors.claude_ai_Claude_Docs]
 enabled = true
 
+[mcp.descriptions]
+"local tool-3" = "example"
+
 [mcp.projects."/workspace/project".servers."local tool-2"]
 url = "example"
 enabled = true
@@ -893,6 +1017,9 @@ example = "example"
 
 [mcp.connectors.claude_ai_Claude_Docs]
 enabled = true
+
+[mcp.descriptions]
+"local tool-3" = "example"
 
 [mcp.projects."/workspace/project".servers."local tool-2"]
 url = "example"
@@ -930,6 +1057,9 @@ example = "example"
 [mcp.connectors.claude_ai_Claude_Docs]
 enabled = true
 
+[mcp.descriptions]
+"local tool-3" = "example"
+
 [mcp.projects."/workspace/project".servers."local tool-2"]
 enabled = true
 url = "example"
@@ -963,8 +1093,14 @@ example = "example"
 [mcp.projects."/workspace/project".connectors.claude_ai_Claude_Docs]
 enabled = true
 
+[mcp.projects."/workspace/project".descriptions]
+"local tool" = "example"
+
 [mcp.connectors.claude_ai_Claude_Docs]
 enabled = true
+
+[mcp.descriptions]
+"local tool-3" = "example"
 
 [mcp.servers."local tool-3-1"]
 command = "example"
@@ -1000,8 +1136,14 @@ example = "example"
 [mcp.projects."/workspace/project".connectors.claude_ai_Claude_Docs]
 enabled = true
 
+[mcp.projects."/workspace/project".descriptions]
+"local tool" = "example"
+
 [mcp.connectors.claude_ai_Claude_Docs]
 enabled = true
+
+[mcp.descriptions]
+"local tool-3" = "example"
 
 [mcp.servers."local tool-3-2"]
 url = "example"
@@ -1037,8 +1179,14 @@ example = "example"
 [mcp.projects."/workspace/project".connectors.claude_ai_Claude_Docs]
 enabled = true
 
+[mcp.projects."/workspace/project".descriptions]
+"local tool" = "example"
+
 [mcp.connectors.claude_ai_Claude_Docs]
 enabled = true
+
+[mcp.descriptions]
+"local tool-3" = "example"
 
 [mcp.servers."local tool-3-1"]
 args = []
@@ -1073,8 +1221,14 @@ example = "example"
 [mcp.projects."/workspace/project".connectors.claude_ai_Claude_Docs]
 enabled = true
 
+[mcp.projects."/workspace/project".descriptions]
+"local tool" = "example"
+
 [mcp.connectors.claude_ai_Claude_Docs]
 enabled = true
+
+[mcp.descriptions]
+"local tool-3" = "example"
 
 [mcp.servers."local tool-3-2"]
 url = "example"
@@ -1108,8 +1262,14 @@ example = "example"
 [mcp.projects."/workspace/project".connectors.claude_ai_Claude_Docs]
 enabled = true
 
+[mcp.projects."/workspace/project".descriptions]
+"local tool" = "example"
+
 [mcp.connectors.claude_ai_Claude_Docs]
 enabled = true
+
+[mcp.descriptions]
+"local tool-3" = "example"
 
 [mcp.servers."local tool-3-1"]
 command = "example"
@@ -1144,8 +1304,14 @@ example = "example"
 [mcp.projects."/workspace/project".connectors.claude_ai_Claude_Docs]
 enabled = true
 
+[mcp.projects."/workspace/project".descriptions]
+"local tool" = "example"
+
 [mcp.connectors.claude_ai_Claude_Docs]
 enabled = true
+
+[mcp.descriptions]
+"local tool-3" = "example"
 
 [mcp.servers."local tool-3-1"]
 command = "example"
@@ -1180,8 +1346,14 @@ example = "example"
 [mcp.projects."/workspace/project".connectors.claude_ai_Claude_Docs]
 enabled = true
 
+[mcp.projects."/workspace/project".descriptions]
+"local tool" = "example"
+
 [mcp.connectors.claude_ai_Claude_Docs]
 enabled = true
+
+[mcp.descriptions]
+"local tool-3" = "example"
 
 [mcp.servers."local tool-3-2"]
 url = "example"
@@ -1216,8 +1388,14 @@ example = "example"
 [mcp.projects."/workspace/project".connectors.claude_ai_Claude_Docs]
 enabled = true
 
+[mcp.projects."/workspace/project".descriptions]
+"local tool" = "example"
+
 [mcp.connectors.claude_ai_Claude_Docs]
 enabled = true
+
+[mcp.descriptions]
+"local tool-3" = "example"
 
 [mcp.servers."local tool-3-2"]
 url = "example"
@@ -1255,8 +1433,14 @@ example = "example"
 [mcp.projects."/workspace/project".connectors.claude_ai_Claude_Docs]
 enabled = true
 
+[mcp.projects."/workspace/project".descriptions]
+"local tool" = "example"
+
 [mcp.connectors.claude_ai_Claude_Docs]
 enabled = true
+
+[mcp.descriptions]
+"local tool-3" = "example"
 
 [mcp.servers."local tool-3-2"]
 url = "example"
@@ -1294,8 +1478,14 @@ example = "example"
 [mcp.projects."/workspace/project".connectors.claude_ai_Claude_Docs]
 enabled = true
 
+[mcp.projects."/workspace/project".descriptions]
+"local tool" = "example"
+
 [mcp.connectors.claude_ai_Claude_Docs]
 enabled = true
+
+[mcp.descriptions]
+"local tool-3" = "example"
 
 [mcp.servers."local tool-3-2"]
 url = "example"
@@ -1333,8 +1523,14 @@ example = "example"
 [mcp.projects."/workspace/project".connectors.claude_ai_Claude_Docs]
 enabled = true
 
+[mcp.projects."/workspace/project".descriptions]
+"local tool" = "example"
+
 [mcp.connectors.claude_ai_Claude_Docs]
 enabled = true
+
+[mcp.descriptions]
+"local tool-3" = "example"
 
 [mcp.servers."local tool-3-2"]
 enabled = true

@@ -153,6 +153,10 @@ export function decodeConfigObject(raw: UnknownObject, warnings: string[], guide
   }
   warnings.push(...buildCustomProvidersFromConfig(result.success).warnings);
   warnUnknownHeaderReadings(result.success.header, warnings, diagnostics);
+  for (const { path, message } of installedConfigSections().flatMap((section) => section.ownerWarnings?.(raw[section.key]) ?? [])) {
+    warnings.push(`WARNING: Config key "${displayPath(path)}": ${message}`);
+    diagnostics.push({ kind: "document", reason: "unmapped-setting" });
+  }
   return { config: result.success, moduleError };
 }
 

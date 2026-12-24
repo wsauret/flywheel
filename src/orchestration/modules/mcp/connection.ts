@@ -71,8 +71,15 @@ type McpToolsChanged =
   | { readonly tag: "success"; readonly tools: ReadonlyArray<McpToolHit> }
   | { readonly tag: "failure"; readonly error: Error };
 
-export interface McpConnection {
-  readonly instructions: string | undefined;
+/** What a server says of itself when it connects, with the connection's secrets redacted. The text is untrusted
+ *  (ARCH-BOUNDARIES-017). A server that connects through Claude says nothing, because the engine does not pass it on. */
+export interface McpServerText {
+  readonly title?: string | undefined;
+  readonly description?: string | undefined;
+  readonly instructions?: string | undefined;
+}
+
+export interface McpConnection extends McpServerText {
   tools(): ReadonlyArray<McpToolHit>;
   callTool(input: {
     readonly name: string;
@@ -246,8 +253,11 @@ export async function createMcpConnection(options: McpConnectionOptions): Promis
     });
   }
 
+  const said = (text: string | undefined): string | undefined => redactMcpString(text?.trim() ?? "", secrets) || undefined;
   return {
-    instructions: redactMcpString(client.getInstructions()?.trim() ?? "", secrets) || undefined,
+    title: said(client.getServerVersion()?.title),
+    description: said(client.getServerVersion()?.description),
+    instructions: said(client.getInstructions()),
     tools: () => tools,
     async callTool(input) {
       try {

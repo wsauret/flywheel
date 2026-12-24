@@ -3,7 +3,7 @@ import { test } from "node:test"
 import { actionOwner } from "../../app/action-owner-fixture.js"
 import { createMcpMutation } from "./mutation.js"
 import { mcpEnabledAction, type McpStatusRow } from "../../../../src/protocol/modules/mcp.js"
-import type { ConfirmRequest } from "../../app/client-context.js"
+import type { ConfirmRequest, PromptRequest } from "../../app/client-context.js"
 import { fileURLToPath } from "node:url"
 import { importBuiltModule } from "../../test-support/import-built-module.js"
 import { loadSolidFixture } from "../../test-support/solid-transform.js"
@@ -36,13 +36,89 @@ const { mountMcpSheet }: typeof import("./sheet-interaction-fixture.js") = await
 
 const row: McpStatusRow = { name: "server", status: "needs_auth", toolCount: 0, definitionScope: "global", enabledScope: "project", enabled: true, hasGlobalFallback: false, expected: "reviewed" }
 
+const noPrompt = async () => { throw new Error("this test asks for no text") }
+
+test("a description shows on its row, and the row's prompt saves a changed text and removes an empty one", async () => {
+  assert.match(renderMcpSheet([{ ...row, description: "Tickets & orders" }]), /Tickets &amp; orders/)
+  const mounted = mountMcpSheet([{ ...row, description: "Tickets" }])
+  try { assert.ok(mounted.buttons(row.name).includes("Edit description")) } finally { mounted.dispose() }
+  const answers = [undefined, "Tickets ", " Orders ", ""]
+  const requests: PromptRequest[] = []
+  const dispatched: unknown[] = []
+  const operation = createMcpMutation({
+    actions: actionOwner(), report: () => {}, confirm: async () => true,
+    prompt: async (request) => { requests.push(request); return answers[requests.length - 1] },
+    dispatch: async (mutation) => { dispatched.push(mutation); return { ok: true } },
+  }, () => true, new AbortController().signal)
+  for (const _ of answers) await operation.describe({ ...row, description: "Tickets" })
+  assert.equal(requests[0]?.initialValue, "Tickets")
+  assert.equal(requests[0]?.validate?.("x".repeat(171)), "Use at most 160 characters; this text has 171.")
+  assert.equal(requests[0]?.validate?.(""), undefined)
+  const saved = { type: "mcp.setDescription", server: "server", expected: "reviewed" }
+  assert.deepEqual(dispatched, [{ ...saved, description: "Orders" }, { ...saved, description: "" }])
+})
+
+test("the description prompt holds its server's actions, opens once, and does not open after the project left", async () => {
+  const answer = Promise.withResolvers<string | undefined>()
+  let active = true
+  let prompts = 0
+  const dispatched: unknown[] = []
+  const operation = createMcpMutation({
+    actions: actionOwner(), report: () => {}, confirm: async () => true,
+    prompt: () => { prompts += 1; return answer.promise },
+    dispatch: async (mutation) => { dispatched.push(mutation); return { ok: true } },
+  }, () => active, new AbortController().signal)
+  const describing = operation.describe(row)
+  void operation.describe(row)
+  void operation.enabled(row, mcpEnabledAction(row))
+  assert.equal(operation.working(row.name), true)
+  assert.equal(operation.sending(row.name), false)
+  assert.equal(prompts, 1)
+  answer.resolve("Orders")
+  await describing
+  assert.deepEqual(dispatched, [{ type: "mcp.setDescription", server: "server", expected: "reviewed", description: "Orders" }])
+  assert.equal(operation.working(row.name), false)
+  active = false
+  await operation.describe(row)
+  assert.equal(prompts, 1)
+})
+
+test("a prompt that closes with an error, or answers after the project left, saves nothing", async () => {
+  for (const reason of ["closed", "departed"]) {
+    const answer = Promise.withResolvers<string | undefined>()
+    let active = true
+    const dispatched: unknown[] = []
+    const operation = createMcpMutation({
+      actions: actionOwner((message) => assert.fail(message)), report: () => {}, confirm: async () => true,
+      prompt: () => answer.promise,
+      dispatch: async (mutation) => { dispatched.push(mutation); return { ok: true } },
+    }, () => active, new AbortController().signal)
+    const describing = operation.describe(row)
+    if (reason === "departed") { active = false; answer.resolve("Orders") } else answer.reject(new Error("closed"))
+    await describing
+    assert.deepEqual(dispatched, [])
+    assert.equal(operation.working(row.name), false)
+  }
+})
+
+test("a long description never takes width from the row's buttons", async () => {
+  // The test host cannot lay out, so this checks the two halves of the rule: the buttons are in a column that does not
+  // shrink, and the description is in the column beside it, which wraps.
+  const description = "word ".repeat(32).trim().padEnd(160, ".")
+  const [text = "", actions = ""] = renderMcpSheet([{ ...row, description }]).split('<div class="sheet-row-actions"')
+  assert.ok(text.includes(description))
+  assert.match(actions, />Edit description</)
+  const css = await Bun.file(new URL("../../styles/sheets.css", import.meta.url)).text()
+  assert.match(css, /\.sheet-row-actions \{[^}]*flex: 0 0 auto;/)
+})
+
 test("Remove reviews Cancel-first before dispatch and shares one server action owner", async () => {
   const confirmation = Promise.withResolvers<boolean>()
   const requests: ConfirmRequest[] = []
   const dispatched: unknown[] = []
   const signal = new AbortController()
   const operation = createMcpMutation({
-    actions: actionOwner(), report: () => {},
+    actions: actionOwner(), report: () => {}, prompt: noPrompt,
     confirm: async (request, received) => { requests.push(request); assert.equal(received, signal.signal); return confirmation.promise },
     dispatch: async (mutation) => { dispatched.push(mutation); return { ok: true } },
   }, () => true, signal.signal)
@@ -69,7 +145,7 @@ test("cancel, aborted sheet, and project departure refuse delayed removal", asyn
     let active = true
     const dispatched: unknown[] = []
     const operation = createMcpMutation({
-      actions: actionOwner(), report: () => {},
+      actions: actionOwner(), report: () => {}, prompt: noPrompt,
       confirm: () => deferred.promise,
       dispatch: async (mutation) => { dispatched.push(mutation); return { ok: true } },
     }, () => active, controller.signal)
@@ -88,7 +164,7 @@ test("enabled uses exact project override and disabled definition requests and r
   const dispatched: unknown[] = []
   const reports: string[] = []
   const operation = createMcpMutation({
-    actions: actionOwner(), confirm: async () => true,
+    actions: actionOwner(), confirm: async () => true, prompt: noPrompt,
     report: (_severity, message) => reports.push(message),
     dispatch: async (mutation) => { dispatched.push(mutation); return { ok: true, warning: "MCP settings were saved, but connections could not fully update. Check their status." } },
   }, () => true, new AbortController().signal)
@@ -128,9 +204,9 @@ test("scoped native controls render without interactive row wrappers or private 
 test("Reconnect appears only on a failed row, and pressing it reconnects that server", async () => {
   const mounted = mountMcpSheet([row, { ...row, name: "ready", status: "ready" }, { ...row, name: "failed", status: "failed", error: "Connection failed" }])
   try {
-    assert.deepEqual(mounted.buttons(row.name), ["Authenticate", "Disable in this project", "Remove"])
-    assert.deepEqual(mounted.buttons("ready"), ["Disable in this project", "Remove"])
-    assert.deepEqual(mounted.buttons("failed"), ["Reconnect", "Disable in this project", "Remove"])
+    assert.deepEqual(mounted.buttons(row.name), ["Authenticate", "Disable in this project", "Add description", "Remove"])
+    assert.deepEqual(mounted.buttons("ready"), ["Disable in this project", "Add description", "Remove"])
+    assert.deepEqual(mounted.buttons("failed"), ["Reconnect", "Disable in this project", "Add description", "Remove"])
     mounted.click("failed", "Reconnect")
     await mounted.ready()
     assert.deepEqual(mounted.mutations(), [{ type: "mcp.reconnect", server: "failed" }])
@@ -145,8 +221,8 @@ test("a Claude server states its client and reason, signs in with Claude, and sw
   assert.equal((html.match(/Connects through Claude/g) ?? []).length, 1)
   const mounted = mountMcpSheet([slack, linear])
   try {
-    assert.deepEqual(mounted.buttons("slack"), ["Sign in with Claude", "Disable in this project", "Use Flywheel as client", "Remove"])
-    assert.deepEqual(mounted.buttons("linear"), ["Disable in this project", "Use Claude as client", "Remove"])
+    assert.deepEqual(mounted.buttons("slack"), ["Sign in with Claude", "Disable in this project", "Use Flywheel as client", "Add description", "Remove"])
+    assert.deepEqual(mounted.buttons("linear"), ["Disable in this project", "Use Claude as client", "Add description", "Remove"])
     mounted.click("linear", "Use Claude as client")
     await mounted.ready()
     assert.deepEqual(mounted.mutations(), [{ type: "mcp.setClient", server: "linear", scope: "global", client: "claude", expected: "reviewed" }])
@@ -190,7 +266,7 @@ test("different rows remain usable and refused or thrown mutations settle safely
   const reports: string[] = []
   const requests: unknown[] = []
   const operation = createMcpMutation({
-    actions: actionOwner(), confirm: async () => true,
+    actions: actionOwner(), confirm: async () => true, prompt: noPrompt,
     report: (_severity, message) => reports.push(message),
     dispatch: async (mutation) => {
       requests.push(mutation)
@@ -214,7 +290,7 @@ test("project Remove explains fallback and preserved credentials; authentication
   const reports: string[] = []
   const dispatched: unknown[] = []
   const operation = createMcpMutation({
-    actions: actionOwner(),
+    actions: actionOwner(), prompt: noPrompt,
     report: (_severity, message) => reports.push(message),
     confirm: async (request) => {
       assert.match(request.title, /project/)

@@ -1,6 +1,7 @@
+import { createSignal } from "solid-js"
 import type { FrontendMutation, MutationResult } from "../../../../src/protocol/runtime/app-service-types.js"
-import { mcpRemovalConfirmation, type McpClientAction, type McpEnabledAction, type McpRemovalReview, type McpStatusRow } from "../../../../src/protocol/modules/mcp.js"
-import type { ConfirmRequest } from "../../app/client-context.js"
+import { MCP_DESCRIPTION_FIELD, mcpDescriptionProblem, mcpRemovalConfirmation, type McpClientAction, type McpEnabledAction, type McpStatusRow } from "../../../../src/protocol/modules/mcp.js"
+import type { ConfirmRequest, PromptRequest } from "../../app/client-context.js"
 import type { ClientActions } from "../../client/actions.js"
 import { actionKey } from "../../client/action-key.js"
 
@@ -9,6 +10,7 @@ interface McpMutationClient {
   readonly actions: Pick<ClientActions, "run" | "working">
   readonly dispatch: (mutation: McpMutation) => Promise<MutationResult<McpMutation>>
   readonly confirm: (request: ConfirmRequest, signal: AbortSignal) => Promise<boolean>
+  readonly prompt: (request: PromptRequest, signal: AbortSignal) => Promise<string | undefined>
   readonly report: (severity: "info" | "warning", message: string) => void
 }
 
@@ -17,19 +19,23 @@ export function createMcpMutation(client: McpMutationClient, active: () => boole
   const admitted = () => !signal.aborted && active()
   const serverKey = (name: string) => actionKey("mcp.server", name)
   const connectorsKey = actionKey("mcp.claudeAiConnectors")
-  const run = async (key: string, mutation: McpMutation, copy?: McpRemovalReview): Promise<void> => {
+  /** Runs one action under its key. An action that asks the person first gives its mutation from the answer, or nothing
+   *  when they decline, and holds the key while it asks. */
+  const [asking, setAsking] = createSignal<string | undefined>()
+  const run = async (key: string, action: McpMutation | (() => Promise<McpMutation | undefined>)): Promise<void> => {
     if (!admitted()) return
     await client.actions.run(key, async () => {
-      if (copy) {
-        let confirmed: boolean
-        try {
-          confirmed = await client.confirm({ title: copy.title, detail: copy.message, confirmLabel: copy.confirmLabel, destructive: true, cancelByDefault: true }, signal)
-        } catch {
-          return
-        }
-        if (!confirmed) return
+      let mutation: McpMutation | undefined
+      try {
+        // One question is open at a time, because the dialog is modal.
+        if (typeof action === "function") setAsking(key)
+        mutation = typeof action === "function" ? await action() : action
+      } catch {
+        return
+      } finally {
+        setAsking(undefined)
       }
-      if (!admitted()) return
+      if (mutation === undefined || !admitted()) return
       try {
         const result = await client.dispatch(mutation)
         if (!admitted()) return
@@ -44,12 +50,23 @@ export function createMcpMutation(client: McpMutationClient, active: () => boole
   }
   return {
     working: (name: string) => client.actions.working(serverKey(name)),
+    /** True while the change of this server is on its way, and not while the person still answers its question. */
+    sending: (name: string) => client.actions.working(serverKey(name)) && asking() !== serverKey(name),
     claudeAiConnectorsWorking: () => client.actions.working(connectorsKey),
     claudeAiConnectors: (enabled: boolean) => run(connectorsKey, { type: "mcp.setClaudeAiConnectors", enabled }),
     authenticate: (row: McpStatusRow) => run(serverKey(row.name), { type: "mcp.authenticate", server: row.name }),
     reconnect: (row: McpStatusRow) => run(serverKey(row.name), { type: "mcp.reconnect", server: row.name }),
     enabled: (row: McpStatusRow, action: McpEnabledAction) => run(serverKey(row.name), { type: "mcp.setEnabled", server: row.name, scope: action.scope, enabled: action.enabled, expected: row.expected }),
     client: (row: McpStatusRow, action: McpClientAction) => run(serverKey(row.name), { type: "mcp.setClient", server: row.name, scope: row.definitionScope, client: action.client, expected: row.expected }),
-    remove: (row: McpStatusRow) => run(serverKey(row.name), { type: "mcp.remove", server: row.name, scope: row.definitionScope, expected: row.expected }, mcpRemovalConfirmation(row)),
+    describe: (row: McpStatusRow) => run(serverKey(row.name), async () => {
+      const answer = await client.prompt({ title: `${MCP_DESCRIPTION_FIELD.title}: ${row.name}`, detail: MCP_DESCRIPTION_FIELD.detail, initialValue: row.description ?? "", confirmLabel: "Save", validate: mcpDescriptionProblem }, signal)
+      const description = answer?.trim()
+      return description === undefined || description === (row.description ?? "") ? undefined : { type: "mcp.setDescription", server: row.name, description, expected: row.expected }
+    }),
+    remove: (row: McpStatusRow) => run(serverKey(row.name), async () => {
+      const { title, message, confirmLabel } = mcpRemovalConfirmation(row)
+      const confirmed = await client.confirm({ title, detail: message, confirmLabel, destructive: true, cancelByDefault: true }, signal)
+      return confirmed ? { type: "mcp.remove", server: row.name, scope: row.definitionScope, expected: row.expected } : undefined
+    }),
   }
 }

@@ -2,15 +2,11 @@ import { Schema } from "effect";
 import { removeSemanticSubtree, upsertSemanticAssignment } from "../../config/config-assignment.js";
 import type { ConfigMutationResult, RuntimeConfigOwner } from "../../config/runtime-config-owner.js";
 import { resolveMcpClient } from "./clients.js";
-import { isMcpEnabledOverride, mcpConfigSection, McpServerConfigSchema, type McpConfig, type McpConfiguredServers, type McpScope } from "./config.js";
+import { isMcpEnabledOverride, mcpConfigSection, McpServerConfigSchema, ownEntry, type McpConfig, type McpConfiguredServers, type McpScope } from "./config.js";
 
 type SemanticValue = null | string | number | boolean | readonly SemanticValue[] | { readonly [key: string]: SemanticValue | undefined };
 type Environment = { readonly [K in string]: string | undefined };
 type TomlValue = string | number | boolean | readonly TomlValue[] | { readonly [key: string]: TomlValue | undefined };
-
-function ownEntry<T>(entries: { readonly [key: string]: T }, key: string): T | undefined {
-  return Object.hasOwn(entries, key) ? entries[key] : undefined;
-}
 
 function canonical(value: SemanticValue): string {
   if (value === null || typeof value !== "object") return JSON.stringify(value);
@@ -33,13 +29,17 @@ function compareCodePoints(left: string, right: string): number {
 /** Where a server's entries live: `servers` for a configured server, `connectors` for a claude.ai connector. */
 type McpEntryKind = "servers" | "connectors";
 
-/** Opaque selected-state expectation. Includes local choice and global fallback, not unrelated names or settings. */
+/** Opaque selected-state expectation. Includes local choice, global fallback and the person's texts, not unrelated names or settings. */
 export function mcpExpectedToken(config: McpConfig, projectRoot: string, name: string, kind: McpEntryKind = "servers"): string {
   const project = ownEntry(config.projects, projectRoot);
-  return new Bun.CryptoHasher("sha256").update(canonical({ ...(kind === "connectors" ? { kind } : {}), global: ownEntry(config[kind], name) ?? null, project: project ? ownEntry(project[kind] ?? {}, name) ?? null : null })).digest("hex");
+  return new Bun.CryptoHasher("sha256").update(canonical({
+    ...(kind === "connectors" ? { kind } : { descriptions: { global: ownEntry(config.descriptions, name), project: ownEntry(project?.descriptions, name) } }),
+    global: ownEntry(config[kind], name) ?? null,
+    project: ownEntry(project?.[kind], name) ?? null,
+  })).digest("hex");
 }
 
-function pathFor(projectRoot: string, scope: McpScope, name: string, kind: McpEntryKind = "servers"): string[] {
+function pathFor(projectRoot: string, scope: McpScope, name: string, kind: McpEntryKind | "descriptions" = "servers"): string[] {
   return scope === "global" ? ["mcp", kind, name] : ["mcp", "projects", projectRoot, kind, name];
 }
 
@@ -90,12 +90,26 @@ export function setMcpClient(owner: Pick<RuntimeConfigOwner, "mutateSection">, r
     });
 }
 
+/** Set the person's description of a server for all projects, or for one project, which can also describe a global
+ *  server. An empty one removes the text of that scope. */
+export function setMcpDescription(owner: Pick<RuntimeConfigOwner, "mutateSection">, request: McpSelectedMutation & { readonly description: string }): Promise<ConfigMutationResult> {
+  return owner.mutateSection(mcpConfigSection, request.expected,
+    (config) => mcpExpectedToken(config, request.projectRoot, request.server),
+    (source, config) => {
+      const local = ownEntry(ownEntry(config.projects, request.projectRoot)?.servers, request.server);
+      if (ownEntry(config.servers, request.server) === undefined && (request.scope === "global" || local === undefined)) throw new Error("MCP server no longer exists");
+      const path = pathFor(request.projectRoot, request.scope, request.server, "descriptions");
+      const description = request.description.trim();
+      return description === "" ? removeSemanticSubtree(source, path) : upsertSemanticAssignment(source, path, literal(description));
+    });
+}
+
 /** Turn the account's claude.ai connectors on or off for every project. */
 export function setMcpClaudeAiConnectors(owner: Pick<RuntimeConfigOwner, "mutateSection">, enabled: boolean): Promise<ConfigMutationResult> {
   return owner.mutateSection(mcpConfigSection, true, () => true, (source) => upsertSemanticAssignment(source, ["mcp", "claude_ai_connectors"], literal(enabled)));
 }
 
-/** Remove the stated authored entry. Global removal also removes dependent enabled-only overrides in the same publication. Credentials are untouched. */
+/** Remove the stated authored entry and its text. Global removal also removes the enabled-only overrides and the project texts that depend on it, in the same publication. Credentials are untouched. */
 export function removeMcpServer(owner: Pick<RuntimeConfigOwner, "mutateSection">, request: McpSelectedMutation): Promise<ConfigMutationResult> {
   return owner.mutateSection(mcpConfigSection, request.expected,
     (config) => mcpExpectedToken(config, request.projectRoot, request.server),
@@ -103,12 +117,13 @@ export function removeMcpServer(owner: Pick<RuntimeConfigOwner, "mutateSection">
       const project = ownEntry(config.projects, request.projectRoot);
       const selected = request.scope === "global" ? ownEntry(config.servers, request.server) : project ? ownEntry(project.servers, request.server) : undefined;
       if (selected === undefined) throw new Error("MCP definition no longer exists in this scope");
-      let next = removeSemanticSubtree(source, pathFor(request.projectRoot, request.scope, request.server));
-      if (request.scope === "global") for (const [root, choices] of Object.entries(config.projects)) {
+      const dependents = request.scope === "project" ? [] : Object.entries(config.projects).flatMap(([root, choices]) => {
         const entry = ownEntry(choices.servers, request.server);
-        if (entry !== undefined && isMcpEnabledOverride(entry)) next = removeSemanticSubtree(next, pathFor(root, "project", request.server));
-      }
-      return next;
+        return entry === undefined || isMcpEnabledOverride(entry) ? [root] : [];
+      });
+      return [{ root: request.projectRoot, scope: request.scope }, ...dependents.map((root) => ({ root, scope: "project" as const }))]
+        .flatMap(({ root, scope }) => [pathFor(root, scope, request.server), pathFor(root, scope, request.server, "descriptions")])
+        .reduce(removeSemanticSubtree, source);
     });
 }
 
