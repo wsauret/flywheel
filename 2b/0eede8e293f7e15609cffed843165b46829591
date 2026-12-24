@@ -1,0 +1,72 @@
+docs/architecture.md
+  h_4b47e9e4a8b456 234
+src/orchestration/agent-runtime/llm/provider-request-audit.ts
+  h_4b47e9e4a8b456 32,65-66,163,168
+src/orchestration/agent-runtime/loop/turn/assistant-turn-attempt.ts
+  h_4b47e9e4a8b456 440
+src/orchestration/agent-runtime/request/request-tool-surface.ts
+  h_4b47e9e4a8b456 138-139,293-295,298,303-305,386,391-392
+src/orchestration/app-service/executor/execution/project-execution-runtime.ts
+  h_4b47e9e4a8b456 77,381,400
+src/orchestration/modules/definition-overrides/protocol.ts
+  h_4b47e9e4a8b456 46-48,52
+src/orchestration/session/diagnostics/provider-request-audit-projection.ts
+  h_4b47e9e4a8b456 112,154
+src/orchestration/session/diagnostics/provider-request-audit-recorder.ts
+  h_4b47e9e4a8b456 75,112
+src/orchestration/session/runtime-facts/provider-request-audit-facts.ts
+  h_4b47e9e4a8b456 29-30,57-60
+src/orchestration/session/runtime-facts/provider-request-audit-types.ts
+  h_4b47e9e4a8b456 282-284,290-291,394-395,415-416
+src/protocol/modules/definition-overrides.ts
+  h_4b47e9e4a8b456 73-80,93
+src/tui/modals/status-modal.tsx
+  h_4b47e9e4a8b456 3-4,7,10-11,13,23-24,28-43,48-49,53-55,59,65,69,73
+src/tui/modules.ts
+  h_4b47e9e4a8b456 3,23
+src/tui/modules/definition-overrides/index.ts
+  h_4b47e9e4a8b456 1-11
+src/workflows/definitions/bundled-defaults.ts
+  h_4b47e9e4a8b456 5,99
+src/workflows/definitions/definition-registry.ts
+  h_4b47e9e4a8b456 43-44,75-76,158,169-173
+src/workflows/definitions/override-staleness.ts
+  h_4b47e9e4a8b456 6,101-111,113-114
+tests/unit/orchestration/agent-runtime/request-owned-fallback.test.ts
+  h_4b47e9e4a8b456 355
+tests/unit/orchestration/agent-runtime/request/request-tool-surface.test.ts
+  h_4b47e9e4a8b456 128,163
+tests/unit/orchestration/modules/definition-overrides-protocol.test.ts
+  h_4b47e9e4a8b456 2-3,6-11,14-15,89-123
+tests/unit/orchestration/session/diagnostics/provider-request-audit-projection.test.ts
+  h_4b47e9e4a8b456 38-50
+tests/unit/orchestration/session/provider-request-audit-store.test.ts
+  h_4b47e9e4a8b456 268-271,279,299,301-302
+tests/unit/protocol/module-rows.test.ts
+  h_4b47e9e4a8b456 67-73
+tests/unit/tui/hooks/overlays/create-module-slots.test.tsx
+  h_4b47e9e4a8b456 6-7,20,353-380
+tests/unit/tui/modals/status-modal.test.tsx
+  h_4b47e9e4a8b456 4,34-35,45-73
+tests/unit/workflows/definitions/bundled-defaults.test.ts
+  h_4b47e9e4a8b456 35
+webview/src/modules.ts
+  h_4b47e9e4a8b456 2,16
+webview/src/modules/definition-overrides/index.ts
+  h_4b47e9e4a8b456 1-11
+webview/src/modules/definition-overrides/status-fixture.tsx
+  h_4b47e9e4a8b456 1-46
+webview/src/modules/definition-overrides/status.test.ts
+  h_4b47e9e4a8b456 1-24
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "2b0eede8e293f7e15609cffed843165b46829591",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
