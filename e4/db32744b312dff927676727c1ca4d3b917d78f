@@ -1,0 +1,14 @@
+src/infra/providers/auth/provider-models/provider-model-catalog-store.ts
+  h_4b47e9e4a8b456 231,240,248-254,256-258
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "e4db32744b312dff927676727c1ca4d3b917d78f",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
