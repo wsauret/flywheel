@@ -34,7 +34,6 @@ export function snapshot(over: Partial<TranscriptSnapshot> & { blocks: readonly 
     window: windowOf(),
     heightEstimates: heightEstimatesFromBlocks(blocks, over.window?.startBlockIndex ?? 0, false),
     blocks,
-    historicalThroughIndex: -1,
     seedEpoch: 0,
     generation: 1,
     ...rest,
@@ -151,7 +150,6 @@ export function transcriptOf(blocks: readonly FrontendOutputBlock[]): OutputTran
     blocks,
     generation: 1,
     seedEpoch: 0,
-    historicalThroughIndex: -1,
   }
   return {
     protectReader: () => {},

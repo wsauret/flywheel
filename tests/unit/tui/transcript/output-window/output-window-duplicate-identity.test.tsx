@@ -32,7 +32,6 @@ function snapshotOf(blocks: readonly FrontendOutputBlock[]): TranscriptSnapshot 
     blocks,
     generation: 1,
     seedEpoch: 0,
-    historicalThroughIndex: -1,
   }
 }
 

@@ -25,7 +25,6 @@ function snapshot(blocks: readonly FrontendOutputBlock[], window: TranscriptWind
     blocks,
     generation: 1,
     seedEpoch: 0,
-    historicalThroughIndex: -1,
   }
 }
 

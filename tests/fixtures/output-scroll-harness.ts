@@ -29,7 +29,6 @@ export function snapshotFor(generationKey: string, totalBlocks: number): Transcr
     heightEstimates: Array.from({ length: totalBlocks }, (_value, blockIndex) => ({ blockIndex, rows: 2 })),
     blocks: [],
     seedEpoch: 0,
-    historicalThroughIndex: -1,
   }
 }
 

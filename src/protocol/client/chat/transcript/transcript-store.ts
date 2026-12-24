@@ -9,7 +9,7 @@ import type { OutputRangeAnchor, TranscriptUnavailable } from "../../../transcri
 import { cursorKey, type RuntimePosition } from "../../../runtime/runtime-ui-protocol-types.js"
 import { createCursorIntake, isLaneBreak, type CursorIntake } from "../../runtime/cursor-intake.js"
 import type { RuntimeConnection } from "../../runtime/connection.js"
-import { bodyId, boundedWindow, coversResidentSpan, detachedWindowFromRead, EMPTY_TRANSCRIPT_VIEW, showsNothingOfOutput, historicalThrough, historicalThroughAfterDelta, aroundAnchor, residentTarget, notifyWatchLines, pageSplice, protectedCut, protectedWindow, readerAccepts, recoveryAnchor, retainPayloads, rewrittenWindow, unchangedOwner, foldHydratedGroups, tailUpserts, totalAfterDelta, transcriptRangeRequest, unheldUserMessages, windowDelta, windowFromRead, withPage, type AroundTarget, type ReadWindow, type TranscriptPage, type WatchLineListener } from "./transcript-store-paging.js"
+import { bodyId, boundedWindow, coversResidentSpan, detachedWindowFromRead, EMPTY_TRANSCRIPT_VIEW, showsNothingOfOutput, aroundAnchor, residentTarget, notifyWatchLines, pageSplice, protectedCut, protectedWindow, readerAccepts, recoveryAnchor, retainPayloads, rewrittenWindow, unchangedOwner, foldHydratedGroups, tailUpserts, totalAfterDelta, transcriptRangeRequest, unheldUserMessages, windowDelta, windowFromRead, withPage, type AroundTarget, type ReadWindow, type TranscriptPage, type WatchLineListener } from "./transcript-store-paging.js"
 import { createTranscriptHistory, type PageLoadResult } from "./paging/history.js"
 import type { BlockReplacement, TranscriptReader, TranscriptStatus, TranscriptView } from "./transcript-view.js"
 import { readTranscriptGroupChildren } from "./paging/group-children.js"
@@ -413,7 +413,6 @@ export function createTranscriptStore(options: TranscriptStoreOptions): Resumabl
       atTail: view.atTail,
       hasNewer: view.hasNewer,
       consistencyToken: view.consistencyToken,
-      historicalThroughIndex: historicalThroughAfterDelta(view, before, draftIndex),
     }, { index: draftIndex, rewrites: slotsOnly ? replaced : undefined })
     const structural = before > 0 || delta.truncateTo !== undefined || droppedHead > 0 || displaced || draft.blocks.length !== view.blocks.length
     emit({ kind: "deltas", replaced, structural, streamingChanged })
@@ -511,7 +510,6 @@ export function createTranscriptStore(options: TranscriptStoreOptions): Resumabl
       atTail: true,
       hasNewer: false,
       consistencyToken: tail.range.consistencyToken,
-      historicalThroughIndex: historicalThrough(tail.range, view.historicalThroughIndex),
     }, { read: tail })
     settlement.recordTailProof(tail.settlementRecovery)
     publishSeededWindow(tail, "merge")

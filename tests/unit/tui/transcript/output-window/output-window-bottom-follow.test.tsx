@@ -34,7 +34,6 @@ function snapshot(blocks: readonly FrontendOutputBlock[], totalBlocks: number, w
     blocks,
     generation: 1,
     seedEpoch: 0,
-    historicalThroughIndex: -1,
   }
 }
 

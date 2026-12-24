@@ -45,10 +45,6 @@ export interface TranscriptView {
    *  provenance, never coordinate authority. Null for a live (runner-held)
    *  window. */
   readonly consistencyToken: string | null
-  /** Highest absolute index hydrated from derived history, or -1. Rows at or
-   *  below it are settled history a client may render collapsed; rows past it
-   *  arrived live. A live window is -1 throughout. */
-  readonly historicalThroughIndex: number
 }
 
 type GroupRequestState = { readonly kind: "loading" } | { readonly kind: "failed"; readonly message: string }

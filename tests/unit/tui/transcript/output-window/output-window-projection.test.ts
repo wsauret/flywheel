@@ -37,7 +37,6 @@ function snapshotOf(blocks: readonly FrontendOutputBlock[], seedEpoch = 1, start
     blocks,
     generation: 1,
     seedEpoch,
-    historicalThroughIndex: -1,
   }
 }
 

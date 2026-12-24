@@ -17,7 +17,6 @@ function snapshot(hasAfter = false): TranscriptSnapshot {
     heightEstimates: [],
     blocks,
     seedEpoch: 1,
-    historicalThroughIndex: -1,
   }
 }
 

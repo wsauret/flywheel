@@ -27,7 +27,6 @@ export interface BlockRendererProps {
   streamingToolText?: StreamingToolTextById
   showThinking?: boolean
   diffColors?: Accessor<DiffColorMode>
-  historical?: boolean
   /** Only a live window at the end of a running turn can gain calls. */
   tailCanGrow?: boolean
   /** Fetch omitted bodies through the transcript owner, using durable block identity.
@@ -69,13 +68,11 @@ export function BlockRenderer(props: BlockRendererProps) {
           {/* Two group row kinds, two components: agent groups are durable
             * subagent runs with lifecycle and collapse; tool runs are the
             * TUI-local display fold of consecutive standalone tool calls. */}
-          {/* A workflow outlives the turn that launched it, so its card in
-            * settled history keeps its controls: the held row admits them. */}
           <Match when={props.block.kind === "agentGroup" ? props.block : undefined}>
             {(block) => (
               <AgentGroupBlock
                 block={block()}
-                processControls={props.historical === true && block().containerKind !== "workflow" ? undefined : props.processControls}
+                processControls={props.processControls}
                 roleView={props.roleView}
                 childStatus={props.childStatus}
               />

@@ -75,11 +75,6 @@ export interface TranscriptSnapshot {
    *  Measured row coordinates key on this. The surface retains reading intent
    *  and resolves its identity anchor in the new coordinate space. */
   readonly generation: number
-  /** Highest absolute block index hydrated from derived history (-1 = none).
-   *  Rows at or below it render historical (collapsed-by-default bodies);
-   *  rows past it were appended live and render live. Live-sourced windows
-   *  are always -1. */
-  readonly historicalThroughIndex: number
 }
 
 export interface TranscriptFreshness {

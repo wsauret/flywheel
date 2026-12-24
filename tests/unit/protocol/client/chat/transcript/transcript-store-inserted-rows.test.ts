@@ -63,15 +63,14 @@ describe("rows that a background script writes far above the live end", () => {
     } finally { store.dispose() }
   })
 
-  test("a following window that starts after the script takes the rows without a read, and its history edge stays at its row", async () => {
+  test("a following window that starts after the script takes the rows without a read", async () => {
     const rows = blocks(0, 360)
     const { fake, store, publish, written, agrees } = await transcript(rows, { start: 240, end: 360 })
     try {
       publish([{ kind: "upsert", index: rows.push(textBlock("live")) - 1, blockId: "text:live", block: textBlock("live") }])
       publish([written(20, textBlock("low")), written(300, textBlock("inside"))])
       agrees()
-      const { historicalThroughIndex, startBlockIndex, totalBlocks } = store.view
-      assert.deepEqual([rows[historicalThroughIndex], startBlockIndex, totalBlocks], [textBlock("b359"), 241, 363])
+      assert.deepEqual([store.view.startBlockIndex, store.view.totalBlocks], [241, 363])
       await settle()
       assert.equal(fake.windowCalls, 1)
     } finally { store.dispose() }

@@ -6,7 +6,7 @@ import { resolveToolRowPresentation } from "../../../../../../src/infra/substrat
 import { renderToolRun } from "./_tool-entry-render.js"
 import { processStatus } from "../../../../../helpers/runtime-views.js"
 
-it.each(["standalone", "grouped"] as const)("keeps %s background Stop live through a transcript history reload", async (kind) => {
+it.each(["standalone", "grouped"] as const)("keeps %s background Stop live until its process ends", async (kind) => {
   const [{ testRender }, { createComponent }, { createSignal }, { BlockRenderer }, { ThemeProvider }, { TickPoolProvider }] = await Promise.all([
     import("@opentui/solid"),
     import("solid-js/web"),
@@ -28,7 +28,6 @@ it.each(["standalone", "grouped"] as const)("keeps %s background Stop live throu
     timestamp: Date.now(),
   }
   const block = terminalTranscript([tool], false).timelineBlocks[0]!
-  const [historical, setHistorical] = createSignal(false)
   const [active, setActive] = createSignal<ReadonlySet<string>>(new Set([id]))
   const stop = mock((_toolUseId: string) => {})
   const result = await testRender(
@@ -39,7 +38,6 @@ it.each(["standalone", "grouped"] as const)("keeps %s background Stop live throu
           get children() {
             return createComponent(BlockRenderer, {
               block,
-              get historical() { return historical() },
               processControls: {
                 status: () => processStatus({ managed: active() }),
                 onDetach: () => {},
@@ -56,16 +54,11 @@ it.each(["standalone", "grouped"] as const)("keeps %s background Stop live throu
     await result.renderOnce()
     expect(result.captureCharFrame()).toContain("stop")
     expect(result.captureCharFrame()).toMatch(new RegExp(`^${spinnerPattern.source}`, "m"))
-    const before = result.captureSpans().lines.flatMap((line) => line.spans).find((span) => span.text.includes("stop"))!
-    setHistorical(true)
-    await result.renderOnce()
     const lines = result.captureCharFrame().split("\n")
     const row = lines.findIndex((line) => line.includes("stop"))
     expect(row).toBeGreaterThanOrEqual(0)
-    const after = result.captureSpans().lines.flatMap((line) => line.spans).find((span) => span.text.includes("stop"))!
-    expect(after.bg.equals(before.bg)).toBe(true)
-    expect(after.fg.equals(before.fg)).toBe(true)
-    expect(after.bg.equals(after.fg)).toBe(false)
+    const button = result.captureSpans().lines.flatMap((line) => line.spans).find((span) => span.text.includes("stop"))!
+    expect(button.bg.equals(button.fg)).toBe(false)
     const column = lines[row]!.indexOf("stop")
     await result.mockMouse.click(column + 1, row)
     expect(stop).toHaveBeenCalledTimes(1)

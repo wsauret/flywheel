@@ -72,7 +72,6 @@ export const EMPTY_TRANSCRIPT_VIEW: TranscriptView = {
   streamingOutputChars: 0,
   hasBefore: false,
   consistencyToken: null,
-  historicalThroughIndex: -1,
 }
 
 /** An authoritative window with its causal position and optional tail proof. */
@@ -104,7 +103,6 @@ export function windowFromRead(tail: ReadWindow, previous: TranscriptView, index
     streamingOutputChars: tail.range.streamingOutputChars,
     hasBefore: tail.range.window.hasBefore,
     consistencyToken: tail.range.consistencyToken,
-    historicalThroughIndex: historicalThrough(tail.range, -1),
   }
 }
 
@@ -127,7 +125,6 @@ export function detachedWindowFromRead(read: ReadWindow, previous: TranscriptVie
     streamingOutputChars: range.streamingOutputChars,
     hasBefore: range.window.hasBefore,
     consistencyToken: range.consistencyToken,
-    historicalThroughIndex: historicalThrough(range, -1),
   }
 }
 
@@ -291,20 +288,6 @@ export interface TranscriptPage {
   readonly streamingToolText?: TranscriptView["streamingToolText"]
 }
 
-/** History ends at the furthest derived read; a live window has no settled rows. */
-export function historicalThrough(range: TranscriptPage, previous: number): number {
-  return range.consistencyToken === null ? -1 : Math.max(previous, range.window.endBlockIndex ?? -1)
-}
-
-/** History still ends at the same row after a delta moved that row. */
-export function historicalThroughAfterDelta(view: TranscriptView, before: number, index: ReadonlyMap<string, number>): number {
-  const through = view.historicalThroughIndex
-  if (through < 0) return through
-  const start = view.startBlockIndex ?? 0
-  const edge = view.blocks[through - start]
-  return before + (edge === undefined ? through : start + (index.get(blockIdentity(edge)) ?? through - start))
-}
-
 /** The fetched-body key, including questions whose owner is a tool call. */
 export function bodyId(block: FrontendOutputBlock): string {
   return block.kind === "question" ? block.toolUseId : "id" in block ? block.id : ""
@@ -443,14 +426,14 @@ export function retainPayloads<T>(payloads: { readonly [id: string]: T }, keep: 
 /** The window after one spliced page joins `view` at the edge it was read
  *  toward. A newer page that reaches the live end attaches the window to it. */
 export function withPage(direction: "older" | "newer", view: TranscriptView, splice: { readonly blocks: readonly FrontendOutputBlock[]; readonly pageStart: number; readonly pageEnd: number }, page: TranscriptPage, heldPosition: RuntimePosition | null): TranscriptView {
-  const paged = { consistencyToken: page.consistencyToken, historicalThroughIndex: historicalThrough(page, view.historicalThroughIndex) }
-  if (direction === "older") return { ...view, ...paged, blocks: [...splice.blocks, ...view.blocks], startBlockIndex: splice.pageStart, hasBefore: page.window.hasBefore }
+  const { consistencyToken } = page
+  if (direction === "older") return { ...view, consistencyToken, blocks: [...splice.blocks, ...view.blocks], startBlockIndex: splice.pageStart, hasBefore: page.window.hasBefore }
   const reachesTail = !page.window.hasAfter
   // Other domains advance the workspace watermark too. A newer tail covers
   // the held position but cannot advance coverage of the earlier pages.
   const appliedOutputPosition = reachesTail && heldPosition !== null && page.tailPosition != null && page.tailPosition >= heldPosition ? heldPosition : null
   const streamingToolText = appliedOutputPosition === null ? view.streamingToolText : page.streamingToolText ?? view.streamingToolText
-  return { ...view, ...paged, blocks: [...view.blocks, ...splice.blocks], totalBlocks: Math.max(view.totalBlocks, splice.pageEnd + 1), atTail: reachesTail, hasNewer: !reachesTail, appliedOutputPosition, streamingToolText }
+  return { ...view, consistencyToken, blocks: [...view.blocks, ...splice.blocks], totalBlocks: Math.max(view.totalBlocks, splice.pageEnd + 1), atTail: reachesTail, hasNewer: !reachesTail, appliedOutputPosition, streamingToolText }
 }
 
 /** A fresh tail read as the upserts it amounts to over a resident window

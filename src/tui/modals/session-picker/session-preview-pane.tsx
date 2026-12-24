@@ -133,7 +133,7 @@ function PreviewTranscript(props: SessionPreviewPaneProps & { bodyHeight: number
           verticalScrollbarOptions={{ paddingLeft: 1, trackOptions: { foregroundColor: theme.border, backgroundColor: theme.backgroundElement } }}
         >
           <TranscriptRows blocks={props.preview.blocks} streamingToolText={props.preview.streamingToolText}
-            showThinking={props.showThinking} diffColors={props.diffColors} settled={true} historical={true}
+            showThinking={props.showThinking} diffColors={props.diffColors} settled={true}
             frameRow={(block, children) => {
               const key = nextKey++
               return <box flexDirection="column" ref={el => {

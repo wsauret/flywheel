@@ -70,13 +70,12 @@ describe("createOutputTranscriptCache (one shared store per resident session)", 
       expect(snap.window).toMatchObject({ startBlockIndex: 99, endBlockIndex: 99, hasBefore: true, hasAfter: false })
       expect(snap.totalBlocks).toBe(100)
       expect(snap.source).toEqual({ kind: "historical", consistencyToken: gen() })
-      expect(snap.historicalThroughIndex).toBe(99)
       expect(cache.historyMetadata("s1")).toEqual({ consistencyToken: gen(), totalBlocks: 100, window: snap.window })
       expect(fake.outputWindowCalls()).toBe(1)
       expect(fake.outputWindowRequests()[0]?.request.range).toMatchObject({ anchor: { kind: "tail" }, maxBlocks: 64 })
       expect(cache.view("s1")?.blocks).toBe(snap.blocks)
       expect(cache.view("s1")?.streamingToolText).toEqual({})
-      expect(Object.keys(snap).sort()).toEqual(["blocks", "generation", "heightEstimates", "historicalThroughIndex", "seedEpoch", "source", "status", "totalBlocks", "window"])
+      expect(Object.keys(snap).sort()).toEqual(["blocks", "generation", "heightEstimates", "seedEpoch", "source", "status", "totalBlocks", "window"])
 
       cache.setDisclosure("s1", "text:b99", true)
       const before = fake.rangeCalls().length

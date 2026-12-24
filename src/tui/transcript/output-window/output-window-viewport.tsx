@@ -296,7 +296,6 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
               const snap = props.snapshot()
               return !snap || row().absoluteIndex < snap.totalBlocks - 1
             }}
-            historical={() => row().absoluteIndex <= (props.snapshot()?.historicalThroughIndex ?? -1)}
             heightIndex={() => props.heightIndexRecord().index}
             transcript={props.transcript}
             showThinking={props.showThinking}
@@ -388,7 +387,6 @@ interface RowMountProps {
   showThinking?: boolean
   streamingToolText?: StreamingToolTextById
   diffColors?: Accessor<DiffColorMode>
-  historical: Accessor<boolean>
   registerRow: MountedRowRegistry["register"]
   /** Runs the report after the next laid-out frame; cancelled with the caller's owner. */
   reportAfterLayout: (report: () => void) => void
@@ -489,7 +487,6 @@ function RowMount(props: RowMountProps) {
           diffColors={props.diffColors}
           settled={props.settled()}
           streamingToolText={props.streamingToolText}
-          historical={props.historical()}
           onHydrateBody={(blockId) => props.transcript.hydrateBlockBody(blockId)}
           processControls={props.processControls}
           roleView={props.roleView}

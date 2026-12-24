@@ -1,12 +1,15 @@
 /** @jsxImportSource @opentui/solid */
-import { describe, expect, it, spyOn } from "bun:test"
+import { describe, expect, it, mock, spyOn } from "bun:test"
 import { testRender } from "@opentui/solid"
-import { createSignal } from "solid-js"
+import { createRoot, createSignal } from "solid-js"
 import { marked } from "marked"
 import { createComponent } from "solid-js/web"
-import type { AnyBlock, TextBlock, ToolEntry, ToolStreamingText } from "../../../../../src/infra/substrate/events/output-blocks.js"
+import type { AgentGroupBlock, AnyBlock, TextBlock, ToolEntry, ToolStreamingText } from "../../../../../src/infra/substrate/events/output-blocks.js"
 import type { FrontendOutputBlock } from "../../../../../src/protocol/runtime/app-service-types.js"
 import type { OutputTranscriptView, TranscriptSnapshot } from "../../../../../src/tui/transcript/transcript-store/output-transcript-cache-types.js"
+import type { RowProcessControls } from "../../../../../src/tui/transcript/output-blocks/stop-affordance.js"
+import { createOutputTranscriptCache } from "../../../../../src/tui/transcript/transcript-store/create-output-transcript-cache.js"
+import { fakeRuntimeClient } from "../../hooks/_output-transcript-cache-fixtures.js"
 import { renderWindow, transcriptOf } from "./_output-window-transcript.js"
 import { heightEstimatesFromBlocks } from "../../../../../src/tui/transcript/transcript-store/output-height-estimates.js"
 import flywheelTheme from "../../../../../src/protocol/settings/themes/flywheel.json" with { type: "json" }
@@ -29,6 +32,7 @@ async function mountOutputWindow(
   hydrateBlockBody?: OutputTranscriptView["hydrateBlockBody"],
   transcriptOverride?: OutputTranscriptView,
   running = false,
+  processControls?: RowProcessControls,
 ) {
   const [{ OutputWindow }, { ThemeProvider }, { TickPoolProvider }] = await Promise.all([
     import("../../../../../src/tui/transcript/output-window/output-window.js"),
@@ -62,6 +66,7 @@ async function mountOutputWindow(
             return streamingToolText?.()
           },
           running,
+          processControls,
         }) } })
       },
     }),
@@ -515,6 +520,33 @@ describe("OutputWindow", () => {
     expect(timelineTailIndex).toBeGreaterThanOrEqual(0)
     expect(queuedMarkerIndex).toBeGreaterThan(timelineTailIndex)
     expect(rows.some((line) => /[▀▄█]/.test(line.slice(-4)))).toBe(true)
+  })
+
+  it("offers Cancel on a running subagent card in a transcript that was read, and none on a completed card", async () => {
+    const card = (id: string, label: string, status: "active" | "completed"): AgentGroupBlock => ({
+      kind: "agentGroup", containerKind: "subagent", id, toolUseId: `${id}-call`, totalToolCount: 0, label, description: "Trace recovery",
+      status, model: "gpt-6-astra high", activeStartedAt: Date.now(), linkUri: `flywheel://session/${id}`, children: [], timestamp: 1,
+    })
+    const fake = fakeRuntimeClient({ s1: [card("finished", "Reviewer", "completed"), card("running", "Explorer", "active")] })
+    const { cache, dispose } = createRoot((disposeRoot) => ({ cache: createOutputTranscriptCache({ appService: fake.client }), dispose: disposeRoot }))
+    await cache.open("s1")
+    const stopChild = mock((_toolUseId: string, _name: string) => {})
+    const result = await mountOutputWindow([], 20, undefined, "chat", undefined, cache.bindSession(() => "s1"), true, {
+      status: () => undefined, onDetach: () => {}, onStop: () => {}, onStopChild: stopChild,
+    })
+    try {
+      await result.flush()
+      const lines = result.captureCharFrame().split("\n")
+      expect(lines.filter((line) => /Reviewer|Explorer/.test(line))).toHaveLength(2)
+      expect(lines.find((line) => line.includes("Reviewer"))).not.toContain("cancel")
+      const row = lines.findIndex((line) => line.includes("Explorer"))
+      expect(lines[row]).toContain("cancel")
+      await result.mockMouse.click(lines[row]!.indexOf("cancel") + 1, row)
+      expect(stopChild.mock.calls).toEqual([["running-call", "Explorer"]])
+    } finally {
+      result.renderer.destroy()
+      dispose()
+    }
   })
 
   it("lexes only the growing end of a streamed reply in a window read with a consistency token", async () => {

@@ -88,7 +88,7 @@ let generationCounter = 0
 // constant would alias every loading session and a slot write into one
 // session's block list would land in all of them.
 function blankEntry(): TranscriptSnapshot {
-  return { status: { kind: "loading" }, source: { kind: "loading" }, generation: 0, totalBlocks: 0, window: { startBlockIndex: null, endBlockIndex: null, hasBefore: false, hasAfter: false, estimatedRows: 0, contentBytes: 0 }, heightEstimates: [], blocks: [], seedEpoch: 0, historicalThroughIndex: -1 }
+  return { status: { kind: "loading" }, source: { kind: "loading" }, generation: 0, totalBlocks: 0, window: { startBlockIndex: null, endBlockIndex: null, hasBefore: false, hasAfter: false, estimatedRows: 0, contentBytes: 0 }, heightEstimates: [], blocks: [], seedEpoch: 0 }
 }
 /** The shared read for a loading entry: stable loading source, no blocks. Read only. */
 const loadingSnapshot: TranscriptSnapshot = blankEntry()
@@ -174,7 +174,6 @@ export function createOutputTranscriptCache(deps: {
       heightEstimates,
       blocks,
       seedEpoch: ++seedEpoch,
-      historicalThroughIndex: view.historicalThroughIndex,
     }
   }
 
