@@ -19,7 +19,7 @@ from paired_evals import EvalsError, Observation, Throttled, Treatment, TrialFai
 from paired_evals.planning import share_resolution
 
 BUN = ["bun", "--conditions=browser", "run"]
-PROVIDERS = ("chatgpt", "claude_agent_sdk", "openai_api", "anthropic_api", "opencode_go")
+PROVIDERS = ("chatgpt", "claude_agent_sdk", "openai_api", "anthropic_api", "opencode_go", "omp_pass")
 PROMPT_SETTINGS = ("prompt_delta", "prompt_mode")
 PROMPT_RECEIPT_VERSION = 2
 _SHA256 = re.compile(r"[0-9a-f]{64}")
@@ -246,7 +246,7 @@ def snapshot(data: bytes, provider: str) -> bytes:
                     return data
                 case "chatgpt", [{"credential": {"type": "oauth", "access": str() as token}}] if token:
                     return data
-                case "opencode_go", [{"credential": {"type": "api_key", "key": str() as key}}] if key:
+                case (("opencode_go" | "omp_pass"), [{"credential": {"type": "api_key", "key": str() as key}}]) if key:
                     return data
                 case (("openai_api" | "anthropic_api"), {"type": "api_key", "key": str() as key}) if key:
                     return data

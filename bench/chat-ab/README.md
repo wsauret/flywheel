@@ -374,7 +374,7 @@ For a source comparison, use the same provider for both revisions. Local runs ca
 | Provider | Credential |
 |---|---|
 | `chatgpt` | The selected profile must have exactly one ChatGPT account. The host keeps its refresh token. |
-| `opencode_go` | The selected profile must have exactly one subscription account for this provider. |
+| `opencode_go`, `omp_pass` | The selected profile must have exactly one subscription account for this provider. |
 | `claude_agent_sdk` | A Claude subscription token from `claude setup-token`. Set `CLAUDE_CODE_OAUTH_TOKEN` or select a macOS keychain item with `GUIDANCE_CLAUDE_KEYCHAIN_ITEM`, not both. The supported items are `flywheel-claude-oauth-token` (default) and `flywheel-claude-oauth-token-2`. |
 | `openai_api` | The selected profile's OpenAI API key. Requests incur API charges. |
 | `anthropic_api` | The selected profile's Anthropic API key. Requests incur API charges. |

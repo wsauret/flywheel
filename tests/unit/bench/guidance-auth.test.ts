@@ -41,7 +41,7 @@ test("exports just the selected access credential under benchmark, without host 
   const openai = apiKey("openai");
   const anthropic = apiKey("anthropic");
   const chatgpt = account("one", 7200);
-  const source = await host({ openai_api: openai, anthropic_api: anthropic, chatgpt: [chatgpt], opencode_go: [goAccount] });
+  const source = await host({ openai_api: openai, anthropic_api: anthropic, chatgpt: [chatgpt], opencode_go: [goAccount], omp_pass: [goAccount] });
   for (const [provider, credential] of [["openai_api", openai], ["anthropic_api", anthropic]] as const) {
     const snapshot = await guidanceAuth(args(provider), source);
     expect(Redacted.value(validateGuidanceSnapshot(Redacted.value(snapshot), provider))).toBe(`resolved-${credential.key}`);
@@ -55,12 +55,14 @@ test("exports just the selected access credential under benchmark, without host 
     profile: "benchmark", modelAccess: [],
     credentials: { chatgpt: [{ ...chatgpt, credential: { type: "oauth", access: "one-access", expires: chatgpt.credential.expires } }] },
   });
-  const goSnapshot = Redacted.value(await guidanceAuth(args("opencode_go"), source));
-  expect(Redacted.value(validateGuidanceSnapshot(goSnapshot, "opencode_go"))).toBe("resolved-synthetic-go-key");
-  expect(JSON.parse(goSnapshot)).toEqual({
-    profile: "benchmark", modelAccess: [],
-    credentials: { opencode_go: [{ ...goAccount, credential: { type: "api_key", key: "resolved-synthetic-go-key" } }] },
-  });
+  for (const provider of ["opencode_go", "omp_pass"]) {
+    const keySnapshot = Redacted.value(await guidanceAuth(args(provider), source));
+    expect(Redacted.value(validateGuidanceSnapshot(keySnapshot, provider))).toBe("resolved-synthetic-go-key");
+    expect(JSON.parse(keySnapshot)).toEqual({
+      profile: "benchmark", modelAccess: [],
+      credentials: { [provider]: [{ ...goAccount, credential: { type: "api_key", key: "resolved-synthetic-go-key" } }] },
+    });
+  }
 });
 
 test("chooses one Claude setup token without exporting the profile's paid route", async () => {

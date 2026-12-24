@@ -25,7 +25,7 @@ interface AuthHost {
   readonly readKeychain?: (item: string) => Promise<string | undefined>;
 }
 
-const PROVIDERS = new Set(["chatgpt", "claude_agent_sdk", "openai_api", "anthropic_api", "opencode_go"]);
+const PROVIDERS = new Set(["chatgpt", "claude_agent_sdk", "openai_api", "anthropic_api", "opencode_go", "omp_pass"]);
 const USAGE = "Usage: guidance-auth.ts PROFILE PROVIDER MIN_VALID_SECONDS\n       guidance-auth.ts --resolve-profile NAME";
 const PROFILE_REFUSAL = "Guidance auth profile resolution failed. Select an existing profile by ID or unique display name.";
 const SNAPSHOT_REFUSAL = "Expected one access-only benchmark auth snapshot for the selected provider.";
@@ -80,7 +80,7 @@ function requireSelectedAccount(snapshot: HeadlessAuthSnapshot, provider: string
     if (account?.type !== "oauth") throw new AuthRefusal(CHATGPT_ACCOUNT_REFUSAL, CHATGPT_ACCOUNT_EXIT);
     return Redacted.make(account.access);
   }
-  const access = provider === "opencode_go" ? account : credential;
+  const access = account ?? credential;
   if (isCredentialCollection(access) || access?.type !== "api_key") throw new AuthRefusal(SNAPSHOT_REFUSAL);
   return Redacted.make(access.key);
 }
