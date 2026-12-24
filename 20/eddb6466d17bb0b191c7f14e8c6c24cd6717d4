@@ -1,0 +1,14 @@
+website/public/recordings/model-narrow.json
+  h_4b47e9e4a8b456 1
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "20eddb6466d17bb0b191c7f14e8c6c24cd6717d4",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
