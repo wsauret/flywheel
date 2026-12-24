@@ -422,6 +422,8 @@ function guest(options: Partial<ScriptRuntimeOptions> = {}) {
     calls: {
       start: ({ key, name, line }) => { calls.set(key, { name, line, answer: Promise.withResolvers() }); },
       wait: (key) => Effect.promise(async () => ({ value: await calls.get(key)?.answer.promise })),
+      pull: () => Effect.die("no call of this guest streams its reply"),
+      cancel: () => {},
     },
     maxLogBytes: 10, maxTextBytes: 10,
     ...options,

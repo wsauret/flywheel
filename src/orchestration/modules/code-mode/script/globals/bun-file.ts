@@ -22,7 +22,8 @@ const Saved = Schema.Union([Schema.Struct({ file: FileHandle }), Schema.Struct({
 const decodeSaved = Schema.decodeUnknownSync(Saved)
 const encodeSaved = Schema.decodeUnknownSync(Schema.Union([Stat, FileHandle]))
 
-type OptionType = "string" | "boolean"
+/** An option of the type `any` is for the caller to check. */
+type OptionType = "string" | "boolean" | "any"
 
 /** Reads the options of a call, where none, undefined and null are the same, as in Bun. Throws for an option that this
  *  API does not have or that has another type, because ignoring it would give a wrong result. */
@@ -34,7 +35,7 @@ export function readOptions(api: string, options: unknown, supported: { readonly
   for (const [name, value] of Object.entries(options)) {
     const type = Object.hasOwn(supported, name) ? supported[name] : undefined
     if (type === undefined) throw new TypeError(`${api} does not support the "${name}" option in Code Mode. ${names.length === 0 ? "It takes no options" : `Supported options: ${names.join(", ")}`}.`)
-    if (value !== undefined && typeof value !== type) throw new TypeError(`${api} expects its "${name}" option to be a ${type}.`)
+    if (type !== "any" && value !== undefined && typeof value !== type) throw new TypeError(`${api} expects its "${name}" option to be a ${type}.`)
   }
   return options
 }
@@ -45,7 +46,7 @@ const pathOf = (value: unknown): string | undefined =>
 
 /** The BunFile that the program passed. It arrives as its data, with a marker in place of each function. */
 // oxlint-disable-next-line anti-slop/no-unknown-parameters -- boundary: the argument that model-written Code Mode code passes
-const handleOf = (value: unknown): Handle | undefined =>
+export const handleOf = (value: unknown): Handle | undefined =>
   isRecord(value) && value["bytes"] === Host.functionMarker && Schema.is(FileHandle)(value) ? value : undefined
 
 const WRITE = "Bun.write"
@@ -58,6 +59,9 @@ function bytesOf({ data }: CallAnswer): Uint8Array<ArrayBuffer> {
   if (data === undefined) throw new Error("The file read came without its bytes.")
   return data.bytes
 }
+
+/** The bytes of the file, which it reads now. */
+export const fileBytes = (run: RunContext, key: string, file: Handle) => Effect.map(ask(run, key, readCall(file, "bytes")), bytesOf)
 
 /** UTF-8 without a leading byte order mark, as in Bun. */
 const textOf = (answer: CallAnswer): string => new TextDecoder().decode(bytesOf(answer))
@@ -130,7 +134,7 @@ const startWrite = Effect.fnUntraced(function* (run: RunContext, key: string, { 
   // Like Bun, a number or a boolean is written as its text.
   if (typeof data === "string" || typeof data === "number" || typeof data === "boolean") return send(new TextEncoder().encode(String(data)), { text: true })
   const source = handleOf(data)
-  const bytes = source ? bytesOf(yield* ask(run, `${key}:source`, readCall(source, "bytes"))) : binaryOf(data)
+  const bytes = source ? yield* fileBytes(run, `${key}:source`, source) : binaryOf(data)
   if (bytes === undefined) throw new TypeError("Bun.write expects a string, a Uint8Array, an ArrayBuffer or a BunFile as the data to write.")
   return send(bytes, {})
 }, Effect.catchDefect((error) => Effect.fail(error)))

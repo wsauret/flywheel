@@ -741,7 +741,8 @@ export interface ToolRegistration<Capability extends string = string> {
   readonly scriptSibling?: string
   /** Offers this registration only to scripts, as a function that a script calls by this name, such as `agent`. No
    *  agent gets it as a direct tool. It is admitted and granted as its declaration's tool, and its tool carries the
-   *  name that the records of a call use, so a function that is a form of a direct tool shows as that tool. Its
+   *  name that the records of a call use, so a function that is a form of a direct tool shows as that tool, and one
+   *  whose calls read differently, such as `fetch` of the shell tool, takes a name with a display of its own. Its
    *  description joins the script tool's own (ARCH-TOOLS-083). */
   readonly scriptFunction?: string
   /** Set for a script function whose result must reach its reader. The record of a successful call then waits until the

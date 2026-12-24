@@ -120,7 +120,7 @@ function immutableGateInput(prepared: PreparedToolCall, context: ToolContext): T
   const shell = prepared.tool && shellCommandOf(prepared.tool.name, immutableInput, context.executionCwd);
   return immutable({
     call: immutable({ ...call, input: immutableInput }),
-    tool: context.toolNames?.logical(call.name) ?? call.name,
+    tool: (call.registrationId && createToolRegistry().get(call.registrationId)?.tool) ?? context.toolNames?.logical(call.name) ?? call.name,
     input: immutableInput,
     ...(shell ? { shell } : {}),
     ...(context.sessionId ? { sessionId: context.sessionId } : {}),

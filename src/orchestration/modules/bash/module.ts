@@ -8,7 +8,10 @@ import { foregroundHoldMs } from "../../agent-runtime/tools/kernel-tool-deps.js"
 import { canonicalModuleIds, moduleDisabledReason } from "../../../protocol/runtime/module-ids.js"
 import { bashProtocol } from "../../../protocol/modules/bash.js"
 import { moduleProtocol } from "../../app-service/module-protocol-host.js"
+import { fetchDefinition } from "./fetch.js"
 import { bashHost, createBashHost, createBashProtocol } from "./protocol.js"
+
+const NO_SHELL = "no session shell runtime available"
 
 /** The line ranker that this agent's own selection holds now, so a module that a person turns off ranks nothing from
  *  the next request, also in a chat tree that keeps the module selection of its start. */
@@ -51,7 +54,7 @@ const bash = {
         // The modules whose advertised part of this tool, its background input, this agent may not use.
         const turnedOff = advertisesBackground && !backgroundCommands ? { turnedOff: backgroundOff } : {}
         const { shell, foregroundBashHold } = kernel
-        if (!shell || !foregroundBashHold) return { ...turnedOff, unusable: { tool: advertisedBashTool(advertisement), reason: "no session shell runtime available" } }
+        if (!shell || !foregroundBashHold) return { ...turnedOff, unusable: { tool: advertisedBashTool(advertisement), reason: NO_SHELL } }
         const rankLines = lineRanker(kernel)
         return {
           ...turnedOff,
@@ -68,6 +71,13 @@ const bash = {
           }),
         }
       },
+    },
+    // An agent with a shell can already reach every address with curl, so a request needs no grant of its own and has no
+    // address rule (ARCH-TOOLS-039). Only a GET or a HEAD is safe to send again after a restart.
+    "fetch.script": {
+      capabilities: [],
+      scriptFunction: "fetch",
+      create: ({ kernel }) => kernel.shell && kernel.foregroundBashHold ? { tool: fetchDefinition } : { unusable: { tool: fetchDefinition, reason: NO_SHELL } },
     },
   },
 } as const satisfies ToolDeclaration

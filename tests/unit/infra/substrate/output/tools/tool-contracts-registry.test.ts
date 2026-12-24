@@ -23,6 +23,7 @@ describe("workflow call headers", () => {
     ["recall", { query: "the card" }, "Recall", '"the card"'],
     ["web", { search_query: [{ q: "dbt unit tests" }] }, "Web", 'Search "dbt unit tests"'],
     ["web", { open: [{ ref_id: "https://docs.example.com/guide?x=1" }] }, "Web", "Open docs.example.com/guide"],
+    ["fetch", { url: "http://127.0.0.1:8080/health?x=1", method: "POST", headers: ["authorization"], body_bytes: 11 }, "Fetch", "POST http://127.0.0.1:8080/health?x=1"],
     ["mcp__example__lookup", { id: "P-10" }, "MCP example", "P-10"],
     ["linear.get_issue", { id: "PD-463" }, "linear.get_issue", "PD-463"],
     ["workflow", { summary: "Review the changes" }, "Review the changes", ""],

@@ -368,7 +368,7 @@ describe("code tool", () => {
 
   it("refuses a script-only function that the agent's plan does not hold", async () => {
     const { tool, context, facts } = fixture([]);
-    expect((await tool.execute({ source: 'return await agent("look").catch((error) => error.message)' }, context)).content).toBe("agent() is not available to this agent.");
+    expect((await tool.execute({ source: 'return await agent("look").catch((error) => error.message)' }, context)).content).toBe("agent() is not available to this agent, because the subagent tool is not.");
     expect(facts).toEqual(["validation:outer#1"]);
   });
 

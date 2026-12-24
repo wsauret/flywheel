@@ -310,7 +310,7 @@ export async function planToolExposure(input: ToolExposureInput): Promise<ToolEx
       if (!tool) continue;
       const refusal = admission.turnedOff ? moduleDisabledReason(admission.turnedOff) : missing?.reason;
       for (const id of admission.turnedOff ?? []) turnedOff.add(id);
-      const settled = refusal !== undefined ? unusableTool(tool, refusal) : grants(input.granted, registration) ? built.tool : ungrantedTool(tool);
+      const settled = refusal !== undefined ? unusableTool(tool, refusal, registration.tool) : grants(input.granted, registration) ? built.tool : ungrantedTool(tool, registration.tool);
       if (settled) functions.set(name, { tool: settled, registrationId, ...(registration.recordsWhenTaken ? { recordsWhenTaken: true } : {}), ...(registration.callSummary ? { callSummary: registration.callSummary } : {}) });
     }
     return functions;
@@ -414,10 +414,11 @@ function advertisedOf(built: ToolFactoryResult, reason: string): { readonly tool
   return tool && { tool, reason };
 }
 
-function ungrantedTool(tool: AdvertisedTool): RuntimeTool {
-  return refusedTool(tool, `The ${tool.name} tool is not granted to this agent. Do not call ${tool.name} again; use the tools your task names.`);
+/** `name` is the tool that the grant names, which a function that only scripts call can record under another name. */
+function ungrantedTool(tool: AdvertisedTool, name = tool.name): RuntimeTool {
+  return refusedTool(tool, `The ${name} tool is not granted to this agent. Do not call ${name} again; use the tools your task names.`);
 }
 
-function unusableTool(tool: AdvertisedTool, reason: string): RuntimeTool {
-  return refusedTool(tool, `The ${tool.name} tool is unavailable to this agent now: ${reason}. Do not call ${tool.name} again.`);
+function unusableTool(tool: AdvertisedTool, reason: string, name = tool.name): RuntimeTool {
+  return refusedTool(tool, `The ${name} tool is unavailable to this agent now: ${reason}. Do not call ${name} again.`);
 }

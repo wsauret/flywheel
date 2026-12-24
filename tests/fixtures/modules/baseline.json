@@ -62,6 +62,45 @@
         }
       },
       {
+        "name": "fetch.script",
+        "tool": "bash",
+        "policy": {
+          "action": "shell_exec",
+          "personaBaseline": true
+        },
+        "category": "core",
+        "capabilities": [],
+        "cloneInheritance": "inherit",
+        "learningReviewExecutable": false,
+        "semanticBundle": null,
+        "creation": {
+          "kind": "unusable",
+          "reason": "no session shell runtime available",
+          "tool": {
+            "name": "fetch",
+            "action": "shell_exec",
+            "description": "`fetch(url, { method, headers, body, redirect, signal })` in a script makes an HTTP request: `await` the response, then its `text()`, `json()` or `bytes()`, or read `response.body` in chunks. Without a `signal` it ends after 30 seconds. Use a shell command for a large download.",
+            "promptGuidelines": [],
+            "promptExamples": null,
+            "codeMode": null,
+            "directOnly": null,
+            "scriptResult": null,
+            "codeModeOutput": null,
+            "gateAdmission": null,
+            "execution": {
+              "mode": "foreground",
+              "traceKind": "tool"
+            },
+            "deferUntilAssistantCommitted": false,
+            "isConcurrencySafe": true,
+            "hasReservedPaths": false,
+            "uncappedOutput": false,
+            "validatesOwnInput": false,
+            "unboundedDuration": true
+          }
+        }
+      },
+      {
         "name": "edit",
         "tool": "edit",
         "policy": {

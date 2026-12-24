@@ -18,7 +18,7 @@ Not: A union root such as oneOf, anyOf, or allOf.
 
 ## ARCH-TOOLS-004: Concurrency safety is declared, never defaulted
 
-Every runtime tool declares whether its calls may overlap, with no default. Safe calls overlap within a bounded per-attempt budget. An unsafe call that names its mutation targets reserves their canonical physical paths and overlaps any call with a disjoint reservation. Any other unsafe call, including one with invalid input or no usable target, waits for active calls to drain and runs alone. Calls are served in arrival order, and a later call never overtakes a queued one.
+Every runtime tool declares whether its calls may overlap, with no default. Safe calls overlap within a bounded per-attempt budget. An unsafe call that names its mutation targets reserves their canonical physical paths and overlaps any call with a disjoint reservation. Any other unsafe call, including one with invalid input or no usable target, waits for active calls to drain and runs alone. Calls are served in arrival order, and a later call never overtakes a queued one. A script's streamed response holds no permit, because the script can make other calls while it reads the body.
 Because: Either default silently grants a semantic property that no tool author chose.
 Not: A default concurrency classification.
 
@@ -42,7 +42,7 @@ Not: Treating the gate as an approval step or as containment.
 
 ## ARCH-TOOLS-009: Code Mode is an ordinary tool whose nested calls admit separately
 
-Code Mode's outer invocation holds no concurrency permit, and each nested call enters the ordinary safe, reserved-path, or exclusive admission independently. Nested calls resolve only against the callable map, grants, gates and execution directory of the request that launched the script, throughout its run. The interpreter grants the program no ambient filesystem, network, process, import, timer, or evaluation capability, and its Worker isolates the executor's event loop without being a sandbox. A file global is a nested call under another name. An import names only a global that the program already has. Script admission is bounded separately from shell admission.
+Code Mode's outer invocation holds no concurrency permit, and each nested call enters the ordinary safe, reserved-path, or exclusive admission independently. Nested calls resolve only against the callable map, grants, gates and execution directory of the request that launched the script, throughout its run. The interpreter grants no ambient filesystem, network, process, import, timer, or evaluation capability, and its Worker isolates the executor's event loop without being a sandbox. A file or network global is a nested call under another name. An import names only a global that the program already has. Script admission is bounded separately from shell admission.
 
 ## ARCH-TOOLS-064: Native script calls share the direct tool boundary
 
@@ -59,6 +59,10 @@ File bytes, request bodies and header values cross between a script and its nest
 ## ARCH-TOOLS-086: A script's model call is one nested call
 
 llm() is a script-only registration that Code Mode owns. Each attempt of a call runs one request through the one-shot runner under its own purpose and role. The session of the calling agent owns its accounting. Each request that a call sends, a provider retry included, charges the calling agent's request budget before it is sent. The script's text is data for the model, never instruction for Flywheel. The call is safe to repeat.
+
+## ARCH-TOOLS-087: A script's network request is one nested call
+
+A script's network request is one nested call. The call lasts from its admission until its response body ends. The host performs the request, answers the script when the headers arrive, and settles the call with its status and size. Ending the script ends the request. A script can make network requests exactly when its agent may run shell commands.
 
 ## ARCH-TOOLS-065: A script returns one result to the model
 

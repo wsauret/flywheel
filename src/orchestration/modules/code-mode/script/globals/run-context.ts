@@ -1,7 +1,7 @@
 import { Effect } from "effect"
 import { Host } from "psychoscript/effect"
 import type { Json } from "psychoscript/effect"
-import type { CallData } from "../../../../agent-runtime/tools/types.js"
+import type { WireCallData } from "../../invocation/invocation-protocol.js"
 import type { makeScriptStorage } from "../storage.js"
 import { toJson } from "../tool-argument.js"
 import type { ToolCatalog } from "../tool-catalog.js"
@@ -13,7 +13,7 @@ export interface CallRequest {
   readonly input: Json
   /** What crosses beside the recorded input (ARCH-TOOLS-085). Its buffer moves to the host, so it is never the memory of
    *  an argument, which a suspension saves. */
-  readonly data?: CallData
+  readonly data?: WireCallData
   /** Set when `name` is a function that only scripts call, not a tool. */
   readonly scriptFunction?: true
   /** Set for a call that the limit on nested calls leaves out, because its own owner bounds it (ARCH-TOOLS-082). */
@@ -31,7 +31,7 @@ export interface ScriptCall extends CallRequest {
 /** What a call gives the program: its value, and what crosses beside the recorded result. */
 export interface CallAnswer {
   readonly value: unknown
-  readonly data?: CallData
+  readonly data?: WireCallData
 }
 
 /** A failed call whose error has fields of its own, such as the `code` of a file error. The program can read them,
@@ -49,6 +49,10 @@ export interface ScriptCalls {
   readonly start: (call: ScriptCall) => void
   /** The answer of a started call. It fails with what the script sees. */
   readonly wait: (key: string, name: string) => Effect.Effect<CallAnswer, unknown>
+  /** Reads the next part of the reply that the call `key` streams, under a key of its own. No data means the end. */
+  readonly pull: (key: string, part: string, whole: boolean) => Effect.Effect<CallAnswer, unknown>
+  /** Ends a call whose reply, or whose rest of a streamed reply, the program does not need. */
+  readonly cancel: (key: string, aborted: boolean) => void
 }
 
 /** What the globals of one run share. */

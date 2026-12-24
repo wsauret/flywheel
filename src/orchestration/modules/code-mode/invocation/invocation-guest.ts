@@ -179,6 +179,11 @@ export function runGuest(port: GuestPort): () => void {
     port.postMessage({ type: "taken", key })
     return yield* replyEffect(name, reply)
   })
+  const pull = (key: string, part: string, whole: boolean) => Effect.suspend(() => {
+    port.postMessage({ type: "pull", key, part, whole })
+    return waitForCall(part, "")
+  })
+  const cancel = (key: string, aborted: boolean): void => port.postMessage({ type: "cancel", key, aborted })
   const onLog = (line: string, view: RetainedView): void => running().logs.append(line, view)
   const onText = (text: string, view: RetainedView): void => running().texts.append(text, view)
 
@@ -208,7 +213,7 @@ export function runGuest(port: GuestPort): () => void {
         current.suspend = undefined
       })
     }
-    const runtime = makeScriptRuntime({ descriptors: start.descriptors, namespaces: start.namespaces, calls: { start: startCall, wait: waitForCall }, onWait, maxLogBytes, maxTextBytes, onLog, onText })
+    const runtime = makeScriptRuntime({ descriptors: start.descriptors, namespaces: start.namespaces, calls: { start: startCall, wait: waitForCall, pull, cancel }, onWait, maxLogBytes, maxTextBytes, onLog, onText })
     if (start.revision !== undefined) held = { revision: start.revision, runtime }
     return runtime
   }

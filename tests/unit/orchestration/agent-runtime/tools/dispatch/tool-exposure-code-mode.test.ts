@@ -134,14 +134,14 @@ describe("planToolExposure with Code mode", () => {
   });
 
   it("admits a script-only function without a direct tool by its own registration, and names the module that turned it off", async () => {
-    const fetched = { ...nestedTool("fetch", async () => ({ content: "page", outcome: "ok" })), action: "web_search" as const };
+    const probed = { ...nestedTool("probe", async () => ({ content: "page", outcome: "ok" })), action: "web_search" as const };
     const declaration = {
       category: "core", action: "web_search", cloneInheritance: "inherit", learningReviewExecutable: false, semanticBundle: null, personaBaseline: false, registryOrder: 900,
-      registrations: { "fetch.script": { capabilities: ["web"], scriptFunction: "fetch", create: () => ({ tool: fetched }) } },
+      registrations: { "probe.script": { capabilities: ["web"], scriptFunction: "probe", create: () => ({ tool: probed }) } },
     } as const satisfies ToolDeclaration;
     const composed = (disabled: readonly ModuleId[] = []): FirstPartyModuleComposition => {
       const base = composeFirstPartyModules(undefined, disabled);
-      return { ...base, contributions: [...base.contributions, { module: "code-mode", domain: "tools", id: "fetch", value: { kind: "tool", name: "fetch", declaration } }] };
+      return { ...base, contributions: [...base.contributions, { module: "code-mode", domain: "tools", id: "probe", value: { kind: "tool", name: "probe", declaration } }] };
     };
     const runtime = codeModeRuntimeOver();
     let functions: ReadonlyMap<string, ScriptFunction> = new Map();
@@ -158,15 +158,15 @@ describe("planToolExposure with Code mode", () => {
         tools: planned.eligibleTools, functions, context: nestedContext(), gate: createToolConcurrencyGate(1), parentToolUseId: "outer",
         publisher: eventPublisher([]), executionAdmission: surface.executionAdmission,
       });
-      const { result } = await Effect.runPromise(batch.execute("fetch", {}, true));
+      const { result } = await Effect.runPromise(batch.execute("probe", {}, true));
       await Effect.runPromise(batch.close());
       return { planned, result };
     };
 
     const admitted = await call(composed());
     expect(admitted.result).toEqual({ content: "page", outcome: "ok" });
-    expect(functions.get("fetch")?.registrationId).toBe("fetch.script");
-    for (const names of [admitted.planned.tools, admitted.planned.eligibleTools, admitted.planned.registrationIds]) expect(names.has("fetch")).toBe(false);
+    expect(functions.get("probe")?.registrationId).toBe("probe.script");
+    for (const names of [admitted.planned.tools, admitted.planned.eligibleTools, admitted.planned.registrationIds]) expect(names.has("probe")).toBe(false);
     expect(admitted.planned.turnedOff).toEqual([]);
 
     const without = await call(composed(["web"]));

@@ -196,23 +196,25 @@ export function makeScriptRuntime(options: ScriptRuntimeOptions): ScriptRuntime 
       const texts = new RetainedPrefix(options.maxTextBytes, "text() items")
       const isVariable = ([key]: ToolStateSnapshot[number]) => key.startsWith(VARIABLES_PREFIX)
       const storage = makeScriptStorage(snapshot.filter((entry) => !isVariable(entry)))
-      const variables = makeScriptVariables(new Map(snapshot.filter(isVariable)))
+      const writeLog = (line: string): void => {
+        logs.append(line)
+        options.onLog?.(line, logs.view)
+      }
       const globals = scriptGlobals({
         cwd, tools, catalog, storage,
         calls: {
-          start: options.calls.start,
+          ...options.calls,
           wait: (key, name) => options.calls.wait(key, name).pipe(Effect.catchCause((cause) => Effect.fail(hostFailure(cause)))),
+          pull: (key, part, whole) => options.calls.pull(key, part, whole).pipe(Effect.catchCause((cause) => Effect.fail(hostFailure(cause)))),
         },
         loggedLines: () => logs.view.retainedLineCount,
         writeText: (item) => {
           texts.append(item)
           options.onText?.(item, texts.view)
         },
-        writeLog: (line) => {
-          logs.append(line)
-          options.onLog?.(line, logs.view)
-        },
+        writeLog,
       })
+      const variables = makeScriptVariables(new Map(snapshot.filter(isVariable)), globalNames(globals))
       const runtime = Runtime.make({
         typescript: true,
         modules: MODULES,
@@ -240,9 +242,10 @@ export function makeScriptRuntime(options: ScriptRuntimeOptions): ScriptRuntime 
       })
       const opened = "state" in script
         ? yield* variables.resume(runtime, script.state)
-        : yield* variables.start(runtime, script, onStart && { hostNames: globalNames(globals), onStart })
+        : yield* variables.start(runtime, script, onStart)
       if ("refused" in opened) return opened.refused
       if ("state" in script) onStart?.()
+      else if (variables.discarded !== undefined) writeLog(variables.discarded)
       const { session, program } = opened
       const outcome = yield* program.run()
       if (outcome.ok === "suspended") return { suspended: toBytes(outcome.state) }

@@ -68,7 +68,7 @@ The Computer use setting explains that agents can control apps across projects a
 
 ## PI-CAP-027: Code mode includes native tools
 
-With Code mode on, an agent can use its permitted tools directly or from a script. A tool that must hold or end the turn, or stand alone in its message, works only directly, and its refusal in a script says so. A script can also read and write exact file content and find files by pattern, with the same permissions. An agent permitted to apply patches can also make structured replacements from scripts. Turning Code mode off leaves direct use unchanged.
+With Code mode on, an agent can use its permitted tools directly or from a script. A tool that must hold or end the turn, or stand alone in its message, works only directly, and its refusal in a script says so. A script can also read and write exact file content, find files by pattern and make web requests, with the same permissions. An agent permitted to apply patches can also make structured replacements from scripts. Turning Code mode off leaves direct use unchanged.
 
 ## PI-CAP-028: Code mode remembers values on a branch
 
@@ -76,11 +76,11 @@ Top-level variables, functions and classes of a script stay available to later s
 
 ## PI-CAP-032: A script result names the values that were not kept
 
-A script that is interrupted, times out, or ends in the background saves nothing, and its result says so. A variable that holds a recognized secret is never kept. When the values of a branch exceed their limit, the variables that scripts used least recently are dropped. The result names each variable that was not kept and says why. A later script that uses such a variable is refused before it starts, with the same reason, until a script declares it again.
+A script that is interrupted, times out, or ends in the background saves nothing, and its result says so. A variable that holds a recognized secret or a web response is never kept. When the values of a branch exceed their limit, the variables that scripts used least recently are dropped. The result names each variable that was not kept, except a web response, and says why. A later script that uses such a variable is refused before it starts, with the same reason, until a script declares it again.
 
 ## PI-CAP-033: An update can reset script variables
 
-An update that changes the script engine can reset script variables. The next script result names the variables that were lost. Small JSON values that a script saved are kept.
+An update that changes the script engine can reset script variables. The next script result names the variables that were lost. When an update adds a function that scripts can call, a saved variable of the same name gives way to it, and the next script result names that variable. Small JSON values that a script saved are kept.
 
 ## PI-CAP-034: Long scripts continue in the background
 

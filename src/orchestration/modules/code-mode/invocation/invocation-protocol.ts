@@ -29,7 +29,8 @@ const Namespace = Schema.Struct({ name: Schema.String, description: Schema.Strin
 export const OwnedBytes = Schema.declare((value): value is Uint8Array<ArrayBuffer> => value instanceof Uint8Array && value.buffer instanceof ArrayBuffer)
 
 /** What crosses beside a call's input or its result (ARCH-TOOLS-085). */
-const CallDataSchema = Schema.Struct({ bytes: OwnedBytes })
+const CallDataSchema = Schema.Struct({ bytes: OwnedBytes, headers: Schema.optionalKey(Schema.Array(Schema.Tuple([Schema.String, Schema.String]))) })
+export type WireCallData = typeof CallDataSchema.Type
 
 /** The bounds the guest enforces itself. Time is the host's alone. */
 const GuestLimits = Schema.Struct({
@@ -114,7 +115,7 @@ const VariablesRecordSchema = Schema.Struct({
   /** The variables of earlier scripts that this build could not read. */
   lost: Schema.Number,
   /** One entry for each decision to drop variables. */
-  dropped: Schema.Array(Schema.Struct({ reason: Schema.Literals(["secret", "limit"]), names: Schema.Number, characters: Schema.Number })),
+  dropped: Schema.Array(Schema.Struct({ reason: Schema.Literals(["secret", "limit", "response"]), names: Schema.Number, characters: Schema.Number })),
 })
 export type VariablesRecord = typeof VariablesRecordSchema.Type
 
@@ -144,6 +145,12 @@ export const GuestMessageSchema = Schema.Union([
   }),
   /** The program took the reply of this call, so the host drops it. */
   Schema.Struct({ type: Schema.Literal("taken"), key: Schema.String }),
+  /** The program reads the next part of the reply that the call `key` streams. A `call-result` under the key `part`
+   *  answers it, as if it were a call. The parts of a `whole` read count in the byte budget together. */
+  Schema.Struct({ type: Schema.Literal("pull"), key: Schema.String, part: Schema.String, whole: Schema.Boolean }),
+  /** The program needs nothing more of this call, because it dropped the rest of a streamed reply or its signal `aborted`.
+   *  The host sends no reply of the call after this. */
+  Schema.Struct({ type: Schema.Literal("cancel"), key: Schema.String, aborted: Schema.Boolean }),
   /** The program has only waited on its calls for `suspendAfterMs`. */
   Schema.Struct({ type: Schema.Literal("waiting") }),
   /** The whole script, which no longer runs here. Its buffer is transferred, never copied. */

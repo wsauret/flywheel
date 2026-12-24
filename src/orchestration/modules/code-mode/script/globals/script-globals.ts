@@ -2,6 +2,7 @@ import { agent } from "./agent.js"
 import { bunFile, bunWrite } from "./bun-file.js"
 import { bunGlob } from "./bun-glob.js"
 import { CONSOLE_LINE, consoleLine } from "./console-line.js"
+import { fetch } from "./fetch.js"
 import { llm } from "./llm.js"
 import { pathModule } from "./path.js"
 import type { RunContext } from "./run-context.js"
@@ -24,6 +25,7 @@ export const scriptGlobals = (run: RunContext) => ({
   agent: agent(run),
   llm: llm(run),
   Bun: { file: bunFile(run), write: bunWrite(run), Glob: bunGlob(run) },
+  fetch: fetch(run),
   searchCatalog: searchCatalog(run),
   store: store(run),
   load: load(run),

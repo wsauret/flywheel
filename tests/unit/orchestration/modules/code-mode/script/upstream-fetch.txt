@@ -1,0 +1,22 @@
+    if (
+      typeof init.body === "object" &&
+      init.body !== null &&
+      !(init.body instanceof Uint8Array) &&
+      !(init.body instanceof ArrayBuffer) &&
+      !(init.body instanceof URLSearchParams) &&
+      !(init.body instanceof Blob)
+    )
+      return yield* Effect.fail(
+        new TypeError(
+          "A fetch body must be a string, a Uint8Array, an ArrayBuffer, URLSearchParams, or a file from Bun.file().",
+        ),
+      )
+    if (init.signal !== undefined && init.signal !== null && !(init.signal instanceof AbortSignal))
+      return yield* Effect.fail(new TypeError("fetch signal must be an AbortSignal."))
+    const url = String(input).split("#")[0]
+    const parsed = URL.parse(url)
+    if (parsed?.protocol === "file:")
+      return yield* Effect.fail(new Error("fetch cannot be used for filesystem access."))
+    // Rules match the URL, so `https://user@evil.com` would slip past a rule for `https://evil.com/*`.
+    if (parsed?.username || parsed?.password)
+      return yield* Effect.fail(new TypeError("fetch cannot be used with credentials in the URL."))

@@ -38,6 +38,8 @@ export function scriptRuntime({ call, ...options }: ScriptFixtureOptions) {
     calls: {
       start: ({ key, input }) => { inputs.set(key, input); },
       wait: (key, name) => Effect.suspend(() => call(name, inputs.get(key))).pipe(Effect.map((value) => ({ value }))),
+      pull: () => Effect.die("no call of this fixture streams its reply"),
+      cancel: () => {},
     },
   });
   return {

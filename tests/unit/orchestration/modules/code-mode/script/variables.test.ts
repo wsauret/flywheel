@@ -1,5 +1,8 @@
 import { describe, expect, test } from "bun:test"
 import { Effect } from "effect"
+import { Runtime } from "psychoscript/effect"
+import type { ToolStateChanges } from "../../../../../../src/infra/substrate/session-content-schema.js"
+import { makeScriptVariables } from "../../../../../../src/orchestration/modules/code-mode/script/variables.js"
 import { scriptRuntime } from "../../../../../helpers/code-mode-script.js"
 
 const LIMIT = 1024 * 1024
@@ -7,15 +10,29 @@ const LIMIT = 1024 * 1024
 /** Runs scripts one after another, each over the entries that the one before left. */
 function branch() {
   const entries = new Map<string, string>()
-  const runtime = scriptRuntime({ descriptors: [], call: () => Effect.die("no tools"), maxLogBytes: 0, maxTextBytes: 0 })
+  const runtime = scriptRuntime({ descriptors: [], call: () => Effect.die("no tools"), maxLogBytes: 1_000, maxTextBytes: 0 })
+  const save = (changes: ToolStateChanges): void => {
+    for (const [key, value] of changes) {
+      if (value === undefined) entries.delete(key)
+      else entries.set(key, value)
+    }
+  }
   return {
     entries,
+    /** Runs a script of a build that had none of the host globals. */
+    async runOlder(source: string) {
+      const variables = makeScriptVariables(new Map(entries), [])
+      await Effect.runPromise(Effect.gen(function* () {
+        const opened = yield* variables.start(Runtime.make({ typescript: true }), { source })
+        if (opened.refused !== undefined) throw new Error("no test of this fixture uses a dropped variable")
+        const outcome = yield* opened.program.run()
+        if (outcome.ok === "suspended") throw new Error("no test of this fixture suspends its script")
+        save((yield* variables.save(opened.session, outcome, LIMIT)).saved?.changes ?? [])
+      }))
+    },
     async run(source: string) {
       const result = await Effect.runPromise(runtime.execute(source, [...entries]))
-      for (const [key, value] of result.writes ?? []) {
-        if (value === undefined) entries.delete(key)
-        else entries.set(key, value)
-      }
+      save(result.writes ?? [])
       return { ...result, text: result.ok ? JSON.stringify(result.value) : [result.error.message, ...result.error.suggestions ?? []].join("\n"), notes: result.notes ?? [] }
     },
     chars: () => [...entries].reduce((sum, [key, value]) => sum + key.length + value.length, 0),
@@ -80,6 +97,39 @@ describe("saved script variables", () => {
     expect(changed).toMatchObject({ ok: true, value: 1, notes: [expect.stringContaining("later scripts: plain. Reason: a variable that holds a recognized secret is never saved")] })
     expect((await chat.run("return plain")).text).toStartWith("The script did not start, because it uses 'plain'")
     expect((await chat.run("const plain = [].header; return typeof plain")).text).toBe('"undefined"')
+  })
+
+  test("a variable whose name is a host global now gives way to it, and is named once", async () => {
+    const chat = branch()
+    await chat.runOlder("const agent = 1; let llm = 2; function fetch() { return 'mine' } const Bun = [3]; const kept = 'kept'; const viaSaved = () => typeof fetch; const shares = { Bun }")
+    const first = await chat.run("return [kept, typeof agent, typeof llm, typeof Bun.file, viaSaved(), shares.Bun[0]]")
+    expect(first.text).toBe('["kept","function","function","function","function",3]')
+    expect(first.logs).toEqual(["Variables of earlier scripts were discarded, because their names are functions of Code Mode now: agent, llm, Bun, fetch."])
+    const next = await chat.run("fetch = 1; return [kept, typeof fetch]")
+    expect(next).toMatchObject({ text: '["kept","number"]', notes: [] })
+    expect(next.logs).toBeUndefined()
+    const last = await chat.run("try { await fetch('/relative') } catch (error) { return [error.message, viaSaved()] }")
+    expect(last.text).toBe('["fetch needs an absolute http or https URL.","function"]')
+    expect(last.logs).toBeUndefined()
+    expect((await chat.run("return missing")).text).toEndWith("Saved variables: kept, viaSaved, shares.")
+    expect((await chat.run("const fetch = 1")).text).toContain("it is a host global")
+  })
+
+  test("a variable with the name of a host global that a changed built-in shares ends the session, which names the other variables", async () => {
+    const chat = branch()
+    await chat.runOlder("const fetch = { mine: 1 }; Array.prototype.pinned = fetch; const other = 1")
+    const first = await chat.run("return [typeof fetch, [].pinned]")
+    expect(first).toMatchObject({ value: ["function", null], notes: [expect.stringContaining("Variables of earlier scripts are lost: other.")] })
+    expect((await chat.run("return other")).text).toStartWith("The script did not start, because it uses 'other'")
+  })
+
+  test("a dropped variable whose name is a host global now never stops a script", async () => {
+    const chat = branch()
+    await chat.runOlder("const fetch = 'Bearer ' + 'a'.repeat(30); const other = 'Bearer ' + 'b'.repeat(30); const kept = 1")
+    const first = await chat.run("return [await fetch('/relative').catch((error) => error.name), kept]")
+    expect(first).toMatchObject({ text: '["TypeError",1]', logs: ["Variables of earlier scripts were discarded, because their names are functions of Code Mode now: fetch."] })
+    expect((await chat.run("return typeof fetch")).logs).toBeUndefined()
+    expect((await chat.run("return other")).text).toStartWith("The script did not start, because it uses 'other'")
   })
 
   test("remembers a bounded number of dropped names, and never lets a forgotten one read as undefined", async () => {

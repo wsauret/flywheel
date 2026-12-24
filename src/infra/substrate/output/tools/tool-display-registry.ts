@@ -28,6 +28,7 @@ import { experimentDisplays } from "./displays/experiment.js";
 import { definitionOverridesDisplay } from "./displays/definition-overrides.js";
 import { iosSimulatorDisplay } from "./displays/ios-simulator.js";
 import { editDisplay } from "./displays/edit.js";
+import { fetchDisplay } from "./displays/fetch.js";
 import { generateImageDisplay } from "./displays/generate-image.js";
 import { listDisplay } from "./displays/list.js";
 import { llmDisplay } from "./displays/llm.js";
@@ -72,6 +73,7 @@ const BUILT_IN: readonly ToolDisplay[] = [
   mcpSearchDisplay,
   mcpCallDisplay,
   webDisplay,
+  fetchDisplay,
   listDisplay,
   handoffDisplay,
   subagentDisplay,

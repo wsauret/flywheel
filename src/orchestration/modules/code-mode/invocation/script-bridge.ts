@@ -1,4 +1,4 @@
-import { Effect, Exit, Schema } from "effect"
+import { Effect, Exit, Redacted, Schema } from "effect"
 import { errorMessage } from "../../../../infra/diagnostics/error-message.js"
 import { probeLoopUnit } from "../../../../infra/diagnostics/event-loop-lag.js"
 import { asRecord } from "../../../../infra/guards/record.js"
@@ -8,10 +8,10 @@ import type { LlmToolOutputPart } from "../../../../infra/providers/llm/tool-out
 import { redactSecrets } from "../../../../infra/redact-secrets.js"
 import { PersistenceWriteRefused } from "../../../../infra/substrate/store/event-store-types.js"
 import type { NestedToolDispatchBatch } from "../../../agent-runtime/tools/dispatch/nested-tool-dispatch.js"
-import { directCodeModeOutput, type ScriptFunction } from "../../../agent-runtime/tools/types.js"
+import { directCodeModeOutput, type BoundedStringCodeModeOutput, type CallData, type ReplyCancel, type ReplyStream, type ScriptFunction, type ToolResult } from "../../../agent-runtime/tools/types.js"
 import type { CodeModeLimits } from "../limits.js"
 import { callInput, type ExecuteCall } from "../script/script-calls.js"
-import { GuestMessageSchema, type CallReply, type GuestMessage, type HostMessage } from "./invocation-protocol.js"
+import { GuestMessageSchema, type CallReply, type GuestMessage, type HostMessage, type WireCallData } from "./invocation-protocol.js"
 import type { LogMirror } from "./log-mirror.js"
 import type { Ended } from "./result-text.js"
 import type { SuspendedShare } from "./suspended-bytes.js"
@@ -35,6 +35,36 @@ function* copyWork(bytes: Uint8Array): Generator<void, Uint8Array<ArrayBuffer>> 
     copy.set(bytes.subarray(start, start + COPY_STEP_BYTES), start)
   }
   return copy
+}
+
+/** A reply as the bridge holds it. Header values cross to the Worker only in the message itself. */
+type HeldReply = Exclude<CallReply, { kind: "value" }> | (Omit<Extract<CallReply, { kind: "value" }>, "data"> & { readonly data?: CallData })
+
+/** The data that the guest sent, as the tool of the call gets it. */
+const heldData = ({ bytes, headers }: WireCallData): CallData => ({ bytes, ...(headers ? { headers: Redacted.make(headers) } : {}) })
+
+/** One call that still runs, or whose streamed reply the script did not read to its end. */
+interface RunningCall {
+  readonly made: ExecuteCall
+  readonly canceled: AbortController
+  /** Gives the next part of a streamed reply, from the head on. */
+  next?: () => Promise<ToolResult>
+  /** The key of its latest reply. */
+  latest: string
+  /** The bytes of the parts of whole reads, which count until the read ends. */
+  wholeBytes: number
+  /** The call ended. A read after that gets why, such as the time limit of the request. */
+  settled?: true
+  /** Settles once the call ended and its record is stored, so the batch counts it no more. */
+  ended?: Promise<void>
+}
+
+type Encoded = ReturnType<BoundedStringCodeModeOutput["encode"]>
+
+function replyOf(encoded: Encoded, { data, errorFields }: ToolResult, name: string): HeldReply {
+  if (encoded.script === undefined) return { kind: "ok", outcome: encoded.outcome, content: encoded.content }
+  if (encoded.script === "reject") return { kind: "refused", message: encoded.content || `Tool '${name}' failed.`, ...(errorFields ? { fields: errorFields } : {}) }
+  return { kind: "value", content: encoded.content, json: encoded.script === "json", ...(data ? { data } : {}) }
 }
 
 type ImagePart = Extract<LlmToolOutputPart, { type: "image" }>
@@ -76,7 +106,8 @@ export function createBridge({ batch, functions, logs, limits, share, calls, ove
   let replacing = false
   /** The replies that the script did not take yet, by call, with the bytes of their results and data and what records
    *  that the script took one. The images stay for the script's result. */
-  const untaken = new Map<string, { readonly answer: CallReply; readonly bytes: number; readonly onTaken: () => void }>()
+  const untaken = new Map<string, { readonly answer: HeldReply; readonly bytes: number; readonly onTaken: () => void }>()
+  const running = new Map<string, RunningCall>()
   /** The calls that count toward the limit on nested calls. */
   let countedCalls = 0
   let heldBytes = 0
@@ -92,26 +123,90 @@ export function createBridge({ batch, functions, logs, limits, share, calls, ove
     log.info("script kept its Worker, because its state is too large to suspend", { toolUseId: scriptId, bytes, maxBytes, limit: maxBytes < limits.maxSuspendedBytes ? "service" : "script" })
   }
   const collected: { readonly index: number; readonly toolUseId: string; readonly images: readonly ImagePart[] }[] = []
-  const post = (to: InvocationWorker, key: string, answer: CallReply): void => {
+  const post = (to: InvocationWorker, key: string, held: HeldReply): void => {
     // The Worker gets a copy of the data, because the untaken reply stays the one that a later Worker would get.
-    if (answer.kind === "value" && answer.data) {
-      const { bytes } = answer.data
+    if (held.kind === "value" && held.data) {
+      const { data: { bytes, headers }, ...answer } = held
       void runInTaskSlices("code-mode-reply-copy", copyWork(bytes)).then((copy) => {
         if (worker !== to || !untaken.has(key)) return
-        to.postMessage({ type: "call-result", key, reply: { ...answer, data: { bytes: copy } } } satisfies HostMessage, { transfer: [copy.buffer] })
+        to.postMessage({ type: "call-result", key, reply: { ...answer, data: { bytes: copy, ...(headers ? { headers: Redacted.value(headers) } : {}) } } } satisfies HostMessage, { transfer: [copy.buffer] })
       }).catch((error: unknown) => end({ kind: "failed", message: `Code runtime failed: ${errorMessage(error)}` }))
       return
     }
+    const answer: CallReply = held.kind === "value" ? { kind: held.kind, content: held.content, json: held.json } : held
     // The post clones the whole result on this thread, which takes several
     // milliseconds for a result of some megabytes, so it is a probed loop unit.
     // oxlint-disable-next-line unicorn/require-post-message-target-origin -- boundary: Bun Worker.postMessage has no target origin
     probeLoopUnit("code-mode", "call-result-post", () => to.postMessage({ type: "call-result", key, reply: answer } satisfies HostMessage))
   }
-  const reply = (key: string, answer: CallReply, bytes = 0, onTaken = (): void => {}): void => {
+  const reply = (key: string, answer: HeldReply, bytes = 0, onTaken = (): void => {}): void => {
     if (over.aborted || replacing) return
     untaken.set(key, { answer, bytes, onTaken })
     if (worker) post(worker, key, answer)
     replied.resolve()
+  }
+  /** Forgets a reply that the script took, or never will. */
+  const drop = (key: string): (() => void) | undefined => {
+    const held = untaken.get(key)
+    if (held === undefined) return undefined
+    untaken.delete(key)
+    heldBytes -= held.bytes
+    return held.onTaken
+  }
+  const noteCallError = ({ content }: Encoded, fields: ToolResult["errorFields"]): void => {
+    if (fields) callErrors.add(`${fields["name"] ?? "Error"}: ${redactSecrets(content)}`)
+  }
+  const releaseWhole = (call: RunningCall): void => {
+    heldBytes -= call.wholeBytes
+    call.wholeBytes = 0
+  }
+  /** Ends a call from which the script gets no further reply. */
+  const cancel = (key: string, reason: ReplyCancel): void => {
+    const call = running.get(key)
+    if (call === undefined || call.canceled.signal.aborted) return
+    running.delete(key)
+    drop(call.latest)
+    releaseWhole(call)
+    call.canceled.abort(reason)
+  }
+  /** Ends the calls whose reply the script reads in parts, once it can read no more of them. */
+  const endStreams = (except: (call: RunningCall) => boolean = () => false): void => {
+    for (const [key, call] of running) {
+      if (call.next === undefined || except(call)) continue
+      if (!call.settled) call.made.status = "completed"
+      cancel(key, "unread")
+    }
+  }
+  const pull = async ({ key, part, whole }: Extract<GuestMessage, { type: "pull" }>): Promise<void> => {
+    // The guest reads no stream that ended or that it canceled, but its message can cross the end of the script.
+    const call = running.get(key)
+    if (call?.next === undefined) return
+    call.latest = part
+    const result = await call.next()
+    // The program can end as soon as it has the last part, and the call must not count as running then.
+    if (result.data === undefined) await call.ended
+    if (call.canceled.signal.aborted) return
+    if (result.data === undefined) {
+      running.delete(key)
+      releaseWhole(call)
+    }
+    const encoded = directCodeModeOutput.encode(result)
+    const bytes = result.data?.bytes.byteLength ?? 0
+    if (heldBytes + bytes > limits.maxAggregateResultBytes) {
+      const refusal: ToolResult = {
+        outcome: "error", errorFields: { name: "TypeError" },
+        content: `The response body passed the ${limits.maxAggregateResultBytes}-byte limit of data that a script holds at a time. Read it in chunks from response.body, or save a large download with a shell command.`,
+      }
+      const refused = directCodeModeOutput.encode(refusal)
+      noteCallError(refused, refusal.errorFields)
+      cancel(key, "too-large")
+      await call.ended
+      return reply(part, replyOf(refused, refusal, call.made.tool))
+    }
+    heldBytes += bytes
+    if (whole) call.wholeBytes += bytes
+    if (encoded.script === "reject") noteCallError(encoded, result.errorFields)
+    reply(part, replyOf(encoded, result, call.made.tool), whole ? 0 : bytes)
   }
   // The batch's close propagates the refusal to the turn. Do not let guest
   // code catch it as a tool error and issue more calls.
@@ -136,19 +231,34 @@ export function createBridge({ batch, functions, logs, limits, share, calls, ove
       held = bytes
       return undefined
     }
-    void Effect.runPromise(batch.execute(name, input, scriptFunction, { ...(data ? { data } : {}), reserveReply: hold })).finally(() => { heldBytes -= sentBytes }).then(({ result, tool, toolUseId, settle }) => {
+    const live: RunningCall = { made, canceled: new AbortController(), latest: key, wholeBytes: 0 }
+    running.set(key, live)
+    const stream: ReplyStream = {
+      canceled: live.canceled.signal,
+      open: (head, next) => {
+        if (live.canceled.signal.aborted) return
+        live.next = next
+        reply(key, replyOf(directCodeModeOutput.encode(head), head, name))
+      },
+    }
+    live.ended = Effect.runPromise(batch.execute(name, input, scriptFunction, { ...(data ? { data: heldData(data) } : {}), reserveReply: hold, stream })).finally(() => {
+      live.settled = true
+      if (!live.next) running.delete(key)
+      heldBytes -= sentBytes
+    }).then(({ result, tool, toolUseId, settle }) => {
       const settled = (refused?: string): void => {
         if (settle) void Effect.runPromise(Effect.match(settle(refused), { onSuccess: () => {}, onFailure: recordRefused }))
       }
       if (tool === undefined) {
         made.status = "error"
-        return reply(key, scriptFunction ? { kind: "refused", message: `${name}() is not available to this agent.` } : { kind: "unresolved" })
+        return reply(key, scriptFunction ? { kind: "refused", message: String(result.content) } : { kind: "unresolved" })
       }
       const encoded = (tool.codeModeOutput ?? directCodeModeOutput).encode(result)
       const failed = encoded.script === undefined ? encoded.outcome !== "ok" : encoded.script === "reject"
       if (!scriptFunction) made.tool = tool.name
       made.status = encoded.script === "withhold" ? "moved" : result.outcome === "interrupted" ? "interrupted" : failed ? "error" : "completed"
-      if (over.aborted || replacing) return
+      // The script has its answer already, or wants none.
+      if (over.aborted || replacing || live.next || live.canceled.signal.aborted) return
       if (encoded.script === "withhold") {
         replacing = true
         untaken.clear()
@@ -165,12 +275,9 @@ export function createBridge({ batch, functions, logs, limits, share, calls, ove
         settled(refusal)
         return reply(key, { kind: "refused", message: refusal })
       }
-      if (encoded.script === "reject" && result.errorFields) callErrors.add(`Error: ${redactSecrets(encoded.content)}`)
+      if (encoded.script === "reject") noteCallError(encoded, result.errorFields)
       if (images.length > 0 && toolUseId !== undefined) collected.push({ index, toolUseId, images })
-      const answer: CallReply = encoded.script === undefined ? { kind: "ok", outcome: encoded.outcome, content: encoded.content }
-        : encoded.script === "reject" ? { kind: "refused", message: encoded.content || `Tool '${tool.name}' failed.`, ...(result.errorFields ? { fields: result.errorFields } : {}) }
-        : { kind: "value", content: encoded.content, json: encoded.script === "json", ...(result.data ? { data: result.data } : {}) }
-      reply(key, answer, bytes, settled)
+      reply(key, replyOf(encoded, result, tool.name), bytes, settled)
     }, (error: unknown) => {
       if (error instanceof PersistenceWriteRefused) return recordRefused(error)
       hold(0)
@@ -208,13 +315,12 @@ export function createBridge({ batch, functions, logs, limits, share, calls, ove
           case "text": return logs.receiveTexts(message.lines, message.dropped)
           case "started": return onStarted()
           case "call": return replacing ? undefined : call(message)
-          case "taken": {
-            const taken = untaken.get(message.key)
-            if (taken === undefined) return
-            untaken.delete(message.key)
-            heldBytes -= taken.bytes
-            return taken.onTaken()
+          case "taken": return drop(message.key)?.()
+          case "pull": {
+            void pull(message)
+            return
           }
+          case "cancel": return cancel(message.key, message.aborted ? "aborted" : "unread")
           case "waiting": {
             // A reply on its way ends the wait. An open request reaches the guest in this wait.
             if (untaken.size > 0 || askedBytes > 0) return
@@ -226,6 +332,9 @@ export function createBridge({ batch, functions, logs, limits, share, calls, ove
           }
           case "suspended": {
             share.hold(message.state.byteLength)
+            // The engine suspends no script that can still read a body, so what is open is out of its reach. A head on its
+            // way reaches the script on its next Worker.
+            endStreams(({ latest }) => untaken.has(latest))
             return suspended.resolve({ state: message.state, ms: performance.now() - askedAt })
           }
           case "kept": {
@@ -238,6 +347,8 @@ export function createBridge({ batch, functions, logs, limits, share, calls, ove
           case "ready": return end({ kind: "failed", message: "Code runtime failed: it reported a reset that no one requested." })
           case "result": {
             const { type: _type, ...result } = message
+            // A program that ended reads no more, so its streamed calls end with it and not as calls that it cut.
+            if (result.ending === "returned") endStreams()
             const stoppedByCall = result.sections.failure !== undefined && [...callErrors].some((text) => result.sections.failure?.startsWith(text))
             return end({ kind: "result", ...result, ...(stoppedByCall ? { toolFailure: true } : {}) })
           }

@@ -21,12 +21,13 @@ const REASONS = {
   secret: "a variable that holds a recognized secret is never saved",
   limit: `the saved variables of a chat share a limit of ${MAX_STORE_TOTAL_CHARS} stored characters with store()`,
   update: "a Flywheel update changed the script engine, which reset the variables",
+  response: "a response from fetch() is never saved, only what a script read from it",
 }
 type DropReason = keyof typeof REASONS
 
 const NamesJson = Schema.fromJsonString(Schema.Struct({
   kept: Schema.Array(Schema.String),
-  dropped: Schema.Array(Schema.Tuple([Schema.String, Schema.Literals(["secret", "limit", "update"])])),
+  dropped: Schema.Array(Schema.Tuple([Schema.String, Schema.Literals(["secret", "limit", "update", "response"])])),
 }))
 const decodeNames = Schema.decodeUnknownSync(NamesJson)
 const encodeNames = Schema.encodeSync(NamesJson)
@@ -60,6 +61,31 @@ function holdsSecret(snapshot: Uint8Array): boolean {
 const readsOf = (group: Uint8Array): string[] =>
   Array.from(text(group).matchAll(/\["session\.cell","([^"]+)"\]/g), ([, name = ""]) => name)
 
+const decodeRecords = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Struct({
+  records: Schema.Array(Schema.Record(Schema.String, Schema.Unknown)),
+  strings: Schema.optionalKey(Schema.Array(Schema.String)),
+})))
+
+/** The variables that hold a response or a function of one, or undefined when the snapshot holds none. The engine writes
+ *  the functions of a response as lost, and no other global gives a script a function that it cannot save. */
+function responseNames(root: Uint8Array): string[] | undefined {
+  const snapshot = text(root)
+  if (!snapshot.includes('"t":"LostNative"')) return undefined
+  const { records, strings } = decodeRecords(snapshot)
+  const references = records.flatMap((record, holder) => Array.from(JSON.stringify(record).matchAll(/\["r",(\d+)\]/g), ([, held]) => ({ holder, held: Number(held) })))
+  const holders = Map.groupBy(references, ({ held }) => held)
+  // The set grows while the loop reads it.
+  const reaching = new Set(records.flatMap(({ t }, id) => t === "LostNative" ? [id] : []))
+  for (const id of reaching) for (const { holder } of holders.get(id) ?? []) reaching.add(holder)
+  // The map of the variables lists each name before the reference to its value. A long name can be a reference too.
+  const variables = records.find(({ a }) => a === "session.bindings")?.["e"]
+  return !Array.isArray(variables) ? [] : variables.flatMap((item, index) => {
+    if (index % 2 === 0 || !reaching.has(item[1])) return []
+    const name = variables[index - 1]
+    return [typeof name === "string" ? name : strings?.[name[1]] ?? ""]
+  })
+}
+
 function nameList(names: readonly string[]): string {
   let list = ""
   for (const [index, name] of names.entries()) {
@@ -73,6 +99,8 @@ function nameList(names: readonly string[]): string {
 class ValueGroups {
   readonly #entries: Map<string, string>
   readonly #secrets = new Set<string>()
+  /** The groups that load in another form than their entry (`yieldTo`). */
+  readonly #yielded = new Map<string, Uint8Array>()
 
   constructor(entries: ReadonlyMap<string, string>) {
     this.#entries = new Map(entries)
@@ -89,7 +117,14 @@ class ValueGroups {
   }
 
   get(key: string): Uint8Array {
-    return decode(this.entry(key))
+    return this.#yielded.get(key) ?? decode(this.entry(key))
+  }
+
+  /** Makes each variable of the group whose name is in `hostNames` load as that host global. */
+  yieldTo(hostNames: ReadonlySet<string>, key: string): void {
+    const group = JSON.parse(text(this.get(key)))
+    for (const [index, name] of group.names.entries()) if (hostNames.has(name)) group.roots[index] = ["i", `@${name}`]
+    this.#yielded.set(key, Buffer.from(JSON.stringify(group)))
   }
 
   entry(key: string): string {
@@ -157,26 +192,41 @@ function canStart<R>(runtime: Runtime.Runtime<R>, source: string, hostNames: rea
 }
 
 interface Loss {
-  readonly reason: "secret" | "limit"
+  readonly reason: Exclude<DropReason, "update">
   readonly names: readonly string[]
   readonly characters: number
 }
 
 /** Saves an idle session within `limit` characters. It drops every group that holds a secret, then the groups that
- *  exceed the limit, and adds their names to `dropped`. When that is not enough, it keeps no variable. */
-const saveSession = Effect.fnUntraced(function* <R>(session: Runtime.Session<R>, groups: ValueGroups, dropped: Map<string, DropReason>, limit: number) {
+ *  exceed the limit, and adds their names to `dropped`. When that is not enough, it keeps no variable. A variable that
+ *  holds a response goes too, but is no loss to report, because every script that makes a request would report one. A
+ *  variable named in `hostNames` stands for the host global. */
+const saveSession = Effect.fnUntraced(function* <R>(session: Runtime.Session<R>, groups: ValueGroups, dropped: Map<string, DropReason>, hostNames: ReadonlySet<string>, limit: number) {
   const losses: Loss[] = []
-  const lose = (reason: Loss["reason"], names: readonly string[], characters: number): void => {
-    losses.push({ reason, names, characters })
+  const drop = (reason: DropReason, names: readonly string[]): void => {
     for (const name of names) dropped.set(name, reason)
   }
+  const lose = (reason: Loss["reason"], names: readonly string[], characters: number): void => {
+    losses.push({ reason, names, characters })
+    drop(reason, names)
+  }
+  // A saved function finds a variable by its name, so the new declaration takes the value from it too.
+  const clear = (names: readonly string[]) => session.eval(`let ${names.map((name) => `${name} = undefined`).join(", ")}`)
+  const isKept = (name: string): boolean => !dropped.has(name) && !hostNames.has(name)
   // Each round drops at least one more name, or is the last.
   for (;;) {
     yield* session.trim({ all: true })
     const root = toBytes(yield* session.save())
     const bindings = session.bindings()
-    const kept = bindings.flatMap(({ name }) => dropped.has(name) ? [] : [name])
+    const kept = bindings.flatMap(({ name }) => isKept(name) ? [name] : [])
     if (kept.length === 0) break
+    const holding = responseNames(root)
+    const responses = holding?.filter(isKept) ?? []
+    if (responses.length > 0) {
+      drop("response", responses)
+      yield* clear(responses)
+      continue
+    }
     // A binding without a key stays in the root, because a changed built-in shares its value.
     const stored = [...Map.groupBy(bindings, ({ storeKey }) => storeKey)].flatMap(([key, members]): Group[] => key === undefined ? [] : [{
       key, names: members.map(({ name }) => name), chars: groups.entry(key).length, lastUsed: Math.max(...members.map(({ lastUsedCell }) => lastUsedCell)),
@@ -188,7 +238,12 @@ const saveSession = Effect.fnUntraced(function* <R>(session: Runtime.Session<R>,
     const entries = new Map([[ROOT, encode(root)], [NAMES, namesEntry(kept, remembered)], ...stored.map(({ key }) => [key, groups.entry(key)] as const)])
     const characters = storedSize(entries)
 
-    const live = stored.filter(({ names }) => !names.some((name) => dropped.has(name)))
+    // A changed built-in holds the response, and no variable to drop.
+    if (holding) {
+      lose("response", kept, characters)
+      break
+    }
+    const live = stored.filter(({ names }) => names.every(isKept))
     const secret = stored.some(({ key }) => groups.isSecret(key)) || holdsSecret(root)
     const victims = secret
       ? live.filter(({ key }) => groups.isSecret(key))
@@ -200,8 +255,7 @@ const saveSession = Effect.fnUntraced(function* <R>(session: Runtime.Session<R>,
     }
     const names = victims.flatMap((group) => group.names)
     lose(secret ? "secret" : "limit", names, victims.reduce((sum, { chars }) => sum + chars, 0))
-    // A saved function finds a variable by its name, so the new declaration takes the value from it too.
-    yield* session.eval(`let ${names.map((name) => `${name} = undefined`).join(", ")}`)
+    yield* clear(names)
   }
   const entries = new Map(dropped.size === 0 ? [] : [[NAMES, namesEntry([], [...dropped].slice(-MAX_DROPPED_NAMES))]])
   if (storedSize(entries) > limit) entries.clear()
@@ -233,12 +287,16 @@ interface OpenScript<R> {
 }
 
 /** The variables of one script over the `entries` that the branch saved: it starts or continues the script with them,
- *  and saves them again after it. */
-export function makeScriptVariables(entries: ReadonlyMap<string, string>) {
+ *  and saves them again after it. `globals` are the names of the host globals. A saved variable of such a name gives way
+ *  to the global, which this build added after an earlier script declared the variable. */
+export function makeScriptVariables(entries: ReadonlyMap<string, string>, globals: readonly string[]) {
+  const hostNames = new Set(globals)
   const groups = new ValueGroups(entries)
   const savedNames = entries.get(NAMES)
   const names = savedNames === undefined ? { kept: [], dropped: [] } : decodeNames(text(decode(savedNames)))
-  const dropped = new Map<string, DropReason>(names.dropped)
+  const keptNames = names.kept.filter((name) => !hostNames.has(name))
+  const dropped = new Map<string, DropReason>(names.dropped.filter(([name]) => !hostNames.has(name)))
+  const discarded = [...names.kept, ...names.dropped.map(([name]) => name)].filter((name) => hostNames.has(name))
   let started: typeof VariablesStart.Type = { cells: [], lost: [], restoreMs: 0 }
   const restore = (start: typeof VariablesStart.Type): void => {
     started = start
@@ -246,24 +304,37 @@ export function makeScriptVariables(entries: ReadonlyMap<string, string>) {
   }
 
   return {
+    /** For the console of the script: which variables gave way to a host global since the last save. */
+    discarded: discarded.length === 0 ? undefined : `Variables of earlier scripts were discarded, because their names are functions of Code Mode now: ${nameList(discarded)}.`,
+
     /** What `restore` needs before `resume` continues the script in another guest. */
     started: () => started,
     restore,
 
     /** Restores the saved session and prepares one script in it. A script that needs a dropped variable gives its
-     *  failure instead. `start.onStart` hears that the script starts, before its first step, because a script that never
-     *  yields could not report it later; `start.hostNames` are the names of the host globals. The script reads the text
-     *  of its input blocks as `inputs`, before a saved variable of that name. */
-    start: Effect.fnUntraced(function* <R>(runtime: Runtime.Runtime<R>, { source, inputs }: { readonly source: string; readonly inputs?: readonly (readonly [string, string])[] | undefined }, start?: { readonly hostNames: readonly string[]; readonly onStart: () => void }) {
+     *  failure instead. `onStart` hears that the script starts, before its first step, because a script that never yields
+     *  could not report it later. The script reads the text of its input blocks as `inputs`, before a saved variable of
+     *  that name. */
+    start: Effect.fnUntraced(function* <R>(runtime: Runtime.Runtime<R>, { source, inputs }: { readonly source: string; readonly inputs?: readonly (readonly [string, string])[] | undefined }, onStart?: () => void) {
       const restoring = performance.now()
       const root = entries.get(ROOT)
       // The engine refuses a snapshot of another engine build, so the first script after such an update finds none.
-      const restored = root === undefined ? Option.none() : yield* Effect.option(runtime.experimental.restore(decode(root), { store: groups }))
+      const readable = root === undefined ? Option.none() : yield* Effect.option(runtime.experimental.restore(decode(root), { store: groups }))
+      // The engine cannot remove a name from a session, so a variable with the name of a host global takes the value of
+      // the global as its group loads. One without a group, which shares its value with a changed built-in, ends the session.
+      const shadowingIn = (session: Runtime.Session<R>) => session.bindings().filter(({ name }) => hostNames.has(name))
+      const restored = Option.filter(readable, (session) => shadowingIn(session).every(({ storeKey }) => storeKey !== undefined))
       const session = Option.getOrElse(restored, () => runtime.experimental.session({ store: groups }))
+      const shadowing = shadowingIn(session)
+      for (const { storeKey } of shadowing) if (storeKey !== undefined) groups.yieldTo(hostNames, storeKey)
+      if (shadowing.length > 0) {
+        yield* session.eval(shadowing.map(({ name }) => name).join(";"))
+        yield* session.trim({ all: true })
+      }
       const bindings = session.bindings()
       restore({
         cells: bindings.map(({ name, cellId }) => [name, cellId]),
-        lost: Option.isNone(restored) ? names.kept : [],
+        lost: Option.isNone(restored) ? keptNames : [],
         restoreMs: performance.now() - restoring,
       })
 
@@ -275,7 +346,7 @@ export function makeScriptVariables(entries: ReadonlyMap<string, string>) {
         const message = `The script did not start, because it uses '${name}', which was not saved: ${REASONS[reason]}. Declare it again before you use it.`
         return { refused: { ok: false as const, error: { kind: "ExecutionFailure" as const, message } } }
       }
-      if (start && canStart(runtime, source, start.hostNames)) start.onStart()
+      if (onStart && canStart(runtime, source, globals)) onStart()
       return { session, program: session.program(source, inputs && { bindings: { inputs: Object.fromEntries(inputs) } }) } satisfies OpenScript<R>
     }),
 
@@ -294,7 +365,7 @@ export function makeScriptVariables(entries: ReadonlyMap<string, string>) {
       const { lost, restoreMs } = started
       const cells = new Map(started.cells)
       for (const { name, cellId } of session.bindings()) if (cellId !== cells.get(name)) dropped.delete(name)
-      const next = yield* saveSession(session, groups, dropped, room)
+      const next = yield* saveSession(session, groups, dropped, hostNames, room)
       if (entries.size === 0 && next.entries.size === 0 && next.losses.length === 0) return { result }
       const saved: SavedVariables = {
         changes: [

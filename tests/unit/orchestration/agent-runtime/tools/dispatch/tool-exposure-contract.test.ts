@@ -66,7 +66,7 @@ function plan(kernel: Partial<KernelToolDeps> = {}, runtimes: RuntimeEntries = [
 }
 
 const expected = {
-  core: ["apply_patch", "bash", "edit", "glob_files", "list", "read", "read_file", "search", "write", "write_file"],
+  core: ["apply_patch", "bash", "edit", "fetch.script", "glob_files", "list", "read", "read_file", "search", "write", "write_file"],
   ambient: ["change_directory", "handoff", "list_sessions", "message_session", "models", "init_experiment", "log_experiment", "checkpoint_read", "checkpoint_replace", "checkpoint_decide", "papercut_dispose", "papercut_log", "process.native", "run_experiment", "skill"],
   "opt-in": ["artifact", "computer", "definition_overrides", "generate_image", "memory", "recall", "skill_manage", "ask_user", "code", "code.llm", "subagent", "subagent.script", "web", "workflow"],
 } as const;
@@ -245,7 +245,8 @@ describe("runtime tool exposure contract", () => {
     const built: string[] = [];
     for (const [name, entry] of Object.entries(toolRegistrations)) {
       const result = entry.create(deps);
-      const recordedName = entry.scriptFunction === undefined ? entry.exposedName ?? name : entry.tool;
+      // A web request has a row of its own, not the row of a shell command.
+      const recordedName = entry.scriptFunction === undefined ? entry.exposedName ?? name : name === "fetch.script" ? "fetch" : entry.tool;
       if (result.unusable) {
         expect(result.unusable.tool.name, name).toBe(recordedName);
         expect(result.unusable.tool.action, name).toBe(displayActions.get(name) ?? entry.action);

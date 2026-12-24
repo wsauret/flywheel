@@ -236,7 +236,8 @@ function shownResultText(text: string): string | undefined {
 
 /** The name of what a call addressed, which its result states under
  *  `details.targetName`: the display name of a session, the title or URL of
- *  a web page, or the model that answered a script's model call. The call itself carries at most an id. The display of the tool
+ *  a web page, or the model that answered a script's model call. For a web request of a script it is the status and size of what
+ *  the address gave. The call itself carries only an id or an address. The display of the tool
  *  places the name in the row, live and reopened (PI-INTERACTION-222). Exported for the derived-history tool-result meta reader. */
 export function resultTargetName(details: unknown): string | undefined {
   const name = asRecord(details)?.targetName;

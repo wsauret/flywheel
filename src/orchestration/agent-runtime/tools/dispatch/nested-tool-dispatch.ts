@@ -17,6 +17,7 @@ import { bridgeExternalPromise } from "../../external-promise-bridge.js";
 import { readJsonValue } from "../../../../infra/providers/llm/json-parse.js";
 import { asRecord } from "../../../../infra/guards/record.js";
 import { describeInputRepair } from "../input/coerce-input.js";
+import { toolOfScriptFunction } from "./tool-catalog.js";
 import type { ExecutionWhitelist } from "./tool-policy.js";
 import { ensureAdmissionPrepared, executePreparedTool, prepareToolCall, preparedToolAdmission, withInputRepairNotice, type ExecutionAdmission, type PreparedToolCall, type ToolExecutionGate } from "./tool-dispatch.js";
 import type { ToolConcurrencyGate } from "./tool-concurrency-gate.js";
@@ -116,12 +117,16 @@ export function executeDispatchedTool(options: ToolDispatchExecutionOptions): Ef
     }
     return yield* Effect.uninterruptibleMask((restore) => Effect.scoped(Effect.gen(function* () {
       yield* Effect.sync(() => writeToolLifecycleDiagnostic(prepared.call, "admission-wait"));
+      let release: (() => void) | undefined;
+      const releasePermit = (): void => {
+        if (release === undefined) return;
+        release();
+        release = undefined;
+        writeToolLifecycleDiagnostic(prepared.call, "permit-released");
+      };
       yield* Effect.acquireRelease(
-        Effect.promise(() => options.gate.acquire(admission, options.admissionSignal)),
-        (release) => Effect.sync(() => {
-          release();
-          writeToolLifecycleDiagnostic(prepared.call, "permit-released");
-        }),
+        Effect.promise(async () => { release = await options.gate.acquire(admission, options.admissionSignal); }),
+        () => Effect.sync(releasePermit),
       );
       yield* Effect.sync(() => writeToolLifecycleDiagnostic(prepared.call, "admitted"));
       const admissionExit = yield* Effect.exit(restore(Effect.void));
@@ -134,7 +139,11 @@ export function executeDispatchedTool(options: ToolDispatchExecutionOptions): Ef
         const closed = context.refuseAfterHandoff?.(prepared.call);
         if (closed) return Promise.resolve(closed);
         const signal = mergeAbortSignals(options.signal, bridgeSignal);
-        return executePreparedTool(prepared, { ...context, signal }, options.toolExecutionGate ? { gate: options.toolExecutionGate } : {}).then((result) =>
+        const { script } = context;
+        const stream = script?.stream;
+        // The script makes other calls while it reads a streamed reply, and one of them can need the whole gate.
+        const streaming = stream ? { script: { ...script, stream: { ...stream, open: (...reply: Parameters<typeof stream.open>) => { releasePermit(); stream.open(...reply); } } } } : {};
+        return executePreparedTool(prepared, { ...context, ...streaming, signal }, options.toolExecutionGate ? { gate: options.toolExecutionGate } : {}).then((result) =>
           signal.aborted && result.outcome === "error" ? { ...result, outcome: "interrupted" as const } : result);
       });
       const exit = yield* Effect.exit(restore(bridge.owned));
@@ -311,7 +320,10 @@ export function createNestedToolDispatchBatch(options: {
       });
       // An unresolved name records a compact reason: the provider-level text lists every callable name, which
       // the caller's own diagnostic replaces (ARCH-TOOLS-009).
-      if (tool === undefined) return yield* refuse({ content: `Unknown tool '${prepared.call.name}'.`, outcome: "error" });
+      if (tool === undefined) {
+        const content = scriptFunction ? `${name}() is not available to this agent, because the ${toolOfScriptFunction(name) ?? name} tool is not.` : `Unknown tool '${prepared.call.name}'.`;
+        return yield* refuse({ content, outcome: "error" });
+      }
       const refuseDirectOnly = (reason: string) => {
         const [form] = [...options.functions ?? []].flatMap(([scriptName, { tool: { name: formOf } }]) => formOf === tool.name ? [scriptName] : []);
         const instead = form === undefined ? "Call it directly, outside the script." : `In a script, call ${form}() instead.`;

@@ -31,6 +31,11 @@ export function shellCommandOf(name: string, input: Readonly<RuntimeToolInput>, 
   return registrationNamed(name, createToolRegistry())?.shellCommand?.(input, executionCwd)
 }
 
+/** The tool whose function scripts call by `name`, such as `read` for `Bun.file`. */
+export function toolOfScriptFunction(name: string): string | undefined {
+  return [...createToolRegistry().values()].find(({ scriptFunction }) => scriptFunction === name)?.tool
+}
+
 /** Why `selection` leaves the tool of the tool term `term` off, in the words
  *  that every refusal for a disabled module uses, or undefined while the
  *  module that contributes the tool and every module that it needs are on.

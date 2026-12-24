@@ -1,3 +1,4 @@
+import type { Redacted } from "effect";
 import type { CapabilityAdmission, CapabilityGrant, CapabilityRequest, ModulePolicy } from "../../config/policy/module-policy.js";
 import type { LauncherScope } from "../../../infra/process-supervisor.js";
 import type { ToolAction } from "../../../infra/definitions/workflow/workflow-types.js";
@@ -311,6 +312,23 @@ export interface RetainedFullContent {
  *  memory only: no fact, log, or model text holds it, so the call's input and result state its size and hash. */
 export interface CallData {
   readonly bytes: Uint8Array<ArrayBuffer>;
+  /** The names and values of HTTP headers, whose values are secrets by default. */
+  readonly headers?: Redacted.Redacted<readonly (readonly [name: string, value: string])[]>;
+}
+
+/** Why a script needs no more of a reply that it reads in parts: it left the rest unread, its own signal aborted the call,
+ *  or it held too much data. */
+export type ReplyCancel = "unread" | "aborted" | "too-large";
+
+/** Lets a call answer its script before the call ends (ARCH-TOOLS-087). */
+export interface ReplyStream {
+  /** Aborts with a `ReplyCancel` as its reason. */
+  readonly canceled: AbortSignal;
+  /** Gives the script `head` as the result of the call. The script then asks `next` for one part after the other: a
+   *  success with data is a part, one without data is the end, and a failure rejects the read. What the call returns
+   *  later is only its record, so it returns before or as `next` gives the end or a failure. The call holds no permit of
+   *  the concurrency gate from here on (ARCH-TOOLS-004). */
+  readonly open: (head: ToolResult, next: () => Promise<ToolResult>) => void;
 }
 
 /** The memory that a script and one of its nested calls share while the call runs. */
@@ -321,6 +339,7 @@ export interface CallExchange {
    *  or the call failed. A call asks before it allocates a reply that can be large. Gives the refusal when the script's
    *  replies leave no such room. */
   readonly reserveReply?: (bytes: number) => string | undefined;
+  readonly stream?: ReplyStream;
 }
 
 /** The most bytes that one call takes or gives beside its record. */
