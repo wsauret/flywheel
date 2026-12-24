@@ -1,0 +1,14 @@
+tests/unit/tui/transcript/output-blocks/markdown-incremental-lexing.test.ts
+  h_4b47e9e4a8b456 155
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "0b1dbae85a57ba36386de16aa3bf0537faa4e001",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
