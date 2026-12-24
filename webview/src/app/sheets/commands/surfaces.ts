@@ -11,6 +11,7 @@ import type { ClientContextValue } from "../../client-context.js"
 import { openFont, openTheme } from "../settings/appearance.js"
 import { openHeaderEditor } from "../settings/header-editor.js"
 import { requestServiceRestart } from "../workspace/service-restart.js"
+import { copyAnswer } from "./answer-copy.js"
 
 /** One place this client opens for a command, by the surface id the command
  *  catalog names (ARCH-PROTOCOL-037). Every command menu entry that opens a
@@ -77,6 +78,7 @@ function kernelSurfaces(client: ClientContextValue): KernelSurfaceTable {
     resume: { action: true, open: () => client.actions.resume() },
     "attach-files": { action: true, open: () => client.pickFiles() },
     find: { open: (opening) => client.openFind(opening?.argument) },
+    copy: { action: true, open: (opening) => { void copyAnswer(client, opening?.argument) }, listed: () => client.state().sessionId !== undefined },
     // Close chat acts on the chat in front only, so a pane with no session
     // lists none, and an agent's view refuses it as a chat-only command.
     "close-chat": {

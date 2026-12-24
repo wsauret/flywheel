@@ -23,6 +23,7 @@ export const KERNEL_COMMAND_NAMES = {
   resume: "Resume",
   attach: "Attach files",
   find: "Find in transcripts",
+  copy: "Copy answer",
   fork: "Fork conversation",
   close: "Close chat",
   help: "Commands",

@@ -14,6 +14,7 @@ Type a command at the start of the prompt, or choose it in the command palette (
 | `/clear` | `/reset` |  | Open a fresh chat tab |
 | `/close` |  |  | End this chat's work now and close it; Resume can continue its turn |
 | `/compact` |  |  | Compact the conversation context |
+| `/copy` |  |  | Copy the last answer, or one of its code blocks by number |
 | `/doctor` |  |  | Check what Flywheel needs from this machine and report what to repair |
 | `/effort` |  |  | Choose the model and effort of the conversation in view |
 | `/exit` | `/quit` |  | Exit Flywheel |

@@ -1,6 +1,6 @@
 import { createMemo, createRenderEffect } from "solid-js"
 
-import { copyFrom } from "../../../controls/copy.js"
+import { copyFrom } from "../../reading/copy.js"
 import { createMarkdownStream } from "./markdown.js"
 import { patchMarkdownChildren } from "./markdown-dom.js"
 

@@ -388,8 +388,10 @@
  *  Version 114: `effort` is absent from an assignment row, a role view, and
  *  the chat default whose model takes no reasoning effort. An older client
  *  rejects the reading.
+ *  Version 115: the `copy` command opens the `copy` surface. An older client
+ *  cannot open it.
  */
-export const RUNTIME_PROTOCOL_VERSION = 114
+export const RUNTIME_PROTOCOL_VERSION = 115
 
 const RUNTIME_EVENT_HEARTBEAT_INTERVAL_MS = 5_000
 
