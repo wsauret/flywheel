@@ -1,0 +1,28 @@
+src/orchestration/app-service/projections/output/transcript-projection-cache.ts
+  h_4b47e9e4a8b456 480
+src/orchestration/workflow-host/execution/agent-callback.ts
+  h_4b47e9e4a8b456 587
+src/orchestration/workflow-host/execution/runner.ts
+  h_4b47e9e4a8b456 61,139-140
+src/orchestration/workflow-host/execution/turn-interruptions.ts
+  h_4b47e9e4a8b456 3,19-20,37,56-61
+tests/unit/orchestration/app-service/output-projection-child-cards.test.ts
+  h_4b47e9e4a8b456 9
+tests/unit/orchestration/modules/workflows/tool-summary.test.ts
+  h_4b47e9e4a8b456 168
+tests/unit/orchestration/workflow-host/workflow-interruption.test.ts
+  h_4b47e9e4a8b456 162,172,198,209,211-213,217,513,516,534
+tests/unit/workflows/vm/host/admission-hold.test.ts
+  h_4b47e9e4a8b456 39,41-43,49
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "644d5404710bbf5b6094191b62c6add46ce553b0",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
