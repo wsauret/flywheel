@@ -1,0 +1,64 @@
+docs/architecture.md
+  h_4b47e9e4a8b456 230,232,243,277-280,296,298-301
+src/cli/events/event-maintain.ts
+  h_4b47e9e4a8b456 7,12,18-19,53-55,83,91-96,108-142,144-158,172-174,178,338,347
+src/infra/platform/files/atomic-write.ts
+  h_4b47e9e4a8b456 1,5-6,50-81
+src/infra/platform/files/sqlite-durability.ts
+  h_4b47e9e4a8b456 1,53-73
+src/infra/platform/files/windows/windows-file-replacement.ts
+  h_4b47e9e4a8b456 16-17,120
+src/infra/substrate/store/sqlite-event-store-core.ts
+  h_4b47e9e4a8b456 6,373-380,385
+src/infra/substrate/store/sqlite-event-store.ts
+  h_4b47e9e4a8b456 28,428-433
+src/orchestration/app-service/account/projects/project-storage.ts
+  h_4b47e9e4a8b456 8-10,16-17,86,95-96,105,147-154,179-180,184-185,197-199
+src/orchestration/app-service/background/runtime-maintenance-owner.ts
+  h_4b47e9e4a8b456 11,52-54,108-109,111,115,118,134,156,213,225-228
+src/orchestration/app-service/background/runtime-maintenance-worker.ts
+  h_4b47e9e4a8b456 15,29,51,56,83-89
+src/orchestration/modules/development/cli/cache-report.ts
+  h_4b47e9e4a8b456 12,57-60
+src/orchestration/modules/development/cli/efficiency.ts
+  h_4b47e9e4a8b456 3,55-62
+src/orchestration/session/persistence/storage/event-store-maintenance.ts
+  h_4b47e9e4a8b456 99-100,106-107,334,358,364,379-380,537-543,545-546,548,552,562-566,570,605
+src/orchestration/session/persistence/storage/event-store-rebuild.ts
+  h_4b47e9e4a8b456 1-260
+src/orchestration/workspace-state/store-reclaim.ts
+  h_4b47e9e4a8b456 4,6,9-10,16-20,23-26,29-39,41-42,44,46-57,59-63,68-78
+src/orchestration/workspace-state/workspace-state-generation.ts
+  h_4b47e9e4a8b456 148
+src/orchestration/workspace-state/workspace-state.ts
+  h_4b47e9e4a8b456 11,47-49
+src/protocol/store-reclaim.ts
+  h_4b47e9e4a8b456 10
+tests/unit/cli/events/event-maintain-project-root.test.ts
+  h_4b47e9e4a8b456 3,40-43,50,120-151
+tests/unit/infra/platform/files/atomic-write.test.ts
+  h_4b47e9e4a8b456 6,31-65
+tests/unit/orchestration/app-service/background/runtime-maintenance-owner.test.ts
+  h_4b47e9e4a8b456 170,183-184,186
+tests/unit/orchestration/app-service/background/runtime-maintenance-worker.test.ts
+  h_4b47e9e4a8b456 3,171-193
+tests/unit/orchestration/modules/reclaim-storage/service.test.ts
+  h_4b47e9e4a8b456 8-9,47,108,138,147,172,185,192,195-200
+tests/unit/orchestration/session/persistence/storage/event-store-maintenance.test.ts
+  h_4b47e9e4a8b456 25-26,262-268
+tests/unit/orchestration/workspace-state/store-reclaim.test.ts
+  h_4b47e9e4a8b456 1,3-5,9,12-14,16,20,25-28,30-31,33,51,58-265
+tests/unit/orchestration/workspace-state/workspace-state.test.ts
+  h_4b47e9e4a8b456 213-230
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "fe0ca7e9a65b4e2209e0e498b6559dee527502fb",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
