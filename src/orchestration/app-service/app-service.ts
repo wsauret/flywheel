@@ -411,15 +411,13 @@ export function createFlywheelAppService(deps: FlywheelAppServiceDeps): Flywheel
     if (isAdmittedMutation(mutation) || mutation.type.startsWith("auth.profile.")) {
       throw new Error(`Mutation ${mutation.type} reached the basic mutation dispatcher`)
     }
-    const targetSessionId = mutationSessionId(mutation)
-    const wasKnown = targetSessionId ? await deps.projection.liveCatalogRow(targetSessionId) !== null || await deps.projection.catalogRow(targetSessionId) !== null : false
     const result = await dispatchFrontendMutation(mutation, { chat: { supervisor: deps.runtimeSupervisor }, send: { supervisor: deps.runtimeSupervisor, modules: deps.moduleProtocol }, commands: deps.commandInvoke, modules: deps.moduleProtocol })
     startupTrace(`app-service dispatch ${mutation.type} done`)
     // A command that created a session answers only its id; the row it needs
     // is published here, as a fork's is, so the client can foreground it at once.
     if ("kind" in result && result.kind === "focus-session") await publishSessionCatalogRow(result.sessionId, "session.added")
     if ("ok" in result && result.ok && "sessionId" in result && result.sessionId) {
-      const published = await publishSessionMutationResult(mutation, result.sessionId, wasKnown)
+      const published = await publishSessionMutationResult(mutation, result.sessionId)
       startupTrace(`app-service dispatch ${mutation.type} done`)
       return published ?? result
     }
@@ -430,7 +428,6 @@ export function createFlywheelAppService(deps: FlywheelAppServiceDeps): Flywheel
   async function publishSessionMutationResult(
     mutation: FrontendMutation,
     sessionId: string,
-    wasKnown: boolean,
   ): Promise<(MutationResult & { ok: true; sessionId: string }) | undefined> {
     if (mutationDeletesSession(mutation)) {
       // No publish here: manager.delete fires the projection's change signal,
@@ -441,7 +438,7 @@ export function createFlywheelAppService(deps: FlywheelAppServiceDeps): Flywheel
     }
     if (mutation.type === "session.discard_transient") return undefined
 
-    const published = await publishSessionCatalogRow(sessionId, mutation.type === "session.fork" ? "session.added" : wasKnown ? "session.updated" : "session.added")
+    const published = await publishSessionCatalogRow(sessionId, createsSession(mutation) ? "session.added" : "session.updated")
     if (published) return published
 
     return undefined
@@ -457,8 +454,11 @@ export function createFlywheelAppService(deps: FlywheelAppServiceDeps): Flywheel
 const runtimeVersion = readAppVersion()
 
 
-function mutationSessionId(mutation: FrontendMutation): string | undefined {
-  return "sessionId" in mutation ? mutation.sessionId : undefined
+/** Whether the command answers with a session it created. The command itself
+ *  says so: a catalog read before it would hold an interrupt behind a busy
+ *  store. */
+function createsSession(mutation: FrontendMutation): boolean {
+  return mutation.type === "chat.open" || mutation.type === "session.fork" || !("sessionId" in mutation)
 }
 
 function mutationDeletesSession(mutation: FrontendMutation): boolean {

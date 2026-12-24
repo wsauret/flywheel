@@ -75,6 +75,7 @@ function lifecycleStub(): ChatPorts {
     pendingTurnSettlement: undefined,
     lastTurnEnding: undefined,
     awaitLogicalTurnDurability: async () => {},
+    savingPersonInterrupt: undefined,
     terminateBackgroundWorks: async () => {},
     terminateBackgroundWork() {},
     releaseForegroundBash() { return false },

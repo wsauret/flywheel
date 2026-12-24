@@ -10,7 +10,7 @@ import { publishTestSubagent } from "../session/_session-manager-fixtures"
 // An exit that begins right after the person's Interrupt keeps that
 // interrupt's own turn end, so the next start leaves the agent interrupted
 // (PI-INTERACTION-102, ARCH-SESSIONS-018).
-test("an exit right after a person's Interrupt of one agent keeps that agent interrupted while its cut turn ends after its sibling's", async () => {
+test("an exit right after a person's Interrupt of one agent keeps that agent interrupted while its cut turn ends after its sibling's, and shows no interrupt on the sibling", async () => {
   const f = await fixture()
   const unwind = Promise.withResolvers<void>()
   try {
@@ -24,6 +24,7 @@ test("an exit right after a person's Interrupt of one agent keeps that agent int
     await Bun.sleep(20)
     unwind.resolve()
     await restarted
+    expect(f.shownInterrupts).toEqual([(await f.member(first)).sessionId])
     expect(f.counts.get(first)).toBe(1)
     expect(await f.runner.cut(await f.address("a"))).toEqual({ kind: "interrupt", by: "person" })
   } finally { unwind.resolve(); await f.dispose() }

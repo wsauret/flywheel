@@ -45,7 +45,7 @@ describe("SessionEventAdapter", () => {
     expect(patches.slice(2)).toEqual([{ runnerState: "idle", waitingOnBackgroundWork: true }])
   })
 
-  it("reports an interrupted turn idle only when the loop parks after its record", () => {
+  it("reports an interrupted turn idle at the cut, before the loop parks after its record", () => {
     const bus = new EventBus()
     const emit = createEmit(bus)
     const patches: ChatEntryPatch[] = []
@@ -54,12 +54,12 @@ describe("SessionEventAdapter", () => {
     connect(bus, adapter)
 
     emit("agent.turn.interrupted", { sessionId: "s1", data: {} })
-    // The interrupt alone reports nothing: the turn-end record is not yet durable.
-    expect(patches).toEqual([])
+    const atRest = { runnerState: "idle", streamingStartedAt: null, waitingOnBackgroundWork: false } as const
+    expect(patches).toEqual([atRest])
     emit("agent.turn.parked", { sessionId: "s1", data: { handoffWritten: false, turnCount: 1, activeBackgroundCount: 1, parkedOnBackgroundWork: false, userResumeRequired: true, park: "interrupted" } })
 
     // Background work still runs, but the park waits for the person.
-    expect(patches).toEqual([{ runnerState: "idle", streamingStartedAt: null, waitingOnBackgroundWork: false }])
+    expect(patches).toEqual([atRest, atRest])
   })
 
   it("reports a finished turn idle only when the loop parks, not at its logical end", () => {

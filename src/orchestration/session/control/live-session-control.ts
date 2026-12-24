@@ -4,6 +4,7 @@ import type { AsyncEventStateReadSurface } from "../../../infra/substrate/store/
 import type { ModuleRuntimes } from "../../../infra/definitions/modules/module-runtime.js"
 import type { HeldBackgroundNotification } from "../conversation/queued-background-notifications.js"
 import type { TurnInterruption } from "../conversation/turn-end-record.js"
+import type { PausedBy } from "../../../infra/substrate/events/output-blocks.js"
 import type { BackgroundWorkTracking } from "./background-work/background-work.js"
 import type { DeliveryOutcome, LiveRecipientState } from "../message-disposition.js"
 
@@ -29,13 +30,17 @@ interface LiveChildRun {
    *  parent with its tombstone. */
   stop(by: "person" | "agent" | "deletion"): void
   /** Cuts the run and settles it as interrupted by `by` (saved as
-   *  `paused`), keeping its binding for resume. Resolves once the run is
-   *  settled and its session inactive, with false when the run's end was
-   *  already decided, such as by its handoff, the return of its loop, or a
-   *  failure; it resolves after settlement either way. The interrupt of a
-   *  person, of the parent agent, and of the runtime's planned replacement
-   *  are this one operation. */
+   *  `paused`), keeping its binding for resume. Resolves with true once the
+   *  run is settled and its session inactive. Resolves with false when the
+   *  run's end was already decided, such as by its handoff, the return of
+   *  its loop, or a failure: at once for a person or an agent, and after
+   *  settlement for the runtime's stop, which must not outrun the
+   *  completion. The interrupt of a person, of the parent agent, and of the
+   *  runtime's planned replacement are this one operation. */
   interrupt(by: TurnInterruption): Promise<boolean>
+  /** Who paused the run, from the cut until the run settles, for a cut that
+   *  surfaces show. The saved run reads as active until then. */
+  readonly interruptedBy?: PausedBy
   /** The operations and tokens of the current run so far, read from the
    *  run's own counters on each call and never stored. */
   progress(): LiveChildRunProgress
@@ -176,6 +181,14 @@ export function liveWorkflowControls(store: AsyncEventStateReadSurface): readonl
 export function liveChildRun(store: AsyncEventStateReadSurface, sessionId: string): LiveChildControl | undefined {
   const control = liveSessionControl(store, sessionId)
   return isChildControl(control) ? control : undefined
+}
+
+/** The settlement of a subagent run whose visible cut is not saved yet. A
+ *  Resume or a message to the child waits for it: until then the saved run
+ *  still reads as active. */
+export function savingChildInterrupt(store: AsyncEventStateReadSurface, sessionId: string): Promise<void> | undefined {
+  const control = liveChildRun(store, sessionId)
+  return control?.child.interruptedBy === undefined ? undefined : control.settled
 }
 
 /** Every session live in this process, for the sessions a lookup lists. */

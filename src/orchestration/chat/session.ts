@@ -101,11 +101,16 @@ export function createChatSession(callbacks: ChatCallbacks, deps: ChatSessionDep
       return record
     },
     supersedeInterruptedTurn: () => {
-      // The durable turn end is the one authority on whether the last turn
-      // was interrupted, live or after a restart. A Resume keeps the
-      // approvals; only a new message that leaves the turn behind voids them.
-      const voiding = readChatTurnEnd(infra.projectionReader, deps.conversationId).then(async (turnEnd) => {
-        if (turnEnd?.end.reason !== "paused") return
+      // The durable turn end is the authority on whether the last turn was
+      // interrupted, live or after a restart. Until an interrupt is saved,
+      // the live cut answers; a question's interrupt records no turn end. A
+      // Resume keeps the approvals; only a new message that leaves the turn
+      // behind voids them.
+      const cut = lifecycle.savingPersonInterrupt !== undefined && !deps.treeWriter.holdsForQuestion()
+      const interrupted = cut ? Promise.resolve(true)
+        : readChatTurnEnd(infra.projectionReader, deps.conversationId).then((turnEnd) => turnEnd?.end.reason === "paused")
+      const voiding = interrupted.then(async (left) => {
+        if (!left) return
         const result = await voidUnclaimedDecisions({
           store: infra.eventStore,
           writer: infra.sessionEventWriter,
@@ -228,6 +233,7 @@ export function createChatSession(callbacks: ChatCallbacks, deps: ChatSessionDep
     get pendingPersonInterrupt() {
       return lifecycle.turnCut?.kind === "interrupted" ? lifecycle.awaitLogicalTurnDurability() : undefined
     },
+    get savingPersonInterrupt() { return lifecycle.savingPersonInterrupt },
     get lastTurnEnding() { return lifecycle.lastTurnEnding },
     applyProjectionEvent: (event) => inSession(() => {
       session.applyProjectionEvent(event)

@@ -13,6 +13,7 @@ import { createTranscriptProjectionCache } from "../../../../src/orchestration/a
 import { buildSessionMetadataAppend } from "../../../../src/orchestration/session/metadata/catalog/session-metadata-store.js"
 import { buildSessionCreatedFact } from "../../../../src/orchestration/session/metadata/session-metadata-facts.js"
 import { temporaryDirectories } from "../../../helpers/directories.js"
+import { registerTestChildRun } from "../../../helpers/live-child-run.js"
 import { countStateRequests } from "../../../helpers/state-requests.js"
 import { batch, deltas, outputProjectionRuntime, sink, textBlock, upsertChange } from "./_output-projection-fixtures.js"
 import { quietOutputCollaborators } from "../../../helpers/output-projection-deps.js"
@@ -290,6 +291,24 @@ describe("output projection child cards", () => {
         kind: "upsert", blockId: "tool:dispatch",
         block: { kind: "agentGroup", totalTokens: 23900, totalToolCount: 2, children: [] },
       }])
+
+      // A live cut shows on the card at once: its save and every store read
+      // can still wait. The card keeps the figures that the client holds.
+      s.patches.length = 0
+      const cut = Promise.withResolvers<void>()
+      const unregister = registerTestChildRun(reader, { sessionId: "child", runId: "dispatch", parentSessionId: "parent", parentConversationId: "conv-parent", parentToolCallId: "dispatch", interruptedBy: "person", settled: cut.promise })
+      hold = { reached: Promise.withResolvers(), release: Promise.withResolvers() }
+      const { release } = hold
+      const paused: AnyBlock = { ...card, status: "paused", pausedBy: "person", linkUri: "flywheel://session/child" }
+      store.updateChatEntry("child", { runnerState: "idle", streamingStartedAt: null })
+      store.updateChatEntry("parent", { outputBlocks: [paused], visibleMessageCountSuffix: 0, outputChanges: batch([upsertChange(0, paused)]) })
+      await Bun.sleep(1)
+      const shown = deltas(s.patches, "parent").at(-1)?.blocks[0]
+      expect(shown).toMatchObject({ kind: "upsert", blockId: "tool:dispatch", block: { status: "paused", pausedBy: "person", model: "test", totalTokens: 23900, totalToolCount: 2, children: [] } })
+      expect(shown).not.toHaveProperty("block.activeStartedAt")
+      release.resolve()
+      hold = undefined
+      unregister()
     } finally {
       projection.dispose()
       await cache.dispose()

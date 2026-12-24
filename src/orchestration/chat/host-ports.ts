@@ -93,6 +93,9 @@ export interface ChatPorts {
   /** How the last turn ended, until the chat accepts input or starts another turn. */
   readonly lastTurnEnding: ChatTurnEnding | undefined
   awaitLogicalTurnDurability(): Promise<void>
+  /** The save of the person's cut of the current turn, only while it is not
+   *  stored yet (`ChatRunner.savingPersonInterrupt`). */
+  readonly savingPersonInterrupt: Promise<void> | undefined
   terminateBackgroundWorks(): Promise<void>
   terminateBackgroundWork(toolUseId: string): void
   releaseForegroundBash(toolUseId: string): boolean

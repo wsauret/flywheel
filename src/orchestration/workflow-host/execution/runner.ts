@@ -358,15 +358,15 @@ export function createWorkflowRunner(opts: WorkflowRunnerFactoryOptions): Workfl
   /** The runtime's cut of the running agents as it stops: each parks and
    *  records its turn end, and the abort that follows pauses the run with
    *  each attempt's conversation kept, so the next start re-enters them and
-   *  never restarts an attempt. Only the exit's own cuts need this wait.
+   *  never restarts an attempt. That start continues the agents, so the cut
+   *  shows on none of them. Only the exit's own cuts need this wait.
    *  `saveInterrupts` saves deliberate interrupts after the agents end,
    *  even if they never parked (PI-INTERACTION-102). */
   async function interruptForExit(): Promise<void> {
     exiting = true
     const ended = runSettled
     if (ended === null) return
-    const cutAttempts = Log.runWithSession(sessionId, () => interruptTurns("exit"))
-    if (cutAttempts !== undefined) showInterrupt(cutAttempts)
+    Log.runWithSession(sessionId, () => interruptTurns("exit"))
     exitWait = Promise.withResolvers<void>()
     settleExitWait()
     await Promise.race([exitWait.promise, ended])

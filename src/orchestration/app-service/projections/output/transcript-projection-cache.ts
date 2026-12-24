@@ -25,6 +25,8 @@ import { errorMessage } from "../../../../infra/diagnostics/error-message.js"
 import { Log } from "../../../../infra/diagnostics/log.js"
 import { memoizeSuccess } from "../../../../infra/async/success-memo.js"
 import { ProjectionPageError } from "../../../../infra/substrate/projection/projection-pages.js"
+import { parseSessionLink } from "../../../../protocol/client/session/session-links.js"
+import { liveChildRun } from "../../../session/control/live-session-control.js"
 import { messageSessionLabel } from "../../../../protocol/client/chat/message-sender.js"
 
 /** Formats a proven session type for a message row. */
@@ -103,6 +105,9 @@ interface ResidentSession {
   readonly projections: Map<string, { readonly conversationId: string; readonly projection: TranscriptProjection }>
   /** The subagent children whose residents this session's live cards keep. */
   readonly children: Set<string>
+  /** Each subagent card as last projected while its run was in flight, by its
+   *  tool call: a cut that still saves shows on it without a store read. */
+  readonly runningCards: Map<string, AgentGroupBlock>
   lastAccess: number
   /** The reads building this resident now. */
   reads: number
@@ -292,6 +297,7 @@ export function createTranscriptProjectionCache(deps: TranscriptProjectionCacheD
         },
         projections: new Map(),
         children: new Set(),
+        runningCards: new Map(),
         lastAccess: now(),
         reads: 0,
       }
@@ -440,10 +446,40 @@ export function createTranscriptProjectionCache(deps: TranscriptProjectionCacheD
     return { ...indexed, readBlock: async (index) => nameTarget(names, await indexed.readBlock(index)) }
   }
 
-  /** The block as a client shows it: a card states its run, and every row
+  /** The card of a subagent whose cut still saves, from live state alone:
+   *  the saved run reads as active until then. `shown` is the running card
+   *  as last projected, which the pause goes over. Undefined when no such
+   *  cut holds the card's run. */
+  function cutCard(card: AgentGroupBlock, shown: AgentGroupBlock | undefined): AgentGroupBlock | undefined {
+    const childSessionId = parseSessionLink(card.linkUri)?.sessionId
+    if (shown === undefined || childSessionId === undefined || card.containerKind !== "subagent") return undefined
+    const run = liveChildRun(deps.reader, childSessionId)?.child
+    if (run?.interruptedBy === undefined || run.parentToolCallId !== card.toolUseId) return undefined
+    const { activity: _activity, duration: _running, ...held } = withoutState(shown)
+    const child = deps.sessionStore.get(childSessionId)
+    return { ...held, ...(child && child.accumulatedActiveMs > 0 ? { duration: child.accumulatedActiveMs } : {}), status: "paused", pausedBy: run.interruptedBy }
+  }
+
+  /** The block as a client shows it. A cut that still saves decides a
+   *  subagent card, also one that lands while the store holds a read. */
+  async function projectBlock(sessionId: string, block: AnyBlock, unit: ProjectionUnit): Promise<AnyBlock> {
+    const runningCards = residents.get(sessionId)?.runningCards
+    const cut = block.kind === "agentGroup" ? cutCard(block, runningCards?.get(block.toolUseId)) : undefined
+    if (cut) return cut
+    const projected = await projectStoredBlock(sessionId, block, unit)
+    if (projected.kind !== "agentGroup" || projected.containerKind !== "subagent") return projected
+    if (!isAgentInFlight(projected.status)) {
+      runningCards?.delete(projected.toolUseId)
+      return projected
+    }
+    residents.get(sessionId)?.runningCards.set(projected.toolUseId, projected)
+    return cutCard(projected, projected) ?? projected
+  }
+
+  /** The block as the store states it: a card states its run, and every row
    *  names the sessions it reads by their titles. A running subagent card
    *  names its newest call as it reads it, so each name is read once. */
-  async function projectBlock(sessionId: string, block: AnyBlock, unit: ProjectionUnit): Promise<AnyBlock> {
+  async function projectStoredBlock(sessionId: string, block: AnyBlock, unit: ProjectionUnit): Promise<AnyBlock> {
     if (block.kind !== "agentGroup") return nameSessions(unit, block)
     const { resident, toolSummaries: toolSummarySnapshot, toolMeta: meta } = await unit.snapshot()
     const summaries = toolSummarySnapshot.summaries

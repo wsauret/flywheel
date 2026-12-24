@@ -24,6 +24,7 @@ import { createRuntimeSummaryProjection } from "./catalog/runtime-summary-projec
 import { createSessionPlacements } from "../../session/metadata/catalog/session-metadata-store.js"
 import { workflowPlacements } from "../../module-contract/module-catalog.js"
 import { awaitsContinuation } from "../../session/control/owed-work.js"
+import { savingChildInterrupt } from "../../session/control/live-session-control.js"
 import { keptCommandsOf } from "../../session/command-handover.js"
 import { readSessionDurationFromReader } from "../../session/runtime-facts/session-duration-projection.js"
 import { sharedProcessorClaims } from "../../agent-runtime/tools/bash/execution/processor-claims.js"
@@ -67,6 +68,7 @@ export async function createFrontendProjections(scope: RuntimeOwnership, deps: F
     publish: bus.publish,
     flushOutput: outputProjection.flush,
     outputPosition: (sessionId) => bus.snapshotPosition({ kind: "cursor", cursor: outputCursor(sessionId) }),
+    savingInterrupt: (sessionId) => sessionStore.activeRunner(sessionId)?.savingPersonInterrupt ?? savingChildInterrupt(eventReader, sessionId),
     awaitsContinuation: (sessionId) => awaitsContinuation(projectionReader, sessionId),
     recordedActiveMs: async (sessionId) => (await readSessionDurationFromReader(projectionReader, sessionId)).accumulatedActiveMs,
     onStored: eventStore.onStored,

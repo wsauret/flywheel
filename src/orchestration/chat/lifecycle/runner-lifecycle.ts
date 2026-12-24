@@ -752,6 +752,7 @@ export function createChatRunnerLifecycle(lifecycleInput: ChatRunnerLifecycleInp
     get pendingTurnSettlement() { return durability.pendingTurnSettlement },
     get lastTurnEnding() { return lastTurnEnding },
     awaitLogicalTurnDurability: durability.awaitDurable,
+    get savingPersonInterrupt() { return wait.turnCut()?.kind === "interrupted" ? durability.saving : undefined },
     learn() {
       if (deps.rootChatCompletion?.sealed) return false
       return moduleHosts.review()

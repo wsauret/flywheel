@@ -8,6 +8,7 @@ import { readOwedWork } from "../../../../../src/orchestration/session/control/o
 import { createChildSessionControl } from "../../../../../src/orchestration/session/control/messaging/child-session-control.js"
 import { QUEUED_BACKGROUND_NOTIFICATION_IN_FLIGHT_KIND } from "../../../../../src/orchestration/session/conversation/queued-background-notifications.js"
 import { repoDefinitions } from "../../../../helpers/project-definitions.js"
+import { registerTestChildRun } from "../../../../helpers/live-child-run.js"
 import { makeContext, TEST_RATIONALE } from "../../agent-runtime/subagent/_fixtures.js"
 import { continuationParentHost, continuationService, createRoot, heldRunner, runs, subagentChildHarnesses } from "./_subagent-child-fixtures.js"
 
@@ -64,6 +65,23 @@ test.each(["person", "agent"] as const)("an interrupt of a subagent by the %s en
     expect(resumed.runtimeSurfaces!.background!.tasks.liveWorkReferences()).toContainEqual({ kind: "session", sessionId: running })
     expect([heldByPerson, heldByAgent].map((id) => liveChildRun(harness.reader, id))).toEqual([undefined, undefined])
   } finally { await host.close(); await rootHost.owner.close(); await harness.close() }
+})
+
+test("the parent agent's interrupt cuts its live child while the store holds the child's saved state", async () => {
+  const harness = createHarness(heldRunner().createAgent)
+  const cut: string[] = []
+  const release = registerTestChildRun(harness.reader, { sessionId: "child", runId: "run", parentSessionId: "parent", parentConversationId: "conversation", parentToolCallId: "dispatch" })
+  const children = createChildSessionControl({
+    manager: { ...harness.manager, read: () => new Promise(() => {}) }, reader: harness.reader, projectionReader: harness.reader, writer: harness.writer, projectRoot: harness.projectRoot,
+    modules: composeModuleServices([]), deliverNotification: async () => false,
+    hosts: () => composeModuleHosts([]), interrupt: async (id) => { cut.push(id); return true },
+  })
+  try {
+    void children.interrupt("another parent", "child")
+    void children.interrupt("parent", "child")
+    await Bun.sleep(1)
+    expect(cut).toEqual(["child"])
+  } finally { release(); await harness.close() }
 })
 
 // The exit cuts every live run at once, the interrupted subagent's own

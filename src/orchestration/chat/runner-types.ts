@@ -23,6 +23,10 @@ export interface ChatRunner extends Runner, PooledRunner {
   /** The save point of the current person's cut, even after the chat shows
    *  idle. A pending question keeps its existing durable wait instead. */
   readonly pendingPersonInterrupt?: Promise<void>
+  /** The same save point, only until it settles. Meanwhile the store does not
+   *  say yet that the person holds the turn, so a reader of the turn's state
+   *  asks this first. */
+  readonly savingPersonInterrupt?: Promise<void>
   /** Continues the interrupted turn or step from where it stopped, with no
    *  new message; false when nothing is interrupted or the runner ended.
    *  `announce` is false after a planned replacement's unseen cut, so the

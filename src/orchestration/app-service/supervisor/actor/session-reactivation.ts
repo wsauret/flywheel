@@ -14,6 +14,7 @@ import { createSessionFactWriter } from "../../../session/persistence/session-fa
 import { recordedExecutionCwd } from "../../../session/metadata/session-execution-directory.js"
 import type { ChatSessionView } from "../../projections/session-view.js"
 import { turnInFlight } from "../../../session-store/activity.js"
+import type { SessionEntry } from "../../../session-store/types.js"
 import { Log } from "../../../../infra/diagnostics/log.js"
 import { recoverProjectionPages } from "../../../../infra/substrate/projection/projection-pages.js"
 import { durationMs } from "../../../../infra/diagnostics/operation-log.js"
@@ -137,15 +138,21 @@ async function activateOnce(deps: ReactivationDeps, sessionId: string): Promise<
 
 /** Who owns the open tool exchange of a chat's conversation, as this
  *  process knows it (ARCH-SESSIONS-054). A resident chat is this process's:
- *  its turn owns the exchange while it runs or waits on a question or on
- *  background work. A chat that is not resident runs no turn here, so the
+ *  its turn owns the exchange while it runs, waits on a question or on
+ *  background work, or still saves a person's cut. A chat that is not resident runs no turn here, so the
  *  owner record decides: a record that names the process whose session
  *  manager writes this runtime's records is this runtime's own. */
 export function chatExchangeOwner(deps: Pick<SessionRuntimeActorContext, "sessionStore" | "directories" | "sessionOwnerPid">, sessionId: string): ExchangeOwner {
   const entry = deps.sessionStore.get(sessionId)
-  if (entry) return entry.runner !== null && turnInFlight(entry) ? "live" : "idle"
+  if (entry) return holdsTurn(entry) ? "live" : "idle"
   if (isSessionOwnerGone(sessionId, deps.directories.projectRoot)) return "gone"
   return isSessionOwnedBy(sessionId, deps.directories.projectRoot, deps.sessionOwnerPid) ? "idle" : "live"
+}
+
+/** Whether the chat's runner holds its turn: the turn is in flight, or a
+ *  person cut it and the runner still saves what it committed. */
+function holdsTurn(entry: SessionEntry): boolean {
+  return entry.runner !== null && (turnInFlight(entry) || entry.runner.savingPersonInterrupt !== undefined)
 }
 
 /** Puts `seed` in place of the open chat's display in the store. */
@@ -167,8 +174,8 @@ export function readOpenChatDisplaySeed(deps: OpenDisplayDeps, sessionId: string
  *  a reconciliation settles. The queued rows of the display stay after the
  *  new tail.
  *
- *  With `keep`, a runner whose turn runs, or is parked on a question or on
- *  background work, keeps its display, which is ahead of the log: text that
+ *  With `keep`, a runner whose turn runs, is parked on a question or on
+ *  background work, or still saves a person's cut keeps its display, which is ahead of the log: text that
  *  streamed and tools that run reach the log only at the turn's own commits,
  *  and the replacement would drop them for good. A caller that can come at
  *  any moment uses it, because a turn reports its park before its last commit
@@ -198,7 +205,7 @@ async function refreshOnce(deps: OpenDisplayDeps, sessionId: string, options: Re
   const current = deps.sessionStore.get(sessionId)
   if (current?.kind !== "chat") return
   if (options) {
-    const kept = current.runner !== null && turnInFlight(current)
+    const kept = holdsTurn(current)
     log.debug("open display refresh", { sessionId, keep: options.keep, runner: current.runner !== null, runnerState: current.runnerState, waitingOnBackgroundWork: current.waitingOnBackgroundWork, refreshed: !kept })
     if (kept) return
   }

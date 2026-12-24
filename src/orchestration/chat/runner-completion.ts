@@ -43,6 +43,8 @@ export function createChatTurnDurability(input: {
       pending?.resolve()
     },
     awaitDurable: () => durable,
+    /** The save that a begun turn still owes; undefined once it settled. */
+    get saving(): Promise<void> | undefined { return settlement && durable },
     recordPersonInterrupt,
     async end(): Promise<void> {
       const pending = settlement

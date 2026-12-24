@@ -30,6 +30,9 @@ export interface StatusProjectionDeps {
   readonly publish: (input: RuntimeUiPatchInput) => RuntimeUiPatch
   readonly flushOutput: (sessionId: string) => Promise<void>
   readonly outputPosition: (sessionId: string) => RuntimePosition
+  /** The save of a live run's visible cut, until it settles: the store does
+   *  not hold yet what ended the turn, and the runtime will not continue it. */
+  readonly savingInterrupt: (sessionId: string) => Promise<void> | undefined
   /** Whether the runtime will continue the session without a person's action. */
   readonly awaitsContinuation: (sessionId: string) => Promise<boolean>
   /** The active time the session's facts record, which a session no runner
@@ -132,7 +135,20 @@ export function createStatusProjection(deps: StatusProjectionDeps): StatusProjec
     read.catch(() => { if (replyWaitReads.get(sessionId) === read) replyWaitReads.delete(sessionId) })
     return read
   }
-  const view = async (sessionId: string, entry: SessionEntry): Promise<StatusView> => {
+  /** The status of an interrupted turn whose cut still saves, from live
+   *  state alone: idle, parked on nothing, with no settlement barrier. */
+  const cutView = (sessionId: string, entry: SessionEntry): StatusView | undefined => {
+    if (deps.savingInterrupt(sessionId) === undefined) return undefined
+    const turn = { activity: "idle", waitingOnBackgroundWork: false } as const
+    return {
+      ...statusView(sessionId, entry, deps.outputPosition, turn, [], displayedStart(sessionId, turn, [], entry.activityStartedAt), deps.processorHolds.heldToolCallIds(sessionId)),
+      settledOutputPosition: null,
+    }
+  }
+  // A cut that lands while the store holds a read decides over that read.
+  const view = async (sessionId: string, entry: SessionEntry): Promise<StatusView> =>
+    cutView(sessionId, entry) ?? await storedView(sessionId, entry).then((stored) => cutView(sessionId, entry) ?? stored)
+  const storedView = async (sessionId: string, entry: SessionEntry): Promise<StatusView> => {
     const replyWaits = await replyWaitsOf(sessionId)
     const activity = entryActivity(entry)
     if (!readsContinuation(activity)) continuation.delete(sessionId)
@@ -181,6 +197,23 @@ export function createStatusProjection(deps: StatusProjectionDeps): StatusProjec
     }).catch((error: unknown) => { recordBackgroundFailure(log, "status refresh", { sessionId }, error) })
   }
   const refresh = (sessionId: string): void => reproject(sessionId, true)
+  // A cut shows outside the session's lane, which a store read can hold. The
+  // end of its save, also a failed one, reads the stored status.
+  const shownCuts = new WeakSet<Promise<void>>()
+  const showCut = (sessionId: string): void => {
+    const saving = deps.savingInterrupt(sessionId)
+    const entry = deps.sessionStore.get(sessionId)
+    const cut = entry && cutView(sessionId, entry)
+    if (saving === undefined || cut === undefined) return
+    projection.set(sessionId, cut)
+    if (shownCuts.has(saving)) return
+    shownCuts.add(saving)
+    const saved = (): void => refresh(sessionId)
+    void saving.then(saved, saved)
+  }
+  const unsubscribeCuts = deps.sessionStore.onChange((changed) => {
+    for (const sessionId of changed ?? deps.sessionStore.allIds()) showCut(sessionId)
+  }, "status-interrupts")
   const unsubscribeHandedOver = deps.handedOver.onChange(reproject)
   const unsubscribeProcessorHolds = deps.processorHolds.onHoldsChanged(reproject)
   const unsubscribeReplyWaits = deps.replyWaits.onChange((sessionId) => {
@@ -218,6 +251,7 @@ export function createStatusProjection(deps: StatusProjectionDeps): StatusProjec
     },
     refresh,
     dispose() {
+      unsubscribeCuts()
       unsubscribeHandedOver()
       unsubscribeProcessorHolds()
       unsubscribeReplyWaits()

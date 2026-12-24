@@ -60,6 +60,8 @@ export async function fixture(queuedSuccessor = false, opening?: "before" | "ass
     for (const fact of facts) if (fact.type === "attempt.succeeded") completed.get(String(fact.payload.attemptId))?.resolve()
   })
   const interrupted: string[] = []
+  // The agent sessions whose view showed an interrupt, in order.
+  const shownInterrupts: string[] = []
   const aggregate: (string | undefined)[] = []
   const allInterrupted = Promise.withResolvers<void>()
   let failNext = firstFailure === "no handoff"
@@ -98,7 +100,7 @@ export async function fixture(queuedSuccessor = false, opening?: "before" | "ass
         await deliverSessionInput({ manager, projectionReader: store, eventWriter: store }, sessionId, { text: "Continue this member during initialization." })
       }
       await onAttach?.(sessionId)
-      return { onEvent() {}, applyProjectionEvent() {}, queueUserMessage() {}, lifecycle: {}, updateMetrics() {}, updateBackgroundCommands() {}, updateForegroundBash() {}, updateOperations() {}, dispose: async () => {} }
+      return { onEvent({ type }) { if (type === "agent.turn.interrupted") shownInterrupts.push(sessionId) }, applyProjectionEvent() {}, queueUserMessage() {}, lifecycle: {}, updateMetrics() {}, updateBackgroundCommands() {}, updateForegroundBash() {}, updateOperations() {}, dispose: async () => {} }
     },
     workflowDeps: {
       ...base,
@@ -222,7 +224,7 @@ export async function fixture(queuedSuccessor = false, opening?: "before" | "ass
   }
   return {
     endRun, stop, start, reopen, unwinds,
-    failed, opened, backgrounds, manager, localStore: runtime.runSync(LocalEventStoreService), get runner() { return runner }, get running() { return running }, store, root, counts, interrupted, aggregate, address, attempts, parks, resumed, finishes, completed, allInterrupted: allInterrupted.promise,
+    failed, opened, backgrounds, manager, localStore: runtime.runSync(LocalEventStoreService), get runner() { return runner }, get running() { return running }, store, root, counts, interrupted, shownInterrupts, aggregate, address, attempts, parks, resumed, finishes, completed, allInterrupted: allInterrupted.promise,
     capacityAttempt,
     control: liveWorkflowControl(runtime.runSync(EventReaderService), "session")!,
     async pair() {
