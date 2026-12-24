@@ -1,0 +1,18 @@
+src/orchestration/agent-runtime/tools/bash/bash-write-credit.ts
+  h_4b47e9e4a8b456 1-68
+tests/helpers/git-ai-attribution.ts
+  h_4b47e9e4a8b456 1-16
+tests/unit/orchestration/agent-runtime/tools/bash/bash-write-credit.test.ts
+  h_4b47e9e4a8b456 1-108
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "53ad33a2aaad7de987dee15e3df865d3481d943d",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
