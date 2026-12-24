@@ -11,8 +11,8 @@ import { accountServeErrorLogPath, accountServeLauncherExecutablePath, accountSe
 import { trustedProbeLaunch, type TrustedProbeLaunch } from "../../../../infra/platform/trusted-probe-launch.js"
 import { WINDOWS_SERVICE_LAUNCHER_NAME } from "../../../../infra/update/wrapper-directory.js"
 import { launchdPlist, REGISTRATION_FINGERPRINT_ENV, registrationFingerprint, type RegistrationReloadRecord, SERVICE_NAMES, type ServiceCommand, SERVICE_STOP_TIMEOUT_SECONDS, windowsTaskXml, windowsTaskXmlBytes } from "./account-service-registration.js"
-import type { AccountServiceInstallation, AccountServicePlatform, AccountServiceRegistrationControl, ServiceEnvironment, ServiceManager } from "./account-service-platform.js"
-import { logindLingerOffFor, systemdControl, systemdManager } from "./account-service-systemd.js"
+import type { AccountServiceInstallation, AccountServicePlatform, AccountServiceRegistrationControl, RegistrationObstacle, ServiceEnvironment, ServiceManager } from "./account-service-platform.js"
+import { logindLingerOffFor, systemdControl, systemdManager, systemdRuns } from "./account-service-systemd.js"
 import { installedExecutable, sourceRuntimeCommand } from "../../runtime-executable.js"
 import { AccountServiceInstallationError, answered, assertOk, failure, type ServiceCommandOutput, type ServiceCommandRunner } from "./service-manager-command.js"
 
@@ -120,6 +120,7 @@ export function accountServicePlatform(input: {
     ...accountLaunchdHost({ accountHome: input.accountHome, runCommand: serviceCommandRunner(input.runCommand, host) }),
     platform: host.platform,
     loginHome: currentLoginHome,
+    serviceManagerRuns: host.platform !== "linux" || systemdRuns(),
     env: host.env,
     command,
     launcher,
@@ -204,6 +205,7 @@ export function createAccountServiceInstallation(resolve: () => AccountServicePl
   }
   return {
     async installed() { return platform() === undefined ? null : await required().installed() },
+    async obstacle() { return platform() === undefined ? undefined : await required().obstacle() },
     async install() { await required().install() },
     async uninstall() { await required().uninstall() },
     async start() { return platform() === undefined ? false : await required().start() },
@@ -237,38 +239,42 @@ export function currentLoginHome(): string | undefined {
   }
 }
 
-/** The service manager's registration for this account, or nothing when the
- *  account home is not the home the manager serves. A registration made from
- *  another home would run the program against the login home anyway, under
- *  the one label and hub address the login account's own service holds, so an
- *  isolated home (a test's, a harness's) registers nothing and reports the
- *  service unavailable. */
+/** The service manager's registration for this account, or nothing where an
+ *  obstacle stands in its way: then no manager is asked. A registration made
+ *  from another home would run the program against the login home anyway,
+ *  under the one label and hub address the login account's own service holds,
+ *  so an isolated home (a test's, a harness's) registers nothing. A
+ *  registration on a machine that runs no service manager would start
+ *  nothing, and would keep the client from starting the service. */
 function installationOn(platform: AccountServicePlatform, accountHomeIsLoginHome: () => Promise<boolean | undefined>): AccountServiceInstallation {
-  let foreign: Promise<boolean> | undefined
-  // A login home the platform cannot name counts as this home, so a real
-  // account never loses its registration to a probe that fails.
-  const isForeign = (): Promise<boolean> => (foreign ??= accountHomeIsLoginHome().then((login) => {
-    if (login !== false) return false
-    log.info("account service registration is not applicable to this account home", { accountHome: platform.accountHome })
-    return true
-  }))
-  const manager = serviceManagerOn(platform, isForeign)
+  const manager = serviceManagerOn(platform)
+  const obstacle = async (): Promise<RegistrationObstacle | undefined> => {
+    // A login home the platform cannot name counts as this home, so a real
+    // account never loses its registration to a probe that fails.
+    if (await accountHomeIsLoginHome() === false) return "foreign home"
+    return platform.serviceManagerRuns ? undefined : "no service manager"
+  }
+  /** Whether a change of the registration can be made. A change that cannot
+   *  is recorded; a reading that finds the same obstacle is not. */
+  const changeable = async (): Promise<boolean> => {
+    const reason = await obstacle()
+    if (reason !== undefined) log.info("nothing can register the account service here, so no registration changes", { accountHome: platform.accountHome, reason })
+    return reason === undefined
+  }
   return {
-    async installed() { return (await isForeign()) ? null : await manager.installed() },
-    async install() { if (!(await isForeign())) await manager.install() },
-    async uninstall() { if (!(await isForeign())) await manager.uninstall() },
-    // The login-home question costs no command, so a home that is not the
-    // login home answers without one. launchd and systemd also read their
-    // registration file first; Task Scheduler queries its task.
-    start: () => manager.start(),
-    registered: () => manager.registered(),
+    obstacle,
+    async installed() { return await obstacle() === undefined ? await manager.installed() : null },
+    async install() { if (await changeable()) await manager.install() },
+    async uninstall() { if (await changeable()) await manager.uninstall() },
+    async start() { return await obstacle() === undefined && await manager.start() },
+    async registered() { return await obstacle() === undefined && await manager.registered() },
     async refresh() {
-      if (await isForeign()) return
+      if (!(await changeable())) return
       if (await manager.registered()) await manager.install()
       else log.info("no registration exists; an update creates none, so Process initiation stays off")
     },
     async lingerOffFor() {
-      if (platform.platform !== "linux" || platform.uid === undefined || await isForeign()) return undefined
+      if (platform.platform !== "linux" || platform.uid === undefined || await obstacle() !== undefined) return undefined
       return await logindLingerOffFor(platform.runCommand, platform.uid)
     },
   }
@@ -284,11 +290,11 @@ export function accountServiceRegistrationControl(platform: AccountServicePlatfo
   }
 }
 
-function serviceManagerOn(platform: AccountServicePlatform, isForeign: () => Promise<boolean>): ServiceManager {
+function serviceManagerOn(platform: AccountServicePlatform): ServiceManager {
   switch (platform.platform) {
-    case "darwin": return launchdManager(platform, isForeign)
-    case "linux": return systemdManager(platform, isForeign)
-    case "win32": return taskSchedulerManager(platform, isForeign)
+    case "darwin": return launchdManager(platform)
+    case "linux": return systemdManager(platform)
+    case "win32": return taskSchedulerManager(platform)
     default:
       return {
         async installed() { return false },
@@ -398,9 +404,9 @@ function launchdJob(host: LaunchdHost) {
   }
 }
 
-function launchdManager(platform: AccountServicePlatform, isForeign: () => Promise<boolean>): ServiceManager {
+function launchdManager(platform: AccountServicePlatform): ServiceManager {
   const job = launchdJob(platform)
-  const registered = async (): Promise<boolean> => platform.files.exists(job.plist) && !(await isForeign())
+  const registered = async (): Promise<boolean> => platform.files.exists(job.plist)
   return {
     registered,
     // Off removes the file first, and the job that its helper unloads can
@@ -583,22 +589,19 @@ function listsAccountTask(list: string, task: string): boolean {
   return list.split(/\r?\n/).some((line) => line.trim().toLowerCase().startsWith(row))
 }
 
-function taskSchedulerManager(platform: AccountServicePlatform, isForeign: () => Promise<boolean>): ServiceManager {
+function taskSchedulerManager(platform: AccountServicePlatform): ServiceManager {
   const run = platform.runCommand
   const task = platform.names.windowsTask
   /** The task's state as Task Scheduler lists it, with `Status` and
    *  `Scheduled Task State` among its fields. */
   const statusQuery = ["schtasks", "/Query", "/TN", task, "/FO", "LIST", "/V"]
   /** The task's listed state, or nothing when Task Scheduler holds no task.
-   *  Task Scheduler names the login user's one task from any home, so the
-   *  home is checked before the task is. A failed query states its cause in
-   *  the display language, so no text of it proves the task absent. Only a
-   *  list that does not name the task proves it. A task the list names, or a
-   *  list that cannot be read, throws the query's cause, because a task the
-   *  manager may hold is a registration and a starter; the next caller asks
-   *  again. */
+   *  A failed query states its cause in the display language, so no text of
+   *  it proves the task absent. Only a list that does not name the task
+   *  proves it. A task the list names, or a list that cannot be read, throws
+   *  the query's cause, because a task the manager may hold is a registration
+   *  and a starter; the next caller asks again. */
   const listedTask = async (): Promise<string | undefined> => {
-    if (await isForeign()) return undefined
     const query = await run(statusQuery)
     if (!answered(query)) throw failure("schtasks query", query)
     if (query.exitCode === 0) return query.stdout

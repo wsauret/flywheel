@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { createRequire } from "node:module";
-import { tmpdir } from "node:os";
+import { tmpdir, userInfo } from "node:os";
 import { basename, join, resolve } from "node:path";
 import { zstdDecompressSync } from "node:zlib";
 
@@ -32,6 +32,7 @@ export interface PackageSmokeDependencies {
   readonly cleanup: (root: string) => void;
   readonly findPowerShell: () => string;
   readonly environment: Environment;
+  readonly loginHome: () => string;
 }
 
 interface TokenizerManifest {
@@ -161,7 +162,10 @@ export function tarExecutable(platform: string = process.platform): string {
   return platform === "win32" ? join(process.env.SystemRoot ?? String.raw`C:\Windows`, "System32", "tar.exe") : "tar";
 }
 
-export interface PackageSmokeOptions { readonly target: string; readonly archive?: string; readonly addon?: string; readonly planners?: boolean; readonly expectedVersion?: string; readonly expectedAntigravityVersion?: string; readonly tokenizerManifest?: string }
+export interface PackageSmokeOptions { readonly target: string; readonly archive?: string; readonly addon?: string; readonly planners?: boolean; readonly expectedVersion?: string; readonly expectedAntigravityVersion?: string; readonly tokenizerManifest?: string;
+  /** Installs into the login home, where the installer registers the account service, and then starts that service as
+   *  a terminal does. Only a disposable container passes it: elsewhere it would change the person's own service. */
+  readonly loginHome?: boolean }
 
 function requireSuccess(name: string, result: CommandResult): void {
   if (result.exitCode !== 0) throw new Error(`${name} exited ${result.exitCode}: ${result.stderr || result.stdout}`);
@@ -227,7 +231,8 @@ async function probeStringEditPlanner(): Promise<string> {
 export async function runPackageSmoke(options: PackageSmokeOptions, dependencies: PackageSmokeDependencies): Promise<void> {
   const workspace = dependencies.createWorkspace();
   try {
-    const env = { ...dependencies.environment, HOME: workspace.home, USERPROFILE: workspace.home, FLYWHEEL_INSTALL_DIR: workspace.bin, FLYWHEEL_NO_MODIFY_PATH: "1" };
+    const home = options.loginHome ? dependencies.loginHome() : workspace.home;
+    const env = { ...dependencies.environment, HOME: home, USERPROFILE: home, FLYWHEEL_INSTALL_DIR: workspace.bin, FLYWHEEL_NO_MODIFY_PATH: "1" };
     if (options.planners) {
       const matchKinds = await dependencies.probeStringEditPlanner();
       console.log(`package-smoke: ${options.target} string edit planner passed (matchKinds=${matchKinds})`);
@@ -276,6 +281,14 @@ export async function runPackageSmoke(options: PackageSmokeOptions, dependencies
     const missingStore = dependencies.run([installed, "--project-root", workspace.project, "events", "search", "--list-types"], workspace.project, startupEnv);
     const expectedStore = join(workspace.project, ".flywheel", "flywheel.sqlite");
     if (missingStore.exitCode === 0 || !`${missingStore.stdout}\n${missingStore.stderr}`.includes(expectedStore)) throw new Error(`missing-store behavior did not name ${expectedStore}: ${missingStore.stderr || missingStore.stdout}`);
+    if (options.loginHome) {
+      // The images run no service manager, so this proves the start that a container, Alpine, or any other Linux
+      // without systemd depends on: the client finds nothing registered and starts the one account service itself.
+      const ensured = dependencies.run([installed, "serve", "ensure"], workspace.project, startupEnv);
+      requireSuccess("installed serve ensure", ensured);
+      if (!ensured.stdout.includes('"serve.listening"')) throw new Error(`the installed account service did not report listening: ${ensured.stdout}`);
+      requireSuccess("installed kill", dependencies.run([installed, "kill"], workspace.project, startupEnv));
+    }
     console.log(`package-smoke: ${options.target} passed (${basename(archive)}; traversalIssues=${issues}; tokenizer=${tokenizerEncodings}; agy=${antigravityVersion})`);
   } finally {
     dependencies.cleanup(workspace.root);
@@ -319,7 +332,7 @@ if (import.meta.main) {
       for (const path of Object.values(workspace)) mkdirSync(path, { recursive: true });
       return workspace;
     };
-    await runPackageSmoke({ target: argument("--target") ?? (() => { throw new Error("--target requires a value"); })(), archive: argument("--archive"), addon: argument("--addon"), planners: process.argv.includes("--planners"), expectedVersion: argument("--expected-version"), expectedAntigravityVersion: argument("--expected-antigravity-version"), tokenizerManifest: argument("--tokenizer-manifest") }, {
+    await runPackageSmoke({ target: argument("--target") ?? (() => { throw new Error("--target requires a value"); })(), archive: argument("--archive"), addon: argument("--addon"), planners: process.argv.includes("--planners"), expectedVersion: argument("--expected-version"), expectedAntigravityVersion: argument("--expected-antigravity-version"), tokenizerManifest: argument("--tokenizer-manifest"), loginHome: process.argv.includes("--login-home") }, {
       createWorkspace,
       probeRipgrepAddon: (addonPath, root) => probeRipgrepAddonInSubprocess(addonPath, root, inherited),
       probeTokenizerAsset: verifyPackagedTokenizer,
@@ -329,6 +342,7 @@ if (import.meta.main) {
       cleanup: (path) => rmSync(path, { recursive: true, force: true }),
       findPowerShell: () => Bun.which("powershell") ?? Bun.which("pwsh") ?? "powershell",
       environment: inherited,
+      loginHome: () => userInfo().homedir,
     });
   }
 }

@@ -14,7 +14,7 @@ const temporaryDirectory = temporaryDirectories()
 
 /** An installation whose registration is `installed` and whose logind
  *  reading names `lingerOffFor`. */
-const installation = (installed: boolean, lingerOffFor: string | undefined): AccountServiceInstallation => installationOf({ installed: async () => installed, lingerOffFor: async () => lingerOffFor })
+const installation = (installed: boolean | null, lingerOffFor: string | undefined): AccountServiceInstallation => installationOf({ installed: async () => installed, lingerOffFor: async () => lingerOffFor })
 
 /** The lines `flywheel remote status` prints for a fresh account. */
 async function statusLines(of: AccountServiceInstallation): Promise<string[]> {
@@ -37,6 +37,7 @@ describe("flywheel remote status", () => {
 
   test.each([
     ["Process initiation is off", false, "wes", "Process initiation: off"],
+    ["nothing can register the service", null, "wes", "Process initiation: unavailable"],
     ["logind names no account", true, undefined, "Process initiation: on"],
   ] as const)("prints no notice when %s", async (_case, installed, lingerOffFor, reading) => {
     expect((await statusLines(installation(installed, lingerOffFor))).at(-1)).toBe(reading)

@@ -37,6 +37,7 @@ const platform: AccountServicePlatform = {
   platform: "darwin",
   accountHome: config.accountHome,
   loginHome: () => config.accountHome,
+  serviceManagerRuns: true,
   env: process.env,
   uid: process.getuid?.(),
   command: [config.executable],

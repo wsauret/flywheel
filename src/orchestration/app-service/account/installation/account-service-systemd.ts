@@ -1,9 +1,11 @@
+import { statSync } from "node:fs"
 import { posix } from "node:path"
 
 import { Log } from "../../../../infra/diagnostics/log.js"
+import { errnoCode } from "../../../../infra/platform/files/system-error.js"
 import type { AccountServicePlatform, AccountServiceRegistrationControl, ServiceManager } from "./account-service-platform.js"
 import { systemdUnit } from "./account-service-registration.js"
-import { answered, assertOk, failure, type ServiceCommandOutput, type ServiceCommandRunner } from "./service-manager-command.js"
+import { AccountServiceInstallationError, answered, assertOk, failure, type ServiceCommandOutput, type ServiceCommandRunner } from "./service-manager-command.js"
 
 /** The account service on Linux (PI-REMOTE-013): the systemd user unit that
  *  registers it with the user's service manager, and logind's lingering,
@@ -14,15 +16,36 @@ import { answered, assertOk, failure, type ServiceCommandOutput, type ServiceCom
 
 const log = Log.create({ service: "account-service-installation" })
 
+/** Whether systemd is this machine's running init system, by the test of its
+ *  own sd_booted(3). `systemctl` proves nothing about it: an image can carry
+ *  the program and never run the manager. Only a missing directory proves
+ *  that systemd does not run. */
+export function systemdRuns(): boolean {
+  try {
+    statSync("/run/systemd/system")
+    return true
+  } catch (error) {
+    const code = errnoCode(error)
+    return code !== "ENOENT" && code !== "ENOTDIR"
+  }
+}
+
+/** What answers exactly when the user's service manager runs: it only reads
+ *  the manager's environment block. */
+const MANAGER_ANSWERS = ["systemctl", "--user", "show-environment"]
+
 function systemdUnitPath(platform: Pick<AccountServicePlatform, "accountHome" | "env" | "names">): string {
   const configHome = platform.env.XDG_CONFIG_HOME || posix.join(platform.accountHome, ".config")
   return posix.join(configHome, "systemd", "user", platform.names.systemdUnit)
 }
 
-export function systemdManager(platform: AccountServicePlatform, isForeign: () => Promise<boolean>): ServiceManager {
+export function systemdManager(platform: AccountServicePlatform): ServiceManager {
   const run = platform.runCommand
   const unit = systemdUnitPath(platform)
-  const registered = async (): Promise<boolean> => platform.files.exists(unit) && !(await isForeign())
+  /** The link that `systemctl enable` makes for the unit's `WantedBy`. It
+   *  says that the unit was enabled when no manager answers. */
+  const enabledLink = posix.join(posix.dirname(unit), "default.target.wants", platform.names.systemdUnit)
+  const registered = async (): Promise<boolean> => platform.files.exists(unit)
   return {
     registered,
     async installed() { return (await run(["systemctl", "--user", "is-enabled", "--quiet", platform.names.systemdUnit])).exitCode === 0 },
@@ -37,6 +60,13 @@ export function systemdManager(platform: AccountServicePlatform, isForeign: () =
       // of this build writes and reloads its unit itself (`refreshUnit`).
       // `--no-reload` keeps enable and disable from reloading implicitly.
       if (!active) {
+        // A unit file that no manager loaded would read as a registration, so
+        // none is written before the manager answers.
+        const manager = await run(MANAGER_ANSWERS)
+        if (manager.exitCode !== 0) {
+          const { message } = failure("systemctl show-environment", manager)
+          throw new AccountServiceInstallationError(platform.files.exists(enabledLink) ? message : `${message}. Nothing was registered, so Flywheel starts its account service when you open a project`)
+        }
         const registration = systemdUnit(platform.command, platform.accountHome)
         if (platform.files.read(unit) !== registration) platform.files.write(unit, registration)
         assertOk("systemctl daemon-reload", await run(["systemctl", "--user", "daemon-reload"]))
@@ -64,11 +94,13 @@ export function systemdManager(platform: AccountServicePlatform, isForeign: () =
         assertOk("systemctl start", await run(["systemctl", "--user", "start", platform.names.systemdUnit]))
         return true
       }
-      // Only a state systemd names proves the unit is not registered to run.
-      // A manager the client cannot reach answers none, and that is a failed
-      // start, never an absent registration.
+      // Only a state systemd names, or a unit that was never enabled, proves
+      // that nothing is registered to run. v0.1.7 and earlier left a unit
+      // that was never enabled when no manager answered their install. An
+      // enabled unit whose manager gives no answer is a failed start.
       if (answered(enabled) && /^(?:disabled|masked|masked-runtime|linked|linked-runtime|not-found|bad)$/m.test(enabled.stdout.trim())) return false
-      throw failure("systemctl is-enabled", enabled)
+      if (!platform.files.exists(enabledLink)) return false
+      throw failure("systemctl is-enabled", enabled, { kind: "user-manager-unanswered" })
     },
   }
 }
@@ -191,13 +223,12 @@ async function keepUserManagerAfterLogout(run: ServiceCommandRunner, uid: number
 }
 
 /** Waits until the user manager that lingering starts answers, for at most
- *  USER_MANAGER_WAIT_MS. `show-environment` only reads the manager's
- *  environment block, and exits 0 exactly when the manager answers it. */
+ *  USER_MANAGER_WAIT_MS. */
 async function awaitUserManager(platform: Pick<AccountServicePlatform, "runCommand" | "sleep" | "now">): Promise<void> {
   const started = platform.now()
   for (;;) {
     const remainingMs = USER_MANAGER_WAIT_MS - (platform.now() - started)
-    const answer = await platform.runCommand(["systemctl", "--user", "show-environment"], { timeoutMs: Math.max(remainingMs, USER_MANAGER_POLL_MS) })
+    const answer = await platform.runCommand(MANAGER_ANSWERS, { timeoutMs: Math.max(remainingMs, USER_MANAGER_POLL_MS) })
     const elapsedMs = platform.now() - started
     if (answer.exitCode === 0) {
       log.debug("the systemd user manager that lingering started answers", { elapsedMs })

@@ -222,7 +222,7 @@ An attached terminal follows the serving account service's announced build ident
 
 ## ARCH-RUNTIME-037: The registered job is the only starter where it is registered
 
-A client finds the account service or starts it. Where a service-manager registration in the login home is loaded and enabled, that job is the only starter. The client asks the manager to start it and never launches a twin beside it. A client launches the service itself only where nothing is registered and enabled. That launch is the explicitly authorized persistent kind and uses its lane's entry: the installed build, or the checkout's source. A client that has begun to exit starts no service.
+A client finds the account service or starts it. Where a service-manager registration in the login home is loaded and enabled, that job is the only starter. The client asks the manager to start it. A client launches the service itself only where nothing is registered and enabled. That launch is authorized persistent work from its lane's entry: the installed build, or the checkout's source. A registration file counts for nothing where no manager runs. A manager that does not answer stops the client only where the registration was enabled. A client that has begun to exit starts no service.
 Not: A client-launched service beside a registered job, which holds the address while the job parks or respawns against it.
 
 ## ARCH-RUNTIME-085: A Windows client starts the service outside every job and proves it before the service runs
@@ -233,9 +233,9 @@ Not: A WMI start on every launch, or trust in a breakaway that Windows reports a
 
 ## ARCH-RUNTIME-038: Only a proven login home registers or changes a registration
 
-Process initiation registers the service with the platform service manager only when the account home is the login home; an isolated account home registers nothing and reports initiation unavailable. A running service writes, reloads, or re-registers its own registration only when its manager started it and the login home is proven, and an unanswered proof is never remembered.
+Process initiation registers the service with the platform service manager only when the account home is the login home and the machine runs that manager. Anywhere else, installation succeeds, registers nothing, and reports initiation unavailable. On Linux, only a missing systemd runtime directory proves that no manager runs. A registration is written only after the manager answers. A running service writes, reloads, or re-registers its own registration only when its manager started it and the login home is proven, and an unanswered proof is never remembered.
 
-Because: A registration made from another home would run against the login home under the label and hub address that the login account's service holds.
+Because: A registration made from another home would run against the login home under the label and hub address of its service, and a file that no manager reads would stop the client's start.
 
 ## ARCH-RUNTIME-039: Registration changes never cut running work
 

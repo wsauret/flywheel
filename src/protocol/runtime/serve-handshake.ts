@@ -22,15 +22,19 @@ interface UnknownObject {
  *    at a state epoch this release cannot read. Only an update opens it.
  *  - `state-from-older-release`: an earlier release wrote the project's state,
  *    in a form this release no longer reads. The project opens again once the
- *    person moves that state aside. */
+ *    person moves that state aside.
+ *  - `user-manager-unanswered`: on Linux, the service's systemd unit is
+ *    enabled, so only the systemd user manager starts it, and that manager
+ *    does not answer. The person restarts the manager. */
 export type ServeStartRefusal =
   | { readonly kind: "address-access"; readonly path: string; readonly code: string }
   | { readonly kind: "port-in-use"; readonly port: number }
   | { readonly kind: "state-from-newer-release"; readonly stateEpoch: number; readonly readableEpoch: number }
   | { readonly kind: "state-from-older-release"; readonly stateEpoch: number }
+  | { readonly kind: "user-manager-unanswered" }
 
-/** A start that the serve command reported as failed, with the refusal it
- *  named, when it named one. */
+/** A start that the serve command or the service manager reported as failed,
+ *  with the refusal it named, when it named one. */
 export class ServeStartupFailure extends Error {
   constructor(message: string, readonly refusal?: ServeStartRefusal) {
     super(message)
@@ -196,6 +200,7 @@ export function decodeServeStartRefusal(value: unknown): ServeStartRefusal | und
     return { kind: value.kind, stateEpoch: value.stateEpoch, readableEpoch: value.readableEpoch }
   }
   if (value.kind === "state-from-older-release" && hasOnly(value, ["kind", "stateEpoch"]) && isSafeInteger(value.stateEpoch)) return { kind: value.kind, stateEpoch: value.stateEpoch }
+  if (value.kind === "user-manager-unanswered" && hasOnly(value, ["kind"])) return { kind: value.kind }
   return undefined
 }
 

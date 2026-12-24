@@ -26,6 +26,17 @@ describe("runtime notice copy", () => {
     })
   })
 
+  // Only the systemd user manager starts an enabled unit, so the lane's
+  // reset does not help.
+  test("a start that the systemd user manager does not answer names the manager and its restart, and asks for no reset", () => {
+    const copy = runtimeFaultCopy({ kind: "faulted", since: 1, cause: "systemctl is-enabled failed (exit 1): Failed to connect to bus: No medium found", refusal: { kind: "user-manager-unanswered" } }, "installed")
+    expect(copy).toMatchObject({
+      tone: "fault",
+      title: "Flywheel's background service could not start: your systemd user manager does not answer.",
+      remedy: "Run `sudo systemctl restart user@$(id -u).service`. Flywheel can start after that.",
+    })
+  })
+
   // The program on the port can be an earlier Flywheel, which the lane's
   // reset ends, or another program, which the reset does not touch.
   test.each([

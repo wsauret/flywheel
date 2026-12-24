@@ -159,6 +159,7 @@ export function fixture(platformName: NodeJS.Platform, responses: ReadonlyMap<st
     platform: platformName,
     accountHome,
     loginHome: () => loginHome ?? accountHome,
+    serviceManagerRuns: true,
     env: platformName === "win32" ? { USERNAME: "test", USERDOMAIN: "DESKTOP" } : {},
     uid: 1000,
     command: platformName === "win32" ? ["C:\\Flywheel\\flywheel-service.exe"] : ["/scratch/test/bin/flywheel"],
@@ -224,6 +225,7 @@ export async function currentTaskXml(): Promise<string> {
 
 export const isActive = ["systemctl", "--user", "is-active", "--quiet", SERVICE_NAMES.installed.systemdUnit]
 export const isEnabled = ["systemctl", "--user", "is-enabled", "--quiet", SERVICE_NAMES.installed.systemdUnit]
+export const managerAnswers = ["systemctl", "--user", "show-environment"]
 export const daemonReload = ["systemctl", "--user", "daemon-reload"]
 /** The systemd steps of a run. A Linux install also asks logind about
  *  lingering, which account-service-linger.test.ts covers. */
@@ -238,6 +240,7 @@ export const taskUserQuery = ["whoami", "/user", "/fo", "csv", "/nh"]
 export function installationOf(overrides: Partial<AccountServiceInstallation> = {}): AccountServiceInstallation {
   return {
     installed: async () => false,
+    obstacle: async () => undefined,
     install: async () => {},
     uninstall: async () => {},
     start: async () => false,

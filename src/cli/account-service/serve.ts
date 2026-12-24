@@ -587,10 +587,12 @@ async function runServeOperation(
     else if (operation === "install") {
       await installation.install()
       // A person reads this, here or through a first install, which prints
-      // this command's output. An update prints nothing. A home that is not
-      // the login home registers nothing, which install states, and it is
-      // not a failure: an isolated home still installs and runs Flywheel.
-      if (await installation.installed() === null) process.stdout.write(`Process initiation cannot be registered for ${directories.accountHome}, because it is not the home you log in to. Flywheel starts its account service when you open a project.\n`)
+      // this command's output. An update prints nothing. An obstacle, which
+      // install states, is not a failure: Flywheel is installed and runs there.
+      const obstacle = await installation.obstacle()
+      if (obstacle !== undefined) process.stdout.write(`${obstacle === "foreign home"
+        ? `Process initiation cannot be registered for ${directories.accountHome}, because it is not the home you log in to.`
+        : "Flywheel cannot start at login on this machine, because systemd does not run here."} Flywheel starts its account service when you open a project.\n`)
       const lingerOffFor = await installation.lingerOffFor()
       if (lingerOffFor !== undefined) process.stdout.write(`${lingerNotice(lingerOffFor)}\n`)
     } else await installation.uninstall()

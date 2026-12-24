@@ -134,7 +134,7 @@ describe("deployment readiness planning", () => {
       "--mount", `type=bind,source=${HARNESS},target=/input/readiness-package-smoke.ts,readonly`,
       "--mount", `type=bind,source=${join(ROOT, "crates", "tokenizer", "tokenizer-prebuilt.json")},target=/input/tokenizer-prebuilt.json,readonly`,
       "oven/bun:1.3.14", "bun", "run", "/input/readiness-package-smoke.ts",
-      "--archive", "/input/archive.tar.gz", "--target", "linux-x64", "--expected-version", "0.0.8", "--expected-antigravity-version", "1.5.14", "--tokenizer-manifest", "/input/tokenizer-prebuilt.json",
+      "--archive", "/input/archive.tar.gz", "--target", "linux-x64", "--expected-version", "0.0.8", "--expected-antigravity-version", "1.5.14", "--tokenizer-manifest", "/input/tokenizer-prebuilt.json", "--login-home",
     ]);
   });
 

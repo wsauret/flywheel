@@ -5,8 +5,20 @@ import type { ServiceCommandRunner } from "./service-manager-command.js"
  *  manager each platform runs it through: what the installation offers its
  *  callers, what one manager implements, and the platform a manager drives. */
 
+/** Why nothing can register the service: the service manager serves another
+ *  home, or the machine runs no service manager. */
+export type RegistrationObstacle = "foreign home" | "no service manager"
+
 export interface AccountServiceInstallation {
+  /** Whether the service is registered and enabled, or null where nothing can
+   *  register it: an `obstacle`, or a build that is not installed. */
   installed(): Promise<boolean | null>
+  /** Why nothing can register the service for this account, or undefined when
+   *  its service manager can. It costs no command. While an obstacle stands,
+   *  no operation runs one or changes a file, `install`, `uninstall`, and
+   *  `refresh` succeed, and a registration on disk counts for nothing, so the
+   *  client starts the service (ARCH-RUNTIME-037). */
+  obstacle(): Promise<RegistrationObstacle | undefined>
   install(): Promise<void>
   /** Process initiation Off: afterwards no registration exists, so nothing
    *  starts the service at login or on a client's request. The service can
@@ -20,18 +32,18 @@ export interface AccountServiceInstallation {
    *  stopping a job that already runs. True when the manager holds, or now
    *  loads, the registration of this account home: that job is then the one
    *  starter, and the caller waits for it. False when no registration exists,
-   *  the person disabled it, or the home is not one the manager serves. A
-   *  manager that does not answer, cannot prove that no registration exists,
-   *  or refuses a registration that exists and is enabled, is a failure,
-   *  never a reason for the caller to start a second copy. Nothing is written
-   *  here, and a home without a registration file answers without running a
-   *  command, so an isolated home pays nothing for the question. */
+   *  the person disabled it, or an `obstacle` stands. A manager that does not
+   *  answer, cannot prove that no registration exists, or refuses a
+   *  registration that exists and is enabled, is a failure, never a reason for
+   *  the caller to start a second copy. The one proof that needs no manager is
+   *  a systemd unit file that was never enabled. Nothing is written here, and
+   *  launchd and systemd run no command without a registration file. */
   start(): Promise<boolean>
   /** Whether a registration exists for this account home, whether or not
-   *  the person disabled it. A registration file answers without a command,
-   *  and only then is the login home asked. A Windows query that does not
-   *  answer is a failure, never an absence, and a query that fails proves no
-   *  task only when the full task list does not name it. */
+   *  the person disabled it. A registration file answers without a command.
+   *  A Windows query that does not answer is a failure, never an absence, and
+   *  a query that fails proves no task only when the full task list does not
+   *  name it. */
   registered(): Promise<boolean>
   /** What an update runs: a registration that exists is refreshed exactly as
    *  `install` does, and none is created, so a person's Process initiation
@@ -49,7 +61,7 @@ export interface AccountServiceInstallation {
 
 /** What each service manager implements; the installation composes the
  *  refresh and the lingering reading from it. */
-export type ServiceManager = Omit<AccountServiceInstallation, "refresh" | "lingerOffFor">
+export type ServiceManager = Omit<AccountServiceInstallation, "obstacle" | "refresh" | "lingerOffFor">
 
 /** What a service that its manager started uses to keep its registration
  *  current without cutting its own work (ARCH-RUNTIME-039). Only a service in the
@@ -91,6 +103,10 @@ export interface AccountServicePlatform {
    *  user's own environment, whatever `HOME` the installing process carried.
    *  `undefined` when the platform cannot say. */
   readonly loginHome: () => string | undefined
+  /** Whether this machine runs the platform's service manager. Every macOS
+   *  and Windows machine does; a Linux container, or a distribution with
+   *  another init system, runs no systemd. */
+  readonly serviceManagerRuns: boolean
   readonly env: ServiceEnvironment
   readonly uid: number | undefined
   /** What the manager runs with `serve` after it: the installed command, on

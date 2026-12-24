@@ -1,4 +1,5 @@
 import { Log } from "../../../../infra/diagnostics/log.js"
+import { ServeStartupFailure, type ServeStartRefusal } from "../../../../protocol/runtime/serve-handshake.js"
 
 const log = Log.create({ service: "service-manager-command" })
 
@@ -23,13 +24,16 @@ export interface ServiceCommandOutput {
   readonly timedOut?: boolean
 }
 
-export class AccountServiceInstallationError extends Error {
+/** A step of the service manager, or of the installation that drives it, that
+ *  failed. A client that asked for a start reads it as that start's failure,
+ *  so it carries the refusal that names its remedy, when it has one. */
+export class AccountServiceInstallationError extends ServeStartupFailure {
   readonly _tag = "AccountServiceInstallationError" as const
   /** The manager did not answer, so what it did is unknown: a start it was
    *  asked for may still happen. */
   readonly unanswered: boolean
-  constructor(message: string, options?: { readonly unanswered?: boolean }) {
-    super(message)
+  constructor(message: string, options?: { readonly unanswered?: boolean; readonly refusal?: ServeStartRefusal | undefined }) {
+    super(message, options?.refusal)
     this.unanswered = options?.unanswered ?? false
   }
 }
@@ -40,10 +44,10 @@ export function answered(result: ServiceCommandOutput): boolean {
   return result.exitCode !== null && result.timedOut !== true
 }
 
-export function failure(step: string, result: ServiceCommandOutput): AccountServiceInstallationError {
-  if (!answered(result)) return new AccountServiceInstallationError(`${step} did not answer`, { unanswered: true })
+export function failure(step: string, result: ServiceCommandOutput, refusal?: ServeStartRefusal): AccountServiceInstallationError {
+  if (!answered(result)) return new AccountServiceInstallationError(`${step} did not answer`, { unanswered: true, refusal })
   const detail = (result.stderr || result.stdout).trim()
-  return new AccountServiceInstallationError(`${step} failed (exit ${result.exitCode})${detail ? `: ${detail}` : ""}`)
+  return new AccountServiceInstallationError(`${step} failed (exit ${result.exitCode})${detail ? `: ${detail}` : ""}`, { refusal })
 }
 
 /** Answers a start request the manager did not answer as requested, and

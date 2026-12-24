@@ -17,8 +17,9 @@ const REFUSAL = { kind: "address-access", path: "/Users/me/.flywheel/serve/serve
 
 /** A client of the installed lane whose registered service never listens,
  *  on a clock that only its own waits move. `onFirstRequest` runs before
- *  the manager answers. Retries leave that start's evidence intact. */
-function registeredServiceThatNeverListens(onFirstRequest: (userDataRoot: string) => void) {
+ *  the manager answers. Retries leave that start's evidence intact.
+ *  `onRequest` runs at every request. */
+function registeredServiceThatNeverListens(onFirstRequest: (userDataRoot: string) => void, onRequest: () => void = () => {}) {
   const root = directory("flywheel-attach-start-failure-")
   const userDataRoot = join(root, ".flywheel")
   let now = REQUESTED_AT
@@ -30,6 +31,7 @@ function registeredServiceThatNeverListens(onFirstRequest: (userDataRoot: string
     startRegisteredService: async () => {
       requests.push(now)
       if (requests.length === 1) onFirstRequest(userDataRoot)
+      onRequest()
       return true
     },
     sleep: async (milliseconds) => { now += milliseconds },
@@ -162,6 +164,17 @@ describe("a start the service manager did not answer", () => {
 
     expect(requests[0]).toBe(0)
     expect(now).toBeGreaterThanOrEqual(10_000)
+  })
+
+  test("reports at its deadline the refusal of the latest request, so the notice names the remedy", async () => {
+    const refusal = { kind: "user-manager-unanswered" } as const
+    const client = registeredServiceThatNeverListens(() => {}, () => { throw new AccountServiceInstallationError("systemctl is-enabled did not answer", { unanswered: true, refusal }) })
+
+    const failure = await client.failure()
+
+    expect(failure).toBeInstanceOf(ServeStartupFailure)
+    expect(failure).toMatchObject({ message: "systemctl is-enabled did not answer", refusal })
+    expect(client.waitedMs()).toBeGreaterThanOrEqual(ACCOUNT_DRAIN_HARD_EXIT_MS)
   })
 
   test("is different from a refusal, which still fails the attach", async () => {

@@ -10,7 +10,7 @@ import type { RuntimeStartupStatus } from "../../protocol/runtime/app-service-ty
 import { createAccountAttachResponseReader, encodeAccountAttach, type AccountModuleAnswerHandler, type AccountModuleRequest } from "../../protocol/runtime/account-attach.js"
 import { requestAccountModule } from "./account-module-request.js"
 import { RUNTIME_PROTOCOL_VERSION } from "../../protocol/runtime-liveness.js"
-import { createServeStatusReader, decodeServeStartRefusal, ServeStartupFailure } from "../../protocol/runtime/serve-handshake.js"
+import { createServeStatusReader, decodeServeStartRefusal, ServeStartupFailure, startRefusalOf } from "../../protocol/runtime/serve-handshake.js"
 import { startupPhase } from "../../protocol/runtime/startup-steps.js"
 import { readOrCreateAccountAttachToken } from "../../orchestration/app-service/account/account-attach-token.js"
 import { ACCOUNT_DRAIN_HARD_EXIT_MS } from "../../orchestration/app-service/runtime/runtime-shutdown.js"
@@ -321,9 +321,20 @@ async function ensureAccountRuntime(
     // error output follows the bytes that the service's error log holds now.
     const requestedAt = now()
     const errorLogBytes = fileSize(accountServeErrorLogPath(options.userDataRoot))
+    // Why the latest request failed, when it did.
+    let requestFailure: unknown
+    const requestStart = async (): Promise<boolean> => {
+      requestFailure = undefined
+      try {
+        return await startService(options)
+      } catch (error) {
+        requestFailure = error
+        throw error
+      }
+    }
     // A start the manager did not answer settles nothing about who starts
     // the service, so the wait below observes the socket and asks again.
-    if (await startService(options).catch(unansweredStartRequested)) {
+    if (await requestStart().catch(unansweredStartRequested)) {
       report({ kind: "phase", ...startupPhase({ step: "account-service" }) })
       startupTrace("account service start requested from the service manager")
       // Each start of the installed lane that ends before it listens, or
@@ -356,7 +367,7 @@ async function ensureAccountRuntime(
         if (now() - asked < SERVICE_START_REPEAT_MS) return true
         asked = now()
         try {
-          unloaded = !(await startService(options))
+          unloaded = !(await requestStart())
         } catch (error) {
           log.warn("the service manager refused a repeated start of the account service; the client keeps waiting", { error: errorMessage(error) })
         }
@@ -373,6 +384,8 @@ async function ensureAccountRuntime(
       if (!unloaded) {
         const failure = failedSinceRequest()
         if (failure !== undefined) throw recordedStartFailure(failure)
+        // The latest request failed for a cause that names its own remedy.
+        if (startRefusalOf(requestFailure) !== undefined) throw requestFailure
         // Nothing recorded why: the start ended where none of its own code
         // ran, such as a native crash, or it could not write the record. Only
         // launchd keeps the output of such a start, in the error log.

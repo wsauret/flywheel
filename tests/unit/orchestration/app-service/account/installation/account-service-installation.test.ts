@@ -4,7 +4,10 @@ import { createAccountServiceInstallation, currentLoginHome, isLoginHome, servic
 import { osAccount } from "../../../../../../src/infra/platform/os-account.js"
 import { registrationFingerprint, SERVICE_NAMES, SERVICE_STOP_TIMEOUT_SECONDS } from "../../../../../../src/orchestration/app-service/account/installation/account-service-registration.js"
 import { ACCOUNT_DRAIN_HARD_EXIT_MS } from "../../../../../../src/orchestration/app-service/runtime/runtime-shutdown.js"
-import { ok, missing, unanswered, eio, launchdAbsent, launcher, plistPath, unitPath, service, print, printDisabled, bootstrap, removeHelper, submitHelper, taskXmlPath, OLD_PLIST, OLD_UNIT, OLD_TASK_QUERY, printedJob, printedDisabled, listedTask, listedTasks, textOf, bytesOf, fixture, currentPlist, currentUnit, currentTaskXml, isActive, isEnabled, daemonReload, systemctlCommands, taskQuery, taskStatus, taskList, taskUserQuery, type Response } from "../../_account-service-fixtures.js"
+import { ok, missing, unanswered, eio, launchdAbsent, launcher, plistPath, unitPath, service, print, printDisabled, bootstrap, removeHelper, submitHelper, taskXmlPath, OLD_PLIST, OLD_UNIT, OLD_TASK_QUERY, printedJob, printedDisabled, listedTask, listedTasks, textOf, bytesOf, fixture, currentPlist, currentUnit, currentTaskXml, isActive, isEnabled, daemonReload, managerAnswers, systemctlCommands, taskQuery, taskStatus, taskList, taskUserQuery, type Response } from "../../_account-service-fixtures.js"
+
+/** The link that `systemctl enable` makes for the unit. */
+const enabledLinkPath = "/scratch/test/.config/systemd/user/default.target.wants/flywheel-serve.service"
 
 describe("account service registration text", () => {
   test("every manager waits for a stop longer than the account's own drain bound", () => {
@@ -235,11 +238,35 @@ describe("account service start", () => {
     expect(setup.commands).toEqual([enabled])
   })
 
-  test("fails a start when the user bus does not answer while the unit file exists", async () => {
+  test.each([
+    ["is not reachable", { exitCode: 1, stdout: "", stderr: "Failed to connect to bus: No medium found" }, { message: "systemctl is-enabled failed (exit 1): Failed to connect to bus: No medium found", unanswered: false }],
+    ["hangs", unanswered, { message: "systemctl is-enabled did not answer", unanswered: true }],
+  ] as const)("when the user manager %s, fails the start of an enabled unit and names that cause, and starts nothing for a unit that was never enabled", async (_case, answer, failure) => {
     const enabled = ["systemctl", "--user", "is-enabled", SERVICE_NAMES.installed.systemdUnit]
-    const setup = fixture("linux", new Map([[enabled.join("\0"), { exitCode: 1, stdout: "", stderr: "Failed to connect to bus: No medium found" }]]), new Map([[unitPath, "[Unit]"]]))
+    const responses = new Map([[enabled.join("\0"), answer]])
 
-    await expect(setup.installation.start()).rejects.toThrow("systemctl is-enabled failed (exit 1): Failed to connect to bus: No medium found")
+    const start = fixture("linux", responses, new Map([[unitPath, "[Unit]"], [enabledLinkPath, "[Unit]"]])).installation.start()
+    await expect(start).rejects.toMatchObject({ ...failure, refusal: { kind: "user-manager-unanswered" } })
+
+    expect(await fixture("linux", responses, new Map([[unitPath, "[Unit]"]])).installation.start()).toBe(false)
+  })
+
+  test("without a running service manager, a unit file on disk is no registration and no operation runs a command or changes a file", async () => {
+    const setup = fixture("linux", new Map(), new Map([[unitPath, "[Unit]"], [enabledLinkPath, "[Unit]"]]))
+    const installation = createAccountServiceInstallation(() => ({ ...setup.platform, serviceManagerRuns: false }))
+
+    expect(await installation.obstacle()).toBe("no service manager")
+    expect(await installation.registered()).toBe(false)
+    expect(await installation.start()).toBe(false)
+    expect(await installation.installed()).toBeNull()
+    expect(await installation.lingerOffFor()).toBeUndefined()
+    await installation.install()
+    await installation.refresh()
+    await installation.uninstall()
+
+    expect(setup.commands).toEqual([])
+    expect(setup.written).toEqual([])
+    expect(setup.files.has(unitPath)).toBe(true)
   })
 
   test("a client's systemctl launch carries the user bus and a trusted program path", () => {
@@ -421,9 +448,19 @@ describe("account service installation", () => {
     expect(systemctlCommands(setup.commands)).toEqual([
       isActive,
       isEnabled,
+      managerAnswers,
       daemonReload,
       ["systemctl", "--user", "enable", "--no-reload", "--now", SERVICE_NAMES.installed.systemdUnit],
     ])
+  })
+
+  test("writes no systemd unit when the user manager does not answer", async () => {
+    const noBus: Response = { exitCode: 1, stdout: "", stderr: "Failed to connect to bus: No such file or directory" }
+    const setup = fixture("linux", new Map([isActive, isEnabled, managerAnswers, daemonReload].map((command) => [command.join("\0"), noBus])))
+
+    await expect(setup.installation.install()).rejects.toThrow("Failed to connect to bus: No such file or directory. Nothing was registered")
+
+    expect(setup.written).toEqual([])
   })
 
   test("starts stopped systemd registration without enabling it again", async () => {
@@ -431,7 +468,7 @@ describe("account service installation", () => {
 
     await setup.installation.install()
 
-    expect(systemctlCommands(setup.commands).slice(0, 4)).toEqual([isActive, isEnabled, daemonReload, ["systemctl", "--user", "start", SERVICE_NAMES.installed.systemdUnit]])
+    expect(systemctlCommands(setup.commands).slice(0, 5)).toEqual([isActive, isEnabled, managerAnswers, daemonReload, ["systemctl", "--user", "start", SERVICE_NAMES.installed.systemdUnit]])
     expect(setup.commands).not.toContainEqual(expect.arrayContaining(["enable"]))
   })
 

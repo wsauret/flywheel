@@ -29,24 +29,23 @@ const defaultIo: RemoteCliIo = { log: (line) => process.stdout.write(`${line}\n`
 const QR_ON = "\x1b[47m\x1b[30m"
 const QR_OFF = "\x1b[0m"
 
-function serviceInstallationFor(directories: StartupDirectories, launcher: LauncherContext) {
-  const platform = accountServicePlatform({ userDataRoot: directories.userDataRoot, accountHome: directories.accountHome, runCommand: ownedCommandRunner(launcher.scope) })
-  return platform === undefined ? undefined : createAccountServiceInstallation(() => platform)
+function serviceInstallationFor(directories: StartupDirectories, launcher: LauncherContext): AccountServiceInstallation {
+  return createAccountServiceInstallation(() => accountServicePlatform({ userDataRoot: directories.userDataRoot, accountHome: directories.accountHome, runCommand: ownedCommandRunner(launcher.scope) }))
 }
 
 /** Prints this account's remote state. `installation` is the service
  *  registration Process initiation reads, which the launcher's installed
  *  build names unless a caller supplies one. */
-export async function runStatus(directories: StartupDirectories, launcher: LauncherContext, io: RemoteCliIo = defaultIo, installation: AccountServiceInstallation | undefined = serviceInstallationFor(directories, launcher)): Promise<void> {
+export async function runStatus(directories: StartupDirectories, launcher: LauncherContext, io: RemoteCliIo = defaultIo, installation: AccountServiceInstallation = serviceInstallationFor(directories, launcher)): Promise<void> {
   const store = readRemotePairingStore(directories.userDataRoot, LANE)
   const registry = createAccountProjectRegistry({ userDataRoot: directories.userDataRoot })
   io.log(`Relay:     ${store.relayUrl ?? defaultRelayUrl(LANE)}`)
   io.log(`Identity:  ${store.identity === undefined ? "not created (created on first pairing)" : store.identity.publicKey}`)
   io.log(`Devices:   ${store.devices.length}`)
   io.log(`Projects:  ${(await registry.list()).length}`)
-  const on = installation !== undefined && await installation.installed() === true
-  io.log(`Process initiation: ${installation === undefined ? "unavailable" : on ? "on" : "off"}`)
-  const lingerOffFor = on ? await installation.lingerOffFor() : undefined
+  const installed = await installation.installed()
+  io.log(`Process initiation: ${installed === null ? "unavailable" : installed ? "on" : "off"}`)
+  const lingerOffFor = installed ? await installation.lingerOffFor() : undefined
   if (lingerOffFor !== undefined) io.log(lingerNotice(lingerOffFor))
   await registry.dispose()
 }

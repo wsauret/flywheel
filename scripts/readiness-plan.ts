@@ -99,7 +99,7 @@ export function dockerRuntimeCommand(options: DockerRuntimeCommandOptions): read
     "--mount", `type=bind,source=${options.harness},target=/input/readiness-package-smoke.ts,readonly`,
     "--mount", `type=bind,source=${options.tokenizerManifest},target=/input/tokenizer-prebuilt.json,readonly`,
     `oven/bun:${options.bunVersion}${options.dockerImageSuffix}`, "bun", "run", "/input/readiness-package-smoke.ts",
-    "--archive", "/input/archive.tar.gz", "--target", options.target, "--expected-version", options.version, "--expected-antigravity-version", options.antigravityVersion, "--tokenizer-manifest", "/input/tokenizer-prebuilt.json",
+    "--archive", "/input/archive.tar.gz", "--target", options.target, "--expected-version", options.version, "--expected-antigravity-version", options.antigravityVersion, "--tokenizer-manifest", "/input/tokenizer-prebuilt.json", "--login-home",
   ];
 }
 

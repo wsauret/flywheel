@@ -40,9 +40,17 @@ describe("the logout notice of flywheel serve install", () => {
 
 describe("what flywheel serve says when it registers nothing or refuses", () => {
   test("serve install in a home that is not the login home says that nothing was registered", async () => {
-    const result = await printed(["install"], { installed: async () => null })
+    const result = await printed(["install"], { obstacle: async () => "foreign home" })
     expect(result.code).toBe(0)
     expect(result.stdout).toContain("Process initiation cannot be registered for /scratch/home, because it is not the home you log in to.")
+  })
+
+  test("serve install on a machine that runs no service manager succeeds and says how Flywheel starts", async () => {
+    expect(await printed(["install"], { obstacle: async () => "no service manager" })).toEqual({
+      code: 0,
+      stdout: "Flywheel cannot start at login on this machine, because systemd does not run here. Flywheel starts its account service when you open a project.\n",
+      stderr: "",
+    })
   })
 
   test("a registration refusal names its operation, not a failed start", async () => {

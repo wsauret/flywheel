@@ -28,6 +28,7 @@ function dependencies(results: readonly { exitCode: number; stdout: string; stde
     cleanup: () => undefined,
     findPowerShell: () => "powershell",
     environment: {},
+    loginHome: () => "/root",
   };
 }
 
@@ -112,6 +113,15 @@ describe("readiness package smoke", () => {
       `${join(workspace.bin, "flywheel")} auth status`,
       `${join(workspace.bin, "flywheel")} --project-root ${workspace.project} events search --list-types`,
     ]);
+  });
+
+  test("in a container, starts the account service of the login home after the install, and fails when it does not listen", async () => {
+    const installed = [success, AGY, success, { exitCode: 0, stdout: `flywheel 0.0.8 (build ${BUILD_ID})`, stderr: "" }, success, { exitCode: 1, stdout: "", stderr: join(workspace.project, ".flywheel", "flywheel.sqlite") }];
+    const calls: string[] = [];
+    await runPackageSmoke({ ...ARCHIVE, loginHome: true }, dependencies([...installed, { exitCode: 0, stdout: '{"flywheel":"serve.listening"}', stderr: "" }], calls));
+    expect(calls.slice(-2)).toEqual([`${join(workspace.bin, "flywheel")} serve ensure`, `${join(workspace.bin, "flywheel")} kill`]);
+
+    await expect(runPackageSmoke({ ...ARCHIVE, loginHome: true }, dependencies([...installed, { exitCode: 1, stdout: "trusted probe program is unavailable: systemctl", stderr: "" }]))).rejects.toThrow("installed serve ensure exited 1");
   });
 
   test("verifies the tracked tokenizer digest, strict ABI, and fixtures without a target binary", async () => {

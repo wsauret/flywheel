@@ -153,6 +153,12 @@ export function startRefusalCopy(refusal: ServeStartRefusal, reach?: FaultReach)
         title: `Flywheel cannot open this project: an earlier Flywheel release saved its state (state version ${refusal.stateEpoch}), and this release no longer reads it.`,
         remedy: "Move the `.flywheel` folder of the project aside, then open the project again. The folder that you moved keeps the earlier chats.",
       }
+    case "user-manager-unanswered":
+      return {
+        tone: "fault",
+        title: "Flywheel's background service could not start: your systemd user manager does not answer.",
+        remedy: "Run `sudo systemctl restart user@$(id -u).service`. Flywheel can start after that.",
+      }
   }
 }
 
