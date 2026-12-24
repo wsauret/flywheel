@@ -1,0 +1,94 @@
+docs/architecture-intent/directories.md
+  h_4b47e9e4a8b456 20
+docs/architecture-intent/tools.md
+  h_4b47e9e4a8b456 299-306,327
+src/infra/platform/files/directory-authorities.ts
+  h_4b47e9e4a8b456 2,11,106,110,122,127,140,150-157,159
+src/infra/supervision/persistent/daemonizing-command.ts
+  h_4b47e9e4a8b456 1-25
+src/orchestration/agent-runtime/git-ai-attribution-service.ts
+  h_4b47e9e4a8b456 1,4-5,7-9,14-17,19-25,32,34-35,40-41,48-49,52-54,60-61,63-65,71,77-78,81-82,86,91,96-102,132-143,147,149-150,152,156-157,159,161,164-192,198-203,205-210,224,233,238-255,264,266
+src/orchestration/agent-runtime/loop/tool-calls/agent-loop-tools.ts
+  h_4b47e9e4a8b456 268
+src/orchestration/agent-runtime/runner/request-attribution.ts
+  h_4b47e9e4a8b456 14,19,22
+src/orchestration/agent-runtime/tools/bash/bash-file-reads.ts
+  h_4b47e9e4a8b456 104,115,119,122-134,136,145
+src/orchestration/agent-runtime/tools/bash/bash-write-credit.ts
+  h_4b47e9e4a8b456 1-68
+src/orchestration/agent-runtime/tools/bash/bash.ts
+  h_4b47e9e4a8b456 9-10,16,44-46,280-283,372,376
+src/orchestration/agent-runtime/tools/bash/policy/bash-command-policy.ts
+  h_4b47e9e4a8b456 5,404-416,420
+src/orchestration/agent-runtime/tools/bash/private-copy/bash-project-mutation.ts
+  h_4b47e9e4a8b456 65
+src/orchestration/agent-runtime/tools/dispatch/tool-registry.ts
+  h_4b47e9e4a8b456 206
+src/orchestration/agent-runtime/tools/edit/file-edit-tool-adapter.ts
+  h_4b47e9e4a8b456 32
+src/orchestration/agent-runtime/tools/edit/file-mutation-artifact.ts
+  h_4b47e9e4a8b456 1,15-16,26-31,34-35,38-44,46
+src/orchestration/agent-runtime/tools/types.ts
+  h_4b47e9e4a8b456 15,31-33,470
+src/orchestration/app-service/executor/execution/project-execution-ownership.ts
+  h_4b47e9e4a8b456 56
+src/orchestration/app-service/executor/execution/project-execution-runtime.ts
+  h_4b47e9e4a8b456 8,356-357,438
+src/orchestration/app-service/projections/changes/git-ai-attribution-projection.ts
+  h_4b47e9e4a8b456 11
+src/orchestration/modules/remote/cli/machine-repository.ts
+  h_4b47e9e4a8b456 6,65,94
+src/protocol/git/git-ai-attribution-protocol-schemas.ts
+  h_4b47e9e4a8b456 7
+src/protocol/git/git-ai-attribution-protocol-types.ts
+  h_4b47e9e4a8b456 3
+src/protocol/runtime-liveness.ts
+  h_4b47e9e4a8b456 382-384,386
+tests/fixtures/persistent-process-target.ts
+  h_4b47e9e4a8b456 33-34,45,47-51,60-62
+tests/helpers/git-ai-attribution.ts
+  h_4b47e9e4a8b456 1-16
+tests/integration/local/persistent-subprocess.test.ts
+  h_4b47e9e4a8b456 6,204-213
+tests/integration/orchestration/agent-runtime/git-ai-attribution-service.test.ts
+  h_4b47e9e4a8b456 12
+tests/unit/cli/startup/startup-directories.test.ts
+  h_4b47e9e4a8b456 6,33,40-42,45,54,61
+tests/unit/cli/startup/startup.test.ts
+  h_4b47e9e4a8b456 363
+tests/unit/infra/platform/files/directory-authorities.test.ts
+  h_4b47e9e4a8b456 5,12-17,19
+tests/unit/orchestration/agent-runtime/git-ai-attribution-service.test.ts
+  h_4b47e9e4a8b456 1,3-5,7-22,26-35,37-38,41,43-46,48,53-58,60-62,71,80,82,85-119,121,123-135,138-142,145-148,150,153-156,159-173,176-182
+tests/unit/orchestration/agent-runtime/loop/agent-loop-request-surface.test.ts
+  h_4b47e9e4a8b456 25,358
+tests/unit/orchestration/agent-runtime/runner/runtime-assembly-development-tools.test.ts
+  h_4b47e9e4a8b456 11,576-577,587,617
+tests/unit/orchestration/agent-runtime/runner/runtime-assembly-request-audit.test.ts
+  h_4b47e9e4a8b456 15-16,42,50,158,164,220,225-245
+tests/unit/orchestration/agent-runtime/tools/bash/_bash-fixtures.ts
+  h_4b47e9e4a8b456 16,21
+tests/unit/orchestration/agent-runtime/tools/bash/bash-write-credit.test.ts
+  h_4b47e9e4a8b456 1-108
+tests/unit/orchestration/agent-runtime/tools/bash/private-copy/tools-bash-mutations.test.ts
+  h_4b47e9e4a8b456 18,580-581
+tests/unit/orchestration/agent-runtime/tools/dispatch/nested-tool-script-calls.test.ts
+  h_4b47e9e4a8b456 18,21,184,193
+tests/unit/orchestration/app-service/projections/changes/git-ai-attribution-projection.test.ts
+  h_4b47e9e4a8b456 12
+tests/unit/orchestration/modules/remote/machine-setup.test.ts
+  h_4b47e9e4a8b456 204
+tests/unit/orchestration/session/file-mutations/file-mutation-fact-writers.test.ts
+  h_4b47e9e4a8b456 13,350
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "cf5d2f16b58ad3e8377cd91887d20989b67e6346",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
