@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test"
-import type { TextChunk } from "@opentui/core"
+import { RGBA, type TextChunk } from "@opentui/core"
 import { wrapToolRowChunks } from "../../../../../../src/tui/transcript/output-blocks/tools/tool-row-wrap.js"
 
 const chunk = (text: string, attributes?: number): TextChunk => ({ __isChunk: true, text, attributes })
@@ -10,6 +10,15 @@ describe("wrapToolRowChunks", () => {
     const out = wrapToolRowChunks([chunk("├ ")], [chunk("界".repeat(20), 7)], 10, [chunk("│")], 2)
     expect(plain(out)).toBe("├ 界界界界\n│ 界界界…")
     expect(out.filter((part) => part.text.includes("界")).every((part) => part.attributes === 7)).toBe(true)
+  })
+
+  it("draws the cut mark in the color of the text that it cuts", () => {
+    const fg = RGBA.fromInts(80, 80, 80)
+    const body = [{ ...chunk("description ".repeat(10)), fg }]
+    for (const width of [20, 1]) {
+      const mark = wrapToolRowChunks([chunk("├ ")], body, width, [], 2).find((part) => part.text.includes("…"))
+      expect(mark?.fg).toBe(fg)
+    }
   })
 
   it("does not mark an exact two-line fit as truncated", () => {

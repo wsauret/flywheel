@@ -65,6 +65,21 @@ describe("user message delivery feedback", () => {
 })
 
 describe("a sent message's words", () => {
+  it.each(["dark", "light"] as const)("draws the words in the theme's text color in %s mode", async (mode) => {
+    let colors: ReturnType<typeof useTheme>["theme"] | undefined
+    function Harness() {
+      colors = useTheme().theme
+      return <UserMessageBlock block={{ kind: "userMessage", id: "own", content: "Fix the build", timestamp: 1, pending: false, injected: false }} />
+    }
+    const result = await testRender(() => <ThemeProvider mode={mode}><Harness /></ThemeProvider>, { width: 60, height: 6 })
+    try {
+      await result.renderOnce()
+      if (!colors) throw new Error("Missing theme")
+      const words = result.captureSpans().lines.flatMap((line) => line.spans).find((span) => span.text.includes("Fix the build"))
+      expect(words?.fg.equals(colors.text)).toBe(true)
+    } finally { result.renderer.destroy() }
+  })
+
   it("shows literal words and wraps inside a grey right margin as the width changes", async () => {
     const content = "which is larger, 17*23 or 19*21? Keep **this** and `that`."
     const [width, setWidth] = createSignal(90)

@@ -54,6 +54,13 @@ export function truncateChunks(chunks: readonly TextChunk[], maxWidth: number, e
   return truncated
 }
 
+/** The mark that ends cut text, in the color of the text that it cuts. A mark
+ *  without a color would take the renderer's white, unreadable on a light theme. */
+function cutMark(text: readonly TextChunk[]): TextChunk {
+  const fg = text.at(-1)?.fg
+  return { __isChunk: true, text: "…", ...(fg ? { fg } : {}) }
+}
+
 function toCells(chunks: readonly TextChunk[]): Cell[] {
   const cells: Cell[] = []
   // Historical facts can carry "\r" or "\r\n" line breaks (terminal
@@ -115,7 +122,7 @@ export function wrapToolRowChunks(
   // NaN there, so only real column counts arrive here.
   if (!(maxWidth - prefixWidth >= 2)) {
     if (!(maxWidth >= 2) && !Number.isFinite(maxLines)) return [...prefix, ...body, ...suffix]
-    if (maxWidth < 2) return [...truncateChunks([...prefix, ...body], maxWidth, { __isChunk: true, text: "…" }), ...suffix]
+    if (maxWidth < 2) return [...truncateChunks([...prefix, ...body], maxWidth, cutMark(body)), ...suffix]
     return wrapToolRowChunks([], [...prefix, ...body], maxWidth, [], maxLines, suffix)
   }
 
@@ -226,7 +233,7 @@ export function wrapToolRowChunks(
     }
     const chunks = cellsToChunks(ln)
     if (Number.isFinite(maxLines) && idx === Math.min(lines.length, maxLines) - 1) {
-      const ellipsis: TextChunk = { __isChunk: true, text: "…" }
+      const ellipsis = cutMark(chunks)
       const omitted = lines.length > maxLines || (lines.length === maxLines && chunkDisplayWidth([...chunks, ...suffix]) > avail)
       const detail = omitted ? truncateChunks([...chunks, ellipsis], Math.max(1, avail - chunkDisplayWidth(suffix)), ellipsis) : chunks
       const tail = wrapToolRowChunks([], [...detail, ...suffix], avail)
