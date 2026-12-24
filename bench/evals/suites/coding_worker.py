@@ -27,7 +27,7 @@ _TESTS = Path("/tests")
 _CHECK = Path("/check")
 CHECKS = Path(__file__).resolve().parents[1] / "coding_checks"
 _LOGS = Path("/logs")
-# GOPATH and PNPM_HOME of the task image. bench/chat-ab/coding-trial.ts names the subject's copy.
+# The language homes of the task image. bench/chat-ab/coding-trial.ts names the subject's copy.
 _SUBJECT_TOOLCHAIN = Path("/opt/subject-toolchain")
 _VERIFIER_TOOLCHAIN = Path("/opt/verifier-toolchain")
 _REPORTS = _LOGS / "verifier"
@@ -36,6 +36,16 @@ _WORKER = run_path(str(Path(__file__).with_name("worker_support.py")))
 
 def _environment() -> dict[str, str]:
     return {"PATH": os.environ["PATH"]}
+
+
+def _toolchain_environment(toolchain: Path) -> dict[str, str]:
+    env = {**_environment(), "GOPATH": str(toolchain / "go"), "PNPM_HOME": str(toolchain / "pnpm")}
+    cargo = toolchain / "cargo"
+    if cargo.is_dir():
+        # Last on PATH: the phase user owns this directory, so it must not shadow a system command.
+        env["PATH"] += f":{cargo / 'bin'}"
+        env |= {"CARGO_HOME": str(cargo), "RUSTUP_HOME": str(toolchain / "rustup")}
+    return env
 
 
 def _copy(source: Path, target: Path) -> None:
@@ -262,17 +272,15 @@ def _clear_reports() -> None:
 async def _launch(command: list[str], home: str, timeout: int, *, network_filter: bool) -> int | None:
     """Run one command in /app as the verifier user. Return its exit code, or None when it exceeded the timeout."""
     env = {
-        **_environment(),
+        **_toolchain_environment(_VERIFIER_TOOLCHAIN),
         "HOME": home,
         "TMPDIR": home,
         "LANG": "C.UTF-8",
-        "GOPATH": str(_VERIFIER_TOOLCHAIN / "go"),
         # The original verifiers default to this directory. A check needs the packages that they compiled.
         "GOCACHE": str(_APP / ".gocache"),
         "GOPROXY": "off",
         "GOSUMDB": "off",
         "GOTOOLCHAIN": "local",
-        "PNPM_HOME": str(_VERIFIER_TOOLCHAIN / "pnpm"),
         "CI": "1",
     }
     exit_code = None

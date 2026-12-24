@@ -1,9 +1,9 @@
 import { describe, expect, test } from "bun:test";
-import { readFile, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { codingRedaction, judgeBlocks } from "../../../bench/chat-ab/block-judge.js";
 import { acceptanceTestPaths, captureCodingCell, codingMessage, findCodingTask, type CodingTask } from "../../../bench/chat-ab/coding-task.js";
-import { captureCodingPatch } from "../../../bench/chat-ab/coding-trial.js";
+import { captureCodingPatch, subjectToolchainEnv } from "../../../bench/chat-ab/coding-trial.js";
 import type { OwnedCommandRunner } from "../../../src/infra/owned-command.js";
 import type { LauncherScope } from "../../../src/infra/process-supervisor.js";
 import { temporaryDirectories } from "../../helpers/directories.js";
@@ -12,6 +12,17 @@ import { unavailableBenchmarkAccounting } from "../../../src/orchestration/modul
 const temporary = temporaryDirectories();
 
 describe("coding task", () => {
+  test("gives the subject cargo and rustup only when its case staged them", async () => {
+    const toolchain = temporary("coding-toolchain-");
+    const shared = { GOPATH: join(toolchain, "go"), PNPM_HOME: join(toolchain, "pnpm") };
+    expect(subjectToolchainEnv(toolchain, "/usr/bin")).toEqual(shared);
+    await mkdir(join(toolchain, "cargo"));
+    expect(subjectToolchainEnv(toolchain, "/usr/bin")).toEqual({
+      ...shared, PATH: `/usr/bin:${join(toolchain, "cargo/bin")}`,
+      CARGO_HOME: join(toolchain, "cargo"), RUSTUP_HOME: join(toolchain, "rustup"),
+    });
+  });
+
   test("does not publish model.patch when Git exits after writing only a prefix", async () => {
     const directory = temporary("coding-patch-");
     const exit = { code: 128, signal: null, statusOf: "payload", ownership: "surrendered" } as const;
