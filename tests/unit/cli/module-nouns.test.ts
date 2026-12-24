@@ -219,7 +219,7 @@ describe("a shipped module noun", () => {
   // An older release can serve this computer from the same files while setup
   // runs, so setup leaves every shape that this release would convert.
   it.each([
-    ["an earlier theme and module id", 'theme = "codex"\ndisabled_modules = ["benchmark"]\n'],
+    ["an earlier theme and module id", 'theme = "cursor"\ndisabled_modules = ["benchmark"]\n'],
     ["an account setting that each profile now has", "[subscription_usage]\nalert_thresholds = [50, 90]\n"],
     ["a profile name with a capital letter", '[profiles.Work.roles.chat]\nmodel = "claude-opus-5"\n'],
   ])("sets up another machine without a change to this account's config with %s, its profiles or its stores", async (_state, config) => {

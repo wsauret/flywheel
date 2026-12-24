@@ -26,8 +26,8 @@ function fixture() {
 describe("RuntimeConfigOwner", () => {
   it("rewrites retired values once, before the first publication and after an external edit", async () => {
     const test = fixture();
-    const retired = '# mine\ntheme = "codex" # chosen\ndisabled_modules = ["benchmark", "mcp"]\n\n[profiles.work.providers.github_copilot]\nmonthly_credit_cap = false # off\n';
-    const current = '# mine\ntheme = "twilight" # chosen\ndisabled_modules = ["development", "mcp"]\n\n[profiles.work.providers.github_copilot]\nmonthly_credit_cap = 0 # off\n';
+    const retired = '# mine\ntheme = "cursor" # chosen\ndisabled_modules = ["benchmark", "mcp"]\n\n[profiles.work.providers.github_copilot]\nmonthly_credit_cap = false # off\n';
+    const current = '# mine\ntheme = "charcoal" # chosen\ndisabled_modules = ["development", "mcp"]\n\n[profiles.work.providers.github_copilot]\nmonthly_credit_cap = 0 # off\n';
     writeFileSync(test.configPath, retired);
     const owner = await createRuntimeConfigOwner({ configPath: test.configPath, env: {}, watch: false });
     try {
@@ -35,7 +35,7 @@ describe("RuntimeConfigOwner", () => {
       const first = owner.snapshot();
       expect(first.status.kind).toBe("valid");
       expect(first.warnings).toEqual([]);
-      expect(first.config.theme).toBe("twilight");
+      expect(first.config.theme).toBe("charcoal");
       expect(DEFAULT_MODULE_IDS.filter((id) => !first.config.modules.includes(id))).toEqual(["development", "mcp"]);
       expect(first.config.profiles.work?.providers.github_copilot?.monthly_credit_cap).toBe(0);
 
@@ -53,7 +53,7 @@ describe("RuntimeConfigOwner", () => {
 
   it.each(["write", "lock"] as const)("reads the current values of a file that cannot be rewritten, with one warning (%s fails)", async (failing) => {
     const test = fixture();
-    const source = `show_thinking = true\ntheme = "codex" # ${failing}\ndisabled_modules = ["benchmark"]\n[profiles.work.providers.github_copilot]\nmonthly_credit_cap = false\n`;
+    const source = `show_thinking = true\ntheme = "cursor" # ${failing}\ndisabled_modules = ["benchmark"]\n[profiles.work.providers.github_copilot]\nmonthly_credit_cap = false\n`;
     writeFileSync(test.configPath, source);
     using warning = spyOn(Log.create({ service: "config" }), "warn");
     const owner = await createRuntimeConfigOwner({
@@ -64,7 +64,7 @@ describe("RuntimeConfigOwner", () => {
       },
     });
     try {
-      expect(owner.snapshot()).toMatchObject({ status: { kind: "valid" }, config: { show_thinking: true, theme: "twilight", profiles: { work: { providers: { github_copilot: { monthly_credit_cap: 0 } } } } } });
+      expect(owner.snapshot()).toMatchObject({ status: { kind: "valid" }, config: { show_thinking: true, theme: "charcoal", profiles: { work: { providers: { github_copilot: { monthly_credit_cap: 0 } } } } } });
       expect(DEFAULT_MODULE_IDS.filter((id) => !owner.snapshot().config.modules.includes(id))).toEqual(["development"]);
       const { policy, dispose } = await startModulePolicy({ configPath: test.configPath }, owner);
       expect(policy.state()).toMatchObject({ moduleIds: owner.snapshot().config.modules });
@@ -78,7 +78,7 @@ describe("RuntimeConfigOwner", () => {
 
   it("awaits a held conversion lock without exposing an initial snapshot", async () => {
     const test = fixture();
-    writeFileSync(test.configPath, 'theme = "codex"\n');
+    writeFileSync(test.configPath, 'theme = "cursor"\n');
     const entered = Promise.withResolvers<void>();
     const release = Promise.withResolvers<void>();
     let exposed = false;
@@ -92,14 +92,14 @@ describe("RuntimeConfigOwner", () => {
     }).then((owner) => { exposed = true; return owner; });
     await entered.promise;
     expect(exposed).toBe(false);
-    expect(readFileSync(test.configPath, "utf8")).toBe('theme = "codex"\n');
+    expect(readFileSync(test.configPath, "utf8")).toBe('theme = "cursor"\n');
     const unrelated = await createRuntimeConfigOwner({ configPath: join(test.root, "other.toml"), watch: false });
     await unrelated.dispose();
     release.resolve();
     const owner = await pending;
     try {
       expect(exposed).toBe(true);
-      expect(readFileSync(test.configPath, "utf8")).toBe('theme = "twilight"\n');
+      expect(readFileSync(test.configPath, "utf8")).toBe('theme = "charcoal"\n');
       expect(owner.snapshot().status.kind).toBe("valid");
     } finally { await owner.dispose(); }
   });
@@ -135,7 +135,7 @@ describe("RuntimeConfigOwner", () => {
 
   it("publishes retired values and a moved account setting together or not at all", async () => {
     const test = fixture();
-    const invalid = 'theme = "codex"\n[subscription_usage]\nalert_thresholds = [0]\n';
+    const invalid = 'theme = "cursor"\n[subscription_usage]\nalert_thresholds = [0]\n';
     writeFileSync(test.configPath, invalid);
     const writes: string[] = [];
     const owner = await createRuntimeConfigOwner({
@@ -152,7 +152,7 @@ describe("RuntimeConfigOwner", () => {
       expect(readFileSync(test.configPath, "utf8")).toBe(invalid);
       writeFileSync(test.configPath, invalid.replace("[0]", "[80]"));
       await owner.refresh();
-      expect(owner.snapshot()).toMatchObject({ status: { kind: "valid" }, config: { theme: "twilight", subscription_usage: { profiles: { default: { alert_thresholds: [80] } } } } });
+      expect(owner.snapshot()).toMatchObject({ status: { kind: "valid" }, config: { theme: "charcoal", subscription_usage: { profiles: { default: { alert_thresholds: [80] } } } } });
       expect(writes).toEqual([readFileSync(test.configPath, "utf8")]);
     } finally { await owner.dispose(); }
   });
@@ -161,11 +161,11 @@ describe("RuntimeConfigOwner", () => {
     const test = fixture();
     const owner = await createRuntimeConfigOwner({ configPath: test.configPath, env: {}, watch: false });
     try {
-      writeFileSync(test.configPath, 'theme = "codex"\n');
+      writeFileSync(test.configPath, 'theme = "cursor"\n');
       expect((await owner.mutate("showThinking", false, true)).ok).toBe(true);
-      const converted = { show_thinking: true, theme: "twilight" };
+      const converted = { show_thinking: true, theme: "charcoal" };
       expect(Bun.TOML.parse(readFileSync(test.configPath, "utf8"))).toEqual(converted);
-      writeFileSync(test.configPath, 'show_thinking = true\ntheme = "codex"\n');
+      writeFileSync(test.configPath, 'show_thinking = true\ntheme = "cursor"\n');
       const read = await owner.revalidateUseTime((value) => value, (value) => value);
       expect(read.kind === "text" ? Bun.TOML.parse(read.text) : undefined).toEqual(converted);
       expect(Bun.TOML.parse(readFileSync(test.configPath, "utf8"))).toEqual(converted);
