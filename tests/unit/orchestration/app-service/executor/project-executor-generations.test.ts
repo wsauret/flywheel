@@ -265,7 +265,7 @@ describe("executor generations", () => {
       f.latest().die("stopped by signal SIGKILL")
       await settle()
       const refusal = await f.generations.serving("person").then(() => undefined, (error: unknown) => error)
-      if (!(refusal instanceof Error)) throw new Error(`${logged} was not refused`)
+      if (!(refusal instanceof Error)) throw new TypeError(`${logged} was not refused`)
       expect(f.generations.state).toEqual({ kind: "recovery_failed", report: { kind: "sent", reportId: "1" }, ...(cause === undefined ? {} : { cause }) })
       expect(reports).toBe(1)
       expect(refusal.message).toBe(`Flywheel could not restore this project's sessions.${cause === undefined ? "" : ` Cause: ${cause}.`}`)

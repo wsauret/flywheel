@@ -103,7 +103,7 @@ function warmOpenRows(projectRoot: string): WarmOpenResult {
 }
 
 function observedNumber(value: unknown, field: string): number {
-  if (typeof value !== "number" || !Number.isFinite(value)) throw new Error(`summary page diagnostic has no finite ${field}`)
+  if (typeof value !== "number" || !Number.isFinite(value)) throw new TypeError(`summary page diagnostic has no finite ${field}`)
   return value
 }
 

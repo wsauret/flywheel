@@ -346,7 +346,7 @@ export async function surveyArchive(file: string): Promise<ArchiveSurvey> {
   let largestMetadataBytes = 0;
   let ended = false;
   for await (const chunk of createReadStream(file).pipe(createGunzip())) {
-    if (!Buffer.isBuffer(chunk)) throw new Error(`${file} did not decompress to bytes`);
+    if (!Buffer.isBuffer(chunk)) throw new TypeError(`${file} did not decompress to bytes`);
     decompressedBytes += chunk.byteLength;
     if (ended) continue;
     pending = Buffer.concat([pending, chunk]);

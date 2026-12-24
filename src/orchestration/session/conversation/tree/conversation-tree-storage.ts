@@ -124,36 +124,33 @@ export class ConversationTreeStorage {
   ) {}
 
   static async create(options: StorageOptions): Promise<ConversationTreeStorage> {
+    const { conversationId } = options
     const storage = await ConversationTreeStorage.openHandle(options)
     try {
-      return await storage.createTree(options.conversationId)
+      if (storage.state.created) throw new ConversationTreeError("already_exists", `Chat tree ${conversationId} already exists`)
+      // expectedSeq 0: creation must write the aggregate's FIRST event. Two
+      // processes racing to create the same conversation would otherwise both
+      // commit and brick every later replay on the duplicate-creation gate.
+      const created = await storage.appendGuardedFacts([{
+        type: "chat.tree.created",
+        version: 1,
+        actor: "flywheel",
+        payload: {
+          conversationId,
+          createdAt: storage.now(),
+        },
+      }], 0)
+      if (created.kind === "conflict") {
+        await storage.refresh()
+        throw new ConversationTreeError("already_exists", `Chat tree ${conversationId} already exists`, { cause: created.conflict })
+      }
+      storage.state = await storage.projection.apply(onlyStoredEvent(created))
+      return storage
     } catch (error) {
       // The caller gets no handle to dispose, so the hold on the tree ends here.
       storage.dispose()
       throw error
     }
-  }
-
-  private async createTree(conversationId: string): Promise<ConversationTreeStorage> {
-    if (this.state.created) throw new ConversationTreeError("already_exists", `Chat tree ${conversationId} already exists`)
-    // expectedSeq 0: creation must write the aggregate's FIRST event. Two
-    // processes racing to create the same conversation would otherwise both
-    // commit and brick every later replay on the duplicate-creation gate.
-    const created = await this.appendGuardedFacts([{
-      type: "chat.tree.created",
-      version: 1,
-      actor: "flywheel",
-      payload: {
-        conversationId,
-        createdAt: this.now(),
-      },
-    }], 0)
-    if (created.kind === "conflict") {
-      await this.refresh()
-      throw new ConversationTreeError("already_exists", `Chat tree ${conversationId} already exists`, { cause: created.conflict })
-    }
-    this.state = await this.projection.apply(onlyStoredEvent(created))
-    return this
   }
 
   /** Build guarded tree creation for a larger owner-managed atomic batch. */

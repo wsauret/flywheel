@@ -41,7 +41,7 @@ export function mountAppearance() {
       open: (id: "theme" | "font", argument?: string) => client.openSurface(id, { argument }),
       click(label: string) {
         const click = row(label)?.properties.onClick
-        if (typeof click !== "function") throw new Error(`No button for ${label}`)
+        if (typeof click !== "function") throw new TypeError(`No button for ${label}`)
         click()
       },
     }

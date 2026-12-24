@@ -36,13 +36,13 @@ export function mountMcpSheet(servers: readonly McpStatusRow[], claudeAiConnecto
       connectors() {
         const control = nodes(root).find((node) => node.properties.role === "switch")
         const handler = control?.properties.onClick
-        if (typeof handler !== "function") throw new Error("Missing claude.ai connectors switch")
+        if (typeof handler !== "function") throw new TypeError("Missing claude.ai connectors switch")
         return { checked: control?.properties["aria-checked"], press: () => handler({ currentTarget: control }) }
       },
       click(name: string, label: string) {
         const button = rowButtons(name).find((node) => textContent(node) === label)
         const handler = button?.properties.onClick
-        if (typeof handler !== "function") throw new Error(`Missing ${label} on ${name}`)
+        if (typeof handler !== "function") throw new TypeError(`Missing ${label} on ${name}`)
         handler({ currentTarget: button })
       },
     }

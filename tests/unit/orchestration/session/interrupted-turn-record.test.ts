@@ -66,7 +66,7 @@ describe("the record of an interrupted turn", () => {
     await runToolTurn(interruptedResult("call-1"));
     const { content } = await writer.commitTurnEnd("person");
     await writer.flushSavePoint();
-    if (typeof content !== "string") throw new Error("expected a text turn-end record");
+    if (typeof content !== "string") throw new TypeError("expected a text turn-end record");
     expect(content).toContain("The user interrupted this turn");
     expect(content).toContain(CUT_CLAIM);
     expect(content).toBe(await landedRecord({ reason: "paused", pausedBy: "person" }));

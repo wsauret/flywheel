@@ -122,7 +122,7 @@ describe("read tool", () => {
     const ctx = makeContext({ executionCwd: tmpDir });
     const result = await readDefinition.execute({ path: imgPath }, ctx);
     expect(result.outcome).toBe("ok");
-    if (!Array.isArray(result.content)) throw new Error("read must return image content parts");
+    if (!Array.isArray(result.content)) throw new TypeError("read must return image content parts");
     const parts = result.content;
     expect(parts[0]).toMatchObject({ type: "image", mediaType: "image/png", source: "shots/test.png" });
     const image = parts[0];
@@ -172,7 +172,7 @@ describe("read tool", () => {
     for (const { name, bytes, mediaType, passthrough } of cases) {
       fs.writeFileSync(path.join(tmpDir, name), bytes);
       const result = await readDefinition.execute({ path: path.join(tmpDir, name) }, makeContext({ executionCwd: tmpDir }));
-      if (!Array.isArray(result.content)) throw new Error("read must return image content parts");
+      if (!Array.isArray(result.content)) throw new TypeError("read must return image content parts");
       const [image] = result.content;
       if (image?.type !== "image") throw new Error("read must return the image first");
       expect(image.mediaType).toBe(mediaType);
@@ -195,7 +195,7 @@ describe("read tool", () => {
     for (const { name, bytes, mediaType, note, size } of cases) {
       fs.writeFileSync(path.join(tmpDir, name), bytes);
       const result = await readDefinition.execute({ path: path.join(tmpDir, name) }, makeContext({ executionCwd: tmpDir }));
-      if (!Array.isArray(result.content)) throw new Error("read must return image content parts");
+      if (!Array.isArray(result.content)) throw new TypeError("read must return image content parts");
       const [image, text] = result.content;
       if (image?.type !== "image") throw new Error("read must return the image first");
       expect(image.mediaType).toBe(mediaType);
@@ -212,7 +212,7 @@ describe("read tool", () => {
     const read = async (name: string, bytes: Buffer) => {
       fs.writeFileSync(path.join(tmpDir, name), bytes);
       const result = await readDefinition.execute({ path: path.join(tmpDir, name) }, makeContext({ executionCwd: tmpDir }));
-      if (!Array.isArray(result.content)) throw new Error("read must return image content parts");
+      if (!Array.isArray(result.content)) throw new TypeError("read must return image content parts");
       const [image, text] = result.content;
       if (image?.type !== "image" || text?.type !== "text") throw new Error("read must return the image and its note");
       const { width, height, pages, orientation } = await sharp(Buffer.from(image.data, "base64")).metadata();

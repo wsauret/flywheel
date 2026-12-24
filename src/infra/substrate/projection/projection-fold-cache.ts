@@ -743,7 +743,7 @@ function pushRebuilt(stack: unknown[], code: number, count: number): void {
       const record: { [key: string]: unknown } = {}
       for (let index = 0; index < items.length; index += 2) {
         const key = items[index]
-        if (typeof key !== "string") throw new Error("a record key is not a string")
+        if (typeof key !== "string") throw new TypeError("a record key is not a string")
         // A data property even for the key `__proto__`, which JSON.parse
         // makes an own key and which an assignment would make the prototype.
         if (key === "__proto__") Object.defineProperty(record, key, { value: items[index + 1], writable: true, enumerable: true, configurable: true })
@@ -770,14 +770,14 @@ function decodeFoldState(bytes: Uint8Array): object {
     const length = view.getUint32(at, true)
     const slice: unknown = deserialize(stream.subarray(at + 4, at + 4 + length))
     at += 4 + length
-    if (!Array.isArray(slice) || !Array.isArray(slice[0]) || !Array.isArray(slice[1])) throw new Error("a slice is not values and operations")
+    if (!Array.isArray(slice) || !Array.isArray(slice[0]) || !Array.isArray(slice[1])) throw new TypeError("a slice is not values and operations")
     const values: unknown[] = slice[0]
     const ops: unknown[] = slice[1]
     let taken = 0
     for (let index = 0; index < ops.length; index += 2) {
       const code = ops[index]
       const count = ops[index + 1]
-      if (typeof code !== "number" || typeof count !== "number") throw new Error("an operation is not a code and a count")
+      if (typeof code !== "number" || typeof count !== "number") throw new TypeError("an operation is not a code and a count")
       if (code === PUSH) {
         if (taken + count > values.length) throw new Error("a slice pushes more values than it holds")
         for (let pushed = 0; pushed < count; pushed += 1) stack.push(values[taken + pushed])

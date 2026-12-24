@@ -26,7 +26,7 @@ export function loadPromptHistorySync(filePath: string): string[] {
     if (line.trim().length === 0) continue
     try {
       const parsed: unknown = JSON.parse(line)
-      if (typeof parsed !== "string") throw new Error("expected a JSON string")
+      if (typeof parsed !== "string") throw new TypeError("expected a JSON string")
       entries.push(parsed)
     } catch {
       droppedLines++

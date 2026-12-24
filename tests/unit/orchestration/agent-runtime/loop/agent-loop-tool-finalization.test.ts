@@ -379,7 +379,7 @@ describe("tool result finalization", () => {
       expect(details?.truncated).toBe(true)
       expect(details?.diagnostic).toBeUndefined()
       const preview = details?.preview
-      if (typeof preview !== "string") throw new Error("expected bounded details preview")
+      if (typeof preview !== "string") throw new TypeError("expected bounded details preview")
       expect(preview.length).toBeGreaterThan(0)
       // Escaping can double the stored size of a preview, so the bound applies to the encoded envelope.
       expect(Buffer.byteLength(JSON.stringify({ truncated: true, preview }))).toBeLessThanOrEqual(30_000)

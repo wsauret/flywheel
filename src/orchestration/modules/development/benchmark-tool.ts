@@ -149,7 +149,7 @@ function requireSeat(entry: unknown): VariantSpec {
   const model = fields.get("model");
   const effort = fields.get("effort");
   if (typeof model !== "string" || model.trim().length === 0) throw new Error("benchmark variant requires a non-empty model string.");
-  if (typeof effort !== "string") throw new Error(`benchmark variant "${model}" requires an effort string.`);
+  if (typeof effort !== "string") throw new TypeError(`benchmark variant "${model}" requires an effort string.`);
   return variantSeat(model, effort);
 }
 
@@ -181,7 +181,7 @@ function requireRepeats(value: unknown): number {
 }
 
 function requireDryRun(value: unknown): boolean {
-  if (typeof value !== "boolean") throw new Error("benchmark dryRun must be a boolean: true reports the planned matrix, false runs it.");
+  if (typeof value !== "boolean") throw new TypeError("benchmark dryRun must be a boolean: true reports the planned matrix, false runs it.");
   return value;
 }
 

@@ -142,7 +142,7 @@ export function mountCapabilityPreset(sheet: "settings" | "capabilities") {
     insert(root, createComponent(sheet === "settings" ? SettingsSheet : CapabilitiesSheet, {}))
     function search(value: string) {
       const change = nodes(root).find(node => node.properties["aria-label"] === "Search settings")?.properties.onInput
-      if (typeof change !== "function") throw new Error("Missing settings search")
+      if (typeof change !== "function") throw new TypeError("Missing settings search")
       change({ currentTarget: { value } })
     }
     if (sheet === "settings") search("/")
@@ -151,26 +151,26 @@ export function mountCapabilityPreset(sheet: "settings" | "capabilities") {
       choose(label: string) {
         const button = nodes(root).find((node) => node.properties.role === "radio" && textContent(node) === label)
         const handler = button?.properties.onClick
-        if (typeof handler !== "function") throw new Error(`Missing preset button ${label}`)
+        if (typeof handler !== "function") throw new TypeError(`Missing preset button ${label}`)
         handler({})
       },
       toggle(label: string) {
         const control = nodes(root).find((node) => node.properties.role === "switch" && node.properties["aria-label"] === label)
         const handler = control?.properties.onClick
-        if (typeof handler !== "function") throw new Error(`Missing capability switch ${label}`)
+        if (typeof handler !== "function") throw new TypeError(`Missing capability switch ${label}`)
         handler({})
       },
       answer: settle,
       reset() {
         const click = nodes(root).find(node => node.tag === "button" && textContent(node).startsWith("Reset to defaults"))?.properties.onClick
-        if (typeof click !== "function") throw new Error("Missing reset control")
+        if (typeof click !== "function") throw new TypeError("Missing reset control")
         click()
       },
       answerDefault() {
         if (!dialog) throw new Error("No confirmation dialog")
         const button = nodes(dialog.root).find((node) => node.tag === "button" && node.properties["data-autofocus"] !== undefined)
         const handler = button?.properties.onClick
-        if (typeof handler !== "function") throw new Error("Missing default confirmation action")
+        if (typeof handler !== "function") throw new TypeError("Missing default confirmation action")
         handler({})
       },
       replace() {
@@ -188,11 +188,11 @@ export function mountCapabilityPreset(sheet: "settings" | "capabilities") {
       edit(value: string, draft: string | undefined, end: "enter" | "escape" | "blur" | "leave-open") {
         const shownValue = nodes(root).find((node) => node.tag === "button" && node.properties.class === "sheet-field-value" && textContent(node) === value)
         const begin = shownValue?.properties.onClick
-        if (typeof begin !== "function") throw new Error(`Missing field showing ${value}`)
+        if (typeof begin !== "function") throw new TypeError(`Missing field showing ${value}`)
         begin({})
         const input = nodes(root).find((node) => node.tag === "input" && node.properties.type !== "search")
         const { onInput, onKeyDown, onBlur } = input?.properties ?? {}
-        if (typeof onInput !== "function" || typeof onKeyDown !== "function" || typeof onBlur !== "function") throw new Error("The field opened no input")
+        if (typeof onInput !== "function" || typeof onKeyDown !== "function" || typeof onBlur !== "function") throw new TypeError("The field opened no input")
         if (draft !== undefined) onInput({ currentTarget: { value: draft } })
         if (end === "leave-open") return
         if (end === "blur") {

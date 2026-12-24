@@ -106,7 +106,7 @@ describe("workflow full-size card", () => {
       const view = frontendView(startNext(wideControl(40)), wideBindings)
       const { render, frame, key, setView } = await renderCard(view, { streamingStartedAt: start })
       const tick = intervals.mock.calls.find(([, delay]) => delay === 1000)?.[0]
-      if (typeof tick !== "function") throw new Error("TickPool did not subscribe")
+      if (typeof tick !== "function") throw new TypeError("TickPool did not subscribe")
       for (let index = 0; index < 12; index++) { await render.mockMouse.scroll(10, 15, "down"); await render.flush() }
       const visible = () => frame().split("\n").flatMap((text, y) => /[├└] [○●] t\d/.test(text) ? [{ key: text.match(/t\d+/)?.[0], y }] : [])[0]
       const anchor = visible()

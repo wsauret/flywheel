@@ -183,7 +183,7 @@ export const MACOS_ENVIRONMENT = { kind: "environment", workingDirectory: "/work
  *  `environment`, so a change of the reminder's wording fails here and not as a silent mismatch in the bridge. */
 export function openingEnvironmentReminder(environment: HostEnvironment): string {
   const [opening] = createModelReminders("fixture-model", 200_000)([{ kind: "user", origin: "human", content: "Start." }], parse(process.cwd()).root, SHELL_CAPABILITIES);
-  if (typeof opening?.content !== "string") throw new Error("The producer wrote no opening environment reminder");
+  if (typeof opening?.content !== "string") throw new TypeError("The producer wrote no opening environment reminder");
   const facts = new Map([
     ["Platform", environment.platform], ["OS release", environment.osVersion], ["Shell", environment.shell],
     ["Working directory", environment.workingDirectory], ["Git repository", environment.isGitRepo ? "yes" : "no"],

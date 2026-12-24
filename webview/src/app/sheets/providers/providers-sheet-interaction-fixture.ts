@@ -115,7 +115,7 @@ export function mountProfileDeletion(preview: RuntimeAuthProfileDeletionPreview,
       },
       choose: (value: string) => {
         const handler = nodes(root).find((node) => node.tag === "select")?.properties.onChange
-        if (typeof handler !== "function") throw new Error("Missing choice")
+        if (typeof handler !== "function") throw new TypeError("Missing choice")
         handler({ currentTarget: { value } })
       },
     }
@@ -221,7 +221,7 @@ export function mountProviderBrowserLogin(deviceCode?: { readonly userCode?: str
     }
     const invoke = (node: ReturnType<typeof find>, property: string, event: FixtureEvent): void => {
       const handler = node.properties[property]
-      if (typeof handler !== "function") throw new Error(`Missing ${property} handler`)
+      if (typeof handler !== "function") throw new TypeError(`Missing ${property} handler`)
       handler(event)
     }
 

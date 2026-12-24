@@ -414,7 +414,7 @@ describe("strategy main", () => {
       throw new Error("Expected a dry-run report");
     }
     const providerPlans = report.providerPlans;
-    if (!Array.isArray(providerPlans) || typeof report.resultsDir !== "string") throw new Error("Expected provider plans and a results directory");
+    if (!Array.isArray(providerPlans) || typeof report.resultsDir !== "string") throw new TypeError("Expected provider plans and a results directory");
     if (!("cells" in report) || !("variants" in report) || !("matrix" in report) || !Array.isArray(report.matrix)) throw new Error("Expected the matrix summary");
 
     const { model, effort } = seatFor("explorer");
@@ -579,7 +579,7 @@ describe("strategy concurrency settlement", () => {
     ]);
     const combined = await result.then(() => undefined, (error) => error);
 
-    if (!(combined instanceof PersonaTaskFailure)) throw new Error("Expected a PersonaTaskFailure");
+    if (!(combined instanceof PersonaTaskFailure)) throw new TypeError("Expected a PersonaTaskFailure");
     expect(combined.accounting.durationMs).toBe(12);
     expect(combined.accounting.accounting.estimatedUsd).toEqual({ kind: "observed", value: 0.03 });
     expect(combined.accounting.accounting.tokens).toEqual({ kind: "observed", value: 30 });
@@ -593,7 +593,7 @@ describe("strategy concurrency settlement", () => {
       Promise.reject(new PersonaTaskFailure({ kind: "failed", message: "facet failed" }, { durationMs: 1, accounting: lowerBound }, "facet failed")),
       Promise.reject(new PersonaTaskFailure({ kind: "failed", message: "facet failed" }, { durationMs: 1, accounting: unknown }, "facet failed")),
     ]).then(() => undefined, (error) => error);
-    if (!(bounded instanceof PersonaTaskFailure)) throw new Error("Expected a PersonaTaskFailure");
+    if (!(bounded instanceof PersonaTaskFailure)) throw new TypeError("Expected a PersonaTaskFailure");
     expect(bounded.accounting.accounting.estimatedUsd).toEqual({ kind: "unavailable", reason: "attempt b reported no usage; no committed usage", atLeast: 3 });
     expect(bounded.accounting.accounting.tokens).toEqual({ kind: "unavailable", reason: "attempt b reported no usage; no committed usage", atLeast: 300 });
     expect(bounded.accounting.accounting.billedUsd).toEqual({ kind: "observed", value: 3 });
@@ -602,7 +602,7 @@ describe("strategy concurrency settlement", () => {
     const none = await settleConcurrent([
       Promise.reject(new PersonaTaskFailure({ kind: "failed", message: "facet failed" }, { durationMs: 1, accounting: unknown }, "facet failed")),
     ]).then(() => undefined, (error) => error);
-    if (!(none instanceof PersonaTaskFailure)) throw new Error("Expected a PersonaTaskFailure");
+    if (!(none instanceof PersonaTaskFailure)) throw new TypeError("Expected a PersonaTaskFailure");
     expect(none.accounting.accounting.estimatedUsd).toEqual({ kind: "unavailable", reason: "no committed usage" });
   });
 });

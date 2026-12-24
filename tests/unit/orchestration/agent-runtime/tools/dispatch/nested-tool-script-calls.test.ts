@@ -95,7 +95,7 @@ describe("script calls of direct tools", () => {
     const script: unknown = JSON.parse(encoded.content);
     expect(script).toMatchObject({ output: "50 tests passed", truncated: true, exit_code: 0 });
     const path = asRecord(script)?.full_output_path;
-    if (typeof path !== "string") throw new Error("missing retained output path");
+    if (typeof path !== "string") throw new TypeError("missing retained output path");
     expect(path.startsWith(join(root, ".flywheel", "agent-outputs"))).toBe(true);
     expect(readFileSync(path, "utf8")).toBe(full);
     const displayedPath = relative(root, path).replaceAll(sep, "/");

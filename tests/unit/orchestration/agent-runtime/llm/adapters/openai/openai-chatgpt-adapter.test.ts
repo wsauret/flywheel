@@ -52,7 +52,7 @@ describe("createOpenAIAdapter", () => {
         messages: [{ kind: "user", content: "private-prompt-marker" }],
       }).catch((error) => error);
       expect(failure).toBeInstanceOf(ProviderAttemptFailure);
-      if (!(failure instanceof ProviderAttemptFailure)) throw new Error("expected provider attempt failure");
+      if (!(failure instanceof ProviderAttemptFailure)) throw new TypeError("expected provider attempt failure");
       expect(failure.failure._tag).toBe("InvalidRequestFailure");
       const diagnostic = warning.mock.calls.find(([message]) => message === "ChatGPT backend request rejected");
       expect(diagnostic).toBeDefined();

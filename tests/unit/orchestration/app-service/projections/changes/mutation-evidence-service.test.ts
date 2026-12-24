@@ -288,7 +288,7 @@ test("the public socket codec fits the complete actual response including arbitr
       const response = Promise.withResolvers<{ bytes: number; frame: ExitFrame }>()
       pending.set(id, response)
       const request = encoder.encode({ _tag: "Request", id, tag: "RuntimeQuery", payload: query, headers: [] })
-      if (!(request instanceof Uint8Array)) throw new Error("Expected binary RPC codec")
+      if (!(request instanceof Uint8Array)) throw new TypeError("Expected binary RPC codec")
       await writer.write(request)
       const actual = await response.promise
       expect(actual.bytes).toBeLessThanOrEqual(query.maxBytes)
@@ -308,7 +308,7 @@ test("the public socket codec fits the complete actual response including arbitr
     const oversizedId = "8".repeat(3000)
     pending.set(oversizedId, refused)
     const request = encoder.encode({ _tag: "Request", id: oversizedId, tag: "RuntimeQuery", payload: { ...queries[1]!, maxBytes: 512 }, headers: [] })
-    if (!(request instanceof Uint8Array)) throw new Error("Expected binary RPC codec")
+    if (!(request instanceof Uint8Array)) throw new TypeError("Expected binary RPC codec")
     await writer.write(request)
     const rejection = await refused.promise
     expect(rejection.frame.requestId).toBe(oversizedId)

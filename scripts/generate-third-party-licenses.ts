@@ -56,7 +56,7 @@ function lockPackages(value: unknown): Map<string, LockedPackage> {
   if (!isRecord(value) || !isRecord(value["packages"])) throw new Error("bun.lock has no packages table");
   const result = new Map<string, LockedPackage>();
   for (const [key, row] of Object.entries(value["packages"])) {
-    if (!Array.isArray(row) || typeof row[0] !== "string") throw new Error(`bun.lock package ${key} is malformed`);
+    if (!Array.isArray(row) || typeof row[0] !== "string") throw new TypeError(`bun.lock package ${key} is malformed`);
     const identity = row[0];
     const at = identity.lastIndexOf("@");
     if (at <= 0) throw new Error(`bun.lock package identity is malformed: ${identity}`);
@@ -312,7 +312,7 @@ function runtimeComponent(value: unknown): ReviewedRuntimeComponent {
 // Texts that differ in any byte, such as two MIT texts with different copyright lines, are all printed.
 async function bunRuntimeComponentSections(root: string): Promise<string[]> {
   const manifest: unknown = JSON.parse(await readFile(join(root, BUN_RUNTIME.components), "utf8"));
-  if (!Array.isArray(manifest)) throw new Error(`${BUN_RUNTIME.components} is not a component list`);
+  if (!Array.isArray(manifest)) throw new TypeError(`${BUN_RUNTIME.components} is not a component list`);
   const printed = new Map<string, string>();
   const sections: string[] = [];
   for (const component of manifest.map(runtimeComponent)) {

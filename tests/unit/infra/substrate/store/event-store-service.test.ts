@@ -79,7 +79,7 @@ describe("EventStore services", () => {
       expect(opening.some((sql) => sql.includes("create table if not exists event_sequence"))).toBe(true)
       expect(opening).not.toContain("PRAGMA busy_timeout = 0")
       const db = exec.mock.contexts[0]
-      if (!(db instanceof Database)) throw new Error("expected the runtime connection")
+      if (!(db instanceof Database)) throw new TypeError("expected the runtime connection")
       const notifications: unknown[] = []
       store.onStored((events) => {
         notifications.push({
@@ -121,7 +121,7 @@ describe("EventStore services", () => {
     const store = createRuntimeEventStore(dbPath)
     const db = exec.mock.contexts[0]
     exec.mockRestore()
-    if (!(db instanceof Database)) throw new Error("expected the runtime connection")
+    if (!(db instanceof Database)) throw new TypeError("expected the runtime connection")
     const blocker = new Database(dbPath)
     blocker.exec("BEGIN IMMEDIATE")
     let locked = true
@@ -170,7 +170,7 @@ describe("EventStore services", () => {
     const store = createRuntimeEventStore(tempDbPath("fw-runtime-rollback-posture-"))
     const db = exec.mock.contexts[0]
     exec.mockRestore()
-    if (!(db instanceof Database)) throw new Error("expected the runtime connection")
+    if (!(db instanceof Database)) throw new TypeError("expected the runtime connection")
     const commit = spyOn(db.query("commit"), "run").mockImplementationOnce(() => {
       throw new Error("commit refused")
     })

@@ -251,7 +251,7 @@ describe("workflow VM launch atomicity", () => {
     // Each refusal names the key path at fault and how to correct it.
     const refusal = async (workflowDefinitionId: string, value: unknown): Promise<string> => {
       const error = await launch(workflowDefinitionId, value).then(() => null, (cause: unknown) => cause)
-      if (!(error instanceof WorkflowInputRejectedError)) throw new Error(`Expected an input refusal, got ${String(error)}`)
+      if (!(error instanceof WorkflowInputRejectedError)) throw new TypeError(`Expected an input refusal, got ${String(error)}`)
       return error.message
     }
     expect(await refusal(FIXTURE_WORKFLOW_ID, { goal: "Ship." })).toMatch(/declares no input contract, so it takes no input\. Launch it again without input/)

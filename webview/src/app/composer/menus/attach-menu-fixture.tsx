@@ -25,7 +25,7 @@ export function mountAttachMenu() {
         const row = nodes(root).filter((node) => node.properties.role === "menuitem")[index]
         if (!row) throw new Error("Menu row missing")
         const handler = row.properties[name]
-        if (typeof handler !== "function") throw new Error(`No ${name} handler`)
+        if (typeof handler !== "function") throw new TypeError(`No ${name} handler`)
         let prevented = false
         handler({ preventDefault() { prevented = true } })
         return prevented

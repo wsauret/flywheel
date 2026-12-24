@@ -143,7 +143,7 @@ async function getWebSocketConstructor(): Promise<WebSocketConstructor | null> {
 	if (typeof process !== "undefined" && process.versions?.bun) {
 		// SAFETY: runtime boundary; the native constructor supports Bun's proxy option in addition to headers.
 		// oxlint-disable-next-line typescript/consistent-type-assertions -- boundary: Bun extends the runtime WebSocket constructor with proxy options
-		_cachedWebSocketCtor = class extends (baseCtor as { new (url: string, opts?: WebSocketOptions): WebSocketLike }) {
+		_cachedWebSocketCtor = class extends (baseCtor as new (url: string, opts?: WebSocketOptions) => WebSocketLike) {
 			constructor(url: string, options?: WebSocketOptions) {
 				const baseOptions = isRecord(options) ? { ...options } : {};
 				const target = url.replace(/^wss:/, "https:").replace(/^ws:/, "http:");

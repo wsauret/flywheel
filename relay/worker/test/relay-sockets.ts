@@ -27,7 +27,7 @@ import type { LocalRelay } from "./local-relay.js"
 export async function relayIdentity() {
   const pair = asKeyPair(await crypto.subtle.generateKey({ name: "Ed25519" }, true, ["sign", "verify"]))
   const exported = await crypto.subtle.exportKey("raw", pair.publicKey)
-  if (!(exported instanceof ArrayBuffer)) throw new Error("expected raw key bytes")
+  if (!(exported instanceof ArrayBuffer)) throw new TypeError("expected raw key bytes")
   const publicKey = new Uint8Array(exported)
   return {
     keyPair: pair,

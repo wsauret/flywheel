@@ -207,7 +207,7 @@ const foldCoverage = (creditRule: boolean) => (params: CoverageParams, { slots, 
   const excluded = exclusionKeys(params, source, key);
   // Expansion admitted the same list, so a list that holds no keys here
   // means control changed under a settled expansion.
-  if (typeof excluded === "string") throw new Error(`Workflow invariant rejected coverage exclusions: ${excluded}`);
+  if (typeof excluded === "string") throw new TypeError(`Workflow invariant rejected coverage exclusions: ${excluded}`);
   return reduceCoverage(params, slots, excluded, creditRule);
 };
 

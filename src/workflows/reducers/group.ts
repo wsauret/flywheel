@@ -61,7 +61,7 @@ function foldGroup({ by, where, equals }: GroupParams, input: ReducerInput): Red
       continue;
     }
     const group = isRecord(item) ? item[by] : undefined;
-    if (typeof group !== "string") throw new Error(`Workflow invariant rejected group by "${by}" of agent "${key}"`);
+    if (typeof group !== "string") throw new TypeError(`Workflow invariant rejected group by "${by}" of agent "${key}"`);
     const members = grouped.get(group);
     if (members === undefined) grouped.set(group, [key]);
     else members.push(key);

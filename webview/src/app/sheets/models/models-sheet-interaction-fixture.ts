@@ -125,7 +125,7 @@ export function mountModelsSheet(kind: "models" | "model" = "models", held: { au
         const button = nodes(root).find((node) => node.tag === "button" && textContent(node).includes(label))
         if (!button) throw new Error(`Missing button: ${label}`)
         const handler = button.properties.onClick
-        if (typeof handler !== "function") throw new Error(`Button has no click handler: ${label}`)
+        if (typeof handler !== "function") throw new TypeError(`Button has no click handler: ${label}`)
         handler()
       },
       resolveOptions(label: string, selectable = true, providers: ModelOptionRow["providers"] = [], fields: Partial<ModelOptionRow> = {}): void {

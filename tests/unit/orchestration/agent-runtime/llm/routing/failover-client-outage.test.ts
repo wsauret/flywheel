@@ -143,7 +143,7 @@ describe("terminal outage failover", () => {
 
     const thrown = await requestEvents(client).catch((error: unknown) => error);
     expect(thrown).toBeInstanceOf(ProviderAttemptFailure);
-    if (!(thrown instanceof ProviderAttemptFailure)) throw new Error("expected an attempt failure");
+    if (!(thrown instanceof ProviderAttemptFailure)) throw new TypeError("expected an attempt failure");
     expect(thrown.failure._tag).toBe("InvalidRequestFailure");
     expect(thrown.message).toContain("tool schema rejected");
     expect(built).toEqual(["openai_api"]);
@@ -263,7 +263,7 @@ describe("sole-source availability", () => {
         }),
       });
       const error = await requestEvents(client).catch((thrown: unknown) => thrown);
-      if (!(error instanceof AllCandidatesExhaustedError)) throw new Error("expected aggregate exhaustion");
+      if (!(error instanceof AllCandidatesExhaustedError)) throw new TypeError("expected aggregate exhaustion");
       const reason = toFailureReason(error);
       const outcome = workerOutcome({ servedRequests: 0, durationMs: 1, terminal: reason });
       if (outcome.output !== "failed") throw new Error("expected failed workflow outcome");
@@ -299,7 +299,7 @@ describe("sole-source availability", () => {
     const before = Date.now();
     const client = chain({ candidates: ["openai_api"], availability: availability.availability, build: async (provider) => fakeClient(provider, throwingStream(failure)) });
     const error = await requestEvents(client).catch((thrown: unknown) => thrown);
-    if (!(error instanceof AllCandidatesExhaustedError)) throw new Error("expected aggregate exhaustion");
+    if (!(error instanceof AllCandidatesExhaustedError)) throw new TypeError("expected aggregate exhaustion");
     const copy = describeAgentFailure(toFailureReason(error));
     expect(copy.title).toBe(title);
     // The last spent route always states when to try again, so an unattended agent waits rather than fails.
@@ -330,7 +330,7 @@ describe("sole-source availability", () => {
     await expect(client.plannedAttempt()).rejects.toBeInstanceOf(AllCandidatesExhaustedError);
     expect(availability.livePublishes).toEqual([]);
     const error = await requestEvents(client).catch((thrown: unknown) => thrown);
-    if (!(error instanceof AllCandidatesExhaustedError)) throw new Error("expected aggregate exhaustion");
+    if (!(error instanceof AllCandidatesExhaustedError)) throw new TypeError("expected aggregate exhaustion");
     expect(error.message).toContain("OpenAI: unreachable; one request will recheck it");
     const standing = availability.availability.serviceStanding("openai_api");
     expect(standing.kind).toBe("suppressed");
@@ -373,7 +373,7 @@ describe("sole-source availability", () => {
     );
 
     expect(error).toBeInstanceOf(AllCandidatesExhaustedError);
-    if (!(error instanceof AllCandidatesExhaustedError)) throw new Error("expected aggregate exhaustion");
+    if (!(error instanceof AllCandidatesExhaustedError)) throw new TypeError("expected aggregate exhaustion");
     expect(error.message).toContain("OpenAI: unreachable after 4 attempts (502 bad gateway)");
     expect(error.message).toContain(`OpenRouter: out of quota until ${new Date(resetsAtMs).toISOString()}`);
   });
@@ -389,7 +389,7 @@ describe("sole-source availability", () => {
       availability: availability.availability,
     });
     const error = await requestEvents(client).catch((thrown: unknown) => thrown);
-    if (!(error instanceof AllCandidatesExhaustedError)) throw new Error("expected aggregate exhaustion");
+    if (!(error instanceof AllCandidatesExhaustedError)) throw new TypeError("expected aggregate exhaustion");
     expect(error.message).toContain("OpenAI");
     expect(error.message).toContain("OpenRouter");
     const copy = describeAgentFailure(toFailureReason(error));
@@ -419,7 +419,7 @@ describe("sole-source availability", () => {
         }),
       });
       const error = await requestEvents(client).catch((thrown: unknown) => thrown);
-      if (!(error instanceof AllCandidatesExhaustedError)) throw new Error("expected aggregate exhaustion");
+      if (!(error instanceof AllCandidatesExhaustedError)) throw new TypeError("expected aggregate exhaustion");
       expect(availability.serviceStanding("openai_api").kind).toBe("live");
       const held = availability.serviceStanding("openrouter");
       if (held.kind !== "suppressed") throw new Error("expected service suppression");

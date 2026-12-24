@@ -526,7 +526,7 @@ describe("createOutputTranscriptCache (one shared store per resident session)", 
         expect(detail?.snapshot).toMatchObject({ count: 41, holes: [0, 1, 2, 3, 4, 5, 6, 7], undefinedSlots: [10] })
         expect(detail?.source).toMatchObject({ count: 41, holes: [], undefinedSlots: [] })
         const recent = detail?.recentUpdates
-        if (!Array.isArray(recent)) throw new Error("missing recent update metadata")
+        if (!Array.isArray(recent)) throw new TypeError("missing recent update metadata")
         expect(recent).toHaveLength(32)
         expect(recent.at(-1)).toMatchObject({ kind: "deltas", publication: "slots", publishedBefore: 40, publishedAfter: 41, publishedOriginBefore: 0, publishedOriginAfter: 0 })
         expect(recent.every((update: { replacements?: readonly number[] }) => (update.replacements?.length ?? 0) <= 8)).toBe(true)
@@ -565,7 +565,7 @@ describe("createOutputTranscriptCache (one shared store per resident session)", 
         expect(before.samples).toHaveLength(8)
         expect(before.samples[0]).toMatchObject({ blockId: "userMessage:user", submissionIds: ["submission-1"], imageCount: 1 })
         const recent = detail?.recentUpdates
-        if (!Array.isArray(recent)) throw new Error("missing recent updates")
+        if (!Array.isArray(recent)) throw new TypeError("missing recent updates")
         expect(recent.at(-1)).toMatchObject({ publication: "repave", publishedBefore: 13, publishedAfter: 0 })
         expect(JSON.stringify(detail)).not.toContain("private")
         fake.liveDelta("s1", { visibleMessageCount: 0, truncateTo: 0, blocks: [] })
@@ -595,7 +595,7 @@ describe("createOutputTranscriptCache (one shared store per resident session)", 
         expect(detail?.snapshot).toMatchObject({ count: 1, samples: [{ blockId: "text:a" }] })
         expect(detail?.source).toMatchObject({ count: 2, samples: [{ blockId: "text:a" }, { blockId: "text:pending" }] })
         const recent = detail?.recentUpdates
-        if (!Array.isArray(recent)) throw new Error("missing recent updates")
+        if (!Array.isArray(recent)) throw new TypeError("missing recent updates")
         expect(recent).toHaveLength(32)
         expect(recent.at(-1)).toMatchObject({ count: 2, publication: "pending", publishedBefore: 1, publishedAfter: 1 })
         expect(JSON.stringify(detail)).not.toContain("private")

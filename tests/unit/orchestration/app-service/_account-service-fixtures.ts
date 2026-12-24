@@ -138,12 +138,12 @@ export const listedTask = (status: string, taskState: "Enabled" | "Disabled"): s
 export const listedTasks = (...names: readonly string[]): string => names.map((name) => `"${name}","N/A","Ready"\r\n`).join("")
 
 export function textOf(contents: string | Uint8Array | undefined): string {
-  if (typeof contents !== "string") throw new Error("expected a text file")
+  if (typeof contents !== "string") throw new TypeError("expected a text file")
   return contents
 }
 
 export function bytesOf(contents: string | Uint8Array | undefined): Uint8Array {
-  if (!(contents instanceof Uint8Array)) throw new Error("expected a binary file")
+  if (!(contents instanceof Uint8Array)) throw new TypeError("expected a binary file")
   return contents
 }
 

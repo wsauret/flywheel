@@ -363,7 +363,7 @@ describe("chat session with agent runtime request-owned recovery", () => {
       if (partial?.kind !== "assistant") throw new Error("expected partial assistant message")
       expect(partial.incomplete).toBe(true)
       expect(Array.isArray(partial.content)).toBe(true)
-      if (!Array.isArray(partial.content)) throw new Error("expected partial assistant blocks")
+      if (!Array.isArray(partial.content)) throw new TypeError("expected partial assistant blocks")
       expect(partial.content.map((block) => block.type)).toEqual(["text", "tool_use"])
     } finally {
       await session?.dispose()

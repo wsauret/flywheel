@@ -554,11 +554,11 @@ export interface SourceChange {
 /** A service's answer to one client's cutover request: `retiring` once it
  *  has begun to make way for another service, which `beforeRetire` tells
  *  the client before the listener withdraws, and `busy` while it stays. */
-export type CutoverAnswer = (beforeRetire?: () => Promise<void>) => Promise<"busy" | "retiring">
+type CutoverAnswer = (beforeRetire?: () => Promise<void>) => Promise<"busy" | "retiring">
 
 /** Asks the service's replacement owner to make way for the source `trigger`
  *  names, and records it with the request. */
-export type SourceReplacementRequest = (trigger: SourceChange, beforeRetire: (() => Promise<void>) | undefined) => Promise<"busy" | "retiring">
+type SourceReplacementRequest = (trigger: SourceChange, beforeRetire: (() => Promise<void>) | undefined) => Promise<"busy" | "retiring">
 
 /** The source a service runs from, as the service uses it once its log is
  *  open. A service that runs no snapshot, an installed one or a dev service

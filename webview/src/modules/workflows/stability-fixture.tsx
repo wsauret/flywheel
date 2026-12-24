@@ -166,13 +166,13 @@ export function mountProviderModels(focus?: ReturnType<ClientContextValue["sheet
       publishAuth,
       filter(value: string) {
         const input = nodes(root).find(node => node.tag === "input")?.properties.onInput
-        if (typeof input !== "function") throw new Error("Missing model filter")
+        if (typeof input !== "function") throw new TypeError("Missing model filter")
         input({ currentTarget: { value } })
       },
       switchNamed: (label: string) => nodes(root).find(node => node.properties["aria-label"] === label),
       toggle(label: string) {
         const click = nodes(root).find(node => node.properties["aria-label"] === label)?.properties.onClick
-        if (typeof click !== "function") throw new Error(`Missing ${label}`)
+        if (typeof click !== "function") throw new TypeError(`Missing ${label}`)
         click()
       },
       equivalent: async () => { setState((current) => ({ ...current })); await tick() },
@@ -335,7 +335,7 @@ export function mountModuleSheetIdentity(sheet: "settings" | "status", modules: 
       dispose, row, input, sheets, surfaces,
       search(value: string) {
         const change = nodes(root).find(node => node.properties["aria-label"] === "Search settings")?.properties.onInput
-        if (typeof change !== "function") throw new Error("Missing Settings search")
+        if (typeof change !== "function") throw new TypeError("Missing Settings search")
         change({ currentTarget: { value } })
       },
       publishTranscript: () => setState((current) => ({ ...current, blocks: [...current.blocks], modules: { ...current.modules } })),
@@ -344,7 +344,7 @@ export function mountModuleSheetIdentity(sheet: "settings" | "status", modules: 
       heading: (title: string) => nodes(root).find((node) => String(node.properties.class).includes("sheet-section") && textContent(node).includes(title)),
       open(label: string) {
         const click = row(label)?.properties.onClick
-        if (typeof click !== "function") throw new Error(`Missing link: ${label}`)
+        if (typeof click !== "function") throw new TypeError(`Missing link: ${label}`)
         click()
       },
       disable(id: ModuleId) {
@@ -388,10 +388,10 @@ export function mountModuleSheetIdentity(sheet: "settings" | "status", modules: 
       edit: async () => {
         const button = nodes(root).find((node) => String(node.properties["aria-label"]).startsWith("Steps:"))
         const click = button?.properties.onClick
-        if (typeof click !== "function") throw new Error("Missing Steps field")
+        if (typeof click !== "function") throw new TypeError("Missing Steps field")
         click()
         const change = input()?.properties.onInput
-        if (typeof change !== "function") throw new Error("Missing Steps input")
+        if (typeof change !== "function") throw new TypeError("Missing Steps input")
         change({ currentTarget: { value: "1, 3, " } })
         await tick()
       },
@@ -407,7 +407,7 @@ export function mountModuleSheetIdentity(sheet: "settings" | "status", modules: 
       },
       cancelEdit: () => {
         const handler = input()?.properties.onKeyDown
-        if (typeof handler !== "function") throw new Error("Missing Steps input")
+        if (typeof handler !== "function") throw new TypeError("Missing Steps input")
         handler({ key: "Escape", preventDefault() {}, stopPropagation() {} })
       },
       field: () => nodes(root).find((node) => String(node.properties["aria-label"]).startsWith("Steps:")),
@@ -518,7 +518,7 @@ export function mountPersistentPane() {
       takeOver: async () => { setActive(false); await tick() },
       edit() {
         const click = resident()?.properties.onClick
-        if (typeof click !== "function") throw new Error("Resident control is unavailable")
+        if (typeof click !== "function") throw new TypeError("Resident control is unavailable")
         click()
       },
     }

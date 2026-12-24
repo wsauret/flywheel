@@ -322,7 +322,7 @@ describe("benchmark tool dry run", () => {
       toolContext(root, owner),
     );
 
-    if (typeof result.content !== "string") throw new Error("expected text result");
+    if (typeof result.content !== "string") throw new TypeError("expected text result");
     const launch = launchReport(result.content);
     expect(launch.status).toBe("started");
     expect(launch.dryRun).toBe(true);
@@ -356,7 +356,7 @@ describe("benchmark tool cancellation", () => {
       { action: "run", persona: "explorer", variants: SEATS, repeats: 1, dryRun: false },
       toolContext(root, owner),
     );
-    if (typeof result.content !== "string") throw new Error("expected text result");
+    if (typeof result.content !== "string") throw new TypeError("expected text result");
     const launch = launchReport(result.content);
     expect(result.outcome).toBe("ok");
 

@@ -47,7 +47,7 @@ describe("useUsageModal unified usage protocol", () => {
       fixture.hook.openUsageModal(); await tick()
       expect(start).toHaveBeenCalledTimes(1)
       const refresh = start.mock.calls[0]?.[0]
-      if (typeof refresh !== "function") throw new Error("Missing refresh callback")
+      if (typeof refresh !== "function") throw new TypeError("Missing refresh callback")
       const updated: UsageAccountsResult = { ...usageAccounts, sources: usageAccounts.sources.map((source) => source.activity.state === "available" ? { ...source, activity: { ...source.activity, attempts: 12, includedValueUsd: 53, tokens: { ...source.activity.tokens, total: 9_000 } } } : source) }
       fixture.query.mockClear()
       refresh(); await tick()
@@ -97,7 +97,7 @@ describe("useUsageModal unified usage protocol", () => {
     try {
       fixture.hook.openUsageModal(); await tick()
       const check = start.mock.calls[0]?.[0]
-      if (typeof check !== "function") throw new Error("Missing refresh callback")
+      if (typeof check !== "function") throw new TypeError("Missing refresh callback")
       fixture.query.mockRejectedValueOnce(new Error("The runtime didn't respond in time."))
       check(); await tick()
       expect(fixture.hook.usageFailure()).toEqual({ kind: "delayed" })
@@ -166,7 +166,7 @@ describe("useUsageModal unified usage protocol", () => {
       expect(fixture.query.mock.calls).toEqual([[{ type: "usage.spend", scope: defaultsScope, range: "Month" }]])
       expect(fixture.hook.usageLoading()).toBe(true)
       const refresh = start.mock.calls[0]?.[0]
-      if (typeof refresh !== "function") throw new Error("Missing refresh callback")
+      if (typeof refresh !== "function") throw new TypeError("Missing refresh callback")
       refresh(); await tick()
       expect(fixture.query).toHaveBeenCalledTimes(1)
       checking.resolve({ ...usageSpend, estimatedBilledUsd: 42 }); await tick()

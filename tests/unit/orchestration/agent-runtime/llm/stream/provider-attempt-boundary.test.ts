@@ -9,7 +9,7 @@ test("a rejected SDK call retains the wrapper and attributes the nested rate lim
   const limit = Object.assign(new Error("Too many requests"), { code: "rate_limit_exceeded" });
   const cause = new Error("SDK operation failed", { cause: limit });
   const failure = await invokeProviderAttempt(async () => { throw cause; }).catch((error: unknown) => error);
-  if (!(failure instanceof ProviderAttemptFailure)) throw new Error("Missing provider outcome");
+  if (!(failure instanceof ProviderAttemptFailure)) throw new TypeError("Missing provider outcome");
   expect(failure.cause).toBe(cause);
   expect(failure.failure.cause).toBe(limit);
   expect(failure.failure._tag).toBe("RateLimitFailure");
@@ -28,7 +28,7 @@ describe("normalizeProviderAttemptIterator", () => {
 
     expect(await iterator.next()).toEqual({ value: "event", done: false });
     const failure = await iterator.next().catch((error: unknown) => error);
-    if (!(failure instanceof ProviderAttemptFailure)) throw new Error("Missing provider outcome");
+    if (!(failure instanceof ProviderAttemptFailure)) throw new TypeError("Missing provider outcome");
     expect(failure.cause).toBe(cause);
     expect(failure.failure.cause).toBe(cause);
     expect(failure.failure._tag).toBe("TransientNetworkFailure");

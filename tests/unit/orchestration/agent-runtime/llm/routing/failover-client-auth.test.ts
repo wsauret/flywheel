@@ -198,7 +198,7 @@ describe("provider authentication stops the request", () => {
 
     const thrown = await requestEvents(client).catch((error: unknown) => error);
     expect(thrown).toBeInstanceOf(ProviderAttemptFailure);
-    if (!(thrown instanceof ProviderAttemptFailure)) throw new Error("expected an attempt failure");
+    if (!(thrown instanceof ProviderAttemptFailure)) throw new TypeError("expected an attempt failure");
     expect(thrown.failure._tag).toBe("AuthFailure");
     expect(built).toEqual(["chatgpt"]);
     expect(availability.serviceEntryCount()).toBe(0);
@@ -322,7 +322,7 @@ describe("provider authentication stops the request", () => {
       availability: fakeAvailability({}).availability,
     });
     const error = await requestEvents(client).then(() => undefined, (thrown: unknown) => thrown);
-    if (!(error instanceof AllCandidatesExhaustedError)) throw new Error("expected AllCandidatesExhaustedError");
+    if (!(error instanceof AllCandidatesExhaustedError)) throw new TypeError("expected AllCandidatesExhaustedError");
     expect(error.recovery).toEqual({ kind: "none" });
   });
 
@@ -335,7 +335,7 @@ describe("provider authentication stops the request", () => {
       availability: availability.availability,
     });
     const error = await requestEvents(client).then(() => undefined, (thrown: unknown) => thrown);
-    if (!(error instanceof AllCandidatesExhaustedError)) throw new Error("expected AllCandidatesExhaustedError");
+    if (!(error instanceof AllCandidatesExhaustedError)) throw new TypeError("expected AllCandidatesExhaustedError");
     expect(error.recovery).toEqual({ kind: "at", atMs: resetsAtMs, hold: { kind: "usage_limit", stated: true } });
   });
 });

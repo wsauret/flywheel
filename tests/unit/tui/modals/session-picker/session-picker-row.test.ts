@@ -54,7 +54,7 @@ async function rowChunks(input: RowInput): Promise<TextChunk[]> {
   try {
     await result.renderOnce()
     const text = result.renderer.root.getChildren()[0]?.getChildren()[0]
-    if (!(text instanceof TextRenderable)) throw new Error("expected the row text")
+    if (!(text instanceof TextRenderable)) throw new TypeError("expected the row text")
     return [...text.content.chunks]
   } finally {
     result.renderer.destroy()
@@ -148,7 +148,7 @@ describe("SessionPickerRow", () => {
     try {
       await result.renderOnce()
       const lines = result.renderer.root.getChildren()[0]?.getChildren().map((text) => {
-        if (!(text instanceof TextRenderable)) throw new Error("expected a row line")
+        if (!(text instanceof TextRenderable)) throw new TypeError("expected a row line")
         return [...text.content.chunks]
       }) ?? []
       const plainLines = lines.map((chunks) => chunks.map((chunk) => chunk.text).join("").trimEnd())
@@ -201,7 +201,7 @@ describe("SessionPickerRow", () => {
     try {
       await result.renderOnce()
       const lines = result.renderer.root.getChildren()[0]?.getChildren().map((text) => {
-        if (!(text instanceof TextRenderable)) throw new Error("expected a row line")
+        if (!(text instanceof TextRenderable)) throw new TypeError("expected a row line")
         return [...text.content.chunks]
       }) ?? []
       expect(lines).toHaveLength(2)
@@ -253,7 +253,7 @@ describe("SessionPickerRow", () => {
     try {
       await result.renderOnce()
       const lines = result.renderer.root.getChildren()[0]?.getChildren().map((text) => {
-        if (!(text instanceof TextRenderable)) throw new Error("expected a row line")
+        if (!(text instanceof TextRenderable)) throw new TypeError("expected a row line")
         return [...text.content.chunks]
       }) ?? []
       const plainLines = lines.map((chunks) => chunks.map((chunk) => chunk.text).join("").trimEnd())

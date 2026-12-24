@@ -53,7 +53,7 @@ describe("asynchronous command settlement", () => {
     h.state.foregroundId = undefined
 
     const submitted = h.commands.handleComposerSubmit("/nope")
-    if (typeof submitted === "boolean") throw new Error("Expected a pending settlement")
+    if (typeof submitted === "boolean") throw new TypeError("Expected a pending settlement")
 
     pending.resolve(false)
     expect(await submitted.accepted).toBe(false)

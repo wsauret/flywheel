@@ -113,7 +113,7 @@ describe("headless auth snapshot", () => {
           builds.push(instanceOf(candidate))
           if (instanceOf(candidate) !== instanceOf(spent)) return fakeClient(provider, textStream(instanceOf(candidate)))
           const refusal = cliFailure({ error: "rate_limit", text: weekly }, { isError: true, status: 429, terminalReason: undefined, text: weekly, userMessageUuid: undefined }, (reset) => availability.markQuotaExhausted(candidate, reset), rejection)
-          if (!(refusal instanceof QuotaExhaustedError)) throw new Error(`the weekly refusal is a ${refusal.name}`)
+          if (!(refusal instanceof QuotaExhaustedError)) throw new TypeError(`the weekly refusal is a ${refusal.name}`)
           return fakeClient(provider, throwingStream(refusal))
         },
       })

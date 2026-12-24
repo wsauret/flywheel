@@ -197,7 +197,7 @@ describe("chooseStartupDirectory", () => {
     })).toBe("starting-directory")
     expect(questions.slice(1)).toEqual(["3 is not a choice. Enter 1 or 2: ", "two is not a choice. Enter 1 or 2: "])
     const cancelled: unknown = await chooseStartupDirectory(STARTUP_CANDIDATES, async () => "").catch((error: unknown) => error)
-    if (!(cancelled instanceof PromptCancelled)) throw new Error("an empty answer cancels the choice")
+    if (!(cancelled instanceof PromptCancelled)) throw new TypeError("an empty answer cancels the choice")
     expect(promptCancelledExitCode(cancelled)).toBe(1)
   })
 

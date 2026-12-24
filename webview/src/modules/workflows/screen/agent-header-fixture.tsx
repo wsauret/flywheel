@@ -74,7 +74,7 @@ export function mountAgentView(view: LoadedWorkflowView, initialLeaf: string, bl
       setLineWidth(width: number) { const line = classed("workflow-agent-line")[0]; if (!line) throw new Error("No line"); line.clientWidth = width },
       text: () => textContent(root),
       labels: () => controls().map(node => node.properties["aria-label"]), busy: () => controls().map(node => node.properties["aria-busy"]),
-      async click(label: string) { const handler = controls().find(node => node.properties["aria-label"] === label)?.properties.onClick; if (typeof handler !== "function") throw new Error(`No ${label} control`); await handler() },
+      async click(label: string) { const handler = controls().find(node => node.properties["aria-label"] === label)?.properties.onClick; if (typeof handler !== "function") throw new TypeError(`No ${label} control`); await handler() },
       dispose() { dispose(); for (const [key, original] of originals) { if (original) Object.defineProperty(globalThis, key, original); else Reflect.deleteProperty(globalThis, key) } },
     }
   })

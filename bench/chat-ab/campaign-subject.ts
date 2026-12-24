@@ -170,7 +170,7 @@ export async function resolveCampaignSubject(treatment: CampaignTreatment, setti
             if (plugin && await directoryIdentity(plugin.dir) !== plugin.record.identity) throw new Error(`Claude plugin changed during campaign: ${plugin.dir}`);
           },
           async execute(context, message, capture) {
-            if (typeof message !== "string") throw new Error("Claude Code accepts baseline task messages, not Flywheel inline skills");
+            if (typeof message !== "string") throw new TypeError("Claude Code accepts baseline task messages, not Flywheel inline skills");
             const execution = await executeClaudeCodeBenchmark({ ...context, sessionId: context.claudeCodeSessionId, artifactDir: join(context.artifactDir, "run-0"), binaryPath, model: identity.model, effort: settings.effort, ultracode: treatment.ultracode === true, ...(plugin ? { pluginDir: plugin.dir } : {}), message });
             capture.executions.push(execution);
             return execution;

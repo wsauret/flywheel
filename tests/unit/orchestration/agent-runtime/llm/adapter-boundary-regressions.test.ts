@@ -34,7 +34,7 @@ async function failureOf(client: LLMClient, overrides: Partial<StreamOptions> = 
     for await (const _event of client.streamWithTools({ ...options, ...overrides })) {}
     return undefined;
   } catch (error) {
-    if (!(error instanceof Error)) throw new Error("Expected an Error from the adapter", { cause: error });
+    if (!(error instanceof Error)) throw new TypeError("Expected an Error from the adapter", { cause: error });
     return error;
   }
 }
@@ -76,7 +76,7 @@ describe("adapter provider boundaries", () => {
     const client = await createChatCompletionsAdapter(sdk, "gpt-4o", GPT_4O);
     const failure = await failureOf(client);
     expect(failure).toBeInstanceOf(ProviderAttemptFailure);
-    if (!(failure instanceof ProviderAttemptFailure)) throw new Error("Missing provider outcome");
+    if (!(failure instanceof ProviderAttemptFailure)) throw new TypeError("Missing provider outcome");
     expect(failure.failure._tag).toBe(tag);
     expect(isProviderAttributedFailure(failure.failure)).toBe(tag !== "QuotaExhaustedFailure");
     const raw = failure.cause instanceof QuotaExhaustedError || failure.cause instanceof LlmStreamError ? failure.cause.cause : failure.cause;
@@ -108,7 +108,7 @@ describe("adapter provider boundaries", () => {
   it("normalizes OpenAI output overflow at the terminal decode seam", async () => {
     const failure = await failureOf(await openai([incomplete]));
     expect(failure).toBeInstanceOf(ProviderAttemptFailure);
-    if (!(failure instanceof ProviderAttemptFailure)) throw new Error("Missing provider outcome");
+    if (!(failure instanceof ProviderAttemptFailure)) throw new TypeError("Missing provider outcome");
     expect(failure.failure._tag).toBe("OutputOverflowFailure");
     expect(failure.cause).toBeInstanceOf(OutputLengthExceededError);
   });
@@ -130,7 +130,7 @@ describe("adapter provider boundaries", () => {
       }
     })();
     expect(failure).toBeInstanceOf(ProviderAttemptFailure);
-    if (!(failure instanceof ProviderAttemptFailure)) throw new Error("Missing provider outcome");
+    if (!(failure instanceof ProviderAttemptFailure)) throw new TypeError("Missing provider outcome");
     expect(failure.failure._tag).toBe("OutputOverflowFailure");
     expect(failure.cause).toBeInstanceOf(OutputLengthExceededError);
     expect(kinds).toContain("usage");
@@ -140,7 +140,7 @@ describe("adapter provider boundaries", () => {
   it("classifies an Anthropic content_filter error payload as a content filter stop", async () => {
     const failure = await failureOf(await anthropic([{ type: "error", error: { type: "content_filter", message: "Output blocked by content filtering policy" } }]));
     expect(failure).toBeInstanceOf(ProviderAttemptFailure);
-    if (!(failure instanceof ProviderAttemptFailure)) throw new Error("Missing provider outcome");
+    if (!(failure instanceof ProviderAttemptFailure)) throw new TypeError("Missing provider outcome");
     expect(failure.cause).toBeInstanceOf(ContentFilteredError);
   });
 
@@ -150,7 +150,7 @@ describe("adapter provider boundaries", () => {
     // response; the walk must retry it in place instead.
     const failure = await failureOf(await anthropic([]));
     expect(failure).toBeInstanceOf(ProviderAttemptFailure);
-    if (!(failure instanceof ProviderAttemptFailure)) throw new Error("Missing provider outcome");
+    if (!(failure instanceof ProviderAttemptFailure)) throw new TypeError("Missing provider outcome");
     expect(failure.failure._tag).toBe("TransientNetworkFailure");
     expect(failure.message).toContain("before message_start");
   });
@@ -186,7 +186,7 @@ describe("adapter provider boundaries", () => {
     const client = await createAnthropicAdapter(Redacted.make("test-key"), "claude-opus-4-8", OPUS, { operations: operationsFromAnthropicClient(sdk), candidate, availability });
     try {
       const failure = await failureOf(client);
-      if (!(failure instanceof ProviderAttemptFailure)) throw new Error("Missing provider outcome");
+      if (!(failure instanceof ProviderAttemptFailure)) throw new TypeError("Missing provider outcome");
       expect(failure.failure._tag).toBe("RateLimitFailure");
       expect(availability.genericQuotaStanding(candidate)).toEqual({ kind: "suppressed", exhaustion: { exhaustedAtMs: throttledAtMs, resetsAtMs: throttledAtMs + 42_000, hold: { kind: "rate_limit" } } });
 
@@ -196,7 +196,7 @@ describe("adapter provider boundaries", () => {
       throttled = false;
       expect(availability.claimQuotaProbe(candidate)).toBeDefined();
       const recheck = await failureOf(client);
-      if (!(recheck instanceof ProviderAttemptFailure)) throw new Error("Missing provider outcome");
+      if (!(recheck instanceof ProviderAttemptFailure)) throw new TypeError("Missing provider outcome");
       expect(recheck.failure._tag).toBe("OverloadedFailure");
       expect(availability.genericQuotaStanding(candidate).kind).toBe("recheck_pending");
     } finally {
@@ -350,7 +350,7 @@ function refusing(entry: Entry, body: { type: string; message: string }, route: 
 
 async function refusalOf(entry: Entry, messages: ConversationMessage[], message: string, route: Parameters<typeof refusing>[2] = {}, overrides: Partial<StreamOptions> = {}) {
   const failure = await failureOf(await refusing(entry, refusalBody(message), route), { messages, ...overrides });
-  if (!(failure instanceof ProviderAttemptFailure)) throw new Error("Missing provider outcome", { cause: failure });
+  if (!(failure instanceof ProviderAttemptFailure)) throw new TypeError("Missing provider outcome", { cause: failure });
   return failure;
 }
 

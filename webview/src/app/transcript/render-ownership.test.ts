@@ -117,7 +117,7 @@ describe("mounted render ownership", () => {
       ])
       assert.match(mounted.text(), /\[Image #1\]\n\[Image #2\]/)
       const onLoad = mounted.images()[0]?.properties.onLoad
-      if (typeof onLoad !== "function") throw new Error("Missing image load notification")
+      if (typeof onLoad !== "function") throw new TypeError("Missing image load notification")
       onLoad({})
       assert.equal(mounted.imageLoads(), 1)
       mounted.dispose()
