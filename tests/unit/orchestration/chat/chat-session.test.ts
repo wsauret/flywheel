@@ -268,6 +268,59 @@ describe("chat title environment refresh", () => {
   })
 })
 
+describe("chat title and a person's interrupt", () => {
+  it("stops the title request in flight, and the next message asks for a title again", async () => {
+    const titles: Array<{ label: string; shortLabel: string }> = []
+    const titleRequests: { readonly options: AgentOptions; aborted: boolean }[] = []
+    const requested = [Promise.withResolvers<void>(), Promise.withResolvers<void>()]
+    const generated = Promise.withResolvers<void>()
+    const createAgent: AgentFactory = (options: AgentOptions): Agent => {
+      const done = Promise.withResolvers<AgentRunResult>()
+      const end = (kind: "completed" | "aborted") => { done.resolve({ servedRequests: 0, durationMs: 0, terminal: { kind } }) }
+      if (options.purpose.kind !== "session-title") return { done: done.promise, send() {}, abort() { end("aborted") }, interruptGeneration() { end("aborted"); return true } }
+      const request = { options, aborted: false }
+      titleRequests.push(request)
+      return {
+        done: done.promise,
+        send() {
+          requested[titleRequests.length - 1]?.resolve()
+          if (titleRequests.length === 1) return
+          options.onEvent({ type: "model.assistant_message.recorded", data: { message: { content: [{ type: "text", text: "TITLE: Parser Build\nSHORT: Parser" }] } } })
+          end("completed")
+        },
+        abort() { request.aborted = true; end("aborted") },
+      }
+    }
+    const session = createChatSession({ onError: () => {}, onEnded: () => {} }, createTestChatSessionDeps({
+      sessionId: "chat-title-interrupt",
+      createAgent,
+      resolveRoles: async (): Promise<ResolvedRoles> => new Map([
+        ["chat", { roleId: "chat", model: "chat-model", effort: "medium" }],
+        ["title-generation", { roleId: "title-generation", model: "title-model", effort: "low" }],
+      ]),
+      onSessionName: (title) => { titles.push(title); if (titles.length === 2) generated.resolve() },
+    }))
+    try {
+      expect(session.deliverCommitted("fix the failing build in the parser")).toBe(true)
+      await requested[0]!.promise
+      expect(titleRequests[0]?.options.conversation).toMatchObject({ requestAccounting: { owner: { kind: "session", sessionId: "chat-title-interrupt" } } })
+
+      expect(session.interrupt()).toBe(true)
+      await session.awaitTurnSettlement()
+      expect(titleRequests.map(({ aborted }) => aborted)).toEqual([true])
+      expect(titles.map(({ label }) => label)).toEqual(["fix the failing build in the parser"])
+
+      expect(session.deliverCommitted("try again")).toBe(true)
+      await generated.promise
+      expect(titleRequests).toHaveLength(2)
+      expect(titleRequests[1]?.options.conversation).toMatchObject({ priorMessages: [{ content: "fix the failing build in the parser" }] })
+      expect(titles.at(-1)).toEqual({ label: "Parser Build", shortLabel: "Parser" })
+    } finally {
+      await session.dispose()
+    }
+  })
+})
+
 it("shows each chat script call and tracks its execution without rereading committed content", async () => {
   const executions: StoredFact[] = []
   const started = Promise.withResolvers<AgentOptions>()

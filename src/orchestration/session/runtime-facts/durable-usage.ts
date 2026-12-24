@@ -34,7 +34,7 @@ export function usageEntriesFromFacts(events: readonly StoredFact[]): UsageEntry
     if (event.type !== "model.usage.measured") return [];
     const measurement = settledUsageMeasurement(event);
     if (measurement === undefined) return [];
-    const { parentToolUseId: _parentToolUseId, budgetStreamId: _budgetStreamId, ...entry } = measurement;
+    const { parentToolUseId: _parentToolUseId, budgetStreamId: _budgetStreamId, requestPurpose: _requestPurpose, ...entry } = measurement;
     return [entry];
   });
 }

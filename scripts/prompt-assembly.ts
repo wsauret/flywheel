@@ -8,9 +8,9 @@
  * stubbed at their seams: ask_user answers nothing, recall finds nothing, the subagent and workflow module runtimes
  * carry the real persona registry and workflow summaries but cannot dispatch, and the handoff schema is the agent's
  * or the subagent's. With `hosts`, every optional module that needs a host to build its tool gets one that builds
- * but never runs: a web search provider, one MCP server with one tool, the Code Mode service, an unresolved
- * definition override, and the development tooling. Known approximations: the memory and skill_manage tools need a
- * live store and are omitted, and the environment block, which a live run reads with git, is absent.
+ * but never runs: the memory and skill stores, the experiment loop, a web search provider, one MCP server with one
+ * tool, the Code Mode service, an unresolved definition override, and the development tooling. Known approximation:
+ * the environment block, which a live run reads with git, is absent.
  */
 
 import { join } from "node:path";
@@ -37,6 +37,9 @@ import { codeToolFactory, type CodeModeRuntime } from "../src/orchestration/modu
 import { createCodeModeService } from "../src/orchestration/modules/code-mode/service.js";
 import type { BenchmarkAdmissionDeps } from "../src/orchestration/modules/development/benchmark/persona/admission.js";
 import { createIosSimulatorTool } from "../src/orchestration/modules/development/ios-simulator-tool.js";
+import { createInitExperimentTool } from "../src/orchestration/modules/experiments/tools/init-experiment.js";
+import { createLogExperimentTool } from "../src/orchestration/modules/experiments/tools/log-experiment.js";
+import { createRunExperimentTool } from "../src/orchestration/modules/experiments/tools/run-experiment.js";
 import { createMcpRuntime } from "../src/orchestration/modules/mcp/runtime.js";
 import type { DefinitionOverrideOperations } from "../src/workflows/definitions/override-staleness.js";
 import type { SubagentDispatchDeps } from "../src/orchestration/modules/subagents/execution/dispatch/dispatch-deps.js";
@@ -184,7 +187,7 @@ export async function planPromptRequest(assembly: PromptAssembly, input: PlanInp
       // Authority bounds what a launched file may grant its steps, which only a launch reads.
       authority: () => ({ toolActions: new Set(), personas: new Set() }),
     }]);
-  if (assembly.hosts) runtimes.push(...hostRuntimes(input.purpose));
+  if (assembly.hosts) runtimes.push(...hostRuntimes(assembly, input.purpose));
   const modules = composeModuleRuntimes(runtimes);
   // An agent that plans from its tree's capture keeps a tool its own selection turned off advertised and unusable.
   const plan = await planToolExposure({ kernel, modules, ...(assembly.live === assembly.capture ? {} : { live: assembly.live }) });
@@ -198,7 +201,7 @@ function interactionProfile(assembly: PromptAssembly) {
 
 /** The stand-in hosts of the optional modules whose tool needs one, keyed by module id. Each builds its tool the way
  *  production does and refuses to run it. A benchmark belongs to a chat alone, as in production. */
-function hostRuntimes(purpose: AgentPurpose): (readonly [string, unknown])[] {
+function hostRuntimes(assembly: PromptAssembly, purpose: AgentPurpose): (readonly [string, unknown])[] {
   const overrides: DefinitionOverrideOperations = {
     available: () => true,
     list: notDispatched, subscribe: () => noop, diff: notDispatched, prepare: notDispatched, apply: notDispatched,
@@ -206,7 +209,12 @@ function hostRuntimes(purpose: AgentPurpose): (readonly [string, unknown])[] {
   };
   const mcp = { ports: { namespaces: () => [{ name: "docs", description: "external tools" }], tools: () => [{ server: "docs", name: "lookup", inputSchema: { type: "object" } }], call: notDispatched, toolsGeneration: () => 0 } };
   const codeMode: CodeModeRuntime = { createTool: codeToolFactory(createCodeModeService({ openWorker: notDispatched })), callModel: notDispatched };
+  // SAFETY: tool construction reads no field of the experiment dependencies; only a call does.
+  // oxlint-disable-next-line typescript/consistent-type-assertions -- boundary: stand-in dependencies of tools that never run
+  const experimentTools = { initExperiment: createInitExperimentTool({} as Parameters<typeof createInitExperimentTool>[0]), runExperiment: createRunExperimentTool({} as Parameters<typeof createRunExperimentTool>[0]), logExperiment: createLogExperimentTool({} as Parameters<typeof createLogExperimentTool>[0]) };
   return [
+    ["learning", { memory: { accountHome: assembly.accountHome }, skillManage: { userDataRoot: assembly.userDataRoot, origin: { kind: "agent", sessionId: "assembly-session" }, registry: () => assembly.definitions.skills } }],
+    ...(purpose.kind === "interactive-chat" ? [["experiments", { tools: experimentTools, finalizeGrant: () => undefined, guard: async () => undefined, snapshot: async () => undefined }] as const] : []),
     ["web", () => ({ available: () => true, run: notDispatched })],
     ["definition-overrides", overrides],
     ["code-mode", codeMode],

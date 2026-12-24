@@ -1,7 +1,7 @@
 import { createEffect, createMemo, createResource, on, onCleanup, Show, For } from "solid-js"
 import { Key } from "@solid-primitives/keyed"
 
-import { formatUsd, generationSpeedLines, type UsageSessionStats, USAGE_SPEND_SURFACE, USAGE_STATS_COMMAND_NAME } from "../../../../src/protocol/modules/subscription-usage.js"
+import { formatUsd, generationSpeedLines, ownRequestLines, type UsageSessionStats, USAGE_SPEND_SURFACE, USAGE_STATS_COMMAND_NAME } from "../../../../src/protocol/modules/subscription-usage.js"
 import { readRetainedQuery, type QueryReading } from "../../../../src/protocol/client/modules/retained-query.js"
 import { useClient } from "../../app/client-context.js"
 import { Sheet, SheetEmpty, SheetLoading, SheetRow } from "../../app/sheets/sheet.js"
@@ -30,6 +30,10 @@ export function StatsSheet() {
     const data = current()
     return data === undefined ? undefined : generationSpeedLines(data.generation)
   })
+  const ownRequests = createMemo(() => {
+    const data = current()
+    return data === undefined ? undefined : ownRequestLines(data)
+  })
   return (
     <Sheet title={USAGE_STATS_COMMAND_NAME} onClose={client.closeSheet} tools={<button class="ghost-text" onClick={refresh}>{error() ? "Retry" : "Refresh"}</button>}>
       <Show when={sessionId() !== undefined} fallback={<SheetEmpty>No active session. Select a session to see its stats.</SheetEmpty>}>
@@ -53,6 +57,13 @@ export function StatsSheet() {
               <SheetRow label="Direct subscription-equivalent value" value={formatUsd(data().direct.includedValueUsd)} />
               <SheetRow label={`${data().descendantCount.toLocaleString()} descendant${data().descendantCount === 1 ? "" : "s"} billed`} value={formatUsd(data().descendants.estimatedBilledUsd)} />
               <SheetRow label="Descendant subscription-equivalent value" value={formatUsd(data().descendants.includedValueUsd)} />
+              <Show when={ownRequests()}>{(own) => (
+                <div class="usage-detail-group">
+                  <div class="sheet-section">{own().heading}</div>
+                  <Key each={own().rows} by="purpose">{(line) => <SheetRow label={line().label} detail={line().value} />}</Key>
+                  <div class="usage-summary">{own().scopeLine}</div>
+                </div>
+              )}</Show>
               <Show when={generation()}>{(speed) => (
                 <div class="usage-detail-group">
                   <div class="sheet-section">Generation speed</div>

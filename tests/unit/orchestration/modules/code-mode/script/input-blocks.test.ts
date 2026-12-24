@@ -2,7 +2,7 @@
 /* oxlint-disable eslint/no-template-curly-in-string */
 import { describe, expect, test } from "bun:test"
 import { explain, parse } from "../../../../../../src/orchestration/modules/code-mode/script/input-blocks.js"
-import { INPUT_BLOCK_GUIDE } from "../../../../../../src/orchestration/modules/code-mode/tool-text.js"
+import { inputBlockGuide } from "../../../../../../src/orchestration/modules/code-mode/tool-text.js"
 import { codeToolFixtures } from "../_code-tool-fixtures.js"
 
 const { fixture } = codeToolFixtures()
@@ -33,8 +33,9 @@ describe("input blocks of a script", () => {
 
   test("work as the example in the tool description shows", async () => {
     const { tool } = fixture([])
-    expect(tool.description).toContain(INPUT_BLOCK_GUIDE)
-    expect(await run(INPUT_BLOCK_GUIDE.slice(INPUT_BLOCK_GUIDE.indexOf("// @input")).split("\n"))).toBe("Run `npm run ${task}` from C:\\work\\app")
+    const guide = inputBlockGuide(() => true)
+    expect(tool.description).toContain(guide)
+    expect(await run(guide.slice(guide.indexOf("// @input")).split("\n"))).toBe("Run `npm run ${task}` from C:\\work\\app")
   })
 
   test("keep the line numbers of a parse error, with a hint when a tag may have closed its block early", async () => {

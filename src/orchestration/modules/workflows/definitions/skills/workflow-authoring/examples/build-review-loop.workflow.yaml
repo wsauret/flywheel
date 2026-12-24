@@ -1,4 +1,4 @@
-{{if:type:reviewer-quality&type:reviewer-elegance&type:implementer}}
+{{if:bash&type:reviewer-quality&type:reviewer-elegance&type:implementer}}
 # Build, review, repair, and verify. Launch it for a unit that the
 # review method sizes for review; a unit that it calls small goes to one
 # implementer instead, which its gates validate. One implementer owns the

@@ -7,14 +7,13 @@ import type { WorkflowTransitionResult } from "../control/commands.js"
 import type { CommittedWorkflowControl } from "../../control-facts/committed-control.js"
 import {
   buildDefinitionIdentity,
-  DEFINITION_IDENTITY_UAT_REVIEW_TRIGGER_MIGRATION_ID,
   definitionIdentityMismatches,
   isContentOnlyIdentityChange,
   WorkflowDefinitionDriftError,
   type DefinitionIdentityOptions,
   type DefinitionIdentityVersionOverride,
 } from "../../control-facts/definition-identity.js"
-import { withUatReviewTrigger } from "../../control-facts/persona-identity-proofs.js"
+import { personaEditAdoptions } from "../../control-facts/persona-identity-proofs.js"
 import type { WorkflowEvent } from "../../control-facts/events.js"
 import { WorkflowDriftEvidencePersistenceError } from "./host-types.js"
 import { buildDefinitionIdentityAdoptedFact, buildDefinitionIdentityMigratedFact, type WorkflowControlFact } from "../../control-facts/family.js"
@@ -44,7 +43,8 @@ export async function continueWorkflowReplay(
   const options: DefinitionIdentityOptions = { skills: revision.skills, personas: revision.personas }
   const current = buildDefinitionIdentity(workflow, resolveWorkflowAgents(workflow), options, identityOverride)
   const recorded = control.definitionIdentity
-  const proven = withUatReviewTrigger(recorded, revision.personas)
+  const migrations = personaEditAdoptions(recorded, revision.personas)
+  const proven = migrations.at(-1)?.adopted ?? recorded
   const changes = definitionIdentityMismatches(proven, current)
   const [firstChange, ...remainingChanges] = changes
   if (firstChange && !isContentOnlyIdentityChange(proven, current, changes)) {
@@ -78,8 +78,8 @@ export async function continueWorkflowReplay(
   }
 
   let committedControl = control
-  if (proven !== recorded) {
-    committedControl = await appendIdentityFact(committedControl, buildDefinitionIdentityMigratedFact(DEFINITION_IDENTITY_UAT_REVIEW_TRIGGER_MIGRATION_ID, recorded, proven), deps)
+  for (const { migrationId, adopted } of migrations) {
+    committedControl = await appendIdentityFact(committedControl, buildDefinitionIdentityMigratedFact(migrationId, committedControl.definitionIdentity, adopted), deps)
   }
   if (firstChange) {
     committedControl = await appendIdentityFact(committedControl, buildDefinitionIdentityAdoptedFact(proven, current), deps)

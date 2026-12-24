@@ -116,12 +116,13 @@ const WRITE_INPUT_SCHEMA = {
   required: ["path", "content"],
 } as const;
 
-/** Builds file writes, naming the owning surface's update tool in refusals. */
-function createWriteDefinition(updateTool?: string): RuntimeTool {
+/** Builds file writes, naming the owning surface's update tool in refusals. `shell`: the tree's agents have one, whose
+ *  output can show a file's current version. */
+function createWriteDefinition(shell: boolean, updateTool?: string): RuntimeTool {
   return {
     name: "write",
     action: "file_write",
-    description: "Create a file or replace a whole existing file, including any parent directories. Replacement needs the file's current version, shown whole by the read tool or a shell command's output, or written by a file edit in this run; a search result or a partial view does not count. Use the file-editing tool to change part of a file. Never create documentation or README files unless asked.",
+    description: `Create a file or replace a whole existing file, including any parent directories. Replacement needs the file's current version, shown whole by the read tool${shell ? " or a shell command's output" : ""}, or written by a file edit in this run; a search result or a partial view does not count. Use the file-editing tool to change part of a file. Never create documentation or README files unless asked.`,
     inputSchema: WRITE_INPUT_SCHEMA,
     // Mutates the filesystem: not gate-safe, but the target is declarable,
     // so disjoint writes in one batch overlap in time (path-scoped gate
@@ -145,4 +146,6 @@ function createWriteDefinition(updateTool?: string): RuntimeTool {
   };
 }
 
-export const writeDefinition = createWriteDefinition();
+export const writeDefinition = createWriteDefinition(true);
+/** The write tool of a tree without a shell (ARCH-CONTEXT-033). */
+export const shelllessWriteDefinition = createWriteDefinition(false);

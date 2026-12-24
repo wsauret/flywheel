@@ -35,11 +35,11 @@ describe("commit publication prompt contract", () => {
     for (const marker of COMMIT_MARKERS) expect(prompt).toContain(marker);
   });
 
-  it("gives a shell-less agent commit-message rules but no publication procedure", () => {
+  // Only a shell commits, so an agent without one reads nothing about commits (PI-CAP-021).
+  it("gives an agent without a shell no rule about commits", () => {
     const prompt = renderSystemPrompt(buildSystemPrompt(promptOptions({ corePrompt: "core", engineeringDoctrine, tools: [], promptKind: "subagent" })));
-    expect(prompt).toContain("COMMITS:");
-    expect(prompt).toContain("One commit per unit");
-    for (const marker of COMMIT_MARKERS) expect(prompt).not.toContain(marker);
+    expect(prompt).not.toMatch(/commit/i);
+    expect(prompt).toContain("No emojis or em dashes in anything you write: code, comments, or documents.");
     expect(prompt).not.toContain("{{");
   });
 
@@ -56,7 +56,7 @@ describe("commit publication prompt contract", () => {
     };
     for (const rule of COMMIT_MESSAGE_RULES) {
       expect(render(true, false)).toContain(rule);
-      expect(render(false, true)).toContain(rule);
+      expect(render(false, false)).not.toContain(rule);
       expect(render(true, true)).not.toContain(rule);
     }
     for (const marker of COMMIT_MARKERS) expect(render(true, true)).toContain(marker);
@@ -67,8 +67,11 @@ describe("commit publication prompt contract", () => {
     const render = (terms: readonly string[]) => renderSystemPrompt(buildSystemPrompt(promptOptions({
       corePrompt: "core", engineeringDoctrine, promptKind: "chat", tools: [], capabilities: (term) => terms.includes(term),
     })));
-    const rule = render(["bash", "skill:worktree-lifecycle"]);
+    const worktrees = ["bash", "skill:worktree-lifecycle"];
+    const rule = render([...worktrees, "subagent", "workflow"]);
     expect(rule).toContain("Every edit to a file that Git tracks is made in a worktree: your own edits, and those of each agent and workflow that you start.");
+    expect(render([...worktrees, "subagent"])).toContain("your own edits, and those of each agent that you start.");
+    expect(render(worktrees)).toContain("Every edit to a file that Git tracks is made in a worktree. Never edit");
     expect(rule).toContain("Load `worktree-lifecycle` before you create a worktree");
     expect(rule).toContain("How you divide work among worktrees is your choice.");
     expect(rule).toContain("Do not mention them to the person or ask about them.");

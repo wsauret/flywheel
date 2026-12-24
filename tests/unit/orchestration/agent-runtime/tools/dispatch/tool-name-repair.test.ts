@@ -120,7 +120,7 @@ describe("prepareToolCall name repair", () => {
   });
 
   it("reads a synonym that only one tool's units give a meaning as that tool's argument", () => {
-    const process: RuntimeTool = { ...processToolDefinition(false, true), execute: async () => ({ content: "", outcome: "ok" }) };
+    const process: RuntimeTool = { ...processToolDefinition(false, () => true), execute: async () => ({ content: "", outcome: "ok" }) };
     const realTools = new Map<string, RuntimeTool>([["bash", createBashDefinition({ ...bashExecution(), operations: makeMockOps() })], ["read", readDefinition], ["process", process], ["edit", editDefinition]]);
     const cases = [
       { name: "bash", input: { command: "sleep 1", timeout_seconds: 5 }, expected: { command: "sleep 1", timeout: 5 } },

@@ -216,7 +216,7 @@ describe("experiment chat observer seam", () => {
         await tree.appendMessage({ kind: "user", content: "optimize it", origin: "human" })
         await tree.appendMessage({ kind: "assistant", content: "One run is done." })
       },
-      overrides: { moduleSelection: () => composeFirstPartyModules(SHIPPED_MODULES.filter((module) => module.id === "experiments")) },
+      overrides: { moduleSelection: () => composeFirstPartyModules(SHIPPED_MODULES.filter((module) => module.id === "experiments" || module.id === "bash")) },
     })
     try {
       expect(await chat.compact()).toBe(true)

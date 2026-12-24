@@ -433,7 +433,7 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
             };
           },
           requestAudit: options.requestAudit, turnOrdinal: state.turn + 1,
-          usageSettlement: options.usageSettlement,
+          usageSettlement: options.usageSettlement, requestPurpose: options.requestPurpose,
           waitForEventCapacity: options.waitForEventCapacity,
           cacheRetention: options.cacheRetention,
           providerSessionKey: options.providerSessionKey, promptCacheKey: options.promptCacheKey, artifactScopeId: options.artifactScopeId,
@@ -484,6 +484,7 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
         cacheRetentionPolicies: requestSurface.runtimeConfig.cacheRetentionPolicies,
         providerOptions: requestRoute.providerOptions, speed: requestRoute.speed,
         requestAudit: options.requestAudit, usageSettlement: options.usageSettlement, requestCaller: options.requestCaller,
+        requestPurpose: options.requestPurpose ?? (executionWhitelist ? "compaction" : undefined),
         onEvent, waitForEventCapacity: options.waitForEventCapacity,
         reserveMessageId: persistence.history.reserveId, releaseMessageId: persistence.history.releaseId,
         turn: turnOrdinal,

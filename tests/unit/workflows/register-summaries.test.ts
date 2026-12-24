@@ -6,7 +6,7 @@ import { createProjectDefinitionRegistry } from "../../../src/workflows/definiti
 import { testDirectories } from "../../helpers/directories.js";
 
 const definitions = createProjectDefinitionRegistry({
-  bundles: [],
+  bundles: installedDefinitionBundles(),
   ...testDirectories(process.cwd()),
   skillRoots: [],
   personaToolEntries: installedPersonaToolEntries(),
@@ -18,7 +18,7 @@ describe("skill rosters", () => {
   });
 
   it("loads the development module's bundle only when a composition passes it", () => {
-    const bundles = installedDefinitionBundles(DEVELOPMENT_MODULES);
+    const bundles = [...installedDefinitionBundles(), ...installedDefinitionBundles(DEVELOPMENT_MODULES)];
     const withBundle = createProjectDefinitionRegistry({ ...testDirectories(process.cwd()), skillRoots: [], bundles }).skills();
     const typescriptBun = withBundle.skills.get("typescript-bun");
     expect(typescriptBun?.source.kind === "filesystem" ? typescriptBun.source.bundle : undefined).toBe("development");

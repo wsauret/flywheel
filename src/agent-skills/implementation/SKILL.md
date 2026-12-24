@@ -67,4 +67,8 @@ Return the best complete, directly verified implementation of the requested outc
 
 ## Failure
 
+{{if:bash}}
 A failed approach is a reason to investigate and try an alternative. Do not stop merely because the spec or low-level design cannot work. Only a demonstrated external prerequisite or explicit user prohibition that prevents any viable next action warrants an unresolved report; name the evidence and attempted alternatives. Never fabricate success or bypass consent for an independently restricted action. Commit, push, and publication remain the dispatching agent's responsibility unless assigned to you.
+{{else}}
+A failed approach is a reason to investigate and try an alternative. Do not stop merely because the spec or low-level design cannot work. Only a demonstrated external prerequisite or explicit user prohibition that prevents any viable next action warrants an unresolved report; name the evidence and attempted alternatives. Never fabricate success or bypass consent for an independently restricted action.
+{{end}}

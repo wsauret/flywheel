@@ -98,8 +98,9 @@ export function hasLiveBackgroundWork(tasks: BackgroundWorkRegistry | undefined)
 export async function remindUnfinishedTasks(options: AgentLoopOptions, turn: Awaited<ReturnType<typeof openRequestPreparation>>): Promise<boolean> {
   const { sessionId, sessionEventReader, handoff, background } = options;
   if (handoff || !sessionId || !sessionEventReader || hasLiveBackgroundWork(background?.tasks)) return false;
-  const tasks = agentTasksFromComposition(options.tools.current().moduleSnapshot);
-  const reminder = await tasks?.completionReminder?.(sessionEventReader, sessionId, turn.messages, options.conversationId);
+  const surface = options.tools.current();
+  const tasks = agentTasksFromComposition(surface.moduleSnapshot);
+  const reminder = await tasks?.completionReminder?.(sessionEventReader, sessionId, turn.messages, options.conversationId, surface.capabilities);
   if (reminder) await turn.pushUser(reminder);
   return reminder !== undefined;
 }

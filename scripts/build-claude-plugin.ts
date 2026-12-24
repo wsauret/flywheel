@@ -34,6 +34,7 @@ import { SYSTEM_PROMPT_SEPARATOR } from "../src/orchestration/agent-runtime/llm/
 import { personaToolEntries } from "../src/orchestration/agent-runtime/tools/dispatch/tool-registry.js";
 import { codedRolePreference } from "../src/orchestration/config/models/role-model-defaults.js";
 import { SHIPPED_MODULES } from "./shipped-modules.js";
+import { installedDefinitionBundles } from "../src/orchestration/module-contract/module-catalog.js";
 import { createToolRegistry } from "../src/orchestration/agent-runtime/tools/dispatch/tool-catalog.js";
 import type { AgentDefinition } from "../src/infra/definitions/agent-definition.js";
 import { loadStandalonePersonaRegistry } from "../src/workflows/agents/registry.js";
@@ -50,12 +51,8 @@ const ROOT = join(import.meta.dir, "..");
 const PERSONA_DIR = join(ROOT, "src", "workflows", "agents", "personas");
 const DOCTRINE = join(ROOT, "src", "infra", "definitions", "agent-assets", "engineering-doctrine.md");
 
-/** Methods that drive Flywheel's own runtime: its publication delegate. The host has none of it, so the
- *  plugin leaves them out. A method that only one module runs ships in that module's definition bundle, which
- *  the plugin never reads. */
-const RUNTIME_SKILLS: ReadonlyMap<string, string> = new Map([
-  ["ship", "it is the method of Flywheel's publication delegate"],
-]);
+/** Personas that drive Flywheel's own runtime: its publication delegate. The host has none of it, so the plugin
+ *  leaves them out. */
 const RUNTIME_PERSONAS: ReadonlyMap<string, string> = new Map([
   ["ship", "it publishes through Flywheel's delegation and handoff contract"],
 ]);
@@ -120,12 +117,17 @@ function personaTools(persona: Persona): readonly string[] {
 
 /** Compose the plugin from the bundled sources. `version` is the release version that plugin.json states. */
 export function buildClaudePlugin(version: string, author: string): ClaudePlugin {
-  const load = loadSkillDefinitions({ roots: [{ authority: "bundled", dir: BUNDLED_SKILL_DIR, reach: "global", sourceKind: "agent" }] });
+  // A bundled persona can require a skill of a module's bundle, so the persona check reads every shipped bundle.
+  const load = loadSkillDefinitions({ roots: [
+    { authority: "bundled", dir: BUNDLED_SKILL_DIR, reach: "global", sourceKind: "agent" },
+    ...installedDefinitionBundles(SHIPPED_MODULES).map(({ id, root }) => ({ authority: "bundled" as const, dir: join(root, "skills"), reach: "global" as const, sourceKind: "module" as const, bundle: id })),
+  ] });
   const revision = publishSkillRevision(1, load.skills, load.bundledCorpus);
   const registry = createToolRegistry(SHIPPED_MODULES);
   const personas = [...loadStandalonePersonaRegistry(PERSONA_DIR, revision, personaToolEntries(registry)).values()]
     .filter((definition): definition is Persona => definition.kind === "persona");
-  const skills = [...revision.skills.values()];
+  // A method that only one module can run stays in that module's bundle, and the plugin leaves it out.
+  const skills = [...revision.skills.values()].filter(({ id }) => revision.corePackages.has(id));
   const closures = new Map(skills.map((skill) => [skill.id, resolveSkillClosure([skill.id], revision, `Skill "${skill.id}"`)]));
   const registered = [...new Set([...registry.values()].map(({ tool }) => tool))];
   const skillSource = new Map(skills.map((skill) => [skill.id, skillBody(skill, closures.get(skill.id) ?? [])]));
@@ -162,7 +164,7 @@ export function buildClaudePlugin(version: string, author: string): ClaudePlugin
   const draft = (unit: Unit): string => translateForHost(rendered(unit.source), new Set());
   const units: readonly Unit[] = [
     ...skills.map((skill): Unit => ({
-      kind: "skill", id: skill.id, runtime: RUNTIME_SKILLS.get(skill.id), source: skillSource.get(skill.id) ?? "", composes: skill.dependencies, dispatches: skill.agents,
+      kind: "skill", id: skill.id, runtime: undefined, source: skillSource.get(skill.id) ?? "", composes: skill.dependencies, dispatches: skill.agents,
     })),
     ...personas.map((persona): Unit => ({
       kind: "agent", id: persona.name, runtime: RUNTIME_PERSONAS.get(persona.name), source: `${persona.description}\n\n${persona.systemPrompt}`, composes: persona.requiredSkills ?? [], dispatches: [],

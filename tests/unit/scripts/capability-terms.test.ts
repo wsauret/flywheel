@@ -218,13 +218,24 @@ describe("capability-term rule", () => {
     })).toEqual([]);
   });
 
-  test("finds no drift in the real table, and reports a missing entry, an unknown key, and a missing source", () => {
+  test("finds no drift in the real table, and reports a missing entry, an unknown key, a missing source, and a scanned folder that moved", () => {
     expect(findCapabilityTableDrift(REPO_ROOT, CAPABILITY_PHRASES, vocabulary.modules)).toEqual([]);
     expect(findCapabilityTableDrift(REPO_ROOT, { gizmo: { phrases: [], sources: ["src/missing.ts"] } }, [{ id: "widget", tools: ["widget_tool"] }, { id: "gizmo", tools: [] }])).toEqual([
       'capability phrase table has no entry for module "widget", which contributes tools',
       'capability phrase table lists src/missing.ts as text of "gizmo", and it does not exist',
     ]);
     expect(findCapabilityTableDrift(REPO_ROOT, { gizmo: { phrases: [] } }, [])).toEqual(['capability phrase table names "gizmo", which is not an installed module']);
+    // A folder that moved reads nothing, so the rule would pass on text that nobody checks.
+    const moved = temporaryDirectory("flywheel-capability-roots-");
+    for (const kept of ["src/agent-skills", "src/workflows", "src/orchestration/modules"]) mkdirSync(join(moved, kept), { recursive: true });
+    expect(findCapabilityTableDrift(moved, {}, [])).toEqual([
+      "capability-term lint scans src/infra/definitions/agent-assets, and it does not exist",
+      "capability-term lint scans src/orchestration/agent-runtime, and it does not exist",
+      "capability-term lint scans src/workflows/agents, and it does not exist",
+      "capability-term lint scans src/workflows/agents/personas, and it does not exist",
+      "capability-term lint scans src/workflows/output-contract, and it does not exist",
+      "capability-term lint scans src/workflows/skills, and it does not exist",
+    ]);
     expect(findCapabilityTableDrift(REPO_ROOT, { gizmo: { phrases: [], harnesses: ["src/orchestration/modules/development/benchmark"] } }, [{ id: "gizmo", tools: [] }])).toEqual([
       'capability phrase table lists src/orchestration/modules/development/benchmark as a harness of "gizmo", and it is not a directory in that module\'s home',
     ]);

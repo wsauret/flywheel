@@ -223,7 +223,7 @@ test.each(["session", "workflow"] as const)("auxiliary replay settles once under
   const options: RunnableAgentOptions = {
     model: "test",
     ...testDirectories(process.cwd()),
-    purpose: { kind: "headless-task", prompt: { kind: "literal", systemPrompt: "Answer the question." } },
+    purpose: { kind: "script-model-call", prompt: { kind: "literal", systemPrompt: "Answer the question." } },
     agentsMd: "",
     onEvent: (event) => { events.push(event) },
     moduleSelection: testCapabilityModules,
@@ -293,13 +293,13 @@ test.each(["session", "workflow"] as const)("auxiliary replay settles once under
     const facts = store.read({ aggregateId: `${kind}:${ownerId}` })
     const measured = facts.filter((fact) => fact.type === "model.usage.measured")
     expect(measured).toHaveLength(1)
-    expect(measured[0]).toMatchObject({ aggregateId: `${kind}:${ownerId}`, payload: { budgetStreamId: "auxiliary-stream", attemptId: entries[0]!.attemptId } })
+    expect(measured[0]).toMatchObject({ aggregateId: `${kind}:${ownerId}`, payload: { budgetStreamId: "auxiliary-stream", attemptId: entries[0]!.attemptId, requestPurpose: "script-call" } })
     const usageAudit = facts.filter((fact) => fact.type === "model.usage.recorded")
     expect(usageAudit).toHaveLength(1)
     expect(usageAudit[0]!.payload.identity).toEqual({ providerSessionKey: "auxiliary-provider" })
     const prompt = facts.filter((fact) => fact.type === "prompt.assembled")
     expect(prompt).toHaveLength(1)
-    expect(prompt[0]).toMatchObject({ payload: { identity: { providerSessionKey: "auxiliary-provider" } } })
+    expect(prompt[0]).toMatchObject({ payload: { identity: { providerSessionKey: "auxiliary-provider" }, requestPurpose: "script-call" } })
     expect(prompt[0]!.payload.treeLeafEntryId).toBeUndefined()
     expect(events.some((event) => event.type === "model.context.measured")).toBe(false)
     expect(events.some((event) => event.type === "model.usage.measured")).toBe(false)

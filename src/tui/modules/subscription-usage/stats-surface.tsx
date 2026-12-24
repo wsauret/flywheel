@@ -3,7 +3,7 @@ import { createMemo, createResource, createSignal, For, onCleanup, Show } from "
 import { Key } from "@solid-primitives/keyed"
 import type { ScrollBoxRenderable } from "@opentui/core"
 import { readRetainedQuery, type QueryReading } from "../../../protocol/client/modules/retained-query.js"
-import { generationSpeedLines, USAGE_SPEND_SURFACE, type UsageSessionStats, type UsageStatsSummary, USAGE_STATS_COMMAND_NAME } from "../../../protocol/modules/subscription-usage.js"
+import { generationSpeedLines, ownRequestLines, USAGE_SPEND_SURFACE, type UsageSessionStats, type UsageStatsSummary, USAGE_STATS_COMMAND_NAME } from "../../../protocol/modules/subscription-usage.js"
 import { Button } from "../../components/controls/button.js"
 import { ModalFrame } from "../../components/modal/modal-frame.js"
 import { ModalFooter } from "../../components/modal/modal-footer.js"
@@ -36,6 +36,10 @@ export function createStatsSurface(host: TuiControllerHost): () => void {
   const generation = createMemo(() => {
     const value = data()
     return value ? generationSpeedLines(value.generation) : undefined
+  })
+  const ownRequests = createMemo(() => {
+    const value = data()
+    return value ? ownRequestLines(value) : undefined
   })
   const error = () => reading()?.error
   const scroll = createModalScrollController()
@@ -76,6 +80,11 @@ export function createStatsSurface(host: TuiControllerHost): () => void {
             <text fg={theme.textMuted}>Cache hit rate is the share of reported input tokens served from cache. Writes are uncached input.</text>
             <CostLine label="This agent" summary={value().direct} />
             <CostLine label={`Descendant work (${value().descendantCount})`} summary={value().descendants} />
+            <Show when={ownRequests()}>{(own) => <box flexDirection="column" gap={0}>
+              <text fg={theme.text} attributes={BOLD}>{own().heading}</text>
+              <Key each={own().rows} by="purpose">{(row) => <text fg={theme.text}>{`${row().label}\n${row().value}`}</text>}</Key>
+              <text fg={theme.textMuted}>{own().scopeLine}</text>
+            </box>}</Show>
             <Show when={generation()}>{(speed) => <box flexDirection="column" gap={0}>
               <text fg={theme.text} attributes={BOLD}>Generation speed</text>
               <Key each={speed().rows} by="label">{(row) => <text fg={theme.text}>{`${row().label}\n${row().value}`}</text>}</Key>

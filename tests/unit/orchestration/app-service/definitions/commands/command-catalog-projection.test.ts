@@ -69,7 +69,7 @@ describe("built-in command availability", () => {
     const experiment = async (moduleIds: readonly ModuleId[]) =>
       (await publishedBuiltIns(composeRealmModuleSnapshot({ moduleIds }))).find((command) => command.id === "experiment")
 
-    expect(await experiment(["experiments"])).toEqual({
+    expect(await experiment(["bash", "experiments"])).toEqual({
       id: "experiment",
       title: "Experiment",
       description: "Run an experiment loop: design <goal>, start, off, clear, finalize, override, or dashboard",

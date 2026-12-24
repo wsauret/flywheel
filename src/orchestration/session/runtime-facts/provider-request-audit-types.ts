@@ -2,6 +2,7 @@ import type { AccessProviderCandidate, AccessProviderCatalogProvenance } from ".
 import { Schema } from "effect"
 import { ProviderErrorDiagnosticSchema, type ProviderErrorDiagnostic } from "../../../infra/providers/llm/errors/provider-error-diagnostic.js"
 import type { ModelSpeed } from "../../../infra/providers/llm/models/model-speed.js"
+import type { RequestPurpose } from "../../../infra/providers/llm/usage/request-purpose.js"
 import type { ProviderRequestOptions } from "../../../infra/providers/llm/access/provider-options.js"
 
 /** The id of an interaction profile that a request is served with (`resolveModelInteractionProfile`). */
@@ -272,7 +273,7 @@ export interface ProviderRequestAuditRequestInput {
   identity: ProviderRequestIdentity
   turn: number
   promptKind: string
-  requestPurpose?: "compaction"
+  requestPurpose?: RequestPurpose
   systemPrompt: string
   messages: ReadonlyArray<unknown>
   messageCount: number
@@ -380,7 +381,7 @@ export interface ProviderRequestAuditEntry {
   respondedAt?: number
   prompt?: {
     promptKind: string
-    requestPurpose?: "compaction"
+    requestPurpose?: RequestPurpose
     messageCount: number
     estimatedContextTokens: number
     /** Exact static cost of the final attempt prompt and provider definitions. */

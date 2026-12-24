@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test"
 import { Schema } from "effect"
-import { generationSpeedLines, subscriptionUsageProtocol, sumUsageCoverage, sumUsageTokens, usageCoverageText, usageTokenBreakdown, usageStatsStatusRow, type UsageSessionStats } from "../../../../src/protocol/modules/subscription-usage.js"
+import { generationSpeedLines, ownRequestLines, subscriptionUsageProtocol, sumUsageCoverage, sumUsageTokens, usageCoverageText, usageTokenBreakdown, usageStatsStatusRow, type UsageSessionStats } from "../../../../src/protocol/modules/subscription-usage.js"
 
 const generation = {
   basis: "O200kBase" as const, coverageComplete: false, models: [],
@@ -33,7 +33,7 @@ test("Status distinguishes missing history, no input, and a failed read", () => 
   const summary = { attempts: 0, unmeasuredAttempts: 0, partialAttempts: 0, cacheComplete: true, tokens: sumUsageTokens([]), estimatedBilledUsd: 0, includedValueUsd: 0, priceUnavailable: false }
   const stats: UsageSessionStats = {
     sessionId: "session", asOf: 0, partial: false, descendantCount: 0,
-    direct: summary, descendants: summary, totals: summary, models: [], tools: [], generation,
+    direct: summary, descendants: summary, totals: summary, models: [], tools: [], ownRequests: [], generation,
   }
   expect(usageStatsStatusRow(stats).value).toBe("No usage yet")
   expect(usageStatsStatusRow({ ...stats, partial: true, totals: { ...stats.totals, cacheComplete: false } }).value).toBe("Unavailable · not reported for every request")
@@ -44,13 +44,30 @@ test("Stats codec requires generation evidence and validates measured values wit
   const query = subscriptionUsageProtocol.queries.find((entry) => entry.query === "usage.stats")!
   const decode = Schema.decodeUnknownSync(query.result, { onExcessProperty: "error" })
   const summary = { attempts: 0, unmeasuredAttempts: 0, partialAttempts: 0, cacheComplete: true, tokens: sumUsageTokens([]), estimatedBilledUsd: 0, includedValueUsd: 0, priceUnavailable: false }
-  const stats = { sessionId: "session", asOf: 0, partial: false, descendantCount: 0, direct: summary, descendants: summary, totals: summary, models: [], tools: [], generation }
+  const stats = { sessionId: "session", asOf: 0, partial: false, descendantCount: 0, direct: summary, descendants: summary, totals: summary, models: [], tools: [], ownRequests: [{ purpose: "session-title" as const, ...summary }], generation }
   expect(decode(stats)).toEqual(stats)
+  expect(() => decode({ ...stats, ownRequests: [{ purpose: "unknown", ...summary }] })).toThrow()
   const measured = { outputTokens: 100, durationMs: 5000, measuredRequests: 1, unmeasuredRequests: 0, measuredBlocks: 1, excludedBlocks: 0, averageTokensPerSecond: 20 }
   expect(decode({ ...stats, generation: { ...generation, totals: measured, models: [{ ...measured, model: "model", reasoningEffort: null }] } })).toMatchObject({ generation: { models: [{ reasoningEffort: null, averageTokensPerSecond: 20 }] } })
   for (const invalid of [-1, Infinity, Number.NaN, "20"]) expect(() => decode({ ...stats, generation: { ...generation, totals: { ...measured, averageTokensPerSecond: invalid } } })).toThrow()
   expect(() => decode({ ...stats, generation: undefined })).toThrow()
   expect(() => decode({ ...stats, generation: { ...generation, totals: { ...measured, measuredRequests: 1.5 } } })).toThrow()
+})
+
+test("the requests that Flywheel sent by itself read by kind, and nothing shows without one", () => {
+  const summary = { attempts: 1, unmeasuredAttempts: 0, partialAttempts: 0, cacheComplete: true, tokens: sumUsageTokens([]), estimatedBilledUsd: 0.25, includedValueUsd: 0, priceUnavailable: false }
+  expect(ownRequestLines({ ownRequests: [] })).toBeUndefined()
+  expect(ownRequestLines({ ownRequests: [
+    { purpose: "compaction", ...summary },
+    { purpose: "script-call", ...summary, attempts: 1_200, unmeasuredAttempts: 3, includedValueUsd: 2, priceUnavailable: true },
+  ] })).toEqual({
+    heading: "Sent by Flywheel",
+    scopeLine: "Requests that Flywheel sent by itself. The totals include them.",
+    rows: [
+      { purpose: "compaction", label: "Compaction", value: "1 request · $0.25 billed · $0.00 subscription-equivalent value" },
+      { purpose: "script-call", label: "Script model calls", value: "1,203 requests (3 unmeasured) · $0.25 billed · $2.00 subscription-equivalent value · some prices unavailable" },
+    ],
+  })
 })
 
 test("generation comparison rows share exact model effort labels, unavailable readings and coverage", () => {

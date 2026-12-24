@@ -29,7 +29,7 @@ const code = {
           return generation === undefined ? undefined : `${contribution.module}:${generation}`
         })
         const revision = parts.every((part) => part !== undefined) ? parts.join(" ") : undefined
-        return { deferred: runtime.createTool(revision, foregroundHoldMs(kernel)) }
+        return { deferred: runtime.createTool(revision, foregroundHoldMs(kernel), kernel.treeCapabilities) }
       },
     },
     "code.llm": {

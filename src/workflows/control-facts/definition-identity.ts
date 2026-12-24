@@ -161,11 +161,17 @@ const DEFINITION_IDENTITY_LEAN_PERSONA_TEXT_MIGRATION_REASON =
 
 /** The description of the reviewer-uat persona took the trigger that the `code-review` skill states, in place of one
  *  that the skill contradicts.
- *  Resume records this adoption through `withUatReviewTrigger`. The id outlives that proof, because replay decodes
+ *  Resume records this adoption through `personaEditAdoptions`. The id outlives that proof, because replay decodes
  *  each recorded adoption. */
 export const DEFINITION_IDENTITY_UAT_REVIEW_TRIGGER_MIGRATION_ID = "workflow-definition-identity-uat-review-trigger-v1"
 const DEFINITION_IDENTITY_UAT_REVIEW_TRIGGER_MIGRATION_REASON =
   "Control recorded a reviewer-uat persona whose description named a trigger that the code-review skill contradicts; the session adopts the same persona with the trigger that the skill states, because the current definitions prove that sentence is the only difference."
+
+/** The reviewer-uat persona stopped naming workflows in its live scenario budget. Resume records this adoption through
+ *  `personaEditAdoptions`, and the id outlives that proof for the same reason. */
+export const DEFINITION_IDENTITY_UAT_AGENT_RUNS_MIGRATION_ID = "workflow-definition-identity-uat-agent-runs-v1"
+const DEFINITION_IDENTITY_UAT_AGENT_RUNS_MIGRATION_REASON =
+  "Control recorded a reviewer-uat persona whose live scenario budget named the agents of a workflow; the session adopts the same persona that names agent runs, because the current definitions prove that sentence is the only difference."
 
 /** The strict ordered chain of definition-identity adoptions. Replay accepts
  * recorded adoptions only in increasing order and only once each, so a session
@@ -187,6 +193,7 @@ const DEFINITION_IDENTITY_MIGRATIONS = [
   { id: DEFINITION_IDENTITY_EXPLORER_MODEL_CLAIM_MIGRATION_ID, reason: DEFINITION_IDENTITY_EXPLORER_MODEL_CLAIM_MIGRATION_REASON },
   { id: DEFINITION_IDENTITY_LEAN_PERSONA_TEXT_MIGRATION_ID, reason: DEFINITION_IDENTITY_LEAN_PERSONA_TEXT_MIGRATION_REASON },
   { id: DEFINITION_IDENTITY_UAT_REVIEW_TRIGGER_MIGRATION_ID, reason: DEFINITION_IDENTITY_UAT_REVIEW_TRIGGER_MIGRATION_REASON },
+  { id: DEFINITION_IDENTITY_UAT_AGENT_RUNS_MIGRATION_ID, reason: DEFINITION_IDENTITY_UAT_AGENT_RUNS_MIGRATION_REASON },
 ] as const
 
 export type DefinitionIdentityMigrationId = typeof DEFINITION_IDENTITY_MIGRATIONS[number]["id"]

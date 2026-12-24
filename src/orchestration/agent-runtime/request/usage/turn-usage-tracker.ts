@@ -1,3 +1,4 @@
+import type { RequestPurpose } from "../../../../infra/providers/llm/usage/request-purpose.js";
 import type { UsageEntry } from "../../../../infra/providers/llm/usage/usage-entry.js";
 import { createRuntimeEvent } from "../../../../infra/substrate/runtime-facts/runtime-event-factory.js";
 import type { RuntimeEvent } from "../../../../infra/substrate/runtime-facts/runtime-event-types.js";
@@ -24,7 +25,7 @@ interface TurnUsageTrackerOptions {
 export interface TurnUsageTracker {
   beginAttempt(): void;
   handleUsage(reading: ProviderUsageReading): void;
-  commitEntry(entry: UsageEntry): boolean;
+  commitEntry(entry: UsageEntry, requestPurpose?: RequestPurpose): boolean;
   commitPublishedEntry(entry: UsageEntry): boolean;
   resetTurn(): void;
   getTotals(): TurnUsageTotals;
@@ -56,7 +57,7 @@ export function createTurnUsageTracker(options: TurnUsageTrackerOptions): TurnUs
     turnReasoningTokens = 0;
   };
 
-  const commitEntry = (entry: UsageEntry, publish: boolean): boolean => {
+  const commitEntry = (entry: UsageEntry, publish: boolean, requestPurpose?: RequestPurpose): boolean => {
     if (committedEntryIds.has(entry.attemptId)) return false;
     committedEntryIds.add(entry.attemptId);
     const costUsdDelta = entry.coverage !== "unmeasured" && entry.price.kind === "priced" ? entry.price.estimatedUsd : null;
@@ -69,6 +70,7 @@ export function createTurnUsageTracker(options: TurnUsageTrackerOptions): TurnUs
       options.emit(createRuntimeEvent("model.usage.measured", {
         usage_entry: entry,
         budget_stream_id: options.budgetStreamId,
+        ...(requestPurpose ? { request_purpose: requestPurpose } : {}),
         ...(options.parentToolUseId ? { parent_tool_use_id: options.parentToolUseId } : {}),
       }));
     }
@@ -89,7 +91,7 @@ export function createTurnUsageTracker(options: TurnUsageTrackerOptions): TurnUs
       turnCacheCreateTokens = reading.cacheCreateTokens;
       turnReasoningTokens = reading.reasoningTokens;
     },
-    commitEntry: (entry) => commitEntry(entry, true),
+    commitEntry: (entry, requestPurpose) => commitEntry(entry, true, requestPurpose),
     commitPublishedEntry: (entry) => commitEntry(entry, false),
     resetTurn: resetAttemptBaseline,
     getTotals: () => ({ cost: totalCostUsd, billedCost: totalBilledCostUsd, inputTokens: totalInputTokens, outputTokens: totalOutputTokens, cacheReadTokens: totalCacheReadTokens, cacheCreateTokens: totalCacheCreateTokens, reasoningTokens: totalReasoningTokens }),

@@ -1,3 +1,4 @@
+import { startsAgents, type CapabilityCheck } from "../../../../infra/definitions/capability-text.js";
 import type { ReplyWaitTasks } from "../../../session/control/messaging/reply-waits.js";
 import { MESSAGE_SESSION_TOOL_NAME } from "../../../session/conversation/reply-wait-cells.js";
 import type { MessageSessionResult, SessionMessaging } from "../../../session/control/messaging/session-messaging.js";
@@ -5,7 +6,7 @@ import type { Session } from "../../../session/metadata/schemas.js";
 import type { ContentBlock, ConversationMessage } from "../../../../infra/providers/llm/conversation/conversation-message.js";
 import type { AdvertisedTool, RuntimeTool, ToolResult } from "../types.js";
 import { parseWorkflowTargets } from "./workflow-targets.js";
-import { FORWARD_IMAGES_GUIDELINE, forwardedImagesSchema, resolveForwardedImages } from "../read/forwarded-images.js";
+import { forwardImagesGuideline, forwardedImagesSchema, resolveForwardedImages } from "../read/forwarded-images.js";
 
 const ASK_USER_TOOL_NAME = "ask_user";
 
@@ -102,7 +103,6 @@ const REASON_TEXT = {
   no_reader: "nothing runs it now. It reads the message when it runs again",
   awaiting_answer: "it waits on a person's answer to its question. It reads the message after the person answers or skips the question",
   wake_limit: "a chain of messages between sessions reached its limit of five hops. It reads the message later, and this message starts no work",
-  not_found: "no session or workflow of this project has that id for the selected target kind. Call list_sessions to find other targets, or process(action='list') to find your own work",
   deleted: "the session was deleted",
   // One reason covers every ended session, so the text separates a final
   // session from a failed attempt that a Resume can still continue.
@@ -112,15 +112,16 @@ const REASON_TEXT = {
   waits_on_you: "it already waits on you, so a wait with no message would never end. Send it what it needs instead",
   not_parent_or_child: `${NOT_PARENT_OR_CHILD}. Continue your own work. Send the message again without wait only if the message_session description allows it`,
   duplicate: "you sent it the same text less than 30 seconds ago, so it already has this message",
-} as const satisfies { readonly [Reason in Exclude<Exclude<MessageSessionResult, { status: "delivered" }>["reason"], "address" | "workflow_wait">]: string };
+} as const satisfies { readonly [Reason in Exclude<Exclude<MessageSessionResult, { status: "delivered" }>["reason"], "address" | "workflow_wait" | "not_found">]: string };
 
-type ReasonText = { readonly [Reason in keyof typeof REASON_TEXT]: string };
+type ReasonText = { readonly [Reason in keyof typeof REASON_TEXT | "not_found"]: string };
 
-// An unattended chat has no list_sessions (PI-AGENT-121), so its text names only its own work.
-const UNATTENDED_REASON_TEXT: ReasonText = {
-  ...REASON_TEXT,
-  not_found: "no session or workflow of this project has that id for the selected target kind. Call process(action='list') to find your own work",
-};
+/** The reasons as the reader of `has` gets them. An unattended chat has no list_sessions (PI-AGENT-121), so its text
+ *  names only its own work. */
+function reasonText(unattendedChat: boolean, has: CapabilityCheck): ReasonText {
+  const missing = has("workflow") ? "no session or workflow of this project has that id for the selected target kind" : "no session of this project has that id";
+  return { ...REASON_TEXT, not_found: `${missing}. Call ${unattendedChat ? "" : "list_sessions to find other targets, or "}process(action='list') to find your own work` };
+}
 
 const WORKFLOW_WAIT_REFUSAL = "Not delivered: a workflow has no answering agent and takes no reply wait. To ask a question, target the particular agent session. To send workflow direction, omit wait. To wait for workflow completion, use process wait.";
 
@@ -174,39 +175,41 @@ function launchToolUseIdOf(recipient: Pick<Session, "launchedFrom">, senderSessi
  *  unattended chat has no list_sessions and no person who reads its messages
  *  (PI-AGENT-121), so its form names only process(action='list') for the
  *  targets that it can reach and leaves out the rules about the person.
- *  `workflowTargets` is false only for a tree that no person reads and whose
- *  capture has no workflow tool: no workflow address or workflow child exists
- *  there, so the form names no workflow (ARCH-CONTEXT-033). */
-export function messageSessionToolDefinition(unattendedChat: boolean, workflowTargets: boolean): AdvertisedTool {
-  const uses = unattendedChat
-    ? "answer a question that a session asked you; or revise the instructions of your own child"
-    : "answer a question that a session asked you; revise the instructions of your own child; deliver what your person asked you to send; or tell another root chat once that a check fails in a file that it owns";
-  const askUp = unattendedChat
-    ? "When you cannot answer a question that your child asked, ask your parent only that question, in your own words."
-    : "Your person sees every message that you send or receive, so do not quote or restate one to your person unless your person asks. When you cannot answer a question that your child asked, ask only that question, in your own words, of your parent, or of your person if you have no parent.";
+ *  Its text names workflows, children, and Git work only while the tree check
+ *  `has` holds the tool of each (ARCH-CONTEXT-033). A call that addresses a
+ *  workflow stays valid without them, because a workflow that started earlier
+ *  can still run (PI-INTERACTION-050). */
+export function messageSessionToolDefinition(unattendedChat: boolean, has: CapabilityCheck): AdvertisedTool {
+  const inputSchema = messageInputSchema(unattendedChat, has);
+  const workflowTargets = has("workflow");
+  const children = startsAgents(has);
+  const uses = [
+    "ask a question that blocks your work and that your own tools cannot answer",
+    "answer a question that a session asked you",
+    ...(children ? ["revise the instructions of your own child"] : []),
+    ...(unattendedChat ? [] : ["deliver what your person asked you to send", "tell another root chat once that a check fails in a file that it owns"]),
+  ];
+  const rules = [
+    "A message is not a conversation. Put everything the recipient needs in one message. A question gets one answer, and an answer ends the exchange: do not reply to it unless it asks you a new question.",
+    'Do not send acknowledgements, thanks, confirmations, status or progress reports, promises such as "I will notify you when", requests such as "tell me when it lands", "are you done?" checks, or news that you finished: a completion notice tells your parent.',
+    `Do not pass on a message to a session that already has it, or send one message to several sessions${children ? " other than your own children" : ""}.`,
+    ...(unattendedChat ? [] : ["Your person sees every message that you send or receive, so do not quote or restate one to your person unless your person asks."]),
+    ...(!children ? [] : [unattendedChat
+      ? "When you cannot answer a question that your child asked, ask your parent only that question, in your own words."
+      : "When you cannot answer a question that your child asked, ask only that question, in your own words, of your parent, or of your person if you have no parent."]),
+    `Peers are not your workers: never ask ${children ? "a session that is not your own child" : "another session"} to ${has("bash") ? "fix, commit, publish, or revert" : "fix or revert"} its files for you.`,
+    ...(children ? ["A message to your own interrupted child continues its work, unless a person made its latest interrupt."] : []),
+  ];
   const workflowRules = workflowTargets
     ? " To direct a workflow that you launched, target its workflow id; a message to an agent session reaches only that agent and never becomes workflow direction. A peer message to a workflow is information for one agent, not direction."
     : "";
   return {
     name: MESSAGE_SESSION_TOOL_NAME,
     action: "ui_meta",
-    description: `Send one message to another session${workflowTargets ? " or a workflow" : ""} of this project. Use it only to: ask a question that blocks your work and that your own tools cannot answer; ${uses}. A message is not a conversation. Put everything the recipient needs in one message. A question gets one answer, and an answer ends the exchange: do not reply to it unless it asks you a new question. Do not send acknowledgements, thanks, confirmations, status or progress reports, promises such as "I will notify you when", requests such as "tell me when it lands", "are you done?" checks, or news that you finished: a completion notice tells your parent. Do not pass on a message to a session that already has it, or send one message to several sessions other than your own children. ${askUp} Peers are not your workers: never ask a session that is not your own child to fix, commit, publish, or revert its files for you. A message to your own interrupted child continues its work, unless a person made its latest interrupt.${workflowRules} With wait true, your turn parks until the reply arrives or a notice ends the wait; with no text, you wait without sending anything. A session that does not reply has not agreed to anything, so do not act as if it had.`,
-    promptGuidelines: [FORWARD_IMAGES_GUIDELINE],
-    inputSchema: {
-      type: "object",
-      properties: {
-        target: workflowTargets
-          ? { type: "string", enum: ["session", "workflow"], description: "Whether `to` names a session or a workflow." }
-          : { type: "string", enum: ["session"] },
-        to: { type: "string", description: `The target id. Find your own work with process(action='list')${unattendedChat ? "" : " and other targets with list_sessions"}. To answer an agent, use its session id${workflowTargets ? ", never the workflow id" : ""}.` },
-        text: { type: "string", description: "Its first sentence says what the message is about and what you need from the recipient, if anything. Write complete sentences in plain English, with a space between all words and numbers. Do not start with a greeting or a preamble. The recipient does not see your conversation. Required unless wait is true." },
-        images: forwardedImagesSchema("the recipient"),
-        ...(workflowTargets ? { targets: { type: "array", items: { type: "string" }, description: "Only for a workflow that you launched: item keys or named-agent ids from process status; later agents that the address covers also read it. Omit for the whole workflow." } } : {}),
-        wait: { type: "boolean", description: `Wait for a reply from your parent session or your own child session, only when you cannot continue without it.${workflowTargets ? " To wait for a workflow to complete, use process wait." : ""}` },
-      },
-      required: ["target", "to"],
-      additionalProperties: false,
-    },
+    description: `Send one message to another session${workflowTargets ? " or a workflow" : ""} of this project. Use it only to: ${uses.slice(0, -1).join("; ")}; or ${uses.at(-1)}. ${rules.join(" ")}${workflowRules} With wait true, your turn parks until the reply arrives or a notice ends the wait; with no text, you wait without sending anything. A session that does not reply has not agreed to anything, so do not act as if it had.`,
+    promptGuidelines: [forwardImagesGuideline(has)],
+    inputSchema,
+    ...(workflowTargets ? {} : { inputValidationSchema: messageInputSchema(unattendedChat, () => true) }),
     isConcurrencySafe: true,
     // A crash never leaves a delivered message without its call in the
     // sender's history.
@@ -215,14 +218,33 @@ export function messageSessionToolDefinition(unattendedChat: boolean, workflowTa
   };
 }
 
+function messageInputSchema(unattendedChat: boolean, has: CapabilityCheck): RuntimeTool["inputSchema"] {
+  const workflowTargets = has("workflow");
+  return {
+    type: "object",
+    properties: {
+      target: workflowTargets
+        ? { type: "string", enum: ["session", "workflow"], description: "Whether `to` names a session or a workflow." }
+        : { type: "string", enum: ["session"] },
+      to: { type: "string", description: `The target id. Find your own work with process(action='list')${unattendedChat ? "" : " and other targets with list_sessions"}. To answer an agent, use its session id${workflowTargets ? ", never the workflow id" : ""}.` },
+      text: { type: "string", description: "Its first sentence says what the message is about and what you need from the recipient, if anything. Write complete sentences in plain English, with a space between all words and numbers. Do not start with a greeting or a preamble. The recipient does not see your conversation. Required unless wait is true." },
+      images: forwardedImagesSchema("the recipient"),
+      ...(workflowTargets ? { targets: { type: "array", items: { type: "string" }, description: "Only for a workflow that you launched: item keys or named-agent ids from process status; later agents that the address covers also read it. Omit for the whole workflow." } } : {}),
+      wait: { type: "boolean", description: `Wait for a reply from your parent session${startsAgents(has) ? " or your own child session" : ""}, only when you cannot continue without it.${workflowTargets ? " To wait for a workflow to complete, use process wait." : ""}` },
+    },
+    required: ["target", "to"],
+    additionalProperties: false,
+  };
+}
+
 /** `tasks` is the background work of the caller's run, which holds each
  *  reply wait; a run without one cannot wait. `unattendedChat` selects the
  *  form and the result text of an unattended chat, which name no list_sessions.
- *  `workflowTargets` is described at `messageSessionToolDefinition`. */
-export function createMessageSessionTool(sessions: SessionMessaging, tasks?: ReplyWaitTasks, unattendedChat = false, workflowTargets = true): RuntimeTool {
-  const reasons = unattendedChat ? UNATTENDED_REASON_TEXT : REASON_TEXT;
+ *  `has` is described at `messageSessionToolDefinition`. */
+export function createMessageSessionTool(sessions: SessionMessaging, tasks?: ReplyWaitTasks, unattendedChat = false, has: CapabilityCheck = () => true): RuntimeTool {
+  const reasons = reasonText(unattendedChat, has);
   return {
-    ...messageSessionToolDefinition(unattendedChat, workflowTargets),
+    ...messageSessionToolDefinition(unattendedChat, has),
     async execute(input, context): Promise<ToolResult> {
       const to = typeof input.to === "string" ? input.to.trim() : "";
       const text = typeof input.text === "string" ? input.text.trim() : "";

@@ -1,6 +1,7 @@
 import type { RuntimeAuthStatusScope } from "../auth/auth-status-protocol-types.js"
 import { Schema } from "effect"
 import { reportedUsageFraction, type SubscriptionUsageMetric, type SubscriptionUsageSpendSource, SubscriptionUsageMetricSchema, SubscriptionUsageSpendSourceSchema } from "../../infra/providers/llm/usage/subscription-usage.js"
+import { RequestPurposeSchema, type RequestPurpose } from "../../infra/providers/llm/usage/request-purpose.js"
 import { RuntimeAuthStatusScopeSchema } from "../auth/auth-status-protocol-schemas.js"
 import { defineProtocolModule, defineProtocolMutation, defineProtocolQuery, type ModuleRow } from "../protocol-module.js"
 import { formatGenerationSpeed, GenerationStatisticsSchema, type GenerationStatistics } from "../session/generation-statistics.js"
@@ -147,6 +148,9 @@ export interface UsageSpendResult extends UsageProtocolMetadata, UsagePeriodMeta
 
 export type UsageStatsSummary = Omit<UsageModelSummary, "model">
 
+/** The requests of one kind that Flywheel sent by itself, which the totals also hold. */
+export interface UsageOwnRequests extends UsageStatsSummary { readonly purpose: RequestPurpose }
+
 export interface UsageToolStats {
   readonly name: string
   readonly calls: number
@@ -166,6 +170,8 @@ export interface UsageSessionStats {
   readonly descendants: UsageStatsSummary
   readonly totals: UsageStatsSummary
   readonly models: readonly UsageModelSummary[]
+  /** One entry for each kind that has a request, in one fixed order. A record without a kind counts in the totals alone. */
+  readonly ownRequests: readonly UsageOwnRequests[]
   readonly tools: readonly UsageToolStats[]
   readonly generation: GenerationStatistics
 }
@@ -225,6 +231,34 @@ export function generationSpeedLines(generation: GenerationStatistics) {
   return {
     rows, coverageLines,
     basisLine: "O200kBase local comparison tokens. Assistant text and streamed tool arguments only. Not billed provider tokens.",
+  }
+}
+
+const OWN_REQUEST_LABELS = {
+  compaction: "Compaction",
+  "session-title": "Titles",
+  "learning-review": "Learning reviews",
+  "side-call": "Side questions",
+  "script-call": "Script model calls",
+} satisfies { readonly [purpose in RequestPurpose]: string }
+
+/** The heading, rows and scope that every client shows for the requests that Flywheel sent by itself, or undefined
+ *  when there is none. */
+export function ownRequestLines({ ownRequests }: Pick<UsageSessionStats, "ownRequests">) {
+  if (ownRequests.length === 0) return undefined
+  return {
+    heading: "Sent by Flywheel",
+    scopeLine: "Requests that Flywheel sent by itself. The totals include them.",
+    rows: ownRequests.map((own) => {
+      const count = own.attempts + own.unmeasuredAttempts
+      const unmeasured = own.unmeasuredAttempts > 0 ? ` (${own.unmeasuredAttempts.toLocaleString("en-US")} unmeasured)` : ""
+      const cost = `${formatUsd(own.estimatedBilledUsd)} billed · ${formatUsd(own.includedValueUsd)} subscription-equivalent value${own.priceUnavailable ? " · some prices unavailable" : ""}`
+      return {
+        purpose: own.purpose,
+        label: OWN_REQUEST_LABELS[own.purpose],
+        value: `${count.toLocaleString("en-US")} ${count === 1 ? "request" : "requests"}${unmeasured} · ${cost}`,
+      }
+    }),
   }
 }
 
@@ -337,6 +371,7 @@ const UsageSessionStatsSchema: Schema.Codec<UsageSessionStats> = Schema.Struct({
   sessionId: Schema.NonEmptyString, asOf: NonNegativeInt, partial: Schema.Boolean, descendantCount: NonNegativeInt,
   direct: UsageStatsSummarySchema, descendants: UsageStatsSummarySchema, totals: UsageStatsSummarySchema,
   models: Schema.Array(UsageModelSummarySchema), tools: Schema.Array(UsageToolStatsSchema),
+  ownRequests: Schema.Array(Schema.Struct({ purpose: RequestPurposeSchema, ...UsageStatsSummarySchema.fields })),
   generation: GenerationStatisticsSchema,
 })
 const UsageAccountWindowSummarySchema = Schema.Struct({ ...UsageCoverageCountsFields, tokens: UsageTokensSchema, includedValueUsd: NonNegativeFinite, priceUnavailable: Schema.Boolean })

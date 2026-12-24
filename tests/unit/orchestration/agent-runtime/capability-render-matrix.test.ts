@@ -1,9 +1,10 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { AGENT_TYPE_PHRASES, capabilityMentions, realCapabilityVocabulary } from "../../../../scripts/capability-terms.js";
+import { AGENT_TYPE_PHRASES, capabilityMentions, IMPLIED_CAPABILITIES, realCapabilityVocabulary, unmetNeeds } from "../../../../scripts/capability-terms.js";
 import { planPromptRequest, plannedCapabilities, promptParts, type PlannedRequest, type PromptAssembly } from "../../../../scripts/prompt-assembly.js";
+import { renderSessionNotesAutoCompactFallback } from "../../../../src/infra/definitions/agent-assets/session-notes.js";
 import { loadEngineeringDoctrine, loadSystemPrompt } from "../../../../src/infra/definitions/agent-assets/system-prompt.js";
 import type { CapabilityCheck } from "../../../../src/infra/definitions/capability-text.js";
 import { composeModuleRuntimes } from "../../../../src/infra/definitions/modules/module-runtime.js";
@@ -13,6 +14,7 @@ import { createCapabilityNarrowing } from "../../../../src/orchestration/agent-r
 import { createAgentLoopInputWaiter } from "../../../../src/orchestration/agent-runtime/loop/agent-loop-input-consumer.js";
 import { ChatTurnMailbox } from "../../../../src/orchestration/chat/turn-mailbox.js";
 import { enforceTurnBudget, limitOutput } from "../../../../src/orchestration/agent-runtime/tools/results/truncation.js";
+import { createBudgetNudge } from "../../../../src/orchestration/agent-runtime/loop/nudges/budget-nudge.js";
 import { createPendingWorkNudge } from "../../../../src/orchestration/agent-runtime/loop/nudges/pending-work-nudge.js";
 import { availableToolNames } from "../../../../src/orchestration/agent-runtime/request/prompt/persona-tool-rules.js";
 import { captureRuntimeConfigRequest } from "../../../../src/orchestration/config/request-config.js";
@@ -36,14 +38,18 @@ import { compileOutput } from "../../../../src/workflows/output-contract/compile
 import { offeredSkillResources, readSkillResource } from "../../../../src/workflows/skills/skill-context.js";
 import { renderSkillContext, renderSkillResourceWindow } from "../../../../src/workflows/skills/skill-render.js";
 import type { SkillDefinition } from "../../../../src/workflows/skills/skill-schema.js";
+import { createModelReminders } from "../../../../src/orchestration/agent-runtime/llm/history/runtime-reminders.js";
+import type { SessionIdentity } from "../../../../src/orchestration/session/control/messaging/session-messaging.js";
+import { unusedSessionMessaging } from "../../../helpers/child-session-control.js";
 import { makeContext } from "./tools/_fixtures.js";
 import { resetOpening } from "./context/_loop-fixtures.js";
 
 // The render matrix of capability-aware prompt text (ARCH-CONTEXT-033). For each module configuration it renders
 // every surface that an agent reads, through the production assembly that the prompt dump uses, with a stand-in host
 // for every module whose tool needs one, and checks it with the vocabulary of the capability-term lint: no text names
-// a capability that is off. A lexical vocabulary cannot find an implied reference, such as a sentence that needs a
-// background launch without naming it; the owner tests pin the known ones.
+// a capability that is off. A second check reads the words that imply a need without naming its capability, such as
+// "after each publication" without a shell (`IMPLIED_CAPABILITIES`). A need that no listed word states, such as a
+// sentence that asks for a background launch in other words, stays invisible here; the owner tests pin the known ones.
 
 const REPO_ROOT = resolve(import.meta.dir, "../../../..");
 const CATALOG = [...SHIPPED_MODULES, ...DEVELOPMENT_MODULES];
@@ -56,6 +62,13 @@ const NAMED = vocabulary.modules.filter((module) => module.tools.length > 0 || m
 const root = mkdtempSync(join(tmpdir(), "flywheel-render-matrix-"));
 afterAll(() => rmSync(root, { recursive: true, force: true }));
 writeFileSync(join(root, "image.bin"), Buffer.from([0, 1, 2, 0, 255, 0, 3]));
+/** A linked Git worktree by its files alone, where the opening reminder adds its worktree guidance. */
+const linkedWorktree = join(root, "linked");
+const worktreeGitDirectory = join(root, "main", ".git", "worktrees", "linked");
+mkdirSync(linkedWorktree);
+mkdirSync(worktreeGitDirectory, { recursive: true });
+writeFileSync(join(linkedWorktree, ".git"), `gitdir: ${worktreeGitDirectory}\n`);
+writeFileSync(join(worktreeGitDirectory, "commondir"), "../..\n");
 
 // Bundled definitions only, and no user or project package. The request plans over the definitions of this test
 // realm's installed catalog, whose requirements the kernel resolves; skill loads and persona bodies render from the
@@ -101,6 +114,15 @@ const PROFILES: readonly PromptAssembly["servingModel"][] = [
   { model: "claude-opus-5.5", modelFamily: "anthropic" },
   { model: "gpt-6-luna", modelFamily: "openai" },
 ];
+
+/** Who each reader is, as its session messaging reports it. */
+function identityOf(purpose: AgentPurpose): SessionIdentity {
+  if (purpose.kind === "interactive-chat" || purpose.kind === "unattended-chat") return { sessionId: "chat", conversationId: "chat", kind: "chat", rootSessionId: "chat" };
+  const child = { sessionId: "child", conversationId: "child", parent: { sessionId: "chat", name: "Matrix" }, rootSessionId: "chat" };
+  return purpose.kind === "workflow-agent"
+    ? { ...child, kind: "workflow-agent", workflowMembership: { kind: "attempt", workflowId: "matrix", attemptId: "matrix" } }
+    : { ...child, kind: "subagent" };
+}
 
 const selections = new Map<string, FirstPartyModuleComposition>();
 /** The selection with `off` turned off, and every module that needs one of them (PI-CAP-018); one composition per
@@ -156,7 +178,7 @@ async function render(capture: FirstPartyModuleComposition, live: FirstPartyModu
   const workflowsMode = workflowsModeOf(ALL_IDS.filter((id) => live.enabledModuleIds.includes(id)), ask);
   const assembly: PromptAssembly = { projectRoot: root, userDataRoot: root, accountHome: root, scratchDir: join(root, "session", "scratch"), definitions, runtimeConfig: configWithTypes(disabledTypes), capture, live, workflowsMode, servingModel, hosts: true };
   const chat = purpose.kind === "interactive-chat";
-  const planned = await planPromptRequest(assembly, { personas: definitions.personas, purpose, askUser: chat, ...(chat ? {} : { handoffSchema: { schema: SUBAGENT_HANDOFF_SCHEMA } }) });
+  const planned = await planPromptRequest(assembly, { personas: definitions.personas, purpose, askUser: chat, sessions: unusedSessionMessaging(), ...(chat ? {} : { handoffSchema: { schema: SUBAGENT_HANDOFF_SCHEMA } }) });
   if (chat) planned.tools.delete("handoff");
   const has: CapabilityCheck = plannedCapabilities(planned);
   const usableIdentities = [...planned.usable].filter((name) => planned.tools.has(name)).map((name) => planned.registrationIdentities.get(name) ?? name);
@@ -177,7 +199,7 @@ async function render(capture: FirstPartyModuleComposition, live: FirstPartyModu
     if (!planned.tools.has(name)) shared(`code catalog ${name}`, `${name}: ${tool.description}`);
   }
   // Every tier renders from the tree check, so the whole system prompt is what the chat tree shares.
-  for (const part of await promptParts(assembly, purpose, planned, sources)) shared(`prompt ${part.label}`, part.text);
+  for (const part of await promptParts(assembly, purpose, planned, { ...sources, sessionIdentity: identityOf(purpose) })) shared(`prompt ${part.label}`, part.text);
 
   for (const skill of catalogDefinitions.skills.skills.values()) {
     if (!reader(`skill:${skill.id}`)) continue;
@@ -196,7 +218,13 @@ async function render(capture: FirstPartyModuleComposition, live: FirstPartyModu
     if (contribution.domain !== "turnReminders") continue;
     for (const state of ["on", "still", "off"] as const) own(`reminder ${contribution.id} ${state}`, contribution.value[state](has));
   }
-  if (live.enabledModuleIds.includes("learning")) own("learning review", reviewInstruction(["memory", "skill"], has));
+  // A review fires only the halves whose write tool the selection holds.
+  const reviewHalves = (["memory", "skill"] as const).filter((half) => has(half === "memory" ? "memory" : "skill_manage"));
+  if (reviewHalves.length > 0) own("learning review", reviewInstruction(reviewHalves, has));
+
+  own("opening reminder", createModelReminders("matrix", 1_000)([{ kind: "user", content: "Start.", origin: "human" }], linkedWorktree, has).map(({ content }) => content).join("\n"));
+  own("save-round notice", renderSessionNotesAutoCompactFallback({ has, role: purpose === CHAT || purpose === UNATTENDED_CHAT ? "root" : "child" }));
+  if (!chat) own("budget trailer", JSON.stringify(createBudgetNudge(10, true).applyTrailer([{ toolUseId: "matrix", content: [], outcome: "ok" }], 9)));
 
   let nudge: string | undefined;
   await createPendingWorkNudge({ providerSessionKey: "matrix", pushUser: async (content) => { nudge = content; } }).turnEndedWithoutWait(1);
@@ -225,6 +253,7 @@ async function render(capture: FirstPartyModuleComposition, live: FirstPartyModu
   for (const contribution of live.contributions) {
     if (contribution.domain !== "tools") continue;
     for (const [id, registration] of Object.entries(contribution.value.declaration.registrations)) {
+      if (!registration.capabilities.every((capability) => live.enabledModuleIds.includes(capability))) continue;
       const built = registration.create({ kernel: planned.kernel, modules: noHosts });
       own(`absent host ${id}`, "unusable" in built && built.unusable ? built.unusable.reason : "reason" in built ? built.reason : undefined);
     }
@@ -267,8 +296,12 @@ async function renderRequests(composition: FirstPartyModuleComposition, disabled
 
 /** Render every request, but scan identical text only once per configuration. Keep its first source for diagnostics. */
 async function renderConfiguration(composition: FirstPartyModuleComposition, disabledTypes: readonly string[] = []): Promise<Rendered[]> {
+  return distinct(await renderRequests(composition, disabledTypes));
+}
+
+function distinct(requests: Awaited<ReturnType<typeof renderRequests>>): Rendered[] {
   const unique = new Map<string, Rendered>();
-  for (const { purpose, profile, rendered } of await renderRequests(composition, disabledTypes)) {
+  for (const { purpose, profile, rendered } of requests) {
     const label = `${purpose.kind}${purpose.kind === "subagent" ? `:${purpose.renderAs}` : ""} ${profile.model}`;
     for (const entry of rendered) {
       if (!unique.has(entry.text)) unique.set(entry.text, { ...entry, surface: `${label} ${entry.surface}` });
@@ -281,6 +314,20 @@ async function renderConfiguration(composition: FirstPartyModuleComposition, dis
 function mentions(rendered: readonly Rendered[], off: readonly string[], include: (entry: Rendered) => boolean = () => true): string[] {
   const offTerms = off.flatMap((id) => terms.get(id) ?? []);
   return rendered.filter(include).flatMap((entry) => capabilityMentions(entry.text, offTerms).map(({ module, mention }) => `${entry.surface}: ${module} ${mention}`));
+}
+
+/** Texts whose words match a need that they do not state, each with the reason. */
+const NOT_A_NEED: readonly { readonly surface: string; readonly needs: readonly string[]; readonly reason: string }[] = [
+  { surface: "skill resource claude-artifact/references/page-design.md", needs: ["publishing", "starting agents"], reason: "a page's CSS and script: a flex child, Array.push, and a design that commits to one theme" },
+  { surface: "skill resource prompt-optimization/optimize.py", needs: ["starting agents"], reason: "program code, where a child is a candidate prompt" },
+  { surface: "skill load agent-browser", needs: ["workflows"], reason: "the workflow content that the agent-browser CLI prints" },
+];
+
+/** Each place where a rendered text states a need that no module left on can meet, as "<surface>: <need>: <sentence>". */
+function unmet(rendered: readonly Rendered[], off: readonly string[]): string[] {
+  return rendered.flatMap((entry) => unmetNeeds(entry.text, off)
+    .filter(({ need }) => !NOT_A_NEED.some(({ surface, needs }) => entry.surface.endsWith(surface) && needs.includes(need)))
+    .map(({ need, sentence }) => `${entry.surface}: ${need}: ${sentence.slice(0, 300)}`));
 }
 
 /** Each description in `schema`, at any depth. */
@@ -351,6 +398,24 @@ describe("capability render matrix", () => {
     test(`with ${module.id} off, no text names it or a module that needs it`, async () => {
       const composition = selection([module.id]);
       expect(mentions(await renderConfiguration(composition), turnedOff(composition))).toEqual([]);
+    });
+  }
+
+  // PI-CAP-021: no text asks for work that only a module turned off can do. Only the selections that leave some need
+  // unmet can fail, so the cases are each module that meets a need, each set of modules that meets one together, and
+  // Minimal. The development module stays off: its text is about Flywheel's own code, which has commits, workflows, and
+  // children of its own. An agent that no module can start reads nothing.
+  const UNMET_SELECTIONS = new Map<string, readonly string[]>([
+    ...IMPLIED_CAPABILITIES.flatMap(({ needs }) => [...needs.map((id) => [id]), needs]).map((off) => [off.join(" and "), off] as const),
+    ["every module", ALL_IDS],
+  ]);
+  for (const [name, off] of UNMET_SELECTIONS) {
+    test(`with ${name} off, no text asks for work that only it can do`, async () => {
+      const composition = selection([...off, "development"]);
+      const left = turnedOff(composition);
+      const read = (await renderRequests(composition)).filter(({ purpose }) =>
+        !(purpose.kind === "subagent" && left.includes("subagents")) && !(purpose.kind === "workflow-agent" && left.includes("workflows")));
+      expect(unmet(distinct(read), left)).toEqual([]);
     });
   }
 
@@ -467,7 +532,7 @@ describe("capability render matrix", () => {
   test("a bundled example workflow that runs reviewer personas is not offered while one of its reviewers is off", async () => {
     const authoring = catalogDefinitions.skills.skills.get("workflow-authoring");
     if (!authoring) throw new Error("the catalog installs workflow-authoring");
-    const offered = async (disabledTypes: readonly string[]) => offeredSkillResources(authoring, agentCapabilityCheck(new Set(["skill", "subagent", "workflow"]), await catalogAvailability(selection([]), disabledTypes), undefined)).map((resource) => resource.path);
+    const offered = async (disabledTypes: readonly string[]) => offeredSkillResources(authoring, agentCapabilityCheck(new Set(["skill", "subagent", "workflow", "bash"]), await catalogAvailability(selection([]), disabledTypes), undefined)).map((resource) => resource.path);
     const reviewerExamples = ["examples/build-review-loop.workflow.yaml", "examples/lens-review.workflow.yaml"];
     expect(await offered([])).toEqual(expect.arrayContaining([...reviewerExamples, "references/review-briefs.md"]));
     expect((await offered(["reviewer"])).filter((path) => [...reviewerExamples, "references/review-briefs.md"].includes(path))).toEqual([]);

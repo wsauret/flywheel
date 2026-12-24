@@ -1,9 +1,10 @@
 import { Schema } from "effect"
+import type { CapabilityCheck } from "../../../infra/definitions/capability-text.js"
 import type { RuntimeTool, ToolResult } from "../../agent-runtime/tools/types.js"
 import { namespaceCatalog, SEARCH_RULES } from "./catalog.js"
 import type { CodeModeToolSet } from "./descriptors.js"
 import type { CodeModeService } from "./service.js"
-import { codeEditGuidance, CODE_TOOL_GUIDELINE, codeToolDescription, INPUT_BLOCK_GUIDE, UPSTREAM, type DescriptionVariant } from "./tool-text.js"
+import { codeEditGuidance, CODE_TOOL_GUIDELINE, codeToolDescription, inputBlockGuide, UPSTREAM, type DescriptionVariant } from "./tool-text.js"
 
 /** `input` is the script. `source` is the field that calls recorded before the script moved to `input`, which a
  *  conversation's history still holds. */
@@ -14,6 +15,8 @@ export interface CodeToolOptions {
   readonly service: CodeModeService
   /** How long a script may hold its call. */
   readonly holdMs: number
+  /** The tree check that the description reads (ARCH-CONTEXT-033). */
+  readonly has: CapabilityCheck
 }
 
 /** The `code` tool of one request: a script transport over that request's
@@ -22,9 +25,9 @@ export interface CodeToolOptions {
  *  every other provider receives it as the `input` string of a JSON call. */
 export function createCodeTool(options: CodeToolOptions): RuntimeTool {
   const guides = [...options.tools.functions.values()].map(({ tool: { description } }) => description)
-  const extras = [INPUT_BLOCK_GUIDE, codeEditGuidance(options.tools.callable), ...guides, SEARCH_RULES].filter(text => text !== undefined)
+  const extras = [inputBlockGuide(options.has), codeEditGuidance(options.tools.callable), ...guides, SEARCH_RULES].filter(text => text !== undefined)
   const promptCatalog = namespaceCatalog(options.tools.namespaces)
-  const described = (form: DescriptionVariant["form"]) => [codeToolDescription({ form }), ...extras].join("\n\n")
+  const described = (form: DescriptionVariant["form"]) => [codeToolDescription({ form }, options.has), ...extras].join("\n\n")
   const tool: RuntimeTool = {
     name: "code",
     action: "shell_exec",

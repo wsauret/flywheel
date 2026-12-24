@@ -110,6 +110,52 @@ export const CAPABILITY_PHRASES: CapabilityPhraseTable = {
   },
 };
 
+/** One need that text can state without naming the capability that meets it. */
+export interface ImpliedCapability {
+  readonly id: string;
+  /** The modules that meet the need: text that states it needs any one of them on. */
+  readonly needs: readonly string[];
+  readonly phrases: readonly RegExp[];
+}
+
+/** Words that imply a need: "after each publication" needs a shell and names none. They are ordinary words in source
+ *  text, so the lint does not read this table; the render matrix checks it against the text that a reader gets, where
+ *  a phrase that a turned-off module alone can meet is a leak. A phrase leaves out the common uses that need no
+ *  capability, such as "push back", a run that commits its own step, a linked worktree as a fact of the working
+ *  directory, and "a child skill". */
+export const IMPLIED_CAPABILITIES: readonly ImpliedCapability[] = [
+  { id: "publishing", needs: ["bash"], phrases: [
+    /\bcommit(?:s|ted|ting)?\b(?! (?:to|it)\b)/i,
+    /\bpush(?:ed|ing)?\b(?! back| each scenario)/i,
+    /\b(?:repository |pull-request |\w+ )?publication\b(?! boundar)/i,
+    /\bpublish(?:es|ed|ing)? (?:(?:the|your|its own|a|finished|selected|verified) )?(?:\w+ )?(?:work|changes?|code|files?)\b/i,
+    /\bpublish(?:ed)?(?: it| the reshaped code)? to the same change\b/i,
+    /\bpull requests?\b/i,
+    /(?<!\blinked )(?<!\blinked git )\bworktrees?\b/i,
+  ] },
+  { id: "a shell", needs: ["bash"], phrases: [/\bshell (?:tools?|commands?|scripts?|summar(?:y|ies))\b/i, /\bin the shell\b/i, /\bmanaged commands?\b/i] },
+  { id: "starting agents", needs: ["subagents", "workflows"], phrases: [/\bdelegat(?:e|es|ed|ing|ion)\b/i, /\bagents? (?:and workflow )?that you start(?:ed)?\b/i, /\bchild(?:ren)?\b(?!-run| skills?\b)/i] },
+  { id: "subagents", needs: ["subagents"], phrases: [/\bsubagents?\b/i] },
+  { id: "workflows", needs: ["workflows"], phrases: [/\bworkflows?\b/i] },
+  { id: "skills", needs: ["skills"], phrases: [/\bskills?\b/i] },
+  { id: "file changes", needs: ["bash", "file-tools"], phrases: [/\byou may edit\b/i] },
+  { id: "durable memory", needs: ["learning"], phrases: [/\binstruction file, memory\b/i] },
+];
+
+/** One sentence that states a need which no module left on can meet. */
+export interface UnmetNeed {
+  readonly need: string;
+  readonly sentence: string;
+}
+
+/** Each sentence of `text` that states a need of `IMPLIED_CAPABILITIES` whose every module is in `off`. */
+export function unmetNeeds(text: string, off: readonly string[]): UnmetNeed[] {
+  const unmet = IMPLIED_CAPABILITIES.filter((implied) => implied.needs.every((module) => off.includes(module)));
+  if (unmet.length === 0) return [];
+  return text.split(/\n|\\n|(?<=[.!?])\s+/).flatMap((sentence) =>
+    unmet.filter(({ phrases }) => phrases.some((phrase) => phrase.test(sentence))).map(({ id }) => ({ need: id, sentence: sentence.trim() })));
+}
+
 /** How an agent type is spelled in model text, keyed by type: the word for a reader that works without the type.
  *  Each role under a listed parent role also gets its own entry, spelled by the names of its personas and its role
  *  id, so a text that names one reviewer persona needs that role.
@@ -253,7 +299,8 @@ function patternsOf(module: CapabilityModuleTerms): readonly RegExp[] {
         // "The X tool" or a code span names a tool; a name with an underscore is distinctive as a whole word.
         return [new RegExp(`\\b${name} tools?\\b`, "i"), new RegExp(`\`${name}[\`(]`), ...(tool.includes("_") ? [new RegExp(`\\b${name}\\b`)] : [])];
       }),
-      ...module.skills.map((id) => new RegExp(`(?<![\\w/-])${escapeRegExp(id)}(?![\\w-])`)),
+      // The agent type of the same name spells an id that is an ordinary word, such as `ship` (AGENT_TYPE_PHRASES).
+      ...module.skills.filter((id) => !(id in AGENT_TYPE_PHRASES)).map((id) => new RegExp(`(?<![\\w/-])${escapeRegExp(id)}(?![\\w-])`)),
       ...module.phrases,
     ];
     modulePatterns.set(module, patterns);
@@ -277,12 +324,13 @@ export function capabilityMentions(text: string, modules: readonly CapabilityMod
   }));
 }
 
-/** The table's drift: a tool-contributing module with no entry, an entry for a module the catalog does not
- *  install, a listed source that is not on disk under `repoRoot`, or a listed harness that is not on disk in its
+/** The table's drift: a scanned root that is not on disk under `repoRoot`, which would read nothing and pass, a
+ *  tool-contributing module with no entry, an entry for a module the catalog does not install, a listed source that is not on disk under `repoRoot`, or a listed harness that is not on disk in its
  *  module's home. */
 export function findCapabilityTableDrift(repoRoot: string, table: CapabilityPhraseTable, modules: readonly { readonly id: string; readonly tools: readonly string[] }[]): readonly string[] {
   const installed = new Set(modules.map((module) => module.id));
   return [
+    ...[...new Set([...MARKDOWN_ROOTS, ...TEXT_ROOTS])].filter((root) => !fs.existsSync(path.join(repoRoot, root))).map((root) => `capability-term lint scans ${root}, and it does not exist`),
     ...modules.filter((module) => module.tools.length > 0 && table[module.id] === undefined).map((module) => `capability phrase table has no entry for module "${module.id}", which contributes tools`),
     ...Object.keys(table).filter((id) => !installed.has(id)).map((id) => `capability phrase table names "${id}", which is not an installed module`),
     ...Object.entries(table).flatMap(([id, entry]) => (entry.sources ?? []).filter((source) => !fs.existsSync(path.join(repoRoot, source))).map((source) => `capability phrase table lists ${source} as text of "${id}", and it does not exist`)),
@@ -291,9 +339,8 @@ export function findCapabilityTableDrift(repoRoot: string, table: CapabilityPhra
 }
 
 /** Bundled markdown and YAML that a model reads, and the TypeScript roots whose literals hold model text. */
-const MARKDOWN_ROOTS = ["src/agent-skills", "src/workflows/agents/personas", "src/infra/agent-assets", "src/orchestration/modules"];
-const TEXT_ROOTS = ["src/orchestration/agent-runtime", "src/infra/agent-assets", "src/workflows/output-contract", "src/workflows/agents", "src/orchestration/modules"];
-const TEXT_FILES = /^src\/workflows\/skill-[^/]+\.ts$/;
+const MARKDOWN_ROOTS = ["src/agent-skills", "src/workflows/agents/personas", "src/infra/definitions/agent-assets", "src/orchestration/modules"];
+const TEXT_ROOTS = ["src/orchestration/agent-runtime", "src/infra/definitions/agent-assets", "src/workflows/output-contract", "src/workflows/agents", "src/workflows/skills", "src/orchestration/modules"];
 const MARKDOWN_FILE = /\.(?:md|ya?ml)$/;
 const MODULE_DEFINITIONS = /^src\/orchestration\/modules\/[^/]+\/definitions\//;
 /** A file of a bundled skill package, whatever its extension: the skill tool offers every file that the package
@@ -586,7 +633,7 @@ async function typescriptFindings(relPath: string, source: string, vocabulary: C
 /** Every capability term in Flywheel-owned model text that no owner, definition, marker, or guard covers. */
 export async function findCapabilityTermViolations(repoRoot: string, vocabulary: CapabilityVocabulary): Promise<readonly CapabilityTermViolation[]> {
   const files = new Set<string>();
-  for (const root of new Set([...MARKDOWN_ROOTS, ...TEXT_ROOTS, "src/workflows"])) {
+  for (const root of new Set([...MARKDOWN_ROOTS, ...TEXT_ROOTS])) {
     const found: string[] = [];
     listFiles(path.join(repoRoot, root), found);
     for (const file of found) files.add(path.relative(repoRoot, file).split(path.sep).join("/"));
@@ -595,7 +642,7 @@ export async function findCapabilityTermViolations(repoRoot: string, vocabulary:
   for (const relPath of [...files].toSorted()) {
     if (isUnderAny(relPath, UNSCANNED) || vocabulary.modules.some((module) => isUnderAny(relPath, module.harnesses.map((harness) => `${harness}/`)))) continue;
     const markdown = BUNDLED_SKILL_FILE.test(relPath) || (MARKDOWN_FILE.test(relPath) && MARKDOWN_ROOTS.some((root) => relPath.startsWith(`${root}/`)) && (!relPath.startsWith("src/orchestration/modules/") || MODULE_DEFINITIONS.test(relPath)));
-    const text = /\.tsx?$/.test(relPath) && !/\.(?:test|d)\.tsx?$/.test(relPath) && (TEXT_FILES.test(relPath) || TEXT_ROOTS.some((root) => relPath.startsWith(`${root}/`)));
+    const text = /\.tsx?$/.test(relPath) && !/\.(?:test|d)\.tsx?$/.test(relPath) && TEXT_ROOTS.some((root) => relPath.startsWith(`${root}/`));
     if (!markdown && !text) continue;
     const requires = new Set(vocabulary.definitions.filter((definition) => isUnderAny(relPath, [definition.path])).flatMap((definition) => definition.requires));
     const homes = new Set([...vocabulary.modules, ...vocabulary.types].filter((module) => isUnderAny(relPath, module.homes)).map((module) => module.id));

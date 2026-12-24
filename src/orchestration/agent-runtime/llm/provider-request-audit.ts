@@ -27,6 +27,7 @@ import {
 } from "../../session/runtime-facts/provider-request-audit-types.js";
 import type { ProviderRequestOptions } from "../../../infra/providers/llm/access/provider-options.js";
 import type { ModelSpeed } from "../../../infra/providers/llm/models/model-speed.js";
+import type { RequestPurpose } from "../../../infra/providers/llm/usage/request-purpose.js";
 import type { ReasoningEffort } from "../../../infra/providers/llm/models/models.js";
 import type { CacheRetention, ProviderRequestAttribution } from "./types.js";
 import type { ConversationMessage } from "../../../infra/providers/llm/conversation/conversation-message.js";
@@ -51,7 +52,7 @@ export interface ProviderRequestAuditWriter {
     requestId: string;
     turn: number;
     interactionProfileId: ModelInteractionProfileId;
-    requestPurpose?: "compaction";
+    requestPurpose?: RequestPurpose;
     attribution: ProviderRequestAttribution;
     systemPrompt: string;
     messages: ReadonlyArray<ConversationMessage>;

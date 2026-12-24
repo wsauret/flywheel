@@ -1,6 +1,7 @@
 /** The settlement record of one wire attempt, whatever kind of request made it: whom it charges, and the serving
  *  attribution that it holds whether or not the provider reports usage. */
 
+import type { RequestPurpose } from "../../../../infra/providers/llm/usage/request-purpose.js";
 import type { UsageEntry } from "../../../../infra/providers/llm/usage/usage-entry.js";
 import type { UsageSettlement } from "../../../session/history/usage-settlement.js";
 import type { ProviderRequestIdentity } from "../../../session/runtime-facts/provider-request-audit-types.js";
@@ -16,7 +17,7 @@ export interface UsageSettlementContext {
   readonly parentToolUseId?: string;
 }
 
-export function settlementDraft(context: UsageSettlementContext, attemptId: string, turn: number, entry: UsageEntry) {
+export function settlementDraft(context: UsageSettlementContext, attemptId: string, turn: number, entry: UsageEntry, requestPurpose?: RequestPurpose) {
   return {
     entry,
     budgetStreamId: context.budgetStreamId,
@@ -25,6 +26,7 @@ export function settlementDraft(context: UsageSettlementContext, attemptId: stri
     turn,
     ...(context.workflowAttemptId ? { workflowAttemptId: context.workflowAttemptId } : {}),
     ...(context.parentToolUseId ? { parentToolUseId: context.parentToolUseId } : {}),
+    ...(requestPurpose ? { requestPurpose } : {}),
   };
 }
 

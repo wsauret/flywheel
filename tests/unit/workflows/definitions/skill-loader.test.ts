@@ -1,3 +1,4 @@
+import { installedDefinitionBundles } from "../../../../src/orchestration/module-contract/module-catalog.js";
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { POSIX_FAILURE_STAGING } from "../../../helpers/posix-failure-staging.js";
 import { createHash } from "node:crypto";
@@ -23,7 +24,7 @@ const PROJECT_ROOT = join(TMP, "project");
 /** One short-lived owner per test: reloads publish for it alone. */
 function registryFor(root: string): ProjectDefinitionRegistry {
   mkdirSync(PROJECT_ROOT, { recursive: true });
-  return createProjectDefinitionRegistry({ bundles: [],
+  return createProjectDefinitionRegistry({ bundles: installedDefinitionBundles(),
     ...testDirectories(PROJECT_ROOT),
     skillRoots: [{ dir: root, owned: true, reach: "global" }],
   });

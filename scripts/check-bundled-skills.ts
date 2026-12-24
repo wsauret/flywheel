@@ -7,10 +7,10 @@
  *  is what holds them.
  *
  *  Two views, one per build. The shipped view is what a release loads: the
- *  agent methods under `src/agent-skills/`, inspected with no module bundle,
- *  so a shipped package that points at a development-module skill is reported
- *  as pointing at an uninstalled one, which is what a user would find. The
- *  source view adds the development catalog's bundles and inspects the
+ *  agent methods under `src/agent-skills/` and the bundles of the shipped
+ *  modules, so a shipped package that points at a development-module skill is
+ *  reported as pointing at an uninstalled one, which is what a user would find.
+ *  The source view adds the development catalog's bundles and inspects the
  *  packages they carry.
  *
  *  Capability markers (`{{if:}}`, ARCH-CONTEXT-033) are checked once, against
@@ -39,6 +39,7 @@ import { composeFirstPartyModules } from "../src/orchestration/module-contract/m
 // The credential provider registry publishes its half of the catalog when it loads.
 import "../src/orchestration/credential-provider-modules.js";
 import { SHIPPED_OTHER_MODULES } from "../src/orchestration/modules.js";
+import { SHIPPED_MODULES } from "./shipped-modules.js";
 import { installedPersonaToolEntries } from "../src/orchestration/agent-runtime/tools/dispatch/tool-catalog.js";
 import { UNATTENDED_CHAT_TERM } from "../src/orchestration/agent-runtime/request/prompt/system-prompt.js";
 import { agentTypeOf } from "../src/orchestration/config/policy/definition-availability.js";
@@ -139,16 +140,18 @@ if (import.meta.main) {
   // Persona tool entries name the benchmark tool in a source run, so the catalog
   // is the source one for both views; only the bundles differ.
   installModuleCatalog({ otherModules: () => [...SHIPPED_OTHER_MODULES, ...DEVELOPMENT_MODULES] });
-  const developmentBundles = installedDefinitionBundles();
+  const shippedBundles = installedDefinitionBundles(SHIPPED_MODULES);
+  const developmentBundles = installedDefinitionBundles(DEVELOPMENT_MODULES);
   let failed = false;
   try {
-    const shippedRoots = [join(repoRoot, "src", "agent-skills")];
-    const bundleRoots = developmentBundles.map((bundle) => join(bundle.root, "skills"));
-    const source = registryWith(directories, developmentBundles);
+    const skillRoots = (bundles: readonly DefinitionBundle[]): readonly string[] => bundles.map((bundle) => join(bundle.root, "skills"));
+    const shippedRoots = [join(repoRoot, "src", "agent-skills"), ...skillRoots(shippedBundles)];
+    const developmentRoots = skillRoots(developmentBundles);
+    const source = registryWith(directories, [...shippedBundles, ...developmentBundles]);
     const findings = [
-      ...brokenFindings(registryWith(directories, []), directories, shippedRoots),
-      ...brokenFindings(source, directories, bundleRoots),
-      ...capabilityMarkerFindings(source, [...shippedRoots, ...bundleRoots]),
+      ...brokenFindings(registryWith(directories, shippedBundles), directories, shippedRoots),
+      ...brokenFindings(source, directories, developmentRoots),
+      ...capabilityMarkerFindings(source, [...shippedRoots, ...developmentRoots]),
     ];
     for (const finding of findings) {
       failed = true;

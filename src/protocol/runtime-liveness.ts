@@ -382,8 +382,11 @@
  *  Version 112: Git AI attribution is no longer unavailable for the reason
  *  `no-repository` or `check-timed-out`. A newer client rejects the reasons
  *  of an older service.
+ *  Version 113: session statistics carry `ownRequests`, the usage of the
+ *  requests that Flywheel sent by itself, one entry for each kind. An older
+ *  client rejects the field, and a newer one requires it.
  */
-export const RUNTIME_PROTOCOL_VERSION = 112
+export const RUNTIME_PROTOCOL_VERSION = 113
 
 const RUNTIME_EVENT_HEARTBEAT_INTERVAL_MS = 5_000
 

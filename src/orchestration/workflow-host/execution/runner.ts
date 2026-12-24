@@ -241,7 +241,8 @@ export function createWorkflowRunner(opts: WorkflowRunnerFactoryOptions): Workfl
       onPostPreflight: async () => {
         if (!resources) throw new Error("Workflow runtime infrastructure did not initialize")
         subscribeToAttemptEvents()
-        await repairInterruptedToolExecutions(resources.toolExecutionStore, resources.sessionEventWriter)
+        const { sessionEventWriter } = resources
+        await repairInterruptedToolExecutions(resources.toolExecutionStore, sessionEventWriter)
         // A short title on the run record is its name: the one its launch
         // gave, or one generated before this run resumed.
         if ((await workflowRunReader(opts.projectionReader).read(sessionId))?.shortLabel !== undefined) return
@@ -253,10 +254,11 @@ export function createWorkflowRunner(opts: WorkflowRunnerFactoryOptions): Workfl
           createRunner: deps.createAgent, auth: deps.auth, projectRoot, userDataRoot: deps.userDataRoot, accountHome: deps.accountHome,
           // The workflow's agents name their tree root through the session manager, so the title does too.
           treeRootSessionId: await treeRootSessionIdOf(opts.manager, sessionId),
+          accounting: { owner: { kind: "workflow", workflowId: sessionId }, writer: sessionEventWriter, reader: opts.projectionReader },
         }), deps.headless)
       },
       disposeRemaining: async () => {
-        titleGeneration?.abort()
+        await titleGeneration?.abort()
         await Effect.runPromise(Scope.close(resourceScope, runOutcome === "ok" ? Exit.void : Exit.fail(new Error("workflow failed"))))
       },
     })

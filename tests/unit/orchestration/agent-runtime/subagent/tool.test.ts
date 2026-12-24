@@ -1,3 +1,4 @@
+import { installedDefinitionBundles } from "../../../../../src/orchestration/module-contract/module-catalog.js";
 import { afterEach, beforeAll, describe, expect, it } from "bun:test";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -18,7 +19,7 @@ const PROJECT_ROOT = fileTemporaryDirectory("flywheel-subagent-skill-project-");
 let definitions: ProjectDefinitionRegistry | undefined;
 
 function owner(): ProjectDefinitionRegistry {
-  definitions ??= createProjectDefinitionRegistry({ bundles: [],
+  definitions ??= createProjectDefinitionRegistry({ bundles: installedDefinitionBundles(),
     ...testDirectories(PROJECT_ROOT),
     skillRoots: [{ dir: ROOT, owned: true, reach: "global" }],
   });

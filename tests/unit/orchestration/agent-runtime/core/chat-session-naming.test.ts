@@ -4,7 +4,7 @@ import { newTestRunner } from "../../../../helpers/agent-runner.js"
 import { forkSessionTitles, type SessionTitles } from "../../../../../src/orchestration/session/metadata/session-title.js"
 import { generateSessionTitle } from "../../../../../src/orchestration/agent-runtime/session-title-generation.js"
 import { makeCaptureClient } from "../context/_loop-fixtures.js"
-import { testAuth as auth, titleRoots } from "../../../../fixtures/session-title-fixtures.js"
+import { testAuth as auth, titleAccounting, titleRoots } from "../../../../fixtures/session-title-fixtures.js"
 
 describe("generateSessionTitle — immediate quick title", () => {
   function quickTitles(message: string): SessionTitles {
@@ -15,6 +15,7 @@ describe("generateSessionTitle — immediate quick title", () => {
       },
       auth,
       ...titleRoots,
+      accounting: titleAccounting(),
     })
     expect(emitted).toHaveLength(1)
     return emitted[0]!
@@ -75,7 +76,7 @@ describe("generateSessionTitle — LLM model selection", () => {
     generateSessionTitle(
       "keep the quick title when the assigned model fails",
       (title) => titles.push(title),
-      { createRunner, auth, ...titleRoots, model: "gpt-6-luna", effort: "low", providerOptions: { openai: { service_tier: "priority" } } },
+      { createRunner, auth, ...titleRoots, accounting: titleAccounting(), model: "gpt-6-luna", effort: "low", providerOptions: { openai: { service_tier: "priority" } } },
     )
     await new Promise<void>((resolve) => setTimeout(resolve, 0))
 
@@ -100,7 +101,7 @@ describe("generateSessionTitle — LLM model selection", () => {
       generateSessionTitle(
         "fix real title runner completion",
         (titles) => { if (++emissions === 2) resolve(titles) },
-        async () => ({ createRunner, auth, ...titleRoots, model: "gpt-5-mini", effort: "high", providerOptions: { openai: { service_tier: "priority" } } }),
+        async () => ({ createRunner, auth, ...titleRoots, accounting: titleAccounting(), model: "gpt-5-mini", effort: "high", providerOptions: { openai: { service_tier: "priority" } } }),
       )
     })
 
@@ -122,6 +123,7 @@ describe("generateSessionTitle — LLM model selection", () => {
         },
         auth,
         ...titleRoots,
+        accounting: titleAccounting(),
       },
     )
     await new Promise<void>((resolve) => setTimeout(resolve, 0))

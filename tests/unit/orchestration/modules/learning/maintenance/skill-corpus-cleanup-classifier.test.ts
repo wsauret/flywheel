@@ -1,3 +1,4 @@
+import { installedDefinitionBundles } from "../../../../../../src/orchestration/module-contract/module-catalog.js";
 import { describe, expect, it } from "bun:test";
 import { prepareSkillPackage } from "../../../../../../src/orchestration/modules/learning/skills/skill-package-planning.js";
 import {
@@ -75,7 +76,7 @@ describe("skill corpus cleanup classifier", () => {
   });
 
   it("admits the largest current production core with a representative candidate under 200K tokens", () => {
-    const revision = createProjectDefinitionRegistry({ bundles: [],
+    const revision = createProjectDefinitionRegistry({ bundles: installedDefinitionBundles(),
       ...testDirectories("/scratch/flywheel-cleanup-current-core-test"),
     }).skills();
     const largestCore = [...revision.corePackages.values()].sort((left, right) => right.packageIdentity.bytes - left.packageIdentity.bytes).at(0);

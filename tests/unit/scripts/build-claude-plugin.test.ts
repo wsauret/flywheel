@@ -78,11 +78,10 @@ describe("Claude plugin export", () => {
   });
 
   test("a unit that needs Flywheel's runtime, a tool the host lacks, or a unit left out is left out, with its reason", () => {
-    expect(plugin.exclusions).toContainEqual({ kind: "skill", id: "ship", reason: "it is the method of Flywheel's publication delegate" });
     // The methods of a module bundle never reach the plugin.
     for (const id of ["workflow-authoring", "experiment-charter", "experiment-finalize", "worktree-lifecycle", "ship"]) expect(plugin.files.has(`skills/${id}/SKILL.md`)).toBe(false);
     expect(plugin.files.has("agents/ship.md")).toBe(false);
-    expect(plugin.exclusions.map(({ kind, id }) => `${kind}:${id}`).toSorted()).toEqual(["agent:ship", "skill:ship"]);
+    expect(plugin.exclusions.map(({ kind, id }) => `${kind}:${id}`).toSorted()).toEqual(["agent:ship"]);
   });
 
   test("exported text renders its capability markers for the host, which dispatches agents and runs no workflow file", () => {

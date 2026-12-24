@@ -5,13 +5,13 @@ import type { RuntimeTool, RuntimeToolInput } from "../types.js";
 import { deslugify } from "../../../../infra/providers/canonical-name.js";
 import type { CapabilityCheck } from "../../../../infra/definitions/capability-text.js";
 import type { ModuleRuntimeInvocationTool } from "../../../module-contract/module-seams.js";
-import { FORWARD_IMAGES_GUIDELINE, forwardedImagesSchema } from "../read/forwarded-images.js";
+import { forwardImagesGuideline, forwardedImagesSchema } from "../read/forwarded-images.js";
 
 const LAUNCH_DESCRIPTION = "Launch a workflow as a background child of this chat. It keeps running when this chat is interrupted, and its completion or Cancel delivers one hidden runtime notification. When a launch of an edited file replaces a workflow that you started, cancel the replaced workflow with process action stop, because nothing resumes it.";
 
 const fileDescription = (has: CapabilityCheck, unattendedChat: boolean): string => `${LAUNCH_DESCRIPTION} It launches a workflow file that you wrote.
 
-Write a workflow file for substantive work that needs its own phases, agent mix, verification, or synthesis. A workflow file runs at least two agents, and a later agent reads the output of an earlier one${has("subagent") ? "; dispatch one agent, or agents that can all run at the same time, as subagents instead" : ""}. Read a result yourself when you must judge it against the design. A result that you would read only to brief the next agent belongs inside the workflow, passed with \`reads\`. When several units each need the same chain, such as build, review, and fix, and you revise, commit, or unblock each unit on its own, write the file once with an \`input\` contract and launch it by path for each unit with that unit as \`input\`. When you read the results of all units together, run one workflow over the list instead.
+Write a workflow file for substantive work that needs its own phases, agent mix, verification, or synthesis. A workflow file runs at least two agents, and a later agent reads the output of an earlier one${has("subagent") ? "; dispatch one agent, or agents that can all run at the same time, as subagents instead" : ""}. Read a result yourself when you must judge it against the design. A result that you would read only to brief the next agent belongs inside the workflow, passed with \`reads\`. When several units each need the same chain, such as build, review, and fix, and you ${has("bash") ? "revise, commit, or unblock" : "revise or unblock"} each unit on its own, write the file once with an \`input\` contract and launch it by path for each unit with that unit as \`input\`. When you read the results of all units together, run one workflow over the list instead.
 
 Launch a workflow file that you write in one call: workflow({ source: { kind: "content", content }, summary, description, input }). Flywheel saves the content as scratch/workflows/<id>.workflow.yaml in this session's directory, replacing a file of that name, and launches the saved file. Name a saved file with { kind: "path", path } to launch it again or after you edit it. A path can name any workflow file, also one in the project, so do not read a file only to pass its content. The launch decodes, admits, and verifies the file before any agent starts; a refused launch starts nothing, keeps the saved file, and lists each problem. Before you write a workflow file, load the \`workflow-authoring\` skill.${unattendedChat ? "" : CARD_NAMES}`;
 
@@ -109,7 +109,7 @@ const WORKFLOW_BASE: Pick<RuntimeTool, "name" | "action" | "execution" | "isConc
  *  can ask gets one: an unattended tree does not read that no confirmation is needed. */
 export function createWorkflowTool(deps: LaunchableWorkflowToolDeps & { readonly capabilities: CapabilityCheck; readonly unattendedChat: boolean }): RuntimeTool {
   const core = createWorkflowToolCore(deps);
-  const promptGuidelines = [...core.promptGuidelines, FORWARD_IMAGES_GUIDELINE];
+  const promptGuidelines = [...core.promptGuidelines, forwardImagesGuideline(deps.capabilities)];
   if (deps.askUserAvailable) promptGuidelines.push(deps.mode === "on" ? ON_GUIDANCE : ASK_GUIDANCE);
   return {
     ...WORKFLOW_BASE,

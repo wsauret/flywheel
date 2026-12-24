@@ -87,6 +87,10 @@ test("Ship alone requires the publication scope and reports an unverified handof
     expect(sealed).toBe("Done.")
     const recovery = await subagentTasks.completionReminder?.(harness.reader, root.sessionId, [], root.conversationId)
     if (!recovery) throw new Error("Expected a recovery instruction")
+    // Without the Ship agent the chat cannot retry, so the reminder asks only for the report that the person needs.
+    const unpublishable = await subagentTasks.completionReminder?.(harness.reader, root.sessionId, [], root.conversationId, (term) => term !== "persona:ship")
+    expect(unpublishable).toContain("You cannot publish now. Tell the person that these files are not published, and why.")
+    expect(unpublishable).not.toContain("delegate")
     const conversation = createConversationTreeWriterController({
       ...root, projectRoot: harness.projectRoot, store: harness.reader, projectionReader: harness.reader, writer: harness.writer,
     })

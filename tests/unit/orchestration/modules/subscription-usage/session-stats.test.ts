@@ -3,6 +3,7 @@ import assert from "node:assert/strict"
 import { resolve } from "node:path"
 import { asAsyncEventReadSurface, CorruptEventRowError, type EventStoreAppend, type StoredFact } from "../../../../../src/infra/substrate/store/event-store-types.js"
 import { Log } from "../../../../../src/infra/diagnostics/log.js"
+import type { RequestPurpose } from "../../../../../src/infra/providers/llm/usage/request-purpose.js"
 import type { MeasuredUsageEntry as UsageEntry } from "../../../../../src/infra/providers/llm/usage/usage-entry.js"
 import { inMemoryEventReader } from "../../../../helpers/in-memory-event-reader.js"
 import { countStateRequests, factsRead } from "../../../../helpers/state-requests.js"
@@ -33,20 +34,22 @@ function fixture() {
       }, "Payload is not JSON")) }
     },
   }
-  function append(sessionId: string, type: string, version: number, actor: EventStoreAppend["actor"], payload: EventStoreAppend["payload"]) {
+  function append(sessionId: string, type: string, version: number, actor: EventStoreAppend["actor"], payload: EventStoreAppend["payload"], owner: "session" | "workflow" = "session") {
     const position = events.length + 1
-    events.push({ aggregateId: `session:${sessionId}`, sessionId, type, version, actor, payload, position, seq: events.filter((event) => event.sessionId === sessionId).length, id: String(position), timestamp: position })
+    events.push({ aggregateId: `${owner}:${sessionId}`, sessionId, type, version, actor, payload, position, seq: events.filter((event) => event.sessionId === sessionId).length, id: String(position), timestamp: position })
     return String(position)
   }
-  function usage(sessionId: string, n: number, classification: "real_spend" | "subscription_equivalent" = "real_spend", price: UsageEntry["price"] = { kind: "priced", estimatedUsd: n, rateCard: {}, provenance: "test" }) {
+  function usage(sessionId: string, n: number, { classification = "real_spend", price = { kind: "priced", estimatedUsd: n, rateCard: {}, provenance: "test" }, purpose, owner }: {
+    readonly classification?: "real_spend" | "subscription_equivalent"; readonly price?: UsageEntry["price"]; readonly purpose?: RequestPurpose; readonly owner?: "session" | "workflow"
+  } = {}) {
     append(sessionId, "model.usage.measured", 6, "provider", {
       attemptId: uuid(n), occurredAt: "2025-01-01T00:00:00.000Z", profileId: "profile",
       attribution: classification === "real_spend" ? { kind: "candidate", providerId: "provider" } : { kind: "candidate", providerId: "provider", instanceId: "account" },
       spendMode: classification === "real_spend" ? "direct_api" : "included",
       credentialLineage: uuid(100), model: n === 3 ? "second" : "first", coverage: "complete",
       tokens: { input: n, output: 2, cacheRead: 3, cacheWrite: 4, reasoning: 1 },
-      classification, price, currency: "USD", budgetStreamId: "runner",
-    })
+      classification, price, currency: "USD", budgetStreamId: "runner", ...(purpose ? { requestPurpose: purpose } : {}),
+    }, owner)
   }
   function tool(sessionId: string, n: number, outcome: string) {
     append(sessionId, "tool.input.completed", 2, "agent", { toolUseId: `call-${n}`, providerCallId: `call-${n}`, providerToolName: "search", modelRequestId: "request-1", toolName: "search", input: {}, inputBytes: 0, inputSha256: "", inputPreview: "", executionMode: "foreground", traceKind: "tool", childHasOwnViewport: false })
@@ -159,7 +162,7 @@ describe("session statistics", () => {
     // A fork publishes a link from its source as well as its launch origin.
     f.append("root", "session.child.linked", 1, "flywheel", { childSessionId: "fork", lastUpdated: "2025-01-01T00:00:00.000Z" })
     f.usage("workflow", 20)
-    f.usage("agent", 3, "subscription_equivalent")
+    f.usage("agent", 3, { classification: "subscription_equivalent" })
     f.usage("sibling", 5)
     f.usage("fork", 7)
     f.usage("fork-agent", 9)
@@ -187,6 +190,32 @@ describe("session statistics", () => {
     f.tool("fork", 2, "ok")
     expect((await f.stats("fork")).tools).toMatchObject([{ name: "search", calls: 1, errors: 0 }])
   })
+
+  test("counts the requests that Flywheel sent by itself in the totals and by kind, with a workflow's own title, and leaves an older record to the totals", async () => {
+    const f = fixture()
+    f.child("child", "root")
+    f.append("workflow", "workflow.run.registered", 1, "flywheel", { launchedFrom: { parentSessionId: "root" } }, "workflow")
+    f.append("other", "workflow.run.registered", 1, "flywheel", { launchedFrom: { parentSessionId: "unrelated" } }, "workflow")
+    f.usage("root", 1)
+    f.usage("root", 2, { purpose: "script-call" })
+    f.usage("root", 4, { purpose: "session-title" })
+    f.usage("child", 5, { purpose: "script-call", classification: "subscription_equivalent" })
+    f.usage("other", 6, { purpose: "session-title", owner: "workflow" })
+    expect(await f.stats("root")).toMatchObject({
+      descendantCount: 1, totals: { attempts: 4, estimatedBilledUsd: 7, includedValueUsd: 5 },
+      ownRequests: [
+        { purpose: "session-title", attempts: 1, estimatedBilledUsd: 4 },
+        { purpose: "script-call", attempts: 2, estimatedBilledUsd: 2, includedValueUsd: 5, tokens: { input: 7 } },
+      ],
+    })
+    // The poll that follows advances the same fold.
+    f.usage("workflow", 10, { purpose: "session-title", owner: "workflow" })
+    const later = await f.stats("root")
+    expect(later).toMatchObject({ descendantCount: 1, direct: { attempts: 3 }, descendants: { attempts: 2 }, totals: { attempts: 5, estimatedBilledUsd: 17 } })
+    expect(later.ownRequests.map(({ purpose, attempts, estimatedBilledUsd }) => [purpose, attempts, estimatedBilledUsd])).toEqual([["session-title", 2, 14], ["script-call", 2, 2]])
+    expect((await f.stats("child")).ownRequests.map(({ purpose }) => purpose)).toEqual(["script-call"])
+  })
+
   test("skips an unreadable link or creation and reports each once per process by id and kind", async () => {
     const warn = spyOn(Log.create({ service: "session-lineage" }), "warn").mockImplementation(() => {})
     try {
@@ -224,9 +253,9 @@ describe("session statistics", () => {
     f.append("root", "model.turn.completed", 1, "provider", {
       isError: false, totalCostUsd: 1, billedCostUsd: 1, usage: { input_tokens: 1, output_tokens: 2 },
     })
-    f.usage("child", 2, "subscription_equivalent")
-    f.usage("child", 2, "subscription_equivalent")
-    f.usage("grandchild", 3, "real_spend", { kind: "unavailable", reason: "No rate" })
+    f.usage("child", 2, { classification: "subscription_equivalent" })
+    f.usage("child", 2, { classification: "subscription_equivalent" })
+    f.usage("grandchild", 3, { price: { kind: "unavailable", reason: "No rate" } })
     f.generation("root", 1, "first", "medium", 1000)
     f.generation("child", 2, "first", "high", 9000)
     f.generation("grandchild", 3, "second", undefined, 5000)
@@ -297,6 +326,6 @@ describe("session statistics", () => {
   test("returns zero for an empty session", async () => {
     const f = fixture()
     f.append("empty", "budget.process.started", 1, "flywheel", {})
-    expect(await f.stats("empty")).toMatchObject({ partial: false, descendantCount: 0, totals: { attempts: 0 }, tools: [] })
+    expect(await f.stats("empty")).toMatchObject({ partial: false, descendantCount: 0, totals: { attempts: 0 }, tools: [], ownRequests: [] })
   })
 })

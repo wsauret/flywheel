@@ -41,7 +41,7 @@ const SUMMARY = {
   estimatedBilledUsd: 0, includedValueUsd: 0.25, priceUnavailable: false,
 }
 const STATS: UsageSessionStats = {
-  sessionId: "root", asOf: 0, partial: false, descendantCount: 0, direct: SUMMARY, descendants: SUMMARY, totals: SUMMARY, models: [], tools: [],
+  sessionId: "root", asOf: 0, partial: false, descendantCount: 0, direct: SUMMARY, descendants: SUMMARY, totals: SUMMARY, models: [], tools: [], ownRequests: [],
   generation: { basis: "O200kBase", totals: { outputTokens: 0, durationMs: 0, measuredRequests: 0, unmeasuredRequests: 0, measuredBlocks: 0, excludedBlocks: 0, averageTokensPerSecond: null }, coverageComplete: true, models: [] },
 }
 

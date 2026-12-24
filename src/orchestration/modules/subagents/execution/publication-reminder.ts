@@ -24,7 +24,7 @@ function cancelled(message: ConversationMessage | MessageEntry["message"]): bool
  *  A failure is pending per destination and file, so a later verified run of a file clears it under any selection.
  *  The reminder steers the agent only (PI-AGENT-009): a failure gets one reminder until a retry makes progress,
  *  and the agent reports a blocker to the person itself. */
-export const publicationReminder: NonNullable<ModuleAgentTasks["completionReminder"]> = async (reader, sessionId, messages, conversationId) => {
+export const publicationReminder: NonNullable<ModuleAgentTasks["completionReminder"]> = async (reader, sessionId, messages, conversationId, has = () => true) => {
   const runs = await readSubagentParentRuns(reader, sessionId)
   const pending = new Map<string, Pending>()
   for (const toolUseId of runs.callsOf("ship")) {
@@ -81,5 +81,9 @@ export const publicationReminder: NonNullable<ModuleAgentTasks["completionRemind
   if (!fresh.length) return undefined
   const ids = [...new Set(fresh.map(({ runId }) => runId))].join(",")
   const problems = [...new Set(fresh.map(({ reason }) => reason))].join("\n")
-  return `[publication recovery: ${ids}] Publication is unverified. Do not finish. Resolve the problem and delegate publication again before reporting completion. Do not repeat a failed action without progress. If no permitted recovery remains, ask for the exact decision needed.\n${problems}`
+  // A chat that lost the shell or the Ship agent cannot retry, so it reports the state that the person must know.
+  const next = has("persona:ship")
+    ? "Do not finish. Resolve the problem and delegate publication again before reporting completion. Do not repeat a failed action without progress. If no permitted recovery remains, ask for the exact decision needed."
+    : "You cannot publish now. Tell the person that these files are not published, and why."
+  return `[publication recovery: ${ids}] Publication is unverified. ${next}\n${problems}`
 }

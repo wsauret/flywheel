@@ -1,3 +1,4 @@
+import { installedDefinitionBundles } from "../../../../src/orchestration/module-contract/module-catalog.js";
 import { afterEach, beforeAll, describe, expect, it } from "bun:test";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -33,7 +34,7 @@ const agents = repoDefinitions().personas();
 let registry: ProjectDefinitionRegistry | undefined;
 
 function owner(): ProjectDefinitionRegistry {
-  registry ??= createProjectDefinitionRegistry({ bundles: [],
+  registry ??= createProjectDefinitionRegistry({ bundles: installedDefinitionBundles(),
     ...testDirectories(PROJECT_ROOT),
     skillRoots: [PREFERRED_ROOT, ROOT].map((dir) => ({ dir, owned: true, reach: "global" as const })),
   });

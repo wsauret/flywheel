@@ -5,6 +5,8 @@ import type { ConversationMessage } from "../../../../../../src/infra/providers/
 import { createBackgroundWorkRegistry } from "../../../../../../src/orchestration/session/control/background-work/background-work"
 import { createListSessionsTool } from "../../../../../../src/orchestration/agent-runtime/tools/sessions/list-sessions"
 import { createMessageSessionTool } from "../../../../../../src/orchestration/agent-runtime/tools/sessions/message-session"
+import { processToolDefinition } from "../../../../../../src/orchestration/agent-runtime/tools/sessions/process"
+import { prepareToolCall } from "../../../../../../src/orchestration/agent-runtime/tools/dispatch/tool-dispatch"
 import type { DispatchedToolContext } from "../../../../../../src/orchestration/agent-runtime/tools/types"
 import { trackTurnHop } from "../../../../../../src/orchestration/agent-runtime/loop/turn-hop"
 import { decodeQueuedUserInputCell, QUEUED_USER_INPUT_IN_FLIGHT_KIND } from "../../../../../../src/orchestration/session/conversation/queued-user-inputs"
@@ -25,6 +27,7 @@ import { workflowAggregateId } from "../../../../../../src/workflows/run/run-fac
 import { fourLaneControl, wideBindings } from "../../../../workflows/vm/_tree-fixtures"
 import { countStateRequests, factsRead } from "../../../../../helpers/state-requests"
 import { dispatchedToolContext } from "../../../../../helpers/dispatched-tool-context.js";
+import { admitEveryTool } from "../../../../../helpers/request-tool-surface.js";
 
 afterEach(() => {
   cleanupTmpRoot()
@@ -480,6 +483,19 @@ describe("addressed messages", () => {
       expect((await held()).at(-1)).toEqual({ key: `msg:${parent}:send-5`, source: { kind: "parent", name: "Parent" }, text: "Use the new API.", addressedTo: [{ _tag: "workflow" }] })
       expect(await held()).toHaveLength(3)
       expect(delivered.at(-1)).toEqual({ text: "Use the new API.", reachesRunning: true })
+
+      // A workflow can still run after a person turns Workflows off: no text names it, and a message still reaches it.
+      const withoutWorkflows = (term: string): boolean => term !== "workflow"
+      const narrow = createMessageSessionTool(messaging, undefined, false, withoutWorkflows)
+      const process = { ...processToolDefinition(false, withoutWorkflows), execute: async () => ({ content: "", outcome: "ok" as const }) }
+      for (const { description, inputSchema } of [narrow, process]) expect(`${description}${JSON.stringify(inputSchema)}`).not.toMatch(/workflow/i)
+      const admitted = (name: string, input: { readonly [key: string]: unknown }) => prepareToolCall({ id: "send-6", name, input }, new Map([[narrow.name, narrow], [process.name, process]]), admitEveryTool)
+      const message = admitted(narrow.name, { target: "workflow", to: workflow, text: "Keep the tests.", targets: ["t2"] })
+      expect(message.validationResult).toBeUndefined()
+      expect((await narrow.execute(message.input, context(parent, "send-6"))).outcome).toBe("ok")
+      expect(delivered.at(-1)).toEqual({ text: "Keep the tests.", reachesRunning: true })
+      const interrupt = { action: "interrupt", process_id: workflow, targets: ["t2"] }
+      expect(admitted(process.name, interrupt)).toMatchObject({ input: interrupt })
 
       // Direction to a lane needs text.
       expect((await tool.execute({ target: "workflow", to: workflow, targets: ["t2"] }, context(parent, "send-7"))).outcome).toBe("error")

@@ -1,3 +1,4 @@
+import { installedDefinitionBundles } from "../../../../src/orchestration/module-contract/module-catalog.js";
 import { describe, expect, it } from "bun:test"
 import { mkdirSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
@@ -23,7 +24,7 @@ function skillProject() {
   }
   install("alpha", "Alpha procedure.")
   const owner = createProjectDefinitionRegistry({
-    ...testDirectories(root), bundles: [], skillRoots: [{ dir: skills, owned: true, reach: "global" }],
+    ...testDirectories(root), bundles: installedDefinitionBundles(), skillRoots: [{ dir: skills, owned: true, reach: "global" }],
   })
   return { owner, install }
 }
