@@ -4,12 +4,14 @@ import { rowToStoredFact, rowToStoredFactTolerant, type EventRow } from "./event
 import type { CorruptEventRowError, EventStoreReadSurface, FactQuery, FoldAnchor, FoldScope, InFlightRecord, StoredFact } from "./event-store-types.js"
 import { factRetention } from "./fact-retention-registry.js"
 import { AGGREGATE_DELETED, ALL_AGGREGATES } from "./sqlite-event-store-core.js"
+import type { StoreReadCounter } from "../../diagnostics/store-read-counter.js"
 import { readSessionContentTextSync } from "../session-content.js"
 // The typed read surface is the single definition of how the event substrate is
 // read. Every store connection (writable or read-only) builds its query side
 // from here, so a SQL / ORDER-BY / index change can't silently diverge the
-// live and replay read paths.
-export function createSqliteEventReadSurface(db: Database): EventStoreReadSurface {
+// live and replay read paths. `counter` counts each fact row and content row
+// that it returns (ARCH-SUBSTRATE-058).
+export function createSqliteEventReadSurface(db: Database, counter?: StoreReadCounter): EventStoreReadSurface {
   interface SqlParameters { [name: string]: string | number }
 
   // `indexed by` on the type-filtered reads: without it the planner prefers a
@@ -81,7 +83,9 @@ export function createSqliteEventReadSurface(db: Database): EventStoreReadSurfac
   // fixed type set, so caching by SQL text (db.query's own cache) converges to
   // a handful of statements prepared once per connection.
   function queryRows(query: FactQuery): EventRow[] {
-    return selectRows<EventRow>("*", query)
+    const rows = selectRows<EventRow>("*", query)
+    counter?.facts(rows, query.aggregateId !== undefined || query.aggregateIds !== undefined || query.sessionId !== undefined)
+    return rows
   }
 
   function selectRows<Row>(columns: "*" | "position", query: FactQuery): Row[] {
@@ -181,9 +185,6 @@ export function createSqliteEventReadSurface(db: Database): EventStoreReadSurfac
   const selectAggregateSeq = db.query<{ seq: number } | null, { $aggregateId: string }>(
     "select seq from event_sequence where aggregate_id = $aggregateId",
   )
-  const selectLatestPayloadByAggregateAndType = db.query<{ payload: string }, { $aggregateId: string; $type: string }>(
-    "select payload from event where aggregate_id = $aggregateId and type = $type order by position desc limit 1",
-  )
   const selectLatestByAggregateAndType = db.query<EventRow, { $aggregateId: string; $type: string }>(
     "select * from event indexed by event_aggregate_type_position_idx where aggregate_id = $aggregateId and type = $type order by position desc limit 1",
   )
@@ -192,8 +193,17 @@ export function createSqliteEventReadSurface(db: Database): EventStoreReadSurfac
     "select content from tool_content where session_id = $sessionId and sha256 = $sha256",
   )
 
+  function latestRow(aggregateId: string, type: string): EventRow | null {
+    const row = selectLatestByAggregateAndType.get({ $aggregateId: aggregateId, $type: type })
+    if (row) counter?.facts([row], true)
+    return row
+  }
+
   function resolveToolContent(sessionId: string, sha256: string): string | null {
-    return selectToolContent.get({ $sessionId: sessionId, $sha256: sha256 })?.content ?? null
+    const row = selectToolContent.get({ $sessionId: sessionId, $sha256: sha256 })
+    if (!row) return null
+    counter?.content(sessionId, "text", row.content)
+    return row.content
   }
 
   // oxlint-disable-next-line anti-slop/no-unknown-returns -- boundary: preserve malformed immutable storage values for shared validation and unavailable-evidence results.
@@ -202,6 +212,7 @@ export function createSqliteEventReadSurface(db: Database): EventStoreReadSurfac
       "select content from tool_content where session_id = $sessionId and sha256 = $sha256 and session_content_node = 1",
     ).get({ $sessionId: sessionId, $sha256: sha256 })
     if (!row) return null
+    counter?.content(sessionId, "node", row.content)
     try { return JSON.parse(row.content) } catch { return row.content }
   }
 
@@ -280,11 +291,10 @@ export function createSqliteEventReadSurface(db: Database): EventStoreReadSurfac
       resolve: resolveToolContent,
       resolveSessionContent: (sessionId, reference) => readSessionContentTextSync(reference, sha256 => readSessionContentNode(sessionId, sha256)),
     },
-    readLatestPayloadByAggregateAndType: (aggregateId, type) =>
-      selectLatestPayloadByAggregateAndType.get({ $aggregateId: aggregateId, $type: type })?.payload ?? null,
+    readLatestPayloadByAggregateAndType: (aggregateId, type) => latestRow(aggregateId, type)?.payload ?? null,
     readLatestByAggregateAndTypes: (aggregateId, types) => types
       .flatMap((type) => {
-        const row = selectLatestByAggregateAndType.get({ $aggregateId: aggregateId, $type: type })
+        const row = latestRow(aggregateId, type)
         return row ? [rowToStoredFact(row)] : []
       })
       .sort((a, b) => a.position - b.position),

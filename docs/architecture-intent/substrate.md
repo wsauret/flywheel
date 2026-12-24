@@ -200,7 +200,7 @@ Not: Renaming the old store aside first, which leaves a moment with no store.
 
 ## ARCH-SUBSTRATE-058: Reads of stored history are counted in memory
 
-The store's read surface counts each fact row and content row that it returns to a project's state Worker and history Worker. The count is an in-memory increment by fact family and row age, and by session for a read that names one. It adds no durable read and no write to the store. Each of the two owners reports its totals by session kind in one diagnostic record per hour with reads, and at close. No behavior reads the totals.
+The store's read surface counts each fact row and content row that it returns to a project's state Worker and history Worker. The count is an in-memory increment by fact family and row age, and by session for a read that names one. It adds no durable read and no write to the store. Each of the two owners reports its totals by session kind in one diagnostic record per hour with reads, at close, and when a window holds many sessions. No behavior reads the totals.
 
 Because: A rule that deletes old history must rest on how often old history is read.
 

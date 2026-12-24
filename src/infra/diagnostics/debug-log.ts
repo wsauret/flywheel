@@ -78,7 +78,7 @@ function passesTier(input: Pick<DebugLogRecordInput, "type" | "notable">, verbos
 }
 
 /** How long a closed `.jsonl` file is kept after its last write. */
-const RETENTION_AGE_MS = 7 * 24 * 60 * 60 * 1000
+export const RETENTION_AGE_MS = 7 * 24 * 60 * 60 * 1000
 
 /** Byte budget for one log directory, open files included. Retention deletes
  *  closed files, oldest first, until the directory fits it. It is eight times

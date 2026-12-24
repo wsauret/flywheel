@@ -6,6 +6,7 @@ import type { EventStoreWriterLane } from "./event-store-writer-lane-types.js"
 import { Log } from "../../diagnostics/log.js"
 import { durationMs, logCompletion } from "../../diagnostics/operation-log.js"
 import { createRuntimeEventStore, type RuntimeEventStore } from "./sqlite-event-store.js"
+import type { StoreReadCounter } from "../../diagnostics/store-read-counter.js"
 
 const log = Log.create({ service: "event-store-effect" })
 /** Opening or closing a project's store past this delays the project's open or
@@ -41,13 +42,14 @@ type EventStoreReadDecorator = (reader: AsyncEventStateReadSurface) => AsyncEven
  *  through one serialized writer lane over the one writable connection, so
  *  no in-process write can contend on the SQLite write lock.
  *  The optional decorator wraps the raw async reader and must defer its reads
- *  until a read is selected. Both async state services share its view; LocalEventStoreService retains the raw connection. */
-export function EventStoreLive(filePath: string, decorateReader?: EventStoreReadDecorator): Layer.Layer<LocalEventStoreServices> {
+ *  until a read is selected. Both async state services share its view; LocalEventStoreService retains the raw connection.
+ *  `counter` counts the rows that every reader of the connection receives. */
+export function EventStoreLive(filePath: string, decorateReader?: EventStoreReadDecorator, counter?: StoreReadCounter): Layer.Layer<LocalEventStoreServices> {
   return Layer.effectContext(
     Effect.acquireRelease(
       Effect.sync(() => {
         const start = performance.now()
-        const store = createRuntimeEventStore(filePath)
+        const store = createRuntimeEventStore(filePath, counter)
         logCompletion(log, "event store live acquire done", { filePath }, { durationMs: durationMs(start), slowMs: SLOW_STORE_LIFECYCLE_MS })
         return store
       }),

@@ -109,6 +109,12 @@ const DIAGNOSTICS: ReadonlyMap<string, DiagnosticDeclaration> = new Map([
   // existing store, by Reclaim storage or `flywheel events maintain`: its
   // duration and the facts it read and indexed.
   ["event_store.request_index.built", { tier: "info" }],
+  // The rows of stored history that a project's state Worker or history Worker
+  // read. A Worker writes one record for each project on three occasions: an
+  // hour with reads, a window of reads that reaches the session limit
+  // (`READ_WINDOW_SESSION_LIMIT`), and the close of the project. The project's
+  // folder, and counts and bytes by session kind, fact family, and row age.
+  ["event_store.reads.counted", { tier: "info" }],
   ["runtime.account_project.lifecycle", { tier: "debug" }],
   // One record per processor admission decision of the account's governor: a
   // container held, a container released with its reason, and a hold that

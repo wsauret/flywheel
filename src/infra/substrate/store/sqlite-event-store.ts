@@ -24,6 +24,7 @@ import { createEventStoreWriterLane } from "./event-store-writer-lane.js"
 import type { EventStoreWriterLane } from "./event-store-writer-lane-types.js"
 import { Log } from "../../diagnostics/log.js"
 import { createSqliteEventReadSurface } from "./sqlite-event-read-surface.js"
+import type { StoreReadCounter } from "../../diagnostics/store-read-counter.js"
 import { applySqliteBusyTimeout, isSqliteBusyError } from "../../platform/files/sqlite-durability.js"
 import { configureSqliteEventStore, createSqliteEventInserter, factRowsChanged, SqliteAggregateSeqConflict, type SqliteEventInsert } from "./sqlite-event-store-core.js"
 import { admitPrivateDatabaseFiles, ensurePrivateDirectoryUnder, ensurePrivateFile } from "../../platform/files/private-path.js"
@@ -53,9 +54,10 @@ export interface RuntimeEventStore extends EventStoreReadSurface, AsyncEventWrit
 
 /** The lane-owned runtime store. The synchronous `createSqliteEventStore`
  *  shape remains only for cross-process tooling connections (maintenance,
- *  migrations, CLI commands, tests) that never share the runtime's hot path. */
-export function createRuntimeEventStore(filePath: string): RuntimeEventStore {
-  const store = openSqliteEventStore(filePath, "cooperative")
+ *  migrations, CLI commands, tests) that never share the runtime's hot path.
+ *  `counter` counts the rows that the store's reads return. */
+export function createRuntimeEventStore(filePath: string, counter?: StoreReadCounter): RuntimeEventStore {
+  const store = openSqliteEventStore(filePath, "cooperative", counter)
   const lane = createEventStoreWriterLane(store)
   return {
     ...readSurfaceOf(store),
@@ -110,8 +112,9 @@ export interface EventStoreReader extends EventStoreReadSurface {
  *  write authority (the runtime background Worker): same schema, same read
  *  surface, no write surface, and it never creates the database. An
  *  `immutable` one reads the file alone, without its log or a lock, which is
- *  right only while nothing has the store open. */
-export function openReadonlyEventReader(filePath: string, { immutable = false }: { readonly immutable?: boolean } = {}): EventStoreReader {
+ *  right only while nothing has the store open. `counter` counts the rows that
+ *  its reads return. */
+export function openReadonlyEventReader(filePath: string, { immutable = false, counter }: { readonly immutable?: boolean; readonly counter?: StoreReadCounter } = {}): EventStoreReader {
   if (!existsSync(filePath)) throw new Error(`no event store exists at ${filePath}`)
   const db = immutable
     ? new Database(`${pathToFileURL(filePath).href}?immutable=1`, constants.SQLITE_OPEN_READONLY | constants.SQLITE_OPEN_URI)
@@ -120,7 +123,7 @@ export function openReadonlyEventReader(filePath: string, { immutable = false }:
     // Cross-process courtesy: ride out a checkpoint or maintenance write lock
     // instead of failing the read immediately.
     db.exec("PRAGMA busy_timeout = 5000")
-    return { ...createSqliteEventReadSurface(db), close: () => db.close() }
+    return { ...createSqliteEventReadSurface(db, counter), close: () => db.close() }
   } catch (cause) {
     db.close()
     throw cause
@@ -131,7 +134,7 @@ export function createSqliteEventStore(filePath: string): LocalSqliteEventStore 
   return openSqliteEventStore(filePath, "native")
 }
 
-function openSqliteEventStore(filePath: string, lockWait: "native" | "cooperative") {
+function openSqliteEventStore(filePath: string, lockWait: "native" | "cooperative", counter?: StoreReadCounter) {
   // SQLite's in-memory name owns no file. Preparing it as a path would leave
   // an empty file named `:memory:` in the working directory, a name that
   // Windows cannot check out.
@@ -140,7 +143,7 @@ function openSqliteEventStore(filePath: string, lockWait: "native" | "cooperativ
   configureSqliteEventStore(db)
 
   const inserter = createSqliteEventInserter(db)
-  const readSurface = createSqliteEventReadSurface(db)
+  const readSurface = createSqliteEventReadSurface(db, counter)
 
   // Cached (db.query) rather than raw-prepared: Bun finalizes cached
   // statements at close, and an unfinalized statement blocks the clean close

@@ -167,7 +167,7 @@ export interface AccountServiceRuntimeOptions extends AccountDirectories {
  * each accepted socket gets a fresh RPC protocol bound to its selected project
  * composition. No protocol layer or inbound stream is shared across clients. */
 export async function createAccountServiceRuntime(options: AccountServiceRuntimeOptions): Promise<AccountServiceRuntime> {
-  const backgroundClient = createProcessBackgroundClient({ workerUrl: options.workerUrl, logBase: options.accountHome, rebuildsSummaries: true })
+  const backgroundClient = createProcessBackgroundClient({ workerUrl: options.workerUrl, logBase: options.accountHome, rebuildsSummaries: true, countsReads: true })
   // Startup maintenance runs off the account's event loop, one project's job
   // at a time, and each job writes through its project's state Worker (ARCH-RUNTIME-044).
   const maintenance = createMaintenanceQueue({ workerUrl: options.workerUrl, guardian: options.launcher.guardian })

@@ -61,6 +61,9 @@ interface ProcessBackgroundClientOptions {
    *  index: the account's history does, and an executor does not
    *  (ARCH-SUBSTRATE-053). */
   readonly rebuildsSummaries: boolean
+  /** Whether the Worker counts the rows of stored history that its reads
+   *  return: only the account's history does (ARCH-SUBSTRATE-058). */
+  readonly countsReads?: boolean
 }
 
 /** Owns one bounded Worker allocator for its process and lends project-bound
@@ -99,6 +102,7 @@ export function createProcessBackgroundClient(options: ProcessBackgroundClientOp
       logBase: options.logBase,
       logLevel: Log.envLevel() ?? "INFO",
       rebuildsSummaries: options.rebuildsSummaries,
+      countsReads: options.countsReads,
     }
     worker.postMessage(init, [])
   }

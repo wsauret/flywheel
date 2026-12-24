@@ -8,12 +8,14 @@ import { coalesceRepeats } from "../../../../infra/diagnostics/repeat-coalescer.
 import { durationMs } from "../../../../infra/diagnostics/operation-log.js"
 import { asAsyncEventReadSurface, CorruptEventRowError, InFlightSwapConflictError, MAX_STATE_PAGE_EXAMINED_ROWS, pageReadQuery, type AsyncEventStateReadSurface, type EventStoreReadSurface, type EventStoreWriteItem, type FactQuery, type FoldEvidenceRequest, type GuardedAppendResult, type StoredFact } from "../../../../infra/substrate/store/event-store-types.js"
 import { EventReaderService, EventStoreLive, EventStoreWriterLaneService, EventStoreWriterService, LocalEventStoreService, type LocalEventStoreRuntime } from "../../../../infra/substrate/store/event-store-effect.js"
+import { createStoreReadCounter } from "../../../../infra/diagnostics/store-read-counter.js"
 import { isStorageFailure } from "../../../../infra/platform/files/system-error.js"
 import { resolveProjectionFoldCacheDbFile } from "../../../../infra/platform/files/paths.js"
 import { attachProjectionFoldCache, openProjectionFoldCache, type ProjectionFoldCache } from "../../../../infra/substrate/projection/projection-fold-cache.js"
 import { runningFoldCodeIdentity } from "../../../../infra/update/distribution/running-build.js"
 import { prepareWorkspaceState, type WorkspaceStatePreparation } from "../../../workspace-state/workspace-state.js"
 import type { SessionMetadataChange } from "../../../session/manager.js"
+import { reportStoreReads } from "../../../session/persistence/storage/store-read-totals.js"
 import type { ProjectStateSessionsService } from "../project-state-sessions.js"
 import { projectStateComposition } from "./project-state-recovery.js"
 import { recoveryOwnersOf } from "./session-recovery-gate.js"
@@ -487,7 +489,8 @@ async function createWorkerProjectStateService(init: ProjectStateWorkerInit) {
     phase = "event store runtime"
     report({ step: "event-store" })
     const composition = projectStateComposition({ directories: init.directories, dbFile: prepared.dbFile, executionCwd: init.executionCwd })
-    runtime = ManagedRuntime.make(EventStoreLive(prepared.dbFile, composition.readSurface))
+    const readCounter = createStoreReadCounter()
+    runtime = ManagedRuntime.make(EventStoreLive(prepared.dbFile, composition.readSurface, readCounter))
     // This Worker owns the primary connection, so it serves executors from
     // the synchronous store and hands its own owners the async view of it.
     const store = await runtime.runPromise(LocalEventStoreService)
@@ -520,6 +523,7 @@ async function createWorkerProjectStateService(init: ProjectStateWorkerInit) {
     report({ step: "interrupted-sessions" })
     gate.owe((await owners.open(init.continues)).owed)
     writerLane.admitWritesThrough(gate.admission)
+    const readReport = reportStoreReads({ counter: readCounter, reader: projectionReader, role: "state", projectRoot: init.directories.projectRoot })
     return createProjectStateService({
       reader,
       recover: async () => { gate.owe((await owners.claim(true)).owed) },
@@ -547,7 +551,8 @@ async function createWorkerProjectStateService(init: ProjectStateWorkerInit) {
         init.port.postMessage(encodeProjectStateSessionChange(change))
       },
       close: async () => {
-        // Closed first, so no fold is saved while the store shuts down.
+        await readReport.close()
+        // Closed before the store, so no fold is saved while the store shuts down.
         await ownedFoldCache.close()
         try {
           const drained = await writerLane.dispose()

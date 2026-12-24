@@ -49,7 +49,7 @@ describe("the development module", () => {
     const nouns = installedCliNouns(SOURCE_CATALOG);
     const noun = nouns.get("dev");
     expect(noun?.module).toBe("development");
-    expect(Object.keys(noun?.verbs ?? {}).sort()).toEqual(["cache-report", "efficiency", "minimal-agent"]);
+    expect(Object.keys(noun?.verbs ?? {}).sort()).toEqual(["cache-report", "efficiency", "minimal-agent", "reads"]);
     const claudeSdk = nouns.get("claude-sdk");
     expect(claudeSdk?.module).toBe("development");
     expect(Object.keys(claudeSdk?.verbs ?? {}).sort()).toEqual(["scenario", "setup"]);

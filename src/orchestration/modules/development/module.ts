@@ -11,6 +11,7 @@ import { cacheReportVerb } from "./cli/cache-report.js"
 import { claudeSdkNoun } from "./cli/claude-sdk.js"
 import { efficiencyVerb } from "./cli/efficiency.js"
 import { minimalAgentVerb } from "./cli/minimal-agent.js"
+import { readsVerb } from "./cli/reads.js"
 import { createIosSimulatorTool } from "./ios-simulator-tool.js"
 import type { RuntimeTool } from "../../agent-runtime/tools/types.js"
 import { createDevelopmentIosSimulatorService, iosSimulatorService } from "./ios-simulator-service.js"
@@ -149,8 +150,8 @@ export const developmentModule = {
       domain: "cli",
       id: "dev",
       value: {
-        usage: "Usage: flywheel dev <efficiency|cache-report|minimal-agent> [args]",
-        verbs: { efficiency: efficiencyVerb, "cache-report": cacheReportVerb, "minimal-agent": minimalAgentVerb },
+        usage: "Usage: flywheel dev <efficiency|cache-report|minimal-agent|reads> [args]",
+        verbs: { efficiency: efficiencyVerb, "cache-report": cacheReportVerb, "minimal-agent": minimalAgentVerb, reads: readsVerb },
       },
     },
     { domain: "cli", id: "claude-sdk", value: claudeSdkNoun },

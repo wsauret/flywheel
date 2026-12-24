@@ -4,6 +4,8 @@ import { installCrashPolicy, recordFatal } from "../../../infra/process/crash-po
 import { errorMessage } from "../../../infra/diagnostics/error-message.js"
 import { Log } from "../../../infra/diagnostics/log.js"
 import { openReadonlyEventReader } from "../../../infra/substrate/store/sqlite-event-store.js"
+import { createStoreReadCounter } from "../../../infra/diagnostics/store-read-counter.js"
+import { reportStoreReads } from "../../session/persistence/storage/store-read-totals.js"
 import { readSessionMetadata } from "../../session/metadata/catalog/session-metadata-store.js"
 import { openWorkspaceState } from "../../workspace-state/workspace-state.js"
 import { yieldToNextTask } from "../../../infra/process/task-scheduling.js"
@@ -35,6 +37,9 @@ export interface RuntimeBackgroundWorkerInit {
   /** Whether this Worker replays the whole history when a project's session
    *  summary index must be rebuilt. */
   readonly rebuildsSummaries: boolean
+  /** Whether this Worker counts and reports the rows that its reads of a
+   *  project's store return. Absent, it counts nothing. */
+  readonly countsReads?: boolean
 }
 
 const log = Log.create({ service: "runtime-background" })
@@ -60,12 +65,14 @@ interface RuntimeBackgroundProject {
   readonly close: () => Promise<void>
 }
 
-function openRuntimeBackgroundProject(projectRoot: string, rebuildsSummaries: boolean): RuntimeBackgroundProject {
-  const reader = openReadonlyEventReader(openWorkspaceState(projectRoot))
+function openRuntimeBackgroundProject(projectRoot: string, { rebuildsSummaries, countsReads }: RuntimeBackgroundWorkerInit): RuntimeBackgroundProject {
+  const readCounter = countsReads ? createStoreReadCounter() : undefined
+  const reader = openReadonlyEventReader(openWorkspaceState(projectRoot), { counter: readCounter })
   let conversationIndex: ConversationSearchIndex | null = null
   let summaryIndex: SessionSummaryIndex | null = null
   const operations = createRuntimeBackgroundOperations("project")
   const projectionReader = asAsyncEventReadSurface(reader)
+  const readReport = readCounter && reportStoreReads({ counter: readCounter, reader: projectionReader, role: "history", projectRoot })
   const summaries = (): SessionSummaryIndex => {
     summaryIndex ??= acquireSessionSummaryIndex(resolveSessionSummaryDbFile(projectRoot), projectionReader, { rebuilds: rebuildsSummaries })
     return summaryIndex
@@ -121,6 +128,7 @@ function openRuntimeBackgroundProject(projectRoot: string, rebuildsSummaries: bo
           conversationIndex?.dispose(),
         ])
         const failures = indexes.flatMap((result) => result.status === "rejected" ? [result.reason] : [])
+        await readReport?.close()
         try { reader.close() } catch (error) { failures.push(error) }
         if (failures.length === 1) throw failures[0]
         if (failures.length > 1) throw new AggregateError(failures, "Runtime background project disposal failed")
@@ -131,7 +139,7 @@ function openRuntimeBackgroundProject(projectRoot: string, rebuildsSummaries: bo
 
 export async function runRuntimeBackgroundWorker(worker: WorkerSelf, init: RuntimeBackgroundWorkerInit): Promise<void> {
   await Log.init({ dir: init.logBase, level: init.logLevel })
-  const projects = createRuntimeBackgroundProjectMap((projectRoot) => openRuntimeBackgroundProject(projectRoot, init.rebuildsSummaries))
+  const projects = createRuntimeBackgroundProjectMap((projectRoot) => openRuntimeBackgroundProject(projectRoot, init))
   // The jobs that belong to no project. They write records, so the log closes only after the last one ended.
   const jobs = createRuntimeBackgroundOperations("Worker")
   const stopping = new AbortController()
