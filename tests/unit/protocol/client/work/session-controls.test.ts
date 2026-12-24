@@ -17,6 +17,7 @@ import {
   workflowCardControls,
   workflowStateLabel,
   workflowParked,
+  workflowResumeBesideTitle,
   workflowResumeTitle,
 } from "../../../../../src/protocol/client/work/session-controls.js"
 
@@ -118,6 +119,7 @@ describe("session controls", () => {
     expect(workflowCardControls({ workflowId: "w", admittedActions: ["workflow.interrupt", "workflow.delete"] }, true, true)).toEqual({ stop: true })
     expect(workflowCardControls({ workflowId: "w", admittedActions: ["workflow.resume", "workflow.delete"] }, false, false)).toEqual({ primary: "resume", stop: false })
     // An agent resumed alone runs beside the agents that an interrupt still holds, which the whole Resume starts.
+    expect(workflowCardControls({ ...both, startsHeld: true }, true, false)).toEqual({ primary: "interrupt", resumeBeside: "held", stop: true })
     expect(workflowCardControls({ ...both, startsHeld: true }, true, false, failing)).toEqual({ primary: "interrupt", resumeBeside: "held", stop: true })
     expect(workflowCardControls({ ...both, startsHeld: true }, true, true)).toEqual({ primary: "resume", stop: true })
     expect(workflowCardControls(undefined, false, false)).toEqual({ stop: false })
@@ -151,6 +153,11 @@ describe("session controls", () => {
   test("says that the Resume of a failed workflow keeps only the finished work that reads no failed agent's output", () => {
     expect(workflowResumeTitle("failed")).toBe("Run the failed agents again, with no new message. Every finished agent that does not read a failed agent's output keeps its result.")
     expect(workflowResumeTitle("paused")).toBe("Continue this workflow from its current phase, with no new message")
+  })
+
+  test("says what the Resume beside an Interrupt starts: the held agents and any failed agent, or the failed agents alone", () => {
+    expect(workflowResumeBesideTitle("held")).toBe("Start every agent that an interrupt holds and run any failed agent again, with no new message.")
+    expect(workflowResumeBesideTitle("failed")).toBe(workflowResumeTitle("failed"))
   })
 
   test("a running turn and a park on background work are interruptible; an idle or interrupted park is not", () => {

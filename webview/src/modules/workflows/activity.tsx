@@ -1,7 +1,7 @@
 import { createEffect, createMemo, createSignal, Index, on, onCleanup, Show, untrack } from "solid-js"
 import { parseWorkflowLink } from "../../../../src/protocol/client/session/session-links.js"
 import { workflowCard, workflowCardChoice, workflowCardCut, workflowCardHeaderParts, workflowCardNotice, workflowCardSettled, workflowPlanAbsence, workflowRunConfigurable } from "../../../../src/protocol/client/work/workflow/workflow-card.js"
-import { childCardFinal, workflowCardControls, workflowResumeTitle } from "../../../../src/protocol/client/work/session-controls.js"
+import { childCardFinal, workflowCardControls, workflowResumeBesideTitle } from "../../../../src/protocol/client/work/session-controls.js"
 import { workflowOutline } from "../../../../src/protocol/client/work/workflow/workflow-outline.js"
 import { workflowAgentOpenTarget } from "../../../../src/protocol/client/work/workflow/workflow-agent.js"
 import { workflowAgentRecord } from "../../../../src/protocol/client/work/workflow/workflow-model-settings.js"
@@ -73,7 +73,7 @@ export function WorkflowActivity(props: BlockProps) {
       result.push({ kind, ...CARD_ACTION_COPY[kind], title: WORKFLOW_CONTROLS[kind].title,
         busyKey: controlActionKey(kind, workflowId() ?? ""), run: () => { const id = workflowId(); if (id) client.control(id, kind) } })
     }
-    if (admitted.resumeBeside) result.push({ kind: "resume", ...CARD_ACTION_COPY.resume, title: workflowResumeTitle(admitted.resumeBeside === "failed" ? "failed" : undefined),
+    if (admitted.resumeBeside) result.push({ kind: "resume", ...CARD_ACTION_COPY.resume, title: workflowResumeBesideTitle(admitted.resumeBeside),
       busyKey: controlActionKey("resume", workflowId() ?? ""), run: () => { const id = workflowId(); if (id) client.control(id, "resume") } })
     if (admitted.stop) result.push({ kind: "stop", ...CARD_ACTION_COPY.stop, title: "Cancel this workflow for good. It cannot resume.",
       busyKey: actionKey("stop-tool", block()?.toolUseId ?? ""), run: () => {

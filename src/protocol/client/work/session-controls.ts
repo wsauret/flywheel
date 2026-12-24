@@ -325,6 +325,15 @@ export function workflowResumeTitle(state: LoadedWorkflowView["state"]): string 
     : "Continue this workflow from its current phase, with no new message"
 }
 
+/** What the Resume beside a workflow's Interrupt does
+ *  (`WorkflowCardControls.resumeBeside`), in the words its control shows. The
+ *  agents that run now are not its subject, so it never says "continue". */
+export function workflowResumeBesideTitle(beside: NonNullable<WorkflowCardControls["resumeBeside"]>): string {
+  return beside === "held"
+    ? "Start every agent that an interrupt holds and run any failed agent again, with no new message."
+    : workflowResumeTitle("failed")
+}
+
 /** What a workflow phase says while the output of an earlier phase still
  *  decides whether it runs. The workflow card reads this. */
 export const CONDITIONAL_PHASE_LABEL = "if needed"

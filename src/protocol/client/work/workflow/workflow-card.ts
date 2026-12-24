@@ -254,11 +254,15 @@ export function workflowViewCardStatus(state: LoadedWorkflowView["state"], row: 
 const WORKFLOW_RESTART_NOTICE = "This workflow's saved progress cannot run. Restart runs it again from its recorded request."
 
 /** The one notice line at the top of a card's box: a changed definition,
- *  or saved progress that cannot run, from the workflow's held row, or a
- *  failure of the run that belongs to no phase. */
-export function workflowCardNotice(row: { readonly definitionDrift?: WorkflowDefinitionDrift | undefined; readonly admittedActions?: readonly string[] | undefined } | undefined, block: { readonly status: CardStatus; readonly failure?: { readonly message: string } }, card: WorkflowCard | undefined): string | undefined {
+ *  saved progress that cannot run, or an interrupt that holds agents while
+ *  others run (PI-INTERACTION-240), from the workflow's held row, or a
+ *  failure of the run that belongs to no phase. A run that is interrupted as
+ *  a whole says so in its state, so it needs no notice of the hold. The
+ *  terminal's inline card cuts the line at the 96 columns of its box. */
+export function workflowCardNotice(row: { readonly definitionDrift?: WorkflowDefinitionDrift | undefined; readonly startsHeld?: true | undefined; readonly admittedActions?: readonly string[] | undefined } | undefined, block: { readonly status: CardStatus; readonly failure?: { readonly message: string } }, card: WorkflowCard | undefined): string | undefined {
   if (row?.definitionDrift !== undefined) return workflowDriftExplanation(row.definitionDrift)
   if (row?.admittedActions?.includes("workflow.restart") === true) return WORKFLOW_RESTART_NOTICE
+  if (row?.startsHeld === true && isAgentInFlight(block.status)) return `An interrupt holds the agents still to start. Resume starts them${card !== undefined && card.failed > 0 ? " and runs failed agents again" : ""}.`
   return block.status === "error" && card !== undefined && !card.phases.some(({ state }) => state === "failed") ? block.failure?.message : undefined
 }
 

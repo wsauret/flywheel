@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test"
 import type { AgentGroupBlock, WorkflowCard } from "../../../../../../src/infra/substrate/events/output-blocks.js"
-import { workflowCard, workflowCardHeaderParts, workflowCardLines, workflowCardTime, workflowPlanAbsence, workflowViewCardStatus, type WorkflowCardChoices, type WorkflowCardLine } from "../../../../../../src/protocol/client/work/workflow/workflow-card.js"
+import { workflowCard, workflowCardHeaderParts, workflowCardLines, workflowCardNotice, workflowCardTime, workflowPlanAbsence, workflowViewCardStatus, type WorkflowCardChoices, type WorkflowCardLine } from "../../../../../../src/protocol/client/work/workflow/workflow-card.js"
 import { workflowOutline } from "../../../../../../src/protocol/client/work/workflow/workflow-outline.js"
 import type { LoadedWorkflowView, WorkflowAgentLive, WorkflowTreeNode } from "../../../../../../src/protocol/session/workflow-view-protocol-types.js"
 import { FANOUT, FANOUT_COMPLETED, FANOUT_FAILED, fanoutView, REVIEW_KEYS, type FanoutFixture } from "./_workflow-card-fixtures.js"
@@ -306,6 +306,26 @@ describe("the workflow card's header", () => {
     expect(parts({ status: "paused", pausedBy: "person", duration: 571_000 })).toEqual(["Interrupted", "9m 31s"])
     expect(parts({ status: "error", duration: 662_000 })).toEqual(["Failed", "11m 2s"])
     expect(parts({ status: "completed", duration: 686_000 })).toEqual(["Completed", "11m 26s"])
+  })
+})
+
+describe("workflowCardNotice", () => {
+  const held = { startsHeld: true as const, admittedActions: ["workflow.interrupt", "workflow.resume"] }
+  const running = fanout(FANOUT.reviews)
+  const failing = fanout(FANOUT.reviewsFailing)
+  it("says that an interrupt holds agents while others run, and what Resume starts (PI-INTERACTION-240)", () => {
+    expect(workflowCardNotice(held, { status: "active" }, running)).toBe("An interrupt holds the agents still to start. Resume starts them.")
+    expect(workflowCardNotice(held, { status: "active" }, failing)).toBe("An interrupt holds the agents still to start. Resume starts them and runs failed agents again.")
+  })
+  it("says nothing of a hold for a run that holds no start, that is interrupted as a whole, or that ended", () => {
+    expect(workflowCardNotice({ admittedActions: held.admittedActions }, { status: "active" }, running)).toBeUndefined()
+    expect(workflowCardNotice({ admittedActions: held.admittedActions }, { status: "active" }, failing)).toBeUndefined()
+    expect(workflowCardNotice(held, { status: "paused" }, running)).toBeUndefined()
+    expect(workflowCardNotice(held, { status: "stopped" }, running)).toBeUndefined()
+  })
+  it("names a changed definition or saved progress that cannot run before a hold, because Resume alone does not start the agents then", () => {
+    expect(workflowCardNotice({ ...held, definitionDrift: { workflowDefinitionId: "implement", changes: [] } }, { status: "active" }, running)).toContain("its definition changed after it started")
+    expect(workflowCardNotice({ ...held, admittedActions: ["workflow.restart"] }, { status: "active" }, running)).toContain("Restart runs it again")
   })
 })
 
