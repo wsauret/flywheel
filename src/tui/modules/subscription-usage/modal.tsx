@@ -7,7 +7,7 @@ import { displayWidth, truncateToWidth } from "@tui/terminal/text"
 import { BOLD } from "@tui/terminal/text-attributes"
 import { createEffect, createMemo, For, type JSX, on, onCleanup, Show } from "solid-js"
 import type { SubscriptionUsageMetric } from "../../../infra/providers/llm/usage/subscription-usage.js"
-import { USAGE_HISTORY_RANGES, type UsageAccountSource, type UsageAccountsResult, type UsageHistoryRange, type UsageHistoryResult, type UsageModelSummary, type UsageSpendResult, type UsageSpendSource, type UsageSubscriptionObservation, formatUsagePercent, historySeries, prepaidBalances, spendSeries, type HistorySeries, isDetailWindow, sumUsageCoverage, sumUsageTokens, usageCountTotal, usageCoverageText, usageFraction, USAGE_COMMAND_NAME, type UsageReadFailure, type UsageStatusLine, usageStatusLine, usageWindowTone } from "../../../protocol/modules/subscription-usage.js"
+import { USAGE_HISTORY_RANGES, type UsageAccountSource, type UsageAccountsResult, type UsageHistoryRange, type UsageHistoryResult, type UsageModelSummary, type UsageSpendResult, type UsageSpendSource, type UsageSubscriptionObservation, formatUsagePercent, historySeries, prepaidBalances, spendSeries, type HistorySeries, isDetailWindow, sumUsageCoverage, sumUsageTokens, usageCountTotal, usageCoverageText, usageFraction, USAGE_COMMAND_NAME, type UsageReadFailure, type UsageStatusLine, usageStatusLine, usageResetText, usageWindowTone } from "../../../protocol/modules/subscription-usage.js"
 
 import { progressBar } from "../../components/charts/progress-bar.js"
 import { sparkline } from "../../components/charts/sparkline.js"
@@ -113,16 +113,6 @@ function metricText(metric: SubscriptionUsageMetric, cap?: number): string {
   const used = valueText(metric.used)
   return used === undefined ? "Usage unavailable" : `${used} used`
 }
-function resetText(metric: SubscriptionUsageMetric, now: number): string | undefined {
-  const resetAtMs = metric.timing.kind === "exact" ? metric.timing.endMs : metric.timing.resetAtMs
-  if (resetAtMs === undefined) return metric.timing.kind === "unavailable" && metric.timing.resetId ? `Reset: ${metric.timing.resetId}` : undefined
-  if (resetAtMs <= now) return "Reset due"
-  const hours = Math.ceil((resetAtMs - now) / 3_600_000)
-  if (hours === 1) return "Resets in 1 hour"
-  if (hours < 48) return `Resets in ${hours} hours`
-  const days = Math.ceil(hours / 24)
-  return `Resets in ${days} ${days === 1 ? "day" : "days"}`
-}
 function visibleAccountMetrics(metrics: readonly SubscriptionUsageMetric[], showDetailMetrics: boolean): readonly SubscriptionUsageMetric[] {
   const visible = showDetailMetrics ? metrics : metrics.filter((metric) => !isDetailWindow(metric))
   return visible.toSorted((left, right) => left.rank - right.rank)
@@ -132,7 +122,7 @@ function metricColumns(source: UsageAccountSource, metrics: readonly Subscriptio
   return { label: Math.max(0, ...metrics.map((metric) => metric.label.length)), used: Math.max(0, ...metrics.map((metric) => metricText(metric, capFor(source, metric)).length)) }
 }
 function Metric(props: { metric: SubscriptionUsageMetric; width: number; now: number; columns: MetricColumns; cap: number | undefined }) {
-  const { theme } = useTheme(); const fraction = () => usageFraction(props.metric, props.cap); const reset = () => resetText(props.metric, props.now)
+  const { theme } = useTheme(); const fraction = () => usageFraction(props.metric, props.cap); const reset = () => usageResetText(props.metric, props.now)
   const text = () => metricText(props.metric, props.cap)
   const capNote = () => props.cap !== undefined && usageCountTotal(props.metric, undefined) === undefined && props.metric.used?.kind === "count" ? "Flywheel cap" : undefined
   const lead = () => `${props.metric.label.padEnd(props.columns.label)}  ${text().padEnd(props.columns.used)}`

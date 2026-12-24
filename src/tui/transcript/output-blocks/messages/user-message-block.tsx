@@ -25,7 +25,8 @@ interface UserMessageBlockProps {
 /** A sent message's words exactly as they were sent, as every client shows
  *  them. A message is not Markdown: `17*23 or 19*21` keeps its asterisks. */
 function SentText(props: { children: string; inlineSuffix?: readonly TextChunk[] }) {
-  return <text ref={bindSelectableStyledTextContent(() => new StyledText([markdownTextChunk(props.children), ...(props.inlineSuffix ?? [])]))} />
+  const { theme } = useTheme()
+  return <text fg={theme.text} ref={bindSelectableStyledTextContent(() => new StyledText([markdownTextChunk(props.children), ...(props.inlineSuffix ?? [])]))} />
 }
 
 function previewLine(content: string, maxLen = 80): string {

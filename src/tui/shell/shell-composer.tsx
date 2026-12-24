@@ -13,6 +13,7 @@ import type { TuiFaultNotice } from "../tui-module.js"
 import { createCommandDispatch, createCommandUsageRecorder } from "../commands/command-dispatch.js"
 import { exitTUI } from "../terminal/exit.js"
 import { Composer } from "../components/composer/composer.js"
+import { CapacityWaitNotice } from "../components/notices/capacity-wait-notice.js"
 import { RuntimeNotice } from "../components/notices/runtime-notice.js"
 import { QuestionDock } from "./question-dock.js"
 import type { OutputWindowCommandType } from "../transcript/output-window/output-window.js"
@@ -100,8 +101,8 @@ export function createShellCommands(deps: ShellCommandsDeps) {
 
 type ShellCommands = ReturnType<typeof createShellCommands>
 
-/** The prompt area: the runtime fault notice, the module strips, and the
- *  composer with its border. */
+/** The prompt area: the runtime fault notice, the module strips, the capacity
+ *  wait, and the composer with its border. */
 export function ShellComposer(props: {
   readonly navigateToProcess: (entryId: string) => void
   readonly composer: ShellComposerCore
@@ -144,6 +145,7 @@ export function ShellComposer(props: {
       <Show when={signals.sessionState() !== null && signals.foregroundId()} keyed>
         {(id) => <ModuleStrips sessionId={id} width={lineWidth} />}
       </Show>
+      <CapacityWaitNotice notices={signals.sessionNotices()} />
       <Composer
         ref={composer.mount}
         foregroundId={draftKey}

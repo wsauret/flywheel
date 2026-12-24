@@ -12,7 +12,7 @@ import { displayWidth, truncateToWidth } from "@tui/terminal/text"
 import { KERNEL_COMMAND_NAMES } from "../../../protocol/commands/command-names.js"
 import { isSelectableItem } from "./model-modal-helpers.js"
 import { contextLine, descriptionLine, modalHelpRows, modalTitle } from "./model-modal-chrome.js"
-import { markerKeyText, modelAssignmentText, modelLabelColumn, modelText, providerChainText, type ModelLabelColumn } from "./model-modal-text.js"
+import { fastLineHeight, fastLineText, markerKeyText, modelAssignmentText, modelLabelColumn, modelText, providerChainText, type ModelLabelColumn } from "./model-modal-text.js"
 import type { ModelAssignmentItem, ModelModalState } from "./model-modal-types.js"
 import { modalDisclosureMarker } from "../../components/modal/modal-disclosure.js"
 import { scopeChromeColor } from "./model-modal-scope.js"
@@ -20,18 +20,14 @@ import { ModalFooter } from "../../components/modal/modal-footer.js"
 import { MODAL_FRAME_HORIZONTAL_INSET } from "../../components/modal/modal-frame.js"
 import { MODAL_FRAME_WIDTHS } from "../../components/modal/modal-copy.js"
 import { costBarText, fastSwitchOn, modelModalContentWidth, priceHeaderText, priceValueText, shownPrice } from "./model-modal-cost.js"
-import { fastOfferText } from "../../../protocol/client/format.js"
-import { wrapHintRows, wrapHints } from "../../terminal/hint-lines.js"
-import { Button } from "../../components/controls/button.js"
+import { wrapHintRows } from "../../terminal/hint-lines.js"
+import { useHoverHighlight } from "../../components/controls/use-hover-highlight.js"
 import type { ModelOptionRow, ModelSelectionEffort } from "../../../protocol/auth/model-assignment-protocol-types.js"
 
 
 const SEARCH_LABEL = "Search: "
 const SEARCH_PLACEHOLDER = "type to filter"
-const FAST_LABELS = { on: "[x] Fast", off: "[ ] Fast" } as const
-/** The columns of the Fast switch: its label, the button's padding, and the gap before what Fast does. */
-const FAST_SWITCH_WIDTH = displayWidth(FAST_LABELS.on) + 3
-/** The rows of the model picker without the Fast switch, with four models in its list. */
+/** The rows of the model picker without the Fast line, with four models in its list. */
 const ROWS_WITHOUT_FAST = 22
 
 interface ModelModalProps {
@@ -68,14 +64,17 @@ export function ModelModal(props: ModelModalProps) {
   const scrollAnchorIndex = createMemo(() => selectedScrollAnchorIndex(rows(), props.state))
   const contentWidth = createMemo(() => modelModalContentWidth(modalWidth()))
   const footerWidth = createMemo(() => modalWidth() - MODAL_FRAME_HORIZONTAL_INSET)
-  const markerKey = createMemo(() => markerKeyText(theme))
+  const markerKey = createMemo(() => markerKeyText(theme, options().some((option) => option.fast !== undefined)))
   const markerKeyFits = createMemo(() => footerWidth() >= displayWidth(SEARCH_LABEL + SEARCH_PLACEHOLDER) + styledWidth(markerKey()))
   const selectedModel = createMemo(() => props.state.view.kind === "models" ? props.state.modelOptions[props.state.cursor] : undefined)
   const selectedPrice = createMemo(() => { const option = selectedModel(); return option && shownPrice(option, props.state.pendingSpeed) })
   const fastOn = createMemo(() => { const option = selectedModel(); return option !== undefined && fastSwitchOn(option, props.state.pendingSpeed) })
-  // The switch and its key come and go with the highlighted model, so the tallest of them keeps its lines (PI-INTERACTION-062).
-  // On a short terminal the text beside the switch ends early, because the prices under it say the same.
-  const fastHeight = createMemo(() => Math.min(Math.max(1, termHeight() - ROWS_WITHOUT_FAST), Math.max(0, ...options().map((option) => fastLines(option, contentWidth()).length))))
+  const fastHover = useHoverHighlight()
+  // One subscription for every row, as for the scope: a change of the highlighted model redraws no mark.
+  const pendingSpeed = createMemo(() => props.state.pendingSpeed)
+  // The Fast line and its key come and go with the highlighted model, so the tallest of them keeps its rows (PI-INTERACTION-062).
+  // On a short terminal the line ends early after the state, because the prices above it already follow the speed.
+  const fastHeight = createMemo(() => Math.min(Math.max(1, termHeight() - ROWS_WITHOUT_FAST), Math.max(0, ...options().map((option) => fastLineHeight(option, contentWidth())))))
   const help = createMemo(() => modalHelpRows(props.state, modalWidth()))
   const helpHeight = createMemo(() => wrapHintRows(modalHelpRows(props.state, modalWidth(), fastHeight() > 0), footerWidth()).length)
   const showCost = createMemo(() => props.state.view.kind === "models" && !(props.state.loading && props.state.modelOptions.length === 0))
@@ -135,7 +134,7 @@ export function ModelModal(props: ModelModalProps) {
               return current.kind === "model" && current.option.model !== null ? props.state.pendingEfforts.get(current.option.model) : undefined
             })
             const rowWidth = createMemo(() => rowContentWidth(row(), contentWidth()))
-            const rowContent = createMemo(() => rowText(row(), isSelected(), theme, rowWidth(), auth(), pendingEffort(), workflowScope()))
+            const rowContent = createMemo(() => rowText(row(), isSelected(), theme, rowWidth(), auth(), pendingEffort(), workflowScope(), pendingSpeed()))
             return (
               <box selectable={false} backgroundColor={isSelected() ? theme.backgroundElement : undefined} paddingLeft={rowPaddingLeft(row())} paddingRight={1} onMouseDown={() => selectRow(row(), index(), props.onSelect)}>
                 <text selectable={false} ref={(el: TextRenderable) => { createEffect(() => { el.content = rowContent() }) }} overflow="hidden" wrapMode="none" />
@@ -147,20 +146,17 @@ export function ModelModal(props: ModelModalProps) {
 
       <Show when={showCost()}>
         <box height={1} />
-        <Show when={fastHeight() > 0}>
-          <box height={fastHeight()} overflow="hidden" paddingLeft={2} flexDirection="row" gap={1}>
-            <Show when={selectedModel()?.fast}>
-              <Button label={fastOn() ? FAST_LABELS.on : FAST_LABELS.off} onPress={props.onToggleFast} />
-              <text fg={theme.textMuted} wrapMode="none">{fastLines(selectedModel(), contentWidth()).join("\n")}</text>
-            </Show>
-          </box>
-        </Show>
         <box paddingLeft={2} flexDirection="column" flexShrink={0}>
           <Show when={props.state.highestInputPrice > 0}>
             <text ref={(el: TextRenderable) => { createEffect(() => { el.content = costBarText(selectedPrice()?.input, props.state.highestInputPrice, theme, contentWidth()) }) }} overflow="hidden" wrapMode="none" />
           </Show>
           <text ref={(el: TextRenderable) => { createEffect(() => { el.content = priceHeaderText(theme) }) }} overflow="hidden" wrapMode="none" />
           <text ref={(el: TextRenderable) => { createEffect(() => { el.content = priceValueText(selectedPrice(), theme) }) }} overflow="hidden" wrapMode="none" />
+          <Show when={fastHeight() > 0}>
+            <box selectable={false} height={fastHeight()} overflow="hidden" backgroundColor={fastHover.hovered() && selectedModel()?.fast !== undefined ? theme.backgroundElement : undefined} {...fastHover.handlers} onMouseDown={() => props.onToggleFast()}>
+              <text selectable={false} ref={(el: TextRenderable) => { createEffect(() => { el.content = fastLineText(selectedModel(), fastOn(), theme, contentWidth()) }) }} wrapMode="none" />
+            </box>
+          </Show>
         </box>
       </Show>
 
@@ -173,12 +169,6 @@ export function ModelModal(props: ModelModalProps) {
       <box paddingTop={1} flexShrink={0}><ModalFooter rows={help()} width={footerWidth()} lines={helpHeight()} /></box>
     </OpaqueBox>
   )
-}
-
-/** What Fast does for a model, wrapped beside its switch. Empty for a model that does not offer Fast. */
-function fastLines(option: ModelOptionRow | undefined, width: number): readonly string[] {
-  if (option?.fast === undefined) return []
-  return wrapHints(fastOfferText({ fast: option.fast, cost: option.cost }).split(" "), width - FAST_SWITCH_WIDTH, " ")
 }
 
 type ModalRow =
@@ -272,11 +262,11 @@ function emptyText(state: ModelModalState): string {
   return state.loading ? "Loading model assignments..." : state.workflowEmpty ?? "No model assignments found."
 }
 
-function rowText(row: ModalRow, selected: boolean, theme: TuiTheme, width: number, auth: ModelModalState["auth"], pendingEffort?: ModelSelectionEffort, workflow = false): StyledText {
+function rowText(row: ModalRow, selected: boolean, theme: TuiTheme, width: number, auth: ModelModalState["auth"], pendingEffort?: ModelSelectionEffort, workflow = false, pendingSpeed?: ModelModalState["pendingSpeed"]): StyledText {
   if (row.kind === "assignment") return assignmentText(row.item, selected, theme, row.labelWidth, width, auth, workflow)
   if (row.kind === "model-tier") return tierText(row.tier, theme)
   if (row.kind === "model") {
-    return modelText(row.option, selected, theme, width, row.column, pendingEffort)
+    return modelText(row.option, selected, theme, width, row.column, pendingEffort, pendingSpeed)
   }
   return new StyledText([])
 }

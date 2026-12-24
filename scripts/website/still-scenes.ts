@@ -96,7 +96,7 @@ const SCREENS: readonly Screen[] = [
 
 /** The bundled themes that the page offers, in its order. `system` follows the terminal, which is light here. */
 export const THEMES = ["system", "flywheel", "rosepine", "gruvbox", "solarized", "matrix"] as const
-/** Low enough that the person's message has scrolled away: the client draws it in white, which nobody can read in the light look. */
+/** Low enough that the person's message has scrolled away, as in the published screens. */
 const THEME_SIZES = { wide: { columns: 110, rows: 21 }, narrow: { columns: PHONE_COLUMNS, rows: 22 } }
 
 export const STILL_NAMES: readonly string[] = [...SCREENS.map(({ name }) => name), "themes"]

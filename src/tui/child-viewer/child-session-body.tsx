@@ -20,6 +20,7 @@ import { createSpinnerStatus, spinnerAnimates } from "../components/activity/cre
 import { Button } from "../components/controls/button.js"
 import type { ComposerEditor } from "../components/composer/suggestions/composer-editor.js"
 import { ComposerBody, ComposerFrame, composerBodyGeometry } from "../components/composer/frame/composer-frame.js"
+import { CapacityWaitNotice } from "../components/notices/capacity-wait-notice.js"
 import { createPromptBorderChunks } from "../components/composer/frame/composer-border-labels.js"
 import { InitialMessageProvider } from "../transcript/output-blocks/messages/user-message-block.js"
 import type { UserMessageBlock } from "../../infra/substrate/events/output-blocks.js"
@@ -119,7 +120,8 @@ export function ChildSessionBody(props: ChildSessionBodyProps) {
     })
     onCleanup(props.followBackground(props.sessionId))
   })
-  const statusNotice = () => selectPrimarySessionNotice((surface.summary()?.notices ?? []).filter((notice) => sessionNoticeChannel(notice) === "status"))
+  const notices = () => surface.summary()?.notices ?? []
+  const statusNotice = () => selectPrimarySessionNotice(notices().filter((notice) => sessionNoticeChannel(notice) === "status"))
   const spinnerSource = {
     sessionId: surface.sessionId,
     status: surface.status,
@@ -170,6 +172,7 @@ export function ChildSessionBody(props: ChildSessionBodyProps) {
           /></InitialMessageProvider>
         }</Show>
       </box>
+      <CapacityWaitNotice notices={notices()} />
       <ComposerFrame theme={theme} width={props.width} bodyHeight={props.messaging.shown() ? geometry().height : outcomeNoticeLines()}
         popupHeight={props.messaging.shown() ? editor.popupHeight() : 0}
         popup={<editor.Popup width={geometry().width} />}

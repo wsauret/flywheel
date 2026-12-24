@@ -28,6 +28,7 @@ import { createTranscriptInView } from "../../../../src/tui/hooks/transcript/tra
 import { RuntimeCallTimeout } from "../../../../src/protocol/rpc/runtime-client-deadlines.js"
 import { createChatSubmissions } from "../../../../src/protocol/client/chat/chat-submissions.js"
 import { runtimeDispatch, runtimeQuery } from "../../../helpers/runtime-dispatch.js"
+import { capacityWaitNotice } from "../../../../src/orchestration/session/control/capacity-wait.js"
 
 const renders: Awaited<ReturnType<typeof testRender>>[] = []
 const unexpectedQuery = async (): Promise<never> => { throw new Error("unexpected query") }
@@ -100,6 +101,16 @@ describe("child session viewer", () => {
     expect(bottom).toBeGreaterThan(first)
     expect(rows.slice(first, bottom).map(row => row.replace(/[│]/g, "").trim()).join(" ")).toContain(
       "This subagent finished. Unread messages stay in the parent chat and return to the sending window's composer while it is open.")
+  })
+  it("says why the child waits for model capacity and when it continues", async () => {
+    const original = viewerSurface("subagent").summary()!
+    const atMs = new Date(new Date().getFullYear(), 9, 29, 2, 0).getTime()
+    const surface = viewerSurface("subagent", { summary: () => ({ ...original, notices: [
+      capacityWaitNotice({ sessionId: "child", agentName: "explorer", atMs, now: 0, unserved: { model: "claude-opus-5.5", reason: "spent" } }),
+    ] }) })
+    const render = await renderViewer(surface, createInput({ onClose: () => {}, dispatchCommand: async () => false, ...viewerComposer() }), { width: 80, height: 32 })
+    expect(render.captureCharFrame().replace(/[│\s]+/g, " ")).toContain(
+      "Waiting for model capacity. claude-opus-5.5: its usage limit is spent. explorer continues at Oct 29, 02:00.")
   })
   it("accepts a header and geometry without modal width limits or implicit Cancel", async () => {
     const supplied = openerViewerProps()

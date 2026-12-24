@@ -1,3 +1,4 @@
+import "../../scripts/shipped-modules.js"
 import { dirname } from "node:path"
 import { AuthProfileStore } from "../../src/infra/providers/auth/store/auth-profile-store.js"
 import { appendCredentialInstanceWithReceipt, setMeteredCredentialWithReceipt } from "../../src/infra/providers/auth/store/auth-store-mutations.js"
@@ -39,7 +40,7 @@ async function seedProfile(profileId: string, displayName: string, isolated: boo
   const accountLabels = isolated ? ["Isolated Account"] : ["Alpha Exact", "Bravo Included Boundary", "Charlie Paid Boundary", "Delta Partial", "Echo Stale Active", "Foxtrot Stale Expired", "Golf Ledger Incomplete", "Hotel Many Cards"]
   for (const label of accountLabels) await appendCredentialInstanceWithReceipt("chatgpt", oauth(label), profileDir, classifySlot)
   if (!isolated) {
-    await appendCredentialInstanceWithReceipt("opencode_go", oauth("Go Timing Unavailable"), profileDir, classifySlot)
+    await appendCredentialInstanceWithReceipt("opencode_go", { ...oauth("Go Timing Unavailable"), credential: apiKey("go") }, profileDir, classifySlot)
     await appendCredentialInstanceWithReceipt("github_copilot", oauth("Copilot Timing Unavailable"), profileDir, classifySlot)
     await appendCredentialInstanceWithReceipt("supergrok", oauth("SuperGrok Timing Unavailable"), profileDir, classifySlot)
   }
@@ -79,7 +80,7 @@ async function seedProfile(profileId: string, displayName: string, isolated: boo
       exactMetric("chatgpt:weekly", "Weekly quota", 0, 0.18 + index * 0.07, activeStart, activeEnd),
       exactMetric("chatgpt:expired", "Prior quota (expired)", 1, 0.97, now - 14 * day, now - 7 * day),
       { metricKey: "chatgpt:tokens", label: "Provider tokens", scope: { kind: "account" }, rank: 2, timing: { kind: "unavailable" }, used: count(12_345 + index), limit: count(50_000), providerStatus: "ok" },
-      exactMetric("chatgpt:spark:weekly", "Spark weekly", 3, 0.42, activeStart, activeEnd),
+      exactMetric("codex_spark:secondary_window", "Spark weekly", 3, 0.42, activeStart, activeEnd),
     ] satisfies SubscriptionUsageReport["metrics"]
     usage.record(report("chatgpt", label, metrics))
   }

@@ -292,7 +292,7 @@ describe("computeComposerBorderLayout", () => {
     }
   })
 
-  it("renders a capacity wait as a wait with its agent and continue time, and a fault retry as a counted retry", async () => {
+  it("renders a capacity wait as a wait, whose details the notice above the prompt states, and a fault retry as a counted retry", async () => {
     const warning = RGBA.fromInts(230, 180, 40)
     const textSubtle = RGBA.fromInts(160, 160, 160)
     const theme = { ...resolvedTheme, background: RGBA.fromInts(0, 0, 0), text: RGBA.fromInts(240, 240, 240), textSubtle, textMuted: textSubtle, warning, error: warning, border: textSubtle }
@@ -304,13 +304,11 @@ describe("computeComposerBorderLayout", () => {
     try {
       await waiting.renderOnce()
       const frame = waiting.captureCharFrame()
-      expect(frame).toMatch(/ Waiting ─+ Waiting for model capacity ── Chat continues at Oct 29, 02:00 /)
+      expect(frame).toMatch(/ Waiting ─+/)
+      expect(frame).not.toContain("Waiting for model capacity")
       expect(frame).not.toContain("Retrying")
       expect(frame).not.toContain("retry")
-      const spans = waiting.captureSpans()
-      expect(sameColor(spanColor(spans, "Waiting for model capacity")!, spanColor(spans, "Waiting ")!)).toBe(true)
-      expect(sameColor(spanColor(spans, "Waiting for model capacity")!, textSubtle)).toBe(false)
-      expect(sameColor(spanColor(spans, "Chat continues at Oct 29, 02:00")!, textSubtle)).toBe(true)
+      expect(sameColor(spanColor(waiting.captureSpans(), "Waiting ")!, textSubtle)).toBe(false)
     } finally {
       waiting.renderer.destroy()
     }
