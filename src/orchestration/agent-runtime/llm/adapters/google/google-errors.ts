@@ -25,6 +25,8 @@ export function classifyGoogleError(error: unknown, apiErrorStatus: (error: Erro
   if (/quota.?exceeded|billing (?:account|quota)|credit (?:balance|quota)/i.test(message)) return new QuotaExhaustedError(message, { cause });
   if (/context|token.*exceed|too\s+long/i.test(message)) return new ContextLengthExceededError(message, { cause });
   if (status === 404 && /\bmodels?\b/i.test(message)) return new ModelAccessRefusedError(message, { kind: "model" }, { cause });
+  // The SDK's ApiError keeps no response headers, so a `retry-after` never reaches the shared classifier here. Only
+  // the delay that a 429's message states (`googleRateLimit`) is a declared wait.
   if (status === 429) return new LlmStreamError(message, "rate_limit", undefined, { cause });
   if (status !== undefined && status >= 500) return new LlmStreamError(message, "overload", undefined, { cause });
   if (status === undefined) {

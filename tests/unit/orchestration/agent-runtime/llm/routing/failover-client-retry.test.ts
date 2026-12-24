@@ -3,8 +3,9 @@
  *  advances only when those retries are spent. The outage evidence a spent
  *  candidate leaves behind is the retries' aggregate, never one failure. */
 
-import { describe, expect, test } from "bun:test";
+import { describe, expect, jest, test } from "bun:test";
 import type { AccessProviderId } from "../../../../../../src/infra/providers/llm/access/access-provider.js";
+import { abortableSleep } from "../../../../../../src/infra/timing/abort.js";
 import { AllCandidatesExhaustedError, LlmStreamError } from "../../../../../../src/orchestration/agent-runtime/llm/errors.js";
 import type { ProviderResample, ProviderRetry, RepetitionGuard, StreamOptions } from "../../../../../../src/orchestration/agent-runtime/llm/types.js";
 import { normalizeProviderAttemptFailure } from "../../../../../../src/orchestration/agent-runtime/llm/stream/provider-failure.js";
@@ -138,6 +139,42 @@ describe("in-place retry on the walk", () => {
 
     expect(await run(client)).toEqual([textDelta("served")]);
     expect(sleeps.delays).toEqual([5_000]);
+  });
+
+  test.each([
+    { status: 429, kind: "rate_limit", declaredS: 12, waitedMs: 12_000 },
+    { status: 503, kind: "overload", declaredS: 12, waitedMs: 12_000 },
+    { status: 503, kind: "overload", declaredS: 600, waitedMs: 60_000 },
+  ] as const)("a $status that declares $declaredS s sends nothing for $waitedMs ms, and then retries", async ({ status, kind, declaredS, waitedMs }) => {
+    jest.useFakeTimers();
+    try {
+      const waiting = Promise.withResolvers<void>();
+      let attempts = 0;
+      const client = chain({
+        candidates: ["openai_api"],
+        build: async (provider) => fakeClient(provider, async function* () {
+          attempts += 1;
+          if (attempts === 1) throw new LlmStreamError("busy", kind, undefined, { cause: Object.assign(new Error("busy"), { status, headers: new Headers({ "retry-after": String(declaredS) }) }) });
+          yield textDelta("served");
+        }),
+        availability: fakeAvailability({}).availability,
+        sleep: (ms, signal) => {
+          const slept = abortableSleep(ms, signal);
+          waiting.resolve();
+          return slept;
+        },
+      });
+
+      const request = run(client);
+      await waiting.promise;
+      jest.advanceTimersByTime(waitedMs - 1);
+      expect({ attempts, pendingTimers: jest.getTimerCount() }).toEqual({ attempts: 1, pendingTimers: 1 });
+      jest.advanceTimersByTime(1);
+      expect(await request).toEqual([textDelta("served")]);
+      expect(attempts).toBe(2);
+    } finally {
+      jest.useRealTimers();
+    }
   });
 
   test("an abort during the backoff ends the request with the abort reason", async () => {

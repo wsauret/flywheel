@@ -232,7 +232,7 @@ function classifyAnthropicApiError(err: InstanceType<typeof Anthropic.APIError>)
     // retry in place can outlast is that model's spent usage on the account.
     const delayMs = getRetryAfterMs(err);
     if (delayMs !== undefined && delayMs > RETRY_AFTER_MAX_MS) return new QuotaExhaustedError(err.message, { cause: err, retryAfterMs: delayMs });
-    return new LlmStreamError(err.message, "rate_limit", delayMs, { cause: err });
+    return new LlmStreamError(err.message, "rate_limit", undefined, { cause: err });
   }
   if (err.status === 408 || err.status === 409) return new LlmStreamError(err.message, "transient", undefined, { cause: err });
   if (err.status !== undefined && err.status >= 500) return new LlmStreamError(err.message, "overload", undefined, { cause: err });

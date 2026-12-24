@@ -5,7 +5,7 @@ import { ChatGptAdapterApiError, parseChatGptAdapterErrorResponse } from "../../
 import { classifyOpenAIStreamError, classifyResponseFailed, createOpenAIStream } from "../../../../../../../src/orchestration/agent-runtime/llm/adapters/openai/openai-helpers.js";
 import { ContentFilteredError, ContentRefusedError, ContextLengthExceededError, LlmStreamError, ProviderRequestValidationError, QuotaCoordinationError, QuotaExhaustedError } from "../../../../../../../src/orchestration/agent-runtime/llm/errors.js";
 import { createChatCompletionsAdapter } from "../../../../../../../src/orchestration/agent-runtime/llm/adapters/chat-completions/chat-completions.js";
-import { isProviderAttributedFailure, normalizeProviderAttemptFailure, ProviderAttemptFailure } from "../../../../../../../src/orchestration/agent-runtime/llm/stream/provider-failure.js";
+import { classifyProviderFailure, isProviderAttributedFailure, normalizeProviderAttemptFailure, ProviderAttemptFailure } from "../../../../../../../src/orchestration/agent-runtime/llm/stream/provider-failure.js";
 import { ApiError, fromStreamError } from "../../../../../../../src/orchestration/agent-runtime/llm/routing/runtime-errors.js";
 import { planRefusalSubstitution } from "../../../../../../../src/orchestration/agent-runtime/llm/history/content-substitution.js";
 import type { ConversationMessage } from "../../../../../../../src/infra/providers/llm/conversation/conversation-message.js";
@@ -246,7 +246,7 @@ describe("classifyOpenAIStreamError folds ChatGptAdapterApiError into the stream
     if (!(classified instanceof LlmStreamError)) throw new TypeError("expected LlmStreamError");
     expect(classified.kind).toBe("rate_limit");
     expect(classified.message).toContain("frame failure");
-    expect(classified.retryDelayMs).toBe(4200);
+    expect(classifyProviderFailure(classified)).toMatchObject({ _tag: "RateLimitFailure", retryAfterMs: 4200 });
     expect(classified.cause).toBe(thrown);
   });
 
@@ -307,7 +307,7 @@ test.each([
   { name: "the message when it states a time", message: "Rate limit reached. Please try again in 7s.", expected: 7_000 },
 ])("an HTTP 429 rate_limit_exceeded waits for $name", ({ message, expected }) => {
   const classified = classify(new OpenAI.RateLimitError(429, { message, code: "rate_limit_exceeded" }, message, new Headers({ "retry-after": "42" })));
-  expect(classified).toMatchObject({ kind: "rate_limit", retryDelayMs: expected });
+  expect(classifyProviderFailure(classified)).toMatchObject({ _tag: "RateLimitFailure", retryAfterMs: expected });
 });
 
 describe("chat-completions error classification", () => {

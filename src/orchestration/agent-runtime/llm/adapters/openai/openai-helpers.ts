@@ -17,7 +17,7 @@ import { clampReasoningEffort, openAIReasoningEffort, type ReasoningEffortTier, 
 import { applyOpenAIResponsesOptions, openAIReasoningSummary, openAIRequestServiceTier } from "./openai-options.js";
 import { clampOpenAIPromptCacheKey } from "./openai-prompt-cache.js";
 import { cacheWriteTokens } from "./openai-usage-normalization.js";
-import { getRetryAfterMs, isTransientNetworkError, normalizeProviderAttemptFailure } from "../../stream/provider-failure.js";
+import { isTransientNetworkError, normalizeProviderAttemptFailure } from "../../stream/provider-failure.js";
 import type { ProviderStreamEvent, StreamOptions, ToolChoice } from "../../types.js";
 import type { ConversationMessage } from "../../../../../infra/providers/llm/conversation/conversation-message.js";
 
@@ -76,10 +76,10 @@ const REQUEST_VALIDATION_CODES: ReadonlySet<string> = new Set(["invalid_prompt",
 const POLICY_REFUSAL_CODES: ReadonlySet<string> = new Set(["cyber_policy", "bio_policy", "misalignment_policy_violation"]);
 
 /** Classify a Responses failure frame. `error` is the frame's error payload, or the SDK `APIError` that a
- *  streamed error frame became: its `type` stands in for a missing `code`, its response headers supply the
- *  retry delay, and it stays the `cause` of the classified error. */
+ *  streamed error frame became: its `type` stands in for a missing `code`, and it stays the `cause` of the
+ *  classified error, where the shared classification reads its response headers. */
 export function classifyResponseFailed(
-  error: { code?: string | null; type?: string | null; message?: string | null; headers?: Headers } | undefined,
+  error: { code?: string | null; type?: string | null; message?: string | null } | undefined,
   incompleteReason: string | undefined,
   quotaObservation?: QuotaExhaustedError["quotaObservation"],
 ): Error {
@@ -109,7 +109,7 @@ export function classifyResponseFailed(
   }
 
   if (code === "rate_limit_exceeded") {
-    return new LlmStreamError(message, "rate_limit", getRetryAfterMs(error) ?? parseRetryAfterMs(message), { cause });
+    return new LlmStreamError(message, "rate_limit", parseRetryAfterMs(message), { cause });
   }
   // A spent quota, a plan that does not include the model, or a hit usage
   // ceiling cannot clear within any retry window: only billing or a plan change
@@ -419,7 +419,7 @@ export function classifyOpenAIStreamError(err: unknown, quotaObservation?: Quota
       throw new ProviderRequestValidationError("OpenAI", err.message, { cause: err });
     }
     if (err.status === 429 && code === "rate_limit_exceeded") {
-      throw new LlmStreamError(err.message, "rate_limit", parseRetryAfterMs(err.message) ?? getRetryAfterMs(err), { cause: err });
+      throw new LlmStreamError(err.message, "rate_limit", parseRetryAfterMs(err.message), { cause: err });
     }
     if (err.status === 429 && code !== undefined && QUOTA_CODES.has(code)) {
       throw new QuotaExhaustedError(err.message, { cause: err, quotaObservation });

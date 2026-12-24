@@ -17,10 +17,10 @@ import { ThinkingStallError } from "./thinking-stall.js";
 const failureFields = {
   message: Schema.String,
   status: Schema.optionalKey(Schema.Number),
-  /** Provider-supplied backoff hint (retry-after / retry-after-ms headers, or a
-   *  pre-classified LlmStreamError.retryDelayMs). Present only when the
-   *  provider genuinely said how long to wait; the in-place retry of this
-   *  request waits that long. */
+  /** Provider-supplied backoff hint (a pre-classified LlmStreamError.retryDelayMs,
+   *  else the retry-after-ms / retry-after headers of the wire error). Present
+   *  only when the provider genuinely said how long to wait; the in-place retry
+   *  of this request waits that long. */
   retryAfterMs: Schema.optionalKey(Schema.Number),
   cause: Schema.optionalKey(Schema.Unknown),
 };
@@ -271,6 +271,11 @@ export function isTransientNetworkError(error: unknown): boolean {
  *  states a spent window's reset as a longer wait reads such an answer as spent usage, not throttling. */
 export const RETRY_AFTER_MAX_MS = 60_000;
 
+/** `ms` when it is a time still to come, else undefined. */
+function usableWaitMs(ms: number | undefined): number | undefined {
+  return ms !== undefined && Number.isFinite(ms) && ms > 0 ? ms : undefined;
+}
+
 /** The provider's backoff hint, in milliseconds, from the `retry-after-ms` or `retry-after` response header of
  *  `error`, or undefined when it has no headers or no usable hint. */
 export function getRetryAfterMs(error: unknown): number | undefined {
@@ -278,22 +283,22 @@ export function getRetryAfterMs(error: unknown): number | undefined {
 
   // Anthropic and OpenAI/ChatGPT backend both emit `retry-after-ms` for millisecond-resolution
   // backoff hints. Prefer it over `retry-after` (which rounds to seconds).
-  const msValue = error.headers.get("retry-after-ms");
-  if (msValue) {
-    const ms = Number(msValue);
-    if (Number.isFinite(ms) && ms > 0) return ms;
-  }
+  const preciseMs = usableWaitMs(Number(error.headers.get("retry-after-ms")));
+  if (preciseMs !== undefined) return preciseMs;
 
   const value = error.headers.get("retry-after");
   if (!value) return undefined;
 
+  // Only a value that is not a number is a date: `Date.parse` reads "-2050" as the year 2050.
   const seconds = Number(value);
-  if (Number.isFinite(seconds) && seconds > 0) return seconds * 1_000;
+  return usableWaitMs(Number.isNaN(seconds) ? Date.parse(value) - Date.now() : seconds * 1_000);
+}
 
-  const dateMs = Date.parse(value);
-  if (!Number.isFinite(dateMs)) return undefined;
-  const delayMs = dateMs - Date.now();
-  return delayMs > 0 ? delayMs : undefined;
+/** The wait that the provider declared for a retryable failure: the delay that an adapter parsed from the
+ *  provider's text (`parsedMs`), else the response header of the wire error. */
+function declaredWait(wire: unknown, parsedMs?: number): { readonly retryAfterMs?: number } {
+  const retryAfterMs = usableWaitMs(parsedMs) ?? getRetryAfterMs(wire);
+  return retryAfterMs === undefined ? {} : { retryAfterMs };
 }
 
 function messageOf(error: unknown): string {
@@ -313,7 +318,7 @@ export function classifyProviderFailure(error: unknown): ProviderFailure {
     const base = {
       message: error.message,
       ...(status !== undefined ? { status } : {}),
-      ...(error.retryDelayMs !== undefined ? { retryAfterMs: error.retryDelayMs } : {}),
+      ...declaredWait(error.cause, error.retryDelayMs),
       cause: error,
     };
     switch (error.kind) {
@@ -386,12 +391,10 @@ export function classifyProviderFailure(error: unknown): ProviderFailure {
 
   const serviceCode = status === undefined ? providerServiceCode(error) : undefined;
   if (status === 429 || serviceCode === "rate_limit_exceeded") {
-    const retryAfterMs = getRetryAfterMs(error);
-    return new RateLimitFailure({ ...base, ...(retryAfterMs !== undefined ? { retryAfterMs } : {}) });
+    return new RateLimitFailure({ ...base, ...declaredWait(error) });
   }
   if (isOverloadedEnvelope(error) || serviceCode === "overloaded_error") {
-    const retryAfterMs = getRetryAfterMs(error);
-    return new OverloadedFailure({ ...base, ...(retryAfterMs !== undefined ? { retryAfterMs } : {}) });
+    return new OverloadedFailure({ ...base, ...declaredWait(error) });
   }
 
   const refusal = clientRestrictedRefusal(status, base.message, error);
@@ -408,12 +411,8 @@ export function classifyProviderFailure(error: unknown): ProviderFailure {
   // often arrive with no recognizable body, and an unclassified status-bearing
   // failure would land in UnknownProviderFailure, which the outage policy
   // treats as unattributable - wrong for a status the wire itself stated.
-  if (status !== undefined && status >= 500) {
-    return new TransientNetworkFailure(base);
-  }
-
-  if (isTransientNetworkError(error)) {
-    return new TransientNetworkFailure(base);
+  if ((status !== undefined && status >= 500) || isTransientNetworkError(error)) {
+    return new TransientNetworkFailure({ ...base, ...declaredWait(error) });
   }
 
   return new UnknownProviderFailure(base);

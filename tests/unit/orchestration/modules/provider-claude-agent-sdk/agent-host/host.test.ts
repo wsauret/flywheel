@@ -186,7 +186,7 @@ describe("the shared agent host", () => {
     ]);
     const [report, result] = refused("rate_limit", 429, GENERIC_USAGE_LIMIT_TEXT);
     emit(concurrentsRejected, report, { ...result, user_message_uuid: uuid });
-    expect(classifyAnthropicError(await dispatched)).toMatchObject({ kind: "rate_limit", retryDelayMs: 7000 });
+    expect(classifyProviderFailure(classifyAnthropicError(await dispatched))).toMatchObject({ _tag: "RateLimitFailure", retryAfterMs: 7000 });
     expect(quotaMarks).toEqual([]);
     expect(payloads("provider.claude_sdk.host.coordinator_demoted")).toEqual([]);
     expect(payloads("provider.claude_sdk.host.closed")).toEqual([]);

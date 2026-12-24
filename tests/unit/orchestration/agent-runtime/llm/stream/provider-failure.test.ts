@@ -1,4 +1,10 @@
-import { describe, expect, test } from "bun:test";
+import Anthropic from "@anthropic-ai/sdk";
+import { describe, expect, setSystemTime, test } from "bun:test";
+import OpenAI from "openai";
+import { providerModelInfo } from "../../../../../../src/infra/providers/llm/catalog/provider-model-info.js";
+import { classifyAnthropicError } from "../../../../../../src/orchestration/agent-runtime/llm/adapters/anthropic/anthropic-adapter-helpers.js";
+import { createChatCompletionsAdapter } from "../../../../../../src/orchestration/agent-runtime/llm/adapters/chat-completions/chat-completions.js";
+import { classifyOpenAIStreamError } from "../../../../../../src/orchestration/agent-runtime/llm/adapters/openai/openai-helpers.js";
 import { ContextLengthExceededError, LlmStreamError, ModelAccessRefusedError, OutputLengthExceededError, ProviderRequestValidationError, QuotaCoordinationError, QuotaExhaustedError, StreamIdleTimeoutError } from "../../../../../../src/orchestration/agent-runtime/llm/errors.js";
 import { ChatGptAdapterApiError } from "../../../../../../src/orchestration/agent-runtime/llm/chatgpt-adapter-error.js";
 import {
@@ -9,6 +15,7 @@ import {
   ProviderAuthenticationError,
   type ProviderFailure,
 } from "../../../../../../src/orchestration/agent-runtime/llm/stream/provider-failure.js";
+import { stableSystemPrompt } from "../../../../../../src/orchestration/agent-runtime/llm/system-prompt-tiers.js";
 import { ThinkingStallError } from "../../../../../../src/orchestration/agent-runtime/llm/stream/thinking-stall.js";
 import { DegenerateRepetitionError } from "../../../../../../src/orchestration/agent-runtime/llm/stream/reasoning-repetition.js";
 
@@ -110,6 +117,62 @@ describe("classifyProviderFailure classification table", () => {
     expect(retryAfterMs(statusError(429, { "retry-after-ms": "250", "retry-after": "3" }))).toBe(250);
     // Only a provider adapter that knows its service states a spent window as a long wait reads it as spent usage.
     expect(classifyProviderFailure(statusError(429, { "retry-after": "120" }))).toMatchObject({ _tag: "RateLimitFailure", retryAfterMs: 120_000 });
+  });
+
+  describe("a declared wait", () => {
+    const NOW = Date.parse("2026-01-01T00:00:00Z");
+    const inTwelveSeconds = new Date(NOW + 12_000).toUTCString();
+    const frozen = (read: () => void): void => {
+      setSystemTime(NOW);
+      try { read(); } finally { setSystemTime(); }
+    };
+    const kinds = [
+      { kind: "rate_limit", status: 429, tag: "RateLimitFailure" },
+      { kind: "overload", status: 529, tag: "OverloadedFailure" },
+      { kind: "transient", status: 503, tag: "TransientNetworkFailure" },
+    ] as const;
+
+    test.each(kinds)("delays a $tag, from the adapter's delay or else from the wire error's header", ({ kind, status, tag }) => {
+      frozen(() => {
+        for (const value of ["12", inTwelveSeconds]) {
+          const wire = statusError(status, { "retry-after": value });
+          expect(classifyProviderFailure(wire)).toMatchObject({ _tag: tag, retryAfterMs: 12_000 });
+          expect(classifyProviderFailure(new LlmStreamError("busy", kind, undefined, { cause: wire }))).toMatchObject({ _tag: tag, retryAfterMs: 12_000 });
+          expect(classifyProviderFailure(new LlmStreamError("busy", kind, 7_000, { cause: wire }))).toMatchObject({ _tag: tag, retryAfterMs: 7_000 });
+        }
+      });
+    });
+
+    // Bun's `Date.parse` reads "-2050" as the year 2050.
+    test.each(["-5", "-2050", "0", "NaN", "1e999", "soon", new Date(NOW - 12_000).toUTCString()])("that states no time to come counts as none (retry-after: %s)", (value) => {
+      frozen(() => { for (const { status } of kinds) expect(retryAfterMs(statusError(status, { "retry-after": value }))).toBeUndefined(); });
+    });
+
+    test.each([-1, Number.NaN, Number.POSITIVE_INFINITY])("that an adapter parsed as %p leaves the header to decide", (delay) => {
+      expect(retryAfterMs(new LlmStreamError("busy", "rate_limit", delay))).toBeUndefined();
+      expect(retryAfterMs(new LlmStreamError("busy", "rate_limit", delay, { cause: statusError(429, { "retry-after": "12" }) }))).toBe(12_000);
+    });
+
+    const answer = (status: number) => Response.json({ error: { message: "busy", type: "api_error" } }, { status, headers: { "retry-after": "12" } });
+    const wires = [
+      { wire: "Anthropic", fail: async (status: number) => {
+        const sdk = new Anthropic({ apiKey: "test-key", maxRetries: 0, fetch: async () => answer(status) });
+        await sdk.messages.create({ model: "m", max_tokens: 1, messages: [] }).catch((error: unknown) => { throw classifyAnthropicError(error); });
+      } },
+      { wire: "Responses", fail: async (status: number) => {
+        const sdk = new OpenAI({ apiKey: "test-key", maxRetries: 0, fetch: async () => answer(status) });
+        await sdk.responses.create({ model: "m", input: "hi" }).catch(classifyOpenAIStreamError);
+      } },
+      { wire: "Chat Completions", fail: async (status: number) => {
+        const sdk = new OpenAI({ apiKey: "test-key", maxRetries: 0, fetch: async () => answer(status) });
+        const client = await createChatCompletionsAdapter(sdk, "gpt-4o", providerModelInfo({ provider: "openai", id: "gpt-4o" }));
+        for await (const _event of client.streamWithTools({ messages: [{ kind: "user", content: "hi" }], tools: [], systemPrompt: stableSystemPrompt("system") })) { /* drain */ }
+      } },
+    ];
+    test.each(wires.flatMap((wire) => [429, 500, 503].map((status) => ({ ...wire, status }))))("reaches the retry from a $status on the $wire wire", async ({ fail, status }) => {
+      const thrown = await fail(status).then(() => undefined, (error: unknown) => error);
+      expect(normalizeProviderAttemptFailure(thrown).failure).toMatchObject({ status, retryAfterMs: 12_000 });
+    });
   });
 
   test("x-should-retry false below 500 is a terminal request defect", () => {
