@@ -1,0 +1,184 @@
+src/tui/shell/terminal/terminal-navigation.ts
+  h_4b47e9e4a8b456 1-78
+src/tui/hooks/create-tab-closer.ts
+  h_4b47e9e4a8b456 7-16,19-24,29,33-40,46,51,53-69,71,75-82,85-90,92,95-96,99-100,102,105
+src/tui/hooks/create-launch-state.ts
+  h_4b47e9e4a8b456 1,4,8,22-30,33,45,58-61,63-67,73,75-76,97,128,156-158,162-163,165-169,171-175,177-181,196-199,203-205,209-211,213-218,221
+  h_4b47e9e4a8b456 68-69,72,77-78,87,90-91,96,99,122,125-127,129,134,154-155,164,176,183-188,195,200,202,219-220,222-224,227
+src/tui/hooks/overlays/create-modals.tsx
+  h_4b47e9e4a8b456 95,102-103,127-130,133,138,151,414
+src/tui/components/modal-stack.ts
+  h_4b47e9e4a8b456 228-268
+src/tui/shell/shell-composer-core.ts
+  h_4b47e9e4a8b456 5,26,30-31,35
+src/tui/shell/terminal/terminal-projects.ts
+  h_4b47e9e4a8b456 1-235
+  h_4b47e9e4a8b456 236-257
+src/tui/shell/shell-composer.tsx
+  h_4b47e9e4a8b456 10,18,25-26,39-40,75,79,84-85,101-104,107,114,128-131,184-186
+src/tui/hooks/sessions/create-session-creator.ts
+  h_4b47e9e4a8b456 2,8-9,20-22,28-30,55,58-64,68,94-96,100-102,124
+src/tui/hooks/create-tabs.ts
+  h_4b47e9e4a8b456 2,7-8,12-14,18,23-25,29-30,32,36-37,45-47,54,61,65,77,97-98,102-107
+  h_4b47e9e4a8b456 108-118,131-139
+src/tui/hooks/state/shell-state.ts
+  h_4b47e9e4a8b456 60,198,387-388,403
+src/tui/components/modal/question-input.tsx
+  h_4b47e9e4a8b456 21-24,35-38
+src/tui/context/toast.tsx
+  h_4b47e9e4a8b456 70-85
+src/infra/update/distribution/launch-state.ts
+  h_4b47e9e4a8b456 7-8,21,69-71,73,84-85,87-98,102,105-124,126-127,133,147-148,167,170,172,174
+src/tui/shell/create-keyboard-handler.ts
+  h_4b47e9e4a8b456 8,41-52,56-64,70-71,73,77-78,84-88,102,109,122-125,128,134-136,139,141-142,163-164,170,179
+src/tui/hooks/composer/create-composer-border-layout.ts
+  h_4b47e9e4a8b456 20-23,84,102
+src/tui/shell/shell-places.ts
+  h_4b47e9e4a8b456 8,10,15,21-26,33,41-42,57,63-64,72,74,78,99-105
+src/tui/hooks/create-chat-submissions.ts
+  h_4b47e9e4a8b456 53-57
+src/tui/hooks/composer/use-composer-history-persistence.ts
+  h_4b47e9e4a8b456 2-3,10-11,22-29
+src/tui/components/modal/modal.tsx
+  h_4b47e9e4a8b456 3,75-77,93-99
+src/tui/hooks/foreground/terminal-places.ts
+  h_4b47e9e4a8b456 1-134
+  h_4b47e9e4a8b456 135-139
+src/tui/context/helper.tsx
+  h_4b47e9e4a8b456 12-13
+src/tui/shell/question-dock.tsx
+  h_4b47e9e4a8b456 112
+src/tui/hooks/foreground/session-activation.ts
+  h_4b47e9e4a8b456 5,10-13,86-87,93,96-97
+src/tui/terminal/exit.ts
+  h_4b47e9e4a8b456 3,50-52,54-57,83,89
+docs/architecture.md
+  h_4b47e9e4a8b456 170,363,536-549,559
+src/cli/account-service/runtime-attach.ts
+  h_4b47e9e4a8b456 76-77,186,188
+src/cli/account-service/runtime-launch.ts
+  h_4b47e9e4a8b456 9,11,54-57,60-76,80,86-125
+src/cli/account-service/terminal-handoff.ts
+  h_4b47e9e4a8b456 33-35,109-111,120
+src/cli/main.ts
+  h_4b47e9e4a8b456 206,215,219-221,224,262
+src/cli/remote-terminal.ts
+  h_4b47e9e4a8b456 77-80,82-90,92
+src/tui/components/error-boundary.tsx
+  h_4b47e9e4a8b456 20-22,48,57,71-72
+src/tui/hooks/foreground/create-terminal-presence.ts
+  h_4b47e9e4a8b456 2,49-56,59-60,62,82-83,129-131,136-139,141-145,147
+src/tui/shell/app.tsx
+  h_4b47e9e4a8b456 31,37-41,69-70,72,78,103,116,123,134,136,139
+src/tui/shell/shell-header.tsx
+  h_4b47e9e4a8b456 2,7,16-39,73-75
+src/tui/shell/shell-navigation.ts
+  h_4b47e9e4a8b456 3,14,30-33,47,128-130
+src/tui/shell/shell-overlays.ts
+  h_4b47e9e4a8b456 1,12,38-39,59-60,93-94,138-139
+src/tui/shell/terminal/project-shell.tsx
+  h_4b47e9e4a8b456 2,4,9,11-52,54-102,104-113,116,120,125-127,131-139,154,163-165,171,178,187,207-279,281-282,288,307,328-330
+src/tui/shell/terminal/terminal-attention.ts
+  h_4b47e9e4a8b456 1-43
+src/tui/shell/terminal/terminal-shell.tsx
+  h_4b47e9e4a8b456 1-163
+src/tui/terminal/terminal-reports.ts
+  h_4b47e9e4a8b456 1,5,7,56-66,71-72,75-76,79,92-93,98-108,110,115,118-119
+tests/helpers/real-process-fixture.ts
+  h_4b47e9e4a8b456 29-41
+tests/helpers/terminal-places.ts
+  h_4b47e9e4a8b456 1-34
+tests/integration/local/_replacement-harness.ts
+  h_4b47e9e4a8b456 26
+tests/integration/local/_terminal-projects.ts
+  h_4b47e9e4a8b456 1-218
+tests/integration/local/terminal-projects.test.ts
+  h_4b47e9e4a8b456 1-141
+tests/release/lib/boot-trace.ts
+  h_4b47e9e4a8b456 39
+tests/unit/cli/account-service/runtime-attach.test.ts
+  h_4b47e9e4a8b456 24,30-31
+tests/unit/cli/account-service/terminal-handoff.test.ts
+  h_4b47e9e4a8b456 31,52,56,64,73,87,105,107
+tests/unit/cli/startup/startup.test.ts
+  h_4b47e9e4a8b456 201,210
+tests/unit/infra/update/distribution/launch-state.test.ts
+  h_4b47e9e4a8b456 6,16-20,36-47,50-51,56,60,63,68,70-71,75,77-93,101,107,113,116,120
+tests/unit/scripts/lazy-tui-view-boundary.test.ts
+  h_4b47e9e4a8b456 27
+tests/unit/tui/chat-default-landing.test.ts
+  h_4b47e9e4a8b456 16,18,22,90-91,96-97,109,115-116
+tests/unit/tui/components/composer/prompt-area-draft.test.ts
+  h_4b47e9e4a8b456 13,18,304-306,309-311,314,317,319,321,362-363,366-368,371,375,377
+tests/unit/tui/components/modal-stack.test.ts
+  h_4b47e9e4a8b456 3,214-242
+tests/unit/tui/components/modal/help/modal-help-shortcuts.test.ts
+  h_4b47e9e4a8b456 20-21
+tests/unit/tui/components/modal/question-input.test.ts
+  h_4b47e9e4a8b456 5,9,16,23-34
+tests/unit/tui/context/toast-state.test.ts
+  h_4b47e9e4a8b456 2,44-58
+tests/unit/tui/hooks/_session-modal-fixtures.ts
+  h_4b47e9e4a8b456 15,54
+tests/unit/tui/hooks/composer/create-composer-border-layout.test.ts
+  h_4b47e9e4a8b456 12-13,64-65,95-96
+tests/unit/tui/hooks/create-launch-state.test.ts
+  h_4b47e9e4a8b456 1,5-6,11,13-18,21-23,27-36,43,45-52,56-57,65,80,88,102,105,107-114,118,125,146,148,152,164-165,169,174,176,184-186,191,193-204,212,220,223-265,354,365,373,398,402,406-409,411,413-414,419,422-431
+tests/unit/tui/hooks/create-tab-closer.test.ts
+  h_4b47e9e4a8b456 2,6-8,10,12,45-46,48,50-51,58-60,62-77,79-83,89-94,101-102,106,111,114,169,174,176,178,184,196,216-232
+tests/unit/tui/hooks/create-tabs.test.ts
+  h_4b47e9e4a8b456 1,14,40-42,44,52,58,61-62,65,123,143,146,184,191-192
+tests/unit/tui/hooks/foreground/background-foreground.test.ts
+  h_4b47e9e4a8b456 1
+tests/unit/tui/hooks/foreground/create-terminal-presence.test.ts
+  h_4b47e9e4a8b456 39,43-44,165,169-170,188-219
+tests/unit/tui/hooks/foreground/session-activation.test.ts
+  h_4b47e9e4a8b456 7-8,11,29-60,62-63,65,70,72-76,79-102,104-105,109-110,112,114-115,119,121,123-124,129,131,138,142-143,145
+tests/unit/tui/hooks/foreground/terminal-places.test.ts
+  h_4b47e9e4a8b456 1-83
+tests/unit/tui/hooks/overlays/create-modals-startup-consent.test.ts
+  h_4b47e9e4a8b456 15,120,125-126
+tests/unit/tui/hooks/sessions/create-session-creator.test.ts
+  h_4b47e9e4a8b456 2,8,10,21-22,32-33,38,46-48,51-52,58,71,124-133,256-262,264
+tests/unit/tui/hooks/state/cache-invalidation-admission.test.ts
+  h_4b47e9e4a8b456 9,59
+tests/unit/tui/hooks/state/shell-state-harness.ts
+  h_4b47e9e4a8b456 44,323
+tests/unit/tui/hooks/state/shell-state-load-failure-toast.test.ts
+  h_4b47e9e4a8b456 11,45,91,126
+tests/unit/tui/hooks/state/shell-state-memos.test.ts
+  h_4b47e9e4a8b456 14,98,157,290
+tests/unit/tui/hooks/state/shell-state-migrated-signals.test.ts
+  h_4b47e9e4a8b456 22,219
+tests/unit/tui/hooks/state/shell-state-reactivation-display.test.ts
+  h_4b47e9e4a8b456 16,73,120
+tests/unit/tui/modals/session-picker/session-modal-delete.test.ts
+  h_4b47e9e4a8b456 164-167,169-170,174,176
+tests/unit/tui/shell/app.test.ts
+  h_4b47e9e4a8b456 28-35
+tests/unit/tui/shell/keyboard-handler.test.ts
+  h_4b47e9e4a8b456 12-29,31,33-35,37-38,43-45,50-93,107,109,117-119,149,153,155,159,165,169,174,268-271
+tests/unit/tui/shell/shell-header.test.tsx
+  h_4b47e9e4a8b456 16,20-21,52,70,88-91
+tests/unit/tui/shell/terminal/terminal-projects.test.ts
+  h_4b47e9e4a8b456 1-209
+tests/unit/tui/shell/terminal/terminal-shell.test.tsx
+  h_4b47e9e4a8b456 1-238
+tests/unit/tui/terminal/exit.test.ts
+  h_4b47e9e4a8b456 35-50,67
+tests/unit/tui/terminal/terminal-reports.test.ts
+  h_4b47e9e4a8b456 5,15,81,90,94,96,179-194
+tests/unit/tui/tui-boundary.test.ts
+  h_4b47e9e4a8b456 16
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "a8dc15ed9fa34aac3f0da0081c639731550b6140",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
