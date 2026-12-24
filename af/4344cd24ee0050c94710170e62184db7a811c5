@@ -1,0 +1,20 @@
+docs/architecture-intent/directories.md
+  h_4b47e9e4a8b456 20
+docs/architecture-intent/protocol.md
+  h_4b47e9e4a8b456 35,99,339-343,395,397-399,403,412
+docs/architecture-intent/runtime.md
+  h_4b47e9e4a8b456 122,126-131
+docs/product-intent/interaction.md
+  h_4b47e9e4a8b456 211,289,397,727,747,815,839-847
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "af4344cd24ee0050c94710170e62184db7a811c5",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
