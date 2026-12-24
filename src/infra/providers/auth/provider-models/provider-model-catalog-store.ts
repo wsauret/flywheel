@@ -228,7 +228,7 @@ function decode(bytes: Buffer | undefined, limits: CatalogLimits): CatalogDocume
       if (!isObject(raw) || Object.keys(raw).some((key) => !["account", "lineage", "rows", "audit", "refusals"].includes(key)) || !boundedIdentity(raw.lineage) || !Array.isArray(raw.rows)) return undefined;
       const account = decodeAccount(raw.account);
       if (!account) return undefined;
-      const validated = validateCanonicalRows(raw.rows, limits);
+      const validated = validateCanonicalRows(raw.rows.map((row: unknown) => isObject(row) ? withoutInventedOutputLimit(row) : row), limits);
       if (validated.kind !== "valid" || (validated.rows.length === 0 && raw.audit === undefined && raw.refusals === undefined)) return undefined;
       const audit = raw.audit === undefined ? undefined : decodeAudit(raw.audit);
       if (raw.audit !== undefined && audit === undefined) return undefined;
@@ -237,7 +237,7 @@ function decode(bytes: Buffer | undefined, limits: CatalogLimits): CatalogDocume
       const identity = `${accessProviderAccountKey(account)}\0${raw.lineage}`;
       if (identities.has(identity)) return undefined;
       identities.add(identity);
-      accounts.push({ account, lineage: raw.lineage, rows: validated.rows.map(withoutInventedOutputLimit), ...(audit ? { audit } : {}), ...(refusals ? { refusals } : {}) });
+      accounts.push({ account, lineage: raw.lineage, rows: validated.rows, ...(audit ? { audit } : {}), ...(refusals ? { refusals } : {}) });
     }
     return { version: VERSION, accounts };
   } catch {
@@ -245,15 +245,17 @@ function decode(bytes: Buffer | undefined, limits: CatalogLimits): CatalogDocume
   }
 }
 
-/** The row without each output limit that no source states: an earlier build saved 4,096 there, and a request would send
- *  that number as its cap (ARCH-PROVIDERS-099). Compatibility: last written by v0.1.7. */
-function withoutInventedOutputLimit(row: CatalogCanonicalRow): CatalogCanonicalRow {
-  return { ...row, offerings: row.offerings.map((offering) => {
-    const info = offering.resolvedMetadata;
+/** The saved row without each output limit that no source states: an earlier build saved 4,096 there, and a request would
+ *  send that number as its cap (ARCH-PROVIDERS-099). Compatibility: last written by v0.1.7. */
+function withoutInventedOutputLimit(row: UnknownObject): UnknownObject {
+  if (!Array.isArray(row.offerings)) return row;
+  return { ...row, offerings: row.offerings.map((offering: unknown) => {
+    if (!isObject(offering) || !isObject(offering.resolvedMetadata)) return offering;
+    const { outputLimit: _invented, ...stated } = offering.resolvedMetadata;
     // Metadata without provider fields is a models.dev row, which states every field that it holds.
-    if (info?.providerFields === undefined || info.providerFields.includes("outputLimit") || info.catalogFields?.includes("outputLimit") === true) return offering;
-    const { outputLimit: _invented, ...stated } = info;
-    return { ...offering, resolvedMetadata: stated };
+    const sourced = stated.providerFields === undefined
+      || [stated.providerFields, stated.catalogFields].some((fields) => Array.isArray(fields) && fields.includes("outputLimit"));
+    return sourced ? offering : { ...offering, resolvedMetadata: stated };
   }) };
 }
 
