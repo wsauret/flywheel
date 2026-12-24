@@ -1,0 +1,20 @@
+docs/architecture-intent/runtime.md
+  h_4b47e9e4a8b456 53,124,144,146
+docs/architecture-intent/sessions.md
+  h_4b47e9e4a8b456 90-93
+docs/architecture-intent/workflows.md
+  h_4b47e9e4a8b456 95-98
+docs/product-intent/interaction.md
+  h_4b47e9e4a8b456 443-446,541-544
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "bf84d7eb592f01249d8885323921d84b781809e2",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
