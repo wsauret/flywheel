@@ -1,0 +1,30 @@
+docs/architecture.md
+  h_4b47e9e4a8b456 95
+src/infra/process/container/process-priority.ts
+  h_4b47e9e4a8b456 49
+src/infra/substrate/store/event-store-writer-lane.ts
+  h_4b47e9e4a8b456 249-261,266
+src/orchestration/agent-runtime/loop/nudges/cleanup-reminders.ts
+  h_4b47e9e4a8b456 14,45-46
+src/orchestration/modules/subagents/execution/control/child-session.ts
+  h_4b47e9e4a8b456 12-14,16-17
+tests/unit/infra/process/container/process-priority.test.ts
+  h_4b47e9e4a8b456 22,27-28
+tests/unit/infra/substrate/store/event-store-writer-lane-order.test.ts
+  h_4b47e9e4a8b456 53,64-67,71,91-102
+tests/unit/orchestration/agent-runtime/context/worktree-reminder.test.ts
+  h_4b47e9e4a8b456 16,50,64,68,79-81
+tests/unit/orchestration/modules/subagents/subagent-process-control.test.ts
+  h_4b47e9e4a8b456 471-497
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "508c50ad148a9eabe4eca30dfafc734fd1e823f8",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
