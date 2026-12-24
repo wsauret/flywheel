@@ -1,0 +1,28 @@
+docs/architecture-intent/context.md
+  h_4b47e9e4a8b456 104
+docs/architecture-intent/directories.md
+  h_4b47e9e4a8b456 20
+docs/architecture-intent/tools.md
+  h_4b47e9e4a8b456 299-306,327
+docs/architecture.md
+  h_4b47e9e4a8b456 309
+docs/product-intent/capabilities.md
+  h_4b47e9e4a8b456 11
+docs/product-intent/interaction.md
+  h_4b47e9e4a8b456 21-24,199,387-390
+docs/product-intent/model-access.md
+  h_4b47e9e4a8b456 231
+src/workflows/docs/keys.md
+  h_4b47e9e4a8b456 12
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "6537378834b600b72623f3b11168ea1e9e011ddc",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
