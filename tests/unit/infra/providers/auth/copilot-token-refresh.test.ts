@@ -57,7 +57,7 @@ describe("refreshGitHubCopilotToken", () => {
     );
 
     expect(error).toBeInstanceOf(CopilotTokenRefreshError);
-    if (!(error instanceof CopilotTokenRefreshError)) throw new Error("Expected CopilotTokenRefreshError");
+    if (!(error instanceof CopilotTokenRefreshError)) throw new TypeError("Expected CopilotTokenRefreshError");
     expect(error.reason).toEqual({ kind: "http", status: 401 });
     expect(error.message).not.toContain(secretBody);
     expect(error.message).not.toContain("gh-token");

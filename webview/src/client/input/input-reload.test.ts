@@ -35,7 +35,7 @@ test("semantic focus survives an involuntary blur and follows explicit focus cha
   // The page's HTMLElement is Field here, so the stand-in root is one; the
   // check carries that to the type.
   const root = new Root()
-  if (!(root instanceof HTMLElement)) throw new Error("the stand-in root is not the page's HTMLElement")
+  if (!(root instanceof HTMLElement)) throw new TypeError("the stand-in root is not the page's HTMLElement")
   const focus = createInputFocus(root, undefined)
   const enter = (field: Field) => {
     document.activeElement = field

@@ -2,7 +2,7 @@ import { Log } from "../../../../../infra/diagnostics/log.js";
 import type { PausedBy } from "../../../../../infra/substrate/events/output-blocks.js";
 import type { BackgroundKillSource } from "../../../../session/control/background-work/background-work-types.js";
 import { failureTerminal, type AgentRunTerminal } from "../../../../agent-runtime/types.js";
-import { interruptedTurnEnd, isVisibleTurnEnd, type TurnInterruption } from "../../../../session/conversation/turn-end-record.js";
+import { interruptedTurnEnd, isRuntimeInterruption, isVisibleTurnEnd, type TurnInterruption } from "../../../../session/conversation/turn-end-record.js";
 import type { SubagentInput } from "../dispatch/control-actions.js";
 
 const log = Log.create({ service: "subagent-run-end" });
@@ -47,12 +47,14 @@ type DecidedRunEnd = Exclude<RunEnd, { readonly kind: "open" } | { readonly kind
  *  `abort` is called synchronously in the same step as the decision, so the
  *  handoff tool, which checks its signal and captures in one step, either
  *  sees the abort and captures nothing or captures before any cut.
- *  `onShownPause` follows in that step for a pause that surfaces show
- *  (`interruptedBy`). */
+ *  `onInterrupt` precedes it in that step for an interrupt that the runtime
+ *  did not make, and `onShownPause` follows in that step for a pause that
+ *  surfaces show (`interruptedBy`). */
 export function createRunEnd(input: {
   readonly childSessionId: string;
   readonly childRunId: string;
   readonly abort: () => void;
+  readonly onInterrupt: () => void;
   readonly onShownPause: (by: PausedBy) => void;
 }) {
   let current: RunEnd = { kind: "open" };
@@ -91,6 +93,7 @@ export function createRunEnd(input: {
       return false;
     }
     accepted("paused", by);
+    if (!isRuntimeInterruption(by)) input.onInterrupt();
     input.abort();
     showPause();
     return true;

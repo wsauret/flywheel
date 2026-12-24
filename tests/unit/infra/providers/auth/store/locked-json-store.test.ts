@@ -32,7 +32,7 @@ function options(): LockedJsonStoreOptions<{ [key: string]: number }> {
       if (typeof value !== "object" || value === null || Array.isArray(value)) throw new Error("expected object");
       const decoded: { [key: string]: number } = {};
       for (const [key, entry] of Object.entries(value)) {
-        if (typeof entry !== "number") throw new Error("expected number");
+        if (typeof entry !== "number") throw new TypeError("expected number");
         decoded[key] = entry;
       }
       return decoded;

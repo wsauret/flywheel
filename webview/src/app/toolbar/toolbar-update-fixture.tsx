@@ -29,7 +29,7 @@ export function mountUpdates(script: FakeConnectionScript = {}) {
       publish(update: UpdateStatusView) { setState(previous => ({ ...previous, update })) },
       click(name: string) {
         const click = button(name)?.properties.onClick
-        if (typeof click !== "function") throw new Error(`Missing button: ${name}`)
+        if (typeof click !== "function") throw new TypeError(`Missing button: ${name}`)
         return click()
       },
     }

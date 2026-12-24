@@ -1,9 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test";
-import { asAsyncEventReadSurface, asAsyncEventWriter } from "../../../../src/infra/substrate/store/event-store-types";
+import { asAsyncEventReadSurface, asAsyncEventWriter, type AsyncEventWriter } from "../../../../src/infra/substrate/store/event-store-types";
 import type { ConversationMessage } from "../../../../src/infra/providers/llm/conversation/conversation-message.js";
 import { createConversationTreeWriterController, type ConversationTreeWriterController } from "../../../../src/orchestration/chat/tree-writer";
 import { ConversationTree } from "../../../../src/orchestration/session/conversation/tree/conversation-tree";
-import { turnEndOfEntry, type TurnEnd } from "../../../../src/orchestration/session/conversation/turn-end-record";
+import { turnEndOfEntry, type TurnEnd, type TurnInterruption } from "../../../../src/orchestration/session/conversation/turn-end-record";
 import {
   assistantToolUseMessage,
   attachingProcess,
@@ -62,11 +62,33 @@ async function runToolTurn(result: ConversationMessage): Promise<void> {
 }
 
 describe("the record of an interrupted turn", () => {
+  it.each<{ by: TurnInterruption; urgent: boolean }>([
+    { by: "person", urgent: true }, { by: "agent", urgent: true }, { by: "with-parent", urgent: true },
+    { by: "runtime", urgent: false }, { by: "exit", urgent: false }, { by: "close", urgent: false },
+  ])("saves the turn end of $by ahead of other sessions: $urgent", async ({ by, urgent }) => {
+    const store = asAsyncEventReadSurface(ctx.store);
+    const direct = asAsyncEventWriter(ctx.store);
+    const marks: boolean[] = [];
+    const recording: AsyncEventWriter = { ...direct, appendBatchGuarded: (events) => { marks.push(events.some((event) => event.urgent === true)); return direct.appendBatchGuarded(events); } };
+    const marked = createConversationTreeWriterController({ conversationId: ctx.conversationId, sessionId: ctx.sessionId, projectRoot: ctx.baseDir, store, projectionReader: store, writer: recording });
+    try {
+      await marked.commitUserTurn("fix the parser");
+      marked.beginTurn();
+      await marked.commitTurnEnd(by);
+      await marked.endTurn();
+      await marked.commitTurnEnd(by);
+      // The message, the record that waited for its turn to end, and the record of an idle conversation.
+      expect(marks).toEqual([false, urgent, urgent]);
+    } finally {
+      await marked.dispose();
+    }
+  });
+
   it("reports the user's tool cut live and on disk without carrying it into the resumed turn", async () => {
     await runToolTurn(interruptedResult("call-1"));
     const { content } = await writer.commitTurnEnd("person");
     await writer.flushSavePoint();
-    if (typeof content !== "string") throw new Error("expected a text turn-end record");
+    if (typeof content !== "string") throw new TypeError("expected a text turn-end record");
     expect(content).toContain("The user interrupted this turn");
     expect(content).toContain(CUT_CLAIM);
     expect(content).toBe(await landedRecord({ reason: "paused", pausedBy: "person" }));

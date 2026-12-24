@@ -1,7 +1,7 @@
 import { afterEach, expect, spyOn, test } from "bun:test"
 import { Database } from "bun:sqlite"
 import { Log } from "../../../../../src/infra/diagnostics/log.js"
-import { asAsyncEventReadSurface, asAsyncEventWriter } from "../../../../../src/infra/substrate/store/event-store-types.js"
+import { asAsyncEventReadSurface, asAsyncEventWriter, type AsyncEventWriter, type EventStoreAppend } from "../../../../../src/infra/substrate/store/event-store-types.js"
 import { resolveEventStoreDbFile } from "../../../../../src/infra/platform/files/paths.js"
 import { workflowRunOwner, workflowRunReader } from "../../../../../src/orchestration/module-contract/module-catalog.js"
 import { buildSubagentCompleted, buildSubagentPaused } from "../../../../../src/orchestration/modules/subagents/history/subagent-run-fact-writers.js"
@@ -30,6 +30,19 @@ function fixture() {
   const writer = asAsyncEventWriter(store)
   const manager = createSessionManager({ ...deps, writer })
   return { root, store, reader, writer, manager }
+}
+
+/** The project's writer, with every event of its single and guarded batch appends listed in `events`. */
+function recorded(writer: AsyncEventWriter) {
+  const events: EventStoreAppend[] = []
+  return {
+    events,
+    writer: {
+      ...writer,
+      append: (event) => { events.push(event); return writer.append(event) },
+      appendBatchGuarded: (batch) => { events.push(...batch); return writer.appendBatchGuarded(batch) },
+    } satisfies AsyncEventWriter,
+  }
 }
 
 type Project = ReturnType<typeof fixture>
@@ -167,10 +180,17 @@ test.each(["attempt", "whole run"] as const)("a workflow interrupt of %s settles
   await putHostedWorkflow(writer, workflowId)
   expect(await readOwedWork(reader, workflowId)).toEqual({ kind: "workflow", workflowId })
   await putCapacityWait(writer, { sessionId, continuesAt: 500 })
+  const saves = recorded(writer)
   expect(await interruptOwedWork({
-    reader, writer, manager, id: workflowId, by: "person",
+    reader, writer: saves.writer, manager, id: workflowId, by: "person",
     ...(scope === "attempt" ? { attemptIds: [member.membership.attemptId] } : {}),
   })).toBe(true)
+  // The run's hosted cell retires in the write that records the run cut.
+  expect(saves.events.map(({ type, urgent, inFlight }) => ({ type, urgent, retires: inFlight?.map((write) => "kind" in write ? write.kind : write.op) }))).toEqual([
+    { type: "chat.entries.appended", urgent: true, retires: ["session.capacity_wait"] },
+    ...(scope === "attempt" ? [] : [{ type: "workflow.run.cut.updated", urgent: true, retires: ["workflow.hosted"] }]),
+  ])
+  expect((await reader.readInFlight(workflowId, "workflow.hosted")).length).toBe(scope === "attempt" ? 1 : 0)
   expect((await readChatTurnEnd(reader, member.conversationId))?.end).toEqual({ reason: "paused", pausedBy: "person" })
   expect(await readCapacityWait(reader, sessionId)).toBeUndefined()
   expect((await manager.read(sessionId))?.lifecycleState).toBe("inactive")
@@ -180,7 +200,8 @@ test.each(["attempt", "whole run"] as const)("a workflow interrupt of %s settles
 
 test("an interrupt of a waiting agent pauses its commands and its waiting subagents with it, at every depth, and a chat's touches neither", async () => {
   const project = fixture()
-  const { root, manager, reader, writer } = project
+  const { root, manager, reader } = project
+  const { writer, events } = recorded(project.writer)
   await manager.createChat({ id: "chat", conversationId: "chat-conversation", name: "Chat", initialState: "active" })
   for (const [id, parent] of [["agent", "chat"], ["child", "agent"], ["grandchild", "child"], ["held-child", "agent"]] as const) await publishTestSubagent(manager, root, id, parent)
   for (const id of ["chat", "agent", "child", "grandchild", "held-child"]) {
@@ -204,6 +225,8 @@ test("an interrupt of a waiting agent pauses its commands and its waiting subage
     expect(await awaitsContinuation(reader, id)).toBe(false)
   }
   expect(await end("held-child")).toEqual({ reason: "paused", pausedBy: "person" })
+  const pauses = events.filter(({ type }) => type === "subagent.paused")
+  expect(pauses.map(({ sessionId, urgent }) => [sessionId, urgent]).toSorted()).toEqual([["agent", true], ["child", true], ["grandchild", true], ["held-child", true]])
 })
 
 test("a failed capacity wait retirement does not commit the person's interrupt", async () => {

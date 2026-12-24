@@ -28,7 +28,7 @@ describe("Persistent request assembly", () => {
     const history: ConversationMessage[] = [{ kind: "user", content: "start", origin: "human" }]
     const request = async (run: AgentLoopOptions, messages = history, afterPrompt?: () => ReturnType<typeof choose>) => {
       const runtime = providerRuntime(await run.tools.resolve())
-      if (typeof run.systemPrompt !== "function") throw new Error("expected assembled prompt")
+      if (typeof run.systemPrompt !== "function") throw new TypeError("expected assembled prompt")
       const tiers = await run.systemPrompt(runtime.plannedAttempt, runtime.interactionProfile, messages)
       const prompt = renderSystemPrompt(tiers)
       await afterPrompt?.()

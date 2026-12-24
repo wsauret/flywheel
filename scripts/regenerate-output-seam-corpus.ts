@@ -121,7 +121,7 @@ function convertedCorpusFacts(corpusCase: CorpusCase, root: string): EventStoreA
 function sortedKeys(value: unknown): SanitizableValue {
   if (value === null || value === undefined || typeof value === "string" || typeof value === "number" || typeof value === "boolean") return value
   if (Array.isArray(value)) return value.map(sortedKeys)
-  if (typeof value !== "object") throw new Error(`Stored fact holds a ${typeof value}, which JSON cannot hold`)
+  if (typeof value !== "object") throw new TypeError(`Stored fact holds a ${typeof value}, which JSON cannot hold`)
   // Keys are unique, so the comparison never meets two equal keys.
   return Object.fromEntries(Object.entries(value).toSorted(([left], [right]) => left < right ? -1 : 1).map(([key, child]) => [key, sortedKeys(child)]))
 }
@@ -136,10 +136,10 @@ function corpusRequests(id: string): CorpusCase["requests"] {
 
 export function parseOutputSeamManifest(value: SanitizableValue): CorpusManifest {
   const record = object(value)
-  if (typeof record.version !== "number" || typeof record.source !== "string" || !Array.isArray(record.cases)) throw new Error("Invalid output-seam manifest")
+  if (typeof record.version !== "number" || typeof record.source !== "string" || !Array.isArray(record.cases)) throw new TypeError("Invalid output-seam manifest")
   return { version: record.version, source: record.source, cases: record.cases.map((raw): CorpusManifestCase => {
     const item = object(raw)
-    if (typeof item.id !== "string" || !Array.isArray(item.artifacts)) throw new Error("Invalid output-seam case")
+    if (typeof item.id !== "string" || !Array.isArray(item.artifacts)) throw new TypeError("Invalid output-seam case")
     return { id: item.id, source: parseSource(item.source), coverage: Object.fromEntries(Object.entries(object(item.coverage)).map(([key, artifacts]) => [key, strings(artifacts)])), artifacts: strings(item.artifacts) }
   }) }
 }
@@ -489,10 +489,10 @@ function object(value: SanitizableValue): SanitizableDictionary {
   return value
 }
 function strings(value: SanitizableValue): string[] {
-  if (!Array.isArray(value)) throw new Error("Expected strings")
+  if (!Array.isArray(value)) throw new TypeError("Expected strings")
   const result: string[] = []
   for (const item of value) {
-    if (typeof item !== "string") throw new Error("Expected strings")
+    if (typeof item !== "string") throw new TypeError("Expected strings")
     result.push(item)
   }
   return result

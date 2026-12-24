@@ -26,7 +26,7 @@ import {
   type ManagedContainer,
   type TerminationCause,
 } from "../../process/container/process-container.js"
-import { establishProcessPriority } from "../../process/container/process-priority.js"
+import { establishProcessPriority, lowerSessionPriority } from "../../process/container/process-priority.js"
 import { Log } from "../../diagnostics/log.js"
 import { LAUNCH_FAILED_EXIT_CODE } from "./owned-subprocess.js"
 import { windowsContainerName, windowsControlChannelName } from "../../process/container/windows-launch-names.js"
@@ -617,7 +617,13 @@ async function processSupervisorPlatform(parsed: CommandSupervisorArgv): Promise
       Log.suppress()
     },
     containerIdentity: channel.containerIdentity,
-    establishPriority: () => establishProcessPriority(parsed.priority),
+    establishPriority() {
+      if (parsed.priority !== undefined) {
+        // Every launch detaches its supervisor, which so leads this session.
+        void lowerSessionPriority().catch((error: unknown) => { log.debug("this command's session keeps its normal weight", { error: errorMessage(error) }) })
+      }
+      return establishProcessPriority(parsed.priority)
+    },
     start(stdin) {
       // The payload is this process's ordinary child, so it starts in this
       // process's container, and in the job this process's runtime keeps for

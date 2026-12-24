@@ -46,7 +46,7 @@ export function lockedPackageIn(lockText: string, name: string): LockedPackage {
   const lock: unknown = Bun.JSONC.parse(lockText);
   const packages = isRecord(lock) ? lock["packages"] : undefined;
   const entry: unknown = isRecord(packages) ? packages[name] : undefined;
-  if (!Array.isArray(entry)) throw new Error(`bun.lock has no entry for ${name}`);
+  if (!Array.isArray(entry)) throw new TypeError(`bun.lock has no entry for ${name}`);
   const spec: unknown = entry[0];
   const integrity: unknown = entry[3];
   const version = typeof spec === "string" && spec.startsWith(`${name}@`) ? spec.slice(name.length + 1) : undefined;

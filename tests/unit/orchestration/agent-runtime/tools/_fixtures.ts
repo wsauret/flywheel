@@ -107,7 +107,7 @@ export const experimentInterruptionMessage = await findExperimentInterruption(as
 
 /** The path lines of a list result, without its notes. */
 export function pathLines(content: ToolResult["content"]): string[] {
-  if (typeof content !== "string") throw new Error("list answers with text");
+  if (typeof content !== "string") throw new TypeError("list answers with text");
   return content.split("\n").filter((line) => line && !line.startsWith("[") && line !== "No paths found.");
 }
 

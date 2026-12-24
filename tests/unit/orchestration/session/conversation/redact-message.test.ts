@@ -59,7 +59,7 @@ describe("redactMessage", () => {
     const [toolUse] = out.content
     if (toolUse?.type !== "tool_use") throw new Error("expected tool_use block")
     const command = toolUse.input.command
-    if (typeof command !== "string") throw new Error("expected command string")
+    if (typeof command !== "string") throw new TypeError("expected command string")
     expect(command).not.toContain(recognizedSecret)
     expect(command).toContain("[redacted secret]")
     // Non-secret structure and scalars are preserved.
@@ -67,7 +67,7 @@ describe("redactMessage", () => {
     expect(toolUse.id).toBe("u1")
     expect(toolUse.name).toBe("bash")
     const flags = toolUse.input.flags
-    if (!Array.isArray(flags)) throw new Error("expected flags array")
+    if (!Array.isArray(flags)) throw new TypeError("expected flags array")
     expect(flags[0]).toBe("--silent")
     expect(flags[1]).toBe("API_KEY=[redacted secret]")
   })

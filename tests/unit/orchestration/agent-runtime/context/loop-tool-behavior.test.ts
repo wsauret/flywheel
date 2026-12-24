@@ -5,6 +5,8 @@ import { runAgentLoop } from "../../../../../src/orchestration/agent-runtime/loo
 import type { RuntimeTool } from "../../../../../src/orchestration/agent-runtime/tools/types.js";
 import type { StreamEvent } from "../../../../../src/orchestration/agent-runtime/llm/types.js";
 import { RequestToolMap, testBaseTools } from "../../../../helpers/request-tool-surface.js";
+import { refusingLauncher } from "../../../../helpers/launcher-fake.js";
+import { ownedSpawnProbe } from "../tools/bash/_bash-fixtures.js";
 import { makeCaptureClient, withSessionNotes } from "./_loop-fixtures.js";
 import { stableSystemPrompt } from "../../../../../src/orchestration/agent-runtime/llm/system-prompt-tiers.js";
 import { PromptPrefixHold } from "../../../../../src/orchestration/agent-runtime/loop/turn/prompt-prefix-hold.js";
@@ -136,6 +138,47 @@ describe("stream publication", () => {
     expect(attemptFrame).toBeGreaterThan(0);
     expect(handlerFiles).toEqual([]);
   });
+});
+
+test("a tool starts its processes at background priority, while the loop's own launcher keeps the normal one", async () => {
+  const { client } = makeCaptureClient([
+    { events: [
+      { kind: "tool_use", toolCall: { id: "tc_1", name: "build", input: {} } },
+      { kind: "done", stopReason: "tool_use" },
+    ] },
+    { events: [
+      { kind: "text_delta", text: "Done.", blockKey: "text" },
+      { kind: "done", stopReason: "end_turn" },
+    ] },
+  ]);
+  const probe = ownedSpawnProbe();
+  const build: RuntimeTool = {
+    name: "build",
+    action: "ui_meta",
+    isConcurrencySafe: false,
+    description: "build tool",
+    inputSchema: { type: "object", properties: {} },
+    execute: async (_input, context) => {
+      await context.spawnOwned?.(["make"], { cwd: "/scratch" });
+      return { content: "built", outcome: "ok" };
+    },
+  };
+
+  await runAgentLoop({
+    client,
+    systemPrompt: stableSystemPrompt("test"),
+    instruction: "build",
+    executionCwd: "/scratch",
+    userDataRoot: "/scratch/.test-account", projectRoot: "/scratch",
+    providerSessionKey: "tool-priority", promptCacheKey: "tool-priority", artifactScopeId: "tool-priority", retrievalSessionId: "tool-priority",
+    persistence: { history: { append: () => {} } },
+    seed: { kind: "fresh" },
+    onEvent: () => {},
+    tools: new RequestToolMap([["build", build]]),
+    launcher: { ...refusingLauncher, spawnOwned: probe.spawnOwned },
+  });
+
+  expect(probe.launches).toEqual([{ cmd: ["make"], cwd: "/scratch", env: undefined, priority: "background" }]);
 });
 
 describe("terminate flag on tool result", () => {

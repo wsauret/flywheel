@@ -314,7 +314,7 @@ function parseEnvironment(value: unknown): ParsedEnvironment | undefined {
 }
 
 function parseProcessRecords(value: unknown): readonly PersistentProcessRecord[] {
-  if (!Array.isArray(value)) throw new Error("invalid persistent process list reply")
+  if (!Array.isArray(value)) throw new TypeError("invalid persistent process list reply")
   return value.map(parseProcessRecord)
 }
 
@@ -335,7 +335,7 @@ function parseProcessRecord(value: unknown): PersistentProcessRecord {
     if (Object.hasOwn(value, "exitCode")) throw new Error("invalid persistent process record reply")
     return { ...base, status: "running" }
   }
-  if (typeof value.exitCode !== "number") throw new Error("invalid persistent process record reply")
+  if (typeof value.exitCode !== "number") throw new TypeError("invalid persistent process record reply")
   return { ...base, status: "exited", exitCode: value.exitCode }
 }
 

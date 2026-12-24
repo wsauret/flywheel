@@ -51,7 +51,7 @@ export function itemList(items: string, contracts: JoinContracts): ItemList | st
  *  is a broken invariant. */
 export function requireItemList(items: string, contracts: JoinContracts): ItemList {
   const list = itemList(items, contracts);
-  if (typeof list === "string") throw new Error(`Workflow invariant rejected a selecting join: ${list}`);
+  if (typeof list === "string") throw new TypeError(`Workflow invariant rejected a selecting join: ${list}`);
   return list;
 }
 

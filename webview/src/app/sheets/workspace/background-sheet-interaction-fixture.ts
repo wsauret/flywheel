@@ -100,7 +100,7 @@ export async function mountBackgroundSheet(rows: readonly BackgroundWorkRow[], s
     }
     const handler = (node: ReturnType<typeof rowOf>, name: string) => {
       const run = node.properties[name]
-      if (typeof run !== "function") throw new Error(`Node has no ${name} handler`)
+      if (typeof run !== "function") throw new TypeError(`Node has no ${name} handler`)
       return run
     }
     return {

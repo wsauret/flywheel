@@ -140,7 +140,8 @@ describe("persistent process manager", () => {
     const started = await client.launch(["server"], { cwd: "/work", env: { MODE: "test" } })
 
     expect(started).toMatchObject({ pid: 103, status: "running" })
-    expect(launchOptions).toEqual({ cwd: "/work", env: { MODE: "test" } })
+    // Every managed persistent process is a tool command.
+    expect(launchOptions).toEqual({ cwd: "/work", env: { MODE: "test" }, priority: "background" })
     process.finish()
     await process.exited
     expect(await client.stop(started.id)).toBe("already_exited")

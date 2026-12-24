@@ -142,7 +142,7 @@ function parseBudget(metric: string, budget: unknown, inheritedCeiling?: number)
   const ceiling = fields.ceiling ?? inheritedCeiling
   const tolerancePct = fields.tolerancePct
   const toleranceFloor = fields.toleranceFloor
-  if (typeof ceiling !== "number") throw new Error(`budget for ${metric} needs a numeric ceiling`)
+  if (typeof ceiling !== "number") throw new TypeError(`budget for ${metric} needs a numeric ceiling`)
   if (tolerancePct !== undefined && typeof tolerancePct !== "number") throw new Error(`tolerancePct for ${metric} must be a number`)
   if (toleranceFloor !== undefined && typeof toleranceFloor !== "number") throw new Error(`toleranceFloor for ${metric} must be a number`)
   return {

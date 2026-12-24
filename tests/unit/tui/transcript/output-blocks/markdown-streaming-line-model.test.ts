@@ -138,6 +138,17 @@ describe("renderToLineModel segmentation", () => {
     expect(model.map((s) => s.kind)).toEqual(["code"])
     expect(model[0]?.kind === "code" ? model[0].text : null).toBe("a\n\n")
   })
+
+  it("shows the blank last lines of a closed fence once each", () => {
+    expect(renderToLineModel("```\na\n\n\n```", styles)).toEqual([{ kind: "code", lang: "", text: "a\n\n" }])
+  })
+
+  it.each([
+    ["paragraph", "Changed files:\n  src/a.ts\n    src/b.ts", ["Changed files:", "  src/a.ts", "    src/b.ts"]],
+    ["underlined heading", "output:\n  summary: x\n---", ["output:", "  summary: x"]],
+  ])("keeps the indentation of the lines of a %s", (_name, source, lines) => {
+    expect(modelToPlainLines(renderToLineModel(source, styles))).toEqual(lines)
+  })
 })
 
 /** Renders an assistant text block followed by a marker block, and answers

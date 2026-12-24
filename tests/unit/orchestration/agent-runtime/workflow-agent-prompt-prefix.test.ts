@@ -73,7 +73,7 @@ async function siblingRequest(sessionDir: string, attemptId: string, conversatio
   if (!("resolve" in assembled.tools)) throw new Error("expected request tool surface owner")
   const surface = await assembled.tools.resolve()
   const build = assembled.systemPrompt
-  if (typeof build !== "function") throw new Error("expected a per-attempt system prompt")
+  if (typeof build !== "function") throw new TypeError("expected a per-attempt system prompt")
   await surface.prepareStablePrompt(() => build(servingAttempt, DEFAULT_MODEL_INTERACTION_PROFILE, []), DEFAULT_MODEL_INTERACTION_PROFILE)
   const prepared = surface.prepareAttempt(servingAttempt)
   return prepareAnthropicRequest({
@@ -87,7 +87,7 @@ async function siblingRequest(sessionDir: string, attemptId: string, conversatio
  *  or up to the one before it with `beforeLast`. */
 function sharedPrefix(request: Awaited<ReturnType<typeof siblingRequest>>, beforeLast = false): string {
   const system = request.system
-  if (!Array.isArray(system)) throw new Error("expected system blocks")
+  if (!Array.isArray(system)) throw new TypeError("expected system blocks")
   const marked = system.flatMap((block, index) => block.cache_control === undefined ? [] : [index])
   const end = marked.at(beforeLast ? -2 : -1)
   if (end === undefined) throw new Error("missing shared system cache breakpoint")

@@ -351,7 +351,7 @@ describe("bash tool: background launch reply", () => {
   it("states that the launch keeps the session working and ends with the runtime, names its stop handle, and names persistence only where the agent can use it", async () => {
     const reply = async (persistentProcesses: boolean): Promise<string> => {
       const result = await createBashDefinition({ ...bashExecution(), operations: makeMockOps(), persistentProcesses }).execute({ command: "bun server.ts", background: true }, backgroundContext({ executionCwd: "/mock", spawnOwned: ownedSpawnProbe().spawnOwned }));
-      if (typeof result.content !== "string") throw new Error("bash answers with text");
+      if (typeof result.content !== "string") throw new TypeError("bash answers with text");
       return result.content;
     };
     const stop = /It keeps this session working until it ends or you stop it, and it ends when the runtime exits\. Stop it with process action stop and process_id (bash-bg-\w+) \(PID \d+\), not with a pattern kill\./;

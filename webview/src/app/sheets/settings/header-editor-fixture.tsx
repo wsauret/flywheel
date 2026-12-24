@@ -41,7 +41,7 @@ export function mountHeaderEditor(header: readonly string[] = DEFAULT_HEADER, op
     const labelled = (label: string) => nodes(root).find((node) => String(node.properties["aria-label"]).startsWith(label))
     const fire = (node: FixtureNode | undefined, handler: string, event: FixtureEvent = {}) => {
       const listener = node?.properties[handler]
-      if (typeof listener !== "function") throw new Error(`No ${handler} on the control`)
+      if (typeof listener !== "function") throw new TypeError(`No ${handler} on the control`)
       listener({ currentTarget: node, target: node, preventDefault() {}, stopPropagation() {}, ...event })
     }
     return {

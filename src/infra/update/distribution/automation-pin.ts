@@ -26,7 +26,7 @@ interface AutomationGroup {
 
 function digest(value: unknown, path: string): Digest {
   const { size, sha256 } = asRecord(value) ?? {};
-  if (typeof size !== "number" || typeof sha256 !== "string") throw new Error(`Missing automation pin for ${path}`);
+  if (typeof size !== "number" || typeof sha256 !== "string") throw new TypeError(`Missing automation pin for ${path}`);
   return { size, sha256 };
 }
 
@@ -61,7 +61,7 @@ export async function automationPin(root: string, platformArch: string): Promise
     origin = { kind: "local", directory: join(directory, platform) };
   } else {
     const entry = asRecord(asRecord(desktop.targets)?.[platformArch]);
-    if (typeof entry?.name !== "string") throw new Error(`Missing agent-desktop archive for ${platformArch}`);
+    if (typeof entry?.name !== "string") throw new TypeError(`Missing agent-desktop archive for ${platformArch}`);
     files = asRecord(entry.files);
     origin = { kind: "desktop", url: `${github}/agent-desktop/releases/download/v${desktop.version}/${entry.name}`, archive: digest(entry, entry.name) };
   }

@@ -151,6 +151,8 @@ export function createChildExecution(options: {
   };
   const runEnd = createRunEnd({
     childSessionId, childRunId, abort: abortRun,
+    // The run settles after its pause is saved, or its save fails.
+    onInterrupt: () => { published.eventWriter.openInterruptWindow(settled.promise); },
     // The pause shows at the cut, on the parent's card and in the child's own
     // session. Its save can wait behind a busy store.
     onShownPause: (by) => {

@@ -135,7 +135,7 @@ export function parseJudgeAnswers(json: unknown, rules: ReadonlyArray<DiffRule>,
     const entry = byId.get(rule.id);
     if (entry === undefined) throw new Error(`judge reply has no answer for "${rule.id}"`);
     const { violation, confidence, evidence, files } = entry;
-    if (typeof violation !== "boolean") throw new Error(`judge answer for "${rule.id}" has no boolean violation`);
+    if (typeof violation !== "boolean") throw new TypeError(`judge answer for "${rule.id}" has no boolean violation`);
     if (typeof confidence !== "number" || !(confidence >= 0 && confidence <= 1)) {
       throw new Error(`judge answer for "${rule.id}" has no confidence in [0, 1]`);
     }

@@ -44,6 +44,13 @@ export interface EventStoreAppend {
    *  what was held in case it did not. A request attribute, never stored:
    *  StoredFact omits it. */
   inFlight?: readonly InFlightWrite[]
+  /** The append records an interrupt, so a writer lane commits its item ahead
+   *  of the queued items of other sessions. It changes no order within a
+   *  session or an aggregate. It covers an interrupt of work at rest; one that
+   *  cuts live work also opens a window for the saves that its record waits
+   *  for (`AsyncEventWriter.openInterruptWindow`). A request attribute, never
+   *  stored: StoredFact omits it. */
+  urgent?: boolean
 }
 
 /** Append shape for a compare-and-swap commit. At least one event in a guarded
@@ -198,7 +205,7 @@ export function isSessionHistoryFailure(error: unknown): boolean {
   return !(error instanceof StateRequestNotServedError) && !isAbortError(error)
 }
 
-export interface StoredFact extends Omit<EventStoreAppend, "payloadJson" | "contentRows" | "sessionContentNodes"> {
+export interface StoredFact extends Omit<EventStoreAppend, "payloadJson" | "contentRows" | "sessionContentNodes" | "urgent"> {
   position: number
   id: EventId
   seq: number
@@ -211,7 +218,7 @@ export type StoreAssignment = Pick<StoredFact, "id" | "position" | "seq">
 /** The fact the store holds for one append: the append without its request
  *  attributes, plus what the store assigned. */
 export function storedFact(event: GuardedEventStoreAppend, assigned: StoreAssignment): StoredFact {
-  const { expectedSeq: _guard, aggregateGuards: _readGuards, payloadJson: _serialized, contentRows: _content, sessionContentNodes: _nodes, inFlight: _inFlight, ...fields } = event
+  const { expectedSeq: _guard, aggregateGuards: _readGuards, payloadJson: _serialized, contentRows: _content, sessionContentNodes: _nodes, inFlight: _inFlight, urgent: _urgent, ...fields } = event
   return { ...fields, ...assigned }
 }
 
@@ -606,6 +613,13 @@ export interface AsyncEventWriter extends AsyncEventAppender {
   swapInFlight(sessionId: string, kind: string, key: string, expectedRaw: string | null, payload: InFlightPayload | null): Promise<boolean>
   /** Atomically applies an exact-raw guarded cell set through the writer lane. */
   swapInFlightBatch(sessionId: string, swaps: readonly InFlightSwap[]): Promise<boolean>
+  /** An interrupt cut the session's live work: until `saved` settles, every
+   *  write of the session, queued or new, passes the queued writes of other
+   *  sessions (ARCH-SESSIONS-055). `saved` settles when the interrupt is
+   *  stored or its save fails. The order within a session and an aggregate
+   *  does not change, and overlapping interrupts of one session keep it first
+   *  until the last one settles. A writer with no queue has nothing to do. */
+  openInterruptWindow(sessionId: string, saved: Promise<unknown>): void
 }
 
 export interface LocalSqliteEventStore extends EventStoreReadSurface, EventWriter {
@@ -659,9 +673,10 @@ export interface LocalSqliteEventStore extends EventStoreReadSurface, EventWrite
 
 /** A local store's write methods: synchronous on a tooling connection, or
  *  already promise-returning on the lane-owned runtime store. Either way the
- *  writes land on a local connection. */
-export type LocalEventWrites = {
-  readonly [K in keyof AsyncEventWriter]: (...args: Parameters<AsyncEventWriter[K]>) => ReturnType<AsyncEventWriter[K]> | Awaited<ReturnType<AsyncEventWriter[K]>>
+ *  writes land on a local connection. Only the lane-owned store has a queue,
+ *  so only it opens an interrupt window. */
+export type LocalEventWrites = Partial<Pick<AsyncEventWriter, "openInterruptWindow">> & {
+  readonly [K in Exclude<keyof AsyncEventWriter, "openInterruptWindow">]: (...args: Parameters<AsyncEventWriter[K]>) => ReturnType<AsyncEventWriter[K]> | Awaited<ReturnType<AsyncEventWriter[K]>>
 }
 
 /** Adapt a local store to the `AsyncEventWriter` boundary. A synchronous
@@ -680,5 +695,6 @@ export function asAsyncEventWriter(store: LocalEventWrites): AsyncEventWriter {
     dropInFlight: async (sessionId, kind, key) => store.dropInFlight(sessionId, kind, key),
     swapInFlight: async (sessionId, kind, key, expectedRaw, payload) => store.swapInFlight(sessionId, kind, key, expectedRaw, payload),
     swapInFlightBatch: async (sessionId, swaps) => store.swapInFlightBatch(sessionId, swaps),
+    openInterruptWindow: (sessionId, saved) => { store.openInterruptWindow?.(sessionId, saved) },
   }
 }

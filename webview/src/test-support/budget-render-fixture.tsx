@@ -159,7 +159,7 @@ export function mountClientSheet(sheet: () => JSX.Element, script: FakeConnectio
       clickButton(labels: readonly string[]) {
         const button = nodes(root).find((node) => node.tag === "button" && labels.includes(textContent(node)))
         const click = button?.properties.onClick
-        if (typeof click !== "function") throw new Error(`Sheet button unavailable: ${labels.join(", ")}`)
+        if (typeof click !== "function") throw new TypeError(`Sheet button unavailable: ${labels.join(", ")}`)
         click()
       },
     }
@@ -394,7 +394,7 @@ export function mountStatusBudget(nullableDetailBudget = false, source: "durable
       changeModel: (model: string) => publish?.(roleView(model)),
       copy(label: string) {
         const click = nodes(root).find((node) => node.properties["aria-label"] === `Copy ${label}`)?.properties.onClick
-        if (typeof click !== "function") throw new Error(`Missing Copy ${label}`)
+        if (typeof click !== "function") throw new TypeError(`Missing Copy ${label}`)
         click()
       },
       row: (label: string) => rowLabelled(root, label),
@@ -506,7 +506,7 @@ export function mountStatusRestart(initial: RuntimeRestartReadiness | Error) {
       setUpdate(update: UpdateStatusView) { setCurrent((previous) => ({ ...previous, update })) },
       tap() {
         const click = row()?.properties.onClick
-        if (typeof click !== "function") throw new Error("The Restart row has no tap")
+        if (typeof click !== "function") throw new TypeError("The Restart row has no tap")
         click({})
       },
       decline() { confirm = false },

@@ -113,7 +113,7 @@ export interface SessionContentTextReader {
  *  @throws {Error} When the tree is missing, or the reader cannot read content. */
 export async function readStoredContent(reader: SessionContentTextReader, sessionId: string, reference: SessionContentReference): Promise<string> {
   const text = await reader.readSessionContentText?.(sessionId, reference)
-  if (typeof text !== "string") throw new Error(`Session ${sessionId} holds no stored content ${reference.root}`)
+  if (typeof text !== "string") throw new TypeError(`Session ${sessionId} holds no stored content ${reference.root}`)
   return text
 }
 

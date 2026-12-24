@@ -7,7 +7,7 @@ type CanonicalValue = null | string | boolean | number | CanonicalValue[] | { [k
 function canonicalValue(value: unknown): CanonicalValue {
   if (value === null || typeof value === "string" || typeof value === "boolean") return value;
   if (typeof value === "number") {
-    if (!Number.isFinite(value)) throw new Error("Content identity does not accept non-finite numbers");
+    if (!Number.isFinite(value)) throw new TypeError("Content identity does not accept non-finite numbers");
     return value;
   }
   if (Array.isArray(value)) return value.map(canonicalValue);

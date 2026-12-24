@@ -233,7 +233,9 @@ function rankedQueue(rank: readonly number[]) {
   const entry = (place: number) => heap[place]!;
   const before = (left: number, right: number) => (rank[entry(left)] ?? 0) < (rank[entry(right)] ?? 0);
   const swap = (left: number, right: number) => {
-    [heap[left], heap[right]] = [entry(right), entry(left)];
+    const moved = entry(left);
+    heap[left] = entry(right);
+    heap[right] = moved;
   };
   return {
     push(index: number) {

@@ -51,8 +51,13 @@ export function workflowSettlement(facts: readonly WorkflowSessionFact[]): boole
     || last?.type === "workflow.control.committed" && ["ABORT", "PAUSE", "ATTEMPT_FAILED", "ATTEMPT_SUCCEEDED"].includes(last.payload.event.type)
 }
 
+/** The append that records or releases a run cut, urgent as an interrupt is.
+ *  A release is urgent too, because the run's clock compares its position with
+ *  the members' facts (`createWorkflowDurationReader`): urgent items keep their
+ *  order, so the interrupt of one member cannot carry that member's facts
+ *  ahead of a release that is still queued. */
 export function workflowCutAppend(workflowId: string, cut: WorkflowRunCut | null): EventStoreAppend {
-  return workflowRunAppend(workflowId, { type: "workflow.run.cut.updated", version: 1, actor: "flywheel", payload: { cut } })
+  return { ...workflowRunAppend(workflowId, { type: "workflow.run.cut.updated", version: 1, actor: "flywheel", payload: { cut } }), urgent: true }
 }
 
 export async function workflowIsDeleted(reader: AsyncEventStateReadSurface, workflowId: string): Promise<boolean> {

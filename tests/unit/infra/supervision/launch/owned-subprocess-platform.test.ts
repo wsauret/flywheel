@@ -592,16 +592,19 @@ describe("windows job object container", () => {
     const recorded = recordingHost()
     const backend = createOwnedProcessBackend(recorded.windows)
 
-    backend.launch(["flywheel.exe", "--internal-role=project-executor"], { ...LAUNCH, token: "owned:executor", childrenBreakAway: true })
+    backend.launch(["flywheel.exe", "--internal-role=project-executor"], { ...LAUNCH, priority: undefined, token: "owned:executor", childrenBreakAway: true })
     backend.launch(["cmd.exe", "/c", "build"], { ...LAUNCH, token: "owned:command", handover: true })
 
     // Both jobs keep their children at creation. A job that already lets
     // them leave would not take the supervisor's payload either, so only the
     // supervisor lets them leave, once its payload runs inside the job.
-    expect(recorded.jobs.created.get(windowsContainerName("owned:executor"))?.limits).toEqual({ priority: "background" })
+    // Only the command's job lowers its members, so the executor stays at the
+    // normal class and each command is lowered by its own job.
+    expect(recorded.jobs.created.get(windowsContainerName("owned:executor"))?.limits).toEqual({})
     expect(recorded.jobs.created.get(windowsContainerName("owned:command"))?.limits).toEqual({ priority: "background" })
     expect(recorded.spawns[0]?.argv).toContain("--children-break-away")
     expect(recorded.spawns[1]?.argv).not.toContain("--children-break-away")
+    expect(recorded.spawns.map(({ argv }) => argv.includes("--background-priority"))).toEqual([false, true])
   })
 
   test("keeps a container owned when its membership cannot be read", () => {

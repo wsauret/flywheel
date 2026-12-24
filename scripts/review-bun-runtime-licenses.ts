@@ -245,7 +245,7 @@ async function legalFilesIn(repo: string, dir: string, commit: string): Promise<
   });
   if (!response.ok) throw new Error(`listing ${repo}/${dir} at ${commit} returned ${response.status}`);
   const listing: unknown = await response.json();
-  if (!Array.isArray(listing)) throw new Error(`${repo}/${dir} is not a directory`);
+  if (!Array.isArray(listing)) throw new TypeError(`${repo}/${dir} is not a directory`);
   const paths: string[] = [];
   for (const entry of listing) {
     if (isRecord(entry) && entry["type"] === "file" && typeof entry["name"] === "string" && typeof entry["path"] === "string" && LEGAL_FILE.test(entry["name"])) paths.push(entry["path"]);
@@ -265,7 +265,7 @@ async function npmManifest(spec: string): Promise<{ readonly version: string; re
   const version = spec.slice(at + 1);
   const manifest: unknown = await (await fetch(`https://registry.npmjs.org/${spec.slice(0, at)}/${version}`)).json();
   const tarball = isRecord(manifest) && isRecord(manifest["dist"]) ? manifest["dist"]["tarball"] : undefined;
-  if (typeof tarball !== "string") throw new Error(`${spec}: the registry has no such version`);
+  if (typeof tarball !== "string") throw new TypeError(`${spec}: the registry has no such version`);
   const gitHead = isRecord(manifest) ? manifest["gitHead"] : undefined;
   return { version, tarball, ...(typeof gitHead === "string" ? { gitHead } : {}) };
 }

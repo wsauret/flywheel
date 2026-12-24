@@ -68,7 +68,7 @@ function pingStarvedSocketLayer(socketPath: string): Layer.Layer<Socket.Socket> 
   ).pipe(Effect.map((connection) => {
     const { readable } = Duplex.toWeb(connection)
     // Bun's node:stream/web stream is the global class, which the declarations of node:stream/web do not state.
-    if (!(readable instanceof ReadableStream)) throw new Error("node:stream/web returned a foreign ReadableStream")
+    if (!(readable instanceof ReadableStream)) throw new TypeError("node:stream/web returned a foreign ReadableStream")
     const writable = new WritableStream<Uint8Array>({
       write(chunk) {
         if (isPingOnly(chunk)) return

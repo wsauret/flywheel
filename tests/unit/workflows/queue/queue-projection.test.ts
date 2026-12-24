@@ -137,7 +137,7 @@ describe("queue projection invariants", () => {
     store.close()
 
     expect(caught).toBeInstanceOf(InvariantViolation)
-    if (!(caught instanceof InvariantViolation)) throw new Error("expected invariant violation")
+    if (!(caught instanceof InvariantViolation)) throw new TypeError("expected invariant violation")
     expect(caught.kind).toBe("missing-producer-event")
     expect(caught.eventType).toBe("queue.mutated")
   })
@@ -159,7 +159,7 @@ describe("queue projection invariants", () => {
     store.close()
 
     expect(caught).toBeInstanceOf(InvariantViolation)
-    if (!(caught instanceof InvariantViolation)) throw new Error("expected invariant violation")
+    if (!(caught instanceof InvariantViolation)) throw new TypeError("expected invariant violation")
     const violation = caught
     expect(violation.kind).toBe("missing-producer-event")
     expect(violation.eventType).toBe("step.status.changed")

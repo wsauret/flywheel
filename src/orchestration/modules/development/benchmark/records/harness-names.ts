@@ -68,7 +68,7 @@ export async function loadHarnessLint(repo: string, path: string): Promise<Harne
     },
     violations(files) {
       const found: unknown = findHarnessNames(repo, files.map((file) => relative(repo, file)));
-      if (!Array.isArray(found)) throw new Error(`${path} findHarnessNames returned no list`);
+      if (!Array.isArray(found)) throw new TypeError(`${path} findHarnessNames returned no list`);
       return found.length;
     },
   };

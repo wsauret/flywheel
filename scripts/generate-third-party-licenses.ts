@@ -56,7 +56,7 @@ function lockPackages(value: unknown): Map<string, LockedPackage> {
   if (!isRecord(value) || !isRecord(value["packages"])) throw new Error("bun.lock has no packages table");
   const result = new Map<string, LockedPackage>();
   for (const [key, row] of Object.entries(value["packages"])) {
-    if (!Array.isArray(row) || typeof row[0] !== "string") throw new Error(`bun.lock package ${key} is malformed`);
+    if (!Array.isArray(row) || typeof row[0] !== "string") throw new TypeError(`bun.lock package ${key} is malformed`);
     const identity = row[0];
     const at = identity.lastIndexOf("@");
     if (at <= 0) throw new Error(`bun.lock package identity is malformed: ${identity}`);
@@ -221,21 +221,21 @@ function nativeFamilySource(root: string, pkg: LockedPackage): ReviewedSource | 
     if (!isRecord(manifest) || manifest["version"] !== pkg.version) throw new Error(`@anthropic-ai/claude-agent-sdk@${pkg.version} is required as the engine family legal authority`);
     return { source: `published package @anthropic-ai/claude-agent-sdk@${pkg.version}`, files: ["node_modules/@anthropic-ai/claude-agent-sdk/LICENSE.md"] };
   }
-  if (pkg.name.startsWith("@img/sharp-libvips-") && pkg.version === "1.3.4") {
+  if (pkg.name.startsWith("@img/sharp-libvips-") && pkg.version === "1.3.5") {
     return {
-      source: "https://github.com/lovell/sharp-libvips/tree/v1.3.4",
+      source: "https://github.com/lovell/sharp-libvips/tree/v1.3.5",
       files: [
-        "third-party/reviewed/npm/sharp-libvips-1.3.4/LICENSING.md",
+        "third-party/reviewed/npm/sharp-libvips-1.3.5/LICENSING.md",
         "third-party/licenses/GPL-3.0.txt",
         "third-party/licenses/LGPL-3.0.txt",
       ],
     };
   }
-  if (pkg.name.startsWith("@img/sharp-") && pkg.version === "0.35.5") {
+  if (pkg.name.startsWith("@img/sharp-") && pkg.version === "0.35.6") {
     const owner = join(root, "node_modules", "sharp");
     const manifest: unknown = JSON.parse(readFileSync(join(owner, "package.json"), "utf8"));
-    if (!isRecord(manifest) || manifest["version"] !== "0.35.5") throw new Error("sharp@0.35.5 is required as the native family legal authority");
-    return { source: "https://github.com/lovell/sharp/tree/v0.35.5", files: ["node_modules/sharp/LICENSE"] };
+    if (!isRecord(manifest) || manifest["version"] !== "0.35.6") throw new Error("sharp@0.35.6 is required as the native family legal authority");
+    return { source: "https://github.com/lovell/sharp/tree/v0.35.6", files: ["node_modules/sharp/LICENSE"] };
   }
   if (pkg.name.startsWith("@msgpackr-extract/") && pkg.version === "3.0.4") {
     return {
@@ -243,22 +243,27 @@ function nativeFamilySource(root: string, pkg: LockedPackage): ReviewedSource | 
       files: ["third-party/reviewed/npm/msgpackr-extract-3.0.4/LICENSE"],
     };
   }
-  if (pkg.name.startsWith("@opentui/core-") && pkg.version === "0.9.0") {
+  if (pkg.name.startsWith("@opentui/core-") && pkg.version === "0.9.13") {
     return {
-      source: "https://github.com/anomalyco/opentui/tree/v0.9.0",
+      source: "https://github.com/anomalyco/opentui/tree/v0.9.13",
       files: [
-        "third-party/reviewed/npm/opentui-core-0.9.0/LICENSE",
-        "third-party/reviewed/npm/opentui-core-0.9.0/LICENSE-FFMPEG",
-        "third-party/reviewed/npm/opentui-core-0.9.0/FFMPEG-SOURCE.md",
-        "third-party/reviewed/npm/opentui-core-0.9.0/LICENSE-ZLIB",
-        "third-party/reviewed/npm/opentui-core-0.9.0/LICENSE-GHOSTTY",
-        "third-party/reviewed/npm/opentui-core-0.9.0/LICENSE-LCMS2",
-        "third-party/reviewed/npm/opentui-core-0.9.0/LICENSE-LIBWEBP",
-        "third-party/reviewed/npm/opentui-core-0.9.0/LICENSE-STB",
-        "third-party/reviewed/npm/opentui-core-0.9.0/LICENSE-WUFFS",
-        "third-party/reviewed/npm/opentui-core-0.9.0/PATENTS-LIBWEBP",
-        "third-party/reviewed/npm/opentui-core-0.9.0/AUTHORS-LIBWEBP",
-      ],
+        "LICENSE",
+        "LICENSE-FFMPEG",
+        "FFMPEG-SOURCE.md",
+        "LICENSE-ZLIB",
+        "LICENSE-GHOSTTY",
+        "LICENSE-LCMS2",
+        "LICENSE-LIBWEBP",
+        "LICENSE-STB",
+        "LICENSE-WUFFS",
+        "LICENSE-YOGA",
+        "LICENSE-ZIG",
+        "LICENSE-LLVM",
+        "LICENSE-MINGW-W64",
+        "LICENSE-GDTOA",
+        "PATENTS-LIBWEBP",
+        "AUTHORS-LIBWEBP",
+      ].map((name) => `third-party/reviewed/npm/opentui-core-0.9.13/${name}`),
     };
   }
   return undefined;
@@ -307,7 +312,7 @@ function runtimeComponent(value: unknown): ReviewedRuntimeComponent {
 // Texts that differ in any byte, such as two MIT texts with different copyright lines, are all printed.
 async function bunRuntimeComponentSections(root: string): Promise<string[]> {
   const manifest: unknown = JSON.parse(await readFile(join(root, BUN_RUNTIME.components), "utf8"));
-  if (!Array.isArray(manifest)) throw new Error(`${BUN_RUNTIME.components} is not a component list`);
+  if (!Array.isArray(manifest)) throw new TypeError(`${BUN_RUNTIME.components} is not a component list`);
   const printed = new Map<string, string>();
   const sections: string[] = [];
   for (const component of manifest.map(runtimeComponent)) {
@@ -476,9 +481,9 @@ export async function generateThirdPartyLicenses(root: string): Promise<string> 
 
 Generated from bun.lock, exact reviewed upstream legal sources, and committed native-crate ledgers. Do not edit by hand.
 
-Sharp distributes libvips 8.18.7 and its dependency set as separately replaceable shared libraries through sharp-libvips 1.3.4. Exact corresponding source: https://github.com/lovell/sharp-libvips/tree/v1.3.4
+Sharp distributes libvips 8.18.8 and its dependency set as separately replaceable shared libraries through sharp-libvips 1.3.5. Exact corresponding source: https://github.com/lovell/sharp-libvips/tree/v1.3.5
 
-OpenTUI 0.9.0 statically links FFmpeg 9.0.2 under LGPL-2.1-or-later into its native library, which ships as the separately replaceable libopentui shared library. Exact corresponding source: https://ffmpeg.org/releases/ffmpeg-9.0.2.tar.xz (SHA-256 8c3850283eb25fa026482078a04051e0be17347b09ef81a0849bec15a96e002e). OpenTUI source and relink instructions: https://github.com/anomalyco/opentui/tree/v0.9.0
+OpenTUI 0.9.13 statically links FFmpeg 9.0.2 under LGPL-2.1-or-later into its native library, which ships as the separately replaceable libopentui shared library. Exact corresponding source: https://ffmpeg.org/releases/ffmpeg-9.0.2.tar.xz (SHA-256 8c3850283eb25fa026482078a04051e0be17347b09ef81a0849bec15a96e002e). The library also links zlib 1.4, https://github.com/madler/zlib/releases/download/v1.4/zlib-1.4.tar.gz (SHA-256 02dd159783677a749c04adbdd02b55b8a2bcc7e054f51b76b549199a916ad584); the FFMPEG-SOURCE.md that OpenTUI publishes still names zlib 1.3.2. OpenTUI source and relink instructions: https://github.com/anomalyco/opentui/tree/v0.9.13
 
 The flywheel binary embeds the Bun ${BUN_RUNTIME.version} runtime, which statically links JavaScriptCore and WebKit under LGPL-2 and tinycc under LGPL-2.1. Exact corresponding source: ${BUN_RUNTIME.webkitSource} and ${BUN_RUNTIME.tinyccSource}. Bun's own source and relink instructions: https://github.com/oven-sh/bun/tree/bun-v${BUN_RUNTIME.version}. The runtime also contains the other third-party code that Bun's license file names; each has a "bun@${BUN_RUNTIME.version} component" section below. Bun names no version for the code it ports from other projects, so the source of such a section is the upstream commit whose texts were reviewed.
 

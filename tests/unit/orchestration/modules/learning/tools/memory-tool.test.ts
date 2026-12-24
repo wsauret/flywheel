@@ -39,17 +39,17 @@ function parseRecord(json: string): UnknownRecord {
 
 function stringArrayField(record: UnknownRecord, key: string): string[] {
   const value = record[key];
-  if (!Array.isArray(value)) throw new Error(`expected ${key} to be an array`);
+  if (!Array.isArray(value)) throw new TypeError(`expected ${key} to be an array`);
   const strings: string[] = [];
   for (const item of value) {
-    if (typeof item !== "string") throw new Error(`expected ${key} to contain strings`);
+    if (typeof item !== "string") throw new TypeError(`expected ${key} to contain strings`);
     strings.push(item);
   }
   return strings;
 }
 
 function resultContent(result: { content: string | object }): string {
-  if (typeof result.content !== "string") throw new Error("expected string tool content");
+  if (typeof result.content !== "string") throw new TypeError("expected string tool content");
   return result.content;
 }
 

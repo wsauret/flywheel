@@ -4,6 +4,36 @@ import { testRender } from "@opentui/solid"
 import { displayWidth, fitChunks, shareWidth, truncateToWidth, useWrappedLineCount } from "../../../../src/tui/terminal/text"
 
 describe("wrappedLineCount", () => {
+  it("still matches native text rows after a terminal reply changes the width method", async () => {
+    let countRows: ReturnType<typeof useWrappedLineCount> | undefined
+    const result = await testRender(() => {
+      countRows = useWrappedLineCount()
+      return null
+    }, { width: 20, height: 4 })
+    if (!countRows) throw new Error("counter did not mount")
+    try {
+      // One glyph of two code points: two cells as a grapheme, four as wcwidth.
+      const content = "\u{1f44d}\u{1f3fd} ab"
+      const host = new BoxRenderable(result.renderer, { width: 5, flexDirection: "column" })
+      const node = new TextRenderable(result.renderer, { content, wrapMode: "word" })
+      host.add(node)
+      result.renderer.root.add(host)
+      // A renderer reads capability replies only after terminal setup.
+      await result.renderer.setupTerminal()
+      await result.renderOnce()
+      const method = result.renderer.widthMethod
+      const rows = node.virtualLineCount
+      expect(countRows(content, 5)).toBe(rows)
+      result.renderer.stdin.emit("data", Buffer.from(method === "unicode" ? "\x1b[?2027;0$y" : "\x1b[?2027;2$y"))
+      await result.renderOnce()
+      expect(result.renderer.widthMethod).not.toBe(method)
+      expect(node.virtualLineCount).not.toBe(rows)
+      expect(countRows(content, 5)).toBe(node.virtualLineCount)
+    } finally {
+      await result.renderer.destroy()
+    }
+  })
+
   for (const wrapMode of ["word", undefined] as const) {
     it(`matches native text rows with ${wrapMode ?? "inherited default"} wrapping`, async () => {
       let countRows: ReturnType<typeof useWrappedLineCount> | undefined

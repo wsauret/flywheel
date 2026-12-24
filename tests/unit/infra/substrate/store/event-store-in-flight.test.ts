@@ -40,7 +40,7 @@ describe("runtime in-flight cell writer", () => {
     const store = createRuntimeEventStore(tempDbPath())
     const db = exec.mock.contexts[0]
     exec.mockRestore()
-    if (!(db instanceof Database)) throw new Error("expected the runtime connection")
+    if (!(db instanceof Database)) throw new TypeError("expected the runtime connection")
     const commit = spyOn(db.query("commit"), "run").mockImplementationOnce(() => { throw new Error("commit refused") })
     try {
       await expect(store.putInFlight("s1", "queued-input", "one", { text: "hello" })).rejects.toThrow("commit refused")

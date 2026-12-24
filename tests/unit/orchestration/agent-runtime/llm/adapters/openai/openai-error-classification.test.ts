@@ -59,7 +59,7 @@ describe("classifyOpenAIStreamError folds ChatGptAdapterApiError into the stream
     const classified = classify(source, quotaObservation);
 
     expect(classified).toBeInstanceOf(QuotaExhaustedError);
-    if (!(classified instanceof QuotaExhaustedError)) throw new Error("expected QuotaExhaustedError");
+    if (!(classified instanceof QuotaExhaustedError)) throw new TypeError("expected QuotaExhaustedError");
     expect(classified.cause).toBe(source);
     expect(classified.quotaObservation).toBe(quotaObservation);
   });
@@ -83,14 +83,14 @@ describe("classifyOpenAIStreamError folds ChatGptAdapterApiError into the stream
   test.each(["server_is_overloaded", "slow_down"])("%s stays a terminal overload, not a quota failure", (code) => {
     const classified = classifyResponseFailed({ code, message: "busy" }, undefined);
     expect(classified).toBeInstanceOf(LlmStreamError);
-    if (!(classified instanceof LlmStreamError)) throw new Error("expected LlmStreamError");
+    if (!(classified instanceof LlmStreamError)) throw new TypeError("expected LlmStreamError");
     expect(classified.kind).toBe("overload");
   });
 
   test("an overloaded message classifies as overload whatever code carries it", () => {
     const classified = classifyResponseFailed({ code: "something_new", message: "Our servers are currently overloaded. Please try again later." }, undefined);
     expect(classified).toBeInstanceOf(LlmStreamError);
-    if (!(classified instanceof LlmStreamError)) throw new Error("expected LlmStreamError");
+    if (!(classified instanceof LlmStreamError)) throw new TypeError("expected LlmStreamError");
     expect(classified.kind).toBe("overload");
   });
 
@@ -108,7 +108,7 @@ describe("classifyOpenAIStreamError folds ChatGptAdapterApiError into the stream
       new Headers(),
     ));
     expect(classified).toBeInstanceOf(LlmStreamError);
-    if (!(classified instanceof LlmStreamError)) throw new Error("expected LlmStreamError");
+    if (!(classified instanceof LlmStreamError)) throw new TypeError("expected LlmStreamError");
     expect(classified.kind).toBe("rate_limit");
   });
 
@@ -119,12 +119,12 @@ describe("classifyOpenAIStreamError folds ChatGptAdapterApiError into the stream
       message: "try again in 2s",
     });
     expect(backendError).toBeInstanceOf(ChatGptAdapterApiError);
-    if (!(backendError instanceof ChatGptAdapterApiError)) throw new Error("expected ChatGptAdapterApiError");
+    if (!(backendError instanceof ChatGptAdapterApiError)) throw new TypeError("expected ChatGptAdapterApiError");
     expect(backendError.code).toBe("rate_limit_exceeded");
 
     const classified = classify(backendError);
     expect(classified).toBeInstanceOf(LlmStreamError);
-    if (!(classified instanceof LlmStreamError)) throw new Error("expected LlmStreamError");
+    if (!(classified instanceof LlmStreamError)) throw new TypeError("expected LlmStreamError");
     expect(classified.kind).toBe("rate_limit");
     expect(classified.retryDelayMs).toBe(2000);
   });
@@ -143,7 +143,7 @@ describe("classifyOpenAIStreamError folds ChatGptAdapterApiError into the stream
     const failure = new OpenAI.BadRequestError(400, body, undefined, new Headers());
     const classified = classify(failure);
     expect(classified).toBeInstanceOf(ContentRefusedError);
-    if (!(classified instanceof ContentRefusedError)) throw new Error("expected ContentRefusedError");
+    if (!(classified instanceof ContentRefusedError)) throw new TypeError("expected ContentRefusedError");
     expect(classified.part).toBeUndefined();
     expect(classified.reason).toBe(body.message);
     expect(classified.cause).toBe(failure);
@@ -161,7 +161,7 @@ describe("classifyOpenAIStreamError folds ChatGptAdapterApiError into the stream
     const message = "ChatGPT backend error: input_image image_url unsupported image format: unknown";
     const classified = classify(new ChatGptAdapterApiError(message, { code: "invalid_request_error" }));
     expect(classified).toBeInstanceOf(ContentRefusedError);
-    if (!(classified instanceof ContentRefusedError)) throw new Error("expected ContentRefusedError");
+    if (!(classified instanceof ContentRefusedError)) throw new TypeError("expected ContentRefusedError");
     expect(classified.part).toBeUndefined();
     expect(classified.reason).toBe(message);
     expect(classified.cause).toBeInstanceOf(ProviderRequestValidationError);
@@ -183,11 +183,11 @@ describe("classifyOpenAIStreamError folds ChatGptAdapterApiError into the stream
   test.each(["cyber_policy", "bio_policy", "misalignment_policy_violation"])("a Responses %s rejection is a policy refusal over HTTP and in the stream", (code) => {
     const streamed = classifyResponseFailed({ code, message: "flagged" }, undefined);
     expect(streamed).toBeInstanceOf(ContentRefusedError);
-    if (!(streamed instanceof ContentRefusedError)) throw new Error("expected ContentRefusedError");
+    if (!(streamed instanceof ContentRefusedError)) throw new TypeError("expected ContentRefusedError");
     expect(streamed.policy).toBe(code);
     const http = classify(new OpenAI.BadRequestError(400, { type: "invalid_request_error", code, message: "flagged" }, undefined, new Headers()));
     expect(http).toBeInstanceOf(ContentRefusedError);
-    if (!(http instanceof ContentRefusedError)) throw new Error("expected ContentRefusedError");
+    if (!(http instanceof ContentRefusedError)) throw new TypeError("expected ContentRefusedError");
     expect(http.policy).toBe(code);
     expect(http.reason).toBe("flagged");
   });
@@ -216,7 +216,7 @@ describe("classifyOpenAIStreamError folds ChatGptAdapterApiError into the stream
   test("a Responses 408 is a lost connection that the walk retries in place", () => {
     const classified = classify(new OpenAI.APIError(408, { message: "Request timed out" }, "Request timed out", new Headers()));
     expect(classified).toBeInstanceOf(LlmStreamError);
-    if (!(classified instanceof LlmStreamError)) throw new Error("expected LlmStreamError");
+    if (!(classified instanceof LlmStreamError)) throw new TypeError("expected LlmStreamError");
     expect(classified.kind).toBe("transient");
   });
 
@@ -235,7 +235,7 @@ describe("classifyOpenAIStreamError folds ChatGptAdapterApiError into the stream
   ])("a named error frame that names $type only as its type is classified by it", async ({ type, expected }) => {
     const classified = classify(await namedErrorFrameFailure({ error: { type, message: "frame failure" } }));
     expect(classified).toBeInstanceOf(LlmStreamError);
-    if (!(classified instanceof LlmStreamError)) throw new Error("expected LlmStreamError");
+    if (!(classified instanceof LlmStreamError)) throw new TypeError("expected LlmStreamError");
     expect(classified.kind).toBe(expected);
   });
 
@@ -243,7 +243,7 @@ describe("classifyOpenAIStreamError folds ChatGptAdapterApiError into the stream
     const thrown = await namedErrorFrameFailure({ type: "error", sequence_number: 1, code: "rate_limit_exceeded", message: "frame failure", param: null }, "4200");
     const classified = classify(thrown);
     expect(classified).toBeInstanceOf(LlmStreamError);
-    if (!(classified instanceof LlmStreamError)) throw new Error("expected LlmStreamError");
+    if (!(classified instanceof LlmStreamError)) throw new TypeError("expected LlmStreamError");
     expect(classified.kind).toBe("rate_limit");
     expect(classified.message).toContain("frame failure");
     expect(classified.retryDelayMs).toBe(4200);
@@ -314,7 +314,7 @@ describe("chat-completions error classification", () => {
   test.each([408, 409])("a %i is a lost connection that the walk retries in place", async (status) => {
     const classified = await chatCompletionsFailure(status, { message: "Request timed out", type: "server_error" });
     expect(classified).toBeInstanceOf(LlmStreamError);
-    if (!(classified instanceof LlmStreamError)) throw new Error("expected LlmStreamError");
+    if (!(classified instanceof LlmStreamError)) throw new TypeError("expected LlmStreamError");
     expect(classified.kind).toBe("transient");
   });
 
@@ -335,7 +335,7 @@ describe("chat-completions error classification", () => {
     const inStream = await chatCompletionsFailure(undefined, { code, message });
     const beforeStream = await chatCompletionsFailure(status, { code, message });
     expect(inStream).toBeInstanceOf(LlmStreamError);
-    if (!(inStream instanceof LlmStreamError)) throw new Error("expected LlmStreamError");
+    if (!(inStream instanceof LlmStreamError)) throw new TypeError("expected LlmStreamError");
     expect(inStream.kind).toBe(kind);
     for (const classified of [inStream, beforeStream]) {
       const failure = normalizeProviderAttemptFailure(classified).failure;
@@ -368,7 +368,7 @@ describe("chat-completions error classification", () => {
     ])("$name is an unlocated content refusal, which the loop answers by removing the newest tool batch", async ({ status, error, reason }) => {
       const classified = await chatCompletionsFailure(status, error, withImage);
       expect(classified).toBeInstanceOf(ContentRefusedError);
-      if (!(classified instanceof ContentRefusedError)) throw new Error("expected ContentRefusedError");
+      if (!(classified instanceof ContentRefusedError)) throw new TypeError("expected ContentRefusedError");
       expect(classified.reason).toBe(reason);
       // Two new images in one batch, and the provider names neither, so the refusal guesses no part.
       expect(classified.part).toBeUndefined();

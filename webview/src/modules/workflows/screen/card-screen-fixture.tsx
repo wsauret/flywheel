@@ -24,7 +24,7 @@ export function mountRunModels(script: FakeConnectionScript) {
     insert(root, <WorkflowModelsSheet host={host} workflowId="run-42" inspect={() => () => {}} onClose={() => {}} />)
     return {
       confirmations, reports, dispose, text: () => textContent(root),
-      flipFast() { const flip = nodes(root).find(node => node.properties.role === "switch")?.properties.onClick; if (typeof flip !== "function") throw new Error("No Fast switch"); flip() },
+      flipFast() { const flip = nodes(root).find(node => node.properties.role === "switch")?.properties.onClick; if (typeof flip !== "function") throw new TypeError("No Fast switch"); flip() },
       button: (label: string) => nodes(root).find(node => node.tag === "button" && textContent(node).includes(label)),
     }
   })
@@ -53,9 +53,9 @@ export function mountCardScreen(view: LoadedWorkflowView | undefined, overrides:
     return {
       opened, controls, configured, confirmations, dispose, text: () => textContent(root),
       selected: () => nodes(root).filter(node => node.properties["aria-selected"] === true).map(textContent),
-      key(key: string) { const handler = tree()?.properties.onKeyDown; if (typeof handler !== "function") throw new Error("No tree"); handler({ key, preventDefault() {} }) },
+      key(key: string) { const handler = tree()?.properties.onKeyDown; if (typeof handler !== "function") throw new TypeError("No tree"); handler({ key, preventDefault() {} }) },
       labels: () => nodes(root).filter(node => node.properties.class === "workflow-action").map(node => node.properties["aria-label"]),
-      click(label: string) { const handler = nodes(root).find(node => node.properties.class === "workflow-action" && node.properties["aria-label"] === label)?.properties.onClick; if (typeof handler !== "function") throw new Error(`No ${label} control`); handler() },
+      click(label: string) { const handler = nodes(root).find(node => node.properties.class === "workflow-action" && node.properties["aria-label"] === label)?.properties.onClick; if (typeof handler !== "function") throw new TypeError(`No ${label} control`); handler() },
     }
   })
 }

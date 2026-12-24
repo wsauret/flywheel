@@ -1,6 +1,7 @@
 import { fileURLToPath } from "node:url"
 import { moduleRuntimeHandle } from "../../../infra/definitions/modules/module-runtime.js"
 import { ownedCommandRunner } from "../../../infra/owned-command.js"
+import { backgroundLauncher } from "../../../infra/process-supervisor.js"
 import type { ModuleRuntimeServices } from "../../agent-runtime/request/module-services/module-runtime-services.js"
 import type { ToolDeclaration } from "../../module-contract/module-seams.js"
 import type { FirstPartyModule } from "../../module-contract/module-catalog.js"
@@ -19,7 +20,7 @@ import { createBugReportNotice } from "./bug-report-notice.js"
 function createDevelopmentService(services: ModuleProcessServices) {
   const simulator = createDevelopmentIosSimulatorService(services)
   const notice = createBugReportNotice({
-    runCommand: ownedCommandRunner(services.launcher),
+    runCommand: ownedCommandRunner(backgroundLauncher(services.launcher)),
     notify: services.notify,
     enabled: services.enabled,
     executionCwd: services.directories.executionCwd,
@@ -57,7 +58,7 @@ function createBenchmarkRuntime(services: ModuleRuntimeServices): BenchmarkAdmis
     availableModels: services.availableModels,
     moduleSelection: services.moduleSelection,
     captureRuntimeConfig: services.captureRuntimeConfig,
-    runOwnedCommand: ownedCommandRunner(launcher),
+    runOwnedCommand: ownedCommandRunner(backgroundLauncher(launcher)),
     profileId: usageProfile.profileId,
     authorityIncarnation: usageProfile.authorityIncarnation,
     launcher,

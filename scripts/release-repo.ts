@@ -66,7 +66,7 @@ export async function publishedReleaseTags(repository: string = PUBLIC_REPO, fet
     });
     if (!response.ok) throw new Error(`the releases of ${repository} could not be listed: HTTP ${response.status} ${response.statusText}`);
     const listed: unknown = await response.json();
-    if (!Array.isArray(listed)) throw new Error(`the releases of ${repository} are not listed as an array`);
+    if (!Array.isArray(listed)) throw new TypeError(`the releases of ${repository} are not listed as an array`);
     for (const release of listed) {
       if (typeof release !== "object" || release === null || !("tag_name" in release) || typeof release.tag_name !== "string" || !("draft" in release)) {
         throw new Error(`the releases of ${repository} list an entry with no tag and draft state`);

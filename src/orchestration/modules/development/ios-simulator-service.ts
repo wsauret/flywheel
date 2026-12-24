@@ -80,7 +80,7 @@ function abortError(signal: AbortSignal): Error {
 /** Owns one lazy XcodeBuildMCP MCP process, launched through the module's
  *  launcher, and serializes calls that share semantic snapshot state. */
 export function createDevelopmentIosSimulatorService(services: ModuleProcessServices): IosSimulatorService {
-  const scope = services.launcher.open()
+  const scope = services.launcher.open({ priority: "background" })
   const runOwnedCommand = ownedCommandRunner(scope)
   const requiredTools = REQUIRED_IOS_SIMULATOR_MCP_TOOLS
   const environment = () => ({

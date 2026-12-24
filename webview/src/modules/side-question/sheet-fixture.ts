@@ -49,7 +49,7 @@ export function mountSideQuestion(view: SideQuestionView | null, response?: Prom
     }
     const event = (node: ReturnType<typeof find>, name: string, value: SimulatedSheetEvent = {}) => {
       const handler = node.properties[name]
-      if (typeof handler !== "function") throw new Error(`Missing handler ${name}`)
+      if (typeof handler !== "function") throw new TypeError(`Missing handler ${name}`)
       handler({ preventDefault() {}, stopPropagation() {}, ...value })
     }
     const body = () => {

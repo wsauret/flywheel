@@ -683,7 +683,7 @@ describe("bash tool: retained command log", () => {
       const ctx = makeContext({ scratchDir, executionCwd: "/scratch", spawnOwned: ownedSpawnProbe().spawnOwned });
 
       const result = await def.execute({ command: "produce output" }, ctx);
-      if (typeof result.content !== "string") throw new Error("bash returns text content");
+      if (typeof result.content !== "string") throw new TypeError("bash returns text content");
       const retained = result.retainedFullContent;
       if (!retained) throw new Error("expected the retained log");
       const log = fs.readFileSync(retained.path);

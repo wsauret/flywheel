@@ -7,7 +7,7 @@ import { layerMsgPack } from "../../../../../src/protocol/rpc/rpc-msgpack.js"
 import { Socket } from "effect/socket"
 import { AccountAttachFailedError, type FrontendEvent, type FrontendMutation } from "../../../../../src/protocol/runtime/app-service-types.js"
 import { createRuntimeConnection } from "../../../../../src/protocol/client/runtime/connection.js"
-import { explainedByConnection, laneEndCause, lostWithLane } from "../../../../../src/protocol/client/runtime/connection-failures.js"
+import { explainedByConnection, foundNothingListening, laneEndCause, lostWithLane } from "../../../../../src/protocol/client/runtime/connection-failures.js"
 import { CONTROL_RPC_DEADLINE_MS } from "../../../../../src/infra/timing/with-deadline.js"
 import { RuntimeCallTimeout } from "../../../../../src/protocol/rpc/runtime-client-deadlines.js"
 import { RuntimeClientDiagnosticSchema } from "../../../../../src/protocol/runtime/runtime-client-diagnostics.js"
@@ -465,6 +465,20 @@ describe("runtime connection lanes", () => {
     } finally {
       await connection.close()
       await runtime.close()
+    }
+  })
+
+  test("a call with no listener fails with the open failure when the socket never opens", async () => {
+    const socket = Layer.effect(Socket.Socket)(Socket.fromTransformStream(Effect.fail(new Socket.SocketError({ reason: new Socket.SocketOpenError({ kind: "Unknown", cause: new Error("nothing listens there") }) }))))
+    const connection = createRuntimeConnection({ socket })
+    try {
+      // A mutation has no deadline, so only the socket's failure can end it.
+      const outcome = await settled(connection.dispatch({ type: "session.activate", sessionId: "s" }))
+      assert.equal(outcome.ok, false)
+      if (outcome.ok) return
+      assert.equal(foundNothingListening(outcome.cause), true)
+    } finally {
+      await connection.close()
     }
   })
 

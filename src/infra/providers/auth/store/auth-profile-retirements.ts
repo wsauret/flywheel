@@ -31,7 +31,7 @@ export function readAuthProfileRetirements(auth: ContainedDirectory): AuthProfil
     if (typeof successors !== "object" || successors === null || Array.isArray(successors)) throw new Error("invalid successors");
     const canonical: AuthProfileSuccessors = Object.create(null);
     for (const [retired, successor] of Object.entries(successors)) {
-      if (typeof successor !== "string") throw new Error("invalid successor");
+      if (typeof successor !== "string") throw new TypeError("invalid successor");
       if (Object.hasOwn(successors, successor)) throw new Error("successors must be live one-hop ids");
       const id = requireAuthProfileId(retired);
       const successorId = requireAuthProfileId(successor);

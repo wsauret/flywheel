@@ -40,7 +40,7 @@ export async function transformSolidFixture(source: string, path: string, render
         babelrc: false,
         presets: [["babel-preset-solid", preset], ["@babel/preset-typescript"]],
       })
-      if (typeof transformed?.code !== "string") throw new Error(`Solid ${renderer} transform failed for ${path}`)
+      if (typeof transformed?.code !== "string") throw new TypeError(`Solid ${renderer} transform failed for ${path}`)
       return transformed.code
     },
   })

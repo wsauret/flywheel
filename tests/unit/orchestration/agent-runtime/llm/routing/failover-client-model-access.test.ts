@@ -38,7 +38,7 @@ describe("a refused model in the failover walk", () => {
       build: async (provider) => fakeClient(provider, throwingStream(Object.assign(new ModelAccessRefusedError("429 Extra usage is required for long context requests.", refusal), { status: 429 }))),
     });
     const error = await requestEvents(client).then(() => { throw new Error("expected the request to reject") }, (thrown: unknown) => thrown);
-    if (!(error instanceof AllCandidatesExhaustedError)) throw new Error("expected AllCandidatesExhaustedError");
+    if (!(error instanceof AllCandidatesExhaustedError)) throw new TypeError("expected AllCandidatesExhaustedError");
     const copy = describeAgentFailure(toFailureReason(error));
     expect(copy.title).toBe(title);
     expect(copy.guidance).toContain(guidance);

@@ -11,7 +11,7 @@ import { errorDetail, errorMessage } from "../../../../infra/diagnostics/error-m
 import { ensureEventLoopLagSampler } from "../../../../infra/diagnostics/event-loop-lag.js"
 import { startupTrace } from "../../../../infra/diagnostics/startup-trace.js"
 import { createStartupTimeline } from "../../../../infra/diagnostics/startup-timeline.js"
-import type { LauncherScope } from "../../../../infra/process-supervisor.js"
+import { backgroundLauncher, type LauncherScope } from "../../../../infra/process-supervisor.js"
 import type { PersistentProcessClient } from "../../../../infra/supervision/persistent/persistent-process-manager.js"
 import type { BridgedPersistentProcessClient } from "../../../../infra/supervision/persistent/persistent-process-bridge.js"
 import type { RuntimeChatDefault } from "../../../../protocol/runtime/app-service-types.js"
@@ -339,7 +339,7 @@ async function composeRuntime(options: RuntimeCompositionOptions, scope: Runtime
   const configProjection = scope.own("runtime-config-projection", createRuntimeConfigProjection({ owner: runtimeConfig, projectRoot, publish: bus.publish, notify }), (projection) => projection.dispose())
   const gitAiAttributionService = options.canonicalRepositoryRoot === undefined
     ? undefined
-    : scope.own("git-ai-attribution-service", createGitAiAttributionService({ canonicalRepositoryRoot: options.canonicalRepositoryRoot, runOwnedCommand: ownedCommandRunner(options.launcher) }), (service) => service.dispose())
+    : scope.own("git-ai-attribution-service", createGitAiAttributionService({ canonicalRepositoryRoot: options.canonicalRepositoryRoot, runOwnedCommand: ownedCommandRunner(backgroundLauncher(options.launcher)) }), (service) => service.dispose())
   const gitAiAttribution = scope.own("git-ai-attribution-projection", createGitAiAttributionProjection({ ...(gitAiAttributionService ? { service: gitAiAttributionService } : {}), publish: bus.publish }), (projection) => { projection.dispose() })
 
   const persistentPolicy = await persistentProcessPolicy({ userDataRoot, forcedByCli: options.allowPersistentProcesses, owner: runtimeConfig })

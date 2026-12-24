@@ -106,7 +106,7 @@ function isWireValue(value: unknown): value is WireValue {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 function wireArray(value: unknown): readonly WireValue[] {
-  if (!Array.isArray(value)) throw new Error("expected an array of wire objects");
+  if (!Array.isArray(value)) throw new TypeError("expected an array of wire objects");
   return value.filter(isWireValue);
 }
 

@@ -667,6 +667,8 @@ export function createChatRunnerLifecycle(lifecycleInput: ChatRunnerLifecycleInp
         // A background wait may already have settled its last save point.
         if (wait.turnCut() === undefined) durability.begin()
         wait.cut("person")
+        const { saving } = durability
+        if (saving) deps.infra.sessionEventWriter.openInterruptWindow(saving)
         emit("agent.turn.interrupted", { sessionId, data: {} })
       }
       return interrupted

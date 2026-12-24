@@ -328,7 +328,7 @@ Harbor's `result.json` remains the authority for trial identity, verifier reward
 Run the local checks without provider spend:
 
 ```bash
-bun run lint:bench
+bun run lint:test-types
 bun run lint:doc-coherence
 bun run lint:doc-src-paths
 bun test tests/unit/bench/harbor-*.test.ts

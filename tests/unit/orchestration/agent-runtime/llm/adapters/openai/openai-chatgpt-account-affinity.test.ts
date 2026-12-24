@@ -282,7 +282,7 @@ describe("ChatGPT account affinity", () => {
     expect(headers[0]?.has("content-length")).toBe(false);
     expect(bodies[0]).toBeInstanceOf(Uint8Array);
     const body = bodies[0];
-    if (!(body instanceof Uint8Array)) throw new Error("expected compressed body");
+    if (!(body instanceof Uint8Array)) throw new TypeError("expected compressed body");
     const decoded = new TextDecoder().decode(Bun.zstdDecompressSync(body));
     expect(decoded).toContain(input);
   });

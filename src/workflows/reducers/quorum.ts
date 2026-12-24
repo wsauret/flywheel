@@ -124,7 +124,7 @@ function voteOf(slot: ReducerInputSlot, field: string): Vote {
  *  so another value is a broken invariant. */
 function groupOf(slot: ReducerInputSlot, groupBy: string): string {
   const value = isRecord(slot.item) ? slot.item[groupBy] : undefined;
-  if (typeof value !== "string") throw new Error(`Workflow invariant rejected quorum group_by "${groupBy}" of agent "${slot.key}"`);
+  if (typeof value !== "string") throw new TypeError(`Workflow invariant rejected quorum group_by "${groupBy}" of agent "${slot.key}"`);
   return value;
 }
 

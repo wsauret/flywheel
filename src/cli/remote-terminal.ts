@@ -125,7 +125,7 @@ export function guardRelease(options: ReleaseGuardOptions): ReleaseInstallState 
     set({ status: "installing", version })
     void (async () => {
       const successor = await options.install(version)
-      if (typeof successor === "string") throw new Error(successor)
+      if (typeof successor === "string") throw new TypeError(successor)
       return await options.follow(successor)
     })().catch((cause: unknown) => {
       log.warn("this terminal could not install the remote runtime's release", { version, error: errorMessage(cause) })

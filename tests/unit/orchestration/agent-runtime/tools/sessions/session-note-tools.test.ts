@@ -109,7 +109,7 @@ describe("conversation checkpoint tools", () => {
     const tools = (await plan()).tools;
     const overview = async () => {
       const result = await executePreparedTool(prepareToolCall({ id: "read", name: "checkpoint_read", input: {} }, tools, admitEveryTool), makeContext({ executionCwd: root, capabilities: promptCapabilities([{ name: "skill" }]) }));
-      if (typeof result.content !== "string") throw new Error("expected a text checkpoint overview");
+      if (typeof result.content !== "string") throw new TypeError("expected a text checkpoint overview");
       expect(Buffer.byteLength(result.content, "utf8")).toBeLessThanOrEqual(30_000);
       return result.content;
     };
@@ -177,7 +177,7 @@ describe("conversation checkpoint tools", () => {
     expect((await run("checkpoint_replace", { section: "decisions", value: [] })).outcome).toBe("error");
     expect((await owner.read())?.decisions).toEqual([...decisions, last]);
     const overview = await run("checkpoint_read", {});
-    if (typeof overview.content !== "string") throw new Error("expected a text checkpoint overview");
+    if (typeof overview.content !== "string") throw new TypeError("expected a text checkpoint overview");
     expect(Buffer.byteLength(overview.content, "utf8")).toBeLessThan(30_000);
     expect(overview.content).toContain("n".repeat(15_000));
     expect(overview.content).toMatch(/\nSize: Working state [\d,]+ of 16,384 bytes; intent and decisions [\d,]+ of 16,384 bytes\.$/);
@@ -204,7 +204,7 @@ describe("conversation checkpoint tools", () => {
       let offset: number | null = 0;
       while (offset !== null) {
         const result = await executePreparedTool(prepareToolCall({ id: "page", name: "checkpoint_read", input: { section: "decisions", offset } }, tools, admitEveryTool), context);
-        if (typeof result.content !== "string") throw new Error("expected a text decisions page");
+        if (typeof result.content !== "string") throw new TypeError("expected a text decisions page");
         expect(Buffer.byteLength(result.content, "utf8")).toBeLessThanOrEqual(toolResultWireBytes);
         const page = JSON.parse(result.content);
         paged += page.content;
@@ -252,7 +252,7 @@ describe("conversation checkpoint tools", () => {
     const read = (input: { [key: string]: unknown }) => executePreparedTool(prepareToolCall({ id: "read", name: "checkpoint_read", input }, tools, admitEveryTool), context);
     const overview = await read({});
     expect(overview.outcome).toBe("ok");
-    if (typeof overview.content !== "string") throw new Error("expected a text checkpoint overview");
+    if (typeof overview.content !== "string") throw new TypeError("expected a text checkpoint overview");
     expect(overview.content).toContain('checkpoint_read({ "section": "workingNotes", "offset": 0 })');
     expect(overview.content).toContain(`${Buffer.byteLength(stored, "utf8")} bytes`);
     expect(overview.content).not.toContain("unique middle");
@@ -262,7 +262,7 @@ describe("conversation checkpoint tools", () => {
     while (offset !== null) {
       const result = await read({ section: "workingNotes", offset });
       expect(result.outcome).toBe("ok");
-      if (typeof result.content !== "string") throw new Error("expected a text checkpoint page");
+      if (typeof result.content !== "string") throw new TypeError("expected a text checkpoint page");
       expect(Buffer.byteLength(result.content, "utf8")).toBeLessThanOrEqual(30_000);
       const page = JSON.parse(result.content);
       expect(typeof page.content).toBe("string");

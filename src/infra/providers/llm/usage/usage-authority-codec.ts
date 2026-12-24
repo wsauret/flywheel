@@ -188,7 +188,7 @@ export function usageRangeBounds(startMs: number, endMs: number): UsageRangeBoun
 /** Derives the current local calendar month as a strict half-open range. */
 export function localMonthBounds(atMs: number): UsageRangeBounds {
   const at = new Date(atMs);
-  if (!Number.isFinite(at.getTime())) throw new Error("Usage month timestamp must be finite");
+  if (!Number.isFinite(at.getTime())) throw new TypeError("Usage month timestamp must be finite");
   const start = new Date(at.getFullYear(), at.getMonth(), 1).getTime();
   const end = new Date(at.getFullYear(), at.getMonth() + 1, 1).getTime();
   return usageRangeBounds(start, end);

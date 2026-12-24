@@ -44,8 +44,9 @@ function encodeSwap(write: Extract<InFlightWrite, { op: "swap" }>): typeof WireS
   const { payload, ...fields } = write
   return { ...fields, payloadJson: write.payloadJson ?? (payload === null ? null : JSON.stringify(payload)) }
 }
+/** The `urgent` mark orders the sender's own queue, so it does not cross. */
 function encodeAppend(event: GuardedEventStoreAppend): WireAppend {
-  const { payload, inFlight, ...fields } = event
+  const { payload, inFlight, urgent: _urgent, ...fields } = event
   return { ...fields, payloadJson: event.payloadJson ?? JSON.stringify(payload), ...(inFlight ? { inFlight: inFlight.map(encodeCell) } : {}) }
 }
 function encodeItem(item: EventStoreWriteItem): WireItem {

@@ -138,7 +138,7 @@ describe("antigravity step gate", () => {
     const { gate, address } = await open()
     const refusal = await openStepGate({ address, gateId: GATE_ID }).then(() => undefined, (error: unknown) => error)
     expect(refusal).toBeInstanceOf(RouteUnavailableError)
-    if (!(refusal instanceof EngineUnavailableError)) throw new Error(`expected the login-in-use refusal, got ${String(refusal)}`)
+    if (!(refusal instanceof EngineUnavailableError)) throw new TypeError(`expected the login-in-use refusal, got ${String(refusal)}`)
     expect(refusal.reason).toBe("login-in-use")
     expect(refusal.message).not.toContain(address)
     gate.grant("S")

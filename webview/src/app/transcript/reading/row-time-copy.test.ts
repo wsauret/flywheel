@@ -59,7 +59,7 @@ test("a Copy click adds no work to later changes of the row's block", () => {
       // A delegated click runs its handler outside every Solid owner, as this call does.
       copy() {
         const click = button.properties.onClick
-        if (typeof click !== "function") throw new Error("Missing Copy handler")
+        if (typeof click !== "function") throw new TypeError("Missing Copy handler")
         click({ currentTarget: button })
       },
       readsForChange(content: string) {

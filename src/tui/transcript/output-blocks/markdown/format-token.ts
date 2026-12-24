@@ -2,7 +2,7 @@
 
 import type { TextChunk } from "@opentui/core"
 import type { MarkdownStyles, StyleSpec } from "./markdown-styles.js"
-import { marked, type Token, type Tokens } from "marked"
+import { marked, type Lexer, type Token, type Tokens } from "marked"
 import { escapePipesInCodespans } from "./codespan-pipes.js"
 
 const QUOTE_RULE = "\u2502"
@@ -37,11 +37,27 @@ function trailingNewlines(raw: string | undefined): string {
   return raw?.match(/\n+$/)?.[0] ?? ""
 }
 
-// SAFETY: marked's public types omit `Tokenizer.prototype`. The table rule below
-// delegates to this built-in method after it escapes the row text. Shape verified
-// against the installed marked Tokenizer prototype.
+interface BuiltInTokenizer {
+  table: (src: string) => Tokens.Table | undefined
+  paragraph: (src: string) => Tokens.Paragraph | undefined
+  lheading: (src: string) => Tokens.Heading | undefined
+  fences: (src: string) => Tokens.Code | undefined
+}
+
+// SAFETY: marked's public types omit `Tokenizer.prototype`. The rules below
+// delegate to these built-in methods. Shape verified against the installed marked
+// Tokenizer prototype.
 // oxlint-disable-next-line typescript/consistent-type-assertions -- boundary: marked omits the runtime Tokenizer constructor from its public type
-const builtInTable = (marked as { Tokenizer: { prototype: { table: (src: string) => Tokens.Table | undefined } } }).Tokenizer.prototype.table
+const builtIn = (marked as { Tokenizer: { prototype: BuiltInTokenizer } }).Tokenizer.prototype
+
+/** Gives the paragraph or heading that a built-in rule just made the lines of `source`.
+ *  marked lexes inline text later, from the queue entry that the rule added last. */
+function withSourceLines<T extends Tokens.Paragraph | Tokens.Heading>(token: T, source: string, lexer: Lexer): T {
+  const queued = lexer.inlineQueue.at(-1)
+  if (queued) queued.src = source
+  token.text = source
+  return token
+}
 
 let lexerConfigured = false
 
@@ -52,6 +68,10 @@ let lexerConfigured = false
  * - `~` never starts strikethrough. Model prose uses it to mean "about", as in ~100.
  * - Angle brackets are literal text. Terminal prose has no HTML, so `<pipeline>` shows as typed.
  * - A `|` inside a backtick code span of a table row stays in its cell instead of starting a new column.
+ * - The lines of a paragraph or an underlined heading keep their indentation. marked drops it
+ *   because HTML collapses it, but the terminal shows each source line on its own row.
+ * - The text of a fence never ends with the terminator of its last line. marked keeps that newline
+ *   only when the last line is blank, and the terminal would show it as one more blank row.
  */
 export function configureMarkdownLexer(): void {
   if (lexerConfigured) return
@@ -68,10 +88,24 @@ export function configureMarkdownLexer(): void {
         const rows = (this as { rules: { block: { table: RegExp } } }).rules.block.table.exec(src)?.[0]
         if (rows === undefined) return undefined
         const escapedRows = rows.split("\n").map(escapePipesInCodespans).join("\n")
-        const table = builtInTable.call(this, escapedRows + src.slice(rows.length))
+        const table = builtIn.table.call(this, escapedRows + src.slice(rows.length))
         // The lexer advances by `raw`, so it must be the source text, not the escaped copy.
         if (table) table.raw = rows
         return table
+      },
+      paragraph(src: string) {
+        const paragraph = builtIn.paragraph.call(this, src)
+        return paragraph && withSourceLines(paragraph, paragraph.raw.replace(/\n$/, ""), this.lexer)
+      },
+      lheading(src: string) {
+        const heading = builtIn.lheading.call(this, src)
+        // The last line of `raw` is the underline.
+        return heading && withSourceLines(heading, heading.raw.slice(0, heading.raw.lastIndexOf("\n")).trim(), this.lexer)
+      },
+      fences(src: string) {
+        const fence = builtIn.fences.call(this, src)
+        if (fence) fence.text = fence.text.replace(/\n$/, "")
+        return fence
       },
     },
   })

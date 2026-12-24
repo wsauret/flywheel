@@ -32,7 +32,7 @@ const isEvidenceQuery = Schema.is(Schema.Union([MutationFilesQuerySchema, Mutati
  *  serving of `RuntimeProtocolRpc`, with a byte window in place of
  *  stop-and-wait stream acknowledgements.
  *
- *  This is Effect's `RpcServer.layerProtocolSocketServer` (effect 4.1.2,
+ *  This is Effect's `RpcServer.layerProtocolSocketServer` (effect 4.1.7,
  *  `RpcServer.ts` `makeSocketProtocol`) with one change. Effect
  *  sends one stream chunk and then waits for the client's `Ack` before it
  *  takes the next batch, so a lane carries at most one batch for each round

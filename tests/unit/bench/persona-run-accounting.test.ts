@@ -171,7 +171,7 @@ function request(signal?: AbortSignal): PersonaTaskRequest {
 
 async function failureOf(runtime: BenchmarkRuntime, signal?: AbortSignal): Promise<PersonaTaskFailure> {
   const error = await runPersonaTask(runtime, request(signal)).then(() => undefined, (reason) => reason);
-  if (!(error instanceof PersonaTaskFailure)) throw new Error(`expected a PersonaTaskFailure, got ${String(error)}`);
+  if (!(error instanceof PersonaTaskFailure)) throw new TypeError(`expected a PersonaTaskFailure, got ${String(error)}`);
   return error;
 }
 

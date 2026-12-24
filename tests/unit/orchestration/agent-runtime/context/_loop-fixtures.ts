@@ -200,7 +200,7 @@ export function throwLoopError(error: Error | undefined): void {
  *  opens the fresh context. */
 export async function resetOpening(input: Parameters<typeof resetOpeningContent>[0]): Promise<string> {
   const content = await resetOpeningContent(input);
-  if (typeof content !== "string") throw new Error("expected one text opening");
+  if (typeof content !== "string") throw new TypeError("expected one text opening");
   return content;
 }
 

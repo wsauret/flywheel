@@ -67,7 +67,7 @@ describe("provider-request-audit projection invariants", () => {
       caught = err
     }
 
-    if (!(caught instanceof InvariantViolation)) throw new Error("expected an InvariantViolation")
+    if (!(caught instanceof InvariantViolation)) throw new TypeError("expected an InvariantViolation")
     expect(caught.kind).toBe("missing-producer-event")
     expect(caught.eventType).toBe("model.stream.summary.recorded")
     expect(caught.detail).toContain("ghost-request")

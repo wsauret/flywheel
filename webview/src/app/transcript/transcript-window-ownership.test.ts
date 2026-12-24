@@ -84,14 +84,14 @@ describe("a window that opened inside a turn", () => {
       assert.ok(viewport)
       viewport.properties.rectHeight = 400
       const scroll = viewport.properties.onScroll
-      if (typeof scroll !== "function") throw new Error("Missing scroll handler")
+      if (typeof scroll !== "function") throw new TypeError("Missing scroll handler")
       mounted.receiveWatch("second", 12, 2)
       const jump = mounted.watchJump()
       assert.ok(jump)
       assert.match(String(jump.properties["aria-label"]), /2 new lines/i)
       mounted.receiveWatch("first", 7, 1)
       const click = jump.properties.onClick
-      if (typeof click !== "function") throw new Error("Missing watch jump")
+      if (typeof click !== "function") throw new TypeError("Missing watch jump")
       await click()
       assert.deepEqual(mounted.watchRequests(), ["second"])
       assert.equal(mounted.watchJump(), jump, "requesting a page does not read the lines")
@@ -214,7 +214,7 @@ describe("a window that opened inside a turn", () => {
     const mounted = mountToolGroup([watch])
     try {
       const click = mounted.elements().find(node => node.properties["data-watch-tool"] === "watch")?.properties.onClick
-      if (typeof click !== "function") throw new Error("Missing watch disclosure")
+      if (typeof click !== "function") throw new TypeError("Missing watch disclosure")
       click()
       assert.match(mounted.text(), /recorded line/)
       click()
@@ -285,7 +285,7 @@ describe("a window that opened inside a turn", () => {
       viewport.scrollHeight = 5000
       viewport.clientHeight = 600
       const scroll = viewport.properties.onScroll
-      if (typeof scroll !== "function") throw new Error("Missing scroll handler")
+      if (typeof scroll !== "function") throw new TypeError("Missing scroll handler")
       viewport.scrollTop = 4400
       scroll()
       viewport.scrollTop = 500
@@ -379,7 +379,7 @@ describe("an opened tool stretch", () => {
       assert.ok(thoughtControl)
       const toggleThought = thoughtControl.properties.onClick
       assert.equal(typeof toggleThought, "function")
-      if (typeof toggleThought !== "function") throw new Error("Missing Thought control")
+      if (typeof toggleThought !== "function") throw new TypeError("Missing Thought control")
       toggleThought()
       assert.equal(thoughtControl.properties["aria-expanded"], true)
       mounted.publish({ blocks: stretch, startBlockIndex: 0, hasBefore: false })
@@ -417,7 +417,7 @@ describe("an older page that lands while the transcript scrolls", () => {
       const viewport = mounted.viewport()
       assert.ok(viewport)
       const scroll = viewport.properties.onScroll
-      if (typeof scroll !== "function") throw new Error("Missing scroll handler")
+      if (typeof scroll !== "function") throw new TypeError("Missing scroll handler")
       const ids = () => mounted.rows().map(row => row.id)
       mounted.frame()
       viewport.scrollTop = -14
@@ -515,7 +515,7 @@ describe("a restored reading place", () => {
       viewport.scrollHeight = 5000
       await settle()
       const scroll = viewport.properties.onScroll
-      if (typeof scroll !== "function") throw new Error("Missing scroll handler")
+      if (typeof scroll !== "function") throw new TypeError("Missing scroll handler")
       // A clamp or a stray scroll near the tail while the older page is on its way.
       viewport.scrollTop = 4990
       scroll()

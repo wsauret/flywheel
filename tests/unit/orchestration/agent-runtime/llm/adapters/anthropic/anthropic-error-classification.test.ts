@@ -40,7 +40,7 @@ describe("Anthropic quota and model access failures", () => {
   test("a 429 asking for usage credits refuses the extended window, not the provider", () => {
     const classified = classifyAnthropicError(apiError(429, "Usage credits are required for long context requests."));
     expect(classified).toBeInstanceOf(ModelAccessRefusedError);
-    if (!(classified instanceof ModelAccessRefusedError)) throw new Error("expected ModelAccessRefusedError");
+    if (!(classified instanceof ModelAccessRefusedError)) throw new TypeError("expected ModelAccessRefusedError");
     expect(classified.refusal).toEqual({ kind: "extended-context", contextLimit: 200_000 });
   });
 
@@ -48,7 +48,7 @@ describe("Anthropic quota and model access failures", () => {
     const body = { type: "error", error: { type: "not_found_error", message: "model: claude-opus-9" } };
     const classified = classifyAnthropicError(new Anthropic.APIError(404, body, undefined, new Headers()));
     expect(classified).toBeInstanceOf(ModelAccessRefusedError);
-    if (!(classified instanceof ModelAccessRefusedError)) throw new Error("expected ModelAccessRefusedError");
+    if (!(classified instanceof ModelAccessRefusedError)) throw new TypeError("expected ModelAccessRefusedError");
     expect(classified.refusal).toEqual({ kind: "model" });
   });
 

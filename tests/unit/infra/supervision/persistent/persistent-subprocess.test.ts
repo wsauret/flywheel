@@ -123,6 +123,25 @@ describe("persistent subprocess", () => {
     expect(events).toEqual(["go", "stop", "closed"])
   })
 
+  test("a launch at background priority lowers the command through its POSIX supervisor, and through the Windows launch, which has no supervisor", async () => {
+    const lowered: boolean[] = []
+    const child = { pid: 42, exited: new Promise<number>(() => {}), unref: () => {} }
+    const posix = posixPlatform({
+      launch: async (request) => {
+        lowered.push(request.command.includes("--background-priority"))
+        return { ...child, control: { drained: Promise.resolve(), write: async () => {}, close: async () => {} } }
+      },
+    })
+    const windows = defaultPlatform({ launch: async (_request, priority) => { lowered.push(priority === "background"); return child } })
+
+    for (const platform of [posix, windows]) {
+      await launchPersistentSubprocess(command, { platform, priority: "background" })
+      await launchPersistentSubprocess(command, { platform })
+    }
+
+    expect(lowered).toEqual([true, false, true, false])
+  })
+
   test("retains POSIX control after an unsettled stop and retries the same supervisor", async () => {
     const words: string[] = []
     let attempts = 0

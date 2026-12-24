@@ -172,7 +172,7 @@ export async function mountChildCommandPanel(options: {
        *  hands keys to the panel. True when the panel took the key. */
       async key(label: string, key: string) {
         const enter = rows().find((row) => labelOf(row) === label)?.properties.onMouseEnter
-        if (typeof enter !== "function") throw new Error(`No ${label} row`)
+        if (typeof enter !== "function") throw new TypeError(`No ${label} row`)
         enter({})
         const taken = panel.onKeyDown({ key, preventDefault() {} })
         await settle()
@@ -189,20 +189,20 @@ export async function mountChildCommandPanel(options: {
           text: textContent(node).trim(),
           tap() {
             const handler = node.properties.onClick
-            if (typeof handler !== "function") throw new Error("The footer takes no tap")
+            if (typeof handler !== "function") throw new TypeError("The footer takes no tap")
             handler({ preventDefault() {} })
           },
         }
       },
       async pick(label: string) {
         const handler = rows().find((row) => labelOf(row) === label)?.properties.onClick
-        if (typeof handler !== "function") throw new Error(`No ${label} row`)
+        if (typeof handler !== "function") throw new TypeError(`No ${label} row`)
         handler({ preventDefault() {} })
         await settle()
       },
       press(label: string, eventName: "onPointerDown" | "onMouseDown") {
         const handler = rows().find((row) => labelOf(row) === label)?.properties[eventName]
-        if (typeof handler !== "function") throw new Error(`No ${eventName} for ${label}`)
+        if (typeof handler !== "function") throw new TypeError(`No ${eventName} for ${label}`)
         let prevented = false
         handler({ preventDefault() { prevented = true } })
         return prevented

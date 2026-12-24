@@ -115,7 +115,7 @@ describe("frozen workflow authorship benchmark arms", () => {
           expect(source.split("\n").slice(hunk.oldStart - 1, hunk.oldStart - 1 + hunk.oldLines)).toEqual(expected)
         }
         const patched = applyPatch(source, file)
-        if (typeof patched !== "string") throw new Error(`Cannot apply ${name} to ${sourcePath}`)
+        if (typeof patched !== "string") throw new TypeError(`Cannot apply ${name} to ${sourcePath}`)
         if (sourcePath === WORKFLOW_TOOL) {
           patchedWorkflowTools.set(name, patched)
           const { createWorkflowTool }: typeof import("../../../src/orchestration/agent-runtime/tools/definitions/workflow.js") = await import(`${resolve(root, WORKFLOW_TOOL)}?bench-arm=${name}`)
