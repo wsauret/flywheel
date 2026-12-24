@@ -420,8 +420,12 @@ export function createTurnDispatcher(deps: TurnDispatcherDeps): TurnDispatcher {
 
     // The stream publishes the canonical call only after this function
     // returns. Only the registered fiber waits here, never the producer.
-    const { sessionEventWriter, sessionId } = deps.toolContext;
-    const receipt = sessionEventWriter && sessionId ? registerToolInput(sessionEventWriter, sessionId, call) : undefined;
+    // Only a run that owns its conversation publishes its calls to the session
+    // (ARCH-SUBSTRATE-037). A learning review replays its chat's conversation
+    // and holds the writer for its audit facts alone, so no subscriber would
+    // ever acknowledge its input.
+    const { sessionEventWriter, sessionId, conversationId } = deps.toolContext;
+    const receipt = sessionEventWriter && sessionId && conversationId ? registerToolInput(sessionEventWriter, sessionId, call) : undefined;
     const entry: ToolEntry = {
       tc: call, registrationOrdinal: entries.length, fiber: null, drain: Effect.void,
       inputCommit: receipt ? Effect.promise(() => receipt.committed).pipe(
