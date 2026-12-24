@@ -1,6 +1,6 @@
 import { Context, Effect, Layer, ManagedRuntime } from "effect"
 import { EventReaderService, EventStoreService, EventStoreWriterLaneService, EventStoreWriterService, type EventStoreRuntime, type RuntimeEventState } from "../../../infra/substrate/store/event-store-effect.js"
-import type { EventStoreItemSettlement } from "../../../infra/substrate/store/event-store-types.js"
+import type { EventStoreItemSettlement, EventStoreWriteItem } from "../../../infra/substrate/store/event-store-types.js"
 import { createEventStoreWriterLane } from "../../../infra/substrate/store/event-store-writer-lane.js"
 import { ProjectStateRefusedError, ProjectStateUnavailableError, storedSettlement, type ProjectStateClient } from "./project-state-client.js"
 
@@ -38,31 +38,43 @@ export async function createProjectExecutionState(state: ProjectStateClient) {
   }
 }
 
+/** One batch is in flight to the state Worker at a time, and a batch takes no
+ *  further item once it holds this many facts. An interrupt's write cannot
+ *  pass an item already sent, so this bound is what makes its priority count:
+ *  with batches of 256 facts, the priority gained nothing. */
+const MAX_FACTS_IN_FLIGHT = 4
+
 function openExecutionStore(state: ProjectStateClient): RuntimeEventState {
   const lane = createEventStoreWriterLane({
-    async commitItems(items) {
-      const settlements: EventStoreItemSettlement[] = []
-      for (const item of items) {
-        // Each remote item is already a transaction. Settle separately so a later
-        // transport failure cannot retry or erase an earlier committed item.
-        try {
-          const sent = await state.hoistSessionContent(item)
-          const result = await state.control({ kind: "append", item: sent })
-          if (result.kind === "failed") throw result.error
-          if (result.kind === "refused") throw new ProjectStateRefusedError(result.reason, result.message)
-          if (result.kind !== "stored" || result.settlements.length !== 1) {
-            throw new ProjectStateUnavailableError("atomic append returned an invalid settlement")
-          }
-          const settlement = result.settlements[0]
-          if (!settlement) throw new ProjectStateUnavailableError("atomic append returned no settlement")
-          settlements.push(storedSettlement(sent, settlement))
-        } catch (error) {
-          settlements.push({ kind: "rejected", error })
-        }
+    // Sends the items in order without a wait for each answer. The channel and
+    // the state Worker's execution lane are FIFO, so the items commit in that
+    // order. Each remote item is its own transaction and settles alone, so a
+    // later transport failure cannot retry or erase an earlier committed item.
+    async commitItems(items, settled) {
+      // Content is immutable and commits no fact, so all of it is staged at
+      // once; an append goes out only after its own content is stored.
+      const staged = items.map((item) => state.hoistSessionContent(item).then((sent) => ({ sent }), (error: unknown) => ({ error })))
+      const settlements: Promise<EventStoreItemSettlement>[] = []
+      for (const [index, content] of staged.entries()) {
+        const ready = await content
+        const outcome = "error" in ready ? Promise.reject(ready.error) : append(ready.sent)
+        settlements.push(outcome.catch((error: unknown): EventStoreItemSettlement => ({ kind: "rejected", error })).then((settlement) => {
+          settled?.(index, settlement)
+          return settlement
+        }))
       }
-      return settlements
+      return Promise.all(settlements)
     },
-  })
+  }, { maxBatchEvents: MAX_FACTS_IN_FLIGHT })
+
+  async function append(item: EventStoreWriteItem): Promise<EventStoreItemSettlement> {
+    const result = await state.control({ kind: "append", item })
+    if (result.kind === "failed") throw result.error
+    if (result.kind === "refused") throw new ProjectStateRefusedError(result.reason, result.message)
+    const settlement = result.kind === "stored" && result.settlements.length === 1 ? result.settlements[0] : undefined
+    if (!settlement) throw new ProjectStateUnavailableError("atomic append returned an invalid settlement")
+    return storedSettlement(item, settlement)
+  }
   const subscriptions = new Set<() => void>()
   let closing: Promise<void> | undefined
   return {

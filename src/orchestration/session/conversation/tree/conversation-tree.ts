@@ -494,6 +494,8 @@ export class ConversationTree {
      *  a turn-end record); an absent id allocates one. */
     ids: ReadonlyArray<string | undefined> = [],
     guardedSwaps: readonly InFlightWrite[] = [],
+    /** The batch records an interrupt (`EventStoreAppend`). */
+    urgent = false,
   ): Promise<AppendMessagesOutcome> {
     if (messages.length === 0) return { kind: "committed", ids: [] };
     let entries: readonly MessageEntry[] = [];
@@ -503,7 +505,7 @@ export class ConversationTree {
     }, [
       ...(queuedMessageDrops(messages, this.storage.getWorkflowId()) ?? []),
       ...guardedSwaps,
-    ], undefined, this.scheduling);
+    ], undefined, this.scheduling, urgent);
     if (outcome.kind === "committed") {
       this.invalidateCache();
       return { kind: "committed", ids: entries.map((entry) => entry.id) };

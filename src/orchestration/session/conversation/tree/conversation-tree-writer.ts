@@ -7,7 +7,7 @@ import type { ConversationTree } from "./conversation-tree.js";
 import type { ConversationEntry } from "../conversation-entry-types.js";
 import { notRunToolResult } from "./conversation-history-correction.js";
 import type { QueuedUserInputCell, QueuedUserInputCommitResult } from "../queued-user-inputs.js";
-import { cutDecision, cutRunningToolCall, interruptedTurnEnd, interruptedTurnMessage, questionExchangeOf, turnEndEntryId, type TurnEndEntry, type TurnInterruption } from "../turn-end-record.js";
+import { cutDecision, cutRunningToolCall, interruptedTurnEnd, interruptedTurnMessage, isRuntimeInterruption, questionExchangeOf, turnEndEntryId, type TurnEndEntry, type TurnInterruption } from "../turn-end-record.js";
 
 /** A swap of one finalized in-flight checkpoint that a canonical flush retires with its turn. */
 export interface FinalizedCheckpointSwap {
@@ -85,7 +85,9 @@ export interface ConversationTreeWriter {
    *  returned message is the record as the conversation reads now, which is
    *  what lands unless more of the turn arrives first; a parked loop, which
    *  has already enqueued all of its turn, holds it as its own history.
-   *  In-flight changes travel with the record, including when it queues. */
+   *  In-flight changes travel with the record, including when it queues. The
+   *  commit that lands a record of a deliberate interrupt, not the runtime's
+   *  own cut, passes the queued writes of other sessions. */
   commitTurnEnd(by: TurnInterruption, inFlight?: readonly InFlightWrite[]): Promise<ConversationMessage>;
   /** Commit held input only while idle, after finalized-result and interruption
    * recovery. Active turns reject rather than buffer. Append failures propagate. */
@@ -206,11 +208,8 @@ export function createConversationTreeWriter(deps: ConversationTreeWriterDeps): 
     const uncommitted = pending.map(({ message }) => tailEntry(message));
     const record = turnEndRecord(by, [...await tree.getBranchTail(cutDecision(uncommitted)), ...uncommitted]);
     if (!holding) {
-      if (inFlight.length === 0) await tree.appendMessage(record, id);
-      else {
-        const outcome = await tree.appendMessages([record], [id], inFlight);
-        if (outcome.kind === "notCommitted") throw outcome.cause;
-      }
+      const outcome = await tree.appendMessages([record], [id], inFlight, !isRuntimeInterruption(by));
+      if (outcome.kind === "notCommitted") throw outcome.cause;
     }
     return record;
   }
@@ -352,7 +351,8 @@ export function createConversationTreeWriter(deps: ConversationTreeWriterDeps): 
     closeAbandonedCalls(exchange, batch, ids, options.protectedToolUseIds ?? new Set());
     if (batch.length > 0) {
       const keyedIds = await notificationEntryIds(batch, ids);
-      const outcome = await tree.appendMessages(batch, keyedIds, inFlight);
+      const recordsInterrupt = releasedHeld.some((commit) => "turnEnd" in commit && !isRuntimeInterruption(commit.turnEnd));
+      const outcome = await tree.appendMessages(batch, keyedIds, inFlight, recordsInterrupt);
       switch (outcome.kind) {
         case "committed":
           releaseNotifications(batch);

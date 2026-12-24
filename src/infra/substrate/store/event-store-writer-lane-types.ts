@@ -82,7 +82,7 @@ export interface EventStoreWriterLane {
    * in-flight transitions. Guard conflicts resolve as values. */
   appendWriteItem(item: EventStoreWriteItem): Promise<GuardedAppendResult>
   /** Enqueue one ordinary event as its own item and await its commit. Queue
-   * pressure is absorbed by awaiting the in-flight flush and retrying. */
+   * pressure is absorbed by awaiting the items queued before it and retrying. */
   append(event: EventStoreAppend): Promise<StoredFact>
   /** Enqueue the events as one atomic item: they all land in one committed
    *  unit or the promise rejects with the real error and none of them land.
@@ -105,6 +105,10 @@ export interface EventStoreWriterLane {
    *  leases, because a lease enqueues synchronously and could not wait for it. */
   admitWritesThrough(admission: EventStoreWriteAdmission): void
   flush(): Promise<EventStoreDrainResult>
+  /** Stops admission, commits what is queued, and answers every caller with
+   *  the one result. It is failed only for a failure of its last flush that no
+   *  caller received: an append's failure rejects the append, and a lease
+   *  item's failure is the result of the lease barrier that waits for it. */
   dispose(): Promise<EventStoreDrainResult>
   state(): EventStoreWriterLaneState
   snapshot(): EventStoreWriterLaneSnapshot
@@ -115,8 +119,15 @@ export interface EventStoreWriterLane {
  *  extra turn. A rejection refuses the append. */
 export type EventStoreWriteAdmission = (sessionIds: readonly string[]) => Promise<void> | null
 
-/** The lane's substrate boundary: one flush transaction per call, one
- *  settlement per item. See `EventStoreItemSettlement` in event-store-types. */
+/** Reports the settlement of the item at `index` before its batch ends. */
+export type EventStoreItemSettled = (index: number, settlement: EventStoreItemSettlement) => void
+
+/** The lane's substrate boundary: one settlement per item. See
+ *  `EventStoreItemSettlement` in event-store-types. A writer that commits the
+ *  batch in one transaction only returns the settlements. A writer that
+ *  commits each item alone also reports each one through `settled` as it
+ *  commits, and returns a failure as a settlement instead of throwing it,
+ *  because the lane can commit a batch that threw again. */
 export interface EventStoreBatchWriter {
-  commitItems(items: ReadonlyArray<EventStoreWriteItem>): EventStoreItemSettlement[] | Promise<EventStoreItemSettlement[]>
+  commitItems(items: ReadonlyArray<EventStoreWriteItem>, settled?: EventStoreItemSettled): EventStoreItemSettlement[] | Promise<EventStoreItemSettlement[]>
 }

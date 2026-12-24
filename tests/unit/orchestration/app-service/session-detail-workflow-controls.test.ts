@@ -6,13 +6,14 @@ import { publishWorkerAttempt } from "../workflow-host/_workflow-host-fixtures.j
 import { contentEvidence } from "../../../../src/infra/substrate/runtime-facts/content-evidence.js"
 import { resolveEventStoreDbFile } from "../../../../src/infra/platform/files/paths.js"
 import { createSqliteEventStore } from "../../../../src/infra/substrate/store/sqlite-event-store.js"
+import { createEventStoreWriterLane } from "../../../../src/infra/substrate/store/event-store-writer-lane.js"
 import { createWorkflowDetailReader } from "../../../../src/orchestration/modules/workflows/protocol/detail.js"
 import { runtimeQueryResultSchema } from "../../../../src/protocol/rpc/runtime-protocol-schemas.js"
 import { buildDefinitionDriftRejectedFact } from "../../../../src/workflows/provenance/definition-provenance-facts.js"
 import { workflowControlInitializedEvent, workflowLaunchEvents } from "../../workflows/vm/_workflow-control-fixtures.js"
 import { createSessionManager } from "../../../../src/orchestration/session/manager.js"
 import { createWorkflowDurationReader } from "../../../../src/orchestration/modules/workflows/runs/duration.js"
-import { workflowRunWriter } from "../../../../src/orchestration/module-contract/module-catalog.js"
+import { workflowRunOwner, workflowRunWriter } from "../../../../src/orchestration/module-contract/module-catalog.js"
 import { publishTestWorkflow, startTestWorkflowMember } from "../session/_session-manager-fixtures.js"
 import { replayWorkflowControl } from "../../../../src/workflows/vm/recovery/fact-fold.js"
 import { readWorkflowRecovery } from "../../../../src/workflows/vm/recovery/recovery-fold.js"
@@ -123,6 +124,28 @@ describe("workflow aggregate detail controls", () => {
     expect(many.first.activeIntervals).toHaveLength(20)
     expect(many.first.activeIntervals[1]).toEqual({ start: 1000 + 1000 + 3_600_000, end: 1000 + 1000 + 3_600_000 + 1000 })
     expect({ requests: many.requests, same: many.same }).toEqual({ requests: few.requests, same: true })
+  })
+  test("a member's interrupt never moves the member's evidence ahead of the queued release of a run cut", async () => {
+    const root = tmp("workflow-duration-release-")
+    const store = createSqliteEventStore(resolveEventStoreDbFile(root))
+    const lane = createEventStoreWriterLane(store)
+    const clock = spyOn(Date, "now").mockReturnValue(1000)
+    try {
+      const manager = createSessionManager({ projectRoot: root, executionCwd: root, store })
+      const workflowId = await publishTestWorkflow(manager, { id: "release" })
+      const memberId = await startTestWorkflowMember(manager, store, workflowId)
+      const ofMember = { aggregateId: `session:${memberId}`, sessionId: memberId, version: 1, actor: "agent", payload: {} }
+      await lane.append(workflowRunOwner().cut(workflowId, { by: "person", timestamp: 2000 }))
+      clock.mockReturnValue(5000)
+      const queued = [
+        lane.append({ ...ofMember, aggregateId: "session:other", sessionId: "other", type: "model.requested", timestamp: 5000 }),
+        lane.append(workflowRunOwner().cut(workflowId, null)),
+        lane.append({ ...ofMember, type: "model.requested", timestamp: 6000 }),
+        lane.append({ ...ofMember, type: "subagent.paused", timestamp: 7000, urgent: true }),
+      ]
+      await Promise.all(queued)
+      expect(await createWorkflowDurationReader(asAsyncEventReadSurface(store))(workflowId, false)).toMatchObject({ durationMs: 2000, activeIntervals: [{ start: 1000, end: 2000 }, { start: 5000, end: 6000 }] })
+    } finally { clock.mockRestore(); await lane.dispose(); store.close() }
   })
   test("measures an open interval to the newest member evidence while the workflow head stays", async () => {
     const root = tmp("workflow-duration-evidence-")

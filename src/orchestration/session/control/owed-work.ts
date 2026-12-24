@@ -33,7 +33,7 @@ import { workflowMembershipReader } from "../metadata/workflow-membership.js"
 import { nextRunCut } from "../metadata/workflow-run-record.js"
 import { capacityWaitRetirement, readCapacityWait, readCapacityWaits } from "./capacity-wait-cell.js"
 import { readAttemptNeedsHost, readChildStop, readOwesContinuation } from "./chat-session-run-evidence.js"
-import { dropHostedWorkflow, HOSTED_WORKFLOW_IN_FLIGHT_KIND, isHostedWorkflow } from "./hosted-workflow-cell.js"
+import { dropHostedWorkflow, hostedWorkflowDrop, HOSTED_WORKFLOW_IN_FLIGHT_KIND, isHostedWorkflow } from "./hosted-workflow-cell.js"
 import { liveWorkflowControl, whenLiveChildRun } from "./live-session-control.js"
 import { installedChildSessionHistory } from "./module-session-operations.js"
 
@@ -179,7 +179,7 @@ export async function interruptOwedWork(input: OwedInterrupt): Promise<boolean> 
 /** The members of a run in an interrupt's scope that would continue, and,
  *  for the whole run, the run itself. */
 async function interruptOwedWorkflow(input: OwedInterrupt): Promise<boolean> {
-  const { reader, writer, id: workflowId, by, attemptIds } = input
+  const { reader, id: workflowId, by, attemptIds } = input
   const members = await workflowConversations(reader, workflowId, attemptIds)
   await input.settle?.([...new Set([...members.values()].filter((id) => id !== undefined))])
   const owed = attemptIds === undefined && await workflowOwed(reader, workflowId)
@@ -192,7 +192,6 @@ async function interruptOwedWorkflow(input: OwedInterrupt): Promise<boolean> {
   }
   if (attemptIds === undefined && interrupted) {
     await recordRunInterrupt(input, workflowId, by)
-    await dropHostedWorkflow(writer, workflowId)
   }
   if (interrupted) log.info("an interrupt ended a workflow that would have continued", { workflowId, by, whole: attemptIds === undefined })
   return interrupted
@@ -214,7 +213,7 @@ export async function endOwedTurn(input: OwedWorkPorts, turn: {
     // Pause before the cut: either run status still allows continuation if
     // the cut has not landed, but a committed person cut must keep the parent waiting.
     if (run?.status === "created" && run.conversationId === conversationId) {
-      await input.writer.append(history.preparePaused(sessionId, run.childRunId, interruptedTurnEnd(by).pausedBy))
+      await input.writer.append({ ...history.preparePaused(sessionId, run.childRunId, interruptedTurnEnd(by).pausedBy), urgent: !isRuntimeInterruption(by) })
     }
   }
   await recordInterrupt(input, turn, [capacityWaitRetirement])
@@ -276,11 +275,14 @@ async function workflowConversations(reader: AsyncEventStateReadSurface, workflo
   return new Map(conversations.map((id) => [id, members.get(id)]))
 }
 
-/** Persists a whole-run interrupt through the run's control owner. */
+/** Persists a whole-run interrupt through the run's control owner. The write
+ *  that records the cut also retires the run's hosted cell, so the interrupt
+ *  waits for one save, and an exit cannot leave the cell behind the cut. */
 async function recordRunInterrupt(input: Pick<OwedInterrupt, "reader" | "writer">, workflowId: string, by: PausedBy): Promise<void> {
   const current = await workflowRunReader(input.reader).readCut(workflowId)
   const next = nextRunCut(current, { by, timestamp: Date.now() })
-  if (next !== current) await input.writer.append(workflowRunOwner().cut(workflowId, next))
+  if (next === current) await dropHostedWorkflow(input.writer, workflowId)
+  else await input.writer.append({ ...workflowRunOwner().cut(workflowId, next), inFlight: [hostedWorkflowDrop] })
 }
 
 /** Records the turn end of an interrupt at the tail of a conversation that

@@ -68,6 +68,17 @@ beforeEach(() => {
 })
 
 describe("SessionFactWriter", () => {
+  it("marks a record urgent only when its caller records an interrupt", async () => {
+    const marks: (boolean | undefined)[] = []
+    const store = createSqliteEventStore(resolveEventStoreDbFile(tmpDir))
+    try {
+      const writer = createSessionFactWriter({ sessionId: "s1", writer: asAsyncEventWriter(store), lane: fakeLease((event) => { marks.push(event.urgent); return accepted(event) }) })
+      await writer.record(errorFact())
+      await writer.record(errorFact(), undefined, undefined, true)
+      expect(marks).toEqual([undefined, true])
+    } finally { store.close() }
+  })
+
   it.each(["record", "recordGuarded", "recordBatch", "transaction", "enqueue"] as const)("%s waits for publication after commit and propagates failure", async (method) => {
     const store = createSqliteEventStore(resolveEventStoreDbFile(tmpDir))
     const lane = createEventStoreWriterLane(store)

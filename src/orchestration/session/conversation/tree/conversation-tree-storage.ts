@@ -523,8 +523,9 @@ export class ConversationTreeStorage {
    *  guarded on (`BranchExtension`), retrying on a guard conflict until they
    *  commit, `extend` refuses, or the store refuses. Nothing to append
    *  commits nothing. A signal withdraws before writer admission only; an
-   *  accepted append must finish and advance the projection. */
-  extendBranch(extend: BranchExtension, inFlight?: readonly InFlightWrite[], signal?: AbortSignal, scheduling?: TaskSliceScheduling): Promise<AppendOutcome> {
+   *  accepted append must finish and advance the projection. `urgent` marks
+   *  an append that records an interrupt (`EventStoreAppend`). */
+  extendBranch(extend: BranchExtension, inFlight?: readonly InFlightWrite[], signal?: AbortSignal, scheduling?: TaskSliceScheduling, urgent = false): Promise<AppendOutcome> {
     return recoverProjectionPages(async () => {
       for (;;) {
         // Guard token BEFORE refresh: the batch must extend exactly the state
@@ -555,7 +556,7 @@ export class ConversationTreeStorage {
             log.info("context reset withdrawn before writer admission", { conversationId: this.conversationId, sessionId: this.sessionId })
             return { kind: "notCommitted", cause: signal.reason }
           }
-          result = await this.appendGuardedFacts(chatEntriesFacts(this.conversationId, entries), expectedSeq, inFlight)
+          result = await this.appendGuardedFacts(chatEntriesFacts(this.conversationId, entries), expectedSeq, inFlight, urgent)
         } catch (cause) {
           return { kind: "notCommitted", cause }
         }
@@ -667,9 +668,9 @@ export class ConversationTreeStorage {
 
   /** Appends `facts` in one transaction, each guarded on the sequence after
    *  the one before it. `inFlight` rides on the first. */
-  private async appendGuardedFacts(facts: readonly InlineConversationTreeFact[], expectedSeq: number, inFlight?: readonly InFlightWrite[]): Promise<GuardedAppendResult> {
+  private async appendGuardedFacts(facts: readonly InlineConversationTreeFact[], expectedSeq: number, inFlight?: readonly InFlightWrite[], urgent = false): Promise<GuardedAppendResult> {
     if (this.disposed) throw new Error("Session tree storage is disposed")
-    return this.writer.appendBatchGuarded(facts.map((fact, index) => this.toAppend(fact, expectedSeq + index, index === 0 ? inFlight : undefined)))
+    return this.writer.appendBatchGuarded(facts.map((fact, index) => ({ ...this.toAppend(fact, expectedSeq + index, index === 0 ? inFlight : undefined), ...(urgent ? { urgent } : {}) })))
   }
 
   // Extraction happens here, the last point before the payload turns durable

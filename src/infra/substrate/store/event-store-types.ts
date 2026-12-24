@@ -44,6 +44,11 @@ export interface EventStoreAppend {
    *  what was held in case it did not. A request attribute, never stored:
    *  StoredFact omits it. */
   inFlight?: readonly InFlightWrite[]
+  /** The append records an interrupt, so a writer lane commits its item ahead
+   *  of the queued items of other sessions. It changes no order within a
+   *  session or an aggregate. A request attribute, never stored: StoredFact
+   *  omits it. */
+  urgent?: boolean
 }
 
 /** Append shape for a compare-and-swap commit. At least one event in a guarded
@@ -198,7 +203,7 @@ export function isSessionHistoryFailure(error: unknown): boolean {
   return !(error instanceof StateRequestNotServedError) && !isAbortError(error)
 }
 
-export interface StoredFact extends Omit<EventStoreAppend, "payloadJson" | "contentRows" | "sessionContentNodes"> {
+export interface StoredFact extends Omit<EventStoreAppend, "payloadJson" | "contentRows" | "sessionContentNodes" | "urgent"> {
   position: number
   id: EventId
   seq: number
@@ -211,7 +216,7 @@ export type StoreAssignment = Pick<StoredFact, "id" | "position" | "seq">
 /** The fact the store holds for one append: the append without its request
  *  attributes, plus what the store assigned. */
 export function storedFact(event: GuardedEventStoreAppend, assigned: StoreAssignment): StoredFact {
-  const { expectedSeq: _guard, aggregateGuards: _readGuards, payloadJson: _serialized, contentRows: _content, sessionContentNodes: _nodes, inFlight: _inFlight, ...fields } = event
+  const { expectedSeq: _guard, aggregateGuards: _readGuards, payloadJson: _serialized, contentRows: _content, sessionContentNodes: _nodes, inFlight: _inFlight, urgent: _urgent, ...fields } = event
   return { ...fields, ...assigned }
 }
 

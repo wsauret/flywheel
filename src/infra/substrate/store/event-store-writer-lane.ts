@@ -8,6 +8,7 @@ import type {
   EventStoreBatchWriter,
   EventStoreDrainResult,
   EventStoreEnqueueResult,
+  EventStoreItemSettled,
   EventStorePendingTicket,
   EventStoreWriteAdmission,
   EventStoreWriterFailure,
@@ -38,7 +39,8 @@ const LOCK_RETRY_BUDGET_MS = 20_525
 // soon as the caller yields; this only paces the retry loop.
 const PRESSURE_RETRY_MS = 25
 // Bound on the append()/appendBatch() pressure-retry loop: each attempt awaits
-// a full flush, so exhausting this many means producers outrun the substrate.
+// the items queued before it, so exhausting this many means producers outrun
+// the substrate.
 const MAX_APPEND_ATTEMPTS = 8
 const MAX_CONTINUOUS_WORK_MS = 4
 /** A final drain this slow holds a project's close where a person waits. */
@@ -65,6 +67,9 @@ interface PendingItem {
   readonly units: number
   readonly commit: DeferredCommit
   readonly owner?: Set<PendingItem>
+  /** A barrier of the owning lease waits for this item, so it receives a
+   *  failure of it. */
+  awaited: boolean
   state: PendingEventState
 }
 
@@ -82,6 +87,11 @@ export function createEventStoreWriterLane(
   const nextTurn = time.nextTurn ?? (() => Bun.sleep(0))
   const queue: PendingItem[] = []
   const submitted = new Set<PendingItem>()
+  /** The failures of the running or last flush that no caller received. An
+   *  append rejects its caller, so only a lease item can be here. */
+  const unreceived = new Map<PendingItem, EventStoreWriterFailure>()
+  /** How many items at the head of the queue were moved there. */
+  let moved = 0
 
   let laneState: EventStoreWriterLaneState = "open"
   let queuedEvents = 0
@@ -118,7 +128,12 @@ export function createEventStoreWriterLane(
         return result
       }
 
-      await flush()
+      for (const item of accepted) {
+        item.awaited = true
+        unreceived.delete(item)
+      }
+      // Every accepted item is already scheduled, so the barrier waits for its
+      // own items and never for the later writes of other sessions.
       const settlements = await Promise.allSettled(accepted.map((item) => item.commit.promise))
       const acked = settlements.flatMap((settled) =>
         settled.status === "fulfilled" && settled.value.kind === "stored" ? [...settled.value.events] : [])
@@ -219,10 +234,12 @@ export function createEventStoreWriterLane(
       units,
       commit: deferredCommit(),
       ...(owner ? { owner } : {}),
+      awaited: false,
       state: "queued",
     }
     nextId += 1
     queue.push(item)
+    if (serialized.some((event) => event.urgent)) moveAhead(item)
     queuedEvents += units
     queuedBytes += bytes
     scheduleFlush()
@@ -231,8 +248,31 @@ export function createEventStoreWriterLane(
     return { kind: "item", item }
   }
 
+  /** Moves the newest item behind the items that moved before it and ahead of
+   *  every other one. A queued item that shares a session or an aggregate with
+   *  it, directly or through another item that moves, moves with it, so every
+   *  session and every aggregate keeps its order. The cost is one pass over
+   *  the bounded queue. */
+  function moveAhead(item: PendingItem): void {
+    const linked = new Set<string>()
+    const ahead: PendingItem[] = []
+    const passed: PendingItem[] = []
+    for (const queued of queue.splice(moved).toReversed()) {
+      const keys = orderKeys(queued)
+      if (queued !== item && !keys.some((key) => linked.has(key))) {
+        passed.push(queued)
+        continue
+      }
+      for (const key of keys) linked.add(key)
+      ahead.push(queued)
+    }
+    queue.push(...ahead.toReversed(), ...passed.toReversed())
+    moved += ahead.length
+    if (passed.length > 0) log.info("urgent write moved ahead of other sessions", { sessionId: item.sessionId, moved: ahead.length, passed: passed.length })
+  }
+
   /** Async writer surface over the lane: one event, one item, awaited commit.
-   *  Queue pressure is drained by awaiting the flush and retrying in place. */
+   *  Queue pressure is drained by awaiting the queued items and retrying in place. */
   async function append(event: EventStoreAppend): Promise<StoredFact> {
     // SAFETY: appendBatch stores one fact per append; we pass exactly one.
     return (await appendBatch([event]))[0]!
@@ -286,9 +326,11 @@ export function createEventStoreWriterLane(
       if (result.kind !== "pressure") {
         throw new Error(`event writer lane refused the append: ${result.kind}${"reason" in result ? ` (${result.reason})` : ""}${"message" in result ? ` ${result.message}` : ""}`)
       }
-      // A full flush empties the queue, so one await normally clears pressure;
-      // the attempt cap only guards a sustained producer flood.
-      await flush()
+      // The newest queued item commits after the items ahead of it, so its
+      // settlement normally clears pressure; the attempt cap only guards a
+      // sustained producer flood. A whole flush is no bound: it ends only when
+      // the queue is empty, which other sessions that keep writing prevent.
+      await queue.at(-1)?.commit.promise.catch(() => {})
     }
     throw new Error(`event writer lane append attempts exhausted under queue pressure (${MAX_APPEND_ATTEMPTS} attempts)`)
   }
@@ -370,6 +412,13 @@ export function createEventStoreWriterLane(
   async function flushLoop(): Promise<EventStoreDrainResult> {
     const acked: StoredFact[] = []
     let flushFailure: EventStoreWriterFailure | null = null
+    unreceived.clear()
+    const fail = (item: PendingItem, error: unknown): void => {
+      const failure = { message: errorMessage(error) }
+      flushFailure ??= failure
+      if (item.owner && !item.awaited) unreceived.set(item, failure)
+      failItem(item, error)
+    }
     while (queue.length > 0) {
       await yieldIfNeeded()
       const batch = takeBatch()
@@ -378,43 +427,34 @@ export function createEventStoreWriterLane(
         submitted.add(item)
       }
 
-      try {
-        const settlements = await commitItems(batch)
-        if (settlements.length !== batch.length) throw new Error(`event writer settled ${settlements.length} of ${batch.length} items`)
-        for (let i = 0; i < batch.length; i += 1) {
-          // SAFETY: i < batch.length, so the index is in bounds.
-          const item = batch[i]!
-          // SAFETY: the length check above proved settlements.length === batch.length.
-          const settlement = settlements[i]!
-          if (settlement.kind === "stored") {
-            item.state = "acked"
-            item.commit.resolve(settlement)
-            acked.push(...settlement.events)
-          } else if (settlement.kind === "conflict") {
-            item.state = "acked"
-            item.commit.resolve(settlement)
-          } else {
-            flushFailure ??= { message: errorMessage(settlement.error) }
-            failItem(item, settlement.error)
-          }
-          submitted.delete(item)
-          if (settlement.kind !== "rejected") clearOwner(item)
+      // Settles an item once: when the writer reports it, or with its batch.
+      const settle: EventStoreItemSettled = (index, settlement) => {
+        const item = batch[index]
+        if (!item || !submitted.delete(item)) return
+        if (settlement.kind === "rejected") {
+          fail(item, settlement.error)
+          return
         }
+        item.state = "acked"
+        item.commit.resolve(settlement)
+        if (settlement.kind === "stored") acked.push(...settlement.events)
+        clearOwner(item)
+      }
+      try {
+        const settlements = await commitItems(batch, settle)
+        if (settlements.length !== batch.length) throw new Error(`event writer settled ${settlements.length} of ${batch.length} items`)
+        for (const [index, settlement] of settlements.entries()) settle(index, settlement)
       } catch (err) {
         // The whole flush transaction failed (or the writer misbehaved): every
-        // item of THIS batch rejects with the real error, and the lane stays
+        // unsettled item of THIS batch rejects with the real error, and the lane stays
         // open for everything queued behind it -- callers decide what a
         // persistence failure means for them.
-        flushFailure = { message: errorMessage(err) }
-        log.error("lane batch failed; lane stays open", { ...snapshot(), batchItems: batch.length, error: flushFailure.message, errorDetail: errorDetail(err) })
-        for (const item of batch) {
-          failItem(item, err)
-          submitted.delete(item)
-        }
+        log.error("lane batch failed; lane stays open", { ...snapshot(), batchItems: batch.length, error: errorMessage(err), errorDetail: errorDetail(err) })
+        for (const item of batch) if (submitted.delete(item)) fail(item, err)
       }
     }
 
-    async function commitItems(batch: readonly PendingItem[]) {
+    async function commitItems(batch: readonly PendingItem[], settle: EventStoreItemSettled) {
       const start = performance.now()
       log.debug("lane batch commit start", batchFields(batch))
       const items: EventStoreWriteItem[] = batch.map((item) => ({
@@ -423,18 +463,18 @@ export function createEventStoreWriterLane(
         ...(item.inFlight ? { inFlight: item.inFlight } : {}),
         ...(item.sessionContentNodes ? { sessionContentNodes: item.sessionContentNodes } : {}),
       }))
-      const settlements = await commitThroughLockContention(items, batch)
+      const settlements = await commitThroughLockContention(items, batch, settle)
       const conflicts = settlements.filter((settlement) => settlement.kind === "conflict").length
       const rejected = settlements.filter((settlement) => settlement.kind === "rejected").length
       log.debug("lane batch commit done", { ...batchFields(batch), conflicts, rejected, durationMs: durationMs(start) })
       return settlements
     }
 
-    async function commitThroughLockContention(items: readonly EventStoreWriteItem[], batch: readonly PendingItem[]) {
+    async function commitThroughLockContention(items: readonly EventStoreWriteItem[], batch: readonly PendingItem[], settle: EventStoreItemSettled) {
       const deadline = time.now() + LOCK_RETRY_BUDGET_MS
       for (let attempt = 0; ; attempt += 1) {
         try {
-          return await writer.commitItems(items)
+          return await writer.commitItems(items, settle)
         } catch (err) {
           const remainingMs = deadline - time.now()
           if (!isSqliteBusyError(err) || remainingMs <= 0) throw err
@@ -468,6 +508,7 @@ export function createEventStoreWriterLane(
       const next = queue[0]!
       if (batch.length > 0 && batchBytes + next.bytes > cfg.maxBatchBytes) break
       queue.shift()
+      if (moved > 0) moved -= 1
       queuedEvents -= next.units
       queuedBytes -= next.bytes
       batch.push(next)
@@ -509,7 +550,9 @@ export function createEventStoreWriterLane(
     laneState = "draining"
     // Dispose always disposes: a failed final batch already rejected its
     // items' commits, so there is nothing left to hold the lane open for.
-    const result = await flush()
+    const { acked } = await flush()
+    const [failure] = unreceived.values()
+    const result: EventStoreDrainResult = failure ? { kind: "failed", error: failure, acked } : { kind: "drained", acked }
     await turn?.ended
     laneState = "disposed"
     // A step of the shutdown barrier, which records the whole; this record
@@ -560,6 +603,17 @@ export function createEventStoreWriterLane(
     state: () => laneState,
     snapshot,
   }
+}
+
+/** The sessions and aggregates in whose order an item takes part: those it
+ *  writes, those it guards on, and those whose in-flight cells it changes. */
+function orderKeys({ events, inFlight, sessionId }: PendingItem): readonly string[] {
+  const cells = [...inFlight ?? [], ...events.flatMap((event) => event.inFlight ?? [])]
+  return [
+    ...writtenSessionIds(events, sessionId).map((id) => `session ${id}`),
+    ...cells.flatMap((write) => "sessionId" in write && write.sessionId !== undefined ? [`session ${write.sessionId}`] : []),
+    ...events.flatMap((event) => [event, ...event.aggregateGuards ?? []].map(({ aggregateId }) => `aggregate ${aggregateId}`)),
+  ]
 }
 
 /** The sessions an item writes: its own and the session of each fact. */

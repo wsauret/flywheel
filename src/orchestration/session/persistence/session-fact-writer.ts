@@ -33,8 +33,9 @@ export interface SessionFactWriter {
    *  eventual batch. A lane-backed call retries pressure in order and rejects
    *  on invalid facts, append/commit failure, or exhausted/closed enqueue.
    *  `contentRows` ride the append into the same commit unit (tool output
-   *  dedup), so a referencing fact and its bytes land or fail together. */
-  record(fact: SessionFact, contentRows?: readonly ToolContentRow[], inFlight?: readonly InFlightWrite[]): Promise<StoredFact | null>
+   *  dedup), so a referencing fact and its bytes land or fail together.
+   *  `urgent` marks a fact that records an interrupt (`EventStoreAppend`). */
+  record(fact: SessionFact, contentRows?: readonly ToolContentRow[], inFlight?: readonly InFlightWrite[], urgent?: boolean): Promise<StoredFact | null>
   /** Validates every fact before one atomic append. Publishes only after the
    * whole batch commits; rejects storage failures and nested transaction use.
    * Returns null after disposal, when no facts can be acknowledged. */
@@ -55,7 +56,8 @@ export interface SessionFactWriter {
   /** Available only with a writer-lane lease. Makes one synchronous enqueue
    *  attempt; the caller handles pressure/closed results and the commit promise. */
   enqueue?(fact: SessionFact): EventStoreEnqueueResult
-  /** Flushes the shared lane queue and joins this writer's accepted publications.
+  /** Joins this writer's accepted facts and publications, not the facts of
+   * other writers that share the lane.
    * Publication failures reject after all accepted publications settle. */
   flush?(): Promise<EventStoreDrainResult>
   /** Available only with a writer-lane lease. Waits for this lease's accepted
@@ -269,9 +271,9 @@ export function createSessionFactWriter(deps: SessionFactWriterDeps): SessionFac
     throw new Error("session event writer enqueue attempts exhausted")
   }
 
-  async function record(fact: SessionFact, contentRows?: readonly ToolContentRow[], inFlight?: readonly InFlightWrite[]): Promise<StoredFact | null> {
+  async function record(fact: SessionFact, contentRows?: readonly ToolContentRow[], inFlight?: readonly InFlightWrite[], urgent = false): Promise<StoredFact | null> {
     if (disposed) return null
-    const event = prepare(fact, contentRows, inFlight)
+    const event = { ...prepare(fact, contentRows, inFlight), ...(urgent ? { urgent } : {}) }
     const fields = { sessionId, eventType: event.type, lane: lane ? "yes" : "no", batched: batch !== null }
     // Write path: one record per fact duplicates what the durable store already
     // holds. `events search` reads the fact itself, so the log record earns DEBUG.

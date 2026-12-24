@@ -41,13 +41,19 @@ function heldDispatch({ commandHandover, holdOnAbort = false, pauseSaved, rolesR
   const facts: SessionFact[] = [];
   const events: RuntimeEvent[] = [];
   const deactivated: string[] = [];
+  // Whether each save of the run's pause was marked to pass other sessions' saves.
+  const pauseSavesUrgent: boolean[] = [];
   let control: LiveChildControl | undefined;
   let runnerOptions: AgentOptions | undefined;
   const notification = createNotificationCapture();
   const track = notification.backgroundTasks.track;
   notification.backgroundTasks.track = (work) => track({ ...work, ...(work.stall ? { stall: { ...work.stall, timeoutMs: 10 } } : {}) });
   const sessionEventWriter: SessionFactWriter = discardingSessionFactWriter({
-    record: async (fact) => { if (fact.type === "subagent.paused") await pauseSaved; facts.push(fact); return null; },
+    record: async (fact, _contentRows, _inFlight, urgent = false) => {
+      if (fact.type === "subagent.paused") { pauseSavesUrgent.push(urgent); await pauseSaved; }
+      facts.push(fact);
+      return null;
+    },
     recordBatch: async () => null,
     recordGuarded: async () => null,
     transaction: async (fn) => { fn(); },
@@ -86,6 +92,7 @@ function heldDispatch({ commandHandover, holdOnAbort = false, pauseSaved, rolesR
     facts,
     events,
     deactivated,
+    pauseSavesUrgent,
     notification,
     output,
     runningAtRequest,
@@ -158,7 +165,7 @@ describe("subagent pause", () => {
     expect(run.notification.read()).toContain("The runtime interrupted this child.");
     run.output.dispose();
   });
-  it("cuts the run, records who paused it instead of a completion, takes the child inactive, and keeps it the parent's work without a notice", async () => {
+  it("cuts the run, records who paused it ahead of other sessions' saves instead of a completion, takes the child inactive, and keeps it the parent's work without a notice", async () => {
     const run = heldDispatch();
     const launched: { session_id: string } = JSON.parse((await run.tool.execute(
       { persona: "explorer", rationale: TEST_RATIONALE, prompt: "investigate" },
@@ -170,6 +177,7 @@ describe("subagent pause", () => {
 
     expect(run.facts.map((fact) => fact.type)).toContain("subagent.paused");
     expect(run.facts.find((fact) => fact.type === "subagent.paused")?.payload).toMatchObject({ pausedBy: "person" });
+    expect(run.pauseSavesUrgent).toEqual([true]);
     expect(run.facts.some((fact) => fact.type === "subagent.completed")).toBe(false);
     expect(run.deactivated).toEqual([launched.session_id]);
     // The parent's card learns of the pause; no result reaches the parent.
@@ -240,11 +248,12 @@ describe("subagent pause", () => {
     run.output.dispose();
   });
 
-  it("the runtime's pause at a planned shutdown is the same operation with its own name", async () => {
+  it("the runtime's pause at a planned shutdown is the same operation with its own name, and its save passes no other session's", async () => {
     const run = heldDispatch();
     await run.tool.execute({ persona: "explorer", rationale: TEST_RATIONALE, prompt: "investigate" }, makeContext({ conversationId: "parent-conversation", toolUseId: "dispatch-call" }));
     await run.control().child.interrupt("runtime");
     expect(run.facts.find((fact) => fact.type === "subagent.paused")?.payload).toMatchObject({ pausedBy: "runtime" });
+    expect(run.pauseSavesUrgent).toEqual([false]);
     expect(run.output.getBlocks().find((block) => block.kind === "agentGroup")).toMatchObject({ status: "paused", pausedBy: "runtime" });
     run.output.dispose();
   });
