@@ -1,0 +1,66 @@
+docs/architecture.md
+  h_4b47e9e4a8b456 301
+src/infra/substrate/file-mutations/mutation-diff-evidence.ts
+  h_4b47e9e4a8b456 2,7,17,24,26-29,37
+src/infra/substrate/file-mutations/mutation-evidence-schema.ts
+  h_4b47e9e4a8b456 8-9,16,31-32,46-48,55-57
+src/infra/substrate/file-mutations/mutation-evidence.ts
+  h_4b47e9e4a8b456 3,12,19-30,59-62,88-107,115,118-129,131-132,134,141-151,153,155,165,168-173,179,194,197,206,211-212,218-219
+src/orchestration/agent-runtime/tools/bash/private-copy/bash-private-copy-tree.ts
+  h_4b47e9e4a8b456 33,175
+src/orchestration/agent-runtime/tools/bash/private-copy/bash-private-copy-worker.ts
+  h_4b47e9e4a8b456 99,101
+src/orchestration/agent-runtime/tools/bash/private-copy/bash-project-mutation.ts
+  h_4b47e9e4a8b456 25-26,231,259-260,262,292,314,316,320-322,329-330,341-342,345-347,377-379,381,515
+src/orchestration/agent-runtime/tools/bash/private-copy/bash-session-observation.ts
+  h_4b47e9e4a8b456 3-4,24-30,32-35,38-40,62-63,65,79-82,84-87,90-92,99-102,107,112-134
+src/orchestration/agent-runtime/tools/edit/file-edit-tool-adapter.ts
+  h_4b47e9e4a8b456 9-10,32,44,238
+src/orchestration/agent-runtime/tools/file-edits/file-edit-operation.ts
+  h_4b47e9e4a8b456 2,68-69,214
+src/orchestration/session/file-mutations/file-mutation-fact-writers.ts
+  h_4b47e9e4a8b456 5,53-54,82,87,106,108-109,112-115,123,130
+src/protocol/client/chat/transcript/file-change-body.ts
+  h_4b47e9e4a8b456 2,50,56,77-84
+src/protocol/runtime-liveness.ts
+  h_4b47e9e4a8b456 378-381,383
+src/tui/transcript/output-blocks/tools/diff-preview.tsx
+  h_4b47e9e4a8b456 8,103,152-154,156-158,222,255,299,454,503
+tests/fixtures/mutation-evidence-fixture.ts
+  h_4b47e9e4a8b456 1,4,26,29,35-47,51-52
+tests/unit/infra/substrate/file-mutations/mutation-evidence-contracts.test.ts
+  h_4b47e9e4a8b456 46,48
+tests/unit/infra/substrate/session-content.test.ts
+  h_4b47e9e4a8b456 8-10,79,82-88,90,183-251
+tests/unit/orchestration/agent-runtime/tools/_fixtures.ts
+  h_4b47e9e4a8b456 191-192
+tests/unit/orchestration/agent-runtime/tools/bash/private-copy/bash-private-copy-mirror.test.ts
+  h_4b47e9e4a8b456 538-567
+tests/unit/orchestration/agent-runtime/tools/bash/private-copy/bash-private-copy.test.ts
+  h_4b47e9e4a8b456 64,66
+tests/unit/orchestration/agent-runtime/tools/bash/private-copy/tools-bash-mutation-evidence.test.ts
+  h_4b47e9e4a8b456 93,97,104-141
+tests/unit/orchestration/session/file-mutations/file-mutation-fact-writers.test.ts
+  h_4b47e9e4a8b456 265-266
+tests/unit/protocol/client/chat/transcript/file-change-body.test.ts
+  h_4b47e9e4a8b456 4,90-104
+tests/unit/tui/transcript/output-blocks/tools/tool-entry-mutation-rendering.test.ts
+  h_4b47e9e4a8b456 117,501-530
+webview/src/app/transcript/blocks/text/file-diff.test.ts
+  h_4b47e9e4a8b456 392
+webview/src/app/transcript/blocks/text/file-diff.tsx
+  h_4b47e9e4a8b456 3,150,282
+webview/src/app/transcript/blocks/tools/tool-settlement.test.ts
+  h_4b47e9e4a8b456 128-145
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "be5c36229b04d4044264056efac284d24d193555",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
