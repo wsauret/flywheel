@@ -1,0 +1,16 @@
+src/orchestration/agent-runtime/llm/stream/provider-failure.ts
+  h_4b47e9e4a8b456 304-308,383-385,389,411
+tests/unit/orchestration/agent-runtime/llm/stream/provider-failure.test.ts
+  h_4b47e9e4a8b456 178,180-181
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "84be80d83394b584c190e642b14e673064c752fe",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
