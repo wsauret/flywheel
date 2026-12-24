@@ -293,6 +293,34 @@ def verify_phase(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Verify:
     return run
 
 
+@pytest.mark.parametrize("rust", [True, False])
+def test_verifier_finds_cargo_only_in_a_staged_rust_toolchain(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, rust: bool
+) -> None:
+    """A Rust case reaches its own cargo and rustup copies. Any other case keeps the environment it had."""
+    launch = run_path(str(SUITE.with_name("coding_worker.py")))["_launch"]
+    toolchain, seen, entry = tmp_path / "toolchain", tmp_path / "env.json", tmp_path / "entry.py"
+    toolchain.mkdir()
+    if rust:
+        (toolchain / "cargo").mkdir()
+    # Replaces only the privileged entry that the launched interpreter would run.
+    entry.write_text("import json, os, sys; json.dump(dict(os.environ), open(sys.argv[2], 'w'))")
+    monkeypatch.setitem(launch.__globals__, "__file__", str(entry))
+    monkeypatch.setitem(launch.__globals__, "_VERIFIER_TOOLCHAIN", toolchain)
+    monkeypatch.setenv("PATH", "/usr/bin:/bin")
+
+    assert anyio.run(partial(launch, [str(seen)], str(tmp_path), 30, network_filter=True)) == 0
+
+    env = json.loads(seen.read_bytes())
+    assert (env["GOPATH"], env["PNPM_HOME"]) == (f"{toolchain}/go", f"{toolchain}/pnpm")
+    if rust:
+        assert env["PATH"] == f"/usr/bin:/bin:{toolchain}/cargo/bin"
+        assert (env["CARGO_HOME"], env["RUSTUP_HOME"]) == (f"{toolchain}/cargo", f"{toolchain}/rustup")
+    else:
+        assert env["PATH"] == "/usr/bin:/bin"
+        assert not {"CARGO_HOME", "RUSTUP_HOME"} & set(env)
+
+
 def _kombu_pass(reports: Path) -> int:
     (reports / "check.json").write_text('{"pass": true, "failed": [], "cases": {"ttl_source": "pass"}}')
     return 0

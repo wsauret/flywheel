@@ -79,7 +79,7 @@ Extract a passage that two skill bodies share to `src/agent-skills/references/` 
 
 ## Verification
 
-- Run `bun run test` and `bun run lint` after every edit. Tests pin only load-bearing strings, never prose that this audit may rewrite.
+- After each edit, run only the tests that cover the edited prompt, with `bun run test <paths>`. Run `bun run test` and `bun run lint` once, after the last edit. Tests pin only load-bearing strings, never prose that this audit may rewrite.
 - Render the direct, a representative persona, and the workflow compositions again. Check dependency order, package-id deduplication, outline order, and the first screen.
 - Confirm that a `## Direct Result` section appears only under direct invocation and the handoff postamble only for an agent of a workflow.
 - When a change affects bundled roots, references, package identity, development filtering, or composition, run `bun run scripts/verify-production-composition.ts`. It builds one production executable, asserts filesystem provenance for the source run and manifest provenance for the executable, and compares the normalized compositions.

@@ -1,3 +1,4 @@
+import { existsSync } from "node:fs";
 import { chmod, link, mkdir, mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -34,6 +35,20 @@ const AUDIT_EVENTS = [
   "session.created", "chat.entries.appended", "tool.input.completed", "tool.result.recorded",
   "tool.execution_output.recorded", "file.read", "file.changed",
 ];
+
+/** Point the subject at its staged copy of the task image's language homes. Only a Rust task has a cargo home. */
+export function subjectToolchainEnv(toolchain: string, path: string | undefined): CampaignSubjectContext["env"] {
+  const cargo = join(toolchain, "cargo");
+  return {
+    GOPATH: join(toolchain, "go"),
+    // The task pins a pnpm version. pnpm looks for it here before it downloads one.
+    PNPM_HOME: join(toolchain, "pnpm"),
+    // Last on PATH: the subject owns this directory, so it must not shadow a system command.
+    ...(existsSync(cargo)
+      ? { PATH: `${path}:${join(cargo, "bin")}`, CARGO_HOME: cargo, RUSTUP_HOME: join(toolchain, "rustup") }
+      : {}),
+  };
+}
 
 class PatchCollectionTimeout extends Error {}
 
@@ -102,9 +117,7 @@ async function executeTrial(
       }, () => clearTimeout(timer));
     });
     const subject = await workerSubjectContext(isolated, workspace, PROJECT, directory, {
-      GOPATH: "/opt/subject-toolchain/go",
-      // The task pins a pnpm version. pnpm looks for it here before it downloads one.
-      PNPM_HOME: "/opt/subject-toolchain/pnpm",
+      ...subjectToolchainEnv("/opt/subject-toolchain", process.env.PATH),
       ...(selection?.nativeProject ? { FLYWHEEL_EVAL_PROJECT_ROOT: PROJECT } : {}),
     });
     const run = ownedCommandRunner(isolated);
