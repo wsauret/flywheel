@@ -4,7 +4,9 @@ import type {
   LogicalNode,
   WorkflowGraph,
 } from "../../../../../src/workflows/control-facts/graph-types.js";
-import { calculateFrontier, findDependencyCycles } from "../../../../../src/workflows/vm/graph/frontier.js";
+import { calculateFrontier, findDependencyCycles, readyAttempt } from "../../../../../src/workflows/vm/graph/frontier.js";
+import { prepareExecution } from "../../../../../src/workflows/vm/transitions/attempt-transitions.js";
+import { wideControl } from "../_tree-fixtures.js";
 import { replaceNode, withNodeState } from "../../../../../src/workflows/vm/graph/graph-changes.js";
 
 const ownership = { _tag: "workflow", workflowDefinitionId: "workflow" } as const;
@@ -31,6 +33,30 @@ function graph(
 ): WorkflowGraph {
   return { nodes, dependencies, joins };
 }
+
+describe("the next attempt to run", () => {
+  it("reads each attempt once while an interrupt holds every ready agent, whatever their number", () => {
+    const visitsPerAttempt = (count: number): number => {
+      // Every item of the wide list is ready at once.
+      const control = prepareExecution(wideControl(count)).control;
+      let visits = 0;
+      const counted = control.attempts.map((attempt) => ({
+        ...attempt,
+        get logicalNodeId() {
+          visits += 1;
+          return attempt.logicalNodeId;
+        },
+      }));
+      // No agent ran before, so a held admission selects none.
+      expect(readyAttempt({ ...control, attempts: counted }, undefined, true)).toBeUndefined();
+      expect(readyAttempt(control)).toBeDefined();
+      return visits / control.attempts.length;
+    };
+
+    expect(visitsPerAttempt(4)).toBeLessThanOrEqual(2);
+    expect(visitsPerAttempt(64)).toBeLessThanOrEqual(2);
+  });
+});
 
 describe("deterministic workflow frontier", () => {
   it("uses stable graph order and applies the execution cap", () => {

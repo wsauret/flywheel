@@ -512,15 +512,22 @@ export function continuesAgent({ conversationId, provenance }: Pick<Attempt, "co
  *  every agent that never ran (`continuesAgent`). */
 export function readyAttempt(control: CommittedWorkflowControl, explicitAttemptId?: string, startedAgentsOnly = false): Attempt | undefined {
   const busy = new Set(control.attempts.flatMap((attempt) => attempt.state._tag === "running" ? [attempt.logicalNodeId] : []));
-  const runnable = control.graph.nodes
-    .filter((node) => !isContainerNode(node) && !busy.has(node.id) && (node.state._tag === "ready" || node.state._tag === "running"))
-    .toSorted((a, b) => a.order - b.order || a.id.localeCompare(b.id));
-  for (const node of runnable) {
-    const selected = control.attempts.find((attempt) => attempt.state._tag === "pending" && attempt.logicalNodeId === node.id
-      && (explicitAttemptId === undefined || attempt.id === explicitAttemptId)
-      && (!startedAgentsOnly || continuesAgent(attempt)));
-    if (selected) return selected;
+  // The first pending attempt that this selection admits, by its node: one
+  // pass over the attempts, whatever the number of runnable nodes. A hold
+  // admits none of many ready agents, and asks again at each change.
+  const admitted = new Map<string, Attempt>();
+  for (const attempt of control.attempts) {
+    if (attempt.state._tag !== "pending" || admitted.has(attempt.logicalNodeId)) continue;
+    if (explicitAttemptId !== undefined && attempt.id !== explicitAttemptId) continue;
+    if (startedAgentsOnly && !continuesAgent(attempt)) continue;
+    admitted.set(attempt.logicalNodeId, attempt);
   }
+  let first: LogicalNode | undefined;
+  for (const node of control.graph.nodes) {
+    if (!admitted.has(node.id) || isContainerNode(node) || busy.has(node.id) || (node.state._tag !== "ready" && node.state._tag !== "running")) continue;
+    if (first === undefined || node.order < first.order || (node.order === first.order && node.id.localeCompare(first.id) < 0)) first = node;
+  }
+  if (first) return admitted.get(first.id);
   if (explicitAttemptId === undefined) return undefined;
   const explicit = control.attempts.find(({ id }) => id === explicitAttemptId);
   if (explicit !== undefined && busy.has(explicit.logicalNodeId)) {
