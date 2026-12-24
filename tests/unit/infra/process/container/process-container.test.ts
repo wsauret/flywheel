@@ -17,13 +17,12 @@ import {
   windowsProcessIdentity,
   type ContainerProbe,
   type ManagedContainer,
-  type ProcRead,
-  type Procfs,
   type TerminatedProcess,
   type TerminationDecision,
 } from "../../../../../src/infra/process/container/process-container.js"
 import { trustedProbeLaunch } from "../../../../../src/infra/platform/trusted-probe-launch.js"
 import type { DarwinBootSession, DarwinExecutable, DarwinProcessApi, DarwinProcessQuery } from "../../../../../src/infra/process/kernel/darwin-process-api.js"
+import type { ProcRead, Procfs } from "../../../../../src/infra/process/kernel/linux-procfs.js"
 import type { WindowsProcessApi, WindowsProcessQuery } from "../../../../../src/infra/process/kernel/windows-process-api.js"
 import { fakePid } from "../../../../helpers/fake-pid.js"
 
@@ -149,6 +148,7 @@ function libprocProbe(options: {
     bootSession: () => options.boot,
     footprintBytes: () => undefined,
     runnableThreads: () => undefined,
+    processorSeconds: () => undefined,
   }
   return {
     signal: (pid, signal, _container, _cause, members) => {
@@ -270,7 +270,7 @@ describe("own container escalation", () => {
     const probe = windowsProbe(() => [], { executables: { [MEMBER]: "C:\\Python\\python.EXE" } })
     const container = ownWindowsJobContainer({
       pids: () => jobMembers, admit: () => true, letChildrenLeave: () => true, raisePriority: () => true, terminate: () => {}, close: () => {},
-      suspend: () => false, resume: () => false,
+      suspend: () => false, resume: () => false, processorSeconds: () => undefined,
     }, (pid, signal) => { signaled.push(`${signal} ${pid}`) }, probe)
     const cause = { reason: "stop requested", evidence: { guardianPid: 7 } }
     const decisions = terminationsOf(() => {

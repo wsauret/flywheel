@@ -35,6 +35,10 @@ function fakeCalls(options: {
   readonly arguments?: { readonly [pid: number]: Uint8Array }
   /** The text `kern.bootsessionuuid` answers, or the errno it fails with. */
   readonly boot?: Answer<string>
+  /** The times `proc_pid_rusage` writes for a pid, in the kernel's unit. */
+  readonly usage?: { readonly [pid: number]: { readonly user: bigint; readonly system: bigint; readonly childUser: bigint; readonly childSystem: bigint } }
+  /** The numerator and denominator `mach_timebase_info` writes. */
+  readonly timebase?: readonly [number, number]
 } = {}): LibprocCalls & { readonly listings: number[]; readonly log: string[] } {
   let errno = 0
   const listings: number[] = []
@@ -95,7 +99,21 @@ function fakeCalls(options: {
       // sysctl writes a string value with its terminator.
       return new TextEncoder().encodeInto(`${answer}\0`, buffer).written
     },
-    resourceUsage: () => -1,
+    resourceUsage(pid, buffer) {
+      const usage = options.usage?.[pid]
+      if (usage === undefined) return -1
+      const view = new DataView(buffer.buffer, buffer.byteOffset, buffer.byteLength)
+      view.setBigUint64(16, usage.user, true)
+      view.setBigUint64(24, usage.system, true)
+      view.setBigUint64(96, usage.childUser, true)
+      view.setBigUint64(104, usage.childSystem, true)
+      return 0
+    },
+    timebase(buffer) {
+      if (options.timebase === undefined) return 5
+      buffer.set(options.timebase)
+      return 0
+    },
     taskInfo: () => 0,
     errno: () => errno,
     clearErrno: () => { errno = 0 },
@@ -244,5 +262,27 @@ describe("kernel process arguments and environment", () => {
     expect(api.environment(7)).toBeUndefined()
     expect(api.processArguments(9999)).toBeUndefined()
     expect(api.processArguments(7)).toBeUndefined()
+  })
+})
+
+describe("kernel processor time", () => {
+  test("states the time a process used and the time of the children it collected, in seconds of the kernel's time unit", () => {
+    // One unit is 125/3 ns on Apple silicon, so 24 million units are one second.
+    const api = createDarwinProcessApi(fakeCalls({
+      timebase: [125, 3],
+      usage: { 4242: { user: 24_000_000n, system: 12_000_000n, childUser: 48_000_000n, childSystem: 6_000_000n } },
+    }))
+
+    expect(api.processorSeconds(4242)).toBeCloseTo(3.75, 9)
+    // A process that ended since it was listed does not answer.
+    expect(api.processorSeconds(9999)).toBeUndefined()
+  })
+
+  test("proves nothing when the kernel does not name its time unit, or names one that is not above zero", () => {
+    const usage = { 4242: { user: 24_000_000n, system: 0n, childUser: 0n, childSystem: 0n } }
+
+    for (const options of [{ usage }, { usage, timebase: [0, 3] }, { usage, timebase: [125, 0] }] as const) {
+      expect(createDarwinProcessApi(fakeCalls(options)).processorSeconds(4242)).toBeUndefined()
+    }
   })
 })

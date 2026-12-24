@@ -112,9 +112,12 @@ const DIAGNOSTICS: ReadonlyMap<string, DiagnosticDeclaration> = new Map([
   ["runtime.account_project.lifecycle", { tier: "debug" }],
   // One record per processor admission decision of the account's governor: a
   // container held, a container released with its reason, and a hold that
-  // failed, whose repeats coalesce into one count. The token, the measured
-  // cores, the budget, and how many containers wait. A tick that changes
-  // nothing records nothing.
+  // failed, whose repeats coalesce into one count. The token, the container's
+  // demand in cores and the processor time it used, the budget, and how many
+  // containers wait. A hold or a release that a tick decides also states the
+  // demand that filled the budget: how many heavy containers run and how many
+  // exempt ones ask, with the cores of each. A tick that changes nothing
+  // records nothing.
   ["runtime.processor_admission.held", { tier: "info" }],
   ["runtime.processor_admission.released", { tier: "info" }],
   ["runtime.processor_admission.hold_failed", { tier: "info" }],

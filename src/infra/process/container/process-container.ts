@@ -2,6 +2,7 @@ import * as fs from "node:fs"
 import { posix, win32 } from "node:path"
 
 import { darwinProcess, type DarwinProcessApi } from "../kernel/darwin-process-api.js"
+import { linuxProcfs, parseProcStat, procExited, type Procfs, type ProcRead } from "../kernel/linux-procfs.js"
 import type { ProcessDiagnosticPayload } from "../kernel/process-diagnostic-reader.js"
 import { windowsProcessApi, type WindowsProcessApi, type WindowsProcessQuery } from "../kernel/windows-process-api.js"
 import type { WindowsJob } from "./windows-job-object.js"
@@ -223,27 +224,6 @@ export type ProbeOutcome =
   | { readonly kind: "timed-out" }
   | { readonly kind: "failed" }
 
-/** One read of a procfs file. `absent` proves the file does not exist, which
- *  for `/proc/<pid>/stat` proves the pid holds no process; `unreadable` proves
- *  nothing. */
-export type ProcRead =
-  | { readonly kind: "content"; readonly text: string }
-  | { readonly kind: "absent" }
-  | { readonly kind: "unreadable" }
-
-/** The procfs a Linux host exposes. Answering from `/proc` needs no external
- *  program, so it works on minimal containers that ship no process tools. */
-export interface Procfs {
-  readStat(pid: number): ProcRead
-  /** `/proc/<pid>/environ`: the environment the process started with, as
-   *  NUL-separated entries. Only a process of the same user answers. */
-  readEnviron(pid: number): ProcRead
-  /** Numeric `/proc` entries, or nothing when the listing itself failed. */
-  listPids(): readonly number[] | undefined
-  /** `/proc/sys/kernel/random/boot_id`, the UUID the kernel draws at boot. */
-  bootId(): ProcRead
-}
-
 /** The syscalls a container is built from, injected so container behavior is
  *  testable on a host that is not the target platform.
  *
@@ -271,62 +251,6 @@ export interface ContainerProbe {
    *  a tree member all come from here, so the platform starts no process to
    *  observe or end one. */
   windows?: WindowsProcessApi
-}
-
-interface ProcStat {
-  readonly state: string
-  readonly ppid: number
-  readonly pgid: number
-  readonly threads: number
-  readonly startTime: string
-}
-
-/** stat is `pid (comm) state ppid pgrp session ...` with num_threads at field
- *  20 and starttime at field 22. comm may contain spaces and parentheses, so
- *  fields are counted from the last `)`. Kernel threads report pgrp 0; they
- *  are valid rows that can never be members of a userland group, so rejecting
- *  them would leave every scan of a real host unproven. */
-export function parseProcStat(text: string): ProcStat | undefined {
-  const close = text.lastIndexOf(")")
-  if (close < 0) return undefined
-  const fields = text.slice(close + 1).trim().split(/\s+/)
-  const state = fields[0]
-  const ppid = Number(fields[1] ?? Number.NaN)
-  const pgid = Number(fields[2] ?? Number.NaN)
-  const threads = Number(fields[17] ?? Number.NaN)
-  const startTime = fields[19]
-  if (state === undefined || !Number.isSafeInteger(ppid) || !Number.isSafeInteger(pgid) || pgid < 0 || !Number.isSafeInteger(threads) || startTime === undefined) return undefined
-  return { state, ppid, pgid, threads, startTime }
-}
-
-/** Whether the process exited and only waits to be reaped. The zombie state
- *  alone does not prove it: a group leader whose own thread ended while other
- *  threads still run shows that state too, and that process still runs. */
-export function procExited(stat: ProcStat): boolean {
-  return stat.state.startsWith("Z") && stat.threads <= 1
-}
-
-function readProcFile(filePath: string): ProcRead {
-  try {
-    return { kind: "content", text: fs.readFileSync(filePath, "utf8") }
-  } catch (err) {
-    const code = err instanceof Error && "code" in err ? err.code : undefined
-    return code === "ENOENT" || code === "ESRCH" ? { kind: "absent" } : { kind: "unreadable" }
-  }
-}
-
-const realProcfs: Procfs = {
-  readStat: (pid) => readProcFile(`/proc/${pid}/stat`),
-  readEnviron: (pid) => readProcFile(`/proc/${pid}/environ`),
-  bootId: () => readProcFile("/proc/sys/kernel/random/boot_id"),
-  listPids() {
-    try {
-      const pids = fs.readdirSync("/proc").filter((name) => /^\d+$/.test(name)).map(Number)
-      return pids.length > 0 ? pids : undefined
-    } catch {
-      return undefined
-    }
-  },
 }
 
 /** Runs one trusted probe without blocking the host event loop. A timeout kills the probe and waits a bounded interval for its settlement. */
@@ -416,7 +340,7 @@ export const bunContainerProbe: ContainerProbe = {
       return !(typeof error === "object" && error !== null && "code" in error && error.code === "ESRCH")
     }
   },
-  ...(process.platform === "linux" ? { procfs: realProcfs } : {}),
+  ...(process.platform === "linux" ? { procfs: linuxProcfs } : {}),
   ...(process.platform === "darwin" ? { libproc: darwinProcess } : {}),
   ...(process.platform === "win32" ? { windows: windowsProcessApi() } : {}),
 }

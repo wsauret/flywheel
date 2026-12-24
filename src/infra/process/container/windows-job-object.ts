@@ -55,6 +55,10 @@ export interface WindowsJob {
   suspend(pid: number): boolean
   /** Undoes one `suspend` of member `pid`. */
   resume(pid: number): boolean
+  /** The processor time that every process the container has held has used,
+   *  in seconds, the processes that ended included, or nothing when the query
+   *  failed. */
+  processorSeconds(): number | undefined
   /** Releases this side's handle. When it was the last one, the container dies
    *  with it. */
   close(): void
@@ -89,6 +93,7 @@ const JOB_OBJECT_LIMIT_SILENT_BREAKAWAY_OK = 0x1000
 const JOB_OBJECT_LIMIT_PRIORITY_CLASS = 0x20
 const BELOW_NORMAL_PRIORITY_CLASS = 0x4000
 const NORMAL_PRIORITY_CLASS = 0x20
+const JOB_OBJECT_BASIC_ACCOUNTING_INFORMATION = 1
 const JOB_OBJECT_BASIC_PROCESS_ID_LIST = 3
 const JOB_OBJECT_EXTENDED_LIMIT_INFORMATION = 9
 
@@ -109,6 +114,15 @@ const LIMIT_FLAGS_OFFSET = 16
 const PID_LIST_HEADER_SIZE = 8
 const PID_LIST_COUNT_OFFSET = 4
 const PID_LIST_CAPACITY = 4096
+
+/** `JOBOBJECT_BASIC_ACCOUNTING_INFORMATION`: `TotalUserTime` and
+ *  `TotalKernelTime` first, each a count of 100 ns that covers the active
+ *  processes and the ones that ended, then two period times and four 32-bit
+ *  counts. */
+const ACCOUNTING_SIZE = 48
+const ACCOUNTING_OFFSET_USER_TIME = 0
+const ACCOUNTING_OFFSET_KERNEL_TIME = 8
+const ACCOUNTING_UNITS_PER_SECOND = 10_000_000
 
 /** The rights an owner needs: assign into the container, read its membership,
  *  set its limits, and end it. Deliberately not `JOB_OBJECT_ALL_ACCESS`. */
@@ -236,6 +250,13 @@ export function createWindowsJobApi(kernel32: Kernel32, ntdll: Ntdll): WindowsJo
       },
       suspend: (pid) => live && suspension(pid, ntdll.symbols.NtSuspendProcess),
       resume: (pid) => live && suspension(pid, ntdll.symbols.NtResumeProcess),
+      processorSeconds() {
+        if (!live) return undefined
+        const buffer = new Uint8Array(ACCOUNTING_SIZE)
+        if (!symbols.QueryInformationJobObject(handle, JOB_OBJECT_BASIC_ACCOUNTING_INFORMATION, ptr(buffer), ACCOUNTING_SIZE, null)) return undefined
+        const view = new DataView(buffer.buffer)
+        return Number(view.getBigInt64(ACCOUNTING_OFFSET_USER_TIME, true) + view.getBigInt64(ACCOUNTING_OFFSET_KERNEL_TIME, true)) / ACCOUNTING_UNITS_PER_SECOND
+      },
       close() {
         if (!live) return
         live = false

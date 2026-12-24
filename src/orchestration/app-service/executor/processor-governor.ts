@@ -1,8 +1,8 @@
 import { availableParallelism } from "node:os"
-import { containerProcessor, type ContainerProcessor } from "../../../infra/process/container/container-processor.js"
+import { containerProcessor, type ContainerProcessor, type ProcessorReading } from "../../../infra/process/container/container-processor.js"
 import { DebugLog } from "../../../infra/diagnostics/debug-log.js"
 import type { ContainerRef } from "../../../infra/process/container/process-container.js"
-import { heldContainers } from "../../../infra/process/processor-admission.js"
+import { admit, type AdmissionDecision, type ProcessorClaim } from "../../../infra/process/processor-admission.js"
 import { coalesceRepeats } from "../../../infra/diagnostics/repeat-coalescer.js"
 import type { ProjectExecutorCommand, ProjectExecutorEvent } from "./project-executor-protocol.js"
 
@@ -13,26 +13,24 @@ type ProcessorHolds = Extract<ProjectExecutorCommand, { kind: "processor_holds" 
 
 /** Short enough that a burst of new heavy work is held within about a second. */
 const TICK_MS = 1_000
-/** Each reading of runnable threads is one instant, so demand is smoothed
- *  over the last few: a reading counts for this share, the earlier demand for
- *  the rest. */
-const DEMAND_WEIGHT = 0.5
-/** A container counts only from its second reading, so a short `rg` caught
- *  at one tick is never held. The first reading still seeds the demand in
- *  full: a demand that ramped up from zero would be frozen low by an early
- *  hold, admit too much, and then stop commands that already run. */
-const READINGS_TO_COUNT = 2
+/** Ready threads are read at one instant and processor time over one tick,
+ *  so a container's load is smoothed over the last few readings: a reading
+ *  counts for this share, the earlier load for the rest. */
+const LOAD_WEIGHT = 0.5
 /** A hold that keeps failing on one container records once in this window. */
 const HOLD_FAILURE_WINDOW_MS = 60_000
 
 // Captured at module load, as the other samplers do, so a test that replaces
-// the global timers cannot drive the production governor.
+// the global timers or clock cannot drive the production governor.
 const scheduleInterval = setInterval
 const cancelInterval = clearInterval
+const monotonicNow = performance.now.bind(performance)
 
-/** The clock of the governor: a repeating timer that returns the function
- *  that cancels it. */
+/** The clock of the governor: a time in milliseconds that only moves
+ *  forward, and a repeating timer that returns the function that cancels
+ *  it. */
 export interface ProcessorGovernorClock {
+  readonly now: () => number
   readonly every: (run: () => void, ms: number) => () => void
 }
 
@@ -70,10 +68,20 @@ interface Member {
   left: boolean
 }
 
-/** The smoothed demand of one container, in runnable threads. */
+/** The smoothed load of one container: its demand in runnable threads, and
+ *  the processor time it really used in cores. */
+type Load = Pick<ProcessorClaim, "cores" | "used">
+
 interface Measure {
-  readonly cores: number
-  readonly readings: number
+  /** The container's processor time at its last reading, and when that
+   *  reading was taken. */
+  readonly seconds: number
+  readonly at: number
+  /** Absent until one full interval between two readings has passed since
+   *  the container was first read, or since its last release. Until then the
+   *  container counts nothing, so a short `rg` caught at one tick is never
+   *  held, and neither is a command before it has used processor time. */
+  readonly load: Load | undefined
 }
 
 interface Hold {
@@ -100,6 +108,10 @@ export function createProcessorGovernor(options: {
   const members = new Set<Member>()
   const measures = new Map<string, Measure>()
   const held = new Map<string, Hold>()
+  /** The containers that the last decision classed as heavy. A heavy
+   *  container stays heavy until it uses clearly less than what made it
+   *  heavy, so each decision needs the class from the decision before it. */
+  let heavy: ReadonlySet<string> = new Set()
   let cancelTick: (() => void) | undefined
 
   const failures = coalesceRepeats<{ readonly member: Member; readonly cores: number }>({
@@ -120,12 +132,21 @@ export function createProcessorGovernor(options: {
     return all
   }
 
-  const record = (type: "runtime.processor_admission.held" | "runtime.processor_admission.released", member: Pick<Member, "projectId" | "generation"> | undefined, token: string, fields: { readonly reason?: ReleaseReason }): void => {
+  /** `load` is what the decision rested on, which for a release is the load
+   *  from before the hold. A decision of a tick adds the demand that filled
+   *  the budget. */
+  const record = (
+    type: "runtime.processor_admission.held" | "runtime.processor_admission.released",
+    member: Pick<Member, "projectId" | "generation"> | undefined,
+    token: string,
+    load: Load | undefined,
+    fields: { readonly reason?: ReleaseReason } & Partial<Omit<AdmissionDecision, "heavy" | "held">>,
+  ): void => {
     DebugLog.record({
       type,
       payload: {
         ...(member === undefined ? {} : { projectId: member.projectId, generation: member.generation }),
-        token, cores: rounded(measures.get(token)?.cores ?? 0), budget, waiting: held.size, ...fields,
+        token, cores: rounded(load?.cores ?? 0), used: rounded(load?.used ?? 0), budget, waiting: held.size, ...fields,
       },
     })
   }
@@ -139,7 +160,7 @@ export function createProcessorGovernor(options: {
     if (hold !== undefined) {
       processor.release(hold.ref)
       held.delete(token)
-      record("runtime.processor_admission.released", member, token, { reason })
+      record("runtime.processor_admission.released", member, token, measures.get(token)?.load, { reason })
     }
     measures.delete(token)
   }
@@ -172,24 +193,24 @@ export function createProcessorGovernor(options: {
       stopTicking()
       return
     }
-    const readings = processor.demand([...claims.values()].map(({ claim }) => ({ token: claim.token, pid: claim.pid })))
-    for (const [token, threads] of readings) {
-      // A held container runs nothing, so it keeps the demand it had before
-      // its hold: that is what it would ask for again once released.
-      if (held.has(token)) continue
+    const now = clock.now()
+    const readings = processor.measure([...claims.values()].map(({ claim }) => ({ token: claim.token, pid: claim.pid })))
+    for (const [token, reading] of readings) {
       const last = measures.get(token)
-      measures.set(token, last === undefined
-        ? { cores: threads, readings: 1 }
-        : { cores: last.cores * (1 - DEMAND_WEIGHT) + threads * DEMAND_WEIGHT, readings: last.readings + 1 })
+      // A held container runs nothing, so it keeps the load it had before
+      // its hold: that is what it would ask for again once released.
+      measures.set(token, last === undefined || held.has(token) ? { seconds: reading.seconds, at: now, load: last?.load } : measured(last, reading, now))
     }
-    const demand = (token: string): number => {
-      const measure = measures.get(token)
-      return measure === undefined || measure.readings < READINGS_TO_COUNT ? 0 : measure.cores
+    const asked = new Map<string, ProcessorClaim>()
+    for (const { claim } of claims.values()) {
+      const load = measures.get(claim.token)?.load
+      asked.set(claim.token, { id: claim.token, order: claim.order, exempt: claim.exempt, heavy: heavy.has(claim.token), cores: load?.cores ?? 0, used: load?.used ?? 0 })
     }
-    const wanted = heldContainers([...claims.values()].map(({ claim }) => ({ id: claim.token, order: claim.order, exempt: claim.exempt, cores: demand(claim.token) })), budget)
+    const decision = admit([...asked.values()], budget)
+    heavy = decision.heavy
     const holds: string[] = []
     const releases: string[] = []
-    for (const token of wanted) {
+    for (const token of decision.held) {
       const entry = claims.get(token)
       if (entry === undefined || held.has(token)) continue
       const ref = { token, pid: entry.claim.pid }
@@ -197,20 +218,26 @@ export function createProcessorGovernor(options: {
         held.set(token, { ref, order: entry.claim.order })
         holds.push(token)
       } else {
-        failures.observe(token, { member: entry.member, cores: measures.get(token)?.cores ?? 0 })
+        failures.observe(token, { member: entry.member, cores: asked.get(token)?.cores ?? 0 })
       }
     }
     for (const [token, hold] of held) {
-      if (wanted.has(token)) continue
+      if (decision.held.has(token)) continue
       processor.release(hold.ref)
       held.delete(token)
       failures.end(token)
+      // What a container asked for before its hold does not prove what it
+      // asks for now, so its load is measured again from this instant on,
+      // also when the kernel did not answer for it at this tick.
+      const measure = measures.get(token)
+      if (measure !== undefined) measures.set(token, { ...measure, at: now, load: undefined })
       releases.push(token)
     }
     // Recorded once every decision of the tick is made, so each record
     // states how many containers wait after it.
-    for (const token of holds) record("runtime.processor_admission.held", claims.get(token)?.member, token, {})
-    for (const token of releases) record("runtime.processor_admission.released", claims.get(token)?.member, token, { reason: "budget" })
+    const filled = { admitted: decision.admitted, admittedCores: rounded(decision.admittedCores), exempt: decision.exempt, exemptCores: rounded(decision.exemptCores) }
+    for (const token of holds) record("runtime.processor_admission.held", claims.get(token)?.member, token, asked.get(token), filled)
+    for (const token of releases) record("runtime.processor_admission.released", claims.get(token)?.member, token, asked.get(token), { ...filled, reason: "budget" })
     if (holds.length + releases.length > 0) publish()
   }
 
@@ -251,7 +278,7 @@ export function createProcessorGovernor(options: {
       for (const [token, hold] of held) {
         processor.release(hold.ref)
         held.delete(token)
-        record("runtime.processor_admission.released", undefined, token, { reason: "service_stopped" })
+        record("runtime.processor_admission.released", undefined, token, measures.get(token)?.load, { reason: "service_stopped" })
       }
       failures.end()
       measures.clear()
@@ -262,12 +289,31 @@ export function createProcessorGovernor(options: {
 }
 
 const systemClock: ProcessorGovernorClock = {
+  now: monotonicNow,
   every(run, ms) {
     const timer = scheduleInterval(run, ms)
     // Admission never holds the account service open.
     timer.unref()
     return () => cancelInterval(timer)
   },
+}
+
+/** The measure of a running container after one more reading. Processor
+ *  time is what the container used between the last reading and this one.
+ *  The first interval seeds the load in full: a load that ramped up from
+ *  zero would admit too much and then stop commands that already run. */
+function measured(last: Measure, reading: ProcessorReading, now: number): Measure {
+  const elapsed = now - last.at
+  // Two readings at one instant span no interval to measure. The earlier
+  // one stays, so the next reading measures the whole time since it.
+  if (elapsed <= 0) return last
+  // A member that ended and that no other member collected takes its
+  // processor time with it, so the container's total can fall.
+  const used = Math.max(0, reading.seconds - last.seconds) * 1_000 / elapsed
+  const load = last.load === undefined
+    ? { cores: reading.threads, used }
+    : { cores: last.load.cores * (1 - LOAD_WEIGHT) + reading.threads * LOAD_WEIGHT, used: last.load.used * (1 - LOAD_WEIGHT) + used * LOAD_WEIGHT }
+  return { seconds: reading.seconds, at: now, load }
 }
 
 function rounded(cores: number): number {

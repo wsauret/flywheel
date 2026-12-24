@@ -82,6 +82,12 @@ export interface DarwinProcessApi {
   /** How many threads of `pid` are ready to run right now, running or
    *  waiting for a processor, or nothing when the kernel did not answer. */
   runnableThreads(pid: number): number | undefined
+  /** The processor time `pid` has used since it started, in seconds, with
+   *  that of every child it collected, or nothing when the kernel did not
+   *  answer. A process that ends hands its whole time, and what it collected,
+   *  to the parent that collects it, so a sum over the members of a process
+   *  group keeps the time of the members that ended. */
+  processorSeconds(pid: number): number | undefined
 }
 
 /** The libproc and libc calls the API is built from, injected so that the
@@ -115,9 +121,13 @@ export interface LibprocCalls {
   /** `sysctlbyname("kern.bootsessionuuid", buffer, &size, NULL, 0)`: the
    *  bytes written, the terminator included, or 0 with `errno` set. */
   bootSession(buffer: Uint8Array): number
-  /** `proc_pid_rusage(pid, RUSAGE_INFO_V0, buffer)`: 0 when the kernel wrote
+  /** `proc_pid_rusage(pid, RUSAGE_INFO_V1, buffer)`: 0 when the kernel wrote
    *  the struct, or -1 with `errno` set. */
   resourceUsage(pid: number, buffer: Uint8Array): number
+  /** `mach_timebase_info(buffer)`: 0 when the kernel wrote the numerator and
+   *  the denominator of the fraction that turns its time unit into
+   *  nanoseconds. */
+  timebase(buffer: Uint32Array): number
   /** `proc_pidinfo(pid, PROC_PIDTASKINFO, 0, buffer, buffer.byteLength)`:
    *  the bytes written, or 0 with `errno` set. */
   taskInfo(pid: number, buffer: Uint8Array): number
@@ -155,10 +165,16 @@ export function createDarwinProcessApi(calls: LibprocCalls): DarwinProcessApi {
   const PATH_MAX_SIZE = 4 * 1024
   // A UUID string is 36 characters and a terminator.
   const BOOT_SESSION_SIZE = 64
-  // `struct rusage_info_v0` from <sys/resource.h>: a 16-byte UUID, then ten
-  // 64-bit counters, of which the eighth is `ri_phys_footprint`.
-  const RESOURCE_USAGE_SIZE = 96
+  // `struct rusage_info_v1` from <sys/resource.h>: a 16-byte UUID, then
+  // sixteen 64-bit counters. The first two are `ri_user_time` and
+  // `ri_system_time`, the eighth is `ri_phys_footprint`, and the eleventh and
+  // twelfth are `ri_child_user_time` and `ri_child_system_time`.
+  const RESOURCE_USAGE_SIZE = 144
+  const OFFSET_USER_TIME = 16
+  const OFFSET_SYSTEM_TIME = 24
   const OFFSET_PHYS_FOOTPRINT = 72
+  const OFFSET_CHILD_USER_TIME = 96
+  const OFFSET_CHILD_SYSTEM_TIME = 104
   // `struct proc_taskinfo` from <sys/proc_info.h>: six 64-bit fields, then
   // 32-bit fields, of which `pti_numrunning` is at 88.
   const TASK_INFO_SIZE = 96
@@ -177,6 +193,17 @@ export function createDarwinProcessApi(calls: LibprocCalls): DarwinProcessApi {
   const resourceUsageView = new DataView(resourceUsage.buffer)
   const taskInfo = new Uint8Array(TASK_INFO_SIZE)
   const taskView = new DataView(taskInfo.buffer)
+  /** The seconds in one unit of the kernel's processor times, which is a
+   *  nanosecond on Intel and 125/3 of one on Apple silicon. Read once: it is
+   *  fixed for the life of the boot. Nothing when the kernel did not answer,
+   *  or answered a fraction that is no unit of time. */
+  let timeUnitSeconds: number | undefined
+  const readTimeUnit = (): number | undefined => {
+    const fraction = new Uint32Array(2)
+    if (calls.timebase(fraction) !== 0) return undefined
+    const [numerator = 0, denominator = 0] = fraction
+    return numerator > 0 && denominator > 0 ? numerator / denominator / 1e9 : undefined
+  }
   /** One `proc_pidinfo` call. A failed call reports its cause only through
    *  errno, which is cleared first, so a code left by an earlier call can
    *  never read as this call's answer. Only ESRCH proves an absence. */
@@ -299,6 +326,13 @@ export function createDarwinProcessApi(calls: LibprocCalls): DarwinProcessApi {
     runnableThreads(pid) {
       return calls.taskInfo(pid, taskInfo) === TASK_INFO_SIZE ? taskView.getInt32(OFFSET_RUNNING_THREADS, true) : undefined
     },
+    processorSeconds(pid) {
+      timeUnitSeconds ??= readTimeUnit()
+      if (timeUnitSeconds === undefined || calls.resourceUsage(pid, resourceUsage) !== 0) return undefined
+      const units = resourceUsageView.getBigUint64(OFFSET_USER_TIME, true) + resourceUsageView.getBigUint64(OFFSET_SYSTEM_TIME, true)
+        + resourceUsageView.getBigUint64(OFFSET_CHILD_USER_TIME, true) + resourceUsageView.getBigUint64(OFFSET_CHILD_SYSTEM_TIME, true)
+      return Number(units) * timeUnitSeconds
+    },
   }
 }
 
@@ -314,7 +348,7 @@ export function openLibprocCalls(ffi: FfiModule): LibprocCalls {
   const PROC_PIDTASKINFO = 4
   const PROC_PIDT_SHORTBSDINFO = 13
   const PROC_PIDUNIQIDENTIFIERINFO = 17
-  const RUSAGE_INFO_V0 = 0
+  const RUSAGE_INFO_V1 = 1
   const CTL_KERN = 1
   const KERN_ARGMAX = 8
   const KERN_PROCARGS2 = 49
@@ -328,6 +362,7 @@ export function openLibprocCalls(ffi: FfiModule): LibprocCalls {
     proc_listchildpids: { args: [FFIType.i32, FFIType.ptr, FFIType.i32], returns: FFIType.i32 },
     proc_pidpath: { args: [FFIType.i32, FFIType.ptr, FFIType.u32], returns: FFIType.i32 },
     proc_pid_rusage: { args: [FFIType.i32, FFIType.i32, FFIType.ptr], returns: FFIType.i32 },
+    mach_timebase_info: { args: [FFIType.ptr], returns: FFIType.i32 },
     sysctl: { args: [FFIType.ptr, FFIType.u32, FFIType.ptr, FFIType.ptr, FFIType.ptr, FFIType.u64], returns: FFIType.i32 },
     sysctlbyname: { args: [FFIType.ptr, FFIType.ptr, FFIType.ptr, FFIType.ptr, FFIType.u64], returns: FFIType.i32 },
     __error: { args: [], returns: FFIType.ptr },
@@ -367,7 +402,8 @@ export function openLibprocCalls(ffi: FfiModule): LibprocCalls {
       const written = new BigUint64Array([BigInt(buffer.byteLength)])
       return symbols.sysctlbyname(BOOT_SESSION_NAME, buffer, written, null, 0n) === 0 ? Number(written[0]) : 0
     },
-    resourceUsage: (pid, buffer) => symbols.proc_pid_rusage(pid, RUSAGE_INFO_V0, buffer),
+    resourceUsage: (pid, buffer) => symbols.proc_pid_rusage(pid, RUSAGE_INFO_V1, buffer),
+    timebase: (buffer) => symbols.mach_timebase_info(buffer),
     taskInfo: (pid, buffer) => symbols.proc_pidinfo(pid, PROC_PIDTASKINFO, 0n, buffer, buffer.byteLength),
     errno: () => errnoCell[0] ?? 0,
     clearErrno: () => { errnoCell[0] = 0 },
@@ -393,4 +429,5 @@ export const darwinProcess: DarwinProcessApi = {
   bootSession: () => openedApi()?.bootSession(),
   footprintBytes: (pid) => openedApi()?.footprintBytes(pid),
   runnableThreads: (pid) => openedApi()?.runnableThreads(pid),
+  processorSeconds: (pid) => openedApi()?.processorSeconds(pid),
 }

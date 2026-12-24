@@ -185,6 +185,33 @@ describe("windows job objects", () => {
     job.close()
   })
 
+  // Processor admission reads this to tell a container that works from one
+  // whose threads only wait for a processor (ARCH-TOOLS-051).
+  test.skipIf(!onWindows)("states the processor time its members used, and keeps the time of a member that ended", async () => {
+    const job = windowsJobApi()?.create(`Flywheel.test.processor.${crypto.randomUUID()}`)
+    expect(job).toBeDefined()
+    if (!job) return
+    // Waits to be admitted, then uses half a second of processor time and ends.
+    const member = Bun.spawn({
+      cmd: [process.execPath, "-e", "await new Response(Bun.stdin.stream()).text(); const end = process.cpuUsage().user + 500_000; while (process.cpuUsage().user < end) {}"],
+      stdin: "pipe",
+      stdout: "ignore",
+      stderr: "ignore",
+      windowsHide: true,
+    })
+    try {
+      expect(job.admit(member.pid)).toBe(true)
+      const before = job.processorSeconds()
+      expect(before).toBeDefined()
+      void member.stdin.end()
+      await member.exited
+      expect((job.processorSeconds() ?? 0) - (before ?? 0)).toBeGreaterThanOrEqual(0.5)
+    } finally {
+      member.kill()
+      job.close()
+    }
+  })
+
   test.skipIf(!onWindows)("reports nothing once its handle is released", () => {
     const job = windowsJobApi()?.create(`Flywheel.test.${crypto.randomUUID()}`)
     expect(job?.pids()).toEqual([])

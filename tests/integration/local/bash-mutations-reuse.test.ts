@@ -179,6 +179,7 @@ function settledPool(): PrivateCopyPool {
       bootSession: () => undefined,
       footprintBytes: () => undefined,
       runnableThreads: () => undefined,
+      processorSeconds: () => undefined,
     },
   }
   return createPrivateCopyPool({ probe })

@@ -138,6 +138,7 @@ function fakeJobs(script: JobScript) {
 
     suspend: () => false,
     resume: () => false,
+    processorSeconds: () => undefined,
     close() {
       if (!open) return
       open = false
@@ -222,6 +223,7 @@ export function recordingHost(
       bootSession: () => undefined,
       footprintBytes: () => undefined,
       runnableThreads: () => undefined,
+      processorSeconds: () => undefined,
     },
   }
   const posix: ProcessGroupHost = {

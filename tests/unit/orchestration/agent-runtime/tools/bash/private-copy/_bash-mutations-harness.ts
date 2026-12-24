@@ -227,6 +227,7 @@ function processTableProbe(processes: ProcessTable): ContainerProbe {
       bootSession: () => undefined,
       footprintBytes: () => undefined,
       runnableThreads: () => undefined,
+      processorSeconds: () => undefined,
     },
   };
 }

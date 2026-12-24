@@ -44,6 +44,7 @@ function kernel(table: ReadonlyMap<number, { readonly ppid: number; readonly sta
       bootSession: () => undefined,
       footprintBytes: () => undefined,
       runnableThreads: () => undefined,
+      processorSeconds: () => undefined,
     },
   };
 }

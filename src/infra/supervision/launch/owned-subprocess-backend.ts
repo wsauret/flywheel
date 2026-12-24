@@ -282,7 +282,7 @@ function threadProcessProbe(platform: ThreadProbePlatform): ThreadProcessProbe {
     }
   }
   if (platform.kind === "procfs") {
-    // Duplicates parseProcStat and procExited in process-container.ts: this
+    // Duplicates parseProcStat and procExited in linux-procfs.ts: this
     // function is serialized into a Worker source string, so it may close
     // over nothing outside its own body.
     const { readFile } = platform

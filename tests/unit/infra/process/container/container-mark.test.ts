@@ -1,7 +1,8 @@
 import { describe, expect, test } from "bun:test"
 
 import { CONTAINER_MARK_VARIABLE, STRICT_DESCENDANT_SETTLEMENT_VARIABLE, enableStrictDescendantSettlement, groupMarkReading, markedContainer, markedEnvironment, markedOutsideGroup, mayHaveSurvivingDescendant, unmarkedEnvironment } from "../../../../../src/infra/process/container/container-mark.js"
-import { unixContainer, type ContainerProbe, type ProcRead } from "../../../../../src/infra/process/container/process-container.js"
+import { unixContainer, type ContainerProbe } from "../../../../../src/infra/process/container/process-container.js"
+import type { ProcRead } from "../../../../../src/infra/process/kernel/linux-procfs.js"
 import type { DarwinProcessApi } from "../../../../../src/infra/process/kernel/darwin-process-api.js"
 import type { WindowsProcessApi } from "../../../../../src/infra/process/kernel/windows-process-api.js"
 import { fakePid } from "../../../../helpers/fake-pid.js"
@@ -62,6 +63,7 @@ function libprocProbe(table: Map<number, FakeProcess>, signals: string[], unansw
     bootSession: () => undefined,
     footprintBytes: () => undefined,
     runnableThreads: () => undefined,
+    processorSeconds: () => undefined,
   }
   return {
     signal: (pid, signal) => { signals.push(`${signal} ${pid}`) },

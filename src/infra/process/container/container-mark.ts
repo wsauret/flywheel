@@ -1,4 +1,5 @@
-import { bunContainerProbe, namedProcesses, parseProcStat, procExited, processStart, unixProcessFacts, type ContainerProbe, type ManagedContainer } from "./process-container.js"
+import { bunContainerProbe, namedProcesses, processStart, unixProcessFacts, type ContainerProbe, type ManagedContainer } from "./process-container.js"
+import { parseProcStat, procExited } from "../kernel/linux-procfs.js"
 
 /** The mark that every process an owned command starts carries, so that
  *  ending the command reaches the processes that left its process group.

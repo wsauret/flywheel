@@ -1,8 +1,9 @@
 import * as fs from "node:fs"
 
 import { windowsContainerName } from "./windows-launch-names.js"
-import { bunContainerProbe, parseProcStat, type ContainerProbe, type ContainerRef } from "./process-container.js"
+import { bunContainerProbe, type ContainerProbe, type ContainerRef } from "./process-container.js"
 import { windowsJobApi, type WindowsJob, type WindowsJobApi } from "./windows-job-object.js"
+import { parseProcStat } from "../kernel/linux-procfs.js"
 import { windowsProcessApi, type WindowsProcessApi } from "../kernel/windows-process-api.js"
 
 /** A container stops for good only once every member has stopped. A member can
@@ -10,20 +11,33 @@ import { windowsProcessApi, type WindowsProcessApi } from "../kernel/windows-pro
  *  until it finds no member it has not stopped, within this many passes. */
 const HOLD_PASSES = 4
 
-/** Processor demand and holds for owned command containers (ARCH-TOOLS-051).
+/** What the kernel answers about one container at one instant. */
+export interface ProcessorReading {
+  /** The container's threads that are ready to run right now: running, or
+   *  waiting for a processor. */
+  readonly threads: number
+  /** The processor time the container has used since it started, in
+   *  seconds. It keeps the time of each member that ended, when another
+   *  member collected it on macOS and Linux, and always on Windows. */
+  readonly seconds: number
+}
+
+/** Processor readings and holds for owned command containers (ARCH-TOOLS-051).
  *
  *  A container is a process group led by its command supervisor on macOS and
- *  Linux, and a job object on Windows. Demand is the number of the container's
- *  threads that are ready to run: running, or waiting for a processor.
- *  Processor time cannot serve, because on a saturated machine it measures a
- *  container's share, and the shares of every container add up to the
- *  machine whatever they ask for. A hold leaves the supervisor running so that
- *  it can still answer its owner, end the container, and enforce the
- *  command's deadline. */
+ *  Linux, and a job object on Windows. A reading states two things, because
+ *  neither serves alone. Ready threads are the container's demand: processor
+ *  time cannot be, because on a saturated machine it measures a container's
+ *  share, and the shares of every container add up to the machine whatever
+ *  they ask for. Processor time is the proof that a container works: ready
+ *  threads cannot be, because on a saturated machine a thread that rarely
+ *  has work still reads as ready while it waits for a processor. A hold
+ *  leaves the supervisor running so that it can still answer its owner, end
+ *  the container, and enforce the command's deadline. */
 export interface ContainerProcessor {
-  /** The runnable threads of each given container right now. A container the
-   *  kernel did not answer for is absent. */
-  demand(containers: readonly ContainerRef[]): ReadonlyMap<string, number>
+  /** One reading of each given container. A container the kernel did not
+   *  answer for is absent. */
+  measure(containers: readonly ContainerRef[]): ReadonlyMap<string, ProcessorReading>
   /** Stops every member except the supervisor. False when the members could
    *  not be listed or kept starting new ones, in which case whatever was
    *  stopped is resumed again. */
@@ -36,7 +50,7 @@ export interface ContainerProcessor {
 
 /** What one platform answers for a container. */
 export interface ProcessorPlatform {
-  demand(containers: readonly ContainerRef[]): ReadonlyMap<string, number>
+  measure(containers: readonly ContainerRef[]): ReadonlyMap<string, ProcessorReading>
   /** The container's members, the supervisor included, or nothing when the
    *  listing did not answer. */
   members(container: ContainerRef): readonly number[] | undefined
@@ -49,7 +63,7 @@ export interface ProcessorPlatform {
 export function containerProcessor(platform: ProcessorPlatform | undefined = hostProcessorPlatform()): ContainerProcessor {
   const stopped = new Map<string, number[]>()
   return {
-    demand: (containers) => platform?.demand(containers) ?? new Map(),
+    measure: (containers) => platform?.measure(containers) ?? new Map(),
     hold(container) {
       if (platform === undefined) return false
       const done: number[] = []
@@ -98,22 +112,26 @@ export function posixProcessorPlatform(
   signal: (pid: number, name: "SIGSTOP" | "SIGCONT") => boolean = signalPid,
   linuxRunnableThreads: (pid: number) => number = procRunnableThreads,
 ): ProcessorPlatform {
-  const listMembers = memberReader(probe)
+  const listGroups = groupReader(probe)
   const runnable = probe.libproc ? (pid: number) => probe.libproc?.runnableThreads(pid) ?? 0 : linuxRunnableThreads
   return {
-    demand(containers) {
-      const groups = listMembers(containers.map((container) => container.pid))
-      const demand = new Map<string, number>()
+    measure(containers) {
+      const listing = listGroups(containers.map((container) => container.pid))
+      const readings = new Map<string, ProcessorReading>()
       for (const container of containers) {
-        const members = groups.get(container.pid)
+        const members = listing.members.get(container.pid)
         if (members === undefined) continue
         let threads = 0
-        for (const pid of members) threads += runnable(pid)
-        demand.set(container.token, threads)
+        let seconds = 0
+        for (const pid of members) {
+          threads += runnable(pid)
+          seconds += listing.seconds(pid)
+        }
+        readings.set(container.token, { threads, seconds })
       }
-      return demand
+      return readings
     },
-    members: (container) => listMembers([container.pid]).get(container.pid),
+    members: (container) => listGroups([container.pid]).members.get(container.pid),
     stop: (_container, pid) => signal(pid, "SIGSTOP"),
     // Continuing the whole group also reaches a member stopped by anything
     // else, which a held command never wants left stopped.
@@ -135,20 +153,24 @@ export function windowsProcessorPlatform(jobs: WindowsJobApi, processes: Pick<Wi
     }
   }
   return {
-    demand(containers) {
-      const demand = new Map<string, number>()
-      if (containers.length === 0) return demand
+    measure(containers) {
+      const readings = new Map<string, ProcessorReading>()
+      if (containers.length === 0) return readings
       // One snapshot of the system answers every container.
       const runnable = processes.runnableThreads()
-      if (runnable === undefined) return demand
+      if (runnable === undefined) return readings
       for (const container of containers) {
-        const members = withJob(container, (job) => job.pids())
-        if (members === undefined) continue
-        let threads = 0
-        for (const pid of members) threads += runnable.get(pid) ?? 0
-        demand.set(container.token, threads)
+        const reading = withJob(container, (job) => {
+          const members = job.pids()
+          const seconds = job.processorSeconds()
+          if (members === undefined || seconds === undefined) return undefined
+          let threads = 0
+          for (const pid of members) threads += runnable.get(pid) ?? 0
+          return { threads, seconds }
+        })
+        if (reading !== undefined) readings.set(container.token, reading)
       }
-      return demand
+      return readings
     },
     members: (container) => withJob(container, (job) => job.pids()),
     stop: (container, pid) => withJob(container, (job) => job.suspend(pid)) === true,
@@ -156,40 +178,58 @@ export function windowsProcessorPlatform(jobs: WindowsJobApi, processes: Pick<Wi
   }
 }
 
-/** Lists the members of each process group. A group whose listing did not
- *  answer is absent. */
-function memberReader(probe: ContainerProbe): (pgids: readonly number[]) => ReadonlyMap<number, readonly number[]> {
+/** One listing of process groups. */
+interface GroupListing {
+  /** The members of each group. A group whose listing did not answer is
+   *  absent. */
+  readonly members: ReadonlyMap<number, readonly number[]>
+  /** The processor time a listed member has used, in seconds, with that of
+   *  every child it collected. A member the kernel did not answer for, such
+   *  as one that ended since the listing, counts none. */
+  seconds(pid: number): number
+}
+
+/** `/proc` states processor time in clock ticks of `USER_HZ`, which is 100 a
+ *  second on every architecture that Bun runs on. */
+const LINUX_TICKS_PER_SECOND = 100
+
+function groupReader(probe: ContainerProbe): (pgids: readonly number[]) => GroupListing {
   if (probe.procfs) {
     const procfs = probe.procfs
-    // One `/proc` scan answers every group at once.
+    // One `/proc` scan answers every group at once, and the line that names
+    // a member's group also states its processor time.
     return (pgids) => {
       const wanted = new Set(pgids)
-      const found = new Map<number, number[]>()
-      if (wanted.size === 0) return found
+      const members = new Map<number, number[]>()
+      const ticks = new Map<number, number>()
+      const listing: GroupListing = { members, seconds: (pid) => (ticks.get(pid) ?? 0) / LINUX_TICKS_PER_SECOND }
+      if (wanted.size === 0) return listing
       const pids = procfs.listPids()
-      if (pids === undefined) return found
-      for (const pgid of wanted) found.set(pgid, [])
+      if (pids === undefined) return listing
+      for (const pgid of wanted) members.set(pgid, [])
       for (const pid of pids) {
         const read = procfs.readStat(pid)
         if (read.kind !== "content") continue
         const stat = parseProcStat(read.text)
-        if (stat !== undefined && wanted.has(stat.pgid)) found.get(stat.pgid)?.push(pid)
+        if (stat === undefined || !wanted.has(stat.pgid)) continue
+        members.get(stat.pgid)?.push(pid)
+        ticks.set(pid, stat.processorTicks)
       }
-      return found
+      return listing
     }
   }
   if (probe.libproc) {
     const libproc = probe.libproc
     return (pgids) => {
-      const found = new Map<number, readonly number[]>()
+      const members = new Map<number, readonly number[]>()
       for (const pgid of pgids) {
         const listed = libproc.group(pgid)
-        if (listed !== undefined) found.set(pgid, listed)
+        if (listed !== undefined) members.set(pgid, listed)
       }
-      return found
+      return { members, seconds: (pid) => libproc.processorSeconds(pid) ?? 0 }
     }
   }
-  return () => new Map()
+  return () => ({ members: new Map(), seconds: () => 0 })
 }
 
 /** Counts the threads of `pid` in state R, which Linux uses for both running
