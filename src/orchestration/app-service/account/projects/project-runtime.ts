@@ -42,6 +42,18 @@ export interface ProjectRuntime {
   dispose(): Promise<void>
 }
 
+/** Holds a project once for each open connection of one listener, which tells
+ *  the returned function its count at every change. `arrived` runs when the
+ *  count grows. */
+export function createConnectionHolds(holdClient: () => () => void, arrived: () => void): (open: number) => void {
+  const releases: Array<() => void> = []
+  return (open) => {
+    if (releases.length < open) arrived()
+    while (releases.length < open) releases.push(holdClient())
+    while (releases.length > open) releases.pop()?.()
+  }
+}
+
 /** Runs a presentation-only disposal for its grace period. The durable runtime barrier remains authoritative. */
 async function disposeProjectTransportWithGrace(
   dispose: () => Promise<void>,

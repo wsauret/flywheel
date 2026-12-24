@@ -1,78 +1,32 @@
-import { copyFileSync, constants, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs"
-import { tmpdir } from "node:os"
+import { copyFileSync, constants, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, statSync, symlinkSync, writeFileSync } from "node:fs"
 import { basename, dirname, join, relative, resolve, sep } from "node:path"
 
 import type { OwnedCommandRunner } from "../../../../../infra/owned-command.js"
-import { FLYWHEEL_DIR_NAME, type StartupDirectories } from "../../../../../infra/platform/files/directory-authorities.js"
-import { accountEventStoreDbFile, resolveEventStoreDbFile } from "../../../../../infra/platform/files/paths.js"
+import { FLYWHEEL_DIR_NAME } from "../../../../../infra/platform/files/directory-authorities.js"
+import { resolveEventStoreDbFile } from "../../../../../infra/platform/files/paths.js"
 import { errnoCode } from "../../../../../infra/platform/files/system-error.js"
 import { isRecord } from "../../../../../infra/guards/record.js"
-import { snapshotEventStore } from "../../../../../infra/substrate/store/event-store-snapshot.js"
-import type { EventStoreReadSurface } from "../../../../../infra/substrate/store/event-store-types.js"
-import { openReadonlyEventReader } from "../../../../../infra/substrate/store/sqlite-event-store.js"
+import { readEventStoreFile } from "../../../../../infra/substrate/store/event-store-snapshot.js"
 import { WORKFLOW_RUN_FACT_TYPES } from "../../../../../workflows/run/run-facts.js"
 import { PRUNED_DIR_NAMES } from "../../../../agent-runtime/tools/search/search-rules.js"
-import { parseAccountProjectFact } from "../../../../app-service/account/account-project-facts.js"
 import type { ProjectFiles } from "../machine-files.js"
 
-/** What a clone reads of this computer. It never writes, migrates or locks
- *  the account's or a project's own state, which another release can serve at
- *  the same moment. */
-
-export interface LocalProject {
-  readonly root: string
-  readonly label: string
-}
-
-/** This computer's projects, the last used one first. */
-export async function localProjects({ userDataRoot, accountHome }: StartupDirectories): Promise<readonly LocalProject[]> {
-  const store = accountEventStoreDbFile(userDataRoot)
-  if (!existsSync(store)) return []
-  const known = new Map<string, LocalProject & { readonly usedAt: number }>()
-  await readStore(store, (reader) => {
-    for (const fact of reader.read({ aggregateId: "account-project-registry", types: ["account.project.registration.updated"] })) {
-      const { payload } = parseAccountProjectFact({ type: fact.type, version: fact.version, actor: fact.actor, payload: fact.payload })
-      if (payload.status === "known") known.set(payload.projectRoot, { root: payload.projectRoot, label: payload.label, usedAt: payload.lastAttachedAt })
-      else known.delete(payload.projectRoot)
-    }
-  })
-  return [...known.values()]
-    .filter(({ root }) => root !== accountHome && existsSync(root))
-    .sort((left, right) => right.usedAt - left.usedAt)
-    .map(({ root, label }) => ({ root, label }))
-}
+/** What a clone reads of this computer. It never writes, migrates or locks a
+ *  project's own state, which another release can serve at the same moment. */
 
 /** The ids of the auth profiles that the project's chats and workflow runs
  *  use, as far as they name one. */
-export async function chatProfiles(projectRoot: string): Promise<ReadonlySet<string>> {
+export function chatProfiles(projectRoot: string): ReadonlySet<string> {
   const profiles = new Set<string>()
   const store = resolveEventStoreDbFile(projectRoot)
   if (!existsSync(store)) return profiles
-  await readStore(store, (reader) => {
+  readEventStoreFile(store, (reader) => {
     for (const { payload } of reader.read({ types: ["session.created", "session.auth.profile.selected", ...WORKFLOW_RUN_FACT_TYPES] })) {
       const id = isRecord(payload.settings) ? payload.settings.authProfileId : payload.authProfileId
       if (typeof id === "string") profiles.add(id.toLowerCase())
     }
   })
   return profiles
-}
-
-/** Reads a store of this computer. SQLite cannot open one that was left in
- *  WAL mode with no log unless it may write, so that one is read from a copy. */
-async function readStore(file: string, read: (reader: EventStoreReadSurface) => void): Promise<void> {
-  const readFrom = (path: string): void => {
-    const reader = openReadonlyEventReader(path)
-    try { read(reader) } finally { reader.close() }
-  }
-  if (existsSync(`${file}-wal`)) return readFrom(file)
-  const directory = mkdtempSync(join(tmpdir(), "flywheel-read-"))
-  try {
-    const copy = join(directory, "store.sqlite")
-    await snapshotEventStore(file, copy)
-    readFrom(copy)
-  } finally {
-    rmSync(directory, { recursive: true, force: true })
-  }
 }
 
 /** The folder that a clone of `projectRoot` copies: its whole repository, or

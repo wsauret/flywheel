@@ -67,7 +67,7 @@ function fixture(transports?: ModuleTransports, onSelectionChanged?: AccountProj
   // Only the ports the tested service consumes are supplied; the process owner
   // forwards the remaining kernel authorities without reading them.
   const kernel: Omit<AccountProjectModuleServices, "modules" | "enabled"> = {
-    projectRegistry: { list: async () => [], record: async () => { throw new Error("not used") }, forget: async () => {}, watch: () => () => {}, profileStore: refusingProfileStore() },
+    projectRegistry: { list: async () => [], record: async () => { throw new Error("not used") }, register: async () => {}, recordUse: async () => {}, forget: async () => {}, watch: () => () => {}, profileStore: refusingProfileStore() },
     directories: testDirectories("/scratch/remote-service"), launcher: createLauncherScope({ spawnOwned: () => { throw new Error("No process starts in this service fixture") }, adoptOwned: () => Promise.reject(new Error("no command is adopted here")) }),
     eventStore: asAsyncEventReadSurface(inMemoryEventReader([])),
     storage: createProjectStorage("/scratch/remote-service/.flywheel/flywheel.sqlite", undefined),

@@ -36,7 +36,7 @@ import { createBunRawSocketServer, type BunRawSocketConnection } from "./connect
 import type { ProjectServiceState } from "./projects/project-control-client.js"
 import { createProjectControlRuntime, type ProjectControlRuntime, type ProjectControlRuntimeOptions } from "./projects/project-control-runtime.js"
 import { createProcessorGovernor } from "../executor/processor-governor.js"
-import { createProjectRuntime, type ProjectRuntime } from "./projects/project-runtime.js"
+import { createConnectionHolds, createProjectRuntime, type ProjectRuntime } from "./projects/project-runtime.js"
 import { runtimeHandlers, type RuntimeHandlerOptions } from "./connections/runtime-protocol-handlers.js"
 import { runtimeProtocolSocketServer } from "./connections/runtime-protocol-socket-server.js"
 import { webSocketServerLayer } from "./connections/web-socket-server.js"
@@ -238,6 +238,11 @@ export async function createAccountServiceRuntime(options: AccountServiceRuntime
     return reports.flat()
   }
   const awakeForPhone = (projectRoot: string): boolean => accountModuleServices.some((service) => service.phoneKeepAwake?.held(projectRoot) === true)
+  // Every client that attaches uses the project, also one that was open
+  // already, so the last use never waits for the next open. A reconnect counts
+  // as an attach, and the registry coalesces the ones that follow at once.
+  const uses = createBackgroundLane(log, "project use")
+  const recordUse = (projectRoot: string): void => { uses.runInBackground("record", () => options.registry.recordUse(projectRoot)) }
   const withdrawn = new AbortController()
   // What a project saved continues with no person's action (ARCH-SESSIONS-039):
   // the wake opens the project, and its executor continues the work.
@@ -343,7 +348,8 @@ export async function createAccountServiceRuntime(options: AccountServiceRuntime
       })
       endStage()
       startupTrace("project control runtime created")
-      const webClientReleases: Array<() => void> = []
+      const connectionHolds = () => createConnectionHolds(() => projectRuntime.holdClient(), () => { recordUse(projectRoot) })
+      const holdWebClients = connectionHolds()
       let browser: ManagedRuntime.ManagedRuntime<never, never> | undefined
       let browserStart: Promise<string> | undefined
       let browserState: ProjectBrowserState | undefined
@@ -360,7 +366,7 @@ export async function createAccountServiceRuntime(options: AccountServiceRuntime
           await restoringPhoneHold
           await browserStart?.catch(() => {})
           await browser?.dispose()
-          for (const release of webClientReleases.splice(0)) release()
+          holdWebClients(0)
         },
         async closeTransports() {
           await transportStart?.catch(() => {})
@@ -375,16 +381,13 @@ export async function createAccountServiceRuntime(options: AccountServiceRuntime
       runtimeHolder.current = projectRuntime
       const ensureTransports = (): Promise<void> => {
         transportStart ??= composition.transports.serve((_kind, listener) => {
-          const releases: Array<() => void> = []
+          const holdClients = connectionHolds()
           const transport = ManagedRuntime.make(
             Layer.fresh(RpcServer.layer(RuntimeProtocolRpc)).pipe(
               Layer.provide(runtimeHandlers(composition, log, handlerOptions)),
               Layer.provide(Layer.fresh(runtimeProtocolSocketServer)),
               Layer.provide(layerMsgPack),
-              Layer.provide(listener((open) => {
-                while (releases.length < open) releases.push(projectRuntime.holdClient())
-                while (releases.length > open) releases.pop()?.()
-              })),
+              Layer.provide(listener(holdClients)),
             ),
           )
           return {
@@ -393,7 +396,7 @@ export async function createAccountServiceRuntime(options: AccountServiceRuntime
               try {
                 await transport.dispose()
               } finally {
-                for (const release of releases.splice(0)) release()
+                holdClients(0)
               }
             },
           }
@@ -420,12 +423,7 @@ export async function createAccountServiceRuntime(options: AccountServiceRuntime
                 port: preferredWebPort,
                 staticResponse: (request) => serveControlUiStatic(request, assets.prepare(), projectRoot),
                 onListening: (listening) => { webPort = listening.port },
-                onConnectionCountChanged: (open) => {
-                  const runtime = runtimeHolder.current
-                  if (!runtime) return
-                  while (webClientReleases.length < open) webClientReleases.push(runtime.holdClient())
-                  while (webClientReleases.length > open) webClientReleases.pop()?.()
-                },
+                onConnectionCountChanged: holdWebClients,
               })),
             ),
           )
@@ -588,6 +586,7 @@ export async function createAccountServiceRuntime(options: AccountServiceRuntime
         // ends when the project closes, as for Reclaim storage while a client
         // holds it. Its client then attaches again and meets the next open.
         const releaseProject = project.holdClient(() => connection.close())
+        recordUse(projectRoot)
         if (intent === "browser") {
           try {
             await project.openBrowser()
@@ -736,6 +735,7 @@ export async function createAccountServiceRuntime(options: AccountServiceRuntime
           // continues whatever a drain that failed left held.
           processorGovernor.dispose()
           await updatesSettled
+          await uses.settled()
         }
       },
     }

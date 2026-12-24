@@ -6,7 +6,7 @@ import { AccountHomeRefusal, type AccountDirectories, type StartupDirectories } 
 import { errorMessage } from "../../infra/diagnostics/error-message.js"
 import type { LaunchState } from "../../infra/update/distribution/launch-state.js"
 import { Log } from "../../infra/diagnostics/log.js"
-import { accountServeErrorLogPath, remoteProjectStateRoot, terminalDeviceStoreFile } from "../../infra/platform/files/paths.js"
+import { accountEventStoreDbFile, accountServeErrorLogPath, remoteProjectStateRoot, terminalDeviceStoreFile } from "../../infra/platform/files/paths.js"
 import { startupTrace } from "../../infra/diagnostics/startup-trace.js"
 import { createStartupTimeline } from "../../infra/diagnostics/startup-timeline.js"
 import { registerLiveBuild } from "../../infra/update/live-builds.js"
@@ -106,6 +106,19 @@ async function livePairedMachines(userDataRoot: string): Promise<number> {
   }
 }
 
+/** The known project used last. An account with no store yet knows none. A
+ *  store that cannot be read offers none either and says why, and the launch
+ *  goes on as if no project was known. */
+async function liveLastUsedProject(account: AccountDirectories): Promise<string | undefined> {
+  if (!existsSync(accountEventStoreDbFile(account.userDataRoot))) return undefined
+  try {
+    return (await import("../../orchestration/app-service/account/known-projects.js")).knownProjects(account)[0]?.root
+  } catch (error) {
+    process.stderr.write(`Flywheel could not read which projects you used on this machine: ${errorMessage(error)}\n`)
+    return undefined
+  }
+}
+
 const liveBoundaries: StartupBoundaries = {
   env: process.env,
   // The descriptors answer whether they are terminals. Reading
@@ -118,6 +131,8 @@ const liveBoundaries: StartupBoundaries = {
     interactive: shouldSelectStartupInteractively(action.args, isatty(0), isatty(1)),
     choose: (candidates, options) => chooseStartupDirectory(candidates, promptFromReadline, options),
     pairedMachines: livePairedMachines,
+    lastUsedProject: liveLastUsedProject,
+    enterDirectory: (directory) => { process.chdir(directory) },
   }),
   chooseRemote: async (request) => (await import("../remote-terminal.js")).chooseRemoteProject(request),
   installRelease: async (account, version) => {

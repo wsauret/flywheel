@@ -9,6 +9,7 @@ import { shutdownSignals, type ShutdownSignal } from "../../../../infra/process/
 import { sanitizeExternalText } from "../../../../infra/substrate/output/control-characters.js"
 import { runForegroundSuccessor } from "../../../../infra/update/distribution/foreground-successor.js"
 import { updateRepository } from "../../../../protocol/installation.js"
+import { knownProjects } from "../../../app-service/account/known-projects.js"
 import { runtimeCommand } from "../../../app-service/runtime-executable.js"
 import { readConfigFile } from "../../../config/config-file.js"
 import type { CliCommandContext } from "../../../module-contract/cli-contribution.js"
@@ -16,7 +17,6 @@ import { REMOTE_HANDOFF_ENV } from "../../../module-contract/terminal-remote.js"
 import { sendProfile } from "../terminal/profile-send.js"
 import { runSsh, type SshCommand, type SshRun, type SshTerminal } from "../terminal/ssh-run.js"
 import { openTerminalRelayClient } from "../terminal/terminal-device-store.js"
-import { localProjects } from "./clone/clone-source.js"
 import { openMachineAccount } from "./account/machine-account.js"
 import { serveMachineAccount } from "./account/machine-account-service.js"
 import { portableSettings } from "./account/settings-adoption.js"
@@ -68,7 +68,7 @@ export async function runMachineSetupCommand(args: readonly string[], context: P
     openClient: () => openTerminalRelayClient(directories.userDataRoot),
     runSsh: (command, terminal) => runInterruptibleSsh(context.launcher.scope, command, terminal),
     profiles: (projectRoot) => effectiveProfile(directories, projectRoot),
-    projects: () => localProjects(directories),
+    projects: () => knownProjects(directories),
     settings: (profileId) => Redacted.make(portableSettings(readConfigFile(globalConfigFile(directories.userDataRoot)) ?? "", profileId)),
     openAccount: openMachineAccount,
     async sendProfile(runtime, profile, machine) {

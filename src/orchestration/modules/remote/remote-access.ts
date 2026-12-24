@@ -281,7 +281,7 @@ export function createRemoteAccess(options: RemoteAccessOptions): RemoteAccess {
    *  a phone because a runtime for it has been reachable from one. */
   async function recordProject(): Promise<void> {
     try {
-      await projectRegistry.record({ projectRoot: options.projectRoot, label: projectLabel })
+      await projectRegistry.register(options.projectRoot)
       projects = await projectRegistry.list()
       publish()
     } catch (error) {

@@ -298,6 +298,8 @@ describe("which runs open a project", () => {
       interactive: false,
       choose: async () => { throw new Error("a run that does not ask the person chooses nothing") },
       pairedMachines: async () => { throw new Error("a run that does not ask the person reads no device store") },
+      lastUsedProject: async () => undefined,
+      enterDirectory: () => { throw new Error("a launch with no known project stays where it is") },
     })
     const opensProject = async (args: readonly string[]): Promise<boolean> => {
       try {
@@ -331,6 +333,61 @@ describe("which runs open a project", () => {
   })
 })
 
+describe("a launch in the account home", () => {
+  const temporary = temporaryDirectories()
+
+  // Canonical and with a project that was used last, which has no state folder any more.
+  function fixture(interactive: boolean) {
+    const home = realpathSync(temporary("fw-startup-home-"))
+    const project = join(home, "code", "app")
+    mkdirSync(join(home, ".flywheel"))
+    mkdirSync(join(project, ".git"), { recursive: true })
+    const asked: string[] = []
+    const entered: string[] = []
+    const io: Parameters<typeof selectRunDirectories>[1] = {
+      env: { HOME: home },
+      cwd: home,
+      interactive,
+      choose: async () => { throw new Error("the project used last is opened without a question") },
+      pairedMachines: async () => { throw new Error("a known project is opened without the device store") },
+      lastUsedProject: async ({ userDataRoot }) => { asked.push(userDataRoot); return project },
+      enterDirectory: (directory) => { entered.push(directory) },
+    }
+    return { home, project, io, asked, entered }
+  }
+
+  test.each([true, false])("the terminal opens the project used last as if it had started there (asks the person: %p)", async (interactive) => {
+    const { home, project, io, asked, entered } = fixture(interactive)
+    const directories = await selectRunDirectories({ kind: "run", args: ["--print-logs"] }, io)
+    expect(directories).toEqual(await selectRunDirectories({ kind: "run", args: [] }, { ...io, cwd: project }))
+    expect(directories).toEqual({ accountHome: home, userDataRoot: join(home, ".flywheel"), projectRoot: project, executionCwd: project, canonicalRepositoryRoot: project })
+    expect(entered).toEqual([project])
+    // The launch in the project's own folder read no known project.
+    expect(asked).toEqual([join(home, ".flywheel")])
+  })
+
+  test("an exact selection wins and reads no known project, also when it names the account home", async () => {
+    const { home, io, asked } = fixture(true)
+    const other = join(home, "other")
+    mkdirSync(other)
+    expect(await selectRunDirectories({ kind: "run", args: [], projectRootOption: other }, io)).toMatchObject({ projectRoot: other, executionCwd: home })
+    expect(await selectRunDirectories({ kind: "run", args: [] }, { ...io, env: { HOME: home, FLYWHEEL_PROJECT_ROOT: other } })).toMatchObject({ projectRoot: other })
+    expect(await selectRunDirectories({ kind: "run", args: [], projectRootOption: home }, io)).toMatchObject({ projectRoot: home })
+    expect(asked).toEqual([])
+  })
+
+  test.each([
+    ["a headless task", ["--headless", "--task", "ship it"], false],
+    ["a headless chat", ["--headless"], false],
+    ["web", ["web"], true],
+    ["sessions list", ["sessions", "list"], false],
+  ] as const)("%s is refused and reads no known project", async (_run, args, interactive) => {
+    const { io, asked } = fixture(interactive)
+    await expect(selectRunDirectories({ kind: "run", args }, io)).rejects.toBeInstanceOf(AccountHomeRefusal)
+    expect(asked).toEqual([])
+  })
+})
+
 describe("a terminal paired with another machine", () => {
   const temporary = temporaryDirectories()
 
@@ -349,16 +406,20 @@ describe("a terminal paired with another machine", () => {
       interactive: true,
       choose: async () => { throw new Error("no choice is asked in the account home") },
       pairedMachines: async (userDataRoot) => { asked.push(userDataRoot); return pairedMachines },
+      lastUsedProject: async () => undefined,
+      enterDirectory: () => { throw new Error("a launch with no known project stays where it is") },
     }
   }
 
-  test("the terminal in the account home opens the remote picker once the terminal is paired, and is refused before", async () => {
+  test("the terminal in the account home with no known project opens the remote picker once the terminal is paired, and is refused before", async () => {
     const home = accountHome()
     const asked: string[] = []
     expect(await selectRunDirectories({ kind: "run", args: [] }, io(home, 1, asked))).toEqual({ kind: "another-machine", account: { accountHome: home, userDataRoot: join(home, ".flywheel") } })
     expect(asked).toEqual([join(home, ".flywheel")])
     expect(await selectRunDirectories({ kind: "run", args: ["--print-logs"] }, io(home, 1))).toEqual({ kind: "another-machine", account: { accountHome: home, userDataRoot: join(home, ".flywheel") } })
     await expect(selectRunDirectories({ kind: "run", args: [] }, io(home, 0))).rejects.toBeInstanceOf(AccountHomeRefusal)
+    // A terminal that cannot ask the person opens no picker.
+    await expect(selectRunDirectories({ kind: "run", args: [] }, { ...io(home, 1), interactive: false })).rejects.toBeInstanceOf(AccountHomeRefusal)
   })
 
   test("flywheel web in the account home of a paired terminal is still refused, and reads no device store", async () => {

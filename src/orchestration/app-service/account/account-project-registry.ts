@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto"
 import { existsSync, watch as watchDirectory } from "node:fs"
-import { dirname } from "node:path"
+import { basename, dirname } from "node:path"
 
 import { canonicalPathWithMissingTail } from "../../../infra/platform/files/canonical-path.js"
 import { errorMessage } from "../../../infra/diagnostics/error-message.js"
@@ -18,6 +18,9 @@ const AGGREGATE_ID = "account-project-registry"
 const FACT_TYPE = "account.project.registration.updated"
 const HANDOFF_IN_FLIGHT_KIND = "account.replacement_handoff"
 const CAPACITY_WAKE_IN_FLIGHT_KIND = "account.capacity_wake"
+/** A client that reconnects this soon after the project's last recorded use
+ *  goes on with that use. */
+const SAME_USE_MS = 60_000
 
 const log = Log.create({ service: "account-project-registry" })
 
@@ -36,12 +39,22 @@ interface AccountProject {
   readonly id: string
   readonly projectRoot: string
   readonly label: string
+  /** When a client last attached to the project. The newest one names the
+   *  project that a terminal opens from the account home (PI-INTERACTION-069). */
   readonly lastAttachedAt: number
 }
 
 export interface AccountProjectRegistry {
   list(): Promise<readonly AccountProject[]>
   record(input: { readonly projectRoot: string; readonly label: string; readonly lastAttachedAt?: number }): Promise<AccountProject>
+  /** Makes the project known. One that is known already keeps its last use,
+   *  because the service also opens projects that no client asked for. */
+  register(projectRoot: string): Promise<void>
+  /** Records that a client attached to the project. Writes nothing within a
+   *  minute of the last recorded use, and nothing for a project that is not
+   *  known: a project that was forgotten while it is open stays forgotten
+   *  until it opens again. */
+  recordUse(projectRoot: string): Promise<void>
   forget(projectRoot: string): Promise<void>
   watch(listener: (projects: readonly AccountProject[]) => void): () => void
   /** The account store, which keeps the state of auth profiles for every
@@ -167,13 +180,44 @@ export function createAccountProjectRegistry(options: AccountProjectRegistryOpti
     }
   }
 
-  async function forget(projectRootInput: string): Promise<void> {
-    const projectRoot = canonicalPathWithMissingTail(projectRootInput)
+  async function knownProject(projectRoot: string): Promise<AccountProject | undefined> {
     await replay()
-    const existing = projection.getState().registrations.get(projectRoot)
-    if (!existing || existing.status === "forgotten") return
-    await append({ status: "forgotten", projectRoot, id: existing.project.id })
+    const registration = projection.getState().registrations.get(canonicalPathWithMissingTail(projectRoot))
+    return registration?.status === "known" ? registration.project : undefined
+  }
+
+  async function forget(projectRoot: string): Promise<void> {
+    const project = await knownProject(projectRoot)
+    if (project === undefined) return
+    await append({ status: "forgotten", projectRoot: project.projectRoot, id: project.id })
     store.pruneSupersededKeyedEvents(AGGREGATE_ID, FACT_TYPE, "$.projectRoot")
+  }
+
+  const record: AccountProjectRegistry["record"] = async (input) => {
+    const projectRoot = canonicalPathWithMissingTail(input.projectRoot)
+    for (;;) {
+      await replay()
+      const existing = projection.getState().registrations.get(projectRoot)
+      const attachedAt = input.lastAttachedAt ?? now()
+      if (existing?.status === "known" && existing.project.lastAttachedAt >= attachedAt) return existing.project
+      const id = existing === undefined ? randomUUID() : existing.status === "known" ? existing.project.id : existing.id
+      const result = await store.appendGuarded({
+          aggregateId: AGGREGATE_ID,
+          type: FACT_TYPE,
+          version: 1,
+          timestamp: attachedAt,
+          actor: "system",
+          sessionId: "account",
+          payload: { status: "known", projectRoot, id, label: input.label, lastAttachedAt: attachedAt },
+          expectedSeq: store.aggregateSeq(AGGREGATE_ID) + 1,
+      })
+      if (result.kind === "stored") {
+        const recorded = projection.getState().registrations.get(projectRoot)
+        if (recorded?.status !== "known") throw new Error(`Stored account project did not project: ${projectRoot}`)
+        store.pruneSupersededKeyedEvents(AGGREGATE_ID, FACT_TYPE, "$.projectRoot")
+        return recorded.project
+      }
+    }
   }
 
   return {
@@ -188,31 +232,14 @@ export function createAccountProjectRegistry(options: AccountProjectRegistryOpti
       }
       return current()
     },
-    async record(input) {
-      const projectRoot = canonicalPathWithMissingTail(input.projectRoot)
-      for (;;) {
-        await replay()
-        const existing = projection.getState().registrations.get(projectRoot)
-        const attachedAt = input.lastAttachedAt ?? now()
-        if (existing?.status === "known" && existing.project.lastAttachedAt >= attachedAt) return existing.project
-        const id = existing === undefined ? randomUUID() : existing.status === "known" ? existing.project.id : existing.id
-        const result = await store.appendGuarded({
-            aggregateId: AGGREGATE_ID,
-            type: FACT_TYPE,
-            version: 1,
-            timestamp: attachedAt,
-            actor: "system",
-            sessionId: "account",
-            payload: { status: "known", projectRoot, id, label: input.label, lastAttachedAt: attachedAt },
-            expectedSeq: store.aggregateSeq(AGGREGATE_ID) + 1,
-        })
-        if (result.kind === "stored") {
-          const recorded = projection.getState().registrations.get(projectRoot)
-          if (recorded?.status !== "known") throw new Error(`Stored account project did not project: ${projectRoot}`)
-          store.pruneSupersededKeyedEvents(AGGREGATE_ID, FACT_TYPE, "$.projectRoot")
-          return recorded.project
-        }
-      }
+    record,
+    async register(projectRoot) {
+      if (await knownProject(projectRoot) === undefined) await record({ projectRoot, label: basename(projectRoot) || projectRoot })
+    },
+    async recordUse(projectRoot) {
+      const project = await knownProject(projectRoot)
+      if (project === undefined || now() - project.lastAttachedAt < SAME_USE_MS) return
+      await record({ projectRoot: project.projectRoot, label: project.label })
     },
     forget,
     profileStore: { dbFile, reader, writer: store, onStored: store.onStored },

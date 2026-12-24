@@ -164,7 +164,7 @@ function setup(client: ReturnType<typeof fakeClient>, ssh: ReturnType<typeof fak
     openClient: async () => client,
     runSsh: ssh.runner,
     profiles: () => ({ id: "work", availableProfiles: [{ id: "default", displayName: "Default" }, { id: "work", displayName: "Work" }, { id: "team-2", displayName: "Team" }], retirements: {} }),
-    projects: async () => [],
+    projects: () => [],
     settings: () => Redacted.make("theme = \"dark\"\n"),
     openAccount: async () => ({
       home: ssh.home,
@@ -219,7 +219,7 @@ function withProjects(run: ReturnType<typeof setup>): typeof run.deps {
   save(join(first, "a.txt"), "first")
   save(join(second, "b.txt"), "second")
   save(join(second, ".env"), "TOKEN=fixture-value\n")
-  return { ...run.deps, directories: { ...run.deps.directories, projectRoot: second, executionCwd: second }, projects: async () => [{ root: first, label: "first" }, { root: second, label: "second" }] }
+  return { ...run.deps, directories: { ...run.deps.directories, projectRoot: second, executionCwd: second }, projects: () => [{ root: first, label: "first" }, { root: second, label: "second" }] }
 }
 
 describe("flywheel remote machines setup", () => {

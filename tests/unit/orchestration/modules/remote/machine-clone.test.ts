@@ -7,9 +7,7 @@ import type { StartupDirectories } from "../../../../../src/infra/platform/files
 import { resolveEventStoreDbFile } from "../../../../../src/infra/platform/files/paths.js"
 import { asAsyncEventReadSurface } from "../../../../../src/infra/substrate/store/event-store-types.js"
 import { createRuntimeEventStore } from "../../../../../src/infra/substrate/store/sqlite-event-store.js"
-import { createAccountProjectRegistry } from "../../../../../src/orchestration/app-service/account/account-project-registry.js"
 import { buildClone, clonePlan, planLines } from "../../../../../src/orchestration/modules/remote/cli/clone/machine-clone.js"
-import { localProjects } from "../../../../../src/orchestration/modules/remote/cli/clone/clone-source.js"
 import { effectiveProfile, readProfile } from "../../../../../src/orchestration/modules/remote/cli/profile-send.js"
 import { sendExport } from "../../../../../src/orchestration/modules/remote/cli/clone/machine-transfer.js"
 import { createSessionManager } from "../../../../../src/orchestration/session/manager.js"
@@ -160,18 +158,6 @@ test("a chat of a deleted profile takes the profile that the person moved it to,
   const profiles = () => ({ id: "work", availableProfiles: [{ id: "work", displayName: "Work" }, { id: "office", displayName: "Office" }], retirements: { home: "office", older: "office" } })
   const plan = await clonePlan({ root, label: "app" }, { home: "/home/box", exists: async () => [false] }, { ...input, profiles })
   expect(plan.profiles).toEqual([{ id: "office", displayName: "Office", retired: ["home"] }, { id: "work", displayName: "Work", retired: [] }])
-})
-
-test("lists this computer's projects, the last used first, without the missing ones", async () => {
-  const { directories, root, accountHome } = await laptop()
-  const later = join(accountHome, "code", "later")
-  mkdirSync(later)
-  const registry = createAccountProjectRegistry({ userDataRoot: directories.userDataRoot })
-  await registry.record({ projectRoot: root, label: "app", lastAttachedAt: 1 })
-  await registry.record({ projectRoot: later, label: "later", lastAttachedAt: 2 })
-  await registry.record({ projectRoot: join(accountHome, "gone"), label: "gone", lastAttachedAt: 3 })
-  await registry.dispose()
-  expect(await localProjects(directories)).toEqual([{ root: later, label: "later" }, { root, label: "app" }])
 })
 
 /** Runs the real Git, without the settings of the account that runs the tests. */

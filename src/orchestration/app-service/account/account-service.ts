@@ -36,6 +36,8 @@ export interface AccountServiceOptions<Runtime extends AccountProjectRuntime> {
   readonly claimProject?: (canonicalProjectRoot: string) => Promise<ProjectServingClaim>
   /** `own` transfers the runtime to the slot before fallible startup, including a close that joins the open. */
   readonly openProject: (canonicalProjectRoot: string, onStartupStep: (reached: StartupReached) => void, claim: ProjectServingClaim, own: (runtime: Runtime) => void) => Promise<Runtime>
+  /** Makes the opened project known to the account, whoever asked for the
+   *  open. A rejection fails the open. */
   readonly recordTrustedAttach: (canonicalProjectRoot: string) => Promise<void>
   readonly flushWriters?: () => Promise<void>
   readonly closeSharedResources?: () => Promise<void>

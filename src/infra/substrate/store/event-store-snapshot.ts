@@ -2,9 +2,11 @@ import { Database, SQLiteError } from "bun:sqlite"
 import { copyFileSync, constants, existsSync, rmSync, statSync } from "node:fs"
 
 import { errorMessage } from "../../diagnostics/error-message.js"
+import type { EventStoreReadSurface } from "./event-store-types.js"
+import { openReadonlyEventReader, type EventStoreReader } from "./sqlite-event-store.js"
 
-/** How often a snapshot starts again because another process opened or closed
- *  the store under it, which is rare. */
+/** How often a snapshot or a read starts again because another process opened
+ *  or closed the store under it, which is rare. */
 const ATTEMPTS = 5
 const RETRY_MS = 200
 
@@ -43,6 +45,32 @@ export async function snapshotEventStore(source: string, target: string): Promis
   }
 }
 
+/** Reads the event store at `file`, which another process can open, write, or
+ *  close meanwhile, and never writes it. macOS opens no store read-only that
+ *  was left in WAL mode with no log. Nothing has such a store open, so its
+ *  file alone is the state, and a read that somebody opened it under starts
+ *  again. */
+export function readEventStoreFile<Result>(file: string, read: (reader: EventStoreReadSurface) => Result): Result {
+  const readFrom = (reader: EventStoreReader): Result => {
+    try { return read(reader) } finally { reader.close() }
+  }
+  for (let attempt = 1; ; attempt += 1) {
+    try {
+      return readFrom(openReadonlyEventReader(file))
+    } catch (cause) {
+      if (!(cause instanceof SQLiteError) || cause.code !== "SQLITE_CANTOPEN" || attempt === ATTEMPTS) throw cause
+    }
+    const before = restingIdentity(file)
+    if (before === undefined) continue
+    try {
+      const result = readFrom(openReadonlyEventReader(file, { immutable: true }))
+      if (restingIdentity(file) === before) return result
+    } catch (cause) {
+      if (restingIdentity(file) === before) throw cause
+    }
+  }
+}
+
 /** Copies under a read transaction, or answers nothing when the last
  *  connection closed before this one opened. */
 function copyHeld(source: string, target: string): number | undefined {
@@ -75,9 +103,9 @@ function copyHeld(source: string, target: string): number | undefined {
 /** Copies a store that nothing has open, or answers nothing when somebody
  *  opened it meanwhile. */
 function copyAtRest(source: string, target: string): number | undefined {
-  const before = fileIdentity(source)
+  const before = restingIdentity(source)
   copyFileSync(source, target, constants.COPYFILE_FICLONE)
-  if (existsSync(`${source}-wal`) || fileIdentity(source) !== before) return undefined
+  if (before === undefined || restingIdentity(source) !== before) return undefined
   const db = new Database(target)
   try {
     return newestPosition(db)
@@ -86,7 +114,10 @@ function copyAtRest(source: string, target: string): number | undefined {
   }
 }
 
-function fileIdentity(file: string): string {
+/** What stays the same while nothing opens the store at `file`, or nothing
+ *  when somebody has it open. */
+function restingIdentity(file: string): string | undefined {
+  if (existsSync(`${file}-wal`)) return undefined
   const { ino, size, mtimeNs, ctimeNs } = statSync(file, { bigint: true })
   return [ino, size, mtimeNs, ctimeNs].join(":")
 }

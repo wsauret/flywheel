@@ -1,13 +1,14 @@
 import { join } from "node:path"
 
-import { AccountHomeRefusal, canonicalAccountHome, environmentAccountHome, FLYWHEEL_DIR_NAME, selectInteractiveStartupDirectories, selectStartupDirectories, type AccountDirectories, type StartupDirectories, type StartupDirectoryFallback, type StartupDirectoryFallbackCandidate } from "../../infra/platform/files/directory-authorities.js"
+import { AccountHomeRefusal, accountProjectDirectories, canonicalAccountHome, environmentAccountHome, FLYWHEEL_DIR_NAME, selectInteractiveStartupDirectories, selectStartupDirectories, type AccountDirectories, type StartupDirectories, type StartupDirectoryFallback, type StartupDirectoryFallbackCandidate } from "../../infra/platform/files/directory-authorities.js"
+import { hasHeadlessFlag } from "../headless-args.js"
 import type { RootCliAction } from "../root-args.js"
 
 type RunCliAction = Extract<RootCliAction, { kind: "run" }>
 
 /** A terminal launch that opens a project on another machine instead of one
  *  here: asked for with `--remote`, chosen at the project prompt, or started
- *  in the account home of a paired terminal. */
+ *  in the account home of a paired terminal that knows no project here. */
 export interface AnotherMachine {
   readonly kind: "another-machine"
   readonly account: AccountDirectories
@@ -19,8 +20,15 @@ function listsSessions(args: readonly string[]): boolean {
   return args[0] === "sessions" && args[1] === "list" && !args.includes("--help") && !args.includes("-h")
 }
 
+/** Whether this run is the terminal or a headless run on a project: a launch
+ *  with no subcommand. */
+function namesNoSubcommand(args: readonly string[]): boolean {
+  const first = args[0]
+  return first === undefined || first.startsWith("-")
+}
+
 function opensClient(args: readonly string[]): boolean {
-  return opensTerminal(args) || args[0] === "web"
+  return namesNoSubcommand(args) || args[0] === "web"
 }
 
 /** Whether startup asks the person which project root to open. Only a run
@@ -32,15 +40,15 @@ export function shouldSelectStartupInteractively(
   stdinIsTty: boolean,
   stdoutIsTty: boolean,
 ): boolean {
-  return opensClient(args) && !args.includes("--headless") && stdinIsTty && stdoutIsTty
+  return opensClient(args) && !hasHeadlessFlag(args) && stdinIsTty && stdoutIsTty
 }
 
-/** Whether this run is the terminal on a project: a launch with no
- *  subcommand. `flywheel web` opens a project too, but in the web client, so
- *  only the terminal offers a project on another machine. */
+/** Whether this run is the terminal on a project. `flywheel web` opens a
+ *  project too, but in the web client, so only the terminal offers a project
+ *  on another machine, and only it opens the project used last from the
+ *  account home. */
 function opensTerminal(args: readonly string[]): boolean {
-  const first = args[0]
-  return first === undefined || first.startsWith("-")
+  return namesNoSubcommand(args) && !hasHeadlessFlag(args)
 }
 
 /** What directory selection reads of this process. */
@@ -52,29 +60,48 @@ interface DirectorySelectionIo {
   readonly choose: (candidates: readonly StartupDirectoryFallbackCandidate[], options: { readonly pairedMachines: number }) => Promise<StartupDirectoryFallback | "another-machine">
   /** How many machines this account's terminal is paired with. */
   readonly pairedMachines: (userDataRoot: string) => Promise<number>
+  /** The root of the known project used last on this machine, which is never
+   *  the account home. */
+  readonly lastUsedProject: (account: AccountDirectories) => Promise<string | undefined>
+  /** Moves this process into the directory. */
+  readonly enterDirectory: (directory: string) => void
 }
 
-/** Selects the run's directories, or a project on another machine: asked
- *  for with `--remote`, chosen at the project prompt, or the terminal in the
- *  account home of a terminal paired with a machine, where a local launch is
- *  refused (PI-INTERACTION-069). Only a terminal launch that is about to ask the person,
- *  or to refuse the account home, reads this terminal's device store; an
- *  established project opens without reading it. */
+/** Selects the run's directories, or a project on another machine: asked for
+ *  with `--remote`, or chosen at the project prompt. A terminal in the
+ *  account home, which is no project, moves to the project used last and goes
+ *  on as if it had started there. With none, it opens a project on another
+ *  machine if it is paired with one and can ask which, and is refused
+ *  otherwise (PI-INTERACTION-069). Only a launch in the account home reads the
+ *  known projects, and only one that is about to ask the person, or to refuse
+ *  the account home, reads this terminal's device store (ARCH-RUNTIME-071). */
 export async function selectRunDirectories(action: RunCliAction, io: DirectorySelectionIo): Promise<StartupDirectories | AnotherMachine> {
   if (action.remote === true) return anotherMachine(environmentAccountHome(io.env))
   const selection = { projectRootOption: action.projectRootOption, env: io.env, cwd: io.cwd, opensProject: opensClient(action.args) || listsSessions(action.args) }
-  if (!io.interactive) return selectStartupDirectories(selection)
-  const paired = async (): Promise<number> => opensTerminal(action.args) ? await io.pairedMachines(join(environmentAccountHome(io.env), FLYWHEEL_DIR_NAME)) : 0
+  const terminal = opensTerminal(action.args)
+  const paired = async (): Promise<number> => terminal ? await io.pairedMachines(join(environmentAccountHome(io.env), FLYWHEEL_DIR_NAME)) : 0
   try {
+    if (!io.interactive) return selectStartupDirectories(selection)
     const selected = await selectInteractiveStartupDirectories<"another-machine">(selection, async (candidates) => await io.choose(candidates, { pairedMachines: await paired() }))
     return selected === "another-machine" ? anotherMachine(environmentAccountHome(io.env)) : selected
   } catch (error) {
-    if (error instanceof AccountHomeRefusal && await paired() > 0) return anotherMachine(error.accountHome)
+    if (!(error instanceof AccountHomeRefusal) || !terminal) throw error
+    const account = accountDirectories(error.accountHome)
+    const lastUsed = await io.lastUsedProject(account)
+    if (lastUsed !== undefined) {
+      // A successor build that replaces this process starts where it stands.
+      io.enterDirectory(lastUsed)
+      return accountProjectDirectories(account, lastUsed)
+    }
+    if (io.interactive && await paired() > 0) return anotherMachine(error.accountHome)
     throw error
   }
 }
 
+function accountDirectories(accountHome: string): AccountDirectories {
+  return { accountHome, userDataRoot: join(accountHome, FLYWHEEL_DIR_NAME) }
+}
+
 function anotherMachine(accountHome: string): AnotherMachine {
-  const home = canonicalAccountHome(accountHome)
-  return { kind: "another-machine", account: { accountHome: home, userDataRoot: join(home, FLYWHEEL_DIR_NAME) } }
+  return { kind: "another-machine", account: accountDirectories(canonicalAccountHome(accountHome)) }
 }

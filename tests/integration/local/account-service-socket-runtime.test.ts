@@ -7,6 +7,7 @@ import { isRuntimeListening } from "../../../src/cli/account-service/runtime-att
 import { readRuntimeIdentity } from "../../../src/cli/account-service/runtime-identity-record.js"
 import { serveLaneFor } from "../../../src/infra/platform/cli-subprocess.js"
 import { accountServeRecordPath, accountServeSocketPath, projectWebTokenPath, resolveEventStoreDbFile } from "../../../src/infra/platform/files/paths.js"
+import { createAccountProjectRegistry } from "../../../src/orchestration/app-service/account/account-project-registry.js"
 import { attachAccountProject, createIsolatedAccountRuntimeAttach, isolatedHubOrigin, joinIsolatedAccountService } from "./_account-service.js"
 import { removeWhenReleased } from "../../helpers/remove-when-released.js"
 import { socketTemporaryRoot } from "../../helpers/directories.js"
@@ -75,6 +76,11 @@ describe("account service socket runtime", () => {
     fs.mkdirSync(path.join(projectA, ".git"), { recursive: true })
     fs.mkdirSync(path.join(projectB, ".git"), { recursive: true })
 
+    // Both projects are known already, so only an attach moves their last use.
+    const registry = createAccountProjectRegistry({ userDataRoot })
+    await registry.record({ projectRoot: projectA, label: "project-a", lastAttachedAt: 1 })
+    await registry.record({ projectRoot: projectB, label: "project-b", lastAttachedAt: 1 })
+
     const base = { accountHome, userDataRoot, allowPersistentProcesses: false }
     const attach = createIsolatedAccountRuntimeAttach({
       ...base,
@@ -97,6 +103,11 @@ describe("account service socket runtime", () => {
       expect((await clientA.client.query({ type: "snapshot" })).rows).toEqual([])
       expect((await clientB.client.query({ type: "snapshot" })).rows).toEqual([])
 
+      // The service records each use behind the attach.
+      const unrecorded = async () => (await registry.list()).filter((project) => project.lastAttachedAt === 1).map((project) => project.label)
+      for (let waited = 0; (await unrecorded()).length > 0 && waited < 5_000; waited += 50) await Bun.sleep(50)
+      expect(await unrecorded()).toEqual([])
+
       // A terminal attach starts browser serving too: no browser-intent
       // request is needed to bind the endpoint, and reading the hub opens nothing.
       for (const project of [projectA, projectB]) {
@@ -111,6 +122,7 @@ describe("account service socket runtime", () => {
       expect((await clientB.client.query({ type: "snapshot" })).rows).toEqual([])
     } finally {
       await Promise.all([clientA.dispose(), clientB.dispose()])
+      await registry.dispose()
     }
   }, 60_000)
 

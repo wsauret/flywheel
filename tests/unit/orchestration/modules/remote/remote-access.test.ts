@@ -488,6 +488,17 @@ describe("remote access against a relay", () => {
     await registry.dispose()
   })
 
+  test("an attach to the relay is no use of the project", async () => {
+    const registry = createAccountProjectRegistry({ userDataRoot })
+    registries.push(registry)
+    await registry.record({ projectRoot, label: "project", lastAttachedAt: 1 })
+    let registered = 0
+    const remote = createRemote({ projectRegistry: { ...registry, register: async (root) => { await registry.register(root); registered += 1 } } })
+    await pairDevice(stub.url, remote)
+    await waitFor(() => registered > 0)
+    expect((await registry.list()).map((project) => project.lastAttachedAt)).toEqual([1])
+  })
+
   test("an unpaired lane lists and forgets the account's project without creating an identity or connecting", async () => {
     const registry = createAccountProjectRegistry({ userDataRoot })
     registries.push(registry)

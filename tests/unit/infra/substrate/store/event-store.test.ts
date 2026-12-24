@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, test } from "bun:test"
+import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test"
 import { Database } from "bun:sqlite"
 import { createHash } from "node:crypto"
 import * as fs from "node:fs"
@@ -484,5 +484,30 @@ describe("createRuntimeEventStore", () => {
     await createRuntimeEventStore(dbFile).close()
     expect(fs.existsSync(`${dbFile}-wal`)).toBe(false)
     expect(fs.existsSync(`${dbFile}-shm`)).toBe(false)
+  })
+
+  // macOS opens no database readonly that is in WAL mode with no side files.
+  test("a store whose peer refused the switch out of WAL mode and then left still opens readonly", () => {
+    const dbFile = path.join(tmpDir, "left.sqlite")
+    const closing = createSqliteEventStore(dbFile)
+    closing.append(batchFact(0))
+    const peer = new Database(dbFile, { readonly: true })
+    peer.query("select count(*) from event").get()
+    const exec = Database.prototype.exec
+    using _peerLeaves = spyOn(Database.prototype, "exec").mockImplementation(function (this: Database, sql, ...bindings) {
+      try {
+        return exec.call(this, sql, ...bindings)
+      } finally {
+        if (sql === "PRAGMA journal_mode = DELETE") peer.close(true)
+      }
+    })
+    closing.close()
+
+    const reader = openReadonlyEventReader(dbFile)
+    try {
+      expect(reader.read({ aggregateId: "session:batch-0" })).toHaveLength(1)
+    } finally {
+      reader.close()
+    }
   })
 })

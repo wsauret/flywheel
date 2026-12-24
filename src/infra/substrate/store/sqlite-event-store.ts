@@ -2,6 +2,7 @@ import { constants, Database } from "bun:sqlite"
 import * as crypto from "node:crypto"
 import { existsSync, mkdirSync } from "node:fs"
 import * as path from "node:path"
+import { pathToFileURL } from "node:url"
 
 import { errorDetail, errorMessage } from "../../diagnostics/error-message.js"
 import { factRetention } from "./fact-retention-registry.js"
@@ -101,16 +102,29 @@ function readSurfaceOf(store: EventStoreReadSurface): EventStoreReadSurface {
   }
 }
 
+export interface EventStoreReader extends EventStoreReadSurface {
+  close(): void
+}
+
 /** Read-only companion connection for in-process readers that must never hold
  *  write authority (the runtime background Worker): same schema, same read
- *  surface, no write surface, and it never creates the database. */
-export function openReadonlyEventReader(filePath: string): EventStoreReadSurface & { close(): void } {
+ *  surface, no write surface, and it never creates the database. An
+ *  `immutable` one reads the file alone, without its log or a lock, which is
+ *  right only while nothing has the store open. */
+export function openReadonlyEventReader(filePath: string, { immutable = false }: { readonly immutable?: boolean } = {}): EventStoreReader {
   if (!existsSync(filePath)) throw new Error(`no event store exists at ${filePath}`)
-  const db = new Database(filePath, { readonly: true })
-  // Cross-process courtesy: ride out a checkpoint or maintenance write lock
-  // instead of failing the read immediately.
-  db.exec("PRAGMA busy_timeout = 5000")
-  return { ...createSqliteEventReadSurface(db), close: () => db.close() }
+  const db = immutable
+    ? new Database(`${pathToFileURL(filePath).href}?immutable=1`, constants.SQLITE_OPEN_READONLY | constants.SQLITE_OPEN_URI)
+    : new Database(filePath, { readonly: true })
+  try {
+    // Cross-process courtesy: ride out a checkpoint or maintenance write lock
+    // instead of failing the read immediately.
+    db.exec("PRAGMA busy_timeout = 5000")
+    return { ...createSqliteEventReadSurface(db), close: () => db.close() }
+  } catch (cause) {
+    db.close()
+    throw cause
+  }
 }
 
 export function createSqliteEventStore(filePath: string): LocalSqliteEventStore {
@@ -420,6 +434,9 @@ function openSqliteEventStore(filePath: string, lockWait: "native" | "cooperativ
       db.fileControl(constants.SQLITE_FCNTL_PERSIST_WAL, 0)
       db.exec("PRAGMA journal_mode = DELETE")
     } catch (err) {
+      // The database stays in WAL mode, so this close leaves the sidecars that
+      // a readonly open needs, also when the other connection is gone by now.
+      db.fileControl(constants.SQLITE_FCNTL_PERSIST_WAL, 1)
       // Another connection holding the database is the expected case, not a
       // fault: two service lanes share the account store.
       if (isSqliteBusyError(err)) log.debug("sqlite wal fold on close deferred to another connection", { filePath, error: errorMessage(err) })

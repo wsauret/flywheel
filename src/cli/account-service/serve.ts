@@ -1,5 +1,4 @@
 import * as fs from "node:fs"
-import * as path from "node:path"
 
 import { readAppVersion } from "../../infra/update/distribution/app-version.js"
 import { serveLaneFor, type ServeLane } from "../../infra/platform/cli-subprocess.js"
@@ -392,9 +391,7 @@ export async function runServe(
       holds: lifetime,
       loginShellPath,
       ...runtimeOptions,
-      recordTrustedAttach: async (projectRoot) => {
-        await accountRegistry.record({ projectRoot, label: path.basename(projectRoot) || projectRoot })
-      },
+      recordTrustedAttach: (projectRoot) => accountRegistry.register(projectRoot),
       prepareProject: async (projectDirectories) => {
         const { prepareProjectDefaults } = await import("../project-preparation.js")
         await prepareProjectDefaults(projectDirectories, { publishReferences: false })

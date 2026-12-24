@@ -66,7 +66,7 @@ async function fixture(identityRead: () => Promise<identities.RemoteIdentity> = 
   const sockets: RemoteSocket[] = []
   const publications: RuntimeUiPatchInput[] = []
   const remote = createRemoteAccess({
-    projectRegistry: { list: async () => [], record: async (input) => ({ id: "project", lastAttachedAt: 0, ...input }), forget: async () => {}, watch: () => () => {}, profileStore: refusingProfileStore() },
+    projectRegistry: { list: async () => [], record: async (input) => ({ id: "project", lastAttachedAt: 0, ...input }), register: async () => {}, recordUse: async () => {}, forget: async () => {}, watch: () => () => {}, profileStore: refusingProfileStore() },
     userDataRoot, lane: "installed", accountHome: "/account", projectRoot: "/project", version: "test",
     relayUrl: "wss://relay.invalid", random: () => 0,
     ...(options.installation ? { installation: options.installation } : {}),

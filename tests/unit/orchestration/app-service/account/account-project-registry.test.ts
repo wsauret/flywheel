@@ -81,6 +81,35 @@ describe("account project registry", () => {
     unwatch()
   })
 
+  it("an open keeps the last use of a known project, and an attach moves it at most once a minute", async () => {
+    const { userDataRoot, firstProject, secondProject } = fixture()
+    let timestamp = 1_000
+    const projects = registry(userDataRoot, () => timestamp)
+    const lastUses = async () => (await projects.list()).map(({ label, lastAttachedAt }) => [label, lastAttachedAt])
+
+    await projects.register(firstProject)
+    expect(await lastUses()).toEqual([["first", 1_000]])
+    timestamp += 3_600_000
+    await projects.register(firstProject)
+    expect(await lastUses()).toEqual([["first", 1_000]])
+
+    await projects.recordUse(firstProject)
+    timestamp += 59_999
+    await projects.recordUse(firstProject)
+    expect(await lastUses()).toEqual([["first", 3_601_000]])
+    timestamp += 1
+    await projects.recordUse(firstProject)
+    expect(await lastUses()).toEqual([["first", 3_661_000]])
+
+    // Only an open makes a project known, also one that was forgotten while it is open.
+    await projects.recordUse(secondProject)
+    await projects.forget(firstProject)
+    await projects.recordUse(firstProject)
+    expect(await lastUses()).toEqual([])
+    await projects.register(firstProject)
+    expect(await lastUses()).toEqual([["first", 3_661_000]])
+  })
+
   it("rejects malformed owned facts during strict replay", async () => {
     const { userDataRoot, firstProject } = fixture()
     const store = createSqliteEventStore(accountEventStoreDbFile(userDataRoot))

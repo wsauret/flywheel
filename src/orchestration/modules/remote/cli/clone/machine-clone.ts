@@ -9,8 +9,9 @@ import { accountProjectsDir, resolveEventStoreDbFile } from "../../../../../infr
 import { snapshotEventStore } from "../../../../../infra/substrate/store/event-store-snapshot.js"
 import { formatStorageBytes } from "../../../../../protocol/store-reclaim.js"
 import type { AuthProfileResolution } from "../../../../auth/auth-profile-manager.js"
+import type { KnownProject } from "../../../../app-service/account/known-projects.js"
 import { settleClonedProjectState } from "../../../../app-service/project-state/worker/cloned-project-state.js"
-import { chatProfiles, cloneRoot, cloneTree, isLocalState, privateFilesOf, stageTree, type LocalProject } from "./clone-source.js"
+import { chatProfiles, cloneRoot, cloneTree, isLocalState, privateFilesOf, stageTree } from "./clone-source.js"
 import type { MachineAccount, SentAccountProfile } from "../account/machine-account.js"
 import { removeExpired, removeExport, sealExport, stagedUnit, startExport, type SealedExport, type TransferUnit } from "./machine-export.js"
 import { accountFiles, environmentFiles, flywheelFiles, type SetupItem } from "../machine-files.js"
@@ -21,7 +22,7 @@ const EVENT_STORE = "flywheel.sqlite"
 /** A clone of one local project and the account around it (PI-REMOTE-047),
  *  as the person approves it before anything leaves this computer. */
 export interface ClonePlan {
-  readonly project: LocalProject
+  readonly project: KnownProject
   /** The copied folder: the project's repository, or the project itself. */
   readonly root: string
   /** Where that folder and the project go on the machine. */
@@ -61,7 +62,7 @@ export function exportDirectory({ userDataRoot }: StartupDirectories, runtimeId:
   return join(uploads, createHash("sha256").update(`${runtimeId}\0${source}`).digest("hex").slice(0, 16))
 }
 
-export async function clonePlan(project: LocalProject, account: Pick<MachineAccount, "home" | "exists">, input: PlanInput): Promise<ClonePlan> {
+export async function clonePlan(project: KnownProject, account: Pick<MachineAccount, "home" | "exists">, input: PlanInput): Promise<ClonePlan> {
   const { directories, runCommand } = input
   const { accountHome } = directories
   const root = cloneRoot(project.root)
@@ -77,7 +78,7 @@ export async function clonePlan(project: LocalProject, account: Pick<MachineAcco
   const store = resolveEventStoreDbFile(project.root)
   const { id: byDefault, availableProfiles, retirements } = input.profiles(project.root)
   // A chat keeps the id of a profile that the person has deleted since then.
-  const recorded = [...await chatProfiles(project.root)]
+  const recorded = [...chatProfiles(project.root)]
   const sent = availableProfiles
     .filter(({ id }) => id === byDefault || id === input.extraProfile || recorded.some((used) => (retirements[used] ?? used) === id))
     .map(({ id, displayName }) => ({ id, displayName, retired: recorded.filter((used) => retirements[used] === id) }))

@@ -17,7 +17,7 @@ const LOOP: AggregateReadRule = "durable-read-in-loop";
 export const AGGREGATE_READ_ALLOWLIST: readonly AggregateReadAllowance[] = [
   // Person commands and CLI invocations.
   { file: "src/orchestration/app-service/project-state/worker/cloned-project-state.ts", scope: "dropCommandHandovers", rule: LOOP, reason: "one `flywheel remote machines setup` clone, once per session of the private copy that handed over a command" },
-  { file: "src/orchestration/modules/remote/cli/clone/clone-source.ts", scope: "localProjects", rule: FULL, reason: "one `flywheel remote machines setup` invocation, read-only over a store that another process owns" },
+  { file: "src/orchestration/app-service/account/known-projects.ts", scope: "knownProjects", rule: FULL, reason: "one terminal launch in the account home or one `flywheel remote machines setup` invocation, read-only over a store that another process owns" },
   { file: "src/orchestration/modules/remote/cli/clone/clone-source.ts", scope: "chatProfiles", rule: FULL, reason: "one `flywheel remote machines setup` clone, read-only over a store that another process owns" },
   { file: "src/cli/events/event-search.ts", scope: "reconstructPromptForRequest", rule: FULL, reason: "one `flywheel events` CLI invocation reconstructs one request's prompt" },
   { file: "src/orchestration/modules/development/cli/cache-report.ts", scope: "run", rule: FULL, reason: "one development `cache-report` CLI invocation" },

@@ -23,7 +23,7 @@ Not: Rediscovering the project at each consumer.
 
 ## ARCH-DIRECTORIES-004: The state directory is the only remembered project choice
 
-The presence of the project state directory at a project root is the sole durable record that the directory was chosen as a project. Flywheel keeps no global binding, marker file, or project configuration field for project selection, because project selection is startup input, not project configuration.
+The presence of the project state directory at a project root is the sole durable record that the directory was chosen as a project. Flywheel keeps no global binding, marker file, or project configuration field for project selection, because project selection is startup input, not project configuration. A terminal started in the account home, which is no project, opens the known project that the account registry records as used last (PI-INTERACTION-069).
 
 Because: A project-configuration field is circular, since the project must be selected before its configuration loads, and any separate record must be kept in sync when state moves or is deleted.
 Not: Persisting a separate project choice in a global binding, a marker, or project configuration.

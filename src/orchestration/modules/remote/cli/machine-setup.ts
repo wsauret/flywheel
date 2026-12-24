@@ -7,12 +7,12 @@ import { isMachinePlacement } from "../../../../protocol/modules/remote/project-
 import type { RemoteSelection } from "../../../../protocol/modules/remote/relay-device.js"
 import type { AuthProfileDescriptor } from "../../../../infra/providers/auth/store/auth-profile-store.js"
 import { selectedAuthProfile } from "../../../auth/auth-profile-manager.js"
+import type { KnownProject } from "../../../app-service/account/known-projects.js"
 import type { CliCommandContext, MachineSetupHost } from "../../../module-contract/cli-contribution.js"
 import { releaseFit, type ReleaseSide } from "../../../module-contract/terminal-remote.js"
 import { confirm } from "../terminal/confirm.js"
 import { shellQuoted, type SshCommand } from "../terminal/ssh-run.js"
 import { createProjectFrom, pairedMachineAwake } from "../terminal/terminal-remote.js"
-import type { LocalProject } from "./clone/clone-source.js"
 import type { MachineAccount, SentAccountProfile } from "./account/machine-account.js"
 import type { AdoptedProfile } from "./account/settings-adoption.js"
 import { buildClone, buildItems, clonePlan, exportDirectory, planLines, type ClonePlan, type ProjectProfiles } from "./clone/machine-clone.js"
@@ -40,7 +40,7 @@ export interface MachineSetupDependencies<Client extends SetupClient> extends Pa
   /** The auth profile that a project here uses, and all of this computer's. */
   readonly profiles: (projectRoot: string) => ProjectProfiles
   /** This computer's projects, the last used one first. */
-  readonly projects: () => Promise<readonly LocalProject[]>
+  readonly projects: () => readonly KnownProject[]
   /** This computer's settings that a machine can take, with those of the
    *  profile. A provider's address in them can hold a key. */
   readonly settings: (profileId: string | undefined) => Parameters<MachineAccount["adoptSettings"]>[0]
@@ -124,7 +124,7 @@ export async function runMachineSetup<Client extends SetupClient>(args: readonly
   let client: Client | undefined
   try {
     const named = request.profile === undefined ? undefined : requestedProfile(request.profile, deps.profiles(deps.directories.projectRoot).availableProfiles)
-    const wanted = request.clone === undefined ? undefined : requestedProject(request.clone, await deps.projects())
+    const wanted = request.clone === undefined ? undefined : requestedProject(request.clone, deps.projects())
     client = await deps.openClient()
     const paired = await pairMachine(client, request.ssh, deps)
     const runtime = await awakeMachine(client, paired.runtimeId)
@@ -185,7 +185,7 @@ function requestedProfile(name: string, profiles: readonly AuthProfileDescriptor
 }
 
 /** The local project that `--clone` names. Two projects can have one name. */
-function requestedProject(name: string, projects: readonly LocalProject[]): LocalProject {
+function requestedProject(name: string, projects: readonly KnownProject[]): KnownProject {
   const folder = projects.find(({ root }) => root === resolve(name))
   const labelled = projects.filter(({ label }) => label.toLowerCase() === name.toLowerCase())
   const found = folder ?? (labelled.length === 1 ? labelled[0] : undefined)
@@ -195,7 +195,7 @@ function requestedProject(name: string, projects: readonly LocalProject[]): Loca
 
 /** The local project to clone, or nothing for a fresh start. A flag answers,
  *  and with no terminal setup starts fresh, which sends nothing by itself. */
-async function chooseStart(request: SetupRequest, wanted: LocalProject | undefined, host: MachineSetupHost | undefined, deps: SetupSteps): Promise<LocalProject | undefined> {
+async function chooseStart(request: SetupRequest, wanted: KnownProject | undefined, host: MachineSetupHost | undefined, deps: SetupSteps): Promise<KnownProject | undefined> {
   if (wanted) {
     if (!host) throw new Error(`A clone needs the SSH command you use to connect to the machine, for example ${SSH_EXAMPLE}.`)
     return wanted
@@ -205,7 +205,7 @@ async function chooseStart(request: SetupRequest, wanted: LocalProject | undefin
     deps.print("A clone of your local environment needs SSH, so setup starts fresh.")
     return undefined
   }
-  const projects = await deps.projects()
+  const projects = deps.projects()
   if (projects.length === 0) {
     deps.print("This computer has no Flywheel project to clone, so setup starts fresh.")
     return undefined
@@ -217,7 +217,7 @@ async function chooseStart(request: SetupRequest, wanted: LocalProject | undefin
   }
 }
 
-async function chooseLocalProject(projects: readonly LocalProject[], deps: SetupSteps): Promise<LocalProject> {
+async function chooseLocalProject(projects: readonly KnownProject[], deps: SetupSteps): Promise<KnownProject> {
   const { executionCwd } = deps.directories
   // The deepest project that holds the current folder is the one it is in.
   const here = projects.filter(({ root }) => executionCwd === root || executionCwd.startsWith(root + sep)).toSorted((left, right) => right.root.length - left.root.length)[0]
@@ -239,7 +239,7 @@ async function chooseLocalProject(projects: readonly LocalProject[], deps: Setup
 
 /** Clones `source` and the account around it to the machine. Answers nothing
  *  when the person did not start it. */
-async function cloneEnvironment(source: LocalProject, machine: Machine, host: MachineSetupHost, ssh: SshCommand, request: SetupRequest, named: AuthProfileDescriptor | undefined, deps: SetupSteps): Promise<Prepared | undefined> {
+async function cloneEnvironment(source: KnownProject, machine: Machine, host: MachineSetupHost, ssh: SshCommand, request: SetupRequest, named: AuthProfileDescriptor | undefined, deps: SetupSteps): Promise<Prepared | undefined> {
   const directory = exportDirectory(deps.directories, machine.runtimeId, source.root)
   let plan: ClonePlan
   let sealed: SealedExport | undefined
