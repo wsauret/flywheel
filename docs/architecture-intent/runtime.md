@@ -268,7 +268,7 @@ Because: Maintenance contends for the store's write lock, so readiness comes fir
 
 ## ARCH-RUNTIME-045: The account service owns the login-shell PATH
 
-The account service learns the interactive login shell's PATH once, falling back to the login shell, after it listens and off the attach path, through the owned command authority at background priority within a bound. It reads only PATH from the probe. Each executor generation receives that PATH on its lifecycle channel and never probes itself. A failure is not kept, so a generation that opens while PATH is unknown asks the account to probe again, and a PATH once found is kept for the service's life.
+The account service learns the interactive login shell's PATH once, falling back to the login shell, after it listens and off the attach path, through the owned command authority at background priority within a bound. It reads only PATH from the probe. Each executor generation receives that PATH on its lifecycle channel and never probes itself. A failure is not kept: a generation that opens while PATH is unknown asks the account to probe again. A found PATH stays for the service's life. The key resolver separately asks the login shell for the one variable that an API key names.
 
 Because: A service manager gives only a minimal PATH, and tools add their directories in interactive startup files, so only the interactive login shell's PATH resolves the same binaries on every lane.
 

@@ -120,7 +120,7 @@ Flywheel agents preserve durable memory that users mark as protected. Each memor
 
 ## PI-AGENT-008: Completed repository work is published
 
-Flywheel agents verify, commit, and push each repository-changing unit before starting another unit or reporting completion. Chat owns publication until the destination contains the verified change, the person cancels, or no permitted recovery remains. When a standard gate also fails at the destination without the change, agents prove that, use relevant unit-scoped verification, and continue publication. When remote commits change a selected file, the agent verifies its change again on the remote tip before publishing.
+With Commit and push on, the default, Flywheel agents verify, commit, and push each repository-changing unit before starting another unit or reporting completion. Chat owns publication until the destination contains the verified change, the person cancels, or no permitted recovery remains. When a standard gate also fails at the destination without the change, agents prove that, use unit-scoped verification, and publish. When remote commits change a selected file, the agent verifies again on the remote tip before publishing. With the switch off (PI-CAP-036), edits stay uncommitted in the project's checkout until the person or the repository's instructions ask for publication.
 
 ## PI-AGENT-071: Ship publishes delegated changes
 
@@ -128,15 +128,15 @@ After verification and review, the working agent sends Ship its changed files an
 
 ## PI-AGENT-178: Agents change repositories in worktrees that the person never deals with
 
-Every edit that an interactive chat, its agents, or its workflows make to a file that Git tracks is made in a worktree. The agents choose how to divide the work among worktrees, so one chat can run and publish several pieces of work in parallel. The agent that creates a worktree removes it. Agents do not mention worktrees to the person or ask about them. Work happens in the project's checkout only without Git history, on files that Git ignores, or when the person asks for uncommitted changes there. An unattended run works in place.
+An interactive chat, its agents, and its workflows use a worktree for every edit to a file that Git tracks. The agents choose how to divide work among worktrees, so one chat can run and publish several pieces in parallel. The agent that creates a worktree removes it. Agents do not mention worktrees to the person or ask about them. Work happens in the project's checkout only without Git history, on files that Git ignores, when the person asks for uncommitted changes there, or while Worktrees or Commit and push is off (PI-CAP-036). An unattended run works in place.
 
 ## PI-AGENT-179: Published work arrives in the project's checkout
 
 The project's checkout only follows its published branch. Except for a pull request, a change is delivered when that checkout has it. The chat never discards the person's own uncommitted edits there. When they overlap with the change, it tells the person which files overlap and what the choices are.
 
-## PI-AGENT-009: Runtime steering stays private
+## PI-AGENT-009: Runtime steering stays out of the way
 
-Flywheel agents keep runtime steering private and give users only task-relevant progress, results, or blockers.
+Flywheel agents give users task-relevant progress, results, or blockers, not talk about runtime steering. The transcript leaves out the messages that Flywheel adds to steer an agent, and a person can read every added message in the view of what a chat sends (PI-INTERACTION-253).
 
 ## PI-AGENT-167: Chat updates mark shifts, not routine tool calls
 
@@ -421,6 +421,10 @@ When a message changes an agent's work, the agent records the change in its hand
 ## PI-AGENT-028: Saved definitions load without a restart
 
 A skill or persona definition saved into the project's or account's Flywheel definition folders is available to running sessions without a restart. A definition that an agent saves with its managing tool is available to that agent's next request, and other running sessions see it when Flywheel observes the folder change. A saved definition that cannot load is skipped, sessions keep any earlier version of it that loaded, and other saved changes still load. A definition written for another agent tool also loads when its only fault is an unquoted colon in a frontmatter value.
+
+## PI-AGENT-186: A person's system prompt file shapes agents, not the chat
+
+A system prompt file that a person puts in a Flywheel definition folder replaces the opening text of each subagent, workflow agent, and unattended run that starts after it. A chat with a person keeps its own opening text. Status names the file and says which agents use it, without a restart, and Flywheel says so once when it first sees the file.
 
 ## PI-AGENT-029: A workflow is phases of agents that run briefs
 

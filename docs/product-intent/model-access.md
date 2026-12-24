@@ -4,7 +4,7 @@ This document states the current intended experience for authentication, authori
 
 ## PI-MODEL-001: Invisible automatic provider failover
 
-Automatic provider failover is invisible while an eligible, authorized fallback exists. Flywheel tries candidates in resolution order within the same logical turn and tool call, preserves completed work, and attributes usage and cost to each provider attempt. Flywheel passes over a candidate only when its quota or credits are spent, it rate limits, it is overloaded or unreachable, or its account lacks the model or the model's extended context window. It reports a terminal quota failure only after every candidate in every authorized spend class has run out or is ineligible.
+Automatic provider failover is invisible while an eligible, authorized fallback exists. Flywheel tries candidates in resolution order within the same turn and tool call, preserves completed work, and attributes usage and cost to each attempt. It passes over a candidate only when its quota or credits are spent, or its account lacks the model or the model's extended window. It asks a candidate with a recent rate limit or outage last (PI-MODEL-111) and leaves one that keeps failing (PI-MODEL-060). It reports a terminal quota failure only after every candidate in every authorized spend class has run out or is ineligible.
 
 ## PI-MODEL-058: Failover order spends expiring included quota first
 
@@ -16,7 +16,11 @@ Except for content refusals (PI-MODEL-031), Flywheel reports request failures su
 
 ## PI-MODEL-060: A failing candidate is retried in place before failover
 
-Flywheel retries a candidate that drops the connection, throttles, or reports overload in place with bounded backoff, and moves on only when those retries are spent. A rate limit that names no spent usage window, such as too many concurrent requests, is throttling that clears as other requests finish, never spent quota, whatever its text says. The session status shows the reconnect progress while it waits. A lost connection alone never marks a provider unreachable for other sessions, and only a failure the provider stated does. A first mark holds briefly and lengthens only while the outage persists.
+Flywheel retries a candidate that drops the connection, throttles, or reports overload in place with bounded backoff, and moves on only when those retries are spent. When the provider states a wait, the next try comes after it. A stated wait over a minute ends the retries at once and, without another route, becomes that agent's own wait (PI-MODEL-063). A rate limit that names no spent usage window, such as too many concurrent requests, is throttling that clears as other requests finish, never spent quota, whatever its text says. The session status shows the reconnect progress while it waits.
+
+## PI-MODEL-111: Trouble in one chat never stops another chat
+
+When a provider rate limits one request, or answers it with an outage, other requests use their other routes first for a while. This never holds back a request that has no other route, so another chat, a subagent, or a person's new message still reaches the provider. A rate limit concerns only the account that met it, and an outage concerns the whole provider. Only a failure the provider stated has this effect, never a lost connection. The time starts short and grows only while the trouble lasts.
 
 ## PI-MODEL-083: A response whose reasoning repeats itself is resampled
 
@@ -258,15 +262,23 @@ People can set prompt-cache retention for each API provider that supports a rete
 
 ## PI-MODEL-026: Terminal API-key entry shows a character count
 
-When a person enters an API key at a terminal prompt, the terminal never shows the key, only a count of the characters received that stays current while they type, paste, or edit. When they press Enter, Flywheel confirms the key with the hint that the stored-key status shows, which is the last 4 characters behind a mask or "!command" for a command reference. A cancel leaves no key text on screen, and piped input gets no count or confirmation. The key never reaches a log, an error message, or the prompt's input history.
+When a person enters an API key at a terminal prompt, the terminal never shows the key, only a count of the characters received that stays current while they type, paste, or edit. When they press Enter, Flywheel confirms the key with the hint that the stored-key status shows. The hint is the last 4 characters behind a mask, "!command" for a command reference, or the variable's name (PI-MODEL-113). A cancel leaves no key text on screen, and piped input gets no count or confirmation. The key never reaches a log, an error message, or the prompt's input history.
+
+## PI-MODEL-113: An API key can name a variable
+
+Wherever a person enters an API key, they can type $ and the name of an environment variable instead, such as $CORP_KEY. This works for every API-key provider. Flywheel stores the name and reads the variable from its own environment, else from the person's login shell. On Windows, it reads only its own environment. A service that a terminal started keeps that terminal's value until the service restarts. Authentication shows the name, never the value. When the variable is not set, the login is refused and the message says so.
 
 ## PI-MODEL-027: Claude through a Claude login for each profile
 
-The Anthropic Subscription provider serves Claude models through the Claude engine that ships with Flywheel, which runs and keeps each Claude sign-in. Flywheel never reads, stores, or sends a Claude sign-in token except under PI-MODEL-082, and never reads, uses, or changes a Claude login that it did not create. Each Claude login belongs to one Flywheel profile, so a new profile has no Claude account and Disconnect logs it out of that profile only. A profile in a separate Flywheel home of the same computer account can use such a login by reference, and Disconnect there removes only the reference.
+The Anthropic Subscription provider serves Claude models through the Claude engine that ships with Flywheel, which runs and keeps each sign-in. Flywheel never reads, stores, or sends a Claude sign-in token except a setup token that the person gives (PI-MODEL-082, PI-MODEL-112). It never reads, uses, or changes a Claude login that it did not create. Each Claude login belongs to one Flywheel profile: a new profile has none, and Disconnect logs out of that profile only. In another Flywheel home of the same computer account, a profile can use an engine-kept login by reference, and Disconnect removes only the reference.
+
+## PI-MODEL-112: A person can log in with a Claude setup token
+
+A person can paste a token from Claude setup-token where a Claude login asks for its code, on every client and in the terminal command. Flywheel stores it only after Claude accepts it, in that login's own folder, readable by its owner only, and otherwise says why. The token is an ordinary account of that profile, named by its last four characters, and only the Claude engine receives it. No agent shell command inherits it, and no log or stored session holds it. Logging in again with a new token keeps the account, and Disconnect deletes the token.
 
 ## PI-MODEL-082: A headless run can use Claude tokens, each its own account
 
-A headless run on a machine with no Claude login can use one or more long-lived tokens that the person makes with Claude setup-token. Each token is its own account, and at a usage limit the run moves to the next one (PI-MODEL-001, PI-MODEL-058). Flywheel carries them only in the run's one-use auth snapshot and gives them only to the Claude engine. No agent shell command inherits them, and no log or stored session holds them. A command of the same OS user can still read the engine's startup environment, so the sandbox and the tokens' lifetime bound them.
+On a machine with no Claude login, a headless run can use long-lived tokens that the person makes with Claude setup-token. Each token is its own account, and at a usage limit the run moves to the next (PI-MODEL-001, PI-MODEL-058). Flywheel carries them only in the run's one-use auth snapshot, for the Claude engine only. A profile with a pasted token uses that account instead (PI-MODEL-112). No agent shell command inherits them, and no log or stored session holds them. The same OS user can still read the engine's startup environment, so the sandbox and the tokens' lifetime bound them.
 
 ## PI-MODEL-070: Anthropic Subscription is an ordinary provider that is on by default
 
@@ -286,11 +298,11 @@ Its module is off by default. Turning it on in Settings shows a warning that Goo
 
 ## PI-MODEL-072: A Claude login shows its sign-in page, its account, and its state
 
-In every client, a Claude browser login shows the sign-in page and a field for the code that the page shows. Each account row shows the account's email address and, when the engine names it, its plan. When the engine cannot read an account's login and has sent no request, Flywheel sends the same request once more on a fresh engine, and the person sees nothing. When Claude refuses an account's login, or a fresh engine also cannot read it, the row says so and one notice says the same.
+In every client, a Claude browser login shows the sign-in page and a field for the code that the page shows or for a setup token. Each account row shows the account's email address and, when the engine names it, its plan. An account of a setup token shows the token's last four characters instead. When the engine cannot read an account's login and has sent no request, Flywheel silently sends the request once more on a fresh engine. When Claude refuses a login, or a fresh engine also cannot read it, the row and one notice say so.
 
 ## PI-MODEL-073: A failed Claude engine is reported once and recovers
 
-When the engine exits while it serves a request, the row and one notice say so, and Flywheel starts the engine again for the next request. When the engine cannot start on this machine, the request goes to the next route at once. The row and one notice then say that the engine cannot start and how to repair the installation. A request that the account then serves clears the row and the notice.
+When the engine exits while it serves a request, the row and one notice say so, and Flywheel starts the engine again for the next request. When the engine cannot start on this machine, the request goes to the next route at once. The row and one notice then say that the engine cannot start and how to repair the installation. When the engine runs but cannot reach Claude, the message names the connection and never a sandbox or the installation. A request that the account then serves clears the row and the notice.
 
 ## PI-MODEL-074: A refused Claude login asks once in each project to log in again
 
@@ -306,7 +318,7 @@ The login question and the runs that wait for it belong to one project. A login 
 
 ## PI-MODEL-077: Doctor reports the Claude engine and each login
 
-The doctor command reports where the engine is, the version that the engine states, and each account with its plan, its status, and how its last request in this process ended. For each account it names the login folder and where the engine keeps the token, and a login folder that serves no account says what it holds. The doctor command never reads a token or a credential file. An engine that does not run asks the person to reinstall Flywheel, and a Linux login without a token asks the person to log in again.
+The doctor command reports where the engine is, the version that the engine states, and each account with its plan, its status, and how its last request in this process ended. For each account it names the login folder and where the token is kept, and a login folder that serves no account says what it holds. The doctor command never shows a token and never reads the engine's credential file. An engine that does not run asks the person to reinstall Flywheel, and a Linux login without a token asks the person to log in again.
 
 ## PI-MODEL-078: Claude extra usage pauses an account while paid use is off
 
@@ -318,23 +330,23 @@ The Anthropic Subscription provider keeps Flywheel's tool capabilities, tool exe
 
 ## PI-MODEL-080: Claude routes give the model the same environment facts
 
-At the start of each conversation context, the Anthropic Subscription and API-key providers give the model hidden reminders of the working directory, git state, platform, shell, operating-system version, model, knowledge cutoff, and local date. Later reminders state each change of working directory, git state, model, or local date. Each engine request states the environment once, also after rotation and at each hosted agent dispatch.
+At the start of each conversation context, the Anthropic Subscription and API-key providers give the model reminders of the working directory, git state, platform, shell, operating-system version, model, knowledge cutoff, and local date. Later reminders state each change of working directory, git state, model, or local date. Each engine request states the environment once, also after rotation and at each hosted agent dispatch.
 
 ## PI-MODEL-093: Every route states the date on which the context opened
 
-On every route, the system prompt states the date on which the conversation context opened, and a hidden reminder states each later date. The local date matches the Claude engine's, in the TZ setting's zone on macOS and Linux and the system zone on Windows.
+On every route, the system prompt states the date on which the conversation context opened, and a reminder states each later date. The local date matches the Claude engine's, in the TZ setting's zone on macOS and Linux and the system zone on Windows.
 
 ## PI-MODEL-091: Every route names the model that serves the request
 
-On every route, a hidden reminder gives the model the name, knowledge cutoff, and context size of the model that serves the request. A later reminder states each change of model or context window. A fallback after partial output names the new model.
+On every route, a reminder gives the model the name, knowledge cutoff, and context size of the model that serves the request. A later reminder states each change of model or context window. A fallback after partial output names the new model.
 
-## PI-MODEL-090: Reminders stay hidden history, and a request reads only its own model's reminders
+## PI-MODEL-090: Reminders stay out of the transcript, and a request reads only its own model's reminders
 
-Reminders stay in model history but hidden from the transcript. They survive resume and forks, reset with the active context, and stay across a provider or model switch. A request reads a reminder that names a model only when that model serves the request.
+Reminders stay in model history and out of the transcript, and the view of what a chat sends shows them. They survive resume and forks, reset with the active context, and stay across a provider or model switch. A request reads a reminder that names a model only when that model serves the request.
 
-## PI-MODEL-081: Context text from the Claude engine stays hidden history
+## PI-MODEL-081: Context text from the Claude engine stays out of the transcript
 
-On a Claude login the engine gives the model the account's email address, which Flywheel does not record and the API-key provider never sends. A shared Claude engine also gives each agent the engine's identity line, agent instructions, environment, and resume lines, which Flywheel records hidden in that agent's history. On Windows with Git for Windows, the engine names the shell bash, but Flywheel's shell tool description, which says PowerShell, is the authority.
+On a Claude login the engine gives the model the account's email address, which Flywheel does not record and the API-key provider never sends. A shared Claude engine also gives each agent the engine's identity line, agent instructions, environment, and resume lines. Flywheel records these in that agent's history, out of the transcript, and the view of what a chat sends shows them. On Windows with Git for Windows, the engine names the shell bash, but Flywheel's shell tool description, which says PowerShell, is the authority.
 
 ## PI-MODEL-028: A workflow file can set each agent's default model
 
@@ -394,15 +406,15 @@ When a person enters an API key for a provider whose keys carry a known prefix, 
 
 ## PI-MODEL-036: Custom OpenAI-compatible providers come from configuration
 
-A custom OpenAI-compatible chat-completions provider declared in the configuration file, with its endpoint and an optional models.dev identity, is on with no module toggle or Settings row. Its models are those the entry lists, or those the endpoint reports when it lists none. The person adds its API key in Authentication, under the entry's id. A file edit reaches Authentication and new sessions without a restart; an open session keeps its providers. An entry that fails a semantic check, such as an invalid id or non-HTTP address, shows in Authentication as misconfigured, with the reason.
+A custom OpenAI-compatible provider declared in the configuration file is on with no toggle or Settings row. Its entry states the endpoint, an optional models.dev identity, and the API: Chat Completions by default, or Responses. Its models are those the entry lists, else those the endpoint reports. The entry can state the efforts, context window, and output limit of one listed model, or of all that models.dev does not know. The person adds its API key in Authentication, where an invalid entry shows as misconfigured, with the reason. Edits reach Authentication and new sessions, not open ones, without a restart.
 
 ## PI-MODEL-097: Self-hosted servers need only their address
 
 A local provider declared in the configuration file with only its endpoint address turns on a self-hosted OpenAI-compatible server of any engine. It needs no API key and no sign-in, and Authentication shows that it needs no key. Its models are those the server reports, unless the entry lists them. A file edit reaches new sessions without a restart, and an entry that fails a semantic check shows in Authentication as misconfigured, with the reason.
 
-## PI-MODEL-098: Authentication adds a local server from its address
+## PI-MODEL-098: Authentication adds a server from its address
 
-Authentication offers to add a local server, suggests a server that answers on a usual local port, and takes any address. Flywheel saves the entry only after the server answers with its models, then shows the models found. When the server does not answer, nothing is saved and the reason shows. Removing a local server's row removes its entry. The command line offers the same add and remove.
+Authentication offers to add a server, suggests one that answers on a usual local port, and takes any address. When the server asks for an API key, the same form asks for it. Flywheel finds out which API the server speaks. It saves the entry and the key only after the server answers with its models, and shows them; otherwise nothing is saved and the reason shows. Disconnect removes a server's key and keeps its entry. Removing the row of a server without a key removes its entry. The command line offers the same add and remove.
 
 ## PI-MODEL-037: The automatic sign-in dialog never interrupts another dialog
 
@@ -426,7 +438,7 @@ A model id that no provider catalog lists is a configuration error. Its agent fa
 
 ## PI-MODEL-063: Capacity wait status and end
 
-While an agent's model cannot serve, every client shows "Waiting for model capacity" with the agent's name, its model, why it cannot serve, and any known time it continues, also after a restart. An interrupt ends the wait and leaves the agent idle, and a person's message starts a turn at once. A Cancel ends the wait and the child for good. A headless task waits only while its own process runs, and its own deadline also ends its wait. No agent of an unattended Agent Client Protocol run waits for a spent usage limit, quota, or credit (PI-AGENT-128).
+While an agent's model cannot serve, every client shows "Waiting for model capacity" with the agent's name, its model, why it cannot serve, and any known time it continues, also after a restart. For a rate limit or an outage, the notice also shows the HTTP status and the server's text. An interrupt ends the wait and leaves the agent idle, and a person's message starts a turn at once. A Cancel ends the wait and the child for good. A headless task waits only while its own process runs, and its own deadline also ends its wait.
 
 ## PI-MODEL-088: A usage reading corrects a spent account's reset time
 

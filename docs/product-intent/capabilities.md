@@ -10,6 +10,14 @@ Every optional capability is one module that a user can turn off. A module adds 
 
 When a module or agent type is off, or Workflows is Off, no Flywheel instruction, tool text, skill, agent role, reminder, or tool result mentions it or asks for work that only it can do. Text that needs it says what to do without it, or is absent. Refusals and stop statements still name it. A running agent keeps instructions shared with its chat tree and is told once what it lost. Agent roles keep their remaining tools. A command rule that needs a skill applies only while it is available. Text that people or repositories wrote is unchanged.
 
+## PI-CAP-036: A person can turn off sections of the built-in instructions
+
+On every client, Settings can turn off nine sections of Flywheel's built-in instructions: Commit and push, Worktrees, Finish without asking, Working method, Elegant design, Comments and documents, Logging, Reply style, and Model tuning. While a person highlights a switch, a preview shows the exact text that it turns on and off. Every section is on by default, also one that a newer release adds. One control turns every section on again. Any other section has no such switch, and Flywheel says why. No switch, preset, or button turns all sections off at once.
+
+## PI-CAP-037: Turning an instruction section off removes only its text
+
+Turning an instruction section off removes its text from the instructions of chats and of the agents that they start, and never removes a tool. Turning Commit and push off also turns Worktrees off. A choice applies to the whole account from each chat's next message, and agents that already run keep their instructions. What Flywheel promises about its agents' methods holds for the sections that are on. Text that a person or a repository wrote always applies.
+
 ## PI-CAP-022: A person can turn off agent types
 
 A person can turn off single agent types in Flywheel's configuration file: the general agent, or an agent role such as the advisor or the reviewers. Every type is on unless the file names it, and a role that is off turns off the roles under it. A type that is off is unavailable everywhere: no agent can dispatch it, no workflow runs an agent as it, and the model settings omit its role. A refusal names the type and says how to turn it on. The change needs no restart, and a model saved for a role stays saved.
@@ -52,11 +60,11 @@ A server that failed to connect can be reconnected from every client without a c
 
 ## PI-CAP-020: The person's claude.ai connectors can reach every model
 
-When the person turns on claude.ai connectors, which are off by default, the connectors of the profile's Claude logins appear as MCP servers on every client and reach every provider, headless runs included. Connectors from several logins appear once by name, and each call runs on a login that has the connector. Flywheel reads connector tools through the Claude engine and never reads the Claude sign-in token, and the person manages connectors on claude.ai. A connector whose tools Flywheel cannot read fails with that reason, and the others still work.
+When the person turns on claude.ai connectors, which are off by default, the connectors of the profile's Claude logins appear as MCP servers on every client and reach every provider, headless runs included. A setup token gives no connectors. Connectors from several logins appear once by name, and each call runs on a login that has the connector. Flywheel reads connector tools through the Claude engine and never reads the Claude sign-in token, and the person manages connectors on claude.ai. A connector whose tools Flywheel cannot read fails with that reason, and the others still work.
 
 ## PI-CAP-024: A person can build and iterate on a claude.ai artifact
 
-With a Claude sign-in, a person can ask Flywheel to build a claude.ai artifact. Flywheel's agent writes the page, publishes it privately to the person's account, and revises it at the same link from comments on the page or feedback in chat. It replies to and resolves the threads that the person sends to Claude. Flywheel offers an artifact when a design settles or a report finishes, and never publishes on its own.
+With a Claude sign-in other than a setup token, a person can ask Flywheel to build a claude.ai artifact. Flywheel's agent writes the page, publishes it privately to the person's account, and revises it at the same link from comments on the page or feedback in chat. It replies to and resolves the threads that the person sends to Claude. Flywheel offers an artifact when a design settles or a report finishes, and never publishes on its own.
 
 ## PI-CAP-025: Computer use controls open apps
 

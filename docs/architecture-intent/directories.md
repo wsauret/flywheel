@@ -57,7 +57,7 @@ Not: A client that computes a session's directory from its own working directory
 
 ## ARCH-DIRECTORIES-010: A remote project keeps only terminal state locally
 
-A terminal that opens a project on another machine selects no project on this machine. Its project root and execution directory are one directory under the account data root, keyed by the remote runtime and the project placement. That directory holds only the terminal's own state, such as its log, prompt history, and restore point.
+A terminal that opens a project on another machine selects no project on this machine. Its project root and execution directory are one directory under the account data root, keyed by the remote runtime and the project placement. That directory holds only the terminal's own state, such as its log, prompt history, unsent drafts, and restore point.
 Because: The project's store, sessions, and tools stay on the machine that serves it.
 
 ## ARCH-DIRECTORIES-011: Project identity is not execution containment

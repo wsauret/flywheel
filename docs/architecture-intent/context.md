@@ -33,11 +33,16 @@ One audit identity covers one provider request, and every retry and provider fal
 
 ## ARCH-CONTEXT-007: Reconstruction is verification
 
-Request reconstruction rebuilds the prompt from the unchanged durable conversation and recorded transformations, and checks the result against the recorded identity. A mismatch is a failed verification. A request that used no durable conversation produces an unavailable result that names the gap. A missing source body or conversation entry is an error that names it.
+Request reconstruction rebuilds the prompt from the unchanged durable conversation and recorded transformations, and checks the result against the recorded identity. A request that Flywheel sends by itself outside a conversation, such as a session title or a learning review, records the messages that no conversation holds. It also names any conversation entry that it continued from, so it rebuilds the same way. A mismatch is a failed verification. A request recorded without its messages produces an unavailable result that names the gap. A missing source body or conversation entry is an error that names it.
+
+## ARCH-CONTEXT-052: The view of a request reads its record
+
+The view of what a chat sends is the reconstruction of a recorded request, split by the parts that the conversation recorded for its fixed prompt. It never assembles a prompt again. The conversation records the section ids of that prompt with it, and the view takes each section's name and switch from the one section list by that id (ARCH-CONTEXT-051). A prompt that was recorded without section ids shows its parts by label only.
+Not: Rendering the current inputs again for display, which can differ from what was sent.
 
 ## ARCH-CONTEXT-008: A transport that changes a request states its changes
 
-A transport that changes a request after Flywheel prepared it records each addition by part, kind, and position, without content. It also lists the requests it sent by itself. An unstated addition is marked as not recorded. Text that a provider engine adds to an agent's request becomes hidden system-origin entries in that agent's canonical history. This keeps each provider request inspectable and reproducible. A transport that serves several agents in one process attributes each sent request and each service failure to its agent. It uses the engine's per-request key or the service's request id, never the order of announcement.
+A transport that changes a request after Flywheel prepared it records each addition by part, kind, and position, without content. It also lists the requests it sent by itself. An unstated addition is marked as not recorded. Text that a provider engine adds to an agent's request becomes system-origin entries in that agent's canonical history. This keeps each provider request inspectable and reproducible. A transport that serves several agents in one process attributes each sent request and each service failure to its agent. It uses the engine's per-request key or the service's request id, never the order of announcement.
 
 ## ARCH-CONTEXT-009: Only recorded conversation content is model history
 
@@ -109,6 +114,12 @@ Not: A separate capability flag kept at each render site.
 
 When a module that an agent's shared text describes turns off for that agent, its next request carries one recorded, system-origin statement. The statement names the module and says that text about it no longer applies. The conversation history alone decides whether the statement is due, so a resumed, forked, or compacted conversation decides correctly. Recorded turns never change.
 
+## ARCH-CONTEXT-051: One list owns the sections of the built-in instructions
+
+One composed list names every section of Flywheel's built-in instructions, with its id, name, description, and switch, or why it has none. The kernel states its own sections, and each module contributes those of its text. Prompt assembly, Settings, the view of what is sent, and a coverage test read that list, and the test fails on built-in text without a section. Text joins a section through the capability markers that join text to a tool. A chat tree keeps one selection. The setting names only what is off, and a release that renames a section converts it.
+Because: A second list of sections drifts from the prompt that is sent.
+Not: A switch for text that only supports a tool, which goes away with its tool.
+
 ## ARCH-CONTEXT-019: Workflow context flows in one direction
 
 Workflow context is a projection of facts that their writers own, such as handoffs and the live durable artifacts after supersession. Prompt assembly renders this projection and keeps no other workflow context store, and an agent never receives stale durable copies.
@@ -123,7 +134,7 @@ File evidence shown for a writer agent comes only from the mutations that its ow
 
 ## ARCH-CONTEXT-022: Standing modes are stated as recorded turn reminders
 
-A module states a standing mode beside the person's turns as hidden, recorded, system-origin statements: one when the mode starts holding, periodic reminders while it holds, and one when it stops. The conversation history alone decides the next statement, so a resumed, forked, or compacted conversation decides correctly, and a disabled module still delivers its stop statement.
+A module states a standing mode beside the person's turns as recorded, system-origin statements: one when the mode starts holding, periodic reminders while it holds, and one when it stops. The conversation history alone decides the next statement, so a resumed, forked, or compacted conversation decides correctly, and a disabled module still delivers its stop statement.
 
 Because: guidance read only in the system prompt was not followed reliably against competing rules.
 
@@ -203,9 +214,9 @@ Because: A discarded prefix costs cache and reasoning silently, and only the pro
 
 ## ARCH-CONTEXT-044: A conversation's system prompt is fixed between context resets
 
-A conversation's system prompt is rendered when its context opens and is held, durably, until its next compaction, model switch, or Flywheel version change. A later change to an input of the prompt, such as memory, instruction files, or the skill catalog, is appended once as a system-origin entry where it takes effect.
+A conversation's system prompt is rendered when its context opens. It is held, durably, until the next compaction, model switch, or Flywheel version change, or until its tool definitions or the sections that the person turned off change. A later change to an input of the prompt, such as memory, instruction files, or the skill catalog, is appended once as a system-origin entry where it takes effect.
 Because: A changed system prompt invalidates the cached history behind it and drops replayed reasoning.
-Not: Rendering the prompt again for each turn and relying on cache breakpoints.
+Not: Rendering the prompt again for each turn and relying on cache breakpoints, or appending a note that a switched-off section no longer applies while its text stays in the prompt.
 
 ## ARCH-CONTEXT-045: Model guidance states vendor intent in Flywheel's words, except vendor passages meant to be copied
 

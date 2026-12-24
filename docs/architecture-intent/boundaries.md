@@ -50,7 +50,7 @@ Each output channel of a tool is redacted as one whole stream before it is combi
 
 ## ARCH-BOUNDARIES-012: External logins keep their secrets outside Flywheel
 
-A program that owns an external login runs the sign-in and stores and refreshes its token. Flywheel never reads, stores, copies, logs, or sends that token or its credential store, reads only the program's token-free account record, and passes a pasted code straight to the program without keeping it. The runtime credential of an external login is the location of that login, which is not a secret.
+A program that owns an external login runs the sign-in and stores and refreshes its token. Flywheel never reads, stores, copies, logs, or sends that token or its credential store, reads only the program's token-free account record, and passes a pasted code straight to the program without keeping it. The one exception is a setup token that the person gives it. Flywheel keeps it only in that login's owner-only folder or a headless run's one-use auth snapshot, and gives it only to that program. The runtime credential of an external login is its location, which is not a secret.
 
 ## ARCH-BOUNDARIES-013: Request evidence holds only declared nonsensitive config
 

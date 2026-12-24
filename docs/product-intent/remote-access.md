@@ -92,11 +92,15 @@ While a pairing code is showing, the machine's Remote view shows only the code, 
 
 ## PI-REMOTE-029: Process initiation decides whether Flywheel starts at login
 
-The Remote view shows Process initiation for the build that serves it, installed or source. On starts that build's Flywheel at login, so the fixed local page and a paired phone can wake a project until the person logs out. Off does not start it at login, though a terminal or editor can start it for the current login session.
+Where the machine can start Flywheel at login, the Remote view shows Process initiation for the build that serves it, installed or source. On starts that build's Flywheel at login, so the fixed local page and a paired phone can wake a project until the person logs out. Off does not start it at login, though a terminal or editor can start it for the current login session.
 
 ## PI-REMOTE-030: On Linux, Process initiation keeps Flywheel running after logout
 
 On Linux, turning Process initiation on also keeps Flywheel running after the person logs out. Where the machine does not allow that, the Remote view says that Flywheel stops at logout and names the command that keeps it running.
+
+## PI-REMOTE-052: Flywheel works on Linux without systemd
+
+On Linux without systemd, such as most containers and Alpine, installation succeeds and says that Flywheel cannot start at login. The first client that opens starts the account's one service, which stays and serves every client. The Remote view there offers no Process initiation.
 
 ## PI-REMOTE-012: Every surface reaches the same live session
 
@@ -112,7 +116,7 @@ No running command, turn, subagent, or workflow delays a planned replacement. A 
 
 ## PI-REMOTE-013: One account service opens projects on demand
 
-While a person is logged in, each machine with Flywheel installed runs one lightweight Flywheel service for the account. On Linux with lingering on, it also runs while the person is logged out. It opens no terminal or console window when it starts, and never needs one to stay open. A project backend is open only while a surface is attached or work is active, or for up to 20 minutes after a surface that showed sessions leaves. A surface that returns within that time finds its sessions ready. Any surface can open an asleep project through the service.
+Each machine runs at most one Flywheel service for the account. With Process initiation on, it runs while the person is logged in, or with lingering on Linux at all times. Otherwise the first client that opens starts it, and it stays. It opens and needs no terminal or console window. A project backend is open only while a surface is attached or work is active, or for up to 20 minutes after a surface that showed sessions leaves. A surface that returns within that time finds its sessions ready. Any surface can open an asleep project through the service.
 
 ## PI-REMOTE-014: The phone shows the client of the machine it reaches
 
@@ -156,7 +160,7 @@ The installed Flywheel and a source run of Flywheel on the same machine pair dev
 
 ## PI-REMOTE-036: A person sends an auth profile to a machine they paired
 
-From the terminal of the machine that holds an auth profile, a person sends that profile to a machine they paired. The profile of the same name on that machine becomes its default, so that machine serves models from it. API keys and model settings travel over the sealed channel. Each sign-in is made again on that machine from the person's own browser, so no sign-in token leaves the machine that holds it. The command reports each provider as copied, signed in, already there, or skipped with the reason.
+From the terminal of the machine that holds an auth profile, a person sends that profile to a machine they paired. The profile of the same name on that machine becomes its default, so that machine serves models from it. API keys and model settings travel over the sealed channel. Each sign-in is made again on that machine from the person's own browser, or with a Claude setup token that the person pastes, so no stored sign-in token leaves the machine that holds it. The command reports each provider as copied, signed in, already there, or skipped with the reason.
 
 ## PI-REMOTE-037: A person sets up another machine from their own computer
 
@@ -184,7 +188,7 @@ Before a clone starts, setup lists each private file by path: untracked environm
 
 ## PI-REMOTE-046: The account travels with a clone
 
-A clone sends the Flywheel settings, tool servers, claude.ai connector choices, skills, memory, instructions, git name and email, and AWS profiles, never AWS credentials. It sends each auth profile that the project's chats use, with the same default. Existing items on the machine stay. A copied chat keeps its profile, also when the person renamed or replaced that profile here. Settings that belong to one computer never leave it. Setup omits literal server environment values and names the variables to set. Each sign-in is made again there from this computer's browser, and the person can skip one until later.
+A clone sends the Flywheel settings, tool servers, claude.ai connector choices, skills, memory, instructions, git name and email, and AWS profiles, never AWS credentials. It sends each auth profile that the project's chats use, with the same default. Existing items on the machine stay. A copied chat keeps its profile, also after a rename or replacement here. Settings that belong to one computer never leave it. Setup omits literal server environment values and names the variables to set. Each sign-in is made again there, from this computer's browser or with a pasted Claude setup token, or skipped until later.
 
 ## PI-REMOTE-047: A person clones their local environment to a machine
 

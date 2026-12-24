@@ -18,15 +18,15 @@ Not: Mutable or side-effect provider registration.
 
 ## ARCH-PROVIDERS-003: Custom and local providers come from config through the same contract
 
-Declarative custom and local providers materialize from validated configuration as provider modules through the same contract as shipped providers. The config file is their only authority and the config loader is the only writer of their projection. An entry's presence is its enablement. A custom provider's credentials live in the auth store under its id, and a local provider has none. User-authored model ids are an entry's static membership; an entry with none takes its membership from its endpoint's model listing.
+Custom and local providers materialize from validated configuration through the same contract as shipped ones. The config file is their only authority, and only the config loader writes their projection. An entry's presence enables it. Its API selects a shipped wire adapter, Chat Completions by default. Its credentials live in the auth store under its id, and a local provider has none. What it states about one model wins over models.dev, and what it states for all models fills only gaps, both applied once in the model listing. Listed model ids are its static membership, else the endpoint's model listing.
 
 ## ARCH-PROVIDERS-004: Authentication is a strategy on the provider definition
 
-Each provider definition declares one authentication strategy: API key, OAuth with a device-code or browser flow, an external login that the owning program performs without Flywheel reading its tokens, or none. A self-hosted endpoint that takes no credential uses none. One generic login and one generic reconnect run every flow, and a client answers a flow by its kind, never by its provider. Every singleton provider and subscription login has one canonical account identity. It owns credentials, model catalogs, and eligibility across all spend modes of that account. Request and availability identity also include the spend mode.
+Each provider definition declares one authentication strategy: API key, OAuth with a device-code or browser flow, an external login that the owning program performs, or none. Flywheel reads no external login's token except a setup token (ARCH-BOUNDARIES-012). A self-hosted endpoint that takes no credential uses none. One generic login and one generic reconnect run every flow, and a client answers a flow by its kind, never by its provider. Every singleton provider and subscription login has one canonical account identity, which owns credentials, model catalogs, and eligibility across its spend modes. Request and availability identity also include the spend mode.
 
-## ARCH-PROVIDERS-089: The runtime owns adding and removing local providers
+## ARCH-PROVIDERS-089: The runtime owns adding and removing config-declared providers
 
-One runtime action adds a local provider and one removes it, and every client calls them. Adding probes the endpoint's model listing first and writes the entry through the locked config writer only on success. The config file stays the only authority, and the existing reload publishes the change.
+One runtime action adds a config-declared provider and one removes it, and every client calls them. Adding probes the endpoint's model listing first, with the person's key when the endpoint asks for one, then asks which API it serves with empty requests that run no model. It writes the entry through the locked config writer only on success, and the ordinary login stores the key. When the key cannot be stored, the entry is removed again. The config file stays the only authority, and the existing reload publishes the change. The API is never probed again: the entry states it.
 
 ## ARCH-PROVIDERS-083: The auth store reads leniently and writes exactly
 
@@ -48,7 +48,7 @@ Not: An MCP engine that runs a tool that a model requested, or that sends a mode
 ## ARCH-PROVIDERS-094: A Claude engine as artifact client runs only artifact tools
 
 A Claude engine that the artifact tool runs holds the profile's Claude login, serves one artifact action, and stops. Its model may call only the engine's artifact tools and its file reader, on one page in a private folder that Flywheel gives it, with a prompt that Flywheel writes. Flywheel reads the action's result from the engine's tool result, never from the model's prose. It takes ids and state from the structured part, and comment text and saved-page paths from the text, which Flywheel checks strictly against the structured part.
-Because: Only the engine's own artifact tools reach claude.ai artifacts, and Flywheel never holds the Claude sign-in token.
+Because: Only the engine's own artifact tools reach claude.ai artifacts, and they need a sign-in that the engine keeps.
 Not: A Flywheel client that calls claude.ai artifact endpoints with the Claude sign-in token.
 
 ## ARCH-PROVIDERS-075: Degenerate repetition is resampled in place
@@ -247,7 +247,7 @@ Not: Staggering attempt starts in workflow admission.
 
 ## ARCH-PROVIDERS-028: Provider streams have no local concurrency cap
 
-Flywheel puts no local concurrency cap on provider streams: every admitted request starts its stream at once, and the provider's own rate limits are the only limit. A declared retry-after delays only the in-place retry of the request that received it; provider-wide availability is a separate authority.
+Flywheel puts no local concurrency cap on provider streams: every admitted request starts its stream at once, and the provider's own rate limits are the only limit. A declared retry-after, on a rate limit or a server error, delays only the request that received it. Up to one minute it delays the in-place retry. A longer one ends the retries and, when no other route serves, becomes that agent's own capacity wait. The shared failure classification reads the declared wait once, for every adapter.
 
 Not: A local stream semaphore, or a provider-wide pause driven by one request's retry-after.
 
@@ -287,7 +287,7 @@ Not: Retry loops inside provider adapters.
 
 ## ARCH-PROVIDERS-033: Only the named failover class advances after work starts
 
-Before provider work starts, captured authentication, compatibility, authorization, availability, quota, proven unaffordability, or a route this machine cannot run can skip a candidate. After work starts, only the named failover class advances the walk: spent quota, throttling, overload, a provider-stated outage, or an account's refusal of a model or its extended window. Authentication rejection, provider rejection, malformed requests, and unknown failures end under their own classification, except as ARCH-PROVIDERS-066 states. No classification invents a quota or service observation. The walk scans the whole remaining order and waits only when no candidate can serve now and a relevant recheck is pending.
+Before work starts, captured authentication, compatibility, authorization, quota, proven unaffordability, or a route this machine cannot run can skip a candidate. A captured rate limit or outage only moves it behind the others, in the fixed order (ARCH-PROVIDERS-031). After work starts, only the named failover class advances the walk: spent quota, throttling, overload, a provider-stated outage, or an account's refusal of a model or its extended window. Other failures end as classified, except as ARCH-PROVIDERS-066 states. No classification invents a quota or service observation. The walk waits only when no candidate can be asked and a quota recheck is pending.
 
 ## ARCH-PROVIDERS-090: Every known provider fault reaches the walk as a typed provider failure
 
@@ -315,7 +315,8 @@ Request content is prepared once per revision, and affordability, audit, and dis
 
 ## ARCH-PROVIDERS-038: Availability partitions never alias
 
-Availability owns routing suppression only. Account quota and account-mode availability are keyed by the effective auth profile and the exact candidate, which is the account and its spend mode. One account or mode never suppresses another. Provider service outages are keyed by provider and shared across profiles. A durable outage mark rests only on a failure that the provider stated, never on a lost connection.
+Account quota, rate limits, and account-mode availability are keyed by the effective auth profile and the exact candidate, an account with its spend mode. One account or mode never affects another. Outages are keyed by provider and shared across profiles. Quota suppresses a candidate. A rate limit or an outage only puts it behind the others for a time, and a further failure within that time does not extend it. A request that meets an outage itself asks no other account of that provider. A mark rests only on a failure that the provider stated, never on a lost connection.
+Not: An outage or a rate limit that holds back a request with no other route.
 
 ## ARCH-PROVIDERS-039: The shared availability authority fails closed and never replaces itself
 
@@ -489,8 +490,8 @@ Not: Top-level instructions for some model versions and a developer item for oth
 
 ## ARCH-PROVIDERS-098: The tool form of a Responses request follows the model
 
-A Responses route sends a tool as a grammar-constrained custom tool only to a model that takes one, which is OpenAI's GPT-5 and later. Every other model gets each tool as a JSON function. The request, its audit, and the replay of earlier calls use the same form.
-Because: A server that does not know the custom tool type refuses the whole request.
+A Responses route sends a tool as a grammar-constrained custom tool only to a model that takes one, which is OpenAI's GPT-5 and later. Every other model, and every model of an endpoint that the configuration declares, gets each tool as a JSON function. The request, its audit, and the replay of earlier calls use the same form.
+Because: A server that does not know the custom tool type refuses the whole request, and a configured endpoint can serve any model under any name.
 
 ## ARCH-PROVIDERS-099: An unknown output limit stays unknown
 
