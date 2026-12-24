@@ -12,7 +12,7 @@ import { GuestMessageSchema, type CallReply, type GuestMessage, type HostMessage
 import { parseCodemodeSource } from "./script/source.js"
 import type { CodeModeLimits } from "./limits.js"
 import { codeModeSections, diagnosticText, sectionsText, type CodeModeResult, type CodeModeSections } from "./result-format.js"
-import { failedCall, ranCalls, type ExecuteCall } from "./script-calls.js"
+import { failedCall, ranCalls, type ExecuteCall } from "./script/script-calls.js"
 import type { InvocationWorker, InvocationWorkerPool, RetireReason } from "./worker-pool.js"
 
 const log = Log.create({ service: "code-mode" })

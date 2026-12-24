@@ -3,7 +3,7 @@
 // exports; the failed call is destructured, because the compiler cannot prove an index; a command that a planned
 // replacement moved is listed with that state; each input is redacted; and `head` of the same repository's
 // packages/util/src/text-boundary.ts is a local function.
-import { redactDeep } from "../../../infra/redact-secrets.js"
+import { redactDeep } from "../../../../infra/redact-secrets.js"
 
 /** One call of a script, by what the script got for it. A command that ran and exited nonzero is `completed`, and a
  *  call that failed or was refused is an `error`. */
