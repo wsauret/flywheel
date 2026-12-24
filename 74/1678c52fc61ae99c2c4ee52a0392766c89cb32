@@ -1,0 +1,32 @@
+src/orchestration/app-service/app-service.ts
+  h_4b47e9e4a8b456 414
+src/orchestration/app-service/module-protocol-host.ts
+  h_4b47e9e4a8b456 14,89-91,93-95,97-100,110-111,143,162-163,194,214-217
+src/orchestration/app-service/mutations/chat-mutations.ts
+  h_4b47e9e4a8b456 7,35
+src/orchestration/app-service/mutations/mutation-handler.ts
+  h_4b47e9e4a8b456 7,14-15,73-74
+src/orchestration/app-service/mutations/session-resume.ts
+  h_4b47e9e4a8b456 1-37
+src/orchestration/modules/subagents.ts
+  h_4b47e9e4a8b456 70
+src/orchestration/modules/workflows/protocol/protocol.ts
+  h_4b47e9e4a8b456 14,23,186-203,250-251,282-287,290-291,293-296
+tests/unit/orchestration/app-service/app-service-doubles.ts
+  h_4b47e9e4a8b456 65
+tests/unit/orchestration/app-service/mutations/session-resume.test.ts
+  h_4b47e9e4a8b456 1-70
+tests/unit/orchestration/modules/workflows/protocol-controls.test.ts
+  h_4b47e9e4a8b456 7,14-15,20,26,31-36,41-48,98-136
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "741678c52fc61ae99c2c4ee52a0392766c89cb32",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
