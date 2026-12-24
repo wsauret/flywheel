@@ -1,0 +1,50 @@
+.github/workflows/ci.yml
+  h_4b47e9e4a8b456 92-93,113-119,122
+AGENTS.md
+  h_4b47e9e4a8b456 117,119,135
+CONTRIBUTING.md
+  h_4b47e9e4a8b456 84-88
+bench/README.md
+  h_4b47e9e4a8b456 582
+bench/chat-ab/README.md
+  h_4b47e9e4a8b456 678
+bench/harbor/README.md
+  h_4b47e9e4a8b456 331
+package.json
+  h_4b47e9e4a8b456 70,73,75,114
+scripts/lint-oxlint.ts
+  h_4b47e9e4a8b456 1-119
+scripts/lint-parallel.ts
+  h_4b47e9e4a8b456 4,13-20,23,30,34-36,42,44
+scripts/lint-webview.ts
+  h_4b47e9e4a8b456 164
+scripts/readiness.ts
+  h_4b47e9e4a8b456 338
+scripts/test-durations.ts
+  h_4b47e9e4a8b456 15-17
+scripts/test-parallel.ts
+  h_4b47e9e4a8b456 9,160-170,172,446,487,512-513
+scripts/validation-lane.ts
+  h_4b47e9e4a8b456 4-18,21-27,35-37,42,47-49,63-68,80,83-86,88,93-118,121,123,131,147-148,158-160
+tests/unit/scripts/lint-oxlint.test.ts
+  h_4b47e9e4a8b456 1-68
+tests/unit/scripts/readiness.test.ts
+  h_4b47e9e4a8b456 160,195
+tests/unit/scripts/test-parallel.test.ts
+  h_4b47e9e4a8b456 5-6,86-98,106
+tests/unit/scripts/validation-lane.test.ts
+  h_4b47e9e4a8b456 5,18-55,57-82
+tsconfig.tests.json
+  h_4b47e9e4a8b456 11-13,19
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "c32261b2143bad6199aa15e5e9892c7e35204f5a",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
