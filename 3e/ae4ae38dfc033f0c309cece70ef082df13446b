@@ -1,0 +1,36 @@
+src/protocol/client/work/session-controls.ts
+  h_4b47e9e4a8b456 328-336
+src/protocol/client/work/workflow/workflow-card.ts
+  h_4b47e9e4a8b456 257-262,265
+src/tui/modules/workflows/card-viewer.tsx
+  h_4b47e9e4a8b456 110-115
+tests/unit/protocol/client/work/session-controls.test.ts
+  h_4b47e9e4a8b456 20,122,158-162
+tests/unit/protocol/client/work/workflow/workflow-card.test.ts
+  h_4b47e9e4a8b456 3,312-331
+tests/unit/tui/components/workflow-card-viewer.test.tsx
+  h_4b47e9e4a8b456 11,130-163,313,315,321,323-324
+tests/unit/tui/transcript/output-blocks/agents/agent-group-read-runs.test.ts
+  h_4b47e9e4a8b456 307-315
+webview/src/modules/workflows/activity.tsx
+  h_4b47e9e4a8b456 4,76
+webview/src/modules/workflows/inspection.test.ts
+  h_4b47e9e4a8b456 217-249
+webview/src/modules/workflows/screen/card-screen-fixture.tsx
+  h_4b47e9e4a8b456 2,34,51,58
+webview/src/modules/workflows/screen/card-screen.tsx
+  h_4b47e9e4a8b456 6,111,114
+webview/src/modules/workflows/screen/workflow-card-screen.test.ts
+  h_4b47e9e4a8b456 228-247
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "3eae4ae38dfc033f0c309cece70ef082df13446b",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
