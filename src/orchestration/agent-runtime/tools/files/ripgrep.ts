@@ -228,6 +228,19 @@ function loadAddon(): NativeAddon | null {
   return null;
 }
 
+/**
+ * Loads the addon on the calling thread and returns whether it loaded.
+ *
+ * The operating system validates a library file at its first load in a
+ * process, and the loading thread waits for that: about 100 to 250 ms on
+ * macOS for a file that no process loaded before, with almost no processor
+ * time. A Worker that calls this first takes the wait, and the first search or
+ * listing on another thread then only registers the module.
+ */
+export function loadRipgrepAddon(): boolean {
+  return loadAddon() !== null;
+}
+
 export async function grep(
   options: GrepOptions,
   signal?: AbortSignal,

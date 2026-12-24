@@ -4,16 +4,21 @@
  *  the project, and a session id that is not one path component must not name a
  *  directory at all. */
 
-import { afterEach, beforeEach, describe, expect, it, setSystemTime } from "bun:test";
+import { afterEach, beforeEach, describe, expect, it, setSystemTime, spyOn } from "bun:test";
+import { breadcrumbPassOf } from "../../../helpers/breadcrumb-pass.js";
 import { CONTAINMENT_REFUSAL } from "../../../helpers/containment-refusal.js";
 import { POSIX_FILE_MODES } from "../../../helpers/posix-modes.js";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
+import { DebugLog } from "../../../../src/infra/diagnostics/debug-log";
+import { SLOW_UNIT_BUDGET_MS } from "../../../../src/infra/diagnostics/event-loop-lag";
+import { Log } from "../../../../src/infra/diagnostics/log";
 import { ensureSessionDir, resolveOwnerPidPath, resolveSessionDir } from "../../../../src/infra/platform/files/paths";
 import {
   createBreadcrumbMaintenance,
   deleteSessionArtifacts,
+  sweepBreadcrumbs,
   sweepIdleScratch,
   writeArtifactBreadcrumb,
 } from "../../../../src/orchestration/session/persistence/storage/session-artifacts";
@@ -185,8 +190,12 @@ describe("the project-wide breadcrumb sweep", () => {
    *  requests it. */
   async function sweepAt(now: number): Promise<void> {
     setSystemTime(now);
-    createBreadcrumbMaintenance(baseDir).request();
-    await Promise.resolve();
+    await breadcrumbPassOf(() => createBreadcrumbMaintenance(baseDir).request());
+  }
+
+  /** Lets a request reach its host and the host's answer reach the owner. */
+  async function settle(): Promise<void> {
+    for (let turn = 0; turn < 10; turn++) await Promise.resolve();
   }
 
   afterEach(() => {
@@ -228,16 +237,121 @@ describe("the project-wide breadcrumb sweep", () => {
   it("runs one pass per project per cadence window", async () => {
     const first = plant("session-a", Date.now() - 8 * DAY_MS);
     const maintenance = createBreadcrumbMaintenance(baseDir);
-    maintenance.request();
-    maintenance.request();
-    await Promise.resolve();
+    await breadcrumbPassOf(() => {
+      maintenance.request();
+      maintenance.request();
+    });
     expect(fs.existsSync(first)).toBe(false);
 
     // Inside the window the coordinator declines: the next completion pays for
     // the next pass, not this one.
     const second = plant("session-b", Date.now() - 8 * DAY_MS);
     maintenance.request();
-    await Promise.resolve();
+    await settle();
     expect(fs.existsSync(second)).toBe(true);
+  });
+
+  it("asks its host for each pass and removes nothing on the thread that requested it", async () => {
+    setSystemTime(NOW);
+    const expired = plant("session-aged", NOW - 8 * DAY_MS);
+    const fresh = plant("session-fresh", NOW - DAY_MS);
+    const passes: PromiseWithResolvers<void>[] = [];
+    const maintenance = createBreadcrumbMaintenance(baseDir, () => {
+      const pass = Promise.withResolvers<void>();
+      passes.push(pass);
+      return pass.promise;
+    });
+
+    maintenance.request();
+    maintenance.request();
+    await settle();
+    expect(passes).toHaveLength(1);
+    expect(fs.existsSync(expired)).toBe(true);
+
+    // The host's pass is the same sweep on whatever thread runs it, and it records itself once.
+    using record = spyOn(DebugLog, "record");
+    const swept = await sweepBreadcrumbs(baseDir, NOW);
+    passes[0]!.resolve();
+
+    expect(swept).toEqual({ trees: 2, removedTrees: 1, removedFiles: 1, keptEntries: 1, failures: 0, durationMs: expect.any(Number) });
+    expect(fs.existsSync(path.dirname(expired))).toBe(false);
+    expect(fs.existsSync(fresh)).toBe(true);
+    expect(record.mock.calls).toEqual([[{ type: "session.breadcrumbs.swept", payload: swept }]]);
+  });
+
+  it("gives waiting work a turn between trees, and leaves the same entries as an unbroken pass", async () => {
+    const expired = ["session-a", "session-c", "session-e"].map((id) => plant(id, NOW - 8 * DAY_MS));
+    const fresh = ["session-b", "session-d"].map((id) => plant(id, NOW - DAY_MS));
+    const expiredLeft = (): number => expired.filter((file) => fs.existsSync(file)).length;
+    using record = spyOn(DebugLog, "record");
+    // Every clock read spends one slice, so each tree is a slice of its own.
+    let clock = 0;
+    let leftAtOtherWork: number | undefined;
+    setImmediate(() => { leftAtOtherWork = expiredLeft(); });
+
+    const swept = await sweepBreadcrumbs(baseDir, NOW, { scheduling: { now: () => (clock += SLOW_UNIT_BUDGET_MS) } });
+
+    expect(leftAtOtherWork).toBeGreaterThan(0);
+    expect(expiredLeft()).toBe(0);
+    expect(fs.readdirSync(path.join(baseDir, ".flywheel", "agent-outputs")).sort()).toEqual(["session-b", "session-d"]);
+    expect(fresh.every((file) => fs.existsSync(file))).toBe(true);
+    expect(swept).toEqual({ trees: 5, removedTrees: 3, removedFiles: 3, keptEntries: 2, failures: 0, durationMs: expect.any(Number) });
+    expect(record.mock.calls).toEqual([[{ type: "session.breadcrumbs.swept", payload: swept }]]);
+  });
+
+  it("stops at its next turn once its signal aborts, and records what it did", async () => {
+    const first = plant("session-a", NOW - 8 * DAY_MS);
+    const second = plant("session-b", NOW - 8 * DAY_MS);
+    using record = spyOn(DebugLog, "record");
+    const shutdown = new AbortController();
+    let clock = 0;
+
+    const swept = await sweepBreadcrumbs(baseDir, NOW, {
+      signal: shutdown.signal,
+      scheduling: {
+        now: () => (clock += SLOW_UNIT_BUDGET_MS),
+        yieldToNextTask: async () => { if (!fs.existsSync(first)) shutdown.abort(); },
+      },
+    });
+
+    expect(swept).toEqual({ trees: 1, removedTrees: 1, removedFiles: 1, keptEntries: 0, failures: 0, durationMs: expect.any(Number) });
+    expect(fs.existsSync(second)).toBe(true);
+    expect(record.mock.calls).toEqual([[{ type: "session.breadcrumbs.swept", payload: swept }]]);
+  });
+
+  it("asks for no pass once it is stopped", async () => {
+    let asked = 0;
+    const maintenance = createBreadcrumbMaintenance(baseDir, async () => { asked += 1; });
+
+    maintenance.stop();
+    maintenance.request();
+    await settle();
+
+    expect(asked).toBe(0);
+  });
+
+  it.each([
+    ["rejects", () => Promise.reject(new Error("the Worker ended"))],
+    ["throws", () => { throw new Error("the Worker ended"); }],
+  ])("warns once for a pass whose host %s, and asks again in the next cadence window", async (_how, fail) => {
+    setSystemTime(NOW);
+    using warn = spyOn(Log.create({ service: "session-artifacts" }), "warn").mockImplementation(() => {});
+    let asked = 0;
+    const maintenance = createBreadcrumbMaintenance(baseDir, () => {
+      asked += 1;
+      return fail();
+    });
+
+    maintenance.request();
+    await settle();
+    maintenance.request();
+    await settle();
+    expect(asked).toBe(1);
+    expect(warn.mock.calls).toEqual([["breadcrumb sweep failed", { error: "the Worker ended" }]]);
+
+    setSystemTime(NOW + 60 * 60 * 1000);
+    maintenance.request();
+    await settle();
+    expect(asked).toBe(2);
   });
 });
