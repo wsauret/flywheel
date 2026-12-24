@@ -99,7 +99,7 @@ test("a person's first command opens an idle chat, owns a redacted row at the pr
   const chat = sessionStore.get(sessionId)
   expect(agentDirectories).toEqual([moved])
   expect(chat?.runner?.holdsRunningTurn()).toBe(false)
-  expect(probe.launches).toMatchObject([{ cwd: projectRoot, stdin: "ignore", handover: true }])
+  expect(probe.launches).toMatchObject([{ cwd: projectRoot, stdin: "ignore", handover: true, priority: "background" }])
   expect(await Bun.file(probe.launches[0]!.cmd.at(-1)!).text()).toContain(`echo ${token}\\ `)
   const [active] = chat?.activeBackgroundCommands ?? []
   expect(chat?.outputBlocks()).toMatchObject([{

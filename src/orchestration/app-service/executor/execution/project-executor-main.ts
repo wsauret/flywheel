@@ -6,7 +6,7 @@ import { exitAfter, installCrashPolicy, recordFatal } from "../../../../infra/pr
 import type { ShutdownSignal } from "../../../../infra/process/shutdown-signals.js"
 import { createReattachableProcessEndpoint, type ReattachableProcessEndpoint } from "../../../../infra/process/channels/reattachable-process-endpoint.js"
 import { connectOwnedProcessBridge } from "../../../../infra/owned-process-bridge.js"
-import { establishProcessPriority } from "../../../../infra/process/container/process-priority.js"
+import { prioritizeEventLoop } from "../../../../infra/process/container/event-loop-priority.js"
 import { createProcessWatchdog, type ProcessWatchdog } from "../../../../infra/supervision/process-watchdog.js"
 import { createInternalProcessSubchannel } from "../../../../infra/process/channels/internal-process-subchannel.js"
 import { connectPersistentProcessBridge } from "../../../../infra/supervision/persistent/persistent-process-bridge.js"
@@ -51,10 +51,10 @@ export async function runProjectExecutorMain(): Promise<void> {
   if (!serialized) throw new Error("project executor initialization is missing")
   const init = decodeProjectExecutorInitialization(JSON.parse(serialized))
   if (!init) throw new Error("project executor initialization is invalid")
-  if (!establishProcessPriority("background")) throw new Error("project executor could not establish background priority")
   // Execution diagnostics belong to the project log beside the account's and
   // the interface's records, so `flywheel events search` reads one directory.
   await Log.init({ dir: init.directories.projectRoot })
+  prioritizeEventLoop()
   const log = Log.create({ service: "project-executor-main" }).with({ projectId: init.projectId, generation: init.generation })
   let runtime: RuntimeComposition | undefined
   // The executor's fatal path (ARCH-RUNTIME-030) flushes the durable writers

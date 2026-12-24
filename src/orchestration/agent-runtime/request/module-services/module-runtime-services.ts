@@ -14,7 +14,7 @@ import type { ModelFamily } from "../../../../infra/providers/llm/models/model-f
 import type { ProviderRequestOptions } from "../../../../infra/providers/llm/access/provider-options.js";
 import type { UsageEntry } from "../../../../infra/providers/llm/usage/usage-entry.js";
 import type { OwnedCommandRunner } from "../../../../infra/owned-command.js";
-import type { LauncherScope } from "../../../../infra/process-supervisor.js";
+import { backgroundLauncher, type LauncherScope } from "../../../../infra/process-supervisor.js";
 import { NO_MODULE_SERVICES, type ModuleServices } from "../../../../infra/definitions/modules/module-service.js";
 import type { RuntimeEvent } from "../../../../infra/substrate/runtime-facts/runtime-event-types.js";
 import type { ProjectDefinitionRegistry } from "../../../../workflows/definitions/definition-registry.js";
@@ -112,7 +112,9 @@ export interface ModuleRuntimeServices {
   /** Skill ids loaded over every wake of this retained runner. */
   readonly loadedSkillIds: Set<string>;
   readonly moduleSelection: FirstPartyModuleSnapshot;
+  /** Runs a command for a module's tool, at background priority. */
   readonly runOwnedCommand?: OwnedCommandRunner;
+  /** Launches at normal priority, for a process that serves the turn itself, such as a provider's engine. */
   readonly launcher?: LauncherScope;
   readonly background?: BackgroundExecutionOwner;
   /** The background owner a dispatch may hand work to. Absent when this
@@ -217,7 +219,7 @@ export function createModuleRuntimeServices(input: ModuleRuntimeServicesInput): 
     ...(review ? { review } : {}),
     loadedSkillIds,
     moduleSelection,
-    ...(runtimeSurfaces.launcher ? { runOwnedCommand: ownedCommandRunner(runtimeSurfaces.launcher), launcher: runtimeSurfaces.launcher } : {}),
+    ...(runtimeSurfaces.launcher ? { runOwnedCommand: ownedCommandRunner(backgroundLauncher(runtimeSurfaces.launcher)), launcher: runtimeSurfaces.launcher } : {}),
     ...(background ? { background } : {}),
     ...(dispatchOwner ? { dispatchOwner } : {}),
     ...(runtimeSurfaces.foregroundBashHold ? { foregroundBashHold: runtimeSurfaces.foregroundBashHold } : {}),

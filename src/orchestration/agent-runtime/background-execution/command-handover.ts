@@ -36,7 +36,7 @@ import { errorMessage } from "../../../infra/diagnostics/error-message.js"
 import type { AsyncEventStateReadSurface, AsyncEventWriter } from "../../../infra/substrate/store/event-store-types.js"
 import { Log } from "../../../infra/diagnostics/log.js"
 import type { OwnedProcess } from "../../../infra/supervision/launch/owned-subprocess.js"
-import type { LauncherScope } from "../../../infra/process-supervisor.js"
+import { backgroundLauncher, type LauncherScope } from "../../../infra/process-supervisor.js"
 import { commandHandoversOfAsync, markCommandKept, retireCommandHandover, writeCommandHandover, type CommandCompletion, type CommandHandoverRow, type StoredCommandHandover } from "../../session/command-handover.js"
 import { createSessionFactWriter } from "../../session/persistence/session-fact-writer.js"
 import type { BackgroundWorkResult } from "../../session/control/background-work/background-work-types.js"
@@ -351,7 +351,7 @@ export function handedOverCommandInput(host: CommandHandoverScope, row: CommandH
           ...identity,
           sessionEventWriter: createSessionFactWriter({ sessionId: row.sessionId, writer: authority.writer }),
         },
-        spawnOwned: authority.launcher.spawnOwned,
+        spawnOwned: backgroundLauncher(authority.launcher).spawnOwned,
         pool,
       }),
     }),

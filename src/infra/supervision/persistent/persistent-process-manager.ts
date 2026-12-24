@@ -35,7 +35,8 @@ export interface PersistentProcessManagerOptions {
   readonly launch?: (command: readonly string[], options?: PersistentLaunchOptions) => Promise<PersistentSubprocess>
 }
 
-/** Owns all managed persistent processes for one CLI host lifetime. Client closure does not change process ownership. */
+/** Owns all managed persistent processes for one CLI host lifetime. Client closure does not change process ownership.
+ *  Each one is a tool command, so it runs at background priority (ARCH-RUNTIME-021). */
 export function createPersistentProcessManager(options: PersistentProcessManagerOptions = {}): PersistentProcessManager {
   const launch = options.launch ?? launchPersistentSubprocess
   interface ManagedProcess {
@@ -68,7 +69,7 @@ export function createPersistentProcessManager(options: PersistentProcessManager
       return {
         async launch(command, launchOptions) {
           open()
-          const process = await launch(command, launchOptions)
+          const process = await launch(command, { ...launchOptions, priority: "background" })
           const id = `persistent:${randomUUID()}`
           const managed: ManagedProcess = { process }
           processes.set(id, managed)

@@ -24,6 +24,11 @@ import { withDeadline } from "../../timing/with-deadline.js"
 import { drainSupervisorDiagnostics } from "../../process/kernel/process-diagnostic-reader.js"
 import { launchOutsideJobs, OutsideJobsLaunchError, type OutsideJobsLaunchRequest } from "../../process/container/windows-outside-jobs.js"
 import { launchBreakaway, type BreakawayLaunch } from "../../process/container/windows-breakaway-launch.js"
+import { lowerProcessPriority, type ProcessPriority } from "../../process/container/process-priority.js"
+import { errorMessage } from "../../diagnostics/error-message.js"
+import { Log } from "../../diagnostics/log.js"
+
+const log = Log.create({ service: "persistent-subprocess" })
 
 interface PersistentEnvironment {
   readonly [name: string]: string | undefined
@@ -87,7 +92,9 @@ export interface PosixPersistentSubprocessPlatform extends PersistentPlatformBas
 
 export interface WindowsPersistentSubprocessPlatform extends PersistentPlatformBase {
   readonly kind: "windows"
-  launch(request: PersistentLaunchRequest): Promise<PersistentChild>
+  /** Starts the command itself, which has no supervisor to lower it, so the
+   *  launch lowers it to `priority`. */
+  launch(request: PersistentLaunchRequest, priority?: ProcessPriority): Promise<PersistentChild>
   /** Synchronous, like `createSpool`. */
   launchBreakaway(request: OutsideJobsLaunchRequest): BreakawayLaunch
   launchOutsideJobs(request: OutsideJobsLaunchRequest): Promise<PersistentChild>
@@ -121,6 +128,9 @@ export interface PersistentLaunchData {
 }
 
 export interface PersistentLaunchOptions extends PersistentLaunchData {
+  /** Runs the command, and all it starts, at this priority. A self-managed
+   *  command, or one outside every job, takes none. */
+  readonly priority?: ProcessPriority
   readonly platform?: PersistentSubprocessPlatform
 }
 
@@ -203,8 +213,16 @@ const persistentSubprocessPlatform: PersistentSubprocessPlatform = process.platf
   ? {
       ...supportedPlatformBase,
       kind: "windows",
-      async launch(request) {
+      async launch(request, priority) {
         const child = Bun.spawn({ cmd: [...request.command], cwd: request.cwd, env: request.env, stdio: [request.stdin, request.stdoutFd, request.stderrFd], detached: request.detached, windowsHide: true })
+        if (priority !== undefined) {
+          try {
+            lowerProcessPriority(child.pid)
+          } catch (error) {
+            // A command that already ended refuses it too, so this ends nothing.
+            log.warn("a persistent command could not be lowered to background priority", { pid: child.pid, error: errorMessage(error) })
+          }
+        }
         return { pid: child.pid, exited: child.exited, kill: (signal) => { child.kill(signal) }, unref: () => { child.unref() } }
       },
       launchBreakaway: (request) => launchBreakaway(request),
@@ -247,7 +265,7 @@ export async function launchPersistentSubprocess(command: readonly string[], opt
   let control: PosixPersistentChild["control"] | undefined
   try {
     const launchedCommand = supervised
-      ? commandSupervisorArgv(command, { lifetime: "persistent", killGraceMs: WINDOWS_STOP_GRACE_MS, container: { kind: "process-group" } })
+      ? commandSupervisorArgv(command, { lifetime: "persistent", killGraceMs: WINDOWS_STOP_GRACE_MS, container: { kind: "process-group" }, ...(options.priority === undefined ? {} : { priority: options.priority }) })
       : command
     if (platform.kind === "posix") {
       const launched = await platform.launch({ command: launchedCommand, cwd: options.cwd, env, stdin: "ignore", stdoutFd: spool.stdoutFd, stderrFd: spool.stderrFd, detached: true })
@@ -260,7 +278,7 @@ export async function launchPersistentSubprocess(command: readonly string[], opt
       const breakaway = platform.launchBreakaway(request)
       child = breakaway.kind === "started" ? breakaway.child : await platform.launchOutsideJobs(request)
     } else {
-      child = await platform.launch({ command: launchedCommand, cwd: options.cwd, env, stdin: "ignore", stdoutFd: spool.stdoutFd, stderrFd: spool.stderrFd, detached: true })
+      child = await platform.launch({ command: launchedCommand, cwd: options.cwd, env, stdin: "ignore", stdoutFd: spool.stdoutFd, stderrFd: spool.stderrFd, detached: true }, options.priority)
     }
   } catch (error) {
     try { await platform.closeSpool(spool) } catch { /* preserve the launch error */ }

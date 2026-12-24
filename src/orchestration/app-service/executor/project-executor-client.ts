@@ -262,7 +262,7 @@ export function createProjectExecutorClient(input: {
     workerUrl: input.workerUrl, allowPersistentProcesses: input.allowPersistentProcesses, heartbeatIntervalMs,
     accountPid: process.pid,
   })
-  const scope = input.launcher.scope.open({ priority: "background" })
+  const scope = input.launcher.scope.open()
   const servers: InternalProcessChannelServer[] = []
   const connections = new Set<InternalProcessEndpoint<unknown, unknown>>()
   const admitted = {
@@ -397,8 +397,7 @@ export function createProjectExecutorClient(input: {
         for (const endpoint of connections) endpoint.close()
         // An executor that never reported ready has served nothing, so its
         // container ends at once, without a grace and without its command
-        // supervisor: that supervisor runs at background priority, and under
-        // load the scheduler can hold it for a minute, startup and all.
+        // supervisor, whose own startup a loaded host can hold for long.
         const early = Promise.allSettled([scope.close(reportedReady ? undefined : { reason: cause }), ...servers.map((server) => server.dispose())])
         // An in-flight spawn or guardian acquisition must transfer its result
         // before closure can account for every resource it owns.

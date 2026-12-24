@@ -17,6 +17,7 @@ import { processHolders } from "../../infra/process/process-holder.js"
 import type { LauncherContext, LauncherScope } from "../../infra/process-supervisor.js"
 import type { PersistentProcessManager } from "../../infra/supervision/persistent/persistent-process-manager.js"
 import { createProcessWatchdog, type ProcessWatchdog } from "../../infra/supervision/process-watchdog.js"
+import { prioritizeEventLoop } from "../../infra/process/container/event-loop-priority.js"
 import { shutdownSignals } from "../../infra/process/shutdown-signals.js"
 import { RUNTIME_PROTOCOL_VERSION } from "../../protocol/runtime-liveness.js"
 import { encodeServeStartFailure, encodeServeStatusRecord, ServeStartupFailure, startHeldByHost, type ServeStartRefusal } from "../../protocol/runtime/serve-handshake.js"
@@ -330,6 +331,7 @@ export async function runServe(
     if (verdict.kind === "refuse") return refuseStart(verdict.reason, verdict)
     if (verdict.previous !== undefined) recordUncleanEnd(verdict.previous, directories.accountHome, identityPath)
     if (process.platform !== "win32") fs.rmSync(socketPath, { force: true })
+    prioritizeEventLoop()
     timeline = createStartupTimeline({
       owner: "account-service",
       context: { accountHome: directories.accountHome, pid: String(process.pid), lane },

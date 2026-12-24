@@ -184,7 +184,7 @@ type PromptAnswer = { readonly kind: "stopped"; readonly stopReason: string } | 
 export async function executeHeadlessBenchmark(input: HeadlessBenchmarkInput): Promise<HeadlessBenchmarkExecution> {
   const started = performance.now();
   await mkdir(input.artifactDir, { recursive: true, mode: 0o700 });
-  const scope = input.launcher.open();
+  const scope = input.launcher.open({ priority: "background" });
   const artifacts: CapturedArtifacts = {};
   const { env } = input;
   const launch = { cwd: input.projectRoot, env };

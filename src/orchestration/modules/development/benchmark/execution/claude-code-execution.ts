@@ -59,7 +59,7 @@ function accounting(usage: typeof ModelUsage.Type | undefined): BenchmarkAccount
 export async function executeClaudeCodeBenchmark(input: ClaudeCodeBenchmarkInput): Promise<HeadlessBenchmarkExecution> {
   const started = performance.now();
   await mkdir(input.artifactDir, { recursive: true, mode: 0o700 });
-  const scope = input.launcher.open();
+  const scope = input.launcher.open({ priority: "background" });
   const artifacts: { [name: string]: HeadlessBenchmarkExecution["artifacts"][string] } = {};
   let owned: OwnedProcess | undefined;
   let failure: string | undefined;

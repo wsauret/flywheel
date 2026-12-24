@@ -5,7 +5,7 @@ import { handoverChannelAddress, writeOutcomeRecord, type CommandHandover } from
 import type { ControlledContainer, OwnedExitStatus } from "../../../src/infra/supervision/launch/owned-command-control.js"
 import type { OwnedProcessBackend } from "../../../src/infra/supervision/launch/owned-subprocess-backend.js"
 import type { OwnedProcess, OwnedProcessExit } from "../../../src/infra/supervision/launch/owned-subprocess.js"
-import { createLauncherScope, createProcessSupervisor, type GuardianLease, type ProcessSupervisor } from "../../../src/infra/process-supervisor.js"
+import { backgroundLauncher, createLauncherScope, createProcessSupervisor, type GuardianLease, type ProcessSupervisor } from "../../../src/infra/process-supervisor.js"
 import { proveProcessEnded } from "../../../src/infra/process/container/prove-process-ended.js"
 import { temporaryDirectories } from "../../helpers/directories.js"
 
@@ -80,8 +80,9 @@ test("launcher priority is inherited and cannot be widened by a nested scope", a
   await background.spawnOwned(["first"])
   await background.open().spawnOwned(["second"])
   await scope.spawnOwned(["control"])
+  await backgroundLauncher(scope).spawnOwned(["tool command"], { cwd: "/work" })
 
-  expect(priorities).toEqual(["background", "background", undefined])
+  expect(priorities).toEqual(["background", "background", undefined, "background"])
 })
 
 describe("launcher scope closure", () => {
