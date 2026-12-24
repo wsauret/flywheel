@@ -1,0 +1,76 @@
+docs/architecture-intent/workflows.md
+  h_4b47e9e4a8b456 95,97
+docs/architecture.md
+  h_4b47e9e4a8b456 472
+src/orchestration/modules/workflows/protocol/detail.ts
+  h_4b47e9e4a8b456 13-14,36,77,79-80
+src/orchestration/session/control/live-session-control.ts
+  h_4b47e9e4a8b456 66-69
+src/orchestration/workflow-host/execution/agent-callback.ts
+  h_4b47e9e4a8b456 579,609,617-622,715,737-740,743
+src/orchestration/workflow-host/execution/agent-inputs.ts
+  h_4b47e9e4a8b456 9,14,24-25,39,41-48,71-72,97-102,104-110,175-178,193-194,204,216,229-230,255-256,262-284,305-306,390-399,403-411,417,443-447,481,485-489,510-522,527-530
+src/orchestration/workflow-host/execution/run-cut.ts
+  h_4b47e9e4a8b456 7-8,25-26,46-52,75-80,118,122-124
+src/orchestration/workflow-host/execution/runner.ts
+  h_4b47e9e4a8b456 33,36,63-66,70,107-128,146-157,159-161,186,194,298,302,390-391,393,406-409,414-418,420-421,436-437,448,493,524,526-533,596,677-681,699,710-711
+src/orchestration/workflow-host/execution/state-waits.ts
+  h_4b47e9e4a8b456 1-27
+src/orchestration/workflow-host/execution/turn-interruptions.ts
+  h_4b47e9e4a8b456 18-20,31,35,44,46
+src/orchestration/workflow-host/runner-types.ts
+  h_4b47e9e4a8b456 72-74
+src/workflows/vm/control/machine.ts
+  h_4b47e9e4a8b456 77-79,84
+src/workflows/vm/control/transition.ts
+  h_4b47e9e4a8b456 190-193
+src/workflows/vm/host/host.ts
+  h_4b47e9e4a8b456 367,498-500
+tests/unit/orchestration/app-service/projections/catalog/status-projection-interrupt.test.ts
+  h_4b47e9e4a8b456 4-7,49-82
+tests/unit/orchestration/app-service/runtime-supervisor-immediacy.test.ts
+  h_4b47e9e4a8b456 111,159
+tests/unit/orchestration/app-service/session-detail-workflow-controls.test.ts
+  h_4b47e9e4a8b456 138,156-165
+tests/unit/orchestration/modules/workflows/protocol/live-protocol.test.ts
+  h_4b47e9e4a8b456 487
+tests/unit/orchestration/session/_session-manager-fixtures.ts
+  h_4b47e9e4a8b456 29-30,35,129,144-145,149,156,162
+tests/unit/orchestration/session/child-reconciliation-work-count.test.ts
+  h_4b47e9e4a8b456 61
+tests/unit/orchestration/session/reply-wait-parks.test.ts
+  h_4b47e9e4a8b456 20
+tests/unit/orchestration/session/subagent-completion-single-delivery.test.ts
+  h_4b47e9e4a8b456 198
+tests/unit/orchestration/workflow-host/_worker-step-fixtures.ts
+  h_4b47e9e4a8b456 43,81,90,95-99
+tests/unit/orchestration/workflow-host/_workflow-hold-fixture.ts
+  h_4b47e9e4a8b456 1,11,44-52,67,76,82-83,87-90,143,145-146,171-209,220
+tests/unit/orchestration/workflow-host/step-input-interruptions.test.ts
+  h_4b47e9e4a8b456 168-204
+tests/unit/orchestration/workflow-host/worker-callback.test.ts
+  h_4b47e9e4a8b456 9,200,282-314,611,613
+tests/unit/orchestration/workflow-host/worker-recovery.test.ts
+  h_4b47e9e4a8b456 48,50
+tests/unit/orchestration/workflow-host/workflow-agent-exit.test.ts
+  h_4b47e9e4a8b456 20,26,72,74,76,87-113,150,154,179,182
+tests/unit/orchestration/workflow-host/workflow-agent-interruption.test.ts
+  h_4b47e9e4a8b456 168,171-172,176
+tests/unit/orchestration/workflow-host/workflow-interruption.test.ts
+  h_4b47e9e4a8b456 26-27,171,173-174,179-180,196,200,209,212-222,226
+tests/unit/orchestration/workflow-host/workflow-run-hold.test.ts
+  h_4b47e9e4a8b456 6-7,173-237,276-300,336,346,362-427
+tests/unit/workflows/vm/host/admission-hold.test.ts
+  h_4b47e9e4a8b456 117-143
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "bd98e007f15d9851e468fe925e8e9cf89d5958b7",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
