@@ -1,0 +1,30 @@
+tests/unit/orchestration/agent-runtime/llm/routing/failover-client-retry.test.ts
+  h_4b47e9e4a8b456 6,8,144-178
+  h_4b47e9e4a8b456 179
+src/orchestration/agent-runtime/llm/stream/provider-failure.ts
+  h_4b47e9e4a8b456 20-23,274-278,286-287,292,294-295,297-301,321,394,397,414-415
+tests/unit/orchestration/modules/provider-claude-agent-sdk/agent-host/host.test.ts
+  h_4b47e9e4a8b456 189
+src/orchestration/agent-runtime/llm/adapters/openai/openai-helpers.ts
+  h_4b47e9e4a8b456 20,79-80,82,112,422
+tests/unit/orchestration/agent-runtime/llm/stream/provider-failure.test.ts
+  h_4b47e9e4a8b456 1-7,18,122-176
+  h_4b47e9e4a8b456 177
+src/orchestration/agent-runtime/llm/adapters/anthropic/anthropic-adapter-helpers.ts
+  h_4b47e9e4a8b456 235
+src/orchestration/agent-runtime/llm/adapters/google/google-errors.ts
+  h_4b47e9e4a8b456 28-29
+tests/unit/orchestration/agent-runtime/llm/adapters/openai/openai-error-classification.test.ts
+  h_4b47e9e4a8b456 8,249,310
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "a95163fa9e10bf22239e5746d3bdc841fffce5fb",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
