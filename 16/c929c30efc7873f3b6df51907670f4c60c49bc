@@ -1,0 +1,48 @@
+src/infra/substrate/store/event-store-types.ts
+  h_4b47e9e4a8b456 49-52,616-622,676-679,698
+src/infra/substrate/store/event-store-writer-lane-types.ts
+  h_4b47e9e4a8b456 101-102
+src/infra/substrate/store/event-store-writer-lane.ts
+  h_4b47e9e4a8b456 76-88,108,256-262,271-293,299,308,638,651-652,657-660
+src/infra/substrate/store/sqlite-event-store.ts
+  h_4b47e9e4a8b456 75
+src/orchestration/app-service/project-state/project-execution-state.ts
+  h_4b47e9e4a8b456 105
+src/orchestration/app-service/project-state/project-state-client.ts
+  h_4b47e9e4a8b456 236-237
+src/orchestration/chat/lifecycle/runner-lifecycle.ts
+  h_4b47e9e4a8b456 670-671
+src/orchestration/modules/subagents/execution/child-execution.ts
+  h_4b47e9e4a8b456 154-155,698
+src/orchestration/modules/subagents/execution/result/run-end.ts
+  h_4b47e9e4a8b456 5,50-52,57,96
+src/orchestration/session/persistence/session-fact-writer.ts
+  h_4b47e9e4a8b456 36-37,52-54,175,276,278,368
+tests/helpers/event-writer-doubles.ts
+  h_4b47e9e4a8b456 22,42
+tests/unit/infra/substrate/store/event-store-writer-lane-order.test.ts
+  h_4b47e9e4a8b456 1-123
+tests/unit/infra/substrate/store/event-store-writer-lane.test.ts
+  h_4b47e9e4a8b456 6
+tests/unit/orchestration/agent-runtime/subagent/pause.test.ts
+  h_4b47e9e4a8b456 44-47,54-61,103-104,189-190,226-239,280
+tests/unit/orchestration/app-service/project-state/project-execution-state.test.ts
+  h_4b47e9e4a8b456 162-192
+tests/unit/orchestration/app-service/session-recovery-interrupt.test.ts
+  h_4b47e9e4a8b456 1,79,83
+tests/unit/orchestration/chat/chat-session-exit-interrupt.test.ts
+  h_4b47e9e4a8b456 38-39,56,61-65,128,226-236,249
+tests/unit/protocol/module-protocol-registry.test.ts
+  h_4b47e9e4a8b456 227
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "16c929c30efc7873f3b6df51907670f4c60c49bc",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
