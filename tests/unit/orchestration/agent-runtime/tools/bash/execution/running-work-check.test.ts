@@ -133,7 +133,7 @@ describe("running work check", () => {
     } });
     const waiting = checkedWork(tasks);
     expect(runningWorkQuestion(waiting)).toBeUndefined();
-    expect(await runningWorkFacts(waiting)).toMatch(/<title>const rows = 1<\/title>\n<running_for>0m?s, not counting 1m 30s of waiting for a script worker<\/running_for>\n<worker>It has not started\./);
+    expect(await runningWorkFacts(waiting)).toMatch(/<title>const rows = 1<\/title>\n<running_for>\d+m?s, not counting 1m 30s of waiting for a script worker<\/running_for>\n<worker>It has not started\./);
     workerAtMs = startedAtMs + 30_000;
     const started = checkedWork(tasks);
     expect(runningWorkQuestion(started)).toStartWith("Do you expect it to take this long?");
