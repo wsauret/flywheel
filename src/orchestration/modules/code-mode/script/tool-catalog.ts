@@ -14,7 +14,8 @@ export const SearchInput = Schema.Struct({
   namespace: Schema.optionalKey(Schema.String),
   limit: Schema.optionalKey(PositiveInt),
   offset: Schema.optionalKey(NonNegativeInt),
-  includeNative: Schema.optionalKey(Schema.Boolean.annotate({ description: "Also search the tools outside namespaces" })),
+  /** Also search the tools outside namespaces. */
+  includeNative: Schema.optionalKey(Schema.Boolean),
 })
 type SearchRequest = typeof SearchInput.Type
 
@@ -23,12 +24,13 @@ const SearchResultSchema = Schema.Struct({
   items: Schema.Array(SearchItem),
   remaining: NonNegativeInt,
   next: Schema.NullOr(Schema.Struct({ offset: NonNegativeInt })),
-  instructions: Schema.optionalKey(Schema.String.annotate({ description: "How the server says to use its tools, on the first page of its namespace" })),
+  /** How the server says to use its tools, on the first page of its namespace. */
+  instructions: Schema.optionalKey(Schema.String),
 })
 type SearchResult = typeof SearchResultSchema.Type
 
 /** The signature of `searchCatalog` for the tool description. A string is a `query` over every tool the script can call. */
-export const searchSignature = `searchCatalog(input: string | ${inputTypeScript({ input: SearchInput }, true)}): ${outputTypeScript({ input: SearchInput, output: SearchResultSchema }, true)}`
+export const searchSignature = `searchCatalog(input: string | ${inputTypeScript({ input: SearchInput })}): ${outputTypeScript({ input: SearchInput, output: SearchResultSchema })}`
 
 const DEFAULT_SEARCH_LIMIT = 10
 

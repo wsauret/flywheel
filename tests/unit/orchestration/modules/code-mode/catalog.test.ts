@@ -21,8 +21,6 @@ describe("the Code Mode namespace catalog", () => {
     const none = codeTool([]);
     expect(none.promptCatalog).toBeUndefined();
     expect(definition(codeTool([{ name: "github", description: "Issues" }]))).toEqual(definition(none));
-    expect(none.description).toContain("- searchCatalog(input: string | {\n  query?: string,\n  namespace?: string,");
-    expect(none.description).toContain("  /** Also search the tools outside namespaces */\n  includeNative?: boolean,");
-    expect(none.description).toContain("  /** How the server says to use its tools, on the first page of its namespace */\n  instructions?: string,");
+    expect(none.description).toEndWith("\nsearchCatalog(input: string | { query?: string; namespace?: string; limit?: number; offset?: number; includeNative?: boolean }): { items: Array<{ path: string; description: string; signature: string }>; remaining: number; next: { offset: number } | null; instructions?: string }");
   });
 });

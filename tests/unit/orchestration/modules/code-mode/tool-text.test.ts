@@ -5,6 +5,7 @@ import { FUNCTION_TOOL_PRESENTATION } from "../../../../../src/orchestration/age
 import { applyPatchDefinition } from "../../../../../src/orchestration/agent-runtime/tools/edit/apply-patch.js"
 import { editDefinition } from "../../../../../src/orchestration/agent-runtime/tools/edit/edit.js"
 import type { RuntimeTool } from "../../../../../src/orchestration/agent-runtime/tools/types.js"
+import { CODE_MODE_LIMITS } from "../../../../../src/orchestration/modules/code-mode/limits.js"
 import { TEXT_LEDGER, UPSTREAM, type DescriptionVariant } from "../../../../../src/orchestration/modules/code-mode/tool-text.js"
 import { codeToolOver } from "../../../../helpers/code-mode-worker.js"
 
@@ -19,7 +20,7 @@ function expectedText(text: "description" | "guideline" | "editGuidelines", vari
 }
 
 /** The search rules, which follow the description after a blank line. */
-const SEARCH_RULES = "\n\nSearch with specific keywords."
+const SEARCH_RULES = "\n\nTo find the tools of a namespace, "
 
 /** The upstream part of a description: the text before the search rules, which has no blank line. */
 const upstreamPart = (description: string | undefined) => description?.split("\n\n")[0]
@@ -52,17 +53,18 @@ describe("code tool text drift", () => {
     const functionDescription = tool.wire?.kind === "custom" ? tool.wire.functionDescription : undefined
     expect(upstreamPart(tool.description)).toBe(expectedText("description", { form: "custom" }))
     expect(upstreamPart(functionDescription)).toBe(expectedText("description", { form: "function" }))
+    expect(functionDescription).toContain(`"max_output_tokens": 20000}\` (default ${CODE_MODE_LIMITS.defaultOutputTokens}, at most ${CODE_MODE_LIMITS.maxOutputTokens};`)
     expect(tool.wire).toMatchObject({ kind: "custom", grammar: { syntax: "lark", definition: fixture.texts.sourceGrammar } })
     expect(tool.promptGuidelines).toEqual([expectedText("guideline", { form: "custom" })])
     expect(tool.inputSchema).toEqual({ type: "object", properties: { input: { type: "string", description: fixture.texts.inputDescription } }, required: ["input"], additionalProperties: false })
   })
 
-  test("the description sends no tool that the model already has to a lookup, and says that searchCatalog finds the tools of a namespace", () => {
+  test("the description sends no tool that the model already has to a lookup, and says what each script option does", () => {
     const tool = codeTool()
     expect(upstreamPart(tool.description)).toBe([
-      "Run JavaScript in a confined interpreter: the input is the raw body of an async function (not JSON, no code fence). Tools are `await tools.<name>(args)`: your permitted tools, except a few that refuse and say to call them directly, and the tools of any Code Mode namespaces that your system prompt lists. Calls resolve to JSON values, or text for tools without an output type, and reject on failure, unless a tool with an output type resolves with a value reporting it (check its fields). A promise in an argument is awaited. Only what you `return` or `text()` comes back, so filter, join and count inside the script. Top-level variables, functions and classes persist across calls and can be declared again. Keep intermediate results in variables, reuse them instead of repeating work, and return only what the next decision needs.",
-      'File and shell tools take the same input as a direct call, so call them without a lookup. To find the tools of a namespace, `return searchCatalog({ namespace: "name", query: "keywords" })` shows their exact paths, descriptions and signatures.',
-      'Also: `console.log()`, `store(key, value)`/`load(key)` for small JSON that also survives a Flywheel update, an optional first line `// @options: {"max_output_tokens": 10000, "timeout_ms": 60000}`. The most that `max_output_tokens` can ask for is 25000. A long script continues in the background, and `"background": true` in that line starts it there. Its result arrives when it ends. It saves no variables or `store()` values. Do not poll for it.',
+      "Run JavaScript in a confined interpreter: the input is the raw body of an async function (not JSON, no code fence). Tools are `await tools.<name>(args)`: your permitted tools, except a few that refuse and say to call them directly, and the tools of any Code Mode namespaces that your system prompt lists. Calls resolve to JSON values, or text for tools without an output type, and reject on failure, unless a tool with an output type resolves with a value reporting it (check its fields). Only what you `return` or `text()` comes back, so filter, join and count inside the script. Top-level variables, functions and classes persist across calls and can be declared again. Keep intermediate results in variables, reuse them instead of repeating work, and return only what the next decision needs.",
+      "File and shell tools take the same input as a direct call, so call them without a lookup.",
+      'Also: `console.log()`, `store(key, value)`/`load(key)` for small JSON that also survives a Flywheel update, an optional first line `// @options: {"max_output_tokens": 20000}` (default 10000, at most 25000; `"timeout_ms"` sets a hard deadline, none by default). A long script continues in the background, and `"background": true` in that line starts it there. Its result arrives by itself, so do not poll for it. It saves no variables or `store()` values, so return what you need.',
     ].join("\n"))
     expect(tool.promptGuidelines).toEqual(["Use code to batch independent tool calls (Promise.allSettled), chain them, or filter large output, instead of many separate calls."])
   })

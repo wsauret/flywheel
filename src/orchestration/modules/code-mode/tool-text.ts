@@ -66,12 +66,6 @@ export const TEXT_LEDGER: readonly TextReplacement[] = [
   },
   {
     text: "description",
-    find: "Only what you `return`",
-    replace: "A promise in an argument is awaited. Only what you `return`",
-    reason: "the interpreter awaits a promise inside an argument, so a script can pass one call's result to the next",
-  },
-  {
-    text: "description",
     find: "so filter, join and count inside the script.",
     replace: "so filter, join and count inside the script. Top-level variables, functions and classes persist across calls and can be declared again. Keep intermediate results in variables, reuse them instead of repeating work, and return only what the next decision needs.",
     reason: "the variables of a script stay available to later scripts of the branch (PI-CAP-028); adapted from the description of opencode `packages/core/src/codemode/tool.ts`",
@@ -85,8 +79,8 @@ export const TEXT_LEDGER: readonly TextReplacement[] = [
   {
     text: "description",
     find: DISCOVERY_LINE,
-    replace: 'File and shell tools take the same input as a direct call, so call them without a lookup. To find the tools of a namespace, `return searchCatalog({ namespace: "name", query: "keywords" })` shows their exact paths, descriptions and signatures.\n',
-    reason: "the synchronous searchCatalog global finds the tools of a namespace; a lookup before first use asked almost always for a tool that the model already had",
+    replace: "File and shell tools take the same input as a direct call, so call them without a lookup.\n",
+    reason: "a lookup before first use asked almost always for a tool that the model already had; the search paragraph after this text states all of searchCatalog",
   },
   {
     text: "description",
@@ -96,9 +90,9 @@ export const TEXT_LEDGER: readonly TextReplacement[] = [
   },
   {
     text: "description",
-    find: '"timeout_ms": 60000}`.',
-    replace: `"timeout_ms": 60000}\`. The most that \`max_output_tokens\` can ask for is ${CODE_MODE_LIMITS.maxOutputTokens}. A long script continues in the background, and \`"background": true\` in that line starts it there. Its result arrives when it ends. It saves no variables or \`store()\` values. Do not poll for it.`,
-    reason: "the host caps the first option, so a script that asks for more gets a cut result; and a script can outlive its call (PI-CAP-034), which upstream states in the description of opencode `packages/core/src/codemode/tool.ts`",
+    find: '{"max_output_tokens": 10000, "timeout_ms": 60000}`.',
+    replace: `{"max_output_tokens": 20000}\` (default ${CODE_MODE_LIMITS.defaultOutputTokens}, at most ${CODE_MODE_LIMITS.maxOutputTokens}; \`"timeout_ms"\` sets a hard deadline, none by default). A long script continues in the background, and \`"background": true\` in that line starts it there. Its result arrives by itself, so do not poll for it. It saves no variables or \`store()\` values, so return what you need.`,
+    reason: "the upstream example shows the default budget and a deadline without saying what either is, and recorded scripts copied the pair; a deadline ends a script that would otherwise continue in the background (PI-CAP-034); a background script saves nothing (PI-CAP-032), so it must return what later scripts need",
   },
   {
     text: "editGuidelines",
