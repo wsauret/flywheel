@@ -1,0 +1,24 @@
+docs/architecture-intent/runtime.md
+  h_4b47e9e4a8b456 146
+docs/architecture.md
+  h_4b47e9e4a8b456 351
+src/infra/process/container/event-loop-priority.ts
+  h_4b47e9e4a8b456 2,15-29,40-53
+tests/unit/infra/process/container/event-loop-priority.test.ts
+  h_4b47e9e4a8b456 2,6,37-65
+tests/unit/infra/supervision/launch/owned-subprocess-platform.test.ts
+  h_4b47e9e4a8b456 615-616
+tests/unit/orchestration/app-service/executor/project-executor-client.test.ts
+  h_4b47e9e4a8b456 35
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "86bb57358b8afcc0b3cc5af932c4ea212e06120c",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
