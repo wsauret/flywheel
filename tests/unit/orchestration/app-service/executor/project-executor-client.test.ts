@@ -32,7 +32,7 @@ test("owned admission precedes readiness and exposes the runtime proxy without o
   expect(host.starts).toEqual([{ kind: "start", chatDefault: retained }])
   // Every command the executor launches is held by its own container alone,
   // so the executor's end never ends a command it handed over. The executor
-  // itself keeps the normal priority, because it carries interrupts.
+  // itself is not lowered, because it carries interrupts.
   expect(host.launch()).toEqual({ cwd: "/project/sub", priority: undefined, childrenBreakAway: true })
   expect(typeof runtime.query).toBe("function")
   expect(typeof runtime.dispatch).toBe("function")

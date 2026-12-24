@@ -612,8 +612,8 @@ describe("windows job object container", () => {
     // Both jobs keep their children at creation. A job that already lets
     // them leave would not take the supervisor's payload either, so only the
     // supervisor lets them leave, once its payload runs inside the job.
-    // Only the command's job lowers its members, so the executor stays at the
-    // normal class and each command is lowered by its own job.
+    // Only the command's job lowers its members, so the executor is not
+    // lowered and each command is lowered by its own job.
     expect(recorded.jobs.created.get(windowsContainerName("owned:executor"))?.limits).toEqual({})
     expect(recorded.jobs.created.get(windowsContainerName("owned:command"))?.limits).toEqual({ priority: "background" })
     expect(recorded.spawns[0]?.argv).toContain("--children-break-away")
