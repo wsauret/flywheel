@@ -1,0 +1,68 @@
+src/infra/platform/files/watched-directory-values.ts
+  h_4b47e9e4a8b456 26-36,38-39,52-54,70-72,110-111,113,115,121-143,145,147,153-173,177,182,184,192-197,201,224,235-236
+tests/unit/infra/providers/auth/store/auth-profile-store.test.ts
+  h_4b47e9e4a8b456 10-11,249-256,446-500
+src/orchestration/modules/provider-google-antigravity/login/login.ts
+  h_4b47e9e4a8b456 3,7-8,71-84,122-123,128-130,147-155,166-178,403-406,424,427-430,449
+tests/unit/orchestration/agent-runtime/request/prompt/instructions/project-instructions.test.ts
+  h_4b47e9e4a8b456 81-92
+src/orchestration/agent-runtime/tools/bash/bash-file-reads.ts
+  h_4b47e9e4a8b456 24,64,66,120,122-123,129,139,149-152
+src/orchestration/agent-runtime/request/prompt/instructions/project-instructions.ts
+  h_4b47e9e4a8b456 90-111,115
+tests/unit/orchestration/app-service/held-profile-revisions.test.ts
+  h_4b47e9e4a8b456 108,197-219,257,269,280,284-285
+tests/unit/orchestration/modules/provider-google-antigravity/login/login.test.ts
+  h_4b47e9e4a8b456 2,9,17,19,313-375,377
+tests/unit/infra/platform/files/watched-directory-values.test.ts
+  h_4b47e9e4a8b456 1-174
+src/orchestration/agent-runtime/tools/search/search.ts
+  h_4b47e9e4a8b456 13,171-176,395-396,406-411,413-415,453,456-458,460-461,464,466-476,479-483
+src/orchestration/modules/provider-claude-agent-sdk/login/cli-login.ts
+  h_4b47e9e4a8b456 2,6-8,25-44,142,146-153,156,166-169,171,173,175-252,267,270,299,315,323,498,527-530,536-539,574,577-587,613,626
+tests/unit/orchestration/agent-runtime/tools/bash/tools-bash.test.ts
+  h_4b47e9e4a8b456 109-123
+tests/unit/orchestration/config/config-ownership.test.ts
+  h_4b47e9e4a8b456 3-4,7,10,172-217
+tests/helpers/held-directory-values.ts
+  h_4b47e9e4a8b456 2,22-23,27-38
+tests/unit/infra/process/locks/file-mutation-queue.test.ts
+  h_4b47e9e4a8b456 1-2,5,51-73
+src/orchestration/config/config-file.ts
+  h_4b47e9e4a8b456 21-23,44-46,280,282-292,295,298,320-323,328,350,357-362,369-378,380
+src/orchestration/app-service/definitions/definition-root-watcher.ts
+  h_4b47e9e4a8b456 6,58-60,72,93-98
+src/infra/platform/files/canonical-path.ts
+  h_4b47e9e4a8b456 2,32-50
+tests/unit/orchestration/agent-runtime/tools/search/tools-search-ranking.test.ts
+  h_4b47e9e4a8b456 6-7,36-47
+tests/unit/infra/async/coalesced-runs.test.ts
+  h_4b47e9e4a8b456 1-64
+tests/unit/orchestration/app-service/definitions/definition-root-watcher.test.ts
+  h_4b47e9e4a8b456 15,17,21-22,110-128
+tests/unit/orchestration/modules/provider-claude-agent-sdk/login/cli-login.test.ts
+  h_4b47e9e4a8b456 3-4,12,14,16,225-314
+src/infra/providers/auth/store/auth-profile-store.ts
+  h_4b47e9e4a8b456 3-4,6,30-33,206,216-218,224-226,229,233,235,240-244,506-515,519-522,527-528,530-534,553-556,580-594,596
+src/infra/process/locks/package-directory-lock.ts
+  h_4b47e9e4a8b456 26-28,113
+tests/unit/orchestration/agent-runtime/tools/search/tools-search.test.ts
+  h_4b47e9e4a8b456 72-82
+src/infra/async/coalesced-runs.ts
+  h_4b47e9e4a8b456 1-38
+src/infra/process/locks/file-mutation-queue.ts
+  h_4b47e9e4a8b456 2,15-23
+tests/unit/orchestration/app-service/auth/auth-status-projection.test.ts
+  h_4b47e9e4a8b456 586
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "6796417f66cdbe96173ee0bbc1a27b1d79bd8174",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
