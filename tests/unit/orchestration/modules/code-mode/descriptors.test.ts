@@ -27,7 +27,7 @@ const describeTools = (...tools: RuntimeTool[]) => describeCodeModeTools(new Map
 
 describe("describeCodeModeTools", () => {
   it("keeps a direct tool and an external server's tools under the same name callable, each to its own tool, in any order", async () => {
-    const read = { ...tool("read"), codeMode: "shared" } satisfies RuntimeTool;
+    const read = { ...tool("read"), codeMode: undefined } satisfies RuntimeTool;
     const lookup = tool("read.lookup");
     for (const order of [[read, lookup], [lookup, read]]) {
       const described = describeTools(...order);
@@ -66,8 +66,6 @@ describe("describeCodeModeTools", () => {
     expect(shell?.description).toContain("nonzero");
     expect(edit?.signature).toMatch(/edits: Array<\{[\s\S]*old_string: string[\s\S]*new_string: string/);
     expect(read?.signature).toEndWith("Promise<string>");
-    expect(read?.description).toContain("Rejects on failure");
-    expect(read?.description).not.toContain("returned as images");
     expect(external?.signature).toStartWith('tools.read["look-up"](input: ');
     expect(external?.signature).toContain('outcome: "ok" | "error" | "interrupted"');
     expect(search?.signature).toStartWith("tools.search(input: { pattern: string; path?: string;");
@@ -103,7 +101,7 @@ describe("describeCodeModeTools", () => {
   });
 
   it("marks a tool the model is also offered directly, and names its descriptor in the revision", () => {
-    const read: RuntimeTool = { ...tool("read"), codeMode: "shared" };
+    const read: RuntimeTool = { ...tool("read"), codeMode: undefined };
     const described = describeCodeModeTools(new Map([["read", read], ["github.issue_get", tool("github.issue_get")]]), "mcp:1");
     expect(described.descriptors.map(({ name, direct }) => ({ name, direct }))).toEqual([{ name: "read", direct: true }, { name: "github.issue_get", direct: undefined }]);
     expect(described.revision).toStartWith("mcp:1 direct:");
@@ -113,13 +111,17 @@ describe("describeCodeModeTools", () => {
     expect(describeCodeModeTools(new Map([["github.issue_get", tool("github.issue_get")]]), "mcp:1").revision).toBe("mcp:1");
   });
 
-  it("omits unsupported paths, schemas, and transports with stable reasons", () => {
-    const { codeModeOutput: _, ...withoutTransport } = tool("bare");
-    const described = describeTools(tool("bad.__proto__"), tool("unsupported", { type: 7 }), withoutTransport, { ...tool("provider"), codeMode: undefined });
+  it("keeps a tool that no script can call out of discovery but callable for its refusal, and lists a tool with one direct-only action", () => {
+    const described = describeTools({ ...readDefinition, directOnly: "It ends the turn." }, { ...searchDefinition, directOnly: () => undefined });
+    expect(prepareToolCatalog(described.descriptors).search({ includeNative: true }).items.map(({ path }) => path)).toEqual(["tools.search"]);
+    expect([...described.callable.keys()]).toEqual(["read", "search"]);
+  });
+
+  it("omits unsupported paths and schemas with stable reasons", () => {
+    const described = describeTools(tool("bad.__proto__"), tool("unsupported", { type: 7 }));
     expect(described.omissions).toEqual([
       { path: "tools.bad.__proto__", reason: "unsupported executable path" },
       { path: "tools.unsupported", reason: "unsupported input schema" },
-      { path: "tools.bare", reason: "incomplete code-mode transport contract" },
     ]);
     expect(described.callable.size).toBe(0);
   });

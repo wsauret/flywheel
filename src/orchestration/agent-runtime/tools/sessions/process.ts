@@ -257,6 +257,9 @@ export function processToolDefinition(unattendedChat: boolean, workflowTargets: 
     // A crash never leaves an interrupt, a resume, or a stop of a child
     // without its call in the parent's history.
     deferUntilAssistantCommitted: true,
+    directOnly: ({ action }) => action === "wait" ? "A wait parks the turn."
+      : action === "resume" ? "A resume starts a child, which reports to a call of your message."
+      : undefined,
   };
 }
 

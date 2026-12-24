@@ -83,6 +83,7 @@ const context: DispatchedToolContext = {
   capabilityAccess,
   availableTools: new Set(tools.keys()),
   toolUseId: "linux-runtime-verification",
+  assistantCommitted: () => Promise.resolve(),
   createNestedToolDispatchBatch: () => { throw new Error("the smoke checks run no nested tool calls") },
 }
 

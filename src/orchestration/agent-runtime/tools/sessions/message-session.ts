@@ -211,6 +211,7 @@ export function messageSessionToolDefinition(unattendedChat: boolean, workflowTa
     // A crash never leaves a delivered message without its call in the
     // sender's history.
     deferUntilAssistantCommitted: true,
+    directOnly: ({ wait }) => wait === true ? "A wait for a reply parks the turn." : undefined,
   };
 }
 

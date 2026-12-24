@@ -76,6 +76,7 @@ export function subagentToolDefinition(has: CapabilityCheck, unattendedChat: boo
     // execute() itself only launches and returns a deferCompletion ack; the
     // actual subagent work runs independently with its own stall watchdog.
     isConcurrencySafe: true,
+    directOnly: "It starts a child, which reports to a call of your message.",
   }
 }
 

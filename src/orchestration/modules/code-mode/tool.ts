@@ -22,7 +22,7 @@ export interface CodeToolOptions {
 export function createCodeTool(options: CodeToolOptions): RuntimeTool {
   const extras = [codeEditGuidance(options.tools.callable), options.catalog].filter(text => text !== undefined)
   const described = (form: DescriptionVariant["form"]) => [codeToolDescription({ form, catalog: options.catalog !== undefined }), ...extras].join("\n\n")
-  return {
+  const tool: RuntimeTool = {
     name: "code",
     action: "shell_exec",
     description: described("custom"),
@@ -39,6 +39,7 @@ export function createCodeTool(options: CodeToolOptions): RuntimeTool {
       properties: { input: { type: "string" }, source: { type: "string" } },
       additionalProperties: false,
     },
+    directOnly: "A script cannot start another script.",
     gateAdmission: "none",
     isConcurrencySafe: true,
     // The script's output budget (10,000 estimated tokens, or its `max_output_tokens` within the host ceiling) bounds
@@ -52,7 +53,10 @@ export function createCodeTool(options: CodeToolOptions): RuntimeTool {
       const decoded = Schema.decodeUnknownSync(CodeInput)(input)
       const source = decoded.input ?? decoded.source
       if (source === undefined) throw new Error("The code tool needs the script in `input`.")
-      return await options.service.run({ source, tools: options.tools, parentToolUseId: context.toolUseId, createBatch: context.createNestedToolDispatchBatch }, context)
+      return await options.service.run({ source, tools, parentToolUseId: context.toolUseId, createBatch: context.createNestedToolDispatchBatch }, context)
     },
   }
+  // The tool joins the map that its scripts dispatch against, so a script that calls it reads why it cannot.
+  const tools: CodeModeToolSet = { ...options.tools, callable: new Map([...options.tools.callable, [tool.name, tool]]) }
+  return tool
 }

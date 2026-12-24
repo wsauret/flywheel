@@ -4,6 +4,7 @@ import { subscribeSessionRuntimeFacts } from "../../../../../../src/orchestratio
 import { createRunnerBusBridge } from "../../../../../../src/orchestration/agent-runtime/runner/bus-bridge.js"
 import { emitToolInputComplete } from "../../../../../../src/orchestration/agent-runtime/runner/emit.js"
 import { describe, expect, it } from "bun:test"
+import { Effect } from "effect"
 import { createBackgroundExecutionOwner, type BackgroundExecutionOwner } from "../../../../../../src/orchestration/agent-runtime/background-execution/background-execution-owner.js"
 import { createBackgroundWorkRegistry } from "../../../../../../src/orchestration/session/control/background-work/background-work.js"
 import type { RuntimeTool, ToolResult } from "../../../../../../src/orchestration/agent-runtime/tools/types.js"
@@ -445,6 +446,65 @@ describe("createTurnDispatcher", () => {
 
     await turn.settle([deferredCall, ordinaryCall])
     expect(commitStatesSeenByDeferred).toEqual([true])
+  })
+
+  describe("a nested call of a tool that must follow its message", () => {
+    /** A turn whose `script` calls the deferred `control` once and whose handler ends its batch, as the code tool does. */
+    function scriptTurn(options: { readonly controls: number; readonly commitAssistant: () => void }) {
+      const order: string[] = []
+      const reached = Promise.withResolvers<void>()
+      const control: RuntimeTool = { ...makeTool(async () => { order.push("control ran"); return { content: "ran", outcome: "ok" } }, "control"), isConcurrencySafe: true, deferUntilAssistantCommitted: true }
+      const script: RuntimeTool = {
+        ...makeTool(async (_input, context) => {
+          const batch = context.createNestedToolDispatchBatch({ tools: new Map([[control.name, control]]), parentToolUseId: context.toolUseId, onNestedStart: () => { reached.resolve() } })
+          const ended = Promise.withResolvers<void>()
+          context.signal?.addEventListener("abort", () => { ended.resolve() }, { once: true })
+          try {
+            const calls = Promise.all(Array.from({ length: options.controls }, () => Effect.runPromise(batch.execute("control", {}))))
+            await Promise.race([calls, ended.promise])
+            return { content: "script done", outcome: "ok" }
+          } finally {
+            await Effect.runPromise(batch.close())
+          }
+        }, "script"),
+        gateAdmission: "none",
+      }
+      const flushed: (readonly string[])[] = []
+      const turn = harness({
+        tools: new RequestToolMap([[script.name, script], [control.name, control]]),
+        commitAssistant: () => { options.commitAssistant(); order.push("message committed") },
+        toolContext: { ...makeContext(), flushCanonicalMessages: async (ids) => { order.push("flushed"); flushed.push([...ids ?? []]) } },
+      })
+      return { turn, order, flushed, reached: reached.promise }
+    }
+
+    it("runs after the message commits and one flush, however many calls need it", async () => {
+      const run = scriptTurn({ controls: 2, commitAssistant: () => {} })
+      const calls = [{ id: "script", name: "script", input: {} }, { id: "direct", name: "control", input: {} }]
+      run.turn.onToolUse(calls[0]!)
+      await run.reached
+      expect(run.order).toEqual([])
+      const { toolResults } = await run.turn.settle(calls)
+      expect(toolResults.map(({ outcome }) => outcome)).toEqual(["ok", "ok"])
+      expect(run.order).toEqual(["message committed", "flushed", "control ran", "control ran", "control ran"])
+      expect(run.flushed).toEqual([["script", "direct"]])
+
+      const alone = scriptTurn({ controls: 2, commitAssistant: () => {} })
+      alone.turn.onToolUse(calls[0]!)
+      await alone.turn.settle([calls[0]!])
+      expect(alone.order).toEqual(["message committed", "flushed", "control ran", "control ran"])
+      expect(alone.flushed).toEqual([["script"]])
+    })
+
+    it("settles the turn when the message never commits, and never runs the call", async () => {
+      const refused = new Error("append refused")
+      const run = scriptTurn({ controls: 1, commitAssistant: () => { throw refused } })
+      const call = { id: "script", name: "script", input: {} }
+      run.turn.onToolUse(call)
+      await run.reached
+      await expect(run.turn.settle([call])).rejects.toThrow("append refused")
+      expect(run.order).toEqual([])
+    })
   })
 
   it("A call deferred until the assistant commit never runs once its turn aborted", async () => {

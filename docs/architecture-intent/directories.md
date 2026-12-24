@@ -97,7 +97,7 @@ Because: A refused update that nobody owned leaves a checkout behind its branch,
 
 ## ARCH-DIRECTORIES-027: A chat moves through one recorded action
 
-A chat changes its execution directory only through one tool action that is the only call of its message and that names an existing directory. The move takes effect for the calls of the next message, and a fork copies it with the conversation. Live consumers read the current directory at each use and never keep a copy taken when the runner started. A move never changes project identity or the project root.
+A chat changes its execution directory only through one tool action that is the only call of its message, never a call of a script, and that names an existing directory. The move takes effect for the calls of the next message, and a fork copies it with the conversation. Live consumers read the current directory at each use and never keep a copy taken when the runner started. A move never changes project identity or the project root.
 Because: Several calls of one message run together and commit later, so only a message boundary gives each call one directory.
 Not: Moving the chat automatically when it creates a worktree.
 

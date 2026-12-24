@@ -30,7 +30,7 @@ import {
 import type { FileGroups } from "./search-pipeline.js";
 import { isDefinitionLine, pathWeight, rankMatches } from "./search-ranking.js";
 import type { RankOptions } from "./search-ranking.js";
-import { textCodeModeOutput, type RuntimeTool, type RuntimeToolInput, type ToolAdmissionContext, type ToolContext, type ToolResult } from "../types.js";
+import type { RuntimeTool, RuntimeToolInput, ToolAdmissionContext, ToolContext, ToolResult } from "../types.js";
 
 const log = Log.create({ service: "agent-search" });
 
@@ -95,8 +95,6 @@ export const searchDefinition: RuntimeTool = {
   action: "search",
   description: `Search file contents with a regex. It searches ignored files, but a directory search does not enter artifact directories (${PRUNED_DIR_NAMES.slice(0, 6).join(", ")}, and similar), the runtime state directory, or directories that .gitignore excludes, unless path names one. A search stops with an error after ${SEARCH_CPU_LIMIT_SECONDS} seconds of processing time or ${SEARCH_WALL_BACKSTOP_SECONDS} seconds of waiting on file reads.`,
   inputSchema: SEARCH_INPUT_SCHEMA,
-  codeMode: "shared",
-  codeModeOutput: textCodeModeOutput,
   isConcurrencySafe: true,
   async prepareAdmission(input, context) {
     let repaired = { ...input };

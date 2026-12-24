@@ -477,6 +477,7 @@ export function createArtifactTool(deps: ArtifactToolDeps): RuntimeTool {
     inputSchema: ARTIFACT_INPUT_SCHEMA,
     // Each engine run ends by its own deadline (`runDeadlineMs`), which can pass the dispatcher's inactivity watchdog.
     unboundedDuration: true,
+    directOnly: ({ action, on }) => action === "watch" && on === true ? "A watch reports to a call of your message." : undefined,
     isConcurrencySafe: true,
     execute: async (input, context) => runArtifactAction(deps, input, context),
   };

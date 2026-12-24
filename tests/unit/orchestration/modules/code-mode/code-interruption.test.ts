@@ -336,6 +336,19 @@ describe("code tool interruption", () => {
     expect(result).toEqual({ outcome: "ok", content: "finished" });
   });
 
+  it("times out a script whose call still waits for its message, and names no call that may have run", async () => {
+    let ran = 0;
+    const control: RuntimeTool = {
+      name: "control", action: "ui_meta", description: "control", inputSchema: { type: "object" }, isConcurrencySafe: true,
+      deferUntilAssistantCommitted: true, execute: async () => { ran++; return { content: "ran", outcome: "ok" }; },
+    };
+    const run = interruptionFixture(async () => ({ content: "unused", outcome: "ok" }), { tools: [control], limits: { timeoutMs: 20 } });
+    run.context.assistantCommitted = () => new Promise(() => {});
+    expect(await run.tool.execute({ source: "return await tools.control({})" }, run.context)).toEqual({ outcome: "error", content: "Execution timed out after 20ms." });
+    expect(run.terminals).toEqual(["interrupted"]);
+    expect(ran).toBe(0);
+  });
+
   it("answers a script nothing more once a planned replacement moves the command it awaits", async () => {
     await using run = heldCommandFixture();
     const outer = run.tool.execute({
@@ -350,7 +363,7 @@ describe("code tool interruption", () => {
     expect(run.terminals).toEqual(["ok"]);
     expect(result.outcome).toBe("interrupted");
     // The command still runs, so the account never calls it finished.
-    expect(result.content).toEndWith("Execution was interrupted by the user.\n\nTool calls made before the failure (they are not undone): bash (moved to the background)");
+    expect(result.content).toEndWith("Execution was interrupted by the user.\n\nTool calls that already ran; a failed script doesn't undo them:\n- bash({\"command\":\"bun first.ts\"}) (moved to the background)");
   });
 
   it("withholds the answer of a parallel call that settles after a planned replacement moved its sibling", async () => {
@@ -373,7 +386,7 @@ describe("code tool interruption", () => {
     const result = await outer;
     expect(run.launches).toHaveLength(1);
     expect(result.outcome).toBe("interrupted");
-    expect(result.content).toEndWith("Tool calls made before the failure (they are not undone): bash (moved to the background), slow (ok)");
+    expect(result.content).toEndWith("undo them:\n- bash({\"command\":\"bun first.ts\"}) (moved to the background)\n- slow({})");
   });
 
   it("dispatches no call that the script makes after a planned replacement moved its command", async () => {

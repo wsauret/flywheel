@@ -145,9 +145,9 @@ export interface TurnDispatcher {
    *  runtime event that matches what actually ran. */
   onToolUse(tc: ToolCall): ToolCall;
   /** Registers any reported call that was never dispatched and refuses
-   *  calls whose input publication was dropped. When a call
-   *  defers on the assistant commit, waits for canonical assistant durability
-   *  before opening the commit gate that releases those deferred calls. */
+   *  calls whose input publication was dropped. Then it opens the commit gate,
+   *  which releases the calls, nested ones included, that defer on the
+   *  assistant commit. The caller made the assistant message durable first. */
   releaseCalls(allToolCalls: readonly ToolCall[]): Effect.Effect<void>;
   /** Withdraws every foreground call that still waits on its gate, so it never
    *  runs, and returns those calls in dispatch order. The caller owns their
@@ -264,6 +264,7 @@ export function createTurnDispatcher(deps: TurnDispatcherDeps): TurnDispatcher {
       ...(deps.toolResultWireBytes === undefined ? {} : { toolResultWireBytes: deps.toolResultWireBytes }),
       servedImages,
       messageCallCount: () => messageCallCount,
+      assistantCommitted: () => Effect.runPromise(Deferred.await(commitGate)),
       ...(attributionIdentity ? {
         attributionIdentity,
         gitAiAttribution: attributionIdentity.service,
@@ -459,10 +460,6 @@ export function createTurnDispatcher(deps: TurnDispatcherDeps): TurnDispatcher {
           if (!submittedIds.has(tc.id)) onToolUse(tc);
         }
         closePublication();
-        const hasDeferredCall = allToolCalls.some((tc) => deps.tools.get(tc.name)?.deferUntilAssistantCommitted === true);
-        if (hasDeferredCall) {
-          yield* Effect.promise(() => deps.toolContext.flushCanonicalMessages?.(new Set(allToolCalls.map((tc) => tc.id))) ?? Promise.resolve());
-        }
         yield* Deferred.succeed(commitGate, undefined);
       });
     },

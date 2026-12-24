@@ -80,7 +80,7 @@ Not: A child-specific Stop control or a Stop through the child's chat interrupt.
 
 ## ARCH-SESSIONS-017: Child controls run only after their call commits
 
-Interrupt, resume, and stop of a child are not concurrency-safe. They run only after the assistant message that calls them commits, so a crash never leaves a child control without its call in parent history. The runtime and crash recovery read a call's contract from the tool registration recorded with that call, never from its input alone.
+Interrupt, resume, and stop of a child are not concurrency-safe. They run only after the assistant message that calls them commits, so a crash never leaves a child control without its call in parent history. For a control that a script makes, that message is the one that holds the script. The runtime and crash recovery read a call's contract from the tool registration recorded with that call, never from its input alone.
 
 ## ARCH-SESSIONS-018: Interrupt is the one cut inside a session, and its actor is a parameter
 

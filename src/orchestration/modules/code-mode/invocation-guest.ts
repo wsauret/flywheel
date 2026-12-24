@@ -184,6 +184,7 @@ export function runGuest(port: GuestPort): () => void {
     current.ended = true
     port.postMessage({
       type: "result", outcome: result.ok ? "ok" : "error", sections: codeModeSections(result), ending,
+      ...(!result.ok && result.error.kind === "ToolFailure" ? { toolFailure: true } : {}),
       ...(result.writes ? { writes: result.writes } : {}),
       ...(result.variables ? { variables: result.variables } : {}),
     })

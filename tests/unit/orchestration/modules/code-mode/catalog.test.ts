@@ -85,7 +85,7 @@ describe("createCatalogRenderer", () => {
   });
 
   it("lists only code-only tools: the model is offered the direct tools themselves", () => {
-    const direct = (name: string): RuntimeTool => ({ ...tool(name, `${name} direct`), codeMode: "shared" });
+    const direct = (name: string): RuntimeTool => ({ ...tool(name, `${name} direct`), codeMode: undefined });
     expect(render(eligible(direct("read"), direct("bash")))).toBeUndefined();
     const text = render(eligible(direct("read"), tool("lookup", "Look up"), tool("read.query", "Query")));
     expect(text).toContain("## Top-level tools\n\ntools.lookup(");

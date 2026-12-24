@@ -23,7 +23,7 @@ describe("createRecallTool", () => {
 
   it("reports empty history without a query", async () => {
     const recent = createRecallTool(async () => ({ hits: [] }));
-    expect(await recent.execute({}, ctx)).toEqual({ outcome: "ok", content: "No entries in session history." });
+    expect(await recent.execute({}, ctx)).toEqual({ outcome: "ok", content: "No entries in session history.", scriptValue: { hits: [] } });
   });
 
   it("ends with its call's signal while the search still runs", async () => {
@@ -44,6 +44,7 @@ describe("createRecallTool", () => {
     const text = r.content;
     expect(text).toContain('1 matches (scope: all) for "secret":');
     expect(text).toContain("off lineage [secret]");
+    expect(r.scriptValue).toEqual({ hits: [{ index: 1, entryId: "fork", role: "user", summary: "off lineage secret", snippet: "off lineage [secret]" }], totalMatches: 1 });
   });
 
   it("rejects expand of indices outside the active lineage", async () => {

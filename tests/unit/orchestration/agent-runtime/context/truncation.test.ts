@@ -36,6 +36,7 @@ describe("limitOutput", () => {
       source: `console.log("retained"); console.log("x".repeat(60_000)); console.log("not-retained"); return ${JSON.stringify(returned)}`,
     }, {
       executionCwd: testDir, userDataRoot: `${testDir}/.test-account`, projectRoot: testDir, artifactScopeId: "code-full", retrievalSessionId: "code-full", toolUseId: "outer",
+      assistantCommitted: () => Promise.resolve(),
       createNestedToolDispatchBatch: () => ({
         execute: () => Effect.die(new Error("No nested call expected")),
         unsettled: () => [],

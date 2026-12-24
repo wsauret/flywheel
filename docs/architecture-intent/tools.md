@@ -46,11 +46,15 @@ Code Mode's outer invocation holds no concurrency permit, and each nested call e
 
 ## ARCH-TOOLS-064: Native script calls share the direct tool boundary
 
-The request plan offers eligible native tools directly and to scripts. Each nested call keeps its direct permissions, publication rules and transcript evidence.
+The request plan offers eligible native tools directly and to scripts. A tool, or one action of a tool, is unavailable to scripts only when its registration states the reason, and the nested dispatch boundary returns that reason. Each nested call keeps its direct permissions, publication rules and transcript evidence.
 
 ## ARCH-TOOLS-065: A script returns one result to the model
 
-The model receives one script result with selected output and diagnostics, not separate messages for nested calls.
+The model receives one script result with selected output, diagnostics and the images that nested calls returned, in call order, not separate messages for nested calls.
+
+## ARCH-TOOLS-079: A script's call waits for its message no longer than the script's calls live
+
+A tool that starts only after its assistant message commits waits for that commit also when a script calls it. The wait ends when the script's calls close, so a message that never commits cannot hold a turn open.
 
 ## ARCH-TOOLS-066: Script data follows committed results
 

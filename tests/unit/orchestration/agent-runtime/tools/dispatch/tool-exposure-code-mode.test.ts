@@ -4,6 +4,8 @@ import { renderSystemPrompt } from "../../../../../../src/orchestration/agent-ru
 import { buildSystemPrompt } from "../../../../../../src/orchestration/agent-runtime/request/prompt/system-prompt.js";
 import { composeFirstPartyModules } from "../../../../../../src/orchestration/module-contract/module-composition.js";
 import type { DeferredToolFactory } from "../../../../../../src/orchestration/module-contract/module-seams.js";
+import { describeCodeModeTools } from "../../../../../../src/orchestration/modules/code-mode/descriptors.js";
+import { prepareToolCatalog } from "../../../../../../src/orchestration/modules/code-mode/script/tool-catalog.js";
 import { codeModeRuntimeOver } from "../../../../../helpers/code-mode-worker.js";
 import { mcpPortsOver, mcpRuntimeOver } from "../../../../../helpers/mcp.js";
 import { promptOptions } from "../../../../../helpers/prompt-capabilities.js";
@@ -129,13 +131,33 @@ describe("planToolExposure with Code mode", () => {
     const withheld = await plan({}, [codeMode], { granted: callerToolGrant(["bash", "read"], ["code"]) });
     const off = await plan({});
     const direct = off.tools.get("bash")?.description;
+    const resolved = off.tools.get("bash")?.scriptResult;
+    expect(resolved?.type).toStartWith("{ output: string; truncated: boolean;");
 
     expect(withheld.usable.has("code")).toBe(false);
     expect(withheld.tools.has("code")).toBe(true);
-    expect(granted.tools.get("bash")?.description).toBe(`${direct?.trim()}\n\ncode: \`tools.bash(args)\` resolves to \`{ output, truncated, full_output_path?, full_output_error?, exit_code?, wall_time_seconds?, background?, mutation_report? }\`.`);
+    expect(granted.tools.get("bash")?.description).toBe(`${direct?.trim()}\n\ncode: \`tools.bash(args)\` resolves to \`${resolved?.type}\`. ${resolved?.note}`);
+    const [listed] = prepareToolCatalog(describeCodeModeTools(granted.eligibleTools, undefined).descriptors).search({ includeNative: true, query: "tools.bash" }).items;
+    expect(listed?.signature).toEndWith(`Promise<${resolved?.type}>`);
+    expect(listed?.description).toEndWith(` ${resolved?.note}`);
     expect(withheld.tools.get("bash")?.description).toBe(granted.tools.get("bash")?.description);
     // A script reads the definition's own description, and a tool without an output type is unchanged.
     expect(granted.eligibleTools.get("bash")?.description).toBe(direct);
     expect(granted.tools.get("read")?.description).toBe(off.tools.get("read")?.description);
+  });
+
+  it("states a short-form tool's script result in its contract and keeps its one line", async () => {
+    const web = ["web", () => ({ available: () => true, run: async () => ({ results: [], outcomes: [] }) })] as const;
+    const planned = await plan({}, [web, ["code-mode", codeModeRuntimeOver()]]);
+    const off = await plan({}, [web]);
+    const tool = planned.tools.get("web");
+    expect(tool?.description).toBe(off.tools.get("web")!.description);
+    expect(tool?.contract?.()).toBe(`${off.tools.get("web")?.contract?.()}\n\ncode: \`tools.web(args)\` resolves to \`${tool?.scriptResult?.type}\`. ${tool?.scriptResult?.note}`);
+  });
+
+  it("lets the refusal of an ungranted tool win over its direct-only advice", async () => {
+    const planned = await plan({ treeHosted: true, handoff: {} }, [["code-mode", codeModeRuntimeOver()]], { granted: callerToolGrant(["code"], ["handoff"]) });
+    expect(planned.eligibleTools.get("handoff")?.directOnly).toBeUndefined();
+    expect((await plan({ handoff: {} })).tools.get("handoff")?.directOnly).toBe("It ends the turn.");
   });
 });

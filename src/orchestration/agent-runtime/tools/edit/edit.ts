@@ -5,7 +5,7 @@ import { publishToolFileEdits } from "./file-edit-tool-adapter.js";
 import { lineRangeOfByteSpans } from "../files/file-read-ledger.js";
 import { RetainedFileEditAuthority } from "../file-edits/retained-file-edit-host.js";
 import { resolveToolPath, sessionPathInput } from "../files/tool-paths.js";
-import { textCodeModeOutput, type RuntimeTool, type RuntimeToolInput, type ToolContext, type ToolResult } from "../types.js";
+import type { RuntimeTool, RuntimeToolInput, ToolContext, ToolResult } from "../types.js";
 
 const EDIT_INPUT_SCHEMA = {
   type: "object",
@@ -33,8 +33,6 @@ export const editDefinition: RuntimeTool = {
   action: "file_edit",
   description: "Replace exact text in one existing file. Each edits[] entry's old_string must identify one match in the file as it was before this call, unless its replace_all is true; entries must not overlap. All entries apply together or none do.",
   inputSchema: EDIT_INPUT_SCHEMA,
-  codeMode: "shared",
-  codeModeOutput: textCodeModeOutput,
   isConcurrencySafe: false,
   prepareAdmission: async (input, context) => sessionPathInput(input, context, "file"),
   reservedPaths: (input, executionCwd) => typeof input.path === "string" ? [canonicalMutationPath(resolveToolPath(executionCwd, input.path))] : [],

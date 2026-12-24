@@ -62,6 +62,7 @@ export function createInitExperimentTool(deps: InitExperimentDependencies): Runt
     inputSchema: initExperimentSchema,
     isConcurrencySafe: false,
     unboundedDuration: true,
+    directOnly: "Its measurements can run longer than a script may.",
     execute: async (input, context) => {
       let admitted: { readonly charter: ExperimentCharter; readonly workDir: string; readonly segment: number; readonly baselineRuns: number; readonly activate: boolean }
       try {

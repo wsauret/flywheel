@@ -117,6 +117,20 @@ describe("nestedFactProjectionEvents", () => {
     expect(run(undefined).map(([, count]) => count)).toEqual([undefined, undefined, undefined])
   })
 
+  it("shows a call that was refused at validation as an error row with its input and reason", () => {
+    const events = nestedFactProjectionEvents(stored("tool.validation.failed", "flywheel", {
+      toolUseId: "code-1#1", toolName: "list", input: { path: 7 }, inputBytes: 10, inputSha256: "hash", inputPreview: "preview",
+      executionMode: "foreground", traceKind: "tool", childHasOwnViewport: false, reason: "Expected string for `path`", parentToolUseId: "code-1",
+    }, 5))
+    const projector = new OutputProjector({ executionCwd: "/workspace" })
+    projector.apply({ type: "tool-input-complete", toolUseId: "code-1", name: "code", input: { source: "nested" }, timestamp: 1 })
+    for (const event of events) projector.apply(event)
+    expect(projector.getBlocks()).toMatchObject([
+      { kind: "tool", name: "code" },
+      { kind: "tool", id: "code-1#1", name: "list", runCategoryOverride: "execute", status: "error", content: "Expected string for `path`" },
+    ])
+  })
+
   it("ignores supported top-level facts and unrelated facts", () => {
     expect(nestedFactProjectionEvents(stored("tool.result.recorded", "flywheel", {
       toolUseId: "top-1",

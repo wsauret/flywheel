@@ -20,6 +20,7 @@ const CHANGE_DIRECTORY_TOOL_DEFINITION: AdvertisedTool = {
     additionalProperties: false,
   },
   isConcurrencySafe: false,
+  directOnly: "It must be the only call of its message.",
 };
 
 /** A short, content-free identity of a directory for diagnostics. */

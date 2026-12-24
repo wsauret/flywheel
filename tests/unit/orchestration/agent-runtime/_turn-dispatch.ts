@@ -73,7 +73,7 @@ export function turnDispatchHarnesses() {
               notRun.push(...closing.map((result) => result.toolUseId))
               return calls.filter((call) => !notRun.includes(call.id))
             },
-            commitAssistantBarrier: async () => {},
+            commitAssistantBarrier: (assistantCalls) => input.toolContext?.flushCanonicalMessages?.(new Set(assistantCalls.map((call) => call.id))) ?? Promise.resolve(),
             commitResults: async () => {},
             commitDisplayBarrier: async () => {},
             onEvent,

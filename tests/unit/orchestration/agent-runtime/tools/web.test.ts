@@ -100,6 +100,7 @@ describe("web tool execution", () => {
     expect(result.content).toContain("10. https://r8/");
     expect(result.content).not.toContain("https://r9/");
     expect(result.content).toContain("(2 lower-ranked results omitted; refine the query to surface others)");
+    expect(result.scriptValue).toEqual({ results: response.results, output: undefined, failures: [] });
   });
 });
 
@@ -118,13 +119,15 @@ describe("web operation outcomes", () => {
       { operation: { kind: "find", ref_id: "view5", pattern: "status" }, failure: "the page is not accessible" },
       { operation: { kind: "click", ref_id: "view5", id: 3 }, url: "https://a.com/x", failure: "crawl timeout (408)" },
     ] });
-    expect(result).toEqual({ outcome: "ok", details: { targetName: "Contents API - Exa" }, content: [
+    const failures = [
       "Could not open https://example.com/missing: page not found (404).",
       'Could not find "status" in view5: the page is not accessible.',
       "Could not follow link 3 in view5 to https://a.com/x: crawl timeout (408).",
-      "",
-      "Contents API text",
-    ].join("\n") });
+    ];
+    expect(result).toEqual({
+      outcome: "ok", details: { targetName: "Contents API - Exa" }, content: [...failures, "", "Contents API text"].join("\n"),
+      scriptValue: { results: [], output: "Contents API text", failures },
+    });
   });
 
   it("fails only when every operation failed", async () => {
@@ -136,6 +139,7 @@ describe("web operation outcomes", () => {
     // A search without hits worked, and the row of a call that starts with a search names no page.
     expect(await run({ results: [], outcomes: [{ operation: search }, missing] })).toEqual({
       outcome: "ok", content: 'Could not open https://example.com/missing: page not found (404).\n\nNo results for "exa contents".',
+      scriptValue: { results: [], output: undefined, failures: ["Could not open https://example.com/missing: page not found (404)."] },
     });
   });
 });
@@ -150,11 +154,11 @@ describe("web call conversion", () => {
   }
 
   it("runs a call that names its one operation in an action field, and tells the agent how it was read", async () => {
-    expect(await dispatched({ action: "search", query: "bun release notes" })).toEqual({
+    expect(await dispatched({ action: "search", query: "bun release notes" })).toMatchObject({
       commands: [{ search_query: [{ q: "bun release notes" }] }],
       result: { outcome: "ok", content: 'Note: `action: "search"` with `query` was read as one entry of `search_query`.\npage' },
     });
-    expect(await dispatched({ action: "open", url: "https://a.com/x" })).toEqual({
+    expect(await dispatched({ action: "open", url: "https://a.com/x" })).toMatchObject({
       commands: [{ open: [{ ref_id: "https://a.com/x" }] }],
       result: { outcome: "ok", content: 'Note: `action: "open"` with `url` was read as one entry of `open`.\npage' },
     });
@@ -253,7 +257,7 @@ describe("chatgpt web search boundary", () => {
     const result = await createWebTool(search).execute({ search_query: [{ q: "bun releases" }] }, toolContext);
     expect(new Headers(request?.headers).get("authorization")).toBe("Bearer injected-access");
     expect(JSON.parse(String(request?.body))).toMatchObject({ id: "retrieval-1", commands: { search_query: [{ q: "bun releases" }] } });
-    expect(result).toEqual({ outcome: "ok", content: 'No results for "bun releases".' });
+    expect(result).toMatchObject({ outcome: "ok", content: 'No results for "bun releases".' });
   });
 
   it("never falls back to a stored credential when the injected connection has none", async () => {
@@ -321,7 +325,7 @@ describe("chatgpt web search boundary", () => {
       return status ? new Response("busy", { status }) : jsonResponse({ results: [], output: "ok" });
     });
     const response = await createWebTool(search).execute({ open: [{ ref_id: "https://x/" }] }, context());
-    expect(response).toEqual({ outcome: "ok", content: "ok" });
+    expect(response).toMatchObject({ outcome: "ok", content: "ok" });
     expect(statuses).toHaveLength(0);
   });
 

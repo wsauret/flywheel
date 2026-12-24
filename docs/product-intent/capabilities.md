@@ -68,7 +68,7 @@ The Computer use setting explains that agents can control apps across projects a
 
 ## PI-CAP-027: Code mode includes native tools
 
-With Code mode on, an agent can use its permitted file and shell tools directly or from a script. An agent permitted to apply patches can also make structured replacements from scripts. Turning Code mode off leaves direct use unchanged.
+With Code mode on, an agent can use its permitted tools directly or from a script. A tool that must hold or end the turn, or stand alone in its message, works only directly, and its refusal in a script says so. An agent permitted to apply patches can also make structured replacements from scripts. Turning Code mode off leaves direct use unchanged.
 
 ## PI-CAP-028: Code mode remembers values on a branch
 

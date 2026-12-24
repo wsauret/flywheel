@@ -3,8 +3,9 @@ import * as treeSitter from "../../../../../../src/infra/parsing/tree-sitter-par
 import { interceptBashCommand } from "../../../../../../src/orchestration/agent-runtime/tools/bash/policy/bash-command-policy.js";
 import { Effect } from "effect";
 import { createNestedToolDispatchBatch, createNestedToolFactPublisher } from "../../../../../../src/orchestration/agent-runtime/tools/dispatch/nested-tool-dispatch.js";
+import { shortFormTool } from "../../../../../../src/orchestration/agent-runtime/tools/dispatch/short-form.js";
 import { createToolConcurrencyGate } from "../../../../../../src/orchestration/agent-runtime/tools/dispatch/tool-concurrency-gate.js";
-import { toolCallIdentity, type RuntimeTool, type ToolResult } from "../../../../../../src/orchestration/agent-runtime/tools/types.js";
+import { toolCallIdentity, type RuntimeTool, type RuntimeToolInput, type ToolResult } from "../../../../../../src/orchestration/agent-runtime/tools/types.js";
 import { subscribeNestedToolFacts, type SessionFactWriter } from "../../../../../../src/orchestration/session/persistence/session-fact-writer.js";
 import { PersistenceWriteRefused, type EventStoreAppend, type StoredFact } from "../../../../../../src/infra/substrate/store/event-store-types.js";
 import { RequestToolMap, requestAdmission } from "../../../../../helpers/request-tool-surface.js";
@@ -130,6 +131,70 @@ describe("nested tool dispatch batch", () => {
     expect(unknown).toEqual({ result: { content: "Unknown tool 'missing'.", outcome: "error" }, tool: undefined, toolUseId: "outer#2" });
     expect(executions).toBe(0);
     expect(events).toEqual(["validation:outer#1", "validation:outer#2"]);
+  });
+
+  it("refuses a direct-only tool, or the direct-only action of one, with its reason, after validation and before it runs", async () => {
+    const events: string[] = [];
+    const ran: unknown[] = [];
+    const schema = { type: "object", properties: { action: { type: "string" } }, required: ["action"] };
+    const execute: RuntimeTool["execute"] = async (input) => { ran.push(input); return { content: "ran", outcome: "ok" }; };
+    const ends = { ...nestedTool("ends", execute), inputSchema: schema, directOnly: "It ends the turn." };
+    const parks: RuntimeTool = { ...nestedTool("parks", execute), inputSchema: schema, directOnly: ({ action }) => action === "wait" ? "A wait parks the turn." : undefined };
+    const batch = createNestedToolDispatchBatch({
+      executionAdmission: () => ({ ok: true }), tools: new RequestToolMap([[ends.name, ends], [parks.name, parks]]),
+      context: nestedContext(), gate: createToolConcurrencyGate(10), parentToolUseId: "outer", publisher: eventPublisher(events),
+      onNestedStart: (line) => { events.push(line); },
+    });
+    const run = async (name: string, input: RuntimeToolInput) => (await Effect.runPromise(batch.execute(name, input))).result;
+    expect(await run("ends", { action: "now" })).toEqual({ content: "Tool 'ends' did not run. It ends the turn. Call it directly, outside the script.", outcome: "error" });
+    expect((await run("ends", {})).content).toContain("action");
+    expect(await run("parks", { action: "wait" })).toEqual({ content: "Tool 'parks' did not run. A wait parks the turn. Call it directly, outside the script.", outcome: "error" });
+    expect(await run("parks", { action: "list" })).toEqual({ content: "ran", outcome: "ok" });
+    await Effect.runPromise(batch.close());
+    expect(ran).toEqual([{ action: "list" }]);
+    expect(events).toEqual(["validation:outer#1", "validation:outer#2", "validation:outer#3", "input:outer#4", '-> tools.parks {"action":"list"}', "result:outer#4:ok"]);
+  });
+
+  it("holds a call that must follow its message until the message commits, and never starts it when the batch closes first", async () => {
+    const events: string[] = [];
+    const committed = Promise.withResolvers<void>();
+    const control: RuntimeTool = { ...nestedTool("control", async () => { events.push("ran"); return { content: "ran", outcome: "ok" }; }), deferUntilAssistantCommitted: true };
+    const open = (assistantCommitted: () => Promise<void>) => createNestedToolDispatchBatch({
+      executionAdmission: () => ({ ok: true }), tools: new RequestToolMap([[control.name, control]]),
+      context: { ...nestedContext(), assistantCommitted }, gate: createToolConcurrencyGate(10), parentToolUseId: "outer", publisher: eventPublisher(events),
+    });
+    const batch = open(() => committed.promise);
+    const running = Effect.runPromise(batch.execute("control", {}));
+    while (events.length === 0) await Promise.resolve();
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(events).toEqual(["input:outer#1"]);
+    // It never started, so it is no call whose effects may have completed.
+    expect(batch.unsettled()).toEqual([]);
+    committed.resolve();
+    expect((await running).result.outcome).toBe("ok");
+    await Effect.runPromise(batch.close());
+    expect(events).toEqual(["input:outer#1", "ran", "result:outer#1:ok"]);
+
+    events.length = 0;
+    const cut = open(() => new Promise(() => {}));
+    const held = Effect.runPromise(cut.execute("control", {}));
+    while (events.length === 0) await Promise.resolve();
+    await Effect.runPromise(cut.close());
+    expect((await held).result).toEqual({ content: "Tool 'control' never started: its script ended before the message that holds the script was saved.", outcome: "interrupted" });
+    expect(events).toEqual(["input:outer#1", "result:outer#1:interrupted"]);
+  });
+
+  it("records a script's read of a short-form contract as an ordinary successful call", async () => {
+    const events: string[] = [];
+    const short = shortFormTool(nestedTool("short", async () => ({ content: "ran", outcome: "ok" })), "One line.");
+    const batch = createNestedToolDispatchBatch({
+      executionAdmission: () => ({ ok: true }), tools: new RequestToolMap([[short.name, short]]),
+      context: nestedContext(), gate: createToolConcurrencyGate(10), parentToolUseId: "outer", publisher: eventPublisher(events),
+    });
+    const { result } = await Effect.runPromise(batch.execute("short", {}));
+    await Effect.runPromise(batch.close());
+    expect(result).toMatchObject({ outcome: "ok", content: expect.stringContaining("Contract of the short tool"), details: { contractRead: true } });
+    expect(events).toEqual(["input:outer#1", "result:outer#1:ok"]);
   });
 
   it("reads a repaired name and complete JSON-text input through the ordinary dispatch boundary", async () => {

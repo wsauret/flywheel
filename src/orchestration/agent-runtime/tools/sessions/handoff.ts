@@ -16,7 +16,7 @@ const HANDOFF_INPUT_SCHEMA = {
 
 const HANDOFF_BASE: Pick<
   RuntimeTool,
-  "name" | "action" | "description" | "promptGuidelines" | "validatesOwnInput" | "isConcurrencySafe"
+  "name" | "action" | "description" | "promptGuidelines" | "validatesOwnInput" | "isConcurrencySafe" | "directOnly"
 > = {
   name: "handoff",
   action: "handoff_write",
@@ -26,6 +26,7 @@ const HANDOFF_BASE: Pick<
   ],
   validatesOwnInput: true,
   isConcurrencySafe: false,
+  directOnly: "It ends the turn.",
 };
 
 export function createHandoffTool(options?: { schema?: HandoffToolSchema | undefined }): RuntimeTool {

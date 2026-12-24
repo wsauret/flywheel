@@ -83,6 +83,10 @@ export const WEB_TOOL_DEFINITION: AdvertisedTool = {
   // against earlier commands, but the model sequences dependent lookups
   // itself; independent lookups overlap freely.
   isConcurrencySafe: true,
+  scriptResult: {
+    type: "{ results: Array<{ refId?: string; title?: string; url?: string; snippet?: string }>; output?: string; failures: string[] }",
+    note: "output holds the text of pages. A call rejects only when every operation failed; failures names each one that did.",
+  },
 };
 
 export function createWebTool(webSearch: WebSearchPort): RuntimeTool {
@@ -114,6 +118,8 @@ export function createWebTool(webSearch: WebSearchPort): RuntimeTool {
         return {
           content: [...failures.length > 0 ? [failures.join("\n")] : [], ...failed ? [] : [formatResponse(response)]].join("\n\n"),
           outcome: failed ? "error" : "ok",
+          // A script can filter every result, so the display limit does not apply to it.
+          ...failed ? {} : { scriptValue: { results: response.results, output: response.output, failures } },
           ...targetName ? { details: { targetName } } : {},
         };
       } catch (error) {

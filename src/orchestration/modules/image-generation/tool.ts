@@ -52,6 +52,7 @@ The target must not exist: a picture never replaces a file. To change a picture,
   deferUntilAssistantCommitted: true,
   // A picture outlasts the generic watchdog. TIME_LIMIT_MS bounds the call instead.
   unboundedDuration: true,
+  directOnly: "It can take as long as a whole script may.",
   prepareAdmission: async (input, context) => sessionPathInput(input, context, "new-file"),
   reservedPaths: (input, executionCwd) => typeof input.path === "string" && input.path.trim() !== ""
     ? [canonicalMutationPath(resolveToolPath(executionCwd, input.path))]

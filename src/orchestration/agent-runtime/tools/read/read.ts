@@ -26,7 +26,7 @@ import { decodeTextSnapshot, readTextWindows } from "./read-text-windows.js";
 import { formatFileMap, generateFileMap, lookupSymbol } from "./structural-map.js";
 import { renderStructuralSummary, summarizeStructure } from "./structural-summary.js";
 import { detectTreeSitterLanguage } from "./tree-sitter-code.js";
-import { textCodeModeOutput, type DispatchedToolContext, type RuntimeTool, type RuntimeToolInput, type ToolContext, type ToolResult } from "../types.js";
+import type { DispatchedToolContext, RuntimeTool, RuntimeToolInput, ToolContext, ToolResult } from "../types.js";
 import type { CapabilityCheck } from "../../../../infra/definitions/capability-text.js";
 
 const log = Log.create({ service: "agent-read" });
@@ -617,11 +617,13 @@ function searchRequested(input: Readonly<RuntimeToolInput>): boolean {
   return SEARCH_KEYS.some((key) => Object.hasOwn(input, key));
 }
 
-const READ_DESCRIPTION_HEAD = "Read a file's contents; given a directory, read returns its entries. Each text line starts with its 1-based number and |, as in 42|const x = 1. Path suffixes select lines (path:5-16, path:50+20 for 20 lines from 50, path:5-16,960-973) or verbatim text without line numbers (path:raw); they combine, as in path:5-16:raw.";
-const READ_DESCRIPTION_TAIL = "Images (PNG, JPG, GIF, WebP) are returned as images.";
 /** One text for both default-read behaviors, so the tool reads the same for
  *  every agent (ARCH-CONTEXT-018). */
-const DEFAULT_READ_DESCRIPTION = `Without a suffix or option, a read returns up to ${DEFAULT_LINE_LIMIT} lines or one result's size limit from line 1, or a large code file as a structural summary that names the elided line ranges to re-read.`;
+const READ_DESCRIPTION = [
+  "Read a file's contents; given a directory, read returns its entries. Each text line starts with its 1-based number and |, as in 42|const x = 1. Path suffixes select lines (path:5-16, path:50+20 for 20 lines from 50, path:5-16,960-973) or verbatim text without line numbers (path:raw); they combine, as in path:5-16:raw.",
+  `Without a suffix or option, a read returns up to ${DEFAULT_LINE_LIMIT} lines or one result's size limit from line 1, or a large code file as a structural summary that names the elided line ranges to re-read.`,
+  "Images (PNG, JPG, GIF, WebP) are returned as images.",
+].join(" ");
 
 interface ReadDefinitionOptions {
   /** A read without a selector or read option returns a large code file as
@@ -636,8 +638,7 @@ function createReadDefinition(options?: ReadDefinitionOptions): RuntimeTool {
   const definition: RuntimeTool = {
     name: "read",
     action: "file_read",
-    description: [READ_DESCRIPTION_HEAD, DEFAULT_READ_DESCRIPTION, READ_DESCRIPTION_TAIL].join(" "),
-    codeModeDescription: [READ_DESCRIPTION_HEAD, DEFAULT_READ_DESCRIPTION].join(" "),
+    description: READ_DESCRIPTION,
     inputSchema: READ_INPUT_SCHEMA,
     inputValidationSchema: { anyOf: [
       { ...READ_INPUT_SCHEMA, properties: { ...READ_INPUT_SCHEMA.properties, path: { anyOf: [{ type: "string" }, { type: "array", items: { type: "string" } }] } } },
@@ -645,8 +646,6 @@ function createReadDefinition(options?: ReadDefinitionOptions): RuntimeTool {
     ] },
     // `limit` counts lines here, which another tool's `limit` need not (ARCH-TOOLS-069).
     inputKeySynonyms: new Map([["limit", ["max_lines"]]]),
-    codeMode: "shared",
-    codeModeOutput: textCodeModeOutput,
     isConcurrencySafe: true,
     async prepareAdmission(input, context, signal) {
       signal?.throwIfAborted();

@@ -10,7 +10,7 @@ import { type ListFilesResult, listFiles, SearchStoppedError } from "../files/ri
 import { PRUNED_DIR_GLOBS, prunedDirectoriesNote } from "./search-paths.js";
 import { SEARCH_CPU_LIMIT_SECONDS, SEARCH_WALL_BACKSTOP_SECONDS, searchStoppedMessage } from "./search-rules.js";
 
-import { textCodeModeOutput, type DispatchedToolContext, type RuntimeTool, type RuntimeToolInput, type ToolResult } from "../types.js";
+import type { DispatchedToolContext, RuntimeTool, RuntimeToolInput, ToolResult } from "../types.js";
 
 const log = Log.create({ service: "agent-list" });
 
@@ -77,8 +77,6 @@ export const listDefinition: RuntimeTool = {
     ...LIST_INPUT_SCHEMA,
     properties: { ...LIST_INPUT_SCHEMA.properties, path: { anyOf: [{ type: "string" }, { type: "array", items: { type: "string" } }] } },
   },
-  codeMode: "shared",
-  codeModeOutput: textCodeModeOutput,
   isConcurrencySafe: true,
   async prepareAdmission(input, context, signal) {
     const kinds = typeof input.include === "string" ? input.include.split(/[,\s]+/).filter(Boolean) : [];
