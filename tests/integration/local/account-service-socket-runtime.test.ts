@@ -8,7 +8,7 @@ import { readRuntimeIdentity } from "../../../src/cli/account-service/runtime-id
 import { serveLaneFor } from "../../../src/infra/platform/cli-subprocess.js"
 import { accountServeRecordPath, accountServeSocketPath, projectWebTokenPath, resolveEventStoreDbFile } from "../../../src/infra/platform/files/paths.js"
 import { createAccountProjectRegistry } from "../../../src/orchestration/app-service/account/account-project-registry.js"
-import { attachAccountProject, createIsolatedAccountRuntimeAttach, isolatedHubOrigin, joinIsolatedAccountService } from "./_account-service.js"
+import { attachAccountProject, createIsolatedAccountRuntimeAttach, isolatedHubList, joinIsolatedAccountService } from "./_account-service.js"
 import { removeWhenReleased } from "../../helpers/remove-when-released.js"
 import { socketTemporaryRoot } from "../../helpers/directories.js"
 
@@ -33,8 +33,8 @@ async function waitForBrowserOrigin(projectRoot: string): Promise<string> {
   const label = path.basename(projectRoot)
   const deadline = Date.now() + 45_000
   for (;;) {
-    const page = await (await fetch(`${isolatedHubOrigin(accountHome)}/`, { redirect: "manual" })).text()
-    const link = new RegExp(`href="([^"]+)" aria-label="Open ${label}"`).exec(page)?.[1]
+    const list = await isolatedHubList({ accountHome, userDataRoot })
+    const link = new RegExp(`href="([^"]+)" aria-label="Open ${label}"`).exec(list)?.[1]
     if (link !== undefined) return new URL(link.replaceAll("&amp;", "&")).origin
     if (Date.now() >= deadline) throw new Error(`the hub offers no link to ${label}`)
     await Bun.sleep(50)
@@ -114,7 +114,9 @@ describe("account service socket runtime", () => {
         const browserEndpoint = await fetch(`${await waitForBrowserOrigin(project)}/`)
         expect(browserEndpoint.status).toBe(200)
       }
-      await attach.openProject()
+      const link = new URL(await attach.openProject())
+      expect(link.pathname).toBe("/")
+      expect(link.hash).toMatch(/^#code=[0-9a-f]{48}$/)
 
       const opened = await clientA.client.dispatch({ type: "chat.open" })
       expect(opened.ok).toBe(true)

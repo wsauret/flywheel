@@ -15,7 +15,7 @@ import { createBackgroundLane } from "../../../infra/diagnostics/operation-log.j
 import { startupTrace } from "../../../infra/diagnostics/startup-trace.js"
 import { createStartupTimeline } from "../../../infra/diagnostics/startup-timeline.js"
 import { ownedCommandRunner } from "../../../infra/owned-command.js"
-import { accountProjectsDir, CURRENT_BUILD_LINK, globalConfigFile, projectWebPort, projectWebTokenPath } from "../../../infra/platform/files/paths.js"
+import { accountHubKeyPath, accountProjectsDir, CURRENT_BUILD_LINK, globalConfigFile, projectWebPort, projectWebTokenPath } from "../../../infra/platform/files/paths.js"
 import { ManagedRuntime, Effect, FiberSet, Layer, Redacted, Scope } from "effect"
 import { RpcServer } from "effect/rpc"
 import { layerMsgPack } from "../../../protocol/rpc/rpc-msgpack.js"
@@ -270,7 +270,8 @@ export async function createAccountServiceRuntime(options: AccountServiceRuntime
     searchPath: () => options.loginShellPath.current(),
   })
   // Created with the account service, which starts its addresses at once.
-  let webAddresses: AccountWebAddresses | undefined
+  // The account service starts the hub as it is created, before any open runs.
+  let webAddresses!: AccountWebAddresses
   const storageReclaims = createStorageReclaims({ projects: () => projects, maintenance })
   const projects = createAccountService<ProjectComposition>({
     canonicalizeProjectRoot: canonicalPathWithMissingTail,
@@ -412,7 +413,7 @@ export async function createAccountServiceRuntime(options: AccountServiceRuntime
           let webPort: number | undefined
           // The account answered at this address while the project slept;
           // the endpoint takes it over now.
-          webAddresses?.release(projectRoot)
+          webAddresses.release(projectRoot)
           const endpoint = ManagedRuntime.make(
             Layer.fresh(RpcServer.layer(RuntimeProtocolRpc)).pipe(
               Layer.provide(runtimeHandlers(composition, log, handlerOptions)),
@@ -421,7 +422,7 @@ export async function createAccountServiceRuntime(options: AccountServiceRuntime
               Layer.provide(webSocketServerLayer({
                 token: webToken,
                 port: preferredWebPort,
-                staticResponse: (request) => serveControlUiStatic(request, assets.prepare(), projectRoot),
+                staticResponse: (request) => serveControlUiStatic(request, assets.prepare()),
                 onListening: (listening) => { webPort = listening.port },
                 onConnectionCountChanged: holdWebClients,
               })),
@@ -486,7 +487,7 @@ export async function createAccountServiceRuntime(options: AccountServiceRuntime
         throw error
       }
     },
-    startHub: (service) => (webAddresses = startAccountWebAddresses({ lane: options.lane, service, registry: options.registry, assets, ...(options.startHub ? { startHub: options.startHub } : {}) })),
+    startHub: (service) => (webAddresses = startAccountWebAddresses({ lane: options.lane, hubKeyPath: accountHubKeyPath(options.userDataRoot, options.lane), service, registry: options.registry, assets, ...(options.startHub ? { startHub: options.startHub } : {}) })),
   })
   // A composition that fails after the hub started must not leave the hub
   // bound, able to request an open, while the failed start exits, nor keep
@@ -576,6 +577,7 @@ export async function createAccountServiceRuntime(options: AccountServiceRuntime
       answerCutover: options.answerCutover,
       answerRestart: (beforeRetire) => replacement.request({ kind: "restart requested" }, beforeRetire),
       client: assets.settle,
+      browserLink: () => webAddresses.hubLink(),
       moduleRequest: async (module, request, answer, signal) => {
         await accountModulesStarted.promise
         await accountModuleOwner.serveRequest(module, request, answer, signal)

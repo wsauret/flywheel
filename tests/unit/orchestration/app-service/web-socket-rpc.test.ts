@@ -41,6 +41,10 @@ describe("authenticated loopback web socket server", () => {
         const token = { "Sec-WebSocket-Protocol": "secret" }
         for (const ready of [false, true]) {
           if (ready) yield* Effect.forkScoped(server.run(() => Effect.never))
+          // Another name for this address, as after DNS rebinding, reaches neither the page nor the socket.
+          expect(yield* status({}, "/")).toBe(200)
+          expect(yield* status({ Host: `example.com:${endpoint.port}` }, "/")).toBe(403)
+          expect(yield* status({ Host: "example.com", Origin: endpoint.origin, ...token })).toBe(403)
           // No Origin at all: not a browser page.
           expect(yield* status(token)).toBe(403)
           // A page on another site holds the token only if it was leaked; the

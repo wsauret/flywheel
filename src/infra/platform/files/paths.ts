@@ -174,6 +174,10 @@ export function projectWebTokenPath(userDataRoot: string, projectRoot: string): 
   return path.join(accountServeDir(userDataRoot, "installed"), `${projectDigest(projectRoot)}.web-token`);
 }
 
+/** Where a lane's hub keeps its browser key, owner-only. Each lane's hub has an
+ *  origin of its own, so each has its own key. */
+export const accountHubKeyPath = (userDataRoot: string, lane: ServeLane): string => path.join(accountServeDir(userDataRoot, lane), "hub.web-token");
+
 /** The one fixed loopback port on a machine that lists every project with a
  *  running runtime and opens any of them: the address a person remembers or
  *  is sent to, when the project ports below are the ones they bookmark.

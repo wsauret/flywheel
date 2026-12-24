@@ -1,278 +1,290 @@
 import { describe, expect, spyOn, test } from "bun:test"
+import { statSync } from "node:fs"
+import { join } from "node:path"
 
 import {
   createAccountHubHandler,
   startAccountHub,
+  type AccountHubOptions,
   type AccountHubProject,
 } from "../../../../src/orchestration/app-service/account/web-serving/hub"
+import { createHubKey } from "../../../../src/orchestration/app-service/account/web-serving/hub-key"
 import { brandTileSvg } from "../../../../src/protocol/client/brand"
+import { temporaryDirectories } from "../../../helpers/directories"
 
-const request = (headers: HeadersInit = {}, path = "/") => new Request(`http://127.0.0.1:41000${path}`, { headers })
+const ORIGIN = "http://127.0.0.1:41000"
+const temporary = temporaryDirectories()
 
-describe("the machine's project hub", () => {
-  test("keeps reads nonmutating and admits only authenticated same-origin POST starts", async () => {
-    let project: AccountHubProject = { id: "opaque-a", label: "alpha", projectRoot: "/work/alpha", state: "asleep" }
-    let opens = 0
-    const firstOpen = Promise.withResolvers<void>()
-    const handler = createAccountHubHandler({
-      lane: "installed",
-      listProjects: async () => [project],
-      openProject: async () => {
-        opens += 1
-        if (opens === 1) await firstOpen.promise
-        const link = `http://127.0.0.1:43110/#token=${"c".repeat(48)}`
-        project = { ...project, state: "open", link }
-        return link
-      },
-      forgetProject: async () => {},
-      credential: "a".repeat(48),
-    }, "http://127.0.0.1:41000")
-    const page = await handler(request())
-    expect(page.status).toBe(200)
-    expect(page.headers.get("Set-Cookie")).toContain("HttpOnly")
-    expect(page.headers.get("Set-Cookie")).toContain("SameSite=Strict")
-    // A no-referrer policy would make the browser send Origin: null on its own form post.
-    expect(page.headers.get("Referrer-Policy")).toBe("same-origin")
-    expect((await handler(request({}, "/projects/opaque-a/status"))).headers.get("Referrer-Policy")).toBe("same-origin")
-    expect(opens).toBe(0)
-    expect((await handler(new Request("http://127.0.0.1:41000/", { method: "HEAD" }))).status).toBe(200)
-    expect(opens).toBe(0)
+const asleep = (id: string, label = id): AccountHubProject => ({ id, label, projectRoot: `/work/${label}`, state: "asleep" })
+const opened = (id: string, label = id): AccountHubProject => ({ id, label, projectRoot: `/work/${label}`, state: "open", link: `http://127.0.0.1:43110/#token=${id}` })
 
-    const anonymous = await handler(new Request("http://127.0.0.1:41000/projects/opaque-a/open", {
-      method: "POST",
-      headers: { Origin: "null", Cookie: `flywheel_hub=${"a".repeat(48)}` },
-    }))
-    expect(anonymous.headers.get("Location")).toBe("/?notice=stale")
-    expect(opens).toBe(0)
-    const rejected = await handler(new Request("http://127.0.0.1:41000/projects/opaque-a/open", {
-      method: "POST",
-      headers: { Origin: "http://127.0.0.1:41000", Cookie: `flywheel_hub=${"b".repeat(48)}` },
-    }))
-    // A stale page's post lands on a fresh list, so the browser's own Reload
-    // reads the list again instead of re-posting the stale form.
-    expect(rejected.status).toBe(303)
-    expect(rejected.headers.get("Location")).toBe("/?notice=stale")
-    expect(opens).toBe(0)
-    const fresh = await handler(request({}, "/?notice=stale"))
-    expect(fresh.headers.get("Set-Cookie")).toContain(`flywheel_hub=${"a".repeat(48)}`)
-    const freshHtml = await fresh.text()
-    expect(freshHtml).toContain("The project list was out of date")
-    // The notice page starts nothing by itself, even for one asleep project.
-    expect(freshHtml).not.toContain('src="/hub.js"')
-    expect(await page.text()).toContain('src="/hub.js"')
+/** The hub over the projects a test holds, the key a browser got from a code
+ *  of the web command, and what the hub did. */
+async function harness(initial: readonly AccountHubProject[], actions: Partial<Pick<AccountHubOptions, "openProject" | "forgetProject">> = {}) {
+  const state = { projects: initial }
+  const opens: string[] = []
+  const forgotten: string[] = []
+  const key = createHubKey(join(temporary("flywheel-hub-"), "hub.web-token"))
+  const handler = createAccountHubHandler({
+    lane: "installed",
+    key,
+    listProjects: async () => state.projects,
+    openProject: async (id) => {
+      opens.push(id)
+      return await actions.openProject?.(id) ?? ""
+    },
+    forgetProject: async (id) => {
+      forgotten.push(id)
+      state.projects = state.projects.filter((project) => project.id !== id)
+    },
+  }, ORIGIN)
+  const post = (path: string, headers: { readonly [name: string]: string }) => handler(new Request(`${ORIGIN}${path}`, { method: "POST", headers }))
+  const browser = { Host: "127.0.0.1:41000", Origin: ORIGIN }
+  const held = await (await post("/key", { ...browser, Authorization: `Bearer ${await key.mintCode()}` })).text()
+  return {
+    state, opens, forgotten, key, handler, post, held,
+    browser: { ...browser, Authorization: `Bearer ${held}` },
+    get: (path = "/", headers: { readonly [name: string]: string } = {}) => handler(new Request(`${ORIGIN}${path}`, { headers: { Host: browser.Host, ...headers } })),
+    /** What the page of a browser with the key gets when it asks for `path`. */
+    async view(path: string): Promise<{ readonly title?: string; readonly body: string; readonly next?: string; readonly link?: string }> {
+      const response = await post(path, this.browser)
+      expect(response.status).toBe(200)
+      return { body: "", ...await response.json() }
+    },
+  }
+}
 
-    const accepted = await handler(new Request("http://127.0.0.1:41000/projects/opaque-a/open", {
-      method: "POST",
-      headers: { Origin: "http://127.0.0.1:41000", Cookie: `flywheel_hub=${"a".repeat(48)}` },
-    }))
-    expect(accepted.status).toBe(303)
-    expect(accepted.headers.get("Location")).toBe("/projects/opaque-a/status")
-    expect(opens).toBe(1)
-    await handler(new Request("http://127.0.0.1:41000/projects/opaque-a/open", {
-      method: "POST",
-      headers: { Origin: "http://127.0.0.1:41000", Cookie: `flywheel_hub=${"a".repeat(48)}` },
-    }))
-    expect(opens).toBe(1)
-    firstOpen.resolve()
-    await firstOpen.promise
-    await Promise.resolve()
-    const ready = await handler(request({}, "/projects/opaque-a/status"))
-    expect(ready.status).toBe(302)
-    expect(ready.headers.get("Location")).toContain("#token=")
-    expect((await handler(request())).headers.get("Location")).toContain("#token=")
-    expect((await handler(new Request("http://127.0.0.1:41000/", { method: "HEAD" }))).headers.get("Location")).toContain("#token=")
-
-    project = { id: "opaque-a", label: "alpha", projectRoot: "/work/alpha", state: "asleep" }
-    const asleep = await handler(request())
-    expect(asleep.status).toBe(200)
-    expect(await asleep.text()).not.toContain("43110")
-    await handler(new Request("http://127.0.0.1:41000/projects/opaque-a/open", {
-      method: "POST",
-      headers: { Origin: "http://127.0.0.1:41000", Cookie: `flywheel_hub=${"a".repeat(48)}` },
-    }))
-    expect(opens).toBe(2)
-  })
-
-  test.each(["failed", "unavailable"] as const)("uses canonical %s and later open state instead of retaining a failed hub attempt", async (state) => {
-    let project: AccountHubProject = { id: "opaque-a", label: "alpha", projectRoot: "/work/alpha", state: "asleep" }
-    const handler = createAccountHubHandler({
-      lane: "installed",
-      listProjects: async () => [project],
-      openProject: async () => {
-        project = { ...project, state, error: "could not start" }
-        throw new Error("could not start")
-      },
-      forgetProject: async () => {},
-      credential: "a".repeat(48),
-    }, "http://127.0.0.1:41000")
-    await handler(new Request("http://127.0.0.1:41000/projects/opaque-a/open", {
-      method: "POST",
-      headers: { Origin: "http://127.0.0.1:41000", Cookie: `flywheel_hub=${"a".repeat(48)}` },
-    }))
-    await Promise.resolve()
-    expect(await (await handler(request({}, "/projects/opaque-a/status"))).text()).toContain("could not start")
-
-    const freshLink = "http://127.0.0.1:43111/#token=fresh"
-    project = { ...project, state: "open", link: freshLink }
-    const attachedElsewhere = await handler(request({}, "/projects/opaque-a/status"))
-    expect(attachedElsewhere.status).toBe(302)
-    expect(attachedElsewhere.headers.get("Location")).toBe(freshLink)
-  })
-
-  test("offers one automatic retry and a themed return to the list after failure", async () => {
-    const project: AccountHubProject = { id: "opaque-a", label: "alpha", projectRoot: "/work/alpha", state: "failed", error: "could not start" }
-    const handler = createAccountHubHandler({
-      lane: "installed",
-      listProjects: async () => [project],
-      openProject: async () => { throw new Error("could not start") },
-      forgetProject: async () => {},
-      credential: "a".repeat(48),
-    }, "http://127.0.0.1:41000")
-    expect(await (await handler(request())).text()).toContain('src="/hub.js"')
-    const failure = await (await handler(request({}, "/projects/opaque-a/status"))).text()
-    const list = await (await handler(request({}, "/?notice=failed"))).text()
-    expect(list).not.toContain('src="/hub.js"')
-    expect(list).toContain("could not start")
-    expect(list).toContain('aria-label="Retry alpha"')
-    for (const page of [list, failure]) {
-      expect(page).toContain("@media(prefers-color-scheme:light){:root{--fw-bg:#f7f7f5")
-      expect(page).toContain("background:var(--fw-bg)")
+describe("what the hub tells a browser that the web command did not open", () => {
+  test("the page is the same for every request, and names no project, path or link", async () => {
+    const hub = await harness([opened("a", "alpha"), asleep("b", "beta")])
+    const page = await (await hub.get()).text()
+    expect(page).toContain("Run <code>flywheel web</code> in a terminal on this machine. It opens this page with your projects.")
+    const visitors: ReadonlyArray<{ readonly [name: string]: string }> = [{ Host: "evil.example" }, { Host: "evil.example", Origin: "http://evil.example" }, hub.browser]
+    for (const headers of visitors) {
+      expect(await (await hub.get("/?notice=removed", headers)).text()).toBe(page)
     }
-    expect(failure).toContain('<p role="alert">could not start</p>')
-    expect(failure).toContain('<a href="/?notice=failed">Return to projects.</a>')
+    expect(page).not.toMatch(/alpha|beta|\/work|token=/)
+    hub.state.projects = [asleep("c", "gamma")]
+    const response = await hub.get()
+    expect(await response.text()).toBe(page)
+    expect(response.headers.get("Set-Cookie")).toBeNull()
+    expect(hub.opens).toEqual([])
   })
 
-  test("renders duplicate labels and a branded script-free starting page", async () => {
-    const projects: AccountHubProject[] = [
-      { id: "a", label: "app", projectRoot: "/one/app", state: "starting" },
-      { id: "b", label: "app", projectRoot: "/two/app", state: "failed", error: "release failed" },
-      { id: "c", label: "closing", projectRoot: "/three/closing", state: "closing" },
-    ]
-    const handler = createAccountHubHandler({
-      lane: "installed",
-      listProjects: async () => projects,
-      openProject: async () => "",
-      forgetProject: async () => {},
-      credential: "a".repeat(48),
-    }, "http://127.0.0.1:41000")
-    const html = await (await handler(request())).text()
-    expect(html).toContain("/one/app")
-    expect(html).toContain("/two/app")
-    expect(html).toContain('http-equiv="refresh"')
-    expect(html).not.toContain('src="/hub.js"')
-    const starting = await (await handler(request({}, "/projects/a/status"))).text()
-    expect(starting).toContain('http-equiv="refresh"')
-    expect(starting).not.toContain("<script")
-    expect(starting).toContain(brandTileSvg(96, { corners: "rounded", markClass: "brand-mark" }))
-    expect(starting).toContain("<strong>Flywheel</strong>")
-    expect(starting).toContain("Opening app.")
-    expect(starting).toContain("--fw-bg:#1c1b19")
-    expect(starting).toMatch(/--spin-offset:-\d+ms/)
-    expect(starting).toContain("@media(prefers-reduced-motion:reduce)")
-    expect(starting).toContain('<main><div class="loading" role="status"')
-    // One state cue per row: the state names starting or closing, and the
-    // control that is not available yet keeps its name.
-    expect(html).not.toContain(">Starting</button>")
-    expect(html).not.toContain(">Closing</button>")
-    expect(html).toContain('aria-label="Open app (/one/app)" disabled aria-disabled="true"')
-    expect(html).toContain('aria-label="Retry app (/two/app)"')
-    expect(html).toContain('aria-label="Remove app (/two/app) from this list"')
-    expect(html).toContain('aria-label="Open closing" disabled aria-disabled="true"')
-    // Every row keeps a cell for Remove, so Open stays in one column.
-    expect(html.match(/<span class="remove"><\/span>/g)?.length).toBe(2)
-    const closing = await (await handler(request({}, "/projects/c/status"))).text()
-    expect(closing).toContain('aria-label="Closing Flywheel"')
-    expect(closing).toContain("Closing closing.")
+  test("every request about projects needs the key, the exact host and the exact origin, and a refusal does nothing", async () => {
+    const hub = await harness([opened("a", "alpha"), asleep("b", "beta")])
+    const { Authorization: _held, ...withoutKey } = hub.browser
+    const refused = {
+      "no key": withoutKey,
+      "a wrong key": { ...hub.browser, Authorization: `Bearer ${"0".repeat(48)}` },
+      "a key that is not a bearer": { ...hub.browser, Authorization: hub.held },
+      "the key in a cookie": { ...withoutKey, Cookie: `flywheel_hub=${hub.held}` },
+      "a foreign host": { ...hub.browser, Host: "evil.example" },
+      "a foreign host at the port": { ...hub.browser, Host: "evil.example:41000" },
+      "another port": { ...hub.browser, Host: "127.0.0.1:41001" },
+      "a foreign origin": { ...hub.browser, Origin: "http://evil.example" },
+      "another local origin": { ...hub.browser, Origin: "http://127.0.0.1:3000" },
+      "no origin": { Host: hub.browser.Host, Authorization: hub.browser.Authorization },
+    }
+    const page = await (await hub.get()).text()
+    for (const [why, headers] of Object.entries(refused)) {
+      for (const path of ["/projects", "/projects?notice=removed", "/projects/a", "/projects/b/open", "/projects/b/forget"]) {
+        const response = await hub.post(path, headers)
+        expect({ why, path, status: response.status, body: await response.text() }).toEqual({ why, path, status: 403, body: page })
+      }
+    }
+    expect(hub.opens).toEqual([])
+    expect(hub.forgotten).toEqual([])
+    // A plain read reaches none of them, with or without the key.
+    for (const path of ["/projects", "/projects/a", "/projects/b/open", "/projects/b/forget", "/key"]) {
+      expect((await hub.get(path, hub.browser)).status).toBe(405)
+    }
+    expect((await hub.get("/projects/a/status")).status).toBe(404)
+    expect(hub.opens).toEqual([])
   })
 })
 
-describe("removing a project from the list", () => {
-  test("forgets an asleep or failed project through an authenticated same-origin post and returns to the list", async () => {
-    let projects: AccountHubProject[] = [
-      { id: "asleep-a", label: "alpha", projectRoot: "/work/alpha", state: "asleep" },
-      { id: "open-b", label: "beta", projectRoot: "/work/beta", state: "open", link: "http://127.0.0.1:43110/#token=b" },
-      { id: "failed-c", label: "gamma", projectRoot: "/work/gamma", state: "failed", error: "could not start" },
-      { id: "unavailable-d", label: "delta", projectRoot: "/work/delta", state: "unavailable", error: "browser could not start" },
-    ]
-    const forgotten: string[] = []
-    const handler = createAccountHubHandler({
-      lane: "installed",
-      listProjects: async () => projects,
-      openProject: async () => "",
-      forgetProject: async (id) => {
-        forgotten.push(id)
-        projects = projects.filter((project) => project.id !== id)
-      },
-      credential: "a".repeat(48),
-    }, "http://127.0.0.1:41000")
-    const post = (id: string, headers: HeadersInit = { Origin: "http://127.0.0.1:41000", Cookie: `flywheel_hub=${"a".repeat(48)}` }) =>
-      handler(new Request(`http://127.0.0.1:41000/projects/${id}/forget`, { method: "POST", headers }))
-
-    const html = await (await handler(request())).text()
-    expect(html).toContain('action="/projects/asleep-a/forget"')
-    expect(html).toContain('action="/projects/failed-c/forget"')
-    expect(html).not.toContain('action="/projects/open-b/forget"')
-    expect(html).not.toContain('action="/projects/unavailable-d/forget"')
-
-    expect((await post("asleep-a", { Cookie: `flywheel_hub=${"a".repeat(48)}` })).headers.get("Location")).toBe("/?notice=stale")
-    expect(forgotten).toEqual([])
-    expect((await post("open-b")).status).toBe(409)
-    expect((await post("unavailable-d")).status).toBe(409)
-    expect(forgotten).toEqual([])
-    expect((await post("missing")).headers.get("Location")).toBe("/?notice=gone")
-
-    const removed = await post("asleep-a")
-    expect(removed.status).toBe(303)
-    expect(removed.headers.get("Location")).toBe("/?notice=removed")
-    expect(forgotten).toEqual(["asleep-a"])
-    expect(await (await handler(request())).text()).not.toContain("alpha")
-    expect((await post("failed-c")).status).toBe(303)
-    expect(forgotten).toEqual(["asleep-a", "failed-c"])
+describe("the code that the web command gives", () => {
+  test("lets one browser in once, and only from the hub's own page", async () => {
+    const hub = await harness([])
+    const code = await hub.key.mintCode()
+    const other = await hub.key.mintCode()
+    const bearer = { Host: hub.browser.Host, Origin: ORIGIN, Authorization: `Bearer ${code}` }
+    expect((await hub.post("/key", { ...bearer, Host: "evil.example" })).status).toBe(403)
+    expect((await hub.post("/key", { ...bearer, Origin: "http://evil.example" })).status).toBe(403)
+    expect((await hub.post("/key", hub.browser)).status).toBe(403)
+    const answer = await hub.post("/key", bearer)
+    expect({ status: answer.status, key: await answer.text(), cached: answer.headers.get("Cache-Control") }).toEqual({ status: 200, key: hub.held, cached: "no-store" })
+    expect((await hub.post("/key", bearer)).status).toBe(403)
+    // A code is not the key, and using one leaves the others.
+    expect((await hub.post("/projects", { ...bearer, Authorization: `Bearer ${other}` })).status).toBe(403)
+    expect((await hub.post("/key", { ...bearer, Authorization: `Bearer ${other}` })).status).toBe(200)
   })
 
-  test("returns to the list without starting the one project that remains", async () => {
-    let projects: AccountHubProject[] = [
-      { id: "p1", label: "one", projectRoot: "/work/one", state: "asleep" },
-      { id: "p2", label: "two", projectRoot: "/work/two", state: "asleep" },
-    ]
-    const handler = createAccountHubHandler({
-      lane: "installed",
-      listProjects: async () => projects,
-      openProject: async () => "",
-      forgetProject: async (id) => { projects = projects.filter((project) => project.id !== id) },
-      credential: "a".repeat(48),
-    }, "http://127.0.0.1:41000")
-    const removed = await handler(new Request("http://127.0.0.1:41000/projects/p1/forget", {
-      method: "POST",
-      headers: { Origin: "http://127.0.0.1:41000", Cookie: `flywheel_hub=${"a".repeat(48)}` },
-    }))
-    const list = await (await handler(request({}, removed.headers.get("Location") ?? ""))).text()
-    expect(list).toContain("Removed the project from this list.")
-    expect(list).toContain("<strong>two</strong>")
-    expect(list).not.toContain('src="/hub.js"')
-    expect(list).not.toContain("data-auto-open")
+  test("expires after minutes, and the key outlives the service in an owner-only file", async () => {
+    const path = join(temporary("flywheel-hub-key-"), "serve", "hub.web-token")
+    let now = 1_000
+    const first = createHubKey(path, () => now)
+    const [early, late, last] = [await first.mintCode(), await first.mintCode(), await first.mintCode()]
+    now += 5 * 60_000 - 1
+    const key = await first.redeem(early)
+    expect(key).toMatch(/^[0-9a-f]{48}$/)
+    now += 1
+    expect(await first.redeem(late)).toBeUndefined()
+    if (process.platform !== "win32") expect(statSync(path).mode & 0o777).toBe(0o600)
+
+    const next = createHubKey(path)
+    expect(await next.admits(key)).toBe(true)
+    expect(await next.admits(undefined)).toBe(false)
+    // The codes of the service that ended are gone with it.
+    expect(await next.redeem(last)).toBeUndefined()
+    expect(await next.redeem(await next.mintCode())).toBe(key)
+  })
+})
+
+describe("the list", () => {
+  test("shows each state, tells two projects of one name apart, and follows a state that changes", async () => {
+    const hub = await harness([
+      { id: "a", label: "app", projectRoot: "/one/app", state: "starting" },
+      { id: "b", label: "app", projectRoot: "/two/app", state: "failed", error: "release <failed>" },
+      { id: "c", label: "closing", projectRoot: "/three/closing", state: "closing" },
+      { id: "d", label: "<delta>", projectRoot: "/four/delta", state: "unavailable", error: "browser could not start" },
+      asleep("e", "echo"),
+      opened("f", "foxtrot"),
+    ])
+    const { title, body, next } = await hub.view("/projects")
+    expect({ title, next }).toEqual({ title: "Flywheel", next: "/projects" })
+    expect(body).toContain('<span class="path" title="/one/app">/one/app</span>')
+    expect(body).toContain('<span class="path" title="/two/app">/two/app</span>')
+    // One state cue per row: the state names starting or closing, and the
+    // control that is not available yet keeps its name.
+    expect(body).toContain('aria-label="Open app (/one/app)" disabled aria-disabled="true">Open</button>')
+    expect(body).toContain('aria-label="Open closing" disabled aria-disabled="true">Open</button>')
+    expect(body).toContain('value="/projects/b/open" aria-label="Retry app (/two/app)">Retry</button>')
+    expect(body).toContain('<span role="alert">release &lt;failed&gt;</span>')
+    expect(body).toContain('value="/projects/d/open" aria-label="Retry &lt;delta&gt;">Retry</button>')
+    expect(body).toContain('value="/projects/e/open" aria-label="Open echo">Open</button>')
+    expect(body).toContain('href="http://127.0.0.1:43110/#token=f" aria-label="Open foxtrot">Open</a>')
+    // Only an asleep or failed project can go, and every row keeps the cell.
+    expect([...body.matchAll(/value="\/projects\/(\w)\/forget" aria-label="([^"]+)"/g)].map((match) => [match[1], match[2]])).toEqual([
+      ["b", "Remove app (/two/app) from this list"], ["e", "Remove echo from this list"],
+    ])
+    expect(body.match(/<span class="remove"><\/span>/g)?.length).toBe(4)
+
+    hub.state.projects = [asleep("e", "echo"), opened("f", "foxtrot")]
+    expect((await hub.view("/projects")).next).toBeUndefined()
+    expect(hub.opens).toEqual([])
+  })
+
+  test("with no known project says how to add one", async () => {
+    const hub = await harness([])
+    const view = await hub.view("/projects")
+    expect(view.body).toContain("No project is registered. Open Flywheel in a project's terminal to add it.")
+    expect(view.next).toBeUndefined()
+  })
+
+  test("removes an asleep or failed project, and then starts nothing by itself", async () => {
+    const hub = await harness([asleep("a", "alpha"), opened("b", "beta"), { ...asleep("c", "gamma"), state: "failed", error: "could not start" }, { ...asleep("d", "delta"), state: "unavailable", error: "no page" }])
+    for (const id of ["b", "d"]) expect((await hub.view(`/projects/${id}/forget`)).body).toContain("That project is in use")
+    expect((await hub.view("/projects/missing/forget")).body).toContain("no longer on this list")
+    expect(hub.forgotten).toEqual([])
+
+    const removed = await hub.view("/projects/a/forget")
+    expect(removed.body).toContain("Removed the project from this list.")
+    expect(removed.body).not.toContain("alpha")
+    await hub.view("/projects/c/forget")
+    expect(hub.forgotten).toEqual(["a", "c"])
+
+    // The one project that remains sleeps, and a list where a person just
+    // acted leaves it asleep, also while it still follows a change.
+    hub.state.projects = [asleep("e"), { ...asleep("f"), state: "closing" }]
+    const following = await hub.view("/projects/e/forget")
+    expect(following.next).toBe("/projects?notice=removed")
+    hub.state.projects = [asleep("f")]
+    expect((await hub.view(following.next ?? "")).body).toContain('aria-label="Open f"')
+    expect((await hub.view("/projects?notice=stale")).body).toContain("The project list was out of date")
+    expect(hub.opens).toEqual([])
+  })
+})
+
+describe("opening a project", () => {
+  test("follows the start in Flywheel's look, starts it once, and then gives its link", async () => {
+    const start = Promise.withResolvers<string>()
+    const hub = await harness([asleep("a", "alpha & co"), asleep("b")], { openProject: () => start.promise })
+    const view = await hub.view("/projects/a/open")
+    expect({ title: view.title, next: view.next }).toEqual({ title: "alpha & co | Flywheel", next: "/projects/a" })
+    expect(view.body).toStartWith('<div class="card" role="status" aria-label="Starting Flywheel">')
+    expect(view.body).toContain(brandTileSvg(96, { corners: "rounded", markClass: "brand-mark" }))
+    expect(view.body).toContain("Opening alpha &amp; co.")
+    // The view that follows is the same text, so the page changes nothing on the screen.
+    expect(await hub.view("/projects/a")).toEqual(view)
+    await hub.view("/projects/a/open")
+    expect(hub.opens).toEqual(["a"])
+    expect((await hub.view("/projects")).body).toContain('aria-label="Open alpha &amp; co" disabled')
+
+    hub.state.projects = [{ ...asleep("a", "alpha & co"), state: "closing" }, asleep("b")]
+    const closing = await hub.view("/projects/a")
+    expect(closing.body).toContain('aria-label="Closing Flywheel"')
+    expect(closing.body).toContain("Closing alpha &amp; co.")
+
+    hub.state.projects = [opened("a"), asleep("b")]
+    start.resolve("")
+    expect(await hub.view("/projects/a")).toEqual({ body: "", link: "http://127.0.0.1:43110/#token=a" })
+    expect((await hub.view("/projects/missing")).body).toContain("no longer on this list")
+    expect(hub.opens).toEqual(["a"])
+  })
+
+  test("the only known project opens or starts by itself, also after the service that was starting it is gone", async () => {
+    const hub = await harness([opened("a")])
+    expect((await hub.view("/projects")).link).toBe("http://127.0.0.1:43110/#token=a")
+    hub.state.projects = [asleep("a")]
+    expect((await hub.view("/projects")).next).toBe("/projects/a")
+    expect(hub.opens).toEqual(["a"])
+
+    const successor = await harness([asleep("a")])
+    expect((await successor.view("/projects/a")).body).toContain("Opening a.")
+    expect(successor.opens).toEqual(["a"])
+  })
+
+  test.each(["failed", "unavailable"] as const)("a project that ends %s returns to the list with the cause and Retry, and the address retries a failed one once", async (state) => {
+    const hub = await harness([asleep("a", "alpha")], {
+      openProject: async () => {
+        hub.state.projects = [{ ...asleep("a", "alpha"), state, error: "could not start" }]
+        throw new Error("could not start")
+      },
+    })
+    const expectList = (view: Awaited<ReturnType<typeof hub.view>>): void => {
+      expect(view.body).toContain("The project did not start.")
+      expect(view.body).toContain('<span role="alert">could not start</span>')
+      expect(view.body).toContain('aria-label="Retry alpha"')
+      // Nothing follows, so nothing retries again.
+      expect(view.next).toBeUndefined()
+    }
+    await hub.view("/projects")
+    await Promise.resolve()
+    expectList(await hub.view("/projects/a"))
+    expect(hub.opens).toEqual(["a"])
+
+    await hub.view("/projects")
+    await Promise.resolve()
+    // A page that cannot be served is no failed start: the list shows it at once.
+    expect(hub.opens).toEqual(state === "failed" ? ["a", "a"] : ["a"])
+    expectList(await hub.view("/projects/a"))
   })
 })
 
 describe("the hub's browser posture", () => {
-  test("carries the web client's tile as its icon so a bookmark shows it", async () => {
-    const handler = createAccountHubHandler({
-      lane: "installed",
-      listProjects: async () => [{ id: "opaque-a", label: "alpha", projectRoot: "/work/alpha", state: "starting" }],
-      openProject: async () => "",
-      forgetProject: async () => {},
-      credential: "a".repeat(48),
-    }, "http://127.0.0.1:41000")
-    const link = '<link rel="icon" href="/icon.svg" type="image/svg+xml">'
-    expect(await (await handler(request())).text()).toContain(link)
-    expect(await (await handler(request({}, "/projects/opaque-a/status"))).text()).toContain(link)
-    const icon = await handler(request({}, "/icon.svg"))
-    expect(icon.status).toBe(200)
+  test("serves the page's files with one policy, and the length of GET to HEAD", async () => {
+    const hub = await harness([])
+    const page = await hub.get()
+    expect(await page.text()).toContain('<link rel="icon" href="/icon.svg" type="image/svg+xml">')
+    expect(page.headers.get("Content-Security-Policy")).toContain("script-src 'self'")
+    const icon = await hub.get("/icon.svg")
     expect(icon.headers.get("Content-Type")).toBe("image/svg+xml")
     expect(await icon.text()).toBe(brandTileSvg(512, { corners: "rounded" }))
-    expect((await handler(new Request("http://127.0.0.1:41000/icon.svg", { method: "POST" }))).status).toBe(405)
-    // Over the wire, HEAD states the length GET sends.
-    const server = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: handler })
+    expect((await hub.post("/icon.svg", hub.browser)).status).toBe(405)
+    expect((await hub.get("/missing")).status).toBe(404)
+    const server = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: hub.handler })
     try {
       for (const path of ["/icon.svg", "/hub.js", "/"]) {
         const got = await fetch(`http://127.0.0.1:${server.port}${path}`)
@@ -294,7 +306,7 @@ describe("the hub's fixed port", () => {
       const bind = spyOn(Bun, "serve").mockImplementation(() => { throw other })
       let thrown: unknown
       try {
-        startAccountHub({ lane: "installed", listProjects: async () => [], openProject: async () => "", forgetProject: async () => {}, credential: "a".repeat(48) })
+        startAccountHub({ lane: "installed", listProjects: async () => [], openProject: async () => "", forgetProject: async () => {}, key: createHubKey("/scratch/hub.web-token") })
       } catch (error) {
         thrown = error
       } finally {
@@ -308,7 +320,7 @@ describe("the hub's fixed port", () => {
     const message = `Failed to start server. Is port ${port} in use?`
     const bind = spyOn(Bun, "serve").mockImplementation(() => { throw Object.assign(new Error(message), { code: "EADDRINUSE" }) })
     try {
-      expect(() => startAccountHub({ lane, listProjects: async () => [], openProject: async () => "", forgetProject: async () => {}, credential: "a".repeat(48) }))
+      expect(() => startAccountHub({ lane, listProjects: async () => [], openProject: async () => "", forgetProject: async () => {}, key: createHubKey("/scratch/hub.web-token") }))
         .toThrow(expect.objectContaining({ name: "ServeStartupFailure", message, refusal: { kind: "port-in-use", port } }))
     } finally {
       bind.mockRestore()

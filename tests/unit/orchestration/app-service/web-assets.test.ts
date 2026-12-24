@@ -70,7 +70,7 @@ describe("Control UI asset lifecycle", () => {
     expect(launches).toEqual([["/usr/bin/bun", "run", "--cwd", join(fixture.snapshot, "webview"), "build"]])
     await mkdir(join(fixture.checkout, "webview", "dist", "phone"), { recursive: true })
     await writeFile(join(fixture.checkout, "webview", "dist", "phone", "webview.js"), "new build")
-    const response = await serveControlUiStatic(new Request(`http://localhost/client/${identity}/phone/webview.js`), state, "/project")
+    const response = await serveControlUiStatic(new Request(`http://localhost/client/${identity}/phone/webview.js`), state)
     expect(response.status).toBe(200)
     expect(await response.text()).toBe("original client")
   })

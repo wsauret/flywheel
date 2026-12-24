@@ -14,15 +14,15 @@ function generateToken(): string {
   return randomBytes(24).toString("hex")
 }
 
-/** The project's browser token: the one at `path` when it holds a token,
- *  otherwise a new one written there owner-only, in a directory this creates
- *  owner-only when it is absent. The token belongs to the project, not to one
- *  runtime process or one serve lane, so the link a browser stored keeps
- *  opening the project across restarts and whichever lane serves it. A file
+/** The browser token at `path` when it holds one, otherwise a new one written
+ *  there owner-only, in a directory this creates owner-only when it is absent.
+ *  The token belongs to what the path names, a project or a lane's hub, and
+ *  not to one runtime process, so what a browser stored keeps working across
+ *  restarts. A file
  *  that does not hold a token, whatever else it holds, is replaced rather
  *  than trusted.
  *
- *  Both lanes can start a project at once, so a token is written only under
+ *  Two processes can start at once, so a token is written only under
  *  the cross-process lock `<path>.lock`, after the file is read again under
  *  it: a token another start published while this one waited is adopted,
  *  never replaced. A valid token is read without the lock. The new token is
@@ -70,9 +70,14 @@ async function readToken(path: string): Promise<string | undefined> {
     const stored = (await readFile(path, "utf8")).trim()
     return TOKEN_PATTERN.test(stored) ? stored : undefined
   } catch {
-    // Absent: the first start for this project.
+    // Absent: the first use.
     return undefined
   }
+}
+
+/** The token a plain request presents as a bearer. */
+export function bearerToken(headers: Headers): string | undefined {
+  return headers.get("Authorization")?.match(/^Bearer\s+(\S+)$/i)?.[1]
 }
 
 /** Authorize a presented token against the runtime's own using padded

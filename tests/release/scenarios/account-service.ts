@@ -14,7 +14,6 @@ import type { ScenarioContext, ScenarioResult } from "./scenario-context.js"
 const READY_TIMEOUT_MS = 60_000
 
 interface RegisteredProject {
-  readonly id: string
   readonly projectRoot: string
 }
 
@@ -59,16 +58,7 @@ async function waitForReady(diagnosticRoot: string, projectRoot: string): Promis
   })
 }
 
-async function wakeProject(diagnosticRoot: string, project: RegisteredProject, cookie: string, hubOrigin: string): Promise<number> {
-  const response = await fetch(`${hubOrigin}/projects/${project.id}/open`, {
-    method: "POST",
-    redirect: "manual",
-    headers: { Origin: hubOrigin, Cookie: cookie },
-  })
-  if (response.status !== 303) throw new Error(`wake for ${project.projectRoot} returned ${response.status}`)
-  return await waitForReady(diagnosticRoot, project.projectRoot)
-}
-
+/** Attaches a client to the project, which opens it and holds it open. */
 async function holdProject(userDataRoot: string, projectRoot: string): Promise<HeldProjectClient> {
   const credential = readFileSync(accountServeTokenPath(userDataRoot, "installed"), "utf8").trim()
   const client = createSocketRuntimeClient({
@@ -126,7 +116,7 @@ export async function runAccountServiceScenario(context: ScenarioContext): Promi
   try {
     for (const projectRoot of roots) {
       const project = await registry.record({ projectRoot, label: projectRoot.split("/").at(-1) ?? projectRoot })
-      projects.push({ id: project.id, projectRoot: project.projectRoot })
+      projects.push({ projectRoot: project.projectRoot })
     }
   } finally {
     await registry.dispose()
@@ -134,7 +124,6 @@ export async function runAccountServiceScenario(context: ScenarioContext): Promi
 
   const stdoutPath = join(context.evidenceDir, "serve.stdout.log")
   const stderrPath = join(context.evidenceDir, "serve.stderr.log")
-  const hubRecordPath = join(context.workDir, "hub-origin")
   const child = Bun.spawn([
     context.binaryPath,
     "serve",
@@ -149,7 +138,6 @@ export async function runAccountServiceScenario(context: ScenarioContext): Promi
       FLYWHEEL_LOG_LEVEL: "DEBUG",
       FLYWHEEL_INTERNAL_RELEASE_HARNESS: "account-service-isolation-v1",
       FLYWHEEL_INTERNAL_RELEASE_HUB_PORT: "0",
-      FLYWHEEL_INTERNAL_RELEASE_HUB_RECORD: hubRecordPath,
       // The scenario measures the resident service with no project open,
       // which an isolated home's service would not stay up for.
       FLYWHEEL_INTERNAL_RESIDENT_SERVICE: "1",
@@ -166,11 +154,6 @@ export async function runAccountServiceScenario(context: ScenarioContext): Promi
       return readServePid(userDataRoot)
     })
     const { timeline } = context
-    const hubOrigin = await timeline.time("hub-ready", () => waitFor("isolated account hub", () => {
-      if (!existsSync(hubRecordPath)) return undefined
-      const origin = readFileSync(hubRecordPath, "utf8").trim()
-      return origin.length > 0 ? origin : undefined
-    }))
 
     const zero = await timeline.time("idle-zero", () => settledSample(pid))
     metrics["accountService.zeroProjectRssMb"] = zero.rssMb
@@ -183,29 +166,31 @@ export async function runAccountServiceScenario(context: ScenarioContext): Promi
       failures.push("account service allocated project Workers before the first open")
     }
 
-    const page = await fetch(`${hubOrigin}/`, { redirect: "manual" })
-    const cookie = page.headers.get("set-cookie")?.split(";", 1)[0]
-    if (page.status !== 200 || !cookie) throw new Error(`fixed page did not issue its mutation cookie (${page.status})`)
     const project = (index: number): RegisteredProject => {
       const value = projects[index]
       if (!value) throw new Error(`account service fixture has no project at index ${index}`)
       return value
     }
 
-    await timeline.time("open-0", () => wakeProject(context.workDir, project(0), cookie, hubOrigin))
-    heldClients.push(await timeline.time("hold-0", () => holdProject(userDataRoot, project(0).projectRoot)))
+    /** Opens the project by the attach that then holds it, and measures the open. */
+    const openProject = async (index: number): Promise<number> => {
+      const { projectRoot } = project(index)
+      heldClients.push(await holdProject(userDataRoot, projectRoot))
+      return await waitForReady(context.workDir, projectRoot)
+    }
+
+    await timeline.time("open-0", () => openProject(0))
     const one = await timeline.time("idle-one", () => settledSample(pid))
     metrics["accountService.oneProjectRssMb"] = one.rssMb
     writeFileSync(join(context.evidenceDir, "processes-one-project.txt"), one.evidence)
 
-    const openDurations = [await timeline.time("open-1", () => wakeProject(context.workDir, project(1), cookie, hubOrigin))]
-    heldClients.push(await timeline.time("hold-1", () => holdProject(userDataRoot, project(1).projectRoot)))
+    const openDurations = [await timeline.time("open-1", () => openProject(1))]
     const two = await timeline.time("idle-two", () => settledSample(pid))
     metrics["accountService.twoProjectRssMb"] = two.rssMb
     metrics["accountService.secondProjectIncrementalRssMb"] = two.rssMb - one.rssMb
     writeFileSync(join(context.evidenceDir, "processes-two-projects.txt"), two.evidence)
 
-    openDurations.push(await timeline.time("open-2", () => wakeProject(context.workDir, project(2), cookie, hubOrigin)), await timeline.time("open-3", () => wakeProject(context.workDir, project(3), cookie, hubOrigin)))
+    openDurations.push(await timeline.time("open-2", () => openProject(2)), await timeline.time("open-3", () => openProject(3)))
     const [open1Ms, open2Ms, open3Ms] = openDurations
     if (open1Ms === undefined || open2Ms === undefined || open3Ms === undefined) throw new Error("account service did not record three warm opens")
     metrics["accountService.open1Ms"] = open1Ms
@@ -274,8 +259,7 @@ export async function runAccountServiceScenario(context: ScenarioContext): Promi
       }
       if (workers("maintenance") !== 0) failures.push(`executor for ${value.projectRoot} allocated ${workers("maintenance")} maintenance Workers; the account service owns maintenance`)
     }
-    await timeline.time("reopen-0", () => wakeProject(context.workDir, project(0), cookie, hubOrigin))
-    heldClients.push(await timeline.time("rehold-0", () => holdProject(userDataRoot, project(0).projectRoot)))
+    await timeline.time("reopen-0", () => openProject(0))
   } catch (error) {
     failures.push(`account service: ${String(error)}`)
   } finally {

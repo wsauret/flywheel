@@ -63,6 +63,16 @@ describe("a known project's address while the project is not open", () => {
     expect(project.wakes).toEqual([ROOT])
   })
 
+  test("a request for another host or port starts nothing and learns nothing of the project", async () => {
+    const project = harness()
+    const origin = await project.origin()
+    for (const Host of ["evil.example", `evil.example:${new URL(origin).port}`, "127.0.0.1", "127.0.0.1:1", `localhost:${new URL(origin).port}`]) {
+      const response = await fetch(`${origin}/`, { headers: { Host, Accept: "text/html", "Sec-Fetch-Site": "same-origin" } })
+      expect({ Host, status: response.status, body: await response.text() }).toEqual({ Host, status: 403, body: "Forbidden" })
+    }
+    expect(project.wakes).toEqual([])
+  })
+
   test("the page's own client knocking at the socket starts the project, and another origin does not", async () => {
     const project = harness()
     const origin = await project.origin()

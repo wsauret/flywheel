@@ -19,3 +19,9 @@ declare module "*.workflow.yaml" {
   const text: string;
   export default text;
 }
+
+// A browser script that the runtime serves as it is, imported as text the same way.
+declare module "*.page.js" {
+  const text: string;
+  export default text;
+}

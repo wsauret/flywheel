@@ -1,13 +1,13 @@
 import { describe, expect, it, spyOn } from "bun:test"
 import * as childProcess from "node:child_process"
-import { realpathSync, writeFileSync } from "node:fs"
+import { readFileSync, realpathSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { osAccount } from "../../../../src/infra/platform/os-account.js"
 import { resolveTuiUatAuthProfile, sandboxEnvironment, searchTuiUatEvents } from "../../../../scripts/uat/harness.js"
 import { AuthProfileStore } from "../../../../src/infra/providers/auth/store/auth-profile-store.js"
 import { attachApp, encodeSgrMouse, killTmuxSession, launchApp, launchCommand, openWindow, PanePollError, startSessionReaper, tmuxCommand } from "../../../../scripts/uat/tmux-driver.js"
 import { releaseHarnessRuntimeOptions } from "../../../../src/cli/account-service/serve.js"
-import { runWeb } from "../../../../src/cli/commands/web.js"
+import { createHubKey } from "../../../../src/orchestration/app-service/account/web-serving/hub-key.js"
 import { temporaryDirectories } from "../../../helpers/directories.js"
 import * as fixture from "../../../helpers/real-process-fixture.js"
 import { harnessShellRestriction, SHELL_RESTRICTED_HARNESS_ID } from "../../../../src/orchestration/agent-runtime/tools/bash/shell-restriction.js"
@@ -96,21 +96,12 @@ describe("TUI UAT sandbox", () => {
     }
   })
 
-  it("opens the hub its own account service bound, never the operator's fixed hub", async () => {
+  it("gives its own account service a hub of its own, never the operator's fixed hub", () => {
     const env = sandboxEnvironment({ root: temporary("uat-sandbox-") })
-    const hub = releaseHarnessRuntimeOptions(env).startHub!({ lane: "installed", listProjects: async () => [], openProject: async () => "", forgetProject: async () => {}, credential: "credential" })
-    const opened: string[] = []
-    const errors: string[] = []
-    try {
-      const attach = { lane: "installed" as const, socketPath: "socket", connectionPreface: () => new Uint8Array(), ensure: async () => undefined, openProject: async () => {}, restart: () => Promise.reject(new Error("a web command never restarts")), requestModule: () => Promise.reject(new Error("a web command sends no module request")), close: () => {} }
-      await runWeb([], { executionCwd: "/sandbox/project", projectRoot: "/sandbox/project", accountHome: "/sandbox/home", userDataRoot: "/sandbox/home/.flywheel" }, attach, async (url) => { opened.push(url); return true }, { log() {}, error: (line) => errors.push(line), env })
-    } finally {
-      hub.stop()
-      process.exitCode = 0
-    }
-    expect(errors).toEqual([])
+    const hub = releaseHarnessRuntimeOptions(env).startHub!({ lane: "installed", listProjects: async () => [], openProject: async () => "", forgetProject: async () => {}, key: createHubKey("/scratch/hub.web-token") })
+    hub.stop()
     expect(hub.origin).not.toBe("http://127.0.0.1:41000")
-    expect(opened).toEqual([`${hub.origin}/`])
+    expect(readFileSync(env.FLYWHEEL_INTERNAL_RELEASE_HUB_RECORD, "utf8")).toBe(`${hub.origin}\n`)
   })
 })
 

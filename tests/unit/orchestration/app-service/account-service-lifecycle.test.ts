@@ -232,6 +232,7 @@ describe("AccountService monotonic lifecycle", () => {
       credential: Redacted.make(credential),
       answerCutover: async () => "busy",
       answerRestart: async () => "busy",
+      browserLink: async () => { throw new Error("no browser in this test") },
       moduleRequest: async () => { throw new Error("no module service in this test") },
       client: async () => ({ kind: "failed", error: "no client in this test" }),
       canonicalizeProjectRoot: (root) => root,

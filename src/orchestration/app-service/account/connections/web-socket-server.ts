@@ -4,8 +4,8 @@ import { NetAddress } from "effect/net"
 import { Socket, SocketServer } from "effect/socket"
 
 import { Log } from "../../../../infra/diagnostics/log.js"
-import { isServedOrigin } from "../web-serving/origin-check.js"
-import { authorizeToken } from "../web-serving/token-auth.js"
+import { isServedHost, isServedOrigin } from "../web-serving/origin-check.js"
+import { authorizeToken, bearerToken } from "../web-serving/token-auth.js"
 
 /** The loopback browser placement of the runtime protocol server: a
  *  `SocketServer` whose accepted connections are WebSocket upgrades from a
@@ -13,8 +13,9 @@ import { authorizeToken } from "../web-serving/token-auth.js"
  *
  *  `bun-socket-rpc.ts` accepts from a bound unix socket and
  *  `relay-socket-server.ts` from relay channels. This binds one HTTP listener
- *  on `127.0.0.1`, at the project's own port when that port is free: every
- *  path but `/socket` serves the web client's static files, and `/socket`
+ *  on `127.0.0.1`, at the project's own port when that port is free, and
+ *  answers only requests that name that address as their host: every path but
+ *  `/socket` serves the web client's static files, and `/socket`
  *  becomes a protocol connection only when the page's Origin is this
  *  listener's own and it presents the runtime's token as the WebSocket
  *  subprotocol. From the RPC protocol's side the three servings are the same
@@ -142,8 +143,7 @@ const TOKEN_PROTOCOL_HEADER = "Sec-WebSocket-Protocol"
  *  asks whether its stored token still opens this runtime without opening a
  *  socket, since a browser reports a refused upgrade only as a failure. */
 function presentedToken(request: Request): string | undefined {
-  const bearer = request.headers.get("Authorization")?.match(/^Bearer\s+(\S+)$/i)?.[1]
-  return bearer ?? request.headers.get(TOKEN_PROTOCOL_HEADER)?.trim()
+  return bearerToken(request.headers) ?? request.headers.get(TOKEN_PROTOCOL_HEADER)?.trim()
 }
 
 /** Whether this request is admitted at the socket: the page's Origin is this
@@ -193,8 +193,9 @@ export function webSocketServerLayer(options: WebSocketServerOptions): Layer.Lay
         hostname: HOSTNAME,
         port,
         fetch(request, activeServer) {
-          if (new URL(request.url).pathname !== SOCKET_PATH) return options.staticResponse(request)
           const served = `http://${HOSTNAME}:${activeServer.port}`
+          if (!isServedHost(request.headers, served)) return forbidden()
+          if (new URL(request.url).pathname !== SOCKET_PATH) return options.staticResponse(request)
           if (!admits(request, served, options.token)) return forbidden()
           if (!accept) return new Response("Service Unavailable", { status: 503 })
           if (request.headers.get("Upgrade")?.toLowerCase() !== "websocket") return admitted()

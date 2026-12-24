@@ -6,7 +6,7 @@ import type { AccountProjectRegistry } from "./account-project-registry.js"
 import type { AccountService, ProjectSlot } from "./account-service.js"
 import type { ControlUiAssets, ControlUiAssetState } from "./web-serving/control-ui-assets.js"
 import { startAccountHub, type AccountHubOptions, type AccountHubProject, type Hub } from "./web-serving/hub.js"
-import { createHubMutationCredential } from "./web-serving/origin-check.js"
+import { createHubKey } from "./web-serving/hub-key.js"
 import { keepProjectAddresses, type ProjectAddressReading } from "./web-serving/project-addresses.js"
 
 /** Whether an open project's browser endpoint serves, and at which link. */
@@ -65,6 +65,8 @@ function addressReading(slot: ProjectSlot<unknown> | undefined): ProjectAddressR
 
 export interface AccountWebAddressOptions<Runtime extends BrowserProject> {
   readonly lane: ServeLane
+  /** The file that keeps the hub's browser key. */
+  readonly hubKeyPath: string
   readonly service: AccountService<Runtime>
   readonly registry: Pick<AccountProjectRegistry, "list" | "forget">
   readonly assets: Pick<ControlUiAssets, "prepare" | "openable">
@@ -72,6 +74,9 @@ export interface AccountWebAddressOptions<Runtime extends BrowserProject> {
 }
 
 export interface AccountWebAddresses {
+  /** A link to the hub that lets one browser in once, for the web command to
+   *  open (ARCH-PROTOCOL-083). Rejects when the hub's key cannot be kept. */
+  readonly hubLink: () => Promise<string>
   /** Hands a project's own address to its endpoint, which binds it next. */
   readonly release: (projectRoot: string) => void
   /** Lets go of every address at once, so a successor can bind them. */
@@ -83,12 +88,13 @@ export interface AccountWebAddresses {
  *  project's own address while that project is not open (PI-LOCAL-002). */
 export function startAccountWebAddresses<Runtime extends BrowserProject>(options: AccountWebAddressOptions<Runtime>): AccountWebAddresses {
   const { service, registry, assets } = options
+  const key = createHubKey(options.hubKeyPath)
   // The hub starts first, because a project's address links to the origin
   // the hub bound. A forget, which reads the addresses, comes from a request
   // to the hub, after both exist.
   const hub = (options.startHub ?? startAccountHub)({
     lane: options.lane,
-    credential: createHubMutationCredential(),
+    key,
     listProjects: async () => (await registry.list()).map((project) => hubProject(project, service.project(project.projectRoot), assets.prepare())),
     openProject: async (id) => {
       const project = (await registry.list()).find((candidate) => candidate.id === id)
@@ -119,6 +125,7 @@ export function startAccountWebAddresses<Runtime extends BrowserProject>(options
     hubOrigin: hub.origin,
   })
   return {
+    hubLink: async () => `${hub.origin}/#code=${await key.mintCode()}`,
     release: addresses.release,
     stop: () => {
       hub.stop()

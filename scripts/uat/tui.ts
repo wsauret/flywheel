@@ -28,7 +28,7 @@ bun run uat:tui <verb> <handle> [arguments]
                              Wait for literal text or a regular expression.
   events <args> ...          Run installed flywheel events search in the sandbox.
   web                        Run installed flywheel web in the sandbox and print
-                             the sandbox hub address it opened.
+                             its link, which lets one browser in once.
   stop                       End the process tree and remove HOME and credentials.
 
 Every action prints the resulting pane. Failures print the last observed pane.

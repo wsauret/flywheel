@@ -27,6 +27,8 @@ export interface ClientBundle {
 }
 
 export type AccountAttach =
+  /** Opens the project, for `runtime` to attach its protocol on the
+   *  connection, and for `browser` to get a link for the person's browser. */
   | { readonly intent: "runtime" | "browser"; readonly projectRoot: string; readonly credential: string }
   /** Asks the service to make way for a successor: `cutover` when the
    *  service may be superseded by the current build or source, `restart`
@@ -62,7 +64,10 @@ export interface AccountAttachReader {
 export type AccountAttachResponse =
   | ({ readonly kind: "phase" } & RuntimeStartupPhase)
   | { readonly kind: "starting" }
+  /** The project is open, and protocol bytes follow a `runtime` attach. */
   | { readonly kind: "ready" }
+  /** The answer to a `browser` attach: a link that lets one browser in once. */
+  | { readonly kind: "browser"; readonly link: string }
   /** `refusal` names a cause whose remedy is not the lane reset. */
   | { readonly kind: "failed"; readonly error: string; readonly refusal?: ServeStartRefusal }
   | { readonly kind: "busy" }
@@ -78,6 +83,7 @@ type AccountAttachResponseReadResult =
   | { readonly kind: "pending" }
   | { readonly kind: "starting" }
   | { readonly kind: "ready"; readonly remainder: Uint8Array }
+  | { readonly kind: "browser"; readonly link: string }
   | { readonly kind: "failed"; readonly error: string; readonly refusal?: ServeStartRefusal }
   | { readonly kind: "busy" }
   | { readonly kind: "retiring" }
@@ -184,6 +190,8 @@ export function encodeAccountAttachResponse(response: AccountAttachResponse): st
       return `${JSON.stringify({ flywheel: `account.cutover.${response.kind}` })}\n`
     case "client":
       return `${JSON.stringify({ flywheel: "account.client", dir: response.bundle.dir, identity: response.bundle.identity })}\n`
+    case "browser":
+      return `${JSON.stringify({ flywheel: "account.browser", link: response.link })}\n`
     case "answer":
       return `${JSON.stringify({ flywheel: "account.module.answer", payload: response.payload })}\n`
     case "end":
@@ -248,6 +256,10 @@ export function createAccountAttachResponseReader(onStartupPhase?: (phase: Runti
     if (value.flywheel === "account.attach.ready" && Object.keys(value).length === 1) {
       settled = true
       return { kind: "ready", remainder: joined.slice(lineEnd + 1) }
+    }
+    if (value.flywheel === "account.browser" && Object.keys(value).length === 2 && typeof value.link === "string") {
+      settled = true
+      return { kind: "browser", link: value.link }
     }
     if (value.flywheel === "account.cutover.busy" && Object.keys(value).length === 1) {
       settled = true

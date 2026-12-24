@@ -25,10 +25,8 @@ export function applyControlUiSecurityHeaders(headers: Headers): Headers {
   headers.set("X-Frame-Options", "DENY")
   headers.set("Content-Security-Policy", buildControlUiCspHeader())
   headers.set("X-Content-Type-Options", "nosniff")
-  // `same-origin`, not `no-referrer`: with `no-referrer` a browser serializes
-  // the Origin of the page's own same-origin form post as `null`, and the hub's
-  // mutation check rightly refuses that. Same-origin destinations still learn
-  // no more than they served, and every other origin still learns nothing.
+  // Same-origin destinations learn no more than they served, and every other
+  // origin learns nothing.
   headers.set("Referrer-Policy", "same-origin")
   headers.set("Permissions-Policy", "camera=(), microphone=(), geolocation=(), clipboard-write=(self)")
   return headers

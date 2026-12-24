@@ -75,12 +75,13 @@ function acceptanceShellRules(): string {
 /** The environment of every installed launch in a sandbox. Its account
  *  service binds an ephemeral hub port, so a UAT run never collides with the
  *  operator's own `flywheel serve` on 41000, and records that origin at one
- *  sandbox path. Whichever launch starts the service, `flywheel web` reads the
- *  same record and opens the sandbox hub. Same contract the release runner
- *  uses (src/cli/account-service/release-harness.ts). On macOS the launch
- *  carries the acceptance identity and its shell restriction instead of the
- *  release identity (ARCH-TOOLS-067). A scenario setting never replaces one
- *  of these isolation values. */
+ *  sandbox path, which shows that the service accepted this environment. Under
+ *  it `flywheel web` prints its link and never hands it to the operator's
+ *  desktop. Same contract the release runner uses
+ *  (src/cli/account-service/release-harness.ts). On macOS the launch carries
+ *  the acceptance identity and its shell restriction instead of the release
+ *  identity (ARCH-TOOLS-067). A scenario setting never replaces one of these
+ *  isolation values. */
 export function sandboxEnvironment(sandbox: Pick<TuiUatSandbox, "root" | "authProfile">, nonSecretEnv?: TuiUatOptions["nonSecretEnv"], platform: NodeJS.Platform = process.platform) {
   return {
     FLYWHEEL_TEST_SUPPRESS_AUTO_DIALOGS: "1",
@@ -477,8 +478,7 @@ export async function searchTuiUatEvents(root: string, args: string[]): Promise<
 }
 
 /** Run installed `flywheel web` in the sandbox: it opens the sandbox project
- *  through the sandbox hub and prints that hub's address. */
+ *  and gives a link to the sandbox hub, which lets one browser in once. */
 export async function openTuiUatWeb(root: string): Promise<string> {
-  const { stdout, stderr } = await runInSandbox(root, ["web"])
-  return `${stdout}${stderr}`.trim()
+  return (await runInSandbox(root, ["web"])).stdout.trim()
 }

@@ -7,7 +7,7 @@ import { brandTileSvg } from "../../../../protocol/client/brand.js"
 import { applyControlUiSecurityHeaders } from "./control-ui-csp.js"
 import { isReadHttpMethod, respondPlainText } from "./control-ui-http-utils.js"
 import { escapeHtml, renderFlywheelPage, renderLoadingCard } from "./flywheel-page.js"
-import { isServedOrigin } from "./origin-check.js"
+import { isServedHost, isServedOrigin } from "./origin-check.js"
 
 const log = Log.create({ service: "project-addresses" })
 
@@ -98,8 +98,8 @@ export function keepProjectAddresses(options: ProjectAddressOptions): ProjectAdd
   const answer = (request: Request, projectRoot: string, label: string, origin: string): Response => {
     const headers = applyControlUiSecurityHeaders(new Headers())
     headers.set("Cache-Control", "no-store")
-    // Another site may not start a project by pointing at its address.
-    if (request.headers.get("Sec-Fetch-Site") === "cross-site") return respondPlainText(403, "Forbidden", headers)
+    // Only this address itself starts the project, never another site or name.
+    if (!isServedHost(request.headers, origin) || request.headers.get("Sec-Fetch-Site") === "cross-site") return respondPlainText(403, "Forbidden", headers)
     const url = new URL(request.url)
     if (url.pathname === "/icon.svg" && isReadHttpMethod(request.method)) {
       headers.set("Content-Type", "image/svg+xml")

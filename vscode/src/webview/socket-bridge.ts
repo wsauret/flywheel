@@ -72,7 +72,7 @@ export class SocketBridge {
         socket.destroy()
         return
       }
-      if (result.kind === "busy" || result.kind === "retiring" || result.kind === "client") {
+      if (result.kind !== "ready") {
         this.settle(id, `account service returned a ${result.kind} response to a project attach`)
         socket.destroy()
         return

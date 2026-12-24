@@ -4,6 +4,7 @@ import { Socket } from "effect/socket"
 import { mountClient } from "../src/index.js"
 import type { RuntimeHealth } from "../../src/protocol/runtime/app-service-types.js"
 import { showGate } from "./gate.js"
+import { localInputStorage } from "./input-scope.js"
 import { createAddressFollower, sessionFromPath } from "./route.js"
 import { applyTabIdentity, reloadWhenRestoredFromCache } from "./tab.js"
 import { consumeLocalBrowserToken, localSocketUrl, reloadOnFreshLink, tokenAdmitted } from "./token.js"
@@ -12,7 +13,6 @@ import "./theme.css"
 /** The local browser host mounts the shared client against the loopback runtime. */
 const root = document.querySelector<HTMLElement>("#root")
 if (!root) throw new Error("local browser page has no #root")
-const inputScope = root.dataset.inputScope
 
 reloadOnFreshLink(window, location, () => { location.reload() })
 const storedToken = consumeLocalBrowserToken(location, history)
@@ -57,7 +57,8 @@ function mountLocalClient(host: HTMLElement, token: string): void {
   }
   const handle = mountClient(host, {
     surface: "web",
-    inputScope,
+    inputScope: location.origin,
+    inputStorage: localInputStorage(location.origin),
     ...(initialSessionId === undefined ? {} : { initialSessionId }),
     // The runtime admits the upgrade only when the subprotocol is its token and
     // echoes it back, so an empty token fails the handshake at the runtime.

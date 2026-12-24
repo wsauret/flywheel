@@ -49,11 +49,26 @@ export function browserInputReloadStorage(scope: string | (() => string)): Input
   }
 }
 
+/** The scopes that start with `prefix` and hold a checkpoint of this tab. */
+export async function inputReloadScopes(prefix: string): Promise<string[]> {
+  const db = await openCheckpoints()
+  try {
+    const keys = await new Promise<readonly IDBValidKey[]>((resolve, reject) => {
+      const request = db.transaction("checkpoints", "readonly").objectStore("checkpoints").getAllKeys()
+      request.addEventListener("success", () => resolve(request.result))
+      request.addEventListener("error", () => reject(new Error("Input checkpoint storage failed")))
+    })
+    return keys.flatMap((key) => typeof key === "string" && key.startsWith(checkpointKey(prefix)) ? [key.slice(checkpointKey("").length)] : [])
+  } finally {
+    db.close()
+  }
+}
+
 /** Moves this tab's checkpoint from one scope to another, as its scope
- *  names the same place by a new id, unless the new scope holds one already.
- *  The phone names a project by an id that releases before 2026-11-25 gave
- *  it, so this goes with `resolveLegacyPlacement`.
- *  Compatibility: last written by v0.1.4. */
+ *  names the same place in a new way, unless the new scope holds one already.
+ *  The phone named a project by an id that releases before 2026-11-25 gave
+ *  it, and the local page named its project by its path.
+ *  Compatibility: last written by v0.1.7. */
 export async function moveBrowserInputReload(from: string, to: string): Promise<void> {
   const db = await openCheckpoints()
   try {
