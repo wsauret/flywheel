@@ -1,11 +1,13 @@
 import { captureModuleRequestSections } from "../../../../../src/orchestration/config/request-config.js";
 import { describe, it, expect } from "bun:test";
+import { existsSync, mkdirSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { Redacted } from "effect";
 import { bindWorkflowDepsToSession, prepareWorkflowDeps } from "../../../../../src/orchestration/agent-runtime/runner/workflow-deps";
 import { CONFIG_DEFAULTS, type FlywheelConfig } from "../../../../../src/orchestration/config/schema/schema";
 import type { AgentFactory, AgentOptions } from "../../../../../src/orchestration/agent-runtime/types";
 import type { PrepareWorkflowDepsInput } from "../../../../../src/orchestration/agent-runtime/runner/workflow-deps";
+import { breadcrumbPassOf } from "../../../../helpers/breadcrumb-pass.js";
 import { fixtureDefinitions, repoDefinitions } from "../../../../helpers/project-definitions.js";
 import type { AccountDirectories } from "../../../../../src/infra/platform/files/directory-authorities.js";
 import { testDirectories } from "../../../../helpers/directories.js";
@@ -206,6 +208,40 @@ describe("prepareWorkflowDeps", () => {
     expect(headless.description).not.toMatch(/mutat/)
     const interactive = await bashOf(false)
     expect(interactive.input_schema).toHaveProperty("properties.mutates")
+  })
+
+  it("asks the project runtime's breadcrumb owner when a run ends, and sweeps on the calling thread only without one", async () => {
+    const endRun = async (owned: boolean) => {
+      const { createAgent: _fake, ...overrides } = makeOverrides()
+      const definitions = fixtureDefinitions()
+      const aged = join(definitions.projectRoot, ".flywheel", "agent-outputs", "session-aged", "search_2026-01-01T00-00-00-000Z_abc123.txt")
+      mkdirSync(join(aged, ".."), { recursive: true })
+      writeFileSync(aged, "full output")
+      utimesSync(aged, 0, 0)
+      let asked = 0
+      const deps = await prepareWorkflowDeps({ ...depsInput(overrides), definitions, ...(owned ? { breadcrumbMaintenance: { request: () => { asked += 1 }, stop: () => {} } } : {}) })
+      const client = asModelClient({
+        accessProvider: "anthropic_api", modelFamily: "anthropic", model: "test", contextLimit: 100_000, outputLimit: 8_000, supportsReasoning: false,
+        priceFor: () => ({ status: "unavailable", reason: "missing-rate-card" } as const),
+        async *streamWithTools(): AsyncGenerator<ProviderStreamEvent> {
+          yield { kind: "done", stopReason: "end_turn" }
+        },
+      })
+      const agent = deps.createAgent({
+        ...testDirectories(definitions.projectRoot), model: "test", purpose: { kind: "interactive-chat" }, agentsMd: "", onEvent: () => {},
+        conversation: { kind: "stateless" }, lifecycle: { kind: "one-shot" },
+        captureModelRuntime: async () => ({ generation: {}, createLLMClient: async () => client }),
+      })
+      const run = async () => {
+        agent.send("work")
+        await agent.done
+      }
+      await (owned ? run() : breadcrumbPassOf(run))
+      return { asked, agedRemains: existsSync(aged) }
+    }
+
+    expect(await endRun(true)).toEqual({ asked: 1, agedRemains: true })
+    expect(await endRun(false)).toEqual({ asked: 0, agedRemains: false })
   })
 
   it("captures the latest complete session runtime for each provider request", async () => {

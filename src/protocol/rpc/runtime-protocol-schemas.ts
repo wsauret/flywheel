@@ -619,5 +619,9 @@ export const RuntimeBackgroundRpc = RpcGroup.make(
   // Worker encodes and the client decodes with `protocolBackgroundSchema(domain)`.
   Rpc.make("RuntimeBackgroundModuleSnapshot", { payload: Schema.Struct({ projectRoot: Schema.NonEmptyString, domain: Schema.Literals(PROTOCOL_BACKGROUND_DOMAINS), sessionId: Schema.String }), success: Schema.Unknown, error: RuntimeProtocolError }),
   Rpc.make("RuntimeBackgroundReleaseProject", { payload: Schema.Struct({ projectRoot: Schema.NonEmptyString }), success: Schema.Void, error: RuntimeProtocolError }),
+  // Two jobs that an executor runs on this Worker so that they never block its
+  // event loop (ARCH-RUNTIME-011). Neither reads history or opens the project's store.
+  Rpc.make("RuntimeBackgroundSweepBreadcrumbs", { payload: Schema.Struct({ projectRoot: Schema.NonEmptyString }), success: Schema.Void, error: RuntimeProtocolError }),
+  Rpc.make("RuntimeBackgroundPrepareToolLibraries", { success: Schema.Void, error: RuntimeProtocolError }),
   Rpc.make("RuntimeBackgroundShutdown", { success: Schema.Void, error: RuntimeProtocolError }),
 )

@@ -1,5 +1,6 @@
 import { connectInternalProcessChannel, type InternalProcessEndpoint } from "../../../../infra/process/channels/internal-process-channel.js"
 import { errorMessage } from "../../../../infra/diagnostics/error-message.js"
+import { isAbortError } from "../../../../infra/timing/abort.js"
 import { Log } from "../../../../infra/diagnostics/log.js"
 import { processLoginShellPath } from "../../../../infra/environment/login-shell-path.js"
 import { exitAfter, installCrashPolicy, recordFatal } from "../../../../infra/process/crash-policy.js"
@@ -238,7 +239,17 @@ export async function runProjectExecutorMain(): Promise<void> {
           await starting
           if (stopping) return
           await lifecycle.send({ kind: "ready" })
+          if (stopping) return
           shutdownWatchdog()
+          // Off the path to readiness, as the watchdog is: the background
+          // Worker loads the search addon and the image decoder, so the
+          // first tool call that needs one finds its file validated and does
+          // not hold this loop for it (ARCH-RUNTIME-087). A preparation that
+          // fails or does not finish in time changes nothing, because the
+          // tool then loads its library itself.
+          void runtime?.prepareToolLibraries().catch((error: unknown) => {
+            if (!isAbortError(error)) log.warn("tool library preparation failed", { error: errorMessage(error) })
+          })
         },
         stop: (clientsHold) => {
           asked = true

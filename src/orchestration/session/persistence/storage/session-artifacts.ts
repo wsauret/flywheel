@@ -25,8 +25,11 @@ import { basename, dirname, join } from "node:path"
 import { decodeGitDirectory } from "../../../../infra/platform/git-metadata.js"
 import type { ContainedDirectory } from "../../../../infra/platform/files/descriptor-directory/descriptor-directory-contract.js"
 import { openExistingContainedDirectory } from "../../../../infra/platform/files/descriptor-directory.js"
+import { DebugLog } from "../../../../infra/diagnostics/debug-log.js"
 import { errorMessage } from "../../../../infra/diagnostics/error-message.js"
 import { Log } from "../../../../infra/diagnostics/log.js"
+import { runInTaskSlices, type TaskSliceScheduling } from "../../../../infra/process/task-scheduling.js"
+import { isAbortError } from "../../../../infra/timing/abort.js"
 import type { OwnedCommandRunner } from "../../../../infra/owned-command.js"
 import { AGENT_OUTPUTS_DIR, PRIVATE_COPY_RECORD, requireSessionIdComponent, SCRATCH_MUTATION_GIT_DIR, SCRATCH_MUTATIONS_DIR, SESSIONS_DIR, sessionRelativeDir, workflowRelativeDir } from "../../../../infra/platform/files/paths.js"
 import { directoryComponents, removeTreeUnder, writeFileUnder } from "../../../../infra/platform/files/write-file-under.js"
@@ -96,60 +99,109 @@ function sessionArtifactInventory(projectRoot: string): readonly SessionArtifact
   }))
 }
 
+/** What one pass of the breadcrumb sweep did. A failure is a tree or an entry
+ *  that the pass could not sweep and kept; its warning names it. */
+interface BreadcrumbSweep {
+  readonly trees: number
+  readonly removedTrees: number
+  readonly removedFiles: number
+  readonly keptEntries: number
+  readonly failures: number
+  readonly durationMs: number
+}
+
+/** How one breadcrumb pass runs: `signal` stops it at its next turn, and
+ *  `scheduling` replaces its clock and its turn in a test. */
+interface BreadcrumbSweepOptions {
+  readonly signal?: AbortSignal
+  readonly scheduling?: TaskSliceScheduling
+}
+
 /** Delete every breadcrumb written before the retention window, in every tree of
  *  the project, and remove a tree the sweep emptied. One cutoff for the whole
  *  project: a breadcrumb expires with its age, not with the runner or session
- *  that wrote it. */
-function sweepBreadcrumbs(projectRoot: string, now: number): void {
-  const cutoff = now - BREADCRUMB_RETENTION_MS
+ *  that wrote it.
+ *
+ *  The pass opens every breadcrumb file on the calling thread, so its time grows
+ *  with their number: hundreds of milliseconds for some thousands of files. It
+ *  runs in task slices that end between two trees, so other work of the thread,
+ *  such as a search that a person waits for, takes its turn within milliseconds
+ *  (ARCH-RUNTIME-087). An aborted `signal` ends the pass before its next tree,
+ *  and the next pass sweeps the rest. It writes one `session.breadcrumbs.swept`
+ *  record with what it returns, whose duration includes those turns. */
+export async function sweepBreadcrumbs(projectRoot: string, now: number, { signal, scheduling }: BreadcrumbSweepOptions = {}): Promise<BreadcrumbSweep> {
+  const started = performance.now()
+  const counts = await runInTaskSlices("breadcrumb-sweep", sweepBreadcrumbTrees(projectRoot, now - BREADCRUMB_RETENTION_MS, signal), scheduling)
+  const swept = { ...counts, durationMs: Math.round(performance.now() - started) }
+  DebugLog.record({ type: "session.breadcrumbs.swept", payload: swept })
+  return swept
+}
+
+function* sweepBreadcrumbTrees(projectRoot: string, cutoff: number, signal?: AbortSignal): Generator<void, Omit<BreadcrumbSweep, "durationMs">> {
+  const counts = { trees: 0, removedTrees: 0, removedFiles: 0, keptEntries: 0, failures: 0 }
   for (const entry of sessionArtifactInventory(projectRoot)) {
     if (!entry.hasBreadcrumbDir) continue
+    yield
+    if (signal?.aborted) break
+    counts.trees += 1
     try {
-      if (sweepBreadcrumbTree(projectRoot, entry.sessionId, cutoff) === 0) {
-        removeEmptiedBreadcrumbTree(projectRoot, entry.sessionId)
-      }
+      const tree = sweepBreadcrumbTree(projectRoot, entry.sessionId, cutoff)
+      counts.removedFiles += tree.removed
+      counts.keptEntries += tree.kept
+      counts.failures += tree.failures
+      if (tree.kept === 0 && removeEmptiedBreadcrumbTree(projectRoot, entry.sessionId)) counts.removedTrees += 1
     } catch (err) {
+      counts.failures += 1
       log.warn("breadcrumb tree sweep failed", { sessionId: entry.sessionId, error: errorMessage(err) })
     }
   }
+  return counts
 }
-
 /** Remove one breadcrumb tree the sweep emptied, and leave one a runner wrote
  *  into again where it stands: this is a single directory removal against the
- *  held parent, never a recursive deletion of whatever the tree holds now. */
-function removeEmptiedBreadcrumbTree(projectRoot: string, sessionId: string): void {
+ *  held parent, never a recursive deletion of whatever the tree holds now.
+ *  Returns whether it removed the tree. */
+function removeEmptiedBreadcrumbTree(projectRoot: string, sessionId: string): boolean {
   const outputs = openExistingContainedDirectory(projectRoot, directoryComponents(AGENT_OUTPUTS_DIR), OWNED_ROOT)
-  if (!outputs) return
+  if (!outputs) return false
   try {
-    outputs.removeEmptyChild(requireSessionIdComponent(sessionId))
+    return outputs.removeEmptyChild(requireSessionIdComponent(sessionId))
   } finally {
     outputs.close()
   }
 }
 
-/** Remove the aged breadcrumbs of one tree and report how many entries remain. */
-function sweepBreadcrumbTree(projectRoot: string, sessionId: string, cutoff: number): number {
+/** Remove the aged breadcrumbs of one tree and report how many it removed, how
+ *  many entries remain, and how many of those it could not sweep. */
+function sweepBreadcrumbTree(projectRoot: string, sessionId: string, cutoff: number) {
   const directory = openExistingContainedDirectory(projectRoot, directoryComponents(breadcrumbRelativeDir(sessionId)), OWNED_ROOT)
-  if (!directory) return 0
-  let remaining = 0
+  if (!directory) return { removed: 0, kept: 0, failures: 0 }
+  let removed = 0
+  let kept = 0
+  let failures = 0
   try {
     for (const name of directory.entryNames()) {
       if (!BREADCRUMB_NAME.test(name)) {
-        remaining += 1
+        kept += 1
         continue
       }
       try {
-        if (directory.regularFileModifiedAt(name) < cutoff) directory.removeFile(name)
-        else remaining += 1
+        if (directory.regularFileModifiedAt(name) < cutoff) {
+          directory.removeFile(name)
+          removed += 1
+        } else {
+          kept += 1
+        }
       } catch (err) {
-        remaining += 1
+        kept += 1
+        failures += 1
         log.warn("breadcrumb entry sweep failed", { sessionId, name, error: errorMessage(err) })
       }
     }
   } finally {
     directory.close()
   }
-  return remaining
+  return { removed, kept, failures }
 }
 
 interface ProjectSweep {
@@ -159,32 +211,46 @@ interface ProjectSweep {
 
 export interface BreadcrumbMaintenance {
   request(): void
+  /** Ends admission: every later request is ignored. A pass that runs belongs to its host, which ends it. */
+  stop(): void
 }
 
 /** Create the maintenance owner for one project runtime. Every runner completion
  *  asks this coordinator, so one in-flight pass is shared across the runtime and
- *  at most one complete walk runs in each cadence window. */
-export function createBreadcrumbMaintenance(projectRoot: string): BreadcrumbMaintenance {
-  const sweep: ProjectSweep = { running: false, lastPassAt: 0 }
+ *  at most one complete walk runs in each cadence window.
+ *
+ *  `sweep` hosts one pass of `sweepBreadcrumbs`, is called after the step that
+ *  requested the pass, and resolves when the pass is done. The owner only
+ *  decides when a pass runs: the project executor gives a host that runs the
+ *  pass on its background Worker, so the walk never blocks the executor's event
+ *  loop (ARCH-RUNTIME-011). The default host runs it on the calling thread, for
+ *  a composition that has no such Worker, such as a headless task. A pass that
+ *  its host fails is recorded and waits for the next window, and a pass that the
+ *  host's shutdown withdrew is not a failure. */
+export function createBreadcrumbMaintenance(
+  projectRoot: string,
+  sweep: (projectRoot: string) => Promise<void> = async (root) => { await sweepBreadcrumbs(root, Date.now()) },
+): BreadcrumbMaintenance {
+  const pass: ProjectSweep = { running: false, lastPassAt: 0 }
+  let stopped = false
   return {
     request(): void {
       const now = Date.now()
-      if (sweep.running || now - sweep.lastPassAt < SWEEP_INTERVAL_MS) return
-      sweep.running = true
-      sweep.lastPassAt = now
-      queueMicrotask(() => {
-        try {
-          sweepBreadcrumbs(projectRoot, Date.now())
-        } catch (err) {
-          log.warn("breadcrumb sweep failed", { projectRoot, error: errorMessage(err) })
-        } finally {
-          sweep.running = false
-        }
-      })
+      if (stopped || pass.running || now - pass.lastPassAt < SWEEP_INTERVAL_MS) return
+      pass.running = true
+      pass.lastPassAt = now
+      void Promise.resolve()
+        .then(() => sweep(projectRoot))
+        .catch((err: unknown) => {
+          if (!isAbortError(err)) log.warn("breadcrumb sweep failed", { error: errorMessage(err) })
+        })
+        .finally(() => { pass.running = false })
+    },
+    stop(): void {
+      stopped = true
     },
   }
 }
-
 /** A scratch entry larger than this that nobody wrote to for
  *  `SCRATCH_IDLE_DAYS` is removed, and the scratch reminder names one that a
  *  turn wrote (ARCH-TOOLS-062). Agents copy whole projects, clone

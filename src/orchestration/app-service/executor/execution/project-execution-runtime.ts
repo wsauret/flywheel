@@ -69,6 +69,7 @@ import { runRuntimeShutdownBarrier, type RuntimeShutdownOwner, type RuntimeShutd
 import { createRuntimeOwnership, type RuntimeOwnership } from "../../runtime/runtime-ownership.js"
 import { completeProjectExecutionOwnership } from "./project-execution-ownership.js"
 import { createProcessBackgroundClient } from "../../background/worker-background-client.js"
+import { createBreadcrumbMaintenance } from "../../../session/persistence/storage/session-artifacts.js"
 import { createCommandCatalogProjection } from "../../definitions/commands/command-catalog-projection.js"
 import { configuredAgentTypes, createDefinitionAvailability } from "../../../config/policy/definition-availability.js"
 import { loadBundledDefaultCatalog } from "../../../../workflows/definitions/bundled-defaults.js"
@@ -164,6 +165,13 @@ export interface RuntimeComposition {
    *  flush-durable-state phase joins, so a fatal failure during a stop drains
    *  the writers once. */
   flushDurableState(): Promise<void>
+  /** Loads the native libraries of the search and image tools on the background
+   *  Worker, so that the first tool call that needs one does not hold this loop
+   *  while the operating system validates the file (ARCH-RUNTIME-087). A host asks
+   *  once, after it reported the runtime ready. Rejects when the Worker did
+   *  not run it, and as an abort when the runtime's disposal withdrew it. A
+   *  failure changes nothing: each tool loads its library at its first use. */
+  prepareToolLibraries(): Promise<void>
   /** The barrier's last phase for either host: close the event store, then hand
    *  back this project's state generation. The lease and the event-store runtime
    *  are each single-release, so the descriptor closes exactly once however many
@@ -253,6 +261,10 @@ async function composeRuntime(options: RuntimeCompositionOptions, scope: Runtime
   const backgroundLane = scope.own("background-lane", createRuntimeBackgroundLane(projectRoot, {
     createClient: (laneCwd) => backgroundClient.acquire(laneCwd),
   }), (lane) => lane.dispose())
+  // One owner of the breadcrumb sweep for this runtime, which the runners of
+  // every prepared profile ask. A pass reads every breadcrumb file of the
+  // project, so it runs on the background Worker, never on this loop (ARCH-RUNTIME-011).
+  const breadcrumbMaintenance = createBreadcrumbMaintenance(projectRoot, (root) => backgroundClient.sweepBreadcrumbs(root))
   startupTrace("runtime background lane prepared")
   endPrepare()
   const endKernel = beginStage("kernel")
@@ -426,6 +438,7 @@ async function composeRuntime(options: RuntimeCompositionOptions, scope: Runtime
       enforcedShellWriteGuard: shellWriteGuardObserver(runtimeConfig),
       ...(gitAiAttributionService ? { gitAiAttribution: gitAiAttributionService } : {}),
       streamingEditValidation,
+      breadcrumbMaintenance,
       onNotification: notify,
       ...(options.interactive === true ? {} : { headless: true }),
     },
@@ -679,6 +692,8 @@ async function composeRuntime(options: RuntimeCompositionOptions, scope: Runtime
       savedWork.stop()
       capacityWaits.close()
       replacement.stop()
+      // A run that this shutdown ends asks for a pass, as every run does.
+      breadcrumbMaintenance.stop()
       subscriptionUsage.closeAdmission()
       subscriptionSpendConsentMaterializer.closeAdmission()
       moduleServices.closeAdmission()
@@ -712,6 +727,7 @@ async function composeRuntime(options: RuntimeCompositionOptions, scope: Runtime
     onBlockersChanged: replacement.onChange,
     continueSavedWork: savedWork.run,
     flushDurableState: () => durableStateOwner.settled(),
+    prepareToolLibraries: () => backgroundClient.prepareToolLibraries(),
     releaseState: () => projectStateOwner.settled(),
     dispose: (stop) => {
       clientsHold = stop.clientsHold

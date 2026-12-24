@@ -108,6 +108,14 @@ async function loadSharp(): Promise<SharpFactory | null> {
   return sharpFactoryPromise;
 }
 
+/** Loads sharp on the calling thread and returns whether it loaded. The operating system validates sharp's native
+ *  libraries at their first load in a process, and the loading thread waits for that: about 250 to 400 ms on macOS for
+ *  files that no process loaded before. A Worker that calls this first takes the wait, and the first image read on
+ *  another thread then only evaluates sharp's modules, which takes 10 to 20 ms. */
+export async function loadImageDecoder(): Promise<boolean> {
+  return await loadSharp() !== null;
+}
+
 /** The image formats every provider accepts, keyed by sharp's format name. */
 const PROVIDER_MEDIA_TYPES: ReadonlyMap<string, string> = new Map([
   ["png", "image/png"],

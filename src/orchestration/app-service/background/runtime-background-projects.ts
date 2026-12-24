@@ -1,6 +1,6 @@
-/** The lifetimes of the projects that the runtime background Worker serves:
- *  one open project per root until its release, and the reads that a project
- *  accepted, which its release joins before the project closes. */
+/** The lifetimes of the work that the runtime background Worker serves: one
+ *  open project per root until its release, and the operations that a project or
+ *  the Worker itself accepted, which its close joins before it disposes. */
 
 interface RuntimeBackgroundProjectMap<Project> {
   get(projectRoot: string): Project
@@ -8,15 +8,16 @@ interface RuntimeBackgroundProjectMap<Project> {
   dispose(): Promise<void>
 }
 
-/** Admits a project's reads until its close. Close cancels what the project
- *  can cancel, waits for every read it admitted, then disposes the project;
- *  a read that arrives after close starts rejects. */
-export function createRuntimeBackgroundProjectOperations() {
+/** Admits the operations of `owner`, a project's reads or the Worker's own
+ *  jobs, until its close. Close cancels what the owner can cancel, waits for
+ *  every operation it admitted, then disposes the owner; an operation that
+ *  arrives after close starts rejects. */
+export function createRuntimeBackgroundOperations(owner: "project" | "Worker") {
   const active = new Set<Promise<unknown>>()
   let closing: Promise<void> | undefined
   return {
     run<A>(start: () => Promise<A>): Promise<A> {
-      if (closing) return Promise.reject(new Error("Runtime background project is closing"))
+      if (closing) return Promise.reject(new Error(`Runtime background ${owner} is closing`))
       const operation = Promise.resolve().then(start)
       active.add(operation)
       void operation.finally(() => active.delete(operation)).catch(() => {})

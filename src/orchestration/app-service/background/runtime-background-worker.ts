@@ -6,6 +6,7 @@ import { Log } from "../../../infra/diagnostics/log.js"
 import { openReadonlyEventReader } from "../../../infra/substrate/store/sqlite-event-store.js"
 import { readSessionMetadata } from "../../session/metadata/catalog/session-metadata-store.js"
 import { openWorkspaceState } from "../../workspace-state/workspace-state.js"
+import { yieldToNextTask } from "../../../infra/process/task-scheduling.js"
 import { bunWorkerRunnerLayer, type WorkerSelf } from "../../../infra/process/workers/bun-worker-rpc.js"
 import { createSessionDetailReader } from "../projections/session-detail-projection.js"
 import { classifyRuntimeProtocolErrorKind, RuntimeBackgroundRpc, RuntimeProtocolError } from "../../../protocol/rpc/runtime-protocol-schemas.js"
@@ -24,7 +25,7 @@ import { createTranscriptSearch, searchableSessions } from "../../session/conver
 import type { ChatSearchRequest, ChatSearchResult, TranscriptSearchRequest, TranscriptSearchResult } from "../../../protocol/transcript/transcript-protocol-types.js"
 import { createSessionMetadataProjection, sessionsFromProjection } from "../../session/metadata/session-metadata-projection.js"
 import { acquireSessionSummaryIndex, type SessionSummaryIndex, type TotalsWanted } from "../../session/metadata/catalog/summary-index/session-summary-index.js"
-import { createRuntimeBackgroundProjectMap, createRuntimeBackgroundProjectOperations } from "./runtime-background-projects.js"
+import { createRuntimeBackgroundOperations, createRuntimeBackgroundProjectMap } from "./runtime-background-projects.js"
 import type { RuntimeBackgroundSummaryResult } from "../../../protocol/rpc/runtime-protocol-schemas.js"
 
 export interface RuntimeBackgroundWorkerInit {
@@ -63,7 +64,7 @@ function openRuntimeBackgroundProject(projectRoot: string, rebuildsSummaries: bo
   const reader = openReadonlyEventReader(openWorkspaceState(projectRoot))
   let conversationIndex: ConversationSearchIndex | null = null
   let summaryIndex: SessionSummaryIndex | null = null
-  const operations = createRuntimeBackgroundProjectOperations()
+  const operations = createRuntimeBackgroundOperations("project")
   const projectionReader = asAsyncEventReadSurface(reader)
   const summaries = (): SessionSummaryIndex => {
     summaryIndex ??= acquireSessionSummaryIndex(resolveSessionSummaryDbFile(projectRoot), projectionReader, { rebuilds: rebuildsSummaries })
@@ -131,9 +132,12 @@ function openRuntimeBackgroundProject(projectRoot: string, rebuildsSummaries: bo
 export async function runRuntimeBackgroundWorker(worker: WorkerSelf, init: RuntimeBackgroundWorkerInit): Promise<void> {
   await Log.init({ dir: init.logBase, level: init.logLevel })
   const projects = createRuntimeBackgroundProjectMap((projectRoot) => openRuntimeBackgroundProject(projectRoot, init.rebuildsSummaries))
+  // The jobs that belong to no project. They write records, so the log closes only after the last one ended.
+  const jobs = createRuntimeBackgroundOperations("Worker")
+  const stopping = new AbortController()
   let shutdown: Promise<void> | undefined
   const close = (): Promise<void> => {
-    shutdown ??= projects.dispose().then(() => Log.closeGlobal())
+    shutdown ??= jobs.close(() => stopping.abort(), () => projects.dispose()).then(() => Log.closeGlobal())
     return shutdown
   }
   installCrashPolicy({
@@ -157,6 +161,13 @@ export async function runRuntimeBackgroundWorker(worker: WorkerSelf, init: Runti
         RuntimeBackgroundTranscriptSearch: ({ projectRoot, request }) => fromPromise(() => projects.get(projectRoot).transcriptSearch(request)),
         RuntimeBackgroundChatSearch: ({ projectRoot, request }) => fromPromise((signal) => projects.get(projectRoot).findChats(request, signal)),
         RuntimeBackgroundReleaseProject: ({ projectRoot }) => fromPromise(() => projects.release(projectRoot)),
+        // The pass gives the other requests of this thread a turn between its trees, so a shutdown can begin while it
+        // runs. The shutdown stops it there and waits for its record.
+        RuntimeBackgroundSweepBreadcrumbs: ({ projectRoot }) => fromPromise(() => jobs.run(async () => {
+          const { sweepBreadcrumbs } = await import("../../session/persistence/storage/session-artifacts.js")
+          await sweepBreadcrumbs(projectRoot, Date.now(), { signal: stopping.signal })
+        })),
+        RuntimeBackgroundPrepareToolLibraries: () => fromPromise(() => jobs.run(prepareToolLibraries)),
         RuntimeBackgroundShutdown: () => fromPromise(close),
       })))),
       Layer.provide(RpcServer.layerProtocolWorkerRunner),
@@ -168,6 +179,20 @@ export async function runRuntimeBackgroundWorker(worker: WorkerSelf, init: Runti
   // this thread never re-derives it.
   // A startup step the startup summary covers.
   log.debug("runtime background Worker ready")
+}
+
+/** Loads the native libraries that an executor's search and image tools load at their first use. The operating
+ *  system validates a library file at its first load in a process, and the thread that loads it waits. This thread
+ *  takes that wait, so the executor's own first load only registers the module (ARCH-RUNTIME-087). A library that
+ *  does not load here changes nothing: its tool loads it again at its first use and reports the failure there. The
+ *  tool modules load on request, because the account's Worker never prepares them. The requests that arrived during the
+ *  first load take their turn before the second. One record per executor start. */
+async function prepareToolLibraries(): Promise<void> {
+  const started = performance.now()
+  const searchAddon = (await import("../../agent-runtime/tools/files/ripgrep.js")).loadRipgrepAddon()
+  await yieldToNextTask()
+  const imageDecoder = await (await import("../../agent-runtime/tools/read/image-resize.js")).loadImageDecoder()
+  log.info("tool libraries prepared", { searchAddon, imageDecoder, durationMs: Math.round(performance.now() - started) })
 }
 
 /** `signal` aborts when the caller interrupts the call. */
