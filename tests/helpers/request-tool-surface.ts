@@ -150,6 +150,8 @@ export function testBaseTools(): ReadonlyMap<string, RuntimeTool> & RequestToolS
   const tools = new Map<string, RuntimeTool>();
   const deps = { kernel: testKernelToolDeps({ handoff: {}, ...bashExecution() }), modules: NO_MODULE_RUNTIMES };
   for (const [name, registration] of Object.entries(toolRegistrations)) {
+    // A script function is never a tool of a request, and its registration id can differ from its tool name.
+    if (registration.scriptFunction !== undefined) continue;
     const result = registration.create(deps);
     if (result.tool) tools.set(name, result.tool);
   }
