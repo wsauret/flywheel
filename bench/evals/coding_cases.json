@@ -473,7 +473,28 @@
       "tests/test.sh": "2541c912d82661288d00d9c396b59d766fa84876a659662d58ba7043306571c3"
     },
     "flaky_tests": [],
-    "disputed_tests": []
+    "disputed_tests": [
+      "test/parser/declarations/using.ts: Declarations - using > Edge cases > should parse using in switch case",
+      "test/parser/declarations/using.ts: Declarations - using > Error cases > should reject array destructuring in await using",
+      "test/parser/declarations/using.ts: Declarations - using > Error cases > should reject array destructuring in using",
+      "test/parser/declarations/using.ts: Declarations - using > Using in for-of loops > should parse for-of with using and of as binding name"
+    ],
+    "check": {
+      "files": {
+        "check.py": "ec03fd82588968c90c6f90588fc2747ea97dc58bebc8bb83d29d7873bca1ddcc"
+      },
+      "command": [
+        "python3",
+        "-I",
+        "/check/check.py"
+      ],
+      "timeout_s": 600,
+      "report": {
+        "file": "check.json",
+        "assertions": "cases",
+        "verdict": "result"
+      }
+    }
   },
   "pest-character-class-coalescing": {
     "base": "79dd30d11aab6f0fba3cd79bd48f456209b966b3",
@@ -511,7 +532,27 @@
       "tests/test.sh": "dfdcb3233f8d3dc796baeb19c5b5a57f6aff87d0e42cdf1174f6988b45f17e48"
     },
     "flaky_tests": [],
-    "disputed_tests": []
+    "disputed_tests": [
+      "grid - auto placement skips occupied cells",
+      "grid - auto track sizing",
+      "grid - explicit child placement with gridColumn"
+    ],
+    "check": {
+      "files": {
+        "check.py": "99bd11c8574a243b06edc8afef7fad56c61185a626652c33f0ad37aeffc3fe3b"
+      },
+      "command": [
+        "python3",
+        "-I",
+        "/check/check.py"
+      ],
+      "timeout_s": 600,
+      "report": {
+        "file": "check.json",
+        "assertions": "cases",
+        "verdict": "result"
+      }
+    }
   },
   "sqlfmt-create-table-ddl-formatting": {
     "base": "da140993a4547170ef85dc5ce7ce1c270f4322b3",
@@ -530,7 +571,30 @@
       "tests/test.sh": "5f8d66ffade496f1af12f8864e4a515a5d537ecc2cb2ca7bfa2ade9adb729054"
     },
     "flaky_tests": [],
-    "disputed_tests": []
+    "disputed_tests": [
+      "tests.functional_tests.test_create_table_functional.TestCreateTableFixtureRoundTrip.test_preformatted_fixture_is_unchanged[201]",
+      "tests.functional_tests.test_create_table_functional.TestCreateTableFixtureRoundTrip.test_preformatted_fixture_is_unchanged[203]",
+      "tests.functional_tests.test_create_table_functional.TestCreateTableFixtureRoundTrip.test_unformatted_reaches_preformatted[201]",
+      "tests.functional_tests.test_create_table_functional.TestCreateTableFixtureRoundTrip.test_unformatted_reaches_preformatted[203]"
+    ],
+    "check": {
+      "files": {
+        "check.py": "ba1b4ccdc2b13284a4c90ab4cfd76b52dd8bc2e7e30a88ec0b1ea8af42e0fb93"
+      },
+      "command": [
+        "python3",
+        "-I",
+        "/check/check.py",
+        "/app",
+        "/logs/verifier/check.json"
+      ],
+      "timeout_s": 600,
+      "report": {
+        "file": "check.json",
+        "assertions": "groups",
+        "verdict": "pass"
+      }
+    }
   },
   "helm-array-merge-strategies": {
     "base": "42f78ba60edf531d5161e00d9819a7c34d976343",
@@ -549,7 +613,25 @@
       "tests/test.sh": "93af2f55dc0fb621b5e89f5aab94bee89dbe149757e296482fa80cf91fc35f2d"
     },
     "flaky_tests": [],
-    "disputed_tests": []
+    "disputed_tests": [
+      "helm.sh/helm/v4/internal/chart/v3/lint/rules.TestHarness_Lint_V3_MergeStrategy_ValidAnnotations",
+      "helm.sh/helm/v4/pkg/chart/v2/lint/rules.TestHarness_Lint_MergeStrategy_ValidAnnotations"
+    ],
+    "check": {
+      "files": {
+        "check_test.go": "cbb3c9adcb0567a48150e8bd94a6f7359e5963a67a6a8afcaa71aa81fbe19746"
+      },
+      "command": [
+        "/bin/bash",
+        "-c",
+        "mkdir -p zzcheck && cp /check/check_test.go zzcheck/ && go test -vet=off -count=1 -timeout 60s -v ./zzcheck > /logs/verifier/check.log 2> \"$TMPDIR/go.log\" || { code=$?; ! grep -qE '^[^ ]+\\.go:[0-9]+:[0-9]+: |: import cycle not allowed' \"$TMPDIR/go.log\" || echo '--- FAIL: builds' >> /logs/verifier/check.log; exit $code; }"
+      ],
+      "timeout_s": 600,
+      "report": {
+        "file": "check.log",
+        "format": "go-test"
+      }
+    }
   },
   "onedump-dump-encryption-pipeline": {
     "base": "a48e806195c538a73b6916b281939577b370952d",
@@ -625,7 +707,26 @@
       "tests/test.sh": "98d7b3311bd48f58be70827f3fcd5b4a45426a3ef1cebf45af41c5457fd6a004"
     },
     "flaky_tests": [],
-    "disputed_tests": []
+    "disputed_tests": [
+      "tests.test_rrule.RRuleTest.testRruleReprReconstructable",
+      "tests.test_rrule.RRuleTest.testRruleReprReconstructableWithByWeekday"
+    ],
+    "check": {
+      "files": {
+        "check.py": "30163a2dcae0155fb71d59770c5604d27997ba5debc1407d7b280241707c7da1"
+      },
+      "command": [
+        "python3",
+        "-I",
+        "/check/check.py"
+      ],
+      "timeout_s": 600,
+      "report": {
+        "file": "check.json",
+        "assertions": "cases",
+        "verdict": "result"
+      }
+    }
   },
   "python-statemachine-state-data-scoping": {
     "base": "8d17ba9f6ba8420cf05fddb94013bc221ed9a222",
@@ -643,27 +744,31 @@
       "tests/test.patch": "fcf7628db832d77da0f31fb287d5f016e27c02550ca54aa6fd19c9aa4d8bf0ec",
       "tests/test.sh": "862042ae6ce0f2d7683bb6f6f8d8e1b40dfaee4f63b250b6c08b1d64dd4130dc"
     },
-    "flaky_tests": [],
-    "disputed_tests": []
-  },
-  "katex-multicolumn-array-spans": {
-    "base": "89bede495dc2c85e1c57ba627a18526f71d57396",
-    "package": "sha256:27da72e69f984905e100e9d374dfe5b59bb66bfebf46c8f7350bb18f2b135eea",
-    "image": "public.ecr.aws/d3j8x8q7/swe-bench-202605@sha256:459b6d4c5f8d45218b25d0837a88d91052d0fb066c21b8bc2939290c4876b3ae",
-    "agent_s": 5400,
-    "verifier_s": 1800,
-    "files": {
-      "environment/Dockerfile": "6a55c5b3d5d354503dc38b75d50bdc754b917bcd29da1a70c1552dd98745db47",
-      "instruction.md": "54e5a648f5c2151a57f895d5ea4d814f44cca52daa5e58a198877f398ace28f1",
-      "task.toml": "9e54bce5f8a55bed57db89f092dd4a0eaa2230ce4fbd7b35159e61efe08a805e",
-      "tests/Dockerfile": "0274ff3beb685b126ae383feddc61a44601c7392a35adfd719ed585e69533058",
-      "tests/config.json": "ec1a2fd78e14224482b9d4ee6857a0a58117bb0bbf87a0dcefb6383a95e0c6c1",
-      "tests/grader.py": "47cc9eaadf21e636323c360ec4fa786f0733ec9fd1d21ea5a5717ff9f8c4077c",
-      "tests/test.patch": "9a45f15ab7b2f1737aa4ebb05c532d85189f759a649b849fe147e9e61377de9b",
-      "tests/test.sh": "487f01bcc81d69b492c6cb6c18e3e2d078ab739b3a4c37cdaff4fb4366de93a2"
-    },
-    "flaky_tests": [],
-    "disputed_tests": []
+    "flaky_tests": [
+      "docs.timeout.md.timeout.md"
+    ],
+    "disputed_tests": [
+      "tests.test_state_data.TestDataChangeTracking.test_changes_cleared_between_macrosteps[async]",
+      "tests.test_state_data.TestDataChangeTracking.test_changes_cleared_between_macrosteps[sync]"
+    ],
+    "check": {
+      "files": {
+        "check.py": "a951cec900a2cb28dfe34b4d3ae82f18b2a1855b7e0047f29793c9b64c88951e"
+      },
+      "command": [
+        "python3",
+        "-I",
+        "/check/check.py",
+        "/app",
+        "/logs/verifier/check.json"
+      ],
+      "timeout_s": 300,
+      "report": {
+        "file": "check.json",
+        "assertions": "cases",
+        "verdict": "result"
+      }
+    }
   },
   "csstree-shorthand-expansion-compression": {
     "base": "88e3d965c0b1628642a30a841745b410d6835052",
@@ -739,7 +844,28 @@
       "tests/test.sh": "050ce2558e7759be9ce57bb406befbeb33258239615eb479d90f4dd1cbcf11ea"
     },
     "flaky_tests": [],
-    "disputed_tests": []
+    "disputed_tests": [
+      "tests.test_session_bundle.test_session_bundle_magic_flags_overwrite_and_redact",
+      "tests.test_session_bundle.test_session_bundle_magic_multiple_redact_patterns",
+      "tests.test_session_bundle.test_session_bundle_magic_start_existing_path_raises_without_overwrite",
+      "tests.test_session_bundle.test_session_bundle_magic_start_status_stop"
+    ],
+    "check": {
+      "files": {
+        "check.py": "fc3737de3d81107880a34022432231dccbe5ceaf8ce27e6e0333c1c6762adf82"
+      },
+      "command": [
+        "python3",
+        "-I",
+        "/check/check.py"
+      ],
+      "timeout_s": 600,
+      "report": {
+        "file": "check.json",
+        "assertions": "cases",
+        "verdict": "result"
+      }
+    }
   },
   "wasmi-trap-coredumps": {
     "base": "e1f76e285b9ad68a952b7cf5297bbb7ab91e6028",
