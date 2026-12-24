@@ -1,0 +1,24 @@
+docs/architecture-intent/context.md
+  h_4b47e9e4a8b456 21
+docs/architecture-intent/runtime.md
+  h_4b47e9e4a8b456 28,33-34
+docs/architecture-intent/substrate.md
+  h_4b47e9e4a8b456 34,155,157-171,193-208
+docs/architecture-intent/tools.md
+  h_4b47e9e4a8b456 146,150-153
+docs/product-intent/agent-methods.md
+  h_4b47e9e4a8b456 665-668
+docs/product-intent/interaction.md
+  h_4b47e9e4a8b456 919,927
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "56a93f562401dd63a3989da9b5840857d99edb9a",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
