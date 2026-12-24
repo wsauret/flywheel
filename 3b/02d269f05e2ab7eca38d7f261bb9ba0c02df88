@@ -1,0 +1,190 @@
+bench/ab-persona/chat-routing-bench.ts
+  h_4b47e9e4a8b456 283
+docs/architecture-intent/providers.md
+  h_4b47e9e4a8b456 495-500
+docs/product-intent/model-access.md
+  h_4b47e9e4a8b456 163
+src/infra/providers/auth/provider-models/provider-model-catalog-store.ts
+  h_4b47e9e4a8b456 240,248-259
+src/infra/providers/llm/access/access-provider.ts
+  h_4b47e9e4a8b456 8,370-373
+src/infra/providers/llm/access/model-listing.ts
+  h_4b47e9e4a8b456 636-638,646-653
+src/infra/providers/llm/catalog/provider-model-info.ts
+  h_4b47e9e4a8b456 76
+src/infra/providers/llm/models/model-compat.ts
+  h_4b47e9e4a8b456 337,353-356
+src/infra/providers/llm/models/models.ts
+  h_4b47e9e4a8b456 136-138,429
+src/infra/providers/model-catalog-rows.ts
+  h_4b47e9e4a8b456 106
+src/orchestration/agent-runtime/llm/adapters/anthropic/anthropic.ts
+  h_4b47e9e4a8b456 132-135,184
+src/orchestration/agent-runtime/llm/adapters/chat-completions/chat-completions.ts
+  h_4b47e9e4a8b456 206,217,245,264,266-270,287,355-357,400
+src/orchestration/agent-runtime/llm/adapters/google/google.ts
+  h_4b47e9e4a8b456 136
+src/orchestration/agent-runtime/llm/adapters/openai/openai-helpers.ts
+  h_4b47e9e4a8b456 215,219,224
+src/orchestration/agent-runtime/llm/custom-provider-modules.ts
+  h_4b47e9e4a8b456 5,7,13,69,116-118,122,127,141,143
+src/orchestration/agent-runtime/llm/provider-description.ts
+  h_4b47e9e4a8b456 64,77
+src/orchestration/agent-runtime/llm/routing/client-factory.ts
+  h_4b47e9e4a8b456 150
+src/orchestration/agent-runtime/llm/types.ts
+  h_4b47e9e4a8b456 517-518,565-566
+src/orchestration/agent-runtime/loop/turn/assistant-turn-attempt.ts
+  h_4b47e9e4a8b456 135,153,254,256
+src/orchestration/agent-runtime/loop/turn/assistant-turn-stream.ts
+  h_4b47e9e4a8b456 116,123-124
+src/orchestration/agent-runtime/request/request-inputs.ts
+  h_4b47e9e4a8b456 128-130,465,510,513,629
+src/orchestration/agent-runtime/request/roles/workflow-agent-models.ts
+  h_4b47e9e4a8b456 56
+src/orchestration/agent-runtime/tools/definitions/workflow-launch.ts
+  h_4b47e9e4a8b456 116-117
+src/orchestration/agent-runtime/tools/definitions/workflow-tool.ts
+  h_4b47e9e4a8b456 170
+src/orchestration/agent-runtime/tools/kernel-tool-deps.ts
+  h_4b47e9e4a8b456 36
+src/orchestration/agent-runtime/types.ts
+  h_4b47e9e4a8b456 283
+src/orchestration/app-service/auth/models/model-assignment-admission.ts
+  h_4b47e9e4a8b456 418
+src/orchestration/app-service/auth/models/model-assignment-service.ts
+  h_4b47e9e4a8b456 366
+src/orchestration/app-service/auth/models/role-assignment-projection.ts
+  h_4b47e9e4a8b456 66
+src/orchestration/app-service/headless/acp-chat.ts
+  h_4b47e9e4a8b456 449-450,456-457,459
+src/orchestration/config/models/model-assignments.ts
+  h_4b47e9e4a8b456 18,83,197,225,302-307,317,323-324,500-504,506
+src/orchestration/config/models/model-tiers.ts
+  h_4b47e9e4a8b456 217-218
+src/orchestration/config/models/role-resolution.ts
+  h_4b47e9e4a8b456 16,250,254-256,260,322
+src/orchestration/config/models/session-role-resolver.ts
+  h_4b47e9e4a8b456 113
+src/orchestration/config/roles.ts
+  h_4b47e9e4a8b456 42-43
+src/orchestration/modules/development/benchmark/persona/admission.ts
+  h_4b47e9e4a8b456 85-89,129,150,172
+src/orchestration/modules/provider-claude-agent-sdk/agent-host/host-registry.ts
+  h_4b47e9e4a8b456 64
+src/orchestration/modules/provider-github-copilot/model-support.ts
+  h_4b47e9e4a8b456 2-3,70-77
+src/orchestration/modules/provider-github-copilot/module.ts
+  h_4b47e9e4a8b456 15,44
+src/orchestration/modules/workflows/models.ts
+  h_4b47e9e4a8b456 12
+src/orchestration/session/metadata/schemas.ts
+  h_4b47e9e4a8b456 29
+src/protocol/auth/model-assignment-protocol-schemas.ts
+  h_4b47e9e4a8b456 64,125
+src/protocol/auth/model-assignment-protocol-types.ts
+  h_4b47e9e4a8b456 58-59,81,83-84,216-217
+src/protocol/auth/role-protocol-types.ts
+  h_4b47e9e4a8b456 7-8,35-42,44-45
+src/protocol/client/work/background-index.ts
+  h_4b47e9e4a8b456 3,152,154
+src/protocol/modules/subscription-usage.ts
+  h_4b47e9e4a8b456 215-216
+src/protocol/rpc/runtime-protocol-schemas.ts
+  h_4b47e9e4a8b456 81
+src/protocol/runtime-liveness.ts
+  h_4b47e9e4a8b456 382-384,386
+src/protocol/runtime/app-service-types.ts
+  h_4b47e9e4a8b456 70
+src/tui/modals/model/model-modal-text.ts
+  h_4b47e9e4a8b456 24
+src/workflows/docs/custom-providers.md
+  h_4b47e9e4a8b456 118,120-144
+tests/helpers/role-capture.ts
+  h_4b47e9e4a8b456 9-11,24
+tests/unit/infra/providers/auth/provider-models/provider-model-catalog-store.test.ts
+  h_4b47e9e4a8b456 8,78-96
+tests/unit/infra/providers/llm/access/model-listing-custom-provider.test.ts
+  h_4b47e9e4a8b456 76,175-176,218,220-221,224,231
+tests/unit/infra/providers/llm/copilot-model-support.test.ts
+  h_4b47e9e4a8b456 2-10
+tests/unit/infra/providers/llm/models/model-compat.test.ts
+  h_4b47e9e4a8b456 122-126
+tests/unit/infra/providers/llm/models/models-index.test.ts
+  h_4b47e9e4a8b456 5
+tests/unit/orchestration/agent-runtime/llm/_wire-fixtures.ts
+  h_4b47e9e4a8b456 45,51
+tests/unit/orchestration/agent-runtime/llm/adapters/google/google-failure-signals.test.ts
+  h_4b47e9e4a8b456 120-128
+tests/unit/orchestration/agent-runtime/llm/provider-description.test.ts
+  h_4b47e9e4a8b456 54,59-61
+tests/unit/orchestration/agent-runtime/llm/request-descriptor.test.ts
+  h_4b47e9e4a8b456 179-203
+tests/unit/orchestration/agent-runtime/loop/turn/assistant-turn-stream-request.test.ts
+  h_4b47e9e4a8b456 100,102,105,110
+tests/unit/orchestration/agent-runtime/runner/runtime-assembly-model-selection.test.ts
+  h_4b47e9e4a8b456 184,191,285-289
+tests/unit/orchestration/agent-runtime/tools/definitions/workflow-tool.test.ts
+  h_4b47e9e4a8b456 232,236
+tests/unit/orchestration/app-service/auth/models/model-assignment-service.test.ts
+  h_4b47e9e4a8b456 184-187
+tests/unit/orchestration/app-service/auth/models/role-protocol-projection.test.ts
+  h_4b47e9e4a8b456 108,116,119,126
+tests/unit/orchestration/app-service/headless/_acp-fixture.ts
+  h_4b47e9e4a8b456 60,193
+tests/unit/orchestration/app-service/headless/acp-chat.test.ts
+  h_4b47e9e4a8b456 406,433-436
+tests/unit/orchestration/config/custom-provider-composition.test.ts
+  h_4b47e9e4a8b456 12-14,17-19,123-149
+tests/unit/orchestration/config/model-assignment-controller-scopes.test.ts
+  h_4b47e9e4a8b456 97-120
+tests/unit/orchestration/config/provider-model-catalog-contracts.test.ts
+  h_4b47e9e4a8b456 297,302-303,305,307
+tests/unit/protocol/auth/model-assignment-protocol-schemas.test.ts
+  h_4b47e9e4a8b456 7,57-62
+tests/unit/protocol/client/work/background-index.test.ts
+  h_4b47e9e4a8b456 102-103
+tests/unit/protocol/modules/subscription-usage-stats.test.ts
+  h_4b47e9e4a8b456 63,69
+webview/src/app/composer/composer-model.test.ts
+  h_4b47e9e4a8b456 6,15-18
+webview/src/app/sheets/models/model-button.tsx
+  h_4b47e9e4a8b456 15,18,20
+webview/src/app/sheets/models/model-option-list.tsx
+  h_4b47e9e4a8b456 103-109
+webview/src/app/sheets/models/model-roles.test.ts
+  h_4b47e9e4a8b456 33-34
+webview/src/app/sheets/models/model-roles.ts
+  h_4b47e9e4a8b456 1,49,53
+webview/src/app/sheets/models/model-sheet.tsx
+  h_4b47e9e4a8b456 14,137
+webview/src/app/sheets/models/models-sheet-interaction-fixture.ts
+  h_4b47e9e4a8b456 48
+webview/src/app/sheets/models/models-sheet-interaction.test.ts
+  h_4b47e9e4a8b456 112-127
+webview/src/app/sheets/models/models-sheet.tsx
+  h_4b47e9e4a8b456 14,190
+webview/src/app/transcript/intro-card.tsx
+  h_4b47e9e4a8b456 9,130
+webview/src/client/session-settings.ts
+  h_4b47e9e4a8b456 114,138
+webview/src/client/session/residents/session-seat.ts
+  h_4b47e9e4a8b456 72-73
+webview/src/client/settings-actions.test.ts
+  h_4b47e9e4a8b456 111
+webview/src/modules/workflows/screen/models-sheet.tsx
+  h_4b47e9e4a8b456 10,93
+webview/src/test-support/module-rows.test.tsx
+  h_4b47e9e4a8b456 55,60
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "3b02d269f05e2ab7eca38d7f261bb9ba0c02df88",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
