@@ -1,0 +1,94 @@
+docs/architecture-intent/context.md
+  h_4b47e9e4a8b456 153
+docs/product-intent/agent-methods.md
+  h_4b47e9e4a8b456 233-240
+docs/terminology.md
+  h_4b47e9e4a8b456 63
+src/orchestration/agent-runtime/agent-loop-types.ts
+  h_4b47e9e4a8b456 296-299
+src/orchestration/agent-runtime/loop/agent-loop-compaction-state.ts
+  h_4b47e9e4a8b456 64-66,70,90,130-131,156,159
+src/orchestration/agent-runtime/runner/runtime-assembly.ts
+  h_4b47e9e4a8b456 141
+src/orchestration/agent-runtime/tools/experiment-schemas.ts
+  h_4b47e9e4a8b456 33-35,42,49
+src/orchestration/agent-runtime/types.ts
+  h_4b47e9e4a8b456 294-295
+src/orchestration/chat/lifecycle/module-observers.ts
+  h_4b47e9e4a8b456 52,77-83
+src/orchestration/chat/lifecycle/runner-lifecycle.ts
+  h_4b47e9e4a8b456 250
+src/orchestration/module-contract/module-seams.ts
+  h_4b47e9e4a8b456 259-262
+src/orchestration/modules/experiments.ts
+  h_4b47e9e4a8b456 11,137
+src/orchestration/modules/experiments/chat-observer.ts
+  h_4b47e9e4a8b456 3,6-7,18-24,28-29,38,41-43,47-48,50-81,83,86,88,90-92,96-101
+src/orchestration/modules/experiments/definitions/skills/experiment-charter/SKILL.md
+  h_4b47e9e4a8b456 26,105
+src/orchestration/modules/experiments/definitions/skills/experiment-charter/references/loop-rules.md
+  h_4b47e9e4a8b456 16,18,20
+src/orchestration/modules/experiments/definitions/skills/experiment-charter/references/scripts.md
+  h_4b47e9e4a8b456 30
+src/orchestration/modules/experiments/git/git-settlement.ts
+  h_4b47e9e4a8b456 49
+src/orchestration/modules/experiments/operation-owner.ts
+  h_4b47e9e4a8b456 28,281-286
+src/orchestration/modules/experiments/state/facts.ts
+  h_4b47e9e4a8b456 16,56-57,69
+src/orchestration/modules/experiments/state/projection.ts
+  h_4b47e9e4a8b456 40-42,68,106,134,144,188
+src/orchestration/modules/experiments/state/result-analysis.ts
+  h_4b47e9e4a8b456 13-22
+src/orchestration/modules/experiments/state/run-record.ts
+  h_4b47e9e4a8b456 1-121
+src/orchestration/modules/experiments/state/stop-rule.ts
+  h_4b47e9e4a8b456 1-22
+src/orchestration/modules/experiments/state/types.ts
+  h_4b47e9e4a8b456 27-28
+src/orchestration/modules/experiments/system-prompt-fragment.ts
+  h_4b47e9e4a8b456 15,17
+src/orchestration/modules/experiments/tools/log-experiment.ts
+  h_4b47e9e4a8b456 4,8,10,37,49-52,86,114,123,126,137-138,181-188
+src/orchestration/modules/experiments/upstream-ledger.json
+  h_4b47e9e4a8b456 31-32,74,79-85,186-188,257-259,279-280,305-306,342,348,350-352,453,523-524,563
+tests/unit/orchestration/agent-runtime/context/loop-planned-compaction.test.ts
+  h_4b47e9e4a8b456 330,357
+tests/unit/orchestration/agent-runtime/context/notes-only-compaction.test.ts
+  h_4b47e9e4a8b456 52,54-55,65,112,127,134-135,152-153,187
+tests/unit/orchestration/agent-runtime/tools/dispatch/tool-exposure-planner.test.ts
+  h_4b47e9e4a8b456 598
+tests/unit/orchestration/chat/lifecycle/module-observers.test.ts
+  h_4b47e9e4a8b456 28-46,102
+tests/unit/orchestration/modules/experiments/chat-observer.test.ts
+  h_4b47e9e4a8b456 2,10-14,45,52,54,59-60,67,112,139-147,149-155,157-163,198-237
+tests/unit/orchestration/modules/experiments/chat-runtime-persistence.test.ts
+  h_4b47e9e4a8b456 224,249,307,316-319,321,331-333,340,345-347,413
+tests/unit/orchestration/modules/experiments/experiment-skills.test.ts
+  h_4b47e9e4a8b456 100-108,302
+tests/unit/orchestration/modules/experiments/state/facts.test.ts
+  h_4b47e9e4a8b456 52,54,57-58
+tests/unit/orchestration/modules/experiments/state/projection.test.ts
+  h_4b47e9e4a8b456 173-186
+tests/unit/orchestration/modules/experiments/state/run-record.test.ts
+  h_4b47e9e4a8b456 1-111
+tests/unit/orchestration/modules/experiments/state/stop-rule.test.ts
+  h_4b47e9e4a8b456 2,9-23,25-28
+tests/unit/orchestration/modules/experiments/system-prompt-fragment.test.ts
+  h_4b47e9e4a8b456 21-23,36-37
+tests/unit/orchestration/modules/experiments/tools/log-experiment.test.ts
+  h_4b47e9e4a8b456 41,69,74-75,89,96-139,159,165,178,207,213,232,256,271,277,334,342
+tests/unit/orchestration/modules/experiments/tools/run-experiment.test.ts
+  h_4b47e9e4a8b456 39
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "b850803f4565ab275d5fc5aad86f4df03c65888a",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
