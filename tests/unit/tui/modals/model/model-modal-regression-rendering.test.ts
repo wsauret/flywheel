@@ -504,6 +504,50 @@ describe("model modal rendering structure", () => {
     expect(content).toContain("Low");
   });
 
+  /** The column where the model of each row starts, in the order of the rows, as the Models list draws them. */
+  async function assignmentColumns(models: ReadonlyMap<string, string>, width: number, scope: ModelModalState["scope"]) {
+    const [{ testRender }, { createComponent }, { ThemeProvider }, { ModelModal }] = await Promise.all([
+      import("../../../../helpers/tui-render.js"), import("solid-js/web"),
+      import("../../../../../src/tui/context/theme.js"), import("../../../../../src/tui/modals/model/model-modal.js"),
+    ]);
+    const row = (roleId: string, label: string, effort: "low" | "medium" | "xhigh", matchesInheritedPair: boolean) =>
+      ({ ...fakeRow(roleId, label), model: models.get(roleId) ?? "gpt-6.3-astra", effort, matchesInheritedPair });
+    const state: ModelModalState = {
+      view: { kind: "assignments" }, scope, scopeToggleAvailable: false, modelOptions: [], highestInputPrice: 0,
+      query: "", pendingEfforts: new Map(), cursor: 0, loading: false, confirmReset: false,
+      assignmentItems: [
+        { kind: "assignment", row: row("chat", "Chat", "medium", true), depth: 0 },
+        { kind: "assignment", row: row("reviewer", "Reviewer", "xhigh", true), depth: 1, disclosure: { id: "reviewer", interaction: "primary-and-disclosure", expanded: true } },
+        { kind: "assignment", row: row("reviewer-design", "Design", "low", false), depth: 2 },
+        { kind: "assignment", row: row("explorer", "Explorer", "low", false), depth: 1 },
+        { kind: "assignment", row: row("title-generation", "Title Generation", "low", true), depth: 1 },
+      ],
+    };
+    const result = await testRender(() => createComponent(ThemeProvider, {
+      mode: "dark",
+      get children() { return createComponent(ModelModal, { state, onClose() {}, onToggleFast() {}, onSelect() {} }); },
+    }), { width, height: 30 });
+    try {
+      await result.renderOnce();
+      return result.captureCharFrame().split("\n").map((line) => line.search(/gpt-|claude-/)).filter((column) => column >= 0);
+    } finally { result.renderer.destroy(); }
+  }
+
+  test.each([["session", 80], ["session", 54], ["session", 50], ["session", 47], ["workflow", 100], ["workflow", 70]] as const)("every %s assignment starts its model in one column at %i terminal columns", async (scope, width) => {
+    const models = new Map([["reviewer", "gpt-6.2-sol"], ["reviewer-design", "gpt-6.2-sol"], ["explorer", "gpt-6-luna"]]);
+    const columns = await assignmentColumns(models, width, scope);
+    expect(columns).toHaveLength(5);
+    expect(new Set(columns).size).toBe(1);
+  });
+
+  test("a model name too long for the column takes the space of its own label only", async () => {
+    const columns = await assignmentColumns(new Map([["explorer", "claude-opus-5.5-preview-1101"]]), 54, "session");
+    expect(columns).toHaveLength(5);
+    const [chat, reviewer, design, explorer, title] = columns;
+    expect([reviewer, design, title]).toEqual([chat, chat, chat]);
+    expect(explorer).toBeLessThan(chat!);
+  });
+
   test("assignment labels truncate on grapheme and terminal-column boundaries", () => {
     const content = styledTextContent(modelAssignmentText({
       slot: roleSlot("explorer"),

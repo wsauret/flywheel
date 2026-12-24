@@ -10,8 +10,10 @@ import { wrapHints } from "../../terminal/hint-lines.js"
 import { fastSwitchOn } from "./model-modal-cost.js"
 import type { ModelModalState } from "./model-modal-types.js"
 
-export function modelAssignmentText(row: ModelAssignmentRow, selected: boolean, theme: TuiTheme, labelWidth: number, width: number, labelStyle: "plain" | "heading" = "plain", auth?: RuntimeAuthView): StyledText {
-  const headingLabel = labelStyle === "heading"
+const ASSIGNMENT_CURSOR_AND_SEPARATORS = 3
+
+/** What an assignment row states after its label: the model, its effort and speed, and the mark of an inherited pair. */
+function assignmentPair(row: ModelAssignmentRow, auth: RuntimeAuthView | undefined) {
   // Tiers are config vocabulary, never display vocabulary. A row that resolved
   // to a tier ref means no provider listing existed, so the row names the
   // missing precondition instead; effort and source suffixes would read as if
@@ -20,8 +22,20 @@ export function modelAssignmentText(row: ModelAssignmentRow, selected: boolean, 
   const sourceLabel = unresolved || !row.matchesInheritedPair ? "" : " ↳"
   const model = unresolved ? unresolvedAssignmentLabel(auth) : row.model
   const effortSuffix = unresolved ? "" : ` ${effortDisplayLabel(row.effort)}${row.runsFast ? " fast" : ""}`
+  return { model, effortSuffix, sourceLabel }
+}
+
+/** The cells that a row of `width` cells leaves for its label when it states its pair in full. Negative when the pair alone is wider. */
+export function assignmentLabelRoom(row: ModelAssignmentRow, width: number, auth: RuntimeAuthView | undefined): number {
+  const { model, effortSuffix, sourceLabel } = assignmentPair(row, auth)
+  return width - ASSIGNMENT_CURSOR_AND_SEPARATORS - displayWidth(model) - displayWidth(effortSuffix) - displayWidth(sourceLabel)
+}
+
+export function modelAssignmentText(row: ModelAssignmentRow, selected: boolean, theme: TuiTheme, labelWidth: number, width: number, labelStyle: "plain" | "heading" = "plain", auth?: RuntimeAuthView): StyledText {
+  const headingLabel = labelStyle === "heading"
+  const { model, effortSuffix, sourceLabel } = assignmentPair(row, auth)
   // Exact model identity affects capability and cost, so the assignment label yields space first.
-  const fixedWidth = (headingLabel ? 2 : 3) /* cursor and field separators */ + displayWidth(effortSuffix) + displayWidth(sourceLabel)
+  const fixedWidth = ASSIGNMENT_CURSOR_AND_SEPARATORS - (headingLabel ? 1 : 0) + displayWidth(effortSuffix) + displayWidth(sourceLabel)
   const fieldsWidth = Math.max(0, width - fixedWidth)
   const renderedLabelWidth = Math.min(labelWidth + (headingLabel ? 1 : 0), Math.max(0, fieldsWidth - displayWidth(model)))
   const renderedLabel = truncateToWidth(row.label, renderedLabelWidth)
