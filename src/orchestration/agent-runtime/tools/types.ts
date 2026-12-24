@@ -162,8 +162,9 @@ export function isNestedToolCall(context: Pick<ToolContext, "toolUseId" | "paren
 
 /** How a script receives a call's result. Absent: the `{ outcome, content }` envelope of a code-only tool. `text`:
  *  the call resolves to `content` as a string. `json`: it resolves to `content` parsed as JSON. `reject`: the call
- *  rejects with `content` as the error text. */
-type ScriptResolution = "text" | "json" | "reject";
+ *  rejects with `content` as the error text. `withhold`: a planned replacement moved the call's command while it ran,
+ *  so the script gets no answer and takes no further step (ARCH-TOOLS-074). */
+type ScriptResolution = "text" | "json" | "reject" | "withhold";
 
 export interface BoundedStringCodeModeOutput {
   readonly kind: "bounded-string";

@@ -166,6 +166,10 @@ A launcher scope closes with the owner that opened it, ends every container it s
 A foreground shell command stays in its tool call until it settles, the person detaches that exact call, a planned replacement moves it, it reaches the foreground hold cap, or the turn aborts. Registration with the session registry is the ownership linearization point: before it, a turn abort ends the container, and after it, the session owns the process, its readers, and its result. A process that settles first completes as a foreground call and never becomes background work, and the transcript's controls follow the current owner.
 Not: Implicit detachment as a consequence of a tool returning.
 
+## ARCH-TOOLS-074: A script never reads a moved command as its result
+
+When a planned replacement moves a foreground command that a script waits for, Code Mode stops answering that script before the script can read the move as the command's result. The script takes no further step, and the interrupt that follows ends it with an account of the calls that it made. The moved command keeps its ordinary ownership and reports to the agent.
+
 ## ARCH-TOOLS-031: An agent's background command is owed work
 
 A command launched in the background transfers to the session registry at once. Every tracked command an agent starts is owed work until it ends. The turn's park, the pending-work reminder, a bounded run's completion, and handoff readiness all wait for it. The session owns a person's command independently of agent work. Its completion updates the transcript without entering the agent's mailbox. An agent command that must run on after the agent stops waiting persists after Flywheel exits, untracked. The close of its scope ends a background command like any owned work.

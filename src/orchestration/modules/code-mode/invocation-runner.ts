@@ -1,6 +1,7 @@
 import { Cause, Effect, Exit, Schema } from "effect"
 import { errorMessage } from "../../../infra/diagnostics/error-message.js"
 import { probeLoopUnit } from "../../../infra/diagnostics/event-loop-lag.js"
+import { Log } from "../../../infra/diagnostics/log.js"
 import { PersistenceWriteRefused } from "../../../infra/substrate/store/event-store-types.js"
 import type { LlmToolOutputPart } from "../../../infra/providers/llm/tool-output-part-schema.js"
 import { redactSecretEntries, redactSecrets } from "../../../infra/redact-secrets.js"
@@ -13,6 +14,8 @@ import { makeStorageReservation } from "./script/storage.js"
 import type { CodeModeLimits } from "./limits.js"
 import { codeModeSections, diagnosticText, sectionsText, type CodeModeResult, type CodeModeSections } from "./result-format.js"
 import type { InvocationWorker, InvocationWorkerPool, RetireReason } from "./worker-pool.js"
+
+const log = Log.create({ service: "code-mode" })
 
 /** One admitted call of the `code` tool, pinned to its request. */
 export interface CodeModeInvocation {
@@ -42,7 +45,8 @@ type Ended =
   | { readonly kind: "interrupted" }
 
 /** How an invocation ended, with the nested calls that still ran and the
- *  ones that had settled, as `name (outcome)`, at that moment. */
+ *  ones that had settled, as `name (outcome)`, at that moment. A command that
+ *  a planned replacement moved still runs, so its entry says so instead. */
 interface Ending {
   readonly ended: Ended
   readonly running: ReadonlyArray<string>
@@ -216,14 +220,21 @@ type LogMirror = ReturnType<typeof createLogMirror>
  *  resolves to the `{ outcome, content }` envelope, and only such a tool's
  *  images reach the code result, which is the one way it shows them. An abort of `signal` ends
  *  the invocation like any other ending, so the result still names the nested
- *  calls that it leaves running. */
+ *  calls that it leaves running.
+ *
+ *  A planned replacement moves a held command to the background and then
+ *  interrupts the turn. An answer in that window would let the script run its
+ *  next step while the command still runs, so from the moved result on the
+ *  bridge answers and dispatches nothing, and the interrupt or the script's
+ *  deadline ends the invocation (ARCH-TOOLS-074). */
 function attachBridge(worker: InvocationWorker, signal: AbortSignal | undefined, batch: NestedToolDispatchBatch, logs: LogMirror, limits: CodeModeLimits, settled: string[], end: (ended: Ended) => void) {
   let closed = false
+  let replacing = false
   let callIndex = 0
   let acceptedBytes = 0
   const collected: { readonly index: number; readonly toolUseId: string; readonly images: readonly ImagePart[] }[] = []
   const reply = (id: number, answer: CallReply): void => {
-    if (closed) return
+    if (closed || replacing) return
     // The post clones the whole result on this thread, which takes several
     // milliseconds for a result of some megabytes, so it is a probed loop unit.
     // oxlint-disable-next-line unicorn/require-post-message-target-origin -- boundary: Bun Worker.postMessage has no target origin
@@ -233,10 +244,15 @@ function attachBridge(worker: InvocationWorker, signal: AbortSignal | undefined,
   const call = (id: number, name: string, input: unknown): void => {
     const index = callIndex++
     void Effect.runPromise(batch.execute(name, input)).then(({ result, tool, toolUseId }) => {
-      if (tool !== undefined) settled.push(`${tool.name} (${result.outcome})`)
-      if (closed) return
       if (tool === undefined) return reply(id, { kind: "unresolved" })
       const encoded = (tool.codeModeOutput ?? boundedStringCodeModeOutput).encode(result)
+      settled.push(`${tool.name} (${encoded.script === "withhold" ? "moved to the background" : result.outcome})`)
+      if (closed || replacing) return
+      if (encoded.script === "withhold") {
+        replacing = true
+        log.info("script held for a planned replacement", { toolUseId, unsettledCalls: batch.unsettled().length })
+        return
+      }
       const images = encoded.script !== undefined || typeof result.content === "string" ? [] : result.content.flatMap((part) => part.type === "image" ? [part] : [])
       const bytes = Buffer.byteLength(encoded.content, "utf8") + images.reduce((total, image) => total + Buffer.byteLength(image.data, "utf8"), 0)
       if (acceptedBytes + bytes > limits.maxAggregateResultBytes) {
@@ -264,7 +280,7 @@ function attachBridge(worker: InvocationWorker, signal: AbortSignal | undefined,
     const message = decoded.value
     if (message.type === "log") return logs.receive(message.lines, message.dropped)
     if (message.type === "text") return logs.receiveTexts(message.lines, message.dropped)
-    if (message.type === "call") return call(message.id, message.name, message.input)
+    if (message.type === "call") return replacing ? undefined : call(message.id, message.name, message.input)
     if (message.type === "ready") return end({ kind: "failed", message: "Code runtime failed: it reported a reset that no one requested." })
     const { type: _type, ...result } = message
     end({ kind: "result", ...result })

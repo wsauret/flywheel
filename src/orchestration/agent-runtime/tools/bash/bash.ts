@@ -173,6 +173,7 @@ const bashCodeModeOutput: BoundedStringCodeModeOutput = Object.freeze({
     let details: BashResultDetails;
     try { details = parseBashResultDetails(result.details ?? {}); } catch { return { outcome, content, script: "reject" } as const; }
     if (details.exitCode === undefined && details.background !== true) return { outcome, content, script: "reject" } as const;
+    if (details.releaseReason === "replacement") return { outcome, content, script: "withhold" } as const;
     const truncated = result.retainedFullContent !== undefined || result.fullContent !== undefined;
     return {
       outcome,
