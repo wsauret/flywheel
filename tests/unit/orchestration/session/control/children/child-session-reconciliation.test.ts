@@ -270,7 +270,7 @@ describe("child workflow completion reconciliation", () => {
     const entry = (await createConversationTreeProjection(asAsyncEventReadSurface(store), conversationId).replay()).entriesById["workflow-completion:child"]
     if (entry?.kind !== "message" || entry.message.kind !== "user") throw new Error("completion entry missing")
     const content = entry.message.content
-    if (typeof content !== "string") throw new Error("completion entry content is not text")
+    if (typeof content !== "string") throw new TypeError("completion entry content is not text")
     expect(content).toStartWith('Workflow completed: "Reviewed change" (workflow child). 1/1 agents finished. Review the agent results and continue the original request.')
     expect(content).toContain([
       "## work: completed",

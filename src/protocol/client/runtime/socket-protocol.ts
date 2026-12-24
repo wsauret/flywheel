@@ -1,4 +1,4 @@
-import { Cause, Effect, FiberSet, Layer, Result } from "effect"
+import { Cause, Effect, Layer, Result } from "effect"
 import { RpcClient, RpcClientError, type RpcMessage, RpcSerialization } from "effect/rpc"
 import { Socket } from "effect/socket"
 import { RuntimeLaneLost } from "./connection-failures.js"
@@ -16,16 +16,19 @@ import { RuntimeLaneLost } from "./connection-failures.js"
  *  liveness authority, the runtime heartbeat and the client's silence deadline
  *  (ARCH-PROTOCOL-021), and a second, stricter one only manufactures failures.
  *
- *  This layer is that protocol with the pinger removed and nothing else
- *  changed: the same serialization, the same request-to-client routing, the
- *  same broadcast of a socket failure to every client so an in-flight request
- *  and the event subscription fail together. Recovery belongs to the
+ *  This layer is that protocol with the pinger removed and one addition: the
+ *  same serialization, the same request-to-client routing, and the same
+ *  broadcast of a socket failure to every client so an in-flight request and
+ *  the event subscription fail together, which here also reaches a client
+ *  that has a request but is not registered yet. Recovery belongs to the
  *  reconnecting connection above, which disposes this whole runtime and builds
  *  a new one, so the protocol makes no attempt to redial on its own either. A
  *  pong that a server still sends is ignored.
  *
  *  `supportsAck` stays true. `RpcClient` then sends one `Ack` for each stream
- *  chunk, in chunk order, after the chunk enters its bounded stream buffer.
+ *  chunk, in chunk order, after the chunk enters its bounded stream buffer. A
+ *  chunk that waits for room there waits in a fiber of its own, so a stream
+ *  whose consumer lags does not hold the other frames of the lane.
  *  The runtime's server protocol counts each `Ack` as credit for its stream
  *  byte window, so a client without them stalls its lane at the window. The
  *  counterpart that keeps this contract on the runtime side is
@@ -55,7 +58,17 @@ export function socketProtocolLayer(options: SocketProtocolOptions = {}): Layer.
     const parser = serialization.makeUnsafe()
     let currentError: RpcClientError.RpcClientError | undefined
 
-    const broadcast = (response: FromServer) => Effect.forEach(clientIds, (clientId) => writeResponse(clientId, response), { discard: true })
+    // `RpcClient` registers a client in a fiber of its own, so a request can
+    // wait on a socket that fails before its client is in `clientIds`. The
+    // protocol keeps a response for such a client until it registers.
+    const broadcast = (response: FromServer) => {
+      const written = Effect.forEach(new Set([...clientIds, ...requestClientMap.values()]), (clientId) => writeResponse(clientId, response), { discard: true })
+      if (response._tag !== "Defect" && response._tag !== "ClientProtocolError") return written
+      // A terminal response ends every request, so none keeps a route to a
+      // client that ends with it.
+      requestClientMap.clear()
+      return Effect.uninterruptible(written)
+    }
 
     // oxlint-disable-next-line anti-slop/no-unknown-parameters -- boundary: a frame that the RPC serialization parser decoded from the runtime socket
     const deliver = (response: unknown): Effect.Effect<void> => {
@@ -65,10 +78,10 @@ export function socketProtocolLayer(options: SocketProtocolOptions = {}): Layer.
       if (message._tag === "Pong") return Effect.void
       if ("requestId" in message) {
         const clientId = requestClientMap.get(message.requestId)
-        if (clientId !== undefined) {
-          if (message._tag === "Exit") requestClientMap.delete(message.requestId)
-          return writeResponse(clientId, message)
-        }
+        // The runtime still answers a request that its caller interrupted.
+        if (clientId === undefined) return Effect.void
+        if (message._tag === "Exit") requestClientMap.delete(message.requestId)
+        return writeResponse(clientId, message)
       }
       return broadcast(message)
     }
@@ -83,18 +96,13 @@ export function socketProtocolLayer(options: SocketProtocolOptions = {}): Layer.
       return Effect.forEach(responses, deliver, { discard: true })
     }
 
-    // Each frame is delivered in a fiber of its own, in arrival order. A
-    // stream whose consumer lags parks its chunks in their fibers, bounded by
-    // the runtime's stream window, and every other frame on the lane still
-    // reaches its call. Every close fails the pull, a clean one included, so
-    // to the requests still waiting on the socket a clean close is a failure
-    // like any other.
-    const deliveries = yield* FiberSet.make<void>()
+    // Every close fails the pull, a clean one included, so to the requests
+    // still waiting on the socket a clean close is a failure like any other.
     yield* Effect.gen(function*() {
       const { pull } = yield* socket.reader
       while (true) {
         const frames = yield* pull
-        for (const frame of frames) yield* FiberSet.run(deliveries, onMessage(frame))
+        for (const frame of frames) yield* onMessage(frame)
       }
     }).pipe(
       Effect.scoped,
@@ -114,16 +122,22 @@ export function socketProtocolLayer(options: SocketProtocolOptions = {}): Layer.
       Effect.forkScoped,
     )
 
+    const write = (request: FromClient) => Effect.suspend(() => {
+      const encoded = parser.encode(request)
+      if (encoded === undefined) return Effect.void
+      return Effect.mapError(writer.write(encoded), (error) => new RpcClientError.RpcClientError({ reason: error.reason }))
+    })
+
     return {
       send(clientId: number, request: FromClient) {
         if (currentError) return Effect.fail(currentError)
-        if (request._tag === "Request") requestClientMap.set(request.id, clientId)
-        const encoded = parser.encode(request)
-        if (encoded === undefined) return Effect.void
-        const written = Effect.orDie(writer.write(encoded))
-        const onRequestWritten = options.onRequestWritten
-        if (request._tag !== "Request" || onRequestWritten === undefined) return written
-        return Effect.tap(written, () => Effect.sync(() => onRequestWritten(request)))
+        if (request._tag === "Interrupt") requestClientMap.delete(request.requestId)
+        if (request._tag !== "Request") return write(request)
+        requestClientMap.set(request.id, clientId)
+        return write(request).pipe(
+          Effect.onError(() => Effect.sync(() => requestClientMap.delete(request.id))),
+          Effect.tap(() => Effect.sync(() => options.onRequestWritten?.(request))),
+        )
       },
       supportsAck: true,
       supportsTransferables: false,

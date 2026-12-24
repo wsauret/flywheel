@@ -149,7 +149,7 @@ async function by<T>(label: string, deadline: number, promise: Promise<T>): Prom
   try {
     return await withDeadline(promise, Math.max(deadline - Date.now(), 1))
   } catch (error) {
-    if (error instanceof DeadlineExceeded) throw new Error(`${label} did not happen within ${STEP_MS}ms`, { cause: error })
+    if (error instanceof DeadlineExceeded) throw new TypeError(`${label} did not happen within ${STEP_MS}ms`, { cause: error })
     throw error
   }
 }

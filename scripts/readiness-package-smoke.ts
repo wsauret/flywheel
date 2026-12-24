@@ -45,7 +45,7 @@ function parseTokenizerManifest(value: unknown): TokenizerManifest {
   const artifact = record(manifest["artifact"], "tokenizer manifest artifact");
   const imports = abi["imports"];
   const exports = abi["exports"];
-  if (!Array.isArray(imports) || !Array.isArray(exports)) throw new Error("tokenizer manifest ABI entries must be arrays");
+  if (!Array.isArray(imports) || !Array.isArray(exports)) throw new TypeError("tokenizer manifest ABI entries must be arrays");
   return {
     abi: {
       imports,
@@ -70,13 +70,13 @@ function record(value: unknown, name: string): UnknownDictionary {
 
 function stringField(value: UnknownDictionary, name: string): string {
   const field = value[name];
-  if (typeof field !== "string") throw new Error(`tokenizer manifest ${name} must be a string`);
+  if (typeof field !== "string") throw new TypeError(`tokenizer manifest ${name} must be a string`);
   return field;
 }
 
 function numberField(value: UnknownDictionary, name: string): number {
   const field = value[name];
-  if (typeof field !== "number") throw new Error(`tokenizer manifest ${name} must be a number`);
+  if (typeof field !== "number") throw new TypeError(`tokenizer manifest ${name} must be a number`);
   return field;
 }
 
@@ -104,7 +104,7 @@ function tokenizerExports(exports: WebAssembly.Exports): TokenizerExports {
 }
 
 function requireNumericAbiResult(value: unknown): number {
-  if (typeof value !== "number") throw new Error("packaged tokenizer ABI returned an invalid value");
+  if (typeof value !== "number") throw new TypeError("packaged tokenizer ABI returned an invalid value");
   return value;
 }
 

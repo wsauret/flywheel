@@ -395,7 +395,7 @@ describe("chat-completions usage and finish reasons", () => {
     const { events, error } = await drain(adapter);
 
     expect(error).toBeInstanceOf(ProviderAttemptFailure);
-    if (!(error instanceof ProviderAttemptFailure)) throw new Error("expected ProviderAttemptFailure");
+    if (!(error instanceof ProviderAttemptFailure)) throw new TypeError("expected ProviderAttemptFailure");
     expect(error.failure._tag).toBe("TransientNetworkFailure");
     expect(error.cause).toBe(capture.iteratorError);
     expect(events.filter((event) => event.kind === "usage")).toHaveLength(0);
@@ -467,7 +467,7 @@ describe("chat-completions usage and finish reasons", () => {
     const { events, error } = await drain(adapter);
 
     expect(error).toBeInstanceOf(ProviderAttemptFailure);
-    if (!(error instanceof ProviderAttemptFailure)) throw new Error("expected ProviderAttemptFailure");
+    if (!(error instanceof ProviderAttemptFailure)) throw new TypeError("expected ProviderAttemptFailure");
     expect(error.failure._tag).toBe("OutputOverflowFailure");
     // The cut call is still observed, but refused: its input is empty and
     // carries the parse error the dispatcher answers with.
@@ -494,7 +494,7 @@ describe("chat-completions usage and finish reasons", () => {
 
     expect(error?.message).toContain("unexpected finish_reason");
     expect(error).toBeInstanceOf(ProviderAttemptFailure);
-    if (!(error instanceof ProviderAttemptFailure)) throw new Error("expected ProviderAttemptFailure");
+    if (!(error instanceof ProviderAttemptFailure)) throw new TypeError("expected ProviderAttemptFailure");
     expect(error.cause).toBeInstanceOf(LlmStreamError);
     expect(events.some((event) => event.kind === "done")).toBe(false);
   });

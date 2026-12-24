@@ -100,7 +100,7 @@ test("bounded queries use the existing rowid, aggregate, type, and session index
     reader.read(probe.query)
     const sql = query.mock.calls.at(-1)?.[0]
     query.mockRestore()
-    if (typeof sql !== "string") throw new Error("Expected a cached SQLite query")
+    if (typeof sql !== "string") throw new TypeError("Expected a cached SQLite query")
     expect(sql).toContain(`order by ${probe.order}`)
     const plan = db.query<{ detail: string }, [SqlParameters]>(`explain query plan ${sql}`).all(probe.parameters).map((row) => row.detail).join("\n")
     for (const step of probe.plan) expect(plan).toContain(step)
@@ -113,7 +113,7 @@ test("a per-aggregate bound seeks each aggregate's newest rows and never scans i
   reader.read({ aggregateIds: ["conversation:alpha", "conversation:beta"], types: ["wanted", "other"], order: "desc", limitPerAggregate: 2, limit: 4 })
   const sql = query.mock.calls.at(-1)?.[0]
   query.mockRestore()
-  if (typeof sql !== "string") throw new Error("Expected a cached SQLite query")
+  if (typeof sql !== "string") throw new TypeError("Expected a cached SQLite query")
   const parameters = { $a0: "conversation:alpha", $a1: "conversation:beta", $t0: "wanted", $t1: "other" }
   const plan = db.query<{ detail: string }, [SqlParameters]>(`explain query plan ${sql}`).all(parameters).map((row) => row.detail)
   // Two aggregates with two types each: four ordered seeks, each stopped by
@@ -130,7 +130,7 @@ test("the bound of a tool-use id filter counts the facts before the filter and r
   expect([1, 2, 3].map((rows) => reader.examinedThrough(filtered, rows))).toEqual([1, 4, undefined])
   const sql = query.mock.calls.at(-1)?.[0]
   query.mockRestore()
-  if (typeof sql !== "string") throw new Error("Expected a cached SQLite query")
+  if (typeof sql !== "string") throw new TypeError("Expected a cached SQLite query")
   const plan = db.query<{ detail: string }, [SqlParameters]>(`explain query plan ${sql}`).all({ $aggregateId: "conversation:alpha", $t0: "wanted", $t1: "other" }).map((row) => row.detail)
   expect(plan.filter((step) => step.includes("event"))).toEqual(Array.from({ length: 2 }, () => "SEARCH event USING COVERING INDEX event_aggregate_type_position_idx (aggregate_id=? AND type=?)"))
   expect(memory.examinedThrough(filtered, 2)).toBe(4)

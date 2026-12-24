@@ -48,7 +48,7 @@ export function mountReclaimStorage(options: {
       measure(next: StorageReclaimPreview) { answered = next },
       click(label: string) {
         const run = button(label)?.properties.onClick
-        if (typeof run !== "function") throw new Error(`Missing click: ${label}`)
+        if (typeof run !== "function") throw new TypeError(`Missing click: ${label}`)
         run()
       },
       async settle() { for (let n = 0; n < 8; n++) await Promise.resolve() },

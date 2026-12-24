@@ -321,7 +321,7 @@ function decodeIds(value: unknown): ReadonlySet<string> {
   if (!Array.isArray(value) || value.length === 0) throw new Error("invalid model preference list");
   const result = new Set<string>();
   for (const item of value) {
-    if (typeof item !== "string") throw new Error("invalid model preference");
+    if (typeof item !== "string") throw new TypeError("invalid model preference");
     requireModelId(item);
     if (result.has(item)) throw new Error("duplicate model preference");
     result.add(item);

@@ -19,7 +19,7 @@ function fakeWorker() {
       for (const listener of listeners.get("close") ?? []) listener(new Event("close"))
     },
     addEventListener: (type: string, listener: EventListenerOrEventListenerObject) => {
-      if (typeof listener !== "function") throw new Error("Object listeners are not used by the worker adapter")
+      if (typeof listener !== "function") throw new TypeError("Object listeners are not used by the worker adapter")
       const registered = listeners.get(type) ?? new Set<(event: Event) => void>()
       registered.add(listener)
       listeners.set(type, registered)

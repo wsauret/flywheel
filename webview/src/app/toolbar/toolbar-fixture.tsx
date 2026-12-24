@@ -89,7 +89,7 @@ export function mountToolbarBudget(layout: "wide" | "folded" | "phone" | "narrow
     const more = () => withClass(root, "toolbar-more")
     const fire = (node: FixtureNode | undefined, handler: string, event: FixtureEvent = {}) => {
       const listener = node?.properties[handler]
-      if (typeof listener !== "function") throw new Error(`No ${handler} on the control`)
+      if (typeof listener !== "function") throw new TypeError(`No ${handler} on the control`)
       listener({ currentTarget: node, target: node, ...event })
     }
     /** The pointer events of one gesture on `node`, over a list whose entries are 100 wide. */

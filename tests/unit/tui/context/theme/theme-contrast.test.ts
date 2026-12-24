@@ -85,7 +85,7 @@ describe("built-in theme contrast", () => {
           for (const pair of RENDERED_PAIRS) {
             const foreground = theme[pair.foreground]
             const background = theme[pair.background]
-            if (typeof foreground === "number" || typeof background === "number") throw new Error("Text pairs must be colors")
+            if (typeof foreground === "number" || typeof background === "number") throw new TypeError("Text pairs must be colors")
             expect(foreground.a).toBe(1)
             const ratio = contrastRatio(foreground, background)
             if (ratio < pair.minimum) {
@@ -163,7 +163,7 @@ describe("system theme contrast", () => {
         for (const pair of RENDERED_PAIRS) {
           const foregroundColor = view[pair.foreground]
           const backgroundColor = view[pair.background]
-          if (typeof foregroundColor === "number" || typeof backgroundColor === "number") throw new Error("Text pairs must be colors")
+          if (typeof foregroundColor === "number" || typeof backgroundColor === "number") throw new TypeError("Text pairs must be colors")
           expect(foregroundColor.a).toBe(1)
           expect(contrastRatio(foregroundColor, backgroundColor), `${name}: ${pair.foreground} on ${pair.background}`).toBeGreaterThanOrEqual(4.5)
         }

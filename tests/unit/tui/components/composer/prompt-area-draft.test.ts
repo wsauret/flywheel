@@ -91,7 +91,7 @@ describe("Composer draft loading", () => {
       await result.flush()
       expect(result.captureCharFrame()).toContain("PowerShell · Run in D:\\shop")
       const editor = result.renderer.currentFocusedRenderable
-      if (!(editor instanceof TextareaRenderable)) throw new Error("Expected a focused command editor")
+      if (!(editor instanceof TextareaRenderable)) throw new TypeError("Expected a focused command editor")
       editor.submit()
       expect(runs).toEqual([])
       expect(sent).toEqual(ordinary)

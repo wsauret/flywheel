@@ -46,7 +46,7 @@ export function stringValue(value: unknown, context: string): string {
 
 /** Validates task-declared directories before a candidate workspace exists. */
 export function parseNativePath(value: unknown, context: string): readonly string[] {
-  if (!Array.isArray(value)) throw new Error(`${context} must be an array of workspace-relative directories`);
+  if (!Array.isArray(value)) throw new TypeError(`${context} must be an array of workspace-relative directories`);
   return value.map((entry, index) => {
     const path = stringValue(entry, `${context}[${index}]`);
     if (isAbsolute(path) || win32.parse(path).root !== "" || path.split(/[\\/]/).includes("..")) {
@@ -68,7 +68,7 @@ export function immutableGitObjectSelector(value: unknown, context: string): str
 }
 
 export function parseManifestPoints(value: unknown, context: string): ManifestPoint[] {
-  if (!Array.isArray(value)) throw new Error(`${context} must be an array`);
+  if (!Array.isArray(value)) throw new TypeError(`${context} must be an array`);
   const points = value.map((point, index) => {
     const object = objectValue(point, `${context}[${index}]`);
     return {

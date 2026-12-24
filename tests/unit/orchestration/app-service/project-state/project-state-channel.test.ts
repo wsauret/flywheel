@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, spyOn, test } from "bun:test"
 import { Database } from "bun:sqlite"
+import { Schema } from "effect"
 import { extractContent } from "../../../../../src/infra/substrate/runtime-facts/tool-content.js"
 import { hydrateToolContentFact } from "../../../../../src/infra/substrate/store/tool-content-hydration.js"
 import { InvariantViolation } from "../../../../../src/infra/guards/invariant.js"
@@ -548,15 +549,20 @@ describe("project state channel", () => {
     const delivered: (readonly StoredFact[])[] = []
     client.onStored((events) => delivered.push(events))
     const fact = stateHarness().storedFact
-    // A strict struct decode lists the input's own keys once to find excess
-    // keys, so the count of key listings is the count of decoders it met.
-    let traversals = 0
+    // A strict struct decode lists the input's own keys to find excess keys,
+    // so a broadcast that met one decoder was listed as often as one decode
+    // lists it.
+    let listings = 0
     const broadcast = new Proxy({ flywheel: "state.stored", events: [fact] }, {
-      ownKeys(target) { traversals += 1; return Reflect.ownKeys(target) },
+      ownKeys(target) { listings += 1; return Reflect.ownKeys(target) },
     })
+    Schema.decodeUnknownSync(Schema.Struct({ flywheel: Schema.String, events: Schema.Unknown }), { onExcessProperty: "error" })(broadcast)
+    const oneDecode = listings
+    expect(oneDecode).toBeGreaterThan(0)
+    listings = 0
     void deliver?.(broadcast)
     expect(delivered).toEqual([[fact]])
-    expect(traversals).toBe(1)
+    expect(listings).toBe(oneDecode)
   })
 
   test("an append acknowledgement carries only what the store assigned, and the client completes the facts the store holds", async () => {

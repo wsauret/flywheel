@@ -215,8 +215,8 @@ function metricRelevantLengthDelta(source: JsonValue, normalized: JsonValue, key
   return Object.entries(sourceRecord).reduce((sum, [childKey, item]) => sum + metricRelevantLengthDelta(item, normalizedRecord[childKey], childKey), 0)
 }
 function record(value: JsonValue): JsonObject { if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("Expected object"); return value }
-function array(value: JsonValue): JsonValue[] { if (!Array.isArray(value)) throw new Error("Expected array"); return value }
-function string(value: JsonValue): string { if (typeof value !== "string") throw new Error("Expected string"); return value }
+function array(value: JsonValue): JsonValue[] { if (!Array.isArray(value)) throw new TypeError("Expected array"); return value }
+function string(value: JsonValue): string { if (typeof value !== "string") throw new TypeError("Expected string"); return value }
 
 function runGenerator(...args: string[]) {
   const result = Bun.spawnSync([process.execPath, generatorPath, ...args], { cwd: process.cwd(), windowsHide: true })

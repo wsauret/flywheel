@@ -173,7 +173,7 @@ test("captures each model that a person saves next, and keeps tool calls on thei
   const models = initialSurface.tools.get("models")
   if (!models) throw new Error("The assembled runtime must expose live model inspection")
   const catalog = await models.execute({}, dispatchedToolContext({ executionCwd: "/scratch", userDataRoot: "/scratch/.test-account", projectRoot: "/scratch", artifactScopeId: "selection-test", retrievalSessionId: "selection-test" }))
-  if (typeof catalog.content !== "string") throw new Error("models must return JSON text")
+  if (typeof catalog.content !== "string") throw new TypeError("models must return JSON text")
   expect(JSON.parse(catalog.content).models.rows.map((row: unknown[]) => row[0])).toEqual(["claude-haiku-4.5"])
 })
 

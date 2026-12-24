@@ -303,7 +303,7 @@ describe("bash tool: mutation commands", () => {
       expect(result.content).not.toContain(report);
       expect(run.notifications[0]?.split(report)).toHaveLength(2);
     } else {
-      if (typeof result.content !== "string") throw new Error("Bash returned non-text content");
+      if (typeof result.content !== "string") throw new TypeError("Bash returned non-text content");
       expect(result.content.split(report)).toHaveLength(2);
       expect(result.executionOutputTail).toBe(report);
       expect(result.details).toEqual({ background: false, exitCode: 0, durationMs: expect.any(Number) });
@@ -338,7 +338,7 @@ describe("bash tool: mutation commands", () => {
     try {
       if (route === "live") {
         const { result } = await runMutation(root, mutate);
-        if (typeof result.content !== "string") throw new Error("Bash returned non-text content");
+        if (typeof result.content !== "string") throw new TypeError("Bash returned non-text content");
         expect(mutationOf(result.details)).toMatchObject({ applied: 1, notApplied: 0 });
         reportOf = result.content;
       } else {

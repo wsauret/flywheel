@@ -56,7 +56,7 @@ function measureNode(node: SessionContentNode, encoded = JSON.stringify(node)): 
   if (node.children.length === 0 || node.children.length > MAX_CHILDREN) throw new Error("Invalid session content index")
   const bytes = node.children.reduce((sum, child) => sum + child.bytes, 0)
   const entries = node.children.reduce((sum, child) => sum + child.entries, 0)
-  if (!Number.isSafeInteger(bytes) || !Number.isSafeInteger(entries)) throw new Error("Session content size is not a safe integer")
+  if (!Number.isSafeInteger(bytes) || !Number.isSafeInteger(entries)) throw new TypeError("Session content size is not a safe integer")
   if (node.children.some(child => child.bytes === 0 && child.entries === 0)) throw new Error("Empty session content index child")
   if (node.tree === "text" && entries !== 0) throw new Error("Text index contains records")
   return { bytes, entries }

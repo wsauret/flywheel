@@ -28,7 +28,7 @@ describe.skipIf(process.platform === "win32")("bash tool: search shims", () => {
     const toolUseId = `call-${++toolCalls}`;
     const result = await bash.execute({ command, raw_output: true, ...(timeout ? { timeout } : {}) }, makeContext({ executionCwd: project, scratchDir, toolUseId }));
     expect(result.outcome).toBe("ok");
-    if (typeof result.content !== "string") throw new Error("bash returned content that is not text");
+    if (typeof result.content !== "string") throw new TypeError("bash returned content that is not text");
     return result.content;
   }
 

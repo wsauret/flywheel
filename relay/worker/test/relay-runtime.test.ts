@@ -86,7 +86,7 @@ test.each(["dormant", "machine"] as const)("a phone hears a project's refusal on
       const terminal = machine ?? control
       terminal.ws.send(JSON.stringify({ type: "decline", channelId: open.channelId, reason: "start_failed" }))
       const outcome = await Promise.race([frames.next(), closed])
-      if (typeof outcome !== "string") throw new Error(`phone closed before refusal: ${outcome.code} ${outcome.reason}`)
+      if (typeof outcome !== "string") throw new TypeError(`phone closed before refusal: ${outcome.code} ${outcome.reason}`)
       expect(decodeRelayDeviceFrame(JSON.parse(outcome))).toEqual({ type: "rejected", reason: "runtime_unavailable" })
     } finally {
       phone.close(1000)

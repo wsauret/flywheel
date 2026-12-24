@@ -175,7 +175,7 @@ function requiredString(input: RuntimeToolInput, key: string): string {
 
 function requiredFiniteNumber(input: RuntimeToolInput, key: string): number {
   const value = input[key]
-  if (typeof value !== "number" || !Number.isFinite(value)) throw new Error(`${key} must be finite.`)
+  if (typeof value !== "number" || !Number.isFinite(value)) throw new TypeError(`${key} must be finite.`)
   return value
 }
 

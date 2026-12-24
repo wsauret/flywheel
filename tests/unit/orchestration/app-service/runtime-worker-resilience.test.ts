@@ -116,7 +116,7 @@ describe("runRuntimeShutdownBarrier interruption and settlement", () => {
     expect(result.kind).toBe("blocked")
     if (result.kind !== "blocked") throw new Error("account shutdown settled")
     expect(result.stage).toBe("project-barriers")
-    if (!(result.error instanceof AggregateError)) throw new Error("the failures were not reported together")
+    if (!(result.error instanceof AggregateError)) throw new TypeError("the failures were not reported together")
     expect(result.error.errors.map((error: Error) => error.message)).toEqual(["recovery failed"])
   })
 
@@ -266,7 +266,7 @@ async function wireErrorOf(message: string): Promise<string> {
   })).pipe(Effect.provide(runtimeHandlers(project, { debug() {}, info() {}, error() {}, warn() {} }, { version: "0.1.0" }))))
   if (!Exit.isFailure(exit)) throw new Error("the query did not fail")
   const error = Cause.squash(exit.cause)
-  if (!(error instanceof RuntimeProtocolError)) throw new Error("the query did not fail with a protocol error")
+  if (!(error instanceof RuntimeProtocolError)) throw new TypeError("the query did not fail with a protocol error")
   return error.message
 }
 

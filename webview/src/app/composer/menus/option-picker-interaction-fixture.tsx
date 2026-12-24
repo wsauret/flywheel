@@ -33,7 +33,7 @@ export function mountOptionPickers() {
     const input = nodes(root).find(node => node.tag === "input")!
     const invoke = (node: ReturnType<typeof nodes>[number], kind: string, event: { readonly currentTarget: { readonly value: string } } | { preventDefault(): void }) => {
       const handler = node.properties[kind]
-      if (typeof handler !== "function") throw new Error(`No ${kind} handler`)
+      if (typeof handler !== "function") throw new TypeError(`No ${kind} handler`)
       handler(event)
     }
     return {

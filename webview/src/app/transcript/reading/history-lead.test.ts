@@ -46,7 +46,7 @@ describe("a phone chat that reads its history ahead", () => {
         const control = mounted.loadControl()
         assert.ok(control, "only a refused page shows the control")
         const click = control.properties.onClick
-        if (typeof click !== "function") throw new Error("Missing load control")
+        if (typeof click !== "function") throw new TypeError("Missing load control")
         click()
         assert.equal(mounted.pageRequests(), 3)
         assert.equal(mounted.awayFromTail(), false, "retrying a short page does not leave the live end")
@@ -95,7 +95,7 @@ describe("a phone chat that reads its history ahead", () => {
       mounted.mutate()
       assert.equal(mounted.newerRequests(), 1, "an exhausted read must not spin")
       const click = mounted.laterControl()?.properties.onClick
-      if (typeof click !== "function") throw new Error("Missing retry for later messages")
+      if (typeof click !== "function") throw new TypeError("Missing retry for later messages")
       click()
       assert.equal(mounted.newerRequests(), 2)
       const row = mounted.rows()[0]?.node
@@ -154,7 +154,7 @@ describe("a phone chat that reads its history ahead", () => {
       // The open's own scroll to the live end lands first.
       await settle()
       const scroll = viewport.properties.onScroll
-      if (typeof scroll !== "function") throw new Error("Missing scroll handler")
+      if (typeof scroll !== "function") throw new TypeError("Missing scroll handler")
       viewport.scrollTop = 500
       scroll()
       viewport.scrollTop = 300

@@ -58,7 +58,7 @@ test("models reads live eligibility while its request prefix stays byte-identica
   const first = await tool.execute({}, context);
   expect(first.outcome).toBe("ok");
   expect(typeof first.content).toBe("string");
-  if (typeof first.content !== "string") throw new Error("models must return JSON text");
+  if (typeof first.content !== "string") throw new TypeError("models must return JSON text");
   const listed = JSON.parse(first.content);
   expect(JSON.parse(JSON.stringify(first.scriptValue))).toEqual(listed);
   expect(listed.models).toEqual({
@@ -79,7 +79,7 @@ test("models reads live eligibility while its request prefix stays byte-identica
   enabled = ["claude-opus-5.5"];
   profileRoles = { "workflow-agent": { model: "claude-opus-5.5", effort: "high" } };
   const second = await tool.execute({}, context);
-  if (typeof second.content !== "string") throw new Error("models must return JSON text");
+  if (typeof second.content !== "string") throw new TypeError("models must return JSON text");
   const changed = JSON.parse(second.content);
   expect(changed.models.rows.map((row: unknown[]) => row[0])).toEqual(["claude-opus-5.5"]);
   expect(changed.models.rows[0][4]).toBe("June 2026");
@@ -87,7 +87,7 @@ test("models reads live eligibility while its request prefix stays byte-identica
   expect((await prefix()).bytes).toBe(before.bytes);
   enabled = [];
   const empty = await tool.execute({}, context);
-  if (typeof empty.content !== "string") throw new Error("models must return JSON text");
+  if (typeof empty.content !== "string") throw new TypeError("models must return JSON text");
   expect(JSON.parse(empty.content)).toMatchObject({ models: { rows: [] }, workflowAgentDefault: { unavailable: "unserved" } });
 });
 
@@ -113,7 +113,7 @@ test("models returns tiers per supported effort with attribution and exact absen
   const result = await tool.execute({}, dispatchedToolContext({
     executionCwd: "/scratch", userDataRoot: "/scratch/.test-account", projectRoot: "/scratch", artifactScopeId: "models-scores", retrievalSessionId: "models-scores",
   }));
-  if (typeof result.content !== "string") throw new Error("models must return JSON text");
+  if (typeof result.content !== "string") throw new TypeError("models must return JSON text");
   const output = JSON.parse(result.content);
   expect(output.attribution).toBe("Tiers derived by Flywheel from Terminal-Bench and BenchLM.ai data.");
   expect(output.tiersUpdatedAt).toBe("2026-10-19T00:00:00.000Z");

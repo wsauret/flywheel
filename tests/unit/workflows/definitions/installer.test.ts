@@ -181,7 +181,7 @@ describe("bundled defaults installer", () => {
       await writeFile(join(userDataRoot, "skills", "overlay.md"), "overlay\n")
       const changedCatalog: BundledDefaultCatalog = { files: { ...catalog.files, "new.txt": { content: "new\n", overlayTarget: "new.txt", sourceHash: hash("new\n"), baseDefaultHash: hash("new\n") } } }
       write.mockImplementation((destination, data) => {
-        if (typeof destination !== "string" || typeof data !== "string") throw new Error("the installer writes text to a path")
+        if (typeof destination !== "string" || typeof data !== "string") throw new TypeError("the installer writes text to a path")
         if (destination.endsWith(".manifest.json")) throw new Error("staged manifest write failed")
         return originalWrite(destination, data)
       })
@@ -207,7 +207,7 @@ describe("bundled defaults installer", () => {
     const stagePaths = new Set<string>()
     try {
       write.mockImplementation(async (path, data) => {
-        if (typeof path !== "string" || typeof data !== "string") throw new Error("the installer writes text to a path")
+        if (typeof path !== "string" || typeof data !== "string") throw new TypeError("the installer writes text to a path")
         if (path.includes("defaults.tmp.") && path.endsWith(".manifest.json")) {
           stagePaths.add(path.slice(0, -"/.manifest.json".length))
           for (const file of Object.keys(catalog.files)) expect(await Bun.file(join(path, "..", file)).exists()).toBe(true)

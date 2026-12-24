@@ -9,7 +9,7 @@ import { temporaryDirectories } from "../../../../../helpers/directories.js";
 import { makeContext } from "../_fixtures.js";
 
 function asString(content: unknown): string {
-  if (typeof content !== "string") throw new Error("expected string content");
+  if (typeof content !== "string") throw new TypeError("expected string content");
   return content;
 }
 

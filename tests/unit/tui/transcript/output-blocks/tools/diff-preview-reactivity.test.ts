@@ -88,7 +88,7 @@ it("keeps visible diff buffers untouched when only a hidden streaming line chang
     }
 
     const lastRow = visibleRows.at(-1)
-    if (!(lastRow?.parent instanceof BoxRenderable)) throw new Error("Visible diff row box missing")
+    if (!(lastRow?.parent instanceof BoxRenderable)) throw new TypeError("Visible diff row box missing")
     const rowBox = lastRow.parent
     const previousBackground = rowBox.backgroundColor
     setStreaming("files", 0, "hunks", 0, "lines", 19, {

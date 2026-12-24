@@ -52,7 +52,7 @@ export function createLazyTuiView<P extends object>(title: string, load: () => P
 
     onMount(() => {
       if (!cached) pending ??= Promise.resolve().then(load).then((component) => {
-        if (typeof component !== "function") throw new Error("TUI view module did not export a component")
+        if (typeof component !== "function") throw new TypeError("TUI view module did not export a component")
         cached = component
         return component
       }).catch((error: unknown) => {

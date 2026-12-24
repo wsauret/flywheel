@@ -77,7 +77,7 @@ function simulator(server: FakeServer) {
       // Stdin EOF is how the client asks an MCP server to stop.
       const stdin: FileSink = {
         write(chunk) {
-          if (typeof chunk !== "string") throw new Error("the MCP client writes JSON-RPC text")
+          if (typeof chunk !== "string") throw new TypeError("the MCP client writes JSON-RPC text")
           for (const line of chunk.split("\n").filter(Boolean)) receive(JSON.parse(line))
           return chunk.length
         },
@@ -131,7 +131,7 @@ function snapshotToken(result_: McpCallResult): string {
   if (typeof structured !== "object" || structured === null || !("snapshotToken" in structured)) {
     throw new Error("snapshot result has no structured token")
   }
-  if (typeof structured.snapshotToken !== "string") throw new Error("snapshot result has no token")
+  if (typeof structured.snapshotToken !== "string") throw new TypeError("snapshot result has no token")
   return structured.snapshotToken
 }
 

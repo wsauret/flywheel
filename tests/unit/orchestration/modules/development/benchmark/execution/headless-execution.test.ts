@@ -208,7 +208,7 @@ function subject(options: PromptScript & {
       let stdinEnded = false;
       const stdin: FileSink = {
         write(value) {
-          if (typeof value !== "string") throw new Error("fixture expects JSON-RPC strings");
+          if (typeof value !== "string") throw new TypeError("fixture expects JSON-RPC strings");
           const bytesWritten = sink.write(value);
           const record = JSON.parse(value);
           commands.push(record);

@@ -12,7 +12,7 @@ import { buildMutationDiffEvidence } from "../../../../src/infra/substrate/file-
 import { sessionContentFixture } from "../../../helpers/session-content.js"
 
 function requireInvariant(value: unknown): InvariantViolation {
-  if (!(value instanceof InvariantViolation)) throw new Error("expected invariant violation");
+  if (!(value instanceof InvariantViolation)) throw new TypeError("expected invariant violation");
   return value;
 }
 

@@ -38,7 +38,7 @@ describe("render-routing flags on ToolDisplay", () => {
   it("only dispatch operations and workflows render as agent blocks", () => {
     expect(getToolDisplay("workflow").rendersAsAgentBlock).toBe(true);
     const render = getToolDisplay("subagent").rendersAsAgentBlock;
-    if (typeof render !== "function") throw new Error("Expected operation-sensitive rendering");
+    if (typeof render !== "function") throw new TypeError("Expected operation-sensitive rendering");
     expect(render({ description: "Trace the parser" })).toBe(true);
     expect(render({ persona: "explorer" })).toBe(true);
     expect(render({})).toBe(false);

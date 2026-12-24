@@ -48,7 +48,7 @@ async function runScript(source: string, launchArgs: ReturnType<typeof test1Inpu
   };
   const body = source.replace(/^export const meta/mu, "const meta");
   const result: unknown = await runInNewContext(`(async () => {\n${body}\n})()`, context);
-  if (typeof result !== "string") throw new Error(`The script returned ${typeof result}, not the report's text`);
+  if (typeof result !== "string") throw new TypeError(`The script returned ${typeof result}, not the report's text`);
   return { calls, result };
 }
 
@@ -137,7 +137,7 @@ describe("chat A/B comparison with Claude Code, test 1", () => {
       const slots = test1Input().files.map((file, ordinal) => ({ ordinal, key: file.path, branchNodeId: `review:${ordinal}`, disposition: "completed" as const, handoff: null, content: { findings: findings.get(file.path) ?? [] }, item: { path: file.path } }));
       const joined = dedupe.reduce({ items: "findings", by: "site" }, { slots, key: "path", source: null, contract: {}, earlierRounds: [], round: 1 });
       const kept = joined["kept"];
-      if (!Array.isArray(kept)) throw new Error("The dedupe join kept no list");
+      if (!Array.isArray(kept)) throw new TypeError("The dedupe join kept no list");
       expect(verifies!.map((call) => JSON.parse(call.prompt.slice(call.prompt.indexOf("\n{"))))).toEqual(kept);
       // Verify: one agent per kept finding, labelled with its site, as the Flywheel map labels each lane.
       expect(verifies!.map((call) => call.options.label)).toEqual(["src/orchestration/agent-runtime/llm/json-parse.ts:162", "src/orchestration/agent-runtime/llm/json-parse.ts:9"]);

@@ -8,7 +8,7 @@ const FAST = { fast: { description: "2x speed, increased usage", cost: { input: 
 /** Taps the Fast switch on screen. */
 function flipFast(mounted: ReturnType<typeof mountModelsSheet>): void {
   const flip = mounted.fastSwitch()?.properties.onClick
-  if (typeof flip !== "function") throw new Error("No Fast switch")
+  if (typeof flip !== "function") throw new TypeError("No Fast switch")
   flip()
 }
 

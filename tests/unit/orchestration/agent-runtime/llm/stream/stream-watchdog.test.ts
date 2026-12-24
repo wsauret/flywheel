@@ -238,7 +238,7 @@ describe("stream liveness reasoning policy", () => {
     expect(thinkingStalls()).toEqual([{ blockKey: "reasoning:0", elapsedMs: STREAM_REASONING_IDLE_TIMEOUT_MS, summaryChars: "working on it".length }]);
     expect(timeouts()).toEqual([]);
     const failure = liveness.failure?.error;
-    if (!(failure instanceof ProviderAttemptFailure)) throw new Error(`expected a provider attempt failure, got ${String(failure)}`);
+    if (!(failure instanceof ProviderAttemptFailure)) throw new TypeError(`expected a provider attempt failure, got ${String(failure)}`);
     expect(failure.cause).toBeInstanceOf(ThinkingStallError);
     expect(failure.cause).toMatchObject({ blockKey: "reasoning:0" });
   });

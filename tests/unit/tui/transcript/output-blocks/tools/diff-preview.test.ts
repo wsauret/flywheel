@@ -425,7 +425,7 @@ describe("diff preview rendering", () => {
       expect(viewportContentWidth(rows[0]!)).toBeLessThan(61)
       for (const row of rows) {
         const [gutter, code] = row.getChildren()
-        if (!(gutter instanceof TextRenderable) || !(code instanceof TextRenderable)) throw new Error("Expected a gutter and a code text")
+        if (!(gutter instanceof TextRenderable) || !(code instanceof TextRenderable)) throw new TypeError("Expected a gutter and a code text")
         // The highlight spans the content width, and the code ends at its right edge.
         expect(row.width).toBe(viewportContentWidth(row))
         expect(code.x + code.width).toBe(row.x + row.width)

@@ -70,12 +70,12 @@ export function mountReports(options: {
       button,
       click(label: string) {
         const run = button(label).properties.onClick
-        if (typeof run !== "function") throw new Error(`Missing click: ${label}`)
+        if (typeof run !== "function") throw new TypeError(`Missing click: ${label}`)
         run()
       },
       type(note: string) {
         const run = nodes(root).find(item => item.tag === "textarea")?.properties.onInput
-        if (typeof run !== "function") throw new Error("Missing note input")
+        if (typeof run !== "function") throw new TypeError("Missing note input")
         run({ currentTarget: { value: note } })
       },
       note: () => nodes(root).find(item => item.tag === "textarea"),

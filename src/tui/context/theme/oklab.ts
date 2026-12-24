@@ -184,9 +184,9 @@ function chromaStops(L: number, a: number, b: number): [number, number, number] 
 
 /**
  * Convert OKHSL to sRGB channels (0-255, rounded), clipping out-of-gamut channels.
- * @param hue Hue in degrees.
- * @param saturation Saturation, 0-1.
- * @param lightness Lightness, 0-1.
+ * @param hue - Hue in degrees.
+ * @param saturation - Saturation, 0-1.
+ * @param lightness - Lightness, 0-1.
  */
 export function okhslToRgb(hue: number, saturation: number, lightness: number): RgbColor {
   const L = okhslToOklabLightness(lightness)

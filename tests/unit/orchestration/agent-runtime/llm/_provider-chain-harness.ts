@@ -207,7 +207,7 @@ export function providerOutageError(message: string, kind: LlmStreamError["kind"
 /** Asserts that `error` is the chain's exhaustion and that its recovery rechecks one safe interval after it was
  *  thrown, which `before` and the moment of this call bound: the bound of a spent route no shared gate holds. */
 export function expectSafeRecheck(error: unknown, before: number): void {
-  if (!(error instanceof AllCandidatesExhaustedError)) throw new Error("expected AllCandidatesExhaustedError");
+  if (!(error instanceof AllCandidatesExhaustedError)) throw new TypeError("expected AllCandidatesExhaustedError");
   if (error.recovery.kind !== "at") throw new Error(`expected a recovery bound, got ${error.recovery.kind}`);
   expect(error.recovery.atMs).toBeGreaterThanOrEqual(before + SAFE_RECHECK_MS);
   expect(error.recovery.atMs).toBeLessThanOrEqual(Date.now() + SAFE_RECHECK_MS);

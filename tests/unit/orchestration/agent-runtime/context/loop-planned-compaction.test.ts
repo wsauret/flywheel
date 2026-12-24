@@ -475,7 +475,7 @@ describe("planned agent-loop compaction", () => {
   test("the reset opening restates the images of the brief after its text", async () => {
     const image = { type: "image" as const, mediaType: "image/png", data: "iVBORw0KGgo=" };
     const opening = await resetOpeningContent({ checkpoint: undefined, brief: { text: "Describe the screenshot.", images: [image] }, saved: false, recallAvailable: false, capabilities: promptCapabilities([]) });
-    if (typeof opening === "string") throw new Error("expected an opening with the brief's images");
+    if (typeof opening === "string") throw new TypeError("expected an opening with the brief's images");
     expect(opening[0]).toMatchObject({ type: "text", text: expect.stringContaining("Describe the screenshot.") });
     expect(opening.slice(1)).toEqual([image]);
   });

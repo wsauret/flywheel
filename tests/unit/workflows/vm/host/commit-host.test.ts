@@ -172,7 +172,7 @@ describe("workflow commit host", () => {
       thrown = error
     }
 
-    if (!(thrown instanceof Error)) throw new Error("proposal-prefix validation did not throw")
+    if (!(thrown instanceof Error)) throw new TypeError("proposal-prefix validation did not throw")
     expect(thrown.cause).toMatchObject({ _tag: "WorkflowCommitConflictError" })
   })
 

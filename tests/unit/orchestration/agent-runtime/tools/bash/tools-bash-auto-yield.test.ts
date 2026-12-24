@@ -355,7 +355,7 @@ describe("bash automatic yield", () => {
       }),
     );
 
-    if (typeof result.content !== "string") throw new Error("bash answers with text");
+    if (typeof result.content !== "string") throw new TypeError("bash answers with text");
     expect(result.content.includes("lines omitted")).toBe(compressed);
     expect(result.content.includes("line 2000\n")).toBe(!compressed);
     if (rawOutput) expect(result.content).toBe(`${output}\n[exit code: 0]`);

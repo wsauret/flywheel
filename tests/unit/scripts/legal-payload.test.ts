@@ -75,9 +75,9 @@ describe("release legal payload", () => {
 
   test("derives the repository graph without development dependencies", async () => {
     const packages = await productionNpmPackages(ROOT);
-    expect(packages.has("highlight.js@11.12.0")).toBe(true);
+    expect(packages.has("highlight.js@11.13.0")).toBe(true);
     expect(packages.has("string-width@7.2.0")).toBe(true);
-    expect(packages.has("marked@18.1.3")).toBe(true);
+    expect(packages.has("marked@18.4.2")).toBe(true);
     expect(packages.has("zod@4.6.7")).toBe(true);
     expect([...packages].some((entry) => entry.startsWith("@types/bun@"))).toBe(false);
   });
@@ -155,18 +155,18 @@ describe("release legal payload", () => {
     const root = fixtureRoot();
     try {
       mkdirSync(join(root, "node_modules", "sharp"), { recursive: true });
-      writeFileSync(join(root, "node_modules", "sharp", "package.json"), JSON.stringify({ name: "sharp", version: "0.35.5" }));
+      writeFileSync(join(root, "node_modules", "sharp", "package.json"), JSON.stringify({ name: "sharp", version: "0.35.6" }));
       writeFileSync(join(root, "node_modules", "sharp", "LICENSE"), "owner license bytes\n");
       const lock = shippingLock(
-        { sharp: "0.35.5" },
+        { sharp: "0.35.6" },
         {
-          sharp: ["sharp@0.35.5", "", { optionalDependencies: { "@img/sharp-linux-x64": "0.35.5" } }],
-          "@img/sharp-linux-x64": ["@img/sharp-linux-x64@0.35.5", "", {}],
+          sharp: ["sharp@0.35.6", "", { optionalDependencies: { "@img/sharp-linux-x64": "0.35.6" } }],
+          "@img/sharp-linux-x64": ["@img/sharp-linux-x64@0.35.6", "", {}],
         },
       );
       const absent = await generateNpmLicenseSections(root, lock);
       mkdirSync(join(root, "node_modules", "@img", "sharp-linux-x64"), { recursive: true });
-      writeFileSync(join(root, "node_modules", "@img", "sharp-linux-x64", "package.json"), JSON.stringify({ name: "@img/sharp-linux-x64", version: "0.35.5" }));
+      writeFileSync(join(root, "node_modules", "@img", "sharp-linux-x64", "package.json"), JSON.stringify({ name: "@img/sharp-linux-x64", version: "0.35.6" }));
       writeFileSync(join(root, "node_modules", "@img", "sharp-linux-x64", "LICENSE"), "host-specific bytes that must not become authority\n");
       expect(await generateNpmLicenseSections(root, lock)).toEqual(absent);
     } finally {

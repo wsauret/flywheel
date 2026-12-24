@@ -304,7 +304,7 @@ describe("all candidates exhausted", () => {
       () => { throw new Error("expected the request to reject") },
       (thrown) => thrown,
     );
-    if (!(error instanceof AllCandidatesExhaustedError)) throw new Error("expected AllCandidatesExhaustedError");
+    if (!(error instanceof AllCandidatesExhaustedError)) throw new TypeError("expected AllCandidatesExhaustedError");
     return error;
   }
 
@@ -358,7 +358,7 @@ describe("all candidates exhausted", () => {
         build: async (provider) => fakeClient(provider, provider === "openrouter" ? throwingStream(new QuotaExhaustedError("402 insufficient credits")) : textStream("served")),
       })).then(() => { throw new Error("expected the request to reject") }, (thrown) => thrown);
       expectSafeRecheck(error, before);
-      if (!(error instanceof AllCandidatesExhaustedError)) throw new Error("expected AllCandidatesExhaustedError");
+      if (!(error instanceof AllCandidatesExhaustedError)) throw new TypeError("expected AllCandidatesExhaustedError");
       return error;
     };
     const paid = await outOfCredit([{ candidate: openrouter, wireModelId: "vendor/model", dataUse: "standard" }]);
@@ -392,7 +392,7 @@ describe("all candidates exhausted", () => {
         yield* throwingStream(new ModelAccessRefusedError("model not granted", { kind: "model" }))();
       }),
     })).then(() => { throw new Error("expected the request to reject") }, (thrown) => thrown);
-    if (!(error instanceof AllCandidatesExhaustedError)) throw new Error("expected AllCandidatesExhaustedError");
+    if (!(error instanceof AllCandidatesExhaustedError)) throw new TypeError("expected AllCandidatesExhaustedError");
     expect(error.recovery).toMatchObject({ kind: "at", hold: { kind: "rate_limit" } });
   });
 
@@ -409,7 +409,7 @@ describe("all candidates exhausted", () => {
       (thrown) => thrown,
     );
     expectSafeRecheck(error, before);
-    if (!(error instanceof AllCandidatesExhaustedError)) throw new Error("expected AllCandidatesExhaustedError");
+    if (!(error instanceof AllCandidatesExhaustedError)) throw new TypeError("expected AllCandidatesExhaustedError");
     expect(error.message).not.toContain("Capacity returns at");
 
     const copy = describeAgentFailure(toFailureReason(error));
@@ -478,7 +478,7 @@ describe("spend-mode admission", () => {
         () => { throw new Error("expected the request to reject") },
         (thrown) => thrown,
       );
-      if (!(error instanceof AllCandidatesExhaustedError)) throw new Error("expected AllCandidatesExhaustedError");
+      if (!(error instanceof AllCandidatesExhaustedError)) throw new TypeError("expected AllCandidatesExhaustedError");
       return error;
     };
 
@@ -576,7 +576,7 @@ describe("spend-mode admission", () => {
       build: async (provider) => fakeClient(provider, throwingStream(new QuotaExhaustedError("the prepaid credits are spent"))),
     })).then(() => { throw new Error("expected quota refusal") }, (error: unknown) => error);
     expect(exhausted).toBeInstanceOf(AllCandidatesExhaustedError);
-    if (!(exhausted instanceof AllCandidatesExhaustedError)) throw new Error("expected quota refusal", { cause: exhausted });
+    if (!(exhausted instanceof AllCandidatesExhaustedError)) throw new TypeError("expected quota refusal", { cause: exhausted });
     expect(describeAgentFailure(toFailureReason(exhausted)).detail).toContain("the prepaid credits are spent");
   });
 

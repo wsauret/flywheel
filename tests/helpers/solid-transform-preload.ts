@@ -40,7 +40,6 @@ const COMPILER = `opentui-solid-plugin ${compilerIdentity([
   installedPackage("babel-plugin-jsx-dom-expressions", SOLID_PRESET.directory),
   installedPackage("@babel/core", OPENTUI_SOLID.directory),
   installedPackage("@babel/preset-typescript", OPENTUI_SOLID.directory),
-  installedPackage("babel-plugin-module-resolver", OPENTUI_SOLID.directory),
 ])}`
 
 interface UpstreamHandler {

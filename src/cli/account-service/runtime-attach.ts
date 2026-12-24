@@ -297,7 +297,7 @@ async function ensureAccountRuntime(
       ownBuild: runningBuildId(seams.runningBuild ?? processRunningBuild(), options),
       sourceCommand: runtimeCommand(options),
     })
-    if (typeof target === "string") throw new Error(`${refusal}: ${target}`)
+    if (typeof target === "string") throw new TypeError(`${refusal}: ${target}`)
     startupTrace(`account service speaks protocol ${identity.protocolVersion}; following build ${target.version}`)
     shutdown.throwIfAborted()
     return await follow(target)

@@ -221,10 +221,10 @@ function parseDefect(value: ReturnType<typeof objectValue>, fixtureId: string): 
   const title = value.title;
   const category = value.category;
   const catchCriteria = value.catch_criteria;
-  if (typeof id !== "string") throw new Error(`${fixtureId}/manifest.json requires string defects[].id`);
-  if (typeof title !== "string") throw new Error(`${fixtureId}/manifest.json requires string defects[].title`);
-  if (typeof category !== "string") throw new Error(`${fixtureId}/manifest.json requires string defects[].category`);
-  if (typeof catchCriteria !== "string") throw new Error(`${fixtureId}/manifest.json requires string defects[].catch_criteria`);
+  if (typeof id !== "string") throw new TypeError(`${fixtureId}/manifest.json requires string defects[].id`);
+  if (typeof title !== "string") throw new TypeError(`${fixtureId}/manifest.json requires string defects[].title`);
+  if (typeof category !== "string") throw new TypeError(`${fixtureId}/manifest.json requires string defects[].category`);
+  if (typeof catchCriteria !== "string") throw new TypeError(`${fixtureId}/manifest.json requires string defects[].catch_criteria`);
   const { finder, accepted } = value;
   if (finder !== undefined && typeof finder !== "string") throw new Error(`${fixtureId}/manifest.json defects[].finder must be a string`);
   if (accepted !== undefined && typeof accepted !== "boolean") throw new Error(`${fixtureId}/manifest.json defects[].accepted must be a boolean`);
@@ -262,15 +262,15 @@ function commitSourceIdentity(source: ReviewSource): ReviewSource | { kind: "com
 
 function parseManifest(value: ReturnType<typeof objectValue>, fixtureId: string): ReviewManifest {
   const defects = value.defects;
-  if (!Array.isArray(defects)) throw new Error(`${fixtureId}/manifest.json requires a defects array`);
+  if (!Array.isArray(defects)) throw new TypeError(`${fixtureId}/manifest.json requires a defects array`);
   const parsedDefects = defects.map((defect) => parseDefect(objectValue(defect, `${fixtureId}/manifest.json defect`), fixtureId));
   if (new Set(parsedDefects.map((defect) => defect.id)).size !== parsedDefects.length) {
     throw new Error(`${fixtureId}/manifest.json defect IDs must be unique`);
   }
   const title = value.title;
   const reviewPromptHint = value.review_prompt_hint;
-  if (typeof title !== "string") throw new Error(`${fixtureId}/manifest.json requires string title`);
-  if (typeof reviewPromptHint !== "string") throw new Error(`${fixtureId}/manifest.json requires string review_prompt_hint`);
+  if (typeof title !== "string") throw new TypeError(`${fixtureId}/manifest.json requires string title`);
+  if (typeof reviewPromptHint !== "string") throw new TypeError(`${fixtureId}/manifest.json requires string review_prompt_hint`);
   return { title, defects: parsedDefects, review_prompt_hint: reviewPromptHint };
 }
 

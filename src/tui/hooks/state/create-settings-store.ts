@@ -294,7 +294,7 @@ export function createSettingsStore(config: RuntimeConfigCache, appService: Pick
           case "showThinking":
           case "idleCompaction":
           case "shellWriteGuard":
-            if (typeof value !== "boolean") throw new Error(`Invalid presentation setting value: ${definitionId}`)
+            if (typeof value !== "boolean") throw new TypeError(`Invalid presentation setting value: ${definitionId}`)
             return update(definitionId, value)
           case "writeSyntaxTheme":
             if (!Schema.is(WriteSyntaxThemeIdSchema)(value)) throw new Error(`Invalid presentation setting value: ${definitionId}`)

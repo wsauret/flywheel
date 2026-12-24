@@ -38,7 +38,7 @@ describe("writeFileAtomic", () => {
   test("sets restrictive temp permissions before writing bytes", () => {
     const original = fs.writeFileSync
     const write = spyOn(fs, "writeFileSync").mockImplementation((fd, content, encoding) => {
-      if (typeof fd !== "number") throw new Error("expected a file descriptor")
+      if (typeof fd !== "number") throw new TypeError("expected a file descriptor")
       if (POSIX_FILE_MODES) expect(fs.fstatSync(fd).mode & 0o777).toBe(0o600)
       return original(fd, content, encoding)
     })

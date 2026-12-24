@@ -211,7 +211,7 @@ describe("workflow VM compiler", () => {
     } catch (caught) {
       error = caught;
     }
-    if (!(error instanceof WorkflowStructureRejectedError)) throw new Error("Expected a structural rejection");
+    if (!(error instanceof WorkflowStructureRejectedError)) throw new TypeError("Expected a structural rejection");
     expect(error.message).toMatch(/attempt_limit_overrun: The workflow queues 3 attempts, more than its attempt limit of 2\. Raise guardrails\.max_attempts \(at most 4096\)/);
     // A repeat counts an attempt for each phase of each of its rounds.
     const loop = authored([{ repeat: { while: "review.findings", max: 2 }, phases: [

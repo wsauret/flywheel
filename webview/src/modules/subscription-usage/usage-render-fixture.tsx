@@ -45,7 +45,7 @@ export function mountUsageSheet(answers: UsageAnswers) {
     choose(label: string, option: string) {
       const button = options(label).find((node) => textContent(node) === option)
       const click = button?.properties.onClick
-      if (typeof click !== "function") throw new Error(`No ${option} option on ${label}`)
+      if (typeof click !== "function") throw new TypeError(`No ${option} option on ${label}`)
       click()
     },
     /** The option that the segment labelled `label` marks as chosen. */

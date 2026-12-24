@@ -22,7 +22,9 @@ export function displayWidth(text: string): number {
   return NON_ASCII_PRINTABLE.test(text) ? measureEditText(text.replace(ZERO_WIDTH_CONTROLS, ""), { widthMethod: "unicode" }) : text.length
 }
 
-/** Measures word-wrapped rows with the renderer's native width rules.
+/** Measures word-wrapped rows with the renderer's current native width rules,
+ *  which a terminal's capability reply can change after startup. Drawn text
+ *  follows that change by itself; a buffer outside the scene does not.
  *  Call in a component owner; its reusable native buffer and view are released
  *  on cleanup. The returned counter throws if native measurement fails. */
 export function useWrappedLineCount(): (text: string, width: number) => number {
@@ -35,6 +37,7 @@ export function useWrappedLineCount(): (text: string, width: number) => number {
     buffer.destroy()
   })
   return (text, width) => {
+    buffer.setWidthMethod(renderer.widthMethod)
     buffer.setText(text)
     const measure = view.measureForDimensions(width, 1)
     if (measure === null) throw new Error("OpenTUI could not measure wrapped text")

@@ -433,7 +433,7 @@ describe("tool execution store", () => {
     }, {
       record: async (fact) => {
         const toolUseId = "toolUseId" in fact.payload ? fact.payload.toolUseId : undefined
-        if (typeof toolUseId !== "string") throw new Error(`repair fact ${fact.type} has no toolUseId`)
+        if (typeof toolUseId !== "string") throw new TypeError(`repair fact ${fact.type} has no toolUseId`)
         calls.push(toolUseId)
         return null
       },
