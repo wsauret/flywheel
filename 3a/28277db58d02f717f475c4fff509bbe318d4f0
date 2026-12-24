@@ -1,0 +1,38 @@
+docs/product-intent/interaction.md
+  h_4b47e9e4a8b456 425
+docs/product-intent/remote-access.md
+  h_4b47e9e4a8b456 55
+webview/phone/main.tsx
+  h_4b47e9e4a8b456 12,204-205,210-211,252
+webview/phone/placement-client.test.ts
+  h_4b47e9e4a8b456 5,18,20,25,27,32,38-39,42,60,64-78
+webview/phone/placement-client.ts
+  h_4b47e9e4a8b456 19-31,33,44
+webview/src/app/screens/screen-stack.test.ts
+  h_4b47e9e4a8b456 316-333
+webview/src/app/screens/screen-stack.ts
+  h_4b47e9e4a8b456 224-225
+webview/src/app/transcript/blocks/message/image-viewer.tsx
+  h_4b47e9e4a8b456 3,12,23,28,40-41,49,54,56
+webview/src/app/transcript/blocks/message/image-zoom.test.ts
+  h_4b47e9e4a8b456 1-132
+webview/src/app/transcript/blocks/message/image-zoom.ts
+  h_4b47e9e4a8b456 1-64
+webview/src/client/input/touch-activation.test.ts
+  h_4b47e9e4a8b456 212-223
+webview/src/client/input/touch-activation.ts
+  h_4b47e9e4a8b456 23-24,44,68,79
+webview/src/styles/image-viewer.css
+  h_4b47e9e4a8b456 16-20
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "3a28277db58d02f717f475c4fff509bbe318d4f0",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
