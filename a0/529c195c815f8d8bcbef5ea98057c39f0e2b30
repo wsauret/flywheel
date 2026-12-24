@@ -1,0 +1,36 @@
+docs/architecture.md
+  h_4b47e9e4a8b456 309
+src/orchestration/modules/learning/skills/skill-load-stats.ts
+  h_4b47e9e4a8b456 98-108,111-113,201,204-210
+src/orchestration/modules/subscription-usage/session-stats.ts
+  h_4b47e9e4a8b456 84,110-111
+src/orchestration/session/conversation/transcript/tool-result-meta.ts
+  h_4b47e9e4a8b456 19-20,147,193,223,242,593,595
+src/orchestration/session/conversation/tree/conversation-tree-fork.ts
+  h_4b47e9e4a8b456 5,89-96,99
+src/orchestration/session/manager.ts
+  h_4b47e9e4a8b456 25-26,380
+src/orchestration/session/publication/session-chat-branch-publication.ts
+  h_4b47e9e4a8b456 1,50
+src/orchestration/session/publication/session-fork-evidence.ts
+  h_4b47e9e4a8b456 1-218
+src/orchestration/session/runtime-facts/tool-execution-projection.ts
+  h_4b47e9e4a8b456 27-35
+tests/unit/orchestration/modules/learning/skills/skill-load-stats.test.ts
+  h_4b47e9e4a8b456 113-125
+tests/unit/orchestration/modules/subscription-usage/session-stats.test.ts
+  h_4b47e9e4a8b456 183-189
+tests/unit/orchestration/session/session-fork-evidence.test.ts
+  h_4b47e9e4a8b456 1-176
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "a0529c195c815f8d8bcbef5ea98057c39f0e2b30",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
