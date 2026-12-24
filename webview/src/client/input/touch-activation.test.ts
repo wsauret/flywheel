@@ -209,6 +209,18 @@ test("descendant-consumed swipe movement cannot become a tap after returning to 
   expect(f.control.clicks).toBe(0)
 })
 
+test("a control whose surface keeps its touchstart from the page still activates, and a second finger there still cancels", () => {
+  const f = fixture()
+  f.child.addEventListener("touchstart", event => { event.stopPropagation() })
+  f.send("touchstart")
+  expect(f.send("touchend").defaultPrevented).toBe(true)
+  expect(f.control.clicks).toBe(1)
+  f.send("touchstart")
+  f.send("touchstart", { fingers: 2 })
+  expect(f.send("touchend").defaultPrevented).toBe(false)
+  expect(f.control.clicks).toBe(1)
+})
+
 test("mounted clients only activate their own root, including after another root detaches", () => {
   const f = fixture()
   const otherRoot = new Control("div", f.document)

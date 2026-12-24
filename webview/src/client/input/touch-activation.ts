@@ -20,6 +20,8 @@ export interface TouchActivationRoot {
  * changes during a tap. An uncancelled single-finger control tap therefore
  * calls HTMLElement.click() during touchend and cancels compatibility events.
  * Native editing, selection, scrolling and owned gestures remain native.
+ * The start is read in the capture phase, because a surface that keeps its
+ * touches from the page's swipe stops touchstart, and its controls still tap.
  * Detached, hidden and inert roots cannot activate controls. */
 export function installTouchActivation(root: TouchActivationRoot): () => void {
   const document = root.ownerDocument
@@ -39,7 +41,7 @@ export function installTouchActivation(root: TouchActivationRoot): () => void {
   const start = (event: TouchEvent) => {
     cancel()
     const touch = event.touches[0]
-    if (!active() || event.defaultPrevented || event.touches.length !== 1 || !touch) return
+    if (!active() || event.touches.length !== 1 || !touch) return
     const control = controlAt(event.target)
     if (control) gesture = { id: touch.identifier, x: touch.clientX, y: touch.clientY, control }
   }
@@ -63,7 +65,7 @@ export function installTouchActivation(root: TouchActivationRoot): () => void {
     if (gesture && (Object.is(event.target, document) || event.target instanceof Element && event.target.contains(gesture.control))) cancel()
   }
   const selection = () => { if (document.getSelection()?.isCollapsed === false) cancel() }
-  document.addEventListener("touchstart", start, { passive: true })
+  document.addEventListener("touchstart", start, { capture: true, passive: true })
   document.addEventListener("touchmove", move, { capture: true, passive: true })
   document.addEventListener("touchend", end, { passive: false })
   document.addEventListener("touchcancel", cancel)
@@ -74,7 +76,7 @@ export function installTouchActivation(root: TouchActivationRoot): () => void {
   document.addEventListener("visibilitychange", cancel)
   return () => {
     cancel()
-    document.removeEventListener("touchstart", start)
+    document.removeEventListener("touchstart", start, true)
     document.removeEventListener("touchmove", move, true)
     document.removeEventListener("touchend", end)
     document.removeEventListener("touchcancel", cancel)

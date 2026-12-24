@@ -221,11 +221,8 @@ export function createScreenStack(
         // its own chat entry with no level's key, on the list. A selection
         // with no session (New chat, or nothing left to open) has moved only
         // when one was selected before: a page mounts before its selection.
-        if (depthOf(navigation.state) > 1) {
-          if (sessionId !== undefined || previous !== undefined) leave({ sessionId })
-          return
-        }
-        if (sessionId === undefined) return
+        if (sessionId === undefined && previous === undefined) return
+        if (depthOf(navigation.state) > 1) { leave({ sessionId }); return }
         navigation.replaceState(chatEntry(sessionId))
         setCanForward(false)
         return

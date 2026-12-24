@@ -313,6 +313,24 @@ test("reactive selection changes replace the chat and Sessions leaves a child di
   }
 })
 
+test("a new chat that a command opens takes the chat entry, which then names no session until the chat exists", () => {
+  const memory = memoryNavigation()
+  const mounted = createRoot((dispose) => {
+    const [selectedSessionId, selectSession] = createSignal<string>()
+    const stack = createScreenStack(() => undefined, { selectedSessionId, selectSession, parentSessionId: () => undefined }, memory.navigation)
+    return { dispose, stack, selectSession }
+  })
+  try {
+    mounted.stack.openChat("left")
+    mounted.selectSession(undefined)
+    assert.deepEqual(memory.entries(), [{ flywheelScreen: "sessions" }, { flywheelScreen: "chat" }])
+    mounted.selectSession("created")
+    assert.deepEqual(memory.entries(), [{ flywheelScreen: "sessions" }, { flywheelScreen: "chat", flywheelSession: "created" }])
+  } finally {
+    mounted.dispose()
+  }
+})
+
 test("a second tap on a chat whose open failed asks for it again", () => {
   const memory = memoryNavigation()
   const requested: (readonly [string, SessionLink | undefined])[] = []

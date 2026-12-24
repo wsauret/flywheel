@@ -422,7 +422,7 @@ In the terminal, each dragged image path shows its own numbered image marker at 
 
 ## PI-INTERACTION-121: Attached images preview in the transcript and open full size
 
-Queued and sent messages show one marker per attachment and preview attached images below their text, also when the session is reopened. Each preview keeps its proportions within a bounded area smaller than the viewport. Activating a preview opens the full-resolution image in a viewer that fits, zooms, and scrolls, and closing the viewer returns to the chat. Images behind an open modal do not show through its opaque background.
+Queued and sent messages show one marker per attachment and preview attached images below their text, also when the session is reopened. Each preview keeps its proportions within a bounded area smaller than the viewport. Activating a preview opens the full-resolution image in a viewer that fits, zooms, and scrolls, and closing the viewer returns to the chat. On a touch screen, a pinch in the viewer zooms the image around the fingers, never the page. Images behind an open modal do not show through its opaque background.
 
 ## PI-INTERACTION-032: Thinking progress stays honest
 

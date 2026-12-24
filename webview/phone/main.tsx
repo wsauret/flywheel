@@ -9,6 +9,7 @@ import type { PhoneBootstrap } from "../../src/protocol/modules/remote/phone-boo
 import { decodeCurrentClient } from "../../src/protocol/modules/remote/relay-protocol.js"
 import { inputScopeOf, movePhoneSelectionState } from "./selection-state.js"
 import { needsYouTitle } from "../local/tab.js"
+import { sessionOf } from "../src/app/screens/screen-stack.js"
 import "../local/theme.css"
 import "./host-theme.css"
 
@@ -200,14 +201,14 @@ async function main(): Promise<void> {
   const pageTitle = document.title
   const initialAddress = takeSessionAddress(window)
   if (initialAddress) relay.capability.select(initialAddress.selection)
-  const client = mountPerPlacement(relay, (address) => {
-    let pendingAddress = address
+  const client = mountPerPlacement(relay, (sessionId, notification) => {
+    let pendingAddress = notification
     return mountClient(root, {
       surface: "phone",
       inputScope: () => inputScopeOf(relay.capability.snapshot().selected),
       socket: relay.socket,
-      ...(address === undefined ? {} : { initialSessionId: address.sessionId }),
-      ...(address?.attention ? { initialAttention: true } : {}),
+      ...(sessionId === undefined ? {} : { initialSessionId: sessionId }),
+      ...(notification?.attention ? { initialAttention: true } : {}),
       ...(root.dataset.clientIdentity === undefined ? {} : { clientIdentity: root.dataset.clientIdentity }),
       ...(root.dataset.hostContract === undefined ? {} : { hostContract: Number(root.dataset.hostContract) }),
       capabilities: {
@@ -248,7 +249,7 @@ async function main(): Promise<void> {
       // oxlint-disable-next-line no-console -- boundary: the browser console is the only diagnostics sink this page has
       onDiagnostic: (message, detail) => console.warn(message, detail),
     })
-  }, initialAddress)
+  }, initialAddress, sessionOf(history.state))
   installKeyboardInset(root)
   // A notification tapped while this page is open can arrive as a hash
   // change rather than a load.

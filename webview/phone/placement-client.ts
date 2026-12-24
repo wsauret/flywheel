@@ -16,12 +16,21 @@ export interface PlacementClient {
   openAddress(address: NotificationAddress): void
 }
 
-/** `address` is the session the page's address names. Only the first client
- *  opens it: a client for another project must not open a session of this
- *  one. */
-export function mountPerPlacement(relay: Pick<RelayHost, "onSelectionChange"> & { readonly capability: Pick<RemoteHostCapability, "select"> }, mount: (address?: NotificationAddress) => ClientHandle, initialAddress?: NotificationAddress): PlacementClient {
+/** Mounts a client on the session to open, if any, and on the notification
+ *  that named that session, if one did. The first client opens the session of
+ *  `initialAddress`, the notification that opened the page, or else the one
+ *  `entrySessionId`, which the page's own history entry names: a page that
+ *  the phone ended runs no code to save its place, but its entry survives.
+ *  Only the first client opens either: a client for another project must not
+ *  open a session of this one. */
+export function mountPerPlacement(
+  relay: Pick<RelayHost, "onSelectionChange"> & { readonly capability: Pick<RemoteHostCapability, "select"> },
+  mount: (sessionId?: string, notification?: NotificationAddress) => ClientHandle,
+  initialAddress?: NotificationAddress,
+  entrySessionId?: string,
+): PlacementClient {
   let pending: NotificationAddress | undefined
-  let handle = mount(initialAddress)
+  let handle = mount(initialAddress?.sessionId ?? entrySessionId, initialAddress)
   const open = (address: NotificationAddress) => handle.command({ type: address.attention ? "attendQuestion" : "selectSession", sessionId: address.sessionId })
   relay.onSelectionChange((placementChanged) => {
     const addressed = pending
@@ -32,7 +41,7 @@ export function mountPerPlacement(relay: Pick<RelayHost, "onSelectionChange"> & 
       return
     }
     handle.dispose()
-    handle = mount(addressed)
+    handle = mount(addressed?.sessionId, addressed)
   })
   return {
     get handle() { return handle },

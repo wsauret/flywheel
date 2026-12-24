@@ -13,6 +13,11 @@
 }
 .image-viewer[open] { display: flex; flex-direction: column; gap: var(--fw-s3); }
 .image-viewer::backdrop { background: var(--fw-scrim); }
+/* The viewer zooms its own image on a pinch. A page zoom would draw every
+   layer of the client again at the new scale, and a phone ends a page that
+   uses that much memory. base.css sets touch-action on every element, so
+   this rule must reach every element too. */
+.image-viewer, .image-viewer *, .image-viewer::backdrop { touch-action: pan-x pan-y; }
 .image-viewer-header { display: flex; align-items: center; justify-content: space-between; gap: var(--fw-s2); }
 .image-viewer-viewport { flex: 1; min-height: 0; overflow: auto; display: flex; }
 .image-viewer-viewport img { display: block; height: auto; max-width: none; max-height: none; margin: auto; flex-shrink: 0; }
