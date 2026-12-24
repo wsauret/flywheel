@@ -1,0 +1,105 @@
+src/orchestration/modules/development/definitions/skills/flywheel-uat/SKILL.md
+  h_4b47e9e4a8b456 33
+scripts/uat/harness.ts
+  h_4b47e9e4a8b456 78-84,481,483
+docs/product-intent/local-access.md
+  h_4b47e9e4a8b456 27
+src/orchestration/app-service/account/account-service-runtime.ts
+  h_4b47e9e4a8b456 18,268-269,413,492,582
+src/protocol/runtime-liveness.ts
+  h_4b47e9e4a8b456 376-377
+  h_4b47e9e4a8b456 375,379
+src/orchestration/app-service/account/web-serving/flywheel-page.ts
+  h_4b47e9e4a8b456 11,17-19,33,37,41,43-48
+docs/architecture-intent/protocol.md
+  h_4b47e9e4a8b456 41-47
+src/orchestration/app-service/account/web-serving/project-addresses.ts
+  h_4b47e9e4a8b456 10,101-102
+src/orchestration/app-service/account/connections/account-socket-router.ts
+  h_4b47e9e4a8b456 76-77,212
+tests/release/scenarios/account-service.ts
+  h_4b47e9e4a8b456 61,119,175-182,187,193,262
+src/cli/account-service/runtime-attach.ts
+  h_4b47e9e4a8b456 82-85,217-220,224,228,237-238,240,243-244,246
+src/orchestration/app-service/account/web-serving/token-auth.ts
+  h_4b47e9e4a8b456 17-21,25,73,78-82
+tests/release/lib/isolated-serve.ts
+  h_4b47e9e4a8b456 5-6,86,90-91,100,144
+README.md
+  h_4b47e9e4a8b456 94
+src/orchestration/app-service/account/web-serving/hub-key.ts
+  h_4b47e9e4a8b456 1-56
+src/orchestration/app-service/account/web-serving/control-ui-csp.ts
+  h_4b47e9e4a8b456 28-29
+tests/integration/local/_account-service.ts
+  h_4b47e9e4a8b456 10-11,26-33
+tests/unit/orchestration/app-service/account-service-lifecycle.test.ts
+  h_4b47e9e4a8b456 235
+scripts/website/live-scene.ts
+  h_4b47e9e4a8b456 7,145
+src/protocol/runtime/account-attach.ts
+  h_4b47e9e4a8b456 30-31,67,69-70,86,193-194,260-263
+src/orchestration/app-service/account/account-web-addresses.ts
+  h_4b47e9e4a8b456 9,68-69,77-79,91,97,128
+vscode/src/webview/socket-bridge.ts
+  h_4b47e9e4a8b456 75
+tests/unit/orchestration/app-service/web-origin-auth.test.ts
+  h_4b47e9e4a8b456 5
+src/orchestration/app-service/account/connections/web-socket-server.ts
+  h_4b47e9e4a8b456 8,145
+src/orchestration/app-service/account/web-serving/hub.page.js
+  h_4b47e9e4a8b456 1-124
+tests/unit/scripts/uat/harness.test.ts
+  h_4b47e9e4a8b456 3,10,99,101-102,104
+scripts/uat/tui.ts
+  h_4b47e9e4a8b456 31
+src/infra/platform/files/paths.ts
+  h_4b47e9e4a8b456 177-180
+src/vendor.d.ts
+  h_4b47e9e4a8b456 22-27
+tests/unit/orchestration/app-service/web-hub.test.ts
+  h_4b47e9e4a8b456 2-3,8,11,13,15-16,18-19,21-55,57-71,74-105,107-121,124-141,143,145-147,149,151-158,161-206,210-223,225-228,230-235,237-246,249-272,277-282,285-287,309,323
+tests/unit/cli/commands/web.test.ts
+  h_4b47e9e4a8b456 3,7,10-26,29-31,33-36,39-40,44
+tests/unit/orchestration/app-service/account-service-hub-state.test.ts
+  h_4b47e9e4a8b456 44
+src/orchestration/app-service/account/web-serving/origin-check.ts
+  h_4b47e9e4a8b456 17-20
+tests/unit/orchestration/app-service/account/connections/bun-socket-rpc.test.ts
+  h_4b47e9e4a8b456 145
+tests/unit/protocol/runtime/account-attach.test.ts
+  h_4b47e9e4a8b456 164-169
+src/orchestration/app-service/account/web-serving/hub.ts
+  h_4b47e9e4a8b456 6-11,39,90,96,111-122,124-128,143,147,152,154,156-159,162,164-166,173-177,180-181,183-184,187-205,210-214,216,219-257,260,262-270,272,274,276-280,282-285
+tests/unit/orchestration/app-service/project-addresses.test.ts
+  h_4b47e9e4a8b456 66-75
+src/cli/commands/web.ts
+  h_4b47e9e4a8b456 8-9,21-22,38,42,48,50-51
+tests/unit/cli/startup/startup.test.ts
+  h_4b47e9e4a8b456 40
+src/cli/subcommands.ts
+  h_4b47e9e4a8b456 227,229-231
+src/orchestration/modules/development/definitions/skills/webview-uat/SKILL.md
+  h_4b47e9e4a8b456 13,23
+tests/unit/orchestration/app-service/hub-page.test.ts
+  h_4b47e9e4a8b456 1-156
+src/cli/account-service/release-harness.ts
+  h_4b47e9e4a8b456 11
+tests/integration/local/account-service-socket-runtime.test.ts
+  h_4b47e9e4a8b456 10,35-36,106-108
+tests/unit/orchestration/app-service/account/connections/account-socket-router.test.ts
+  h_4b47e9e4a8b456 12,40,74,135,159,188,218,247,274,305,318,322,327,331,348-369,383,423,447,475
+website/src/pages/index.astro
+  h_4b47e9e4a8b456 156
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "ae28f8c17ba1ee4882d992fd9aafefaf2c8a356c",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
