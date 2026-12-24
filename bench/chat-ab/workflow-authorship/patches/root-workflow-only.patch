@@ -1,7 +1,7 @@
 diff --git a/src/orchestration/agent-runtime/tools/dispatch/tool-exposure-planner.ts b/src/orchestration/agent-runtime/tools/dispatch/tool-exposure-planner.ts
 --- a/src/orchestration/agent-runtime/tools/dispatch/tool-exposure-planner.ts
 +++ b/src/orchestration/agent-runtime/tools/dispatch/tool-exposure-planner.ts
-@@ -229,6 +229,18 @@ export async function planToolExposure(input: ToolExposureInput): Promise<ToolExpo
+@@ -231,6 +231,18 @@ export async function planToolExposure(input: ToolExposureInput): Promise<ToolExpo
    const eligibleTools = tools;
    const providerTools = new Map([...eligibleTools].filter(([, tool]) => tool.codeMode !== "exclusive"));
    if (deferred) addScriptSurface(deferred);
