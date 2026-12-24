@@ -11,6 +11,8 @@ interface McpMutationClient {
   readonly dispatch: (mutation: McpMutation) => Promise<MutationResult<McpMutation>>
   readonly confirm: (request: ConfirmRequest, signal: AbortSignal) => Promise<boolean>
   readonly prompt: (request: PromptRequest, signal: AbortSignal) => Promise<string | undefined>
+  /** The name of the project that a reviewed removal applies to. */
+  readonly project: () => string
   readonly report: (severity: "info" | "warning", message: string) => void
 }
 
@@ -64,7 +66,7 @@ export function createMcpMutation(client: McpMutationClient, active: () => boole
       return description === undefined || description === (row.description ?? "") ? undefined : { type: "mcp.setDescription", server: row.name, description, expected: row.expected }
     }),
     remove: (row: McpStatusRow) => run(serverKey(row.name), async () => {
-      const { title, message, confirmLabel } = mcpRemovalConfirmation(row)
+      const { title, message, confirmLabel } = mcpRemovalConfirmation(row, client.project())
       const confirmed = await client.confirm({ title, detail: message, confirmLabel, destructive: true, cancelByDefault: true }, signal)
       return confirmed ? { type: "mcp.remove", server: row.name, scope: row.definitionScope, expected: row.expected } : undefined
     }),

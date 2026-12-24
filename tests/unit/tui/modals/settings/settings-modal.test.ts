@@ -88,7 +88,7 @@ describe("useSettingsModal", () => {
       await flush()
       expect(configDispatch).toHaveBeenCalledWith(expect.objectContaining({ setting: expect.objectContaining({ id: "autoDeleteSessionDays", desired: 21 }) }))
       expect(modal.settingsView()).toMatchObject({ kind: "list", presentation: { value: "delete" } })
-      expect(search("this project")).toEqual(["Profile for this project", "Show build", "Auto-delete unused chats"])
+      expect(search("tidewater")).toEqual(["Auto-delete unused chats", "Profile for this project"])
       expect(search("switch profile")[0]).toBe("Active profile")
       modals.input({ name: "return" })
       modals.input({ name: "down" })

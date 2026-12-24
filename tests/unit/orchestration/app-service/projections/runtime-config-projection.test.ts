@@ -233,7 +233,7 @@ describe("runtime config projection", () => {
   })
 
   test("resolves project settings for the attached project only and mutates only that project", async () => {
-    const other = { show_build: true, auto_delete_session_days: 7 }
+    const other = { auto_delete_session_days: 7 }
     let current = snapshot({ config: { ...structuredClone(CONFIG_DEFAULTS), projects: { "/scratch/other": other } } })
     const calls: unknown[] = []
     const owner = completeOwner({
@@ -244,24 +244,20 @@ describe("runtime config projection", () => {
       mutate: async () => { throw new Error("workspace mutation must not run") },
       mutateProjectSetting: async (...args): Promise<ConfigMutationResult> => {
         calls.push(args)
-        const [settingId, projectRoot, , desired] = args
-        const attached = current.config.projects[projectRoot] ?? { show_build: false, auto_delete_session_days: 0 }
-        const next = settingId === "showBuild" ? { ...attached, show_build: Boolean(desired) } : { ...attached, auto_delete_session_days: Number(desired) }
-        current = snapshot({ revision: current.revision + 1, config: { ...current.config, projects: { ...current.config.projects, [projectRoot]: next } } })
+        const [, projectRoot, , desired] = args
+        current = snapshot({ revision: current.revision + 1, config: { ...current.config, projects: { ...current.config.projects, [projectRoot]: { auto_delete_session_days: desired } } } })
         return { ok: true, snapshot: current, subscriberOutcome: { kind: "settled" } }
       },
       dispose: async () => {},
     })
     const patches: unknown[] = []
     const projection = createRuntimeConfigProjection({ owner, projectRoot: PROJECT, publish: (patch) => { patches.push(patch) } })
-    expect(projection.view().values).toMatchObject({ showBuild: false, autoDeleteSessionDays: 0 })
-    const result = await projection.mutate({ type: "config.mutate", target: { kind: "project" }, setting: { id: "showBuild", expected: { kind: "absent" }, desired: true } })
-    expect(result).toEqual({ kind: "committed", revision: 5 })
+    expect(projection.view().values).toMatchObject({ autoDeleteSessionDays: 0 })
     const days = await projection.mutate({ type: "config.mutate", target: { kind: "project" }, setting: { id: "autoDeleteSessionDays", expected: { kind: "absent" }, desired: 14 } })
-    expect(days).toEqual({ kind: "committed", revision: 6 })
-    expect(calls).toEqual([["showBuild", PROJECT, false, true], ["autoDeleteSessionDays", PROJECT, 0, 14]])
-    expect(patches).toHaveLength(2)
-    expect(patches[1]).toMatchObject({ payload: { kind: "config.changed", config: { revision: 6, values: { showBuild: true, autoDeleteSessionDays: 14 } } } })
+    expect(days).toEqual({ kind: "committed", revision: 5 })
+    expect(calls).toEqual([["autoDeleteSessionDays", PROJECT, 0, 14]])
+    expect(patches).toHaveLength(1)
+    expect(patches[0]).toMatchObject({ payload: { kind: "config.changed", config: { revision: 5, values: { autoDeleteSessionDays: 14 } } } })
     expect(JSON.stringify(patches)).not.toContain("/scratch/other")
   })
 
@@ -296,7 +292,7 @@ describe("runtime config projection", () => {
       projection.mutate(Schema.decodeUnknownSync(RuntimeConfigMutationSchema)({ type: "config.mutate", setting }))
     try {
       const { header, headerTabs } = projection.view().values
-      expect({ header, headerTabs }).toEqual({ header: ["context", "money-spent", "subscription-value", "time", "token-speed"], headerTabs: 1 })
+      expect({ header, headerTabs }).toEqual({ header: ["project", "context", "money-spent", "subscription-value", "time", "token-speed"], headerTabs: 1 })
       expect((await write({ id: "header", expected: { kind: "value", value: header }, desired: [] })).kind).toBe("committed")
       expect(projection.view().values.header).toEqual([])
 

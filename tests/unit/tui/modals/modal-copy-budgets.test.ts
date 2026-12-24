@@ -86,7 +86,7 @@ const usageRows: AuthoredCopy[] = (["accounts", "history", "spend"] as const).fl
  *  longest name. */
 const headerEditorRows: AuthoredCopy[] = (() => {
   const status: GithubStatusView = { directories: { "/repo": { branch: "feature", reading: { kind: "commit", pullRequest: { number: 350_113, state: "merged", review: "changes-requested" }, checks: null } } } }
-  const { others } = composeHeader({ choice: [], enabled: undefined, editing: false, views: { surface: "terminal", statistics: undefined, directory: "/repo", branch: "feature", read: moduleDomainReader((domain) => domain.domain === "github_status" ? status : undefined) } })
+  const { others } = composeHeader({ choice: [], enabled: undefined, editing: false, views: { surface: "terminal", project: "repo", statistics: undefined, directory: "/repo", branch: "feature", read: moduleDomainReader((domain) => domain.domain === "github_status" ? status : undefined) } })
   const longest = others.map(({ label }) => label).toSorted((left, right) => displayWidth(right) - displayWidth(left))[0]
   return others.filter(({ id }) => id === "pull-request").map(({ words }) => ["header", `› [x] ${longest}  ${words}`] as const)
 })()

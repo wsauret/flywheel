@@ -48,9 +48,8 @@ test("Settings opens by task, returns to the chosen topic and searches all topic
     mounted.search("offered models")
     mounted.open("Available models")
     assert.deepEqual(mounted.sheets, ["providers", "provider-models", "provider-models"])
-    mounted.search("This project")
-    assert.ok(mounted.rowLabels().includes("Show build"))
-    assert.ok(mounted.rowLabels().includes("Profile for this project"))
+    mounted.search("tidewater")
+    assert.deepEqual(mounted.rowLabels(), ["Auto-delete unused chats", "Profile for this project"])
     mounted.search("no such setting")
     assert.match(mounted.text(), /No settings match/)
   } finally { mounted.dispose() }
@@ -91,7 +90,7 @@ test("Settings shows every catalog row, by its catalog name and in catalog order
     for (const profile of ["Default", "Renamed"]) {
       await mounted.renameProfile(profile)
       const marks = mounted.rowMarks()
-      const expected = { account: undefined, project: "This project", profile, chat: "New chats" } as const
+      const expected = { account: undefined, project: "tidewater", profile, chat: "New chats" } as const
       for (const row of settingCatalogRows()) assert.equal(marks.get(row.label), expected[row.scope], row.label)
       assert.equal(marks.get("Copilot limit"), profile)
       for (const label of ["GitHub Copilot", "Bash", "Steps"]) assert.equal(marks.get(label), undefined, label)

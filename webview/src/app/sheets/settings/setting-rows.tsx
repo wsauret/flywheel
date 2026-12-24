@@ -18,6 +18,7 @@ import { moduleRows, PROTOCOL_MODULE_DOMAINS, settingQuickAccess } from "../../.
 import { pageDomainReader } from "../../../client/domains/module-domain-views.js"
 import { moduleMenuRows } from "../module-menu-rows.js"
 import type { WebMenuRows } from "../../../web-module.js"
+import { sessionLocationOf } from "../../../client/session/view-state.js"
 import type { PanelModuleSetting, PanelProviderSetting, PanelSettings } from "../../../client/session-settings.js"
 import { desktopPermissionDetail, desktopSwitchOn, isDesktopNotificationsSetting } from "../../../client/notifications/desktop-notifier.js"
 import { openFont, openTheme } from "./appearance.js"
@@ -257,8 +258,9 @@ function browserSettingParts(client: ClientContextValue, state: SettingRowState,
   const profile = () => client.state().authStatus?.auth.profile
   const settings = createMemo(() => client.state().settings)
   const profileName = createMemo(() => settings()?.profile.displayName)
+  const projectName = createMemo(() => sessionLocationOf(client.state(), client.stack?.placement()?.project).project)
   const target = createMemo(() => client.state().sessionId ? "session" : "defaults")
-  const mark = (scope: SettingScope) => settingScopeMark(scope, profileName(), target())
+  const mark = (scope: SettingScope) => settingScopeMark(scope, { profile: profileName(), project: projectName() }, target())
 
   /** One module's configuration row. */
   const moduleSettingModel = (setting: () => PanelModuleSetting, scope: SettingScope): InPlaceRowModel => {

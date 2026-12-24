@@ -29,7 +29,7 @@ const LABEL_WIDTH = "directory:".length
 export interface SessionIntroProps {
   /** The serving backend's identity; undefined until the attach or a snapshot names it. */
   runtimeIdentity: Accessor<RuntimeIdentity | undefined>
-  /** The project's Show build setting. */
+  /** The Show build setting. */
   showBuild: Accessor<boolean>
   /** Project identity: the directory that owns this project's durable state,
    *  on the machine that runs it, as the runtime names it. */

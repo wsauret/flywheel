@@ -121,6 +121,7 @@ type RuntimeConfigWorkspaceSetting =
   | RuntimeConfigSettingMutation<"shellWriteGuard", boolean>
   | RuntimeConfigSettingMutation<"foregroundBashHoldSeconds", number>
   | RuntimeConfigSettingMutation<"showThinking", boolean>
+  | RuntimeConfigSettingMutation<"showBuild", boolean>
   | RuntimeConfigSettingMutation<"idleCompaction", boolean>
   | RuntimeConfigSettingMutation<"writeSyntaxTheme", WriteSyntaxThemeId>
   | RuntimeConfigSettingMutation<"requireWorkflowConfirmation", boolean>
@@ -145,9 +146,7 @@ type RuntimeConfigProfileSetting =
   | RuntimeConfigSettingMutation<"allowTrainingRoutes", boolean>
   | RuntimeConfigProviderSetting
 
-type RuntimeConfigProjectSetting =
-  | RuntimeConfigSettingMutation<"showBuild", boolean>
-  | RuntimeConfigSettingMutation<"autoDeleteSessionDays", number>
+type RuntimeConfigProjectSetting = RuntimeConfigSettingMutation<"autoDeleteSessionDays", number>
 
 export type RuntimeConfigMutation =
   | { readonly type: "config.mutate"; readonly target?: { readonly kind: "workspace" }; readonly setting: RuntimeConfigWorkspaceSetting }

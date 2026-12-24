@@ -116,10 +116,10 @@ test("a bare slash keeps in-place settings in shortcut order between the top and
     assert.deepEqual(outline.map((section) => section.section), ["Common", "Settings", "Chat", "More"])
     assert.deepEqual(outline[0]?.rows, ["Authentication", "Background work", "Keyboard shortcuts"])
     assert.deepEqual(outline[1]?.rows, [
-      "Active profile · This chat", "Profile for this project · This project", "Show build · This project",
+      "Active profile · This chat", "Profile for this project · workspace", "Show build",
       "Git AI attribution · Default", "Allow training routes · Default", "Copilot limit · Default",
       "Show thinking", "Write syntax theme", "Diff colours", "Compatible rendering", "Automatic updates", "Auto compact at",
-      "Idle compaction", "Auto-delete unused chats · This project", "Capabilities preset", "Workflow mode",
+      "Idle compaction", "Auto-delete unused chats · workspace", "Capabilities preset", "Workflow mode",
       "Subagents", "Web search", "Restrict Bash writes", "Allow persistent processes", "Bash", "Steps",
       "Web search provider", "Exa web search", "GitHub Copilot", "Enable remote access",
     ])
@@ -169,10 +169,10 @@ test("an in-place setting row shows its value and changes it from the keyboard w
     await mounted.key("Auto compact at", "Enter")
     assert.deepEqual(mounted.sheets, ["settings"])
     await mounted.key("Active profile · This chat", "ArrowRight")
-    await mounted.key("Profile for this project · This project", "ArrowRight")
+    await mounted.key("Profile for this project · workspace", "ArrowRight")
     assert.equal(mounted.settingWrites.length, 3)
     await mounted.key("Active profile · This chat", "Enter")
-    await mounted.key("Profile for this project · This project", "Enter")
+    await mounted.key("Profile for this project · workspace", "Enter")
     assert.deepEqual(mounted.sheets, ["settings", "profiles", "settings"])
     assert.equal(mounted.settingWrites.length, 3)
   } finally { mounted.dispose() }

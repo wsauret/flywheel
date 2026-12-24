@@ -39,7 +39,7 @@ alert_thresholds = [50, 90]
 [auth.project_profiles]
 "/workspace/tool" = "work"
 [projects."/workspace/tool"]
-show_build = true
+auto_delete_session_days = 30
 [mcp]
 claude_ai_connectors = true
 [mcp.connectors.claude_ai_Docs]
@@ -71,6 +71,7 @@ keep_awake = false
 
   test.each([
     ["a module id", 'disabled_modules = ["benchmark", "learning"]\n', { disabled_modules: ["development", "learning"] }],
+    ["the build switch of a project, which is now one for all projects,", '[projects."/workspace/tool"]\nshow_build = true\n', { show_build: true }],
     ["an account setting that each profile now has", "[subscription_usage]\nalert_thresholds = [50, 90]\n", { subscription_usage: { profiles: { office: { alert_thresholds: [50, 90] } } } }],
   ])("%s of an earlier release arrives in its current form", (_name, source, arrives) => {
     expect(Bun.TOML.parse(mergeSettings("", portableSettings(source, "work"), work).text)).toEqual(arrives)

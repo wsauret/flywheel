@@ -11,7 +11,7 @@ const unused = { ...used, cost: 0, billedCost: 0, contextPercent: 0, contextProm
 
 function views(source: Partial<Parameters<typeof headerStatistics>[0]> = {}, fields: Partial<HeaderViews> = {}): Omit<HeaderViews, "hostCommand"> {
   return {
-    surface: "terminal", directory: "/repo", branch: "main", read: () => undefined,
+    surface: "terminal", project: "app", directory: "/repo", branch: "main", read: () => undefined,
     statistics: headerStatistics({ budget: used, elapsedMs: 189_000, elapsedUpdating: false, compactionThreshold: 270_000, ...source }),
     ...fields,
   }
@@ -26,14 +26,23 @@ const row = (rows: readonly HeaderRow[], id: string) => {
 }
 
 describe("header readings", () => {
-  test("the default header reads context, money spent, subscription value, time and token speed", () => {
-    expect(text(compose(DEFAULT_HEADER).chosen)).toBe("24% ctx · $5.65 · ~$32.57 · 3m 09s · 18 tok/s")
+  test("the default header reads the project, context, money spent, subscription value, time and token speed", () => {
+    expect(text(compose(DEFAULT_HEADER).chosen)).toBe("app · 24% ctx · $5.65 · ~$32.57 · 3m 09s · 18 tok/s")
+    expect(row(compose(DEFAULT_HEADER).chosen, "project")).toEqual({ id: "project", label: "Project", parts: [{ text: "app" }], words: "app" })
+  })
+
+  test("the web header, which names the project and the branch beside the chat title, never shows their readings", () => {
+    const { chosen } = compose(["project", "branch"], views({}, { surface: "webview" }), undefined, true)
+    expect(chosen).toEqual([
+      { id: "project", label: "Project", parts: [], words: "beside the chat title, when there is room" },
+      { id: "branch", label: "Branch", parts: [], words: "beside the chat title, when there is room" },
+    ])
   })
 
   test("readings follow the person's order, and the others keep catalog order with their current words", () => {
     const { chosen, others } = compose(["branch", "time"], views(), [])
     expect(chosen.map(({ label, words }) => [label, words])).toEqual([["Branch", "main"], ["Time", "3m 09s"]])
-    expect(others.map(({ label, words }) => [label, words])).toEqual([["Context", "24%"], ["Money spent", "$5.65"], ["Subscription value", "~$32.57"], ["Total value", "~$38.22"], ["Token speed", "18 tok/s"]])
+    expect(others.map(({ label, words }) => [label, words])).toEqual([["Context", "24%"], ["Money spent", "$5.65"], ["Subscription value", "~$32.57"], ["Total value", "~$38.22"], ["Token speed", "18 tok/s"], ["Project", "app"]])
     expect(compose([]).chosen).toEqual([])
   })
 
@@ -43,14 +52,13 @@ describe("header readings", () => {
 
   test("a reading with nothing to say takes no room and says why", () => {
     const blank = compose([...DEFAULT_HEADER, "branch"], views({}, { statistics: undefined, branch: undefined })).chosen
-    expect(text(blank)).toBe("")
-    expect(blank.map(({ words }) => words)).toEqual(["nothing in context yet", "nothing spent yet", "nothing used yet", "no work yet", "not measured yet", "not on a branch"])
-    expect(text(compose(DEFAULT_HEADER, views({ budget: unused, elapsedMs: 999 })).chosen)).toBe("0% ctx")
-    expect(row(compose([], views({}, { surface: "webview" })).others, "branch")).toMatchObject({ parts: [], words: "beside the chat title, when there is room" })
+    expect(text(blank)).toBe("app")
+    expect(blank.map(({ words }) => words)).toEqual(["app", "nothing in context yet", "nothing spent yet", "nothing used yet", "no work yet", "not measured yet", "not on a branch"])
+    expect(text(compose(DEFAULT_HEADER, views({ budget: unused, elapsedMs: 999 })).chosen)).toBe("app · 0% ctx")
   })
 
   test("while the person edits the header, a chosen reading with nothing to say shows a muted placeholder and keeps its reason", () => {
-    const choice = [...DEFAULT_HEADER, "branch", "pull-request", "ci"]
+    const choice = [...DEFAULT_HEADER, "branch", "pull-request", "ci"].filter((id) => id !== "project")
     const empty = views({}, { statistics: undefined, branch: undefined })
     const { chosen } = compose(choice, empty, undefined, true)
     expect(text(chosen)).toBe("0% ctx · $0.00 · ~$0.00 · 00s · … tok/s · no branch · #… · ci …")
@@ -59,28 +67,28 @@ describe("header readings", () => {
     expect(chosen.map(({ words }) => words)).toEqual(compose(choice, empty).chosen.map(({ words }) => words))
     expect(headerRowWords(row(chosen, "time"), true)).toBe("no work yet")
     expect(headerRowWords(row(chosen, "time"), false)).toBe("no room at this width")
-    expect(text(compose([], empty, undefined, true).others)).toBe("")
+    expect(compose([], empty, undefined, true).others.filter(({ parts }) => parts.length > 0).map(({ id }) => id)).toEqual(["project"])
     expect(compose(DEFAULT_HEADER, views(), undefined, true)).toEqual(compose(DEFAULT_HEADER))
     expect(row(compose(["branch"], views({}, { surface: "webview" }), undefined, true).chosen, "branch").parts).toEqual([])
   })
 
   test("a placeholder never shows an unknown cost as zero, and a remark stands in for the placeholder of its own reading", () => {
     const loading = views({ budget: { totalsLoading: true } })
-    expect(text(compose(DEFAULT_HEADER, loading, undefined, true).chosen)).toBe("… ctx · totals loading · ~$… · 3m 09s · … tok/s")
+    expect(text(compose(DEFAULT_HEADER, loading, undefined, true).chosen)).toBe("app · … ctx · totals loading · ~$… · 3m 09s · … tok/s")
     const unpriced = views({ budget: { ...unused, priceUnavailable: true }, elapsedMs: 0 })
-    expect(text(compose(DEFAULT_HEADER, unpriced, undefined, true).chosen)).toBe("0% ctx · $… · price unavailable · 00s · … tok/s")
+    expect(text(compose(DEFAULT_HEADER, unpriced, undefined, true).chosen)).toBe("app · 0% ctx · $… · price unavailable · 00s · … tok/s")
     expect(text(compose(["subscription-value", "money-spent"], unpriced, undefined, true).chosen)).toBe("~$… · price unavailable")
   })
 
   test("the header marks loading totals once and keeps the time that it knows", () => {
     const loading = views({ budget: { totalsLoading: true } })
-    expect(text(compose(DEFAULT_HEADER, loading).chosen)).toBe("… ctx · totals loading · 3m 09s")
+    expect(text(compose(DEFAULT_HEADER, loading).chosen)).toBe("app · … ctx · totals loading · 3m 09s")
     for (const only of ["money-spent", "subscription-value"]) expect(text(compose([only], loading).chosen)).toBe("totals loading")
   })
 
   test("an incomplete price is stated once, after the last cost that the person chose", () => {
     const incomplete = views({ budget: { ...used, priceUnavailable: true } })
-    expect(text(compose(DEFAULT_HEADER, incomplete).chosen)).toBe("24% ctx · $5.65 · ~$32.57 · price unavailable · 3m 09s · 18 tok/s")
+    expect(text(compose(DEFAULT_HEADER, incomplete).chosen)).toBe("app · 24% ctx · $5.65 · ~$32.57 · price unavailable · 3m 09s · 18 tok/s")
     expect(text(compose(["subscription-value", "money-spent"], incomplete).chosen)).toBe("~$32.57 · $5.65 · price unavailable")
     expect(text(compose(["money-spent"], incomplete).chosen)).toBe("$5.65 · price unavailable")
     expect(row(compose([], incomplete).others, "money-spent").words).toBe("$5.65, price unavailable")
@@ -88,19 +96,19 @@ describe("header readings", () => {
 
   test("recalculated totals keep their numbers and are marked once, on the first reading that shows one", () => {
     const updating = views({ budget: { ...used, totalsUpdating: true } })
-    expect(text(compose(DEFAULT_HEADER, updating).chosen)).toBe("24% ctx · totals updating · $5.65 · ~$32.57 · 3m 09s · 18 tok/s")
+    expect(text(compose(DEFAULT_HEADER, updating).chosen)).toBe("app · 24% ctx · totals updating · $5.65 · ~$32.57 · 3m 09s · 18 tok/s")
     const { others } = compose([], updating)
     expect(["context", "money-spent", "time", "token-speed"].map((id) => row(others, id))).toMatchObject([
       { words: "24%, totals updating", action: { kind: "context" } }, { words: "$5.65, totals updating" }, { words: "3m 09s" }, { words: "18 tok/s, totals updating" },
     ])
     expect(row(compose(["total-value"], updating).chosen, "total-value").action).toEqual({ kind: "total-value" })
     const unpriced = views({ budget: { ...used, totalsUpdating: true, priceUnavailable: true } })
-    expect(text(compose(DEFAULT_HEADER, unpriced).chosen)).toBe("24% ctx · totals updating · $5.65 · ~$32.57 · price unavailable · 3m 09s · 18 tok/s")
+    expect(text(compose(DEFAULT_HEADER, unpriced).chosen)).toBe("app · 24% ctx · totals updating · $5.65 · ~$32.57 · price unavailable · 3m 09s · 18 tok/s")
     expect(row(compose([], unpriced).others, "money-spent").words).toBe("$5.65, price unavailable, totals updating")
     expect(text(compose(["context"], updating).chosen)).toBe("24% ctx · totals updating")
     expect(text(compose(["money-spent", "context"], unpriced).chosen)).toBe("$5.65 · price unavailable · totals updating · 24% ctx")
     const zero = views({ budget: { ...unused, totalsUpdating: true }, elapsedMs: 0 })
-    expect(text(compose(DEFAULT_HEADER, zero).chosen)).toBe("0% ctx · totals updating")
+    expect(text(compose(DEFAULT_HEADER, zero).chosen)).toBe("app · 0% ctx · totals updating")
     expect(text(compose(["money-spent", "subscription-value"], zero, undefined, true).chosen)).toBe("totals updating · ~$0.00")
     expect(row(compose([], zero).others, "money-spent").words).toBe("nothing spent yet, totals updating")
   })
@@ -157,7 +165,7 @@ describe("header readings", () => {
 
   test("a session's recorded totals stand in until its live totals land", () => {
     const recorded = { totalsLoading: false, totalCost: 9.65, totalBilledCost: 0, priceUnavailable: false, contextPercent: 64, contextPromptTokens: 172_800 } as const
-    expect(text(compose(DEFAULT_HEADER, views({ budget: undefined, row: recorded })).chosen)).toBe("64% ctx · ~$9.65 · 3m 09s")
+    expect(text(compose(DEFAULT_HEADER, views({ budget: undefined, row: recorded })).chosen)).toBe("app · 64% ctx · ~$9.65 · 3m 09s")
     expect(text(compose(DEFAULT_HEADER, views({ row: recorded })).chosen)).toContain("$5.65")
   })
 
@@ -172,9 +180,9 @@ describe("header readings", () => {
 
   test("known totals stay while the other source of them loads", () => {
     const recorded = { totalsLoading: false, totalCost: 9.65, totalBilledCost: 0, priceUnavailable: false, contextPercent: 64, contextPromptTokens: 172_800 } as const
-    expect(text(compose(DEFAULT_HEADER, views({ row: { totalsLoading: true } })).chosen)).toBe("24% ctx · $5.65 · ~$32.57 · 3m 09s · 18 tok/s")
-    expect(text(compose(DEFAULT_HEADER, views({ budget: { totalsLoading: true }, row: recorded })).chosen)).toBe("64% ctx · ~$9.65 · 3m 09s")
-    expect(text(compose(DEFAULT_HEADER, views({ budget: undefined, row: { totalsLoading: true } })).chosen)).toBe("… ctx · totals loading · 3m 09s")
+    expect(text(compose(DEFAULT_HEADER, views({ row: { totalsLoading: true } })).chosen)).toBe("app · 24% ctx · $5.65 · ~$32.57 · 3m 09s · 18 tok/s")
+    expect(text(compose(DEFAULT_HEADER, views({ budget: { totalsLoading: true }, row: recorded })).chosen)).toBe("app · 64% ctx · ~$9.65 · 3m 09s")
+    expect(text(compose(DEFAULT_HEADER, views({ budget: undefined, row: { totalsLoading: true } })).chosen)).toBe("app · … ctx · totals loading · 3m 09s")
   })
 
   test("context measures against the published trigger, reads as a size with compaction off, and waits for the threshold", () => {
@@ -196,7 +204,7 @@ describe("header readings", () => {
   test("costs and speed open the statistics that an enabled module provides, and nothing without it", () => {
     const actions = (enabled: Parameters<typeof compose>[2]) => Object.fromEntries(compose([...DEFAULT_HEADER, "branch"], views(), enabled).chosen.map(({ id, action }) => [id, action]))
     const stats = { kind: "command", id: "stats" } as const
-    const opened = { context: { kind: "context" }, "money-spent": stats, "subscription-value": stats, time: undefined, "token-speed": stats, branch: undefined } as const
+    const opened = { project: undefined, context: { kind: "context" }, "money-spent": stats, "subscription-value": stats, time: undefined, "token-speed": stats, branch: undefined } as const
     expect(actions(undefined)).toEqual(opened)
     expect(actions(["subscription-usage"])).toEqual(opened)
     expect(actions([])).toEqual({ ...opened, "money-spent": undefined, "subscription-value": undefined, "token-speed": undefined })
@@ -209,9 +217,9 @@ describe("header readings", () => {
     })
     const composed = (enabled: Parameters<typeof compose>[2]) => composeHeader({ choice: ["bench", "time"], enabled, modules: [module], views: views(), editing: false })
     expect(composed(["development"]).chosen[0]).toEqual({ id: "bench", label: "Bench", parts: [{ text: "bench" }, { text: "✓", tone: "success" }], words: "passed in /repo", action: { kind: "link", url: "https://example.com" } })
-    expect(headerChoiceSummary({ choice: ["bench", "time"], enabled: ["development"], modules: [module] })).toBe("2 of 8 shown")
+    expect(headerChoiceSummary({ choice: ["bench", "time"], enabled: ["development"], modules: [module] })).toBe("2 of 9 shown")
     expect(composed([]).chosen.map(({ id }) => id)).toEqual(["time"])
-    expect(headerChoiceSummary({ choice: ["bench", "time"], enabled: [], modules: [module] })).toBe("1 of 7 shown")
+    expect(headerChoiceSummary({ choice: ["bench", "time"], enabled: [], modules: [module] })).toBe("1 of 8 shown")
   })
 
   test("the editor says when a chosen reading has no room, and a reading without text keeps its own reason", () => {

@@ -327,8 +327,8 @@ describe("SettingsModal list rendering", () => {
     const project = settingCatalogRow("project-profile")
     const rows: SettingsVisibleRow[] = [
       { kind: "single-select", id: "auth-profile", label: "Active profile", value: () => "Personal (environment)", options: () => [], currentId: () => undefined, onSelect: noOp },
-      { kind: "single-select", id: project.id, label: project.label, scopeMark: () => "This project", value: () => "None", options: () => [], currentId: () => undefined, onSelect: noOp },
-      { kind: "cycle", id: "show-build", label: "Show build", scopeMark: () => "This project", value: () => "Off", onActivate: noOp, onStep: noOp },
+      { kind: "single-select", id: project.id, label: project.label, scopeMark: () => "flywheel", value: () => "None", options: () => [], currentId: () => undefined, onSelect: noOp },
+      { kind: "cycle", id: "show-build", label: "Show build", value: () => "Off", onActivate: noOp, onStep: noOp },
       { kind: "cycle", id: "attribution", label: "Git AI attribution", scopeMark: () => "Personal", value: () => "On", onActivate: noOp, onStep: noOp },
       { kind: "cycle", id: "thinking", label: "Show thinking", value: () => "NO", onActivate: noOp, onStep: noOp },
     ]
@@ -336,13 +336,13 @@ describe("SettingsModal list rendering", () => {
     try {
       await result.renderOnce()
       const frame = result.captureCharFrame()
-      expect(lineContaining(frame, "Profile for")).toContain(`${project.label} · This project`)
-      expect(lineContaining(frame, "Show build")).toContain("Show build · This project")
+      expect(lineContaining(frame, "Profile for")).toContain(`${project.label} · flywheel`)
+      expect(lineContaining(frame, "Show build")).not.toContain("·")
       expect(lineContaining(frame, "Git AI attribution")).toContain("Git AI attribution · Personal")
       expect(lineContaining(frame, "Show thinking")).not.toContain("·")
       const columns = ["‹ Off ›", "‹ On ›", "‹ NO ›"].map((value) => valueColumn(lineContaining(frame, value), value))
       expect(new Set(columns).size).toBe(1)
-      const mark = result.captureSpans().lines.flatMap((line) => line.spans).find((span) => span.text.includes("This project"))
+      const mark = result.captureSpans().lines.flatMap((line) => line.spans).find((span) => span.text.includes("flywheel"))
       expect(mark?.fg.equals(resolveTheme(flywheelTheme, "dark").textMuted)).toBe(true)
     } finally {
       result.renderer.destroy()
@@ -354,7 +354,7 @@ describe("SettingsModal list rendering", () => {
     const rows = (profileValue: string): SettingsVisibleRow[] => [
       { kind: "single-select", id: "auth-profile", label: "Active profile", value: () => profileValue, options: () => [], currentId: () => undefined, onSelect: noOp },
       { kind: "cycle", id: "idle", label: "Idle compaction", value: () => "YES", onActivate: noOp, onStep: noOp },
-      { kind: "edit", id: autoDeleteRow.id, label: autoDeleteRow.label, scopeMark: () => "This project", value: () => "Off", edit: { hint: "hint", current: () => "0", initialDraft: () => "", submit: () => ({ ok: true }) } },
+      { kind: "edit", id: autoDeleteRow.id, label: autoDeleteRow.label, scopeMark: () => "flywheel", value: () => "Off", edit: { hint: "hint", current: () => "0", initialDraft: () => "", submit: () => ({ ok: true }) } },
     ]
     const lines = async (width: number, profileValue: string, cursor = 0): Promise<{ autoDelete: string; profile: string }> => {
       const result = await renderSettings([], { width, cursor, view: { kind: "list", presentation: presentation(""), rows: rows(profileValue) } })
@@ -369,12 +369,12 @@ describe("SettingsModal list rendering", () => {
     const longProfile = "Customer Support Testing (environment)"
     // A narrow terminal shortens the name, not the mark, and a short value stays whole.
     const narrow = await lines(50, "Personal")
-    expect(narrow.autoDelete).toContain("... · This project  Off")
+    expect(narrow.autoDelete).toContain("... · flywheel  Off")
     expect(narrow.profile).toContain("Personal")
     // A value too long for its half of the row is cut anyway, so it also gives up the columns the whole mark needs.
     for (const width of [50, 72, 96]) {
       const { autoDelete, profile } = await lines(width, longProfile)
-      expect(autoDelete).toContain("... · This project  Off")
+      expect(autoDelete).toContain("... · flywheel  Off")
       expect(profile).toContain("Customer S")
     }
     // Where even a short name leaves no room beside a whole value, the mark is left out whole.
@@ -382,7 +382,7 @@ describe("SettingsModal list rendering", () => {
     expect(squeezed).toContain("Auto-de")
     expect(squeezed).not.toContain("·")
     const selected = await lines(50, "Personal", 2)
-    expect(selected.autoDelete).toContain(" · This project ")
+    expect(selected.autoDelete).toContain(" · flywheel ")
   })
 
   it("cuts a label before a value that needs at most half the row", async () => {
@@ -404,12 +404,12 @@ describe("SettingsModal list rendering", () => {
   })
 
   it("shows a search result's topic, scope and current value", async () => {
-    const row = { ...cycle("build", "Show build", "Off"), topic: "Appearance & notifications", scopeMark: () => "This project" }
-    const result = await renderSettings([], { view: { kind: "list", presentation: presentation("this project"), rows: [row] } })
+    const row = { ...cycle("build", "Auto-delete", "Off"), topic: "Appearance & notifications", scopeMark: () => "flywheel" }
+    const result = await renderSettings([], { view: { kind: "list", presentation: presentation("flywheel"), rows: [row] } })
     try {
       await result.renderOnce()
       const frame = result.captureCharFrame()
-      expect(lineContaining(frame, "Show build")).toContain("Show build · This project  ‹ Off ›")
+      expect(lineContaining(frame, "Auto-delete")).toContain("Auto-delete · flywheel  ‹ Off ›")
       expect(frame).toContain("Appearance & notifications")
       const topic = result.captureSpans().lines.flatMap((line) => line.spans).find((span) => span.text.includes("Appearance"))
       expect(topic?.fg.equals(resolveTheme(flywheelTheme, "dark").textMuted)).toBe(true)

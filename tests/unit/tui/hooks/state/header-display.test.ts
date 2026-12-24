@@ -21,44 +21,44 @@ describe("header readings", () => {
     const header = headerDisplay({ signals: {
       budgetView: () => readyBudget({ cost: 0.97, billedCost: 0.74, averageGenerationTokensPerSecond: 101.2 }), elapsed: () => 190_000,
     } })
-    expect(readingsText(header.drawn())).toBe("24% ctx · $0.74 · ~$0.23 · 3m 10s · 101 tok/s")
+    expect(readingsText(header.drawn())).toBe("project · 24% ctx · $0.74 · ~$0.23 · 3m 10s · 101 tok/s")
   }))
 
   it("measures context against the trigger that the runtime published, and else against the person's threshold", () => owned(() => {
     const [threshold, setThreshold] = createSignal(270_000)
     const [budget, setBudget] = createSignal<BudgetView>(readyBudget({ contextPercent: 43, contextPromptTokens: 85_000, compactionTriggerTokens: 170_000 }))
     const header = headerDisplay({ signals: { budgetView: budget, display: { get compactionThreshold() { return threshold() } } } })
-    expect(readingsText(header.drawn())).toBe("50% ctx")
+    expect(readingsText(header.drawn())).toBe("project · 50% ctx")
     expect(header.contextCopy()).toMatchObject({ reading: "50% of context remaining until auto-compact.", detail: "85,000 of 170,000 tokens before compaction." })
     setThreshold(0)
-    expect(readingsText(header.drawn())).toBe("50% ctx")
+    expect(readingsText(header.drawn())).toBe("project · 50% ctx")
 
     setBudget(readyBudget({ contextPercent: 95, contextPromptTokens: 258_700 }))
-    expect(readingsText(header.drawn())).toBe("258.7k ctx")
+    expect(readingsText(header.drawn())).toBe("project · 258.7k ctx")
     expect(header.contextCopy()?.detail).toBe("258,700 tokens in context; auto-compact is off.")
     setThreshold(350_000)
-    expect(readingsText(header.drawn())).toBe("74% ctx")
+    expect(readingsText(header.drawn())).toBe("project · 74% ctx")
 
     setBudget(readyBudget({ contextPercent: 90, contextPromptTokens: 900_000, compactionTriggerTokens: 0 }))
-    expect(readingsText(header.drawn())).toBe("90% ctx")
+    expect(readingsText(header.drawn())).toBe("project · 90% ctx")
     expect(header.contextCopy()?.detail).toBe("900,000 tokens in context; auto-compact is deferred.")
   }))
 
   it("keeps the time and the context slot while no totals are known, then shows the first that are", () => owned(() => {
     const [budget, setBudget] = createSignal<BudgetView>({ totalsLoading: true })
     const header = headerDisplay({ signals: { budgetView: budget, foregroundSummary: () => loadingRow, elapsed: () => 60_000 } })
-    expect(readingsText(header.drawn())).toBe("… ctx · totals loading · 1m 00s")
+    expect(readingsText(header.drawn())).toBe("project · … ctx · totals loading · 1m 00s")
     expect(header.contextCopy()).toBeNull()
     setBudget(readyBudget({ cost: 1, billedCost: 1, averageGenerationTokensPerSecond: 18.24 }))
-    expect(readingsText(header.drawn())).toBe("24% ctx · $1.00 · 1m 00s · 18 tok/s")
+    expect(readingsText(header.drawn())).toBe("project · 24% ctx · $1.00 · 1m 00s · 18 tok/s")
   }))
 
   it("reads a stopped session from its row, and a running one from its live time", () => owned(() => {
     const [row, setRow] = createSignal<SessionRow>(chatRow({ lifecycleState: "inactive", durationMs: 12_345_000, contextPercent: 64, contextPromptTokens: 172_800, totalCost: 9.65 }))
     const header = headerDisplay({ signals: { budgetView: () => undefined, foregroundSummary: row, elapsed: () => 60_000 } })
-    expect(readingsText(header.drawn())).toBe("64% ctx · ~$9.65 · 3h 25m 45s")
+    expect(readingsText(header.drawn())).toBe("project · 64% ctx · ~$9.65 · 3h 25m 45s")
     setRow(chatRow({ durationMs: 120_000 }))
-    expect(readingsText(header.drawn())).toBe("0% ctx · 1m 00s")
+    expect(readingsText(header.drawn())).toBe("project · 0% ctx · 1m 00s")
   }))
 
   it("keeps the updating mark at every width that shows a number it is about", () => owned(() => {
@@ -72,14 +72,14 @@ describe("header readings", () => {
       shown.add(readingsText(header.drawn()))
     }
     expect([...shown]).toEqual([
-      "24% ctx · totals updating · $1.00 · ~$1.00 · 1m 00s · 18 tok/s", "24% ctx · totals updating · $1.00 · ~$1.00 · 1m 00s",
-      "24% ctx · totals updating · $1.00 · ~$1.00", "24% ctx · totals updating · $1.00", "24% ctx · totals updating", "",
+      "project · 24% ctx · totals updating · $1.00 · ~$1.00 · 1m 00s · 18 tok/s", "project · 24% ctx · totals updating · $1.00 · ~$1.00 · 1m 00s",
+      "project · 24% ctx · totals updating · $1.00 · ~$1.00", "project · 24% ctx · totals updating · $1.00", "project · 24% ctx · totals updating", "project", "",
     ])
   }))
 
   it("says once that a price is unavailable, after both costs", () => owned(() => {
     const header = headerDisplay({ signals: { budgetView: () => readyBudget({ contextPercent: 0, contextPromptTokens: 0, cost: 38.21875235, billedCost: 5.64677735, priceUnavailable: true }) } })
-    expect(readingsText(header.drawn())).toBe("0% ctx · $5.65 · ~$32.57 · price unavailable")
+    expect(readingsText(header.drawn())).toBe("project · 0% ctx · $5.65 · ~$32.57 · price unavailable")
   }))
 
   it("shows another session's readings by the same choice, and no time while its totals load", () => owned(() => {

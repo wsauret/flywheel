@@ -168,15 +168,16 @@ export interface McpEnabledAction {
   readonly label: string
 }
 
-/** Plain enabled action edits the authored override when one exists. */
-export function mcpEnabledAction(row: McpStatusRow): McpEnabledAction {
-  return { scope: row.enabledScope, enabled: !row.enabled, label: `${row.enabled ? "Disable" : "Enable"} in ${row.enabledScope === "global" ? "all projects" : "this project"}` }
+/** Plain enabled action edits the authored override when one exists. The label names the `project` that the change
+ *  applies to (PI-INTERACTION-199). */
+export function mcpEnabledAction(row: McpStatusRow, project: string): McpEnabledAction {
+  return { scope: row.enabledScope, enabled: !row.enabled, label: `${row.enabled ? "Disable" : "Enable"} in ${row.enabledScope === "global" ? "all projects" : project}` }
 }
 
 /** Unoverridden globals also offer a private project choice. */
-export function mcpProjectEnabledAction(row: McpStatusRow): McpEnabledAction | undefined {
+export function mcpProjectEnabledAction(row: McpStatusRow, project: string): McpEnabledAction | undefined {
   if (row.definitionScope !== "global" || row.enabledScope !== "global") return undefined
-  return { scope: "project", enabled: !row.enabled, label: row.enabled ? "Disable in this project" : "Enable in this project" }
+  return { scope: "project", enabled: !row.enabled, label: `${row.enabled ? "Disable" : "Enable"} in ${project}` }
 }
 
 export function mcpScopeDetail(row: McpStatusRow): string {
@@ -263,12 +264,12 @@ export function mcpClientAction(row: Pick<McpStatusRow, "client">): McpClientAct
 export const MCP_REGISTRATION_HINT = "This server may accept only approved apps. You can try Use Claude as client."
 
 /** Removal always targets the defining scope, never an enabled-only override. */
-export function mcpRemovalConfirmation(row: Pick<McpStatusRow, "name" | "definitionScope" | "hasGlobalFallback">): McpRemovalReview {
+export function mcpRemovalConfirmation(row: Pick<McpStatusRow, "name" | "definitionScope" | "hasGlobalFallback">, project: string): McpRemovalReview {
   return {
     title: row.definitionScope === "global" ? "Remove global server" : "Remove project server",
     message: row.definitionScope === "global"
       ? `Remove "${row.name}" from all projects? The global definition and its project enabled overrides will be removed. Full project definitions remain. Saved credentials are kept.`
-      : `Remove "${row.name}" from this project?${row.hasGlobalFallback ? " This reveals the inherited global definition." : ""} Saved credentials are kept.`,
+      : `Remove "${row.name}" from ${project}?${row.hasGlobalFallback ? " This reveals the inherited global definition." : ""} Saved credentials are kept.`,
     confirmLabel: "Remove",
   }
 }

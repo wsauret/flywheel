@@ -175,6 +175,8 @@ export interface HeaderViews {
   readonly surface: "terminal" | "webview"
   /** Undefined without a session, and in a new chat that recorded no usage. */
   readonly statistics: HeaderStatistics | undefined
+  /** The name of the session's project, undefined until the client knows its root. */
+  readonly project: string | undefined
   /** The session's canonical execution directory, which keys the Git view. */
   readonly directory: string | undefined
   /** The branch of `directory`, absent for a detached HEAD or no repository. */

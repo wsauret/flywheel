@@ -46,7 +46,7 @@ test("a description shows on its row, and the row's prompt saves a changed text 
   const requests: PromptRequest[] = []
   const dispatched: unknown[] = []
   const operation = createMcpMutation({
-    actions: actionOwner(), report: () => {}, confirm: async () => true,
+    actions: actionOwner(), project: () => "repo", report: () => {}, confirm: async () => true,
     prompt: async (request) => { requests.push(request); return answers[requests.length - 1] },
     dispatch: async (mutation) => { dispatched.push(mutation); return { ok: true } },
   }, () => true, new AbortController().signal)
@@ -64,13 +64,13 @@ test("the description prompt holds its server's actions, opens once, and does no
   let prompts = 0
   const dispatched: unknown[] = []
   const operation = createMcpMutation({
-    actions: actionOwner(), report: () => {}, confirm: async () => true,
+    actions: actionOwner(), project: () => "repo", report: () => {}, confirm: async () => true,
     prompt: () => { prompts += 1; return answer.promise },
     dispatch: async (mutation) => { dispatched.push(mutation); return { ok: true } },
   }, () => active, new AbortController().signal)
   const describing = operation.describe(row)
   void operation.describe(row)
-  void operation.enabled(row, mcpEnabledAction(row))
+  void operation.enabled(row, mcpEnabledAction(row, "repo"))
   assert.equal(operation.working(row.name), true)
   assert.equal(operation.sending(row.name), false)
   assert.equal(prompts, 1)
@@ -89,7 +89,7 @@ test("a prompt that closes with an error, or answers after the project left, sav
     let active = true
     const dispatched: unknown[] = []
     const operation = createMcpMutation({
-      actions: actionOwner((message) => assert.fail(message)), report: () => {}, confirm: async () => true,
+      actions: actionOwner((message) => assert.fail(message)), project: () => "repo", report: () => {}, confirm: async () => true,
       prompt: () => answer.promise,
       dispatch: async (mutation) => { dispatched.push(mutation); return { ok: true } },
     }, () => active, new AbortController().signal)
@@ -118,13 +118,13 @@ test("Remove reviews Cancel-first before dispatch and shares one server action o
   const dispatched: unknown[] = []
   const signal = new AbortController()
   const operation = createMcpMutation({
-    actions: actionOwner(), report: () => {}, prompt: noPrompt,
+    actions: actionOwner(), project: () => "repo", report: () => {}, prompt: noPrompt,
     confirm: async (request, received) => { requests.push(request); assert.equal(received, signal.signal); return confirmation.promise },
     dispatch: async (mutation) => { dispatched.push(mutation); return { ok: true } },
   }, () => true, signal.signal)
   const removing = operation.remove(row)
   void operation.remove(row)
-  void operation.enabled(row, mcpEnabledAction(row))
+  void operation.enabled(row, mcpEnabledAction(row, "repo"))
   void operation.authenticate(row)
   assert.equal(operation.working(row.name), true)
   assert.equal(requests.length, 1)
@@ -145,7 +145,7 @@ test("cancel, aborted sheet, and project departure refuse delayed removal", asyn
     let active = true
     const dispatched: unknown[] = []
     const operation = createMcpMutation({
-      actions: actionOwner(), report: () => {}, prompt: noPrompt,
+      actions: actionOwner(), project: () => "repo", report: () => {}, prompt: noPrompt,
       confirm: () => deferred.promise,
       dispatch: async (mutation) => { dispatched.push(mutation); return { ok: true } },
     }, () => active, controller.signal)
@@ -164,16 +164,16 @@ test("enabled uses exact project override and disabled definition requests and r
   const dispatched: unknown[] = []
   const reports: string[] = []
   const operation = createMcpMutation({
-    actions: actionOwner(), confirm: async () => true, prompt: noPrompt,
+    actions: actionOwner(), project: () => "repo", confirm: async () => true, prompt: noPrompt,
     report: (_severity, message) => reports.push(message),
     dispatch: async (mutation) => { dispatched.push(mutation); return { ok: true, warning: "MCP settings were saved, but connections could not fully update. Check their status." } },
   }, () => true, new AbortController().signal)
-  await operation.enabled(row, mcpEnabledAction(row))
+  await operation.enabled(row, mcpEnabledAction(row, "repo"))
   assert.deepEqual(dispatched, [{ type: "mcp.setEnabled", server: "server", scope: "project", enabled: false, expected: "reviewed" }])
   assert.match(reports[0] ?? "", /saved, but/)
   assert.equal(operation.working(row.name), false)
   const disabled = { ...row, definitionScope: "project", enabled: false } as const
-  await operation.enabled(disabled, mcpEnabledAction(disabled))
+  await operation.enabled(disabled, mcpEnabledAction(disabled, "repo"))
   assert.deepEqual(dispatched[1], { type: "mcp.setEnabled", server: "server", scope: "project", enabled: true, expected: "reviewed" })
 })
 
@@ -189,7 +189,7 @@ test("scoped native controls render without interactive row wrappers or private 
   ])
   assert.equal((html.match(/>Authenticate<\/button>/g) ?? []).length, 1)
   assert.equal((html.match(/>Reconnect<\/button>/g) ?? []).length, 1)
-  assert.match(html, /Disable in this project/)
+  assert.match(html, /Disable in repo/)
   assert.match(html, /Enable/)
   assert.match(html, /Project/)
   assert.match(html, /Global/)
@@ -204,9 +204,9 @@ test("scoped native controls render without interactive row wrappers or private 
 test("Reconnect appears only on a failed row, and pressing it reconnects that server", async () => {
   const mounted = mountMcpSheet([row, { ...row, name: "ready", status: "ready" }, { ...row, name: "failed", status: "failed", error: "Connection failed" }])
   try {
-    assert.deepEqual(mounted.buttons(row.name), ["Authenticate", "Disable in this project", "Add description", "Remove"])
-    assert.deepEqual(mounted.buttons("ready"), ["Disable in this project", "Add description", "Remove"])
-    assert.deepEqual(mounted.buttons("failed"), ["Reconnect", "Disable in this project", "Add description", "Remove"])
+    assert.deepEqual(mounted.buttons(row.name), ["Authenticate", "Disable in repo", "Add description", "Remove"])
+    assert.deepEqual(mounted.buttons("ready"), ["Disable in repo", "Add description", "Remove"])
+    assert.deepEqual(mounted.buttons("failed"), ["Reconnect", "Disable in repo", "Add description", "Remove"])
     mounted.click("failed", "Reconnect")
     await mounted.ready()
     assert.deepEqual(mounted.mutations(), [{ type: "mcp.reconnect", server: "failed" }])
@@ -221,8 +221,8 @@ test("a Claude server states its client and reason, signs in with Claude, and sw
   assert.equal((html.match(/Connects through Claude/g) ?? []).length, 1)
   const mounted = mountMcpSheet([slack, linear])
   try {
-    assert.deepEqual(mounted.buttons("slack"), ["Sign in with Claude", "Disable in this project", "Use Flywheel as client", "Add description", "Remove"])
-    assert.deepEqual(mounted.buttons("linear"), ["Disable in this project", "Use Claude as client", "Add description", "Remove"])
+    assert.deepEqual(mounted.buttons("slack"), ["Sign in with Claude", "Disable in repo", "Use Flywheel as client", "Add description", "Remove"])
+    assert.deepEqual(mounted.buttons("linear"), ["Disable in repo", "Use Claude as client", "Add description", "Remove"])
     mounted.click("linear", "Use Claude as client")
     await mounted.ready()
     assert.deepEqual(mounted.mutations(), [{ type: "mcp.setClient", server: "linear", scope: "global", client: "claude", expected: "reviewed" }])
@@ -256,8 +256,8 @@ test("a claude.ai connector states its origin and login, and offers enabled acti
   const mounted = mountMcpSheet([connector, failed])
   try {
     // A connector that needs a sign-in reconnects once the person signed in at claude.ai.
-    assert.deepEqual(mounted.buttons("github"), ["Reconnect", "Disable in all projects", "Disable in this project"])
-    assert.deepEqual(mounted.buttons("failed"), ["Reconnect", "Disable in all projects", "Disable in this project"])
+    assert.deepEqual(mounted.buttons("github"), ["Reconnect", "Disable in all projects", "Disable in repo"])
+    assert.deepEqual(mounted.buttons("failed"), ["Reconnect", "Disable in all projects", "Disable in repo"])
   } finally { mounted.dispose() }
 })
 
@@ -266,7 +266,7 @@ test("different rows remain usable and refused or thrown mutations settle safely
   const reports: string[] = []
   const requests: unknown[] = []
   const operation = createMcpMutation({
-    actions: actionOwner(), confirm: async () => true, prompt: noPrompt,
+    actions: actionOwner(), project: () => "repo", confirm: async () => true, prompt: noPrompt,
     report: (_severity, message) => reports.push(message),
     dispatch: async (mutation) => {
       requests.push(mutation)
@@ -274,7 +274,7 @@ test("different rows remain usable and refused or thrown mutations settle safely
       throw new Error("private transport details")
     },
   }, () => true, new AbortController().signal)
-  const first = operation.enabled(row, mcpEnabledAction(row))
+  const first = operation.enabled(row, mcpEnabledAction(row, "repo"))
   await operation.authenticate({ ...row, name: "other" })
   assert.equal(requests.length, 2)
   assert.equal(operation.working(row.name), true)
@@ -290,7 +290,7 @@ test("project Remove explains fallback and preserved credentials; authentication
   const reports: string[] = []
   const dispatched: unknown[] = []
   const operation = createMcpMutation({
-    actions: actionOwner(), prompt: noPrompt,
+    actions: actionOwner(), project: () => "repo", prompt: noPrompt,
     report: (_severity, message) => reports.push(message),
     confirm: async (request) => {
       assert.match(request.title, /project/)

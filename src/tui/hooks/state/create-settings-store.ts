@@ -35,10 +35,6 @@ function isLocalSettingsKey(key: string): key is LocalSettingsKey {
 
 type HeaderSetting = Extract<Extract<RuntimeConfigMutation, { readonly target?: { readonly kind: "workspace" } }>["setting"], { readonly id: "header" | "headerTabs" }>
 
-type ProjectSettingWrite =
-  | { readonly id: "showBuild"; readonly value: boolean }
-  | { readonly id: "autoDeleteSessionDays"; readonly value: number }
-
 type SettingsPublication =
   | { readonly kind: "pending" }
   | { readonly kind: "ready"; readonly view: RuntimeConfigView }
@@ -61,7 +57,7 @@ export interface SettingsStore {
   /** The attached project's value of a project setting (ARCH-RUNTIME-086), or undefined before the view is published. */
   projectSetting<Id extends ProjectSettingId>(id: Id): RuntimeConfigValues[Id] | undefined
   /** Writes a setting of the attached project only; the runtime names the project. */
-  updateProjectSetting(write: ProjectSettingWrite): Promise<SettingsMutationResult>
+  updateProjectSetting(id: ProjectSettingId, value: RuntimeConfigValues[ProjectSettingId]): Promise<SettingsMutationResult>
   updateProfileProviderSetting(profileId: string, setting: ModuleProviderSetting, value: number): Promise<SettingsMutationResult>
   update(key: LocalSettingsKey, value: SettingsValues[LocalSettingsKey]): Promise<SettingsMutationResult>
   /** Read the declared scope. A profile control waits for the profile and the configuration. */
@@ -130,6 +126,7 @@ export function createSettingsStore(config: RuntimeConfigCache, appService: Pick
   }
   const values: SettingsValues = {
     get showThinking() { return readyValues()?.showThinking ?? MODAL_SETTINGS_DEFAULTS.showThinking },
+    get showBuild() { return readyValues()?.showBuild ?? MODAL_SETTINGS_DEFAULTS.showBuild },
     get idleCompaction() { return readyValues()?.idleCompaction ?? MODAL_SETTINGS_DEFAULTS.idleCompaction },
     get shellWriteGuard() { return readyValues()?.shellWriteGuard ?? MODAL_SETTINGS_DEFAULTS.shellWriteGuard },
     get writeSyntaxTheme() { return readyValues()?.writeSyntaxTheme ?? MODAL_SETTINGS_DEFAULTS.writeSyntaxTheme },
@@ -143,6 +140,7 @@ export function createSettingsStore(config: RuntimeConfigCache, appService: Pick
     if (state.kind !== "ready") return { ok: false, error: new Error(state.kind === "pending" ? "Configuration is still loading" : state.message) }
     switch (key) {
       case "showThinking": return resultOf(await mutateRuntimeConfig(config, appService, { type: "config.mutate", setting: { id: "showThinking", expected: { kind: "value", value: state.view.values.showThinking }, desired: Boolean(value) } }))
+      case "showBuild": return resultOf(await mutateRuntimeConfig(config, appService, { type: "config.mutate", setting: { id: "showBuild", expected: { kind: "value", value: state.view.values.showBuild }, desired: Boolean(value) } }))
       case "idleCompaction": return resultOf(await mutateRuntimeConfig(config, appService, { type: "config.mutate", setting: { id: "idleCompaction", expected: { kind: "value", value: state.view.values.idleCompaction }, desired: Boolean(value) } }))
       case "shellWriteGuard": return resultOf(await mutateRuntimeConfig(config, appService, { type: "config.mutate", setting: { id: "shellWriteGuard", expected: { kind: "value", value: state.view.values.shellWriteGuard }, desired: Boolean(value) } }))
       case "writeSyntaxTheme":
@@ -244,14 +242,10 @@ export function createSettingsStore(config: RuntimeConfigCache, appService: Pick
   const updateHeaderTabs = (count: number) => writeHeader(({ headerTabs }) =>
     count === headerTabs ? undefined : { id: "headerTabs", expected: { kind: "value", value: headerTabs }, desired: count })
   const projectSetting = <Id extends ProjectSettingId>(id: Id): RuntimeConfigValues[Id] | undefined => readyValues()?.[id]
-  const updateProjectSetting = async (write: ProjectSettingWrite): Promise<SettingsMutationResult> => {
+  const updateProjectSetting: SettingsStore["updateProjectSetting"] = async (id, value) => {
     const state = publication()
     if (state.kind !== "ready") return { ok: false, error: new Error(state.kind === "pending" ? "Configuration is still loading" : state.message) }
-    const current = state.view.values
-    const setting = write.id === "showBuild"
-      ? { id: write.id, expected: { kind: "value", value: current.showBuild }, desired: write.value } as const
-      : { id: write.id, expected: { kind: "value", value: current.autoDeleteSessionDays }, desired: write.value } as const
-    return resultOf(await mutateRuntimeConfig(config, appService, { type: "config.mutate", target: { kind: "project" }, setting }))
+    return resultOf(await mutateRuntimeConfig(config, appService, { type: "config.mutate", target: { kind: "project" }, setting: { id, expected: { kind: "value", value: state.view.values[id] }, desired: value } }))
   }
   return {
     publication,
@@ -292,6 +286,7 @@ export function createSettingsStore(config: RuntimeConfigCache, appService: Pick
         if (!isLocalSettingsKey(definitionId)) throw new Error(`Invalid presentation setting write: ${definitionId}`)
         switch (definitionId) {
           case "showThinking":
+          case "showBuild":
           case "idleCompaction":
           case "shellWriteGuard":
             if (typeof value !== "boolean") throw new TypeError(`Invalid presentation setting value: ${definitionId}`)

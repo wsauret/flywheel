@@ -220,7 +220,7 @@ export function parseProviderSetting(text: string, setting: PanelProviderSetting
 }
 
 /** The workspace switch each direct set writes. */
-const WORKSPACE_SWITCHES = { "set-idle-compaction": "idleCompaction", "set-shell-write-guard": "shellWriteGuard", "set-show-thinking": "showThinking" } as const
+const WORKSPACE_SWITCHES = { "set-idle-compaction": "idleCompaction", "set-shell-write-guard": "shellWriteGuard", "set-show-thinking": "showThinking", "set-show-build": "showBuild" } as const
 
 async function resetDefaults(connection: RuntimeConnection, profileId: string, current: PanelSettings, autoInstall: UpdateAutoInstall | undefined): Promise<SettingOutcome> {
   if (current.profileId !== profileId) return { kind: "notice", severity: "warning", message: RESET_PROFILE_CHANGED }
@@ -307,14 +307,12 @@ export async function applyInlineSetting(connection: RuntimeConnection, action: 
       return writeSetting(connection, { id: "webSearchProvider", expected: { kind: "value", value: current.webSearchProvider }, desired: action.provider })
     case "set-idle-compaction":
     case "set-shell-write-guard":
-    case "set-show-thinking": {
+    case "set-show-thinking":
+    case "set-show-build": {
       const id = WORKSPACE_SWITCHES[action.kind]
       if (action.on === current[id]) return { kind: "applied" }
       return writeSetting(connection, { id, expected: { kind: "value", value: current[id] }, desired: action.on })
     }
-    case "set-show-build":
-      if (action.on === current.showBuild) return { kind: "applied" }
-      return writeProjectSetting(connection, { id: "showBuild", expected: { kind: "value", value: current.showBuild }, desired: action.on })
     case "set-write-syntax-theme":
       if (action.theme === current.writeSyntaxTheme) return { kind: "applied" }
       return writeSetting(connection, { id: "writeSyntaxTheme", expected: { kind: "value", value: current.writeSyntaxTheme }, desired: action.theme })

@@ -158,7 +158,7 @@ describe("automatic session deletion", () => {
       await setDays(1, 2)
       expect(list).toHaveBeenCalledTimes(2)
       await config.mutateProjectSetting("autoDeleteSessionDays", "/scratch/other", 0, 5)
-      await config.mutateProjectSetting("showBuild", ctx.baseDir, false, true)
+      await config.mutate("showBuild", false, true)
       expect(list).toHaveBeenCalledTimes(2)
       await new Promise((resolve) => setTimeout(resolve, 1))
       const daily = intervals.mock.calls.at(-1)
@@ -197,14 +197,14 @@ describe("automatic session deletion", () => {
     }
     try {
       // The shape that builds before 2026-12-10 wrote: one value for every project.
-      writeFileSync(configPath, `auto_delete_session_days = 14\n\n[projects.${JSON.stringify(ctx.baseDir)}]\nshow_build = true\n`)
+      writeFileSync(configPath, `auto_delete_session_days = 14\n\n[updates]\nauto_install = false\n`)
       const notices: NotificationEpisodeInput[] = []
       await admitted((episode) => { notices.push(episode) })
       expect(notices).toHaveLength(1)
       expect(notices[0]).toMatchObject({ type: "raise", occurrence: { sourceId: "session.auto-delete.per-project", action: { kind: "open-settings" } } })
       const converted = readFileSync(configPath, "utf8")
       expect(converted).not.toContain("auto_delete_session_days")
-      expect(converted).toContain("show_build = true")
+      expect(converted).toContain("auto_install = false")
       expect(list).not.toHaveBeenCalled()
       await admitted((episode) => { notices.push(episode) }, "/scratch/other")
       expect(notices).toHaveLength(1)

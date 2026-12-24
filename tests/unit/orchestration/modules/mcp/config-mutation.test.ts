@@ -12,7 +12,7 @@ import { temporaryDirectories } from "../../../../helpers/directories.js";
 const temporaryDirectory = temporaryDirectories();
 interface EnvironmentValues { readonly [key: string]: string }
 const currentMcpConfig = (owner: Awaited<ReturnType<typeof createRuntimeConfigOwner>>) => configSection(owner.snapshot().config, mcpConfigSection);
-const source = '# retained\nshow_intro = false\n[projects."/other"]\nshow_build = true # retained sibling\n[mcp.servers.work]\nurl = "https://example.test/mcp"\n[mcp.servers.other]\ncommand = "keep" # keep\n[mcp.projects."/a".servers.work]\nenabled = false\n[mcp.projects."/b".servers.work]\nenabled = true\n[mcp.projects."/c".servers.work]\ncommand = "local"\n';
+const source = '# retained\nshow_intro = false\n[projects."/other"]\nauto_delete_session_days = 30 # retained sibling\n[mcp.servers.work]\nurl = "https://example.test/mcp"\n[mcp.servers.other]\ncommand = "keep" # keep\n[mcp.projects."/a".servers.work]\nenabled = false\n[mcp.projects."/b".servers.work]\nenabled = true\n[mcp.projects."/c".servers.work]\ncommand = "local"\n';
 
 describe("scoped MCP mutations", () => {
   test("removes globals and dependent overrides atomically while retaining full definitions, unrelated bytes and credentials", async () => {
@@ -38,7 +38,7 @@ describe("scoped MCP mutations", () => {
         expect(config.projects["/b"]?.servers.work).toBeUndefined();
         expect(config.projects["/c"]?.servers.work).toMatchObject({ command: "local" });
         expect(readFileSync(file, "utf8")).toContain('command = "keep" # keep');
-        expect(readFileSync(file, "utf8")).toContain('show_build = true # retained sibling');
+        expect(readFileSync(file, "utf8")).toContain('auto_delete_session_days = 30 # retained sibling');
         expect(readFileSync(join(root, "mcp-credentials.json"))).toEqual(credentialBytes);
         expect(createMcpCredentialStore(root).get("work", "https://example.test/mcp")).toBeDefined();
       } finally { await reopened.dispose(); }

@@ -4,6 +4,7 @@ import type { UnreadChatsView } from "../../../../src/protocol/session/unread-pr
 import type { ListedTurns } from "../../../../src/protocol/client/session/session-list-groups.js"
 import { selectNeedsYou, type NeedsYou } from "../../../../src/protocol/client/session/needs-you.js"
 import type { BuiltInCommandDescriptor, OffCommandDescriptor } from "../../../../src/protocol/commands/command-catalog-protocol-types.js"
+import { projectNameOf } from "../../../../src/protocol/client/format.js"
 import { effectiveSessionShortTitle, type FrontendActivity, type FrontendOutputBlock, type FrontendToolEntry, type FrontendToolStreamingText, type RuntimeHealth, type SessionCatalogError, type SessionRow } from "../../../../src/protocol/runtime/app-service-types.js"
 import type { TranscriptStore } from "../../../../src/protocol/client/chat/transcript/transcript-store.js"
 import type { TranscriptStatus } from "../../../../src/protocol/client/chat/transcript/transcript-view.js"
@@ -435,7 +436,7 @@ function buildViewState(session: SessionState, lists: SessionSummaryLists, needs
 export function sessionLocationOf(state: Pick<ClientViewState, "executionCwd" | "projectRoot" | "git">, projectLabel?: string) {
   const directory = state.executionCwd ?? state.projectRoot
   const git = directory === undefined ? undefined : state.git.directories[directory]
-  const name = (path: string | undefined) => path?.split(/[\\/]/).filter(Boolean).at(-1)
+  const name = (path: string | undefined) => path === undefined ? undefined : projectNameOf(path)
   return { directory, project: projectLabel ?? name(state.projectRoot), worktree: name(git?.worktreeRoot), branch: git?.branch }
 }
 

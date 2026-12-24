@@ -92,12 +92,12 @@ export function createHeaderRows({ state, actions }: { readonly state: Accessor<
   const read = pageDomainReader(state)
   const [editing, setEditing] = createSignal(false)
   const rows = createMemo(() => {
-    const { directory, branch } = sessionLocationOf(state())
+    const { project, directory, branch } = sessionLocationOf(state())
     return composeHeader({
       choice: choice(),
       editing: editing(),
       enabled: state().settings?.moduleIds,
-      views: { surface: "webview", statistics: statistics(), directory, branch, read },
+      views: { surface: "webview", statistics: statistics(), project, directory, branch, read },
     })
   })
   return { chat, rows, statistics, move, hidden: createSignal<readonly string[]>([]), setEditing, backdrop: createSignal<SheetBackdrop>() }

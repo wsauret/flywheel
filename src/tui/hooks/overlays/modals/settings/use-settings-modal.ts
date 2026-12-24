@@ -1,5 +1,5 @@
 import { type Accessor, createEffect, createMemo, createSignal, type JSX, untrack } from "solid-js"
-import { formatAutoDeleteSessionDays, formatTokens, parseAutoDeleteSessionDays, settingScopeMark } from "../../../../../protocol/client/format.js"
+import { formatAutoDeleteSessionDays, formatTokens, parseAutoDeleteSessionDays, projectNameOf, settingScopeMark } from "../../../../../protocol/client/format.js"
 import type { AccountDirectories } from "../../../../../infra/platform/files/directory-authorities.js"
 import { ownedCommandRunner } from "../../../../../infra/owned-command.js"
 import type { LauncherScope } from "../../../../../infra/process-supervisor.js"
@@ -42,6 +42,8 @@ interface SettingsModalDeps {
   renderModal: () => JSX.Element
   showToast: ShellServices["showToast"]
   settings: SettingsStore
+  /** The canonical root of the project that a project setting changes. */
+  projectRoot: Accessor<string>
   operations: SettingsOperations
   currentThemeName: Accessor<string>
   openThemeModal: () => void
@@ -296,8 +298,8 @@ export function useSettingsModal(deps: SettingsModalDeps): SettingsModalHook {
     return profile?.source === "environment" ? `${profile.displayName} (environment)` : profile?.displayName
   }
   /** The mark of what a row applies to (PI-INTERACTION-199), from the catalog's one declaration of its scope.
-   *  It names the profile as every client does; how it was chosen belongs to the Active profile row. */
-  const scopeMark = (scope: SettingScope) => () => settingScopeMark(scope, deps.auth()?.profile.displayName, deps.authProfileSelection.scope().kind)
+   *  It names the project and the profile as every client does; how the profile was chosen belongs to the Active profile row. */
+  const scopeMark = (scope: SettingScope) => () => settingScopeMark(scope, { profile: deps.auth()?.profile.displayName, project: projectNameOf(deps.projectRoot()) }, deps.authProfileSelection.scope().kind)
   const named = <Id extends SettingRowId>(id: Id) => { const row = settingCatalogRow(id); return { id: row.id, label: row.label, description: row.description, scopeMark: scopeMark(row.scope) } }
 
   const simpleRow = (id: keyof typeof SIMPLE_SETTING_DEFINITIONS): SettingsRow => {
@@ -406,28 +408,7 @@ export function useSettingsModal(deps: SettingsModalDeps): SettingsModalHook {
         )
       },
     }],
-    "show-build": () => [{
-      kind: "cycle", ...named("show-build"),
-      value: () => {
-        const enabled = settings.projectSetting("showBuild")
-        return enabled === undefined ? "N/A" : enabled ? "On" : "Off"
-      },
-      unavailableReason: () => settings.projectSetting("showBuild") === undefined ? configPendingReason() : undefined,
-      // oxlint-disable-next-line solid/reactivity -- boundary: callback becomes a keyboard event handler.
-      ...cycleRowActions(() => {
-        const current = settings.projectSetting("showBuild")
-        if (current === undefined) return
-        const next = !current
-        void saveRuntimePolicy({
-          save: async () => {
-            const result = await settings.updateProjectSetting({ id: "showBuild", value: next })
-            return result.ok ? { ok: true } : { ok: false, error: { message: result.error.message } }
-          },
-          label: "Show build",
-          success: `Show build ${next ? "enabled" : "disabled"} for this project`,
-        })
-      }),
-    }],
+    "show-build": () => [simpleRow("showBuild")],
     "git-ai-attribution": () => [gitAiAttributionRow],
     models: () => [{ kind: "navigation", ...named("models"), onActivate: () => { void deps.openSettingsDestination({ kind: "models" }) } }],
     "available-models": () => [{ kind: "navigation", ...named("available-models"), onActivate: () => { void deps.openSettingsDestination({ kind: "available-models" }) } }],
@@ -498,7 +479,7 @@ export function useSettingsModal(deps: SettingsModalDeps): SettingsModalHook {
             const parsed = parseAutoDeleteSessionDays(text)
             if ("problem" in parsed) return { ok: false, error: parsed.problem }
             if (parsed.value === days()) return { ok: true }
-            return settings.updateProjectSetting({ id: "autoDeleteSessionDays", value: parsed.value }).then((result): SettingsEditResult => {
+            return settings.updateProjectSetting("autoDeleteSessionDays", parsed.value).then((result): SettingsEditResult => {
               if (!result.ok) {
                 refusals.record(row.id, result.error.message)
                 return { ok: false, error: `${row.label} update failed: ${result.error.message}` }

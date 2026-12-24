@@ -90,7 +90,7 @@ function retiredAccountSettings(parsed: UnknownRecord) {
 const RENAMED_THEME_IDS: ReadonlyMap<unknown, string> = new Map([["amp", "azure"], ["codex", "twilight"], ["cursor", "charcoal"], ["opencode", "peach"]]);
 
 /** `source` with every value that has another spelling now: an auth profile that an earlier release named as the person
- *  typed it, which is now its lowercase id, the speed of a role that its provider options held, a renamed theme id, the module id `benchmark`, which is now `development`, and
+ *  typed it, which is now its lowercase id, the speed of a role that its provider options held, Show build of one project, a renamed theme id, the module id `benchmark`, which is now `development`, and
  *  `false` for a provider setting that is off, which is now 0. Every other byte stays. The releases that stopped saving
  *  these values kept reading them in place, so a file can hold them after any of those releases. A command that only reads
  *  the file uses this in memory. A value that the file states more than once stays as it is, and the decoder judges it.
@@ -100,6 +100,7 @@ export function withCurrentValues(source: string): string {
   try {
     text = withProfileIds(source);
     text = withRoleSpeeds(text);
+    text = withAccountShowBuild(text);
     return respelledValues(parseTable(text) ?? {}).reduce((next, { path, literal }) => patchSemanticAssignment(next, path, literal) ?? next, text);
   } catch {
     return text;
@@ -121,6 +122,21 @@ function withRoleSpeeds(source: string): string {
     }
   }
   return next;
+}
+
+/** Moves `show_build` from the project tables to the one account setting, which is on when any project had it on
+ *  (PI-INTERACTION-113). An account value that the file already states wins, so a release that still writes a project's
+ *  key cannot undo it. A project table that holds nothing else goes too. A value that is no boolean stays, and the
+ *  decoder reports it.
+ *  Compatibility: last written by v0.1.7. */
+function withAccountShowBuild(source: string): string {
+  const parsed = parseTable(source) ?? {};
+  const projects = tables(parsed.projects).filter(([, project]) => typeof project.show_build === "boolean");
+  const next = projects.reduce((text, [root, project]) =>
+    removeSemanticSubtree(text, Object.keys(project).length === 1 ? ["projects", root] : ["projects", root, "show_build"]), source);
+  return Object.hasOwn(parsed, "show_build") || !projects.some(([, project]) => project.show_build)
+    ? next
+    : upsertSemanticAssignment(next, ["show_build"], "true");
 }
 
 interface RespelledValue {

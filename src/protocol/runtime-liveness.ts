@@ -369,8 +369,11 @@
  *  Version 108: an MCP server row carries `description`, the person's own
  *  text, and `mcp.setDescription` writes it. An older service cannot decode
  *  the mutation, and an older client rejects the field.
+ *  Version 109: `config.mutate` writes `showBuild` as a setting of the
+ *  account, and a project target no longer takes it. An older peer rejects
+ *  the write.
  */
-export const RUNTIME_PROTOCOL_VERSION = 108
+export const RUNTIME_PROTOCOL_VERSION = 109
 
 const RUNTIME_EVENT_HEARTBEAT_INTERVAL_MS = 5_000
 

@@ -19,7 +19,7 @@ function harness(initial: readonly McpStatusRow[] = [needsAuth], answer: () => P
   const read = moduleDomainReader((domain) => domain.domain === mcpDomain.domain ? { servers: rows(), claudeAiConnectors: connectors() } : undefined)
   const answered = (command: FrontendMutation) => { commands.push(command); return answer() }
   const dispatch = runtimeDispatch({ "mcp.authenticate": answered, "mcp.reconnect": answered, "mcp.setEnabled": answered, "mcp.setClient": answered, "mcp.setDescription": answered, "mcp.setClaudeAiConnectors": answered, "mcp.remove": answered })
-  const list = createRoot((dispose) => { disposers.push(dispose); return createMcpList({ read, client: { dispatch }, showToast: (toast) => { toasts.push(toast) }, close: () => { closed++ } }) })
+  const list = createRoot((dispose) => { disposers.push(dispose); return createMcpList({ read, client: { dispatch }, projectRoot: () => "/work/flow", showToast: (toast) => { toasts.push(toast) }, close: () => { closed++ } }) })
   return { list, commands, toasts, rows: setRows, connectors: setConnectors, closed: () => closed }
 }
 const settle = async () => { await Promise.resolve(); await Promise.resolve(); await Promise.resolve() }

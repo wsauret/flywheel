@@ -89,6 +89,7 @@ const allowPersistentProcesses = { kind: "root-scalar", ownership: "generated-wr
 const shellWriteGuard = { kind: "root-scalar", ownership: "generated-writer", id: "shellWriteGuard", path: ["shell_write_guard"], applications: [{ mode: "next-request", path: [] }, { mode: "use-time-revalidate", path: [] }], protocolExposure: "ui-safe", schema: Schema.Boolean.pipe(Schema.withDecodingDefaultTypeKey(Effect.succeed(true))), presentation: { kind: "simple-boolean", valueFormat: "yes-no" }, reset: true } as const satisfies PersistedSettingDefinition;
 const foregroundBashHoldSeconds = { kind: "root-scalar", ownership: "generated-writer", id: "foregroundBashHoldSeconds", path: ["foreground_bash_hold_seconds"], applications: [{ mode: "next-request", path: [] }], protocolExposure: "ui-safe", schema: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: MAX_FOREGROUND_BASH_HOLD_SECONDS })).pipe(Schema.withDecodingDefaultTypeKey(Effect.succeed(DEFAULT_FOREGROUND_BASH_HOLD_SECONDS)), Schema.annotate({ description: "Maximum seconds a foreground Bash command or script can hold the tool call before it continues in the background." })), presentation: { kind: "none" } } as const satisfies PersistedSettingDefinition;
 const showThinking = { kind: "root-scalar", ownership: "generated-writer", id: "showThinking", path: ["show_thinking"], applications: [{ mode: "live", path: [] }], protocolExposure: "ui-safe", schema: Schema.Boolean.pipe(Schema.withDecodingDefaultTypeKey(Effect.succeed(false))), presentation: { kind: "simple-boolean", valueFormat: "yes-no" }, reset: false } as const satisfies PersistedSettingDefinition;
+const showBuild = { kind: "root-scalar", ownership: "generated-writer", id: "showBuild", path: ["show_build"], applications: [{ mode: "live", path: [] }], protocolExposure: "ui-safe", schema: Schema.Boolean.pipe(Schema.withDecodingDefaultTypeKey(Effect.succeed(false))), presentation: { kind: "simple-boolean", valueFormat: "yes-no" }, reset: false } as const satisfies PersistedSettingDefinition;
 const idleCompaction = { kind: "root-scalar", ownership: "generated-writer", id: "idleCompaction", path: ["idle_compaction"], applications: [{ mode: "live", path: [] }, { mode: "use-time-revalidate", path: [] }], protocolExposure: "ui-safe", schema: Schema.Boolean.pipe(Schema.withDecodingDefaultTypeKey(Effect.succeed(true))), presentation: { kind: "simple-boolean", valueFormat: "yes-no" }, reset: true } as const satisfies PersistedSettingDefinition;
 const writeSyntaxTheme = { kind: "root-scalar", ownership: "generated-writer", id: "writeSyntaxTheme", path: ["write_syntax_theme"], applications: [{ mode: "live", path: [] }], protocolExposure: "ui-safe", schema: WriteSyntaxThemeIdSchema.pipe(Schema.withDecodingDefaultTypeKey(Effect.succeed(DEFAULT_WRITE_SYNTAX_THEME_ID))), presentation: { kind: "simple-enum", values: WRITE_SYNTAX_THEME_IDS, valueLabels: Object.fromEntries(WRITE_SYNTAX_THEME_OPTIONS.map(({ value, label }) => [value, label])), valueFormat: "title-case" }, reset: DEFAULT_WRITE_SYNTAX_THEME_ID } as const satisfies PersistedSettingDefinition;
 const requireWorkflowConfirmation = { kind: "custom-writer", ownership: "custom-writer", id: "requireWorkflowConfirmation", path: ["require_workflow_confirmation"], applications: [{ mode: "use-time-revalidate", path: [] }], protocolExposure: "ui-safe", schema: Schema.Boolean.pipe(Schema.withDecodingDefaultTypeKey(Effect.succeed(false)), Schema.annotate({ description: "Require confirmation before a workflow starts." })), presentation: { kind: "none" } } as const satisfies PersistedSettingDefinition;
@@ -102,7 +103,7 @@ const proactiveCompactionThreshold = { kind: "root-scalar", ownership: "generate
 const notificationsDesktop = { kind: "nested-scalar", ownership: "generated-writer", id: "notificationsDesktop", path: ["notifications", "desktop"], applications: [{ mode: "live", path: [] }], protocolExposure: "ui-safe", schema: Schema.Boolean.pipe(Schema.withDecodingDefaultTypeKey(Effect.succeed(true)), Schema.annotate({ description: "Notify on the desktop when a session asks a question or stops." })), presentation: { kind: "none" }, reset: true } as const satisfies PersistedSettingDefinition;
 const autoInstall = { kind: "nested-scalar", ownership: "generated-writer", id: "autoInstall", path: ["updates", "auto_install"], applications: [{ mode: "live", path: [] }, { mode: "use-time-revalidate", path: [] }], protocolExposure: "ui-safe", schema: Schema.Boolean.pipe(Schema.withDecodingDefaultTypeKey(Effect.succeed(true))), presentation: { kind: "custom-row" }, seed: true } as const satisfies PersistedSettingDefinition;
 
-const persistedSettingDefinitions = [theme, header, headerTabs, moduleSelection, enabledModuleSelection, allowPersistentProcesses, shellWriteGuard, foregroundBashHoldSeconds, showThinking, idleCompaction, writeSyntaxTheme, requireWorkflowConfirmation, diffColors, compatibleRendering, webSearchProvider, fontTipDismissed, tabsHintDismissed, acknowledgedReleaseVersion, proactiveCompactionThreshold, autoInstall, notificationsDesktop] as const satisfies readonly PersistedSettingDefinition[];
+const persistedSettingDefinitions = [theme, header, headerTabs, moduleSelection, enabledModuleSelection, allowPersistentProcesses, shellWriteGuard, foregroundBashHoldSeconds, showThinking, showBuild, idleCompaction, writeSyntaxTheme, requireWorkflowConfirmation, diffColors, compatibleRendering, webSearchProvider, fontTipDismissed, tabsHintDismissed, acknowledgedReleaseVersion, proactiveCompactionThreshold, autoInstall, notificationsDesktop] as const satisfies readonly PersistedSettingDefinition[];
 export const PERSISTED_SETTING_DEFINITIONS: readonly PersistedSettingDefinition[] = persistedSettingDefinitions;
 export type PersistedSettingId = (typeof persistedSettingDefinitions)[number]["id"];
 
@@ -130,7 +131,7 @@ export function persistedSettingDefinition(id: string): PersistedSettingDefiniti
 }
 
 /** The definitions a plain cycle row edits, keyed by id. */
-export const SIMPLE_SETTING_DEFINITIONS = { showThinking, idleCompaction, shellWriteGuard, writeSyntaxTheme, diffColors, compatibleRendering, webSearchProvider } as const satisfies { readonly [K in PresentedSettingId]?: PersistedSettingDefinition & { readonly id: K; readonly presentation: { readonly kind: "simple-boolean" | "simple-enum" } } };
+export const SIMPLE_SETTING_DEFINITIONS = { showThinking, showBuild, idleCompaction, shellWriteGuard, writeSyntaxTheme, diffColors, compatibleRendering, webSearchProvider } as const satisfies { readonly [K in PresentedSettingId]?: PersistedSettingDefinition & { readonly id: K; readonly presentation: { readonly kind: "simple-boolean" | "simple-enum" } } };
 
 type DefinitionOwnedRootField = (typeof persistedSettingDefinitions)[number]["path"][0] extends infer AuthoredRoot
   ? AuthoredRoot extends "disabled_modules" | "enabled_modules" ? "modules" : AuthoredRoot
@@ -150,6 +151,7 @@ export const DEFINITION_OWNED_SCHEMA_FIELDS = {
   shell_write_guard: shellWriteGuard.schema,
   foreground_bash_hold_seconds: foregroundBashHoldSeconds.schema,
   show_thinking: showThinking.schema,
+  show_build: showBuild.schema,
   idle_compaction: idleCompaction.schema,
   write_syntax_theme: writeSyntaxTheme.schema,
   require_workflow_confirmation: requireWorkflowConfirmation.schema,
@@ -173,7 +175,6 @@ const PROFILE_BOOLEAN_SETTING_DEFINITIONS = {
  *  config under `projects.<canonical project root>`. A project that states no
  *  value has the default; no account-wide value sits under it. */
 const PROJECT_SETTING_DEFINITIONS = {
-  showBuild: { key: "show_build", defaultValue: false },
   autoDeleteSessionDays: { key: "auto_delete_session_days", defaultValue: 0 },
 } as const;
 export type ProjectSettingId = keyof typeof PROJECT_SETTING_DEFINITIONS;
@@ -216,7 +217,7 @@ const RETAINED_CONFIG_SECTIONS = {
   budget: retained("budget", BudgetConfigSchema, "workflow budget", [{ mode: "next-request", path: [] }], "ui-safe"),
   workflow: retained("workflow", Schema.Struct({ max_attempts: described(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 1000 })).pipe(Schema.withDecodingDefaultTypeKey(Effect.succeed(50))), "The most attempts that one workflow run can make, when its file declares no guardrails.max_attempts.") }).pipe(Schema.withDecodingDefaultType(Effect.succeed({ max_attempts: 50 }))), "workflow", [{ mode: "next-request", path: [] }], "ui-safe"),
   auth: retained("auth", Schema.Struct({ project_profiles: described(Schema.Record(Schema.String, AuthProfileNameSchema).pipe(Schema.withDecodingDefaultTypeKey(Effect.succeed({})), Schema.annotate({ exampleKey: "/workspace/project" })), "Auth profiles keyed by canonical project root.") }).pipe(Schema.withDecodingDefaultType(Effect.succeed({ project_profiles: {} }))), "auth project bindings", [{ mode: "replace-resource", path: [] }], "secret"),
-  projects: retained("projects", described(Schema.Record(Schema.String, Schema.Struct({ show_build: described(Schema.Boolean.pipe(Schema.withDecodingDefaultTypeKey(Effect.succeed(PROJECT_SETTING_DEFINITIONS.showBuild.defaultValue))), "Show the build on this project's cards."), auto_delete_session_days: described(NonNegativeInt.pipe(Schema.withDecodingDefaultTypeKey(Effect.succeed(PROJECT_SETTING_DEFINITIONS.autoDeleteSessionDays.defaultValue))), "Permanently delete this project's chats that no one has used for this many days. 0 turns it off.") } satisfies { readonly [K in ProjectSettingKey]: SettingSchema })).pipe(Schema.withDecodingDefaultTypeKey(Effect.succeed({})), Schema.annotate({ exampleKey: "/workspace/project" })), "Project settings keyed by canonical project root."), "project settings", [{ mode: "live", path: [] }], "ui-safe"),
+  projects: retained("projects", described(Schema.Record(Schema.String, Schema.Struct({ auto_delete_session_days: described(NonNegativeInt.pipe(Schema.withDecodingDefaultTypeKey(Effect.succeed(PROJECT_SETTING_DEFINITIONS.autoDeleteSessionDays.defaultValue))), "Permanently delete this project's chats that no one has used for this many days. 0 turns it off.") } satisfies { readonly [K in ProjectSettingKey]: SettingSchema })).pipe(Schema.withDecodingDefaultTypeKey(Effect.succeed({})), Schema.annotate({ exampleKey: "/workspace/project" })), "Project settings keyed by canonical project root."), "project settings", [{ mode: "live", path: [] }], "ui-safe"),
   custom_providers: retained("custom_providers", described(Schema.Record(Schema.String, configProviderEntrySchema("custom provider")).pipe(Schema.withDecodingDefaultTypeKey(Effect.succeed({})), Schema.annotate({ exampleKey: "acme" })), "Custom providers keyed by user-defined provider id."), "custom model providers", [{ mode: "replace-resource", path: [] }], "secret"),
   local_providers: retained("local_providers", described(Schema.Record(Schema.String, configProviderEntrySchema("local provider")).pipe(Schema.withDecodingDefaultTypeKey(Effect.succeed({})), Schema.annotate({ exampleKey: "ollama" })), "Self-hosted OpenAI-compatible servers that take no API key, keyed by user-defined provider id."), "local model providers", [{ mode: "replace-resource", path: [] }], "secret"),
 } as const;
@@ -259,6 +260,7 @@ export function settingDefinitions(modules?: readonly FirstPartyModule[]): reado
 
 export const MODAL_SETTINGS_DEFAULTS = {
   showThinking: showThinking.reset,
+  showBuild: showBuild.reset,
   idleCompaction: idleCompaction.reset,
   shellWriteGuard: shellWriteGuard.reset,
   writeSyntaxTheme: writeSyntaxTheme.reset,

@@ -1,6 +1,7 @@
 import { batch, createMemo, createSignal, type Accessor } from "solid-js"
 import { errorMessage } from "../../../infra/diagnostics/error-message.js"
 import { contextGaugeCopy, type ContextGaugeCopy } from "../../../protocol/client/chat/context-compaction.js"
+import { projectNameOf } from "../../../protocol/client/format.js"
 import { changeHeaderChoice, DEFAULT_HEADER_TABS, type HeaderChange } from "../../../protocol/client/session/header/header-choice.js"
 import { composeHeader, type HeaderRow } from "../../../protocol/client/session/header/header-composition.js"
 import { headerStatistics, totalValueCopy, type TotalValueCopy } from "../../../protocol/client/session/header/session-readings.js"
@@ -105,6 +106,7 @@ export function createHeaderDisplay(deps: HeaderDisplayDeps): HeaderDisplay {
       enabled: signals.moduleSelection()?.moduleIds,
       views: {
         surface: "terminal", statistics,
+        project: projectNameOf(signals.projectRoot()),
         directory: (id === undefined ? undefined : signals.sessionRow(id)?.executionCwd) ?? signals.projectRoot(),
         branch: signals.branch(id),
         read: createDomainReader(signals.modules, sessionId, () => signals.runtimeHealth().kind !== "faulted"),

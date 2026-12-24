@@ -44,6 +44,10 @@ describe("useSettingsModal controls", () => {
       expect(configDispatch).toHaveBeenLastCalledWith({ type: "config.mutate", setting: { id: "diffColors", expected: { kind: "value", value: "theme" }, desired: "standard" } })
       expect(settings.values.diffColors).toBe("standard")
 
+      activate(modal, "show-build")
+      expect(configDispatch).toHaveBeenLastCalledWith({ type: "config.mutate", setting: { id: "showBuild", expected: { kind: "value", value: false }, desired: true } })
+      expect(settings.values.showBuild).toBe(true)
+
       activate(modal, "compatible-rendering")
       expect(configDispatch).toHaveBeenLastCalledWith({ type: "config.mutate", setting: { id: "compatibleRendering", expected: { kind: "value", value: "auto" }, desired: "on" } })
       activate(modal, "compatible-rendering")
@@ -326,7 +330,7 @@ describe("useSettingsModal controls", () => {
   })
 
 
-  it("marks every row with the scope its catalog entry declares: the active profile by name, also when the environment chose it, this project, or nothing", () => {
+  it("marks every row with the scope its catalog entry declares: the active profile by name, also when the environment chose it, the project by name, or nothing", () => {
     clearMocks()
     createRoot((dispose) => {
       const { modal } = createModal({ authView: {
@@ -339,7 +343,7 @@ describe("useSettingsModal controls", () => {
       expect(row.kind).toBe("cycle")
       expect(row.kind === "cycle" ? row.value() : "").toBe("Off")
       expect(row.kind === "cycle" ? row.scopeMark?.() : "").toBe("Work")
-      const expected = { account: undefined, project: "This project", profile: "Work", chat: "New chats" } as const
+      const expected = { account: undefined, project: "tidewater", profile: "Work", chat: "New chats" } as const
       for (const catalog of settingCatalogRows()) {
         expect([catalog.id, rowOf(modal, catalog.id).scopeMark?.()]).toEqual([catalog.id, expected[catalog.scope]])
       }

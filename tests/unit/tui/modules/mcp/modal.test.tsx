@@ -29,7 +29,7 @@ describe("MCP modal", () => {
     let colors: ReturnType<typeof useTheme>["theme"] | undefined
     function Harness() {
       colors = useTheme().theme
-      list = createMcpList({ read, client: { dispatch }, showToast: () => {}, close: () => {} })
+      list = createMcpList({ read, client: { dispatch }, projectRoot: () => "/work/flow", showToast: () => {}, close: () => {} })
       return <McpModal list={list} />
     }
     const rendered = await testRender(() => <ThemeProvider mode="dark"><Harness /></ThemeProvider>, { width: 80, height: 30 })
@@ -61,7 +61,7 @@ describe("MCP modal", () => {
       expect(frame).toContain("enter  Authenticate")
       expect(frame).not.toContain("Reconnect")
       expect(frame).toContain("e      Disable in all projects")
-      expect(frame).toContain("p      Disable in this project")
+      expect(frame).toContain("p      Disable in flow")
       expect(frame.split("\n").find((line) => line.includes("Global server"))?.indexOf("Global server")).toBe(frame.split("\n").find((line) => line.includes("> work"))!.indexOf("> work") + 2)
       expect(frame.match(/navigate/g)).toHaveLength(1)
       if (!colors || !list) throw new Error("Harness did not mount")
@@ -102,7 +102,7 @@ describe("MCP modal", () => {
       await Promise.resolve(); await Promise.resolve(); await Promise.resolve()
       setRows([{ ...global, name: "long-server-name-".repeat(8), status: "disabled", enabled: false, definitionScope: "project", enabledScope: "project", hasGlobalFallback: true }])
       await rendered.renderOnce()
-      expect(rendered.captureCharFrame()).toContain("e  Enable in this project")
+      expect(rendered.captureCharFrame()).toContain("e  Enable in flow")
       expect(rendered.captureCharFrame()).toContain("disabled")
       expect(rendered.captureCharFrame()).toContain("Project")
       list.remove()
@@ -113,7 +113,7 @@ describe("MCP modal", () => {
       setRows([{ ...global, name: "long-server-name-".repeat(8), status: "failed", error: "Connection failed", enabledScope: "project" }])
       await rendered.renderOnce()
       expect(rendered.captureCharFrame()).toContain("Global server · project enabled override")
-      expect(rendered.captureCharFrame()).toContain("e        Disable in this project")
+      expect(rendered.captureCharFrame()).toContain("e        Disable in flow")
       expect(rendered.captureCharFrame()).toContain("failed: Connection failed")
       expect(rendered.captureCharFrame()).not.toContain("p  ")
       expect(rendered.captureCharFrame()).not.toContain("enter  Authenticate")
@@ -177,7 +177,7 @@ describe("MCP modal", () => {
     const dispatch = runtimeDispatch({ "mcp.setClient": async (request: FrontendMutation) => { commands.push(request); return { ok: true } } })
     let list: ReturnType<typeof createMcpList> | undefined
     function Harness() {
-      list = createMcpList({ read, client: { dispatch }, showToast: () => {}, close: () => {} })
+      list = createMcpList({ read, client: { dispatch }, projectRoot: () => "/work/flow", showToast: () => {}, close: () => {} })
       return <McpModal list={list} />
     }
     // A terminal of 100 columns gives the widest modal, 72 columns, where the scope detail of a global server with a
@@ -222,7 +222,7 @@ describe("MCP modal", () => {
     let colors: ReturnType<typeof useTheme>["theme"] | undefined
     function Harness() {
       colors = useTheme().theme
-      list = createMcpList({ read, client: { dispatch }, showToast: () => {}, close: () => {} })
+      list = createMcpList({ read, client: { dispatch }, projectRoot: () => "/work/flow", showToast: () => {}, close: () => {} })
       return <McpModal list={list} />
     }
     const rendered = await testRender(() => <ThemeProvider mode="dark"><Harness /></ThemeProvider>, { width: 100, height: 40 })
@@ -279,7 +279,7 @@ describe("MCP modal", () => {
     const read = moduleDomainReader((domain) => domain.domain === mcpDomain.domain ? { servers: [row, { ...row, name: "plain", description: undefined }], claudeAiConnectors: false } : undefined)
     let list: ReturnType<typeof createMcpList> | undefined
     function Harness() {
-      list = createMcpList({ read, client: { dispatch: runtimeDispatch({}) }, showToast: () => {}, close: () => {} })
+      list = createMcpList({ read, client: { dispatch: runtimeDispatch({}) }, projectRoot: () => "/work/flow", showToast: () => {}, close: () => {} })
       return <McpModal list={list} />
     }
     const rendered = await testRender(() => <ThemeProvider mode="dark"><Harness /></ThemeProvider>, { width, height: 60 })
@@ -326,7 +326,7 @@ describe("MCP modal", () => {
     let colors: ReturnType<typeof useTheme>["theme"] | undefined
     function Harness() {
       colors = useTheme().theme
-      list = createMcpList({ read, client: { dispatch }, showToast: () => {}, close: () => {} })
+      list = createMcpList({ read, client: { dispatch }, projectRoot: () => "/work/flow", showToast: () => {}, close: () => {} })
       return <McpModal list={list} />
     }
     const rendered = await testRender(() => <ThemeProvider mode="dark"><Harness /></ThemeProvider>, { width: 100, height: 40 })
@@ -361,7 +361,7 @@ describe("MCP modal", () => {
       expect(frame).toContain("Sign in to this connector at claude.ai.")
       expect(frame).toContain("enter/r  Reconnect")
       expect(frame).toContain("e        Disable in all projects")
-      expect(frame).toContain("p        Disable in this project")
+      expect(frame).toContain("p        Disable in flow")
       for (const absent of ["Remove", "Authenticate", "Sign in with Claude", "as client"]) expect(frame).not.toContain(absent)
       list.key({ name: "enter" })
       expect(commands).toHaveLength(1)

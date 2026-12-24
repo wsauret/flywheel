@@ -288,7 +288,7 @@ describe("catalog-exhaustive complete-off behavior", () => {
     const links = moduleRows("settings", moduleDomainReader((domain) => domain.domain === "remote" ? EMPTY_REMOTE_VIEW : undefined));
     for (const host of ["terminal", "browser"] as const) {
       const rows = settingSections(host, modules, links).flatMap(({ entries }) =>
-        entries.map((row) => ({ ...row, scopeMark: settingScopeMark(row.scope, "Home", "session") })));
+        entries.map((row) => ({ ...row, scopeMark: settingScopeMark(row.scope, { profile: "Home", project: "flywheel" }, "session") })));
       const search = (query: string) => searchSettings(rows, query).map((row) => row.label);
       for (const term of ["/Auth", " login ", "/LOGIN", "billing"]) expect(search(term)[0]).toBe("Authentication");
       expect(["/profile", "/model", "effort", "/effort", "/available", "offered models", "/phone"].map((term) => search(term)[0])).toEqual([

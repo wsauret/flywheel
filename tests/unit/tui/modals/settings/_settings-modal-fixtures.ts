@@ -315,6 +315,7 @@ export function createModal(options: {
     renderModal: () => "mock-settings-modal",
     showToast,
     settings,
+    projectRoot: () => "/work/tidewater",
     operations: settingsOperations,
     currentThemeName: () => "flywheel",
     openThemeModal,

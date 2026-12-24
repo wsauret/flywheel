@@ -314,7 +314,7 @@ export function mountModuleSheetIdentity(sheet: "settings" | "status", modules: 
     let settings = mixedPanelSettings()
     settings = { ...settings, moduleIds: [...new Set([...settings.moduleIds, ...modules.ids])] }
     const idle = fakeViewState()
-    const [state, setState] = createSignal<ClientViewState>({ ...idle, settings, modules: { ...idle.modules, ...modules.views }, health: { kind: "healthy" }, desktopPermission: "unsupported", authStatus: { snapshotPosition: 1, auth: authFor("openai") }, update: { revision: 1, autoInstall: { persisted: true, forcedOff: false, effective: true }, status: { kind: "idle" } } })
+    const [state, setState] = createSignal<ClientViewState>({ ...idle, projectRoot: "/work/tidewater", settings, modules: { ...idle.modules, ...modules.views }, health: { kind: "healthy" }, desktopPermission: "unsupported", authStatus: { snapshotPosition: 1, auth: authFor("openai") }, update: { revision: 1, autoInstall: { persisted: true, forcedOff: false, effective: true }, status: { kind: "idle" } } })
     const publishSettings = (next: PanelSettings) => {
       settings = next
       setState((current) => ({ ...current, settings }))
