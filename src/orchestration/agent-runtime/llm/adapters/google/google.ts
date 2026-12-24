@@ -65,8 +65,10 @@ async function createGoogleClientOverrides(apiKey: Redacted.Redacted<string>, ve
   // model's resource name, not the SDK's project option, because the SDK's browser build, which every Flywheel build
   // resolves, refuses that option when an API key is set. Vertex accepts the project number there (verified live).
   const identity = { httpOptions: { headers: await providerRequestHeaders() } };
+  // The Gemini API route names v1beta because the model listing reads v1beta, and the SDK's default, v1, does not serve
+  // every model on it, such as the `-latest` aliases and some previews. Vertex keeps the SDK's v1beta1 default.
   const client = new GoogleGenAI(vertexProject === undefined
-    ? { apiKey: Redacted.value(apiKey), ...identity }
+    ? { apiKey: Redacted.value(apiKey), apiVersion: "v1beta", ...identity }
     : { vertexai: true, apiKey: Redacted.value(apiKey), ...identity });
   const resourceName = (model: string) => vertexProject === undefined ? model : `projects/${vertexProject}/locations/global/publishers/google/models/${model}`;
   return {
@@ -374,10 +376,6 @@ export async function createGoogleAdapter(
 
 type ClampedEffort = "off" | "low" | "medium" | "high" | "xhigh";
 
-// SAFETY: the SDK sends thinkingLevel as the string it holds, so the wire carries "XHIGH" unchanged.
-// oxlint-disable-next-line typescript/consistent-type-assertions -- boundary: Gemini 4 takes the XHIGH thinking level (Gemini 4 Neon developer guide), which the SDK's ThinkingLevel enum does not name
-const THINKING_LEVEL_XHIGH = "XHIGH" as ThinkingLevel;
-
 /** Efforts above high clamp to the highest level the model's catalog declares. */
 function clampEffort(effort: ReasoningEffort | undefined, declaresXhigh: boolean): ClampedEffort {
   if (!effort || effort === "off") return "off";
@@ -514,7 +512,7 @@ function thinkingLevelForModel(model: string, effort: Exclude<ClampedEffort, "of
   }
   return effort === "low" ? ThinkingLevel.LOW
     : effort === "medium" ? ThinkingLevel.MEDIUM
-    : effort === "xhigh" ? THINKING_LEVEL_XHIGH
+    : effort === "xhigh" ? ThinkingLevel.XHIGH
     : ThinkingLevel.HIGH;
 }
 
