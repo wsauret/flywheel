@@ -2,6 +2,7 @@ import { describe, expect, it, spyOn } from "bun:test"
 import { liveChildRun } from "../../../../../src/orchestration/session/control/live-session-control.js"
 import { reconcileChildSessionCompletions } from "../../../../../src/orchestration/session/control/children/child-session-reconciliation.js"
 import { createSessionToolExecutionStore, repairInterruptedToolExecutions } from "../../../../../src/orchestration/session/persistence/tool-execution-store.js"
+import { usageEntriesFromFacts } from "../../../../../src/orchestration/session/runtime-facts/durable-usage.js"
 import { createSessionFactWriter } from "../../../../../src/orchestration/session/persistence/session-fact-writer.js"
 import type { HostMessage } from "../../../../../src/orchestration/modules/code-mode/invocation/invocation-protocol.js"
 import type { ResolvedRoles } from "../../../../../src/orchestration/config/roles.js"
@@ -335,6 +336,52 @@ return [stopped.reason.message, unknown.reason.message]`)
       const result = await fixture.script(`return await ${call}.catch((error) => error.message)`)
       expect(result.content).toContain(reason)
       expect(await fixture.children()).toEqual([])
+    } finally { await fixture.close() }
+  })
+
+  it("counts the model calls of a child's script in the child's completion, and none of its own child's", async () => {
+    const usageProfile = {
+      profileId: "profile-1", authorityIncarnation: "incarnation-1",
+      acquireAuthority: async (profileId: string) => ({ profileId, authorityIncarnation: "incarnation-1", append: async () => ({ kind: "appended" as const }), release: async () => {} }),
+    }
+    const fixture = await open({
+      dispatch: { usageProfile },
+      codeMode: { limits: { maxToolCalls: 2 } },
+      answer: (request) => {
+        if (request.includes("<prompt>")) return { text: "yes" }
+        if (request.includes("LEAD-TASK") && !request.includes("tool_use")) return { tool: "code", input: { input: `await Promise.all([llm("ONE"), llm("TWO")]); return (await agent("LEAF", { persona: "worker" })).summary` } }
+        return handoff({ summary: "done" })
+      },
+    })
+    try {
+      expect((await fixture.script(`return (await agent("LEAD-TASK")).summary`)).content).toBe("done")
+      const [lead = ""] = await fixture.children()
+      const usage = usageEntriesFromFacts(fixture.harness.store.read({ aggregateId: `session:${lead}`, types: ["model.usage.measured"] }))
+      // The child's two requests, and the two of its script.
+      expect(usage).toHaveLength(4)
+      const [completed] = fixture.harness.store.read({ aggregateId: `session:${lead}`, types: ["subagent.completed"] })
+      const counted = usage.flatMap((entry) => entry.coverage === "unmeasured" ? [] : [entry])
+      const total = (value: (entry: (typeof counted)[number]) => number): number => counted.reduce((sum, entry) => sum + value(entry), 0)
+      expect(completed?.payload).toMatchObject({
+        inputTokens: total(({ tokens }) => tokens.input), outputTokens: total(({ tokens }) => tokens.output),
+        cacheReadInputTokens: total(({ tokens }) => tokens.cacheRead ?? 0), cacheCreationInputTokens: total(({ tokens }) => tokens.cacheWrite),
+        reasoningTokens: total(({ tokens }) => tokens.reasoning), totalTokens: 48,
+      })
+      expect(completed?.payload.totalCostUsd).toBeCloseTo(total(({ price }) => price.kind === "priced" ? price.estimatedUsd : 0), 10)
+      expect(completed?.payload.totalCostUsd).toBeGreaterThan(0)
+    } finally { await fixture.close() }
+  })
+
+  it("labels a call with the redacted start of its prompt", async () => {
+    const fixture = await open({ answer: () => handoff({ summary: "done" }) })
+    // The first 80 bytes of the token match no credential pattern, because they hold no dot.
+    const credential = `eyJ${"a".repeat(100)}.${"b".repeat(20)}.${"c".repeat(20)}`
+    try {
+      await fixture.script(`await agent(${JSON.stringify(`${credential} is the key`)}); return 1`)
+      const [call] = fixture.harness.store.read({ aggregateId: `session:${fixture.root.sessionId}`, types: ["tool.input.completed"] })
+      expect(call?.payload.input).toMatchObject({ description: "[redacted secret] is the key" })
+      expect(fixture.outputs.join("\n")).toContain("[redacted secret] is the key")
+      expect(fixture.outputs.join("\n")).not.toContain("eyJ")
     } finally { await fixture.close() }
   })
 

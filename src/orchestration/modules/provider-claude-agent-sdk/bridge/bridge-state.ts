@@ -39,7 +39,7 @@ export interface BridgeConfig {
   /** The CLI versions whose debug output went silent. Bridge rule 4 finds the requests that the CLI sends by itself
    *  only through that output, so the bridge serves no request on such a version. */
   readonly silentVersions: SilentVersions;
-  /** The working directory when canonical history holds no environment reminder. */
+  /** The working directory of a request that states none, in its history or beside it. */
   readonly projectRoot: string;
   readonly wireModelId: string;
   /** Records a refusal that the bridge answered itself, so the adapter never saw it (`AccessProviderBuild`). It

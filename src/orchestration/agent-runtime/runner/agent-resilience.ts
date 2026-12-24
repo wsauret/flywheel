@@ -17,6 +17,8 @@ export interface ResilienceDeps {
   setConnectionState?: (state: ConnectionState) => void
   pushSystemMessage?: (message: string, level?: "info" | "error") => void
   onNotice?: (operation: SessionNoticeOperation) => void
+  /** The caller records the failure that ends the turn, so it is not logged here. */
+  recordsFailure?: true
   signal?: AbortSignal
   originalProviderSessionKey?: string
   /** The caller's recovery policy (`unattended-recovery.ts`). It receives
@@ -57,7 +59,7 @@ function handleTerminalFailure(reason: AgentFailureReason, deps: ResilienceDeps)
     return
   }
   const copy = describeAgentFailure(reason)
-  log.warn("agent fatal failure", { kind: reason.kind, message: boundProviderDetail(providerErrorProse(copy)) })
+  if (!deps.recordsFailure) log.warn("agent fatal failure", { kind: reason.kind, message: boundProviderDetail(providerErrorProse(copy)) })
   deps.setConnectionState?.("connected")
   publishBlockedFailure(copy, deps)
 }

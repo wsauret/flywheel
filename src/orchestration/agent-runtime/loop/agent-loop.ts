@@ -78,13 +78,20 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
     contextAdmission,
     turnHasVisibleText: replyNudge.turnHasVisibleText,
     turnHop: turnHop.current, conversationHistory: () => preparation.messages,
+    // One synchronous step, so parallel calls cannot take the same remaining request.
+    chargeModelRequest: () => {
+      if (!withinTurnBudget(1)) return false;
+      modelCalls.started += 1;
+      return true;
+    },
   });
 
   const tally = options.tally ?? createAgentRunTally();
-  const priorLLMCalls = options.priorLLMCalls ?? 0;
+  const modelCalls = options.modelCalls ?? { started: 0 };
+  const callsBeforeRun = modelCalls.started;
   // A maintenance start whose last turn waits for the person starts in that wait.
   const seededPersonWait = lifecycle?.maintenance?.personWait;
-  let state: typeof initialLoopState = { ...initialLoopState, llmCalls: priorLLMCalls, ...(seededPersonWait ? { personWait: seededPersonWait } : {}) };
+  let state: typeof initialLoopState = { ...initialLoopState, ...(seededPersonWait ? { personWait: seededPersonWait } : {}) };
   let budgetStops = 0;
   const turnContext = createTurnContext(options.initialRequestContext, preparation.messages);
   // The surface a manual compaction admitted. The request that follows at
@@ -97,7 +104,8 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
   // system prompt in the cache.
   let startPrefixHold = options.promptPrefixHold;
   const handoffRequired = handoff !== undefined;
-  const turnBudget = createLoopTurnBudget(options.maxLLMCalls, handoffRequired, options.turnBudgetOverride);
+  const turnBudget = createLoopTurnBudget(modelCalls, options.maxLLMCalls, handoffRequired, options.turnBudgetOverride);
+  const withinTurnBudget = (requestsAhead: number): boolean => turnBudget.max === undefined || modelCalls.started + requestsAhead <= turnBudget.max;
   const cleanupReminders = createCleanupReminders(options, handoffRequired);
   const handoffTracker = createHandoffTracker({ background: options.background?.tasks, reminder: cleanupReminders.atHandoff, onStarted: lifecycle?.onHandoffStarted });
   const contentFilter = createContentFilterRecovery({
@@ -110,7 +118,7 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
     options, messages: () => preparation.messages, surface, requestContext, initialInteractionProfile, prepareCurrentPrompt,
     selectAttempt: (attempt) => { preparation.planned = attempt; }, attempt: () => preparation.planned,
     admitSurface: (next) => { admittedRequest = next; },
-    withinTurnBudget: (requestsAhead) => turnBudget.max === undefined || state.llmCalls + requestsAhead <= turnBudget.max,
+    withinTurnBudget,
     carryTurnEnd: () => state.personWait?.turnEnd === "recorded",
     setMessages: (next) => { preparation.messages = next; turnContext.reset(); options.onContextReset?.(); },
     turnContext: turnContext.standing,
@@ -337,7 +345,7 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
 
   while (true) {
     state = loopTransition.turnStarted(state);
-    turnBudget.adopt(state.llmCalls);
+    turnBudget.adopt();
     const cycleGate = lifecycle?.requestGate?.();
     if (cycleGate) await cycleGate;
 
@@ -377,8 +385,8 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
     // all queued and synthetic input for that request has entered the tree.
     await options.flushCanonicalMessages?.();
 
-    if (!handoffTracker.isHandingOff && turnBudget.max !== undefined && state.llmCalls >= turnBudget.max) {
-      log.info("hard cap reached; forcing a final summary turn", { llmCallCount: state.llmCalls, maxLLMCalls: turnBudget.max });
+    if (!handoffTracker.isHandingOff && turnBudget.max !== undefined && modelCalls.started >= turnBudget.max) {
+      log.info("hard cap reached; forcing a final summary turn", { llmCallCount: modelCalls.started, maxLLMCalls: turnBudget.max });
       // The forced handoff is a turn, so it settles inside an owned turn child
       // exactly like every other turn: one execution vehicle, not two.
       const ownedTurn = openTurn();
@@ -396,7 +404,7 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
           // oxlint-disable-next-line eslint/no-loop-func -- the budget turn awaits every capture before this loop can advance
           captureRequest: async (summaryAttempt) => {
             // Each exhaustion step is a model request of the run, so the run's count includes it.
-            state = loopTransition.llmCallStarted(state);
+            modelCalls.started += 1;
             const capturedSurface = summaryAttempt === 1 ? requestSurface : await surface.resolve();
             const captured = summaryAttempt === 1
               ? { requestClient, providerRequest, interactionProfile, requestRoute, toolExecutionGate }
@@ -463,11 +471,7 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
     const turnOrdinal = state.turn;
     const executionWhitelist = compactionState.executionWhitelist();
     replyNudge.assistantTurnStarted();
-    state = loopTransition.llmCallStarted(state);
-    // This turn's ordinal and call count, captured before the settlement
-    // closures read them: the loop record is replaced wholesale at every
-    // transition.
-    const llmCallsUsed = state.llmCalls;
+    modelCalls.started += 1;
     const ownedTurn = openTurn();
     const interruptSignal = ownedTurn.signal;
     const requestSignal = mergeAbortSignals(signal, interruptSignal);
@@ -479,7 +483,7 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
         cacheRetention: options.cacheRetention, providerSessionKey: options.providerSessionKey, promptCacheKey: options.promptCacheKey,
         cacheRetentionPolicies: requestSurface.runtimeConfig.cacheRetentionPolicies,
         providerOptions: requestRoute.providerOptions, speed: requestRoute.speed,
-        requestAudit: options.requestAudit, usageSettlement: options.usageSettlement,
+        requestAudit: options.requestAudit, usageSettlement: options.usageSettlement, requestCaller: options.requestCaller,
         onEvent, waitForEventCapacity: options.waitForEventCapacity,
         reserveMessageId: persistence.history.reserveId, releaseMessageId: persistence.history.releaseId,
         turn: turnOrdinal,
@@ -523,7 +527,7 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
         ...(toolExecutionGate ? { toolExecutionGate } : {}),
         ...(options.requestAttribution ? { requestAttribution: options.requestAttribution } : {}),
         // The route bounds each delivered result, and the budget trailer of this turn joins one of them.
-        ...(candidate.attempt.toolResultWireBytes === undefined ? {} : { toolResultWireBytes: candidate.attempt.toolResultWireBytes - turnBudget.nudge.trailerBytes(llmCallsUsed) }),
+        ...(candidate.attempt.toolResultWireBytes === undefined ? {} : { toolResultWireBytes: candidate.attempt.toolResultWireBytes - turnBudget.nudge.trailerBytes(modelCalls.started) }),
       });
       const commitAssistant = createAssistantMessageSettlement({
         interruptSignal, runSignal: signal, observedCalls: () => observedCalls,
@@ -549,7 +553,7 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
       stream: attempt.stream,
       commitAssistant,
       commitAssistantBarrier: (calls) => options.flushCanonicalMessages?.(new Set(calls.map((call) => call.id))) ?? Promise.resolve(),
-      commitResults: createToolResultCommit((results) => pushToolResults(turnBudget.nudge.applyTrailer(results, llmCallsUsed)), options.flushCanonicalMessages),
+      commitResults: createToolResultCommit((results) => pushToolResults(turnBudget.nudge.applyTrailer(results, modelCalls.started)), options.flushCanonicalMessages),
       commitDisplayBarrier: () => options.awaitDurableFacts?.() ?? Promise.resolve(),
       closeAttempt: attempt.close,
       onEvent,
@@ -639,6 +643,11 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
       : outcome.kind === "stream_error" && outcome.responseRefusal ? "content_filter" : "unknown";
     tally.stopReason = stopReason;
 
+    // A one-shot single request that may call no tool, such as a side call,
+    // ends with that request: neither a cut or refused answer nor a refused
+    // call earns it another one.
+    const singleRequest = closureMode === "oneshot" && options.maxLLMCalls === 1 && requestSurface.usableToolNames.size === 0;
+    if (singleRequest && (outcome.kind === "output_overflow" || outcome.kind === "stream_error")) throw outcome.error;
     switch (outcome.kind) {
       case "aborted": {
         compactionState.discard();
@@ -701,9 +710,7 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
     // A save round that has not saved yet asks again, also after a text-only or failed response.
     if (compactionState.hasPlanned()) continue;
 
-    // A one-shot single request that may call no tool, such as a side call,
-    // ends on its answer: its refused calls cannot earn it another request.
-    if (toolCalls.length === 0 || (closureMode === "oneshot" && options.maxLLMCalls === 1 && requestSurface.usableToolNames.size === 0)) {
+    if (toolCalls.length === 0 || singleRequest) {
       log.debug("response completed", { stopReason, turnCount: state.turn, hadOutput: hasAssistantOutput(assistantContent), toolCalls: toolCalls.length, executableTools: requestSurface.tools.size, providerSessionKey: options.providerSessionKey });
       const end = await finishTurn(requestSignal);
       if (end === "continue") continue;
@@ -722,7 +729,7 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
     }
   }
   } finally {
-    Object.assign(tally, { turns: state.turn, requests: state.llmCalls - priorLLMCalls }); await cleanupReminders.close();
+    Object.assign(tally, { turns: state.turn, requests: modelCalls.started - callsBeforeRun }); await cleanupReminders.close();
   }
   return terminal;
 }

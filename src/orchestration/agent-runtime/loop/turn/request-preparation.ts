@@ -94,7 +94,7 @@ export async function openRequestPreparation(inputs: RequestInputs, sinks: Reque
   const { client } = inputs;
   const { committedTree } = inputs.persistence;
   const readConversationImages = committedTree && (async () => conversationImages(await committedTree()));
-  const admits = sinks.admitsProviderMessages ?? (() => true);
+  const admits = (): boolean => inputs.hostMessages !== false && sinks.admitsProviderMessages?.() !== false;
   const messages: ConversationMessage[] = inputs.seed.kind === "fresh" ? [] : [...inputs.seed.priorMessages];
   const preparation = {
     /** The request's history. A compaction replaces it. */

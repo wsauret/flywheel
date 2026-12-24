@@ -103,7 +103,7 @@ export type RequestInputsUse =
  *  memory, the tool plan, the system prompt, the turn reminders, the request context, and the conversation's seed.
  *  A send's loop reads them (`AgentLoopOptions`), and so does a pre-start (`prepareRequest`). */
 export type RequestInputs = Pick<AgentLoopOptions,
-  | "client" | "initialPlannedAttempt" | "initialInteractionProfile" | "tools" | "systemPrompt" | "turnReminders" | "onContextReset"
+  | "client" | "initialPlannedAttempt" | "initialInteractionProfile" | "tools" | "systemPrompt" | "turnReminders" | "hostMessages" | "onContextReset"
   | "initialRequestContext" | "executionCwd" | "currentExecutionCwd" | "seed" | "persistence" | "reasoningEffort"
   | "providerOptions" | "speed" | "cacheRetention" | "providerSessionKey" | "promptCacheKey" | "sessionId" | "conversationId"
   | "sessionEventStore" | "sessionEventReader" | "artifactScopeId">;
@@ -145,6 +145,7 @@ function toolGrantOf(options: AgentOptions): ToolGrant | undefined {
     case "session-title":
     case "learning-review-audit":
     case "chat-side-call":
+    case "script-model-call":
       return SIDE_CALL_GRANT;
     default:
       return options.toolGrant && callerToolGrant(options.toolGrant, options.withheldTools);
@@ -736,6 +737,8 @@ export async function openRequestInputs(input: RequestInputsSource, use: Request
             ...narrowingStatements(narrowingOf(messages)),
             ...promptBaseline.updates(messages),
           ],
+          // The model of a script's call sees only what the script passed (PI-AGENT-184).
+          ...(options.purpose.kind === "script-model-call" ? { hostMessages: false as const } : {}),
           onContextReset: () => {
             promptBaseline.reset();
             envSnapshot = undefined;

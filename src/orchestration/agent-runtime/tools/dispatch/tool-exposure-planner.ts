@@ -311,7 +311,7 @@ export async function planToolExposure(input: ToolExposureInput): Promise<ToolEx
       const refusal = admission.turnedOff ? moduleDisabledReason(admission.turnedOff) : missing?.reason;
       for (const id of admission.turnedOff ?? []) turnedOff.add(id);
       const settled = refusal !== undefined ? unusableTool(tool, refusal) : grants(input.granted, registration) ? built.tool : ungrantedTool(tool);
-      if (settled) functions.set(name, { tool: settled, registrationId, ...(registration.recordsWhenTaken ? { recordsWhenTaken: true } : {}) });
+      if (settled) functions.set(name, { tool: settled, registrationId, ...(registration.recordsWhenTaken ? { recordsWhenTaken: true } : {}), ...(registration.callSummary ? { callSummary: registration.callSummary } : {}) });
     }
     return functions;
   }

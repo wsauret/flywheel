@@ -115,6 +115,8 @@ interface ProviderRequestAuditWriterDeps {
   /** Durable owner for session-backed audit facts. */
   writer?: Pick<SessionFactWriter, "record" | "recordBatch">;
   identity: ProviderRequestIdentity;
+  /** The register that this writer shares with other writers of the same owner. Absent: the writer keeps its own. */
+  dedup?: ConversationDedup;
   promptKind: PromptKind;
   parentToolUseId?: string;
   /** In-memory observer of every recorded fact; a run that summarizes its own
@@ -138,9 +140,7 @@ export function createProviderRequestAuditWriter(
     ...(deps.observe ? { observe: deps.observe } : {}),
   };
   const starts = new Map<string, number>();
-  // One register per writer, pinned to one conversation. Prompt/tool hashes
-  // retain reusable bodies.
-  const dedup: ConversationDedup = {};
+  const dedup: ConversationDedup = deps.dedup ?? {};
 
   async function recordRequest(input: Parameters<ProviderRequestAuditWriter["recordRequest"]>[0]): Promise<ProviderRequestAuditHandle> {
     const auditOptions = providerRequestAuditOptions(input.providerOptions);

@@ -23,6 +23,7 @@ export function toFailureReason(error: AgentRuntimeError): AgentFailureReason {
     case "ApiOverloaded": return { kind: "api_overloaded", message: error.message }
     case "ContentRefused":
     case "ContentFiltered": return { kind: "api_error", message: CONTENT_REFUSAL_MESSAGE, recovery: { kind: "none" }, contentRefused: true }
+    case "RequestRefused": return { kind: "api_error", message: error.message, recovery: { kind: "none" } }
     case "AgentAborted": return { kind: "aborted" }
     case "ProviderAuditSettlementError": return { kind: "api_error", message: error.message, recovery: { kind: "retry" } }
     case "ThinkingStall": return { kind: "stream_stalled", message: error.message, attribution: { kind: "unattributed" } }

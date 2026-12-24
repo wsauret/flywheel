@@ -59,7 +59,7 @@ export interface QueryIdentity {
   /** The fields of the user's `extra_body` that the shared adapter merged into the request: every field outside the
    *  request fields that it owns. The CLI sends them in its body (`CLAUDE_CODE_EXTRA_BODY`), as native does. */
   readonly extraBody: { readonly [field: string]: unknown };
-  /** The working directory of the latest Flywheel environment reminder, else the project root. The CLI writes
+  /** The working directory of the latest Flywheel environment reminder, else the directory of the request's agent. The CLI writes
    *  its own environment reminder from this directory, so it must equal the one in canonical history. */
   readonly cwd: string;
   /** Whether the request's tools stream their input as the model writes it (`eager_input_streaming`). The CLI sets
@@ -96,10 +96,11 @@ export function isReminder(origin: BlockOrigin): boolean {
  * Flywheel reminder block is split out with its position, because the CLI writes its own copy
  * of each reminder. `origins` (`PreparedAnthropicRequest.origins`) decides which blocks are reminders, and only an
  * environment reminder sets the working directory, so a person's text with a reminder's bytes stays the person's text
- * (ARCH-PROVIDERS-067). The shared projection already sends each run of user messages as one message. The function
+ * (ARCH-PROVIDERS-067). `directory` is the working directory of a request without such a reminder, as a script's
+ * model call is. The shared projection already sends each run of user messages as one message. The function
  * throws a typed validation error for a request that the bridge cannot represent.
  */
-export function cliView(request: BridgeRequest, origins: BlockOrigins, projectRoot: string): CliView {
+export function cliView(request: BridgeRequest, origins: BlockOrigins, directory: string): CliView {
   if (request.stop_sequences !== undefined && request.stop_sequences.length > 0) throw invalid("the CLI cannot send stop sequences");
   const messages: CliMessage[] = [];
   const reminders: PlacedReminder[] = [];
@@ -150,7 +151,7 @@ export function cliView(request: BridgeRequest, origins: BlockOrigins, projectRo
       // A hosted agent's directory is no part of its host's key: only the git status of the directory is
       // (`HostPlace.gitRepository`). Do not make another value of the host place depend on the directory, because a
       // per-agent difference starts another engine process and must be in `HOST_SPLIT_EXCEPTIONS` with its reason.
-      cwd: cwd ?? projectRoot,
+      cwd: cwd ?? directory,
       eagerInputStreaming: tools.length > 0 && eager === tools.length,
       promptCaching: markedBlock || [...system, ...tools].some(marked),
       effort: request.output_config?.effort ?? undefined,

@@ -113,7 +113,7 @@ export function createSessionUsageSettlement(options: SessionUsageSettlementOpti
     retire: (retirement) => options.writer.dropInFlight(retirement.kind, retirement.key),
     acquireAuthority: options.acquireAuthority,
     publish: async (draft, retirement) => {
-      const cell = (await options.reader.readInFlight(durableOwnerId(options.owner), retirement.kind))
+      const cell = (await options.reader.readInFlight(durableOwnerId(options.owner), retirement.kind, retirement.key))
         .find((record) => record.key === retirement.key)
       if (!cell) return { kind: "duplicate" }
       const guardedRetirement: InFlightWrite = {

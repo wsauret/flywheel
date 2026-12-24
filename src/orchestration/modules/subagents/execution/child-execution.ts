@@ -1,4 +1,7 @@
+import { errorMessage } from "../../../../infra/diagnostics/error-message.js";
 import { probeLoopUnit, trackLoopSpan } from "../../../../infra/diagnostics/event-loop-lag.js";
+import { readCapturedFacts } from "../../../../infra/substrate/store/event-store-types.js";
+import { usageEntriesFromFacts } from "../../../session/runtime-facts/durable-usage.js";
 import { Log } from "../../../../infra/diagnostics/log.js";
 import { createRuntimeEvent } from "../../../../infra/substrate/runtime-facts/runtime-event-factory.js";
 import type { RuntimeEvent } from "../../../../infra/substrate/runtime-facts/runtime-event-types.js";
@@ -30,7 +33,7 @@ import {
   usageFromStats,
   type SubagentResultContext,
 } from "./result/result-resolver.js";
-import { createFilteredSubagentStream, createSubagentStats } from "./result/stream-filter.js";
+import { countSettledUsage, createFilteredSubagentStream, createSubagentStats } from "./result/stream-filter.js";
 import { createSubagentTurnLog } from "./result/work-log.js";
 import { resultCharBudget } from "./result/result-budget.js";
 import type { ChildSlotReservation } from "../../../agent-runtime/request/module-services/child-slot-registry.js";
@@ -535,6 +538,19 @@ export function createChildExecution(options: {
       ? startRunner()
       : startWhenSlotFrees(acquisition.reservation);
   });
+  /** Reads the usage that this run settled in the child's session, once, after its last script ended. A failed read
+   *  costs the completion only the usage of its scripts, never the finished work. */
+  const readSettledUsage = async (): Promise<void> => {
+    try {
+      await published.awaitDurableFacts();
+      const facts = await readCapturedFacts(published.projectionReader, {
+        aggregateId: `session:${childSessionId}`, types: ["model.usage.measured"], fromSeq: continuation?.attempt.expectedSeq ?? 0,
+      });
+      countSettledUsage(stats, usageEntriesFromFacts(facts));
+    } catch (error) {
+      log.warn("subagent usage was not read; its completion counts only its own requests", { childSessionId, childRunId, error: errorMessage(error) });
+    }
+  };
   const runnerDone = started.then((result) => {
     // A dispatch cancelled before its runner started returns here without
     // a settle; for a run that settled, the end is already decided.
@@ -558,6 +574,7 @@ export function createChildExecution(options: {
       });
       await runInputs.close();
       await childBackground.close();
+      await readSettledUsage();
     } finally {
       end();
     }

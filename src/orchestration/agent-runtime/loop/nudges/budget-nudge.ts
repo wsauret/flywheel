@@ -20,11 +20,13 @@ const NUDGE_RATIO = 0.8;
 export interface BudgetNudge {
   /** The results with the budget trailer appended to the last entry once the
    *  nudge stage is reached; the input unchanged before it. `turnsUsed`
-   *  counts the turn whose results these are. */
+   *  counts the turn whose results these are, and the model requests that its
+   *  scripts made. */
   applyTrailer(results: ReadonlyArray<ToolResultEntry>, turnsUsed: number): ReadonlyArray<ToolResultEntry>;
-  /** The UTF-8 bytes that `applyTrailer` adds to the text of a result for the turn `turnsUsed`, the "\n" that
-   *  joins it to the text before it included; 0 before the nudge stage. A route that bounds each delivered result
-   *  reserves them, because the trailer can go to any call of the turn. */
+  /** The most UTF-8 bytes that `applyTrailer` can add to the text of a result of the turn that starts at `turnsUsed`,
+   *  the "\n" that joins it to the text before it included. A turn below the nudge stage counts too, because the
+   *  model requests of its scripts can reach the stage before its results are committed. A route that bounds each
+   *  delivered result reserves them, because the trailer can go to any call of the turn. */
   trailerBytes(turnsUsed: number): number;
 }
 
@@ -52,7 +54,8 @@ export function createBudgetNudge(maxLLMCalls: number | undefined, handoffConfig
       return [...results.slice(0, -1), { ...last, content: [...last.content, { type: "text", text }] }];
     },
     trailerBytes(turnsUsed) {
-      const text = trailer(turnsUsed);
+      // The count of remaining turns, and with it the text, only gets shorter after the stage is reached.
+      const text = trailer(Math.max(turnsUsed, nudgeAt));
       return text === undefined ? 0 : Buffer.byteLength(`\n${text}`, "utf8");
     },
   };

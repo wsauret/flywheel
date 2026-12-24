@@ -2,11 +2,10 @@ import { asAsyncEventReadSurface, type EventStoreReadSurface, type StoredFact } 
 import { parseProjectionFact } from "../../../infra/substrate/projection/event-projection.js"
 import { parseProviderRequestAuditFact } from "../../session/runtime-facts/provider-request-audit-facts.js"
 import { hashAgentPrompt, hashSystemPrompt, hashToolSurface } from "../../session/diagnostics/provider-request-audit-hash.js"
-import {
-  providerRequestIdentityKey,
-  type ProviderRequestAuditEntry,
-  type ProviderRequestAuditTool,
-  type ProviderRequestIdentity,
+import { providerRequestBodyScope } from "../../session/runtime-facts/provider-request-audit-types.js"
+import type {
+  ProviderRequestAuditEntry,
+  ProviderRequestAuditTool,
 } from "../../session/runtime-facts/provider-request-audit-types.js"
 import { buildSessionContext, walkBranchFromLeaf } from "../../session/conversation/tree/conversation-tree-context.js"
 import { replayHistoricalToolMasks } from "../compaction/historical-tool-masks.js"
@@ -79,7 +78,8 @@ export async function reconstructProviderRequestPrompt(
   const { entry } = deps
   const prompt = entry.prompt
   if (!prompt) throw new Error(`provider request ${entry.requestId} has no prompt Ref to reconstruct`)
-  const systemPrompt = resolveSystemPrompt(deps.sessionEvents, entry.identity, prompt.systemPromptHash)
+  const prepared = preparationFact(deps.sessionEvents, entry.requestId)
+  const systemPrompt = resolveSystemPrompt(deps.sessionEvents, providerRequestBodyScope(entry.identity, prepared.aggregateId), prompt.systemPromptHash)
   if (hashSystemPrompt(systemPrompt) !== prompt.systemPromptHash) throw new Error(`system prompt body does not match hash ${prompt.systemPromptHash}`)
   if (!entry.toolSurface) throw new Error(`no stored tool surface for hash ${prompt.toolSurfaceHash}`)
   const { tools, omittedTools } = entry.toolSurface
@@ -97,7 +97,7 @@ export async function reconstructProviderRequestPrompt(
     }
   }
 
-  const branch = await foldBranchToLeaf(deps.store, treePointer.conversationId, treePointer.leafEntryId, requestPosition(deps.sessionEvents, entry.requestId))
+  const branch = await foldBranchToLeaf(deps.store, treePointer.conversationId, treePointer.leafEntryId, prepared.position)
   let assembled: ConversationMessage[]
   try {
     assembled = buildSessionContext(branch).messages
@@ -148,34 +148,35 @@ async function foldBranchToLeaf(
   })
 }
 
-/** The position of the request's `prompt.assembled` fact, which its
- *  conversation's facts at that moment precede. Matched by request id, because
- *  every request of one conversation shares its identity. */
-function requestPosition(sessionEvents: readonly StoredFact[], requestId: string): number {
-  for (const event of sessionEvents) {
-    if (event.type !== "prompt.assembled") continue
-    const fact = parseProjectionFact(event, parseProviderRequestAuditFact)
-    if (fact.type === "prompt.assembled" && fact.payload.requestId === requestId) return event.position
-  }
+/** The request's `prompt.assembled` fact. Its position follows its conversation's facts at that moment, and its
+ *  aggregate owns the request. Matched by request id, because every request of one conversation shares its identity. */
+function preparationFact(sessionEvents: readonly StoredFact[], requestId: string): StoredFact {
+  for (const { event, payload } of preparationFacts(sessionEvents)) if (payload.requestId === requestId) return event
   throw new Error(`provider request ${requestId} has no prompt.assembled fact`)
 }
 
-/** The system prompt body is stored once per distinct hash within a
- *  conversation (within-conversation dedup). Finds the first `prompt.assembled`
- *  fact in this conversation that carried the body for `systemPromptHash`,
- *  scanning the session events the caller already loaded. */
+/** Requests of one scope that share a system prompt store its body once
+ *  (`ConversationDedup`). Finds the first `prompt.assembled` fact of `scope` that carried
+ *  the body for `systemPromptHash`, scanning the session events the caller
+ *  already loaded. */
 function resolveSystemPrompt(
   sessionEvents: readonly StoredFact[],
-  identity: ProviderRequestIdentity,
+  scope: string,
   systemPromptHash: string,
 ): string {
+  for (const { event, payload } of preparationFacts(sessionEvents)) {
+    if (payload.systemPromptHash !== systemPromptHash || payload.systemPrompt === undefined) continue
+    if (providerRequestBodyScope(payload.identity, event.aggregateId) === scope) return payload.systemPrompt
+  }
+  throw new Error(`no stored system prompt body for hash ${systemPromptHash}`)
+}
+
+/** The `prompt.assembled` facts among `sessionEvents`, decoded one at a time.
+ *  @yields {{ event: StoredFact, payload: object }} Each fact with its payload, in event order. */
+function* preparationFacts(sessionEvents: readonly StoredFact[]) {
   for (const event of sessionEvents) {
     if (event.type !== "prompt.assembled") continue
     const fact = parseProjectionFact(event, parseProviderRequestAuditFact)
-    if (fact.type !== "prompt.assembled") continue
-    if (providerRequestIdentityKey(fact.payload.identity) !== providerRequestIdentityKey(identity)) continue
-    if (fact.payload.systemPromptHash !== systemPromptHash) continue
-    if (fact.payload.systemPrompt !== undefined) return fact.payload.systemPrompt
+    if (fact.type === "prompt.assembled") yield { event, payload: fact.payload }
   }
-  throw new Error(`no stored system prompt body for hash ${systemPromptHash}`)
 }

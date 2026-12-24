@@ -25,6 +25,7 @@ import type { ReasoningEffort } from "../../../infra/providers/llm/models/models
 import { Log } from "../../../infra/diagnostics/log.js";
 import { fixedTurnOutputBound } from "../compaction/compaction-policy.js";
 import type { AgentLoopOptions, TurnBudgetOverride } from "../agent-loop-types.js";
+import type { TurnCallBudget, TurnModelCalls } from "./agent-loop-state.js";
 import { createBudgetNudge, type BudgetNudge } from "./nudges/budget-nudge.js";
 import { createTurnDispatcher, stampToolRegistration } from "./tool-calls/agent-loop-tools.js";
 import { settleTurn, type SettledTurn } from "./tool-calls/agent-turn-settlement.js";
@@ -352,30 +353,30 @@ async function runExhaustionStream(input: ExhaustionStreamInput): Promise<Exhaus
   return { answered: false, handoffWritten: false };
 }
 
-/** The cap of one loop and its nudge. */
+/** The cap of the turn and its nudge, as the turn's runs share them (`TurnModelCalls.budget`). */
 interface LoopTurnBudget {
-  /** The most model calls of the run, counted from its first; undefined is no cap. */
+  /** The most model calls of the turn, counted from its first; undefined is no cap. */
   readonly max: number | undefined;
   readonly nudge: BudgetNudge;
   /** Adopts the budget that a Resume gave the parked run, if it is new: the
-   *  run may make that many more calls from `llmCalls` (PI-AGENT-139). */
-  adopt(llmCalls: number): void;
+   *  run may make that many more calls from now (PI-AGENT-139). */
+  adopt(): void;
 }
 
-export function createLoopTurnBudget(maxLLMCalls: number | undefined, handoffConfigured: boolean, override?: () => TurnBudgetOverride | undefined): LoopTurnBudget {
-  let max = maxLLMCalls;
-  let nudge = createBudgetNudge(max, handoffConfigured);
-  let revision = 0;
+export function createLoopTurnBudget(modelCalls: TurnModelCalls, maxLLMCalls: number | undefined, handoffConfigured: boolean, override?: () => TurnBudgetOverride | undefined): LoopTurnBudget {
+  const own: TurnCallBudget = { max: maxLLMCalls, from: 0, revision: 0 };
+  modelCalls.budget ??= own;
+  const budget = (): TurnCallBudget => modelCalls.budget ?? own;
   return {
-    get max() { return max; },
-    get nudge() { return nudge; },
-    adopt(llmCalls) {
+    get max() { return budget().max; },
+    get nudge() { return createBudgetNudge(budget().max, handoffConfigured, budget().from); },
+    adopt() {
       const next = override?.();
-      if (next === undefined || next.revision === revision) return;
-      revision = next.revision;
-      max = next.calls === undefined ? undefined : llmCalls + next.calls;
-      nudge = createBudgetNudge(max, handoffConfigured, llmCalls);
-      log.info("turn budget replaced", { llmCallCount: llmCalls, maxLLMCalls: max ?? "none" });
+      if (next === undefined || next.revision === budget().revision) return;
+      const from = modelCalls.started;
+      const max = next.calls === undefined ? undefined : from + next.calls;
+      modelCalls.budget = { max, from, revision: next.revision };
+      log.info("turn budget replaced", { llmCallCount: from, maxLLMCalls: max ?? "none" });
     },
   };
 }

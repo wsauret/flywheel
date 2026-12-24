@@ -166,7 +166,7 @@ export class LiveAgent implements Agent {
       const terminal = await runAgentLoop({ ...sessionRun.loopOptions, tally });
       sessionRun.ended(terminal);
 
-      log.info("agent runner completed", {
+      recordCompletion(options, {
         providerSessionKey: this.providerSessionKey,
         terminal: terminal.kind,
         durationMs: Date.now() - startTime,
@@ -196,6 +196,13 @@ export class LiveAgent implements Agent {
   }
 }
 
+/** Records the end of a run. A run whose caller answers for its requests is one model call of that caller, such as one of
+ *  a script's thousand, so its end is a per-call record (ARCH-RUNTIME-076). */
+function recordCompletion(options: RunnableAgentOptions, fields: Parameters<typeof log.info>[1]): void {
+  if (options.requestCaller) log.debug("agent runner completed", fields);
+  else log.info("agent runner completed", fields);
+}
+
 function runtimeFailureResult(
   error: AgentRuntimeError,
   providerSessionKey: string,
@@ -207,8 +214,9 @@ function runtimeFailureResult(
   const fields = { providerSessionKey, model: options.model, parentToolUseId: parentToolUseId(options), durationMs: Date.now() - startTime, ...tally };
   // An abort is an outcome, not a failure: an interrupt or a planned
   // replacement asked the run to stop. It records the run's completion, as a
-  // run whose loop returned `aborted` does.
-  if (failure.kind === "aborted") log.info("agent runner completed", { ...fields, terminal: failure.kind });
+  // run whose loop returned `aborted` does. The caller of the requests
+  // receives and records any other failure of its run.
+  if (failure.kind === "aborted" || options.requestCaller) recordCompletion(options, { ...fields, terminal: failure.kind });
   else if (failure.kind === "api_error" && failure.contentRefused) log.info("agent runner blocked by provider refusal", { ...fields, refusal: error._tag });
   else log.error("agent runner failed", { ...fields, failureKind: failure.kind, error: errorMessage(error) });
   return {

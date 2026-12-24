@@ -601,7 +601,7 @@ export function makeBridge(config: BridgeConfig): Effect.Effect<(window: Admitte
       yield* refuseCancelled(input.signal);
       const held = yield* hold.refusal();
       if (held !== undefined) return yield* Effect.fail(held);
-      const view = yield* Effect.try({ try: () => cliView(input.params, input.origins, config.projectRoot), catch: asError });
+      const view = yield* Effect.try({ try: () => cliView(input.params, input.origins, input.executionCwd ?? config.projectRoot), catch: asError });
       const plan = planRequest(view, queryState());
       if (plan.kind === "refuse") return yield* Effect.fail(new ProviderRequestValidationError(CLAUDE_AGENT_SDK_LABEL, plan.issue));
       const live = state.live;

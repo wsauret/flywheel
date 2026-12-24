@@ -179,8 +179,13 @@ function resetOf(exhaustion: QuotaExhaustion): CapacityReset {
   return { atMs: exhaustion.resetsAtMs, hold: exhaustion.hold };
 }
 
-function passedCandidates(skipped: readonly SkippedCandidate[]): PassedCandidate[] {
-  return skipped.map((entry) => ({ provider: candidateProviderId(entry.candidate), reason: entry.state.detail }));
+/** The passed candidates of a routing record. With `kindsOnly`, each reason is the kind of the failure without the
+ *  provider's own words. */
+function passedCandidates(skipped: readonly SkippedCandidate[], kindsOnly: boolean): PassedCandidate[] {
+  return skipped.map(({ candidate, state: { reason, detail } }) => ({
+    provider: candidateProviderId(candidate),
+    reason: !kindsOnly ? detail : typeof reason === "string" ? reason : reason._tag,
+  }));
 }
 
 interface SkippedCandidate {
@@ -311,7 +316,7 @@ export function createFailoverClient<Kind extends RequestKind = ModelRequestKind
 
   /** Pending candidates remain unresolved while ready candidates serve. Each
    * exact candidate is attempted once; planning never claims a probe. */
-  function requestWalk(candidateAttributions: readonly AccessProviderCandidateAttribution[], mode: WalkMode, providerOptions?: ProviderRequestOptions, signal?: AbortSignal, prepare?: AdmittedModelRequestPreparation<Kind>["prepare"]) {
+  function requestWalk(candidateAttributions: readonly AccessProviderCandidateAttribution[], mode: WalkMode, providerOptions?: ProviderRequestOptions, signal?: AbortSignal, prepare?: AdmittedModelRequestPreparation<Kind>["prepare"], omitsProviderWords = (): boolean => false) {
     const spent: SkippedCandidate[] = [];
     const attempted = new Set<string>();
     const waitSignal = signal ?? new AbortController().signal;
@@ -435,7 +440,7 @@ export function createFailoverClient<Kind extends RequestKind = ModelRequestKind
               const client = await staged.connect();
               // A request stopped while its candidate connected is neither served nor prepared.
               waitSignal.throwIfAborted();
-              if (mode === "serves") deps.routing.record({ kind: "served", model: deps.model, chosen: provider, passed: passedCandidates(spent) });
+              if (mode === "serves") deps.routing.record({ kind: "served", model: deps.model, chosen: provider, passed: passedCandidates(spent, omitsProviderWords()) });
               handedOff = true;
               return select(attribution, staged.attempt, client, prepared, probes);
             } catch (error) {
@@ -473,7 +478,7 @@ export function createFailoverClient<Kind extends RequestKind = ModelRequestKind
         for (const { attribution, recheck } of pending) {
           recordSpent({ candidate: attribution.candidate, state: { available: false, kind: "terminal", reason: "unavailable", detail: "another request is checking whether it can serve again.", reset: { atMs: recheck.untilMs, hold: { kind: "recheck" } }, ownReset: true } });
         }
-        if (mode === "serves") deps.routing.record({ kind: "refused", model: deps.model, passed: passedCandidates(spent) });
+        if (mode === "serves") deps.routing.record({ kind: "refused", model: deps.model, passed: passedCandidates(spent, omitsProviderWords()) });
         throw exhaustedChainError(deps.model, spent, shortName, availability, deps.requestAdmission?.bankedResetFor);
       }
     }
@@ -544,7 +549,7 @@ export function createFailoverClient<Kind extends RequestKind = ModelRequestKind
   function admittedRequest(candidateAttributions: readonly AccessProviderCandidateAttribution[]) {
     const capturedAttributions = Object.freeze([...candidateAttributions]);
     async function run<T>(request: AdmittedModelRequestRun<T, Kind>): Promise<T> {
-      const walk = requestWalk(capturedAttributions, "serves", request.providerOptions, request.signal, request.prepare);
+      const walk = requestWalk(capturedAttributions, "serves", request.providerOptions, request.signal, request.prepare, request.omitsProviderWords);
       const waitSignal = request.signal ?? new AbortController().signal;
       // Counted across candidates: the budget belongs to the model response, not to the candidate that serves it.
       let resamples = 0;

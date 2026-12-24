@@ -246,13 +246,14 @@ export interface AnthropicOperations {
     /** `origins` holds the origin of each block of `params.messages` (`PreparedAnthropicRequest.origins`).
      *  `runtimeNotices` is the text of the request's trailing runtime notices
      *  (`trailingRuntimeNotices`), present only when the tail holds one. `sharedHost` says whether the client's shared
-     *  engine host serves the request (`PreparedAnthropicRequest.historyTarget`). A request whose `signal` is aborted
+     *  engine host serves the request (`PreparedAnthropicRequest.historyTarget`). `executionCwd` is the directory of
+     *  the request's agent (`StreamOptions.executionCwd`), for a transport that runs in one. A request whose `signal` is aborted
      *  at admission or after the transport's awaited preparation starts nothing. The adapter aborts `data.controller`
      *  after every request: before the response's terminal event the abort stops that request and nothing else, and
      *  after it the abort only releases the request. `onProgress` hears each piece of the response that the transport
      *  read but holds back from `data` for now, which the adapter counts as the stream's progress; a transport that
      *  yields each piece as it reads it never calls it. */
-    options: { signal: AbortSignal; headers: StringHeaders; origins: BlockOrigins; runtimeNotices?: readonly string[]; sharedHost: boolean; onProgress?: () => void },
+    options: { signal: AbortSignal; headers: StringHeaders; origins: BlockOrigins; runtimeNotices?: readonly string[]; sharedHost: boolean; executionCwd?: string | undefined; onProgress?: () => void },
   ) => Promise<{
     data: AsyncIterable<Anthropic.RawMessageStreamEvent | AnthropicErrorFrame | TransportContextFrame> & { controller: AbortController };
     response: Response;
@@ -261,8 +262,8 @@ export interface AnthropicOperations {
   /** A stream of `params` follows (`LLMClient.anticipate`): once its request leaves a wait, or when a session that a
    *  client shows sends its next message. `sharedHost` says whether the client's shared engine host would serve it
    *  (`PreparedAnthropicRequest.historyTarget`), and `origins` is the origin of each block of `params.messages`.
-   *  Resolves with the claim on what it holds for the request, or undefined when it holds nothing, and never rejects. */
-  anticipate?: (params: AnthropicStreamRequest, options: { readonly sharedHost: boolean; readonly origins: BlockOrigins }) => Promise<Claim | undefined>;
+   *  `executionCwd` is as for `createStream`. Resolves with the claim on what it holds for the request, or undefined when it holds nothing, and never rejects. */
+  anticipate?: (params: AnthropicStreamRequest, options: { readonly sharedHost: boolean; readonly origins: BlockOrigins; readonly executionCwd?: string | undefined }) => Promise<Claim | undefined>;
   /** Where the provider's request holds each prepared block, for a route that sends more than `params.messages`.
    *  Absent: the provider receives `params.messages` as they are. */
   preparedBlock?: PreparedBlockLocation;
@@ -419,7 +420,7 @@ export async function createAnthropicAdapter(
             await options.onDispatch?.();
             const runtimeNotices = trailingRuntimeNotices(options.messages);
             const send = (request: PreparedAnthropicRequest) =>
-              operations.createStream(request.params, { signal: attempt.signal, headers: headersOf(request), origins: request.origins, sharedHost: request.historyTarget.sharedHost, onProgress: () => { streamLiveness.frame(); }, ...(runtimeNotices.length === 0 ? {} : { runtimeNotices }) });
+              operations.createStream(request.params, { signal: attempt.signal, headers: headersOf(request), origins: request.origins, sharedHost: request.historyTarget.sharedHost, executionCwd: options.executionCwd, onProgress: () => { streamLiveness.frame(); }, ...(runtimeNotices.length === 0 ? {} : { runtimeNotices }) });
             const sendStandard = async () => {
               const { speed: _refused, ...standard } = options;
               ({ descriptor } = await describeRequest(standard));
@@ -597,7 +598,7 @@ export async function createAnthropicAdapter(
       // whose transport fails to anticipate it, fails the same way when it streams, which reports it.
       ...(operations.anticipate === undefined ? {} : {
         anticipate: (options: StreamOptions) => describeRequest(options)
-          .then(({ descriptor }) => operations.anticipate?.(descriptor.params, { sharedHost: descriptor.historyTarget.sharedHost, origins: descriptor.origins }))
+          .then(({ descriptor }) => operations.anticipate?.(descriptor.params, { sharedHost: descriptor.historyTarget.sharedHost, origins: descriptor.origins, executionCwd: options.executionCwd }))
           .catch(() => undefined),
       }),
     } satisfies LLMClient;

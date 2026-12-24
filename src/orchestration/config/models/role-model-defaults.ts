@@ -74,6 +74,7 @@ export const ROLE_MODEL_DEFAULTS = {
   "memory-curation": { preferences: reviewer },
   "title-generation": { preferences: title },
   "benchmark-judge": { preferences: reviewer },
+  "script-model-call": { preferences: explorer },
 } satisfies RoleModelDefaults;
 
 /** Unknown reviewer subtypes inherit Reviewer; all other dynamic seats inherit Workflow Agent. */

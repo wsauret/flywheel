@@ -9,6 +9,7 @@ import { RequestToolMap, testBaseTools } from "../../../../helpers/request-tool-
 import { stableSystemPrompt } from "../../../../../src/orchestration/agent-runtime/llm/system-prompt-tiers.js";
 import { estimateConversationTokens, tokenCountingPolicy } from "../../../../../src/orchestration/agent-runtime/compaction/token-counter.js";
 import { createAgentRunTally } from "../../../../../src/orchestration/agent-runtime/loop/agent-loop-state.js";
+import { ContentFilteredError, OutputLengthExceededError } from "../../../../../src/orchestration/agent-runtime/llm/errors.js";
 import { normalizeProviderAttemptFailure } from "../../../../../src/orchestration/agent-runtime/llm/stream/provider-failure.js";
 import { messageInput, type AgentLoopInput } from "../../../../../src/infra/substrate/events/agent-loop-events.js";
 
@@ -37,6 +38,93 @@ describe("agent loop safety limits", () => {
     expect(refusal?.kind === "toolResult" && refusal.isError).toBe(true);
     expect(JSON.stringify(refusal)).toContain("Unknown tool");
     expect(JSON.stringify(written)).toContain("Keep this answer.");
+  });
+
+  test.each([
+    ["a cut answer", new OutputLengthExceededError(), "OutputOverflow"],
+    ["a refused answer", new ContentFilteredError("blocked"), "ContentFiltered"],
+  ] as const)("a tool-free one-shot ends with its one request on %s", async (_name, error, tag) => {
+    const { client, capturedMessages } = makeCaptureClient([], { onRequest: () => { throw normalizeProviderAttemptFailure(error); } });
+    const run = runAgentLoop({
+      ...loopIdentity, tools: new RequestToolMap(), client,
+      systemPrompt: stableSystemPrompt("test"), instruction: "answer once", executionCwd: "/scratch",
+      persistence: { history: { append: () => {} } }, seed: { kind: "fresh" }, onEvent() {}, maxLLMCalls: 1,
+    });
+    await expect(run).rejects.toMatchObject({ _tag: tag });
+    expect(capturedMessages).toHaveLength(1);
+  });
+
+  /** A tool whose call asks for `charges[n]` model requests of the budget on its n-th call. */
+  function chargingTools(charges: readonly number[]) {
+    const admitted: (boolean | undefined)[] = [];
+    let charge: (() => boolean) | undefined;
+    let call = 0;
+    const tools = new RequestToolMap(testBaseTools());
+    tools.set("handoff", createHandoffTool({ schema: { input: { type: "object", properties: { summary: { type: "string", description: "Summary" } }, required: ["summary"] } } }));
+    tools.set("ask", {
+      name: "ask", action: "file_read", description: "Asks.", isConcurrencySafe: true, inputSchema: { type: "object", properties: {}, additionalProperties: false },
+      execute: async (_input, context) => {
+        charge = context.chargeModelRequest;
+        for (let index = 0; index < (charges[call] ?? 0); index++) admitted.push(charge?.());
+        call += 1;
+        return { content: "asked", outcome: "ok" };
+      },
+    });
+    return { tools, admitted, charge: () => charge?.() };
+  }
+  const asks = (id: string) => ({ events: [{ kind: "tool_use", toolCall: { id, name: "ask", input: {} } }, { kind: "done", stopReason: "tool_use" }] satisfies ProviderStreamEvent[] });
+  const handsOff = { events: [{ kind: "tool_use", toolCall: { id: "tc_handoff", name: "handoff", input: { summary: "done" } } }, { kind: "done", stopReason: "tool_use" }] satisfies ProviderStreamEvent[] };
+
+  test("a model request that a tool call makes counts in the turn's budget, and one over the budget is refused", async () => {
+    const { tools, admitted } = chargingTools([7, 2]);
+    const { client, capturedMessages } = makeCaptureClient([asks("tc_1"), asks("tc_2"), handsOff]);
+    const tally = createAgentRunTally();
+    const result = await runAgentLoop({
+      ...loopIdentity, sessionId: "agent-session", tools, client,
+      systemPrompt: stableSystemPrompt("test"), instruction: "work", executionCwd: "/scratch",
+      persistence: { history: { append: () => {} } }, seed: { kind: "fresh" }, onEvent: () => {},
+      handoff: { onContent: () => {} }, maxLLMCalls: 10, tally,
+    });
+    // Request 1 and seven charges use 8 of 10. Request 2 is the ninth, so one of the next two charges fits.
+    expect(admitted).toEqual([...Array.from({ length: 8 }, () => true), false]);
+    expect(JSON.stringify(capturedMessages[1])).toContain("[budget: 2 of 10 turns remain");
+    expect(JSON.stringify(capturedMessages[2]!.at(-1))).toContain("Budget exhausted (10 LLM calls used)");
+    expect(result.kind).toBe("budget_exhausted");
+    expect(tally.requests).toBe(11);
+  });
+
+  test("a call that outlives its run charges the run that recovery started after it", async () => {
+    const modelCalls = { started: 0 };
+    const options = (tools: RequestToolMap, client: ReturnType<typeof makeCaptureClient>["client"]) => ({
+      ...loopIdentity, sessionId: "agent-session", tools, client,
+      systemPrompt: stableSystemPrompt("test"), instruction: "work", executionCwd: "/scratch",
+      persistence: { history: { append: () => {} } }, seed: { kind: "fresh" } as const, onEvent: () => {},
+      handoff: { onContent: () => {} }, maxLLMCalls: 5, modelCalls,
+    });
+    const first = chargingTools([]);
+    await runAgentLoop(options(first.tools, makeCaptureClient([asks("tc_1"), handsOff]).client));
+    const second = chargingTools([2]);
+    const { client, capturedMessages } = makeCaptureClient([asks("tc_2"), handsOff], { onRequest: () => { if (capturedMessages.length === 1) first.charge(); } });
+    await runAgentLoop(options(second.tools, client));
+    // Two requests, one of the second run, and one charge of the first run's call leave one of the five.
+    expect(second.admitted).toEqual([true, false]);
+  });
+
+  test("a call that outlives its run is held to the budget that a Resume gave a later run of the turn", async () => {
+    const modelCalls = { started: 0 };
+    const options = (tools: RequestToolMap, client: ReturnType<typeof makeCaptureClient>["client"]) => ({
+      ...loopIdentity, sessionId: "agent-session", tools, client,
+      systemPrompt: stableSystemPrompt("test"), instruction: "work", executionCwd: "/scratch",
+      persistence: { history: { append: () => {} } }, seed: { kind: "fresh" } as const, onEvent: () => {},
+      handoff: { onContent: () => {} }, maxLLMCalls: 2, modelCalls,
+    });
+    const first = chargingTools([]);
+    await runAgentLoop(options(first.tools, makeCaptureClient([asks("tc_1"), handsOff]).client));
+    expect(first.charge()).toBe(false);
+    const second = chargingTools([]);
+    await runAgentLoop({ ...options(second.tools, makeCaptureClient([handsOff]).client), turnBudgetOverride: () => ({ revision: 1, calls: 3 }) });
+    // The Resume allows three requests after the first two, and the second run used one of them.
+    expect([first.charge(), first.charge(), first.charge()]).toEqual([true, true, false]);
   });
 
   test("the budget summary keeps the tools and provider session of the capped requests", async () => {
@@ -122,7 +210,7 @@ describe("agent loop safety limits", () => {
       ...loopIdentity, tools: testBaseTools(), client,
       systemPrompt: stableSystemPrompt("test"), instruction: "continue", executionCwd: "/scratch",
       persistence: { history: { append: () => {} } }, seed: { kind: "fresh" }, onEvent: () => {},
-      maxLLMCalls: 3, priorLLMCalls: 3, tally,
+      maxLLMCalls: 3, modelCalls: { started: 3 }, tally,
     });
     expect(result.kind).toBe("budget_exhausted");
     expect(capturedMessages).toHaveLength(1);
@@ -143,7 +231,7 @@ describe("agent loop safety limits", () => {
       persistence: { history: { append: () => {} } }, seed: { kind: "fresh" }, onEvent: () => {},
       handoff: { onContent: () => {} },
       // Calls 1 to 3 ran before a provider fault; call 4 reaches the nudge stage of a 5-call budget.
-      maxLLMCalls: 5, priorLLMCalls: 3,
+      maxLLMCalls: 5, modelCalls: { started: 3 },
     });
     expect(result.kind).toBe("completed");
     expect(JSON.stringify(capturedMessages[1])).toContain("[budget: 1 of 5 turns remain");

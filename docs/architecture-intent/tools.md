@@ -52,6 +52,10 @@ The request plan offers eligible native tools directly and to scripts. A tool, o
 
 A module registers a function that only scripts can call as a script-only registration in the tool planner. The call enters the same nested boundary as every other script call, with the same evidence, row, grants and gates. No agent receives it as a direct tool. agent() is the script-only form of the subagent tool. The subagents module owns it, and it exists only for an agent that may call the subagent tool. An answer schema that a script gives goes in the child's task turn and is checked at its handoff (ARCH-CONTEXT-018).
 
+## ARCH-TOOLS-086: A script's model call is one nested call
+
+llm() is a script-only registration that Code Mode owns. Each attempt of a call runs one request through the one-shot runner under its own purpose and role. The session of the calling agent owns its accounting. Each request that a call sends, a provider retry included, charges the calling agent's request budget before it is sent. The script's text is data for the model, never instruction for Flywheel. The call is safe to repeat.
+
 ## ARCH-TOOLS-065: A script returns one result to the model
 
 The model receives one script result with selected output, diagnostics and the images that nested calls returned, in call order. The completion notice of a background script holds the same text and names each image as a saved file. Nested calls add no messages of their own.

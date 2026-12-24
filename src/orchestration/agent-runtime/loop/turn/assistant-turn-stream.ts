@@ -175,6 +175,7 @@ export async function streamAssistantTurn<T>(input: AssistantTurnRequest<T> | (R
   // The leaf that the last preparation assembled its messages from. The walk resamples a prepared request without
   // preparing it again, so each of its attempts records this leaf, not the one that an earlier attempt's partial moved.
   let treeLeafEntryId: string | null | undefined;
+  let callerAnswers = false;
   return request.run<T | AssistantTurnResult>({
     signal: input.signal,
     providerOptions: input.providerOptions,
@@ -185,9 +186,12 @@ export async function streamAssistantTurn<T>(input: AssistantTurnRequest<T> | (R
     }),
     prepare: async (attempt) => {
       const prepared = await revision.prepare(attempt);
-      treeLeafEntryId = await revision.current().input.requestAudit?.captureTreeLeaf?.();
+      const { requestAudit, requestCaller } = revision.current().input;
+      treeLeafEntryId = await requestAudit?.captureTreeLeaf?.();
+      callerAnswers = requestCaller !== undefined;
       return prepared;
     },
+    omitsProviderWords: () => callerAnswers,
     execute: async (candidate) => {
       // The hold sits here, where the serving route and the exact prefix are
       // known and nothing of the request has started yet. The client learns

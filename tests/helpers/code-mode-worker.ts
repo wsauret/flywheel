@@ -1,11 +1,10 @@
 import { afterAll, afterEach } from "bun:test";
-import { composeModuleServices } from "../../src/infra/definitions/modules/module-service.js";
 import { trackWorkerClose } from "../../src/infra/process/workers/worker-termination.js";
 import type { RuntimeTool } from "../../src/orchestration/agent-runtime/tools/types.js";
 import { runGuest } from "../../src/orchestration/modules/code-mode/invocation/invocation-guest.js";
 import type { GuestMessage, HostMessage } from "../../src/orchestration/modules/code-mode/invocation/invocation-protocol.js";
 import type { InvocationWorker } from "../../src/orchestration/modules/code-mode/invocation/worker-pool.js";
-import { createCodeModeRuntime, type CodeModeRuntime } from "../../src/orchestration/modules/code-mode/runtime.js";
+import { codeToolFactory, type CodeModeRuntime } from "../../src/orchestration/modules/code-mode/runtime.js";
 import { createCodeModeService, type CodeModeService, type CodeModeServiceOptions } from "../../src/orchestration/modules/code-mode/service.js";
 
 /** A Worker stand-in whose host side behaves like a Bun Worker: messages
@@ -144,12 +143,10 @@ export function codeModeServices(): (options?: CodeModeServiceOptions) => CodeMo
   };
 }
 
-/** The module's real per-runner runtime over one service. A runtime that
+/** The module's real per-runner runtime over one service, whose scripts make no model call. A runtime that
  *  runs no invocation can take the default service, which opens no Worker. */
 export function codeModeRuntimeOver(service: CodeModeService = createCodeModeService({ openWorker: () => new InProcessInvocationWorker() })): CodeModeRuntime {
-  const runtime = createCodeModeRuntime({ modules: composeModuleServices([["code-mode", service]]) });
-  if (!runtime) throw new Error("the Code Mode runtime builds whenever its service is present");
-  return runtime;
+  return { createTool: codeToolFactory(service), callModel: () => Promise.reject(new Error("this runtime has no model")) };
 }
 
 /** The `code` tool one request would plan over `eligible`, with no revision and the default foreground hold unless the

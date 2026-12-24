@@ -531,6 +531,10 @@ export interface ToolContext {
   /** The loop's model-visible history at the moment of the call, for a tool
    *  that reads what this session already read. */
   conversationHistory?: () => readonly ConversationMessage[];
+  /** Counts one model request that this call sends itself against the agent's turn budget (PI-AGENT-019). Call it before
+   *  each send. False, with nothing counted, when the budget is spent: the request must not be sent. An agent with no
+   *  budget, such as a root chat, always gets true. Absent outside a loop. */
+  chargeModelRequest?: () => boolean;
   /** True when the assistant turn that issued this call committed user-visible
    *  text (a non-empty text block). Read after the assistant-commit gate by
    *  tools that must not surface UI with no visible context (ask_user).
@@ -546,6 +550,8 @@ export interface ScriptFunction {
   readonly registrationId: string;
   /** Its registration's `recordsWhenTaken`. */
   readonly recordsWhenTaken?: true;
+  /** Its registration's `callSummary`. */
+  readonly callSummary?: (input: RuntimeToolInput) => RuntimeToolInput;
 }
 
 /** Opens a nested batch that runs a tool's own calls under this call's id. */

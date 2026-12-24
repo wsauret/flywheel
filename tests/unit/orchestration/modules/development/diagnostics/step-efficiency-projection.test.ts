@@ -10,6 +10,7 @@ import {
   appendStepStatus,
   appendSubagentCompleted,
   appendSubagentTool,
+  appendUsage,
   withEfficiencyStore,
 } from "./_step-efficiency-fixtures"
 
@@ -64,6 +65,30 @@ describe("step efficiency projection", () => {
         semanticOutputRecoveryCount: 1,
         byteOutputRecoveryCount: 0,
       })
+    })
+  })
+
+  test("counts the request of a script's model call in the step whose request made the script", () => {
+    const sessionId = "session-efficiency-script-call"
+    withEfficiencyStore(sessionId, (store) => {
+      appendSingleStepStarted(store, sessionId)
+      appendPrompt(store, sessionId, "req-parent", "conv-worker", 1, 1_300)
+      appendResponse(store, sessionId, "req-parent", "conv-worker", 1, 1_400, { durationMs: 100 })
+      appendFact(store, sessionId, {
+        type: "tool.input.completed", version: 2, actor: "agent",
+        payload: {
+          toolUseId: "tool-code#1", providerCallId: "tool-code#1", providerToolName: "llm", toolName: "llm",
+          input: { label: "classify" }, inputBytes: 2, inputSha256: "input", inputPreview: "{}",
+          executionMode: "foreground", traceKind: "tool", childHasOwnViewport: false,
+          parentToolUseId: "tool-code", modelRequestId: "req-parent",
+        },
+      }, 1_450)
+      appendPrompt(store, sessionId, "req-call", "call-1", 1, 1_500, "tool-code#1")
+      appendUsage(store, sessionId, "req-call", "call-1", 1, 1_600, { inputTokens: 7, outputTokens: 3, cacheReadInputTokens: 0, parentToolUseId: "tool-code#1" })
+      appendResponse(store, sessionId, "req-call", "call-1", 1, 1_610, { durationMs: 50 })
+      appendStepStatus(store, sessionId, "completed", 2_000)
+
+      expect(entriesFor(store, sessionId)[0]).toMatchObject({ modelRequests: 2, parentRequests: 2, subagentRequests: 0, modelLatencyMs: 150, inputTokens: 7, outputTokens: 3 })
     })
   })
 

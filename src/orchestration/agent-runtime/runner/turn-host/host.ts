@@ -33,7 +33,7 @@ export function createAgentGeneration<O = AgentHostContextOptions>(options: Agen
         const context = options.createRunner({
           ...contextOptions,
           ...(attempt.requestContext ? { requestContext: attempt.requestContext } : {}),
-          priorLLMCalls: run.priorLLMCalls,
+          modelCalls: run.modelCalls,
           tally: run.tally,
         })
         activeContext = context

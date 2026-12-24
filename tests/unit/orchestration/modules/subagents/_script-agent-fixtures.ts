@@ -1,3 +1,4 @@
+import { computeUsagePrice } from "../../../../../src/infra/providers/llm/models/llm-helpers.js"
 import { composeModuleServices } from "../../../../../src/infra/definitions/modules/module-service.js"
 import type { AgentDefinition } from "../../../../../src/infra/definitions/agent-definition.js"
 import { createChildSlotRegistry, type ChildSlotRegistry } from "../../../../../src/orchestration/agent-runtime/request/module-services/child-slot-registry.js"
@@ -59,11 +60,13 @@ export function scriptAgentHarnesses(codeModeService: (options: CodeModeServiceO
       accessProvider: "anthropic_api", modelFamily: "anthropic", model, toolPresentation: FUNCTION_TOOL_PRESENTATION,
       historyTarget: () => attemptHistoryTarget({ accessProvider: "anthropic_api", modelFamily: "anthropic", model }),
       contextLimit: 100_000, outputLimit: 8_000, supportsReasoning: false,
-      priceFor: () => ({ status: "unavailable", reason: "missing-rate-card" }),
+      priceFor: (tokens) => computeUsagePrice(tokens, { status: "available", rateCard: { input: 50_000, output: 0 }, provenance: { source: "provider-docs", provider: "anthropic", model } }),
       async *streamWithTools(request: StreamOptions) {
+        await request.onDispatch?.()
         const text = JSON.stringify(request.messages)
         requests.push(text)
         const given = await answer(text, request.signal)
+        yield { kind: "usage", final: true, inputTokens: 10, outputTokens: 2, cacheReadTokens: 3, cacheCreateTokens: 1, reasoningTokens: 1 }
         if ("tool" in given) {
           yield { kind: "tool_use", toolCall: { id: `call-${++calls}`, name: given.tool, input: given.input } }
           if (given.drops) throw normalizeProviderAttemptFailure(new LlmStreamError("the connection dropped", "transient"))
@@ -75,7 +78,7 @@ export function scriptAgentHarnesses(codeModeService: (options: CodeModeServiceO
       },
     })
     const createLLMClient = async (model: string) => chain({
-      model, family: "anthropic", candidates: [singletonCandidate("anthropic_api")], build: async () => adapter(model), availability: fakeAvailability({}).availability,
+      model, family: "anthropic", candidates: [singletonCandidate("anthropic_api")], credentialLineage: () => "00000000-0000-4000-8000-000000000002", build: async () => adapter(model), availability: fakeAvailability({}).availability,
     })
     const runner = (options: AgentOptions): Agent => newTestRunner(options, createLLMClient, undefined, async () => ({
       ...roleCapture(["claude-sonnet-4.6", "claude-opus-4.6"]), admit: () => ({ createAgent: runner, createLLMClient }),

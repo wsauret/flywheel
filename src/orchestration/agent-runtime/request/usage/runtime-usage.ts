@@ -50,7 +50,7 @@ export async function prepareRuntimeUsage(
     await recoverSessionUsageSettlements({ ...durable, acquireAuthority: usageProfile.acquireAuthority, onCommitted: commitPublishedUsage }, settlement);
   }
   // A child with its own conversation charges it under that conversation's identity, not under the parent's call.
-  const durableParentToolUseId = aggregateId ? undefined : parentToolUseId;
+  const durableParentToolUseId = aggregateId ? undefined : requestAccounting?.parentToolUseId ?? parentToolUseId;
   const usageSettlement: UsageSettlementContext = {
     settlement,
     profileId: usageProfile.profileId,

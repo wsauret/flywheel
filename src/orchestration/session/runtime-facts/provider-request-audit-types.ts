@@ -24,18 +24,16 @@ export const ProviderRequestIdentitySchema = Schema.Struct({
 })
 export type ProviderRequestIdentity = typeof ProviderRequestIdentitySchema.Type
 
-/** Stable owner for prompt and tool bodies. Durable conversations own their
- * bodies; non-durable runs fall back to their provider session. */
-export function providerRequestIdentityKey(identity: ProviderRequestIdentity): string {
-  return identity.conversationId
-    ? `conversation:${identity.conversationId}`
-    : providerRequestStreamKey(identity)
-}
-
 /** Provider cache-continuity stream. A provider reset starts a new stream even
  * when the durable conversation remains the same. */
 export function providerRequestStreamKey(identity: ProviderRequestIdentity): string {
   return `provider-session:${identity.providerSessionKey}`
+}
+
+/** The scope whose requests store equal prompt and tool bodies once (ARCH-CONTEXT-004): the durable conversation, or the
+ *  aggregate that holds the records of one-shot requests without one. A hash names a body only within it. */
+export function providerRequestBodyScope(identity: ProviderRequestIdentity, aggregateId: string): string {
+  return identity.conversationId === undefined ? aggregateId : `conversation:${identity.conversationId}`
 }
 
 /** The speed that a provider served a request at. */

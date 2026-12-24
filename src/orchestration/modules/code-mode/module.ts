@@ -1,7 +1,8 @@
 import type { ToolDeclaration } from "../../module-contract/module-seams.js"
 import type { FirstPartyModule } from "../../module-contract/module-catalog.js"
 import { foregroundHoldMs } from "../../agent-runtime/tools/kernel-tool-deps.js"
-import { codeModeRuntime, createCodeModeRuntime } from "./runtime.js"
+import { createScriptModelCall, modelCallWith } from "./model-call.js"
+import { codeModeRuntime, codeToolFactory } from "./runtime.js"
 import { codeModeService, createCodeModeService } from "./service.js"
 
 const code = {
@@ -31,18 +32,33 @@ const code = {
         return { deferred: runtime.createTool(revision, foregroundHoldMs(kernel)) }
       },
     },
+    "code.llm": {
+      capabilities: [],
+      scriptFunction: "llm",
+      callSummary: ({ label }) => ({ label }),
+      create: ({ modules }) => {
+        const runtime = modules.get(codeModeRuntime)
+        return runtime ? { tool: modelCallWith(runtime.callModel) } : { reason: "code mode is not wired" }
+      },
+    },
   },
 } as const satisfies ToolDeclaration<never>
 
 /** Scripts that orchestrate tools: the `code` tool over each request's file,
- *  shell, and code-only tools, run one invocation at a time on each Worker of
+ *  shell, and code-only tools, and the `llm()` function of its scripts, run one invocation at a time on each Worker of
  *  a pool of reusable Workers behind the executor's four-invocation
  *  admission (ARCH-TOOLS-042, ARCH-TOOLS-009). */
 export const codeModeModule = {
   id: "code-mode",
   dependencies: [],
   service: { handle: codeModeService, portable: true, create: () => createCodeModeService() },
-  runtime: { handle: codeModeRuntime, create: createCodeModeRuntime },
+  runtime: {
+    handle: codeModeRuntime,
+    create: (services) => {
+      const service = services.modules.get(codeModeService)
+      return service && { createTool: codeToolFactory(service), callModel: createScriptModelCall(services) }
+    },
+  },
   contributions: [
     { domain: "tools", id: "code", value: { kind: "tool", name: "code", declaration: code } },
     { domain: "settings", id: "code-mode", value: { control: "binary", topic: "Tools & permissions", shortcutRank: 190, label: "Code mode", description: "Run several tools in one step through JavaScript." } },

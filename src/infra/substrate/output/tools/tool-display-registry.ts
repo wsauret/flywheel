@@ -30,6 +30,7 @@ import { iosSimulatorDisplay } from "./displays/ios-simulator.js";
 import { editDisplay } from "./displays/edit.js";
 import { generateImageDisplay } from "./displays/generate-image.js";
 import { listDisplay } from "./displays/list.js";
+import { llmDisplay } from "./displays/llm.js";
 import { readDisplay } from "./displays/read.js";
 import { searchDisplay } from "./displays/search.js";
 import { recallDisplay } from "./displays/recall.js";
@@ -57,6 +58,7 @@ const BUILT_IN: readonly ToolDisplay[] = [
   bashDisplay,
   changeDirectoryDisplay,
   codeDisplay,
+  llmDisplay,
   computerDisplay,
   papercutDisplay,
   papercutDisposeDisplay,

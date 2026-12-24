@@ -6,6 +6,7 @@ import type { AccessProviderId, ModelUnavailableMissing } from "../../infra/prov
 import type { ModelFamily } from "../../infra/providers/llm/models/model-family.js";
 import type { ProviderErrorCopy, ProviderRecovery, RequestFault } from "../../infra/providers/llm/errors/provider-error-copy.js";
 import type { UnservedModel } from "./llm/errors.js";
+import type { RequestCaller } from "./llm/types.js";
 import type { ProviderRequestOptions } from "../../infra/providers/llm/access/provider-options.js";
 import type { ModelSpeed } from "../../infra/providers/llm/models/model-speed.js";
 import type { UsageEntry } from "../../infra/providers/llm/usage/usage-entry.js";
@@ -24,11 +25,12 @@ import type { HandoffRejection, HandoffToolSchema } from "./tools/sessions/hando
 import type { ReadCommandEvidence, ReadToolResults } from "../../workflows/output-contract/evidence.js";
 import type { ProviderRequestAuditFact } from "../session/runtime-facts/provider-request-audit-facts.js";
 import type { SessionFactWriter } from "../session/persistence/session-fact-writer.js";
+import type { ConversationDedup } from "../session/diagnostics/provider-request-audit-recorder.js";
 import type { DurableOwner } from "../../infra/substrate/facts/durable-owner.js";
 
 import type { NotificationEpisodeInput } from "../../infra/substrate/events/notification-episode.js";
 import type { ConversationMessage } from "../../infra/providers/llm/conversation/conversation-message.js";
-import type { AgentRunTally } from "./loop/agent-loop-state.js";
+import type { AgentRunTally, TurnModelCalls } from "./loop/agent-loop-state.js";
 import type { CommittedTree, ConversationTreeProjectionState } from "../session/conversation/conversation-projection.js";
 import type { CaptureProviderConnection } from "./request/model-runtime-capture.js";
 import type { BackgroundExecutionOwner } from "./background-execution/background-execution-owner.js";
@@ -100,6 +102,8 @@ export type AgentPurpose =
   | { readonly kind: "headless-task"; readonly prompt: HeadlessPrompt }
   | { readonly kind: "learning-review-audit"; readonly prompt: HeadlessPrompt }
   | { readonly kind: "session-title"; readonly prompt: HeadlessPrompt }
+  /** One attempt of an `llm()` call of a script. Its messages hold only what the script passed. */
+  | { readonly kind: "script-model-call"; readonly prompt: HeadlessPrompt }
   /** A one-shot call that replays a chat's conversation and answers beside it with the chat's prompting. */
   | { readonly kind: "chat-side-call" }
   | { readonly kind: "chat-routing-benchmark" }
@@ -143,8 +147,12 @@ export type AgentConversation =
           readonly requestAccounting: {
             readonly owner: DurableOwner;
             readonly streamId: string;
+            /** The tool call that sends the requests. Their records and their usage name it. */
+            readonly parentToolUseId?: string;
             readonly writer: SessionFactWriter;
             readonly reader: AsyncEventStateReadSurface;
+            /** Shared by the replays that one caller repeats, so they store their equal prompt and tool bodies once. */
+            readonly dedup?: ConversationDedup;
           };
         }
     )
@@ -361,10 +369,12 @@ interface AgentBaseOptions {
   /** The budget that an explicit Resume gives the run while it is parked,
    *  which replaces `maxLLMCalls` (`TurnBudgetOverride`). */
   turnBudgetOverride?: () => TurnBudgetOverride | undefined;
-  /** The model calls that the earlier runs of this turn started, which count
-   *  against `maxLLMCalls`: a run that recovery starts again keeps the budget
-   *  that the failed run used (ARCH-RUNTIME-003). */
-  priorLLMCalls?: number;
+  /** The model requests of the turn, owned by the turn that hosts the run, which count against `maxLLMCalls`: a run
+   *  that recovery starts again keeps the budget that the failed run used (ARCH-RUNTIME-003). A run with no host
+   *  counts its own. */
+  modelCalls?: TurnModelCalls;
+  /** Set by code that makes a model call of its own and answers for each request of the run. */
+  requestCaller?: RequestCaller;
   /** The run's counts, owned by the turn that hosts the run, which reads them
    *  also when the run rejects. A run with no host keeps its own. */
   tally?: AgentRunTally;

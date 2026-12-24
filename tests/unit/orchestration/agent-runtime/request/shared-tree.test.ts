@@ -36,6 +36,7 @@ const WORKFLOW_AGENT: AgentOptions["purpose"] = { kind: "workflow-agent", briefS
 const BELOW_ROOT: readonly AgentOptions["purpose"][] = [
   SUBAGENT, WORKFLOW_AGENT, { kind: "chat-side-call" }, SESSION_TITLE_PURPOSE,
   { kind: "learning-review-audit", prompt: { kind: "literal", systemPrompt: "audit" } },
+  { kind: "script-model-call", prompt: { kind: "literal", systemPrompt: "answer" } },
   { kind: "chat-learning-review", review: { reviewRunId: "review" } },
 ]
 

@@ -52,6 +52,8 @@ class ContentRefused extends Schema.TaggedError<ContentRefused>()("ContentRefuse
 }) {}
 /** The provider's content filter stopped the response after the request was accepted. */
 export class ContentFiltered extends Schema.TaggedError<ContentFiltered>()("ContentFiltered", { message: Schema.String }) {}
+/** The run's `RequestCaller` refused the request, so it was not sent. */
+export class RequestRefused extends Schema.TaggedError<RequestRefused>()("RequestRefused", { message: Schema.String }) {}
 export class AgentAborted extends Schema.TaggedError<AgentAborted>()("AgentAborted", {}) {}
 export class ProviderAuditSettlementError extends Schema.TaggedError<ProviderAuditSettlementError>()("ProviderAuditSettlementError", { message: Schema.String }) {}
 
@@ -67,6 +69,7 @@ const AGENT_RUNTIME_ERRORS = [
   ApiOverloaded,
   ContentRefused,
   ContentFiltered,
+  RequestRefused,
   AgentAborted,
   ProviderAuditSettlementError,
   ThinkingStallError,

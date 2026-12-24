@@ -412,12 +412,12 @@ export function createHostedAgent(config: HostedAgentConfig): HostedAgent {
   };
 
   const operationsFor = (binding: HostedBinding): AnthropicOperations => ({
-    anticipate: async (params, { sharedHost, origins }) => {
+    anticipate: async (params, { sharedHost, origins, executionCwd }) => {
       if (closed || !sharedHost) return undefined;
       // An anticipation never fails: a request that cannot be read or placed, or whose host cannot open, such as one
       // in an agent directory that is gone, fails the same way when it streams, which reports it.
       try {
-        const { place, key, cwd } = placement(cliView(params, origins, config.projectRoot), binding.contextLimit);
+        const { place, key, cwd } = placement(cliView(params, origins, executionCwd ?? config.projectRoot), binding.contextLimit);
         const lease = () => config.registry.lease(place, () => openHost(place, cwd, binding));
         if (config.demand !== undefined) return sessionEngineDemand(config.demand).claimHost(key, lease);
         const leased = lease();
@@ -452,7 +452,7 @@ export function createHostedAgent(config: HostedAgentConfig): HostedAgent {
       };
       requestSignal.addEventListener("abort", settle, { once: true });
       try {
-        const data = await stream(cliView(params, options.origins, config.projectRoot), requestSignal, options, () => { options.onProgress?.(); }, binding);
+        const data = await stream(cliView(params, options.origins, options.executionCwd ?? config.projectRoot), requestSignal, options, () => { options.onProgress?.(); }, binding);
         return { data: Object.assign(data, { controller }), response: new Response(null) };
       } catch (error) {
         settle();

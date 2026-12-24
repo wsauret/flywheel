@@ -6,7 +6,6 @@ export const OUTPUT_OVERFLOW_CONTINUATION_LIMIT = 2;
 
 export interface AgentLoopState {
   readonly turn: number;
-  readonly llmCalls: number;
   readonly overflowRecoveryAttempted: boolean;
   /** Settled output overflows since the last successful response or new user request. */
   readonly consecutiveOutputOverflows: number;
@@ -50,7 +49,6 @@ export function openWaitFor(seconds: number | undefined, replyWaitIds: readonly 
 
 export const initialAgentLoopState: AgentLoopState = {
   turn: 0,
-  llmCalls: 0,
   overflowRecoveryAttempted: false,
   consecutiveOutputOverflows: 0,
 };
@@ -66,7 +64,6 @@ export const agentLoopTransition = {
     overflowRecoveryAttempted: false,
     consecutiveOutputOverflows: origin === "user" ? 0 : state.consecutiveOutputOverflows,
   }),
-  llmCallStarted: (state: AgentLoopState): AgentLoopState => ({ ...state, llmCalls: state.llmCalls + 1 }),
   responseSettled: (state: AgentLoopState, outcome: AssistantTurnResult["outcome"]): AgentLoopState => ({
     ...state,
     // A served response is progress, so a later overflow earns a fresh compaction.
@@ -82,10 +79,31 @@ export const agentLoopTransition = {
   turnEndRecorded: (state: AgentLoopState): AgentLoopState => ({ ...state, personWait: { turnEnd: "recorded" } }),
 };
 
+/** The model requests that one turn started. Each run of the turn and each script of those runs counts in the same
+ *  object, so a run that recovery starts again, and a background script that outlives its run, share one turn budget
+ *  (ARCH-RUNTIME-003, PI-AGENT-019). */
+export interface TurnModelCalls {
+  started: number;
+  /** The turn's cap. The turn's first run sets it, and a run that takes a Resume's budget replaces it, so a call of an
+   *  earlier run that is still live is held to the current cap. */
+  budget?: TurnCallBudget;
+}
+
+/** A cap on the model requests of one turn. */
+export interface TurnCallBudget {
+  /** The highest count of started requests; undefined is no cap. */
+  readonly max: number | undefined;
+  /** The count at which the budget started. */
+  readonly from: number;
+  /** The `TurnBudgetOverride` that gave the budget; 0 is the turn's own. */
+  readonly revision: number;
+}
+
 /** What one run did, for the one record of its completion. The loop keeps it
  *  current; the runner reads it once, when the run ends. */
 export interface AgentRunTally {
   turns: number;
+  /** The turn's model requests that started while the run ran, those of scripts included. */
   requests: number;
   toolCalls: number;
   failedToolCalls: number;

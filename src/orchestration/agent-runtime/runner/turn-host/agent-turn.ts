@@ -5,7 +5,7 @@ import { isAbortError } from "../../../../infra/timing/abort.js"
 import type { AgentTurnOptions } from "./agent-turn-types.js"
 import { AgentTurnAborted } from "./agent-turn-types.js"
 import { runWithResilience } from "../agent-resilience.js"
-import { createAgentRunTally } from "../../loop/agent-loop-state.js"
+import { createAgentRunTally, type TurnModelCalls } from "../../loop/agent-loop-state.js"
 import { HandoffCorrectionExhausted } from "../../handoff-correction-exhausted.js"
 import { failureTerminal, type Agent, type AgentRunResult } from "../../types.js"
 
@@ -13,7 +13,7 @@ import { failureTerminal, type Agent, type AgentRunResult } from "../../types.js
  *  The turn's model-call budget continues across those runs, and only a new
  *  turn, such as an explicit Resume, starts it again (ARCH-RUNTIME-003). */
 export async function runAgentTurn(opts: AgentTurnOptions): Promise<AgentRunResult> {
-  let priorLLMCalls = 0
+  const modelCalls: TurnModelCalls = { started: 0 }
   const runAttempt: Parameters<typeof runWithResilience>[0] = async (attempt) => {
     let ctx: Agent | undefined
     const tally = createAgentRunTally()
@@ -24,7 +24,7 @@ export async function runAgentTurn(opts: AgentTurnOptions): Promise<AgentRunResu
       opts.onContextSettled?.(ctx)
     }
     try {
-      ctx = await opts.createContext(attempt, { priorLLMCalls, tally })
+      ctx = await opts.createContext(attempt, { modelCalls, tally })
       ctx.send(opts.message)
       opts.onContextStarted?.(ctx, attempt)
       const result = await ctx.done.catch((err: unknown): AgentRunResult => {
@@ -51,7 +51,6 @@ export async function runAgentTurn(opts: AgentTurnOptions): Promise<AgentRunResu
       // try again. The tally keeps the progress of a run that rejected.
       return { durationMs: 0, servedRequests: tally.served, terminal: { kind: "api_error", message: errorMessage(err), recovery: { kind: "retry" } } }
     } finally {
-      priorLLMCalls += tally.requests
       relinquishContext()
     }
   }

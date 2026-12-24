@@ -19,6 +19,7 @@ interface AgentLoopToolContextInput {
   turnHasVisibleText: NonNullable<ToolContext["turnHasVisibleText"]>
   turnHop: NonNullable<ToolContext["turnHop"]>
   conversationHistory: NonNullable<ToolContext["conversationHistory"]>
+  chargeModelRequest: NonNullable<ToolContext["chargeModelRequest"]>
 }
 
 interface AgentLoopToolContext {
@@ -39,7 +40,7 @@ function toolNameMap(registrationIdentities: ReadonlyMap<string, string>): ToolN
 }
 
 export function createAgentLoopToolContext(input: AgentLoopToolContextInput): AgentLoopToolContext {
-  const { options, signal, handoff, snapshotConversation, contextAdmission, turnHasVisibleText, turnHop, conversationHistory } = input
+  const { options, signal, handoff, snapshotConversation, contextAdmission, turnHasVisibleText, turnHop, conversationHistory, chargeModelRequest } = input
   const surface = options.tools
   const toolContext: ToolContext = {
     persistentProcesses: options.persistentProcesses,
@@ -64,6 +65,7 @@ export function createAgentLoopToolContext(input: AgentLoopToolContextInput): Ag
     turnHasVisibleText,
     turnHop,
     conversationHistory,
+    chargeModelRequest,
     // Read from the request in flight, not captured. Grants use logical tool
     // identities even when the provider receives a contract-specific adapter,
     // and only the tools this agent may call, so a general clone inherits no

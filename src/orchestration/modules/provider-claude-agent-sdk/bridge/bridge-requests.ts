@@ -27,11 +27,11 @@ export function queryWindow(window: AdmittedWindow, refused: AdmittedWindow | un
 
 export type AbortSource = "caller-signal" | "adapter-controller";
 export type BridgeRequestInput =
-  | { readonly kind: "request"; readonly id: number; readonly params: BridgeRequest; readonly origins: BlockOrigins; readonly window: AdmittedWindow; readonly signal: AbortSignal; readonly reply: Deferred.Deferred<AsyncIterable<Anthropic.RawMessageStreamEvent | TransportContextFrame>, Error> }
+  | { readonly kind: "request"; readonly id: number; readonly params: BridgeRequest; readonly origins: BlockOrigins; readonly executionCwd: string | undefined; readonly window: AdmittedWindow; readonly signal: AbortSignal; readonly reply: Deferred.Deferred<AsyncIterable<Anthropic.RawMessageStreamEvent | TransportContextFrame>, Error> }
   | { readonly kind: "abort"; readonly request: number; readonly reason: unknown; readonly source: AbortSource }
   /** A request with `params` follows (`LLMClient.anticipate`). `reply` takes the claim on the engine that the bridge
    *  holds for it, if any. */
-  | { readonly kind: "anticipate"; readonly params: BridgeRequest; readonly origins: BlockOrigins; readonly window: AdmittedWindow; readonly reply: Deferred.Deferred<Claim | undefined> };
+  | { readonly kind: "anticipate"; readonly params: BridgeRequest; readonly origins: BlockOrigins; readonly executionCwd: string | undefined; readonly window: AdmittedWindow; readonly reply: Deferred.Deferred<Claim | undefined> };
 
 export const bridgeClosedError = () => new LlmStreamError(`The ${CLAUDE_AGENT_SDK_LABEL} bridge closed`, "transient");
 
@@ -41,13 +41,13 @@ export const bridgeClosedError = () => new LlmStreamError(`The ${CLAUDE_AGENT_SD
 export function createBridgeRequests(offer: (input: BridgeRequestInput) => boolean, running: Fiber.Fiber<void>): (window: AdmittedWindow) => AnthropicOperations {
   let requests = 0;
   return (window) => ({
-    createStream: async (params, { signal, origins }) => {
+    createStream: async (params, { signal, origins, executionCwd }) => {
       signal.throwIfAborted();
       const id = ++requests;
       const reply = Deferred.makeUnsafe<AsyncIterable<Anthropic.RawMessageStreamEvent | TransportContextFrame>, Error>();
       const controller = new AbortController();
       const request = AbortSignal.any([signal, controller.signal]);
-      if (!offer({ kind: "request", id, params, origins, window, signal: request, reply })) throw bridgeClosedError();
+      if (!offer({ kind: "request", id, params, origins, executionCwd, window, signal: request, reply })) throw bridgeClosedError();
       // The adapter aborts the controller after every request; after the request ended it is only a release. The one
       // abort of the request reaches the actor once, whichever signal ended it first.
       request.addEventListener("abort", () => {
@@ -61,9 +61,9 @@ export function createBridgeRequests(offer: (input: BridgeRequestInput) => boole
       if (Exit.isFailure(exit)) throw Cause.squash(exit.cause);
       return { data: Object.assign(exit.value, { controller }), response: new Response(null) };
     },
-    anticipate: async (params, { origins }) => {
+    anticipate: async (params, { origins, executionCwd }) => {
       const reply = Deferred.makeUnsafe<Claim | undefined>();
-      if (!offer({ kind: "anticipate", params, origins, window, reply })) return undefined;
+      if (!offer({ kind: "anticipate", params, origins, executionCwd, window, reply })) return undefined;
       // A bridge that closes first started nothing that serves the request.
       return Effect.runPromise(Effect.raceFirst(Deferred.await(reply), Fiber.await(running).pipe(Effect.as<Claim | undefined>(undefined))));
     },

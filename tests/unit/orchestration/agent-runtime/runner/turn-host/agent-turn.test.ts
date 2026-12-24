@@ -148,9 +148,10 @@ describe("runAgentTurn", () => {
     ]
     const result = await runAgentTurn({
       createContext: (_attempt, run) => {
-        prior.push(run.priorLLMCalls)
+        prior.push(run.modelCalls.started)
         const next = runs[prior.length - 1]!
-        Object.assign(run.tally, { requests: next.requests, served: next.served })
+        run.modelCalls.started += next.requests
+        run.tally.served = next.served
         const ctx = createMockContext(next.done)
         created.push(ctx)
         return ctx

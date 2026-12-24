@@ -36,7 +36,7 @@ describe("role model defaults", () => {
     for (const role of ["workflow-agent", "implementer"]) {
       expect(reachable(role)).toEqual([astra, opus, sol, neon]);
     }
-    for (const role of ["explorer", "ship"]) {
+    for (const role of ["explorer", "ship", "script-model-call"]) {
       expect(reachable(role)).toEqual([{ ...sol, effort: "low" }, haiku, hydrogen]);
     }
     for (const role of [

@@ -90,17 +90,19 @@ export function createRuntimeRequestAudit(
   conversation: RuntimeConversation,
 ): ReturnType<typeof createProviderRequestAuditWriter> {
   const writer = conversation.requestAccounting?.writer ?? options.sessionEventWriter;
+  const parentToolUseId = options.purpose.kind === "subagent" ? options.purpose.parentToolUseId : conversation.requestAccounting?.parentToolUseId;
   return createProviderRequestAuditWriter({
     ...(conversation.sessionId ? { sessionId: conversation.sessionId } : {}),
     ...(conversation.requestAccounting ? { owner: conversation.requestAccounting.owner } : conversation.sessionId ? { owner: { kind: "session" as const, sessionId: conversation.sessionId } } : {}),
     ...(writer ? { writer } : {}),
+    ...(conversation.requestAccounting?.dedup ? { dedup: conversation.requestAccounting.dedup } : {}),
     identity: {
       providerSessionKey: conversation.providerSessionKey,
       ...(conversation.aggregateId ? { conversationId: conversation.aggregateId } : {}),
     },
     promptKind: promptKindForPurpose(options.purpose),
     ...(conversation.resolveLeafId ? { resolveTreeLeafEntryId: conversation.resolveLeafId } : {}),
-    ...(options.purpose.kind === "subagent" ? { parentToolUseId: options.purpose.parentToolUseId } : {}),
+    ...(parentToolUseId ? { parentToolUseId } : {}),
     ...(options.auditObserver ? { observe: options.auditObserver } : {}),
   });
 }

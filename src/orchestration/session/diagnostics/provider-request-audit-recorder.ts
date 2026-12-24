@@ -24,6 +24,9 @@ export interface ProviderRequestAuditContext {
   observe?: (fact: ProviderRequestAuditFact) => void
 }
 
+/** The prompt and tool bodies that one durable owner stored last, by hash. A request whose bodies are these records
+ *  only their hashes, and a reader finds the bodies by hash among the facts of the owner. The requests of one
+ *  conversation share a register, and so do the one-shot requests that one caller repeats. */
 export interface ConversationDedup {
   systemPromptHash?: string
   toolSurfaceHash?: string

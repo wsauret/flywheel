@@ -1,11 +1,12 @@
 import { Effect, Exit, Schema } from "effect"
 import { errorMessage } from "../../../../infra/diagnostics/error-message.js"
 import { probeLoopUnit } from "../../../../infra/diagnostics/event-loop-lag.js"
+import { asRecord } from "../../../../infra/guards/record.js"
 import { Log } from "../../../../infra/diagnostics/log.js"
 import type { LlmToolOutputPart } from "../../../../infra/providers/llm/tool-output-part-schema.js"
 import { PersistenceWriteRefused } from "../../../../infra/substrate/store/event-store-types.js"
 import type { NestedToolDispatchBatch } from "../../../agent-runtime/tools/dispatch/nested-tool-dispatch.js"
-import { directCodeModeOutput } from "../../../agent-runtime/tools/types.js"
+import { directCodeModeOutput, type ScriptFunction } from "../../../agent-runtime/tools/types.js"
 import type { CodeModeLimits } from "../limits.js"
 import { callInput, type ExecuteCall } from "../script/script-calls.js"
 import { GuestMessageSchema, type CallReply, type GuestMessage, type HostMessage } from "./invocation-protocol.js"
@@ -40,8 +41,10 @@ type ImagePart = Extract<LlmToolOutputPart, { type: "image" }>
  *  next step while the command still runs, so from the moved result on the
  *  bridge answers and dispatches nothing, and the interrupt or the script's
  *  deadline ends the invocation (ARCH-TOOLS-074). */
-export function createBridge({ batch, logs, limits, share, calls, over, end, scriptId }: {
+export function createBridge({ batch, functions, logs, limits, share, calls, over, end, scriptId }: {
   readonly batch: NestedToolDispatchBatch
+  /** The functions that only scripts call, whose `callSummary` names a call in the call list. */
+  readonly functions: ReadonlyMap<string, ScriptFunction>
   readonly logs: LogMirror
   readonly limits: CodeModeLimits
   /** Holds the bytes of the script's state from the request for it on. */
@@ -89,7 +92,8 @@ export function createBridge({ batch, logs, limits, share, calls, over, end, scr
   const recordRefused = ({ message }: PersistenceWriteRefused): void => end({ kind: "failed", message })
   const call = ({ key, name, input, scriptFunction, uncounted }: Extract<GuestMessage, { type: "call" }>): void => {
     if (!uncounted) countedCalls += 1
-    const made: ExecuteCall = { tool: name, input: callInput(input), status: "running" }
+    const summary = scriptFunction && functions.get(name)?.callSummary
+    const made: ExecuteCall = { tool: name, input: callInput(summary ? summary(asRecord(input) ?? {}) : input), status: "running" }
     const index = calls.push(made) - 1
     void Effect.runPromise(batch.execute(name, input, scriptFunction)).then(({ result, tool, toolUseId, settle }) => {
       const settled = (refused?: string): void => {

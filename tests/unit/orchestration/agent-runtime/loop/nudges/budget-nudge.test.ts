@@ -38,7 +38,8 @@ describe("createBudgetNudge", () => {
     // The reserve that a bounded route takes is the joined text that the trailer adds.
     const joined = (result: ToolResultEntry | undefined) => (result?.content ?? []).flatMap((part) => part.type === "text" ? [part.text] : []).join("\n");
     expect(Buffer.byteLength(joined(nudged[1])) - Buffer.byteLength(joined(results[1]))).toBe(nudge.trailerBytes(120));
-    expect(nudge.trailerBytes(119)).toBe(0);
+    // A script's model requests can carry a turn that starts below the stage into it.
+    expect(nudge.trailerBytes(1)).toBe(nudge.trailerBytes(120));
     // At the cap the exhaustion turn's notice speaks instead.
     expect(nudge.applyTrailer(results, 150)).toBe(results);
     expect(nudge.trailerBytes(150)).toBe(0);

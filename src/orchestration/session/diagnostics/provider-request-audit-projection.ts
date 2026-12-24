@@ -3,12 +3,12 @@ import type { StoredFact } from "../../../infra/substrate/store/event-store-type
 import { InvariantViolation } from "../../../infra/guards/invariant.js"
 import { parseProviderRequestAuditFact } from "../runtime-facts/provider-request-audit-facts.js"
 import { hashSystemPrompt, hashToolSurface } from "./provider-request-audit-hash.js"
-import {
-  type ProviderRequestAuditEntry,
-  providerRequestIdentityKey,
-  type ProviderRequestIdentity,
-  type ProviderRequestAuditOmittedTool,
-  type ProviderRequestAuditTool,
+import { providerRequestBodyScope } from "../runtime-facts/provider-request-audit-types.js"
+import type {
+  ProviderRequestAuditEntry,
+  ProviderRequestIdentity,
+  ProviderRequestAuditOmittedTool,
+  ProviderRequestAuditTool,
 } from "../runtime-facts/provider-request-audit-types.js"
 
 interface ResolvedToolSurface {
@@ -23,17 +23,22 @@ type ProviderRequestAuditState = {
   // output. The fold never scans the array (no findIndex).
   byRequestId: Map<string, ProviderRequestAuditEntry>
   order: string[]
-  // Last full tool surface seen per `${conversationId}:${toolSurfaceHash}`, so a
-  // hash-only `tool_surface.selected` resolves back to the body that was stored
-  // once for that hash within the conversation.
-  toolSurfaceByHash: Map<string, ResolvedToolSurface>
+  // The full tool surface by its scope and hash (`bodyKey`), so a request that
+  // names only the hash resolves to the body that an earlier request of the
+  // same scope stored, and never to a body of another one.
+  toolSurfaceByKey: Map<string, ResolvedToolSurface>
   promptEvents: Map<string, StoredFact>
   toolSurfaceEvents: Map<string, StoredFact>
   requestEvents: Map<string, StoredFact>
   dispatchEvents: Map<string, StoredFact>
   terminalEvents: Map<string, StoredFact>
   usageEvents: Map<string, StoredFact>
+  /** The system prompts that a fact stored, by `bodyKey`. */
   systemPromptBodies: Set<string>
+}
+
+function bodyKey(event: StoredFact, identity: ProviderRequestIdentity, hash: string): string {
+  return `${providerRequestBodyScope(identity, event.aggregateId)}\0${hash}`
 }
 
 export const PROVIDER_REQUEST_AUDIT_FACT_TYPES = [
@@ -63,7 +68,7 @@ function initialState(): ProviderRequestAuditState {
   return {
     byRequestId: new Map(),
     order: [],
-    toolSurfaceByHash: new Map(),
+    toolSurfaceByKey: new Map(),
     promptEvents: new Map(),
     toolSurfaceEvents: new Map(),
     requestEvents: new Map(),
@@ -80,7 +85,6 @@ function reduceProviderRequestAuditEvent(
 ): ProviderRequestAuditState {
   const fact = parseProjectionFact(event, parseProviderRequestAuditFact)
   const { identity } = fact.payload
-  const identityKey = providerRequestIdentityKey(identity)
 
   switch (fact.type) {
     case "prompt.assembled": {
@@ -93,7 +97,7 @@ function reduceProviderRequestAuditEvent(
         throw auditViolation("schema-mismatch", event, `tree leaf has no durable conversation owner for requestId ${fact.payload.requestId}`)
       }
       state.promptEvents.set(fact.payload.requestId, event)
-      if (fact.payload.systemPrompt !== undefined) state.systemPromptBodies.add(`${identityKey}:${fact.payload.systemPromptHash}`)
+      if (fact.payload.systemPrompt !== undefined) state.systemPromptBodies.add(bodyKey(event, identity, fact.payload.systemPromptHash))
       const conversationId = identity.conversationId
       const treePointer = conversationId && fact.payload.treeLeafEntryId !== undefined
         ? { conversationId, leafEntryId: fact.payload.treeLeafEntryId }
@@ -115,7 +119,7 @@ function reduceProviderRequestAuditEvent(
           ...(fact.payload.toolHistoryProjection ? { toolHistoryProjection: fact.payload.toolHistoryProjection } : {}),
           ...(fact.payload.historyLowering ? { historyLowering: fact.payload.historyLowering } : {}),
         }
-        applyToolSurface(state, entry, identityKey, fact.payload.toolSurfaceHash)
+        applyToolSurface(state, entry, bodyKey(event, identity, fact.payload.toolSurfaceHash))
       })
     }
     case "tool_surface.selected": {
@@ -125,8 +129,7 @@ function reduceProviderRequestAuditEvent(
         throw auditViolation("schema-mismatch", event, `tool surface body does not match hash ${fact.payload.toolSurfaceHash}`)
       }
       state.toolSurfaceEvents.set(fact.payload.requestId, event)
-      const key = `${identityKey}:${fact.payload.toolSurfaceHash}`
-      state.toolSurfaceByHash.set(key, {
+      state.toolSurfaceByKey.set(bodyKey(event, identity, fact.payload.toolSurfaceHash), {
         tools: Object.freeze(fact.payload.tools.map((tool) => Object.freeze({ ...tool }))),
         omittedTools: Object.freeze(fact.payload.omittedTools.map((tool) => Object.freeze({ ...tool }))),
       })
@@ -135,7 +138,7 @@ function reduceProviderRequestAuditEvent(
         throw auditViolation("schema-mismatch", event, `tool surface hash does not match prompt for requestId ${fact.payload.requestId}`)
       }
       return upsertRequest(state, fact.payload.requestId, identity, fact.payload.turn, (entry) => {
-        applyToolSurface(state, entry, identityKey, fact.payload.toolSurfaceHash)
+        applyToolSurface(state, entry, bodyKey(event, identity, fact.payload.toolSurfaceHash))
       })
     }
     case "model.requested":
@@ -233,10 +236,9 @@ function reduceProviderRequestAuditEvent(
 function applyToolSurface(
   state: ProviderRequestAuditState,
   entry: ProviderRequestAuditEntry,
-  identityKey: string,
-  toolSurfaceHash: string,
+  key: string,
 ): void {
-  const resolved = state.toolSurfaceByHash.get(`${identityKey}:${toolSurfaceHash}`)
+  const resolved = state.toolSurfaceByKey.get(key)
   if (!resolved) return
   entry.toolSurface = resolved
 }
@@ -279,8 +281,9 @@ function validateRequestEvidence(state: ProviderRequestAuditState): void {
     const entry = requireEntry(state, requestId)
     if (entry.image) continue
     const prompt = entry.prompt
-    if (!prompt) throw new Error(`provider request ${requestId} lost preparation evidence`)
-    if (!state.systemPromptBodies.has(`${providerRequestIdentityKey(entry.identity)}:${prompt.systemPromptHash}`)) {
+    const promptEvent = state.promptEvents.get(requestId)
+    if (!prompt || !promptEvent) throw new Error(`provider request ${requestId} lost preparation evidence`)
+    if (!state.systemPromptBodies.has(bodyKey(promptEvent, entry.identity, prompt.systemPromptHash))) {
       throw auditViolation("missing-producer-event", requestEvent, `no stored system prompt body for requestId ${requestId}`)
     }
     if (!entry.toolSurface) {

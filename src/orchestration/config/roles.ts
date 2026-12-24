@@ -11,6 +11,7 @@ export type RoleId = string;
 export const LEARNING_REVIEW_ROLE_ID: RoleId = "learning-review";
 export const MEMORY_CURATION_ROLE_ID: RoleId = "memory-curation";
 export const TITLE_GENERATION_ROLE_ID: RoleId = "title-generation";
+export const SCRIPT_MODEL_CALL_ROLE_ID: RoleId = "script-model-call";
 const BENCHMARK_JUDGE_ROLE_ID: RoleId = "benchmark-judge";
 
 type RoleGroupId = "core" | "agents" | "background";
@@ -84,6 +85,7 @@ export const DEFAULT_ROLES = {
   [MEMORY_CURATION_ROLE_ID]: { id: MEMORY_CURATION_ROLE_ID, label: "Memory Curation", group: "background", order: 1, description: "Proposes how to prune and move memory entries." },
   [TITLE_GENERATION_ROLE_ID]: { id: TITLE_GENERATION_ROLE_ID, label: "Title Generation", group: "background", order: 2, description: "Generates automatic session titles." },
   [BENCHMARK_JUDGE_ROLE_ID]: { id: BENCHMARK_JUDGE_ROLE_ID, label: "Benchmark Judge", group: "background", moduleOwned: true, order: 3, description: "Evaluates benchmark results." },
+  [SCRIPT_MODEL_CALL_ROLE_ID]: { id: SCRIPT_MODEL_CALL_ROLE_ID, label: "Script Model Calls", group: "background", order: 4, description: "Answers single model calls that scripts make." },
 } as const satisfies RoleMetadataRegistry;
 
 export const AGENT_ROLE_IDS: readonly RoleId[] = Array.from(discoverAgentRoles()).sort((a, b) => {
@@ -92,7 +94,7 @@ export const AGENT_ROLE_IDS: readonly RoleId[] = Array.from(discoverAgentRoles()
   return orderA - orderB || a.localeCompare(b);
 });
 
-export const AUX_ROLE_IDS: readonly RoleId[] = [LEARNING_REVIEW_ROLE_ID, MEMORY_CURATION_ROLE_ID, TITLE_GENERATION_ROLE_ID, BENCHMARK_JUDGE_ROLE_ID];
+export const AUX_ROLE_IDS: readonly RoleId[] = [LEARNING_REVIEW_ROLE_ID, MEMORY_CURATION_ROLE_ID, TITLE_GENERATION_ROLE_ID, BENCHMARK_JUDGE_ROLE_ID, SCRIPT_MODEL_CALL_ROLE_ID];
 
 
 

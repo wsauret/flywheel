@@ -748,6 +748,10 @@ export interface ToolRegistration<Capability extends string = string> {
    *  script took the result, and a call whose script never took it is recorded as failed or interrupted. Without it,
    *  the record is written as soon as the call ends. */
   readonly recordsWhenTaken?: true
+  /** The part of a script function's input that names a call to a reader. Live progress and the call list of a failed
+   *  script show only that part, so data that the script passes stays with it. The call's own record keeps the whole
+   *  redacted input. Without it, both show the whole input. */
+  readonly callSummary?: (input: RuntimeToolInput) => RuntimeToolInput
   /** Provider-visible name when it differs from the registration id. */
   readonly exposedName?: string
   /** A shell registration's command and the absolute directory it runs in,

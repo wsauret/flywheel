@@ -6,6 +6,7 @@ import { Log } from "../../../infra/diagnostics/log.js"
 import { durationMs, logCompletion } from "../../../infra/diagnostics/operation-log.js"
 import { awaitWithAbortSignal } from "../../../infra/timing/abort.js"
 import { awaitChildSlot, type ChildSlotReservation } from "../../agent-runtime/request/module-services/child-slot-registry.js"
+import { toScriptValue } from "../../agent-runtime/tools/results/script-value.js"
 import type { DispatchedToolContext, RuntimeToolInput, ToolResult } from "../../agent-runtime/tools/types.js"
 import { reconcileParentCompletion } from "./execution/parent-delivery.js"
 import { createSubagentDispatch } from "./execution/tool.js"
@@ -114,11 +115,4 @@ async function readResult(settlement: Promise<Settlement>, named: string, answer
   const checked = checkAnswer(answer, end.handoff)
   if (Result.isFailure(checked)) return failed(`The ${named} completed without an answer that matches the schema:\n${checked.failure}\n\nIts result:\n\n${content}`)
   return { outcome: "ok", content, scriptValue: toScriptValue(checked.success) }
-}
-
-/** The answer comes from the JSON of the child's handoff, so it is JSON itself. */
-// oxlint-disable-next-line anti-slop/no-unknown-parameters -- boundary: a value that a JSON Schema of model-written code decoded
-function toScriptValue(value: unknown): NonNullable<ToolResult["scriptValue"]> | null {
-  if (typeof value === "string" || typeof value === "number" || typeof value === "boolean" || (typeof value === "object" && value !== null)) return value
-  return null
 }

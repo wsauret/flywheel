@@ -13,9 +13,9 @@ import { durationMs } from "../../../../infra/diagnostics/operation-log.js";
 import { probeLoopUnit } from "../../../../infra/diagnostics/event-loop-lag.js";
 import { summarizeProviderError, type ProviderErrorDiagnostic } from "../../../../infra/providers/llm/errors/provider-error-diagnostic.js";
 import { classifyApiError } from "../../../../infra/providers/llm/errors/provider-error-copy.js";
-import { type AgentRuntimeError, ApiError, ContentFiltered, fromStreamError, ProviderAuditSettlementError, StreamStalled } from "../../llm/routing/runtime-errors.js";
+import { type AgentRuntimeError, ApiError, ContentFiltered, fromStreamError, ProviderAuditSettlementError, RequestRefused, StreamStalled } from "../../llm/routing/runtime-errors.js";
 import { normalizeProviderAttemptFailure, ProviderAttemptFailure, type ProviderFailure } from "../../llm/stream/provider-failure.js";
-import { type AssistantMetadata, type LLMClient, type ProviderRequestAttribution, providerRequestAttribution, presentToolHistory, type ProviderStreamEvent, type RepetitionGuard, type ServingAttempt, type ServingCandidate, type StreamOptions } from "../../llm/types.js";
+import { type AssistantMetadata, type LLMClient, type ProviderRequestAttribution, providerRequestAttribution, presentToolHistory, type ProviderStreamEvent, type RepetitionGuard, type RequestCaller, type ServingAttempt, type ServingCandidate, type StreamOptions } from "../../llm/types.js";
 import { type LlmStopReason, modelFamilyApi } from "../../../../infra/providers/llm/conversation/messages.js";
 import type { ConversationMessage } from "../../../../infra/providers/llm/conversation/conversation-message.js";
 import type { ReadConversationImages, ServedImages } from "../../llm/image-ids.js";
@@ -60,6 +60,7 @@ export interface AssistantAttemptInput {
    *  the counters; the stream owns the recording. */
   requestAudit: ProviderRequestAuditWriter | undefined;
   usageSettlement?: UsageSettlementContext;
+  requestCaller?: RequestCaller | undefined;
   /** Historical tool contracts lowered for this request. */
   toolHistoryProjection?: import("../../../session/runtime-facts/provider-request-audit-types.js").PromptToolHistoryProjection;
   turn: number;
@@ -278,6 +279,7 @@ export function createAssistantAttempt(candidate: AttemptCandidate, input: Assis
           ...(input.servedImages === undefined ? {} : { labelImage: input.servedImages.request(input.readConversationImages) }),
           telemetry: streamTelemetry,
           onDispatch: () => {
+            if (input.requestCaller?.admitDispatch() === false) throw new RequestRefused({ message: "The caller refused the request before it was sent." });
             dispatched = true;
             return auditHandle ? input.requestAudit?.recordDispatch?.(auditHandle) : undefined;
           },
@@ -360,28 +362,20 @@ export function createAssistantAttempt(candidate: AttemptCandidate, input: Assis
         reasoningChars: failure.reasoningChars,
       } });
     }
+    const recordFailure = (level: "debug" | "warn" | "error", message: string, kind: { readonly outcome: string } | { readonly tag: string }): void => {
+      const fields = { ...kind, textBlocks: result.assistantContent.length, toolCalls: result.toolCalls.length, durationMs: durationMs(start) };
+      // The caller of the request receives its failure, whose text can quote the request.
+      if (input.requestCaller) log.debug(message, fields);
+      else log[level](message, { error: diagnostic, errorDetail: errorDetail(err), ...fields });
+    };
     if (recoverable) {
-      log[typed._tag === "DegenerateRepetition" ? "debug" : "warn"]("assistant turn stream failed", {
-        error: diagnostic,
-        errorDetail: errorDetail(err),
-        outcome: recoverable.kind,
-        textBlocks: result.assistantContent.length,
-        toolCalls: result.toolCalls.length,
-        durationMs: durationMs(start),
-      });
+      recordFailure(typed._tag === "DegenerateRepetition" ? "debug" : "warn", "assistant turn stream failed", { outcome: recoverable.kind });
       finalizeOutcome(result, recoverable, { ...replayIdentity, ...requestEffort });
       return result;
     }
     if (cause instanceof ThinkingPrefixMismatchError && cause.canOmitThinking) {
       log.info("provider rejected replayed thinking before output", { attemptId, model: serving.model, accessProvider: serving.accessProvider });
-    } else log.error("assistant turn stream failed (fatal)", {
-      error: diagnostic,
-      errorDetail: errorDetail(err),
-      tag: typed._tag,
-      textBlocks: result.assistantContent.length,
-      toolCalls: result.toolCalls.length,
-      durationMs: durationMs(start),
-    });
+    } else recordFailure("error", "assistant turn stream failed (fatal)", { tag: typed._tag });
     finalizeOutcome(result, { kind: "stream_error", error: typed }, { ...replayIdentity, ...requestEffort });
     return result;
   } finally {

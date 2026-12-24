@@ -68,7 +68,7 @@ function plan(kernel: Partial<KernelToolDeps> = {}, runtimes: RuntimeEntries = [
 const expected = {
   core: ["apply_patch", "bash", "edit", "list", "read", "search", "write"],
   ambient: ["change_directory", "handoff", "list_sessions", "message_session", "models", "init_experiment", "log_experiment", "checkpoint_read", "checkpoint_replace", "checkpoint_decide", "papercut_dispose", "papercut_log", "process.native", "run_experiment", "skill"],
-  "opt-in": ["artifact", "computer", "definition_overrides", "generate_image", "memory", "recall", "skill_manage", "ask_user", "code", "subagent", "subagent.script", "web", "workflow"],
+  "opt-in": ["artifact", "computer", "definition_overrides", "generate_image", "memory", "recall", "skill_manage", "ask_user", "code", "code.llm", "subagent", "subagent.script", "web", "workflow"],
 } as const;
 const categories = ["core", "ambient", "opt-in"] as const;
 const defaultCore = ["bash", "edit", "list", "read", "search", "write"];

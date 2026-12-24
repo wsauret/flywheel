@@ -62,9 +62,17 @@ function harness(options: {
   openStores.push(() => { writer.dispose(); store.close() })
   const calls: string[] = []
   const opened: string[] = []
+  const reader = asAsyncEventReadSurface(store)
+  let rowsRead = 0
   const session: Parameters<typeof createSessionUsageSettlement>[0] = {
     owner: { kind: "session", sessionId: "parent" },
-    reader: asAsyncEventReadSurface(store),
+    reader: {
+      readInFlight: async (...query) => {
+        const rows = await reader.readInFlight(...query)
+        rowsRead += rows.length
+        return rows
+      },
+    },
     writer: {
       ...writer,
       putInFlight: async (kind, key, payload) => {
@@ -99,6 +107,8 @@ function harness(options: {
   const settlement = createSessionUsageSettlement(session)
   return {
     settlement, calls, opened,
+    /** The settlement cells that the settlement read from the store. */
+    rowsRead: () => rowsRead,
     /** Writes a settlement cell as an earlier process left it. */
     leaveCell: (attemptId: string, payload: InFlightPayload) => writer.putInFlight("usage.settlement", attemptId, payload),
     recoverSession: () => recoverSessionUsageSettlements(session, settlement),
@@ -108,6 +118,16 @@ function harness(options: {
 }
 
 describe("usage settlement", () => {
+  test("a settlement reads its own cell, however many others are live", async () => {
+    const run = harness()
+    const attemptIds = Array.from({ length: 10 }, (_, index) => `00000000-0000-4000-8000-0000000001${String(index).padStart(2, "0")}`)
+    for (const attemptId of attemptIds) await run.settlement.begin({ ...draft, requestId: attemptId, entry: { ...entry, attemptId } })
+    for (const attemptId of attemptIds) await run.settlement.settle(attemptId, { served: true })
+    expect(run.rowsRead()).toBe(attemptIds.length)
+    expect(run.cells()).toEqual([])
+    expect(run.facts().filter(({ type }) => type === "model.usage.measured")).toHaveLength(attemptIds.length)
+  })
+
   test.each(["recovery-during-live", "concurrent", "ledger-committed"] as const)("publishes one mirror pair across live settlement and recovery: %s", async (mode) => {
     const directory = temporaryDirectory("flywheel-usage-settlement-")
     const store = createSqliteEventStore(join(directory, "events.sqlite"))

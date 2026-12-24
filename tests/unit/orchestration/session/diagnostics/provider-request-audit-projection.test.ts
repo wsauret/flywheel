@@ -206,6 +206,32 @@ describe("provider-request-audit projection invariants", () => {
     ])).toThrow(InvariantViolation)
   })
 
+  test("resolves a request's prompt and tool bodies only in the scope that stores them", () => {
+    const own = (requestId: string, position: number, owner: { aggregateId?: string; identity?: typeof identity & { conversationId?: string } }, bodies: boolean) => {
+      const scoped = { requestId, identity: owner.identity ?? identity }
+      const { systemPrompt: _body, ...hashes } = promptFact(requestId).payload
+      return [
+        storedFact({ ...promptFact(requestId), payload: { ...hashes, ...(bodies ? { systemPrompt: "system" } : {}), ...scoped } }, position),
+        ...(bodies ? [storedFact({ ...toolSurfaceFact(requestId), payload: { ...toolSurfaceFact(requestId).payload, ...scoped } }, position + 1)] : []),
+        storedFact({ ...requestedFact(requestId), payload: { ...requestedFact(requestId).payload, ...scoped } }, position + 2),
+      ].map((fact) => ({ ...fact, aggregateId: owner.aggregateId ?? fact.aggregateId }))
+    }
+    const chat = { identity: { providerSessionKey: "chat", conversationId: "chat" } }
+    const call = { identity: { providerSessionKey: "call-1" } }
+    const nextCall = { identity: { providerSessionKey: "call-2" } }
+    const missing = { kind: "missing-producer-event" }
+    // The one-shot requests of one owner share their bodies, and so do the requests of one conversation.
+    expect(loadProviderRequestAuditFromEvents([...own("a", 1, call, true), ...own("b", 4, nextCall, false)])).toHaveLength(2)
+    expect(loadProviderRequestAuditFromEvents([...own("a", 1, chat, true), ...own("b", 4, chat, false)])).toHaveLength(2)
+    // A body of the same hash in another scope does not stand in for a missing one.
+    for (const [owner, other] of [[call, { ...call, aggregateId: "workflow:test" }], [call, chat], [chat, call]] as const) {
+      const events = [...own("a", 1, other, true), ...own("b", 4, owner, false)]
+      let caught: unknown
+      try { loadProviderRequestAuditFromEvents(events) } catch (error) { caught = error }
+      expect(caught).toMatchObject(missing)
+    }
+  })
+
   test("projects transport context only for a response that recorded it", () => {
     const opened = [storedFact(promptFact("req-context")), storedFact(toolSurfaceFact("req-context"), 2), storedFact(requestedFact("req-context"), 3)]
     const failed = loadProviderRequestAuditFromEvents([...opened, storedFact(responseFact("req-context", { outcome: "stream_error" }), 4)])[0]?.response

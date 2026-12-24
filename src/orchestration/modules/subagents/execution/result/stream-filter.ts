@@ -1,5 +1,6 @@
 import { errorMessage } from "../../../../../infra/diagnostics/error-message.js";
 import { Log } from "../../../../../infra/diagnostics/log.js";
+import type { UsageEntry } from "../../../../../infra/providers/llm/usage/usage-entry.js";
 import type { RuntimeEvent } from "../../../../../infra/substrate/runtime-facts/runtime-event-types.js";
 import { createToolUseCounter, extractToolResultRecords } from "../../../../../infra/substrate/runtime-facts/runtime-tool-records.js";
 import type { SubagentTurnLogObserver } from "./work-log.js";
@@ -32,6 +33,23 @@ export function createSubagentStats(): SubagentStats {
     totalReasoningTokens: 0,
     toolUseCount: 0,
   };
+}
+
+/** Counts the run's settled usage in place of its runner's own counters. The entries hold the model calls of the run's
+ *  scripts too, and the runner counts only its own requests. A run without settled usage keeps the counters. */
+export function countSettledUsage(stats: SubagentStats, entries: readonly UsageEntry[]): void {
+  if (entries.length === 0) return;
+  Object.assign(stats, { ...createSubagentStats(), toolUseCount: stats.toolUseCount });
+  for (const entry of entries) {
+    if (entry.coverage === "unmeasured") continue;
+    const { input, output, cacheRead, cacheWrite, reasoning } = entry.tokens;
+    stats.totalInputTokens += input;
+    stats.totalOutputTokens += output;
+    stats.totalCacheReadTokens += cacheRead ?? 0;
+    stats.totalCacheCreateTokens += cacheWrite;
+    stats.totalReasoningTokens += reasoning;
+    if (entry.price.kind === "priced") stats.totalCostUsd += entry.price.estimatedUsd;
+  }
 }
 
 export function createFilteredSubagentStream(input: {

@@ -284,7 +284,7 @@ When a model response stalls while composing an oversized operation, Flywheel re
 
 ## PI-AGENT-019: Subagent budget caps are reported honestly
 
-When a subagent stops at its turn budget, the parent agent and every client see a partial result, distinct from a completed or failed run, so unfinished work is never read as done. The turn budget counts every model request of the dispatch, including requests of runs that recovery started again after a provider fault; only an explicit Resume starts a new budget. An explicit Resume of a run that ended at its turn budget runs with no turn budget, unless the Resume sets one.
+When a subagent stops at its turn budget, the parent agent and every client see a partial result, distinct from a completed or failed run, so unfinished work is never read as done. The budget counts every model request of the dispatch, also in runs that recovery started again. A model call that the subagent's script makes counts before it is sent, with each repair of its answer, each provider retry, and each repeat after a restart. Only an explicit Resume starts a new budget. A run that ended at its budget resumes without one, unless the Resume sets one.
 
 ## PI-AGENT-138: A turn budget asks an agent to wrap up
 
@@ -629,6 +629,10 @@ Subagents can dispatch their own subagents, at most three deep below the chat or
 ## PI-AGENT-183: A script can start subagents
 
 With Code mode and Subagents on, a script can start subagents with agent() and wait for their results. Each one is an ordinary subagent with its own session, card and controls. It follows the same nesting, grants and queue as a direct dispatch, and no script call limit refuses it (PI-AGENT-044). The result of a subagent that completed reaches only the script that waits for it. One that did not complete, or that still runs when the script ends, also reports to the conversation by a notice (PI-AGENT-033). A script cannot choose a subagent's model.
+
+## PI-AGENT-184: A script can make single model calls
+
+With Code mode on, a script can call llm() with a prompt and receive text, or a value checked against a schema that it gives. A call sees only its own prompt, runs no tools, and stays out of the conversation. It counts toward the chat's usage and against the model-request budget of the agent whose script makes it.
 
 ## PI-AGENT-045: Large unused session scratch is reclaimed
 

@@ -381,6 +381,14 @@ export interface StreamOptions {
   labelImage?: import("./image-ids.js").ImageLabeler;
 }
 
+/** The code that asks for a run's model requests and answers for each one. It receives every failure, so the layers
+ *  below it keep the provider's own words out of the log. */
+export interface RequestCaller {
+  /** Asked immediately before each request goes to a provider, a retry or a failover included. False refuses the
+   *  request: nothing is sent, and the run ends without another attempt. */
+  admitDispatch(): boolean;
+}
+
 /** The owners of a request's tool output that the agent loop gives every request (`StreamOptions`). */
 export type ToolOutputOwners = Pick<StreamOptions, "executionCwd" | "artifactScopeId" | "savedOutputPath">;
 
@@ -705,6 +713,9 @@ export interface AdmittedModelRequestRun<T, Kind extends RequestKind = ModelRequ
   readonly onResample?: (resample: ProviderResample) => void;
   /** Brackets an account login wait after execution settles, outside stream deadlines. */
   readonly onLoginWait?: (waiting: boolean) => void;
+  /** Whether the routing record of the request names only the kind of each failure, because its text can quote the
+   *  request. Read when the record is written. */
+  readonly omitsProviderWords?: () => boolean;
 }
 
 /** One real request admitted against one immutable candidate capture and its

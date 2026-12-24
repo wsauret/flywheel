@@ -33,7 +33,7 @@ import { planToolExposure, type ToolExposurePlan } from "../src/orchestration/ag
 import type { CapabilityAccess, RuntimeTool } from "../src/orchestration/agent-runtime/tools/types.js";
 import type { AgentPurpose } from "../src/orchestration/agent-runtime/types.js";
 import { type FirstPartyModuleComposition, disabledAgentTypes } from "../src/orchestration/module-contract/module-catalog.js";
-import { createCodeModeRuntime } from "../src/orchestration/modules/code-mode/runtime.js";
+import { codeToolFactory, type CodeModeRuntime } from "../src/orchestration/modules/code-mode/runtime.js";
 import { createCodeModeService } from "../src/orchestration/modules/code-mode/service.js";
 import type { BenchmarkAdmissionDeps } from "../src/orchestration/modules/development/benchmark/persona/admission.js";
 import { createIosSimulatorTool } from "../src/orchestration/modules/development/ios-simulator-tool.js";
@@ -205,12 +205,12 @@ function hostRuntimes(purpose: AgentPurpose): (readonly [string, unknown])[] {
     refresh: notDispatched, proposal: () => undefined, finalizeSkillPublication: notDispatched,
   };
   const mcp = { ports: { namespaces: () => [{ name: "docs", description: "external tools" }], tools: () => [{ server: "docs", name: "lookup", inputSchema: { type: "object" } }], call: notDispatched, toolsGeneration: () => 0 } };
-  const services = composeModuleServices([["code-mode", createCodeModeService({ openWorker: notDispatched })], ["mcp", mcp]]);
+  const codeMode: CodeModeRuntime = { createTool: codeToolFactory(createCodeModeService({ openWorker: notDispatched })), callModel: notDispatched };
   return [
     ["web", () => ({ available: () => true, run: notDispatched })],
     ["definition-overrides", overrides],
-    ["code-mode", createCodeModeRuntime({ modules: services })],
-    ["mcp", createMcpRuntime({ modules: services })],
+    ["code-mode", codeMode],
+    ["mcp", createMcpRuntime({ modules: composeModuleServices([["mcp", mcp]]) })],
     // SAFETY: tool construction reads no field of the benchmark deps; only a launch does.
     // oxlint-disable-next-line typescript/consistent-type-assertions -- boundary: a stand-in host that never launches
     ["development", { iosSimulator: createIosSimulatorTool({ execute: notDispatched }), ...(purpose.kind === "interactive-chat" ? { benchmark: {} as BenchmarkAdmissionDeps } : {}) }],

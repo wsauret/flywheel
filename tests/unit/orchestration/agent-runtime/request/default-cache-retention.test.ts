@@ -17,6 +17,7 @@ const PURPOSES: ReadonlyArray<readonly [AgentPurpose, "5m" | "1h"]> = [
   [{ kind: "learning-review-audit", prompt }, "5m"],
   [{ kind: "session-title", prompt }, "5m"],
   [{ kind: "chat-side-call" }, "5m"],
+  [{ kind: "script-model-call", prompt }, "5m"],
   [{ kind: "chat-routing-benchmark" }, "5m"],
   [{ kind: "persona-benchmark" }, "5m"],
 ]

@@ -222,7 +222,7 @@ export function startScript(launch: ScriptLaunch, host: ScriptHost): ScriptRun {
     })), (acquired) => acquired.close())
     batch = opened
     yield* Effect.addFinalizer(() => Effect.sync(() => share.hold(0)))
-    const bridge = createBridge({ batch: opened, logs, limits, share, calls, over: over.signal, end, scriptId: parentToolUseId })
+    const bridge = createBridge({ batch: opened, functions: launch.tools.functions, logs, limits, share, calls, over: over.signal, end, scriptId: parentToolUseId })
     let suspended = yield* runOnWorker(bridge, snapshot, undefined, firstSlot)
     while (suspended !== undefined) {
       // A busy host can take a suspension a little after the limit passed.

@@ -178,6 +178,13 @@ describe("resolveToolRowPresentation", () => {
     expect(resolveToolRowPresentation("message_session", message, executionCwd, { targetDescription: "Recorded goal" }).presentation).toEqual({ name: "Message to", detail: "Recorded goal" });
   });
 
+  it("names a script's model call by its label, and by the model that answered also without one", () => {
+    const row = (label: string, targetDescription?: string) => resolveToolRowPresentation("llm", { label }, executionCwd, targetDescription === undefined ? {} : { targetDescription }).presentation;
+    expect([row("Sort", "gpt-6-luna"), row("Sort"), row(" ", "gpt-6-luna")]).toEqual([
+      { name: "Model Call", detail: "Sort (gpt-6-luna)" }, { name: "Model Call", detail: "Sort" }, { name: "Model Call", detail: "gpt-6-luna" },
+    ]);
+  });
+
   it("retains ordinary tool display names and argument details", () => {
     expect(resolveToolRowPresentation("read", { path: "/home/user/project/src/index.ts", offset: 10, limit: 20 }, executionCwd).presentation).toEqual({ name: "Read", detail: "src/index.ts:11-30" });
     expect(resolveToolRowPresentation("edit", {}, executionCwd).presentation).toEqual({ name: "Edit", detail: "" });

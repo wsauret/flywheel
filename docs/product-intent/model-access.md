@@ -194,6 +194,10 @@ Opening model selection or provider model controls shows saved choices at once a
 
 Flywheel resolves each role once at agent startup. A saved pair always applies. Otherwise, the role tries its ordered model and effort pairs, including repeated families. Then it takes its fallback tier's newest model, subscription-served first, at its fallback effort. A benchmarked role's fallback is the average price tier, rounded toward cheaper, and the most common effort, ties to higher, of its settings that pass the benchmark filters. Another role uses its first preference's tier and effort. An empty tier yields to the nearest populated tier, then an unranked model. An unsupported effort maps to the nearest supported one.
 
+## PI-MODEL-110: Scripts' model calls have a role of their own
+
+The role of a script's model calls appears in model settings like every other role. A script cannot choose the model. The default is an inexpensive model at low effort.
+
 ## PI-MODEL-087: An agent never changes its model on its own
 
 Every agent, a chat included, runs only on its own model and effort. Flywheel never moves an agent to another model, also when its model's quota is spent, its account is signed out, or its model is turned off. The agent waits until its model can serve, and only the person changes its model. A saved model that every account turns off follows the newest turned-on later version of its family, such as a newer GPT Sol for an older one.

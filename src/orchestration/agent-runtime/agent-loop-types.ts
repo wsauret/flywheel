@@ -14,7 +14,7 @@ import type { ProviderRequestAuditWriter } from "./llm/provider-request-audit.js
 import type { UsageSettlementContext } from "./request/usage/attempt-settlement.js";
 import type { BackgroundExecutionOwner } from "./background-execution/background-execution-owner.js";
 import type { AfterToolCallHook } from "./loop/tool-calls/agent-loop-tools.js";
-import type { CacheRetention, ServingAttempt, StreamEvent, TurnModelClient } from "./llm/types.js";
+import type { CacheRetention, RequestCaller, ServingAttempt, StreamEvent, TurnModelClient } from "./llm/types.js";
 import type { ContentBlock, ConversationMessage } from "../../infra/providers/llm/conversation/conversation-message.js";
 import type { SystemPromptTiers } from "./llm/system-prompt-tiers.js";
 import type { PromptPrefixHold } from "./loop/turn/prompt-prefix-hold.js";
@@ -30,7 +30,7 @@ import type { ReadCommandEvidence, ReadToolResults } from "../../workflows/outpu
 import type { StreamingEditValidationService } from "./tools/edit/streaming-edit-validation.js";
 import type { RestoredAgentWait } from "../session/conversation/turn-end-record.js";
 import type { FinalizedCheckpointSwap } from "../session/conversation/tree/conversation-tree-writer.js";
-import type { AgentRunTally, PersonWait } from "./loop/agent-loop-state.js";
+import type { AgentRunTally, PersonWait, TurnModelCalls } from "./loop/agent-loop-state.js";
 
 interface HandoffContent {
   [key: string]: unknown;
@@ -196,6 +196,9 @@ export interface AgentLoopOptions {
    *  reminders (turn-reminders.ts), then the capability narrowing statement when one is due (capability-narrowing.ts),
    *  then the updates of the fixed system prompt (prompt-baseline.ts). */
   turnReminders?: (messages: readonly ConversationMessage[]) => Promise<readonly ConversationMessage[]>;
+  /** False for a run whose requests state nothing about their host: neither the route's messages, such as the
+   *  environment, nor the turn reminders join its history. */
+  hostMessages?: false;
   /** A compaction replaced the history with a fresh context, whose next request renders its own fixed system prompt
    *  (ARCH-CONTEXT-044). */
   onContextReset?: () => void;
@@ -270,10 +273,10 @@ export interface AgentLoopOptions {
   maxLLMCalls?: number;
   /** The budget that replaces `maxLLMCalls` while the run is parked. */
   turnBudgetOverride?: () => TurnBudgetOverride | undefined;
-  /** The model calls that earlier runs of this turn started. The loop's call
-   *  count starts from them, so the budget trailer and the hard cap read
-   *  one count across the runs that recovery starts. */
-  priorLLMCalls?: number;
+  /** The model requests of the turn. The loop and the scripts of its calls count in it, so the budget trailer and the
+   *  hard cap read one count across the runs that recovery starts. */
+  modelCalls?: TurnModelCalls;
+  requestCaller?: RequestCaller;
   /** Counts the loop keeps for the run's completion record. */
   tally?: AgentRunTally;
   /** Stable provider session identity of this run: session headers, provider

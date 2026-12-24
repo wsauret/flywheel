@@ -2,7 +2,7 @@ import type { AgentLoopWakeInput } from "../../../../infra/substrate/events/agen
 import type { ResilienceDeps } from "../agent-resilience.js"
 import type { Agent, AgentRunResult } from "../../types.js"
 import type { RetryState } from "../../llm/retry-budget.js"
-import type { AgentRunTally } from "../../loop/agent-loop-state.js"
+import type { AgentRunTally, TurnModelCalls } from "../../loop/agent-loop-state.js"
 
 /** Thrown by createContext to signal that the turn is stale and should abort. */
 export class AgentTurnAborted extends Error {
@@ -12,8 +12,8 @@ export class AgentTurnAborted extends Error {
 /** The budget accounting of one run of a turn, which the turn owns across the
  *  runs that recovery starts (ARCH-RUNTIME-003). */
 interface AgentTurnRun {
-  /** The model calls that the earlier runs of this turn started. */
-  readonly priorLLMCalls: number
+  /** The model requests of the turn, which every run counts in. */
+  readonly modelCalls: TurnModelCalls
   /** The run's counts. The runner keeps them current, so the turn reads them
    *  also when the run rejects. */
   readonly tally: AgentRunTally

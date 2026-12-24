@@ -168,6 +168,7 @@ const KINDS = new Map<string, Kind>(Object.entries({
   "workflow title": { purpose: SESSION_TITLE_PURPOSE, model: "claude-sonnet-5-5", effort: "medium", conversation: "stateless", options: () => ({ memorySnapshot: null }) },
   "chat learning review": { purpose: { kind: "chat-learning-review", review: { reviewRunId: "chat-review" } }, model: "claude-sonnet-5-5", effort: "high", conversation: "replay", options: ({ background }) => ({ runtimeSurfaces: { background }, maxLLMCalls: 8 }) },
   "learning-review audit": { purpose: { kind: "learning-review-audit", prompt: { kind: "literal", systemPrompt: "Audit the candidate." } }, model: "claude-haiku-5-5", effort: "medium", conversation: "ephemeral", options: () => ({ maxLLMCalls: 1 }) },
+  "script model call": { purpose: { kind: "script-model-call", prompt: { kind: "literal", systemPrompt: "Answer the task." } }, model: "claude-haiku-5-5", effort: "low", conversation: "replay", options: () => ({ maxLLMCalls: 1 }) },
   "side question": { purpose: { kind: "chat-side-call" }, model: "claude-opus-5-5", effort: "high", conversation: "context-only" },
 } satisfies { readonly [name: string]: Kind }))
 

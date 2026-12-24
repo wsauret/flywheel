@@ -110,6 +110,29 @@ describe("planToolExposure with Code mode", () => {
     expect(noSubagents.tools.get("code")?.description).not.toContain("await agent(prompt");
   });
 
+  it("gives llm() to the scripts of every agent that may call the code tool, in the same bytes for one that may not", async () => {
+    const runtime = codeModeRuntimeOver();
+    const functions: (ReadonlyMap<string, ScriptFunction> | undefined)[] = [];
+    const createTool = (revision: string | undefined): DeferredToolFactory => (eligible, namespaces, refused, scriptFunctions) => {
+      functions.push(scriptFunctions);
+      return runtime.createTool(revision)(eligible, namespaces, refused, scriptFunctions);
+    };
+    const runtimes = [["code-mode", { createTool, callModel: async () => ({ content: "answered", outcome: "ok" }) }]] as const;
+    const kernel = { treeHosted: true, capabilities: ALL_CAPABILITIES };
+    const granted = await plan(kernel, runtimes, { granted: callerToolGrant(["code"]) });
+    const ungranted = await plan(kernel, runtimes, { granted: callerToolGrant(["read"]) });
+    const switchedOff = await plan(kernel, runtimes, { live: composeFirstPartyModules(undefined, ["code-mode"]) });
+    const absent = await plan({ ...kernel, moduleSnapshot: composeFirstPartyModules(undefined, ["code-mode"]) }, runtimes);
+    const answers = await Promise.all(functions.map(async (planned) => String((await planned?.get("llm")?.tool.execute({ prompt: "x" }, makeContext()))?.content)));
+    expect(answers).toEqual(["answered", expect.stringContaining("not granted"), expect.stringContaining("code-mode is turned off")]);
+
+    const description = granted.tools.get("code")?.description;
+    expect(description).toContain("await llm(prompt");
+    for (const planned of [ungranted, switchedOff]) expect(planned.tools.get("code")?.description).toBe(description);
+    for (const planned of [granted, ungranted, switchedOff]) for (const names of [planned.tools, planned.eligibleTools]) expect(names.has("llm")).toBe(false);
+    expect(absent.tools.has("code")).toBe(false);
+  });
+
   it("admits a script-only function without a direct tool by its own registration, and names the module that turned it off", async () => {
     const fetched = { ...nestedTool("fetch", async () => ({ content: "page", outcome: "ok" })), action: "web_search" as const };
     const declaration = {

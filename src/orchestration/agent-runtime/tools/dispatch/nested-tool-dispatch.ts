@@ -327,7 +327,8 @@ export function createNestedToolDispatchBatch(options: {
         try: async () => options.publisher.input({ ...prepared.call, input: prepared.input }, tool, meta),
         catch: toolInputRefusal,
       });
-      options.onNestedStart?.(`-> ${scriptFunction ? name : toolExpression(prepared.call.name)} ${JSON.stringify(redactDeep(prepared.call.input))}`);
+      const shown = called && called.callSummary ? called.callSummary(prepared.call.input) : prepared.call.input;
+      options.onNestedStart?.(`-> ${scriptFunction ? name : toolExpression(prepared.call.name)} ${JSON.stringify(redactDeep(shown))}`);
       if (tool.deferUntilAssistantCommitted && !(yield* Effect.promise(() => heldUntilCommitted(entry)))) {
         const notStarted: ToolResult = { content: `Tool '${tool.name}' never started: its script ended before the message that holds the script was saved.`, outcome: "interrupted" };
         yield* publishTerminal(entry, notStarted);
