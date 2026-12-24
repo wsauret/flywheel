@@ -1,0 +1,58 @@
+docs/architecture-intent/providers.md
+  h_4b47e9e4a8b456 250,290,318-320
+docs/product-intent/model-access.md
+  h_4b47e9e4a8b456 19-23,433
+src/infra/substrate/events/events.ts
+  h_4b47e9e4a8b456 60
+src/infra/substrate/events/session-notice.ts
+  h_4b47e9e4a8b456 46
+src/orchestration/agent-runtime/llm/errors.ts
+  h_4b47e9e4a8b456 154-155
+src/orchestration/agent-runtime/llm/routing/failover-client.ts
+  h_4b47e9e4a8b456 59,143-146,151-152,226-228,232,250-251,269-277,333-334,395-412,414-416,418-428,430-461,463-480,482-483,514-523,533-536,680,790-791,803-804,817-818,824
+src/orchestration/agent-runtime/llm/routing/provider-availability-types.ts
+  h_4b47e9e4a8b456 198-204,206-209
+src/orchestration/agent-runtime/llm/routing/provider-availability.ts
+  h_4b47e9e4a8b456 70-72,210-211,214,219-224,363-379,441,622,645-648,650-654
+src/orchestration/modules/development/benchmark/persona/admission.ts
+  h_4b47e9e4a8b456 166
+src/orchestration/session/control/capacity-wait-cell.ts
+  h_4b47e9e4a8b456 20
+src/orchestration/session/control/capacity-wait.ts
+  h_4b47e9e4a8b456 40-41,68,76
+src/protocol/session/session-catalog-protocol-schemas.ts
+  h_4b47e9e4a8b456 16
+src/tui/components/notices/capacity-wait-notice.tsx
+  h_4b47e9e4a8b456 18-19
+tests/unit/orchestration/agent-runtime/llm/_provider-chain-harness.ts
+  h_4b47e9e4a8b456 6,40,80,114-118
+tests/unit/orchestration/agent-runtime/llm/adapter-boundary-regressions.test.ts
+  h_4b47e9e4a8b456 171,179,182,188-189,191
+tests/unit/orchestration/agent-runtime/llm/routing/failover-client-failover.test.ts
+  h_4b47e9e4a8b456 382,386-387,390-396
+tests/unit/orchestration/agent-runtime/llm/routing/failover-client-outage.test.ts
+  h_4b47e9e4a8b456 277,279,282,317-331,333-349,451-462,466-467
+tests/unit/orchestration/agent-runtime/llm/routing/failover-client-retry.test.ts
+  h_4b47e9e4a8b456 103-106,128-147
+tests/unit/orchestration/agent-runtime/llm/routing/failover-client.test.ts
+  h_4b47e9e4a8b456 278,281
+tests/unit/orchestration/agent-runtime/llm/routing/provider-availability-authority.test.ts
+  h_4b47e9e4a8b456 555-556,559
+tests/unit/orchestration/agent-runtime/llm/routing/provider-availability-outage.test.ts
+  h_4b47e9e4a8b456 77-78,81,84,86,89,92,105
+tests/unit/orchestration/agent-runtime/llm/routing/provider-availability.test.ts
+  h_4b47e9e4a8b456 48,57-58
+tests/unit/orchestration/agent-runtime/llm/stream/provider-failure.test.ts
+  h_4b47e9e4a8b456 115-123
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "d45865b3e91b29c7a9e3595aea4aa643b20cc8db",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
