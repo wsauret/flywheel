@@ -389,7 +389,7 @@ test("disclosed web edits page metadata with collapsed previews and read bytes o
     assert.equal(requests.filter(request => request.type === "mutationFiles").length, 1)
     ;[...observers].filter(observer => observer.tag === "div").at(-1)!.show()
     await flush()
-    assert.match(row.text(), /private.ts not shown \(sensitive\)/)
+    assert.match(row.text(), /private\.tsnot shown \(sensitive\)/)
     assert.equal(row.files().length, 3)
     assert.deepEqual(requests.filter(request => request.type === "mutationFiles").map(request => request.offset), [0, 2])
     row.close()

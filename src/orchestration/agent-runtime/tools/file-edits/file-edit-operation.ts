@@ -1,4 +1,5 @@
 import { resolve } from "node:path"
+import type { MutationDiffBudget } from "../../../../infra/substrate/file-mutations/mutation-evidence.js"
 import { PersistenceWriteRefused } from "../../../../infra/substrate/store/event-store-types.js"
 import { ContainedPathError, type ContainedFileMetadata, type ContainedFileSnapshot, type FileMutationAttemptResult } from "../../../../infra/platform/files/descriptor-directory/descriptor-directory-contract.js"
 import { sha256Of } from "../../../../infra/substrate/runtime-facts/content-evidence.js"
@@ -64,6 +65,8 @@ export interface FileEditContext {
   readonly signal?: AbortSignal
   readonly sessionEventWriter?: FileMutationFactWriter
   readonly origin?: FileMutationOrigin
+  /** The diffs that the tool call can still keep, for a call that publishes in several operations. */
+  readonly diffBudget?: MutationDiffBudget | undefined
 }
 
 export interface FileEditPublication<Plan extends PlannedFileEdit = PlannedFileEdit> {
@@ -208,7 +211,7 @@ async function preparePublications<Plan extends PlannedFileEdit>(context: FileEd
     }
   })
   if (context.sessionEventWriter && !context.origin) throw new Error("File mutation publication requires an origin")
-  const mutations = context.origin ? await prepareFileMutationOperation({ sessionEventWriter: context.sessionEventWriter, origin: context.origin }, mutationPlans) : []
+  const mutations = context.origin ? await prepareFileMutationOperation({ sessionEventWriter: context.sessionEventWriter, origin: context.origin, diffBudget: context.diffBudget }, mutationPlans) : []
   return plans.map((plan, index) => ({
     plan,
     before: befores[index],

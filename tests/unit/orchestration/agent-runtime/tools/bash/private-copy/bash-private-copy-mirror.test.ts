@@ -535,4 +535,34 @@ describe("private copy mirror", () => {
     expect(second.snapshot.files.get(big)).toEqual(first.snapshot.files.get(big));
     expect(scanSessionChanges(home, root, second.snapshot)).toEqual({ kind: "observed", changes: [], removedDirectories: [] });
   });
+
+  it.each(["live", "adopted"] as const)("reads the same bytes for any number of session files past the file limit of the %s copy", (copy) => {
+    const scanPast = (extra: number) => {
+      const root = fs.realpathSync(createDirectory("mirror-session-limits-"));
+      const scratchDir = path.join(root, ".flywheel", "sessions", "own", "scratch");
+      const home = path.join(scratchDir, "mutations", "one");
+      fs.mkdirSync(home, { recursive: true });
+      const file = (index: number) => path.join(scratchDir, `f${String(index).padStart(3, "0")}.txt`);
+      for (let index = 0; index < 5 + extra; index++) fs.writeFileSync(file(index), "before\n");
+      // Sorts after every changed file, so only its fingerprint can show that it kept its contents.
+      fs.writeFileSync(path.join(scratchDir, "unchanged.txt"), "same\n");
+      const { snapshot } = snapshotSessionFolder(home)!;
+      // Another length, because a rewrite of the same size can share the timestamp tick of the first write.
+      for (let index = 0; index < 5 + extra; index++) fs.writeFileSync(file(index), "after!!\n");
+      fs.unlinkSync(file(6));
+      using read = spyOn(fs, "readFileSync");
+      const observed = scanSessionChanges(home, root, copy === "live" ? snapshot : undefined, { diffs: 2, files: 5 });
+      if (observed.kind !== "observed") throw new Error("the before image was damaged");
+      const bytes = read.mock.results.reduce((sum, { value }) => sum + (Buffer.isBuffer(value) ? value.byteLength : 0), 0);
+      return { bytes, reads: read.mock.calls.length, changes: observed.changes };
+    };
+    const few = scanPast(3);
+    const many = scanPast(60);
+    expect([few.reads, few.bytes]).toEqual([10, 75]);
+    expect([many.reads, many.bytes]).toEqual([few.reads, few.bytes]);
+    expect(few.changes.map(change => change.kind)).toEqual(["text", "text", "identified", "identified", "identified", "fingerprinted", "fingerprinted", "fingerprinted"]);
+    expect(few.changes[2]).toMatchObject({ before: { bytes: 7 }, after: { bytes: 8 }, patch: { kind: "omitted", reason: "call_over_budget" } });
+    expect(few.changes.slice(5)).toMatchObject([{ change: "modified" }, { change: "removed" }, { change: "modified" }]);
+    expect(many.changes).toHaveLength(65);
+  });
 });

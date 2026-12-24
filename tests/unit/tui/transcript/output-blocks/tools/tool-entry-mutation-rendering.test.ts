@@ -114,6 +114,7 @@ describe("tool entry mutation rendering", () => {
       const collapsed = await restingFrameLines(result)
       expect(collapsed.some(line => line.includes("src/first.ts (update)"))).toBe(true)
       expect(collapsed.some(line => line.includes("const first = 1"))).toBe(true)
+      expect(collapsed.some(line => line.includes("not listed"))).toBe(false)
       const metadataReads = fixture.calls.filter(call => call.type === "mutationFiles").length
       expect(metadataReads).toBeGreaterThan(1)
       expect(metadataReads).toBeLessThan(6)
@@ -496,6 +497,36 @@ describe("tool entry mutation rendering", () => {
     } finally {
       result.renderer.destroy(); fixture.reader.dispose()
     }
+  })
+
+  it("shows the kept diffs, the listed names, and how many more files changed for a call over its evidence budget", async () => {
+    const fixture = await mutationEvidenceFixture([
+      { path: "src/kept.ts", patch: "@@ -1 +1 @@\n-const old = 1\n+const kept = 2\n" },
+      { path: "src/named.ts", omission: "call_over_budget", bytes: 2_048 },
+      { path: "src/other.ts", omission: "call_over_budget", bytes: 2_048 },
+    ], { unlisted: 60_352 })
+    const result = await renderToolEntry({ ...editEntry(), mutationEvidence: fixture.evidence }, { height: 32, evidenceReader: fixture.reader })
+    try {
+      expect((await restingFrameLines(result)).join("\n")).not.toContain("not listed")
+      await openFileRow(result)
+      for (let frame = 0; frame < 3; frame++) { await result.renderOnce(); await fixture.settle() }
+      const frame = result.captureCharFrame()
+      expect(frame).toContain("kept.ts, named.ts, other.ts, and 60352 more files")
+      expect(frame).toContain("const kept = 2")
+      // The names are one list, set apart by a blank row from the diff above them and the count below them.
+      const lines = frame.split("\n").map(line => line.trim())
+      const named = lines.findIndex(line => line.startsWith("src/named.ts"))
+      const unlisted = named + 3
+      expect(lines.slice(named - 1, unlisted + 1)).toEqual([
+        "",
+        "src/named.ts  (diff omitted: over the call's diff limit, 2 KB written)",
+        "src/other.ts  (diff omitted: over the call's diff limit, 2 KB written)",
+        "",
+        "60352 of 60355 changed files not listed (limit 1000 per call)",
+      ])
+      const span = result.captureSpans().lines[unlisted]!.spans.find(candidate => candidate.text.includes("60352"))!
+      expect(span.fg.equals(theme.textMuted)).toBe(true)
+    } finally { result.renderer.destroy(); fixture.reader.dispose() }
   })
 
   it("states a source-level mutation omission and never requests hydration for it", async () => {

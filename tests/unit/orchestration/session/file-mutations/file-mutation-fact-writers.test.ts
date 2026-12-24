@@ -262,8 +262,8 @@ describe("publication-owned mutation evidence", () => {
 
   it("stages every retained byte of a single long line and verifies the readback identity before settlement", async () => {
     await withStore(async ({ root, store, writer, sessionId }) => {
-      const before = "a".repeat(150_000)
-      const after = "b".repeat(150_000)
+      const before = "a".repeat(100_000)
+      const after = "b".repeat(100_000)
       const path = join(root, "long.txt")
       writeFileSync(path, before)
       const prepared = await prepareFileMutationOperation(mutationContext(writer), [{

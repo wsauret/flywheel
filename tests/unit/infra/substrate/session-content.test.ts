@@ -5,8 +5,9 @@ import {
   buildSessionContent, buildSessionContentManifest, readSessionContentRange,
   type SessionContentNode, type SessionContentNodeRow,
 } from "../../../../src/infra/substrate/session-content.js"
-import { buildMutationEvidence, buildMutationFileEvidence, readMutationEvidenceFiles, type MutationEvidenceEntry } from "../../../../src/infra/substrate/file-mutations/mutation-evidence.js"
-import { MutationEvidenceSchema } from "../../../../src/infra/substrate/file-mutations/mutation-evidence-schema.js"
+import { assertMutationEvidence, buildMutationEvidence, buildMutationFileEvidence, createMutationDiffBudget, readMutationEvidenceFiles, type MutationEvidence, type MutationEvidenceEntry } from "../../../../src/infra/substrate/file-mutations/mutation-evidence.js"
+import { buildMutationDiffEvidence } from "../../../../src/infra/substrate/file-mutations/mutation-diff-evidence.js"
+import { MUTATION_EVIDENCE_BUDGET, MutationEvidenceSchema } from "../../../../src/infra/substrate/file-mutations/mutation-evidence-schema.js"
 import { formatFileSamples, formatNotAppliedFiles, summarizeNotAppliedFiles } from "../../../../src/infra/substrate/file-mutations/not-applied-files.js"
 
 function memoryContent() {
@@ -75,16 +76,18 @@ describe("session content", () => {
     await expect(buildSessionContent("\ud800", content.stage)).rejects.toThrow("strict UTF-8")
   })
 
-  test("seeks a multi-level file manifest without reading unrelated descriptor pages", async () => {
+  test("proves and seeks the unbounded file manifest of an earlier build without reading unrelated descriptor pages", async () => {
     const content = memoryContent()
     const file = await changedFile(content.stage)
-    function* entries(): Generator<MutationEvidenceEntry> {
-      for (let index = 0; index < 5000; index++) {
-        yield { kind: "applied", file: { ...file, mutationId: `mutation-${index}`, path: `/project/${index}/${"x".repeat(1900)}` } }
-      }
+    // Builds through v0.1.7 listed every changed file, each with its diff, and wrote no `unlistedFiles`.
+    const records = Array.from({ length: 5000 }, (_, index) =>
+      JSON.stringify({ kind: "applied", file: { ...file, mutationId: `mutation-${index}`, path: `/project/${index}/${"x".repeat(1900)}` } }))
+    const summary: MutationEvidence = {
+      version: 2, manifest: await buildSessionContentManifest(records, content.stage),
+      applied: 5000, retainedFiles: 5000, omissions: 0, notApplied: 0, added: 0, modified: 5000, removed: 0,
+      addedLines: 5000, removedLines: 5000, conflictMarkers: 5000, samples: [{ kind: "applied", path: "a", conflictMarkers: true }],
     }
-    const summary = await buildMutationEvidence(entries(), content.stage)
-    expect(summary).toMatchObject({ applied: 5000, modified: 5000, addedLines: 5000, removedLines: 5000 })
+    expect(() => assertMutationEvidence(summary, hash => content.nodes.get(hash) ?? null)).not.toThrow()
     content.fetched.length = 0
     const page = await readMutationEvidenceFiles(summary, 2500, 1, content.read)
     expect(page.kind).toBe("available")
@@ -175,6 +178,75 @@ describe("session content", () => {
       after: { kind: "text", text: "new\n".repeat(1500) },
     }, content.stage)
     expect(file).toMatchObject({ retainedLines: 1000, renderedLines: 1500, omittedLines: 500, addedLines: 1000, removedLines: 0 })
+  })
+
+  test("one call keeps diffs up to its file limit and stages nothing for the files past it", async () => {
+    const content = memoryContent()
+    const budget = createMutationDiffBudget()
+    const change = (index: number) => buildMutationFileEvidence({
+      mutationId: `${index}`, path: `${index}.ts`, before: { kind: "text", text: "old\n" }, after: { kind: "text", text: `new ${index}\n` },
+    }, content.stage, budget)
+    for (let index = 0; index < 100; index++) expect((await change(index))?.patch.kind).toBe("retained")
+    const staged = content.nodes.size
+    expect(await change(100)).toMatchObject({
+      change: "modified", before: { bytes: 4 }, after: { bytes: 8 }, patch: { kind: "omitted", reason: "call_over_budget" }, addedLines: 0, removedLines: 0,
+    })
+    expect(content.nodes.size).toBe(staged)
+  })
+
+  test("one call keeps diffs up to its byte limit, a smaller diff after one that does not fit, and no diff over the bound of one", async () => {
+    const content = memoryContent()
+    const budget = createMutationDiffBudget()
+    const add = (path: string, bytes: number) => buildMutationFileEvidence({
+      mutationId: path, path, before: { kind: "absent" }, after: { kind: "text", text: path.repeat(bytes) },
+    }, content.stage, budget)
+    // The first file has one line over the bound. Had it spent bytes, the fifth diff of 200,000 bytes would not fit.
+    expect(await add("z", 300_000)).toMatchObject({ patch: { kind: "omitted", reason: "target_over_bound" }, after: { bytes: 300_000 }, addedLines: 0 })
+    const files = []
+    for (const path of ["a", "b", "c", "d", "e", "f"]) files.push(await add(path, 200_000))
+    files.push(await add("g", 40_000))
+    expect(files.map(file => file?.patch.kind)).toEqual(["retained", "retained", "retained", "retained", "retained", "omitted", "retained"])
+    expect(files[5]).toMatchObject({ patch: { reason: "call_over_budget" }, after: { bytes: 200_000 } })
+    const kept = files.reduce((sum, file) => sum + (file?.patch.kind === "retained" ? file.patch.reference.bytes : 0), 0)
+    expect(kept).toBeGreaterThan(1_000_000)
+    expect(kept).toBeLessThanOrEqual(1024 * 1024)
+  })
+
+  test("display evidence of one call obeys the same diff limits", async () => {
+    const content = memoryContent()
+    const patch = (text: string) => `@@ -0,0 +1 @@\n+${text}\n`
+    const files = Array.from({ length: 102 }, (_, index) => ({ path: `${index}.md`, change: "added" as const, unifiedDiff: patch(index === 0 ? "x".repeat(1024 * 1024) : `${index}`) }))
+    const summary = await buildMutationDiffEvidence({ version: 1, files, omissions: [] }, "skill", content.stage)
+    expect(summary).toMatchObject({ applied: 102, added: 102, retainedFiles: 100, omissions: 2 })
+    const page = await readMutationEvidenceFiles(summary, 0, 128, content.read)
+    if (page.kind !== "available") throw new Error("missing manifest")
+    expect(page.files.flatMap(entry => entry.kind === "display" && entry.file.patch.kind === "omitted" ? [[entry.file.path, entry.file.patch.reason]] : [])).toEqual([["0.md", "target_over_bound"], ["101.md", "call_over_budget"]])
+  })
+
+  test("a manifest lists the first changed files, and its totals count every one", async () => {
+    const content = memoryContent()
+    const file = await changedFile(content.stage)
+    const applied = (index: number, path = `/project/${index}`): MutationEvidenceEntry =>
+      ({ kind: "applied", file: { ...file, path, displayPath: path, patch: { kind: "omitted", reason: "call_over_budget" }, conflictMarkers: index === 1002 } })
+    const { files } = MUTATION_EVIDENCE_BUDGET
+    expect((await buildMutationEvidence(Array.from({ length: files }, (_, index) => applied(index)), content.stage)).unlistedFiles).toBeUndefined()
+    const summary = await buildMutationEvidence([
+      { kind: "removed_directory", path: "/project/gone", displayPath: "gone", files: 2, bytes: 8 },
+      ...Array.from({ length: files + 5 }, (_, index) => applied(index)),
+      applied(0, "/project/gone/a"), applied(0, "/project/gone/b"),
+      { kind: "not_applied", path: "blocked", reason: "the project changed it" },
+      { kind: "omitted", path: "scratch", displayPath: "scratch", change: "removed", reason: "call_over_budget" },
+    ], content.stage)
+    expect(summary).toMatchObject({ applied: 1007, unknownChanges: 1, unlistedFiles: 8, omissions: 1008, added: 0, modified: 1007, removed: 1, conflictMarkers: 1, notApplied: 1, filesInRemovedDirectories: 2 })
+    expect(summary.manifest.entries).toBe(files + 2)
+    const last = await readMutationEvidenceFiles(summary, files, 128, content.read)
+    if (last.kind !== "available") throw new Error("missing manifest")
+    expect(last.files).toMatchObject([{ kind: "applied", file: { path: "/project/999" } }, { kind: "not_applied", path: "blocked" }])
+    const read = (hash: string) => content.nodes.get(hash) ?? null
+    expect(() => assertMutationEvidence(summary, read)).not.toThrow()
+    expect(() => assertMutationEvidence({ ...summary, unlistedFiles: 7 }, read)).toThrow("Changed file count mismatch")
+    const { unlistedFiles: _, ...unstated } = summary
+    expect(() => assertMutationEvidence(unstated, read)).toThrow("Changed file count mismatch")
   })
 
   test("missing, corrupted and wrong-length children are unavailable, not empty", async () => {

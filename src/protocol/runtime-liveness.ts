@@ -375,8 +375,12 @@
  *  Version 110: the answer to a `browser` attach is the link that lets one
  *  browser into the project list once, in place of `ready`. An older web
  *  command rejects the answer, and an older service gives no link.
+ *  Version 111: the evidence of a file change carries `unlistedFiles`, the
+ *  changed files past the limit of its call; an omitted diff can have the
+ *  reason `call_over_budget`; and an omitted entry can carry `change`, how
+ *  its file changed. An older client rejects the fields and the reason.
  */
-export const RUNTIME_PROTOCOL_VERSION = 110
+export const RUNTIME_PROTOCOL_VERSION = 111
 
 const RUNTIME_EVENT_HEARTBEAT_INTERVAL_MS = 5_000
 

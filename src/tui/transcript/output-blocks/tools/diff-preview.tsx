@@ -1,12 +1,11 @@
 /** @jsxImportSource @opentui/solid */
 
 import { TOOL_PREVIEW_LINE_LIMIT, type ProvisionalDiffFile } from "@infra/substrate/events/output-blocks"
-import type { MutationDiff } from "@infra/substrate/file-mutations/mutation-diff.js"
 import { RGBA, ScrollBoxRenderable, StyledText, bg as stBg, fg as stFg, type BoxRenderable, type TextChunk } from "@opentui/core"
 import { renderHunk, renderTypedDiffRows, type DiffSyntaxHighlighter } from "@tui/adapters/color-diff"
 import { parseUnifiedDiff, type Hunk, type TypedDiffRow } from "@tui/adapters/diff-parser"
 import { fileName } from "@infra/substrate/output/tools/tool-row-header.js"
-import { fileDiffFiles, missingDiffText, omittedDiffText, OMISSION_REASON_TEXT, removedDirectoryGroups, type FileChangeBody, type FileDiffFile, type FileWritePolicy } from "../../../../protocol/client/chat/transcript/file-change-body.js"
+import { fileDiffFiles, missingDiffText, omittedDiffText, OMISSION_REASON_TEXT, removedDirectoryGroups, unlistedFilesText, type FileChangeBody, type FileDiffFile, type FileWritePolicy, type OmissionReason } from "../../../../protocol/client/chat/transcript/file-change-body.js"
 import { useBlockDisclosure } from "@tui/context/transcript/block-disclosure.js"
 import type { MutationEvidence } from "../../../../infra/substrate/file-mutations/mutation-evidence.js"
 import { useMutationEvidence } from "@tui/context/mutation-evidence.js"
@@ -101,7 +100,7 @@ interface DiffPreviewProps {
   onTruncated?: (index: number, truncated: boolean) => (() => void) | undefined
   parsed: ParsedDiffs
   /** Patches the source declined to retain. */
-  omissions?: MutationDiff["omissions"]
+  omissions?: readonly { readonly path: string; readonly reason: OmissionReason }[] | undefined
   /** Present only when each named file owns its disclosure state. The parent
    *  header owns a lone file's disclosure, so only files beside others carry
    *  a rail of their own. */
@@ -150,7 +149,13 @@ export function DiffPreview(props: DiffPreviewProps) {
       ...renderTypedDiffRows(file.rows, diffColors, highlightSyntax, file.presentation === "write" ? file.renderedLines : 0),
     ].map(line => ({ kind: "line", gutter: styledSegments(line.gutter), styled: styledSegments(line.segments), lineBg: line.lineBg }))
 
+  // A caller can compute `parsed` on each read, so every file reads its neighbour from this one value.
+  const files = createMemo(() => props.parsed.files)
+
   const DiffFilePreview = (fileProps: { file: DiffFile; index: number }) => {
+    // Consecutive files that show only a name form one list; a blank row sets every other file apart.
+    const setApart = createMemo(() => fileProps.index > 0
+      && !(fileProps.file.evidenceStatus === "omitted" && files()[fileProps.index - 1]?.evidenceStatus === "omitted"))
     // Collapsed rows wrap and clip at the preview budget; rows past it offer the toggle.
     const [overflow, setOverflow] = createSignal(false)
     // Wrap overflow is known only after layout, so the row records no height before the
@@ -214,7 +219,7 @@ export function DiffPreview(props: DiffPreviewProps) {
       () => props.onToggleFile?.(fileProps.index),
       () => props.onToggleFile !== undefined,
     )
-    const ownsFileRail = () => props.onToggleFile !== undefined && (props.fileCount ?? props.parsed.files.length) > 1
+    const ownsFileRail = () => props.onToggleFile !== undefined && (props.fileCount ?? files().length) > 1
     // The heading and the body each draw their part of the rail: the heading is
     // a header that takes only its text, and the body takes every cell.
     const rail = () => ownsFileRail()
@@ -247,7 +252,7 @@ export function DiffPreview(props: DiffPreviewProps) {
         ref={(box: BoxRenderable) => props.onFileLayout?.(fileProps.index, box)}
         flexDirection="column"
         flexShrink={0}
-        marginTop={fileProps.index > 0 ? 1 : 0}
+        marginTop={setApart() ? 1 : 0}
         {...toggle.handlers}
       >
         {heading() !== undefined ? <box flexShrink={0} {...rail()}><text fg={theme.textMuted}>{heading()}</text></box> : null}
@@ -291,7 +296,7 @@ export function DiffPreview(props: DiffPreviewProps) {
   // a <text>, so every row mounts under its own explicit parent.
   return (
     <box flexDirection="column" flexShrink={0}>
-      <Index each={props.parsed.files}>
+      <Index each={files()}>
         {(file, index) => <DiffFilePreview file={file()} index={index} />}
       </Index>
       {(props.omissions?.length ?? 0) > 0 ? (
@@ -446,7 +451,7 @@ export function MutationEvidencePreview(props: {
   renderer.addPostProcessFn(acquireNearby)
   onCleanup(() => renderer.removePostProcessFn(acquireNearby))
   /** The files at `indexes` of the entries, with each per-file callback mapped back to its entry index. */
-  const EntryDiffs = (entryProps: { indexes: readonly number[]; omissions?: MutationDiff["omissions"] }) => {
+  const EntryDiffs = (entryProps: { indexes: readonly number[]; omissions?: DiffPreviewProps["omissions"] }) => {
     const entryIndex = (index: number) => entryProps.indexes[index] ?? index
     return <DiffPreview parsed={parsedOf(entryProps.indexes)} omissions={entryProps.omissions}
       onToggleFile={props.onToggleFile && (index => props.onToggleFile?.(entryIndex(index)))}
@@ -495,6 +500,7 @@ export function MutationEvidencePreview(props: {
           <Match when={files()?.status === "ready" && files()?.nextOffset !== null}><text fg={theme.textMuted}>{"  More files..."}</text></Match>
         </Switch>
       </box>
+      <Show when={!pending() && unlistedFilesText(props.evidence)}>{text => <text fg={theme.textMuted} marginTop={1}>{`  ${text()}`}</text>}</Show>
     </box>
   )
 }

@@ -1,4 +1,5 @@
 import type { MutationEvidence, MutationFileEvidence, MutationDisplayFileEvidence } from "../../../../infra/substrate/file-mutations/mutation-evidence.js"
+import { MUTATION_EVIDENCE_BUDGET } from "../../../../infra/substrate/file-mutations/mutation-evidence-schema.js"
 import { changeHeading, mutationFileNames, mutationPresentation, mutationRunning, proposedFileNames } from "../../../../infra/substrate/output/tools/tool-row-header.js"
 import { formatConflictMarkers, formatNotAppliedFiles } from "../../../../infra/substrate/file-mutations/not-applied-files.js"
 import { TOOL_PREVIEW_LINE_LIMIT, type ProvisionalDiff, type ProvisionalDiffFile, type ToolPresentation } from "../../../../infra/substrate/events/output-blocks.js"
@@ -46,12 +47,13 @@ export interface FileDiffFile {
   readonly omissionReason?: OmissionReason
 }
 
-type OmissionReason = Extract<MutationFileEvidence["patch"], { readonly kind: "omitted" }>["reason"]
+export type OmissionReason = Extract<MutationFileEvidence["patch"], { readonly kind: "omitted" }>["reason"]
 
 /** How every client names the reason that a file's diff is not shown. */
 export const OMISSION_REASON_TEXT = {
   sensitive: "sensitive",
   target_over_bound: "too large to record",
+  call_over_budget: "over the call's diff limit",
 } as const satisfies { readonly [reason in OmissionReason]: string }
 
 /** The size of the content that a change wrote or removed, such as `293 KB written`, when its evidence holds it. */
@@ -70,6 +72,14 @@ export function missingDiffText(file: Pick<FileDiffFile, "evidence">): string {
 /** Why every client shows no diff of a file whose patch was omitted, with the size of its change. */
 export function omittedDiffText(file: Pick<FileDiffFile, "evidence">, reason: OmissionReason): string {
   return [OMISSION_REASON_TEXT[reason], changedSizeText(file)].filter((part) => part !== undefined).join(", ")
+}
+
+/** The line every client shows below the files of a change that lists only part of them, or undefined when it lists
+ *  them all. It states them as part of all changed files, because a removed directory's own count includes the files
+ *  it held that are not listed. */
+export function unlistedFilesText({ applied, unknownChanges = 0, unlistedFiles }: MutationEvidence): string | undefined {
+  if (unlistedFiles === undefined) return undefined
+  return `${unlistedFiles} of ${applied + unknownChanges} changed files not listed (limit ${MUTATION_EVIDENCE_BUDGET.files} per call)`
 }
 
 /** Selects actual metadata without reading patches. A pendingProposal remains explicitly
