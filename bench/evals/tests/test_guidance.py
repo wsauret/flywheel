@@ -743,7 +743,9 @@ def test_auth_refusal_explains_token_selection_without_forwarding_stderr(
 
 
 @pytest.mark.integration
-@pytest.mark.parametrize(("provider", "prompted"), [("anthropic_api", False), ("opencode_go", True)])
+@pytest.mark.parametrize(
+    ("provider", "prompted"), [("anthropic_api", False), ("opencode_go", True), ("omp_pass", False)]
+)
 def test_worker_requires_matching_pin_and_secret(
     suite: Suite,
     tmp_path: Path,
@@ -801,7 +803,7 @@ def test_worker_requires_matching_pin_and_secret(
         "lineageId": "fc616368-73b1-43b7-924d-b97a39d0cb75",
         "credential": api_key,
     }
-    credentials = {provider: [account] if provider == "opencode_go" else api_key}
+    credentials = {provider: api_key if provider == "anthropic_api" else [account]}
     snapshot = {"profile": "benchmark", "credentials": credentials}
 
     async def worker(args: list[str], **kwargs) -> subprocess.CompletedProcess:
@@ -827,7 +829,7 @@ def test_worker_requires_matching_pin_and_secret(
         snapshot | {"externalLogins": {"claude_agent_sdk": [{"access": "synthetic-secret"}]}},
         snapshot | {"credentials": {provider: {"type": "api_key"}}},
     ]
-    if provider == "opencode_go":
+    if provider != "anthropic_api":
         second = account | {
             "id": "second",
             "identity": "second@example.com",
