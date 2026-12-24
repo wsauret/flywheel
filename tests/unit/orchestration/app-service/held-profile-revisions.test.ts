@@ -105,7 +105,7 @@ describe("eligibility input revision held by the profile watch", () => {
       appendFileSync(join(profile.directory, "subscription-usage-authority-v2.sqlite-wal"), "page")
       emit("subscription-usage-authority-v2.sqlite-wal")
       await Bun.sleep(30)
-      // The watch's own revalidation reads auth.json after the event; the requests read nothing.
+      // The event names another file, so the watch still holds its revision of auth.json; the requests read nothing.
       const watchReads = reads.count()
       for (let request = 0; request < 50; request += 1) expectHeld(authProfileEligibilityInputRevision(profile), held)
       expect(reads.count()).toBe(watchReads + (HOLDS_DIRECTORY_VALUES ? 0 : 100))
@@ -194,6 +194,29 @@ describe("auth store observation held by the profile watch", () => {
     }
   })
 
+  test("a reader told of a change reads the last write, also when a load inside the debounce held an earlier one and the last write's event was lost", async () => {
+    const { store, profile } = await workProfile()
+    const file = join(profile.directory, "auth.json")
+    const changed = Promise.withResolvers<string>()
+    let emit: (name?: string) => void = () => { throw new Error("the watch did not arm") }
+    const intervals = capturedIntervals()
+    try {
+      watchers.push(store.watchAuthFile(profile.directory, () => { changed.resolve(heldAuthStoreLoad(profile.directory).revision) }, {
+        debounceMs: 5, watchDirectory: (_directory, onChanged) => { emit = onChanged; return { close: () => {} } },
+      }))
+    } finally { intervals.restore() }
+    await intervals.revalidate()
+
+    // Another process writes twice; the watch reports only the first write.
+    writeFileSync(file, '{"write":1}')
+    emit("auth.json")
+    const first = heldAuthStoreLoad(profile.directory).revision
+    writeFileSync(file, '{"write":2}')
+    const seen = await changed.promise
+    expect(seen).not.toBe(first)
+    expect(seen).toBe(authStoreObservedRevision(profile.directory))
+  })
+
   test("a removed auth file or preference generation is seen by the next request", async () => {
     const { store, profile } = await workProfile()
     const access = openExistingAuthProfileDirectory(profile.directory)
@@ -231,7 +254,7 @@ describe("auth store observation held by the profile watch", () => {
       renameSync(profiles, `${profiles}-link`)
       renameSync(`${profiles}-real`, profiles)
     }
-    intervals.revalidate()
+    await intervals.revalidate()
 
     // The parent turns unsafe and is restored in place between two revalidations: no file or directory identity changes.
     unsafeParent()
@@ -243,7 +266,7 @@ describe("auth store observation held by the profile watch", () => {
     // A held load does not hide a parent that turned unsafe after it was held.
     expectHeld(heldAuthStoreLoad(profile.directory), restored)
     unsafeParent()
-    intervals.revalidate()
+    await intervals.revalidate()
     expect(refused(heldAuthStoreLoad(profile.directory))).toBe(true)
   })
 
@@ -254,11 +277,12 @@ describe("auth store observation held by the profile watch", () => {
     try {
       watchers.push(store.watchAuthFile(profile.directory, () => {}, { debounceMs: 1, revalidateMs: 5 }))
     } finally { intervals.restore() }
-    intervals.revalidate()
+    await intervals.revalidate()
     heldAuthStoreLoad(profile.directory)
     chmodSync(profiles, 0o000)
     try {
-      expect(intervals.revalidate).not.toThrow()
+      // A rejection fails the case.
+      await intervals.revalidate()
     } finally { chmodSync(profiles, 0o700) }
     const reads = profileFileReads()
     try {

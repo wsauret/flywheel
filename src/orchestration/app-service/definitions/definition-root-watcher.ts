@@ -3,6 +3,7 @@ import { DebugLog } from "../../../infra/diagnostics/debug-log.js";
 import { errorMessage } from "../../../infra/diagnostics/error-message.js";
 import { Log } from "../../../infra/diagnostics/log.js";
 import { createBackgroundLane } from "../../../infra/diagnostics/operation-log.js";
+import { PACKAGE_LOCK_DIRECTORY } from "../../../infra/process/locks/package-directory-lock.js";
 import type { DefinitionReload } from "../../../workflows/definitions/definition-registry.js";
 import type { SkillStoreRoot } from "../../../workflows/skills/skills.js";
 
@@ -54,8 +55,9 @@ export interface DefinitionWatchOptions {
   readonly roots: readonly Pick<SkillStoreRoot, "dir" | "owned">[];
   /** Event coalescing window. Tests shorten it to keep the suite fast. */
   readonly debounceMs?: number;
-  /** The directory observer. Tests feed events without a filesystem. */
-  readonly watchDirectory?: (dir: string, listener: () => void) => DirectoryWatcher;
+  /** The directory observer. Tests feed events without a filesystem. The listener takes the path of the changed
+   *  entry below `dir`, with the separator of the platform, or nothing when the platform does not name it. */
+  readonly watchDirectory?: (dir: string, listener: (name?: string) => void) => DirectoryWatcher;
 }
 
 /** Observe one project's skill and persona roots so a package or persona
@@ -67,7 +69,7 @@ export interface DefinitionWatchOptions {
  *  one ordered lane every reload of these roots runs in. */
 export function watchDefinitionRoots(options: DefinitionWatchOptions): DefinitionRootWatch {
   const debounceMs = options.debounceMs ?? DEBOUNCE_MS;
-  const watchDirectory = options.watchDirectory ?? ((dir, listener) => watch(dir, { recursive: true }, listener));
+  const watchDirectory = options.watchDirectory ?? ((dir, listener) => watch(dir, { recursive: true }, (_event, name) => { listener(name ?? undefined); }));
   const watchers: DirectoryWatcher[] = [];
   let target: DefinitionReloadTarget | undefined;
   let pending: ReturnType<typeof setTimeout> | undefined;
@@ -88,8 +90,12 @@ export function watchDefinitionRoots(options: DefinitionWatchOptions): Definitio
     return outcome;
   }
 
-  function scheduleReload(): void {
-    if (disposed) return;
+  /** Every load of an owned skill takes a lock file in the lock directory of its store root, which is a watched
+   *  root, and a reload reads every definition on this thread. A lock file changes no definition, so its event
+   *  runs nothing. Every other entry reloads, also a dot entry: a reload reads operation records and override
+   *  baselines below dot directories, and a persona root can hold one. An event without a name reloads too. */
+  function scheduleReload(name?: string): void {
+    if (disposed || name?.split(/[\\/]/u, 1)[0] === PACKAGE_LOCK_DIRECTORY) return;
     if (!target) { changedBeforeBind = true; return; }
     if (pending) clearTimeout(pending);
     pending = setTimeout(() => {

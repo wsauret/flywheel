@@ -78,6 +78,18 @@ describe("global rules", () => {
 });
 
 describe("safe file loading", () => {
+  test("resolves the project, home, and protected roots once, not at each load", async () => {
+    await writeFile(join(root, "AGENTS.md"), "project rules");
+    expect(loadInstructions(root)).toBe(repositorySection("AGENTS.md", "project rules"));
+    const roots = new Set([root, join(root, ".flywheel-user"), join(root, ".flywheel")]);
+    const resolutions = spyOn(realpathSync, "native");
+    try {
+      expect(loadInstructions(root)).toBe(repositorySection("AGENTS.md", "project rules"));
+      expect(resolutions.mock.calls.filter(([path]) => roots.has(String(path)))).toEqual([]);
+    } finally {
+      resolutions.mockRestore();
+    }
+  });
   test("rejects a project instruction symlink into the account home", async () => {
     const home = await mkdtemp(join(tmpdir(), "proj-instr-home-"));
     await mkdir(join(home, ".aws"), { recursive: true });

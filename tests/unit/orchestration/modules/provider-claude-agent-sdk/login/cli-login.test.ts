@@ -1,6 +1,7 @@
 import { describe, expect, spyOn, test } from "bun:test";
 import type { FileSink } from "bun";
-import { existsSync, mkdirSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import * as fs from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { writeBrowserHandoff } from "../../../../../../src/infra/platform/browser-handoff.js";
 import { BROWSER_HANDOFF_VARIABLE } from "../../../../../../src/infra/platform/executable-roles.js";
@@ -8,9 +9,11 @@ import type { ExternalLoginPorts } from "../../../../../../src/infra/providers/l
 import type { OsAccount } from "../../../../../../src/infra/platform/os-account.js";
 import type { OwnedProcess, OwnedProcessExit } from "../../../../../../src/infra/supervision/launch/owned-subprocess.js";
 import type { LauncherScope } from "../../../../../../src/infra/process-supervisor.js";
-import { cliLogin, cliLoginAccount, loginClaudeAccount, logoutClaudeAccount, logoutProfileClaudeAccounts, profileClaudeAccounts, type ClaudeProfile } from "../../../../../../src/orchestration/modules/provider-claude-agent-sdk/login/cli-login.js";
+import { cliLogin, cliLoginAccount, loginClaudeAccount, loginDirectories, logoutClaudeAccount, logoutProfileClaudeAccounts, profileClaudeAccounts, type ClaudeProfile } from "../../../../../../src/orchestration/modules/provider-claude-agent-sdk/login/cli-login.js";
 import type { LoginKey } from "../../../../../../src/orchestration/modules/provider-claude-agent-sdk/login-observations.js";
+import { leaseDirectoryWatch } from "../../../../../../src/infra/platform/files/watched-directory-values.js";
 import { temporaryDirectories } from "../../../../../helpers/directories.js";
+import { HOLDS_DIRECTORY_VALUES, synchronousFileCalls } from "../../../../../helpers/held-directory-values.js";
 import type { EngineHost } from "../../../../../../src/infra/providers/claude-engine.js";
 import { DebugLog } from "../../../../../../src/infra/diagnostics/debug-log.js";
 import { Log } from "../../../../../../src/infra/diagnostics/log.js";
@@ -217,6 +220,96 @@ describe("the Claude CLI's logins", () => {
       { accountId: "uuid-work", identity: "work@example.com", configDir: join(logins, "b"), billing: "metered" },
       { accountId: "uuid-no-email", identity: "uuid-no-email", configDir: join(logins, "c") },
     ]);
+  });
+
+  // Only a platform that holds values reads the logins less often than it is asked.
+  test.if(HOLDS_DIRECTORY_VALUES)("reads the logins once while a confirmed watch holds the profile directory, again after another process changes one, and at once after a login or a logout in this process", async () => {
+    const { account, authDir } = place();
+    const logins = join(authDir, LOGIN_ACCOUNTS_DIRECTORY);
+    writeLogin(join(logins, "first", ".claude.json"), { accountUuid: "uuid-person", emailAddress: "person@example.com" });
+    const accountIds = () => profileClaudeAccounts(authDir, account.home).map(({ accountId }) => accountId).toSorted();
+    const lease = leaseDirectoryWatch(authDir);
+    await lease.revalidate(true);
+    const calls = synchronousFileCalls();
+    try {
+      expect(accountIds()).toEqual(["uuid-person"]);
+      const first = calls.count();
+      for (let request = 0; request < 20; request += 1) expect(accountIds()).toEqual(["uuid-person"]);
+      expect(calls.count()).toBe(first);
+
+      // Another process adds a login. Some file systems state a directory's change time in steps of several milliseconds.
+      await Bun.sleep(20);
+      writeLogin(join(logins, "second", ".claude.json"), { accountUuid: "uuid-new" });
+      await lease.revalidate(true);
+      expect(accountIds()).toEqual(["uuid-new", "uuid-person"]);
+
+      // Another process logs in again there: no entry of the login folder changes.
+      writeLogin(join(logins, "second", ".claude.json"), { accountUuid: "uuid-other" });
+      await lease.revalidate(true);
+      expect(accountIds()).toEqual(["uuid-other", "uuid-person"]);
+
+      const cli = fakeCli(account, () => ({ oauthAccount: { accountUuid: "uuid-work", emailAddress: "work@example.com" } }));
+      await loginClaudeAccount(profile(authDir, account), ports(cli.launcher).loginPorts);
+      expect(accountIds()).toEqual(["uuid-other", "uuid-person", "uuid-work"]);
+      const work = profileClaudeAccounts(authDir, account.home).find(({ accountId }) => accountId === "uuid-work");
+      const again = fakeCli(account, () => ({ oauthAccount: { accountUuid: "uuid-again" } }));
+      await loginClaudeAccount(profile(authDir, account), ports(again.launcher).loginPorts, work);
+      expect(accountIds()).toEqual(["uuid-again", "uuid-other", "uuid-person"]);
+      await logoutClaudeAccount(profile(authDir, account), "uuid-again", { launcher: cli.launcher });
+      expect(loginDirectories(authDir, account.home)).toEqual([join(logins, "first"), join(logins, "second")]);
+    } finally {
+      calls.restore();
+      lease.release();
+    }
+  });
+
+  test.if(HOLDS_DIRECTORY_VALUES)("holds a shared login of another profile until its login or a directory on its path changes", async () => {
+    const { account, authDir, otherAuthDir } = place();
+    const configDir = join(otherAuthDir, LOGIN_ACCOUNTS_DIRECTORY, "a");
+    writeLogin(join(configDir, ".claude.json"), { accountUuid: "shared" });
+    mkdirSync(join(authDir, LOGIN_ACCOUNTS_DIRECTORY), { recursive: true });
+    writeFileSync(join(authDir, LOGIN_ACCOUNTS_DIRECTORY, "shared.reference.json"), JSON.stringify({ version: 1, configDir }));
+    const accountIds = () => profileClaudeAccounts(authDir, account.home).map(({ accountId }) => accountId);
+    const lease = leaseDirectoryWatch(authDir);
+    await lease.revalidate(true);
+    const calls = synchronousFileCalls();
+    const warning = spyOn(Log.create({ service: "provider-claude-agent-sdk" }), "warn").mockImplementation(() => {});
+    try {
+      expect(accountIds()).toEqual(["shared"]);
+      const first = calls.count();
+      for (let request = 0; request < 20; request += 1) expect(accountIds()).toEqual(["shared"]);
+      expect(calls.count()).toBe(first);
+
+      writeLogin(join(configDir, ".claude.json"), { accountUuid: "shared-again" });
+      await lease.revalidate(true);
+      expect(accountIds()).toEqual(["shared-again"]);
+
+      // A link in place of the other profile is never followed, although the login file behind it is the same.
+      renameSync(otherAuthDir, `${otherAuthDir}-moved`);
+      symlinkSync(`${otherAuthDir}-moved`, otherAuthDir);
+      await lease.revalidate(true);
+      expect(accountIds()).toEqual([]);
+    } finally {
+      warning.mockRestore();
+      calls.restore();
+      lease.release();
+    }
+  });
+
+  test("a login that could not be read is read again by the next request", async () => {
+    const { account, authDir } = place();
+    writeLogin(join(authDir, LOGIN_ACCOUNTS_DIRECTORY, "first", ".claude.json"), { accountUuid: "uuid-person" });
+    const lease = leaseDirectoryWatch(authDir);
+    await lease.revalidate(true);
+    const reads = spyOn(fs, "statSync").mockImplementation(() => { throw Object.assign(new Error("too many open files"), { code: "EMFILE" }); });
+    try {
+      expect(profileClaudeAccounts(authDir, account.home)).toEqual([]);
+      reads.mockRestore();
+      expect(profileClaudeAccounts(authDir, account.home).map(({ accountId }) => accountId)).toEqual(["uuid-person"]);
+    } finally {
+      reads.mockRestore();
+      lease.release();
+    }
   });
 
   test("reads the reminder email and extra usage eligibility from the login's account", () => {

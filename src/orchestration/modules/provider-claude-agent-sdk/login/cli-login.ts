@@ -1,8 +1,11 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, type Dirent } from "node:fs";
-import { basename, isAbsolute, join, relative, sep } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, sep } from "node:path";
 import { DebugLog } from "../../../../infra/diagnostics/debug-log.js";
 import { errorMessage } from "../../../../infra/diagnostics/error-message.js";
 import { openContainedDirectory, openExistingContainedDirectory } from "../../../../infra/platform/files/descriptor-directory.js";
+import type { ContainedDirectory } from "../../../../infra/platform/files/descriptor-directory/descriptor-directory-contract.js";
+import { errnoCode } from "../../../../infra/platform/files/system-error.js";
+import { heldDirectoryDerivation, noteDirectoryChange } from "../../../../infra/platform/files/watched-directory-values.js";
 import { Log } from "../../../../infra/diagnostics/log.js";
 import { osAccount } from "../../../../infra/platform/os-account.js";
 import type { ExternalLoginPorts } from "../../../../infra/providers/llm/access/access-provider.js";
@@ -19,6 +22,26 @@ import { globalConfigPath, LOGIN_ACCOUNTS_DIRECTORY } from "../names.js";
 import type { ExternalAccount } from "../../../../infra/providers/auth/provider-account.js";
 
 const REFERENCE_SUFFIX = ".reference.json";
+
+/** The logins of a profile, as one read of its login folder and of each login found them. */
+interface ProfileLogins {
+  /** The own login folders and the validated shared login targets, in name order. */
+  readonly locations: readonly LoginLocation[];
+  /** The accounts that those locations hold, each once: the first location of an account serves it. */
+  readonly accounts: readonly ClaudeAccount[];
+  /** False when the folder, a login, or a reference was refused. That can heal with no change to a file. */
+  readonly complete: boolean;
+}
+
+/** A turn start reads the logins of a profile directory many times, and they change only with the files that
+ *  `loginInputs` lists, so the profile's watch holds them. */
+const PROFILE_LOGINS = heldDirectoryDerivation<ProfileLogins>([LOGIN_ACCOUNTS_DIRECTORY], { listed: loginInputs, holds: ({ complete }) => complete });
+
+/** This process added, changed, or removed a login of the profile in `authDir`. */
+function noteLoginChange(authDir: string): void {
+  noteDirectoryChange(authDir, LOGIN_ACCOUNTS_DIRECTORY);
+}
+
 const log = Log.create({ service: "provider-claude-agent-sdk" });
 const warnedReferences = new Set<string>();
 /** A logout ends well inside this bound; a CLI that does not is ended. */
@@ -115,23 +138,22 @@ function parseLogin(text: string, configDir: string): CliLogin | undefined {
  * stays in the CLI's own store, which Flywheel never reads. A missing, unreadable, or malformed file holds no login.
  */
 export function cliLogin(configDir: string): CliLogin | undefined {
-  const path = globalConfigPath(configDir);
-  let size: number;
-  let mtimeMs: number;
   try {
-    ({ size, mtimeMs } = statSync(path));
+    return readCliLogin(configDir);
   } catch {
     return undefined;
   }
+}
+
+/** `cliLogin`, which throws when the file is there and cannot be read. */
+function readCliLogin(configDir: string): CliLogin | undefined {
+  const path = globalConfigPath(configDir);
+  const stats = statSync(path, { throwIfNoEntry: false });
+  if (stats === undefined) return undefined;
+  const { size, mtimeMs } = stats;
   const read = readLogins.get(path);
   if (read?.size === size && read.mtimeMs === mtimeMs) return read.login;
-  let text: string;
-  try {
-    text = readFileSync(path, "utf8");
-  } catch {
-    return undefined;
-  }
-  const login = parseLogin(text, configDir);
+  const login = parseLogin(readFileSync(path, "utf8"), configDir);
   readLogins.set(path, { size, mtimeMs, login });
   return login;
 }
@@ -141,15 +163,93 @@ export function cliLoginAccount(configDir: string): ExternalAccount | undefined 
   return cliLogin(configDir)?.account;
 }
 
-/** Own login folders and references to logins in the same OS account's normal Flywheel home. References never follow a link, including a Windows junction. */
-function profileLoginLocations(authDir: string, accountHome?: string): readonly Pick<ClaudeAccount, "configDir" | "referencePath">[] {
-  const root = join(authDir, LOGIN_ACCOUNTS_DIRECTORY);
-  let entries: Dirent[];
+/** The logins of the profile in `authDir`, held while a watch confirms the profile directory. When the files that
+ *  they derive from cannot be listed, a change of them could not end the hold, so that read is not held. */
+function profileLogins(authDir: string, accountHome?: string): ProfileLogins {
+  const read = (): ProfileLogins => readProfileLogins(authDir, accountHome);
   try {
-    entries = readdirSync(root, { withFileTypes: true });
+    return PROFILE_LOGINS.read(authDir, read, accountHome);
   } catch {
-    return [];
+    return read();
   }
+}
+
+function readProfileLogins(authDir: string, accountHome: string | undefined): ProfileLogins {
+  let entries: readonly Dirent[];
+  try {
+    entries = loginFolderEntries(authDir);
+  } catch {
+    return { locations: [], accounts: [], complete: false };
+  }
+  const locations = loginLocations(authDir, entries, accountHome);
+  let complete = locations.filter(({ referencePath }) => referencePath !== undefined).length === entries.filter(isReference).length;
+  const seen = new Set<string>();
+  const accounts = locations.flatMap(({ configDir, referencePath }) => {
+    let found: ExternalAccount | undefined;
+    try {
+      found = readCliLogin(configDir)?.account;
+    } catch {
+      complete = false;
+    }
+    if (found === undefined || seen.has(found.accountId)) return [];
+    seen.add(found.accountId);
+    return [referencePath === undefined ? found : { ...found, referencePath }];
+  });
+  return { locations, accounts, complete };
+}
+
+/** The entries of the profile's login folder: none when there is no folder. Throws when it cannot be listed. */
+function loginFolderEntries(authDir: string): readonly Dirent[] {
+  try {
+    return readdirSync(join(authDir, LOGIN_ACCOUNTS_DIRECTORY), { withFileTypes: true });
+  } catch (error) {
+    if (errnoCode(error) === "ENOENT") return [];
+    throw error;
+  }
+}
+
+function isReference(entry: Dirent): boolean {
+  return !entry.isDirectory() && entry.name.endsWith(REFERENCE_SUFFIX);
+}
+
+/** The config directory that the reference file `name` of the login folder names. Throws for any other content. */
+function referencedConfigDir(folder: ContainedDirectory, name: string): string {
+  const text = folder.readFile(name, 16 * 1024);
+  const reference: unknown = text === undefined ? undefined : JSON.parse(text.toString("utf8"));
+  if (!isRecord(reference) || reference.version !== 1 || typeof reference.configDir !== "string" || !isAbsolute(reference.configDir)) throw new Error("invalid reference");
+  return reference.configDir;
+}
+
+/** The files, relative to `authDir`, that the profile's logins derive from beside the login folder: the config of
+ *  each login, each reference, and the directories from the home of a referenced login down to it, because a link in
+ *  place of one of them ends the reference. Throws when the folder or a reference cannot be read. */
+function loginInputs(authDir: string): readonly string[] {
+  const root = join(authDir, LOGIN_ACCOUNTS_DIRECTORY);
+  const entries = loginFolderEntries(authDir);
+  const paths = entries.filter((entry) => entry.isDirectory()).map(({ name }) => globalConfigPath(join(root, name)));
+  const references = entries.filter(isReference);
+  if (references.length > 0) {
+    const folder = openExistingContainedDirectory(authDir, [LOGIN_ACCOUNTS_DIRECTORY], { noFollowBase: true });
+    if (folder === undefined) throw new Error("the login folder is gone");
+    try {
+      for (const { name } of references) {
+        let path = globalConfigPath(referencedConfigDir(folder, name));
+        paths.push(join(root, name), path);
+        while (basename(path) !== ".flywheel" && dirname(path) !== path) {
+          path = dirname(path);
+          paths.push(path);
+        }
+      }
+    } finally {
+      folder.close();
+    }
+  }
+  return paths.map((path) => relative(authDir, path));
+}
+
+/** Own login folders and references to logins in the same OS account's normal Flywheel home. References never follow a link, including a Windows junction. */
+function loginLocations(authDir: string, entries: readonly Dirent[], accountHome: string | undefined): readonly LoginLocation[] {
+  const root = join(authDir, LOGIN_ACCOUNTS_DIRECTORY);
   // Normal profiles retain their directory-only startup cost.
   if (!entries.some(({ name }) => name.endsWith(REFERENCE_SUFFIX))) {
     return entries.filter((entry) => entry.isDirectory()).map(({ name }) => name).sort().map((name) => ({ configDir: join(root, name) }));
@@ -164,12 +264,10 @@ function profileLoginLocations(authDir: string, accountHome?: string): readonly 
       if (!name.endsWith(REFERENCE_SUFFIX)) return [];
       const referencePath = join(root, name);
       try {
-        const text = directory.readFile(name, 16 * 1024);
-        const reference: unknown = text === undefined ? undefined : JSON.parse(text.toString("utf8"));
-        if (!isRecord(reference) || reference.version !== 1 || typeof reference.configDir !== "string" || !isAbsolute(reference.configDir)) throw new Error("invalid reference");
+        const referenced = referencedConfigDir(directory, name);
         const home = accountHome ?? osAccount().home;
         const profiles = join(home, ".flywheel", "auth", "profiles");
-        const parts = relative(profiles, reference.configDir).split(sep);
+        const parts = relative(profiles, referenced).split(sep);
         const [profile, logins] = parts;
         if (parts.length !== 3 || profile === undefined || !isAuthProfileName(profile) || logins !== LOGIN_ACCOUNTS_DIRECTORY) throw new Error("reference outside profile logins");
         const target = openExistingContainedDirectory(home, [".flywheel", "auth", "profiles", ...parts], { noFollowBase: true });
@@ -198,7 +296,7 @@ function profileLoginLocations(authDir: string, accountHome?: string): readonly 
 
 /** The profile's own login folders and validated shared login targets, in name order. Reads no token. */
 export function loginDirectories(authDir: string, accountHome?: string): readonly string[] {
-  return profileLoginLocations(authDir, accountHome).map(({ configDir }) => configDir);
+  return profileLogins(authDir, accountHome).locations.map(({ configDir }) => configDir);
 }
 
 /** Writes references to every Claude login of `sourceProfile` into `destinationProfile`. Reads no token and leaves source logins unchanged. Rejects if a destination reference cannot be created.
@@ -214,6 +312,7 @@ export function writeClaudeLoginReferences(sourceProfile: string, destinationPro
       if (!references.createExclusive(`${crypto.randomUUID()}${REFERENCE_SUFFIX}`, JSON.stringify({ version: 1, configDir }))) throw new Error("Claude login reference already exists");
     } finally {
       references.close();
+      noteLoginChange(destinationProfile);
     }
   }
 }
@@ -221,13 +320,7 @@ export function writeClaudeLoginReferences(sourceProfile: string, destinationPro
 /** The Claude accounts of the auth profile in `authDir`, each once, in the order of `loginDirectories`. When two
  *  directories hold one account, the first one serves it. A new profile has none until the person logs in. */
 export function profileClaudeAccounts(authDir: string, accountHome?: string): readonly ClaudeAccount[] {
-  const seen = new Set<string>();
-  return profileLoginLocations(authDir, accountHome).flatMap(({ configDir, referencePath }) => {
-    const found = cliLoginAccount(configDir);
-    if (found === undefined || seen.has(found.accountId)) return [];
-    seen.add(found.accountId);
-    return [referencePath === undefined ? found : { ...found, referencePath }];
-  });
+  return profileLogins(authDir, accountHome).accounts;
 }
 
 /** The last line that the CLI wrote to stderr, which names why its command failed. It holds no token. */
@@ -402,7 +495,7 @@ function locationPath(location: LoginLocation): string {
 /** The locations of the profile whose login holds `accountId`, other than `except`. */
 function locationsOf(profile: ClaudeProfile, accountId: string, except?: LoginLocation): readonly LoginLocation[] {
   const excluded = except === undefined ? undefined : locationPath(except);
-  return profileLoginLocations(profile.authDir, profile.accountHome)
+  return profileLogins(profile.authDir, profile.accountHome).locations
     .filter((location) => locationPath(location) !== excluded && cliLoginAccount(location.configDir)?.accountId === accountId);
 }
 
@@ -431,12 +524,19 @@ export async function loginClaudeAccount(profile: ClaudeProfile, ports: External
   const referencePath = referencePathOf(previous);
   const configDir = previous?.configDir ?? join(authDir, LOGIN_ACCOUNTS_DIRECTORY, crypto.randomUUID());
   const created = previous === undefined;
-  if (created) mkdirSync(configDir, { recursive: true, mode: 0o700 });
+  if (created) {
+    mkdirSync(configDir, { recursive: true, mode: 0o700 });
+    noteLoginChange(authDir);
+  }
   try {
     await runCliLogin(configDir, host, ports);
   } catch (error) {
     if (created) rmSync(configDir, { recursive: true, force: true });
     throw error;
+  } finally {
+    noteLoginChange(authDir);
+    // A shared login changed in the profile that owns it too.
+    if (referencePath !== undefined) noteLoginChange(dirname(dirname(configDir)));
   }
   const account = cliLoginAccount(configDir);
   // The location no longer holds `previous`'s account, so that login ended here: its question and waiting runs end.
@@ -471,15 +571,20 @@ export async function loginClaudeAccount(profile: ClaudeProfile, ports: External
  *  needs. Then it forgets what this process observed about the login, so no waiting request or question of this
  *  profile outlives the location. The login of the same account in another profile, or in the person's own `claude`
  *  installation, has its own directory and keychain item, so it stays. */
-async function endLocation(location: LoginLocation, { host, forget }: ClaudeProfile, ports: LogoutPorts): Promise<void> {
+async function endLocation(location: LoginLocation, { authDir, host, forget }: ClaudeProfile, ports: LogoutPorts): Promise<void> {
   const { configDir, referencePath } = location;
   const account = cliLoginAccount(configDir);
-  if (referencePath !== undefined) rmSync(referencePath, { force: true });
-  else {
-    const env = cliLoginEnvironment({ ...host, configDir });
-    const result = await runOwnedCommand(ports.launcher, [host.enginePath, "auth", "logout"], { env, cwd: host.temporaryDirectory, timeoutMs: LOGOUT_TIMEOUT_MS, ...(ports.signal === undefined ? {} : { signal: ports.signal }) });
-    if (result.exitCode !== 0) throw new Error(`The Claude CLI logout did not complete${failureReason(result.stderr)}`);
-    rmSync(configDir, { recursive: true, force: true });
+  try {
+    if (referencePath !== undefined) rmSync(referencePath, { force: true });
+    else {
+      const env = cliLoginEnvironment({ ...host, configDir });
+      const result = await runOwnedCommand(ports.launcher, [host.enginePath, "auth", "logout"], { env, cwd: host.temporaryDirectory, timeoutMs: LOGOUT_TIMEOUT_MS, ...(ports.signal === undefined ? {} : { signal: ports.signal }) });
+      if (result.exitCode !== 0) throw new Error(`The Claude CLI logout did not complete${failureReason(result.stderr)}`);
+      rmSync(configDir, { recursive: true, force: true });
+    }
+  } finally {
+    // A logout that failed can have changed the login too.
+    noteLoginChange(authDir);
   }
   if (account !== undefined) forget({ configDir, accountId: account.accountId });
 }
@@ -505,7 +610,7 @@ export async function logoutClaudeAccount(profile: ClaudeProfile, accountId: str
  *  Rejects after it tried every login when one of them did not end. */
 export async function logoutProfileClaudeAccounts(profile: ClaudeProfile, ports: LogoutPorts): Promise<void> {
   const failures: unknown[] = [];
-  for (const location of profileLoginLocations(profile.authDir, profile.accountHome)) {
+  for (const location of profileLogins(profile.authDir, profile.accountHome).locations) {
     if (cliLoginAccount(location.configDir) === undefined) continue;
     try {
       await endLocation(location, profile, ports);
@@ -518,6 +623,7 @@ export async function logoutProfileClaudeAccounts(profile: ClaudeProfile, ports:
     for (const entry of readdirSync(root, { withFileTypes: true })) {
       if (!entry.isDirectory() && entry.name.endsWith(REFERENCE_SUFFIX)) rmSync(join(root, entry.name), { force: true });
     }
+    noteLoginChange(profile.authDir);
   }
   throwFailures(failures, "Claude CLI logins of the profile did not end");
 }

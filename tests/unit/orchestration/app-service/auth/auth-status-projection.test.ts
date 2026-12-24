@@ -583,7 +583,7 @@ describe("auth status projection", () => {
       } finally { intervals.restore() }
     })()
     // The first revalidation after the watch armed confirms its hold.
-    intervals.revalidate()
+    await intervals.revalidate()
     // Every directory of this platform's backend shares one class, so its prototype counts each read of auth.json.
     const held = openExistingContainedDirectory(directory, [])
     if (held === undefined) throw new Error("the profile directory is missing")

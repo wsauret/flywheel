@@ -3,6 +3,8 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 
 import type { GrepMatch, GrepResult } from "../../../../../../src/orchestration/agent-runtime/tools/files/ripgrep.js";
+import { canonicalMutationPath } from "../../../../../../src/infra/process/locks/file-mutation-queue.js";
+import { FileReadLedger } from "../../../../../../src/orchestration/agent-runtime/tools/files/file-read-ledger.js";
 import { formatContentOutput, searchDefinition } from "../../../../../../src/orchestration/agent-runtime/tools/search/search.js";
 import type { RankOptions } from "../../../../../../src/orchestration/agent-runtime/tools/search/search-ranking.js";
 import { temporaryDirectories } from "../../../../../helpers/directories.js";
@@ -30,6 +32,18 @@ const RANK_OFF: RankOptions = { rankingEnabled: false, preferTests: false };
 
 describe("search ranking", () => {
   const tempDir = temporaryDirectories();
+
+  it("records the lines that the output shows as seen at the caller's position", () => {
+    const executionCwd = tempDir("search-seen-");
+    const bytes = Buffer.from("needle\nneedle\n");
+    fs.writeFileSync(path.join(executionCwd, "a.ts"), bytes);
+    const matches: GrepMatch[] = [1, 2].map((lineNumber) => ({ path: "a.ts", lineNumber, line: "needle" }));
+    const readLedger = new FileReadLedger();
+    formatContentOutput(matches, grepResult(matches), makeContext({ executionCwd, readLedger }), 1, 0, RANK_OFF, 7);
+    const canonical = canonicalMutationPath(path.join(executionCwd, "a.ts"));
+    expect(readLedger.staleness(canonical, bytes, { start: 1, end: 1 })).toBeUndefined();
+    expect(readLedger.staleness(canonical, bytes, { start: 2, end: 2 })).toEqual({ kind: "uncovered", lines: { start: 2, end: 2 } });
+  });
 
   describe("ranking-on content output", () => {
     it("puts source before equal-tier test definitions without suppressing a demoted import", () => {

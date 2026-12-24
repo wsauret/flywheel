@@ -1,7 +1,9 @@
 /** Descriptor-contained storage for account-global authentication profiles. */
 
-import { lstatSync, readdirSync, watch as watchDirectory } from "node:fs";
+import { lstatSync, readdirSync, type Stats, watch as watchDirectory } from "node:fs";
+import { lstat } from "node:fs/promises";
 import { basename, dirname, join, relative, resolve } from "node:path";
+import { coalescedRuns } from "../../../async/coalesced-runs.js";
 import { acquireLockIn, releaseLockIn } from "../../../process/locks/ownership-file-lock.js";
 import type { ContainedDirectory } from "../../../platform/files/descriptor-directory/descriptor-directory-contract.js";
 import { openContainedDirectory, openExistingContainedDirectory } from "../../../platform/files/descriptor-directory.js";
@@ -25,6 +27,10 @@ const AUTHORITY_WATCH_DEBOUNCE_MS = 25;
 const AUTHORITY_WATCH_REVALIDATE_MS = 250;
 /** What a catalog inspection reads: the markers, the profile listing, and each listed profile's metadata. */
 const CATALOG_INSPECTION = heldDirectoryDerivation<AuthProfileInspection>([STICKY_FILE, AUTH_PROFILE_RETIREMENTS_FILE, PROFILES_DIRECTORY], { listed: listedProfileMetadata });
+const UNREADABLE_REVISION = "unreadable";
+/** The revision of a profile's auth file as its watch reads it through the profile's descriptor. A refused read
+ *  depends on more than the file, so it is read again each time. */
+const AUTH_FILE_REVISION = heldDirectoryDerivation<string>([AUTH_STORE_FILE], { holds: (revision) => revision !== UNREADABLE_REVISION });
 
 export interface AuthProfileDescriptor {
   readonly id: string;
@@ -197,7 +203,7 @@ export class AuthProfileStore {
       if (directory !== authPath) return;
       const held = leaseDirectoryWatch(authPath);
       lease = held;
-      revalidation = setInterval(() => { held.revalidate(true); }, options.revalidateMs ?? AUTHORITY_WATCH_REVALIDATE_MS).unref();
+      revalidation = setInterval(coalescedRuns(() => held.revalidate(true)), options.revalidateMs ?? AUTHORITY_WATCH_REVALIDATE_MS).unref();
     };
     arm();
     return { dispose: () => { disposed = true; watcher?.close(); stopHolding(); } };
@@ -206,42 +212,36 @@ export class AuthProfileStore {
   /** Observe active-profile marker publications. */
   watchActiveProfile(onChange: () => void, options: ActiveProfileWatcherOptions = {}): ActiveProfileWatcher {
     const stickyFile = resolve(this.#userDataRoot, AUTH_DIRECTORY, STICKY_FILE);
-    let observed = publishedIdentity(stickyFile);
     return revalidatingDirectoryWatch(dirname(stickyFile), {
-      revalidate: () => {
-        const next = publishedIdentity(stickyFile);
-        if (next === observed) return;
-        observed = next;
-        onChange();
-      },
+      baseline: publishedIdentitySync(stickyFile),
+      examine: () => publishedIdentity(stickyFile),
+      changed: onChange,
     }, options);
   }
 
   /** Observe one admitted profile's exact auth bytes without following a replacement directory.
    *  While it watches, it also holds the values that requests derive from the profile's files
-   *  (`heldDirectoryDerivation`), and its periodic revalidation keeps them fresh. */
+   *  (`heldDirectoryDerivation`), and its periodic revalidation keeps them fresh. Its own revision of the
+   *  auth file is one of those values, so a period in which the file kept its identity reads nothing. The
+   *  hold ends when another directory takes the path, and the watch then reads through its descriptor each time. */
   watchAuthFile(profileDirectory: string, onChange: () => void, options: ActiveProfileWatcherOptions = {}): ActiveProfileWatcher {
     const access = openExistingAuthProfileDirectory(profileDirectory);
-    const revision = (): string => {
+    const revision = (): string => AUTH_FILE_REVISION.read(profileDirectory, () => {
       try {
         return lockedJsonRevision(access.readFile(AUTH_STORE_FILE, MAX_AUTH_STORE_BYTES));
       } catch {
-        return "unreadable";
+        return UNREADABLE_REVISION;
       }
-    };
+    });
     const lease = leaseDirectoryWatch(profileDirectory);
-    let observed = revision();
     const watcher = revalidatingDirectoryWatch(profileDirectory, {
       event: (name) => { lease.changed(name); },
       failed: () => { lease.release(); },
-      tick: (watching) => { lease.revalidate(watching); },
-      revalidate: () => {
-        const next = revision();
-        if (next === observed) return;
-        observed = next;
-        lease.changed(AUTH_STORE_FILE);
-        onChange();
-      },
+      tick: (watching) => lease.revalidate(watching),
+      baseline: revision(),
+      examine: revision,
+      // A value that was held after the last event can predate a change whose own event was lost, so `onChange` must not read it.
+      changed: () => { lease.changed(AUTH_STORE_FILE); onChange(); },
     }, options);
     let disposed = false;
     return { dispose: () => { if (disposed) return; disposed = true; watcher.dispose(); lease.release(); access.close(); } };
@@ -503,24 +503,35 @@ export class AuthProfileStore {
   }
 }
 
-/** Runs `revalidate` after each burst of directory events and once each
- *  revalidation period, which stays the freshness guarantee when the platform
- *  watch cannot arm or stops delivering. `tick` runs first in each period
- *  only, with `watching` stating that the watch armed. */
+/** Examines what a directory's file states after each burst of directory
+ *  events and once each revalidation period, which stays the freshness
+ *  guarantee when the platform watch cannot arm or stops delivering, and calls
+ *  `changed` when an examination differs from the one before it. `baseline` is
+ *  the first of them, taken by the caller before the watch arms, so a change
+ *  that the watch misses while it arms differs at the first revalidation.
+ *  `tick` runs first in each period only, with `watching` stating that the
+ *  watch armed. Neither `tick` nor `examine` rejects, and neither makes a
+ *  synchronous file call while nothing changed. One examination runs at a time,
+ *  so each compares with what the one before it saw. */
 function revalidatingDirectoryWatch(directory: string, handlers: {
   readonly event?: (name?: string) => void;
   readonly failed?: () => void;
-  readonly tick?: (watching: boolean) => void;
-  readonly revalidate: () => void;
+  readonly tick?: (watching: boolean) => Promise<void>;
+  readonly baseline: string;
+  readonly examine: () => string | Promise<string>;
+  readonly changed: () => void;
 }, options: ActiveProfileWatcherOptions): ActiveProfileWatcher {
   let pending: ReturnType<typeof setTimeout> | undefined;
   let disposed = false;
   let close: (() => void) | undefined;
-  const revalidate = (): void => {
+  let observed = handlers.baseline;
+  const revalidate = coalescedRuns(async () => {
     if (disposed) return;
-    pending = undefined;
-    handlers.revalidate();
-  };
+    const next = await handlers.examine();
+    if (disposed || next === observed) return;
+    observed = next;
+    handlers.changed();
+  });
   const schedule = (name?: string): void => {
     if (disposed) return;
     handlers.event?.(name);
@@ -539,7 +550,10 @@ function revalidatingDirectoryWatch(directory: string, handlers: {
   } catch {
     // Revalidation remains the freshness guarantee when a platform watch cannot arm.
   }
-  const revalidation = setInterval(() => { handlers.tick?.(close !== undefined); revalidate(); }, options.revalidateMs ?? AUTHORITY_WATCH_REVALIDATE_MS);
+  const revalidation = setInterval(coalescedRuns(async () => {
+    await handlers.tick?.(close !== undefined);
+    await revalidate();
+  }), options.revalidateMs ?? AUTHORITY_WATCH_REVALIDATE_MS);
   revalidation.unref();
   return {
     dispose: () => {
@@ -563,10 +577,23 @@ function profileLockName(id: string): string {
   return `.profile.${id}.lock`;
 }
 
-function publishedIdentity(file: string): string {
+function identityOf(stats: Stats | undefined): string {
+  return stats === undefined ? "" : `${stats.ino}:${stats.size}:${stats.mtimeMs}`;
+}
+
+/** Which file is published at `file` now: `""` when there is none or it cannot be examined. */
+async function publishedIdentity(file: string): Promise<string> {
   try {
-    const stats = lstatSync(file, { throwIfNoEntry: false });
-    return stats === undefined ? "" : `${stats.ino}:${stats.size}:${stats.mtimeMs}`;
+    return identityOf(await lstat(file));
+  } catch {
+    return "";
+  }
+}
+
+/** `publishedIdentity` for the baseline that a watch takes before it arms. */
+function publishedIdentitySync(file: string): string {
+  try {
+    return identityOf(lstatSync(file, { throwIfNoEntry: false }));
   } catch {
     return "";
   }

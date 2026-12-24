@@ -10,7 +10,7 @@ import { isAbsolute, resolve } from "node:path";
 import { isAbortError } from "../../../../infra/timing/abort.js";
 import { errorDetail, errorMessage } from "../../../../infra/diagnostics/error-message.js";
 import { Log } from "../../../../infra/diagnostics/log.js";
-import { canonicalMutationPath } from "../../../../infra/process/locks/file-mutation-queue.js";
+import { canonicalMutationPath, resolveCanonicalMutationPath } from "../../../../infra/process/locks/file-mutation-queue.js";
 import { missingPathHint, resolveToolPath } from "../files/tool-paths.js";
 import { PRUNED_DIR_GLOBS, prepareSearchPathInput, prunedDirectoriesNote } from "./search-paths.js";
 import { PRUNED_DIR_NAMES, SEARCH_CPU_LIMIT_SECONDS, SEARCH_WALL_BACKSTOP_SECONDS, searchStoppedMessage } from "./search-rules.js";
@@ -168,9 +168,12 @@ export const searchDefinition: RuntimeTool = {
       } else if (outputMode === "count") {
         formatted = formatCountOutput(result.matches, result, context, effectiveLimit);
       } else if (outputMode === "content") {
-        formatted = tail
-          ? formatTailOutput(result.matches, result, context, observationPosition)
-          : formatContentOutput(result.matches, result, context, effectiveLimit, skip, rank, observationPosition);
+        // A tail shows every match that the engine kept.
+        const content = tail
+          ? { output: formatTailOutput(result.matches, result, context), shown: result.matches }
+          : contentOutput(result.matches, result, context, effectiveLimit, skip, rank);
+        formatted = content.output;
+        await recordMatchesSeen(content.shown, context, observationPosition);
       } else {
         formatted = formatMatchingFilesOutput(result.matches, result, context, effectiveLimit, rank.preferTests);
       }
@@ -389,6 +392,8 @@ function remainingMatchesNote(groups: FileGroups, selected: readonly GrepMatch[]
   return `\nMatches not shown: ${listed}${overflow}${partial}.`;
 }
 
+/** The content output of `matches`. The lines that it shows are in the context's read ledger, as seen at
+ *  `observationPosition`, when it returns. */
 export function formatContentOutput(
   matches: GrepMatch[],
   result: GrepResult,
@@ -398,8 +403,16 @@ export function formatContentOutput(
   rank: RankOptions,
   observationPosition = 0,
 ): ToolResult {
-  const executionCwd = context.executionCwd;
+  const { output, shown } = contentOutput(matches, result, context, limit, skip, rank);
+  if (context.readLedger !== undefined) {
+    for (const [file, lines] of shownLinesByFile(shown, context.executionCwd)) context.readLedger.recordSeen(canonicalMutationPath(file), lines, observationPosition);
+  }
+  return output;
+}
 
+/** The content output, with the matches that it shows. */
+function contentOutput(matches: GrepMatch[], result: GrepResult, context: ToolContext, limit: number, skip: number, rank: RankOptions) {
+  const executionCwd = context.executionCwd;
 
   // Pure selection pipeline: group -> rank files -> window -> rank matches -> distribute -> trim.
   const groups = rankFileGroups(groupByFile(matches), rank);
@@ -415,7 +428,6 @@ export function formatContentOutput(
     ? trimToBudget(distributed, maxOutputChars(uniqueFiles)) // pure, renderer-independent estimate
     : distributed;
   const selectedMatches = trimmed.map((r) => r.match);
-  recordMatchesSeen(selectedMatches, context, observationPosition);
 
   const rendered = renderMatchLines(selectedMatches, executionCwd);
   // limit hit OR engine hit its own limit OR the char budget dropped matches => recoverable.
@@ -438,30 +450,37 @@ export function formatContentOutput(
     const fullRendered = renderMatchLines(matches, executionCwd);
     toolResult.fullContent = `${result.totalMatches} match(es) in ${result.filesWithMatches} file(s)\n\n${fullRendered.modelLines.join("\n")}\n`;
   }
-  return toolResult;
+  return { output: toolResult, shown: selectedMatches };
+}
+
+/** The line ranges that `matches` and their context cover, by absolute file path. */
+function shownLinesByFile(matches: readonly GrepMatch[], executionCwd: string): ReadonlyMap<string, readonly { readonly start: number; readonly end: number }[]> {
+  const byFile = new Map<string, { start: number; end: number }[]>();
+  for (const match of matches) {
+    const file = resolveMatchPath(executionCwd, match.path).absolute;
+    const lines = byFile.get(file) ?? [];
+    const numbers = [match.lineNumber, ...(match.contextBefore ?? []).map((line) => line.lineNumber), ...(match.contextAfter ?? []).map((line) => line.lineNumber)];
+    lines.push({ start: Math.min(...numbers), end: Math.max(...numbers) });
+    byFile.set(file, lines);
+  }
+  return byFile;
+}
+
+/** Search shows lines without proving the whole file; the ledger records them as seen, not read. Each shown file
+ *  is resolved once, off the calling thread. */
+async function recordMatchesSeen(matches: readonly GrepMatch[], context: ToolContext, observationPosition: number): Promise<void> {
+  const ledger = context.readLedger;
+  if (!ledger) return;
+  // Two spellings of one file extend the same ledger record.
+  const seen = await Promise.all([...shownLinesByFile(matches, context.executionCwd)].map(async ([file, lines]) => [await resolveCanonicalMutationPath(file), lines] as const));
+  for (const [canonical, lines] of seen) ledger.recordSeen(canonical, lines, observationPosition);
 }
 
 /** Last-N content matches, the `grep pattern file | tail -N` analogue: the
  *  engine kept only the final `limit` matches (ring buffer over a full scan),
  *  so everything received renders, grouped by file. totalMatches is exact
  *  because a tail scan never stops early. */
-/** Search shows lines without proving the whole file; the ledger records them as seen, not read. */
-function recordMatchesSeen(matches: readonly GrepMatch[], context: ToolContext, observationPosition: number): void {
-  const ledger = context.readLedger;
-  if (!ledger) return;
-  const byPath = new Map<string, { start: number; end: number }[]>();
-  for (const match of matches) {
-    const canonical = canonicalMutationPath(resolveMatchPath(context.executionCwd, match.path).absolute);
-    const lines = byPath.get(canonical) ?? [];
-    const numbers = [match.lineNumber, ...(match.contextBefore ?? []).map((line) => line.lineNumber), ...(match.contextAfter ?? []).map((line) => line.lineNumber)];
-    lines.push({ start: Math.min(...numbers), end: Math.max(...numbers) });
-    byPath.set(canonical, lines);
-  }
-  for (const [canonical, lines] of byPath) ledger.recordSeen(canonical, lines, observationPosition);
-}
-
-function formatTailOutput(matches: GrepMatch[], result: GrepResult, context: ToolContext, observationPosition: number): ToolResult {
-  recordMatchesSeen(matches, context, observationPosition);
+function formatTailOutput(matches: GrepMatch[], result: GrepResult, context: ToolContext): ToolResult {
   const rendered = renderMatchLines(matches, context.executionCwd);
   const counts = `${result.totalMatches} match(es) in ${result.filesWithMatches} file(s)`;
   const summary = result.totalMatches > matches.length
