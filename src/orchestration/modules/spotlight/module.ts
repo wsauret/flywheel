@@ -7,6 +7,6 @@ export const spotlightModule = {
   dependencies: ["provider-omp-pass"],
   contributions: [
     { domain: "lineRankers", id: "spotlight", value: { create: createSpotlightRankers() } },
-    { domain: "settings", id: "spotlight", value: { control: "binary", topic: "Tools & permissions", shortcutRank: 190, label: "Stencil Spotlight", description: "Send long command output to Stencil Cloud to rank it (needs an omp pass)" } },
+    { domain: "settings", id: "spotlight", value: { control: "binary", topic: "Tools & permissions", shortcutRank: 190, label: "Stencil Spotlight", description: "Send long command output to Stencil Cloud to rank it (needs an OMP Pass)" } },
   ],
 } as const satisfies FirstPartyModule;

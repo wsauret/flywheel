@@ -189,7 +189,7 @@ describe("code tool", () => {
     const result = await run.tool.execute({ source: "return await tools.nope({})" }, run.context);
 
     // The suggestion line is the UnknownTool diagnostic's own; a refused call's ToolFailure has none.
-    expect(result).toEqual({ outcome: "error", content: "Unknown tool 'nope'. A script cannot call it. If it is in your own tool list, call it directly, outside the script.\nUse searchCatalog to find the tools that a script can call." });
+    expect(result).toEqual({ outcome: "error", content: "Error: Unknown tool 'nope'. A script cannot call it. If it is in your own tool list, call it directly, outside the script.\n    at <program>:1:14\nUse searchCatalog to find the tools that a script can call." });
     expect(run.facts).toEqual(["validation:outer#1"]);
 
     const caught = await run.tool.execute({ source: "try { await tools.nope({}) } catch (error) { return error.message }" }, run.context);

@@ -1,17 +1,25 @@
-import { describe, expect, it } from "bun:test";
+import { beforeAll, describe, expect, it } from "bun:test";
 import { Effect } from "effect";
 import { createNestedToolDispatchBatch } from "../../../../../src/orchestration/agent-runtime/tools/dispatch/nested-tool-dispatch.js";
 import { createToolConcurrencyGate } from "../../../../../src/orchestration/agent-runtime/tools/dispatch/tool-concurrency-gate.js";
 import { executePreparedTool, prepareToolCall } from "../../../../../src/orchestration/agent-runtime/tools/dispatch/tool-dispatch.js";
 import { admitEveryTool } from "../../../../helpers/request-tool-surface.js";
+import { createBashDefinition } from "../../../../../src/orchestration/agent-runtime/tools/bash/bash.js";
+import { loadBashParser } from "../../../../../src/orchestration/agent-runtime/tools/bash/policy/bash-parser.js";
 import { boundedStringCodeModeOutput, type RuntimeTool, type ToolContext } from "../../../../../src/orchestration/agent-runtime/tools/types.js";
 import type { HostMessage } from "../../../../../src/orchestration/modules/code-mode/invocation-protocol.js";
 import type { InvocationWorker } from "../../../../../src/orchestration/modules/code-mode/worker-pool.js";
 import type { CodeModeLimits } from "../../../../../src/orchestration/modules/code-mode/limits.js";
+import { createBackgroundWorkRegistry } from "../../../../../src/orchestration/session/control/background-work/background-work.js";
+import { createForegroundBashHoldController } from "../../../../../src/orchestration/session/control/background-work/foreground-bash-hold.js";
 import { codeModeServices, codeToolOver, InProcessInvocationWorker, scriptedWorker, workerLog, type FakeWorker } from "../../../../helpers/code-mode-worker.js";
+import { temporaryDirectories } from "../../../../helpers/directories.js";
 import { dispatchedToolContext } from "../../../../helpers/dispatched-tool-context.js";
+import { bashExecution, makeMockOps, makeMockOwnedProcess, ownedSpawnProbe, type OwnedExit } from "../../agent-runtime/tools/bash/_bash-fixtures.js";
 
 const codeModeService = codeModeServices();
+const temporaryDirectory = temporaryDirectories();
+beforeAll(loadBashParser);
 
 interface InterruptionOptions {
   readonly signal?: AbortSignal;
@@ -21,6 +29,9 @@ interface InterruptionOptions {
   readonly failClose?: boolean;
   /** Whether the calling agent may run shell commands (its agent check holds `bash`). */
   readonly bash?: boolean;
+  /** Tools the script can call besides `slow`. */
+  readonly tools?: readonly RuntimeTool[];
+  readonly context?: Pick<ToolContext, "spawnOwned" | "scratchDir">;
 }
 
 function interruptionFixture(execute: RuntimeTool["execute"], options: InterruptionOptions = {}) {
@@ -34,7 +45,7 @@ function interruptionFixture(execute: RuntimeTool["execute"], options: Interrupt
     isConcurrencySafe: true,
     execute,
   };
-  const eligibleTools = new Map([[nested.name, nested]]);
+  const eligibleTools = new Map([nested, ...options.tools ?? []].map((tool) => [tool.name, tool]));
   const outputs: string[] = [];
   const context = dispatchedToolContext({
     executionCwd: process.cwd(), userDataRoot: "/scratch/test-account", projectRoot: process.cwd(), artifactScopeId: "session", sessionId: "session", toolUseId: "outer",
@@ -42,6 +53,7 @@ function interruptionFixture(execute: RuntimeTool["execute"], options: Interrupt
     capabilities: (term) => term === "bash" && options.bash !== false,
     ...(options.signal ? { signal: options.signal } : {}),
     onExecutionOutput: (output) => { outputs.push(output); },
+    ...options.context,
   });
   const terminals: string[] = [];
   const batches = { opened: 0, closed: 0 };
@@ -72,6 +84,34 @@ function untilAborted(context: ToolContext): Promise<void> {
     if (context.signal?.aborted) resolve();
     else context.signal?.addEventListener("abort", () => resolve(), { once: true });
   });
+}
+
+/** A script over the real Bash tool and hold controller, whose commands run until the test ends them. */
+function heldCommandFixture(options: Pick<InterruptionOptions, "openWorker"> & { readonly slow?: RuntimeTool["execute"] } = {}) {
+  const exit = Promise.withResolvers<OwnedExit>();
+  const held = Promise.withResolvers<string>();
+  const controller = new AbortController();
+  const hold = createForegroundBashHoldController(([toolUseId]) => { if (toolUseId !== undefined) held.resolve(toolUseId); });
+  const spawn = ownedSpawnProbe(() => makeMockOwnedProcess({ exited: exit.promise }));
+  const registry = createBackgroundWorkRegistry({ kind: "chat", enqueueNotification: () => {} });
+  const run = interruptionFixture(options.slow ?? (async () => ({ content: "unused", outcome: "ok" })), {
+    signal: controller.signal,
+    ...(options.openWorker ? { openWorker: options.openWorker } : {}),
+    tools: [createBashDefinition({ ...bashExecution(registry, hold), operations: makeMockOps(), totalYieldMs: 60_000 })],
+    context: { spawnOwned: spawn.spawnOwned, scratchDir: temporaryDirectory("flywheel-code-replacement-") },
+  });
+  return {
+    ...run, controller, hold, held: held.promise, launches: spawn.launches,
+    /** Waits for `calls` nested results, then long enough for an answered script to make its next call. */
+    async scriptStep(calls: number): Promise<void> {
+      while (run.terminals.length < calls) await Bun.sleep(1);
+      await Bun.sleep(25);
+    },
+    async [Symbol.asyncDispose]() {
+      exit.resolve({ code: 0, signal: null, statusOf: "payload", ownership: "surrendered" });
+      while (registry.activeTaskCount() > 0) await Bun.sleep(1);
+    },
+  };
 }
 
 /** A guest that logs one line, calls `slow`, and then never sends again. */
@@ -294,6 +334,70 @@ describe("code tool interruption", () => {
     const prepared = prepareToolCall({ id: "outer", name: "code", input: { source: "return (await tools.slow({})).content" } }, new Map([["code", run.tool]]), admitEveryTool);
     const result = await executePreparedTool(prepared, run.context, { watchdogMs: 30 });
     expect(result).toEqual({ outcome: "ok", content: "finished" });
+  });
+
+  it("answers a script nothing more once a planned replacement moves the command it awaits", async () => {
+    await using run = heldCommandFixture();
+    const outer = run.tool.execute({
+      source: `await tools.bash({ command: "bun first.ts" }); return await tools.bash({ command: "bun second.ts" })`,
+    }, run.context);
+    await run.held;
+    await run.hold.transferForReplacement();
+    await run.scriptStep(1);
+    run.controller.abort();
+    const result = await outer;
+    expect(run.launches).toHaveLength(1);
+    expect(run.terminals).toEqual(["ok"]);
+    expect(result.outcome).toBe("interrupted");
+    // The command still runs, so the account never calls it finished.
+    expect(result.content).toEndWith("Execution was interrupted by the user.\n\nTool calls made before the failure (they are not undone): bash (moved to the background)");
+  });
+
+  it("withholds the answer of a parallel call that settles after a planned replacement moved its sibling", async () => {
+    const slowStarted = Promise.withResolvers<void>();
+    const releaseSlow = Promise.withResolvers<void>();
+    await using run = heldCommandFixture({ slow: async () => {
+      slowStarted.resolve();
+      await releaseSlow.promise;
+      return { content: "slow finished", outcome: "ok" };
+    } });
+    const outer = run.tool.execute({
+      source: `const next = async () => { await tools.slow({}); return await tools.bash({ command: "bun second.ts" }) }; return await Promise.all([tools.bash({ command: "bun first.ts" }), next()])`,
+    }, run.context);
+    await Promise.all([run.held, slowStarted.promise]);
+    await run.hold.transferForReplacement();
+    await run.scriptStep(1);
+    releaseSlow.resolve();
+    await run.scriptStep(2);
+    run.controller.abort();
+    const result = await outer;
+    expect(run.launches).toHaveLength(1);
+    expect(result.outcome).toBe("interrupted");
+    expect(result.content).toEndWith("Tool calls made before the failure (they are not undone): bash (moved to the background), slow (ok)");
+  });
+
+  it("dispatches no call that the script makes after a planned replacement moved its command", async () => {
+    const workers = workerLog(() => scriptedWorker((message, worker) => {
+      if (message.type === "start") worker.send({ type: "call", id: 0, name: "bash", input: { command: "bun first.ts" } });
+    }));
+    await using run = heldCommandFixture({ openWorker: workers.openWorker });
+    const outer = run.tool.execute({ source: "unused by the scripted guest" }, run.context);
+    await run.held;
+    await run.hold.transferForReplacement();
+    await run.scriptStep(1);
+    workers.opened[0]?.send({ type: "call", id: 1, name: "bash", input: { command: "bun second.ts" } });
+    await run.scriptStep(1);
+    run.controller.abort();
+    expect((await outer).outcome).toBe("interrupted");
+    expect(run.launches).toHaveLength(1);
+    expect(workers.opened[0]?.hostMessages.map(({ type }) => type)).toEqual(["start"]);
+  });
+
+  it("lets a script go on when the person detaches the command it awaits", async () => {
+    await using run = heldCommandFixture();
+    const outer = run.tool.execute({ source: `return (await tools.bash({ command: "bun first.ts" })).background` }, run.context);
+    expect(run.hold.release(await run.held)).toBe(true);
+    expect(await outer).toMatchObject({ outcome: "ok", content: "true" });
   });
 
   it("keeps a child interruption branchable when the outer program is live", async () => {

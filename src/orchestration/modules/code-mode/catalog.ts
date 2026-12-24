@@ -19,8 +19,6 @@ const CATALOG_PROMPT = `The Code Mode catalog below lists available namespaces, 
 
 Search with specific keywords. To browse a namespace, omit \`query\`; use \`next.offset\` for additional pages. An exact tool path can also be used as the query.
 
-\`searchCatalog\` is a global function. Never call it through \`tools\`.
-
 - ${searchSignature}`;
 
 /** The catalog text of the code-only tools, or undefined when there is no such tool and no namespace. */

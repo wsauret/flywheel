@@ -11,8 +11,8 @@
 // Every argument other than `--base=` is passed to oxlint unchanged, such as
 // `--config oxlint.slop.config.ts`.
 
-import { existsSync } from "node:fs";
 import { extname, join } from "node:path";
+import { changedFiles } from "../changed-files.js";
 
 const LINTABLE_EXTENSIONS = new Set([".ts", ".tsx"]);
 const ROOT = "src";
@@ -26,21 +26,9 @@ for (const arg of Bun.argv.slice(2)) {
   else oxlintArgs.push(arg);
 }
 
-function git(args: readonly string[]): string {
-  const result = Bun.spawnSync(["git", ...args], { stdout: "pipe", stderr: "pipe", windowsHide: true });
-  if (result.exitCode !== 0) throw new Error(`git ${args.join(" ")} failed: ${result.stderr.toString().trim()}`);
-  return result.stdout.toString();
-}
-
-const paths = (output: string): string[] => output.split("\0").filter((path) => path.length > 0);
-
 try {
-  const mergeBase = git(["merge-base", "HEAD", base]).trim();
-  const changed = new Set([
-    ...paths(git(["diff", "--name-only", "-z", "--no-renames", "--diff-filter=d", mergeBase, "--", ROOT])),
-    ...paths(git(["ls-files", "-z", "--others", "--exclude-standard", "--", ROOT])),
-  ]);
-  const files = [...changed].filter((path) => LINTABLE_EXTENSIONS.has(extname(path)) && existsSync(path)).sort();
+  const { mergeBase, paths } = changedFiles(process.cwd(), base, ROOT);
+  const files = paths.filter((path) => LINTABLE_EXTENSIONS.has(extname(path)));
   if (files.length === 0) {
     console.log(`lint-changed: no TypeScript file under ${ROOT}/ changed against ${base}.`);
     process.exit(0);

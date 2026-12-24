@@ -401,7 +401,7 @@ describe("auth cli", () => {
       expect(output).toContain("2) OpenAI (API key)")
       expect(output).toContain("3) Anthropic Subscription (external login)")
       expect(output).toContain("4) OpenCode Go (API key)")
-      expect(output).toContain("5) omp pass (API key)")
+      expect(output).toContain("5) OMP Pass (API key)")
       expect(output).toContain("6) OpenRouter (API key)")
       expect(output).toContain("7) DeepSeek (API key)")
       expect(output).toContain("8) Google (API key)")

@@ -38,7 +38,7 @@ async function connectionReads(disabled: readonly ModuleId[], held: readonly Mod
   return reads;
 }
 
-test("bash ranks long output only while the module and the omp pass module are on for its tree and its agent", async () => {
+test("bash ranks long output only while the module and the OMP Pass module are on for its tree and its agent", async () => {
   expect(await connectionReads([], RANKING)).toBe(1);
   expect(await connectionReads(["spotlight"], RANKING)).toBe(0);
   expect(await connectionReads(["provider-omp-pass"], RANKING)).toBe(0);

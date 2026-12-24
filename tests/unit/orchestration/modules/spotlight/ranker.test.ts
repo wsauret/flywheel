@@ -12,7 +12,7 @@ const START = new Date("2026-12-21T12:00:00Z");
 const INPUT = { command: "make", summary: "Find the cause", lines: ["a", "", "b"], sessionKey: "conversation" };
 const ranked = (scores: JsonValue = [0.1, 0, 0.9]) => Response.json({ answers: { line: { scores } }, model: "whiskers-1", usage: { input_tokens: 12 } });
 
-/** Captures a connection that holds these omp pass keys, in account order. */
+/** Captures a connection that holds these OMP Pass keys, in account order. */
 const holding = (...keys: string[]) => async () => captureProviderConnection({
   authDir: "/scratch/auth",
   auth: { providers: authProviders(), credentialLineages: {}, droppedCredentials: [] },

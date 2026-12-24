@@ -37,8 +37,8 @@ const SearchResultSchema = Schema.Struct({
 })
 type SearchResult = typeof SearchResultSchema.Type
 
-/** The external lookup signature for the catalog prompt. */
-export const searchSignature = `searchCatalog(input: ${inputTypeScript({ input: ExternalSearchInput }, true)}): ${outputTypeScript({ input: ExternalSearchInput, output: SearchResultSchema }, true)}`
+/** The external lookup signature for the catalog prompt. A string is a `query` over every tool the script can call. */
+export const searchSignature = `searchCatalog(input: string | ${inputTypeScript({ input: ExternalSearchInput }, true)}): ${outputTypeScript({ input: ExternalSearchInput, output: SearchResultSchema }, true)}`
 
 const DEFAULT_SEARCH_LIMIT = 10
 

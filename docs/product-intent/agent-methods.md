@@ -711,7 +711,7 @@ An agent reads a command's output as a terminal shows it. A line that the comman
 
 ## PI-AGENT-173: Long command output keeps the lines that an agent asked for
 
-While an omp pass is connected and Stencil Spotlight is on, long command output that Flywheel shortens keeps the lines that best match the agent's stated purpose. It also keeps a short start and end and every error or warning line, and says that lines were chosen by relevance. Very long output, and output whose ranking is refused or takes more than five seconds, keeps a longer start and end instead. A command never fails because of ranking. The full output stays saved.
+While an OMP Pass is connected and Stencil Spotlight is on, long command output that Flywheel shortens keeps the lines that best match the agent's stated purpose. It also keeps a short start and end and every error or warning line, and says that lines were chosen by relevance. Very long output, and output whose ranking is refused or takes more than five seconds, keeps a longer start and end instead. A command never fails because of ranking. The full output stays saved.
 
 ## PI-AGENT-169: An image names what it shows
 

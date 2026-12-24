@@ -1,5 +1,5 @@
 /**
- * omp pass endpoint dispatch in the client factory: each wire goes to its own Stencil Cloud endpoint with the exact
+ * OMP Pass endpoint dispatch in the client factory: each wire goes to its own Stencil Cloud endpoint with the exact
  * wire id, the account's key, and the headers that identify Flywheel and the session. Requests are captured at a
  * stubbed global fetch; no network I/O occurs.
  */
@@ -28,7 +28,7 @@ interface CapturedRequest {
   readonly body: { readonly model?: unknown; readonly thinking?: { readonly type?: unknown } };
 }
 
-/** Sends one request for `model` through the admitted omp pass client into a stubbed fetch that answers 400. */
+/** Sends one request for `model` through the admitted OMP Pass client into a stubbed fetch that answers 400. */
 async function capturedRequest(model: string, wireModelId: string, transport: OfferingTransport, reasoningEffort: ReasoningEffort): Promise<CapturedRequest> {
   const requests: CapturedRequest[] = [];
   const original = globalThis.fetch;
@@ -72,7 +72,7 @@ test.each([
   ["claude-opus-5.6", "anthropic/claude-opus-5-6", "anthropic-messages", "https://cloud.stencil.so/v1/messages", "x-api-key", "sk-omp-test"],
   ["gpt-6.3-astra", "openai/gpt-6.3-astra", "openai-responses", "https://cloud.stencil.so/v1/responses", "authorization", "Bearer sk-omp-test"],
   ["deepseek-v4.1-flash", "deepseek/deepseek-v4.1-flash", "chat-completions", "https://cloud.stencil.so/v1/chat/completions", "authorization", "Bearer sk-omp-test"],
-] as const)("omp pass serves %s as %s over %s", async (model, wireModelId, transport, url, keyHeader, key) => {
+] as const)("OMP Pass serves %s as %s over %s", async (model, wireModelId, transport, url, keyHeader, key) => {
   const request = await capturedRequest(model, wireModelId, transport, "high");
 
   expect(request.url).toBe(url);

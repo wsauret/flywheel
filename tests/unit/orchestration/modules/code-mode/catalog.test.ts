@@ -35,14 +35,13 @@ const GOLDEN_TOOLS = eligible(
 );
 
 /** Recorded from the build before the catalog was held per revision, with the discovery rule moved to the tool
- *  description and the statement that no other tool is callable removed. */
+ *  description, and with two statements removed: that no other tool is callable, and that `tools` has no
+ *  `searchCatalog`. */
 const GOLDEN_CATALOG = `The Code Mode catalog below lists available namespaces, not their individual tools.
 
 Search with specific keywords. To browse a namespace, omit \`query\`; use \`next.offset\` for additional pages. An exact tool path can also be used as the query.
 
-\`searchCatalog\` is a global function. Never call it through \`tools\`.
-
-- searchCatalog(input: {
+- searchCatalog(input: string | {
   query?: string,
   namespace?: string,
   limit?: number,

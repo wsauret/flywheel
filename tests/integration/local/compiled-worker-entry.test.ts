@@ -17,9 +17,8 @@
  * started from the mount resolves the shared and lazily imported chunks the
  * release relies on.
  *
- * A second probe compiles the real Code Mode guest entry, because its
- * dependencies carry CommonJS and inline WebAssembly that a stub cannot
- * stand in for.
+ * A second probe compiles the real Code Mode guest entry, because a stub
+ * cannot show that the script engine loads and runs from the mount.
  */
 
 import { describe, expect, test } from "bun:test"
@@ -129,9 +128,8 @@ function probeSource(): string {
 
 /** Starts the real Code Mode guest from the executable's mount and runs one
  *  program through the host protocol, resets the guest, and runs the program
- *  again on the same Worker. The guest is the one Worker entry whose
- *  dependencies carry CommonJS and inline WebAssembly (the TypeScript
- *  stripper), so only the real entry proves those load from the mount. */
+ *  again on the same Worker. Only the real entry proves that the script
+ *  engine and its TypeScript parser load from the mount. */
 function codeModeProbeSource(entry: string): string {
   return [
     `import { embeddedEntrySpecifier } from ${JSON.stringify(CLI_SUBPROCESS)}`,
