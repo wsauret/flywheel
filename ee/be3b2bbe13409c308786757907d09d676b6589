@@ -1,0 +1,48 @@
+src/orchestration/app-service/definitions/commands/kernel-commands.ts
+  h_4b47e9e4a8b456 94
+src/protocol/client/chat/answer-copy.ts
+  h_4b47e9e4a8b456 1-100
+src/protocol/commands/command-catalog-protocol-types.ts
+  h_4b47e9e4a8b456 30-31,36
+src/protocol/commands/command-names.ts
+  h_4b47e9e4a8b456 26
+src/protocol/runtime-liveness.ts
+  h_4b47e9e4a8b456 391-392,394
+src/tui/shell/copy-answer-surface.ts
+  h_4b47e9e4a8b456 1-37
+src/tui/shell/shell-overlays.ts
+  h_4b47e9e4a8b456 33,121
+src/workflows/docs/commands.md
+  h_4b47e9e4a8b456 17
+tests/fixtures/modules/baseline.json
+  h_4b47e9e4a8b456 1541-1547,1791-1797
+tests/unit/orchestration/app-service/definitions/commands/kernel-commands.test.ts
+  h_4b47e9e4a8b456 31
+tests/unit/protocol/client/chat/answer-copy.test.ts
+  h_4b47e9e4a8b456 1-90
+tests/unit/tui/shell/copy-answer-surface.test.ts
+  h_4b47e9e4a8b456 1-56
+webview/src/app/sheets/commands/answer-copy.test.ts
+  h_4b47e9e4a8b456 1-85
+webview/src/app/sheets/commands/answer-copy.ts
+  h_4b47e9e4a8b456 1-26
+webview/src/app/sheets/commands/surfaces.ts
+  h_4b47e9e4a8b456 14,81
+webview/src/app/transcript/blocks/text/markdown-view.tsx
+  h_4b47e9e4a8b456 3
+webview/src/app/transcript/reading/copy.ts
+  h_4b47e9e4a8b456 1-3,7-11,13-14,17-18,22-26
+webview/src/app/transcript/reading/row-time.tsx
+  h_4b47e9e4a8b456 6
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "eebe3b2bbe13409c308786757907d09d676b6589",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
