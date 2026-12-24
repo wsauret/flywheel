@@ -1,0 +1,168 @@
+scripts/build-claude-plugin.ts
+  h_4b47e9e4a8b456 37,54-55,120-124,129-130,167
+scripts/capability-terms.ts
+  h_4b47e9e4a8b456 113-158,302-303,327-328,333,342-343,636,645
+scripts/check-bundled-skills.ts
+  h_4b47e9e4a8b456 10-13,42,143-144,147-150,152-154
+scripts/commit-contract.ts
+  h_4b47e9e4a8b456 3
+scripts/prompt-assembly.ts
+  h_4b47e9e4a8b456 11-13,40-42,190,204,212-214,216-217
+src/agent-skills/code-review-method/SKILL.md
+  h_4b47e9e4a8b456 40
+src/agent-skills/data-integrity-review-principles/SKILL.md
+  h_4b47e9e4a8b456 17,19
+src/agent-skills/design/SKILL.md
+  h_4b47e9e4a8b456 50,52-54,58,60-62,68-69,72-74,105-109
+src/agent-skills/elegance-review-principles/SKILL.md
+  h_4b47e9e4a8b456 63,65
+src/agent-skills/implementation-planning/SKILL.md
+  h_4b47e9e4a8b456 15,17-19
+src/agent-skills/implementation/SKILL.md
+  h_4b47e9e4a8b456 70-74
+src/agent-skills/interface-design/SKILL.md
+  h_4b47e9e4a8b456 36,38
+src/agent-skills/mechanism-verification/SKILL.md
+  h_4b47e9e4a8b456 10
+src/agent-skills/performance-review-principles/SKILL.md
+  h_4b47e9e4a8b456 17,19
+src/agent-skills/security-review-principles/SKILL.md
+  h_4b47e9e4a8b456 17,19
+src/agent-skills/verification/SKILL.md
+  h_4b47e9e4a8b456 13,15-17,43-44,47-49
+src/infra/definitions/agent-assets/engineering-doctrine.md
+  h_4b47e9e4a8b456 4,6-8,15-16,18-25,33,37,41,45
+src/infra/definitions/agent-assets/session-notes.ts
+  h_4b47e9e4a8b456 2,46,55
+src/infra/definitions/agent-assets/system-prompt.md
+  h_4b47e9e4a8b456 32,34
+src/infra/definitions/capability-text.ts
+  h_4b47e9e4a8b456 22-24
+src/orchestration/agent-runtime/llm/history/runtime-reminders.ts
+  h_4b47e9e4a8b456 47-49,129
+src/orchestration/agent-runtime/loop/closure/agent-loop-closure.ts
+  h_4b47e9e4a8b456 101-103
+src/orchestration/agent-runtime/request/prompt/model-chat-body.ts
+  h_4b47e9e4a8b456 32,57-58,62-63,91,94,100,158-161,163-166,168,332-334,394-395,409,411-412,417,442
+src/orchestration/agent-runtime/request/prompt/session-identity-prompt.ts
+  h_4b47e9e4a8b456 1,11-15,35,37
+src/orchestration/agent-runtime/request/prompt/system-prompt.ts
+  h_4b47e9e4a8b456 18,101-102,222-223,247,266
+src/orchestration/agent-runtime/tools/definitions/workflow.ts
+  h_4b47e9e4a8b456 8,14,112
+src/orchestration/agent-runtime/tools/dispatch/tool-registry.ts
+  h_4b47e9e4a8b456 6-8,26-27,30-31,34,36,50-52,68-71,96-97,106
+src/orchestration/agent-runtime/tools/edit/write.ts
+  h_4b47e9e4a8b456 119-121,125,149-151
+src/orchestration/agent-runtime/tools/read/forwarded-images.ts
+  h_4b47e9e4a8b456 1,29-31
+src/orchestration/agent-runtime/tools/sessions/change-directory.ts
+  h_4b47e9e4a8b456 2,12-14,17,26,47-48,70
+src/orchestration/agent-runtime/tools/sessions/handoff.ts
+  h_4b47e9e4a8b456 1,20,30-32,44
+src/orchestration/agent-runtime/tools/sessions/list-sessions.ts
+  h_4b47e9e4a8b456 1,15-18,21,24,26,28,33
+src/orchestration/agent-runtime/tools/sessions/message-session.ts
+  h_4b47e9e4a8b456 1,9,115,117,119-124,178-202,209-212,221-239,243-245,247
+src/orchestration/agent-runtime/tools/sessions/process.ts
+  h_4b47e9e4a8b456 1,240-259,265-268,272,276,295,297,299
+src/orchestration/module-contract/module-agent-tasks.ts
+  h_4b47e9e4a8b456 17-19
+src/orchestration/modules/bash/definitions/skills/worktree-lifecycle/SKILL.md
+  h_4b47e9e4a8b456 11,13-19
+src/orchestration/modules/code-mode/module.ts
+  h_4b47e9e4a8b456 32
+src/orchestration/modules/code-mode/runtime.ts
+  h_4b47e9e4a8b456 2,15-17,25,28
+src/orchestration/modules/code-mode/tool-text.ts
+  h_4b47e9e4a8b456 14,38-39,85,134-139,148-149
+src/orchestration/modules/code-mode/tool.ts
+  h_4b47e9e4a8b456 2,7,18-19,28,30
+src/orchestration/modules/experiments.ts
+  h_4b47e9e4a8b456 49-50
+src/orchestration/modules/file-tools.ts
+  h_4b47e9e4a8b456 7,34-35,60
+src/orchestration/modules/subagents/execution/publication-reminder.ts
+  h_4b47e9e4a8b456 27,84-88
+src/orchestration/modules/subagents/tool.ts
+  h_4b47e9e4a8b456 8,64
+src/orchestration/modules/workflows/definitions/skills/workflow-authoring/SKILL.md
+  h_4b47e9e4a8b456 272,274,285
+src/orchestration/modules/workflows/definitions/skills/workflow-authoring/examples/build-review-loop.workflow.yaml
+  h_4b47e9e4a8b456 1
+src/orchestration/modules/workflows/definitions/skills/workflow-authoring/references/implement-briefs.md
+  h_4b47e9e4a8b456 36,38-41,43-44,46-48,52,55,58,61,64-69,73,84,86,115,117,140,142,150,152-154,158,160-162
+src/orchestration/modules/workflows/definitions/skills/workflow-authoring/references/spec-briefs.md
+  h_4b47e9e4a8b456 45,47-49
+src/orchestration/modules/workflows/orchestration.ts
+  h_4b47e9e4a8b456 17-18
+src/workflows/agents/personas/reviewer-uat.md
+  h_4b47e9e4a8b456 43
+src/workflows/control-facts/definition-identity.ts
+  h_4b47e9e4a8b456 164,170-175,196
+src/workflows/control-facts/persona-identity-proofs.ts
+  h_4b47e9e4a8b456 2-8,10-30,32-34,36-55
+src/workflows/definitions/definition-registry.ts
+  h_4b47e9e4a8b456 101-103
+src/workflows/vm/host/replay.ts
+  h_4b47e9e4a8b456 16,46-47,81-82
+tests/integration/local/_tool-crash.ts
+  h_4b47e9e4a8b456 116
+tests/integration/orchestration/modules.test.ts
+  h_4b47e9e4a8b456 15,126
+tests/integration/orchestration/modules/learning/definition-reconciliation.test.ts
+  h_4b47e9e4a8b456 1,62
+tests/unit/orchestration/agent-runtime/capability-render-matrix.test.ts
+  h_4b47e9e4a8b456 2,5,7,17,41-43,50-52,65-71,118-126,181,202,221-227,256,299-302,304,319-332,404-421,535
+tests/unit/orchestration/agent-runtime/context/loop-content-filter.test.ts
+  h_4b47e9e4a8b456 136
+tests/unit/orchestration/agent-runtime/loop/agent-loop-wait.test.ts
+  h_4b47e9e4a8b456 8
+tests/unit/orchestration/agent-runtime/request/prompt/commit-publication-prompt.test.ts
+  h_4b47e9e4a8b456 38-39,41-42,59,70-71,73-74
+tests/unit/orchestration/agent-runtime/subagent/tool.test.ts
+  h_4b47e9e4a8b456 1,22
+tests/unit/orchestration/agent-runtime/tools/dispatch/tool-name-repair.test.ts
+  h_4b47e9e4a8b456 123
+tests/unit/orchestration/agent-runtime/tools/sessions/change-directory.test.ts
+  h_4b47e9e4a8b456 4,9
+tests/unit/orchestration/modules/code-mode/script/input-blocks.test.ts
+  h_4b47e9e4a8b456 5,36-38
+tests/unit/orchestration/modules/learning/maintenance/skill-corpus-cleanup-classifier.test.ts
+  h_4b47e9e4a8b456 1,79
+tests/unit/orchestration/modules/subagents/ship.test.ts
+  h_4b47e9e4a8b456 90-93
+tests/unit/orchestration/session/control/messaging/session-messaging.test.ts
+  h_4b47e9e4a8b456 8-9,30,487-499
+tests/unit/scripts/build-claude-plugin.test.ts
+  h_4b47e9e4a8b456 84
+tests/unit/scripts/capability-terms.test.ts
+  h_4b47e9e4a8b456 221,228-238
+tests/unit/workflows/built-in-skills.test.ts
+  h_4b47e9e4a8b456 349
+tests/unit/workflows/definitions/project-definition-registry.test.ts
+  h_4b47e9e4a8b456 1,64-65,87,125,167,187,208
+tests/unit/workflows/definitions/skill-corpus-boundary.test.ts
+  h_4b47e9e4a8b456 64,71
+tests/unit/workflows/definitions/skill-loader.test.ts
+  h_4b47e9e4a8b456 1,27
+tests/unit/workflows/skills/skill-composition.test.ts
+  h_4b47e9e4a8b456 1,37
+tests/unit/workflows/vm/facts/definition-identity.test.ts
+  h_4b47e9e4a8b456 248
+tests/unit/workflows/vm/host/replay.test.ts
+  h_4b47e9e4a8b456 6,213,215,220-222,225-226,228-241,245,248-264
+tests/unit/workflows/vm/skill-revision-pinning.test.ts
+  h_4b47e9e4a8b456 1,27
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "bb553d21368f534b5723690086cfda71f90a4294",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
