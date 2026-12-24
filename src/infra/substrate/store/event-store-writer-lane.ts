@@ -73,6 +73,19 @@ interface PendingItem {
   state: PendingEventState
 }
 
+/** One session whose interrupt is not saved yet, so its items go first. */
+interface InterruptWindow {
+  /** The session as an item's order names it (`orderKeys`). */
+  readonly key: string
+  readonly openedAt: number
+  /** What the queued items did when the window opened (`moveAhead`). */
+  order: { readonly moved: number; readonly passed: number }
+  /** The interrupts that wait for their save. */
+  interrupts: number
+  /** The items accepted while the window was open. */
+  saves: number
+}
+
 /** Serializes accepted items through commit and drain. The clock must be
  * monotonic; sleep and nextTurn must yield to the event loop. */
 export function createEventStoreWriterLane(
@@ -92,6 +105,7 @@ export function createEventStoreWriterLane(
   const unreceived = new Map<PendingItem, EventStoreWriterFailure>()
   /** How many items at the head of the queue were moved there. */
   let moved = 0
+  const windows = new Map<string, InterruptWindow>()
 
   let laneState: EventStoreWriterLaneState = "open"
   let queuedEvents = 0
@@ -239,7 +253,13 @@ export function createEventStoreWriterLane(
     }
     nextId += 1
     queue.push(item)
-    if (serialized.some((event) => event.urgent)) moveAhead(item)
+    const itsWindows = [...windows.values()].filter(({ key }) => orderKeys(item).includes(key))
+    for (const window of itsWindows) window.saves += 1
+    if (itsWindows.length > 0) moveAhead((queued) => queued === item)
+    else if (serialized.some((event) => event.urgent)) {
+      const order = moveAhead((queued) => queued === item)
+      if (order.passed > 0) log.info("urgent write moved ahead of other sessions", { sessionId, ...order })
+    }
     queuedEvents += units
     queuedBytes += bytes
     scheduleFlush()
@@ -248,18 +268,35 @@ export function createEventStoreWriterLane(
     return { kind: "item", item }
   }
 
-  /** Moves the newest item behind the items that moved before it and ahead of
-   *  every other one. A queued item that shares a session or an aggregate with
-   *  it, directly or through another item that moves, moves with it, so every
-   *  session and every aggregate keeps its order. The cost is one pass over
-   *  the bounded queue. */
-  function moveAhead(item: PendingItem): void {
+  function openInterruptWindow(sessionId: string, saved: Promise<unknown>): void {
+    const window = windows.get(sessionId) ?? { key: sessionKey(sessionId), openedAt: time.now(), order: { moved: 0, passed: 0 }, interrupts: 0, saves: 0 }
+    if (window.interrupts === 0) {
+      windows.set(sessionId, window)
+      window.order = moveAhead((queued) => orderKeys(queued).includes(window.key))
+    }
+    window.interrupts += 1
+    const end = (): void => {
+      window.interrupts -= 1
+      if (window.interrupts > 0) return
+      windows.delete(sessionId)
+      log.info("interrupt saves moved ahead of other sessions", { sessionId, ...window.order, saves: window.saves, durationMs: Math.round(time.now() - window.openedAt) })
+    }
+    void saved.then(end, end)
+  }
+
+  /** Moves the items that `leads` names behind the items that moved before
+   *  them and ahead of every other one. A queued item that shares a session or
+   *  an aggregate with one of them, directly or through another item that
+   *  moves, moves with it, so every session and every aggregate keeps its
+   *  order. The cost is one pass over the bounded queue. Answers how many
+   *  items moved and how many they passed. */
+  function moveAhead(leads: (item: PendingItem) => boolean) {
     const linked = new Set<string>()
     const ahead: PendingItem[] = []
     const passed: PendingItem[] = []
     for (const queued of queue.splice(moved).toReversed()) {
       const keys = orderKeys(queued)
-      if (queued !== item && !keys.some((key) => linked.has(key))) {
+      if (!leads(queued) && !keys.some((key) => linked.has(key))) {
         passed.push(queued)
         continue
       }
@@ -268,7 +305,7 @@ export function createEventStoreWriterLane(
     }
     queue.push(...ahead.toReversed(), ...passed.toReversed())
     moved += ahead.length
-    if (passed.length > 0) log.info("urgent write moved ahead of other sessions", { sessionId: item.sessionId, moved: ahead.length, passed: passed.length })
+    return { moved: ahead.length, passed: passed.length }
   }
 
   /** Async writer surface over the lane: one event, one item, awaited commit.
@@ -598,6 +635,7 @@ export function createEventStoreWriterLane(
     dropInFlight,
     swapInFlight,
     swapInFlightBatch,
+    openInterruptWindow,
     flush,
     dispose,
     state: () => laneState,
@@ -610,10 +648,14 @@ export function createEventStoreWriterLane(
 function orderKeys({ events, inFlight, sessionId }: PendingItem): readonly string[] {
   const cells = [...inFlight ?? [], ...events.flatMap((event) => event.inFlight ?? [])]
   return [
-    ...writtenSessionIds(events, sessionId).map((id) => `session ${id}`),
-    ...cells.flatMap((write) => "sessionId" in write && write.sessionId !== undefined ? [`session ${write.sessionId}`] : []),
+    ...writtenSessionIds(events, sessionId).map(sessionKey),
+    ...cells.flatMap((write) => "sessionId" in write && write.sessionId !== undefined ? [sessionKey(write.sessionId)] : []),
     ...events.flatMap((event) => [event, ...event.aggregateGuards ?? []].map(({ aggregateId }) => `aggregate ${aggregateId}`)),
   ]
+}
+
+function sessionKey(sessionId: string): string {
+  return `session ${sessionId}`
 }
 
 /** The sessions an item writes: its own and the session of each fact. */

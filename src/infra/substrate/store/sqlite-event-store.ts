@@ -72,6 +72,7 @@ export function createRuntimeEventStore(filePath: string): RuntimeEventStore {
     dropInFlight: (sessionId, kind, key) => lane.dropInFlight(sessionId, kind, key),
     swapInFlight: (sessionId, kind, key, expectedRaw, payload) => lane.swapInFlight(sessionId, kind, key, expectedRaw, payload),
     swapInFlightBatch: (sessionId, swaps) => lane.swapInFlightBatch(sessionId, swaps),
+    openInterruptWindow: (sessionId, saved) => lane.openInterruptWindow(sessionId, saved),
     writerLane: lane,
     onStored: store.onStored,
     close: async () => {

@@ -35,8 +35,8 @@ async function answeredChat(log: string[]): Promise<ChatRunner> {
 }
 
 /** A chat whose first turn streams until it is cut. */
-async function streamingChat(log: string[], updateEntry: ChatSessionDeps["updateEntry"]): Promise<ChatRunner> {
-  const session = await scriptedChat(log, "streams", updateEntry)
+async function streamingChat(log: string[], updateEntry: ChatSessionDeps["updateEntry"], refusesTurnEnd = false): Promise<ChatRunner> {
+  const session = await scriptedChat(log, "streams", updateEntry, refusesTurnEnd)
   const deadline = Date.now() + 2_000
   while (!log.includes("streaming") && Date.now() < deadline) await Bun.sleep(5)
   expect(log).toContain("streaming")
@@ -53,11 +53,16 @@ async function nudgingChat(log: string[]): Promise<ChatRunner> {
   return session
 }
 
-async function scriptedChat(log: string[], first: FirstReply, updateEntry?: ChatSessionDeps["updateEntry"]): Promise<ChatRunner> {
+async function scriptedChat(log: string[], first: FirstReply, updateEntry?: ChatSessionDeps["updateEntry"], refusesTurnEnd = false): Promise<ChatRunner> {
   const sessionId = "asking-chat"
   const facts = createSessionFactWriter(sessionId)
   const sessionEventWriter: SessionFactWriter = {
     ...facts,
+    openInterruptWindow: (saved) => {
+      log.push("window:opened")
+      const end = (): void => { log.push("window:ended") }
+      void saved.then(end, end)
+    },
     record: async (fact, contentRows, inFlight) => {
       log.push(fact.type === "agent_input.withdrawn" ? `withdrawn:${JSON.stringify(fact.payload)}` : fact.type)
       return facts.record(fact, contentRows, inFlight)
@@ -120,6 +125,7 @@ async function scriptedChat(log: string[], first: FirstReply, updateEntry?: Chat
       ...treeWriter,
       async commitTurnEnd(by: PausedBy) {
         log.push(`turn-end:${by}`)
+        if (refusesTurnEnd) throw new Error("the store refused the turn end")
         return treeWriter.commitTurnEnd(by)
       },
     },
@@ -217,6 +223,17 @@ describe("a streaming chat turn", () => {
     expect(log.filter((entry) => entry.startsWith("turn-end:"))).toEqual(["turn-end:exit"])
   })
 
+  it.each([{ save: "is stored", refused: false }, { save: "fails", refused: true }])("lets its saves go first from a person's interrupt until the interrupt $save", async ({ refused }) => {
+    const log: string[] = []
+    session = await streamingChat(log, captureBlocks().updateEntry, refused)
+    expect(session.interrupt()).toBe(true)
+    expect(log.at(-1)).toBe("window:opened")
+    await session.savingPersonInterrupt?.catch(() => {})
+    await session.dispose()
+    session = null
+    expect(log.filter((entry) => /^(window|turn-end):/.test(entry))).toEqual(["window:opened", "turn-end:person", "window:ended"])
+  })
+
   const stops: { by: RuntimeInterruption; turnEnds: string[]; shown: string[] }[] = [
     { by: "exit", turnEnds: ["turn-end:exit"], shown: [] },
     { by: "runtime", turnEnds: ["turn-end:runtime"], shown: ["Interrupted by the runtime"] },
@@ -229,6 +246,7 @@ describe("a streaming chat turn", () => {
     await session.dispose()
     session = null
     expect(log.filter((entry) => entry.startsWith("turn-end:"))).toEqual(turnEnds)
+    expect(log).not.toContain("window:opened")
     expect(blocks.blocks().flatMap((block) => block.kind === "system" && block.message.startsWith("Interrupted") ? [block.message] : [])).toEqual(shown)
   })
 })

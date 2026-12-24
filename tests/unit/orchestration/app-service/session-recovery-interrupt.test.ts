@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test"
+import { describe, expect, spyOn, test } from "bun:test"
 import { Database } from "bun:sqlite"
 import { mkdirSync } from "node:fs"
 import { dirname } from "node:path"
@@ -76,9 +76,11 @@ describe("a person's interrupt during session recovery", () => {
         expect(await supervisor.sendChat(sessionId, "Count to one hundred.")).toEqual({ ok: true })
         await model.requested
         await until("the streamed text", () => shown().includes("1\n2\n3\n"))
+        using windows = spyOn(ctx.store.writerLane, "openInterruptWindow")
         const interrupt = supervisor.interruptSession(sessionId, "person")
         await model.aborted
         expect(ctx.sessionStore.get(sessionId)?.runnerState).toBe("idle")
+        expect(windows.mock.calls.map(([id]) => id)).toEqual([sessionId])
 
         expect(await supervisor.activateSession(sessionId, { shown: true })).toBe(true)
         expect(shown()).toEqual(["Done.", "1\n2\n3\n", "Interrupted"])

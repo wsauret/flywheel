@@ -33,9 +33,8 @@ export interface SessionFactWriter {
    *  eventual batch. A lane-backed call retries pressure in order and rejects
    *  on invalid facts, append/commit failure, or exhausted/closed enqueue.
    *  `contentRows` ride the append into the same commit unit (tool output
-   *  dedup), so a referencing fact and its bytes land or fail together.
-   *  `urgent` marks a fact that records an interrupt (`EventStoreAppend`). */
-  record(fact: SessionFact, contentRows?: readonly ToolContentRow[], inFlight?: readonly InFlightWrite[], urgent?: boolean): Promise<StoredFact | null>
+   *  dedup), so a referencing fact and its bytes land or fail together. */
+  record(fact: SessionFact, contentRows?: readonly ToolContentRow[], inFlight?: readonly InFlightWrite[]): Promise<StoredFact | null>
   /** Validates every fact before one atomic append. Publishes only after the
    * whole batch commits; rejects storage failures and nested transaction use.
    * Returns null after disposal, when no facts can be acknowledged. */
@@ -50,6 +49,9 @@ export interface SessionFactWriter {
   dropInFlight(kind: string, key: string): Promise<void>
   /** Guarded transition of one in-flight cell through the shared writer lane. */
   swapInFlight(kind: string, key: string, expectedRaw: string | null, payload: InFlightPayload | null): Promise<boolean>
+  /** Puts every write of this session first until `saved` settles, for an
+   *  interrupt that cut it (`AsyncEventWriter.openInterruptWindow`). */
+  openInterruptWindow(saved: Promise<unknown>): void
   /** Appends a fact at exactly `expectedSeq`. A lost race resolves as a typed
    * conflict. Real storage failures still reject. */
   recordGuarded(fact: SessionFact, expectedSeq: number): Promise<GuardedAppendResult | null>
@@ -170,7 +172,7 @@ type SessionFactWriterDeps = ({
 }) & {
   /** The one append authority. An offline root adapts a local store once with
    *  `asAsyncEventWriter` and passes the result here. */
-  readonly writer: Pick<AsyncEventWriter, "append" | "appendBatch" | "appendGuarded" | "putInFlight" | "dropInFlight" | "swapInFlight" | "stageSessionContentNodes">
+  readonly writer: Pick<AsyncEventWriter, "append" | "appendBatch" | "appendGuarded" | "putInFlight" | "dropInFlight" | "swapInFlight" | "stageSessionContentNodes" | "openInterruptWindow">
   readonly lane?: EventStoreWriterLease
   readonly sleep?: (ms: number) => Promise<void>
   /** Projects each committed fact, including transaction and enqueue writes.
@@ -271,9 +273,9 @@ export function createSessionFactWriter(deps: SessionFactWriterDeps): SessionFac
     throw new Error("session event writer enqueue attempts exhausted")
   }
 
-  async function record(fact: SessionFact, contentRows?: readonly ToolContentRow[], inFlight?: readonly InFlightWrite[], urgent = false): Promise<StoredFact | null> {
+  async function record(fact: SessionFact, contentRows?: readonly ToolContentRow[], inFlight?: readonly InFlightWrite[]): Promise<StoredFact | null> {
     if (disposed) return null
-    const event = { ...prepare(fact, contentRows, inFlight), ...(urgent ? { urgent } : {}) }
+    const event = prepare(fact, contentRows, inFlight)
     const fields = { sessionId, eventType: event.type, lane: lane ? "yes" : "no", batched: batch !== null }
     // Write path: one record per fact duplicates what the durable store already
     // holds. `events search` reads the fact itself, so the log record earns DEBUG.
@@ -363,6 +365,7 @@ export function createSessionFactWriter(deps: SessionFactWriterDeps): SessionFac
     putInFlight: (kind, key, payload) => eventWriter.putInFlight(sessionId, kind, key, payload),
     dropInFlight: (kind, key) => eventWriter.dropInFlight(sessionId, kind, key),
     swapInFlight: (kind, key, expectedRaw, payload) => eventWriter.swapInFlight(sessionId, kind, key, expectedRaw, payload),
+    openInterruptWindow: (saved) => { eventWriter.openInterruptWindow(sessionId, saved) },
     async stageSessionContentNodes(nodes) {
       if (disposed) throw new Error("session event writer disposed")
       await eventWriter.stageSessionContentNodes(sessionId, nodes)

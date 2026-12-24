@@ -98,6 +98,8 @@ export interface EventStoreWriterLane {
    * serialized before admission and its bytes participate in lane limits. */
   swapInFlight(sessionId: string, kind: string, key: string, expectedRaw: string | null, payload: InFlightPayload | null): Promise<boolean>
   swapInFlightBatch(sessionId: string, swaps: readonly InFlightSwap[]): Promise<boolean>
+  /** See `AsyncEventWriter.openInterruptWindow`. */
+  openInterruptWindow(sessionId: string, saved: Promise<unknown>): void
   /** Installs, once, the admission that every later append of a fact or an
    *  in-flight cell passes before the lane accepts it. Content staging alone
    *  passes at once: it lands no state, and the fact that later references

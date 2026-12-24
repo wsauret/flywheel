@@ -102,6 +102,7 @@ function openExecutionStore(state: ProjectStateClient): RuntimeEventState {
     dropInFlight: lane.dropInFlight,
     swapInFlight: lane.swapInFlight,
     swapInFlightBatch: lane.swapInFlightBatch,
+    openInterruptWindow: lane.openInterruptWindow,
     pruneSupersededEvents: state.writer.pruneSupersededEvents,
     pruneSupersededKeyedEvents: state.writer.pruneSupersededKeyedEvents,
     writerLane: lane,

@@ -19,6 +19,7 @@ export function refusingEventWriter(overrides: Partial<AsyncEventWriter> = {}): 
     dropInFlight: refuse("dropInFlight"),
     swapInFlight: refuse("swapInFlight"),
     swapInFlightBatch: refuse("swapInFlightBatch"),
+    openInterruptWindow: refuse("openInterruptWindow"),
     ...overrides,
   }
 }
@@ -38,6 +39,7 @@ export function discardingSessionFactWriter(overrides: Partial<SessionFactWriter
     dropInFlight: async () => {},
     swapInFlight: async () => true,
     stageSessionContentNodes: async () => {},
+    openInterruptWindow: () => {},
     ...overrides,
   }
 }

@@ -41,16 +41,24 @@ function heldDispatch({ commandHandover, holdOnAbort = false, pauseSaved, rolesR
   const facts: SessionFact[] = [];
   const events: RuntimeEvent[] = [];
   const deactivated: string[] = [];
-  // Whether each save of the run's pause was marked to pass other sessions' saves.
-  const pauseSavesUrgent: boolean[] = [];
+  // The windows in which the child's saves pass other sessions' saves, and
+  // whether one was open at each save of the run's pause.
+  const windows: { open: boolean }[] = [];
+  const pausesSavedFirst: boolean[] = [];
   let control: LiveChildControl | undefined;
   let runnerOptions: AgentOptions | undefined;
   const notification = createNotificationCapture();
   const track = notification.backgroundTasks.track;
   notification.backgroundTasks.track = (work) => track({ ...work, ...(work.stall ? { stall: { ...work.stall, timeoutMs: 10 } } : {}) });
   const sessionEventWriter: SessionFactWriter = discardingSessionFactWriter({
-    record: async (fact, _contentRows, _inFlight, urgent = false) => {
-      if (fact.type === "subagent.paused") { pauseSavesUrgent.push(urgent); await pauseSaved; }
+    openInterruptWindow: (saved) => {
+      const window = { open: true };
+      windows.push(window);
+      const end = (): void => { window.open = false; };
+      void saved.then(end, end);
+    },
+    record: async (fact) => {
+      if (fact.type === "subagent.paused") { pausesSavedFirst.push(windows.some(({ open }) => open)); await pauseSaved; }
       facts.push(fact);
       return null;
     },
@@ -92,7 +100,8 @@ function heldDispatch({ commandHandover, holdOnAbort = false, pauseSaved, rolesR
     facts,
     events,
     deactivated,
-    pauseSavesUrgent,
+    windows,
+    pausesSavedFirst,
     notification,
     output,
     runningAtRequest,
@@ -177,7 +186,8 @@ describe("subagent pause", () => {
 
     expect(run.facts.map((fact) => fact.type)).toContain("subagent.paused");
     expect(run.facts.find((fact) => fact.type === "subagent.paused")?.payload).toMatchObject({ pausedBy: "person" });
-    expect(run.pauseSavesUrgent).toEqual([true]);
+    expect(run.pausesSavedFirst).toEqual([true]);
+    expect(run.windows).toEqual([{ open: false }]);
     expect(run.facts.some((fact) => fact.type === "subagent.completed")).toBe(false);
     expect(run.deactivated).toEqual([launched.session_id]);
     // The parent's card learns of the pause; no result reaches the parent.
@@ -210,6 +220,20 @@ describe("subagent pause", () => {
     expect(await interrupted).toBe(true);
     expect(run.facts.some((fact) => fact.type === "subagent.paused")).toBe(true);
     expect(run.events.filter((event) => event.type === "agent.subagent.paused")).toHaveLength(1);
+    run.output.dispose();
+  });
+
+  it("a pause with its parent whose save fails also ends the time in which the child's saves go first", async () => {
+    const saved = Promise.withResolvers<void>();
+    const run = heldDispatch({ pauseSaved: saved.promise });
+    await run.tool.execute({ persona: "explorer", rationale: TEST_RATIONALE, prompt: "investigate" }, makeContext({ conversationId: "parent-conversation", toolUseId: "dispatch-call" }));
+    const { child, settled } = run.control();
+    void child.interrupt("with-parent");
+    expect(run.windows).toEqual([{ open: true }]);
+    saved.reject(new Error("the store refused the pause"));
+    await settled;
+    expect(run.facts.some((fact) => fact.type === "subagent.paused")).toBe(false);
+    expect(run.windows).toEqual([{ open: false }]);
     run.output.dispose();
   });
 
@@ -253,7 +277,7 @@ describe("subagent pause", () => {
     await run.tool.execute({ persona: "explorer", rationale: TEST_RATIONALE, prompt: "investigate" }, makeContext({ conversationId: "parent-conversation", toolUseId: "dispatch-call" }));
     await run.control().child.interrupt("runtime");
     expect(run.facts.find((fact) => fact.type === "subagent.paused")?.payload).toMatchObject({ pausedBy: "runtime" });
-    expect(run.pauseSavesUrgent).toEqual([false]);
+    expect(run.windows).toEqual([]);
     expect(run.output.getBlocks().find((block) => block.kind === "agentGroup")).toMatchObject({ status: "paused", pausedBy: "runtime" });
     run.output.dispose();
   });

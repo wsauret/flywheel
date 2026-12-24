@@ -159,6 +159,37 @@ describe("project execution state", () => {
     }
   })
 
+  test("every save of a cut session, and the record that waits for them, goes ahead of the queued saves of other sessions", async () => {
+    const f = fixture()
+    f.ready.resolve()
+    const sentBefore: number[] = []
+    try {
+      for (const others of [20, 200]) {
+        const held = heldAppends(f.client)
+        const execution = await createProjectExecutionState(held.client)
+        const session = `cut-${others}`
+        const queued = Array.from({ length: others }, (_, n) => execution.eventStore.append(numbered(n, `queued-${n}`)))
+        const cut = Promise.withResolvers<void>()
+        const earlier = [-1, -2].map((n) => execution.eventStore.append(numbered(n, session)))
+        await settleTurns()
+        execution.eventStore.openInterruptWindow(session, cut.promise)
+        held.release()
+        await Promise.all(earlier)
+        await Promise.all([-3, -4].map((n) => execution.eventStore.append(numbered(n, session))))
+        expect((await execution.eventStore.append(numbered(-5, session))).seq).toBe(4)
+        sentBefore.push(held.sent.indexOf(-5))
+        expect(held.sent.filter((n) => Number(n) < 0)).toEqual([-1, -2, -3, -4, -5])
+        cut.resolve()
+        await Promise.all(queued)
+        await execution.eventStoreRuntime.dispose()
+      }
+      expect(sentBefore[0]).toBeLessThan(20)
+      expect(sentBefore[1]).toBe(sentBefore[0]!)
+    } finally {
+      await f.close()
+    }
+  })
+
   test("stages the content of queued appends together and still sends the appends in order", async () => {
     const f = fixture()
     f.ready.resolve()

@@ -151,6 +151,8 @@ export function createChildExecution(options: {
   };
   const runEnd = createRunEnd({
     childSessionId, childRunId, abort: abortRun,
+    // The run settles after its pause is saved, or its save fails.
+    onInterrupt: () => { published.eventWriter.openInterruptWindow(settled.promise); },
     // The pause shows at the cut, on the parent's card and in the child's own
     // session. Its save can wait behind a busy store.
     onShownPause: (by) => {
@@ -693,8 +695,7 @@ export function createChildExecution(options: {
       // parent agent's interrupt is saved there as a person's, and the turn
       // end above, the one authority for who interrupted the child, names
       // the parent agent.
-      // A deliberate interrupt's save passes the queued saves of other sessions.
-      await published.eventWriter.record(buildSubagentPaused({ childRunId, pausedBy: pausedBy === "agent" ? "person" : pausedBy }), undefined, undefined, !isRuntimeInterruption(end.by));
+      await published.eventWriter.record(buildSubagentPaused({ childRunId, pausedBy: pausedBy === "agent" ? "person" : pausedBy }));
       // The parent's process record reads the run as interrupted, the word
       // every surface uses, and never as failed (PI-AGENT-020). An exit's
       // cut names nobody, so the parent gets no notice: the next start
