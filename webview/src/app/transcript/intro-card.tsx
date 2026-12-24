@@ -6,6 +6,7 @@ import { pageDomainReader } from "../../client/domains/module-domain-views.js"
 import { actionKey } from "../../client/action-key.js"
 import { formatRuntimeIdentity } from "../../../../src/protocol/client/runtime/runtime-identity.js"
 import { moduleRows } from "../../../../src/protocol/modules.js"
+import { modelSeatPace } from "../../../../src/protocol/auth/role-protocol-types.js"
 import type { ModuleRow } from "../../../../src/protocol/protocol-module.js"
 import { useClient } from "../client-context.js"
 import { Icon, ICONS, Mark } from "../controls/icons.js"
@@ -126,7 +127,7 @@ function IntroFacts() {
             <>
               <dt>model</dt>
               <dd>
-                <span>{model().model} <span class="intro-effort">{model().effort}{model().runsFast ? " fast" : ""}</span></span>
+                <span>{model().model} <span class="intro-effort">{modelSeatPace(model())}</span></span>
                 <CommandHint command="/model" verb="to change" onClick={() => client.openSheet("model")} />
               </dd>
             </>

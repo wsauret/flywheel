@@ -113,16 +113,15 @@ function requestRevision<Revision extends { input: AssistantAttemptInput }>(inpu
     };
     const systemPrompt = preparedAttempt?.systemPrompt ?? actual.systemPrompt ?? NO_SYSTEM_PROMPT;
     const tools = preparedAttempt?.tools ?? actual.tools ?? [];
-    const outputTokenLimit = attempt.totalContextLimit === undefined
-      ? attempt.outputLimit
-      : Math.min(attempt.outputLimit, attempt.totalContextLimit - actual.estimatedContextTokens);
+    const remainingTokens = (attempt.totalContextLimit ?? Number.POSITIVE_INFINITY) - actual.estimatedContextTokens;
     const cacheRetention = resolveCacheRetention(attempt.accessProvider, actual);
     return Object.freeze({
       attempt,
       messages: actual.messages,
       tools,
       systemPrompt,
-      ...(outputTokenLimit < attempt.outputLimit ? { outputTokenLimit } : {}),
+      // An unknown output limit gets no cap, except when the window is full, which the attempt settles before dispatch.
+      ...(remainingTokens < (attempt.outputLimit ?? 1) ? { outputTokenLimit: remainingTokens } : {}),
       providerOptions: input.providerOptions,
       cacheRetention,
       tokenClasses: Object.freeze({

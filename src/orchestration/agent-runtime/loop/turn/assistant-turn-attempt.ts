@@ -134,7 +134,7 @@ function canonicalizeToolEvent(input: AssistantAttemptInput, event: ProviderStre
  *  values, without the stream's callbacks. A client that anticipates the request reads the same values
  *  (`LLMClient.anticipate`). */
 export function attemptRequest(candidate: Readonly<{ attempt: ServingAttempt; prepared: import("../../llm/types.js").PreparedServingRequest; repetitionGuard?: RepetitionGuard }>, input: AssistantAttemptInput, signal: AbortSignal | undefined): StreamOptions {
-  const outputTokenLimit = candidate.prepared.outputTokenLimit ?? candidate.attempt.outputLimit;
+  const { outputTokenLimit } = candidate.prepared;
   let reasoningEffort: ReasoningEffort | undefined = candidate.repetitionGuard === "reasoning_off" ? "off" : input.reasoningEffort;
   if (reasoningEffort === "adaptive") {
     const { accessProvider, candidateAttribution, model } = candidate.attempt;
@@ -152,7 +152,7 @@ export function attemptRequest(candidate: Readonly<{ attempt: ServingAttempt; pr
     providerSessionKey: input.providerSessionKey,
     promptCacheKey: input.promptCacheKey,
     estimatedContextTokens: input.estimatedContextTokens,
-    ...(outputTokenLimit < candidate.attempt.outputLimit ? { outputTokenLimit } : {}),
+    ...(outputTokenLimit === undefined ? {} : { outputTokenLimit }),
     providerOptions: candidate.prepared.providerOptions,
     ...(input.speed === undefined ? {} : { speed: input.speed }),
     ...(candidate.repetitionGuard === undefined ? {} : { repetitionGuard: candidate.repetitionGuard }),
@@ -253,9 +253,9 @@ export function createAssistantAttempt(candidate: AttemptCandidate, input: Assis
       // actually sends it, and the audit record is opened against that same
       // provider so telemetry and terminal facts join the request that ran.
         const attempt = serving;
-        const outputTokenLimit = candidate.prepared.outputTokenLimit ?? attempt.outputLimit;
+        const { outputTokenLimit } = candidate.prepared;
         // A smaller window can fill before dispatch. Settle it like a provider overflow so the loop can compact.
-        if (outputTokenLimit < 1) throw normalizeProviderAttemptFailure(new ContextLengthExceededError());
+        if (outputTokenLimit !== undefined && outputTokenLimit < 1) throw normalizeProviderAttemptFailure(new ContextLengthExceededError());
         attemptId = crypto.randomUUID();
         const { systemPrompt, tools: wireTools } = candidate.prepared;
         const renderedPrompt = renderSystemPrompt(systemPrompt);

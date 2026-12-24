@@ -176,6 +176,31 @@ describe("immutable prepared provider requests", () => {
     expect(ordinaryCopilot.max_completion_tokens).toBeUndefined();
   });
 
+  test("a model whose output limit no source states gets no output cap, except on Anthropic Messages, which requires one", async () => {
+    const { outputLimit: _unstated, ...unknown } = info;
+    const completions = await chatCompletionsRequestBody({ accessProvider: "local_llama", model: "gpt-test", info: unknown, options: directOptions });
+    const responses = prepareOpenAIResponsesRequest({ accessProvider: "openai_api", model: "gpt-test", info: unknown, isChatGPT: false, options: directOptions });
+    const anthropic = prepareAnthropicRequest({ accessProvider: "anthropic_api", model: "claude-test", wireModel: "claude-test", info: { ...unknown, provider: "anthropic", family: "anthropic" }, options: directOptions });
+
+    expect(Object.keys(completions).filter((field) => /max|cap/.test(field))).toEqual([]);
+    expect(responses.params).not.toHaveProperty("max_output_tokens");
+    expect(responses.outputCap).toBeUndefined();
+    expect(anthropic.params.max_tokens).toBe(4_096);
+  });
+
+  test("Completions sends a role's OpenAI options only where the provider asks for them, under every field that Flywheel sets", async () => {
+    const withOptions: StreamOptions = { ...directOptions, providerOptions: { openai: {
+      text_verbosity: "low", parallel_tool_calls: false, extra_body: { user: "team-7", model: "another-model", stream: false, messages: [], max_completion_tokens: 9 },
+    } } };
+    const tools = [{ name: "read", description: "Read a file.", input_schema: { type: "object", properties: {} } }];
+    const send = (request: StreamOptions, sendsOpenAIOptions?: boolean) => chatCompletionsRequestBody({ accessProvider: "local_llama", model: "gpt-test", info, options: request, sendsOpenAIOptions });
+    const plain = await send(directOptions, true);
+
+    expect(await send(withOptions, true)).toEqual({ ...plain, user: "team-7", verbosity: "low" });
+    expect(await send({ ...withOptions, tools }, true)).toMatchObject({ user: "team-7", verbosity: "low", parallel_tool_calls: false });
+    expect(await send(withOptions)).toEqual(plain);
+  });
+
   test("Responses preserves endpoint-specific output-cap omission and normalized prompt", () => {
     const chatgpt = prepareOpenAIResponsesRequest({
       accessProvider: "chatgpt",

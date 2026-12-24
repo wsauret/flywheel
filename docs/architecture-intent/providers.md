@@ -492,6 +492,12 @@ Not: Top-level instructions for some model versions and a developer item for oth
 A Responses route sends a tool as a grammar-constrained custom tool only to a model that takes one, which is OpenAI's GPT-5 and later. Every other model gets each tool as a JSON function. The request, its audit, and the replay of earlier calls use the same form.
 Because: A server that does not know the custom tool type refuses the whole request.
 
+## ARCH-PROVIDERS-099: An unknown output limit stays unknown
+
+Model metadata states an output limit only when the provider, models.dev, or the person's configuration states one. A request for a model without a stated limit carries no output cap, except on a protocol that requires one.
+Because: An invented cap makes a server with a lower ceiling refuse every request, and cuts the answers of a model with a higher one.
+Not: A default output limit in shared metadata.
+
 ## ARCH-PROVIDERS-085: A wire family names the protocol shape, not the vendor
 
 A model's wire family names the protocol shape that serves it: Anthropic messages, Google, OpenAI Responses, or Chat Completions. A vendor that copies a protocol shares its family. The Chat Completions family takes no rate, tool contract, or default of a vendor; where a rate is unknown, a cached token costs the input rate.

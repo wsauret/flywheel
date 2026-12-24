@@ -119,6 +119,11 @@ describe("clampReasoningEffort", () => {
     expect(selectableEfforts({ reasoningEfforts: ["high", "ultra"] }, "chatgpt", info.id)).toEqual(["high", "adaptive"]);
   });
 
+  it("offers no effort for a model that does not reason, and the default tiers only for one whose efforts no source states", () => {
+    expect(effortOptionsForMetadata({ ...withEfforts(["low", "high"]), reasoning: false })).toEqual([]);
+    expect(effortOptionsForMetadata(withEfforts(undefined))).toEqual(["low", "medium", "high"]);
+  });
+
   it("keeps Ultra when a different provider declares it for the same model", () => {
     const info = { ...withEfforts(["high", "ultra"]), provider: "openrouter", id: "gpt-6.3-astra" };
     expect(selectableEfforts(info, "openrouter", info.id)).toEqual(["high", "ultra"]);

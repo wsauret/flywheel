@@ -212,16 +212,16 @@ export function buildOpenAIParams(
   accessProvider: AccessProviderId,
 ): OpenAIResponseParamsWithCacheOptions {
   const isCopilot = accessProvider === "github_copilot";
-  // Only send max_output_tokens when the caller explicitly requests it. Forcing the model's outputLimit silently
+  // A subscription route gets a cap only when the caller requests it. Forcing the model's outputLimit silently
   // truncates responses when models.dev metadata is stale (especially common
   // on Copilot's variable model lineup). API-key path keeps the behavior
   // because we control the model metadata there.
-  const sendMaxOutputTokens = options.outputTokenLimit !== undefined || (!isChatGPT && !isCopilot);
+  const outputCap = options.outputTokenLimit ?? (isChatGPT || isCopilot ? undefined : info.outputLimit);
   const toolChoice = mapOpenAIResponsesToolChoice(options.toolChoice);
   const params: OpenAIResponseParamsWithCacheOptions & UnknownFields = {
     model, input, tools,
     store: false,
-    ...(sendMaxOutputTokens ? { max_output_tokens: options.outputTokenLimit ?? info.outputLimit } : {}),
+    ...(outputCap === undefined ? {} : { max_output_tokens: outputCap }),
     ...(toolChoice ? { tool_choice: toolChoice } : {}),
     stream: true,
   };

@@ -33,6 +33,7 @@ export interface ServingModel {
   readonly model: string;
   readonly modelFamily: ModelFamily;
   readonly availableModels?: ReadonlySet<string>;
+  /** Absent when the model takes no effort. */
   readonly effort?: string;
   readonly speed?: ModelSpeed;
   readonly providerOptions?: ProviderRequestOptions;

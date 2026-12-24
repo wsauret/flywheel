@@ -26,10 +26,9 @@ const SubagentLaunchedFromSchema = Schema.Struct({
 export type RoleSettingEntry = typeof RoleSettingEntrySchema.Type;
 export type RoleSettings = typeof RoleSettingsSchema.Type;
 
-/** A role's whole selection, as a captured default states it. */
+/** A role's whole selection, as a captured default states it. Its effort is absent when the model takes none. */
 export interface RoleAssignmentEntry extends RoleSettingEntry {
   readonly model: string;
-  readonly effort: string;
 }
 
 export interface RoleAssignments {

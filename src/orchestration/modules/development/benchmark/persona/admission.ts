@@ -82,6 +82,11 @@ export interface ProviderPlanReport {
   readonly providers: readonly AccessProviderId[];
 }
 
+/** One resolved setting as a report names it. A model that takes no effort has none to name. */
+function settingName({ model, effort }: Pick<ProviderPlanReport, "model" | "effort">): string {
+  return [model, effort].filter((part) => part !== undefined).join(":");
+}
+
 export interface BenchmarkAdmission {
   readonly runtime: BenchmarkRuntime;
   readonly createJudge: (model?: string, systemPrompt?: string, effort?: string, evidenceDirectory?: string, validateModel?: (model: string) => void) => Promise<JudgeModel>;
@@ -121,7 +126,7 @@ export function benchmarkPreflightReport(
     providerPlans,
     judgeModelCandidates: providerPlans
       .filter((candidate) => candidate.role === "candidate" && candidate.model !== undefined && candidate.model === providerPlans.find((seat) => seat.role === "judge")?.model)
-      .map((candidate) => `${candidate.model}:${candidate.effort}`),
+      .map(settingName),
   };
 }
 
@@ -142,7 +147,7 @@ export async function admitBenchmark(
       model: setting?.model ?? model, effort: setting?.effort ?? effort, speed: setting?.speed, provider_options: setting?.providerOptions, fixedModel,
     }, { selection: capture.providers.selection, connection: capture.connection, eligibility: capture.eligibility, allowTrainingRoutes: capture.runtimeConfig.allowTrainingRoutes }, deps.userDataRoot);
     if (selected.kind === "unserved") {
-      throw new Error(`Benchmark ${role} setting ${roleId} "${selected.role.model}:${selected.role.effort}" cannot serve: no signed-in account or enabled provider offers ${selected.role.model}.`);
+      throw new Error(`Benchmark ${role} setting ${roleId} "${settingName(selected.role)}" cannot serve: no signed-in account or enabled provider offers ${selected.role.model}.`);
     }
     if (selected.kind !== "selected") {
       const authored = model === undefined ? roleId : `${roleId} "${model}:${effort ?? "default"}"`;
@@ -164,7 +169,7 @@ export async function admitBenchmark(
       };
       const readiness = chain.candidates.map((candidate) => candidateReadiness(candidate, inputs));
       if (readiness.every((route) => route.kind === "refused")) {
-        throw new Error(`Benchmark ${role} setting ${roleId} "${selected.role.model}:${selected.role.effort}" cannot serve: ${readiness.map((route) => route.state.detail).join("; ")}`);
+        throw new Error(`Benchmark ${role} setting ${roleId} "${settingName(selected.role)}" cannot serve: ${readiness.map((route) => route.state.detail).join("; ")}`);
       }
     }
     plans.set(selected.role.model, chain);

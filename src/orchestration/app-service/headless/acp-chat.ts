@@ -446,15 +446,17 @@ function openAcpSession(channel: HeadlessChatChannel, sessionId: string, outboun
   }
 
   /** The seat that setting `configId` to `value` selects. A model keeps the
-   *  effort it offers in force, or takes its first. */
+   *  effort it offers in force, or takes its first. One that takes no effort
+   *  is saved with the seat's own effort, which a later model uses again. */
   const seatChoice = async (configId: string, value: string): Promise<SeatChoice | { readonly invalid: string }> => {
     const models = await channel.client.query({ type: "modelOptions", scope, slot: CHAT_SLOT })
     const selectableEfforts = async (model: string) =>
       (await channel.client.query({ type: "effortOptions", scope, slot: CHAT_SLOT, model })).filter((row) => row.selectable && row.effort !== null)
     if (configId === "model") {
-      if (!models.some((row) => row.selectable && row.model === value)) return { invalid: `Model ${value} is not selectable for this session` }
+      const option = models.find((row) => row.selectable && row.model === value)
+      if (option === undefined) return { invalid: `Model ${value} is not selectable for this session` }
       const efforts = await selectableEfforts(value)
-      return { model: value, effort: (efforts.find((row) => row.current === true) ?? efforts[0])?.effort ?? null }
+      return { model: value, effort: (efforts.find((row) => row.current === true) ?? efforts[0])?.effort ?? option.effort }
     }
     if (configId !== "effort") return { invalid: `Unknown configuration option: ${configId}` }
     const model = models.find((row) => row.current === true && row.selectable && row.model !== null)?.model

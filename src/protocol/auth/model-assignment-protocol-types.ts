@@ -55,7 +55,8 @@ export interface ModelAssignmentRow {
   slot: ModelSelectionSlot
   label: string
   model: string
-  effort: ModelSelectionEffort
+  /** Absent when the model takes no effort, so no client names one for it (PI-MODEL-044). */
+  effort?: ModelSelectionEffort
   /** The speed that the seat asks for. Absent is standard speed (PI-MODEL-106). */
   speed?: ModelSpeed
   /** The seat asks for Fast and the route that would serve it now offers it. Every label that says fast reads this. */
@@ -77,7 +78,10 @@ export interface ModelOptionRow {
   selectable: boolean
   current?: boolean
   inherit?: boolean
+  /** The efforts that the model takes. Empty when it takes none, and the row then shows no effort. */
   efforts: readonly ModelSelectionEffort[]
+  /** The role's effort adjusted to the model. On a model that takes none, a save keeps the role's own effort with it,
+   *  so that effort returns with the next model that takes one. */
   effort: ModelSelectionEffort
   /** The speed that the seat keeps when this row is saved without a speed. */
   speed?: ModelSpeed
@@ -209,7 +213,8 @@ export interface RuntimeResetModelAssignmentsResult {
 export interface RuntimeGlobalDefaultRolesResult {
   readonly chat?: {
     readonly model: string
-    readonly effort: ModelSelectionEffort
+    /** Absent when the model takes no effort. */
+    readonly effort?: ModelSelectionEffort
     readonly speed?: ModelSpeed
     readonly runsFast?: true
   }

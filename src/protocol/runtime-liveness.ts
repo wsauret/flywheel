@@ -385,8 +385,11 @@
  *  Version 113: session statistics carry `ownRequests`, the usage of the
  *  requests that Flywheel sent by itself, one entry for each kind. An older
  *  client rejects the field, and a newer one requires it.
+ *  Version 114: `effort` is absent from an assignment row, a role view, and
+ *  the chat default whose model takes no reasoning effort. An older client
+ *  rejects the reading.
  */
-export const RUNTIME_PROTOCOL_VERSION = 113
+export const RUNTIME_PROTOCOL_VERSION = 114
 
 const RUNTIME_EVENT_HEARTBEAT_INTERVAL_MS = 5_000
 

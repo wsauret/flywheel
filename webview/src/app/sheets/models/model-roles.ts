@@ -1,3 +1,4 @@
+import { modelSeatPace } from "../../../../../src/protocol/auth/role-protocol-types.js"
 import type { ModelAssignmentExpected, ModelAssignmentRow } from "../../../../../src/protocol/auth/model-assignment-protocol-types.js"
 
 /** The role browser's rows, as pure projections of what the runtime reports.
@@ -45,11 +46,11 @@ function groupLabel(group: string): string {
   }
 }
 
-/** `model · effort`, with `fast` while the seat runs fast (PI-MODEL-106), and
+/** `model · effort`, without the effort for a model that takes none, with `fast` while the seat runs fast (PI-MODEL-106), and
  *  with the inheritance glyph only when the seat matches what it inherits
  *  (PI-MODEL-008). */
 function modelAssignmentDescription(row: Pick<ModelAssignmentRow, "model" | "effort" | "runsFast" | "matchesInheritedPair">): string {
-  return `${row.model} · ${row.effort}${row.runsFast ? " fast" : ""}${row.matchesInheritedPair ? " ↳" : ""}`
+  return `${[row.model, modelSeatPace(row)].filter(Boolean).join(" · ")}${row.matchesInheritedPair ? " ↳" : ""}`
 }
 
 function describeSeat(assigned: ModelAssignmentRow | undefined): string {

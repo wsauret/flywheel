@@ -45,7 +45,7 @@ export function mountModelsSheet(kind: "models" | "model" = "models", held: { au
     }> = []
     const pendingEfforts: Array<(value: readonly EffortOptionRow[]) => void> = []
     const confirmations: Array<(confirmed: boolean) => void> = []
-    const mutations: { readonly type: string; readonly scope?: unknown; readonly slot?: ModelSelectionSlot; readonly expected?: unknown; readonly speed?: unknown }[] = []
+    const mutations: { readonly type: string; readonly scope?: unknown; readonly slot?: ModelSelectionSlot; readonly model?: string | null; readonly effort?: string | null; readonly expected?: unknown; readonly speed?: unknown }[] = []
     const saves: Array<() => void> = []
     const reports: string[] = []
     const settingWrites: InlineSettingAction[] = []

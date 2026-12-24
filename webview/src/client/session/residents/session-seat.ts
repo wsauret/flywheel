@@ -69,8 +69,8 @@ export function createSeatReading(deps: {
       if (disposed || request !== generation) return
       retry.succeeded()
       seat = next
-      activeModel = next.seatModel === undefined || next.seatEffort === undefined ? undefined
-        : { model: next.seatModel, effort: next.seatEffort, ...(next.seatRunsFast === undefined ? {} : { runsFast: next.seatRunsFast }) }
+      activeModel = next.seatModel === undefined ? undefined
+        : { model: next.seatModel, ...(next.seatEffort === undefined ? {} : { effort: next.seatEffort }), ...(next.seatRunsFast === undefined ? {} : { runsFast: next.seatRunsFast }) }
       deps.changed()
     } catch (cause) {
       if (disposed || request !== generation) return

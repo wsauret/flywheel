@@ -61,7 +61,7 @@ export function coordinatorCandidates(lineup: readonly Pick<AccessProviderCandid
 function acceptsValues(wireModelId: string, info: ModelInfo, values: HostValues): boolean {
   if (values.thinking?.type === "adaptive" && !supportsAdaptiveThinking(wireModelId, info)) return false;
   const { max_tokens: maxTokens } = values.extraBody;
-  if (maxTokens !== undefined && maxTokens > info.outputLimit) return false;
+  if (maxTokens !== undefined && (info.outputLimit === undefined || maxTokens > info.outputLimit)) return false;
   return !values.statesEffort || mapAnthropicAdaptiveEffort(info, COORDINATOR_EFFORT) === COORDINATOR_EFFORT;
 }
 

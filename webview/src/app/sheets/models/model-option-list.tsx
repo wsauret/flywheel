@@ -100,6 +100,13 @@ export function offersEffortPage(option: ModelOptionRow, efforts: readonly Effor
   return efforts.length > (option.fast === undefined ? 1 : 0)
 }
 
+/** The effort that a chosen model is saved with when it offers no page: its one effort. A model that takes none is saved
+ *  with the role's own effort, which no label shows and which a later model uses again (PI-MODEL-044). */
+export function effortWithoutPage(option: ModelOptionRow, efforts: readonly EffortOptionRow[]): EffortOptionRow["effort"] {
+  const [only] = efforts
+  return only === undefined ? option.effort : only.effort
+}
+
 /** The efforts of one chosen model, each working from its tap until its save answers, and the model's Fast switch
  *  under them. Picking an effort saves the model, the effort, and the switch together. `onChoose` gets a speed only
  *  after the person moved the switch, so a save that did not touch it keeps the speed the seat holds by then. */

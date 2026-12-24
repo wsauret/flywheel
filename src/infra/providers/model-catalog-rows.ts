@@ -103,7 +103,7 @@ function isModelInfo(value: unknown): value is ModelInfo {
     || typeof value.attachment !== "boolean"
     || typeof value.temperature !== "boolean"
     || !positiveInteger(value.contextLimit)
-    || !positiveInteger(value.outputLimit)
+    || (value.outputLimit !== undefined && !positiveInteger(value.outputLimit))
     || !isCost(value.cost)
     || !isPricing(value.pricing)
     || !isObject(value.modalities)

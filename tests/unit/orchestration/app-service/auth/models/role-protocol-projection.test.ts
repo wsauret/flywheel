@@ -105,7 +105,7 @@ function availabilityFixture() {
 }
 
 describe("role protocol projection", () => {
-  test("the label says fast only while the model in use offers it, and the saved choice stays through a model that does not", async () => {
+  test("the label names an effort and fast only while the model in use takes them, and the saved choice stays through a model that does not", async () => {
     let model = "gpt-6"
     const projection = composedProjection({
       manager: {
@@ -113,17 +113,17 @@ describe("role protocol projection", () => {
         read: async () => ({ ...chat(model), roleAssignments: { defaults: {}, overrides: { chat: { model, effort: "medium", speed: "fast" } } } }),
       },
       publish: (input) => ({ ...input, position: 1, prevPosition: 0 }),
-      capture: roleCapture(["gpt-5", "gpt-6"], {}, false, new Set(["gpt-6"])),
+      capture: roleCapture(["gpt-5", "gpt-6", "gpt-plain"], {}, false, new Set(["gpt-6"]), new Set(["gpt-plain"])),
     })
     const labels: (string | undefined)[] = []
-    for (const next of ["gpt-6", "gpt-5", "gpt-6"]) {
+    for (const next of ["gpt-6", "gpt-5", "gpt-plain", "gpt-6"]) {
       model = next
       const view = await projection.snapshot("chat-1") ?? undefined
       expect(view?.assignments.chat).toEqual(view?.serving?.selection)
       expect(view?.serving?.selection?.speed).toBe("fast")
       labels.push(sessionServingLabel(view))
     }
-    expect(labels).toEqual(["gpt-6 medium fast", "gpt-5 medium", "gpt-6 medium fast"])
+    expect(labels).toEqual(["gpt-6 medium fast", "gpt-5 medium", "gpt-plain", "gpt-6 medium fast"])
     await projection.dispose()
   })
 

@@ -7,7 +7,7 @@ import { catalogRevision, readWorkflowModelSettings, workflowModelSettingsEmptyT
 import type { WorkflowSurface } from "../../../../../src/protocol/client/work/workflow/workflow-surface.js"
 import { actionKey } from "../../../client/action-key.js"
 import { describeFailure } from "../../../client/format/failure-message.js"
-import { EffortOptionList, ModelOptionList, offersEffortPage } from "../../../app/sheets/models/model-option-list.js"
+import { EffortOptionList, effortWithoutPage, ModelOptionList, offersEffortPage } from "../../../app/sheets/models/model-option-list.js"
 import { Sheet, SheetEmpty, SheetLoading, SheetRow } from "../../../app/sheets/sheet.js"
 import type { WebModuleClientHost } from "../../../web-module-client.js"
 import type { WorkflowReading } from "../inspection.js"
@@ -90,7 +90,7 @@ export function WorkflowModelsSheet(props: {
         .filter((entry) => entry.selectable && entry.effort !== null)
       if (read !== navigation) return
       if (offersEffortPage(option, efforts)) { setPage({ kind: "effort", row, options, option, efforts }); return }
-      await save(row, option, efforts.find((entry) => entry.current)?.effort ?? efforts[0]?.effort ?? null)
+      await save(row, option, effortWithoutPage(option, efforts))
     }).catch(failed("list the efforts"))
   }
   /** Back goes one page up: from the efforts to the models, from the models to the records. */

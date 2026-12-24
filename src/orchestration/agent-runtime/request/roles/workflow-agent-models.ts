@@ -53,7 +53,7 @@ export async function bindWorkflowAgentModels(input: BindWorkflowAgentModelsInpu
     const selected = resolveWorkflowAgentRole(agent, resolved, persona?.kind === "persona" ? persona.role : undefined)
     if (selected) {
       const key = JSON.stringify([selected.model, selected.effort])
-      const group = groups.get(key) ?? { model: selected.model, effort: selected.effort, definitionIds: [] }
+      const group: ModelPair & { definitionIds: string[] } = groups.get(key) ?? { model: selected.model, effort: selected.effort, definitionIds: [] }
       group.definitionIds.push(agent.definitionId)
       groups.set(key, group)
     } else {

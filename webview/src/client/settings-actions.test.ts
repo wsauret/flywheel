@@ -108,7 +108,7 @@ test("an effort that disappears before the write reports why nothing changed", a
 
 test("a Fast switch saves the speed alone, expects the entry in force, and waits for each earlier write to the same seat", async () => {
   const slot = nordSettings.seatSlot
-  let entry: Pick<ModelAssignmentRow, "model" | "effort" | "speed"> = { model: "one", effort: "low" }
+  let entry: Required<Pick<ModelAssignmentRow, "model" | "effort">> & Pick<ModelAssignmentRow, "speed"> = { model: "one", effort: "low" }
   const running = Promise.withResolvers<void>()
   const saves: FrontendMutation[] = []
   const connection: RuntimeConnection = {

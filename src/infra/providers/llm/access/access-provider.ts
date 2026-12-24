@@ -5,7 +5,7 @@ import { credentialIdOf, type AccessProviderAccountIdentity, type CredentialProv
 import type { ExternalUrlOpener } from "../../../substrate/output/notify/open-external-url.js";
 import type { LauncherScope } from "../../../process-supervisor.js";
 import type { CatalogDiscovery, ModelCatalogContribution } from "../catalog/model-catalog-resolution.js";
-import type { CatalogJsonValue, OfferingTransport } from "../../catalog-model-offering.js";
+import type { CatalogJsonValue, CatalogModelOffering, OfferingTransport } from "../../catalog-model-offering.js";
 import { offeringTransportFamily, type ModelFamily } from "../models/model-family.js";
 import { canonicalModelId, type CatalogDataUse } from "../../model-id.js";
 import type { ModelInfo } from "../models/models.js";
@@ -367,6 +367,10 @@ interface AccessProviderDefinitionBase {
   readonly auth: AccessProviderAuthStrategy;
   /** Configured providers use this predicate to keep their user-authored static membership. */
   readonly staticModelUnavailableReason?: (model: string) => string | undefined;
+  /** The facts of one listed route as this provider serves it, when they differ from the metadata that its listing and
+   *  models.dev give. The listing applies it last and never saves its result, so it also describes saved rows, and
+   *  every label, role, and request reads the same facts. */
+  readonly routeModelInfo?: (modelId: string, route: CatalogModelOffering) => ModelInfo | undefined;
   readonly usage?: AccessProviderUsage;
 }
 

@@ -77,11 +77,13 @@ test("generation comparison rows share exact model effort labels, unavailable re
       { ...totals, model: "model", reasoningEffort: "medium" },
       { ...totals, model: "model", reasoningEffort: "high", averageTokensPerSecond: 12.36 },
       { ...totals, model: "other", reasoningEffort: null, averageTokensPerSecond: null },
+      { ...totals, model: "plain", reasoningEffort: "off" },
     ] })
   expect(lines.rows).toEqual([
     { label: "model · medium", value: "18.2 avg tok/s" },
     { label: "model · high", value: "12.4 avg tok/s" },
     { label: "other · not recorded", value: "Not measured" },
+    { label: "plain", value: "18.2 avg tok/s" },
   ])
   expect(lines.coverageLines).toEqual([
     "2 measured requests · 1 known unmeasured requests · 2 excluded output blocks",

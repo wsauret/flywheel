@@ -2,9 +2,8 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createModelsClient, customProviderModelInfo } from "../../../../../../src/infra/providers/llm/models/models.js";
+import { createModelsClient } from "../../../../../../src/infra/providers/llm/models/models.js";
 import { admitModelsDocument } from "../../../../../../src/infra/providers/llm/models/models-document.js";
-import { installCustomProviders } from "../../../../../helpers/custom-providers.js";
 import { combinedModelsDevDocument, combinedModelsDevProviders, modelsDevDocument, type MutableModelsDevProviders } from "../../../../../helpers/model-catalog-fixtures.js";
 
 const originalFetch = globalThis.fetch;
@@ -12,7 +11,6 @@ let directory: string;
 beforeEach(() => { directory = mkdtempSync(join(tmpdir(), "flywheel-model-index-")); });
 afterEach(() => {
   globalThis.fetch = originalFetch;
-  installCustomProviders([]);
   rmSync(directory, { recursive: true, force: true });
 });
 
@@ -34,12 +32,6 @@ test("relaxed collisions retain catalog order and do not replace later exact mat
   const rows = client.getProviderCatalog(["anthropic"], 10);
   expect(rows.find(({ wireModelId }) => wireModelId === "claude-3.5-sonnet")?.metadata.cost.input).toBe(2);
   expect(rows.find(({ wireModelId }) => wireModelId === "claude-3-5-sonnet")?.metadata.cost.input).toBe(9);
-});
-
-test("custom provider metadata remains owned by its current definition", () => {
-  const custom = { id: "proxy", section: "custom_providers" as const, displayName: "Proxy", baseUrl: "https://example.invalid/v1", modelIds: new Set(["vendor/shared", "local-only"]), catalogId: "provider-1", contextLimit: 64_000 };
-  expect(customProviderModelInfo(custom, "local-only")).toMatchObject({ provider: "proxy", contextLimit: 64_000, cost: { input: 0, output: 0 }, toolCall: true });
-  expect(customProviderModelInfo({ ...custom, contextLimit: 128_000 }, "local-only")).toMatchObject({ provider: "proxy", contextLimit: 128_000 });
 });
 
 test("document admission retains consumed metadata and discards unrelated upstream fields", () => {

@@ -514,7 +514,8 @@ export interface ServingAttempt {
   readonly toolPresentation: ToolPresentation;
   readonly contextLimit: number;
   readonly totalContextLimit?: number;
-  readonly outputLimit: number;
+  /** Absent when no source states the model's output limit (ARCH-PROVIDERS-099). */
+  readonly outputLimit?: number;
   readonly supportsReasoning: boolean;
   /** How much of a request this route's prompt cache can share between two
    *  conversations of one session. Absent means the tools and the stable and
@@ -561,6 +562,8 @@ export interface PreparedServingRequest {
   readonly messages: readonly ConversationMessage[];
   readonly tools: ReadonlyArray<ToolDef>;
   readonly systemPrompt: SystemPromptTiers;
+  /** What the prompt leaves of the total window, when that is less than the model's output limit. Below one, the
+   *  window is full. */
   readonly outputTokenLimit?: number;
   readonly providerOptions: ProviderRequestOptions | undefined;
   readonly cacheRetention: CacheRetention | undefined;

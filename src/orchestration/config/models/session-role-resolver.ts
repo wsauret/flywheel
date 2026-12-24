@@ -110,7 +110,7 @@ function layeredSetting(entries: readonly RoleSettingEntry[]): RoleSettingEntry 
 
 /** Builds authored role policy, leaving absent fields to inherit from the profile. */
 export function roleAssignmentEntryFromSelection(
-  input: { model: string; effort: string; speed?: ModelSpeed; providerOptions?: ProviderRequestOptions },
+  input: { model: string; effort?: string; speed?: ModelSpeed; providerOptions?: ProviderRequestOptions },
 ): RoleAssignmentEntry
 export function roleAssignmentEntryFromSelection(input: RoleSettingEntry): RoleSettingEntry
 export function roleAssignmentEntryFromSelection(input: RoleSettingEntry): RoleSettingEntry {

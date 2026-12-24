@@ -415,7 +415,7 @@ function servingWarning(label: string, seat: ModelAssignmentRow | string | null,
   if (seat === null) return `Saved ${label}, but no model can serve now.`
   const waits = (model: string) => `Saved ${label}, but ${model} cannot serve now. Agents that use it wait until it can.`
   if (typeof seat === "string") return waits(seat)
-  if (seat.savedModel !== undefined) return `Saved ${label}, but ${seat.savedModel} cannot serve now. ${seat.model} at ${seat.effort} effort serves until it can.`
+  if (seat.savedModel !== undefined) return `Saved ${label}, but ${seat.savedModel} cannot serve now. ${seat.model}${seat.effort === undefined ? "" : ` at ${seat.effort} effort`} serves until it can.`
   return serves(canonicalModelId(seat.model)) ? undefined : waits(seat.model)
 }
 

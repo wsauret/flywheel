@@ -4,7 +4,7 @@ import {
   RuntimeModelAssignmentRowSchema,
   RuntimeModelOptionRowSchema,
 } from "../../../../src/protocol/auth/model-assignment-protocol-schemas.js";
-import { FrontendMutationSchema } from "../../../../src/protocol/rpc/runtime-protocol-schemas.js";
+import { FrontendMutationSchema, RuntimeChatDefaultSchema } from "../../../../src/protocol/rpc/runtime-protocol-schemas.js";
 
 const slot = { kind: "role" as const, roleId: "reviewer" };
 
@@ -54,7 +54,12 @@ describe("model assignment protocol schemas", () => {
       providers: [{ name: "ChatGPT Subscription", shortName: "ChatGPT", serving: false }, { name: "OpenAI API Key", shortName: "OpenAI", serving: true }],
     };
 
-    expect(Schema.decodeUnknownSync(RuntimeModelAssignmentRowSchema)(JSON.parse(JSON.stringify(assignment)))).toEqual(assignment);
+    const decodeAssignment = Schema.decodeUnknownSync(RuntimeModelAssignmentRowSchema);
+    expect(decodeAssignment(JSON.parse(JSON.stringify(assignment)))).toEqual(assignment);
+    const { effort: _effort, ...withoutEffort } = assignment;
+    expect(decodeAssignment(withoutEffort)).toEqual(withoutEffort);
+    const chatDefault = { kind: "model" as const, model: "plain" };
+    expect(Schema.decodeUnknownSync(RuntimeChatDefaultSchema)(chatDefault)).toEqual(chatDefault);
     expect(Schema.decodeUnknownSync(RuntimeModelOptionRowSchema)(JSON.parse(JSON.stringify(option)))).toEqual(option);
   });
 });

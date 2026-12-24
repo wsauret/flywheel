@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { AuthProfileStore, openExistingAuthProfileDirectory, type AuthProfileAccess } from "../../../../../../src/infra/providers/auth/store/auth-profile-store.js";
 import { deleteProviderModelCatalog, liveModelRefusals, readSavedProviderModels, recordProviderModelAccess, recordProviderModelRefusal, writeProviderModelCatalog, writeProviderModelCandidates } from "../../../../../../src/infra/providers/auth/provider-models/provider-model-catalog-store.js";
 import type { AccessProviderDefinition } from "../../../../../../src/infra/providers/llm/access/access-provider.js";
+import type { ModelInfo } from "../../../../../../src/infra/providers/llm/models/models.js";
 import type { CatalogCanonicalRow } from "../../../../../../src/infra/providers/model-catalog-rows.js";
 import { accessProviderRegistry } from "../../../../../../src/orchestration/config/models/access-provider-registry.js";
 import { credentialSlotClassifier } from "../../../../../../src/orchestration/module-contract/module-catalog.js";
@@ -71,6 +72,25 @@ describe("provider model catalog store", () => {
     access.writeFile("auth.json", JSON.stringify({ openai_api: { type: "api_key", key: "test-key", lineageId: lineage } }));
     expect(await deleteProviderModelCatalog(catalog(access), { account, lineage }, TEST_CATALOG_LIMITS)).toBe(true);
     expect(readProviderModelCatalog(access, { account, lineage }, TEST_CATALOG_LIMITS)).toBeUndefined();
+    access.close();
+  });
+
+  test("loads a row that v0.1.7 saved without the output limit that it invented, and keeps each limit that a source stated", async () => {
+    const access = await profile();
+    const { providerFields: _none, ...described } = modelInfo("openai", "gpt-5.5", "gpt", 1, 2, "2026-01-01", { outputLimit: 4_096 });
+    const saved = (modelId: string, fields: Partial<ModelInfo>): CatalogCanonicalRow => ({ modelId, offerings: [{ wireModelId: modelId, metadata: null, dataUse: "standard", transport: "openai-responses", resolvedMetadata: { ...described, id: modelId, ...fields } }] });
+    const rows = [
+      saved("invented", { providerFields: ["contextLimit"] }),
+      saved("provider-stated", { providerFields: ["contextLimit", "outputLimit"] }),
+      saved("catalog-stated", { providerFields: ["contextLimit"], catalogFields: ["outputLimit"] }),
+      saved("models-dev", {}),
+    ];
+    access.writeFile("provider-model-catalogs.json", JSON.stringify({ version: 6, accounts: [{ account, lineage, rows }] }));
+
+    const loaded = readProviderModelCatalog(access, { account, lineage }, { ...TEST_CATALOG_LIMITS, canonicalRows: rows.length });
+    expect(loaded?.map(({ modelId, offerings }) => [modelId, offerings[0]?.resolvedMetadata?.outputLimit])).toEqual([
+      ["invented", undefined], ["provider-stated", 4_096], ["catalog-stated", 4_096], ["models-dev", 4_096],
+    ]);
     access.close();
   });
 

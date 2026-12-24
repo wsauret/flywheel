@@ -12,7 +12,7 @@ import { captureCopilotAllowanceAdmission } from "./allowance-admission.js";
 import { copilotTokensToCredential } from "./auth-types.js";
 import { COPILOT_CATALOG, copilotOAuthCredential, createCopilotCatalogFetch } from "./catalog.js";
 import { buildCopilotDynamicHeaders } from "./headers.js";
-import { normalizeCopilotCatalogRow } from "./model-support.js";
+import { copilotRouteModelInfo, normalizeCopilotCatalogRow } from "./model-support.js";
 import { loginGitHubCopilot } from "./oauth.js";
 import { createCopilotUsageReader } from "./quota-meter.js";
 
@@ -41,6 +41,7 @@ const definition = {
     modelsDevMetadataFields: ["contextLimit", "totalContextLimit"],
     fetch: createCopilotCatalogFetch(),
   },
+  routeModelInfo: (_modelId, route) => copilotRouteModelInfo(route),
   auth: {
     kind: "oauth",
     credentialId: "github_copilot",

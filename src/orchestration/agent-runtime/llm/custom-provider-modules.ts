@@ -2,15 +2,15 @@ import { createHash } from "node:crypto";
 import { Redacted } from "effect";
 import { apiKey } from "../../../infra/providers/auth/auth-context.js";
 import { providerRequestHeaders } from "../../../infra/providers/llm/provider-request-identity.js";
-import { customProviderModelInfo } from "../../../infra/providers/llm/models/models.js";
+import { providerModelInfo } from "../../../infra/providers/llm/catalog/provider-model-info.js";
 import { customProviderModelUnavailableReason, customProviders, type CustomProviderDefinition } from "../../../infra/providers/llm/custom-provider-registry.js";
-import type { AccessProviderCandidateAttribution, AccessProviderDefinition } from "../../../infra/providers/llm/access/access-provider.js";
+import type { AccessProviderDefinition } from "../../../infra/providers/llm/access/access-provider.js";
 import { fetchCatalog, type RequestHeaders } from "../../../infra/providers/llm/access/model-listing.js";
 import { canonicalizeIdCatalogRow, extractDataCatalogRows, normalizeResolvedCatalogRows, type CatalogDiscovery, type CatalogSourceRow } from "../../../infra/providers/llm/catalog/model-catalog-resolution.js";
 import { DEFAULT_DYNAMIC_CATALOG_LIMITS } from "../../../infra/providers/model-catalog-rows.js";
 import { ApiError } from "./routing/runtime-errors.js";
 import { providerAdapter, type AccessProviderFactory } from "./routing/client-factory.js";
-import { describeProvider } from "./provider-description.js";
+import { describeProvider, requireModelMetadata } from "./provider-description.js";
 import type { FirstPartyModule } from "../../module-contract/module-catalog.js";
 
 /**
@@ -66,7 +66,7 @@ function canonicalizeEndpointRow(row: unknown): CatalogSourceRow | undefined {
 /** A model listing for an entry that declares no models: the endpoint's own `GET /models` is its whole lineup. Each
  *  reported id is the exact wire id, and every row speaks Chat Completions like the client does, whatever the row or
  *  models.dev states. The rows carry no metadata from the entry's config, because saved rows outlive a config edit:
- *  the client applies the current entry's `context_limit` when models.dev does not describe the model. */
+ *  `routeModelInfo` applies the current entry's `context_limit` when models.dev does not describe the model. */
 function endpointCatalog(entry: CustomProviderDefinition): NonNullable<AccessProviderDefinition["dynamicCatalog"]> {
   return {
     ...LISTING,
@@ -113,16 +113,18 @@ function customProviderModule(entry: CustomProviderDefinition): FirstPartyModule
     auth: keyless ? keylessAuth(entry) : { kind: "api_key", statusRank: 50 },
     ...(entry.modelIds === undefined ? { dynamicCatalog: endpointCatalog(entry) } : {}),
     staticModelUnavailableReason: (model) => customProviderModelUnavailableReason(entry.id, model),
+    // Without a source that describes the model, only the entry's context window is known of it.
+    routeModelInfo: (modelId, { resolvedMetadata }) => resolvedMetadata
+      ?? providerModelInfo({ provider: entry.id, family: "chat-completions", id: modelId, contextLimit: entry.contextLimit }),
   };
 
   const createClient: AccessProviderFactory = async (build) => {
-    const metadataOf = (attribution: AccessProviderCandidateAttribution) => attribution.resolvedModelMetadata ?? customProviderModelInfo(entry, build.model);
-    const info = metadataOf(build.attribution);
+    const info = requireModelMetadata(build.model, build.attribution.resolvedModelMetadata);
     return providerAdapter(build, (attribution) => describeProvider(build.model, {
       accessProvider: entry.id,
       protocol: "chat-completions",
       providerHint: entry.catalogId ?? entry.id,
-      resolvedModelMetadata: metadataOf(attribution),
+      resolvedModelMetadata: requireModelMetadata(build.model, attribution.resolvedModelMetadata),
     }), async () => {
       const key = keyless ? undefined : apiKey(build.connection.auth, entry.id);
       if (!keyless && !key) throw new ApiError({ message: `No ${entry.displayName} API key in the active auth profile. Run: flywheel auth login --provider ${entry.id}`, recovery: { kind: "none" } });
@@ -136,8 +138,9 @@ function customProviderModule(entry: CustomProviderDefinition): FirstPartyModule
       return createChatCompletionsAdapter(client, build.wireModelId, info, {
         accessProvider: entry.id,
         candidate: build.candidate,
+        sendsOpenAIOptions: true,
       });
-    }, (client, { attribution }) => client.withModelInfo(metadataOf(attribution)));
+    }, (client, { attribution }) => client.withModelInfo(requireModelMetadata(build.model, attribution.resolvedModelMetadata)));
   };
 
   return {

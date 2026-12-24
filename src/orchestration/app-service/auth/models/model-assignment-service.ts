@@ -363,5 +363,5 @@ function defaultRoleInputs(scoped: ModelPickerConfigDeps): string {
 function runtimeGlobalDefaultRoles(roles: RoleAssignments): RuntimeGlobalDefaultRolesResult {
   if (!roles.chat) return {}
   const { model, effort, speed } = roles.chat
-  return { chat: { model, effort: Schema.decodeUnknownSync(EffortSchema)(effort), ...(speed === undefined ? {} : { speed }) } }
+  return { chat: { model, ...(effort === undefined ? {} : { effort: Schema.decodeUnknownSync(EffortSchema)(effort) }), ...(speed === undefined ? {} : { speed }) } }
 }

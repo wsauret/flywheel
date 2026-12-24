@@ -117,6 +117,15 @@ it("Google settles dispatch before SDK invocation and rejection prevents invocat
   expect(invocationOrder).toEqual([]);
 });
 
+it("caps the output at the model's limit, and sends no cap for a model whose limit no source states", async () => {
+  streamChunks = [{ candidates: [{ finishReason: "STOP", content: { parts: [{ text: "ok" }] } }], usageMetadata: USAGE }];
+  const { outputLimit: _unstated, ...unknown } = MODEL_INFO;
+  await collectWithError(await createTestGoogleAdapter());
+  expect(lastRequest?.config).toMatchObject({ maxOutputTokens: 64_000 });
+  await collectWithError(await createGoogleAdapter(Redacted.make("test-key"), "gemini-3-pro", unknown, { client: fakeGoogleClient }));
+  expect(lastRequest?.config).not.toHaveProperty("maxOutputTokens");
+});
+
 it("declares the short-form open schema and the custom tool's function description in one Google request", async () => {
   streamChunks = [{ candidates: [{ finishReason: "STOP", content: { parts: [{ text: "ok" }] } }], usageMetadata: USAGE }];
   const schema = { type: "object", properties: { open: { type: "array", items: { type: "object", additionalProperties: true } }, response_length: { type: "string" } }, additionalProperties: true };

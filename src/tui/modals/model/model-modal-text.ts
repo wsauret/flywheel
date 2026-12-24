@@ -21,7 +21,7 @@ function assignmentPair(row: ModelAssignmentRow, auth: RuntimeAuthView | undefin
   const unresolved = isModelTierReference(row.model)
   const sourceLabel = unresolved || !row.matchesInheritedPair ? "" : " ↳"
   const model = unresolved ? unresolvedAssignmentLabel(auth) : row.model
-  const effortSuffix = unresolved ? "" : ` ${effortDisplayLabel(row.effort)}${row.runsFast ? " fast" : ""}`
+  const effortSuffix = unresolved ? "" : `${row.effort === undefined ? "" : ` ${effortDisplayLabel(row.effort)}`}${row.runsFast ? " fast" : ""}`
   return { model, effortSuffix, sourceLabel }
 }
 

@@ -1,5 +1,13 @@
 import { describe, expect, test } from "bun:test";
-import { normalizeCopilotCatalogRow } from "../../../../../src/orchestration/modules/provider-github-copilot/model-support.js";
+import { effortOptionsForMetadata } from "../../../../../src/infra/providers/llm/models/model-compat.js";
+import { copilotRouteModelInfo, normalizeCopilotCatalogRow } from "../../../../../src/orchestration/modules/provider-github-copilot/model-support.js";
+import { modelInfo } from "../../../../helpers/model-tier-fixtures.js";
+
+test("a model that Copilot serves on Chat Completions takes no effort, and one on another endpoint keeps its own", () => {
+  const resolvedMetadata = modelInfo("openai", "gemini-3.5-flash", "gemini-flash", 1, 2, "2026-08-01", { reasoningEfforts: ["low", "high"] });
+  expect(effortOptionsForMetadata(copilotRouteModelInfo({ transport: "chat-completions", resolvedMetadata }))).toEqual([]);
+  expect(effortOptionsForMetadata(copilotRouteModelInfo({ transport: "openai-responses", resolvedMetadata }))).toEqual(["low", "high"]);
+});
 
 describe("normalizeCopilotCatalogRow", () => {
   test("keeps only chat endpoints, prefers Responses over chat completions, and omits a model with no chat endpoint", () => {

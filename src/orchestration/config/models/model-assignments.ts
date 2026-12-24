@@ -15,7 +15,7 @@ import {
   resolveSelectedRouteRanks,
 } from "./model-tiers.js";
 import { isModelTierReference } from "../../../protocol/auth/model-tier-reference.js";
-import { type RoleModelCandidate, selectRoleModelDefault } from "./role-model-defaults.js";
+import { type RoleModelCandidate, roleModelDefault, selectRoleModelDefault } from "./role-model-defaults.js";
 import { defaultRoleSlots, isBriefSlot, resolveSlotRole, slotLabel, roleSlot } from "./role-selection.js";
 import { parentRoleId, type ResolvedRole } from "../roles.js";
 import { applicableSetting, effectiveRoleAssignments, enabledModelsFromEligibility, previewSessionRoles, roleAssignmentEntryFromSelection } from "./session-role-resolver.js";
@@ -80,7 +80,7 @@ export async function listModelAssignments(deps: ModelConfigDeps): Promise<Model
       slot,
       label: slotLabel(slot),
       model: resolved.model,
-      effort: coerceEffort(resolved.effort),
+      ...(resolved.effort === undefined ? {} : { effort: coerceEffort(resolved.effort) }),
       ...(resolved.speed === undefined ? {} : { speed: resolved.speed }),
       modelSource: assignmentFieldSource(
         exactProfile?.model && sameModelId(exactProfile.model, resolved.model) ? exactProfile.model : undefined,
@@ -194,7 +194,7 @@ export async function listModelOptionsForSlot(
       selectable: true,
       current: isCurrentModel && !isInheriting,
       efforts,
-      effort: effectiveOptionEffort(efforts, current.setting?.defaultEffort ?? current.effort),
+      effort: optionEffort(efforts, current),
       ...(current.speed === undefined ? {} : { speed: current.speed }),
       ...(selectedRoute?.fast === undefined ? {} : { fast: fastOffer(selectedRoute.fast) }),
       providers: selectedRoute?.providers ?? [],
@@ -222,7 +222,7 @@ export async function listModelOptionsForSlot(
       current: isInheriting,
       inherit: true,
       efforts,
-      effort: effectiveOptionEffort(efforts, inheritedSelection.effort),
+      effort: optionEffort(efforts, inheritedSelection),
       ...(inheritedSelection.speed === undefined ? {} : { speed: inheritedSelection.speed }),
       inheritModel: inheritedSelection.model,
       ...(cost === undefined ? {} : { cost }),
@@ -299,6 +299,12 @@ export async function listEffortOptionsForSlot(
   const inherited = resolveSlotRole(slot, await assignmentRoles(withoutExactAssignment(deps, slot.roleId), availableModels, options, requestedRoles), deps.agentPersonas);
   const effectiveModel = model ?? inherited?.model;
   if (effectiveModel === undefined) throw new Error(`Resolved role missing: ${inheritedRoleId}`);
+  const route = deps.selectedModelRoutes?.get(normalizeSelectableModelId(effectiveModel));
+  const efforts = route?.reason === undefined
+    ? selectableEfforts(route?.metadata, route?.providerId, route?.wireModelId ?? effectiveModel)
+    : effortOptionsForMetadata(undefined);
+  // A model that takes no effort has none to inherit either.
+  if (model !== null && efforts.length === 0) return [];
   const raw = rawConfigForSlot(slot, deps);
   const resolved = resolveSlotRole(slot, roles, deps.agentPersonas);
   const rows: EffortOptionRow[] = [];
@@ -308,17 +314,14 @@ export async function listEffortOptionsForSlot(
       slot,
       effort: null,
       // A record seat inherits from whichever seat serves it, which can be its persona.
-      label: `Inherit ${slotLabel(roleSlot(selector?.definitionId !== undefined ? inherited.roleId : parentId ?? inheritedRoleId))}: ${inherited.effort}`,
+      label: `Inherit ${slotLabel(roleSlot(selector?.definitionId !== undefined ? inherited.roleId : parentId ?? inheritedRoleId))}${inherited.effort === undefined ? "" : `: ${inherited.effort}`}`,
       selectable: true,
       current: !raw.effort,
       inherit: true,
     });
   }
-  const route = deps.selectedModelRoutes?.get(normalizeSelectableModelId(effectiveModel));
-  const efforts = route?.reason === undefined
-    ? selectableEfforts(route?.metadata, route?.providerId, route?.wireModelId ?? effectiveModel)
-    : effortOptionsForMetadata(undefined);
-  for (const effort of efforts) rows.push({ slot, effort, label: effort, selectable: true, current: resolved.effort === effort });
+  const current = resolved.effort ?? optionEffort(efforts, resolved);
+  for (const effort of efforts) rows.push({ slot, effort, label: effort, selectable: true, current: current === effort });
   return rows;
 }
 
@@ -494,10 +497,11 @@ export function coerceEffort(effort: string | undefined): ModelSelectionEffort {
   return EFFORT_VALUES.find((value) => value === effort) ?? "medium";
 }
 
-function effectiveOptionEffort(
-  efforts: readonly ModelSelectionEffort[],
-  preferred: string | undefined,
-): ModelSelectionEffort {
+/** The effort that `role` would run at on a model that takes `efforts`. A role whose current model takes none runs at
+ *  its authored effort again, else at its coded one. A model that takes none leaves the role's effort as it is. */
+function optionEffort(efforts: readonly ModelSelectionEffort[], role: ResolvedRole): ModelSelectionEffort {
+  const preferred = coerceEffort(role.setting?.defaultEffort ?? role.effort ?? role.setting?.effort ?? roleModelDefault(role.roleId).preferences[0].effort);
+  if (efforts.length === 0) return preferred;
   const reasoningEfforts = efforts.filter((effort) => effort !== "adaptive");
-  return clampReasoningEffort(coerceEffort(preferred), { reasoningEfforts }, ["low", "medium", "high"], efforts.includes("adaptive"));
+  return clampReasoningEffort(preferred, { reasoningEfforts }, ["low", "medium", "high"], efforts.includes("adaptive"));
 }

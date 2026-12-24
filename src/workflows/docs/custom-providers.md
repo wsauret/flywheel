@@ -115,9 +115,33 @@ Your provider's models now behave like any other model:
 - You can assign them to roles in `flywheel.toml`, for example `[profiles.default.roles.chat] model = "llama-3.3-70b-versatile"`.
 - Requests route through the standard provider chain. A model that only your provider serves always routes to it. A model that a built-in provider also serves (for example, declaring `gpt-4o` behind a proxy) prefers the built-in provider first.
 
-## Cost and context accounting
+### Send request options
 
-If Flywheel finds your model in the models.dev catalog (directly, or through `catalog_id`), it uses that entry's real context limit and API-equivalent pricing. Otherwise the model is accounted at zero cost with the `context_limit` you configured. Zero cost does not mean free; it means Flywheel does not know your endpoint's prices.
+A role can send more request options to your endpoint. This example sends `verbosity`, `parallel_tool_calls`, and one field of the server's own:
+
+```toml
+[profiles.default.roles.chat]
+model = "llama-3.3-70b-versatile"
+
+[profiles.default.roles.chat.provider_options.openai]
+text_verbosity = "low"
+parallel_tool_calls = false
+
+[profiles.default.roles.chat.provider_options.openai.extra_body]
+user = "my-team"
+```
+
+`extra_body` takes any field that your server accepts. A field that Flywheel sets itself, such as `model` or `messages`, always wins over the same field in `extra_body`. Flywheel sends `parallel_tool_calls` only with a request that has tools.
+
+## What Flywheel knows about a model
+
+If Flywheel finds your model in the models.dev catalog (directly, or through `catalog_id`), it uses that entry's real context limit, output limit, effort levels, and API-equivalent pricing.
+
+Of any other model, Flywheel knows only the `context_limit` that you configured:
+
+- The model is accounted at zero cost. Zero cost does not mean free; it means Flywheel does not know your endpoint's prices.
+- The model takes no effort level, so Flywheel shows none and sends none. An effort that you saved for a role stays saved, and applies again when you pick a model that takes one.
+- The request carries no output cap, so the server's own limit applies.
 
 ## Limits
 

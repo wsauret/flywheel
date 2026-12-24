@@ -99,6 +99,8 @@ describe("background index rows", () => {
     expect(backgroundRowDetail(servedBackgroundRow(child, reading({ model: "gpt-6", effort: "high", speed: "fast", runsFast: true })))).toBe("Running · gpt-6 · high fast")
     // A saved Fast that the serving route does not offer never shows.
     expect(backgroundRowDetail(servedBackgroundRow(child, reading({ model: "gpt-6", effort: "high", speed: "fast" })))).toBe("Running · gpt-6 · high")
+    // The effort that the child was launched with never shows beside a model that takes none.
+    expect(backgroundRowDetail(servedBackgroundRow(child, reading({ model: "plain" })))).toBe("Running · plain")
   })
 
   test("a workflow row states its progress, names its running agents only while it runs, and counts names past three", () => {

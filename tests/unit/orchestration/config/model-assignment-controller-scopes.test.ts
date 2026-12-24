@@ -94,6 +94,30 @@ describe("session assignment settings", () => {
     expect(await api.listEffortOptions(brief, null)).toContainEqual(expect.objectContaining({ effort: "adaptive", current: true }))
   })
 
+  it("keeps the saved effort through a model that takes none, names none for it, and uses it again on the next model", async () => {
+    const { manager, configPath } = setup()
+    const info = (id: string, overrides: Parameters<typeof modelInfo>[6]) => modelInfo("openai", id, "fixture", 2, 8, "2026-10-01", overrides)
+    const infos = new Map([["plain", info("plain", { reasoning: false })], ["thinker", info("thinker", { reasoningEfforts: ["low", "high", "xhigh"] })]])
+    const api = controller(manager, undefined, configPath, { chat: { model: "thinker", effort: "xhigh" } }, [...infos.keys()], {
+      modelInfos: infos,
+      selectedModelRoutes: new Map([...infos].map(([id, described]) => [id, { wireModelId: id, providerHint: "openai", dataUse: "standard" as const, providers: [], metadata: described }])),
+    })
+    const seat = roleSlot("chat")
+    writeFileSync(configPath, '[profiles.default.roles.chat]\nmodel = "thinker"\neffort = "xhigh"\n')
+    const option = async (model: string) => (await api.listModelOptions(seat)).find((row) => row.model === model)
+
+    const plain = await option("plain")
+    expect(plain).toMatchObject({ selectable: true, efforts: [], effort: "xhigh" })
+    expect(await api.listEffortOptions(seat, "plain")).toEqual([])
+    await api.saveEffort(seat, "plain", plain!.effort, { kind: "value", value: { model: "thinker", effort: "xhigh" } })
+
+    const [row] = await api.loadAssignments([seat])
+    expect(row).toMatchObject({ model: "plain", configured: { kind: "value", value: { model: "plain", effort: "xhigh" } } })
+    expect(row).not.toHaveProperty("effort")
+    expect(await option("thinker")).toMatchObject({ efforts: ["low", "high", "xhigh"], effort: "xhigh" })
+    expect((await api.listEffortOptions(seat, "thinker")).find(({ current }) => current)?.effort).toBe("xhigh")
+  })
+
   it("refuses per-brief defaults without changing the profile", async () => {
     const { manager, configPath } = setup()
     const api = controller(manager, undefined, configPath)

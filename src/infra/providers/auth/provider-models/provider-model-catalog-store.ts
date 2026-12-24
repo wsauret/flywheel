@@ -237,12 +237,24 @@ function decode(bytes: Buffer | undefined, limits: CatalogLimits): CatalogDocume
       const identity = `${accessProviderAccountKey(account)}\0${raw.lineage}`;
       if (identities.has(identity)) return undefined;
       identities.add(identity);
-      accounts.push({ account, lineage: raw.lineage, rows: validated.rows, ...(audit ? { audit } : {}), ...(refusals ? { refusals } : {}) });
+      accounts.push({ account, lineage: raw.lineage, rows: validated.rows.map(withoutInventedOutputLimit), ...(audit ? { audit } : {}), ...(refusals ? { refusals } : {}) });
     }
     return { version: VERSION, accounts };
   } catch {
     return undefined;
   }
+}
+
+/** The row without each output limit that no source states: an earlier build saved 4,096 there, and a request would send
+ *  that number as its cap (ARCH-PROVIDERS-099). Compatibility: last written by v0.1.7. */
+function withoutInventedOutputLimit(row: CatalogCanonicalRow): CatalogCanonicalRow {
+  return { ...row, offerings: row.offerings.map((offering) => {
+    const info = offering.resolvedMetadata;
+    // Metadata without provider fields is a models.dev row, which states every field that it holds.
+    if (info?.providerFields === undefined || info.providerFields.includes("outputLimit") || info.catalogFields?.includes("outputLimit") === true) return offering;
+    const { outputLimit: _invented, ...stated } = info;
+    return { ...offering, resolvedMetadata: stated };
+  }) };
 }
 
 function decodeAudit(value: unknown): ProviderModelAudit | undefined {

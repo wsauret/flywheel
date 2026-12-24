@@ -129,6 +129,10 @@ const CONTEXT_SAFETY_TOKENS = 4_096;
  *  (`model_context_window_exceeded`), and the loop recovers from the overflow as on every route. */
 const HOSTED_MAX_TOKENS = 64_000;
 
+/** The output limit of a model whose own limit no source states, because the Messages protocol refuses a request
+ *  without `max_tokens` (ARCH-PROVIDERS-099). */
+const UNKNOWN_OUTPUT_LIMIT_TOKENS = 4_096;
+
 interface AnthropicRequestInput {
   accessProvider: AccessProviderId;
   model: string;
@@ -177,7 +181,7 @@ export function prepareAnthropicRequest(input: AnthropicRequestInput & {
       ...(cachingEnabled && index === options.tools.length - 1 ? { cache_control: cacheControlFor(options.cacheRetention) } : {}),
     };
   });
-  const apiMax = info.outputLimit;
+  const apiMax = info.outputLimit ?? UNKNOWN_OUTPUT_LIMIT_TOKENS;
   const throughputCap = Math.min(apiMax, Math.max(apiMax >> 1, 32_000));
   const remainingContext = options.estimatedContextTokens === undefined || input.contextLimit === undefined
     ? Number.POSITIVE_INFINITY

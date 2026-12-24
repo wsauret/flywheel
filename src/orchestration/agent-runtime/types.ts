@@ -280,7 +280,7 @@ export interface AgentToolInput {
  *  agent with a durable conversation also records the pair beside it (`conversation.role.picked`), which a restart
  *  reads. */
 export interface RoleHold {
-  held?: { readonly setting: string; readonly model: string; readonly effort: string };
+  held?: { readonly setting: string; readonly model: string; readonly effort?: string };
 }
 
 interface AgentBaseOptions {

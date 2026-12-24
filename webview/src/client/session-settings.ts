@@ -111,7 +111,7 @@ export interface PanelSeat {
   readonly seatSlot: ModelSelectionSlot
   /** The seat's current model, absent while no provider serves one. */
   readonly seatModel?: string
-  /** The seat's current effort, beside its model. */
+  /** The seat's current effort, beside its model. Absent for a model that takes none. */
   readonly seatEffort?: string
   /** The speed the seat asks for, which stays while its model does not offer Fast. Absent is standard speed. */
   readonly seatSpeed?: RuntimeRoleAssignmentEntry["speed"]
@@ -135,7 +135,7 @@ const DEFAULTS = { kind: "defaults" } as const
 export function seatSelection(seat: RuntimeRoleAssignmentEntry | undefined): Pick<PanelSeat, "seatModel" | "seatEffort" | "seatSpeed" | "seatRunsFast"> {
   if (seat === undefined) return {}
   return {
-    seatModel: seat.model, seatEffort: seat.effort,
+    seatModel: seat.model, ...(seat.effort === undefined ? {} : { seatEffort: seat.effort }),
     ...(seat.speed === undefined ? {} : { seatSpeed: seat.speed }),
     ...(seat.runsFast === undefined ? {} : { seatRunsFast: seat.runsFast }),
   }

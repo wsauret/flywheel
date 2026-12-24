@@ -229,11 +229,11 @@ describe("createWorkflowTool", () => {
         done: Promise.resolve({ status: "completed" as const, content: "done" }),
         terminate: async () => {},
         interruption: NOT_INTERRUPTED,
-        stepModels: { pairs: [{ model: "gpt-6.1-sol", effort: "medium", definitionIds: ["implement", "scan"] }, { model: "claude-sonnet-4.6", effort: "low", definitionIds: ["explore"] }], personas: [] },
+        stepModels: { pairs: [{ model: "gpt-6.1-sol", effort: "medium", definitionIds: ["implement", "scan"] }, { model: "claude-sonnet-4.6", effort: "low", definitionIds: ["explore"] }, { model: "plain", definitionIds: ["format"] }], personas: [] },
       }),
     })).execute({ source: SOURCE, description: "Fix it" }, makeContext());
 
-    expect(result.content).toContain("The agents run on gpt-6.1-sol at medium effort for implement, scan; claude-sonnet-4.6 at low effort for explore. Open");
+    expect(result.content).toContain("The agents run on gpt-6.1-sol at medium effort for implement, scan; claude-sonnet-4.6 at low effort for explore; plain for format. Open");
     expect(result.content).not.toContain("check prompt");
   });
 

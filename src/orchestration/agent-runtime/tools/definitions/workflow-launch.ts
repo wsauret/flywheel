@@ -113,7 +113,8 @@ export function workflowRefusalText(refusal: WorkflowLaunchRefusal): string {
 
 export interface ModelPair {
   readonly model: string
-  readonly effort: string
+  /** Absent when the model takes no effort. */
+  readonly effort?: string
 }
 
 /** A temporary launch preview, not persisted request policy. */

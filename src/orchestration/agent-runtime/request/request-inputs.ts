@@ -125,6 +125,9 @@ const LEARNING_REVIEW_GRANT: ToolGrant = { tools: learningReviewToolNames(create
 // A side call answers in text: it is advertised its tree's tools and calls none.
 const SIDE_CALL_GRANT: ToolGrant = { tools: new Set(), ambient: false };
 
+/** What a request and a recorded pick state for a role whose model takes no effort (`ResolvedRole.effort`). */
+const NO_EFFORT = "off" satisfies ReasoningEffort;
+
 // Runner options carry effort as free-form config text (external boundary);
 // the provider request takes the canonical vocabulary or nothing.
 function mapEffort(effort: string | undefined): ReasoningEffort | undefined {
@@ -459,7 +462,7 @@ export async function openRequestInputs(input: RequestInputsSource, use: Request
     if (roleHold.held?.setting === key) return roleHold.held;
     const recorded = await recordedPicks?.read();
     if (recorded === undefined || rolePickSettingKey(recorded.setting) !== key) return undefined;
-    roleHold.held = { setting: key, model: recorded.model, effort: recorded.effort };
+    roleHold.held = { setting: key, model: recorded.model, ...(recorded.effort === NO_EFFORT ? {} : { effort: recorded.effort }) };
     return roleHold.held;
   };
   const captureSelection = async (runtimeConfig: RuntimeConfigRequestCapture, moduleSnapshot: FirstPartyModuleComposition): Promise<RequestModelSelection> => {
@@ -504,10 +507,10 @@ export async function openRequestInputs(input: RequestInputsSource, use: Request
     // Only a send records the pick: a pre-start sends nothing, and the send after it picks again from the same capture.
     if (picks && resolved !== undefined && held === undefined && turn !== undefined) {
       roleHold.held = { setting: rolePickSettingKey(pickSetting), model: resolved.role.model, effort: resolved.role.effort };
-      await recordedPicks?.record({ setting: pickSetting, model: resolved.role.model, effort: resolved.role.effort });
+      await recordedPicks?.record({ setting: pickSetting, model: resolved.role.model, effort: resolved.role.effort ?? NO_EFFORT });
     }
     if (resolved?.kind === "unserved") throw notOfferedFailure(options, resolved.role.model, resolved.listed, authored.fixedModel);
-    const selection = resolved?.kind === "selected" ? { ...resolved.role, effort: mapEffort(resolved.role.effort) } : authored;
+    const selection = resolved?.kind === "selected" ? { ...resolved.role, effort: mapEffort(resolved.role.effort ?? NO_EFFORT) } : authored;
     const { model, providerOptions, speed } = selection;
     if (!model) throw new ModelUnavailable({ missing: "provider", message: "The active profile has no reachable model." });
     const capturedCreateLLMClient = resolved?.kind === "selected" && capture
@@ -623,7 +626,7 @@ export async function openRequestInputs(input: RequestInputsSource, use: Request
             servingModel: {
               model: requestClient.model,
               modelFamily: requestClient.modelFamily,
-              ...(providerRuntime?.role?.effort ? { effort: providerRuntime.role.effort } : {}),
+              ...(providerRuntime?.role?.effort === undefined || providerRuntime.role.effort === NO_EFFORT ? {} : { effort: providerRuntime.role.effort }),
               ...(providerRuntime?.mainRoute.speed ? { speed: providerRuntime.mainRoute.speed } : {}),
               ...(providerRuntime?.mainRoute.providerOptions ? { providerOptions: providerRuntime.mainRoute.providerOptions } : {}),
               ...(requestPlan.availableModels ? { availableModels: requestPlan.availableModels } : {}),

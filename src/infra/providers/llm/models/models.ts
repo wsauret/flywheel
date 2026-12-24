@@ -22,7 +22,6 @@ import { FIXED_EFFORTS, SELECTABLE_EFFORTS } from "./reasoning-effort.js";
 import { writeFileAtomic } from "../../../platform/files/atomic-write.js";
 import { errorDetail, errorMessage } from "../../../diagnostics/error-message.js";
 import { Log } from "../../../diagnostics/log.js";
-import type { CustomProviderDefinition } from "../custom-provider-registry.js";
 import {
   canonicalCatalogModelId,
   canonicalModelId,
@@ -134,7 +133,9 @@ export interface ModelInfo {
   /** Combined prompt and output budget when models.dev explicitly declares
    *  `limit.context`. Absent for fallback and input-only catalog data. */
   readonly totalContextLimit?: number;
-  readonly outputLimit: number;
+  /** The most tokens that one response of the model can hold. Absent when neither the provider, models.dev, nor the
+   *  person's configuration states it, and a request then carries no output cap (ARCH-PROVIDERS-099). */
+  readonly outputLimit?: number;
   readonly cost: ModelCost;
   readonly pricing: ModelPricing;
   readonly modalities: { readonly input: readonly string[]; readonly output: readonly string[] };
@@ -222,26 +223,6 @@ export interface ModelsClient {
    *  `document` selects the current document (live, archived, or bundled) or the bundled document shipped in the binary, which still lists the
    *  models this release codes when a current document omits them. */
   getProviderCatalog(providerIds: readonly string[], rowLimit: number, document?: "current" | "bundled"): readonly ModelsProviderCatalogRow[];
-}
-
-/** Returns the configured metadata contract for a custom provider offering without borrowing another provider's row. */
-export function customProviderModelInfo(owner: CustomProviderDefinition, modelId: string): ModelInfo {
-  return {
-    provider: owner.id,
-    family: "chat-completions",
-    id: modelId,
-    name: modelId,
-    openWeights: false,
-    reasoning: false,
-    toolCall: true,
-    attachment: false,
-    temperature: true,
-    contextLimit: owner.contextLimit,
-    outputLimit: 32_768,
-    cost: { input: 0, output: 0 },
-    pricing: { status: "unavailable", reason: "missing-rate-card" },
-    modalities: { input: ["text"], output: ["text"] },
-  };
 }
 
 /** Serves cached metadata synchronously and coalesces explicit live refreshes.
@@ -445,7 +426,7 @@ export function createModelsClient(
         ...(raw.limit?.input === undefined && raw.limit?.context === undefined ? [] : ["contextLimit" as const]),
         ...(raw.limit?.context === undefined ? [] : ["totalContextLimit" as const]),
       ]),
-      outputLimit: Math.min(raw.limit?.output ?? 4_096, MAX_MODEL_OUTPUT_TOKENS),
+      ...(raw.limit?.output === undefined ? {} : { outputLimit: Math.min(raw.limit.output, MAX_MODEL_OUTPUT_TOKENS) }),
       cost: Object.freeze({
         ...cost,
         ...(cost.highContext ? { highContext: Object.freeze({ ...cost.highContext }) } : {}),

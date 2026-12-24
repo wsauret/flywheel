@@ -147,7 +147,7 @@ export function providerAdapter<Transport>(
         ...(described.requestEntries === undefined ? {} : { requestEntries: described.requestEntries.bind(described) }),
         contextLimit: described.contextLimit,
         ...(described.totalContextLimit === undefined ? {} : { totalContextLimit: described.totalContextLimit }),
-        outputLimit: described.outputLimit,
+        ...(described.outputLimit === undefined ? {} : { outputLimit: described.outputLimit }),
         supportsReasoning: described.supportsReasoning,
         ...(described.sharedPromptPrefix === undefined ? {} : { sharedPromptPrefix: described.sharedPromptPrefix }),
         ...(described.anticipatesRequests === undefined ? {} : { anticipatesRequests: described.anticipatesRequests }),

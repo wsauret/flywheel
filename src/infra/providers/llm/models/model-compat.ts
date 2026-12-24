@@ -334,7 +334,7 @@ export function supportsReasoningOff(info: ModelInfo): boolean {
 
 export type ReasoningEffortTier = (typeof FIXED_EFFORTS)[number];
 type SelectableEffort = Exclude<ReasoningEffort, "off">;
-type EffortMetadata = Partial<Pick<ModelInfo, "provider" | "reasoningEfforts">>;
+type EffortMetadata = Partial<Pick<ModelInfo, "provider" | "reasoning" | "reasoningEfforts">>;
 
 /** OpenAI advertises Ultra as a delegation preset, but Responses rejects it as an effort.
  * Apply the same policy to new catalog rows and metadata saved before this distinction. */
@@ -350,8 +350,10 @@ export function supportsAdaptiveEffort(accessProvider: string | undefined, model
   return accessProvider !== undefined && MODEL_COMPAT[model]?.adaptiveEffort?.includes(accessProvider) === true;
 }
 
-/** Fixed tiers for ranking and scores. */
-export function effortOptionsForMetadata(info: EffortMetadata | undefined, accessProvider?: string): readonly ReasoningEffortTier[] {
+/** The fixed efforts that a model takes. Empty when it takes none: every label then names no effort, and a request
+ *  sends none (PI-MODEL-044). */
+export function effortOptionsForMetadata(info: EffortMetadata | null | undefined, accessProvider?: string): readonly ReasoningEffortTier[] {
+  if (info?.reasoning === false) return [];
   const supported = requestableReasoningEfforts(info, accessProvider);
   // Models without an effort declaration use the same safe tiers as role resolution.
   if (!supported) return ["low", "medium", "high"];

@@ -403,7 +403,7 @@ describe("headless chat over ACP", () => {
     const [, opened] = await fixture.open()
     expect(opened?.result).toMatchObject({
       configOptions: [
-        { id: "model", name: "Model", category: "model", type: "select", currentValue: "gpt-a", options: [{ value: "gpt-a", name: "GPT A" }, { value: "gpt-b", name: "GPT B" }] },
+        { id: "model", name: "Model", category: "model", type: "select", currentValue: "gpt-a", options: [{ value: "gpt-a", name: "GPT A" }, { value: "gpt-b", name: "GPT B" }, { value: "plain", name: "Plain" }] },
         { id: "effort", name: "Effort", category: "thought_level", type: "select", currentValue: "medium", options: [{ value: "low", name: "low" }, { value: "medium", name: "medium" }] },
       ],
       _meta: { "dev.flywheel/settings": { modelPlan: { sessionId: "root", profile: { effectiveId: "Personal" } }, workflowsMode: "ask" } },
@@ -430,6 +430,10 @@ describe("headless chat over ACP", () => {
     fixture.reseat({ model: "gpt-a", effort: "low" })
     fixture.send({ id: 6, method: "session/set_config_option", params: { sessionId: "root", configId: "bogus", value: "x" } })
     expect((await fixture.response(6)).error?.code).toBe(-32602)
+    // A model that takes no effort shows no effort option, and its save keeps the seat's effort for a later model.
+    fixture.send({ id: 7, method: "session/set_config_option", params: { sessionId: "root", configId: "model", value: "plain" } })
+    expect((await fixture.response(7)).result).toMatchObject({ configOptions: [{ id: "model", currentValue: "plain" }] })
+    expect(fixture.calls.findLast(({ type }) => type === "model.save_effort")).toMatchObject({ model: "plain", effort: "low" })
     fixture.end()
     await fixture.channel
     expect(pushed()).toMatchObject([{ configOptions: [{ id: "model", currentValue: "gpt-a" }, { id: "effort", currentValue: "low" }] }])

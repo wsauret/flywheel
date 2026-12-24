@@ -1,6 +1,6 @@
 import { errorMessage } from "../../../infra/diagnostics/error-message.js"
 import { CANCELED_LABEL, PARENT_CANCELED_LABEL, PARTIAL_LABEL, STOPPED_LABEL, SUBAGENT_INTERRUPTED_LABEL } from "../../../infra/substrate/output/run-labels.js"
-import { sessionServingSelection, type RoleAssignmentView, type RuntimeRoleAssignmentEntry } from "../../auth/role-protocol-types.js"
+import { modelSeatPace, sessionServingSelection, type RoleAssignmentView, type RuntimeRoleAssignmentEntry } from "../../auth/role-protocol-types.js"
 import type { AttachedRuntimeClient } from "../../runtime/app-service-types.js"
 import {
   backgroundCursor,
@@ -149,9 +149,9 @@ export function backgroundRowDetail(row: ServedBackgroundRow): string {
     row.watch ? "watch" : undefined,
     row.exitCode === undefined || endedByStop ? undefined : `exit ${row.exitCode}`,
     row.durationMs === undefined ? undefined : formatDuration(row.durationMs),
-    row.model === undefined ? undefined : row.effort === undefined ? row.model : `${row.model} · ${row.effort}${row.runsFast ? " fast" : ""}`,
+    ...(row.model === undefined ? [] : [row.model, modelSeatPace(row)]),
     ...(row.progress === undefined ? [] : workflowProgressParts(row.progress, isActiveBackgroundRow(row))),
-  ].filter((part) => part !== undefined).join(" · ")
+  ].filter((part) => part !== undefined && part !== "").join(" · ")
 }
 
 /** Whether the runtime admits Stop or Cancel on the row now. */

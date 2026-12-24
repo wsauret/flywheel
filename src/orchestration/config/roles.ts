@@ -39,7 +39,8 @@ type RoleMetadataRegistry = { readonly [K in string]: RoleMetadata };
 export interface ResolvedRole {
   roleId: RoleId;
   model: string;
-  effort: string;
+  /** Absent when the model takes no effort. The authored effort stays in `setting`. */
+  effort?: string;
   /** The authored speed. Whether a request runs fast also depends on its route (`ModelInfo.fast`). */
   speed?: ModelSpeed;
   providerOptions?: ProviderRequestOptions;

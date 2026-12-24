@@ -57,6 +57,7 @@ export const question: PendingQuestionView = {
 const MODELS = [
   { model: "gpt-a", label: "GPT A", efforts: ["low", "medium"] },
   { model: "gpt-b", label: "GPT B", efforts: ["high"] },
+  { model: "plain", label: "Plain", efforts: [] },
 ] as const
 export const CHAT = { kind: "role", roleId: "chat" } as const
 
@@ -189,7 +190,7 @@ export function acpFixture(onTurn: (turn: { readonly command: FrontendMutation; 
       "usage.stats": async () => STATS,
       sessionDetail: async (request) => ({ view: request.sessionId === "root" ? detailView(catalogRow("root", "Saved chat")) : null }),
       modelOptions: async ({ slot }) => [
-        ...MODELS.map((entry) => ({ slot, model: entry.model, label: entry.label, selectable: true, current: entry.model === seat.model, efforts: entry.efforts, effort: entry.efforts[0], providers: [] })),
+        ...MODELS.map((entry) => ({ slot, model: entry.model, label: entry.label, selectable: true, current: entry.model === seat.model, efforts: entry.efforts, effort: entry.efforts[0] ?? seat.effort, providers: [] })),
         { slot, model: "gpt-off", label: "GPT Off", selectable: false, efforts: [], effort: "low" as const, providers: [] },
       ],
       effortOptions: async ({ slot, model }) => (MODELS.find((entry) => entry.model === model)?.efforts ?? []).map((effort) => ({ slot, effort, label: effort, selectable: true, current: effort === seat.effort })),

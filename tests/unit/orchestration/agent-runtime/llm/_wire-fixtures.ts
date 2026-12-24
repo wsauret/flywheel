@@ -42,11 +42,13 @@ export async function chatCompletionsRequestBody(input: {
   readonly wireModelId?: string;
   readonly info: ModelInfo;
   readonly options: StreamOptions;
+  readonly sendsOpenAIOptions?: boolean;
 }): Promise<WireFrame> {
   const bodies: WireFrame[] = [];
   const finish = { id: "chatcmpl_1", choices: [{ index: 0, delta: {}, finish_reason: "stop" }], usage: { prompt_tokens: 1, completion_tokens: 1 } };
   const adapter = await createChatCompletionsAdapter(wireClient([finish], (body) => { bodies.push(body); }), input.model, input.info, {
     accessProvider: input.accessProvider, ...(input.wireModelId === undefined ? {} : { wireModelId: input.wireModelId }),
+    ...(input.sendsOpenAIOptions === undefined ? {} : { sendsOpenAIOptions: input.sendsOpenAIOptions }),
   });
   for await (const _event of adapter.streamWithTools(input.options)) { /* drain */ }
   const [body, ...others] = bodies;

@@ -73,7 +73,7 @@ test("a local provider lists its endpoint's models with no credential, and keeps
     expect(saved.providers.get("ollama")).toEqual(new Set(["inkling-2-mini:latest"]));
     const route = saved.candidates.get(accessProviderAccountKey(OLLAMA_CANDIDATE))?.models?.get("inkling-2-mini:latest")?.[0];
     expect(route?.wireModelId).toBe("inkling-2-mini:latest");
-    expect(route?.resolvedMetadata?.contextLimit).not.toBe(32_768);
+    expect(route?.resolvedMetadata?.contextLimit).toBe(8_192);
     // A listing scoped to other providers reads this one's saved rows and sends it nothing.
     fetch.set(SERVED);
     const scoped = await client().getModelCatalogs(AUTH_NONE, { mode: "refresh", providerIds: new Set(["other"]) });
@@ -172,6 +172,8 @@ test("configured custom providers publish static singleton candidate catalogs de
     contextLimit: 128_000,
   }]);
   const hosted = modelInfo("openai", "vendor/Hosted-1.5", "hosted", 0.3, 1.2, "2026-08-01", { reasoning: true, reasoningEfforts: ["low", "high"], outputLimit: 64_000 });
+  // Of a model that models.dev does not describe, only the entry's context window is known: no effort and no output limit.
+  const undescribed = (id: string) => expect.objectContaining({ provider: "local_llama", family: "chat-completions", id, reasoning: false, contextLimit: 128_000, providerFields: ["family", "contextLimit"] });
   const catalogRequests: (readonly string[])[] = [];
   const modelsClient = {
     async refresh() {},
@@ -213,19 +215,20 @@ test("configured custom providers publish static singleton candidate catalogs de
     expect(catalogs.candidates.get(accessProviderAccountKey(candidate))).toEqual({
       candidate,
       models: new Map([
-        ["llama-3.3-70b", [{ wireModelId: "llama-3.3-70b", metadata: null, dataUse: "standard", transport: "chat-completions" }]],
+        ["llama-3.3-70b", [{ wireModelId: "llama-3.3-70b", metadata: null, dataUse: "standard", transport: "chat-completions", resolvedMetadata: undescribed("llama-3.3-70b") }]],
         ["gpt-4o", [
-          { wireModelId: "gpt-4o", metadata: null, dataUse: "standard", transport: "chat-completions" },
-          { wireModelId: "gpt-4o-contributor", metadata: null, dataUse: "contributor", transport: "chat-completions" },
+          { wireModelId: "gpt-4o", metadata: null, dataUse: "standard", transport: "chat-completions", resolvedMetadata: undescribed("gpt-4o") },
+          { wireModelId: "gpt-4o-contributor", metadata: null, dataUse: "contributor", transport: "chat-completions", resolvedMetadata: undescribed("gpt-4o") },
         ]],
         ["local", [
-          { wireModelId: "local-contributor", metadata: null, dataUse: "contributor", transport: "chat-completions" },
+          { wireModelId: "local-contributor", metadata: null, dataUse: "contributor", transport: "chat-completions", resolvedMetadata: undescribed("local") },
         ]],
         ["vendor/hosted-1.5", [
           { wireModelId: "Vendor/Hosted-1.5", metadata: null, dataUse: "standard", transport: "chat-completions", resolvedMetadata: hosted },
         ]],
       ]),
     });
+    expect(catalogs.candidates.get(accessProviderAccountKey(candidate))?.models?.get("llama-3.3-70b")?.[0]?.resolvedMetadata).not.toHaveProperty("outputLimit");
     expect(catalogRequests).toEqual([["hosting"]]);
     expect(fetchCalls).toBe(0);
   } finally {

@@ -13,7 +13,7 @@ import type { AdmittedFailoverPlan, AccessProviderModelEligibility, AccessProvid
 import type { ProviderConnection } from "../../../infra/providers/auth/auth-context.js";
 import type { ModelInfo } from "../../../infra/providers/llm/models/models.js";
 import { EFFORT_VALUES } from "../../../infra/definitions/workflow/workflow-types.js";
-import { clampReasoningEffort, newestLaterModelVersion, supportsAdaptiveEffort } from "../../../infra/providers/llm/models/model-compat.js";
+import { clampReasoningEffort, effortOptionsForMetadata, newestLaterModelVersion, supportsAdaptiveEffort } from "../../../infra/providers/llm/models/model-compat.js";
 import { parseBriefRoleId, briefPersonaRoleId } from "../../../protocol/auth/brief-role-id.js";
 import { beginTierResolutionOperation, modelPriceTier, resolveModelForTierAcrossFamilies, type TierResolutionOptions } from "./model-tiers.js";
 import { modelTierForReference } from "../../../protocol/auth/model-tier-reference.js";
@@ -247,16 +247,17 @@ async function rolePreference(
 }
 
 /** The resolved role of `selected`: a workflow's default effort wins, an authored effort applies when no model is saved, and the
- *  effort maps to the nearest one the model supports. */
+ *  effort maps to the nearest one the model supports. The role of a model that takes no effort states none. */
 function finalizedRole(roleId: RoleId, configured: RoleSetting, selected: RolePreference, options: RoleResolutionOptions): ResolvedRole {
   const requestedEffort = configured.defaultEffort ?? (configured.model === undefined ? configured.effort ?? selected.effort : selected.effort);
   const canonicalEffort = EFFORT_VALUES.find((effort) => effort === requestedEffort);
-  const effort = canonicalEffort === undefined ? requestedEffort : clampReasoningEffort(
-    canonicalEffort, options.modelInfos?.get(selected.model) ?? null, ["low", "medium", "high"],
+  const info = options.modelInfos?.get(selected.model) ?? null;
+  const effort = effortOptionsForMetadata(info).length === 0 ? undefined : canonicalEffort === undefined ? requestedEffort : clampReasoningEffort(
+    canonicalEffort, info, ["low", "medium", "high"],
     canonicalEffort === "adaptive" && options.supportsAdaptive?.(selected.model) === true,
   );
   const providerOptions = mergeProviderOptions(configured.provider_options);
-  return { roleId, model: selected.model, effort, ...(configured.speed === undefined ? {} : { speed: configured.speed }), ...(providerOptions ? { providerOptions } : {}) };
+  return { roleId, model: selected.model, ...(effort === undefined ? {} : { effort }), ...(configured.speed === undefined ? {} : { speed: configured.speed }), ...(providerOptions ? { providerOptions } : {}) };
 }
 
 /** Resolves one authored setting against admitted models; returns undefined for empty availability. */
@@ -318,6 +319,6 @@ export async function resolveRolesForProfile(
     const role = await resolveRoleFromModels(roleId, configured, availableModels, operationOptions);
     if (role) roles.set(roleId, role);
   }
-  log.debug("roles resolved", Object.fromEntries([...roles].map(([id, role]) => [id, `${role.model}/${role.effort}`])));
+  log.debug("roles resolved", Object.fromEntries([...roles].map(([id, role]) => [id, role.effort === undefined ? role.model : `${role.model}/${role.effort}`])));
   return roles;
 }

@@ -11,7 +11,7 @@ import { useClient } from "../../client-context.js"
 import { createModelCatalog } from "./model-catalog.js"
 import { settingKeys, type InlineSettingAction } from "../../../client/settings-actions.js"
 import { SettingRow, SheetSegment } from "../controls.js"
-import { EffortOptionList, FastRow, ModelOptionList, offersEffortPage } from "./model-option-list.js"
+import { EffortOptionList, effortWithoutPage, FastRow, ModelOptionList, offersEffortPage } from "./model-option-list.js"
 import { Sheet, SheetEmpty, SheetLoading } from "../sheet.js"
 
 /** Effort: which model answers the transcript in view, a chat,
@@ -134,7 +134,7 @@ export function ModelSheet() {
             setPending({ option, efforts: selectable })
             return
           }
-          await save(option, selectable.find((entry) => entry.current)?.effort ?? selectable[0]?.effort ?? null)
+          await save(option, effortWithoutPage(option, selectable))
         })
         .catch(failed)
     })

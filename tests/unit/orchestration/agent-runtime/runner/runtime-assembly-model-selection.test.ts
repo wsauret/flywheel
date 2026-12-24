@@ -181,14 +181,14 @@ test("keeps an agent on its own model: an unreachable saved model or the pair an
   const auth = testAuthContext({ apiKeys: { openai_api: "test-key", anthropic_api: "test-key" } })
   const defaultConnection = captureProviderConnection({ profileId: "default", authDir: "/scratch/auth", auth })
   const providers = accessProviderRegistry(testCapabilityModules())
-  const access = (model: string, family: "openai" | "anthropic") => {
+  const access = (model: string, family: "openai" | "anthropic", reasoning = true) => {
     const candidate = { kind: "singleton", providerId: `${family}_api`, spendMode: "direct_api" } as const
     const models = new Set([model])
     return providerModelEligibilityDecision({
       profileId: "default", revision: 1, catalogs: new Map([[candidate.providerId, { effective: models, enabled: models }]]),
       enabledCandidates: new Map<string, ProviderModelEnabledCandidate>([[accessProviderAccountKey(candidate), {
         candidate, configured: true, currentConnection: true, catalog: { kind: "available", provenance: "first-party", liveOutcome: "valid" },
-        enabledOfferings: new Map([[model, [{ wireModelId: model, dataUse: "standard" as const, metadata: null, transport: family === "openai" ? "openai-responses" as const : "anthropic-messages" as const, resolvedMetadata: modelInfo(family, model, "fixture", 2, 10, "2026-10-01") }]]]),
+        enabledOfferings: new Map([[model, [{ wireModelId: model, dataUse: "standard" as const, metadata: null, transport: family === "openai" ? "openai-responses" as const : "anthropic-messages" as const, resolvedMetadata: modelInfo(family, model, "fixture", 2, 10, "2026-10-01", { reasoning }) }]]]),
       }]]),
     }).worker
   }
@@ -282,6 +282,11 @@ test("keeps an agent on its own model: an unreachable saved model or the pair an
   expect((await assemble({ eligibility: haiku }))?.model).toBe("claude-haiku-4.5")
   // A saved pair replaces the held one at once.
   expect((await assemble({ eligibility: haiku, saved: { model: "claude-haiku-4.5", effort: "low" }, roleHold }))?.model).toBe("claude-haiku-4.5")
+  // A model that takes no effort runs at off, whatever effort is saved with it, and also from the held pair.
+  const plain = access("plain-model", "openai", false)
+  expect(await assemble({ eligibility: plain, saved: { model: "plain-model", effort: "high" } })).toMatchObject({ model: "plain-model", effort: "off" })
+  const plainHold: RoleHold = {}
+  for (let request = 0; request < 2; request++) expect(await assemble({ eligibility: plain, roleHold: plainHold })).toMatchObject({ model: "plain-model", effort: "off" })
   // The agent's conversation records the pair, so the agent keeps it after a restart, which holds nothing in memory.
   const store = createSqliteEventStore(join(tempDir("own-model-store-"), "events.sqlite"))
   try {

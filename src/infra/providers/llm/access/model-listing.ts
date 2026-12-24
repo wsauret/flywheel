@@ -633,7 +633,9 @@ export function createModelListingClient(options: ModelListingClientOptions): Mo
   /** Resolves each model once across every account that offers it, then fills
    *  what a route's own provider and catalog left as defaults from that shared
    *  record. A provider that lists only model IDs thereby still carries the
-   *  price, efforts, and limits another source states for the same model. */
+   *  price, efforts, and limits another source states for the same model. What
+   *  a provider states about its own route (`routeModelInfo`) applies after the
+   *  fill, so it never describes the model on another route. */
   function completeRouteMetadata<Settled extends { readonly providerId: AccessProviderId; readonly candidate?: AccessProviderCandidate; readonly result: AccessProviderCandidateModels }>(
     settled: readonly Settled[],
   ): readonly Settled[] {
@@ -641,8 +643,14 @@ export function createModelListingClient(options: ModelListingClientOptions): Mo
     const ordered = settled.toSorted((left, right) => compareAutomaticSelection(rank(left), rank(right)));
     const shared = sharedModelInfos(ordered.flatMap(({ result }) => [...(result.visibleModels ?? result.models ?? [])]));
     return settled.map((entry) => {
-      const provider = definitions.get(entry.providerId)?.dynamicCatalog?.modelsDevCatalogIds[0] ?? entry.providerId;
-      const fill = (catalog: ReadonlyMap<string, readonly CatalogModelOffering[]>) => fillCatalogRouteModelInfos(catalog, shared, provider);
+      const definition = definitions.get(entry.providerId);
+      const provider = definition?.dynamicCatalog?.modelsDevCatalogIds[0] ?? entry.providerId;
+      const fill = (catalog: ReadonlyMap<string, readonly CatalogModelOffering[]>) => {
+        const filled = fillCatalogRouteModelInfos(catalog, shared, provider);
+        const routeModelInfo = definition?.routeModelInfo;
+        return routeModelInfo === undefined ? filled : new Map([...filled].map(([modelId, routes]) =>
+          [modelId, Object.freeze(routes.map((route) => Object.freeze({ ...route, resolvedMetadata: routeModelInfo(modelId, route) })))] as const));
+      };
       const models = entry.result.models === null ? null : fill(entry.result.models);
       const visibleModels = entry.result.visibleModels === entry.result.models ? models ?? undefined : entry.result.visibleModels && fill(entry.result.visibleModels);
       return { ...entry, result: { ...entry.result, models, ...(visibleModels === undefined ? {} : { visibleModels }) } };

@@ -181,6 +181,10 @@ describe("held global default roles", () => {
 
     config = { ...CONFIG_DEFAULTS, profiles: { default: { roles: { chat: { model: "gpt-5.5", effort: "high", speed: "fast" } }, git_ai_attribution: false, allow_training_routes: false, providers: {} } } }
     expect((await service.globalDefaultRoles()).chat).toEqual({ model: "gpt-5.5", effort: "high", speed: "fast" })
+    // The default of a model that takes no effort names none.
+    modelInfos.set("gpt-5.5", modelInfo("openai", "gpt-5.5", "gpt", 0.5, 2, "2026-04-01", { reasoning: false }))
+    eligibilityRevision += 1
+    expect((await service.globalDefaultRoles()).chat).toEqual({ model: "gpt-5.5", speed: "fast" })
     const afterConfigChange = reads
     expect(afterConfigChange).toBeGreaterThan(afterFirst)
 

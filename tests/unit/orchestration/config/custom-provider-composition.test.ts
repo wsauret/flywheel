@@ -9,10 +9,14 @@ import { SUBSCRIPTION_SPEND_DETECTION_FAILURE_MESSAGE } from "../../../../src/pr
 import { composeFirstPartyModules, installedCredentialProviderIds } from "../../../../src/orchestration/module-contract/module-composition.js";
 
 import { accessProviderRegistry } from "../../../../src/orchestration/config/models/access-provider-registry.js";
-import { candidateCredentialLineage, captureAccountConnection } from "../../../../src/orchestration/agent-runtime/llm/routing/client-factory.js";
+import { providerModelInfo } from "../../../../src/infra/providers/llm/catalog/provider-model-info.js";
+import { stableSystemPrompt } from "../../../../src/orchestration/agent-runtime/llm/system-prompt-tiers.js";
+import { candidateCredentialLineage, captureAccountConnection, createAdmittedClient } from "../../../../src/orchestration/agent-runtime/llm/routing/client-factory.js";
 import { authProviders } from "../../../helpers/auth-context.js";
 import { temporaryDirectories } from "../../../helpers/directories.js";
-import { testEligibility } from "../../../helpers/provider-authority.js";
+import { testEligibility, testProviderSessionLifetime } from "../../../helpers/provider-authority.js";
+import { fakeModelsClient } from "../../../helpers/model-tier-fixtures.js";
+import { fakeAvailability, requestEvents } from "../agent-runtime/llm/_provider-chain-harness.js";
 // End-to-end over the provider seams: a [custom_providers] entry becomes a
 // composed provider contribution, joins the credential vocabulary, and the
 // chain plan admits exactly the right provider for its declared models.
@@ -114,6 +118,33 @@ describe("custom provider composition", () => {
     installCustomProviders([{ ...OLLAMA, baseUrl: "http://localhost:11500/v1" }]);
     const moved = accessProviderRegistry(composeFirstPartyModules());
     expect(candidateCredentialLineage(captureAccountConnection(authWith({ subscriptionCredentials: new Map() }), "/scratch/unused", moved, "default"), { kind: "singleton", providerId: "ollama", spendMode: "direct_api" })).not.toBe(lineage);
+  });
+
+  it("sends a role's OpenAI options to a declared endpoint", async () => {
+    installCustomProviders([OLLAMA]);
+    const providers = accessProviderRegistry(composeFirstPartyModules());
+    const served = testEligibility({ candidateOfferings: (candidate, model) => candidate.providerId === "ollama" ? [{ candidate, wireModelId: model, dataUse: "standard", transport: "chat-completions", resolvedModelMetadata: providerModelInfo({ provider: "ollama", family: "chat-completions", id: model }) }] : [] });
+    const connection = captureProviderConnection({ profileId: "default", authDir: "/scratch/unused", auth: authWith({}) });
+    const original = globalThis.fetch;
+    const bodies: unknown[] = [];
+    globalThis.fetch = Object.assign(async (_input: string | URL | Request, init?: RequestInit) => {
+      bodies.push(JSON.parse(String(init?.body)));
+      return Response.json({ error: { message: "stub" } }, { status: 400 });
+    }, { preconnect: original.preconnect });
+    try {
+      const { availability } = fakeAvailability({});
+      const client = await createAdmittedClient(providers.selection.plan("inkling-2-mini", connection, served, false), fakeModelsClient, connection, {
+        notify: () => {}, providerSessionLifetime: testProviderSessionLifetime(), projectRoot: "/scratch", providers, eligibility: served, allowTrainingRoutes: false,
+        requestAdmission: async () => ({ subscriptionSpendAuthorizationFor: () => undefined }), availability: { forCandidates: () => availability },
+      });
+      await expect(requestEvents(client, {
+        messages: [{ kind: "user", content: "hi" }], tools: [], systemPrompt: stableSystemPrompt(""),
+        providerOptions: { openai: { text_verbosity: "low", extra_body: { user: "team-7" } } },
+      })).rejects.toThrow("stub");
+      expect(bodies).toEqual([expect.objectContaining({ model: "inkling-2-mini", verbosity: "low", user: "team-7" })]);
+    } finally {
+      globalThis.fetch = original;
+    }
   });
 
   it("distinguishes unconfigured, keyless and rejected providers from both tables in auth status", () => {

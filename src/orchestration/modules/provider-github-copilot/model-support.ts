@@ -1,6 +1,6 @@
 import type { CatalogSourceRow } from "../../../infra/providers/llm/catalog/model-catalog-resolution.js";
-import type { CatalogJsonValue } from "../../../infra/providers/catalog-model-offering.js";
-import type { ModelPricing, ProviderReasoningEffort } from "../../../infra/providers/llm/models/models.js";
+import type { CatalogJsonValue, CatalogModelOffering } from "../../../infra/providers/catalog-model-offering.js";
+import type { ModelInfo, ModelPricing, ProviderReasoningEffort } from "../../../infra/providers/llm/models/models.js";
 import { providerModelInfo } from "../../../infra/providers/llm/catalog/provider-model-info.js";
 
 // Copilot model eligibility and endpoint dispatch, decided by Copilot's own
@@ -65,6 +65,14 @@ function normalizeTokenPrices(raw: unknown): CatalogJsonValue | undefined {
     return longContext === undefined ? undefined : { batchSize, default: defaultTier, longContext };
   }
   return { batchSize, default: defaultTier };
+}
+
+/** The facts of a model on its Copilot route. Copilot refuses a request on `/chat/completions` that names an effort,
+ *  so a model that it serves there takes none, whatever the model does elsewhere. */
+export function copilotRouteModelInfo({ transport, resolvedMetadata }: Pick<CatalogModelOffering, "transport" | "resolvedMetadata">): ModelInfo | undefined {
+  if (transport !== "chat-completions" || resolvedMetadata === undefined) return resolvedMetadata;
+  const { reasoningEfforts: _refused, ...info } = resolvedMetadata;
+  return Object.freeze({ ...info, reasoning: false });
 }
 
 /** Normalizes the Copilot model-listing fields used by routing and affordability. */

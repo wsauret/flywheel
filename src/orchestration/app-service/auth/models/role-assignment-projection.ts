@@ -63,7 +63,7 @@ function workflowRoleAssignments(roles: ResolvedRoles, personas: AgentPersonas):
  *  `runsFast` reading. Provider options and authored-field metadata stay on the server. */
 async function roleAssignmentView(roles: readonly (readonly [string, ResolvedRole])[], seat: { readonly roleId: string; readonly role: ResolvedRole | undefined } | undefined, capture: ProviderConnectionCapture): Promise<RoleAssignmentView> {
   const resolved = [...new Set([...roles.map(([, role]) => role), ...(seat?.role === undefined ? [] : [seat.role])])]
-  const entries = await withRunsFast(resolved.map(({ model, effort, speed }) => ({ model, effort, ...(speed === undefined ? {} : { speed }) })), {
+  const entries = await withRunsFast(resolved.map(({ model, effort, speed }) => ({ model, ...(effort === undefined ? {} : { effort }), ...(speed === undefined ? {} : { speed }) })), {
     ...capture, plan: (model) => capture.providers.selection.plan(model, capture.connection, capture.eligibility, capture.runtimeConfig.allowTrainingRoutes),
   })
   const entryOf = new Map(resolved.map((role, index) => [role, entries[index]]))

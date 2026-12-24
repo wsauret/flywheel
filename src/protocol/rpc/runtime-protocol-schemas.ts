@@ -78,7 +78,7 @@ const ProtocolChatInputSchema = Schema.Union([Schema.String, ChatInputObjectSche
 export const RuntimeChatDefaultSchema: Schema.Codec<RuntimeChatDefault> = Schema.Union([
   exactStruct(Schema.Struct({ kind: Schema.Literal("pending") })),
   exactStruct(Schema.Struct({ kind: Schema.Literal("none") })),
-  exactStruct(Schema.Struct({ kind: Schema.Literal("model"), model: Schema.NonEmptyString, effort: EffortSchema, ...seatSpeedFields })),
+  exactStruct(Schema.Struct({ kind: Schema.Literal("model"), model: Schema.NonEmptyString, effort: Schema.optionalKey(EffortSchema), ...seatSpeedFields })),
 ])
 const RuntimeFaultReportOutcomeSchema: Schema.Codec<RuntimeFaultReportOutcome> = Schema.Union([
   Schema.Struct({ kind: Schema.Literal("sent"), reportId: Schema.String }),

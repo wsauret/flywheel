@@ -109,6 +109,22 @@ for (const [label, scope] of [
   })
 }
 
+test("both model sheets save a model that takes no effort at once, with the role's own effort for a later model", async () => {
+  for (const kind of ["models", "model"] as const) {
+    const mounted = mountModelsSheet(kind)
+    try {
+      await mounted.ready()
+      if (kind === "models") mounted.click("Chat")
+      mounted.resolveOptions("plain-model", true, [], { current: false, efforts: [], effort: "high" })
+      await mounted.ready()
+      mounted.click("plain-model")
+      mounted.resolveEfforts(0)
+      await mounted.ready()
+      assert.deepEqual(mounted.mutations().map(({ type, model, effort }) => [type, model, effort]), [["model.save_effort", "plain-model", "high"]])
+    } finally { mounted.dispose() }
+  }
+})
+
 test("Models does not promise a compound change for workflow agents or profile-only roles", async () => {
   const agent = mountModelsSheet("models", { sessionKind: "workflow-agent" })
   try {

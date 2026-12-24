@@ -167,7 +167,7 @@ function launchSource(requested: WorkflowCallSource, sessionDir: string | undefi
 /** What the call result tells the launching agent about the model and
  *  effort that each agent starts on, and the persona that each runs as. */
 function agentModelsReport({ pairs, personas, unavailable = [] }: WorkflowAgentModels): string {
-  const groups = pairs.map(({ model, effort, definitionIds }) => `${model} at ${effort} effort for ${definitionIds.join(", ")}`)
+  const groups = pairs.map(({ model, effort, definitionIds }) => `${model}${effort === undefined ? "" : ` at ${effort} effort`} for ${definitionIds.join(", ")}`)
   const runAs = personas.map(({ persona, agentIds }) => `${agentIds.join(", ")} as ${persona}`)
   const pending = unavailable.map(({ definitionId, reason }) => `${definitionId}: ${reason === "access-pending" ? "model access is still being checked" : "no reachable model in this profile"}`)
   return `${groups.length === 0 ? "" : ` The agents run on ${groups.join("; ")}.`}${pending.length === 0 ? "" : ` Model selection: ${pending.join("; ")}.`}${runAs.length === 0 ? "" : ` The agents run ${runAs.join("; ")}.`}`

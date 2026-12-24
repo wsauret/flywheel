@@ -203,8 +203,7 @@ function mapChatCompletionsStopReason(finishReason: string): CompletedStopReason
  *  that reject off get the param omitted. Other endpoints take the flat
  *  OpenAI `reasoning_effort`, omitted when off. OMP Pass reasons when the param
  *  is omitted, so off needs an explicit `none` on each model that declares it;
- *  a model that does not declare it always reasons. Copilot's chat-completions
- *  models reject the param entirely. DeepSeek thinks by default, so off needs
+ *  a model that does not declare it always reasons. DeepSeek thinks by default, so off needs
  *  an explicit `thinking: disabled`; it also rejects a named or required
  *  `tool_choice` in thinking mode with a 400, so a forced tool turns thinking
  *  off whatever the effort. */
@@ -215,7 +214,7 @@ function chatCompletionsReasoningParams(
   effort: ReasoningEffort | undefined,
   toolChoice: ChatCompletionCreateParamsStreaming["tool_choice"] | undefined,
 ): UnknownFields {
-  if (!info.reasoning || accessProvider === "github_copilot") return {};
+  if (!info.reasoning) return {};
   const wireEffort = chatCompletionsReasoningEffort(effort, info);
   if (accessProvider === "deepseek") {
     const forcedTool = toolChoice !== undefined && toolChoice !== "auto" && toolChoice !== "none";
@@ -243,6 +242,7 @@ function prepareChatCompletionsRequest(input: {
   info: ModelInfo;
   options: StreamOptions;
   providerOutputCap?: number;
+  sendsOpenAIOptions: boolean;
 }): PreparedChatCompletionsRequest {
   const { accessProvider, model, wireModel, info, options, providerOutputCap } = input;
   const messages = toChatCompletionsMessages(options.messages, info.modalities.input.includes("image"), chatCompletionsTarget(accessProvider, model), info.interleavedReasoningField, options.labelImage);
@@ -261,7 +261,13 @@ function prepareChatCompletionsRequest(input: {
   const outputCap = options.outputTokenLimit
     ?? (accessProvider === "github_copilot" ? undefined : providerOutputCap ?? info.outputLimit);
   const toolChoice = mapChatCompletionsToolChoice(options.toolChoice);
+  const openai = input.sendsOpenAIOptions ? options.providerOptions?.openai : undefined;
   const params: ChatCompletionCreateParamsStreaming = {
+    // The person's own fields come first, so each field that Flywheel sets after them wins.
+    ...openai?.extra_body,
+    ...(openai?.text_verbosity === undefined ? {} : { verbosity: openai.text_verbosity }),
+    // The API refuses this field on a request without tools.
+    ...(openai?.parallel_tool_calls === undefined || tools.length === 0 ? {} : { parallel_tool_calls: openai.parallel_tool_calls }),
     model: wireModel,
     messages,
     stream: true,
@@ -278,7 +284,7 @@ function prepareChatCompletionsRequest(input: {
     systemPrompt: systemPrompt || undefined,
     messages: params.messages,
     tools: params.tools,
-    providerOptions: options.providerOptions?.openrouter,
+    providerOptions: openai ?? options.providerOptions?.openrouter,
     cacheRetention: options.cacheRetention,
     tokenClasses: { estimatedPromptTokens: options.estimatedContextTokens, cacheRetention: options.cacheRetention },
     outputCap,
@@ -346,6 +352,9 @@ export async function createChatCompletionsAdapter(
     wireModelId?: string;
     /** Provider-owned cap already used for pre-dispatch admission. */
     providerOutputCap?: number;
+    /** Sends a role's `openai` request options that this wire has: text verbosity, parallel tool calls, and extra
+     *  body fields. */
+    sendsOpenAIOptions?: boolean;
     /** The availability owner bound to the account this adapter spends from.
      *  Copilot's billed totals are folded into it, so they meter the same
      *  account selection reads. An adapter built outside the composition root
@@ -388,6 +397,7 @@ export async function createChatCompletionsAdapter(
         const descriptor = prepareChatCompletionsRequest({
           accessProvider, model: modelId, wireModel, info, options,
           ...(providerOutputCap === undefined ? {} : { providerOutputCap }),
+          sendsOpenAIOptions: overrides?.sendsOpenAIOptions === true,
         });
         const headers = {
           ...(accessProvider === "github_copilot" ? {} : await providerRequestHeaders()),

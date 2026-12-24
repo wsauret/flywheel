@@ -9,7 +9,7 @@ import type { ModelScoreSnapshot } from "../../../infra/providers/llm/models/mod
 import { scoreCatalogModels } from "../../config/models/model-score-scope.js";
 import { getSharedModelsClient } from "../../config/models/llm-clients.js";
 
-function selection(result: CapturedRoleSelection): { readonly model: string; readonly effort: string } | { readonly unavailable: string } {
+function selection(result: CapturedRoleSelection): { readonly model: string; readonly effort?: string } | { readonly unavailable: string } {
   return result.kind === "selected" ? { model: result.role.model, effort: result.role.effort } : { unavailable: result.kind };
 }
 

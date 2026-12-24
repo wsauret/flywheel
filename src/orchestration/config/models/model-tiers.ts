@@ -214,8 +214,8 @@ async function buildFamilyCatalog(
 ): Promise<FamilyTierCatalog> {
   const available = new Set(Array.from(availableModels).map(normalizeSelectableModelId));
   const partialEntries: Omit<CatalogEntry, "tier">[] = [];
-  // Only a user-authored custom provider model is eligible without metadata.
-  // It carries no tier evidence, so it is the last resort after ranked models.
+  // An eligible model without metadata carries no tier evidence, so it is the
+  // last resort after ranked models.
   const undescribed: string[] = [];
 
   for (const model of available) {

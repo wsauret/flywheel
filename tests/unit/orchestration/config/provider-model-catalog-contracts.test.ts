@@ -294,15 +294,17 @@ describe("first-party provider model catalog contracts", () => {
 
   test("OpenRouter keeps independently valid evidence and does not invent invalid values", () => {
     const contribution = catalog("openrouter");
-    expect(contribution.canonicalize({
+    const pricingOnly = contribution.canonicalize({
       id: "vendor/pricing-only",
       pricing: { prompt: "0.000001", completion: "0.000002", input_cache_read: "invalid" },
       top_provider: { max_completion_tokens: 1.5 },
       supported_parameters: ["tools"],
-    })).toMatchObject({
-      metadata: { pricing: { prompt: 0.000001, completion: 0.000002 } },
-      resolvedMetadata: { cost: { input: 1, output: 2 }, pricing: { status: "available" }, outputLimit: 4_096 },
     });
+    expect(pricingOnly).toMatchObject({
+      metadata: { pricing: { prompt: 0.000001, completion: 0.000002 } },
+      resolvedMetadata: { cost: { input: 1, output: 2 }, pricing: { status: "available" } },
+    });
+    expect(pricingOnly?.resolvedMetadata).not.toHaveProperty("outputLimit");
     expect(contribution.canonicalize({
       id: "vendor/cap-only",
       pricing: { prompt: "invalid", completion: "0.000002" },
@@ -402,7 +404,6 @@ describe("first-party provider model catalog contracts", () => {
         attachment: true,
         temperature: true,
         contextLimit: 872_000,
-        outputLimit: 4_096,
         cost: { input: 0, output: 0 },
         pricing: { status: "unavailable", reason: "missing-rate-card" },
         modalities: { input: ["text", "image"], output: ["text"] },

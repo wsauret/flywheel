@@ -51,11 +51,13 @@ describe("provider description", () => {
 
   it("constructs a runnable provider from an unmatched first-party row", async () => {
     const metadata = providerModelInfo({ provider: "openai", id: "provider-new" });
-    await expect(describeProvider("provider-new", {
+    const description = await describeProvider("provider-new", {
       accessProvider: "openai_api",
       protocol: "openai-responses",
       providerHint: "openai",
       resolvedModelMetadata: metadata,
-    })).resolves.toMatchObject({ contextLimit: 200_000, outputLimit: 4_096 });
+    });
+    expect(description.contextLimit).toBe(200_000);
+    expect(description).not.toHaveProperty("outputLimit");
   });
 });

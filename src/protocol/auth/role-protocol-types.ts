@@ -4,7 +4,8 @@ import type { ModelSelectionSlot } from "./model-assignment-protocol-types.js"
 
 export interface RuntimeRoleAssignmentEntry {
   readonly model: string
-  readonly effort: string
+  /** Absent when the model takes no effort, so no label names one for it (PI-MODEL-044). */
+  readonly effort?: string
   /** The speed that the role asks for. Absent is standard speed (PI-MODEL-106). */
   readonly speed?: ModelSpeed
   /** The role asks for Fast and the route that would serve it now offers it. Every label that says fast reads this. */
@@ -31,10 +32,17 @@ export function sessionServingSelection(view: RoleAssignmentView | undefined): R
   return view?.serving?.selection
 }
 
-/** The one label of a seat's model: the model, its effort, and `fast` while the seat runs fast (PI-MODEL-106).
- *  `runsFast` alone decides the last word, so a saved Fast that the serving route does not offer never shows. */
+/** What a label states after a seat's model: its effort when the model takes one, and `fast` while the seat runs fast
+ *  (PI-MODEL-106). `runsFast` alone decides the last word, so a saved Fast that the serving route does not offer never
+ *  shows. Empty when there is neither. */
+export function modelSeatPace({ effort, runsFast }: Pick<RuntimeRoleAssignmentEntry, "effort" | "runsFast">): string {
+  return [...(effort === undefined ? [] : [effort]), ...(runsFast ? ["fast"] : [])].join(" ")
+}
+
+/** The one label of a seat's model: the model, then what `modelSeatPace` states. */
 export function modelSeatLabel(seat: Pick<RuntimeRoleAssignmentEntry, "model" | "effort" | "runsFast">): string {
-  return `${seat.model} ${seat.effort}${seat.runsFast ? " fast" : ""}`
+  const pace = modelSeatPace(seat)
+  return pace === "" ? seat.model : `${seat.model} ${pace}`
 }
 
 export function sessionServingLabel(view: RoleAssignmentView | undefined): string | undefined {

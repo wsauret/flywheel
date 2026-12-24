@@ -61,7 +61,7 @@ const modelAssignmentRowFields = {
   slot: ModelSelectionSlotSchema,
   label: Schema.String,
   model: Schema.String,
-  effort: EffortSchema,
+  effort: Schema.optionalKey(EffortSchema),
   ...seatSpeedFields,
   modelSource: Schema.Union([Schema.Literal("explicit"), Schema.Literal("default"), Schema.Literal("inherited")]),
   matchesInheritedPair: Schema.Boolean,
@@ -122,4 +122,4 @@ export const RuntimeResetModelAssignmentsResultSchema: Schema.Codec<RuntimeReset
   warning: Schema.optionalKey(Schema.String),
   mirrored: Schema.optionalKey(Schema.Boolean),
 })
-export const RuntimeRoleAssignmentEntrySchema: Schema.Codec<RuntimeRoleAssignmentEntry> = Schema.Struct({ model: Schema.String, effort: Schema.String, ...seatSpeedFields })
+export const RuntimeRoleAssignmentEntrySchema: Schema.Codec<RuntimeRoleAssignmentEntry> = Schema.Struct({ model: Schema.String, effort: Schema.optionalKey(Schema.String), ...seatSpeedFields })

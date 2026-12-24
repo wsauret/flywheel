@@ -11,7 +11,7 @@ import { roleGroups, type ModelScope, type SeatGroup, type SeatRow } from "./mod
 import { useClient } from "../../client-context.js"
 import { createModelCatalog } from "./model-catalog.js"
 import { ModelOptionDetail } from "./model-option-detail.js"
-import { EffortOptionList, offersEffortPage } from "./model-option-list.js"
+import { EffortOptionList, effortWithoutPage, offersEffortPage } from "./model-option-list.js"
 import { SettingRow, SheetSegment } from "../controls.js"
 import { Sheet, SheetEmpty, SheetLoading, SheetRow } from "../sheet.js"
 import { KERNEL_COMMAND_NAMES } from "../../../../../src/protocol/commands/command-names.js"
@@ -183,15 +183,11 @@ export function ModelsSheet() {
           if (!isCurrent(source.owner) || read !== navigation) return
           // A session snapshot cannot store a concrete model with inherited effort.
           const selectable = efforts.filter((entry) => entry.selectable && (entry.effort !== null || source.owner.write.kind === "defaults"))
-          if (selectable.length === 0) {
-            client.report("warning", `No effort is available for ${option.label}.`)
-            return
-          }
           if (offersEffortPage(option, selectable)) {
             setPage({ kind: "effort", seat, option, efforts: selectable, owner: source.owner })
             return
           }
-          await save(source, seat, option, selectable[0]!.effort)
+          await save(source, seat, option, effortWithoutPage(option, selectable))
         })
         .catch(failedFor(source.owner, "list the efforts"))
     })

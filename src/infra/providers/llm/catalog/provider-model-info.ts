@@ -73,7 +73,7 @@ export function providerModelInfo(input: ProviderModelInfoInput): ModelInfo {
     temperature: input.temperature ?? true,
     contextLimit: input.contextLimit ?? 200_000,
     ...(input.totalContextLimit === undefined ? {} : { totalContextLimit: input.totalContextLimit }),
-    outputLimit: Math.min(input.outputLimit ?? 4_096, MAX_MODEL_OUTPUT_TOKENS),
+    ...(input.outputLimit === undefined ? {} : { outputLimit: Math.min(input.outputLimit, MAX_MODEL_OUTPUT_TOKENS) }),
     cost: Object.freeze({ ...cost, ...(cost.highContext ? { highContext: Object.freeze({ ...cost.highContext }) } : {}) }),
     pricing: pricing.status === "available"
       ? Object.freeze({ ...pricing, rateCard: Object.freeze({ ...pricing.rateCard, ...(pricing.rateCard.highContext ? { highContext: Object.freeze({ ...pricing.rateCard.highContext }) } : {}) }), provenance: Object.freeze({ ...pricing.provenance }) })

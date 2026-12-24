@@ -218,7 +218,8 @@ export function sumUsageCoverage(values: readonly UsageCoverageCounts[]): UsageC
 export function generationSpeedLines(generation: GenerationStatistics) {
   const { totals } = generation
   const rows = generation.models.map((model) => ({
-    label: `${model.model} · ${model.reasoningEffort ?? "not recorded"}`,
+    // A request of a model that takes no effort records "off", which is no effort to name (PI-MODEL-044).
+    label: model.reasoningEffort === "off" ? model.model : `${model.model} · ${model.reasoningEffort ?? "not recorded"}`,
     value: formatGenerationSpeed(model.averageTokensPerSecond) || "Not measured",
   }))
   if (!rows.length) rows.push({ label: "Generation speed", value: formatGenerationSpeed(totals.averageTokensPerSecond) || "Not measured" })

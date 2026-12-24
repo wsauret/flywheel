@@ -280,7 +280,7 @@ export async function main(argv: readonly string[] = process.argv.slice(2), deps
       }));
       return runChatRoutingTask({ createAgent: admission.runtime.createAgent, closeOwnedBackground: () => background.close() }, {
         model: seat.model,
-        effort: seat.effort,
+        effort: seat.effort ?? cell.seat.effort,
         prompt: cell.routingFixture.prompt,
         deadlineMs: config.deadlineMs,
         workspace,

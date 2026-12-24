@@ -61,6 +61,7 @@ export function requireModelMetadata(model: string, info: ModelInfo | undefined)
 export async function describeProvider(model: string, options: ProviderDescriptionOptions): Promise<ServingAttempt> {
   const info = options.resolvedModelMetadata;
   const protocol = options.protocol;
+  const outputLimit = info.outputLimit === undefined ? options.providerOutputCap : Math.min(info.outputLimit, options.providerOutputCap ?? Number.POSITIVE_INFINITY);
   return Object.freeze({
     accessProvider: options.accessProvider,
     modelFamily: PROTOCOL_FAMILIES[protocol].modelFamily,
@@ -73,7 +74,7 @@ export async function describeProvider(model: string, options: ProviderDescripti
     ...(options.availableModels === undefined ? {} : { availableModels: options.availableModels }),
     contextLimit: info.contextLimit,
     ...(info.totalContextLimit === undefined ? {} : { totalContextLimit: info.totalContextLimit }),
-    outputLimit: Math.min(info.outputLimit, options.providerOutputCap ?? Number.POSITIVE_INFINITY),
+    ...(outputLimit === undefined ? {} : { outputLimit }),
     supportsReasoning: info.reasoning,
     priceFor: (tokens: Parameters<ServingAttempt["priceFor"]>[0], servedTier?: ServedTier) => computeUsagePrice(tokens, servedPricing(info, servedTier), PROTOCOL_FAMILIES[protocol].cacheRates),
   });

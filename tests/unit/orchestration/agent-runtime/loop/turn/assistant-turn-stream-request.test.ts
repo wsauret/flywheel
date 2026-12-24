@@ -97,15 +97,17 @@ describe("streamAssistantTurn request identity forwarding", () => {
     await run({ ...fakeAttempt("anthropic_api", "input-only"), outputLimit: 943_718 }, 105_245)
     await run({ ...fakeAttempt("anthropic_api", "provider-cap"), totalContextLimit: 1_048_576, outputLimit: 8_000 }, 105_245)
     await run({ ...fakeAttempt("anthropic_api", "one-left"), totalContextLimit: 105_246, outputLimit: 8_000 }, 105_245)
+    await run({ ...fakeAttempt("anthropic_api", "unknown-limit"), totalContextLimit: 105_246, outputLimit: undefined }, 105_245)
 
-    expect(allowances).toEqual([943_331, undefined, undefined, 1])
+    expect(allowances).toEqual([943_331, undefined, undefined, 1, undefined])
   })
 
-  test("reports recoverable context overflow before an adapter call with no room for output", async () => {
+  test.each([8_000, undefined])("reports recoverable context overflow before an adapter call with no room for output, for an output limit of %s", async (outputLimit) => {
     let adapterCalled = false
     const client = asModelClient({
       ...fakeAttempt("anthropic_api", "full"),
       totalContextLimit: 105_245,
+      outputLimit,
       async *streamWithTools() {
         adapterCalled = true
         yield { kind: "done", stopReason: "end_turn" }

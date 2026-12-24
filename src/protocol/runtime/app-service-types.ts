@@ -67,7 +67,7 @@ export type Unsubscribe = () => void
 export type RuntimeChatDefault =
   | { readonly kind: "pending" }
   | { readonly kind: "none" }
-  | { readonly kind: "model"; readonly model: string; readonly effort: ModelSelectionEffort; readonly speed?: ModelSpeed; readonly runsFast?: true }
+  | { readonly kind: "model"; readonly model: string; readonly effort?: ModelSelectionEffort; readonly speed?: ModelSpeed; readonly runsFast?: true }
 
 /** The account service refused an attach with a cause a person can read. */
 export class AccountAttachFailedError extends Error {
