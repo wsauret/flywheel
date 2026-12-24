@@ -1,0 +1,76 @@
+docs/architecture.md
+  h_4b47e9e4a8b456 69,97,351,639
+src/cli/account-service/serve.ts
+  h_4b47e9e4a8b456 20,334
+src/cli/composition/worker-entry.ts
+  h_4b47e9e4a8b456 3,19-26
+src/infra/process-supervisor.ts
+  h_4b47e9e4a8b456 239-247
+src/infra/process/container/event-loop-priority.ts
+  h_4b47e9e4a8b456 1-36
+src/infra/process/container/process-priority.ts
+  h_4b47e9e4a8b456 2-3,11-17,22,42-53,56-99
+src/infra/supervision/launch/owned-command-supervisor.ts
+  h_4b47e9e4a8b456 29,620-626
+src/infra/supervision/persistent/persistent-process-manager.ts
+  h_4b47e9e4a8b456 38-39,72
+src/infra/supervision/persistent/persistent-subprocess.ts
+  h_4b47e9e4a8b456 27-31,95-97,131-133,216,218-225,268,281
+src/orchestration/agent-runtime/background-execution/command-handover.ts
+  h_4b47e9e4a8b456 39,354
+src/orchestration/agent-runtime/loop/tool-calls/agent-loop-tool-context.ts
+  h_4b47e9e4a8b456 1,60
+src/orchestration/agent-runtime/request/module-services/module-runtime-services.ts
+  h_4b47e9e4a8b456 17,115,117,222
+src/orchestration/app-service/executor/execution/project-execution-runtime.ts
+  h_4b47e9e4a8b456 14,342
+src/orchestration/app-service/executor/execution/project-executor-main.ts
+  h_4b47e9e4a8b456 9,57
+src/orchestration/app-service/executor/project-executor-client.ts
+  h_4b47e9e4a8b456 265,400
+src/orchestration/chat/runner.ts
+  h_4b47e9e4a8b456 27,221,248
+src/orchestration/modules/development/benchmark/execution/claude-code-execution.ts
+  h_4b47e9e4a8b456 62
+src/orchestration/modules/development/benchmark/execution/headless-execution.ts
+  h_4b47e9e4a8b456 187
+src/orchestration/modules/development/ios-simulator-service.ts
+  h_4b47e9e4a8b456 83
+src/orchestration/modules/development/minimal-agent/headless.ts
+  h_4b47e9e4a8b456 109
+src/orchestration/modules/development/module.ts
+  h_4b47e9e4a8b456 4,23,61
+src/tui/shell/launcher.ts
+  h_4b47e9e4a8b456 8,58-62
+tests/unit/infra/process-supervisor.test.ts
+  h_4b47e9e4a8b456 8,83,85
+tests/unit/infra/process/container/event-loop-priority.test.ts
+  h_4b47e9e4a8b456 1-50
+tests/unit/infra/process/container/process-priority.test.ts
+  h_4b47e9e4a8b456 1-49
+tests/unit/infra/supervision/launch/owned-subprocess-platform.test.ts
+  h_4b47e9e4a8b456 595,601-603,607
+tests/unit/infra/supervision/persistent/persistent-process-manager.test.ts
+  h_4b47e9e4a8b456 143-144
+tests/unit/infra/supervision/persistent/persistent-subprocess.test.ts
+  h_4b47e9e4a8b456 126-144
+tests/unit/orchestration/agent-runtime/context/loop-tool-behavior.test.ts
+  h_4b47e9e4a8b456 8-9,143-183
+tests/unit/orchestration/agent-runtime/tools/bash/_bash-fixtures.ts
+  h_4b47e9e4a8b456 59,73
+tests/unit/orchestration/app-service/executor/project-executor-client.test.ts
+  h_4b47e9e4a8b456 34-36
+tests/unit/orchestration/modules/bash/protocol.test.ts
+  h_4b47e9e4a8b456 102
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "cc7471d516225898e01c17cf365d3374757839b4",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
