@@ -403,7 +403,8 @@ export function createRuntimeSupervisor(deps: RuntimeSupervisorDeps): RuntimeSup
    *  continues and no surface shows (ARCH-SESSIONS-039); a one-shot runtime's
    *  ends as the runtime's interrupt. When a planned replacement asked for the
    *  stop, each running shell command goes to the next build instead of
-   *  ending: its held foreground commands move to the background first, and
+   *  ending: the work of the modules stops first, then its held foreground
+   *  commands move to the background, and
    *  every host that closes from then on, and the keeper after them, hands its
    *  commands over (PI-REMOTE-019, ARCH-RUNTIME-033).
    *
@@ -428,6 +429,8 @@ export function createRuntimeSupervisor(deps: RuntimeSupervisorDeps): RuntimeSup
       const closing = [...actors.values()]
       for (const actor of closing) actor.markClosing()
       if (deps.beginStop()) {
+        // A script that waits for a held command must not read the move as that command's result (ARCH-TOOLS-030).
+        await deps.stopModuleWork?.()
         await transferForegroundForReplacement().catch((error: unknown) => {
           log.warn("some foreground commands could not move to the background, so they end with this runtime", { error: errorMessage(error) })
         })

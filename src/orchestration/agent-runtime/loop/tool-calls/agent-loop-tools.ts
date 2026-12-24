@@ -22,7 +22,10 @@ import { errorDetail, errorMessage } from "../../../../infra/diagnostics/error-m
 import { Log } from "../../../../infra/diagnostics/log.js";
 import type { BackgroundExecutionOwner } from "../../background-execution/background-execution-owner.js";
 import { shouldTerminateToolBatch } from "../../tools/dispatch/tool-batch-termination.js";
-import { createToolConcurrencyGate } from "../../tools/dispatch/tool-concurrency-gate.js";
+import { createToolConcurrencyGate, type ToolConcurrencyGate } from "../../tools/dispatch/tool-concurrency-gate.js";
+import type { SavedWorkDispatch } from "../../background-execution/saved-work.js";
+import { toolExecutionGateOf } from "../../request/active-request-context.js";
+import type { RequestToolSurfaceOwner } from "../../request/request-tool-surface.js";
 import type { ExecutionWhitelist } from "../../tools/dispatch/tool-policy.js";
 import type { ToolResultEntry } from "../turn/agent-state.js";
 import type { AgentLoopPersistence } from "../../agent-loop-types.js";
@@ -34,7 +37,7 @@ import { toTextParts } from "../../../../infra/providers/llm/tool-output-part-sc
 import type { LlmToolOutputPart } from "../../../../infra/providers/llm/tool-output-part-schema.js";
 import { interruptedToolText } from "../../../session/conversation/tree/provider-tool-pairing.js";
 import { ensureAdmissionPrepared, prepareToolCall, type ExecutionAdmission, type PreparedToolCall, type ToolExecutionGate } from "../../tools/dispatch/tool-dispatch.js";
-import { createNestedToolDispatchBatch, createNestedToolFactPublisher, executeDispatchedTool } from "../../tools/dispatch/nested-tool-dispatch.js";
+import { createNestedToolDispatchBatch, createNestedToolFactPublisher, executeDispatchedTool, type NestedToolDispatchBatch } from "../../tools/dispatch/nested-tool-dispatch.js";
 import { createServedImages, type ServedImages } from "../../llm/image-ids.js";
 import { runtimeToolExecution, type RuntimeTool, type RuntimeToolInput, type ToolAttributionIdentity, type ToolContext, type ToolDispatchContext, type ToolResult } from "../../tools/types.js";
 import { writeToolLifecycleDiagnostic } from "../../tools/dispatch/tool-lifecycle-diagnostics.js";
@@ -272,15 +275,7 @@ export function createTurnDispatcher(deps: TurnDispatcherDeps): TurnDispatcher {
         output: text,
         ...(call.modelRequestId ? { modelRequestId: call.modelRequestId } : {}),
       }),
-      createNestedToolDispatchBatch: (options) => createNestedToolDispatchBatch({
-        ...options,
-        context,
-        gate: concurrencyGate,
-        publisher: createNestedToolFactPublisher(context),
-        ...(deps.executionWhitelist ? { executionWhitelist: deps.executionWhitelist } : {}),
-        ...(deps.toolExecutionGate ? { toolExecutionGate: deps.toolExecutionGate } : {}),
-        executionAdmission: deps.executionAdmission,
-      }),
+      createNestedToolDispatchBatch: (options) => nestedBatch(options, context, concurrencyGate, deps),
     };
     return context;
   }
@@ -486,6 +481,43 @@ export function createTurnDispatcher(deps: TurnDispatcherDeps): TurnDispatcher {
 
     collect(allToolCalls: readonly ToolCall[]): Effect.Effect<SettledToolBatch> {
       return Effect.suspend(() => Effect.promise(() => collectSettledBatch(entries, allToolCalls, finalizeCtx)));
+    },
+  };
+}
+
+type NestedBatchOptions = Parameters<ToolDispatchContext["createNestedToolDispatchBatch"]>[0];
+
+function nestedBatch({ own, ...options }: NestedBatchOptions, outer: ToolDispatchContext, gate: ToolConcurrencyGate, { executionWhitelist, toolExecutionGate, executionAdmission }: Pick<TurnDispatcherDeps, "executionWhitelist" | "toolExecutionGate" | "executionAdmission">): NestedToolDispatchBatch {
+  const context = own ? { ...outer, ...own } : outer;
+  return createNestedToolDispatchBatch({
+    ...options, context, gate, executionAdmission,
+    publisher: createNestedToolFactPublisher(context),
+    ...(executionWhitelist ? { executionWhitelist } : {}),
+    ...(toolExecutionGate ? { toolExecutionGate } : {}),
+  });
+}
+
+/** Dispatches for a script that a planned replacement saved (ARCH-TOOLS-090). The turn of its call ended with an earlier
+ *  build, so its calls run beside this loop's turns, with the tools of a plan of their own and a gate of their own. */
+export function createSavedWorkDispatch({ surface, toolContext }: { readonly surface: RequestToolSurfaceOwner; readonly toolContext: ToolContext }): SavedWorkDispatch {
+  return {
+    async tool(module) {
+      const { tools, executionAdmission, capabilities, moduleSnapshot, usableToolNames } = await surface.planSavedWork();
+      const [tool] = [...tools.values()].flatMap((candidate) => candidate.savedWork?.module === module ? [{ ...candidate, savedWork: candidate.savedWork }] : []);
+      return tool && { tool, context: ({ toolUseId, modelRequestId }) => {
+        const gate = createToolConcurrencyGate(MAX_CONCURRENT_TOOLS);
+        const toolExecutionGate = toolExecutionGateOf(moduleSnapshot);
+        const context: ToolDispatchContext = {
+          ...toolContext, capabilities, availableTools: usableToolNames,
+          // The script ends by its own stop, never with a turn of this loop.
+          signal: undefined,
+          toolUseId, modelRequestId,
+          servedImages: createServedImages(),
+          assistantCommitted: () => Promise.resolve(),
+          createNestedToolDispatchBatch: (options) => nestedBatch(options, context, gate, { executionAdmission, ...(toolExecutionGate ? { toolExecutionGate } : {}) }),
+        };
+        return context;
+      } };
     },
   };
 }

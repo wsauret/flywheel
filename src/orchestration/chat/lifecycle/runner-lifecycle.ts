@@ -38,7 +38,7 @@ import { NO_MODULE_RUNTIMES, type ModuleRuntimes } from "../../../infra/definiti
 import { createIdleCompaction } from "../idle-compaction.js"
 import { createChatInvocationCompletion, createChatTurnDurability, type ChatTurnEnding } from "../runner-completion.js"
 import { createChatCapacityWait } from "./chat-capacity-wait.js"
-import { createChatBackground } from "./chat-background.js"
+import { continueChatSavedWork, createChatBackground } from "./chat-background.js"
 import { createSessionEngines } from "./session-engines.js"
 import { createChatRequestOptions } from "./chat-request-options.js"
 import { createChatTurnStops } from "../../session/control/chat-turn-stops.js"
@@ -494,6 +494,12 @@ export function createChatRunnerLifecycle(lifecycleInput: ChatRunnerLifecycleInp
     turns.startTurn(lease, run)
   }
 
+  /** Starts a turn that only assembles the runtime and then parks. */
+  function startMaintenanceTurn(): void {
+    mailbox.enqueueHold()
+    startTurn(wakeInput(), { skipLogicalStart: true, purpose: "maintenance" })
+  }
+
   /** Starts the turn that drains the mailbox, for input that waits there
    *  with no loop left to consume it. */
   function startQueuedInputTurn(): void {
@@ -725,14 +731,7 @@ export function createChatRunnerLifecycle(lifecycleInput: ChatRunnerLifecycleInp
       runtimeListeners.add(listener)
       // An active turn is assembling already. Otherwise a maintenance turn
       // assembles the runtime, consumes the hold, and parks on background work.
-      if (hasActiveTurn()) return
-      mailbox.enqueueHold()
-      try {
-        startTurn(wakeInput(), { skipLogicalStart: true, purpose: "maintenance" })
-      } catch (error) {
-        runtimeListeners.delete(listener)
-        reject(error)
-      }
+      if (!hasActiveTurn()) startMaintenanceTurn()
     }),
     async capabilities() {
       const { options } = await requestOptions.prestart(engines.chat)
@@ -778,5 +777,6 @@ export function createChatRunnerLifecycle(lifecycleInput: ChatRunnerLifecycleInp
     releaseForegroundBash: (toolUseId) => foregroundBashHold.release(toolUseId),
     transferForegroundForReplacement: () => foregroundBashHold.transferForReplacement(),
     adoptHandedOver: () => background.adoptHandedOver(),
+    continueSavedWork: () => continueChatSavedWork({ background, turns, ended: () => state.ended, holdsForQuestion: deps.treeWriter.holdsForQuestion, startMaintenanceTurn }),
   }
 }

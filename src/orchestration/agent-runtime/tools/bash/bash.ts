@@ -192,7 +192,7 @@ interface BashAdvertisement {
  *
  *  A cut result reaches the script after the tool-output boundary (`limitOutput`) saved its full output:
  *  `retainedFullContent` then names the file, and a `fullContent` that is still present was not saved. */
-const bashCodeModeOutput: BoundedStringCodeModeOutput = Object.freeze({
+export const bashCodeModeOutput: BoundedStringCodeModeOutput = Object.freeze({
   kind: "bounded-string",
   encode: (result: ToolResult) => {
     const { content, outcome } = boundedStringCodeModeOutput.encode(result);

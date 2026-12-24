@@ -32,13 +32,16 @@ export interface RetainedView {
   readonly droppedTail: () => string
 }
 
+/** Takes the state of the whole script and stops it here: `execute` then gives that state. It fails, and the script
+ *  goes on, when the state takes more than `maxBytes` or cannot be saved, such as while a call runs that the interpreter
+ *  cannot suspend. */
+export type SuspendScript = (maxBytes: number) => Effect.Effect<unknown, Runtime.SuspendError>
+
 /** A time in which the program can only wait on its calls. */
 export interface ScriptWait {
-  /** Settles when the program goes on, or stops. */
+  /** Settles when the program goes on, or stops. A callback of it runs before the program's next step, when the call
+   *  that ended the wait is over and the next one has not started. */
   readonly settled: Promise<void>
-  /** Takes the state of the whole script and stops it here: `execute` then gives that state. It fails, and the script
-   *  goes on, when the state takes more than `maxBytes` or cannot be saved. */
-  readonly suspend: (maxBytes: number) => Effect.Effect<unknown, Runtime.SuspendError>
 }
 
 export interface ScriptRuntimeOptions {
@@ -49,6 +52,8 @@ export interface ScriptRuntimeOptions {
    *  any other failure or defect reaches it as a ToolFailure with no detail, so no host text leaks into the program. */
   readonly calls: ScriptCalls
   readonly onWait?: (wait: ScriptWait) => void
+  /** Hears of each program before its first step, with what suspends it at any time, also while it computes. */
+  readonly onRun?: (suspend: SuspendScript) => void
   /** UTF-8 bytes of whole console lines that a run keeps, one byte per line included. */
   readonly maxLogBytes: number
   /** UTF-8 bytes of whole `text()` items that a run keeps, one byte per item included. */
@@ -80,7 +85,7 @@ interface ScriptRunOptions {
 
 type InputBlocks = Extract<Parsed, { ok: true }>
 
-/** A script as `execute` takes it: its source with its input blocks, or the state that `ScriptWait.suspend` took of it. */
+/** A script as `execute` takes it: its source with its input blocks, or the state that `SuspendScript` took of it. */
 export type ScriptProgram = { readonly source: string } & Partial<Pick<InputBlocks, "inputs" | "collision">> | { readonly state: Uint8Array }
 
 interface SuspendedScript {
@@ -215,6 +220,7 @@ export function makeScriptRuntime(options: ScriptRuntimeOptions): ScriptRuntime 
         writeLog,
       })
       const variables = makeScriptVariables(new Map(snapshot.filter(isVariable)), globalNames(globals))
+      let announce = (): void => {}
       const runtime = Runtime.make({
         typescript: true,
         modules: MODULES,
@@ -223,7 +229,7 @@ export function makeScriptRuntime(options: ScriptRuntimeOptions): ScriptRuntime 
         globals: (run) => {
           // The engine saves the metadata with the session, so it is set only while the state is taken: the saved
           // variables would keep it.
-          const suspend: ScriptWait["suspend"] = (maxBytes) => Effect.suspend(() => {
+          const suspend: SuspendScript = (maxBytes) => Effect.suspend(() => {
             const writes = storage.writes()
             const beside: typeof BesideEngine.Type = { logs: logs.state(), texts: texts.state(), ...(writes.length ? { writes } : {}), variables: variables.started() }
             run.metadata = beside
@@ -237,7 +243,8 @@ export function makeScriptRuntime(options: ScriptRuntimeOptions): ScriptRuntime 
             storage.restore(beside.writes ?? [])
             variables.restore(beside.variables)
           }
-          return { ...globals, [WAITING]: Host.fn(([settled]) => options.onWait?.({ settled, suspend })) }
+          announce = () => options.onRun?.(suspend)
+          return { ...globals, [WAITING]: Host.fn(([settled]) => options.onWait?.({ settled })) }
         },
       })
       const opened = "state" in script
@@ -247,6 +254,7 @@ export function makeScriptRuntime(options: ScriptRuntimeOptions): ScriptRuntime 
       if ("state" in script) onStart?.()
       else if (variables.discarded !== undefined) writeLog(variables.discarded)
       const { session, program } = opened
+      announce()
       const outcome = yield* program.run()
       if (outcome.ok === "suspended") return { suspended: toBytes(outcome.state) }
       const { result, saved } = yield* variables.save(session, outcome, MAX_STORE_TOTAL_CHARS - storage.size())

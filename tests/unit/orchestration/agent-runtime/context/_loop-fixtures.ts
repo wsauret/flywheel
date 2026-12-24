@@ -168,6 +168,7 @@ export async function budgetCaptureSurface(
       const captured = await owner.resolve();
       return { ...captured, executionAdmission: () => ({ ok: true }) };
     },
+    planSavedWork: owner.planSavedWork,
     current: owner.current,
   };
   const requestAudit: ProviderRequestAuditWriter = {
@@ -219,7 +220,7 @@ export async function resetOpeningContent(input: {
   };
   const owner = await fixedRequestToolSurface(new Map());
   await owner.resolve();
-  const surface: RequestToolSurfaceOwner = { resolve: owner.resolve, current: () => ({ ...owner.current(), capabilities: input.capabilities }) };
+  const surface: RequestToolSurfaceOwner = { resolve: owner.resolve, planSavedWork: owner.planSavedWork, current: () => ({ ...owner.current(), capabilities: input.capabilities }) };
   const unused = (): never => { throw new Error("a reset opening needs no request"); };
   const messages: ConversationMessage[] = [];
   const checkpoint: ConversationCheckpointOwner = { read: async () => input.checkpoint, replace: unused, decide: unused };

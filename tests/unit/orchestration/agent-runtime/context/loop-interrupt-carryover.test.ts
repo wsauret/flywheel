@@ -229,6 +229,7 @@ describe("an Escape while the next request's admission waits", () => {
         }
         return base.resolve();
       },
+      planSavedWork: () => base.planSavedWork(),
       current: () => base.current(),
     };
     const { lifecycle, requests, history, record, loop, settled } = startLoop(inputSource, () => {}, tools);

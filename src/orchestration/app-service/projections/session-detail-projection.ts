@@ -29,7 +29,7 @@ import type {
 } from "../../../protocol/transcript/transcript-protocol-types.js"
 import type { SessionSummaryIndex } from "../../session/metadata/catalog/summary-index/session-summary-index.js"
 import { durableCatalogRowFromSession, parentIdentity, projectSessionCatalogRow, replaceCatalogTotals, type SessionActionEvidence } from "../../session/control/session-catalog-row.js"
-import { readChildSessionRunEvidence, workflowMemberActive } from "../../session/control/child-session-run-evidence.js"
+import { readChildSessionRunEvidence, workflowMemberActive } from "../../session/control/messaging/child-session-run-evidence.js"
 import { readChatTurnEnd } from "../../session/control/chat-session-run-evidence.js"
 import { awaitsContinuation } from "../../session/control/owed-work.js"
 import { readCapacityWait } from "../../session/control/capacity-wait-cell.js"

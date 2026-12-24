@@ -503,7 +503,7 @@ export interface ChildSessionConversation extends ChildConversation {
    *  names the hold, so a repeat of the outcome commits once: nothing is held
    *  for a key the conversation already committed. The write that holds it
    *  also records `ends`, the end of the work that it reports. */
-  holdBackgroundNotification(text: string, notificationKey?: string, ends?: import("../../infra/substrate/runtime-facts/runtime-fact-types.js").BackgroundCommandRecord): Promise<import("../session/conversation/queued-background-notifications.js").HeldBackgroundNotification | undefined>
+  holdBackgroundNotification(text: string, notificationKey?: string, end?: import("../session/control/background-work/background-work-types.js").NoticedEnd): Promise<import("../session/conversation/queued-background-notifications.js").HeldBackgroundNotification | undefined>
   /** Commits a held background outcome into the conversation now, for a
    *  child whose first request has not run yet. */
   commitBackgroundNotification(notification: import("../session/conversation/queued-background-notifications.js").HeldBackgroundNotification): Promise<string | null>
@@ -761,6 +761,10 @@ export interface ToolRegistration<Capability extends string = string> {
    *  script show only that part, so data that the script passes stays with it. The call's own record keeps the whole
    *  redacted input. Without it, both show the whole input. */
   readonly callSummary?: (input: RuntimeToolInput) => RuntimeToolInput
+  /** Whether a call that was cut before it had an outcome can run again, because it only reads. `input` is the recorded
+   *  input of the call. A script that continues after a planned replacement repeats such a call. Without it, the script
+   *  gets the cut call as one with an unknown outcome (ARCH-TOOLS-050). */
+  readonly safeToRepeat?: true | ((input: Readonly<RuntimeToolInput>) => boolean)
   /** Provider-visible name when it differs from the registration id. */
   readonly exposedName?: string
   /** A shell registration's command and the absolute directory it runs in,

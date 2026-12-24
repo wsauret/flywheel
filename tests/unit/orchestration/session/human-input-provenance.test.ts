@@ -111,6 +111,7 @@ describe("explicit human input provenance", () => {
         if (resolves === 2) throw new Error("admission refused");
         return base.resolve();
       },
+      planSavedWork: () => base.planSavedWork(),
       current: () => base.current(),
     };
     const { client } = makeCaptureClient([{ events: [

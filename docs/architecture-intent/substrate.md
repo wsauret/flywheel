@@ -243,7 +243,7 @@ Not: A second durable message ledger for deduplication.
 
 ## ARCH-SUBSTRATE-037: Crash recovery records actions, never unfinished prose
 
-In a durable session, each tool input commits before its handler runs. Results and file mutations commit as they happen. Recovery records actions, not unfinished prose. The interruption boundary identifies one record even with concurrent recovery. Recovery never replays a recorded tool call. A committed input without a recorded outcome leaves the outcome unconfirmed. Flywheel never promises exactly-once delivery for external effects.
+In a durable session, each tool input commits before its handler runs. Results and file mutations commit as they happen. Recovery records actions, not unfinished prose. The interruption boundary identifies one record even with concurrent recovery. Recovery never replays a recorded tool call. One case differs: a script that a planned replacement saved starts again a call that only reads and that the replacement cut before it had an outcome. A committed input without a recorded outcome leaves the outcome unconfirmed. Flywheel never promises exactly-once delivery for external effects.
 
 Not: Adopting the partial turn, which needs ownership gates and races across processes.
 

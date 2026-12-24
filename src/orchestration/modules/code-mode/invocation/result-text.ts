@@ -46,7 +46,8 @@ function cutMiddle(text: string, maxChars: number): string {
  *  boundary saves and names. A script that did not start has no ending. */
 export function resultText(sections: CodeModeSections, ending: Ending | undefined, outcome: ToolResult["outcome"], budget: { readonly outputTokens: number; readonly diagnosticTokens: number }): Pick<ToolResult, "fullContent"> & { readonly text: string } {
   const failed = ending?.ended.kind === "result" && ending.ended.toolFailure === true
-  const calls = ending === undefined || outcome === "ok" ? [] : [...failed ? failedCall(ending.calls) : [], ...ranCalls(ending.calls)]
+  const cut = ending?.ended.kind === "interrupted" || ending?.ended.kind === "timeout"
+  const calls = ending === undefined || outcome === "ok" ? [] : [...failed ? failedCall(ending.calls) : [], ...ranCalls(ending.calls, cut ? "cut" : "failed")]
   const outliving = ending?.outliving.length ? `Still running after the program ended: ${ending.outliving.join(", ")}. Each one reports by itself in a notice when it ends, so do not start it again.` : undefined
   const running = ending?.running.length ? `Calls still running when the program ended, whose effects may have completed: ${ending.running.join(", ")}. Check their effects before you run them again.` : undefined
   const withCalls = (text: string): string => {

@@ -354,6 +354,9 @@ interface CodeToolsContribution {
   /** Advances whenever `create` or `namespaces` can return a different list, so a request preparation that holds
    *  what they returned reads them again only when it changed. A contribution without it is read on every request. */
   readonly generation?: (deps: { readonly kernel: KernelToolDeps; readonly modules: ModuleRuntimes }) => number
+  /** Settles once the sources of the tools have started or failed to, for a script that continues while the runtime starts.
+   *  No request waits for it. */
+  readonly started?: (deps: { readonly kernel: KernelToolDeps; readonly modules: ModuleRuntimes }) => Promise<void>
 }
 export interface WebBackendContribution {
   readonly id: WebSearchProviderId

@@ -39,7 +39,7 @@ describe("limitOutput", () => {
       assistantCommitted: () => Promise.resolve(),
       createNestedToolDispatchBatch: () => ({
         execute: () => Effect.die(new Error("No nested call expected")),
-        unsettled: () => [], outliving: () => [],
+        freeze: () => {}, nextCall: () => 1, unsettled: () => [], outliving: () => [],
         close: () => Effect.void,
       }),
     });

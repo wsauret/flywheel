@@ -45,8 +45,7 @@ export async function prepareActiveRequestVariant(input: {
   const plannedAttempt = providerRuntime?.plannedAttempt ?? await providerRequest.plannedAttempt(requestRoute.providerOptions);
   await prepareLocalTokenizer();
   await input.prepareCurrentPrompt(interactionProfile, plannedAttempt);
-  const toolExecutionGate = input.surface.moduleSnapshot.gates
-    .find((gate): gate is Extract<FirstPartyModuleComposition["gates"][number], { readonly seam: "toolExecution" }> => gate.seam === "toolExecution")?.gate;
+  const toolExecutionGate = toolExecutionGateOf(input.surface.moduleSnapshot);
   return {
     providerRuntime, requestRoute, requestClient, interactionProfile, providerRequest,
     plannedAttempt, toolExecutionGate,
@@ -164,4 +163,9 @@ export function createActiveRequestContext(input: {
     prefixTokens: () => selected?.prepared.attemptStaticTokens ?? 0,
     tokenPolicy: (): TokenCountingPolicy => policy,
   };
+}
+
+/** The gate that every tool call of a request under `snapshot` passes, when a module contributes one. */
+export function toolExecutionGateOf({ gates }: FirstPartyModuleComposition): ToolExecutionGate | undefined {
+  return gates.find((gate): gate is Extract<FirstPartyModuleComposition["gates"][number], { readonly seam: "toolExecution" }> => gate.seam === "toolExecution")?.gate;
 }

@@ -14,7 +14,7 @@ import * as path from "node:path";
 import { DebugLog } from "../../../../src/infra/diagnostics/debug-log";
 import { SLOW_UNIT_BUDGET_MS } from "../../../../src/infra/diagnostics/event-loop-lag";
 import { Log } from "../../../../src/infra/diagnostics/log";
-import { ensureSessionDir, resolveOwnerPidPath, resolveSessionDir } from "../../../../src/infra/platform/files/paths";
+import { ensureSessionDir, resolveOwnerPidPath, resolveSavedWorkFile, resolveSessionDir } from "../../../../src/infra/platform/files/paths";
 import {
   createBreadcrumbMaintenance,
   deleteSessionArtifacts,
@@ -148,10 +148,13 @@ describe("a project root another writer replaced", () => {
 describe("one session's breadcrumb tree", () => {
   const breadcrumbDir = (id: string): string => path.join(baseDir, ".flywheel", "agent-outputs", id);
 
-  it("writes owner-only breadcrumbs and deletes both session trees idempotently without following links", () => {
+  it("writes owner-only breadcrumbs and deletes each session tree idempotently without following links", () => {
     ensureSessionDir(sessionId, baseDir);
     fs.mkdirSync(path.join(resolveSessionDir(sessionId, baseDir), "scratch"), { recursive: true });
     fs.writeFileSync(path.join(resolveSessionDir(sessionId, baseDir), "scratch", "run.sh"), "#!/bin/sh\n");
+    const saved = resolveSavedWorkFile(baseDir, sessionId, "script");
+    fs.mkdirSync(path.dirname(saved), { recursive: true });
+    fs.writeFileSync(saved, "state");
     const written = writeArtifactBreadcrumb({ projectRoot: baseDir, artifactScopeId: sessionId, toolName: "bash", content: "payload" });
 
     expect(fs.readFileSync(written, "utf8")).toBe("payload");
@@ -166,6 +169,7 @@ describe("one session's breadcrumb tree", () => {
     deleteSessionArtifacts(sessionId, baseDir);
 
     expect(fs.existsSync(written)).toBe(false);
+    expect(fs.existsSync(saved)).toBe(false);
     expect(fs.existsSync(breadcrumbDir(sessionId))).toBe(false);
     expect(fs.existsSync(resolveSessionDir(sessionId, baseDir))).toBe(false);
     expect(fs.readFileSync(path.join(outside, "evidence.txt"), "utf8")).toBe("not ours");

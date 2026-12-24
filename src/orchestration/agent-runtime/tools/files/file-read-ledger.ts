@@ -1,23 +1,25 @@
 import { createHash } from "node:crypto"
+import { Schema } from "effect"
 
+const LineRangeSchema = Schema.Struct({ start: Schema.Number, end: Schema.Number })
 /** One-based inclusive line range. */
-export interface LineRange {
-  readonly start: number
-  readonly end: number
-}
+export type LineRange = typeof LineRangeSchema.Type
 
-type Coverage = "full" | readonly LineRange[]
-
-interface FileReadRecord {
+const FileReadRecordSchema = Schema.Struct({
   /** Content hash of the bytes the model saw. Absent when the file was only seen through search matches. */
-  readonly sha256: string | undefined
+  sha256: Schema.optional(Schema.String),
   /** Hash of the last version the model provably saw: a read tool read, shell output that held the whole text, or a
    *  verified publication. A shell read inferred from command syntax after the command ran never sets this. */
-  readonly verifiedSha256: string | undefined
-  readonly coverage: Coverage
+  verifiedSha256: Schema.optional(Schema.String),
+  coverage: Schema.Union([Schema.Literal("full"), Schema.Array(LineRangeSchema)]),
   /** Store position when the file was seen, so a later change can be attributed to facts after it. */
-  readonly position: number
-}
+  position: Schema.Number,
+})
+type FileReadRecord = typeof FileReadRecordSchema.Type
+type Coverage = FileReadRecord["coverage"]
+
+/** The records of a ledger by canonical path, as a script that a later build continues keeps them. */
+export const FileReadsSchema = Schema.Array(Schema.Tuple([Schema.String, FileReadRecordSchema]))
 
 export type FileReadStaleness =
   | { readonly kind: "unread" }
@@ -46,10 +48,17 @@ export function lineRangeOfByteSpans(bytes: Uint8Array, spans: readonly { readon
   return { start: start ?? line, end: end ?? line }
 }
 
-/** What this agent loop has seen of each file. In-memory only: it exists so an edit can tell the model when it
- *  is working from stale or partial evidence, and nothing reads it back after the loop ends. */
+/** What this agent loop has seen of each file, so that an edit can tell the model when it is working from stale or
+ *  partial evidence. It lives as long as the loop; only a script that a later build continues takes `records` along. */
 export class FileReadLedger {
-  readonly #records = new Map<string, FileReadRecord>()
+  readonly #records: Map<string, FileReadRecord>
+  /** Everything that the ledger holds. A ledger made from it answers alike. */
+  readonly records: ReadonlyMap<string, FileReadRecord>
+
+  constructor(records: typeof FileReadsSchema.Type = []) {
+    this.#records = new Map(records)
+    this.records = this.#records
+  }
 
   /** Record a read that the model provably saw: visible coverage against the SHA-256 hex digest of the complete file
    *  whose text the read showed. */

@@ -565,6 +565,7 @@ describe("per-request provider admission", () => {
         }
         return base.resolve()
       },
+      planSavedWork: () => base.planSavedWork(),
       current: () => base.current(),
     }
     const streamed: ConversationMessage[][] = []

@@ -13,6 +13,7 @@ const recall = {
   registrations: {
     recall: {
       capabilities: [],
+      safeToRepeat: true,
       // Only a root chat holds a recall port (PI-AGENT-145). Every other agent and side call of its tree omits the
       // tool rather than advertising it refused, so their shared tool list stays free of it (ARCH-CONTEXT-049).
       create: ({ kernel }) => kernel.recall ? { tool: createRecallTool(kernel.recall) } : { reason: "no conversation history available" },

@@ -14,16 +14,20 @@ export interface McpRuntime {
   readonly nestedTools: () => readonly RuntimeTool[]
   readonly namespaces: () => readonly CodeNamespace[]
   readonly toolsGeneration: () => number
+  /** Settles once each server connected or failed to. */
+  readonly started: () => Promise<void>
 }
 
 export const mcpRuntime = moduleRuntimeHandle<McpRuntime>("mcp")
 
 export function createMcpRuntime(services: Pick<ModuleRuntimeServices, "modules">): McpRuntime | undefined {
-  const ports = services.modules.get(mcpService)?.ports
-  if (!ports) return undefined
+  const service = services.modules.get(mcpService)
+  if (!service) return undefined
+  const { ports } = service
   return {
     nestedTools: () => ports.tools().map((hit) => createMcpNestedTool(ports, hit)),
     namespaces: () => ports.namespaces(),
     toolsGeneration: () => ports.toolsGeneration(),
+    started: async () => { await service.settleStartup() },
   }
 }

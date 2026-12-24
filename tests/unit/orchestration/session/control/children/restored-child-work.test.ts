@@ -4,7 +4,7 @@ import { resolveEventStoreDbFile } from "../../../../../../src/infra/platform/fi
 import { createSqliteEventStore } from "../../../../../../src/infra/substrate/store/sqlite-event-store.js"
 import { buildSubagentPaused } from "../../../../../../src/orchestration/modules/subagents/history/subagent-run-fact-writers.js"
 import { createBackgroundWorkRegistry } from "../../../../../../src/orchestration/session/control/background-work/background-work.js"
-import { readChildSessionRunEvidence, subagentSessionActions } from "../../../../../../src/orchestration/session/control/child-session-run-evidence.js"
+import { readChildSessionRunEvidence, subagentSessionActions } from "../../../../../../src/orchestration/session/control/messaging/child-session-run-evidence.js"
 import { continuePausedChildren, restoreChildWork } from "../../../../../../src/orchestration/session/control/children/restored-child-work.js"
 import { interruptOwedWork } from "../../../../../../src/orchestration/session/control/owed-work.js"
 import { workflowRunOwner } from "../../../../../../src/orchestration/module-contract/module-catalog.js"

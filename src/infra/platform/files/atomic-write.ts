@@ -1,6 +1,7 @@
 import { FFIType } from "bun:ffi";
 import * as crypto from "node:crypto";
 import * as fs from "node:fs";
+import { open, unlink } from "node:fs/promises";
 import * as path from "node:path";
 import { bindLibc, libcError } from "../libc.js";
 import { errnoCode } from "./system-error.js";
@@ -11,7 +12,7 @@ export function writeFileAtomic(
   content: string | Uint8Array,
   options?: { mode?: number; durableDirectorySync?: boolean },
 ): void {
-  const tmpPath = `${filePath}.__flywheel__.${process.pid}.${Date.now()}.${crypto.randomBytes(4).toString("hex")}.tmp`;
+  const tmpPath = temporaryPath(filePath);
 
   fs.mkdirSync(path.dirname(tmpPath), { recursive: true });
 
@@ -25,13 +26,58 @@ export function writeFileAtomic(
     } finally {
       fs.closeSync(fd);
     }
-    if (process.platform === "win32") replaceFileOnWindows(tmpPath, filePath);
-    else fs.renameSync(tmpPath, filePath);
+    publish(tmpPath, filePath);
   } catch (error) {
     unlinkIfPresent(tmpPath);
     throw error;
   }
   if (options?.durableDirectorySync) fsyncDirectory(path.dirname(filePath));
+}
+
+/** Writes `parts`, one after the other, as one durable file without a hold of the thread or a joined copy, for a file of
+ *  many megabytes. The directory exists. An aborted `signal` ends the write between two steps and rejects with its reason,
+ *  and no temporary file stays after a failed write. */
+export async function writePartsAtomic(filePath: string, parts: readonly Uint8Array[], options: { readonly mode: number; readonly signal: AbortSignal }): Promise<void> {
+  const { mode, signal } = options;
+  const tmpPath = temporaryPath(filePath);
+  signal.throwIfAborted();
+  const file = await open(tmpPath, "wx", mode);
+  try {
+    try {
+      await file.chmod(mode);
+      for (const part of parts) {
+        for (let start = 0; start < part.byteLength;) {
+          signal.throwIfAborted();
+          start += (await file.write(part, start, Math.min(WRITE_STEP_BYTES, part.byteLength - start))).bytesWritten;
+        }
+      }
+      await file.sync();
+    } finally {
+      await file.close();
+    }
+    signal.throwIfAborted();
+    publish(tmpPath, filePath);
+  } catch (error) {
+    await unlink(tmpPath).catch((failure: unknown) => { if (!isErrnoCode(failure, "ENOENT")) throw failure; });
+    throw error;
+  }
+  if (process.platform === "win32") return;
+  const directory = await open(path.dirname(filePath), "r");
+  try {
+    await directory.sync();
+  } finally {
+    await directory.close();
+  }
+}
+
+/** The bytes between two looks at the signal. */
+const WRITE_STEP_BYTES = 4 * 1024 * 1024;
+
+const temporaryPath = (filePath: string): string => `${filePath}.__flywheel__.${process.pid}.${Date.now()}.${crypto.randomBytes(4).toString("hex")}.tmp`;
+
+function publish(tmpPath: string, filePath: string): void {
+  if (process.platform === "win32") replaceFileOnWindows(tmpPath, filePath);
+  else fs.renameSync(tmpPath, filePath);
 }
 
 /** Make a directory entry durable: a rename or a create inside it survives a

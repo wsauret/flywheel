@@ -124,7 +124,7 @@ describe("executor lifecycle commands", () => {
     const keeper = createCommandKeeper({ reader, writer, manager: { subscribe: () => () => {} } })
     const handover = composeExecutorCommandHandover({
       reader, projectionReader: reader, writer, launcher: { adoptOwned: async () => { throw new Error("nothing is adopted") }, spawnOwned: async () => { throw new Error("nothing is launched") } },
-      userDataRoot: "/home/a/.flywheel", keeper,
+      userDataRoot: "/home/a/.flywheel", projectRoot: "/scratch/project", keeper,
     })
     const report = createReplacementReport({
       projectRoot: "/work/app", projectLabel: undefined, listActive: async () => ({ sessions: [], errors: [] }), listForIds: async () => ({ sessions: [], errors: [] }), runningChildren: () => [], runningWorkflows: () => [], keptSessions: () => [],

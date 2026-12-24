@@ -17,6 +17,8 @@ export interface CodeToolOptions {
   readonly holdMs: number
   /** The tree check that the description reads (ARCH-CONTEXT-033). */
   readonly has: CapabilityCheck
+  /** Settles once the sources of the code-only tools have started, for a script that continues as the runtime starts. */
+  readonly ready: () => Promise<void>
 }
 
 /** The `code` tool of one request: a script transport over that request's
@@ -56,6 +58,11 @@ export function createCodeTool(options: CodeToolOptions): RuntimeTool {
     // keeps the dispatcher watchdog; a second timer on the program would end
     // it while nested progress shows it busy (ARCH-TOOLS-006, ARCH-TOOLS-042).
     unboundedDuration: true,
+    savedWork: {
+      module: "code-mode",
+      ready: options.ready,
+      continue: (work, context) => options.service.continue(work, context, tools),
+    },
     async execute(input, context): Promise<ToolResult> {
       const decoded = Schema.decodeUnknownSync(CodeInput)(input)
       const source = decoded.input ?? decoded.source

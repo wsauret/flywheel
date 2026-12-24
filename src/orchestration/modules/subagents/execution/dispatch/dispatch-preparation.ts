@@ -58,6 +58,8 @@ export async function prepareSubagentTools(input: {
 }): Promise<{
   readonly ok: true
   readonly toolNames: string[]
+  /** What the persona of a continuation grants now, when it is not the recorded `toolNames` (`savedWorkToolGrant`). */
+  readonly currentToolNames?: readonly string[]
   /** Ambient tools that the grant would leave callable and the child may not call. */
   readonly withheldTools: readonly string[]
   readonly promptKind: PromptKind
@@ -74,12 +76,16 @@ export async function prepareSubagentTools(input: {
   // The deepest child sees the dispatch and process tools and has their calls
   // refused. `process` is ambient, so the grant withholds it by name.
   const withheldTools = allowNestedDispatch ? [] : ["process"]
+  // A persona's declared tools are a ceiling that the live selection narrows (ARCH-STRUCTURE-031).
+  const personaGrant = agent.kind === "persona" ? availableToolNames(personaToolNames(agent, dispatchable), deps.moduleSelection()) : []
+  const atDepth = (names: string[]): string[] => allowNestedDispatch ? names : names.filter((name) => name !== "subagent" && name !== "process")
   // A continuation reopens the recorded run: its tool surface and task are
   // the durable ones, never re-derived from the parent's live surface.
   if (continuation) {
     return {
       ok: true,
       toolNames: [...continuation.toolNames],
+      ...(agent.kind === "persona" ? { currentToolNames: atDepth(personaGrant) } : {}),
       withheldTools,
       promptKind,
       task: continuation.task,
@@ -89,8 +95,7 @@ export async function prepareSubagentTools(input: {
   }
   // `toolNames` is the child's grant for both kinds: every agent of a chat
   // tree is advertised the same tools, so a general clone and a persona
-  // differ only in which of them their calls may reach. A persona's declared
-  // tools are a ceiling that the live selection narrows (ARCH-STRUCTURE-031).
+  // differ only in which of them their calls may reach.
   let toolNames: string[]
   if (agent.kind === "general") {
     if (!context.availableTools) {
@@ -99,9 +104,9 @@ export async function prepareSubagentTools(input: {
     toolNames = [...cloneInheritedToolNames(context.availableTools, toolRegistryFromComposition(deps.moduleSelection())), "handoff", ...CHECKPOINT_TOOL_NAMES]
     if (grantedTypes.size > 0) toolNames.push("subagent", "process")
   } else {
-    toolNames = availableToolNames(personaToolNames(agent, dispatchable), deps.moduleSelection())
+    toolNames = personaGrant
   }
-  if (!allowNestedDispatch) toolNames = toolNames.filter((name) => name !== "subagent" && name !== "process")
+  toolNames = atDepth(toolNames)
   // The child's own first request plans its tools from this grant, so its
   // text names what that plan lets it call, whatever the dispatcher's own
   // grant: a tool whose module is enabled but that cannot run, such as web

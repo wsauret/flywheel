@@ -106,13 +106,13 @@ On Linux without systemd, such as most containers and Alpine, installation succe
 
 A project appears once and offers all its sessions through one serving runtime. A requested planned replacement moves running work, subagents and workflows included, to the new runtime, which resumes it with no visible interruption or user action. Every surface then uses the new runtime and keeps its session state. Closing a surface does not end work.
 
-## PI-REMOTE-019: A planned replacement keeps shell commands running
+## PI-REMOTE-019: A planned replacement keeps shell commands and scripts running
 
-A planned replacement never cuts or reruns a running shell command. The new runtime takes it over, Stop and the command's timeout still end it, and its result reaches the session that ran it. A foreground command continues in the background. For other calls, the agent sees recorded results and which outcomes remain unconfirmed. It checks the app before deciding whether to repeat an interrupted desktop action.
+A planned replacement never cuts or reruns a running shell command. The new runtime takes it over, Stop and its timeout still end it, and its result reaches the session or the script that waits for it. A foreground command or script continues in the background. A running script continues from where it stopped and never repeats a finished call. When the new release cannot continue a script, the agent learns its calls and which commands still run. For other calls, the agent sees recorded results and unconfirmed outcomes. It checks the app before it repeats an interrupted desktop action.
 
 ## PI-REMOTE-020: A planned replacement waits for no work and asks nothing of the person
 
-No running command, turn, subagent, or workflow delays a planned replacement. A question that waits on a person stays open: the new runtime shows it unanswered, and the person's answer continues the turn. A session a person interrupted stays interrupted. The replacement never stops a person from sending a message or starting work, asks nothing of them, and shows nothing beyond a foreground command moving to the background.
+No running command, turn, subagent, or workflow delays a planned replacement. A question that waits on a person stays open: the new runtime shows it unanswered, and the person's answer continues the turn. A session a person interrupted stays interrupted. The replacement never stops a person from sending a message or starting work, asks nothing of them, and shows nothing beyond a foreground command or script moving to the background.
 
 ## PI-REMOTE-013: One account service opens projects on demand
 

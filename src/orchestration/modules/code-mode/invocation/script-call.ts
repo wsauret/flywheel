@@ -17,7 +17,7 @@ import type { CodeModeLimits } from "../limits.js"
 import { parse as parseInputBlocks } from "../script/input-blocks.js"
 import { parseCodemodeSource } from "../script/source.js"
 import { resultText } from "./result-text.js"
-import { startScript, type ScriptHost, type ScriptLaunch, type ScriptRun } from "./script-run.js"
+import { RUNTIME_STOPS, startScript, type ScriptHost, type ScriptLaunch, type ScriptRun } from "./script-run.js"
 
 const log = Log.create({ service: "code-mode" })
 
@@ -31,8 +31,9 @@ export interface CodeModeInvocation {
   readonly holdMs: number
 }
 
-/** Why a script left its call while it still runs: its launch asked, or it held the call for the whole foreground hold. */
-type Move = "requested" | "runtime_cap"
+/** Why a script left its call while it still runs: its launch asked, it held the call for the whole foreground hold, or a
+ *  planned replacement stopped it, so that the next build continues it (ARCH-TOOLS-090). */
+type Move = "requested" | "runtime_cap" | "replacement"
 
 interface ScriptOptions {
   readonly program: ScriptLaunch["program"]
@@ -67,6 +68,7 @@ function scriptOptions(source: string, limits: CodeModeLimits): ScriptOptions | 
 /** Runs one call of the `code` tool: it holds the call until the script ends, its turn aborts, or the foreground hold
  *  ends, and then leaves the script with the session's background registry (ARCH-TOOLS-080). */
 export async function callScript(invocation: CodeModeInvocation, context: ToolContext, host: ScriptHost): Promise<ToolResult> {
+  if (host.refusing()) return { outcome: "error", content: RUNTIME_STOPS }
   const { limits } = host
   const { holdMs, parentToolUseId } = invocation
   const registry = context.backgroundTasks
@@ -93,6 +95,7 @@ export async function callScript(invocation: CodeModeInvocation, context: ToolCo
     createBatch: invocation.createBatch,
     context,
     confirmStart: options.background,
+    crosses: registry !== undefined,
     // The registry's live channel outlives the turn, as for a shell command.
     emitOutput: (text) => { if (registry) registry.streamExecutionOutput(parentToolUseId, text, identity); else context.onExecutionOutput?.(text) },
   }, host)
@@ -102,6 +105,7 @@ export async function callScript(invocation: CodeModeInvocation, context: ToolCo
   // A script that its launch starts in the background leaves its call only once it starts, so an error before that is
   // the result of the call, however long the script waits for a Worker.
   if (options.background) void run.started.then(() => left.resolve("requested"))
+  void run.stopped.then(() => left.resolve("replacement"))
   const cap = registry && !options.background ? setTimeout(() => left.resolve("runtime_cap"), holdMs) : undefined
   let receipt: Promise<ToolResult>
   try {
@@ -138,13 +142,19 @@ async function trackScript({ run, move, options, limits, registry, context, pare
     done: backgroundEnd(run, meta.id, context, parentToolUseId),
     meta,
     startedAtMs,
-    script: run.progress,
+    script: () => run.progress,
+    crossing: run.crossing(meta.id),
     kill: { run: (source) => run.stop(source === "runtime" ? "The script ended because Flywheel closed or restarted its chat." : "The script was stopped before it ended.") },
   })
   const durationMs = Date.now() - startedAtMs
   log.info("script moved to the background", { toolUseId: parentToolUseId, processId: meta.id, reason: move, heldMs: durationMs })
   const { timeoutMs } = options
   const runningMs = Math.max(0, limits.activeMs - run.usage().activeMs)
+  if (move === "replacement") return {
+    outcome: "ok",
+    content: `The script is still running and moved to managed process ${meta.id} because the runtime was replaced. A ${SCRIPT_NOTICE_TAG} with its result will arrive. Do not run it again.`,
+    details: { background: true, targetName: meta.description, durationMs, releaseReason: move },
+  }
   return {
     outcome: "ok",
     content: [
@@ -160,8 +170,9 @@ async function trackScript({ run, move, options, limits, registry, context, pare
 
 /** The end of a background script, as its one notice states it: the text that its call would have returned, with each
  *  image and the uncut output as files. */
-async function backgroundEnd(run: ScriptRun, processId: string, context: ToolContext, toolUseId: string): Promise<BackgroundWorkResult> {
+export async function backgroundEnd(run: ScriptRun, processId: string, context: ToolContext, toolUseId: string): Promise<BackgroundWorkResult> {
   const record = (outcome: string): void => {
+    if (run.saved()) return
     log.info("background script ended", { toolUseId, processId, outcome, wallMs: Date.now() - run.startedAtMs, ...run.usage() })
   }
   try {

@@ -154,6 +154,9 @@ interface ExecutorBlockerDeps {
 async function collectReplacementBlockers(deps: ExecutorBlockerDeps): Promise<ReplacementBlocker[]> {
   const project = { projectRoot: deps.projectRoot, projectLabel: deps.projectLabel }
   const blockers: ReplacementBlocker[] = []
+  // Saved work leaves the continuation only after a session shows it, so it is
+  // read before the sessions: read after them, it can have left both.
+  const continuing = deps.continuing()
   // Children are not catalog rows (ARCH-PROTOCOL-048). A child blocks only while an
   // owner in this process holds its run: a durable run left open by a process
   // that is gone is a record, not work, and never keeps a project from going
@@ -176,7 +179,7 @@ async function collectReplacementBlockers(deps: ExecutorBlockerDeps): Promise<Re
   for (const sessionId of deps.keptSessions()) {
     if (!blockers.some((blocker) => blocker.sessionId === sessionId)) blockers.push({ ...project, sessionId, reason: "shell" })
   }
-  if (deps.continuing()) blockers.push({ ...project, reason: "turn" })
+  if (continuing) blockers.push({ ...project, reason: "turn" })
   if (deps.inFlightCalls() > 0) blockers.push({ ...project, reason: "call" })
   return blockers
 }

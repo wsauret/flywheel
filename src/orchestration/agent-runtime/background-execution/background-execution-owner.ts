@@ -16,8 +16,9 @@
  *     admitted dispatch fiber and awaits its real settlement - including a
  *     dispatch still queued behind the concurrency admission gate (ARCH-TOOLS-004), which is why
  *     the registry is only touched afterwards;
- *  3. when the host closes for a planned replacement, hand every running
- *     managed command to the next build, so the next step ends none of them.
+ *  3. when the host closes for a planned replacement, save every running
+ *     script before step 1 and hand every running managed command to the
+ *     next build, so the next step ends none of them.
  *     Every other close, such as a person deleting a chat or a child that
  *     settles, ends its commands;
  *  4. terminate every tracked task and await it, so each one's notification is
@@ -42,10 +43,11 @@
 import { Effect, Exit, Fiber, Scope } from "effect";
 import { errorMessage } from "../../../infra/diagnostics/error-message.js";
 import { Log } from "../../../infra/diagnostics/log.js";
-import type { AsyncEventReadSurface } from "../../../infra/substrate/store/event-store-types.js";
+import type { AsyncEventStateReadSurface } from "../../../infra/substrate/store/event-store-types.js";
 import type { OwnedProcess } from "../../../infra/supervision/launch/owned-subprocess.js";
 import type { BackgroundWorkRegistry } from "../../session/control/background-work/background-work.js";
-import type { CommandHandoverHost } from "./command-handover.js";
+import type { CommandHandoverHost, CommandWaiters } from "./command-handover.js";
+import { createSavedWorkOwner, type SavedWorkDispatch } from "./saved-work.js";
 import { createShellRuntime } from "./shell-runtime.js";
 import type { ShellRuntimeClient } from "../tools/bash/execution/shell-runtime-types.js";
 
@@ -77,11 +79,19 @@ export interface BackgroundExecutionOwner<R extends BackgroundWorkRegistry = Bac
   /** Registers owned work `close()` must drain after the registry. Throws once
    *  closed: nothing registered then would ever be drained. */
   addSettle(settle: () => Promise<void>): void;
-  /** Adopts the commands a previous build handed to this host's conversation,
+  /** Adopts the scripts that a previous build saved for this host's
+   *  conversation and then the commands it handed over,
    *  once, and tries each row it left again until the host closes. Resolves
    *  after the first pass, at once for a host built without a command
    *  handover, and never rejects. */
   adoptHandedOver(): Promise<void>;
+  /** Continues the scripts that a previous build saved, with what the loop of
+   *  the conversation lends. It returns at once: nothing waits for them. */
+  continueSavedWork(dispatch: SavedWorkDispatch): void;
+  /** Settles once a loop lent the adopted scripts its tools, or once they ended. Nothing when none waits for a loop. */
+  savedWorkLent(): Promise<void> | undefined;
+  /** Ends each adopted script that still waits for a loop, with its report, because no loop could start. */
+  abandonSavedWork(reason: string): Promise<void>;
   /** Tells the agent, once, of each background script that a crash ended.
    *  Resolves once each report is owed work of `tasks`, at once for a host
    *  built without its session's records, and never rejects. */
@@ -96,7 +106,7 @@ export interface BackgroundExecutionOwner<R extends BackgroundWorkRegistry = Bac
 
 /** The stored records of the session that a host runs. */
 export interface SessionRecords {
-  readonly reader: AsyncEventReadSurface;
+  readonly reader: AsyncEventStateReadSurface;
   readonly sessionId: string;
 }
 
@@ -118,8 +128,11 @@ export function createBackgroundExecutionOwner<R extends BackgroundWorkRegistry>
   const abort = new AbortController();
   const shellRuntime = createShellRuntime(tasks, { signal: abort.signal, processorExempt: options.processorExempt === true });
   const dispatches = Scope.makeUnsafe("parallel");
+  const savedWork = handover?.holder === "conversation" ? createSavedWorkOwner(tasks, handover) : undefined;
+  const waiterOf: CommandWaiters = handover?.holder === "keeper" ? handover.waiterOf : (commandId) => savedWork?.waiterOf(commandId);
   const settles: Array<() => Promise<void>> = [tasks.closeNotifications];
   let closing: Promise<void> | null = null;
+  let workAdoption: Promise<void> | undefined;
   let firstAdoption: Promise<void> | undefined;
   let adoption: Promise<number> | undefined;
   let lostReport: Promise<void> | undefined;
@@ -127,15 +140,22 @@ export function createBackgroundExecutionOwner<R extends BackgroundWorkRegistry>
 
   /** One adoption pass, which answers how many rows it left. */
   const adopt = (host: CommandHandoverHost, quiet: boolean): Promise<number> => {
-    adoption = shellRuntime.adopt(host, quiet).catch((err: unknown) => {
+    adoption = shellRuntime.adopt(host, waiterOf, quiet).catch((err: unknown) => {
       log.warn("handed-over commands could not be read; they are left for a later host", { sessionId: host.sessionId, error: errorMessage(err) });
       return 0;
     });
+    void adoption.then(() => savedWork?.commandsAdopted());
     return adoption;
   };
   const reportLost = ({ reader, sessionId }: SessionRecords): Promise<void> => tasks.reportLostScripts(reader, sessionId).catch((err: unknown) => {
     log.warn("scripts that a crash ended could not be read; they are left for a later host", { sessionId, errorName: err instanceof Error ? err.name : typeof err });
   });
+  const adoptWork = (): Promise<void> => {
+    workAdoption ??= savedWork?.adopt().catch((err: unknown) => {
+      log.warn("saved scripts could not be read; they are left for a later host", { error: errorMessage(err) });
+    }) ?? Promise.resolve();
+    return workAdoption;
+  };
   const retryAdoption = (host: CommandHandoverHost, delayMs: number): void => {
     if (closing) return;
     retryTimer = setTimeout(() => {
@@ -153,17 +173,24 @@ export function createBackgroundExecutionOwner<R extends BackgroundWorkRegistry>
     if (firstAdoption) await firstAdoption;
     if (adoption) await adoption;
     await lostReport;
+    const handsOver = handover !== undefined && handover.authority.handsOver();
+    // The rows of the saved scripts come first, because they name the
+    // commands that wait for the scripts. A command that ends
+    // meanwhile still reports, because admission stops only after this.
+    const saving = handsOver ? savedWork?.save() : undefined;
+    if (saving) await saving;
     tasks.stopAdmission();
     abort.abort();
     // Decided and started before any await: the handover reads the running
     // commands now, while each one that has not settled has also not
     // published.
-    const handingOver = handover !== undefined && handover.authority.handsOver() ? shellRuntime.handOver(handover) : undefined;
+    const handingOver = handsOver ? shellRuntime.handOver(handover, waiterOf) : undefined;
     // Every admitted dispatch is a fiber in this scope, so closing it awaits
     // each one's real settlement. Only then is the registry snapshot stable:
     // a dispatch that registers its task on its way out has already done so.
     await Effect.runPromise(Scope.close(dispatches, Exit.void));
     await handingOver;
+    await savedWork?.settled();
     await tasks.terminateAll();
     await shellRuntime.close();
     for (const settle of settles) {
@@ -191,12 +218,21 @@ export function createBackgroundExecutionOwner<R extends BackgroundWorkRegistry>
     },
     adoptHandedOver() {
       if (handover === undefined || closing) return firstAdoption ?? Promise.resolve();
-      firstAdoption ??= adopt(handover, false).then((left) => { if (left > 0) retryAdoption(handover, adoptionRetryFirstMs); });
+      firstAdoption ??= adoptWork().then(() => adopt(handover, false)).then((left) => { if (left > 0) retryAdoption(handover, adoptionRetryFirstMs); });
       return firstAdoption;
     },
+    continueSavedWork(dispatch) {
+      if (!closing) savedWork?.continueWith(dispatch);
+    },
+    savedWorkLent: () => closing ? undefined : savedWork?.lent(),
+    async abandonSavedWork(reason) {
+      if (!closing) await savedWork?.abandon(reason);
+    },
     reportLostScripts() {
-      if (options.records === undefined || closing) return lostReport ?? Promise.resolve();
-      lostReport ??= reportLost(options.records);
+      const { records } = options;
+      if (records === undefined || closing) return lostReport ?? Promise.resolve();
+      // A saved script runs still, so its adoption comes first.
+      lostReport ??= adoptWork().then(() => reportLost(records));
       return lostReport;
     },
     async release(processId) {

@@ -4,15 +4,17 @@ import { basename, dirname, join } from "node:path"
 
 import type { OwnedCommandRunner } from "../../../../../src/infra/owned-command.js"
 import type { StartupDirectories } from "../../../../../src/infra/platform/files/directory-authorities.js"
-import { resolveEventStoreDbFile } from "../../../../../src/infra/platform/files/paths.js"
+import { resolveEventStoreDbFile, resolveSavedWorkFile } from "../../../../../src/infra/platform/files/paths.js"
 import { asAsyncEventReadSurface } from "../../../../../src/infra/substrate/store/event-store-types.js"
 import { createRuntimeEventStore } from "../../../../../src/infra/substrate/store/sqlite-event-store.js"
 import { buildClone, clonePlan, planLines } from "../../../../../src/orchestration/modules/remote/cli/clone/machine-clone.js"
 import { effectiveProfile, readProfile } from "../../../../../src/orchestration/modules/remote/cli/profile-send.js"
 import { sendExport } from "../../../../../src/orchestration/modules/remote/cli/clone/machine-transfer.js"
 import { createSessionManager } from "../../../../../src/orchestration/session/manager.js"
+import { SAVED_WORK_IN_FLIGHT_KIND, writeSavedWork } from "../../../../../src/orchestration/session/control/saved-work.js"
 import { prepareWorkspaceState } from "../../../../../src/orchestration/workspace-state/workspace-state.js"
 import { temporaryDirectories } from "../../../../helpers/directories.js"
+import { savedScriptRow } from "../../agent-runtime/_command-handover-fixtures.js"
 import { loopbackHost } from "./_machine-loopback.js"
 
 /** A clone of one project and its account (PI-REMOTE-047, PI-REMOTE-048):
@@ -64,7 +66,9 @@ async function laptop() {
   const store = createRuntimeEventStore(resolveEventStoreDbFile(root))
   const manager = createSessionManager({ projectRoot: root, executionCwd: root, store, writer: store })
   const chat = await manager.createChat({ name: "saved", initialState: "inactive", authProfileId: "home" })
+  await writeSavedWork(store, savedScriptRow({ sessionId: chat, conversationId: "saved" }))
   await store.close()
+  save(resolveSavedWorkFile(root, chat, "code-bg-previous"), "every value of the script")
   save(join(root, ".flywheel", "sessions", chat, "note.md"), "note\n")
   save(join(root, ".flywheel", "sessions", chat, "owner.pid"), "1\n")
   save(join(root, ".flywheel", "log", "x.log"), "log\n")
@@ -123,14 +127,16 @@ test("the machine gets the project with its chats, private files and account fil
   expect(existsSync(join(home, ".aws", "credentials"))).toBe(false)
   expect(existsSync(join(home, ".flywheel", "memory", "USER.json"))).toBe(true)
   expect(readdirSync(join(app, ".flywheel", "sessions", chat))).toEqual(["note.md"])
-  for (const gone of ["log", "session-summary.sqlite", "project-generation.lock"]) expect(existsSync(join(app, ".flywheel", gone))).toBe(false)
+  for (const gone of ["log", "saved-work", "session-summary.sqlite", "project-generation.lock"]) expect(existsSync(join(app, ".flywheel", gone))).toBe(false)
 
   const copy = createRuntimeEventStore(resolveEventStoreDbFile(app))
   try {
     const session = await createSessionManager({ projectRoot: app, executionCwd: app, projectionReader: asAsyncEventReadSurface(copy), writer: copy }).read(chat)
     expect(session).toMatchObject({ kind: "chat", executionCwd: app })
+    expect(await copy.sessionsWithInFlight(SAVED_WORK_IN_FLIGHT_KIND)).toEqual([])
   } finally { await copy.close() }
   expect(readFileSync(resolveEventStoreDbFile(root)).equals(storeBefore)).toBe(true)
+  expect(existsSync(resolveSavedWorkFile(root, chat, "code-bg-previous"))).toBe(true)
   expect(readdirSync(join(directories.userDataRoot, "uploads"))).toEqual([])
 })
 

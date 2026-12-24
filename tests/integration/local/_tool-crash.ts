@@ -113,7 +113,7 @@ export async function runTurn(project: Project, chat: Chat, mode: Mode, schedule
     },
   }
   const tools = new RequestToolMap([[submit.name, submit]])
-  const code = createCodeTool({ tools: describeCodeModeTools(tools, undefined), service, holdMs: DEFAULT_FOREGROUND_HOLD_MS, has: () => true })
+  const code = createCodeTool({ tools: describeCodeModeTools(tools, undefined), service, holdMs: DEFAULT_FOREGROUND_HOLD_MS, has: () => true, ready: async () => {} })
   tools.set(code.name, code)
   const requests: ConversationMessage[][] = []
   const client = asModelClient({ ...fakeAttempt("openai_api", "test-model"), async *streamWithTools(options) {

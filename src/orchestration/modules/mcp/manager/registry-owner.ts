@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto";
+import { redactSecrets } from "../../../../infra/redact-secrets.js";
 import { createOrderedLane } from "../../../../infra/async/ordered-lane.js";
 import { isMcpConnector, type McpRegistryServer, type McpServerRegistry } from "../config.js";
 import type { McpManager, McpManagerOptions, McpManagerResource } from "../manager-types.js";
@@ -9,6 +11,14 @@ export function connectionFingerprint(config: McpRegistryServer): string {
   return JSON.stringify(isMcpConnector(config) ? { connector: config.connector.login, enabled: config.enabled } : "command" in config
     ? { command: config.command, args: config.args, env: Object.entries(config.env ?? {}).toSorted(([left], [right]) => left.localeCompare(right)), enabled: config.enabled }
     : { url: config.url, headers: Object.entries(config.headers).toSorted(([left], [right]) => left.localeCompare(right)), oauth: config.oauth, client: config.client, enabled: config.enabled });
+}
+
+/** Names what a server is, as a digest of its definition with the names of its variables and headers but not their values. */
+export function serverBinding(config: McpRegistryServer): string {
+  const definition = isMcpConnector(config) ? { connector: config.connector.login } : "command" in config
+    ? { command: config.command, args: config.args, env: Object.keys(config.env ?? {}).toSorted() }
+    : { url: config.url.replace(/^([a-z]+:\/\/)[^/?#]*@/i, "$1"), headers: Object.keys(config.headers).toSorted(), oauth: config.oauth, client: config.client };
+  return createHash("sha256").update(redactSecrets(JSON.stringify(definition))).digest("hex");
 }
 
 function serverRegistryFingerprint(servers: McpServerRegistry): string {

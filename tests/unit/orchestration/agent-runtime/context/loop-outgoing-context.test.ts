@@ -302,6 +302,7 @@ test("planning and sending materialize each unchanged candidate once", async () 
   let preparations = 0;
   await runAgentLoop({
     client, tools: {
+      planSavedWork: () => tools.planSavedWork(),
       current: () => tools.current(),
       async resolve() {
         const surface = await tools.resolve();

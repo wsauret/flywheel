@@ -208,7 +208,7 @@ describe("process tool", () => {
   it("lists, reports, and stops a background script, waits for it, and says that it has no output to read", async () => {
     const registry = createBackgroundWorkRegistry({ kind: "chat", enqueueNotification: () => {} });
     const done = deferredTask();
-    registry.track({ done: done.promise, meta: { id: "code-bg-1", type: "code_script", description: "const rows = 1", toolUseId: "tool-code", leftItsCall: true }, script: { workerWait: { heldMs: () => 0, hold: () => undefined, wait: () => undefined }, latestOutput: () => undefined }, kill: { run: () => { done.resolve({ status: "failed", content: "stopped" }); } } });
+    registry.track({ done: done.promise, meta: { id: "code-bg-1", type: "code_script", description: "const rows = 1", toolUseId: "tool-code", leftItsCall: true }, script: () => ({ workerWait: { heldMs: () => 0, hold: () => undefined, wait: () => undefined }, latestOutput: () => undefined }), kill: { run: () => { done.resolve({ status: "failed", content: "stopped" }); } } });
     const tool = createProcessTool(registry);
     const run = (input: Parameters<typeof tool.execute>[0]) => tool.execute(input, context);
     expect((await run({ action: "list" })).content).toContain("- code-bg-1 | running | code_script | const rows = 1 (0s)");

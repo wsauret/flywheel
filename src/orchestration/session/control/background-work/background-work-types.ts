@@ -5,6 +5,7 @@
  * sit below every one of them.
  */
 
+import type { InFlightWrite } from "../../../../infra/substrate/store/event-store-types.js";
 import type { MutationEvidence } from "../../../../infra/substrate/file-mutations/mutation-evidence.js";
 import type { PausedBy } from "../../../../infra/substrate/events/output-blocks.js";
 import type { BackgroundCommandRecord } from "../../../../infra/substrate/runtime-facts/runtime-fact-types.js";
@@ -109,6 +110,8 @@ export type CommandExit = { readonly code: number } | { readonly signal: string 
  *  both or neither, and then calls `recorded`, again for each retry. */
 export interface NoticedEnd {
   readonly record: BackgroundCommandRecord;
+  /** The in-flight state that the end makes void, which the same write retires. */
+  readonly retires?: readonly InFlightWrite[];
   readonly recorded: () => void;
 }
 

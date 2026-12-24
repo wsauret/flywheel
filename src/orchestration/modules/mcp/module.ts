@@ -43,6 +43,7 @@ export const mcpModule = {
       create: ({ modules }) => modules.get(mcpRuntime)?.nestedTools() ?? [],
       namespaces: ({ modules }) => modules.get(mcpRuntime)?.namespaces() ?? [],
       generation: ({ modules }) => modules.get(mcpRuntime)?.toolsGeneration() ?? 0,
+      started: async ({ modules }) => { await modules.get(mcpRuntime)?.started() },
     } },
     { domain: "commands", id: MCP_COMMAND, value: {
       id: MCP_COMMAND,

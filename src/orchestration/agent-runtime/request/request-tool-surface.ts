@@ -171,6 +171,8 @@ export interface RequestCapture {
   readonly runtimeConfig: RuntimeConfigRequestCapture;
   /** Main and auxiliary provider clients prepared from `moduleSnapshot`. */
   readonly providerRuntime?: RequestProviderRuntime;
+  /** The plan is for work that an earlier build saved, not for a request (`AgentOptions.savedWorkToolGrant`). */
+  readonly savedWork?: true;
 }
 
 interface RequestToolSurface extends RequestCapture {
@@ -214,6 +216,9 @@ interface RequestToolSurface extends RequestCapture {
 
 export interface RequestToolSurfaceOwner {
   resolve(): Promise<RequestToolSurface>;
+  /** Plans the tools that work which an earlier build saved may call now, for the serving model of the pinned request. It pins
+   *  nothing and makes no model request, so work that runs beside the loop can ask at any time. */
+  planSavedWork(): Promise<RequestToolSurface>;
   current(): RequestToolSurface;
 }
 
@@ -432,11 +437,16 @@ export async function createRequestToolSurface(
     }
     return pinned;
   };
+  const current = (): RequestToolSurface => {
+    if (!pinned) throw new Error("Resolve the request capability composition before reading it");
+    return pinned;
+  };
   return {
     resolve,
-    current() {
-      if (!pinned) throw new Error("Resolve the request capability composition before reading it");
-      return pinned;
+    current,
+    planSavedWork: () => {
+      const { runtimeConfig, providerRuntime } = current();
+      return capture({ moduleSnapshot: moduleSelection(), runtimeConfig, ...(providerRuntime ? { providerRuntime } : {}), savedWork: true });
     },
   };
 }

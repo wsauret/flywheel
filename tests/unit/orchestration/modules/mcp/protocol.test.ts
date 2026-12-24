@@ -43,7 +43,7 @@ function protocolOver(manager: McpManager, options: { readonly enabled?: boolean
   const patches: RuntimeUiPatchInput[] = []
   const service: McpService = options.service ?? {
     manager,
-    ports: { namespaces: () => [], tools: manager.tools, call: manager.call, toolsGeneration: () => 0 },
+    ports: { namespaces: () => [], tools: manager.tools, call: manager.call, toolsGeneration: () => 0, binding: (server) => server },
     authentication: { authenticate: options.authenticate ?? (async () => {}) },
     status: () => manager.status().map((row) => ({ ...row, ...globalMetadata })),
     claudeAiConnectors: () => false,
@@ -321,7 +321,7 @@ describe("MCP protocol runtime", () => {
     const snapshot = await createRuntimeConfigOwner({ configPath: join(temporary("mcp-reply-"), "flywheel.toml"), watch: false })
     const service: McpService = {
       manager,
-      ports: { namespaces: () => [], tools: manager.tools, call: manager.call, toolsGeneration: () => 0 },
+      ports: { namespaces: () => [], tools: manager.tools, call: manager.call, toolsGeneration: () => 0, binding: (server) => server },
       authentication: { authenticate: async () => {} },
       status: () => [],
       claudeAiConnectors: () => false,

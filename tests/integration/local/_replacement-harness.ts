@@ -277,13 +277,15 @@ export function createReplacementHarness(name: string) {
   const provider = startReplacementProvider({ markerDir: path.join(userDataRoot, "fixture-commands") })
 
   /** Writes the account's config, with `chatModel` serving the chat role
-   *  and the fixture model every other role of the default auth profile. */
-  const writeAccountConfig = (chatModel: string = MODEL): void => {
+   *  and the fixture model every other role of the default auth profile,
+   *  and with these modules off. */
+  const writeAccountConfig = (chatModel: string = MODEL, disabledModules: readonly string[] = []): void => {
     const authDirectory = path.join(userDataRoot, "auth", "profiles", "default")
     fs.mkdirSync(authDirectory, { recursive: true })
     for (const dir of [userDataRoot, path.join(userDataRoot, "auth"), path.join(userDataRoot, "auth", "profiles"), authDirectory]) fs.chmodSync(dir, 0o700)
     const roles = new Set([...defaultRoleSlots().map((slot) => slot.roleId), ...Object.keys(ROLE_MODEL_DEFAULTS)])
     fs.writeFileSync(path.join(userDataRoot, "flywheel.toml"), [
+      ...(disabledModules.length === 0 ? [] : [`disabled_modules = ${JSON.stringify(disabledModules)}`, ""]),
       "[custom_providers.fixture]",
       `base_url = ${JSON.stringify(`http://127.0.0.1:${provider.port}/v1`)}`,
       `models = [${JSON.stringify(MODEL)}]`,
@@ -461,7 +463,9 @@ export function createReplacementHarness(name: string) {
   return {
     tmp, accountHome, userDataRoot, base, provider,
     /** Serves the chat role with `model` from the next service on. */
-    useChatModel: writeAccountConfig,
+    useChatModel: (model?: string) => { writeAccountConfig(model) },
+    /** Turns these modules off, and every other one to its default, from the next service on. */
+    disableModules: (ids: readonly string[]) => { writeAccountConfig(undefined, ids) },
     setInstalledBuild, activateCurrentLink, makeProject, requestCutover, serviceListening, serviceIdentity,
     stopAccountService, killAccountServiceUncleanly, startSuccessor, replace, attach, attachWhileDraining,
     readStore, toolUseIdFor, owedWork, leftOpen, handoverSessions, entriesCarrying, conversationEntryIds, executorOf, lockStore,

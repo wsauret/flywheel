@@ -10,6 +10,7 @@ import type { McpPorts } from "./manager-types.js";
  *  completed (ARCH-TOOLS-050). */
 export function createMcpNestedTool(mcp: McpPorts, hit: McpToolHit): RuntimeTool {
   const name = `${hit.server}.${hit.name}`;
+  const binding = mcp.binding(hit.server);
   return {
     name,
     action: "shell_exec",
@@ -17,6 +18,7 @@ export function createMcpNestedTool(mcp: McpPorts, hit: McpToolHit): RuntimeTool
     inputSchema: isRuntimeToolInput(hit.inputSchema) ? hit.inputSchema : { type: hit.inputSchema },
     codeMode: "exclusive",
     codeNamespace: hit.server,
+    ...(binding === undefined ? {} : { binding }),
     codeModeOutput: boundedStringCodeModeOutput,
     // Remote effects belong to the server, which owns its own consistency;
     // read-only annotations do not change local admission.

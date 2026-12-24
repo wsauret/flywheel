@@ -1,6 +1,7 @@
 import { describe, expect, it } from "bun:test"
 import { createHash } from "node:crypto"
-import { FileReadLedger, lineRangeOfByteSpans } from "../../../../../../src/orchestration/agent-runtime/tools/files/file-read-ledger.js"
+import { Schema } from "effect"
+import { FileReadLedger, FileReadsSchema, lineRangeOfByteSpans } from "../../../../../../src/orchestration/agent-runtime/tools/files/file-read-ledger.js"
 
 const text = (value: string) => Buffer.from(value, "utf8")
 const hash = (bytes: Uint8Array) => createHash("sha256").update(bytes).digest("hex")
@@ -42,5 +43,20 @@ describe("file read ledger", () => {
     expect(ledger.staleness("/repo/a", before, { start: 1, end: 3 })).toBeUndefined()
     ledger.forget("/repo/a")
     expect(ledger.staleness("/repo/a", before)).toEqual({ kind: "unread" })
+  })
+
+  it("a ledger that starts from the stored records of another one keeps their versions, coverage and positions", () => {
+    const ledger = new FileReadLedger()
+    const partial = text("a\nb\nc\n")
+    ledger.recordPublished("/repo/a", "seen", 4)
+    ledger.recordSeen("/repo/b", [{ start: 1, end: 1 }], 5)
+    ledger.recordRead("/repo/c", hash(partial), [{ start: 1, end: 1 }], 6)
+    const continued = new FileReadLedger(Schema.decodeUnknownSync(Schema.fromJsonString(FileReadsSchema))(JSON.stringify([...ledger.records])))
+    expect(continued.versionStaleness("/repo/a", "seen")).toBeUndefined()
+    expect(continued.versionStaleness("/repo/a", "changed since")).toBe("changed")
+    expect(continued.versionStaleness("/repo/b", "matched")).toBe("unread")
+    expect(continued.staleness("/repo/c", partial, { start: 1, end: 1 })).toBeUndefined()
+    expect(continued.staleness("/repo/c", partial, { start: 3, end: 3 })).toEqual({ kind: "uncovered", lines: { start: 3, end: 3 } })
+    expect(continued.staleness("/repo/c", text("other"))).toEqual({ kind: "changed", sincePosition: 6 })
   })
 })

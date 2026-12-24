@@ -29,6 +29,7 @@ function createMockChatRunner(sessionId: string): ChatRunner & { calls: string[]
     releaseForegroundBash: () => false,
     transferForegroundForReplacement: async () => {},
     adoptHandedOver: async () => {},
+    continueSavedWork: async () => {},
     adoptHeldInput: async () => {},
     dispose: async () => { calls.push("dispose") },
     send: async (text: string) => { calls.push(`send:${text}`); return "accepted" },

@@ -23,6 +23,7 @@ const WEB_TOOL_CONTRIBUTION = {
   registrations: {
     web: {
       capabilities: [],
+      safeToRepeat: true,
       create: ({ kernel, modules }) => {
         const port = modules.get(webRuntime)?.(kernel.moduleSnapshot, kernel.runtimeConfig.webSearchProvider);
         if (port?.available()) return { tool: createWebTool(port) };

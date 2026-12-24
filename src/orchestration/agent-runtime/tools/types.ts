@@ -6,7 +6,9 @@ import type { SessionFactWriter } from "../../session/persistence/session-fact-w
 import type { ToolOutcome } from "../../../infra/substrate/runtime-facts/tool-outcome.js";
 import type { ToolStateChanges, ToolStateSnapshot } from "../../../infra/substrate/session-content-schema.js";
 import type { BackgroundWorkRegistry } from "../../session/control/background-work/background-work.js";
-import type { ToolCallIdentity } from "../../session/control/background-work/background-work-types.js";
+import type { BackgroundWorkResult, ToolCallIdentity } from "../../session/control/background-work/background-work-types.js";
+import type { CommandEnd, CrossingWork, SavedWorkRow } from "../../session/control/saved-work.js";
+import type { RunningScript } from "./bash/execution/running-work-check.js";
 import type { LlmToolOutputPart } from "../../../infra/providers/llm/tool-output-part-schema.js";
 import type { ToolCall, ToolWirePresentation } from "../llm/types.js";
 import type { ConversationMessage } from "../../../infra/providers/llm/conversation/conversation-message.js";
@@ -226,6 +228,10 @@ export interface RuntimeTool {
   /** The name of the `CodeNamespace` that a code-only tool belongs to. A dotted tool name does not tell it, because a
    *  namespace name can hold a dot. */
   codeNamespace?: string;
+  /** For a code-only tool: what its source bound the name to, without a secret, so that a script which a later build
+   *  continues never reaches another source under the same name. Without it such a script cannot call the tool any more
+   *  (ARCH-TOOLS-091). */
+  binding?: string;
   /** Why a script cannot call the tool, or the one action that this input asks for, as a full sentence that the
    *  script reads in its refusal (ARCH-TOOLS-064). A tool states it when a call ends, parks, or moves the turn, must
    *  be alone in its message, settles or reports to its own call in the conversation, or can outlast a script. */
@@ -290,7 +296,48 @@ export interface RuntimeTool {
    *  otherwise take (ask_user waits on a human). Every other tool is
    *  presumed to complete quickly, so a hang is presumed a bug. */
   unboundedDuration?: true;
+  /** Continues work that a planned replacement saved from a call of this tool (ARCH-TOOLS-090). Present only on the tool
+   *  of an agent that may call it. */
+  savedWork?: SavedWorkTool;
   execute: (input: RuntimeToolInput, context: DispatchedToolContext) => Promise<ToolResult>;
+}
+
+interface SavedWorkTool {
+  /** The module that owns the work (`CrossingWork.module`). */
+  readonly module: string;
+  /** Settles once the sources of the tools that such work can call have started. */
+  readonly ready: () => Promise<void>;
+  /** Continues the work under the id of its call, with `context` of that call. It reads the work's file, claims the work,
+   *  and starts it in the step that got the claim. It gives the reason when this build cannot continue the work, and
+   *  nothing when the claim failed or `signal` aborted first. */
+  readonly continue: (work: SavedWork, context: DispatchedToolContext) => Promise<ContinuedWork | { readonly refused: string } | undefined>;
+}
+
+/** Work that an earlier build saved. */
+export interface SavedWork extends Pick<SavedWorkRow, "processId" | "toolUseId" | "startedAtMs" | "payload"> {
+  /** The private file of the work. */
+  readonly path: string;
+  /** Aborts when the work is stopped or handed on before it was claimed. */
+  readonly signal: AbortSignal;
+  /** Claims the work. False when another consumer did. */
+  readonly claim: () => Promise<boolean>;
+  /** The end of a command that the work waits for. */
+  readonly commandEnd: (processId: string) => Promise<CommandEnd>;
+  /** The work took the end of the command, so no later build gives it again. */
+  readonly commandTaken: (processId: string) => void;
+  /** Stops a command that the work waited for and needs no more. Nobody hears of its end. */
+  readonly stopCommand: (processId: string) => void;
+}
+
+/** Work that continues, as background work of its session. */
+export interface ContinuedWork {
+  /** How the work began: it goes on, it ended before that as work of this build does, or this build cannot continue it. Until
+   *  then it took up no call, and with a refusal `done` never settles. It never settles for work that is saved again first. */
+  readonly begun: Promise<"goes on" | "ended" | { readonly refused: string }>;
+  readonly done: Promise<BackgroundWorkResult>;
+  readonly stop: (message: string) => void;
+  readonly script: RunningScript;
+  readonly crossing: CrossingWork;
 }
 
 /** What a tool shows the model without the authority that runs it. A
@@ -591,6 +638,8 @@ export interface ScriptFunction {
   readonly tool: RuntimeTool;
   /** The exact registration, whose capabilities admit each call. */
   readonly registrationId: string;
+  /** Every call answers with a refusal, because this agent may not use the function. */
+  readonly refused?: true;
   /** Its registration's `recordsWhenTaken`. */
   readonly recordsWhenTaken?: true;
   /** Its registration's `callSummary`. */
@@ -607,6 +656,10 @@ export type CreateNestedToolDispatchBatch = (options: {
   /** Ends the calls of the batch in place of the outer call's own signal, for work that can outlive its call. */
   readonly signal?: AbortSignal;
   readonly onNestedStart?: (breadcrumb: string) => void;
+  /** The number of the first call, for work that an earlier build began. */
+  readonly firstCall?: number;
+  /** What such work keeps of its own launch in place of the context's: its directory and the files that it saw. */
+  readonly own?: Pick<ToolContext, "executionCwd" | "readLedger">;
 }) => NestedToolDispatchBatch;
 
 /** The script behind a nested call, for a call whose work can outlive it. */
@@ -615,8 +668,11 @@ interface CallingScript extends CallExchange {
    *  it. The calls that the end of their script leaves to record settle together, after the last one. */
   readonly recorded: Promise<ToolOutcome | undefined>;
   /** States, for the script's result, the work that the call leaves running if its script ends now, or none. Undefined
-   *  takes the statement back, so the call counts as one that can still have an effect. */
-  readonly outlives: (work: readonly string[] | undefined) => void;
+   *  takes the statement back, so the call counts as one that can still have an effect. `childSessionId` names the child
+   *  session that the call waits for, which a call that crosses a planned replacement waits for again. */
+  readonly outlives: (work: readonly string[] | undefined, childSessionId?: string) => void;
+  /** The child session of a call that an earlier build made. The call waits for that child and starts none. */
+  readonly reconnects?: string;
 }
 
 /** The context that the turn dispatcher hands the dispatch seam for one call, in the foreground, in the background,

@@ -36,6 +36,14 @@ export function toolOfScriptFunction(name: string): string | undefined {
   return [...createToolRegistry().values()].find(({ scriptFunction }) => scriptFunction === name)?.tool
 }
 
+/** Whether a cut `call` can run again with its admitted `input` (`ToolRegistration.safeToRepeat`). A call of a function
+ *  that only scripts call carries its registration id. False for a name of no registration, such as an external tool. */
+export function safeToRepeat({ name, registrationId }: { readonly name: string; readonly registrationId?: string }, input: Readonly<RuntimeToolInput>): boolean {
+  const registry = createToolRegistry()
+  const safe = (registrationId === undefined ? registrationNamed(name, registry) : registry.get(registrationId))?.safeToRepeat
+  return typeof safe === "function" ? safe(input) : safe === true
+}
+
 /** Why `selection` leaves the tool of the tool term `term` off, in the words
  *  that every refusal for a disabled module uses, or undefined while the
  *  module that contributes the tool and every module that it needs are on.

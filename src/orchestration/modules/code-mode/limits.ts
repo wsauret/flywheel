@@ -11,6 +11,9 @@ export interface CodeModeLimits {
   readonly activeMs: number
   /** How long a script only waits on its nested calls before it is suspended, which gives its Worker back. */
   readonly suspendAfterMs: number
+  /** What a planned replacement gives all running scripts together, from the start of its stop until each one is saved: to
+   *  give their states, to let their open calls end, to join the calls that it cuts, and to write their files and rows. */
+  readonly stopGraceMs: number
   /** The most bytes of the state of a suspended script. A script with a larger state keeps its Worker. */
   readonly maxSuspendedBytes: number
   /** The most bytes of the states of all suspended scripts together. A script whose state does not fit in what is left
@@ -42,6 +45,7 @@ export const CODE_MODE_LIMITS: CodeModeLimits = Object.freeze({
   // A waiting script delays the scripts that wait for its slot by this whole time, and a move costs a few milliseconds
   // for a usual state. So the time is short, but a script that waits for a quick call still keeps its Worker.
   suspendAfterMs: 100,
+  stopGraceMs: 4_000,
   maxSuspendedBytes: 64 * 1024 * 1024,
   maxTotalSuspendedBytes: 256 * 1024 * 1024,
   // Each call writes its facts and a transcript row, about 8 KB of store for a result of 2 KB, at a cost that does not

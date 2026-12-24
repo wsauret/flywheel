@@ -107,6 +107,10 @@ export interface ModuleServiceInstance {
    *  it; the interactive runtime never waits on it. */
   settleStartup?(): Promise<readonly string[]>
   closeAdmission?(): void
+  /** Stops the work that the next build continues, and settles once that work takes no further step and holds what a save
+   *  needs. A planned replacement calls it before it moves any held command to the background. It bounds its own wait,
+   *  because no running work delays a replacement. */
+  stopForReplacement?(): Promise<void>
   dispose(): Promise<void> | void
 }
 
@@ -120,6 +124,8 @@ export interface ComposedModuleServices {
    *  settlement that fails is logged and contributes no notice. */
   settleStartup(): Promise<readonly string[]>
   closeAdmission(): void
+  /** Every instance's `stopForReplacement`, together. One that fails is logged. */
+  stopForReplacement(): Promise<void>
   dispose(): Promise<void>
   /** The constructed instances in construction order, including later activations. */
   readonly instances: readonly (readonly [moduleId: string, instance: ModuleServiceInstance])[]
@@ -207,6 +213,13 @@ export function composeServiceInstances(modules: readonly FirstPartyModule[], en
       return settled.flat()
     },
     closeAdmission,
+    async stopForReplacement() {
+      await Promise.all(built.map(async ([moduleId, instance]) => {
+        try { await instance.stopForReplacement?.() } catch (error) {
+          log.warn("a module could not stop its work for the replacement", { moduleId, error: error instanceof Error ? error.message : String(error) })
+        }
+      }))
+    },
     dispose() {
       closeAdmission()
       settlement ??= (async () => {

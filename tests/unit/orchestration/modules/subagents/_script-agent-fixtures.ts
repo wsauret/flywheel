@@ -1,3 +1,4 @@
+import { Effect } from "effect"
 import { computeUsagePrice } from "../../../../../src/infra/providers/llm/models/llm-helpers.js"
 import { composeModuleServices } from "../../../../../src/infra/definitions/modules/module-service.js"
 import type { AgentDefinition } from "../../../../../src/infra/definitions/agent-definition.js"
@@ -135,6 +136,19 @@ export function scriptAgentHarnesses(codeModeService: (options: CodeModeServiceO
         const input = { persona: "general", description: prompt, prompt }
         await createNestedToolFactPublisher(own).input({ id: "dead#1", name: "subagent", input }, agent, { parentToolUseId: "dead", modelRequestId: "request-dead" })
         await createSubagentDispatch(deps).execute({ ...input, rationale: TEST_RATIONALE }, { ...own, contextAdmission: undefined })
+      },
+      /** Waits again for the child of an open call, as a script that a planned replacement saved does, and takes the result. */
+      async waitAgain(toolUseId: string, childSessionId: string): Promise<ToolResult> {
+        const parentToolUseId = toolUseId.split("#")[0] ?? ""
+        const own = { ...context, toolUseId: parentToolUseId, modelRequestId: "request-dead" }
+        const batch = createNestedToolDispatchBatch({
+          tools: new Map(), functions, parentToolUseId, modelRequestId: "request-dead", firstCall: 2,
+          context: own, gate: createToolConcurrencyGate(1), executionAdmission: () => ({ ok: true }), publisher: createNestedToolFactPublisher(own),
+        })
+        const { result, settle } = await Effect.runPromise(batch.execute("agent", { prompt: "look", persona: "general", description: "look" }, true, undefined, { reconnects: { toolUseId, childSessionId } }))
+        if (settle) await Effect.runPromise(settle())
+        await Effect.runPromise(batch.close())
+        return result
       },
       /** Resumes a paused child from its saved run. */
       resume: (sessionId: string) => createSubagentDispatch(deps).resume(sessionId, { ...context, toolUseId: "resume", contextAdmission: undefined }),

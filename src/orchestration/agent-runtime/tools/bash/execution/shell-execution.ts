@@ -16,7 +16,7 @@ import type { ForegroundBashReleaseReason } from "../../../../session/control/ba
 import { rankForegroundLines, settledForegroundResult } from "./bash-output-tail.js";
 import { buildBackgroundScript, exitStatusPath, scriptExtension, shellInvocation } from "../bash-script.js";
 import { BACKGROUND_COMMAND_FILE_PREFIX } from "../../../../../infra/platform/files/paths.js";
-import { landingEvidence, settledLandingOutput, startManagedCommand } from "./managed-command.js";
+import { landingEvidence, settledLandingOutput, startManagedCommand, type ManagedCommand } from "./managed-command.js";
 import { runningCommand, runningWorkFacts, runningWorkQuestion } from "./running-work-check.js";
 import { toolCallIdentity, type ToolResult } from "../../types.js";
 import type { ManagedShellExecutionOptions, OwnedSpawn, ProjectMutationLanding } from "./shell-runtime-types.js";
@@ -53,6 +53,19 @@ function withLanding(result: ToolResult, landing: ProjectMutationLanding | undef
     ...(executionOutputTail ? { executionOutputTail } : {}),
     ...(Object.keys(evidence).length > 0 ? { details: { ...(typeof result.details === "object" && result.details !== null ? result.details : {}), ...evidence } } : {}),
   };
+}
+
+/** The result that the call which held `command` would have got, for a call that a planned replacement released. Undefined
+ *  when nobody recorded the exit. */
+export async function heldCallResult(command: ManagedCommand): Promise<ToolResult | undefined> {
+  const { end, output, durationMs, evidence, landing } = await command.settlement;
+  if (end.kind !== "exited") return undefined;
+  const { deadlineAtMs, startedAtMs, meta: { description } } = command;
+  const expired = deadlineAtMs !== undefined && (command.deadlineExpired() || end.recorded?.deadlineExpired === true);
+  return withLanding(settledForegroundResult({
+    command: description, rawOutput: false, ranking: undefined, settled: { exit: end, output, durationMs, evidence }, stderrTail: command.stderrTail(),
+    expiredDeadlineSec: expired ? Math.round((deadlineAtMs - startedAtMs) / 1000) : undefined, serverLaunch: undefined,
+  }), landing);
 }
 
 /** What the runtime that owns a launch binds to it: the session registry

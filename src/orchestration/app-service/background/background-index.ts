@@ -278,6 +278,11 @@ export function createBackgroundIndex(deps: BackgroundIndexDeps): BackgroundInde
       for (const toolUseId of touched) {
         const record = records.get(toolUseId)
         if (record === undefined) continue
+        if (record.awaited) {
+          place.commands.delete(toolUseId)
+          remove(toolUseId)
+          continue
+        }
         const row = commandRow(sessionId, record, held.has(toolUseId))
         place.commands.add(row.id)
         put(place.card === undefined ? row : { ...row, parentRowId: sessionId, cardToolUseId: place.card, target: { kind: "session", sessionId } })

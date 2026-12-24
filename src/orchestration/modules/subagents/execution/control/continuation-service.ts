@@ -7,7 +7,7 @@ import { parentHost } from "../../../../chat/children/parent-host.js"
 import { subagentsRuntime } from "./runtime-binding.js"
 import type { TurnBudget } from "../../../../../infra/definitions/turn-budget.js"
 import { waitWithin, type ResumeWindow } from "../../../../session/control/resume-deadline.js"
-import { subagentFinalRefusal } from "../../../../session/control/child-session-run-evidence.js"
+import { subagentFinalRefusal } from "../../../../session/control/messaging/child-session-run-evidence.js"
 
 /** The Resume's own `max_llm_calls`, when it sets one, and its deadline
  *  window (PI-AGENT-140). */

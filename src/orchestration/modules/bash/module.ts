@@ -73,10 +73,12 @@ const bash = {
       },
     },
     // An agent with a shell can already reach every address with curl, so a request needs no grant of its own and has no
-    // address rule (ARCH-TOOLS-039). Only a GET or a HEAD is safe to send again after a restart.
+    // address rule (ARCH-TOOLS-039). Only a GET or a HEAD is safe to send again, and only one without headers or a body,
+    // because nothing that crosses a restart holds them.
     "fetch.script": {
       capabilities: [],
       scriptFunction: "fetch",
+      safeToRepeat: ({ method, headers, body_bytes }) => (method === "GET" || method === "HEAD") && headers === undefined && body_bytes === undefined,
       create: ({ kernel }) => kernel.shell && kernel.foregroundBashHold ? { tool: fetchDefinition } : { unusable: { tool: fetchDefinition, reason: NO_SHELL } },
     },
   },

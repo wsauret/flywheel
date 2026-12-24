@@ -259,7 +259,10 @@ const AGENT_OUTPUTS_NAME = "agent-outputs";
 export const AGENT_OUTPUTS_DIR = `${FLYWHEEL_DIR_NAME}/${AGENT_OUTPUTS_NAME}`;
 /** Every entry of `.flywheel` that holds session-scoped artifacts, named as the
  *  entry it is. They belong to the project's state generation. */
-export const SESSION_ARTIFACT_ROOTS = [path.basename(SESSIONS_DIR), AGENT_OUTPUTS_NAME, "workflows"] as const;
+export const SESSION_ARTIFACT_ROOTS = [path.basename(SESSIONS_DIR), AGENT_OUTPUTS_NAME, "workflows", "saved-work"] as const;
+/** The private files of work that one build saves for the next, `.flywheel/saved-work/<session>/<process>.snapshot`. The
+ *  tree is beside the session directories, so no observation of a session's files copies it. */
+export const SAVED_WORK_DIR = `${FLYWHEEL_DIR_NAME}/saved-work`;
 const EVENT_STORE_FILE = `${FLYWHEEL_DIR_NAME}/flywheel.sqlite`;
 const PROMPT_HISTORY_FILE = `${FLYWHEEL_DIR_NAME}/prompt_history.json`;
 
@@ -322,6 +325,14 @@ export function sessionRelativeDir(sessionId: string): string {
 
 export function workflowRelativeDir(workflowId: string): string {
   return `${FLYWHEEL_DIR_NAME}/workflows/${requireSessionIdComponent(workflowId)}`;
+}
+
+export function savedWorkRelativeDir(sessionId: string): string {
+  return `${SAVED_WORK_DIR}/${requireSessionIdComponent(sessionId)}`;
+}
+
+export function resolveSavedWorkFile(projectRoot: string, sessionId: string, processId: string): string {
+  return path.resolve(projectRoot, savedWorkRelativeDir(sessionId), `${processId}.snapshot`);
 }
 
 export function ownerPidRelativePath(sessionId: string): string {

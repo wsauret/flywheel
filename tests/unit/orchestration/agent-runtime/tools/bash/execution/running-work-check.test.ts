@@ -145,7 +145,7 @@ describe("running work check", () => {
     await unendingCommand(tasks, { id: "person", startedAtMs, toolUseId: "person-shell:1" });
     await unendingCommand(tasks, { id: "stopping", startedAtMs });
     tasks.terminateProcess("stopping", "agent");
-    for (const id of ["code-bg-stopping", "code-bg-1"]) tasks.track({ done: new Promise<BackgroundWorkResult>(() => {}), meta: { id, type: "code_script", description: id }, script: { workerWait: { heldMs: () => 0, hold: () => undefined, wait: () => undefined }, latestOutput: () => undefined }, kill: { run: () => {} } });
+    for (const id of ["code-bg-stopping", "code-bg-1"]) tasks.track({ done: new Promise<BackgroundWorkResult>(() => {}), meta: { id, type: "code_script", description: id }, script: () => ({ workerWait: { heldMs: () => 0, hold: () => undefined, wait: () => undefined }, latestOutput: () => undefined }), kill: { run: () => {} } });
     tasks.terminateProcess("code-bg-stopping", "agent");
     expect(checkedWork(tasks).map(({ meta }) => meta.id)).toEqual(["code-bg-1"]);
 
@@ -157,10 +157,10 @@ describe("running work check", () => {
     const tasks = registry();
     const startedAtMs = Date.now() - 90_000;
     let workerAtMs: number | undefined = undefined;
-    tasks.track({ done: new Promise<BackgroundWorkResult>(() => {}), startedAtMs, meta: { id: "code-bg-1", type: "code_script", description: "const rows = 1" }, script: {
+    tasks.track({ done: new Promise<BackgroundWorkResult>(() => {}), startedAtMs, meta: { id: "code-bg-1", type: "code_script", description: "const rows = 1" }, script: () => ({
       workerWait: { heldMs: () => (workerAtMs ?? Date.now()) - startedAtMs, hold: () => workerAtMs === undefined ? Promise.resolve() : undefined, wait: () => workerAtMs === undefined ? Promise.resolve() : undefined },
       latestOutput: () => undefined,
-    } });
+    }) });
     const waiting = checkedWork(tasks);
     expect(runningWorkQuestion(waiting)).toBeUndefined();
     expect(await runningWorkFacts(waiting)).toMatch(/<title>const rows = 1<\/title>\n<running_for>\d+m?s, not counting 1m 30s of waiting for a script worker<\/running_for>\n<worker>It has not started\./);

@@ -20,6 +20,7 @@ import { putCapacityWait } from "../../../../../../src/orchestration/session/con
 import { chatSessionActions, readChatTurnEnd } from "../../../../../../src/orchestration/session/control/chat-session-run-evidence.js"
 import { putHostedWorkflow } from "../../../../../../src/orchestration/session/control/hosted-workflow-cell.js"
 import { tryOpenConversationTree } from "../../../../../../src/orchestration/session/conversation/tree/conversation-tree-handle.js"
+import { SAVED_WORK_IN_FLIGHT_KIND, writeSavedWork } from "../../../../../../src/orchestration/session/control/saved-work.js"
 import { USAGE_SETTLEMENT_IN_FLIGHT_KIND } from "../../../../../../src/orchestration/session/history/usage-settlement.js"
 import { buildChatExecutionDirectoryMoved } from "./_cloned-project-fixture.js"
 import { WORKSPACE_STATE_EPOCH } from "../../../../../../src/orchestration/workspace-state/workspace-state-generation.js"
@@ -62,13 +63,14 @@ async function openAndContinue(directories: ReturnType<typeof testDirectories>) 
     gate.owe((await open(true)).owed)
     await gate.settle(gate.owed())
     const shared = {
-      lanes: createKeyedLanes(), settled: () => {},
+      lanes: createKeyedLanes(), settled: () => {}, endSavedScripts: async () => {},
       dispatch: resumeDispatch(async (request) => { started.push(request.type); throw new Error("must not start") }),
       workflows: { resumeWorkflow: async (id: string) => { started.push(id); throw new Error("must not start") } },
     }
     const result = await createSavedWorkContinuation({
       adoptCommands: async () => { started.push(...await reader.sessionsWithInFlight(COMMAND_HANDOVER_IN_FLIGHT_KIND)) },
       continueCutWork: (stopped) => continueOwedWork({ ...shared, reader, writer: store, manager, settle: gate.settle, supervisor: { activateSession: async (id: string) => { started.push(id); return true } }, stopped }),
+      continueScripts: async () => { started.push(...await reader.sessionsWithInFlight(SAVED_WORK_IN_FLIGHT_KIND)); return [] },
       continueCapacityWaits: (signal) => continueCapacityWaits({ ...shared, projectionReader: reader, liveStore: reader, ledger, signal }),
       capacityTime: ledger.wakeAt,
     }).run()
@@ -103,6 +105,10 @@ test("everything that ran or waited rests as a person's interrupt in the copy, a
   await writeCommandHandover({ reader, writer: store, row: {
     sessionId: chat.sessionId, conversationId: chat.conversationId, processId: "p", description: "server", logPath: "/l", recordPath: "/r", channel: "c", token: "t", pid: 4, startedAtMs: 1,
   } })
+  await writeSavedWork(store, {
+    sessionId: chat.sessionId, conversationId: chat.conversationId, processId: "script", module: "code-mode", toolUseId: "code-call", description: "script", startedAtMs: 1,
+    account: "It made no calls.", commands: [], children: [], payload: {},
+  })
   await store.putInFlight(chat.sessionId, USAGE_SETTLEMENT_IN_FLIGHT_KIND, "attempt-1", PENDING_USAGE)
   await store.putInFlight(chat.sessionId, "file.mutation", "operation", { version: 99 })
   const before = store.currentPosition()
@@ -124,7 +130,7 @@ test("everything that ran or waited rests as a person's interrupt in the copy, a
     for (const id of ["flow", "waiting-flow", "restarted-flow"]) {
       expect({ id, cut: await workflowRunReader(copied).readCut(id) }).toMatchObject({ id, cut: { by: "person" } })
     }
-    expect(await copied.sessionsWithInFlight(COMMAND_HANDOVER_IN_FLIGHT_KIND)).toEqual([])
+    for (const kind of [COMMAND_HANDOVER_IN_FLIGHT_KIND, SAVED_WORK_IN_FLIGHT_KIND]) expect(await copied.sessionsWithInFlight(kind)).toEqual([])
     for (const kind of [USAGE_SETTLEMENT_IN_FLIGHT_KIND, "file.mutation"]) expect(await copied.sessionsWithInFlight(kind)).toEqual([chat.sessionId])
   } finally {
     await copy.close()

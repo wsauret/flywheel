@@ -1,5 +1,8 @@
 import { describe, expect, it, spyOn } from "bun:test"
-import { liveChildRun } from "../../../../../src/orchestration/session/control/live-session-control.js"
+import { createChildSlotRegistry } from "../../../../../src/orchestration/agent-runtime/request/module-services/child-slot-registry.js"
+import { createChildSlot } from "../../../../../src/orchestration/modules/subagents/execution/child-slot.js"
+import { liveChildRun, notifyLiveSessionRemoved } from "../../../../../src/orchestration/session/control/live-session-control.js"
+import { endOwedTurn } from "../../../../../src/orchestration/session/control/owed-work.js"
 import { reconcileChildSessionCompletions } from "../../../../../src/orchestration/session/control/children/child-session-reconciliation.js"
 import { createSessionToolExecutionStore, repairInterruptedToolExecutions } from "../../../../../src/orchestration/session/persistence/tool-execution-store.js"
 import { usageEntriesFromFacts } from "../../../../../src/orchestration/session/runtime-facts/durable-usage.js"
@@ -7,11 +10,13 @@ import { createSessionFactWriter } from "../../../../../src/orchestration/sessio
 import type { HostMessage } from "../../../../../src/orchestration/modules/code-mode/invocation/invocation-protocol.js"
 import type { ResolvedRoles } from "../../../../../src/orchestration/config/roles.js"
 import { codeModeServices, InProcessInvocationWorker } from "../../../../helpers/code-mode-worker.js"
+import { createUnstartedChild } from "./_subagent-child-fixtures.js"
 import { handoff, scriptAgentHarnesses, until, type Answer } from "./_script-agent-fixtures.js"
 
 const services = codeModeServices()
 // One nested call at most: agent() does not count toward the limit.
 const open = scriptAgentHarnesses(({ limits, ...options }) => services({ ...options, limits: { maxToolCalls: 1, ...limits } }))
+type Fixture = Awaited<ReturnType<typeof open>>
 
 const itemOf = (request: string): string => /ITEM-\d+/.exec(request)?.[0] ?? "none"
 /** The real guest behind a channel that never delivers the reply of a call, so the host sent each reply and no script
@@ -256,6 +261,70 @@ return all.map(({ summary }) => summary)`)
       const notices = await fixture.notices()
       expect(notices).toHaveLength(1)
       expect(notices[0]).toContain("found it")
+    } finally { await fixture.close() }
+  })
+
+  it.each(["before", "after"])("gives a script that continues after a restart the result of a child that ended %s it waited again, and the chat gets none", async (when) => {
+    const model = heldAnswer()
+    const fixture = await open({ answer: model.answer })
+    const { harness, root } = fixture
+    try {
+      await fixture.launchOfDeadScript("look")
+      const [child = ""] = await fixture.children()
+      const ended = () => until(async () => (await fixture.lifecycles())[0] === "inactive")
+      const finish = () => { model.give(handoff({ summary: "found it" })) }
+      if (when === "before") {
+        finish()
+        await ended()
+      }
+      const waiting = fixture.waitAgain("dead#1", child)
+      if (when === "after") {
+        await model.asked
+        finish()
+      }
+      expect(await waiting).toMatchObject({ outcome: "ok", scriptValue: { summary: "found it" } })
+      await ended()
+      await reconcileChildSessionCompletions({ parentSessionId: root.sessionId, reader: harness.reader, projectionReader: harness.reader, writer: harness.writer })
+      expect(await fixture.notices()).toEqual([])
+      expect(fixture.results()).toEqual(["dead#1 ok"])
+      expect(await fixture.children()).toEqual([child])
+    } finally { await fixture.close() }
+  })
+
+  it("rejects a call after a restart whose child is not found, with an outcome that is not known", async () => {
+    const fixture = await open({ answer: () => handoff({ summary: "unused" }) })
+    try {
+      const { outcome, content } = await fixture.waitAgain("dead#1", "no-such-child")
+      expect([outcome, content]).toEqual(["error", "Tool 'agent' was cut by a restart of the runtime. Its effect may have completed. Check it before you call it again."])
+      expect(await fixture.children()).toEqual([])
+    } finally { await fixture.close() }
+  })
+
+  it.each([
+    ["paused", async ({ harness }: Fixture, sessionId: string, conversationId: string) => {
+      await endOwedTurn({ reader: harness.reader, writer: harness.writer, manager: harness.manager }, { by: "runtime", kind: "subagent", sessionId, conversationId })
+    }],
+    ["inactive", async ({ harness }: Fixture, sessionId: string) => {
+      await harness.manager.updateLifecycleState(sessionId, "inactive")
+      notifyLiveSessionRemoved(harness.reader, sessionId)
+    }],
+  ] as const)("lends the slot of its agent while it waits again after a restart, and rejects once the child is %s without a start", async (_state, end) => {
+    const slots = createChildSlotRegistry(1)
+    const own = createChildSlot(slots, () => true)
+    const held = slots.acquire()
+    if (held.status === "acquired") own.hold(held.reservation)
+    const fixture = await open({ answer: () => handoff({ summary: "unused" }), dispatch: { childSlots: own.nested } })
+    const { harness, root } = fixture
+    try {
+      const { childSessionId, childConversationId } = await createUnstartedChild(harness.manager, harness.projectRoot, root)
+      const waiting = fixture.waitAgain("dispatch-tool", childSessionId)
+      await until(() => own.lent)
+      expect(slots.acquire().status).toBe("acquired")
+      await end(fixture, childSessionId, childConversationId)
+      const { outcome, content } = await waiting
+      expect(outcome).toBe("interrupted")
+      expect(content).toContain(`subagent "child" (session ${childSessionId}) was interrupted before it finished`)
+      expect(fixture.requests).toEqual([])
     } finally { await fixture.close() }
   })
 

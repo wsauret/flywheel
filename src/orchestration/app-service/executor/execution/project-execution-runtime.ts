@@ -23,7 +23,7 @@ import { createSavedWorkContinuation, type SavedWorkContinuation } from "./saved
 import { registerCapacityWaits } from "../../../session/control/capacity-wait.js"
 import { createKeyedLanes } from "../../../../infra/async/ordered-lane.js"
 import type { ProjectStateSessionManager } from "../../project-state/project-state-sessions.js"
-import { adoptHandedOverCommands, composeExecutorCommandHandover } from "./executor-command-handover.js"
+import { adoptHandedOverCommands, composeExecutorCommandHandover, continueSavedScripts, endSavedScriptsOf, sweepSavedFiles } from "./executor-command-handover.js"
 import { queueStartupRecovery } from "../../../session/history/startup-recovery.js"
 import { reconcileChildSessionCompletions } from "../../../session/control/children/child-session-reconciliation.js"
 import { routeChildResultNotices } from "../../../session/control/children/child-reconciliation-fault.js"
@@ -308,7 +308,7 @@ async function composeRuntime(options: RuntimeCompositionOptions, scope: Runtime
   // The ledger closes as the stop begins, so every wait the stop ends
   // continues in the next executor.
   const capacityWaits = scope.own("capacity-waits", registerCapacityWaits(eventReader, { reader: projectionReader, writer: eventWriter, ...(options.recordCapacityWake ? { recordWake: options.recordCapacityWake } : {}) }), (ledger) => { ledger.dispose() })
-  const commandHandover = composeExecutorCommandHandover({ reader: eventReader, projectionReader, writer: eventWriter, launcher: options.launcher, userDataRoot, keeper })
+  const commandHandover = composeExecutorCommandHandover({ reader: eventReader, projectionReader, writer: eventWriter, launcher: options.launcher, userDataRoot, projectRoot, keeper })
   const streamingEditValidation = scope.own(
     "streaming-edit-validation", createStreamingEditValidationService(), (service) => service.dispose(),
   )
@@ -554,6 +554,7 @@ async function composeRuntime(options: RuntimeCompositionOptions, scope: Runtime
     lifecycle: { settleSessionStore: async (cause) => { await workflowHosts.disposeAll(cause); await scope.settle("session-store") }, settleAuthAdmission: () => scope.settle("auth-session-admission") },
     ...(served === undefined ? {} : { served: true, settleRecovery: served.settleRecovery }),
     beginStop: commandHandover.beginStop,
+    stopModuleWork: moduleServices.stopForReplacement,
     keeper,
     lanes,
     clientsHold: () => clientsHold,
@@ -672,9 +673,15 @@ async function composeRuntime(options: RuntimeCompositionOptions, scope: Runtime
 
   const dispatch = createSettledRuntimeDispatch({ manager, sessionStore, eventReader, client, supervisor: runtimeSupervisor })
   const continuing = { lanes, dispatch: client.dispatch, workflows, settled: projections.statusProjection.refresh }
+  let sweptFiles: Promise<void> | undefined
   const savedWork = createSavedWorkContinuation({
     adoptCommands: (signal) => adoptHandedOverCommands({ authority: commandHandover.authority, keep: commandHandover.keep, manager, supervisor: runtimeSupervisor, signal }),
-    continueCutWork: async (stopped) => served === undefined ? 0 : await continueOwedWork({ ...continuing, reader: eventReader, writer: eventWriter, manager, settle: served.settleRecovery, supervisor: runtimeSupervisor, stopped }),
+    continueScripts: async (signal) => {
+      const attempts = await continueSavedScripts({ authority: commandHandover.authority, manager, supervisor: runtimeSupervisor, signal })
+      sweptFiles ??= sweepSavedFiles(commandHandover.authority, signal)
+      return attempts
+    },
+    continueCutWork: async (stopped) => served === undefined ? 0 : await continueOwedWork({ ...continuing, reader: eventReader, writer: eventWriter, manager, settle: served.settleRecovery, endSavedScripts: (work) => endSavedScriptsOf(commandHandover.authority, work), supervisor: runtimeSupervisor, stopped }),
     continueCapacityWaits: (signal) => continueCapacityWaits({ ...continuing, projectionReader, liveStore: eventReader, ledger: capacityWaits, signal }),
     capacityTime: capacityWaits.wakeAt,
   })

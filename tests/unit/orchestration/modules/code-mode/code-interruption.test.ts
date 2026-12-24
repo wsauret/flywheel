@@ -70,14 +70,14 @@ function interruptionFixture(execute: RuntimeTool["execute"], options: Interrupt
     });
     return {
       ...batch,
-      close: () => batch.close().pipe(
+      close: (closing) => batch.close(closing).pipe(
         Effect.tap(() => Effect.sync(() => { batches.closed++; })),
         Effect.andThen(options.failClose ? Effect.die(new Error("terminal publication failed")) : Effect.void),
       ),
     };
   };
   const service = codeModeService({ limits: { activeMs: 1_000, ...options.limits }, ...(options.openWorker ? { openWorker: options.openWorker } : {}) });
-  return { tool: codeToolOver(eligibleTools, service), context, terminals, outputs, batches };
+  return { tool: codeToolOver(eligibleTools, service), service, context, terminals, outputs, batches };
 }
 
 function untilAborted(context: ToolContext): Promise<void> {
@@ -98,6 +98,7 @@ function heldCommandFixture(options: Pick<InterruptionOptions, "openWorker"> & {
   const registry = createBackgroundWorkRegistry({ kind: "chat", enqueueNotification: (text) => { notices.push(text); } });
   const run = interruptionFixture(options.slow ?? (async () => ({ content: "unused", outcome: "ok" })), {
     signal: controller.signal,
+    limits: { activeMs: 60_000, stopGraceMs: 100 },
     ...(options.openWorker ? { openWorker: options.openWorker } : {}),
     tools: [createBashDefinition({ ...bashExecution(registry, hold), operations: makeMockOps(), totalYieldMs: 60_000 })],
     context: {
@@ -107,10 +108,15 @@ function heldCommandFixture(options: Pick<InterruptionOptions, "openWorker"> & {
   });
   return {
     ...run, controller, hold, registry, notices, held: held.promise, launches: spawn.launches,
-    /** Waits for `calls` nested results, then long enough for an answered script to make its next call. */
-    async scriptStep(calls: number): Promise<void> {
-      while (run.terminals.length < calls) await Bun.sleep(1);
-      await Bun.sleep(25);
+    /** The two first steps of a planned replacement: the scripts stop, and then the held commands move. `stopping` runs
+     *  between the start of the stop and its end. */
+    async replace(stopping: () => void = () => {}): Promise<void> {
+      const stopped = run.service.stopForReplacement?.();
+      stopping();
+      await stopped;
+      const settled = run.terminals.length;
+      await hold.transferForReplacement();
+      while (run.terminals.length === settled) await Bun.sleep(1);
     },
     async [Symbol.asyncDispose]() {
       exit.resolve({ code: 0, signal: null, statusOf: "payload", ownership: "surrendered" });
@@ -355,24 +361,23 @@ describe("code tool interruption", () => {
     expect(ran).toBe(0);
   });
 
-  it("answers a script nothing more once a planned replacement moves the command it awaits", async () => {
+  it("answers a script nothing more once a planned replacement stopped it, also when no registry can own it", async () => {
     await using run = heldCommandFixture();
     const outer = run.tool.execute({
       source: `await tools.bash({ command: "bun first.ts" }); return await tools.bash({ command: "bun second.ts" })`,
     }, run.context);
     await run.held;
-    await run.hold.transferForReplacement();
-    await run.scriptStep(1);
+    await run.replace();
     run.controller.abort();
     const result = await outer;
     expect(run.launches).toHaveLength(1);
     expect(run.terminals).toEqual(["ok"]);
     expect(result.outcome).toBe("interrupted");
     // The command still runs, so the account never calls it finished.
-    expect(result.content).toEndWith("Execution was interrupted by the user.\n\nTool calls that already ran; a failed script doesn't undo them:\n- bash({\"command\":\"bun first.ts\"}) (moved to the background)");
+    expect(result.content).toEndWith("Execution was interrupted by the user.\n\nTool calls that already ran; they are not undone:\n- bash({\"command\":\"bun first.ts\"}) (moved to the background)");
   });
 
-  it("withholds the answer of a parallel call that settles after a planned replacement moved its sibling", async () => {
+  it("withholds the answer of a parallel call that finishes while a planned replacement stops the script", async () => {
     const slowStarted = Promise.withResolvers<void>();
     const releaseSlow = Promise.withResolvers<void>();
     await using run = heldCommandFixture({ slow: async () => {
@@ -384,60 +389,68 @@ describe("code tool interruption", () => {
       source: `const next = async () => { await tools.slow({}); return await tools.bash({ command: "bun second.ts" }) }; return await Promise.all([tools.bash({ command: "bun first.ts" }), next()])`,
     }, run.context);
     await Promise.all([run.held, slowStarted.promise]);
-    await run.hold.transferForReplacement();
-    await run.scriptStep(1);
-    releaseSlow.resolve();
-    await run.scriptStep(2);
+    await run.replace(releaseSlow.resolve);
     run.controller.abort();
     const result = await outer;
     expect(run.launches).toHaveLength(1);
     expect(result.outcome).toBe("interrupted");
-    expect(result.content).toEndWith("undo them:\n- bash({\"command\":\"bun first.ts\"}) (moved to the background)\n- slow({})");
+    expect(result.content).toEndWith("they are not undone:\n- bash({\"command\":\"bun first.ts\"}) (moved to the background)\n- slow({})");
   });
 
-  it("dispatches no call that the script makes after a planned replacement moved its command", async () => {
+  it("takes the Worker of a script that does not stop for a planned replacement, and dispatches no call that it makes meanwhile", async () => {
     const workers = workerLog(() => scriptedWorker((message, worker) => {
       if (message.type === "start") worker.send({ type: "call", key: "call:0", name: "bash", input: { command: "bun first.ts" } });
     }));
     await using run = heldCommandFixture({ openWorker: workers.openWorker });
     const outer = run.tool.execute({ source: "unused by the scripted guest" }, run.context);
     await run.held;
-    await run.hold.transferForReplacement();
-    await run.scriptStep(1);
-    workers.opened[0]?.send({ type: "call", key: "call:1", name: "bash", input: { command: "bun second.ts" } });
-    await run.scriptStep(1);
+    await run.replace(() => workers.opened[0]?.send({ type: "call", key: "call:1", name: "bash", input: { command: "bun second.ts" } }));
+    expect(workers.opened[0]?.terminated).toBe(true);
     run.controller.abort();
     expect((await outer).outcome).toBe("interrupted");
     expect(run.launches).toHaveLength(1);
-    expect(workers.opened[0]?.hostMessages.map(({ type }) => type)).toEqual(["start"]);
+    expect(workers.opened[0]?.hostMessages.map(({ type }) => type)).toEqual(["start", "suspend"]);
+  });
+
+  it("does not hold a planned replacement for an ended script whose call never ends", async () => {
+    const started = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    const controller = new AbortController();
+    const run = interruptionFixture(async () => {
+      started.resolve();
+      await release.promise;
+      return { content: "late", outcome: "ok" };
+    }, { signal: controller.signal, limits: { stopGraceMs: 10 } });
+    let answered = false;
+    const outer = run.tool.execute({ source: "return await tools.slow({})" }, run.context).finally(() => { answered = true; });
+    await started.promise;
+    controller.abort();
+    await run.service.stopForReplacement?.();
+    expect(answered).toBe(false);
+    release.resolve();
+    expect((await outer).outcome).toBe("interrupted");
   });
 
   it.each([
     { place: "its call", options: "" },
     { place: "the background", options: '// @options: {"background": true}\n' },
-  ])("moves only the command of a script in $place at a planned replacement, and starts nothing after it", async ({ options }) => {
+  ])("leaves a script in $place with its session beside its command at a planned replacement, and starts nothing after it", async ({ options }) => {
     await using run = heldCommandFixture({ backgroundScripts: true });
     const outer = run.tool.execute({ source: `${options}await tools.bash({ command: "bun first.ts" }); return await tools.bash({ command: "bun second.ts" })` }, run.context);
     await run.held;
-    await run.hold.transferForReplacement();
-    await run.scriptStep(1);
+    await run.replace();
+    const [script] = run.registry.processRecords().filter(({ kind }) => kind === "code_script");
+    expect(script?.status).toBe("running");
+    const result = await outer;
+    expect(result.outcome).toBe("ok");
+    if (options === "") {
+      expect(result.content).toBe(`The script is still running and moved to managed process ${script?.id} because the runtime was replaced. A code_script_notification with its result will arrive. Do not run it again.`);
+    }
     // The command continues with the registry, which the next build takes over. The script holds no command itself.
     expect([...run.registry.liveCommands().values()].map(({ meta }) => meta.toolUseId)).toEqual(["outer#1"]);
-    const moved = "- bash({\"command\":\"bun first.ts\"}) (moved to the background)";
-    if (options === "") {
-      run.controller.abort();
-      const result = await outer;
-      expect(result.outcome).toBe("interrupted");
-      expect(result.content).toEndWith(moved);
-      expect(run.notices).toEqual([]);
-    } else {
-      expect((await outer).outcome).toBe("ok");
-      const [script] = run.registry.processRecords().filter(({ kind }) => kind === "code_script");
-      expect(script?.status).toBe("running");
-      run.registry.terminateProcess(script?.id ?? "", "agent");
-      while (run.notices.length === 0) await Bun.sleep(1);
-      expect(run.notices[0]).toContain("(moved to the background)");
-    }
+    run.registry.terminateProcess(script?.id ?? "", "agent");
+    while (run.notices.length === 0) await Bun.sleep(1);
+    expect(run.notices[0]).toContain("(moved to the background)");
     expect(run.launches).toHaveLength(1);
     expect(run.registry.liveCommands().size).toBe(1);
   });

@@ -167,7 +167,9 @@ describe("code tool", () => {
     const copy = await Bun.file(new URL("../../../../../src/orchestration/modules/code-mode/script/script-calls.ts", import.meta.url)).text();
     const edits = [
       ["export function failedCall", "function failedCall"],
+      [', ended: "failed" | "cut") {', ") {"],
       ["export function ranCalls", "function ranCalls"],
+      ['ended === "cut" ? "Tool calls that already ran; they are not undone:" : ', ""],
       ["  const [failed, ...others] = calls", "  const failed = calls"],
       ["if (failed === undefined || others.length > 0 || calls.length < 2)", "if (failed.length !== 1 || calls.length < 2)"],
       ["callLine(failed, FAILED_INPUT_CHARS)", "callLine(failed[0], 300)"],
@@ -194,10 +196,10 @@ describe("code tool", () => {
     expect(performance.now() - started).toBeLessThan(5_000);
     expect(result).toEqual({
       outcome: "error",
-      content: "done\n\nScript error:\nExecution timed out after 30ms.\n\nTool calls that already ran; a failed script doesn't undo them:\n- read({})\nCalls still running when the program ended, whose effects may have completed: bash. Check their effects before you run them again.",
+      content: "done\n\nScript error:\nExecution timed out after 30ms.\n\nTool calls that already ran; they are not undone:\n- read({})\nCalls still running when the program ended, whose effects may have completed: bash. Check their effects before you run them again.",
     });
     // An output budget smaller than the diagnostics cuts only the output, and the diagnostics stay whole.
-    const diagnostics = "Script error:\nExecution timed out after 30ms.\n\nTool calls that already ran; a failed script doesn't undo them:\n- read({})\nCalls still running when the program ended, whose effects may have completed: bash. Check their effects before you run them again.";
+    const diagnostics = "Script error:\nExecution timed out after 30ms.\n\nTool calls that already ran; they are not undone:\n- read({})\nCalls still running when the program ended, whose effects may have completed: bash. Check their effects before you run them again.";
     const whole = `${"x".repeat(400)}\n\n${diagnostics}`;
     const small = await run.tool.execute({ source: '// @options: {"timeout_ms": 30, "max_output_tokens": 8}\ntext("x".repeat(400)); await tools.read({}); await tools.bash({})' }, run.context);
     expect(small).toEqual({

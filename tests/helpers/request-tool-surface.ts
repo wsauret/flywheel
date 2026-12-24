@@ -85,6 +85,10 @@ export async function fixedRequestToolSurface(tools: ReadonlyMap<string, Runtime
       const resolved = await surface.resolve();
       return { ...resolved, executionAdmission: (toolName) => tools.has(toolName) ? { ok: true } : resolved.executionAdmission(toolName) };
     },
+    async planSavedWork() {
+      const planned = await surface.planSavedWork();
+      return { ...planned, executionAdmission: (toolName) => tools.has(toolName) ? { ok: true } : planned.executionAdmission(toolName) };
+    },
     current() {
       const current = surface.current();
       return { ...current, executionAdmission: (toolName) => tools.has(toolName) ? { ok: true } : current.executionAdmission(toolName) };
@@ -132,6 +136,10 @@ export class RequestToolMap extends Map<string, RuntimeTool> {
     return { ...surface, executionAdmission: (toolName) => this.has(toolName)
       ? { ok: true }
       : surface.executionAdmission(toolName) };
+  }
+
+  async planSavedWork(): ReturnType<RequestToolSurfaceOwner["planSavedWork"]> {
+    return (await this.surface).planSavedWork();
   }
 
   current(): ReturnType<RequestToolSurfaceOwner["current"]> {

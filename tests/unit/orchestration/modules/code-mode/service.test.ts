@@ -35,7 +35,7 @@ async function terminated(worker: FakeWorker | undefined): Promise<void> {
 }
 
 function invocation(batches: { opened: number }): CodeModeInvocation {
-  const batch: NestedToolDispatchBatch = { execute: () => Effect.die(new Error("no nested calls")), unsettled: () => [], outliving: () => [], close: () => Effect.void };
+  const batch: NestedToolDispatchBatch = { execute: () => Effect.die(new Error("no nested calls")), freeze: () => {}, nextCall: () => 1, unsettled: () => [], outliving: () => [], close: () => Effect.void };
   return {
     source: "return 1",
     tools: { revision: undefined, descriptors: [], namespaces: [], callable: new Map(), functions: new Map(), omissions: [] },
@@ -217,7 +217,7 @@ describe("Code Mode service", () => {
     await service.dispose();
   });
 
-  it("rejects queued calls when admission closes, and disposal waits for running invocations to clean up", async () => {
+  it("ends queued calls and refuses new ones when admission closes, and disposal waits for running invocations to clean up", async () => {
     const guests = heldGuests();
     const service = createCodeModeService({ openWorker: guests.openWorker });
     const batches = { opened: 0 };
@@ -229,7 +229,7 @@ describe("Code Mode service", () => {
     let disposed = false;
     const disposal = Promise.resolve(service.dispose()).then(() => { disposed = true; });
     await expect(queued).rejects.toThrow("Code Mode is shutting down");
-    await expect(service.run(invocation(batches), context("late"))).rejects.toThrow("Code Mode is shutting down");
+    expect(await service.run(invocation(batches), context("late"))).toEqual({ outcome: "error", content: "Flywheel is closing or restarting, so this script was not started. Run it again." });
     await settle();
     expect(disposed).toBe(false);
 

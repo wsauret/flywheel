@@ -5,6 +5,7 @@ import { EventReaderService, EventStoreLive, EventStoreWriterLaneService, EventS
 import type { ProjectDirectories } from "../../../../infra/platform/files/directory-authorities.js"
 import type { AsyncEventStateReadSurface, AsyncEventWriter } from "../../../../infra/substrate/store/event-store-types.js"
 import { COMMAND_HANDOVER_IN_FLIGHT_KIND } from "../../../session/command-handover.js"
+import { SAVED_WORK_IN_FLIGHT_KIND } from "../../../session/control/saved-work.js"
 import { readCapacityWaits } from "../../../session/control/capacity-wait-cell.js"
 import { interruptOwedWork, listOwedWork } from "../../../session/control/owed-work.js"
 import { readSessionMetadata } from "../../../session/metadata/catalog/session-metadata-store.js"
@@ -34,7 +35,7 @@ export async function settleClonedProjectState(directories: ProjectDirectories, 
       const writer = await runtime.runPromise(EventStoreWriterService)
       const lane = await runtime.runPromise(EventStoreWriterLaneService)
       const { gate, manager, open } = composition.compose(reader, writer)
-      await dropCommandHandovers(reader, writer)
+      await dropHandovers(reader, writer)
       // The repair names each cut as the runtime's own, as if the next start
       // continued it. The interrupt then records over that cut.
       gate.owe((await open(true)).owed)
@@ -61,8 +62,12 @@ export async function settleClonedProjectState(directories: ProjectDirectories, 
   }
 }
 
-async function dropCommandHandovers(reader: AsyncEventStateReadSurface, writer: AsyncEventWriter): Promise<void> {
-  for (const sessionId of await reader.sessionsWithInFlight(COMMAND_HANDOVER_IN_FLIGHT_KIND)) {
-    for (const { key } of await reader.readInFlight(sessionId, COMMAND_HANDOVER_IN_FLIGHT_KIND)) await writer.dropInFlight(sessionId, COMMAND_HANDOVER_IN_FLIGHT_KIND, key)
+/** Drops what a planned replacement handed to the next build of the original project: its running commands and its saved
+ *  scripts, whose files stay there. */
+async function dropHandovers(reader: AsyncEventStateReadSurface, writer: AsyncEventWriter): Promise<void> {
+  for (const kind of [COMMAND_HANDOVER_IN_FLIGHT_KIND, SAVED_WORK_IN_FLIGHT_KIND]) {
+    for (const sessionId of await reader.sessionsWithInFlight(kind)) {
+      for (const { key } of await reader.readInFlight(sessionId, kind)) await writer.dropInFlight(sessionId, kind, key)
+    }
   }
 }

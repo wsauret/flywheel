@@ -8,6 +8,7 @@ import type { ConversationTreeWriterController } from "../tree-writer.js"
 import type { HeldBackgroundNotification } from "../../session/conversation/queued-background-notifications.js"
 import type { ChatSessionDeps } from "../types.js"
 import type { ChatTurnMailbox } from "../turn-mailbox.js"
+import type { ChatTurnSlot } from "../turn-slot.js"
 
 /** Holds a Chat completion before mailbox admission and acknowledges only its
  * keyed commit. A closing Chat keeps the hold without taking more input. */
@@ -24,7 +25,7 @@ function createChatNotificationDelivery(options: {
       const admitted = admission.catch(() => {}).then(async () => {
         // The record that the work runs is stored first, so it never replaces the record of its end.
         if (end) await options.awaitDurableFacts()
-        held = await options.conversation.holdBackgroundNotification(text, key, end?.record)
+        held = await options.conversation.holdBackgroundNotification(text, key, end)
         end?.recorded()
         if (held && options.admitsInput() && !await options.submit(held)) throw new Error("Background notification was not admitted to Chat")
       })
@@ -90,4 +91,27 @@ export function createChatBackground(input: {
     records: { reader: deps.infra.projectionReader, sessionId },
   })
   return { background, notifications, onBackgroundEvent }
+}
+
+/** Gives the adopted scripts a loop (`ChatRunner.continueSavedWork`). */
+export async function continueChatSavedWork(input: {
+  readonly background: ReturnType<typeof createChatBackground>["background"]
+  readonly turns: Pick<ChatTurnSlot, "activeTurnLease" | "settle">
+  readonly ended: () => boolean
+  readonly holdsForQuestion: () => boolean
+  /** Starts a turn that only assembles the runtime and then parks. */
+  readonly startMaintenanceTurn: () => void
+}): Promise<void> {
+  const { background, turns } = input
+  await background.adoptHandedOver()
+  const lent = background.savedWorkLent()
+  if (lent === undefined || input.ended()) return
+  if (turns.activeTurnLease === null) {
+    if (input.holdsForQuestion()) return
+    input.startMaintenanceTurn()
+  }
+  const lease = turns.activeTurnLease
+  await Promise.race([lent, turns.settle()])
+  if (input.ended() || lease?.withdrawn) return
+  await background.abandonSavedWork("its chat could not prepare its tools")
 }

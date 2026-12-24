@@ -3,7 +3,7 @@ import { openProjectState, recoverProject } from "../../../../../helpers/project
 import { putCapacityWait, readCapacityWait } from "../../../../../../src/orchestration/session/control/capacity-wait-cell.js"
 import { isHostedWorkflow, putHostedWorkflow } from "../../../../../../src/orchestration/session/control/hosted-workflow-cell.js"
 import { readOwedWork } from "../../../../../../src/orchestration/session/control/owed-work.js"
-import { readChildSessionRunEvidence } from "../../../../../../src/orchestration/session/control/child-session-run-evidence.js"
+import { readChildSessionRunEvidence } from "../../../../../../src/orchestration/session/control/messaging/child-session-run-evidence.js"
 import { readChatTurnEnd } from "../../../../../../src/orchestration/session/control/chat-session-run-evidence.js"
 import { createConversationTreeWriter } from "../../../../../../src/orchestration/session/conversation/tree/conversation-tree-writer.js"
 import { tryOpenConversationTree } from "../../../../../../src/orchestration/session/conversation/tree/conversation-tree-handle.js"

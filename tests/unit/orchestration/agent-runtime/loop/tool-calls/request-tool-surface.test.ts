@@ -46,6 +46,7 @@ describe("per-request tool surface", () => {
   async function dynamicRequestSurface(plan: Parameters<typeof createRequestToolSurface>[0]) {
     const surface = await createRequestToolSurface(plan, testCapabilityModules, testRuntimeConfigCapture)
     return {
+      planSavedWork: surface.planSavedWork,
       async resolve() {
         const resolved = await surface.resolve()
         return { ...resolved, executionAdmission: (toolName: string) => resolved.tools.has(toolName) ? { ok: true as const } : resolved.executionAdmission(toolName) }

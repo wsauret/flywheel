@@ -203,7 +203,7 @@ A project that a service leaves with work continues at the next open. A service 
 
 ## ARCH-RUNTIME-033: Running commands cross a replacement and are never rerun
 
-A planned replacement never waits for, ends, or reruns a running shell command, including a child session's. It first moves held foreground commands to the background. It hands each running command, through the command's own supervisor, to the successor build's owner, which adopts it before it resumes any session. Only the command crosses. Its output is a log file, and its supervisor owns its exit status and deadline and keeps its build declared live until the command ends. An adopting owner proves the supervisor alive before it takes the command, so a reused process id is never adopted.
+A planned replacement never waits for, ends, or reruns a running shell command, including a child session's. It first stops each script, and then moves held foreground commands to the background. Each host saves its scripts as it closes (ARCH-TOOLS-090). It hands each running command, through its supervisor, to the successor's owner, which adopts it before it resumes any session. The command's output is a log file. Its supervisor owns its exit status and deadline and keeps its build declared live until the end. An adopting owner first proves the supervisor alive, so a reused process id is never adopted.
 Because: Waiting would keep every project and client of the account on the previous build for as long as one command runs.
 Not: Waiting for running commands before a replacement.
 
@@ -421,7 +421,7 @@ Because: Startup responsiveness is load-bearing, and an established project need
 
 ## ARCH-RUNTIME-072: A handed-over command is adopted once and completes once
 
-The successor's host for the same conversation adopts each command that a replacement hands over (ARCH-RUNTIME-033) before its first model request. The executor keeps each command that no attached chat adopts as the one durable record of a running command that no host holds. Exactly one consumer retires each handover. For an ended agent command it holds the completion for the conversation in the same step. A person's command reports only to the transcript. Publications are keyed by command, so a repeated delivery adds nothing. Only held completions and watch events deliver background outcomes to an idle agent.
+The successor's host for the same conversation adopts each handed-over command (ARCH-RUNTIME-033) before its first model request. The executor keeps each command that no attached chat adopts, as its one durable record. Exactly one consumer retires each handover. In the same step it holds an ended agent command's completion for the conversation, or gives the end to the saved script that waits for it. A person's command reports only to the transcript. Publications are keyed by command, so a repeated delivery adds nothing. Only held completions and watch events deliver background outcomes to an idle agent.
 
 ## ARCH-RUNTIME-073: Role and root-command selection precede composition
 

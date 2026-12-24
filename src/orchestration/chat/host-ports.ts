@@ -101,4 +101,5 @@ export interface ChatPorts {
   releaseForegroundBash(toolUseId: string): boolean
   transferForegroundForReplacement(): Promise<void>
   adoptHandedOver(): Promise<void>
+  continueSavedWork(): Promise<void>
 }

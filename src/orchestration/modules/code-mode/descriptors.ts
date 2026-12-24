@@ -90,6 +90,68 @@ function candidate(name: string, tool: RuntimeTool): Candidate {
   }
 }
 
+/** One tool that a script could call at its launch. `binding` names what the owner of an external tool bound the name to
+ *  then (`RuntimeTool.binding`), and is null when the owner stated nothing. A native tool has none. */
+export const LaunchToolSchema = Schema.Struct({ name: Schema.String, binding: Schema.optionalKey(Schema.NullOr(Schema.String)) })
+type LaunchTool = typeof LaunchToolSchema.Type
+
+const bindingOf = ({ codeNamespace, binding }: RuntimeTool): Pick<LaunchTool, "binding"> => codeNamespace === undefined ? {} : { binding: binding ?? null }
+
+/** What a script could call at its launch. */
+interface LaunchTools {
+  readonly tools: readonly LaunchTool[]
+  readonly functions: readonly string[]
+}
+
+/** The tools and the functions that a script could call at its launch, without the ones that only answered with a refusal. */
+export function launchTools({ descriptors, callable, functions }: CodeModeToolSet): LaunchTools {
+  return {
+    tools: descriptors.flatMap(({ name, refused }) => {
+      const tool = callable.get(name)
+      return refused || tool === undefined ? [] : [{ name, ...bindingOf(tool) }]
+    }),
+    functions: [...functions].flatMap(([name, { refused }]) => refused ? [] : [name]),
+  }
+}
+
+/** What a script that a planned replacement saved may call: the tools and the functions of its launch, as `current` offers
+ *  them now (ARCH-TOOLS-091). One that the agent may not call any more, or whose name an external source bound to
+ *  something else, answers with a refusal, and one that the launch did not have is absent. */
+export function permittedTools(current: CodeModeToolSet, launch: LaunchTools): CodeModeToolSet {
+  const described = new Map(current.descriptors.map((descriptor) => [descriptor.name, descriptor]))
+  const descriptors: CodeModeToolDescriptor[] = []
+  const callable = new Map<string, RuntimeTool>()
+  for (const { name, binding } of launch.tools) {
+    const offered = current.callable.get(name)
+    const descriptor = offered && binding !== null && bindingOf(offered).binding === binding ? described.get(name) : undefined
+    const tool = (descriptor && offered) ?? goneTool(name)
+    callable.set(name, tool)
+    if (descriptor) descriptors.push(descriptor)
+    else {
+      const entry = candidate(name, tool)
+      if (entry.kind === "described") descriptors.push({ ...entry.descriptor, refused: true })
+    }
+  }
+  const kept = new Set(launch.functions)
+  const spaces = new Set(descriptors.flatMap(({ namespace }) => namespace === undefined ? [] : [namespace]))
+  return {
+    // The set belongs to this one script, so no Worker holds it for another.
+    revision: undefined, descriptors, callable, omissions: [],
+    namespaces: current.namespaces.filter(({ name }) => spaces.has(name)),
+    functions: new Map([...current.functions].filter(([name]) => kept.has(name))),
+  }
+}
+
+/** Answers for a tool that the agent has no more. */
+function goneTool(name: string): RuntimeTool {
+  const refusal = `The ${name} tool is not available to this agent any more. Do not call ${name} again.`
+  return {
+    name, action: "ui_meta", description: refusal, inputSchema: { type: "object", additionalProperties: true }, isConcurrencySafe: true,
+    executionPolicy: async () => refusal,
+    execute: async () => ({ content: refusal, outcome: "error" }),
+  }
+}
+
 /** Describes the script surface of one request-pinned eligible map without
  *  making a second exposure decision. A tool path may continue past another
  *  tool's path, such as an external server named like a direct tool: the

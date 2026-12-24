@@ -1,11 +1,11 @@
-import type { AsyncEventStateReadSurface } from "../../../infra/substrate/store/event-store-types.js"
-import type { ChildRunStatus, ChildSessionRow, StoppedBy, SubagentSessionAction } from "../../../protocol/runtime/app-service-types.js"
-import { installedChildSessionHistory } from "./module-session-operations.js"
-import type { ChildSessionRun } from "../../module-contract/module-seams.js"
-import { workflowRunReader } from "../../module-contract/module-catalog.js"
-import type { Session } from "../metadata/schemas.js"
-import type { SessionLifecycleState } from "../metadata/types.js"
-import { isFinalSubagentRun } from "./child-continuation.js"
+import type { AsyncEventStateReadSurface } from "../../../../infra/substrate/store/event-store-types.js"
+import type { ChildRunStatus, ChildSessionRow, StoppedBy, SubagentSessionAction } from "../../../../protocol/runtime/app-service-types.js"
+import { installedChildSessionHistory } from "../module-session-operations.js"
+import type { ChildSessionRun } from "../../../module-contract/module-seams.js"
+import { workflowRunReader } from "../../../module-contract/module-catalog.js"
+import type { Session } from "../../metadata/schemas.js"
+import type { SessionLifecycleState } from "../../metadata/types.js"
+import { isFinalSubagentRun } from "../child-continuation.js"
 
 /** What a child's current run admits, read from the run projection: the one
  *  source the child's row, its parent's card, the replacement blockers, and

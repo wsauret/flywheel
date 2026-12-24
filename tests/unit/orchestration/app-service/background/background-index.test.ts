@@ -228,6 +228,15 @@ describe("the background index a client follows", () => {
     expect(await client.rows()).toEqual(await fresh())
     expect((await client.rows()).filter((row) => row.id === "toolu_server" || row.id === "explorer").map((row) => row.status)).toEqual(["waiting_on_parent", "ended"])
 
+    // A script waits for the linter that crossed a restart with it, so the script alone is work. Then it cannot go on.
+    const lint = { toolUseId: "toolu_lint", processId: "bash-3", description: "bun run lint", startedAtMs: 500, state: "running" as const }
+    await fixture.command("chat", { ...lint, awaited: true })
+    expect(await client.rows()).toEqual(await fresh())
+    expect((await client.rows()).map((row) => row.id)).not.toContain("toolu_lint")
+    await fixture.command("chat", lint)
+    expect(await client.rows()).toEqual(await fresh())
+    expect((await client.rows()).find((row) => row.id === "toolu_lint")?.status).toBe("running")
+
     // The explorer starts a child that finishes, and the chat unlinks a finished child.
     fixture.sessions.set("late", { kind: "subagent", createdAtMs: 700, label: "Late", parent: { sessionId: "explorer", toolUseId: "toolu_late" } })
     fixture.sessions.set("explorer", { ...fixture.sessions.get("explorer")!, children: ["late"] })

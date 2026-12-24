@@ -10,6 +10,7 @@ import { sessionContentFixture } from "../../../helpers/session-content"
 import type { ConversationEntry, MessageEntry } from "../../../../src/orchestration/session/conversation/conversation-entry-types"
 import { FrontendOutputBlockSchema } from "../../../../src/protocol/transcript/transcript-protocol-schemas.js"
 import { TreeBlockProjection } from "../../../../src/orchestration/session/conversation/transcript/conversation-block-projection"
+import { isScriptCarrier } from "../../../../src/protocol/client/chat/transcript/transcript-model"
 import { branchBlocks } from "../../../helpers/branch-blocks"
 import { projectFrontendOutputBlocks } from "../../../../src/orchestration/app-service/projections/output/frontend-output-blocks"
 import { OutputToolProjector } from "../../../../src/infra/substrate/output/projector/output-tool-projector.js"
@@ -284,9 +285,9 @@ describe("tree -> output blocks re-projection", () => {
       ["output-background", { background: true, executionOutput: "ready\n" }],
     ])
     const blocks = project([assistant, emptyResult, outputResult], { toolResultMeta })
-    expect(blocks.filter((block) => block.kind === "tool").map((tool) => [tool.status, tool.content])).toEqual([
-      ["completed", undefined],
-      ["completed", "ready\n"],
+    expect(blocks.filter((block) => block.kind === "tool").map((tool) => [tool.status, tool.content, tool.background])).toEqual([
+      ["completed", undefined, true],
+      ["completed", "ready\n", true],
     ])
 
     const lazy = new TreeBlockProjection({ executionCwd: CWD })
@@ -294,6 +295,15 @@ describe("tree -> output blocks re-projection", () => {
     const restored = lazy.snapshot().filter((block) => block.kind === "tool").map((base) => lazy.toolBlockReader(base).read(toolResultMeta.get(base.id)))
     expect(restored).toEqual(blocks)
     expect(Schema.encodeSync(Schema.Array(FrontendOutputBlockSchema))(restored)).toEqual(restored)
+  })
+
+  it("replays a script that left its call as a row of its own, and one that showed its calls and ended in its call as none", () => {
+    const calls = ["left", "stayed"]
+    const blocks = project([
+      entry({ kind: "assistant", content: calls.map((id) => ({ type: "tool_use" as const, id, name: "code", input: { input: "return 1" } })) }),
+      ...calls.map((id) => entry({ kind: "toolResult", toolUseId: id, content: [{ type: "text", text: "text" }] })),
+    ], { toolResultMeta: new Map([["left", { background: true, targetName: "return 1" }]]) })
+    expect(blocks.flatMap((block) => block.kind === "tool" && !isScriptCarrier({ ...block, showsCalls: true }) ? [[block.id, block.presentation.detail]] : [])).toEqual([["left", "return 1"]])
   })
 
   it("keeps block identity unique when a damaged branch repeats a toolUseId", () => {

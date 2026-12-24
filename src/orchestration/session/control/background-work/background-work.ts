@@ -28,13 +28,14 @@ import {
 } from "./background-work-notifications.js";
 import { commandIndexRecord, createBackgroundProcessTable, isHostExecution, type BackgroundOutputRequest, type BackgroundProcessRecord, type BackgroundWorkOutput, type LiveProcessTask } from "./background-work-processes.js";
 import { lostScripts } from "./background-scripts.js";
-import type { AsyncEventReadSurface } from "../../../../infra/substrate/store/event-store-types.js";
+import type { AsyncEventStateReadSurface } from "../../../../infra/substrate/store/event-store-types.js";
 import type { ManagedCommand } from "../../../agent-runtime/tools/bash/execution/managed-command.js";
 import type { RunningScript } from "../../../agent-runtime/tools/bash/execution/running-work-check.js";
 import type { BackgroundWorkProgress, WorkReference } from "./background-work-progress.js";
 import { backgroundHandoffBlock, ownedWork, type HandoffBlock } from "./background-work-readiness.js";
 import { backgroundWorkOutcome } from "./background-work-outcome.js";
 import type { BackgroundKillSource, BackgroundWorkMeta, BackgroundWorkResult, ChildInterruption, ToolCallIdentity } from "./background-work-types.js";
+import { savedWorkRetirement, type CrossingWork } from "../saved-work.js";
 
 const log = Log.create({ service: "background-work" });
 
@@ -123,8 +124,10 @@ interface TrackArgs {
    *  replacement's close hands to the next build. Its process record keeps
    *  it for as long as the record lasts. */
   command?: ManagedCommand;
-  /** Set for a script. */
-  script?: RunningScript;
+  /** Set for a script: how it runs, once it does. */
+  script?: () => RunningScript | undefined;
+  /** How a planned replacement's close saves the work for the next build. The end of such work retires its saved row. */
+  crossing?: CrossingWork;
   /** Removes a person's raw command files. The registry calls it once the
    *  settled tail is durable; a registry that settles kept commands leaves it
    *  to the handover row's retirement instead. */
@@ -146,7 +149,12 @@ interface TaskLifecycle extends BackgroundWorkProgress {
    *  and that no host owns, because the process that ran it crashed, and
    *  records its end with that notice. Resolves once each notice is owed work
    *  of this registry, not once it is delivered. */
-  reportLostScripts(reader: AsyncEventReadSurface, sessionId: string): Promise<void>;
+  reportLostScripts(reader: AsyncEventStateReadSurface, sessionId: string): Promise<void>;
+  /** Registers the owner that saves work at a planned replacement and continues it after one. The owner reads the live work
+   *  that states how it is saved, by the tool call that started it. */
+  crossReplacements(owner: SavedWorkCommands): ReadonlyMap<string, CrossingTask>;
+  /** Lists a running command as work of its own from now on, because the saved work that waited for it gave it up. */
+  listReleased(processId: string): void;
   /** The agent's active and settled process records, keyed by task metadata id. */
   processRecords(): BackgroundProcessRecord[];
   processRecord(processId: string): BackgroundProcessRecord | undefined;
@@ -215,6 +223,23 @@ interface TaskLifecycle extends BackgroundWorkProgress {
   pausedSubagentsSettled(): Promise<void>;
   /** Terminates all controllable tasks and waits for every tracked task to settle. */
   terminateAll(): Promise<void>;
+}
+
+/** What the owner of saved work decides about the commands of its host. */
+interface SavedWorkCommands {
+  /** Whether adopted work waits for this command, or stopped it as the work ended. The command is then a part of that work,
+   *  so neither the live command list nor the background index lists it. */
+  readonly holds: (processId: string) => boolean;
+  /** Is offered the end of each command, and answers true when saved work gets it, or when nobody hears of it, so the
+   *  conversation gets no notice of it. */
+  readonly takeEnd: (command: ManagedCommand, result: BackgroundWorkResult) => boolean;
+}
+
+/** Live work that a planned replacement can save. */
+export interface CrossingTask {
+  readonly meta: BackgroundWorkMeta;
+  readonly startedAtMs: number;
+  readonly crossing: CrossingWork;
 }
 
 interface ChatRegistry extends TaskLifecycle {
@@ -335,6 +360,11 @@ function identityOf(meta: BackgroundWorkMeta): ToolCallIdentity {
   };
 }
 
+function liveDescriptor({ id, description, model, effort, roleSessionId }: BackgroundWorkMeta, toolUseId: string, startedAtMs: number): ActiveBackgroundCommandDescriptor {
+  const work = { id, description, toolUseId, startedAtMs };
+  return model === undefined ? work : { ...work, model, ...(effort === undefined ? {} : { effort }), ...(roleSessionId === undefined ? {} : { roleSessionId }) };
+}
+
 interface CompletedEntry extends BackgroundNotificationEntry {
   meta: BackgroundWorkMeta;
 }
@@ -345,6 +375,8 @@ export function createBackgroundWorkRegistry(opts: RegistryOptions): BackgroundW
 export function createBackgroundWorkRegistry(opts: RegistryOptions): BackgroundWorkRegistry {
   const active = new Map<string, ActiveEntry>();
   const activeByToolUse = new Map<string, ActiveEntry>();
+  /** The live work that states how a planned replacement saves it, by its tool call. */
+  const crossing = new Map<string, CrossingTask>();
   const liveCommands = new Map<string, ManagedCommand>();
   /** The settled child runs whose result the agent is owed, by run id. */
   const completedSubagents = new Map<string, CompletedEntry>();
@@ -352,6 +384,13 @@ export function createBackgroundWorkRegistry(opts: RegistryOptions): BackgroundW
   const lastExecutionOutputs = new Map<string, string>();
   let publishedIds = "";
   let admitting = true;
+  let savedWork: SavedWorkCommands | undefined;
+  /** Whether saved work gets this end, so the conversation hears nothing of it. */
+  const savedWorkTakesEnd = ({ command }: ActiveEntry, result: BackgroundWorkResult): boolean => command !== undefined && savedWork?.takeEnd(command, result) === true;
+  const indexRecord = (...work: Parameters<typeof commandIndexRecord>): BackgroundCommandRecord | undefined => {
+    const record = commandIndexRecord(...work);
+    return record && savedWork?.holds(record.processId) ? { ...record, awaited: true } : record;
+  };
   const notifications = createBackgroundNotificationDelivery(opts.enqueueNotification, notifyChange, opts.notificationRetryMs);
   const { enqueueNotification, pendingWork, hasPending: notificationIsPending } = notifications;
 
@@ -406,7 +445,7 @@ export function createBackgroundWorkRegistry(opts: RegistryOptions): BackgroundW
       kill: args.kill,
       readOutput: args.readOutput,
       command: args.command,
-      script: args.script,
+      get script() { return args.script?.(); },
       interruption: args.interruption,
       stopObservingInterruption: undefined,
       startedAtMs: args.startedAtMs ?? Date.now(),
@@ -435,10 +474,13 @@ export function createBackgroundWorkRegistry(opts: RegistryOptions): BackgroundW
     };
     armStall();
     active.set(args.meta.id, entry);
-    if (args.meta.toolUseId !== undefined) activeByToolUse.set(args.meta.toolUseId, entry);
+    if (args.meta.toolUseId !== undefined) {
+      activeByToolUse.set(args.meta.toolUseId, entry);
+      if (args.crossing) crossing.set(args.meta.toolUseId, { meta: entry.meta, startedAtMs: entry.startedAtMs, crossing: args.crossing });
+    }
     if (args.command !== undefined) liveCommands.set(args.meta.id, args.command);
     entry.stopObservingInterruption = args.interruption?.observe(() => { interruptionChanged(entry); });
-    recordCommand(commandIndexRecord(args.meta, entry.startedAtMs));
+    recordCommand(indexRecord(args.meta, entry.startedAtMs));
     notifyChange(entry);
 
     const settle = (outcome: { ok: true; result: BackgroundWorkResult } | { ok: false; err: unknown }) => {
@@ -448,7 +490,7 @@ export function createBackgroundWorkRegistry(opts: RegistryOptions): BackgroundW
         description: entry.meta.description, isChildRun: isChildRun(entry.meta.type), stallFired: entry.stallFired, stallTimeoutMs: entry.stall?.timeoutMs,
         killedBy: entry.stopRequestedBy,
       }, outcome);
-      const record = commandIndexRecord(entry.meta, entry.startedAtMs, { result, settledAtMs: Date.now() });
+      const record = indexRecord(entry.meta, entry.startedAtMs, { result, settledAtMs: Date.now() });
       const leave = (): void => {
         release(entry);
         const evictedToolUseId = processes.settle(entry, { status: result.status, exit: result.exit });
@@ -468,7 +510,8 @@ export function createBackgroundWorkRegistry(opts: RegistryOptions): BackgroundW
           leave();
           void recordSettledOutput(entry.meta, result);
         };
-        void enqueueNotification(commandCompletionText(entry.meta, result), entry.meta.notificationKey, [entry.meta], false, { record, recorded });
+        const retires = args.crossing ? { retires: [savedWorkRetirement(entry.meta.id)] } : {};
+        void enqueueNotification(commandCompletionText(entry.meta, result), entry.meta.notificationKey, [entry.meta], false, { record, recorded, ...retires });
         return;
       }
       leave();
@@ -480,7 +523,7 @@ export function createBackgroundWorkRegistry(opts: RegistryOptions): BackgroundW
         if (args.removePersonShellFiles) void Promise.resolve(output).then(args.removePersonShellFiles, () => {});
         return;
       }
-      onSettled(entry, result, outcome.ok);
+      if (!savedWorkTakesEnd(entry, result)) onSettled(entry, result, outcome.ok);
       notifyChange();
     };
 
@@ -537,26 +580,11 @@ export function createBackgroundWorkRegistry(opts: RegistryOptions): BackgroundW
   function activeBackgroundCommands(): ActiveBackgroundCommandDescriptor[] {
     const commands: ActiveBackgroundCommandDescriptor[] = [];
     for (const entry of active.values()) {
-      if (entry.meta.toolUseId === undefined || entry.wait) continue;
+      if (entry.meta.toolUseId === undefined || entry.wait || savedWork?.holds(entry.meta.id)) continue;
       // The stop of a host execution is a request, not its settlement. Keep its live
       // descriptor until `done` settles so the project stays open for it.
       if (!entry.kill || (entry.stopRequestedBy !== undefined && !isHostExecution(entry.meta))) continue;
-      const descriptor = {
-        id: entry.meta.id,
-        description: entry.meta.description,
-        toolUseId: entry.meta.toolUseId,
-        startedAtMs: entry.startedAtMs,
-      };
-      if (entry.meta.model === undefined) {
-        commands.push(descriptor);
-      } else {
-        commands.push({
-          ...descriptor,
-          model: entry.meta.model,
-          ...(entry.meta.effort === undefined ? {} : { effort: entry.meta.effort }),
-          ...(entry.meta.roleSessionId === undefined ? {} : { roleSessionId: entry.meta.roleSessionId }),
-        });
-      }
+      commands.push(liveDescriptor(entry.meta, entry.meta.toolUseId, entry.startedAtMs));
     }
     return commands;
   }
@@ -565,7 +593,10 @@ export function createBackgroundWorkRegistry(opts: RegistryOptions): BackgroundW
   function release(entry: ActiveEntry): void {
     clearStall(entry);
     active.delete(entry.meta.id);
-    if (entry.meta.toolUseId !== undefined) activeByToolUse.delete(entry.meta.toolUseId);
+    if (entry.meta.toolUseId !== undefined) {
+      activeByToolUse.delete(entry.meta.toolUseId);
+      crossing.delete(entry.meta.toolUseId);
+    }
     liveCommands.delete(entry.meta.id);
     entry.stopObservingInterruption?.();
   }
@@ -794,6 +825,16 @@ export function createBackgroundWorkRegistry(opts: RegistryOptions): BackgroundW
     holdsWait: (toolUseId) => activeByToolUse.get(toolUseId)?.wait === true,
     activeBackgroundCommands,
     liveCommands: () => liveCommands,
+    crossReplacements(owner) {
+      savedWork = owner;
+      return crossing;
+    },
+    listReleased(processId) {
+      const entry = active.get(processId);
+      if (!entry) return;
+      recordCommand(indexRecord(entry.meta, entry.startedAtMs));
+      notifyChange();
+    },
     async reportLostScripts(reader, sessionId) {
       for (const { meta, startedAtMs, result } of await lostScripts(reader, sessionId, (processId) => processes.record(processId) !== undefined)) {
         // No one saw the end, which the record states by the start.
@@ -807,7 +848,7 @@ export function createBackgroundWorkRegistry(opts: RegistryOptions): BackgroundW
     readProcessOutput: processes.readOutput,
     streamExecutionOutput,
     recordSettlement: (meta, result, timing) => {
-      recordCommand(commandIndexRecord(meta, timing.startedAtMs, { result, settledAtMs: timing.settledAtMs }));
+      recordCommand(indexRecord(meta, timing.startedAtMs, { result, settledAtMs: timing.settledAtMs }));
       return recordSettledOutput(meta, result);
     },
     deliverDurableSubagentNotification,

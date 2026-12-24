@@ -1,6 +1,7 @@
 import { redactSecretEntries, redactSecrets } from "../../../../infra/redact-secrets.js"
 import type { CodeModeLimits } from "../limits.js"
 import type { RetainedOutput } from "../result-format.js"
+import type { OutputState } from "./script-snapshot.js"
 
 /** More than the check of long work shows of it, so that check states its own cut. */
 const LATEST_LINE_CHARS = 2_000
@@ -15,18 +16,18 @@ export interface LatestOutput {
  *  input previews the host's batch reports, on one trailing timer. It also
  *  keeps the guest's retained `text()` items, which it never publishes. It
  *  is the one holder of a script's output, on whatever Workers the script ran. */
-export function createLogMirror(emit: (text: string) => void, limits: CodeModeLimits) {
-  const consoleLines: string[] = []
-  let dropped: string | undefined
-  const texts: string[] = []
-  let droppedTexts: string | undefined
+export function createLogMirror(emit: (text: string) => void, limits: CodeModeLimits, restored?: OutputState) {
+  const consoleLines: string[] = [...restored?.lines ?? []]
+  let dropped = restored?.dropped
+  const texts: string[] = [...restored?.texts ?? []]
+  let droppedTexts = restored?.droppedTexts
   /** The end of the lines that the guest did not keep, whose last line is the latest one of the script. */
-  let droppedTail: string | undefined
+  let droppedTail = restored?.droppedTail
   let loggedAtMs = 0
   let latest: LatestOutput | undefined
-  const nestedRows: { readonly consolePosition: number; readonly text: string }[] = []
-  let nestedBytes = 0
-  let omittedNestedRows = 0
+  const nestedRows: { readonly consolePosition: number; readonly text: string }[] = [...restored?.nestedRows ?? []]
+  let nestedBytes = nestedRows.reduce((total, { text }) => total + Buffer.byteLength(text, "utf8") + 1, 0)
+  let omittedNestedRows = restored?.omittedNestedRows ?? 0
   let dirty = false
   let timer: ReturnType<typeof setTimeout> | undefined
 
@@ -65,6 +66,11 @@ export function createLogMirror(emit: (text: string) => void, limits: CodeModeLi
     snapshot: (): RetainedOutput => ({
       ...texts.length > 0 || droppedTexts !== undefined ? { texts: droppedTexts === undefined ? [...texts] : [...texts, droppedTexts] } : {},
       ...consoleSnapshot(),
+    }),
+    /** Everything that the mirror holds, for the build that continues the script. */
+    state: (): OutputState => ({
+      lines: consoleLines, texts, nestedRows, omittedNestedRows,
+      ...(dropped === undefined ? {} : { dropped }), ...(droppedTail === undefined ? {} : { droppedTail }), ...(droppedTexts === undefined ? {} : { droppedTexts }),
     }),
     /** As the last publication redacted it, so a read costs nothing. */
     latest: (): LatestOutput | undefined => latest,

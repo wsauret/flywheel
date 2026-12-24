@@ -127,6 +127,8 @@ export interface RuntimeSupervisorDeps {
    *  replacement asked for the stop: every host that closes from then on then
    *  hands its running commands over. */
   readonly beginStop: () => boolean
+  /** Stops the work of the modules that the next build continues, before any held command moves to the background. */
+  readonly stopModuleWork?: () => Promise<void>
   /** The executor's keeper of handed-over commands no session host holds.
    *  Stop reaches a kept command through it, and the stop closes it once
    *  every host has closed with its runner, so at a planned replacement its

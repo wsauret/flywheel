@@ -8,8 +8,9 @@ import { randomUUID } from "node:crypto";
 
 import { Log } from "../../../../infra/diagnostics/log.js";
 import { scriptTitle } from "../../../../infra/substrate/output/tools/displays/code.js";
-import type { AsyncEventReadSurface } from "../../../../infra/substrate/store/event-store-types.js";
+import type { AsyncEventStateReadSurface } from "../../../../infra/substrate/store/event-store-types.js";
 import { readRunningCommands } from "../../runtime-facts/background-index-projection.js";
+import { SAVED_WORK_IN_FLIGHT_KIND, type SavedWorkRow } from "../saved-work.js";
 import type { BackgroundWorkMeta, BackgroundWorkResult, ToolCallIdentity } from "./background-work-types.js";
 
 const log = Log.create({ service: "background-scripts" });
@@ -24,36 +25,33 @@ export const SCRIPT_NOTICE_TAG = `${SCRIPT_WORK_TYPE}_notification`;
 /** One notice for each script, so a repeat after a crash commits once. */
 const noticeKey = (toolUseId: string): string => `code-script:${toolUseId}`;
 
-/** The identity of a script that leaves its call. */
-export function backgroundScriptMeta({ code, toolUseId, ...identity }: { readonly code: string; readonly toolUseId: string } & ToolCallIdentity): BackgroundWorkMeta {
+/** The identity of a script that leaves its call with this `code`, or that left it earlier, as a record of it states it:
+ *  the background index, or the row of a script that a planned replacement saved. */
+export function backgroundScriptMeta({ toolUseId, parentToolUseId, modelRequestId, ...script }: { readonly toolUseId: string } & ToolCallIdentity & ({ readonly code: string } | Pick<SavedWorkRow, "processId" | "description">)): BackgroundWorkMeta & { readonly notificationKey: string } {
+  const { processId, description } = "code" in script ? { processId: `${SCRIPT_PROCESS_PREFIX}${randomUUID().slice(0, 8)}`, description: scriptTitle(script.code) } : script;
   return {
-    id: `${SCRIPT_PROCESS_PREFIX}${randomUUID().slice(0, 8)}`,
+    id: processId,
     type: SCRIPT_WORK_TYPE,
-    description: scriptTitle(code),
+    description,
     toolUseId,
     notificationKey: noticeKey(toolUseId),
     leftItsCall: true,
-    ...identity,
+    ...(parentToolUseId ? { parentToolUseId } : {}),
+    ...(modelRequestId ? { modelRequestId } : {}),
   };
 }
 
-/** Each script that its session records as running and that this host does not `own`, with the result that its notice
- *  states: the process that ran it crashed. */
-export async function lostScripts(reader: AsyncEventReadSurface, sessionId: string, owns: (processId: string) => boolean): Promise<{ readonly meta: BackgroundWorkMeta; readonly startedAtMs: number; readonly result: BackgroundWorkResult }[]> {
+/** Each script that its session records as running, that this host does not `own`, and that no planned replacement saved,
+ *  with the result that its notice states: the process that ran it crashed. A saved script has a row until its end is
+ *  recorded, and the host that adopts the row reports it. */
+export async function lostScripts(reader: AsyncEventStateReadSurface, sessionId: string, owns: (processId: string) => boolean): Promise<{ readonly meta: BackgroundWorkMeta; readonly startedAtMs: number; readonly result: BackgroundWorkResult }[]> {
   const records = [...(await readRunningCommands(reader, sessionId)).values()];
-  return records.filter(({ processId }) => processId.startsWith(SCRIPT_PROCESS_PREFIX) && !owns(processId)).map((record) => {
+  if (records.length === 0) return [];
+  const saved = new Set((await reader.readInFlight(sessionId, SAVED_WORK_IN_FLIGHT_KIND)).map(({ key }) => key));
+  return records.filter(({ processId }) => processId.startsWith(SCRIPT_PROCESS_PREFIX) && !owns(processId) && !saved.has(processId)).map((record) => {
     log.info("a crash ended a background script", { sessionId, processId: record.processId, toolUseId: record.toolUseId });
     return {
-      meta: {
-        id: record.processId,
-        type: SCRIPT_WORK_TYPE,
-        description: record.description,
-        toolUseId: record.toolUseId,
-        notificationKey: noticeKey(record.toolUseId),
-        leftItsCall: true,
-        ...(record.parentToolUseId ? { parentToolUseId: record.parentToolUseId } : {}),
-        ...(record.modelRequestId ? { modelRequestId: record.modelRequestId } : {}),
-      },
+      meta: backgroundScriptMeta(record),
       startedAtMs: record.startedAtMs,
       result: {
         status: "failed",

@@ -10,7 +10,7 @@ import { readCurrentExecutionCwd } from "../../../session/metadata/session-execu
 import { createSessionFactWriter, type SessionFactWriter } from "../../../session/persistence/session-fact-writer.js"
 import type { SessionStore } from "../../../session-store/types.js"
 import type { CommandCatalogProjection } from "./command-catalog-projection.js"
-import { readChildSessionRunEvidence, subagentSessionActions, workflowMemberActive } from "../../../session/control/child-session-run-evidence.js"
+import { readChildSessionRunEvidence, subagentSessionActions, workflowMemberActive } from "../../../session/control/messaging/child-session-run-evidence.js"
 import type { Session } from "../../../session/metadata/schemas.js"
 import type { CommandSession } from "./command-host.js"
 import type { DefinitionAvailabilityOwner } from "../../../config/policy/definition-availability.js"

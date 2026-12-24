@@ -14,7 +14,9 @@ const CRASH_RECORD = interruptedWorkMessage({ finishedTools: [], unconfirmedTool
 
 /** The tasks the fixture provider tells apart, each by its text in a user
  *  turn. No task's text contains another's. A child's prompt is its own user
- *  turn; its parent's user turns never carry it. */
+ *  turn; its parent's user turns never carry it. That turn also carries the
+ *  words of the person in the chat that started the child (PI-AGENT-187),
+ *  which name the parent's task. */
 export const TASKS = {
   chat: "TASK-CHAT: answer when the fixture releases you",
   idle: "TASK-IDLE: answer at once",
@@ -59,17 +61,27 @@ export const TASKS = {
   mutates: "TASK-EDITS: start the fixture command that edits the project in a private copy",
   stoppedWait: "TASK-STOPPED-WAIT: investigate with the fixture server running until the model has no capacity",
   interruptedWait: "TASK-INTERRUPTED-WAIT: investigate with the fixture server running until the model has no capacity",
+  script: "TASK-SCRIPT: run the fixture script",
+  scriptChild: "TASK-SCRIPT-CHILD: read nothing and hand off at once",
 } as const
 export type TaskKey = keyof typeof TASKS
-// A request takes the first task its user text names.
+// A request takes the first task its user text names, so a child's task
+// comes before the task of the chat that launches it.
 const TASK_KEYS: readonly TaskKey[] = [
   "chat", "idle", "child", "parent", "ask", "workflow", "stepChild", "stepParent", "followUp", "followUpBackground", "followStep", "shell", "person",
   "first", "second", "stop", "stopShell", "background", "idleBackground", "stepBackground", "childBackground", "backgroundParent",
   "childForeground", "foregroundParent",
   "cutFirst", "holding", "cutLimit", "cutKilled", "killHolding", "lateChat", "lateOpen", "lateWorkflow", "restarted",
   "serverCutFirst", "serverHolding", "admittedServer", "stopTarget", "deadline", "exitsEarly", "killedExecutor", "mutates",
-  "stoppedWait", "interruptedWait",
+  "stoppedWait", "interruptedWait", "scriptChild", "script",
 ]
+
+/** The prompt of the script task's own model call. */
+export const SCRIPT_MODEL_PROMPT = "FIXTURE-SCRIPT-MODEL-CALL"
+/** The directory that the script task's chat moves to once its script runs. */
+export const SCRIPT_MOVED_DIRECTORY = "moved"
+/** The path of the script task's web requests. */
+export const SCRIPT_WEB_PATH = "/fixture-script"
 
 /** The hard deadline of the deadline task's command, in seconds: long enough
  *  for the replacement and the adoption to finish first. */
@@ -159,6 +171,9 @@ export function startReplacementProvider(options: { readonly markerDir: string }
   const traces = new Map<TaskKey, TaskTrace>(TASK_KEYS.map((key) => [key, trace()]))
   const probes = new Map<TaskKey, () => boolean>()
   const successors = new Set<TaskKey>()
+  let script = ""
+  /** The requests that the script task made outside its chat's turns, by kind. */
+  const scriptRequests = { GET: 0, POST: 0, model: 0 }
   let holdContinued = false
   const continuedEntered = Promise.withResolvers<void>()
   const never = new Promise<void>(() => {})
@@ -319,6 +334,21 @@ export function startReplacementProvider(options: { readonly markerDir: string }
     foregroundParent: (_request, body, text, task) => parentTurn(body, text, task, "foreground-dispatch-1", "general", TASKS.childForeground, () => answer({ content: "Parent finished." })),
     stoppedWait: waitingStep("stoppedWait", "stopped-wait-1"),
     interruptedWait: waitingStep("interruptedWait", "interrupted-wait-1"),
+    // The script runs in the background while the chat moves to another
+    // directory and is then held until the cut.
+    script: (request, body, _text, task, continued) => {
+      if (continued || successors.has("script")) return answer({ content: "The script reports by itself." })
+      if (!hasToolResult(body, "script-1")) return call("script-1", "code", { input: script })
+      if (!hasToolResult(body, "script-move")) return call("script-move", "change_directory", { path: SCRIPT_MOVED_DIRECTORY })
+      task.entered.resolve()
+      return held(request)
+    },
+    scriptChild: (request, body, _text, task) => {
+      if (hasToolResult(body, "script-child-handoff")) return answer({ content: "Child finished." })
+      if (successors.has("script")) return call("script-child-handoff", "handoff", { summary: "Child finished the fixture task." })
+      task.entered.resolve()
+      return held(request)
+    },
     lateWorkflow: (request, _body, _text, task, continued) => {
       if (continued) return call("late-step-handoff", "handoff", STEP_HANDOFF)
       task.entered.resolve()
@@ -334,8 +364,17 @@ export function startReplacementProvider(options: { readonly markerDir: string }
       if (pathname.endsWith("/models")) {
         return Response.json({ object: "list", data: [MODEL].map((id) => ({ id, object: "model", created: 0, owned_by: "fixture" })) })
       }
+      if (pathname === SCRIPT_WEB_PATH) {
+        scriptRequests[request.method === "POST" ? "POST" : "GET"] += 1
+        if (!successors.has("script")) await never
+        return new Response("fixture page")
+      }
       const body: unknown = await request.json()
       const text = userText(body)
+      if (text.includes(SCRIPT_MODEL_PROMPT)) {
+        scriptRequests.model += 1
+        return successors.has("script") ? answer({ content: "fixture model answer" }) : held(request)
+      }
       if (!requestHasTools(body) || isSessionTitleRequest(body)) return answer({ content: "TITLE: Fixture session\nSHORT: Fixture" })
       const launch = /FIXTURE-WORKFLOW-LAUNCH:([a-zA-Z]+):([a-zA-Z0-9+/=]+)/.exec(text)
       // The launching chat takes turns of its own after its launch, and the
@@ -396,6 +435,14 @@ export function startReplacementProvider(options: { readonly markerDir: string }
     trace: get,
     commandStarted: (id: string) => fs.existsSync(commandPath(id, "started")),
     commandPid: (id: string) => Number(fs.readFileSync(commandPath(id, "started"), "utf8").trim()),
+    /** Sets the program of the script task, which begins on this build. */
+    setScript: (source: string) => {
+      script = source
+      successors.delete("script")
+    },
+    scriptRequests: () => ({ ...scriptRequests }),
+    /** A shell command that runs until the test releases it, as every fixture command. */
+    heldCommand,
     commandLaunchCount: (id: string) => fs.readFileSync(commandPath(id, "launches"), "utf8").trim().split("\n").length,
     continueOnSuccessor: (key: TaskKey) => { successors.add(key) },
     releaseCommand: (id: string) => { fs.writeFileSync(commandPath(id, "release"), "") },

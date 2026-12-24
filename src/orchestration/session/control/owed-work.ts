@@ -35,7 +35,7 @@ import { nextRunCut } from "../metadata/workflow-run-record.js"
 import { capacityWaitRetirement, readCapacityWait, readCapacityWaits } from "./capacity-wait-cell.js"
 import { readAttemptNeedsHost, readChildStop, readOwesContinuation } from "./chat-session-run-evidence.js"
 import { dropHostedWorkflow, hostedWorkflowDrop, HOSTED_WORKFLOW_IN_FLIGHT_KIND, isHostedWorkflow } from "./hosted-workflow-cell.js"
-import { liveWorkflowControl, whenLiveChildRun } from "./live-session-control.js"
+import { liveWorkflowControl, notifyLiveSessionRemoved, whenLiveChildRun } from "./live-session-control.js"
 import { installedChildSessionHistory } from "./module-session-operations.js"
 
 const log = Log.create({ service: "owed-work" })
@@ -221,6 +221,8 @@ export async function endOwedTurn(input: OwedWorkPorts, turn: {
   }
   await recordInterrupt(input, turn, [capacityWaitRetirement])
   await input.manager.updateLifecycleState(sessionId, "inactive")
+  // A script can wait for a child that no build started again.
+  notifyLiveSessionRemoved(input.reader, sessionId)
 }
 
 /** Pauses the work of an agent at rest: its kept commands and each of its

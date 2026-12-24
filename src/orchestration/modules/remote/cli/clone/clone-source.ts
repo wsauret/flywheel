@@ -3,7 +3,7 @@ import { basename, dirname, join, relative, resolve, sep } from "node:path"
 
 import type { OwnedCommandRunner } from "../../../../../infra/owned-command.js"
 import { FLYWHEEL_DIR_NAME } from "../../../../../infra/platform/files/directory-authorities.js"
-import { resolveEventStoreDbFile } from "../../../../../infra/platform/files/paths.js"
+import { resolveEventStoreDbFile, SAVED_WORK_DIR } from "../../../../../infra/platform/files/paths.js"
 import { errnoCode } from "../../../../../infra/platform/files/system-error.js"
 import { isRecord } from "../../../../../infra/guards/record.js"
 import { readEventStoreFile } from "../../../../../infra/substrate/store/event-store-snapshot.js"
@@ -193,7 +193,7 @@ export async function privateFilesOf(entries: readonly TreeEntry[], root: string
 export function isLocalState(path: string): boolean {
   const [top = ""] = path.split("/")
   return /^(conversation-search|session-summary|projection-folds|flywheel)\.sqlite/.test(top)
-    || top === "project-serving.open" || top === "log" || top === "worktrees" || top.includes(".lock")
+    || top === "project-serving.open" || top === "log" || top === "worktrees" || top === basename(SAVED_WORK_DIR) || top.includes(".lock")
     || /^sessions\/[^/]+\/owner\.pid$/.test(path)
 }
 

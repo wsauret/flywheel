@@ -292,6 +292,7 @@ export function createChatSession(callbacks: ChatCallbacks, deps: ChatSessionDep
     releaseForegroundBash: (toolUseId) => inSession(() => lifecycle.releaseForegroundBash(toolUseId)),
     transferForegroundForReplacement: () => inSession(() => lifecycle.transferForegroundForReplacement()),
     adoptHandedOver: () => inSession(() => lifecycle.adoptHandedOver()),
+    continueSavedWork: () => inSession(() => lifecycle.continueSavedWork()),
     adoptHeldInput: () => inSession(() => lifecycle.adoptHeldInput()),
     recallQueuedMessage: () => inSession(() => controls.recallQueuedMessage()),
     abort() {

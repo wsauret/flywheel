@@ -207,7 +207,7 @@ function hostRuntimes(assembly: PromptAssembly, purpose: AgentPurpose): (readonl
     list: notDispatched, subscribe: () => noop, diff: notDispatched, prepare: notDispatched, apply: notDispatched,
     refresh: notDispatched, proposal: () => undefined, finalizeSkillPublication: notDispatched,
   };
-  const mcp = { ports: { namespaces: () => [{ name: "docs", description: "external tools" }], tools: () => [{ server: "docs", name: "lookup", inputSchema: { type: "object" } }], call: notDispatched, toolsGeneration: () => 0 } };
+  const mcp = { ports: { namespaces: () => [{ name: "docs", description: "external tools" }], tools: () => [{ server: "docs", name: "lookup", inputSchema: { type: "object" } }], call: notDispatched, toolsGeneration: () => 0, binding: () => undefined } };
   const codeMode: CodeModeRuntime = { createTool: codeToolFactory(createCodeModeService({ openWorker: notDispatched })), callModel: notDispatched };
   // SAFETY: tool construction reads no field of the experiment dependencies; only a call does.
   // oxlint-disable-next-line typescript/consistent-type-assertions -- boundary: stand-in dependencies of tools that never run

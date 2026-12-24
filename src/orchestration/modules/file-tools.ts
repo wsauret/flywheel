@@ -48,9 +48,10 @@ const read = {
   registrations: {
     [readDefinition.name]: {
       capabilities: [],
+      safeToRepeat: true,
       create: ({ kernel }) => ({ tool: kernel.purpose.kind === "workflow-agent" ? wholeFileReadDefinition : readDefinition }),
     },
-    read_file: { capabilities: [], scriptFunction: "Bun.file", recordsWhenTaken: true, create: () => ({ tool: readFileDefinition }) },
+    read_file: { capabilities: [], scriptFunction: "Bun.file", recordsWhenTaken: true, safeToRepeat: true, create: () => ({ tool: readFileDefinition }) },
   },
 } satisfies ToolDeclaration
 

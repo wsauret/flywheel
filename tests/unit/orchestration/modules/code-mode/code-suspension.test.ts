@@ -5,7 +5,7 @@ import { asRecord } from "../../../../../src/infra/guards/record.js";
 import type { ToolResult } from "../../../../../src/orchestration/agent-runtime/tools/types.js";
 import type { GuestMessage, HostMessage } from "../../../../../src/orchestration/modules/code-mode/invocation/invocation-protocol.js";
 import { CODE_MODE_LIMITS, type CodeModeLimits } from "../../../../../src/orchestration/modules/code-mode/limits.js";
-import { makeScriptRuntime, type RetainedView, type ScriptProgram, type ScriptRuntimeOptions } from "../../../../../src/orchestration/modules/code-mode/script/runtime.js";
+import { makeScriptRuntime, type RetainedView, type ScriptProgram, type ScriptRuntimeOptions, type SuspendScript } from "../../../../../src/orchestration/modules/code-mode/script/runtime.js";
 import { InProcessInvocationWorker, workerLog } from "../../../../helpers/code-mode-worker.js";
 import { codeToolFixtures, sharedTool } from "./_code-tool-fixtures.js";
 
@@ -235,7 +235,7 @@ describe("a script that only waits on its calls", () => {
     const stopped = scripts.run(source, { signal: turn.signal });
     await scripts.report("open", "suspended");
     turn.abort();
-    const account = 'Tool calls that already ran; a failed script doesn\'t undo them:\n- slow({"name":"done"})\nCalls still running when the program ended, whose effects may have completed: slow. Check their effects before you run them again.';
+    const account = 'Tool calls that already ran; they are not undone:\n- slow({"name":"done"})\nCalls still running when the program ended, whose effects may have completed: slow. Check their effects before you run them again.';
     expect(await stopped).toEqual({ outcome: "interrupted", content: `Execution was interrupted by the user.\n\n${account}` });
 
     const closed = scripts.run(source);
@@ -434,7 +434,8 @@ function guest(options: Partial<ScriptRuntimeOptions> = {}) {
 describe("the state of a suspended script", () => {
   it("holds its store() changes, output budgets and dropped lines, and no saved variable keeps it", async () => {
     const snapshot: [string, string][] = [["kept", "1"], ["gone", "2"]];
-    const first = guest({ onWait: ({ suspend }) => { void Effect.runPromise(suspend(1_000_000)); } });
+    let suspend: SuspendScript | undefined;
+    const first = guest({ onRun: (take) => { suspend = take; }, onWait: () => { if (suspend) void Effect.runPromise(suspend(1_000_000)); } });
     const source = `
       let total = 1; const add = (n) => { total += n; return total };
       store("gone", undefined); store("made", 3);

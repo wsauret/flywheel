@@ -38,7 +38,7 @@ test("a child continues its same run and reads its recorded crash after the pare
     }
     const resumed: string[] = []
     expect(await continueOwedWork({
-      reader, writer, manager, lanes: createKeyedLanes(), settle: async () => {}, stopped: () => false, settled: () => {},
+      reader, writer, manager, lanes: createKeyedLanes(), settle: async () => {}, stopped: () => false, settled: () => {}, endSavedScripts: async () => {},
       supervisor: { activateSession: async () => { throw new Error("not a chat") } },
       dispatch: resumeDispatch(async (mutation) => {
         const result = await host.service.resume(mutation.sessionId)
@@ -74,7 +74,7 @@ describe("RuntimeSupervisor served stop", () => {
     await putHostedWorkflow(writer, WORKFLOW)
     let result: Awaited<ReturnType<typeof run>> | undefined
     expect(await continueOwedWork({
-      reader, writer, manager, lanes: ctx.lanes, settle: async () => {}, stopped: () => false, settled: () => {},
+      reader, writer, manager, lanes: ctx.lanes, settle: async () => {}, stopped: () => false, settled: () => {}, endSavedScripts: async () => {},
       supervisor: { activateSession: async () => { throw new Error("not a chat") } },
       dispatch: async () => { throw new Error("not a chat or child") },
       workflows: { resumeWorkflow: async (sessionId) => {
@@ -160,6 +160,8 @@ describe("RuntimeSupervisor served stop", () => {
     }) })
     const supervisor = createRuntimeSupervisor({
       ...deps, served: true, beginStop: () => handsOver,
+      // The scripts stop before any held command moves, so none reads the move as its command's result (ARCH-TOOLS-030).
+      stopModuleWork: async () => { order.push("scripts stop"); await Bun.sleep(1); order.push("scripts stopped") },
       workflowHosts: { ...ctx.workflowHosts, allIds: () => [WORKFLOW], get: () => workflow },
     })
     let stop: Promise<void> | undefined
@@ -169,13 +171,13 @@ describe("RuntimeSupervisor served stop", () => {
       stop = supervisor.disposeAll()
       if (handsOver) {
         await transferStarted.promise
-        expect(order.toSorted()).toEqual(["chat transfer", "workflow transfer"])
+        expect(order).toEqual(["scripts stop", "scripts stopped", "chat transfer", "workflow transfer"])
       }
       releaseTransfer.resolve()
       await stop
 
       expect(order).toEqual([
-        ...(handsOver ? ["chat transfer", "workflow transfer"] : []),
+        ...(handsOver ? ["scripts stop", "scripts stopped", "chat transfer", "workflow transfer"] : []),
         "child cut: exit", "workflow cut", "chat cut: exit",
       ])
     } finally {

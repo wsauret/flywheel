@@ -357,7 +357,7 @@ describe("Code Mode invocation Worker", () => {
     const results = await Promise.all(Array.from({ length: 5 }, (_, index) => fixture.code.execute({ source }, fixture.context(`deadline-${index}`))));
     // The four that only wait give up their Workers, so the fifth runs too, and each deadline goes on (ARCH-TOOLS-081).
     expect(performance.now() - started).toBeLessThan(10_000);
-    const ran = "read reply\n\nScript error:\nExecution timed out after 2000ms.\n\nTool calls that already ran; a failed script doesn't undo them:\n- read({})\nCalls still running when the program ended, whose effects may have completed: hold. Check their effects before you run them again.";
+    const ran = "read reply\n\nScript error:\nExecution timed out after 2000ms.\n\nTool calls that already ran; they are not undone:\n- read({})\nCalls still running when the program ended, whose effects may have completed: hold. Check their effects before you run them again.";
     expect(results.map(({ content }) => content)).toEqual([ran, ran, ran, ran, ran]);
     expect(results.every(({ outcome }) => outcome === "error")).toBe(true);
     expect(fixture.maxOpenWorkers()).toBe(4);

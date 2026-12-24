@@ -18,8 +18,12 @@ import { errorMessage } from "../../../../infra/diagnostics/error-message.js"
 import type { AsyncEventStateReadSurface, AsyncEventWriter } from "../../../../infra/substrate/store/event-store-types.js"
 import { Log } from "../../../../infra/diagnostics/log.js"
 import type { CommandHandoverAuthority } from "../../../agent-runtime/background-execution/command-handover.js"
+import { endSavedWorkAtRest, removeUnnamedFiles } from "../../../agent-runtime/background-execution/saved-work-end.js"
 import type { ChatRunner } from "../../../chat/runner-types.js"
 import { allCommandHandoversAsync, type StoredCommandHandover } from "../../../session/command-handover.js"
+import { SAVED_WORK_IN_FLIGHT_KIND, savedWorkOf } from "../../../session/control/saved-work.js"
+import { readSessionMetadata } from "../../../session/metadata/catalog/session-metadata-store.js"
+import type { OwedWork } from "../../../session/control/owed-work.js"
 import type { SessionManager } from "../../../session/manager.js"
 import type { CommandKeeper } from "../../runtime/command-keeper.js"
 
@@ -45,6 +49,7 @@ export function composeExecutorCommandHandover(input: {
   readonly writer: AsyncEventWriter
   readonly launcher: CommandHandoverAuthority["launcher"]
   readonly userDataRoot: string
+  readonly projectRoot: string
   readonly keeper: CommandKeeper
 }): ExecutorCommandHandover {
   let replaced = false
@@ -55,6 +60,7 @@ export function composeExecutorCommandHandover(input: {
     writer: input.writer,
     launcher: input.launcher,
     userDataRoot: input.userDataRoot,
+    projectRoot: input.projectRoot,
     lane: serveLaneFor(process.execPath),
     handsOver: () => handsOver,
     takeKept: (stored, receiveOutput) => input.keeper.take(stored, receiveOutput),
@@ -127,4 +133,56 @@ export async function adoptHandedOverCommands(input: ChatHostAttach & Pick<Execu
   input.signal.throwIfAborted()
   await input.keep(unattached)
   log.info("swept the handed-over commands that remained", { rows: rows.length, kept: unattached.length, ms: Math.round(performance.now() - startedAt) })
+}
+
+/** Starts one attempt for each chat that owns a script that an earlier build saved, and waits for none of them. The attempt
+ *  gives the chat a loop, which continues the script with the tools that its agent may call now and makes no model request,
+ *  and an attempt that fails ends the script with its report. Run it after the continuation of the turns that the
+ *  replacement cut, which gives their chats a loop. A child or an agent of a workflow continues its script with its own
+ *  continuation (ARCH-TOOLS-090). Answers the attempts, which never reject. Until an attempt settles, no session shows its
+ *  script, so the caller holds the project open for it. */
+export async function continueSavedScripts({ authority, manager, supervisor, signal }: Omit<ChatHostAttach, "supervisor"> & {
+  readonly supervisor: Pick<ChatHostAttach["supervisor"], "activateSession"> & { ensureChatRunner(sessionId: string): Promise<Pick<ChatRunner, "continueSavedWork">> }
+  readonly authority: SavedScriptStores
+  readonly signal: AbortSignal
+}): Promise<readonly Promise<void>[]> {
+  const attempts: Promise<void>[] = []
+  for (const sessionId of await authority.projectionReader.sessionsWithInFlight(SAVED_WORK_IN_FLIGHT_KIND)) {
+    signal.throwIfAborted()
+    const session = await manager.read(sessionId)
+    // The read also reports the rows that this release cannot read.
+    const rows = await savedWorkOf(authority.projectionReader, sessionId)
+    if (session?.kind !== "chat" || !rows.some(({ conversationId }) => conversationId === session.conversationId)) continue
+    attempts.push((async () => {
+      try {
+        if (await supervisor.activateSession(sessionId)) await (await supervisor.ensureChatRunner(sessionId)).continueSavedWork()
+      } catch (err) {
+        if (signal.aborted) return
+        log.warn("a chat with a saved script could not start", { sessionId, reason: errorMessage(err) })
+        await endSavedWorkAtRest(authority, sessionId, "its chat could not start")
+      }
+    })().catch((err: unknown) => { log.warn("a saved script could not be ended; it waits for the next start", { sessionId, reason: errorMessage(err) }) }))
+  }
+  return attempts
+}
+
+type SavedScriptStores = Pick<CommandHandoverAuthority, "reader" | "projectionReader" | "writer" | "projectRoot">
+
+/** Ends the saved scripts of the agents of `work`, whose host does not start. A chat keeps its scripts, which need no turn of
+ *  it to continue. */
+export async function endSavedScriptsOf(authority: SavedScriptStores, work: OwedWork): Promise<void> {
+  if (work.kind === "chat") return
+  const { projectionReader } = authority
+  for (const sessionId of await projectionReader.sessionsWithInFlight(SAVED_WORK_IN_FLIGHT_KIND)) {
+    const session = work.kind === "workflow" ? await readSessionMetadata(projectionReader, sessionId) : null
+    if (work.kind === "workflow" ? session?.kind !== "workflow-agent" || session.workflowMembership.workflowId !== work.workflowId : sessionId !== work.sessionId) continue
+    await endSavedWorkAtRest(authority, sessionId, "its agent did not start again")
+  }
+}
+
+/** Removes, once for the executor, the private files that no saved work names. The stop of the executor ends it. */
+export async function sweepSavedFiles({ projectionReader, projectRoot }: SavedScriptStores, signal: AbortSignal): Promise<void> {
+  await removeUnnamedFiles(projectionReader, projectRoot, signal).catch((err: unknown) => {
+    if (!signal.aborted) log.warn("the files of saved scripts could not be checked", { error: errorMessage(err) })
+  })
 }

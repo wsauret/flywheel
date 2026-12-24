@@ -153,7 +153,7 @@ describe("model interaction profile admission order", () => {
     }, repoDefinitions(), modelClient("test", (options) => { sent.push(options) }))
     const surface = await assembled.tools.resolve()
     effort = "high"
-    await runAgentLoop({ ...assembled, tools: { resolve: async () => surface, current: () => surface }, instruction: "Reply once." })
+    await runAgentLoop({ ...assembled, tools: { resolve: async () => surface, planSavedWork: async () => surface, current: () => surface }, instruction: "Reply once." })
     expect(sent[0]?.reasoningEffort).toBe("low")
     expect(surface.providerRuntime?.role?.effort).toBe("low")
   })
@@ -490,7 +490,7 @@ describe("development tool runtime assembly", () => {
         return [hit]
       },
       call: async () => { throw new Error("unused in this test") },
-      toolsGeneration: () => 0,
+      toolsGeneration: () => 0, binding: (server) => server,
     } satisfies McpPorts
     const moduleServices = composeModuleServices([["mcp", { ports }], ["code-mode", codeModeService()]])
 
@@ -570,7 +570,7 @@ describe("runtime tool surface completion", () => {
       namespaces: () => [{ name: "github", description: "external tools" }],
       tools: () => [{ server: "github", name: "issue_get", inputSchema: { type: "object" }, annotations: { readOnlyHint: true } }],
       call: async () => { throw new Error("unused in this test") },
-      toolsGeneration: () => 0,
+      toolsGeneration: () => 0, binding: (server) => server,
     } satisfies McpPorts
     const moduleServices = composeModuleServices([["mcp", { ports }], ["code-mode", codeModeService()]])
     const { service: gitAiAttribution, offered } = recordingAttribution()

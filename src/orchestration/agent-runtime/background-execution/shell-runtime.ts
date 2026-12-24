@@ -98,16 +98,17 @@ export function createShellRuntime(tasks: BackgroundWorkRegistry, dependencies: 
     client,
     // The running commands are read here, when the handover begins, so a
     // command that settles from now on is the handover's to account for.
-    handOver: async (host) => {
-      await Promise.all([handOverCommands(host, [...tasks.liveCommands().values()]), handOverCreatedWorktrees(host, worktrees.entries())]);
+    handOver: async (host, waiterOf) => {
+      await Promise.all([handOverCommands(host, [...tasks.liveCommands().values()], waiterOf), handOverCreatedWorktrees(host, worktrees.entries())]);
     },
-    adopt: async (host, quiet) => {
+    adopt: async (host, waiterOf, quiet) => {
       await adoptCreatedWorktrees(host, worktrees.adopt);
       return adoptHandedOverCommands(host, {
         privateCopies,
         stream: (toolUseId, text) => tasks.streamExecutionOutput(toolUseId, text),
         start: (row, owned) => startHandedOver(host, row, owned),
         holds: (processId) => tasks.liveCommands().has(processId) || tasks.processCommand(processId) !== undefined,
+        waiterOf,
         record: (command, result, settledAtMs) => tasks.recordSettlement(command.meta, result, { startedAtMs: command.startedAtMs, settledAtMs }),
       }, quiet);
     },

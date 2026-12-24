@@ -71,6 +71,9 @@ export type McpManagerResource = Omit<McpManager, "replaceServers">;
 export interface McpPorts extends Pick<McpManager, "tools" | "call"> {
   /** One namespace for every configured server that is not disabled, whatever its connection state. */
   namespaces(): readonly CodeNamespace[];
+  /** Names the definition that `server` has now, without its secret values, so that a script which a later build continues
+   *  reaches no other server under the same name. Undefined for a server that is not configured. */
+  binding(server: string): string | undefined;
   /** Names one pair of `namespaces` and `tools` lists: it advances exactly when
    *  either returns a different list, so a holder of what they returned reads
    *  them again only when it changed. Read it before the lists it covers. */

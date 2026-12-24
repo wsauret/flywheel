@@ -5,6 +5,8 @@ import { closeScopedAbortSignal, createScopedAbortSignal } from "../agent-runtim
  *  interrupted or its reservation is released. */
 export interface ChatTurnLease {
   readonly signal: AbortSignal
+  /** An interrupt closed the turn, or its reservation was released. The signal of a turn that ended by itself aborts too. */
+  readonly withdrawn?: true
 }
 
 /** The chat runner's one turn slot, which it reserves, starts, and continues
@@ -30,7 +32,7 @@ export interface ChatTurnSlot {
 
 export function createChatTurnSlot(): ChatTurnSlot {
   interface ReservedTurn {
-    readonly lease: ChatTurnLease
+    readonly lease: { signal: AbortSignal; withdrawn?: true }
     readonly settled: Deferred.Deferred<void>
     readonly close: Effect.Effect<void>
   }
@@ -56,6 +58,7 @@ export function createChatTurnSlot(): ChatTurnSlot {
     releaseTurn(lease) {
       const reserved = turnSlot
       if (!reserved || reserved.lease !== lease || "fiber" in reserved) return
+      reserved.lease.withdrawn = true
       Effect.runSync(reserved.close)
       turnSlot = null
       settle(reserved)
@@ -84,6 +87,7 @@ export function createChatTurnSlot(): ChatTurnSlot {
     closeLiveTurn() {
       const turn = turnSlot
       if (!turn || turn.lease.signal.aborted) return false
+      turn.lease.withdrawn = true
       Effect.runSync(turn.close)
       return true
     },

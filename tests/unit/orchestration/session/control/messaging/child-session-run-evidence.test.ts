@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test"
-import { subagentSessionActions } from "../../../../../src/orchestration/session/control/child-session-run-evidence.js"
+import { subagentSessionActions } from "../../../../../../src/orchestration/session/control/messaging/child-session-run-evidence.js"
 
 describe("child session admission from run evidence", () => {
   test("a running child admits a message, Interrupt, and Stop", () => {

@@ -57,7 +57,7 @@ function residentChat(activity: FrontendActivity) {
 }
 
 /** What one executor holds when the account asks its question. */
-interface Executor extends Partial<Pick<ReplacementReportDeps, "listActive" | "listForIds" | "runningChildren" | "runningWorkflows" | "keptSessions">> {
+interface Executor extends Partial<Pick<ReplacementReportDeps, "listActive" | "listForIds" | "runningChildren" | "runningWorkflows" | "keptSessions" | "continuing">> {
   readonly residents?: { readonly [sessionId: string]: FrontendActivity }
   /** Each session's published status, or a status read that fails. */
   readonly statuses?: { readonly [sessionId: string]: Status } | "unreadable"
@@ -72,8 +72,8 @@ function executor(held: Executor = {}) {
   const calls = Array.from({ length: inFlightCalls }, () => admission.admit(() => returned.promise))
   const entries = new Map(Object.entries(residents).map(([sessionId, activity]) => [sessionId, residentChat(activity)]))
   const report = createReplacementReport({
-    ...PROJECT, ...catalog(), runningChildren: () => [], runningWorkflows: () => [], keptSessions: () => [], ...reads,
-    continuing: () => false, onDraining: () => {},
+    ...PROJECT, ...catalog(), runningChildren: () => [], runningWorkflows: () => [], keptSessions: () => [], continuing: () => false, ...reads,
+    onDraining: () => {},
     sessionStore: { allIds: () => [...entries.keys()], get: (sessionId) => entries.get(sessionId) },
     client: {
       admission,
@@ -239,6 +239,19 @@ describe("executor replacement blockers", () => {
     expect(blockers.filter(delaysReplacement).map((blocker) => blocker.reason)).toEqual(["call"])
     expect(delaysReplacement({ ...PROJECT, reason: "opening" })).toBe(true)
     expect(delaysReplacement({ ...PROJECT, reason: "recovery" })).toBe(true)
+  })
+
+  test("saved work that a session takes over while the sessions are read still keeps the project open", async () => {
+    let continuing = true
+    const blockers = await blockersOf({
+      continuing: () => continuing,
+      // The read of the sessions began before the session showed the work.
+      listActive: async () => {
+        continuing = false
+        return { sessions: [], errors: [] }
+      },
+    })
+    expect(blockers).toEqual([{ ...PROJECT, reason: "turn" }])
   })
 
   test("an admitted call that has not returned is a project-level blocker", async () => {

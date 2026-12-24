@@ -31,7 +31,7 @@ import { Log } from "../../../../infra/diagnostics/log.js"
 import { runInTaskSlices, type TaskSliceScheduling } from "../../../../infra/process/task-scheduling.js"
 import { isAbortError } from "../../../../infra/timing/abort.js"
 import type { OwnedCommandRunner } from "../../../../infra/owned-command.js"
-import { AGENT_OUTPUTS_DIR, PRIVATE_COPY_RECORD, requireSessionIdComponent, SCRATCH_MUTATION_GIT_DIR, SCRATCH_MUTATIONS_DIR, SESSIONS_DIR, sessionRelativeDir, workflowRelativeDir } from "../../../../infra/platform/files/paths.js"
+import { AGENT_OUTPUTS_DIR, PRIVATE_COPY_RECORD, requireSessionIdComponent, SCRATCH_MUTATION_GIT_DIR, SCRATCH_MUTATIONS_DIR, savedWorkRelativeDir, SESSIONS_DIR, sessionRelativeDir, workflowRelativeDir } from "../../../../infra/platform/files/paths.js"
 import { directoryComponents, removeTreeUnder, writeFileUnder } from "../../../../infra/platform/files/write-file-under.js"
 
 const log = Log.create({ service: "session-artifacts" })
@@ -465,13 +465,14 @@ async function removeLinkedWorktree(worktree: LinkedWorktree, runGit: OwnedComma
   }
 }
 
-/** Delete one session's disposable trees: its session directory and its
- *  breadcrumb directory. Absence of either is success. Callers delete only after
+/** Delete one session's disposable trees: its session directory, its
+ *  breadcrumb directory, and the files of its saved work. Absence of each is success. Callers delete only after
  *  the session's runner is disposed, so nothing is writing into a tree while it
  *  is walked. */
 export function deleteSessionArtifacts(sessionId: string, projectRoot: string): void {
   removeTreeUnder(projectRoot, sessionRelativeDir(sessionId), OWNED_ROOT)
   removeTreeUnder(projectRoot, breadcrumbRelativeDir(sessionId), OWNED_ROOT)
+  removeTreeUnder(projectRoot, savedWorkRelativeDir(sessionId), OWNED_ROOT)
 }
 
 /** Removes only aggregate-owned resources. Member resources have their own session deletion. */

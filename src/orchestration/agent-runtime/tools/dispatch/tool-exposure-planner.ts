@@ -311,7 +311,7 @@ export async function planToolExposure(input: ToolExposureInput): Promise<ToolEx
       const refusal = admission.turnedOff ? moduleDisabledReason(admission.turnedOff) : missing?.reason;
       for (const id of admission.turnedOff ?? []) turnedOff.add(id);
       const settled = refusal !== undefined ? unusableTool(tool, refusal, registration.tool) : grants(input.granted, registration) ? built.tool : ungrantedTool(tool, registration.tool);
-      if (settled) functions.set(name, { tool: settled, registrationId, ...(registration.recordsWhenTaken ? { recordsWhenTaken: true } : {}), ...(registration.callSummary ? { callSummary: registration.callSummary } : {}) });
+      if (settled) functions.set(name, { tool: settled, registrationId, ...(settled === built.tool ? {} : { refused: true as const }), ...(registration.recordsWhenTaken ? { recordsWhenTaken: true } : {}), ...(registration.callSummary ? { callSummary: registration.callSummary } : {}) });
     }
     return functions;
   }
@@ -331,7 +331,7 @@ function grants(granted: ToolGrant | undefined, registration: RegisteredTool): b
  *  every input to the refusal. A script reads the refusal too, never the advice
  *  to call the tool directly. */
 function refusedTool(tool: AdvertisedTool, refusal: string): RuntimeTool {
-  const { prepareAdmission: _admission, reservedPaths: _paths, contract: _contract, directOnly: _directOnly, ...advertised } = tool;
+  const { prepareAdmission: _admission, reservedPaths: _paths, contract: _contract, directOnly: _directOnly, savedWork: _savedWork, ...advertised } = tool;
   return {
     ...advertised,
     ...tool.shortForm ? { inputValidationSchema: { type: "object", additionalProperties: true } } : {},

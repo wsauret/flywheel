@@ -18,6 +18,8 @@ export interface CallRequest {
   readonly scriptFunction?: true
   /** Set for a call that the limit on nested calls leaves out, because its own owner bounds it (ARCH-TOOLS-082). */
   readonly uncounted?: true
+  /** Set for a call inside another host function, during which the interpreter cannot suspend the script. */
+  readonly blocking?: true
 }
 
 /** One call that the program made. */
@@ -95,7 +97,7 @@ export const nestedCall = (run: RunContext, call: Pick<CallRequest, "name" | "sc
 /** Makes one call and waits for its answer inside another host function. The script keeps its Worker during it, because
  *  the interpreter cannot suspend a script around such a function. */
 export const ask = (run: RunContext, key: string, request: CallRequest): Effect.Effect<CallAnswer, unknown> => Effect.suspend(() => {
-  run.calls.start({ ...request, key, line: run.loggedLines() })
+  run.calls.start({ ...request, blocking: true, key, line: run.loggedLines() })
   return run.calls.wait(key, request.name)
 })
 

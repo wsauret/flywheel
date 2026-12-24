@@ -41,10 +41,11 @@ import type { RuntimeEvent } from "../../../infra/substrate/runtime-facts/runtim
 import { extractToolContentFact } from "../../../infra/substrate/runtime-facts/tool-content-extraction.js"
 import { createBackgroundExecutionOwner, type BackgroundExecutionOwner } from "../../agent-runtime/background-execution/background-execution-owner.js"
 import { createBackgroundWorkRegistry, type ActiveBackgroundCommandDescriptor } from "../../session/control/background-work/background-work.js"
-import { completionOf, settleCommandHandover, type CommandHandoverAuthority } from "../../agent-runtime/background-execution/command-handover.js"
+import { settleCommandHandover, type CommandHandoverAuthority } from "../../agent-runtime/background-execution/command-handover.js"
 import { emitBackgroundCommandRecorded, emitToolExecutionOutputRecorded } from "../../agent-runtime/runner/emit.js"
 import { commandHandoversOfAsync, type StoredCommandHandover } from "../../session/command-handover.js"
 import type { SessionManager } from "../../session/manager.js"
+import { savedWorkOf } from "../../session/control/saved-work.js"
 import { createSessionFactWriter } from "../../session/persistence/session-fact-writer.js"
 
 const log = Log.create({ service: "command-keeper" })
@@ -94,6 +95,12 @@ type StreamingToolTextSnapshot = ReturnType<StreamingToolTextStore["snapshot"]>
 interface KeptConversation {
   readonly sessionId: string
   readonly owner: BackgroundExecutionOwner
+}
+
+/** The saved work of one conversation that waits for each command, both by process id. */
+async function commandWaiters(reader: AsyncEventStateReadSurface, sessionId: string, conversationId: string): Promise<ReadonlyMap<string, string>> {
+  const work = (await savedWorkOf(reader, sessionId)).filter((row) => row.conversationId === conversationId)
+  return new Map(work.flatMap(({ processId, commands }) => commands.map((command) => [command.processId, processId])))
 }
 
 export function createCommandKeeper(input: {
@@ -177,6 +184,8 @@ export function createCommandKeeper(input: {
   const hold = (current: CommandHandoverAuthority, sessionId: string, conversationId: string): KeptConversation => {
     const recordOutput = outputRecorder(sessionId)
     const recordCommand = commandRecorder(sessionId)
+    let waiters: Promise<ReadonlyMap<string, string>> | undefined
+    const waiterOf = async (commandId: string): Promise<string | undefined> => (await (waiters ??= commandWaiters(current.projectionReader, sessionId, conversationId))).get(commandId)
     return {
       sessionId,
       owner: createBackgroundExecutionOwner(createBackgroundWorkRegistry({
@@ -186,7 +195,7 @@ export function createCommandKeeper(input: {
           track((async () => {
             const stored = (await commandHandoversOfAsync(current.projectionReader, sessionId, conversationId)).find(({ row }) => row.processId === command.meta.id)
             if (stored === undefined) return
-            await settleCommandHandover(input.writer, stored, completionOf(command, result), output)
+            await settleCommandHandover(current, stored, command, result, await waiterOf(command.meta.id), output)
             changed(sessionId)
           })(), "a kept command ended, and its row could not be retired; a later generation settles it", sessionId)
         },
@@ -199,7 +208,7 @@ export function createCommandKeeper(input: {
         // holds its commands, so a kept watch keeps its place for the host
         // that takes it over.
         holdsWatchEvents: () => true,
-      }), { authority: current, sessionId, conversationId, holder: "keeper" }),
+      }), { authority: current, sessionId, conversationId, holder: "keeper", waiterOf }),
     }
   }
 

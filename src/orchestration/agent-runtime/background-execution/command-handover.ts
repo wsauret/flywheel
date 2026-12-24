@@ -30,17 +30,17 @@
  */
 
 import { handoverChannelAddress, removeHandoverRemains, type OutcomeRecordRead } from "../../../infra/supervision/launch/command-handover.js"
-import { isPersonShellId } from "../../../infra/substrate/person-shell.js"
 import type { ServeLane } from "../../../infra/platform/cli-subprocess.js"
 import { errorMessage } from "../../../infra/diagnostics/error-message.js"
 import type { AsyncEventStateReadSurface, AsyncEventWriter } from "../../../infra/substrate/store/event-store-types.js"
 import { Log } from "../../../infra/diagnostics/log.js"
 import type { OwnedProcess } from "../../../infra/supervision/launch/owned-subprocess.js"
 import { backgroundLauncher, type LauncherScope } from "../../../infra/process-supervisor.js"
-import { commandHandoversOfAsync, markCommandKept, retireCommandHandover, writeCommandHandover, type CommandCompletion, type CommandHandoverRow, type StoredCommandHandover } from "../../session/command-handover.js"
+import { commandHandoverRetirement, commandHandoversOfAsync, markCommandKept, retireCommandHandover, writeCommandHandover, type CommandCompletion, type CommandHandoverRow, type StoredCommandHandover } from "../../session/command-handover.js"
 import { createSessionFactWriter } from "../../session/persistence/session-fact-writer.js"
 import type { BackgroundWorkResult } from "../../session/control/background-work/background-work-types.js"
-import { commandCompletionText } from "../../session/control/background-work/background-work-notifications.js"
+import { storeCommandEnd } from "../../session/control/saved-work.js"
+import { commandEndOf, completionOf } from "./command-end.js"
 import { handedOverPrivateCopy } from "../tools/bash/private-copy/bash-project-mutation.js"
 import type { PrivateCopyPool } from "../tools/bash/private-copy/bash-private-copy-pool.js"
 import { removePersonShellFiles, startManagedCommand, type ManagedCommand, type ManagedCommandEnd } from "../tools/bash/execution/managed-command.js"
@@ -59,6 +59,8 @@ export interface CommandHandoverAuthority {
    *  channel, and whose build its supervisor holds live. */
   readonly userDataRoot: string
   readonly lane: ServeLane
+  /** The project whose private directory holds the file of each piece of saved work. */
+  readonly projectRoot: string
   /** Whether this executor's stop for a planned replacement has begun. Every
    *  host that closes from then on hands its commands to the next build; a
    *  host that closes at any other time ends them. */
@@ -88,7 +90,7 @@ export interface CommandHandoverScope {
   readonly conversationId: string
 }
 
-interface ConversationCommandHost extends CommandHandoverScope {
+export interface ConversationCommandHost extends CommandHandoverScope {
   readonly holder: "conversation"
   /** Delivers the completion of a command this host found ended at its
    *  adoption, already held under its key: a chat publishes it as it
@@ -99,19 +101,24 @@ interface ConversationCommandHost extends CommandHandoverScope {
 
 interface KeeperCommandHost extends CommandHandoverScope {
   readonly holder: "keeper"
+  readonly waiterOf: CommandWaiters
 }
+
+/** Names the saved work that waits for a command, by the process id of each. A host reads it from the saved work of its
+ *  conversation, which is the one source of that relation (ARCH-RUNTIME-072). */
+export type CommandWaiters = (commandId: string) => string | undefined | Promise<string | undefined>
 
 /** Hands each of `commands` to the next build, for a host that closes for a
  *  planned replacement. Per command, in this order: the row, the handover
  *  word, and on its acknowledgement the drop of the registry entry. A command
  *  that ended first, or whose supervisor did not take it, ends here, and its
- *  completion is held for its conversation as its row retires. */
-export async function handOverCommands(host: CommandHandoverScope, commands: readonly ManagedCommand[]): Promise<void> {
+ *  completion is held for its conversation as its row retires, or its end goes to the saved work that `waiterOf` names. */
+export async function handOverCommands(host: CommandHandoverScope, commands: readonly ManagedCommand[], waiterOf: CommandWaiters = () => undefined): Promise<void> {
   if (!host.authority.handsOver()) return
-  await Promise.all(commands.map((command) => handOverCommand(host, command)))
+  await Promise.all(commands.map((command) => handOverCommand(host, command, waiterOf)))
 }
 
-async function handOverCommand(host: CommandHandoverScope, command: ManagedCommand): Promise<void> {
+async function handOverCommand(host: CommandHandoverScope, command: ManagedCommand, waiterOf: CommandWaiters): Promise<void> {
   const owned = command.owned
   if (owned === undefined) return
   const startedAt = performance.now()
@@ -165,17 +172,27 @@ async function handOverCommand(host: CommandHandoverScope, command: ManagedComma
     // a close. Its completion is held for its conversation as the row
     // retires, so the conversation's next run reads it once.
     if (answer.kind === "unacknowledged") command.stop()
-    await retireCommandHandover(authority.writer, stored, completionOf(command, await command.done))
+    await retireEndedCommand(authority, stored, command, await command.done, await waiterOf(command.meta.id))
     record(answer.kind, answer.kind === "exited" ? "it ended before its supervisor took it" : "its supervisor did not acknowledge the handover")
   } catch (err) {
     record("failed", errorMessage(err))
   }
 }
 
-/** Only an agent's command owes its conversation a completion (ARCH-RUNTIME-072). */
-export function completionOf(command: ManagedCommand, result: BackgroundWorkResult): CommandCompletion | undefined {
-  if (isPersonShellId(command.meta.toolUseId)) return undefined
-  return { key: command.meta.notificationKey, text: commandCompletionText(command.meta, result) }
+/** Who got the end of a command as its handover retired: the saved work that waits for it, or the conversation, which is
+ *  owed a completion only for an agent's command. Undefined when another consumer retired the handover first. */
+type RetiredEnd = { readonly to: "saved-work" } | { readonly to: "conversation"; readonly completion?: CommandCompletion } | undefined
+
+/** Retires the handover of an ended command and gives its end to `waiter`, the saved work that waits for it, or to the
+ *  conversation, in one commit. */
+async function retireEndedCommand({ projectionReader: reader, writer }: Pick<CommandHandoverAuthority, "projectionReader" | "writer">, stored: StoredCommandHandover, command: ManagedCommand, result: BackgroundWorkResult, waiter: string | undefined): Promise<RetiredEnd> {
+  const { sessionId, processId } = stored.row
+  if (waiter !== undefined) {
+    const kept = await storeCommandEnd({ reader, writer }, { sessionId, processId: waiter }, processId, await commandEndOf(command, result), commandHandoverRetirement(stored))
+    if (kept !== "unwaited") return kept === "stored" ? { to: "saved-work" } : undefined
+  }
+  const completion = completionOf(command, result)
+  return await retireCommandHandover(writer, stored, completion) ? { to: "conversation", ...(completion ? { completion } : {}) } : undefined
 }
 
 /** The registry a host adopts into. `start` builds its presence of one
@@ -192,6 +209,7 @@ interface AdoptingRegistry {
   start(row: CommandHandoverRow, owned: OwnedProcess): ManagedCommand
   holds(processId: string): boolean
   record(command: ManagedCommand, result: BackgroundWorkResult, settledAtMs: number): void | Promise<void>
+  readonly waiterOf: CommandWaiters
 }
 
 /** Adopts every command handed to this host's conversation that it does not
@@ -290,7 +308,7 @@ async function adoptRow(host: CommandHandoverHost, stored: StoredCommandHandover
 
 /** Settles the row of a command whose supervisor is gone, from the record it
  *  kept: a mutating command's copy lands first, as at any end, and the
- *  settled tail is durable before the completion is held as the row retires.
+ *  settled tail is durable before the end is stored as the row retires.
  *  Only the consumer that retires the row publishes the completion. A host
  *  of the conversation delivers it through `deliver`; the keeper leaves it
  *  held for the conversation's next run. Answers whether this consumer
@@ -306,21 +324,21 @@ async function settleRow(host: CommandHandoverHost, stored: StoredCommandHandove
   })
   const result = await command.done
   const { durationMs } = await command.settlement
-  const completion = completionOf(command, result)
-  if (!await settleCommandHandover(host.authority.writer, stored, completion, registry.record(command, result, command.startedAtMs + durationMs))) return false
-  if (completion && host.holder === "conversation") await host.deliver(completion)
-  return true
+  const retired = await settleCommandHandover(host.authority, stored, command, result, await registry.waiterOf(row.processId), registry.record(command, result, command.startedAtMs + durationMs))
+  if (retired?.to === "conversation" && retired.completion && host.holder === "conversation") await host.deliver(retired.completion)
+  return retired !== undefined
 }
 
 /** Waits for final-output durability before retiring recovery state and
  * deleting supervisor evidence and a person's raw command files. A rejected
- * write leaves all of them intact. Returns false when another consumer
- * retired the row first. */
-export async function settleCommandHandover(writer: AsyncEventWriter, stored: StoredCommandHandover, completion: CommandCompletion | undefined, output: void | Promise<void>): Promise<boolean> {
+ * write leaves all of them intact. The end goes to `waiter`, the saved work
+ * that waits for the command, or to the conversation. Undefined when another
+ * consumer retired the row first. */
+export async function settleCommandHandover(authority: Pick<CommandHandoverAuthority, "projectionReader" | "writer">, stored: StoredCommandHandover, command: ManagedCommand, result: BackgroundWorkResult, waiter: string | undefined, output: void | Promise<void>): Promise<RetiredEnd> {
   await output
-  if (!await retireCommandHandover(writer, stored, completion)) return false
-  await Promise.all([removeHandoverRemains(stored.row), removePersonShellFiles(stored.row)])
-  return true
+  const retired = await retireEndedCommand(authority, stored, command, result, waiter)
+  if (retired) await Promise.all([removeHandoverRemains(stored.row), removePersonShellFiles(stored.row)])
+  return retired
 }
 
 /** What a row says of its command, in the shape a managed command's presence

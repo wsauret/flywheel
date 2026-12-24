@@ -4,7 +4,7 @@ import { NO_MODULE_RUNTIMES } from "../../../../../../src/infra/definitions/modu
 import { EventStoreWriterService } from "../../../../../../src/infra/substrate/store/event-store-effect.js"
 import { asAsyncEventReadSurface } from "../../../../../../src/infra/substrate/store/event-store-types.js"
 import { continueCapacityWaits } from "../../../../../../src/orchestration/app-service/executor/execution/capacity-wait-continuation.js"
-import { adoptHandedOverCommands, composeExecutorCommandHandover } from "../../../../../../src/orchestration/app-service/executor/execution/executor-command-handover.js"
+import { adoptHandedOverCommands, composeExecutorCommandHandover, continueSavedScripts } from "../../../../../../src/orchestration/app-service/executor/execution/executor-command-handover.js"
 import { continueOwedWork } from "../../../../../../src/orchestration/app-service/executor/execution/owed-work-continuation.js"
 import { createSavedWorkContinuation } from "../../../../../../src/orchestration/app-service/executor/execution/saved-work-continuation.js"
 import { createCommandKeeper } from "../../../../../../src/orchestration/app-service/runtime/command-keeper.js"
@@ -20,9 +20,10 @@ import { putCapacityWait } from "../../../../../../src/orchestration/session/con
 import { readChatTurnEnd, readChatTurnEndEvidence } from "../../../../../../src/orchestration/session/control/chat-session-run-evidence.js"
 import { putHostedWorkflow } from "../../../../../../src/orchestration/session/control/hosted-workflow-cell.js"
 import { interruptOwedWork, readOwedWork } from "../../../../../../src/orchestration/session/control/owed-work.js"
+import { writeSavedWork } from "../../../../../../src/orchestration/session/control/saved-work.js"
 import { readSessionMetadata } from "../../../../../../src/orchestration/session/metadata/catalog/session-metadata-store.js"
 import { createSupervisorTestContext, disposeSupervisorTestContext, mockRunner, resumeDispatch, supervisorWithRunner, type SupervisorTestContext } from "../../../../../fixtures/runtime-supervisor-fixtures.js"
-import { handedOverRow } from "../../../agent-runtime/_command-handover-fixtures.js"
+import { handedOverRow, handoverAuthority, savedScriptRow } from "../../../agent-runtime/_command-handover-fixtures.js"
 import { publishTestSubagent, publishTestWorkflow, startTestWorkflowMember } from "../../../session/_session-manager-fixtures.js"
 
 describe("continuation of saved work", () => {
@@ -84,7 +85,7 @@ describe("continuation of saved work", () => {
       dispatch: resumeDispatch(async () => { throw new Error("Unexpected resume") }),
       supervisor: { activateSession: async () => { throw new Error("Unexpected chat attach") } },
       workflows: { resumeWorkflow: async () => { throw new Error("Unexpected workflow resume") } },
-      settled: () => {}, stopped: () => false,
+      settled: () => {}, stopped: () => false, endSavedScripts: async () => {},
       ...overrides,
     })
   }
@@ -114,7 +115,7 @@ describe("continuation of saved work", () => {
     const projectionReader = reader()
     using _sweepRead = spyOn(projectionReader, "sessionsWithInFlight").mockRejectedValueOnce(new Error("The project state reader is busy"))
     const handover = composeExecutorCommandHandover({
-      reader: reader(), projectionReader, writer: writer(), userDataRoot: ctx.baseDir, keeper,
+      reader: reader(), projectionReader, writer: writer(), userDataRoot: ctx.baseDir, projectRoot: ctx.baseDir, keeper,
       launcher: {
         adoptOwned: async () => { steps.push("keeper adopted"); return { kind: "ended", record: { kind: "absent" } } },
         spawnOwned: async () => { throw new Error("Recorded commands must not launch") },
@@ -142,6 +143,7 @@ describe("continuation of saved work", () => {
           },
         }),
         continueCutWork: (stopped) => continueCuts({ stopped, dispatch, workflows }),
+        continueScripts: async () => { steps.push("scripts"); return [] },
         continueCapacityWaits: (signal) => continueCapacityWaits({
           projectionReader: reader(), liveStore: reader(), lanes: ctx.lanes, ledger, dispatch, workflows, settled, signal,
         }),
@@ -152,7 +154,7 @@ describe("continuation of saved work", () => {
       expect(await saved.run()).toEqual({ pending: 0, at: due, next: future })
       expect(steps.slice(0, 4)).toEqual(["host adopted command-chat", "keeper adopted", "chat-child", "nested-child"])
       expect(steps.slice(4, 6).sort()).toEqual(["chat", "workflow"])
-      expect(steps.slice(6)).toEqual(["workflow-child", "capacity-chat"])
+      expect(steps.slice(6)).toEqual(["workflow-child", "scripts", "capacity-chat"])
       expect(ledger.held("capacity-chat")).toBe(true)
       expect(ledger.held("future-chat")).toBe(false)
     } finally {
@@ -180,7 +182,8 @@ describe("continuation of saved work", () => {
     })
 
     const settled: string[] = []
-    const attempt = () => continueCuts({ dispatch, settled: (id) => { settled.push(id) } })
+    const scriptsEnded: string[] = []
+    const attempt = () => continueCuts({ dispatch, settled: (id) => { settled.push(id) }, endSavedScripts: async (work) => { if (work.kind !== "workflow") scriptsEnded.push(work.sessionId) } })
     expect(await attempt()).toBe(1)
     expect(resumed).toEqual(["continues"])
     expect(settled.toSorted()).toEqual(["continues", "refused", "throws"])
@@ -196,6 +199,8 @@ describe("continuation of saved work", () => {
     expect(await attempt()).toBe(0)
     expect(resumed).toEqual(["continues", "throws"])
     expect(await readOwedWork(reader(), "throws")).toBeUndefined()
+    // Only a refusal decides that the host does not start.
+    expect(scriptsEnded).toEqual(["refused"])
   })
 
   test.each([false, true])("a second continuation waits for the first and does not start during shutdown (%p)", async (stop) => {
@@ -210,6 +215,7 @@ describe("continuation of saved work", () => {
         await release.promise
         return 0
       },
+      continueScripts: async () => { steps.push("scripts"); return [] },
       continueCapacityWaits: async () => { steps.push("capacity"); return { pending: 0, next: null } },
       capacityTime: async () => null,
     })
@@ -225,8 +231,34 @@ describe("continuation of saved work", () => {
       release.resolve()
       await settled
     }
-    expect(steps).toEqual(stop ? ["adopt", "cuts"] : ["adopt", "cuts", "capacity", "adopt", "cuts", "capacity"])
+    expect(steps).toEqual(stop ? ["adopt", "cuts"] : ["adopt", "cuts", "scripts", "capacity", "adopt", "cuts", "scripts", "capacity"])
     expect((await settled).map(({ status }) => status)).toEqual(stop ? ["rejected", "rejected"] : ["fulfilled", "fulfilled"])
+  })
+
+  test("a chat that still starts for its saved script keeps the project open after the continuation answered", async () => {
+    const chat = await ctx.manager.createChat({ id: "crashed", conversationId: "crashed-conversation", initialState: "inactive" })
+    // A host that crashed claimed the row, so the chat owes no turn and only its host can report the script.
+    await writeSavedWork(writer(), savedScriptRow({ sessionId: chat, conversationId: "crashed-conversation" }, { claimed: true }))
+    const hostAttached = Promise.withResolvers<void>()
+    const saved = createSavedWorkContinuation({
+      adoptCommands: async () => {},
+      continueCutWork: async () => 0,
+      continueScripts: (signal) => continueSavedScripts({
+        authority: handoverAuthority({ reader: ctx.store, writer: writer(), projectRoot: ctx.baseDir }), manager: ctx.manager, signal,
+        supervisor: { activateSession: async () => true, ensureChatRunner: async () => ({ continueSavedWork: () => hostAttached.promise }) },
+      }),
+      continueCapacityWaits: async () => ({ pending: 0, next: null }),
+      capacityTime: async () => null,
+    })
+    try {
+      expect(await saved.run()).toEqual({ pending: 0, at: null, next: null })
+      // No session shows the script before its host attached, so only the continuation can hold the project.
+      expect(saved.running()).toBe(true)
+    } finally {
+      hostAttached.resolve()
+    }
+    await Bun.sleep(1)
+    expect(saved.running()).toBe(false)
   })
 
   test("stop does not resume a queued workflow or consume its cut", async () => {
@@ -256,6 +288,7 @@ describe("continuation of saved work", () => {
           },
         },
       }),
+      continueScripts: async () => [],
       continueCapacityWaits: async () => ({ pending: 0, next: null }),
       capacityTime: async () => null,
     })

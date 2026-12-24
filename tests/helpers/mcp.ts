@@ -6,7 +6,7 @@ import type { McpService } from "../../src/orchestration/modules/mcp/service.js"
 
 /** Ports over a fixed catalog; `call` answers every tool the same way. */
 export function mcpPortsOver(hits: readonly McpToolHit[], call: McpPorts["call"] = async () => { throw new Error("unused in this test"); }): McpPorts {
-  return { namespaces: () => [...new Set(hits.map((hit) => hit.server))].map((name) => ({ name, description: "external tools" })), tools: () => hits, call, toolsGeneration: () => 0 };
+  return { namespaces: () => [...new Set(hits.map((hit) => hit.server))].map((name) => ({ name, description: "external tools" })), tools: () => hits, call, toolsGeneration: () => 0, binding: (server) => server };
 }
 
 /** The module's real per-runner runtime over one process service that holds only `ports`. */

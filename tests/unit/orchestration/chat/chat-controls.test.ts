@@ -81,6 +81,7 @@ function lifecycleStub(): ChatPorts {
     releaseForegroundBash() { return false },
     transferForegroundForReplacement: async () => {},
     adoptHandedOver: async () => {},
+    continueSavedWork: async () => {},
     adoptHeldInput: async () => {},
   }
 }

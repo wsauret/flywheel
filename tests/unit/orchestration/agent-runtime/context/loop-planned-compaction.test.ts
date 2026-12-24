@@ -556,6 +556,7 @@ describe("planned agent-loop compaction", () => {
     let pinned = selected;
     const tools = {
       resolve: () => { pinned = selected; return pinned.resolve(); },
+      planSavedWork: () => selected.planSavedWork(),
       current: () => pinned.current(),
     };
     const advertised: string[][] = [];

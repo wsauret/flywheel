@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto"
-import type { AsyncEventStateReadSurface, AsyncEventWriter, InFlightRecord } from "../../infra/substrate/store/event-store-types.js"
+import type { AsyncEventStateReadSurface, AsyncEventWriter, InFlightRecord, InFlightSwap } from "../../infra/substrate/store/event-store-types.js"
 import { Log } from "../../infra/diagnostics/log.js"
 import type { WatchLimiterState } from "../agent-runtime/tools/bash/execution/watch-stream.js"
 import { heldBackgroundNotificationSwap } from "./conversation/queued-background-notifications.js"
@@ -171,6 +171,10 @@ export interface CommandCompletion {
   readonly text: string
 }
 
+/** The guarded write that retires one row. */
+export const commandHandoverRetirement = ({ row, raw }: StoredCommandHandover): InFlightSwap =>
+  ({ op: "swap", kind: COMMAND_HANDOVER_IN_FLIGHT_KIND, key: row.processId, expectedRaw: raw, payload: null })
+
 /** Retires one row and reports whether this caller retired it. The
  *  retirement is a compare-and-swap on the row as it was read, so of two
  *  consumers of one row exactly one wins.
@@ -185,7 +189,7 @@ export async function retireCommandHandover(writer: AsyncEventWriter, stored: St
   const retire = (): Promise<boolean> => writer.swapInFlight(row.sessionId, COMMAND_HANDOVER_IN_FLIGHT_KIND, row.processId, stored.raw, null)
   if (completion === undefined) return await retire()
   const retiredWithHold = await writer.swapInFlightBatch(row.sessionId, [
-    { op: "swap", kind: COMMAND_HANDOVER_IN_FLIGHT_KIND, key: row.processId, expectedRaw: stored.raw, payload: null },
+    commandHandoverRetirement(stored),
     heldBackgroundNotificationSwap(row.conversationId, completion.text, completion.key),
   ])
   // A lost batch is either a row another consumer retired, which the retry

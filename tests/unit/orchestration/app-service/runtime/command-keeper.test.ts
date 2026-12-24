@@ -16,9 +16,10 @@ import { createPrivateCopyJobs } from "../../../../../src/orchestration/agent-ru
 import { takePrivateProjectCopy } from "../../../../../src/orchestration/agent-runtime/tools/bash/private-copy/bash-private-copy.js"
 import { COMMAND_HANDOVER_IN_FLIGHT_KIND, commandHandoversOfAsync, keptCommandsOf, type CommandHandoverRow } from "../../../../../src/orchestration/session/command-handover.js"
 import { QUEUED_BACKGROUND_NOTIFICATION_IN_FLIGHT_KIND } from "../../../../../src/orchestration/session/conversation/queued-background-notifications.js"
+import { readSavedWork, writeSavedWork, type CommandEnd } from "../../../../../src/orchestration/session/control/saved-work.js"
 import type { SessionMetadataChange } from "../../../../../src/orchestration/session/manager.js"
 import { FIXTURE_EXECUTION_CWD, temporaryDirectories } from "../../../../helpers/directories.js"
-import { fakeContainer, handedOverRow, handoverAuthority, type AdoptionAnswer } from "../../agent-runtime/_command-handover-fixtures.js"
+import { fakeContainer, handedOverRow, handoverAuthority, savedScriptRow, type AdoptionAnswer } from "../../agent-runtime/_command-handover-fixtures.js"
 import { createOutputSession } from "../../../../../src/orchestration/session-store/output-session.js"
 import { readOutputSequence } from "../../../../../src/orchestration/app-service/projections/output/output-sequence.js"
 import { chatEntry } from "../_frontend-projection-fixtures.js"
@@ -78,7 +79,7 @@ describe("the executor's keeper of handed-over commands", () => {
       store.close()
     })
     return {
-      keeper, authority, row, events, container,
+      keeper, authority, row, events, container, reader, writer,
       rawFiles: () => [row.logPath, scriptPath, exitStatusPath(row.logPath)].filter((file) => existsSync(file)).length,
       rows: async () => (await commandHandoversOfAsync(reader, STEP.sessionId, STEP.conversationId)).map((stored) => stored.row),
       shown: () => keptCommandsOf(reader, STEP.sessionId),
@@ -103,6 +104,32 @@ describe("the executor's keeper of handed-over commands", () => {
     expect(await fixture.rows()).toEqual([])
     expect(await Promise.all(shownAtChange)).toEqual([0])
     expect(fixture.held()).toEqual([{ key: `command:${fixture.row.processId}`, conversationId: STEP.conversationId }])
+  })
+
+  test.each(["the keeper", "the host of its conversation"])("gives the end of a command that a saved script waits for to that script when %s settles it, and nothing to the conversation", async (settles) => {
+    const fixture = await kept()
+    const { reader, writer, row, container } = fixture
+    const work = savedScriptRow(STEP, { commands: [{ processId: row.processId }] })
+    await writeSavedWork(writer, work)
+    const notices: string[] = []
+    const host = createBackgroundExecutionOwner(createBackgroundWorkRegistry({ kind: "chat", enqueueNotification: (text) => { notices.push(text) } }), {
+      authority: fixture.authority, ...STEP, holder: "conversation", deliver: async ({ text }) => { notices.push(text) },
+    })
+    closing.push(() => host.close())
+    await fixture.keep()
+    if (settles !== "the keeper") await host.adoptHandedOver()
+    container.end(3)
+    let end: CommandEnd | undefined
+    while (end === undefined) {
+      end = (await readSavedWork(reader, work))?.commands[0]?.end
+      await Bun.sleep(1)
+    }
+    expect(JSON.parse(end.content)).toMatchObject({ exit_code: 3 })
+    await until(() => fixture.keeper.sessions().length === 0)
+    if (settles === "the keeper") await host.adoptHandedOver()
+    expect(await fixture.rows()).toEqual([])
+    expect((await readSavedWork(reader, work))?.commands[0]?.end).toEqual(end)
+    expect([fixture.held(), notices]).toEqual([[], []])
   })
 
   test("pauses the kept command of an interrupted agent, whose next run reads why it stopped", async () => {

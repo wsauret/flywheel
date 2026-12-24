@@ -95,7 +95,7 @@ export function createChildExecution(options: {
 }): Promise<ChildLaunch> {
   const { context, deps, continuation, published, childRunId, childSessionId, childConversationId, parentConversationId, toolUseId, descriptionText, acquireSlot } = options;
   const { executionCwd, agentType, prompt, agent, access, model: modelString, effort: effortForRunner, speed: speedForRunner, providerOptions: providerOptionsForRunner } = options.preparation;
-  const { toolNames, withheldTools, promptKind: promptKindForRunner, task: subagentTask, maxTurns, grantedTypes } = options.tools;
+  const { toolNames, currentToolNames, withheldTools, promptKind: promptKindForRunner, task: subagentTask, maxTurns, grantedTypes } = options.tools;
   const modelRequestId = context.modelRequestId;
   const capabilityAccess = continuation ? withCapabilityGrant(access, continuation.capabilityGrant) : access;
   const stats = createSubagentStats();
@@ -340,6 +340,7 @@ export function createChildExecution(options: {
     // cache, and a call outside its grant is refused.
     toolGrant: toolNames,
     ...(withheldTools.length > 0 ? { withheldTools } : {}),
+    ...(currentToolNames ? { savedWorkToolGrant: currentToolNames } : {}),
     maxLLMCalls: maxLLMCallsOf(maxTurns),
     // The registry is scoped by the grant, so a child without granted roles
     // has the dispatch tool an agent of a workflow has, with an empty

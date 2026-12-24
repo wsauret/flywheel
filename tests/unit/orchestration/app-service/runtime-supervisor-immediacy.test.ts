@@ -103,7 +103,11 @@ describe("RuntimeSupervisor preemptive immediacy and two-phase lifecycle", () =>
     const reader = ctx.runtime.runSync(EventReaderService)
     const sessionId = "workflow-session"
     ctx.sessionStore.openSessionRuntime({ sessionId, kind: "workflow-agent", workflowId: "workflow", conversationId: "agent-conversation" })
-    const controller = createForegroundBashHoldController(ids => ctx.sessionStore.updateEntry(sessionId, { activeForegroundBashToolCallIds: ids }))
+    const shown: (readonly string[] | undefined)[] = []
+    const controller = createForegroundBashHoldController(ids => {
+      ctx.sessionStore.updateEntry(sessionId, { activeForegroundBashToolCallIds: ids })
+      shown.push(ctx.sessionStore.get(sessionId)?.activeForegroundBashToolCallIds)
+    })
     const unregister = registerLiveSessionControl(reader, {
       sessionId, state: async () => "running", deliver: async (_input, decide) => decide("running"), notify: async () => false,
       member: {
@@ -126,7 +130,8 @@ describe("RuntimeSupervisor preemptive immediacy and two-phase lifecycle", () =>
       const held = controller.register("toolu_replaced")
       stop = supervisor.disposeAll()
       await expect(held.released).resolves.toBe("replacement")
-      expect(ctx.sessionStore.get(sessionId)?.activeForegroundBashToolCallIds).toEqual([])
+      // The stop closes the session as soon as its commands moved, so the move is read where it was shown.
+      expect(shown).toEqual([["toolu_bash"], [], ["toolu_replaced"], []])
       held.cleanup()
       await stop
     } finally {

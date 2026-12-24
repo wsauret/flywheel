@@ -186,7 +186,7 @@ describe("background scripts", () => {
     expect(scripts.notices).toHaveLength(1);
     expect(notice).toContain(`<status>${status}</status>`);
     if (says) expect(resultOf(notice)).toStartWith(says);
-    expect(resultOf(notice)).toEndWith(`${ending}\n\nLogs:\nwaiting\n\nTool calls that already ran; a failed script doesn't undo them:\n- read({})\nCalls still running when the program ended, whose effects may have completed: slow. Check their effects before you run them again.`);
+    expect(resultOf(notice)).toEndWith(`${ending}\n\nLogs:\nwaiting\n\nTool calls that already ran; they are not undone:\n- read({})\nCalls still running when the program ended, whose effects may have completed: slow. Check their effects before you run them again.`);
     expect(scripts.records.at(-1)).toMatchObject({ state: "settled", status });
   });
 
@@ -273,7 +273,7 @@ describe("background scripts", () => {
     while (suspended() < ids.length) await Bun.sleep(1);
     expect(scripts.registry.terminate("e")).toBe(true);
     while (scripts.notices.length === 0) await Bun.sleep(1);
-    expect(resultOf(scripts.notices[0]?.text ?? "")).toContain("The script was stopped before it ended.\n\nLogs:\nwaiting\n\nTool calls that already ran; a failed script doesn't undo them:\n- read({})\nCalls still running when the program ended, whose effects may have completed: slow.");
+    expect(resultOf(scripts.notices[0]?.text ?? "")).toContain("The script was stopped before it ended.\n\nLogs:\nwaiting\n\nTool calls that already ran; they are not undone:\n- read({})\nCalls still running when the program ended, whose effects may have completed: slow.");
     scripts.finishSlow("finished later");
     await scripts.settled(5);
     expect(scripts.notices.slice(1).map(({ text }) => resultOf(text))).toEqual(Array.from({ length: 4 }, () => "finished later\n\nLogs:\nwaiting"));

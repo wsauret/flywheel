@@ -17,7 +17,7 @@ function declaration(tool: RuntimeTool, order: number, summary: string, scriptFo
     personaBaseline: true,
     personaOrder: order,
     registryOrder: order,
-    registrations: { [tool.name]: { capabilities: [], create: () => ({ tool }) }, ...scriptForms },
+    registrations: { [tool.name]: { capabilities: [], safeToRepeat: true, create: () => ({ tool }) }, ...scriptForms },
   }
 }
 
@@ -26,7 +26,7 @@ export const discoveryModule = {
   dependencies: [],
   contributions: [
     { domain: "tools", id: "list", value: { kind: "tool", name: "list", declaration: declaration(listDefinition, 2, "List file and directory paths, shallow or by glob pattern.", {
-      glob_files: { capabilities: [], scriptFunction: "Bun.Glob", create: () => ({ tool: globFilesDefinition }) },
+      glob_files: { capabilities: [], scriptFunction: "Bun.Glob", safeToRepeat: true, create: () => ({ tool: globFilesDefinition }) },
     }) } },
     { domain: "tools", id: "search", value: { kind: "tool", name: "search", declaration: declaration(searchDefinition, 5, "Search file contents with ripgrep regex or literal patterns.") } },
     { domain: "settings", id: "discovery", value: { control: "binary", topic: "Tools & permissions", shortcutRank: 190, label: "Discovery", description: "Allow agents to search file contents and list paths" } },

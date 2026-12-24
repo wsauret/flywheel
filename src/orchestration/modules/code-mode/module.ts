@@ -1,9 +1,13 @@
 import type { ToolDeclaration } from "../../module-contract/module-seams.js"
 import type { FirstPartyModule } from "../../module-contract/module-catalog.js"
+import { awaitWithAbortSignal } from "../../../infra/timing/abort.js"
 import { foregroundHoldMs } from "../../agent-runtime/tools/kernel-tool-deps.js"
 import { createScriptModelCall, modelCallWith } from "./model-call.js"
 import { codeModeRuntime, codeToolFactory } from "./runtime.js"
 import { codeModeService, createCodeModeService } from "./service.js"
+
+/** How long a script that an earlier build saved waits for external servers that connect as the runtime starts. */
+const READY_MS = 30_000
 
 const code = {
   category: "opt-in",
@@ -29,12 +33,17 @@ const code = {
           return generation === undefined ? undefined : `${contribution.module}:${generation}`
         })
         const revision = parts.every((part) => part !== undefined) ? parts.join(" ") : undefined
-        return { deferred: runtime.createTool(revision, foregroundHoldMs(kernel), kernel.treeCapabilities) }
+        const ready = async () => {
+          const over = AbortSignal.timeout(READY_MS)
+          await awaitWithAbortSignal(Promise.all(codeTools.map(({ value }) => value.started?.({ kernel, modules }))), over).catch((error: unknown) => { if (!over.aborted) throw error })
+        }
+        return { deferred: runtime.createTool(revision, foregroundHoldMs(kernel), kernel.treeCapabilities, ready) }
       },
     },
     "code.llm": {
       capabilities: [],
       scriptFunction: "llm",
+      safeToRepeat: true,
       callSummary: ({ label }) => ({ label }),
       create: ({ kernel, modules }) => {
         const runtime = modules.get(codeModeRuntime)

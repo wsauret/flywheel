@@ -2,6 +2,7 @@ import type { ConversationMessage } from "../../../infra/providers/llm/conversat
 import type { AsyncEventStateReadSurface } from "../../../infra/substrate/store/event-store-types.js"
 import { toolOutcomeToProviderIsError } from "../../../infra/substrate/runtime-facts/tool-outcome.js"
 import { commandHandoversOfAsync } from "../command-handover.js"
+import { savedWorkOf } from "../control/saved-work.js"
 import { reconciledChildOf } from "../control/children/child-reconciliation-index.js"
 import { abandonedExchangeResults } from "../conversation/tree/conversation-history-correction.js"
 import type { ConversationTree } from "../conversation/tree/conversation-tree.js"
@@ -62,6 +63,12 @@ export async function restoreRecordedReplies(input: {
     for (const id of [row.toolUseId, row.parentToolUseId]) {
       if (id) owners.set(id, `The command was handed over as process ${row.processId}. Check its status before taking further action.`)
     }
+  }
+  for (const row of await savedWorkOf(store, sessionId)) {
+    if (row.conversationId !== conversationId) continue
+    owners.set(row.toolUseId, `The script was saved as process ${row.processId}. Its result or a report about it arrives by itself. Do not run it again.`)
+    // The script waits for each of these children again under the same call, or its report closes the call.
+    for (const { toolUseId } of row.children) protectedToolUseIds.add(toolUseId)
   }
   for (const id of openReplyWaits) owners.set(id, "A reply wait is still open.")
   for (const id of owners.keys()) protectedToolUseIds.add(id)

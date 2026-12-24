@@ -33,7 +33,7 @@ export function createBackgroundNotificationDelivery(options: {
       tail = tail.then(async () => {
         // The record that the work runs is stored first, so it never replaces the record of its end.
         if (end) await options.awaitDurableFacts()
-        const held = await options.conversation.holdBackgroundNotification(text, key, end?.record)
+        const held = await options.conversation.holdBackgroundNotification(text, key, end)
         end?.recorded()
         if (held === undefined) return
         const admitted = runtimeNotice

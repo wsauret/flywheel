@@ -19,7 +19,7 @@ import { endsOpenWait, type OpenWaitInput } from "../../session/conversation/tur
 import { createTurnEndResolution, hasLiveBackgroundWork, inputClosedTerminal, remindUnfinishedTasks, resolveAgentLoopClosureMode } from "./closure/agent-loop-closure.js";
 import { streamAssistantTurn, type AssistantTurnRequest } from "./turn/assistant-turn-stream.js";
 import { openRequestPreparation } from "./turn/request-preparation.js";
-import { createTurnDispatcher, stampToolRegistration } from "./tool-calls/agent-loop-tools.js";
+import { createSavedWorkDispatch, createTurnDispatcher, stampToolRegistration } from "./tool-calls/agent-loop-tools.js";
 import { repairToolName } from "../tools/dispatch/tool-dispatch.js";
 import { settleTurn, type SettledTurn } from "./tool-calls/agent-turn-settlement.js";
 import { openStandaloneTurn, type OwnedTurn } from "./turn/run-lifecycle.js";
@@ -85,6 +85,9 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
       return true;
     },
   });
+
+  // A script that a planned replacement saved continues beside the loop, and no request waits for it.
+  options.background?.continueSavedWork(createSavedWorkDispatch({ surface, toolContext }));
 
   const tally = options.tally ?? createAgentRunTally();
   const modelCalls = options.modelCalls ?? { started: 0 };

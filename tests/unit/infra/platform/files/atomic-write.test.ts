@@ -3,7 +3,7 @@ import { POSIX_FILE_MODES } from "../../../../helpers/posix-modes.js"
 import * as fs from "node:fs"
 import { join } from "node:path"
 import { tmpdir } from "node:os"
-import { appendFileEnsuringDir, flushToDrive, fsyncDirectory, writeFileAtomic } from "../../../../../src/infra/platform/files/atomic-write.js"
+import { appendFileEnsuringDir, flushToDrive, fsyncDirectory, writeFileAtomic, writePartsAtomic } from "../../../../../src/infra/platform/files/atomic-write.js"
 import { temporaryDirectories } from "../../../../helpers/directories.js"
 
 const temporary = temporaryDirectories()
@@ -14,6 +14,31 @@ test("appendFileEnsuringDir creates missing parents and keeps earlier lines", ()
   appendFileEnsuringDir(filePath, "second\n")
 
   expect(fs.readFileSync(filePath, "utf8")).toBe("first\nsecond\n")
+})
+
+describe("writePartsAtomic", () => {
+  const parts = [new Uint8Array([1, 2]), new Uint8Array(), new Uint8Array(5 * 1024 * 1024).fill(7)]
+
+  test("writes the parts one after the other, and replaces the file whole", async () => {
+    const filePath = join(temporary("atomic-write-test-"), "state")
+    fs.writeFileSync(filePath, "old")
+    await writePartsAtomic(filePath, parts, { mode: 0o600, signal: new AbortController().signal })
+    expect(Buffer.concat(parts).equals(fs.readFileSync(filePath))).toBe(true)
+    if (POSIX_FILE_MODES) expect(fs.statSync(filePath).mode & 0o777).toBe(0o600)
+  })
+
+  test("leaves the old file and no other when its signal aborts during the write", async () => {
+    const directory = temporary("atomic-write-test-")
+    const filePath = join(directory, "state")
+    fs.writeFileSync(filePath, "old")
+    const stop = new AbortController()
+    const written = writePartsAtomic(filePath, parts, { mode: 0o600, signal: stop.signal })
+    // The write passed its first look at the signal and opens its temporary file.
+    stop.abort(new Error("no more time"))
+    await expect(written).rejects.toThrow("no more time")
+    expect(fs.readdirSync(directory)).toEqual(["state"])
+    expect(fs.readFileSync(filePath, "utf8")).toBe("old")
+  })
 })
 
 describe("fsyncDirectory", () => {

@@ -172,6 +172,7 @@ export async function successorContinues(ctx: SupervisorTestContext, writer: Asy
     supervisor: { activateSession: async (id) => { resumed.push(id); return true } },
     dispatch: resumeDispatch(async (mutation) => { dispatched.push(mutation); return { ok: true } }),
     workflows: { resumeWorkflow: async (id) => { resumed.push(id); return { kind: "resumed", sessionId: id } } },
+    endSavedScripts: async () => {},
     settled: () => {},
     stopped: () => false,
   })

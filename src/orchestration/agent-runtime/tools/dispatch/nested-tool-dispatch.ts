@@ -17,7 +17,7 @@ import { bridgeExternalPromise } from "../../external-promise-bridge.js";
 import { readJsonValue } from "../../../../infra/providers/llm/json-parse.js";
 import { asRecord } from "../../../../infra/guards/record.js";
 import { describeInputRepair } from "../input/coerce-input.js";
-import { toolOfScriptFunction } from "./tool-catalog.js";
+import { safeToRepeat, toolOfScriptFunction } from "./tool-catalog.js";
 import type { ExecutionWhitelist } from "./tool-policy.js";
 import { ensureAdmissionPrepared, executePreparedTool, prepareToolCall, preparedToolAdmission, withInputRepairNotice, type ExecutionAdmission, type PreparedToolCall, type ToolExecutionGate } from "./tool-dispatch.js";
 import type { ToolConcurrencyGate } from "./tool-concurrency-gate.js";
@@ -54,20 +54,46 @@ interface NestedToolDispatch {
   readonly settle?: (refused?: string) => Effect.Effect<void, PersistenceWriteRefused>;
 }
 
+/** One call of a batch as a planned replacement finds it, read live (ARCH-TOOLS-090). */
+export interface OpenNestedCall {
+  readonly toolUseId: string;
+  /** Whether the call can have had an effect. */
+  readonly started: () => boolean;
+  /** Whether a cut call can run again, by the registration that it resolved to and its admitted input
+   *  (`ToolRegistration.safeToRepeat`). */
+  readonly repeats: () => boolean;
+  /** The child session whose result the call waits for, until the call has a record. */
+  readonly childSessionId: () => string | undefined;
+}
+
+/** What a call that can cross a planned replacement shares with its caller. */
+export interface NestedCallCrossing {
+  /** Receives the call as it enters the batch, before anything of it runs. */
+  readonly opened?: (call: OpenNestedCall) => void;
+  /** Waits again for the child session of a call that an earlier build left open, under the id of that call. */
+  readonly reconnects?: { readonly toolUseId: string; readonly childSessionId: string };
+}
+
 export interface NestedToolDispatchBatch {
   /** Runs one call of a tool, or with `scriptFunction` of a function that only scripts call, which has no repair of its
    *  name. The records of a function's call name the tool that the function is a form of. `exchange` crosses beside
    *  the recorded input and result. */
   // oxlint-disable-next-line anti-slop/no-unknown-parameters -- boundary: the argument that model-written Code Mode code passes to a tool, which the nested tool dispatch decodes
-  execute(name: string, input: unknown, scriptFunction?: true, exchange?: CallExchange): Effect.Effect<NestedToolDispatch, PersistenceWriteRefused>;
+  execute(name: string, input: unknown, scriptFunction?: true, exchange?: CallExchange, crossing?: NestedCallCrossing): Effect.Effect<NestedToolDispatch, PersistenceWriteRefused>;
+  /** Prepares the batch for a planned replacement: from now on no call starts, and a call that waits for a child session
+   *  records no end, because the next build waits for that child again. */
+  freeze(): void;
+  /** The number of the call that the next batch of the same work starts with. */
+  nextCall(): number;
   /** The names of the calls that can still have an effect: they still run, they do not wait for their message to
    *  commit, and `outliving` does not state their work. */
   unsettled(): ReadonlyArray<string>;
   /** The work that calls without a terminal result leave running when the batch closes (`CallingScript.outlives`). */
   outliving(): ReadonlyArray<string>;
   /** Stops registration, interrupts and joins owned calls, then fills only missing terminal cells. It tries every cell
-   *  before it reports the first one that failed. */
-  close(): Effect.Effect<void>;
+   *  before it reports the first one that failed. Every caller waits for the same join. `leaveChildren` leaves the cell of
+   *  each call that waits for a child session open for the next build, until a close without it fills that cell too. */
+  close(options?: { readonly leaveChildren?: boolean }): Effect.Effect<void>;
 }
 
 export interface ToolDispatchExecutionOptions {
@@ -183,8 +209,12 @@ interface NestedEntry {
   readonly call: ToolCall;
   /** The call waits for its assistant message to commit, so it has not started. */
   held?: true;
+  /** The handler began, so the call can have an effect. */
+  started?: true;
   /** The work that goes on when the batch closes first. */
   outlives?: readonly string[];
+  /** The child session that the call waits for. */
+  childSessionId?: string;
   /** The successful result whose record waits until the script took it. */
   untaken?: ToolResult;
   terminal?: ToolResult;
@@ -206,6 +236,8 @@ export function createNestedToolDispatchBatch(options: {
   readonly publisher: NestedToolFactPublisher;
   readonly executionWhitelist?: ExecutionWhitelist;
   readonly onNestedStart?: (breadcrumb: string) => void;
+  /** The number of the first call, for work that an earlier build began. */
+  readonly firstCall?: number;
   readonly toolExecutionGate?: ToolExecutionGate;
   readonly executionAdmission: ExecutionAdmission;
 }): NestedToolDispatchBatch {
@@ -220,8 +252,9 @@ export function createNestedToolDispatchBatch(options: {
   /** The first failure to record a call. The guest may catch a failed call or finish without awaiting it, so the close
    *  reports it. */
   let unrecorded: { readonly error: unknown } | undefined;
-  let sequence = 0;
+  let nextCall = options.firstCall ?? 1;
   let closed = false;
+  let frozen = false;
   /** The calls whose record settled during the close, which tells their handlers at its end. */
   const settledInClose: NestedEntry[] = [];
   const meta: NestedToolFactMeta = {
@@ -231,7 +264,7 @@ export function createNestedToolDispatchBatch(options: {
 
   const publish = (operation: void | Promise<void>): Effect.Effect<void> => Effect.promise(() => Promise.resolve(operation));
   const publishTerminal = (entry: NestedEntry, result: ToolResult): Effect.Effect<void> => Effect.suspend(() => {
-    if (entry.terminal !== undefined) return Effect.void;
+    if (entry.terminal !== undefined || (frozen && entry.childSessionId !== undefined)) return Effect.void;
     return publish(options.publisher.result(entry.call, result, meta)).pipe(
       Effect.tap(() => Effect.sync(() => { entry.terminal = result; })),
     );
@@ -257,8 +290,9 @@ export function createNestedToolDispatchBatch(options: {
     if (result === undefined || callSignal.aborted) return Effect.void;
     entry.untaken = undefined;
     if (refused === undefined) result.whenTaken?.();
-    // The script has its answer, so its end leaves nothing of this call behind.
+    // The script has its answer, so its end leaves nothing of this call behind, and the next build waits for no child.
     entry.outlives = [];
+    delete entry.childSessionId;
     return Fiber.join(fork(entry, publishTerminal(entry, refused === undefined ? result : { content: refused, outcome: "error" }))).pipe(
       Effect.catchCause((cause) => {
         const failure = Cause.squash(cause);
@@ -282,13 +316,13 @@ export function createNestedToolDispatchBatch(options: {
     return true;
   };
 
-  const execute = (name: string, rawInput: unknown, scriptFunction?: true, exchange?: CallExchange): Effect.Effect<NestedToolDispatch, PersistenceWriteRefused> => Effect.suspend(() => {
+  const execute = (name: string, rawInput: unknown, scriptFunction?: true, exchange?: CallExchange, crossing?: NestedCallCrossing): Effect.Effect<NestedToolDispatch, PersistenceWriteRefused> => Effect.suspend(() => {
     if (closed) return Effect.succeed<NestedToolDispatch>({ result: { content: "Code tool dispatch is closed.", outcome: "interrupted" }, tool: undefined });
-    sequence += 1;
+    const reconnects = crossing?.reconnects;
     const input = asRecord(typeof rawInput === "string" ? readJsonValue(rawInput)?.value : rawInput);
     const called = scriptFunction && options.functions?.get(name);
     const call: ToolCall = {
-      id: nestedToolUseId(options.parentToolUseId, sequence),
+      id: reconnects?.toolUseId ?? nestedToolUseId(options.parentToolUseId, nextCall++),
       name: called ? called.tool.name : name,
       ...(called ? { registrationId: called.registrationId } : {}),
       input: input ?? {},
@@ -303,8 +337,15 @@ export function createNestedToolDispatchBatch(options: {
       ...(prepared.repairNotice ? [prepared.repairNotice] : []),
     ];
     if (notices.length > 0) prepared.repairNotice = notices.join("\n");
-    const entry: NestedEntry = { call: prepared.call, recorded: Promise.withResolvers() };
+    const entry: NestedEntry = { call: prepared.call, recorded: Promise.withResolvers(), ...(reconnects ? { childSessionId: reconnects.childSessionId } : {}) };
     entries.add(entry);
+    crossing?.opened?.({
+      toolUseId: entry.call.id,
+      // A call that states that nothing outlives it had no effect yet, such as agent() before it has a free slot.
+      started: () => entry.started === true && entry.outlives?.length !== 0,
+      repeats: () => safeToRepeat(prepared.call, prepared.input),
+      childSessionId: () => entry.terminal === undefined ? entry.childSessionId : undefined,
+    });
 
     const work = Effect.gen(function* () {
       const refused = options.context.refuseAfterHandoff?.(prepared.call);
@@ -337,12 +378,15 @@ export function createNestedToolDispatchBatch(options: {
       yield* Effect.promise(() => ensureAdmissionPrepared(prepared, options.context, abort.signal));
       const directOnly = tool.directOnly?.(prepared.input);
       if (directOnly !== undefined) return yield* refuseDirectOnly(directOnly);
-      yield* Effect.tryPromise({
-        try: async () => options.publisher.input({ ...prepared.call, input: prepared.input }, tool, meta),
-        catch: toolInputRefusal,
-      });
-      const shown = called && called.callSummary ? called.callSummary(prepared.call.input) : prepared.call.input;
-      options.onNestedStart?.(`-> ${scriptFunction ? name : toolExpression(prepared.call.name)} ${JSON.stringify(redactDeep(shown))}`);
+      // The build that made a call that reconnects recorded its input and showed its start.
+      if (!reconnects) {
+        yield* Effect.tryPromise({
+          try: async () => options.publisher.input({ ...prepared.call, input: prepared.input }, tool, meta),
+          catch: toolInputRefusal,
+        });
+        const shown = called && called.callSummary ? called.callSummary(prepared.call.input) : prepared.call.input;
+        options.onNestedStart?.(`-> ${scriptFunction ? name : toolExpression(prepared.call.name)} ${JSON.stringify(redactDeep(shown))}`);
+      }
       if (tool.deferUntilAssistantCommitted && !(yield* Effect.promise(() => heldUntilCommitted(entry)))) {
         const notStarted: ToolResult = { content: `Tool '${tool.name}' never started: its script ended before the message that holds the script was saved.`, outcome: "interrupted" };
         yield* publishTerminal(entry, notStarted);
@@ -356,7 +400,13 @@ export function createNestedToolDispatchBatch(options: {
         parentToolUseId: meta.parentToolUseId,
         ...(options.modelRequestId ? { modelRequestId: options.modelRequestId } : {}),
         onExecutionOutput: (output) => { options.publisher.output(prepared.call, output, meta); },
-        script: { ...exchange, recorded: entry.recorded.promise, outlives: (names) => { entry.outlives = names; } },
+        script: {
+          ...exchange, recorded: entry.recorded.promise, ...(reconnects ? { reconnects: reconnects.childSessionId } : {}),
+          outlives: (names, childSessionId) => {
+            entry.outlives = names;
+            entry.childSessionId = childSessionId;
+          },
+        },
       };
       const executed = yield* executeDispatchedTool({
         prepared,
@@ -364,6 +414,11 @@ export function createNestedToolDispatchBatch(options: {
         gate: options.gate,
         signal: callSignal,
         admissionSignal: abort.signal,
+        claim: () => {
+          if (frozen) return false;
+          entry.started = true;
+          return true;
+        },
         ...(options.executionWhitelist ? { executionWhitelist: options.executionWhitelist } : {}),
         ...(options.toolExecutionGate ? { toolExecutionGate: options.toolExecutionGate } : {}),
       });
@@ -383,18 +438,31 @@ export function createNestedToolDispatchBatch(options: {
     }), Effect.map((result) => ({ result, tool, toolUseId: call.id, ...(entry.untaken ? { settle: (refused?: string) => settle(entry, refused) } : {}) })));
   });
 
+  /** Ends every call and waits for each one, once for all closes. */
+  const join = Effect.gen(function* () {
+    closed = true;
+    abort.abort();
+    // Each call that settles during the join leaves the set, which a set's iteration allows.
+    for (const { fiber } of entries) if (fiber) yield* Fiber.await(fiber);
+    yield* Scope.close(scope, Exit.void);
+  });
+  let joined: Promise<void> | undefined;
+  const joinOnce = (): Promise<void> => {
+    joined ??= Effect.runPromise(join);
+    return joined;
+  };
+
   return {
     execute,
+    freeze: () => { frozen = true; },
+    nextCall: () => nextCall,
     unsettled: () => [...entries].flatMap((entry) => entry.terminal === undefined && entry.untaken === undefined && !entry.held && entry.outlives === undefined ? [entry.call.name] : []),
     outliving: () => [...entries].flatMap((entry) => entry.terminal === undefined && entry.outlives !== undefined ? entry.outlives : []),
-    close: () => Effect.uninterruptible(Effect.gen(function* () {
-      if (closed) return;
-      closed = true;
-      abort.abort();
-      // Each call that settles during the join leaves the set, which a set's iteration allows.
-      for (const { fiber } of entries) if (fiber) yield* Fiber.await(fiber);
-      yield* Scope.close(scope, Exit.void);
+    close: ({ leaveChildren = false } = {}) => Effect.uninterruptible(Effect.gen(function* () {
+      frozen = leaveChildren;
+      yield* Effect.promise(joinOnce);
       for (const entry of entries) {
+        if (entry.terminal !== undefined || (frozen && entry.childSessionId !== undefined)) continue;
         const written = yield* Effect.exit(publishTerminal(entry, {
           content: entry.untaken ? `The script ended before it took the result of '${entry.call.name}'.` : `Tool '${entry.call.name}' was interrupted before it could complete.`,
           outcome: "interrupted",
@@ -402,7 +470,7 @@ export function createNestedToolDispatchBatch(options: {
         if (Exit.isFailure(written)) unrecorded ??= { error: Cause.squash(written.cause) };
         settledInClose.push(entry);
       }
-      for (const entry of settledInClose) announceRecord(entry);
+      for (const entry of settledInClose.splice(0)) announceRecord(entry);
       // oxlint-disable-next-line flywheel/no-effect-escape-hatch -- boundary: a scoped release has no typed error channel; the service Promise rejects with this refusal.
       if (unrecorded) yield* Effect.die(unrecorded.error);
     })),

@@ -15,7 +15,7 @@ import { isMcpConnector, mcpConfigSection, mcpDescriptionScope, resolveMcpConfig
 import { mcpExpectedToken, removeMcpServer, setMcpClaudeAiConnectors, setMcpClient, setMcpDescription, setMcpEnabled, type McpSelectedMutation } from "./config-mutation.js"
 import { createMcpConnectors } from "./claude-engine/connectors.js"
 import { createMcpManager } from "./manager/manager.js"
-import { connectionFingerprint } from "./manager/registry-owner.js"
+import { connectionFingerprint, serverBinding } from "./manager/registry-owner.js"
 import { serverNamespace } from "./manager/server-namespace.js"
 import type { McpServerText } from "./connection.js"
 import type { McpManager, McpManagerOptions, McpPorts } from "./manager-types.js"
@@ -222,7 +222,12 @@ export function createMcpService(services: PortableModuleServices, options: Pick
   ]
   return {
     manager,
-    ports: { namespaces: () => tools.namespaces, tools: () => tools.hits, call: manager.call, toolsGeneration: () => tools.generation },
+    ports: { namespaces: () => tools.namespaces, tools: () => tools.hits, call: manager.call, toolsGeneration: () => tools.generation,
+      binding: (name) => {
+        const server = applied.registry.servers[name]
+        return server && serverBinding(server)
+      },
+    },
     authentication: createMcpAuthenticationService({ manager, launcher: services.launcher }),
     status: () => status,
     claudeAiConnectors: () => applied.config.claude_ai_connectors,

@@ -556,7 +556,7 @@ A deliberate interruption waits for the person. An interrupted chat stays idle a
 
 ## PI-INTERACTION-103: Resume continues an interrupted chat turn
 
-An interrupted turn is always resumable, also after an unexpected exit, which the transcript shows where it happened. Resume continues the turn from where it stopped without a new message and never runs a finished tool call again. A message typed while the turn ran is delivered as its continuation. In the terminal, Resume is a key hint beside the other session keys, and the status area shows no session controls.
+An interrupted turn is always resumable, also after an unexpected exit, which the transcript shows where it happened. Resume continues the turn from where it stopped without a new message and never runs a finished tool call again, including a finished call of a script. A message typed while the turn ran is delivered as its continuation. In the terminal, Resume is a key hint beside the other session keys, and the status area shows no session controls.
 
 ## PI-INTERACTION-104: A new message after an interrupt starts a fresh turn
 

@@ -1,5 +1,5 @@
 import { describe, expect, spyOn, test } from "bun:test";
-import { createRequestToolSurface, type PlannedRequest } from "../../../../../src/orchestration/agent-runtime/request/request-tool-surface.js";
+import { createRequestToolSurface, type PlannedRequest, type RequestCapture } from "../../../../../src/orchestration/agent-runtime/request/request-tool-surface.js";
 import { planToolExposure } from "../../../../../src/orchestration/agent-runtime/tools/dispatch/tool-exposure-planner.js";
 import type { RuntimeTool } from "../../../../../src/orchestration/agent-runtime/tools/types.js";
 import { DEFAULT_MODEL_INTERACTION_PROFILE } from "../../../../../src/orchestration/agent-runtime/request/prompt/model-interaction-profile.js";
@@ -43,6 +43,23 @@ function plan(
 }
 
 describe("request tool surface", () => {
+  test("plans beside the pinned request with the modules of now, for its serving model, and pins nothing", async () => {
+    const before = composeFirstPartyModules(SHIPPED_MODULES)
+    const now = composeFirstPartyModules(SHIPPED_MODULES, ["recall"])
+    let selected = before
+    const captures: RequestCapture[] = []
+    const owner = await createRequestToolSurface((request) => {
+      captures.push(request)
+      return plan([fakeTool(request.moduleSnapshot === before ? "before" : "now")])
+    }, () => selected, testRuntimeConfigCapture)
+    const pinned = await owner.resolve()
+    selected = now
+    expect([...(await owner.planSavedWork()).tools.keys()]).toEqual(["now"])
+    expect(owner.current()).toBe(pinned)
+    expect(captures[1]?.runtimeConfig).toBe(captures[0]!.runtimeConfig)
+    expect(captures[1]?.providerRuntime).toBe(captures[0]?.providerRuntime)
+  })
+
   test("projects admitted registrations behind a provider alias and refuses every tool of a none profile", async () => {
     const shell = fakeTool("transport-shell")
     const reader = fakeTool("bash")

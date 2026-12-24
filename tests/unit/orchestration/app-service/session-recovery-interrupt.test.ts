@@ -171,7 +171,7 @@ describe("a person's interrupt during session recovery", () => {
           return outcome.ok ? outcome : { ok: false, error: outcome.reason }
         }),
         workflows: { resumeWorkflow: async () => { throw new Error("not a workflow") } },
-        stopped: () => false, settled: () => {},
+        stopped: () => false, settled: () => {}, endSavedScripts: async () => {},
       })
       try {
         await Promise.race([dispatching.promise, continuation.then(() => { throw new Error("the crash cut did not resume") })])
@@ -345,7 +345,7 @@ describe("a person's interrupt during session recovery", () => {
           } },
           dispatch: resumeDispatch(async (mutation) => { dispatched.push(mutation.sessionId); return { ok: true } }),
           workflows: { resumeWorkflow: async () => { throw new Error("not a workflow") } },
-          stopped: () => false, settled: () => {},
+          stopped: () => false, settled: () => {}, endSavedScripts: async () => {},
         })
         await Promise.race([resumeQueued.promise, continuation.then(() => { throw new Error("the exit cut did not enter the session lane") })])
         release.resolve()

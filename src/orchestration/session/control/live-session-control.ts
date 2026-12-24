@@ -260,7 +260,7 @@ export function registerLiveSessionControl(store: AsyncEventStateReadSurface, co
     if (registered.get(key) !== control) return
     registered.delete(key)
     changed()
-    for (const listener of removalListenersByStore.get(store) ?? []) listener(control.sessionId)
+    notifyLiveSessionRemoved(store, control.sessionId)
   }
 }
 
@@ -278,8 +278,15 @@ export function registerLiveWorkflowControl(store: AsyncEventStateReadSurface, c
   }
 }
 
+/** Tells each listener of `onLiveSessionRemoved` that `sessionId` does not run in this process any more, or that the runtime
+ *  ended its owed turn before it ran here. */
+export function notifyLiveSessionRemoved(store: AsyncEventStateReadSurface, sessionId: string): void {
+  for (const listener of removalListenersByStore.get(store) ?? []) listener(sessionId)
+}
+
 /** Calls `listener` with the session id each time a live session leaves this
  *  process: its run settled, its runner was released, or its host closed.
+ *  It also hears of a session whose owed turn ended before it was live.
  *  A listener reads durable state to learn which, because the removal alone
  *  does not say. */
 export function onLiveSessionRemoved(store: AsyncEventStateReadSurface, listener: (sessionId: string) => void): () => void {

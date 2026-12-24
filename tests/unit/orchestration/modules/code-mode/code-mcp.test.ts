@@ -33,7 +33,7 @@ function ports(state: "ready" | "needs_auth" | "failed" = "ready"): McpPorts {
       onProgress?.({ progress: 1, total: 2, message: "working" });
       return { content: [{ type: "text", text: "mcp-result" }], isError: false };
     },
-    toolsGeneration: () => 0,
+    toolsGeneration: () => 0, binding: (server) => server,
   };
 }
 
@@ -164,7 +164,7 @@ describe("code namespaced MCP", () => {
 
   it("a server that connects after the first request keeps the tool definitions and the prompt, and appends one entry", async () => {
     let servers: McpPorts = { ...ports(), namespaces: () => [{ name: "work", description: "external tools" }], tools: () => [] };
-    const live: McpPorts = { namespaces: () => servers.namespaces(), tools: () => servers.tools(), call: (request) => servers.call(request), toolsGeneration: () => servers.toolsGeneration() };
+    const live: McpPorts = { namespaces: () => servers.namespaces(), tools: () => servers.tools(), call: (request) => servers.call(request), toolsGeneration: () => servers.toolsGeneration(), binding: (server) => servers.binding(server) };
     const modules = composeModuleRuntimes([["mcp", mcpRuntimeOver(live)], ["code-mode", codeModeRuntimeOver(codeModeService())]]);
     const kernel = testKernelToolDeps({ userDataRoot: process.cwd() });
     const owner = await createRequestToolSurface(async () => plannedRequest(await planToolExposure({ kernel, modules })), testCapabilityModules, testRuntimeConfigCapture);

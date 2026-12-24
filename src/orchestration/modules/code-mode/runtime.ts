@@ -12,9 +12,10 @@ import { createCodeTool } from "./tool.js"
 export interface CodeModeRuntime {
   /** The deferred `code` factory over the process service. It takes the
    *  revision of the code-only tools and namespaces that the tree's capture
-   *  contributes, how long this agent's scripts may hold their call, and the
-   *  tree check that the tool's description reads. */
-  readonly createTool: (revision: string | undefined, holdMs?: number, has?: CapabilityCheck) => DeferredToolFactory
+   *  contributes, how long this agent's scripts may hold their call, the
+   *  tree check that the tool's description reads, and what settles once the
+   *  sources of those tools have started. */
+  readonly createTool: (revision: string | undefined, holdMs?: number, has?: CapabilityCheck, ready?: () => Promise<void>) => DeferredToolFactory
   /** Runs one `llm()` call of this agent's scripts. */
   readonly callModel: RuntimeTool["execute"]
 }
@@ -22,10 +23,10 @@ export interface CodeModeRuntime {
 export const codeModeRuntime = moduleRuntimeHandle<CodeModeRuntime>("code-mode")
 
 export function codeToolFactory(service: CodeModeService): CodeModeRuntime["createTool"] {
-  return (revision, holdMs = DEFAULT_FOREGROUND_HOLD_MS, has = () => true) => (eligible, namespaces, denied, functions) => {
+  return (revision, holdMs = DEFAULT_FOREGROUND_HOLD_MS, has = () => true, ready = async () => {}) => (eligible, namespaces, denied, functions) => {
     const tools = describeCodeModeTools(eligible, revision, denied, namespaces, functions)
     return {
-      tool: createCodeTool({ tools, service, holdMs, has }),
+      tool: createCodeTool({ tools, service, holdMs, has, ready }),
       omissions: tools.omissions.map(({ path, reason }) => ({ name: path, reason })),
     }
   }

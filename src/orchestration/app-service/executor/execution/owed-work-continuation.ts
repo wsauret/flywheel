@@ -35,6 +35,8 @@ interface OwedWorkContinuationInput {
   readonly dispatch: RuntimeClient["dispatch"]
   readonly supervisor: Pick<RuntimeSupervisor, "activateSession">
   readonly workflows: Pick<WorkflowController, "resumeWorkflow">
+  /** Ends the scripts that an earlier build saved for the agents of work that does not continue (ARCH-TOOLS-090). */
+  readonly endSavedScripts: (work: OwedWork) => Promise<void>
   /** Told once a continuation has settled, however it ended, so the status
    *  every surface shows follows it. */
   readonly settled: (sessionId: string) => void
@@ -85,6 +87,7 @@ export async function continueOwedWork(input: OwedWorkContinuationInput): Promis
     if (stopped()) return
     log.warn("work that an exit cut refused its continuation; it waits for the person", { id, kind: work.kind, refusal })
     await interruptOwedWork({ reader: input.reader, writer: input.writer, manager: input.manager, id, by: "runtime" })
+    await input.endSavedScripts(work)
   }
 
   /** An earlier attempt can have started the work without its first record. */

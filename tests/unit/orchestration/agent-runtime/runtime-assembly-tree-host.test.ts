@@ -159,6 +159,14 @@ describe("tree-hosted tool notice", () => {
     expect(assembled.initialRequestContext).toStartWith("## Tools\n\n")
   })
 
+  it("plans saved work with only what the recorded grant and the current one both allow, and requests with the recorded one", async () => {
+    const assembled = await assembledRuntime("chat", { purpose: subagent, toolGrant: ["read", "list", "handoff"], savedWorkToolGrant: ["read", "edit", "handoff"] })
+    const request = await assembled.tools.resolve()
+    const savedWork = await assembled.tools.planSavedWork()
+    const usable = ({ usableToolNames }: typeof request) => ["read", "list", "edit"].filter((name) => usableToolNames.has(name))
+    expect([usable(request), usable(savedWork)]).toEqual([["read", "list"], ["read"]])
+  })
+
   it("gives a chat no notice", async () => {
     const tree = durableTree()
     const task: ConversationMessage = { kind: "user", content: "hello" }

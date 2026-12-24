@@ -1,10 +1,12 @@
 import { Result } from "effect"
+import type { AsyncEventStateReadSurface } from "../../../infra/substrate/store/event-store-types.js"
 import { createOrderedLane } from "../../../infra/async/ordered-lane.js"
-import { checkAnswer, type AnswerSchema } from "../../../infra/definitions/answer-schema.js"
+import { answerSchema, checkAnswer, type AnswerSchema } from "../../../infra/definitions/answer-schema.js"
 import { errorMessage } from "../../../infra/diagnostics/error-message.js"
 import { Log } from "../../../infra/diagnostics/log.js"
 import { durationMs, logCompletion } from "../../../infra/diagnostics/operation-log.js"
 import { awaitWithAbortSignal } from "../../../infra/timing/abort.js"
+import { cutCallText } from "../../agent-runtime/background-execution/command-end.js"
 import { awaitChildSlot, type ChildSlotReservation } from "../../agent-runtime/request/module-services/child-slot-registry.js"
 import { toScriptValue } from "../../agent-runtime/tools/results/script-value.js"
 import type { DispatchedToolContext, RuntimeToolInput, ToolResult } from "../../agent-runtime/tools/types.js"
@@ -12,6 +14,11 @@ import { reconcileParentCompletion } from "./execution/parent-delivery.js"
 import { createSubagentDispatch } from "./execution/tool.js"
 import type { ChildLaunch, SubagentLaunch } from "./execution/dispatch/control-actions.js"
 import type { SubagentDispatchDeps } from "./execution/dispatch/dispatch-deps.js"
+import { liveChildRun, onLiveSessionRemoved, whenLiveChildRun } from "../../session/control/live-session-control.js"
+import { readSessionMetadata } from "../../session/metadata/catalog/session-metadata-store.js"
+import { acceptedHandoff } from "./history/subagent-run-recovery.js"
+import { readSubagentRuns } from "./history/subagent-run-projection.js"
+import type { SubagentRunEntry } from "./history/subagent-run-types.js"
 
 const log = Log.create({ service: "subagent-script" })
 
@@ -30,7 +37,7 @@ const failed = (content: string) => ({ outcome: "error", content }) satisfies To
 /** Runs one agent() call of a script: it prepares an ordinary child, waits for a free child slot, launches the child in
  *  it, and waits for the child's result, which only the script reads (ARCH-SESSIONS-056). The child runs on the
  *  session's lifetime. When the script ends first, only this wait ends, and the child reports to the conversation by its
- *  notice. */
+ *  notice. A call that an earlier build made waits for its own child again. */
 export function createScriptAgent(deps: SubagentDispatchDeps): (input: RuntimeToolInput, context: DispatchedToolContext) => Promise<ToolResult> {
   const dispatch = createSubagentDispatch(deps)
   /** Prepares one launch at a time, so the calls ask for their slots in call order. */
@@ -48,6 +55,21 @@ export function createScriptAgent(deps: SubagentDispatchDeps): (input: RuntimeTo
   return async (scriptInput, context) => {
     const { script, signal, parentToolUseId } = context
     if (!script || !parentToolUseId) throw new Error("agent() runs only for a call of a script")
+    /** The record of the call decides who reads the child's result. */
+    const deliver = (childRunId: string): void => {
+      void script.recorded.then((outcome) => {
+        if (outcome === "ok") deps.backgroundTasks.retireReadSubagent(childRunId)
+        else report()
+      })
+    }
+    if (script.reconnects !== undefined) {
+      const endAgain = deps.childSlots.scriptWaits?.(parentToolUseId)
+      try {
+        return await waitAgain(deps.sessionEventStore, script.reconnects, context, deliver)
+      } finally {
+        endAgain?.()
+      }
+    }
     // Until the launch, the call has no effect that a script could leave behind.
     script.outlives([])
     let endWait: (() => void) | undefined
@@ -67,15 +89,11 @@ export function createScriptAgent(deps: SubagentDispatchDeps): (input: RuntimeTo
         reservation?.release()
         return NEVER_STARTED
       }
-      const named = (childSessionId: string): string => `subagent ${JSON.stringify(prepared.publication.description)} (session ${childSessionId})`
-      // The record of the call decides who reads the child's result.
-      void script.recorded.then((outcome) => {
-        if (outcome === "ok") deps.backgroundTasks.retireReadSubagent(prepared.childRunId)
-        else report()
-      })
+      const named = (childSessionId: string): string => childName(prepared.publication.description, childSessionId)
+      deliver(prepared.childRunId)
       // The publication can take effect from here on. Once it did, the child reports by itself when the script ends.
       script.outlives(undefined)
-      const launch = await dispatch.launchInSlot(prepared, reservation, (childSessionId) => { script.outlives([named(childSessionId)]) })
+      const launch = await dispatch.launchInSlot(prepared, reservation, (childSessionId) => { script.outlives([named(childSessionId)], childSessionId) })
         .catch((error: unknown): SubagentLaunch => ({ ok: false, error: failed(errorMessage(error)) }))
       if (!launch.ok) {
         reservation.release()
@@ -97,6 +115,51 @@ async function freeSlot(acquisition: ChildLaunch["acquisition"], sessionId: stri
     logCompletion(log, reservation ? "script waited for a subagent slot" : "script ended while it waited for a subagent slot", { sessionId, toolUseId, position: acquisition.position, limit: acquisition.limit }, { durationMs: durationMs(start), slowMs: SLOW_SLOT_WAIT_MS })
   }
   return reservation
+}
+
+const childName = (description: string, childSessionId: string): string => `subagent ${JSON.stringify(description)} (session ${childSessionId})`
+
+/** Waits for the child of a call that an earlier build made, from the child's own records: the child can have ended while
+ *  no script waited for it, and otherwise its saved run continues in this build under the same id. */
+async function waitAgain(store: AsyncEventStateReadSurface | undefined, childSessionId: string, { signal, toolUseId }: DispatchedToolContext, deliver: (childRunId: string) => void): Promise<ToolResult> {
+  const saved = store && (await readSubagentRuns(store, childSessionId)).at(-1)
+  if (!store || saved === undefined || saved.toolUseId !== toolUseId) return failed(cutCallText("agent"))
+  deliver(saved.childRunId)
+  const settlement = endOfRun(store, childSessionId, signal).then(async (run): Promise<Settlement> => {
+    const { status, result: content = "" } = run
+    if (status === "completed") {
+      const handoff = await acceptedHandoff(store, run)
+      return { result: { status, content }, ...(handoff ? { handoff } : {}) }
+    }
+    return { result: { status: status === "paused" || status === "created" ? "interrupted" : status, content } }
+  })
+  const answer = saved.answerSchema === undefined ? undefined : answerSchema(saved.answerSchema)
+  return await readResult(settlement, childName(saved.description, childSessionId), answer && Result.isSuccess(answer) ? answer.success : undefined, signal)
+}
+
+/** The run of the child once it does not run any more, or once this build ended its owed turn without a start. */
+async function endOfRun(store: AsyncEventStateReadSurface, childSessionId: string, signal: AbortSignal | undefined): Promise<SubagentRunEntry> {
+  while (true) {
+    const left = Promise.withResolvers<void>()
+    // Observed before the read, so an end between the two is not missed.
+    const unobserve = onLiveSessionRemoved(store, (sessionId) => { if (sessionId === childSessionId) left.resolve() })
+    const started = whenLiveChildRun(store, childSessionId)
+    try {
+      // Read first, because a run records its end before its session goes inactive.
+      const session = await readSessionMetadata(store, childSessionId)
+      const run = (await readSubagentRuns(store, childSessionId)).at(-1)
+      if (run === undefined) throw new Error("the child's record is gone")
+      if (run.status !== "created") return run
+      // The runtime starts only a child whose session is active.
+      if (session?.lifecycleState !== "active" && !liveChildRun(store, childSessionId)) return { ...run, status: "interrupted" }
+      await awaitWithAbortSignal(Promise.race([started.active, left.promise]), signal)
+      // The run can have left again while the read ran.
+      if (liveChildRun(store, childSessionId)) await awaitWithAbortSignal(left.promise, signal)
+    } finally {
+      unobserve()
+      started.cancel()
+    }
+  }
 }
 
 /** What the script gets once the child `named` ended, or once the script did. */

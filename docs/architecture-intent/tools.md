@@ -205,12 +205,12 @@ A launcher scope closes with the owner that opened it, ends every container it s
 
 ## ARCH-TOOLS-030: Foreground command ownership transfers only explicitly
 
-A foreground shell command stays in its tool call until it settles, the person detaches that exact call, a planned replacement moves it, it reaches the foreground hold cap, or the turn aborts. Registration with the session registry is the ownership linearization point: before it, a turn abort ends the container, and after it, the session owns the process, its readers, and its result. A process that settles first completes as a foreground call and never becomes background work, and the transcript's controls follow the current owner.
+A foreground shell command stays in its tool call until it settles, the person detaches that exact call, a planned replacement moves it, it reaches the foreground hold cap, or the turn aborts. Registration with the session registry is the ownership linearization point: before it, a turn abort ends the container, and after it, the session owns the process, its readers, and its result. A process that settles first completes as a foreground call and never becomes background work, and the transcript's controls follow the current owner. A planned replacement stops a script before it releases the script's held commands.
 Not: Implicit detachment as a consequence of a tool returning.
 
 ## ARCH-TOOLS-080: A script moves to the background like a foreground command
 
-A script stays in its call until it settles, it reaches the foreground hold cap, or the turn aborts. Its launch can also ask for the background. Registration with the session registry transfers ownership: before it, a turn abort ends the script, and after it, only a stop, a pause of its agent, or the close of its session ends it. A background script is owed work (ARCH-TOOLS-031), and its result reaches the agent once, as a held notice. A command inside a script has no hold cap of its own.
+A script stays in its call until it settles, it reaches the foreground hold cap, or the turn aborts. Its launch can also ask for the background. Registration with the session registry transfers ownership: before it, a turn abort ends the script, and after it, only a stop, a pause of its agent, or the close of its session ends it. A background script is owed work (ARCH-TOOLS-031), and its result reaches the agent once, as a held notice. A command that a script waits for has no hold cap and is never listed separately, also after a replacement.
 Not: A second job registry for scripts.
 
 ## ARCH-TOOLS-081: A waiting script holds no Worker
@@ -224,7 +224,16 @@ Because: The interpreter cannot interrupt one long operation of its own, so only
 
 ## ARCH-TOOLS-074: A script never reads a moved command as its result
 
-When a planned replacement moves a foreground command that a script waits for, Code Mode stops answering that script before the script can read the move as the command's result. The script takes no further step, and the interrupt that follows ends it with an account of the calls that it made. The moved command keeps its ordinary ownership and reports to the agent.
+A planned replacement stops every script before it moves a foreground command that a script waits for. From then on the script gets no answer and takes no step, so it never reads the move as the command's result. A saved script gets the command's real end from the next build. A script that cannot be saved ends with an account of the calls that it made, and its commands report to the agent.
+
+## ARCH-TOOLS-090: A saved script is one hold that its conversation claims once
+
+A script that a planned replacement saves is one in-flight hold (ARCH-SUBSTRATE-024), never a second ledger. One host of its conversation claims the row in place, and the write that records the script's end retires it. A host that finds a claimed row reports the script once and never runs it. The host, not the interpreter, answers every open call. Code Mode owns the row's payload and the private file, which no session directory and no copy of the project holds. A script that holds a recognized secret, or that cannot be saved or read, ends with a report.
+Not: Saving a running script regularly so that a crash can continue it, because a state older than its last call would repeat that call.
+
+## ARCH-TOOLS-091: A continued script never gains a tool
+
+A script that continues after a replacement keeps its launch directory and only those of its launch-time tools that its agent's current definition still grants. A tool that is no longer granted answers with a refusal, and so does an external tool whose server is not provably the server of the launch. When the permitted set cannot be proved, the script ends with a report.
 
 ## ARCH-TOOLS-031: An agent's background command is owed work
 
@@ -337,7 +346,7 @@ A mutation that requires consent, in a request that has no Ask User surface, is 
 
 ## ARCH-TOOLS-050: A remote call without an answer has an unknown outcome
 
-A remote call that ends without an answer has an unknown outcome. Its result says that the effect may have completed and must be checked before the call repeats, and a Code Mode result names each nested call that still runs.
+A remote call that ends without an answer has an unknown outcome. Its result says that the effect may have completed and must be checked before the call repeats, and a Code Mode result names each nested call that still runs. A script call that a planned replacement cuts also has an unknown outcome, unless it only reads or ends within the replacement's grace. It rejects in the script with text that says so.
 
 ## ARCH-TOOLS-051: Processor admission is measured, never declared
 

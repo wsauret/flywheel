@@ -328,6 +328,9 @@ interface AgentBaseOptions {
   /** Ambient tools that `toolGrant` would leave callable and this agent may
    *  not call: the deepest subagent's `process`. They stay advertised. */
   withheldTools?: ReadonlyArray<string>;
+  /** The tools that the definition of a resumed agent grants now, for an agent whose `toolGrant` is the recorded one. A
+   *  script that an earlier build saved may call only what both allow (ARCH-TOOLS-091). */
+  savedWorkToolGrant?: ReadonlyArray<string>;
   /** The root session of the chat tree whose agent host serves this runner,
    *  for a runner whose own session identity does not name it: a side call
    *  of a chat or a workflow, such as a title or a learning review. */

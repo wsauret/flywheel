@@ -16,9 +16,10 @@ import { createConversationTree } from "../../../../src/orchestration/session/co
 import { QUEUED_BACKGROUND_NOTIFICATION_IN_FLIGHT_KIND } from "../../../../src/orchestration/session/conversation/queued-background-notifications"
 import { newTestRunner } from "../../../helpers/agent-runner.js"
 import { temporaryDirectories } from "../../../helpers/directories"
-import { fakeContainer, handedOverRow, handoverAuthority } from "../agent-runtime/_command-handover-fixtures"
+import { SAVED_WORK_IN_FLIGHT_KIND, writeSavedWork } from "../../../../src/orchestration/session/control/saved-work"
+import { fakeContainer, handedOverRow, handoverAuthority, savedScriptRow } from "../agent-runtime/_command-handover-fixtures"
 import { asModelClient } from "../agent-runtime/_model-client"
-import { createTestChatSessionDeps } from "./_chat-session-agent-runtime-fixtures"
+import { appendTurnEnd, createStoredChatSession, createTestChatSessionDeps } from "./_chat-session-agent-runtime-fixtures"
 
 const temporary = temporaryDirectories()
 
@@ -113,6 +114,39 @@ describe("a chat host built with a command handover", () => {
       kind: "user", origin: "system", content: expect.stringContaining("<background_command_notification>"),
     }))
     expect(JSON.stringify(calls[1])).toContain("exited with code 0")
+  })
+
+  it.each([
+    { start: "a turn that assembles its tools", createAgent: undefined, reason: "the tool that started it is not available to this agent now" },
+    { start: "a turn that fails", createAgent: () => { throw new Error("no model can serve the chat") }, reason: "its chat could not prepare its tools" },
+  ])("settles the attempt to continue its saved script with $start, which makes no request, and ends the script when it cannot continue", async ({ createAgent, reason }) => {
+    const dir = temporary("chat-saved-script-")
+    const store = openStore(dir)
+    const reader = asAsyncEventReadSurface(store)
+    const writer = asAsyncEventWriter(store)
+    const owner = { sessionId: "chat-saved", conversationId: "conversation-chat-saved" }
+    await writeSavedWork(writer, savedScriptRow(owner, { payload: { sha256: "0", bytes: 1 } }))
+    const { chat, calls } = await createStoredChatSession({
+      ...owner, projectRoot: dir, reader, writer,
+      seed: async (tree) => {
+        await tree.appendMessage({ kind: "user", content: "run it", origin: "human" })
+        // The chat waits for its script, as each chat does that has no more to do meanwhile.
+        await tree.appendMessage({ kind: "assistant", content: [{ type: "tool_use", id: "wait", name: "process", input: { action: "wait", soft_timeout: 3600 } }] })
+        await tree.appendMessage({ kind: "toolResult", toolUseId: "wait", content: [{ type: "text", text: "Wait acknowledged." }], isError: false })
+        await appendTurnEnd(tree, interruptedTurnEnd("exit"))
+      },
+      overrides: { commandHandover: handoverAuthority({ reader: store, writer, projectRoot: dir }), ...(createAgent ? { createAgent } : {}) },
+    })
+    session = chat
+    await chat.continueSavedWork()
+    while (store.readInFlight(owner.sessionId, SAVED_WORK_IN_FLIGHT_KIND).length > 0) await Bun.sleep(1)
+    const told = () => JSON.stringify([
+      store.read({ aggregateId: `conversation:${owner.conversationId}`, types: ["chat.entries.appended"] }),
+      store.readInFlight(owner.sessionId, QUEUED_BACKGROUND_NOTIFICATION_IN_FLIGHT_KIND),
+    ])
+    expect(told()).toContain(`could not continue after the restart because ${reason}.`)
+    // Only the report, which is a notice as any other, can lead to a request.
+    for (const messages of calls) expect(JSON.stringify(messages)).toContain(reason)
   })
 
   it("makes its first request while it still looks for scripts that a crash ended", async () => {

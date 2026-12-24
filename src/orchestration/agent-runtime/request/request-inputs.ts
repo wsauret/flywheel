@@ -237,7 +237,7 @@ const PLANNED_CHILD_HANDOFF: NonNullable<RuntimeToolSurfaces["handoff"]> = { onC
 /** The options that the first request of a child that `options` start plans from: this run's options with the
  *  child's purpose and grant, and the runtime surfaces that a child gets (`deriveChildRuntimeSurfaces`). */
 function childRunOptions(options: RunnableAgentOptions, child: ChildCapabilityRun): RunnableAgentOptions {
-  const { toolNames: _names, toolActions: _actions, toolProfile: _profile, toolGrant: _grant, withheldTools: _withheld, readOnly: _readOnly, allowedSubagentTypes: _types, ...run } = options;
+  const { toolNames: _names, toolActions: _actions, toolProfile: _profile, toolGrant: _grant, withheldTools: _withheld, savedWorkToolGrant: _savedWork, readOnly: _readOnly, allowedSubagentTypes: _types, ...run } = options;
   const surfaces = options.runtimeSurfaces;
   return {
     ...run, ...child,
@@ -302,6 +302,8 @@ function runToolPlanner(source: RunToolsSource) {
   const registry = input.personas;
   const selected = selectedToolNames(options);
   const granted = toolGrantOf(options);
+  const allowedNow = options.savedWorkToolGrant;
+  const grantedSavedWork = granted && allowedNow ? { ...granted, tools: new Set(allowedNow.filter((name) => granted.tools.has(name))) } : granted;
   // Dispatching a subagent starts work that outlives this turn, so it takes a
   // host that owns it. No owner, no dispatch surface.
   const dispatchOwner = registry.size > 0 ? background : undefined;
@@ -378,7 +380,8 @@ function runToolPlanner(source: RunToolsSource) {
     const live = liveModules(requestModuleSnapshot);
     // Read now, not captured at assembly: the skill tool must observe the
     // revision published when this request is planned.
-    const { runtimeConfig, providerRuntime } = request;
+    const { runtimeConfig, providerRuntime, savedWork } = request;
+    const grant = savedWork ? grantedSavedWork : granted;
     const kernel = requestKernel(kernelRun, {
       moduleSnapshot: requestModuleSnapshot, live, runtimeConfig, definitions: definitions.captureRevision(),
       shellWriteGuard: tree?.shellWriteGuard ?? runtimeConfig.shellWriteGuard,
@@ -392,7 +395,7 @@ function runToolPlanner(source: RunToolsSource) {
       registry: toolRegistryFromComposition(requestModuleSnapshot),
       ...(live === requestModuleSnapshot ? {} : { live }),
       ...(selected ? { selected } : {}),
-      ...(granted ? { granted } : {}),
+      ...(grant ? { granted: grant } : {}),
       ...(options.toolProfile ? { profile: options.toolProfile } : {}),
     });
     return { ...plan, kernel };

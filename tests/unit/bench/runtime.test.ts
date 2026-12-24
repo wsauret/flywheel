@@ -43,6 +43,7 @@ function moduleServices(order: string[]): ComposedModuleServices {
     reconcile: () => {},
     start: () => { order.push("module-services-started"); },
     settleStartup: async () => { order.push("module-services-settled"); return []; },
+    stopForReplacement: async () => {},
     closeAdmission: () => {},
     dispose: async () => { order.push("module-services-disposed"); },
   };

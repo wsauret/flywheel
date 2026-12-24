@@ -1,7 +1,7 @@
 import type { ChildSessionRow, SessionCatalogRow, SessionRow, SessionDiffStats, WorkflowDefinitionDrift } from "../../../protocol/runtime/app-service-types.js"
 import type { DurableSessionCatalogRow, SessionLaunchedFrom } from "../metadata/catalog/session-catalog-types.js"
 import type { Session } from "../metadata/schemas.js"
-import { subagentRunOutcome, subagentSessionActions, subagentStoppedBy, type ChildSessionRunEvidence } from "./child-session-run-evidence.js"
+import { subagentRunOutcome, subagentSessionActions, subagentStoppedBy, type ChildSessionRunEvidence } from "./messaging/child-session-run-evidence.js"
 import { chatSessionActions, workflowSessionActions, workflowToolCall, type ChildCall } from "./chat-session-run-evidence.js"
 import type { ChatTurnEnd } from "../conversation/turn-end-record.js"
 import type { WorkflowView } from "../../../workflows/view/types.js"

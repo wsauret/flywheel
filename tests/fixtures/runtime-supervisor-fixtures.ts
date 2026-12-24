@@ -264,6 +264,7 @@ export function mockRunner(sessionId: string, overrides: Partial<ChatRunner> = {
     releaseForegroundBash: () => false,
     transferForegroundForReplacement: async () => {},
     adoptHandedOver: async () => {},
+    continueSavedWork: async () => {},
     adoptHeldInput: async () => {},
     awaitTurnSettlement: async () => {},
     awaitLogicalTurnDurability: async () => {},

@@ -1,6 +1,6 @@
 import type { MutationEvidence } from "../../../../../infra/substrate/file-mutations/mutation-evidence.js";
 import type { NotAppliedFilesSummary } from "../../../../../infra/substrate/file-mutations/not-applied-files.js";
-import type { CommandHandoverHost } from "../../../background-execution/command-handover.js";
+import type { CommandHandoverHost, CommandWaiters } from "../../../background-execution/command-handover.js";
 import type { ForegroundBashHoldController } from "../../../../session/control/background-work/foreground-bash-hold.js";
 import type { ForegroundView, ServerLaunch } from "./bash-output-tail.js";
 import type { PrivateCopyPool } from "../private-copy/bash-private-copy-pool.js";
@@ -143,13 +143,14 @@ export interface ShellRuntime {
   readonly client: ShellRuntimeClient;
   /** Hands every running managed command to the next build, for a host that
    *  closes for a planned replacement. Runs before the registry ends what
-   *  remains. */
-  handOver(host: CommandHandoverHost): Promise<void>;
+   *  remains. A command that ends first goes to the saved work that `waiterOf` names. */
+  handOver(host: CommandHandoverHost, waiterOf: CommandWaiters): Promise<void>;
   /** Adopts every command a previous build handed to the host's
    *  conversation that the host does not hold yet, from the executor's
    *  keeper where it holds one, and answers how many rows it left for a
-   *  later attempt. `quiet` marks a repeated attempt, which reports only at
-   *  debug. */
-  adopt(host: CommandHandoverHost, quiet?: boolean): Promise<number>;
+   *  later attempt. The end of a command that ended while no host held it goes
+   *  to the saved work that `waiterOf` names. `quiet` marks a repeated attempt,
+   *  which reports only at debug. */
+  adopt(host: CommandHandoverHost, waiterOf: CommandWaiters, quiet?: boolean): Promise<number>;
   close(): Promise<void>;
 }

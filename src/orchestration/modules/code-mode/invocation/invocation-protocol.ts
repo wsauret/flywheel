@@ -42,7 +42,7 @@ const GuestLimits = Schema.Struct({
   suspendAfterMs: Schema.Number,
 })
 
-const CallReplySchema = Schema.Union([
+export const CallReplySchema = Schema.Union([
   Schema.Struct({ kind: Schema.Literal("ok"), outcome: Schema.Literals(TOOL_OUTCOME_VALUES), content: Schema.String }),
   /** The call rejects in the script with `message` as its error text, and with `fields` as the error's own fields. */
   Schema.Struct({ kind: Schema.Literal("refused"), message: Schema.String, fields: Schema.optionalKey(Schema.Record(Schema.String, Schema.Union([Schema.String, Schema.Number]))) }),
@@ -91,8 +91,9 @@ export const HostMessageSchema = Schema.Union([
   Schema.Struct({ type: Schema.Literal("call-result"), key: Schema.String, reply: CallReplySchema }),
   /** Asks for the state of a script that waits, when it takes at most `maxBytes`. The guest answers each request with
    *  `suspended` or `kept`, but ignores one that finds the script ended, so no answer can reach the next script on the
-   *  Worker. */
-  Schema.Struct({ type: Schema.Literal("suspend"), maxBytes: Schema.Number }),
+   *  Worker. With `force` the guest also stops a script that computes, and tries again at each step of a script that it
+   *  cannot suspend yet. It then answers `kept` only for a state over `maxBytes`, so the host bounds the wait. */
+  Schema.Struct({ type: Schema.Literal("suspend"), maxBytes: Schema.Number, force: Schema.optionalKey(Schema.Literal(true)) }),
   /** Drops the ended invocation's state, collects the Worker's heap, and
    *  takes the heap baseline the next invocation measures against. */
   Schema.Struct({ type: Schema.Literal("reset") }),
@@ -142,6 +143,8 @@ export const GuestMessageSchema = Schema.Union([
   Schema.Struct({
     type: Schema.Literal("call"), key: Schema.String, name: Schema.String, input: Schema.Unknown, data: Schema.optionalKey(CallDataSchema),
     scriptFunction: Schema.optionalKey(Schema.Literal(true)), uncounted: Schema.optionalKey(Schema.Literal(true)),
+    /** The script cannot be suspended until it has the reply. */
+    blocking: Schema.optionalKey(Schema.Literal(true)),
   }),
   /** The program took the reply of this call, so the host drops it. */
   Schema.Struct({ type: Schema.Literal("taken"), key: Schema.String }),

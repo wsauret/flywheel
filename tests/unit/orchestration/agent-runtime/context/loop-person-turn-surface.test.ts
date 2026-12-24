@@ -22,6 +22,7 @@ describe("a person turn after a compaction", () => {
     let pinned = selected
     const tools = {
       resolve: () => { pinned = selected; return pinned.resolve() },
+      planSavedWork: () => selected.planSavedWork(),
       current: () => pinned.current(),
     }
     const advertised: string[][] = []

@@ -111,6 +111,11 @@ export interface ChatRunner extends Runner, PooledRunner {
    *  has settled, and never rejects: what it cannot adopt is left for a later
    *  host. Every turn waits for it before its first model request. */
   adoptHandedOver(): Promise<void>
+  /** Continues the scripts that a previous build saved for this chat, with no model request: a chat that runs no turn starts
+   *  one that only assembles its tools. Resolves once the scripts have the tools, or once that turn ended without them. A
+   *  turn that failed ends each script with its report, because no later start is in sight. A turn that was cut leaves the
+   *  scripts to the next one, and so does a question that waits for the person (ARCH-SESSIONS-050). */
+  continueSavedWork(): Promise<void>
   /** When a question waits for the person, takes the input held behind it
    *  in the conversation's durable holds into this runner's queue in the
    *  order it arrived, where a recall can take a person's message back.

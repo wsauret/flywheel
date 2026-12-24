@@ -1,9 +1,10 @@
 import { Effect, Option, Schema } from "effect"
 import { toBytes } from "psychoscript/effect"
 import type { Runtime, SnapshotError } from "psychoscript/effect"
-import { containsSecret } from "../../../../infra/redact-secrets.js"
+import { runToCompletion } from "../../../../infra/process/task-scheduling.js"
 import type { ToolStateChanges } from "../../../../infra/substrate/session-content-schema.js"
 import type { VariablesRecord } from "../invocation/invocation-protocol.js"
+import { jsonHoldsSecretWork } from "./secret-check.js"
 import { MAX_STORE_TOTAL_CHARS, storedSize, VARIABLES_PREFIX } from "./storage.js"
 
 // The persistent variables of a chat (ARCH-TOOLS-077). Each script restores the engine session that the branch saved,
@@ -46,16 +47,7 @@ const text = (bytes: Uint8Array): string => new TextDecoder().decode(bytes)
 const namesEntry = (kept: readonly string[], dropped: readonly (readonly [string, DropReason])[]): string =>
   encode(Buffer.from(encodeNames({ kept, dropped })))
 
-/** Checks the decoded strings of a snapshot, because JSON escapes can hide a credential. No secret pattern matches
- *  across the separator, and a private key whose lines are separate strings is still found. */
-function holdsSecret(snapshot: Uint8Array): boolean {
-  const strings: string[] = []
-  JSON.parse(text(snapshot), (_key, value) => {
-    if (typeof value === "string") strings.push(value)
-    return value
-  })
-  return containsSecret(strings.join("\0"))
-}
+const holdsSecret = (snapshot: Uint8Array): boolean => runToCompletion(jsonHoldsSecretWork(snapshot))
 
 /** The variables that the saved functions of a group read. */
 const readsOf = (group: Uint8Array): string[] =>

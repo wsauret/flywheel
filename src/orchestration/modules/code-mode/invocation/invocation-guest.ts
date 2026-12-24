@@ -6,7 +6,7 @@ import { CodeToolResultSchema } from "../descriptors.js"
 import { HostMessageSchema, OwnedBytes, type CallReply, type GuestMessage, type HostMessage } from "./invocation-protocol.js"
 import { programSections, type CodeModeResult } from "../result-format.js"
 import { CallError, type CallAnswer, type ScriptCall } from "../script/globals/run-context.js"
-import { makeScriptRuntime, toolFailure, unknownTool, type RetainedView, type ScriptRuntime, type ScriptWait } from "../script/runtime.js"
+import { makeScriptRuntime, toolFailure, unknownTool, type RetainedView, type ScriptRuntime, type ScriptWait, type SuspendScript } from "../script/runtime.js"
 
 /** The guest's side of its Worker's channel: the Worker global scope, or a
  *  message port when a test hosts the guest on its own thread. */
@@ -118,8 +118,12 @@ interface Invocation {
   /** The replies that the program did not take yet, by the engine's key of the call. The host sends a reply that it
    *  holds right after the start of a resumed script, so either side can come first. */
   readonly replies: Map<string, PromiseWithResolvers<CallReply>>
-  /** Suspends the program, and exists only while the program waits on its calls. */
-  suspend: ((maxBytes: number) => void) | undefined
+  /** Suspends the program. Absent until the program runs. */
+  suspend: SuspendScript | undefined
+  /** Whether the program only waits on its calls. */
+  waits: boolean
+  /** The most bytes of the state that a forced request allows, from that request on. */
+  forced: number | undefined
   readonly maxToolCalls: number
   toolCalls: number
   /** Resolves at the first call over the limit, which ends the program from outside, so it cannot catch the end. */
@@ -187,6 +191,20 @@ export function runGuest(port: GuestPort): () => void {
   const onLog = (line: string, view: RetainedView): void => running().logs.append(line, view)
   const onText = (text: string, view: RetainedView): void => running().texts.append(text, view)
 
+  /** Asks for the state of the program. One that succeeds ends the program's run, which posts the state. */
+  const suspend = ({ suspend: take }: Invocation, maxBytes: number, refused: (bytes: number | undefined) => void): void => {
+    // The end of the program interrupts a request that still waits.
+    if (take) Effect.runFork(Effect.match(take(maxBytes), { onSuccess: () => {}, onFailure: (refusal) => refused(oversize(refusal)) }))
+  }
+  const force = (current: Invocation, maxBytes: number): void => {
+    current.forced = maxBytes
+    suspend(current, maxBytes, (bytes) => {
+      if (bytes === undefined || current.forced === undefined) return
+      current.forced = undefined
+      port.postMessage({ type: "kept", bytes })
+    })
+  }
+
   // A Worker serves one pool, whose limits do not change, so a held runtime
   // keeps the limits of the start that prepared it.
   const prepare = (start: Extract<HostMessage, { type: "start" }>): ScriptRuntime => {
@@ -195,25 +213,24 @@ export function runGuest(port: GuestPort): () => void {
       return held.runtime
     }
     const { maxLogBytes, maxTextBytes, suspendAfterMs } = start.limits
-    const onWait = ({ settled, suspend }: ScriptWait): void => {
-      // A suspension that succeeds ends the program's run, which posts the state.
+    const onRun = (take: SuspendScript): void => {
       const current = running()
-      current.suspend = (maxBytes) => {
-        void Effect.runPromise(Effect.match(suspend(maxBytes), {
-          onSuccess: () => {},
-          onFailure: (refusal) => {
-            const bytes = oversize(refusal)
-            port.postMessage({ type: "kept", ...(bytes === undefined ? {} : { bytes }) })
-          },
-        }))
-      }
+      current.suspend = take
+      if (current.forced !== undefined) force(current, current.forced)
+    }
+    const onWait = ({ settled }: ScriptWait): void => {
+      const current = running()
+      current.waits = true
+      if (current.forced !== undefined) force(current, current.forced)
       const longWait = setTimeout(() => port.postMessage({ type: "waiting" }), suspendAfterMs)
       void settled.then(() => {
         clearTimeout(longWait)
-        current.suspend = undefined
+        current.waits = false
+        // A script that reads one file after another can be suspended only between two reads.
+        if (current.forced !== undefined) force(current, current.forced)
       })
     }
-    const runtime = makeScriptRuntime({ descriptors: start.descriptors, namespaces: start.namespaces, calls: { start: startCall, wait: waitForCall, pull, cancel }, onWait, maxLogBytes, maxTextBytes, onLog, onText })
+    const runtime = makeScriptRuntime({ descriptors: start.descriptors, namespaces: start.namespaces, calls: { start: startCall, wait: waitForCall, pull, cancel }, onRun, onWait, maxLogBytes, maxTextBytes, onLog, onText })
     if (start.revision !== undefined) held = { revision: start.revision, runtime }
     return runtime
   }
@@ -267,11 +284,12 @@ export function runGuest(port: GuestPort): () => void {
       // Both can cross the end or the suspension of the program.
       if (invocation === undefined || invocation.ended) return
       if (message.type === "call-result") return replyTo(invocation, message.key).resolve(message.reply)
-      if (invocation.suspend) return invocation.suspend(message.maxBytes)
+      if (message.force) return force(invocation, message.maxBytes)
+      if (invocation.waits) return suspend(invocation, message.maxBytes, (bytes) => port.postMessage({ type: "kept", ...(bytes === undefined ? {} : { bytes }) }))
       return port.postMessage({ type: "kept" })
     }
     if (invocation !== undefined) throw new Error("Code runtime received a program before the previous one was reset.")
-    const current: Invocation = { replies: new Map(), suspend: undefined, maxToolCalls: message.limits.maxToolCalls, toolCalls: message.toolCalls, overLimit: Promise.withResolvers(), logs: createRetainedStream(port, "log"), texts: createRetainedStream(port, "text"), ended: false }
+    const current: Invocation = { replies: new Map(), suspend: undefined, waits: false, forced: undefined, maxToolCalls: message.limits.maxToolCalls, toolCalls: message.toolCalls, overLimit: Promise.withResolvers(), logs: createRetainedStream(port, "log"), texts: createRetainedStream(port, "text"), ended: false }
     invocation = current
     run(message, current).catch((error: unknown) => {
       if (stopped.signal.aborted) return
