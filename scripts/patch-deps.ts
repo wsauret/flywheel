@@ -135,6 +135,24 @@ const patches: Patch[] = [{
             sink.run([line]);
         return undefined;`,
   expectedOccurrences: 1,
+}, {
+  // Code Mode takes the Worker back from a script that only waits on its nested
+  // calls. psychoscript has no public signal that tells such a run from one
+  // that computes, and a snapshot holds the same header for both. This hands
+  // each wait to the host global under the symbol key "flywheel.waiting", as a
+  // promise that settles when the run goes on. A run that also waits for a
+  // timer of its own, such as AbortSignal.timeout, is left out, because no
+  // reply of the host would wake it.
+  name: "psychoscript: hand each wait on host calls to the host",
+  glob: "node_modules/psychoscript/dist/runtime/driver.js",
+  find: `                            parking.onPark?.();
+                            await this.settled();`,
+  replace: `                            parking.onPark?.();
+                            const settled = this.settled();
+                            if (this.timer === undefined)
+                                this.vm.ctx.hosts?.resolve([Symbol.for("flywheel.waiting")])?.run([settled]);
+                            await settled;`,
+  expectedOccurrences: 1,
 }];
 
 let exitCode = 0;

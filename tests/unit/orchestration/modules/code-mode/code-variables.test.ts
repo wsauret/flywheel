@@ -5,16 +5,18 @@ import { planSessionContent } from "../../../../../src/infra/substrate/session-c
 import { asAsyncEventReadSurface, asAsyncEventWriter } from "../../../../../src/infra/substrate/store/event-store-types.js"
 import { createSqliteEventStore } from "../../../../../src/infra/substrate/store/sqlite-event-store.js"
 import { toolResultMessages } from "../../../../../src/orchestration/agent-runtime/loop/turn/agent-state.js"
+import type { RuntimeTool } from "../../../../../src/orchestration/agent-runtime/tools/types.js"
 import type { CodeModeServiceOptions } from "../../../../../src/orchestration/modules/code-mode/service.js"
 import { forkConversationTree } from "../../../../../src/orchestration/session/conversation/tree/conversation-tree-fork.js"
 import { ConversationTree } from "../../../../../src/orchestration/session/conversation/tree/conversation-tree.js"
 import { ConversationTreeStorage } from "../../../../../src/orchestration/session/conversation/tree/conversation-tree-storage.js"
 import { createSessionFactWriter } from "../../../../../src/orchestration/session/persistence/session-fact-writer.js"
 import { createBackgroundWorkRegistry } from "../../../../../src/orchestration/session/control/background-work/background-work.js"
-import { codeModeServices, codeToolOver } from "../../../../helpers/code-mode-worker.js"
+import { codeModeServices, codeToolOver, InProcessInvocationWorker, workerLog } from "../../../../helpers/code-mode-worker.js"
 import { temporaryDirectories } from "../../../../helpers/directories.js"
 import { capabilityAccessHolding } from "../../agent-runtime/tools/_fixtures.js"
 import { turnDispatchHarnesses } from "../../agent-runtime/_turn-dispatch.js"
+import { sharedTool } from "./_code-tool-fixtures.js"
 
 const temporary = temporaryDirectories()
 const { harness, makeContext } = turnDispatchHarnesses()
@@ -22,12 +24,12 @@ const codeModeService = codeModeServices()
 
 /** A store of chats whose scripts run through the real dispatcher and guest, and whose results fold through the real
  *  conversation. */
-function chats(options: CodeModeServiceOptions = {}, holdMs = 60_000) {
+function chats(options: CodeModeServiceOptions = {}, holdMs = 60_000, called: readonly RuntimeTool[] = []) {
   const store = createSqliteEventStore(join(temporary("code-variables-"), "events.sqlite"))
   const reader = asAsyncEventReadSurface(store)
   const writer = asAsyncEventWriter(store)
-  const code = codeToolOver(new Map(), codeModeService(options), undefined, holdMs)
-  const tools = new Map([[code.name, code]])
+  const code = codeToolOver(new Map(called.map((tool) => [tool.name, tool])), codeModeService(options), undefined, holdMs)
+  const tools = new Map([code, ...called].map((tool) => [tool.name, tool]))
   const cleanup = new DisposableStack()
   cleanup.defer(() => store.close())
   let calls = 0
@@ -49,8 +51,8 @@ function chats(options: CodeModeServiceOptions = {}, holdMs = 60_000) {
       /** Runs the scripts of one request and commits their results. */
       async request(...scripts: string[]) {
         const uses = scripts.map((input) => ({ id: `call-${++calls}`, name: code.name, input: { input } }))
-        const turn = harness({ tools, toolContext: { ...makeContext(), sessionEventWriter: facts, backgroundTasks, capabilityAccess: capabilityAccessHolding(["background-commands"]) }, committedTree: () => storage.getState() })
-        for (const use of uses) turn.onToolUse(use)
+        const turn = harness({ tools, toolContext: { ...makeContext(), sessionId: id, sessionEventWriter: facts, backgroundTasks, capabilityAccess: capabilityAccessHolding(["background-commands"]) }, committedTree: () => storage.getState() })
+        for (const use of uses) turn.onToolUse({ ...use, modelRequestId: "request" })
         const { toolResults } = await turn.settle(uses)
         await commit([{ kind: "assistant", content: uses.map((use) => ({ type: "tool_use" as const, ...use })) }, ...toolResultMessages(toolResults)])
         return toolResults.map(({ outcome, content }) => `${outcome}: ${content.map((part) => part.type === "text" ? part.text : "").join("")}`)
@@ -123,6 +125,30 @@ describe("script variables of a chat", () => {
       "return [n, load('n'), typeof load('extra')]",
     )).toEqual(["ok: 2", `ok: ${JSON.stringify([2, 2], null, 2)}`, expect.stringContaining("Error: 2"), `ok: ${JSON.stringify([1, 1, "undefined"], null, 2)}`])
     expect(await chat.request("return [n, load('n'), typeof load('extra')]")).toEqual([`ok: ${JSON.stringify([1, 1, "undefined"], null, 2)}`])
+  })
+
+  it("are saved by a script that was suspended between its changes, before the next script of its request starts", async () => {
+    const workers = workerLog(() => new InProcessInvocationWorker())
+    const wait = sharedTool("wait", async () => {
+      const suspensions = (): number => workers.opened[0]?.guestMessages.filter(({ type }) => type === "suspended").length ?? 0
+      for (const before = suspensions(); suspensions() === before;) await new Promise((resolve) => setImmediate(resolve))
+      return { outcome: "ok", content: "waited" }
+    })
+    using store = chats({ openWorker: workers.openWorker, limits: { suspendAfterMs: 5 } }, 60_000, [wait])
+    const chat = await store.open("a")
+    await chat.request("let n = 1; const add = (by) => { n += by; return n }; let replaced = 'old'; store('n', 1)")
+    expect(await chat.request(
+      "add(1); store('n', 2); const replaced = await tools.wait({}); class Made { v = n } const made = new Made(); return add(10)",
+      "return [n, add(1), replaced, made.v, made instanceof Made, load('n')]",
+    )).toEqual(["ok: 12", `ok: ${JSON.stringify([12, 13, "waited", 2, true, 2], null, 2)}`])
+    expect(workers.opened).toHaveLength(1)
+    expect(await chat.request("return [n, replaced]")).toEqual([`ok: ${JSON.stringify([13, "waited"], null, 2)}`])
+    // A throw saves the changes from both sides of the move too.
+    expect(await chat.request(
+      "n = 20; store('n', 20); store('early', 1); await tools.wait({}); n += 1; store('n', load('n') + 1); store('late', 1); throw new Error('after the move')",
+      "return [n, load('n'), load('early'), load('late')]",
+    )).toEqual([expect.stringContaining("Error: after the move"), `ok: ${JSON.stringify([21, 21, 1, 1], null, 2)}`])
+    expect(workers.opened[0]?.guestMessages.filter(({ type }) => type === "suspended")).toHaveLength(2)
   })
 
   it("stay as they were for a script that ends in the background, which holds up no later script of its request", async () => {

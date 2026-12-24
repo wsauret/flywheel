@@ -70,11 +70,16 @@ export class InProcessInvocationWorker extends FakeWorker {
       const message: GuestMessage = event.data;
       this.guestMessages.push(message);
       this.#posted.get(message.type)?.resolve();
-      this.dispatchEvent(new MessageEvent("message", { data: message }));
+      this.deliver(message);
     });
     this.#host.start();
     this.#guest.start();
     this.#stop = runGuest(this.#guest);
+  }
+
+  /** Passes a guest message on to the host's listeners. */
+  protected deliver(message: GuestMessage): void {
+    this.dispatchEvent(new MessageEvent("message", { data: message }));
   }
 
   /** Settles once the host has received a guest message of this type. */
@@ -85,9 +90,9 @@ export class InProcessInvocationWorker extends FakeWorker {
     return waiting.promise;
   }
 
-  override postMessage(message: HostMessage): void {
+  override postMessage(message: HostMessage, options?: Transferable[] | StructuredSerializeOptions): void {
     this.hostMessages.push(message);
-    this.#host.postMessage(message);
+    this.#host.postMessage(message, Array.isArray(options) ? { transfer: options } : options);
   }
 
   override terminate(): void {

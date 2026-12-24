@@ -4,6 +4,7 @@ import type { ModuleServiceInstance } from "../../app-service/executor/execution
 import type { ToolContext, ToolResult } from "../../agent-runtime/tools/types.js"
 import { callScript, type CodeModeInvocation } from "./invocation/script-call.js"
 import type { ScriptHost } from "./invocation/script-run.js"
+import { createSuspendedBytes } from "./invocation/suspended-bytes.js"
 import { CODE_MODE_LIMITS, type CodeModeLimits } from "./limits.js"
 import { CODE_MODE_WORKER_POOL, createInvocationWorkerPool, spawnInvocationWorker, type InvocationWorker, type WorkerPoolSettings } from "./invocation/worker-pool.js"
 
@@ -13,8 +14,9 @@ import { CODE_MODE_WORKER_POOL, createInvocationWorkerPool, spawnInvocationWorke
 const CODE_MODE_CAPACITY = 4
 
 /** The executor's Code Mode capacity: a session-fair admission of four
- *  running scripts, in their calls or in the background, over a pool of at
- *  most four reusable Workers, which starts with the first script. Excess
+ *  scripts that hold a Worker, in their calls or in the background, over a pool
+ *  of at most four reusable Workers, which starts with the first script. A
+ *  script that only waits on its calls holds neither (ARCH-TOOLS-081). Excess
  *  scripts wait, and an abort while waiting removes the script before any
  *  batch or Worker lease exists. */
 export interface CodeModeService extends ModuleServiceInstance {
@@ -32,24 +34,17 @@ export interface CodeModeServiceOptions {
 
 export function createCodeModeService(options: CodeModeServiceOptions = {}): CodeModeService {
   const closed = new AbortController()
-  const live = new Set<Promise<unknown>>()
+  const live = new Set<Promise<void>>()
   const workers = createInvocationWorkerPool(options.openWorker ?? spawnInvocationWorker, { ...CODE_MODE_WORKER_POOL, ...options.pool })
-  const admission = createSessionFairAdmission(CODE_MODE_CAPACITY)
+  const limits = { ...CODE_MODE_LIMITS, ...options.limits }
   const host: ScriptHost = {
-    limits: { ...CODE_MODE_LIMITS, ...options.limits }, workers, closed: closed.signal,
-    // A script holds its slot until its last cleanup, also after its call returned, so the slots are what disposal waits for.
-    admission: {
-      ...admission,
-      async acquire(sessionId, signal) {
-        const release = await admission.acquire(sessionId, signal)
-        const ended = Promise.withResolvers<void>()
-        live.add(ended.promise)
-        return () => {
-          live.delete(ended.promise)
-          ended.resolve()
-          release()
-        }
-      },
+    limits, workers, closed: closed.signal,
+    admission: createSessionFairAdmission(CODE_MODE_CAPACITY),
+    suspendedShare: createSuspendedBytes(limits.maxTotalSuspendedBytes),
+    track(done) {
+      const settled = done.then(() => {}, () => {})
+      live.add(settled)
+      void settled.then(() => live.delete(settled))
     },
   }
   const closeAdmission = (): void => {

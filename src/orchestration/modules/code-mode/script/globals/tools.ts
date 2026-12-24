@@ -47,17 +47,26 @@ function fileSearchInput(data: Json): Json {
 
 /** The `tools` namespace: `await tools.<name>(input)`. */
 export function tools(run: RunContext) {
-  // A tool call starts where the program makes it, so its nested row lands
-  // between the console lines before and after it. The interpreter starts an
-  // `async` host function only when the program next yields, so a call is a
-  // synchronous one that returns a promise. The interpreter aborts the call's
-  // signal when the run stops, and would report the rejection of that stopped
-  // call as unhandled, so a stopped call, which no program reads, resolves.
-  // The nested tool dispatch decodes a tool's input.
-  const call = (name: string, decode = (data: Json) => data) =>
-    Host.fn(async (args, { signal }) => await Effect.runPromise(run.call(name, callArgument(name, args, decode)), { signal }).catch((error: unknown) => {
-      if (!signal.aborted) throw error
-    }))
+  // The interpreter can suspend a script around a durable call, and starts one
+  // when the program next stops, at most one slice after the program made it.
+  // It resolves the path where the program makes the call, so the console line
+  // is read here and the nested row lands between the lines before and after
+  // the call. The nested tool dispatch decodes a tool's input.
+  const call = (name: string, decode = (data: Json) => data) => {
+    const line = run.loggedLines()
+    return Host.durableFn({
+      start: (args, { key }) => Effect.try({
+        try: () => {
+          run.calls.start({ key, name, input: callArgument(name, args, decode), line })
+          return null
+        },
+        catch: (error) => error,
+      }),
+      wait: (_data, { key }) => run.calls.wait(key, name),
+      // The host's nested batch owns the call and ends it with the script.
+      cancel: () => Effect.void,
+    })
+  }
   // A rejected promise, not a thrown failure, so `.catch` on the call recovers.
   const notCallable = (name: string) => Host.fn(() => Promise.reject(Host.fail("UnknownTool", `Tool '${name}' is not callable.`)))
   return Host.namespace({

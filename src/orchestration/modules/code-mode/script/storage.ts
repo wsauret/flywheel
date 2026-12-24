@@ -89,6 +89,16 @@ export function makeScriptStorage(snapshot: Iterable<ToolStateSnapshot[number]>)
   return {
     store,
     load,
+    /** Repeats the writes of this script from before it was suspended. */
+    restore(earlier: ToolStateChanges): void {
+      for (const [key, json] of earlier) {
+        if (json === undefined) stored.delete(key)
+        else stored.set(key, json)
+        writes.set(key, json)
+        pendingChars += key.length + 1 + (json?.length ?? 0)
+      }
+      storedChars = storedSize(stored)
+    },
     /** The characters that the live values take. */
     size: (): number => storedChars,
     writes(): ToolStateChanges {

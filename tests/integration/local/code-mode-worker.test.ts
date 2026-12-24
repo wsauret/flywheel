@@ -353,16 +353,17 @@ describe("Code Mode invocation Worker", () => {
     const source = '// @options: {"timeout_ms": 2000}\ntext(await tools.read({})); await tools.hold({})';
     const started = performance.now();
     const results = await Promise.all(Array.from({ length: 5 }, (_, index) => fixture.code.execute({ source }, fixture.context(`deadline-${index}`))));
-    // Four run at once. The fifth waits for a Worker, and that wait counts against its deadline too (ARCH-TOOLS-082).
+    // The four that only wait give up their Workers, so the fifth runs too, and each deadline goes on (ARCH-TOOLS-081).
     expect(performance.now() - started).toBeLessThan(10_000);
     const ran = "read reply\n\nScript error:\nExecution timed out after 2000ms.\n\nTool calls that already ran; a failed script doesn't undo them:\n- read({})\nCalls still running when the program ended, whose effects may have completed: hold. Check their effects before you run them again.";
-    expect(results.map(({ content }) => content)).toEqual([ran, ran, ran, ran, "Execution timed out after 2000ms.\n\nThe script did not start."]);
+    expect(results.map(({ content }) => content)).toEqual([ran, ran, ran, ran, ran]);
     expect(results.every(({ outcome }) => outcome === "error")).toBe(true);
     expect(fixture.maxOpenWorkers()).toBe(4);
     const outcomes = fixture.terminals.map(({ name, outcome }) => `${name}:${outcome}`);
-    expect(outcomes.filter((entry) => entry === "read:ok")).toHaveLength(5);
+    // One call of the first script, and one of each of the five.
+    expect(outcomes.filter((entry) => entry === "read:ok")).toHaveLength(6);
     expect(outcomes.filter((entry) => entry === "fail:error")).toHaveLength(1);
-    expect(outcomes.filter((entry) => entry === "hold:interrupted")).toHaveLength(4);
+    expect(outcomes.filter((entry) => entry === "hold:interrupted")).toHaveLength(5);
   }, 30_000);
 
   it("interrupts a computing guest within the ceiling, through Worker close and service idle", async () => {

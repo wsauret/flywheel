@@ -13,7 +13,7 @@ function heldGuests(onMessage?: Parameters<typeof scriptedWorker>[0]) {
 }
 
 function answer(worker: FakeWorker | undefined, text: string): void {
-  worker?.send({ type: "result", outcome: "ok", sections: { output: text }, ending: "returned" });
+  worker?.send({ type: "result", outcome: "ok", sections: { value: text }, ending: "returned" });
 }
 
 const settle = (): Promise<void> => new Promise((resolve) => setImmediate(resolve));

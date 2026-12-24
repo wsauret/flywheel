@@ -1,13 +1,13 @@
 import { describe, expect, test } from "bun:test"
 import { Effect } from "effect"
-import { makeScriptRuntime } from "../../../../../../src/orchestration/modules/code-mode/script/runtime.js"
+import { scriptRuntime } from "../../../../../helpers/code-mode-script.js"
 
 const LIMIT = 1024 * 1024
 
 /** Runs scripts one after another, each over the entries that the one before left. */
 function branch() {
   const entries = new Map<string, string>()
-  const runtime = makeScriptRuntime({ descriptors: [], call: () => Effect.die("no tools"), maxLogBytes: 0, maxTextBytes: 0 })
+  const runtime = scriptRuntime({ descriptors: [], call: () => Effect.die("no tools"), maxLogBytes: 0, maxTextBytes: 0 })
   return {
     entries,
     async run(source: string) {

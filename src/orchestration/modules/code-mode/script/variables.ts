@@ -1,6 +1,6 @@
 import { Effect, Option, Schema } from "effect"
 import { toBytes } from "psychoscript/effect"
-import type { Runtime } from "psychoscript/effect"
+import type { Runtime, SnapshotError } from "psychoscript/effect"
 import { containsSecret } from "../../../../infra/redact-secrets.js"
 import type { ToolStateChanges } from "../../../../infra/substrate/session-content-schema.js"
 import type { VariablesRecord } from "../invocation/invocation-protocol.js"
@@ -217,59 +217,100 @@ interface SavedVariables {
   readonly record: VariablesRecord
 }
 
-/** Runs one script over the variables that `entries` hold, and saves them again. `room` is read after the script ran,
- *  and gives the characters that the variables may take. `saved` is absent when the script did not start, and when it
- *  neither found nor left a variable. `start.onStart` hears that the script starts, before its first step, because a
- *  script that never yields could not report it later; `start.hostNames` are the names of the host globals. The Effect
- *  fails only when the engine cannot load or save its own state. */
-export const runWithVariables = Effect.fnUntraced(function* <R>(runtime: Runtime.Runtime<R>, source: string, entries: ReadonlyMap<string, string>, room: () => number, start?: { readonly hostNames: readonly string[]; readonly onStart: () => void }) {
-  const restoring = performance.now()
+/** What the save after a script needs of the start of that script. */
+export const VariablesStart = Schema.Struct({
+  /** The cell that declared each variable, before the script ran. */
+  cells: Schema.Array(Schema.Tuple([Schema.String, Schema.String])),
+  /** The variables of earlier scripts that this engine build could not read. */
+  lost: Schema.Array(Schema.String),
+  restoreMs: Schema.Number,
+})
+
+/** A script in its session, ready to run or to continue. */
+interface OpenScript<R> {
+  readonly session: Runtime.Session<R>
+  readonly program: Runtime.Program<R, SnapshotError>
+}
+
+/** The variables of one script over the `entries` that the branch saved: it starts or continues the script with them,
+ *  and saves them again after it. */
+export function makeScriptVariables(entries: ReadonlyMap<string, string>) {
   const groups = new ValueGroups(entries)
-  const root = entries.get(ROOT)
   const savedNames = entries.get(NAMES)
   const names = savedNames === undefined ? { kept: [], dropped: [] } : decodeNames(text(decode(savedNames)))
   const dropped = new Map<string, DropReason>(names.dropped)
-  // The engine refuses a snapshot of another engine build, so the first script after such an update finds none.
-  const restored = root === undefined ? Option.none() : yield* Effect.option(runtime.experimental.restore(decode(root), { store: groups }))
-  const lost = Option.isNone(restored) ? names.kept : []
-  for (const name of lost) dropped.set(name, "update")
-  const session = Option.getOrElse(restored, () => runtime.experimental.session({ store: groups }))
-  const before = session.bindings()
-  const restoreMs = performance.now() - restoring
-
-  const refusal = dropped.size === 0 ? undefined : droppedUse(runtime, source, dropped, before, groups)
-  if (refusal !== undefined) {
-    const [name, reason] = refusal
-    const message = `The script did not start, because it uses '${name}', which was not saved: ${REASONS[reason]}. Declare it again before you use it.`
-    return { result: { ok: false as const, error: { kind: "ExecutionFailure" as const, message } } }
+  let started: typeof VariablesStart.Type = { cells: [], lost: [], restoreMs: 0 }
+  const restore = (start: typeof VariablesStart.Type): void => {
+    started = start
+    for (const name of start.lost) dropped.set(name, "update")
   }
 
-  if (start && canStart(runtime, source, start.hostNames)) start.onStart()
-  const result = yield* session.eval(source)
-  // The engine reports this kind only for a script that it did not start, such as one that declares a host global.
-  if (!result.ok && result.error.kind === "ParseError") return { result }
+  return {
+    /** What `restore` needs before `resume` continues the script in another guest. */
+    started: () => started,
+    restore,
 
-  const saving = performance.now()
-  const cells = new Map(before.map(({ name, cellId }) => [name, cellId]))
-  for (const { name, cellId } of session.bindings()) if (cellId !== cells.get(name)) dropped.delete(name)
-  const next = yield* saveSession(session, groups, dropped, room())
-  if (entries.size === 0 && next.entries.size === 0 && next.losses.length === 0) return { result }
-  const saved: SavedVariables = {
-    changes: [
-      ...[...entries.keys()].flatMap((key) => next.entries.has(key) ? [] : [[key] as const]),
-      ...[...next.entries].filter(([key, value]) => entries.get(key) !== value),
-    ],
-    notes: [
-      ...lost.length === 0 ? [] : [`Variables of earlier scripts are lost: ${nameList(lost)}. Reason: ${REASONS.update}. Values from store() are kept.`],
-      ...next.losses.map((loss) => `Variables not saved for later scripts: ${nameList(loss.names)}. Reason: ${REASONS[loss.reason]}.`),
-    ],
-    record: {
-      restoreMs, saveMs: performance.now() - saving, names: next.kept.length, characters: next.characters, lost: lost.length,
-      dropped: next.losses.map((loss) => ({ ...loss, names: loss.names.length })),
-    },
+    /** Restores the saved session and prepares one script in it. A script that needs a dropped variable gives its
+     *  failure instead. `start.onStart` hears that the script starts, before its first step, because a script that never
+     *  yields could not report it later; `start.hostNames` are the names of the host globals. */
+    start: Effect.fnUntraced(function* <R>(runtime: Runtime.Runtime<R>, source: string, start?: { readonly hostNames: readonly string[]; readonly onStart: () => void }) {
+      const restoring = performance.now()
+      const root = entries.get(ROOT)
+      // The engine refuses a snapshot of another engine build, so the first script after such an update finds none.
+      const restored = root === undefined ? Option.none() : yield* Effect.option(runtime.experimental.restore(decode(root), { store: groups }))
+      const session = Option.getOrElse(restored, () => runtime.experimental.session({ store: groups }))
+      const bindings = session.bindings()
+      restore({
+        cells: bindings.map(({ name, cellId }) => [name, cellId]),
+        lost: Option.isNone(restored) ? names.kept : [],
+        restoreMs: performance.now() - restoring,
+      })
+
+      const refusal = dropped.size === 0 ? undefined : droppedUse(runtime, source, dropped, bindings, groups)
+      if (refusal !== undefined) {
+        const [name, reason] = refusal
+        const message = `The script did not start, because it uses '${name}', which was not saved: ${REASONS[reason]}. Declare it again before you use it.`
+        return { refused: { ok: false as const, error: { kind: "ExecutionFailure" as const, message } } }
+      }
+      if (start && canStart(runtime, source, start.hostNames)) start.onStart()
+      return { session, program: session.program(source) } satisfies OpenScript<R>
+    }),
+
+    /** The suspended script, ready to continue. */
+    resume: <R>(runtime: Runtime.Runtime<R>, state: Uint8Array): Effect.Effect<OpenScript<R>, SnapshotError> =>
+      runtime.experimental.resume(state, { store: groups }),
+
+    /** Saves the session after the script ended, within `room` characters. `saved` is absent when the script did not
+     *  start, and when it neither found nor left a variable. The Effect fails only when the engine cannot save its own
+     *  state. */
+    save: Effect.fnUntraced(function* <R>(session: Runtime.Session<R>, result: Runtime.Result, room: number) {
+      // The engine reports this kind only for a script that it did not start, such as one that declares a host global.
+      if (!result.ok && result.error.kind === "ParseError") return { result }
+
+      const saving = performance.now()
+      const { lost, restoreMs } = started
+      const cells = new Map(started.cells)
+      for (const { name, cellId } of session.bindings()) if (cellId !== cells.get(name)) dropped.delete(name)
+      const next = yield* saveSession(session, groups, dropped, room)
+      if (entries.size === 0 && next.entries.size === 0 && next.losses.length === 0) return { result }
+      const saved: SavedVariables = {
+        changes: [
+          ...[...entries.keys()].flatMap((key) => next.entries.has(key) ? [] : [[key] as const]),
+          ...[...next.entries].filter(([key, value]) => entries.get(key) !== value),
+        ],
+        notes: [
+          ...lost.length === 0 ? [] : [`Variables of earlier scripts are lost: ${nameList(lost)}. Reason: ${REASONS.update}. Values from store() are kept.`],
+          ...next.losses.map((loss) => `Variables not saved for later scripts: ${nameList(loss.names)}. Reason: ${REASONS[loss.reason]}.`),
+        ],
+        record: {
+          restoreMs, saveMs: performance.now() - saving, names: next.kept.length, characters: next.characters, lost: lost.length,
+          dropped: next.losses.map((loss) => ({ ...loss, names: loss.names.length })),
+        },
+      }
+      if (result.ok || next.kept.length === 0 || !result.error.message.includes("Unknown identifier '")) return { result, saved }
+      // The agent may not know the names after a compaction.
+      const suggestions = [...result.error.suggestions ?? [], `Saved variables: ${nameList(next.kept)}.`]
+      return { result: { ...result, error: { ...result.error, suggestions } }, saved }
+    }),
   }
-  if (result.ok || next.kept.length === 0 || !result.error.message.includes("Unknown identifier '")) return { result, saved }
-  // The agent may not know the names after a compaction.
-  const suggestions = [...result.error.suggestions ?? [], `Saved variables: ${nameList(next.kept)}.`]
-  return { result: { ...result, error: { ...result.error, suggestions } }, saved }
-})
+}

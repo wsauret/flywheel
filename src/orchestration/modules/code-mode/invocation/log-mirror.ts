@@ -1,6 +1,6 @@
 import { redactSecretEntries, redactSecrets } from "../../../../infra/redact-secrets.js"
 import type { CodeModeLimits } from "../limits.js"
-import type { CodeModeResult } from "../result-format.js"
+import type { RetainedOutput } from "../result-format.js"
 
 /** More than the check of long work shows of it, so that check states its own cut. */
 const LATEST_LINE_CHARS = 2_000
@@ -13,8 +13,8 @@ export interface LatestOutput {
 
 /** Mirrors the guest's retained console and publishes it with the nested
  *  input previews the host's batch reports, on one trailing timer. It also
- *  keeps the guest's retained `text()` items, which it never publishes, for
- *  an ending the host reports itself. */
+ *  keeps the guest's retained `text()` items, which it never publishes. It
+ *  is the one holder of a script's output, on whatever Workers the script ran. */
 export function createLogMirror(emit: (text: string) => void, limits: CodeModeLimits) {
   const consoleLines: string[] = []
   let dropped: string | undefined
@@ -30,7 +30,7 @@ export function createLogMirror(emit: (text: string) => void, limits: CodeModeLi
   let dirty = false
   let timer: ReturnType<typeof setTimeout> | undefined
 
-  const consoleSnapshot = (): Pick<CodeModeResult, "logs" | "truncated"> => dropped !== undefined
+  const consoleSnapshot = (): Pick<RetainedOutput, "logs" | "truncated"> => dropped !== undefined
     ? { logs: [...consoleLines, dropped], truncated: true }
     : consoleLines.length > 0 ? { logs: [...consoleLines] } : {}
   const flush = (): void => {
@@ -62,7 +62,7 @@ export function createLogMirror(emit: (text: string) => void, limits: CodeModeLi
     }, limits.logFlushIntervalMs)
   }
   return {
-    snapshot: (): Pick<CodeModeResult, "texts" | "logs" | "truncated"> => ({
+    snapshot: (): RetainedOutput => ({
       ...texts.length > 0 || droppedTexts !== undefined ? { texts: droppedTexts === undefined ? [...texts] : [...texts, droppedTexts] } : {},
       ...consoleSnapshot(),
     }),

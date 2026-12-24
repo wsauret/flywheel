@@ -4,8 +4,9 @@ import { ToolStateChangesSchema, ToolStateSnapshotSchema } from "../../../../inf
 import { isJsonSchema } from "../descriptors.js"
 
 // The messages between the executor (host) and one pooled invocation Worker
-// (guest). A Worker runs one invocation at a time: `start` begins it,
-// `result` ends it, and `reset` returns the Worker to the pool. Every value is
+// (guest). A Worker runs one invocation at a time: `start` begins it, `result`
+// or `suspended` ends it, and `reset` returns the Worker to the pool. A script
+// that is suspended continues with a `start` on any Worker. Every value is
 // structured-clone data: no function, port, or dispatch authority crosses.
 // Both ends decode what they receive, because a malformed message is a defect
 // in trusted code that must fail the invocation instead of reaching dispatch.
@@ -21,6 +22,9 @@ const Descriptor = Schema.Struct({
   returns: Schema.optionalKey(Schema.String),
 })
 
+/** The whole state of a suspended script. Its buffer is transferred, never copied. */
+export const SuspendedState = Schema.declare((value): value is Uint8Array<ArrayBuffer> => value instanceof Uint8Array && value.buffer instanceof ArrayBuffer)
+
 /** The bounds the guest enforces itself. Time is the host's alone. */
 const GuestLimits = Schema.Struct({
   maxToolCalls: Schema.Number,
@@ -28,6 +32,7 @@ const GuestLimits = Schema.Struct({
   maxTextBytes: Schema.Number,
   maxHeapDeltaBytes: Schema.Number,
   heapSampleMs: Schema.Number,
+  suspendAfterMs: Schema.Number,
 })
 
 const CallReplySchema = Schema.Union([
@@ -51,8 +56,11 @@ export const HostMessageSchema = Schema.Union([
    *  revision whose runtime the guest already holds. */
   Schema.Struct({
     type: Schema.Literal("start"),
-    source: Schema.String,
-    /** An omitted snapshot starts empty, also on a reused Worker. */
+    /** The script's source, or the state of a `suspended` message, from which the script continues. */
+    program: Schema.Union([Schema.Struct({ source: Schema.String }), Schema.Struct({ state: SuspendedState })]),
+    /** The calls that the script made before this start. */
+    toolCalls: Schema.Number,
+    /** The same at every start of one script. An omitted snapshot starts empty, also on a reused Worker. */
     snapshot: Schema.optionalKey(ToolStateSnapshotSchema),
     revision: Schema.optionalKey(Schema.String),
     descriptors: Schema.optionalKey(Schema.Array(Descriptor)),
@@ -61,7 +69,11 @@ export const HostMessageSchema = Schema.Union([
     /** Asks for `started`. */
     confirmStart: Schema.optionalKey(Schema.Literal(true)),
   }),
-  Schema.Struct({ type: Schema.Literal("call-result"), id: Schema.Number, reply: CallReplySchema }),
+  Schema.Struct({ type: Schema.Literal("call-result"), key: Schema.String, reply: CallReplySchema }),
+  /** Asks for the state of a script that waits, when it takes at most `maxBytes`. The guest answers each request with
+   *  `suspended` or `kept`, but ignores one that finds the script ended, so no answer can reach the next script on the
+   *  Worker. */
+  Schema.Struct({ type: Schema.Literal("suspend"), maxBytes: Schema.Number }),
   /** Drops the ended invocation's state, collects the Worker's heap, and
    *  takes the heap baseline the next invocation measures against. */
   Schema.Struct({ type: Schema.Literal("reset") }),
@@ -89,11 +101,10 @@ const VariablesRecordSchema = Schema.Struct({
 export type VariablesRecord = typeof VariablesRecordSchema.Type
 
 const Sections = Schema.Struct({
-  output: Schema.optionalKey(Schema.String),
+  value: Schema.optionalKey(Schema.String),
   failure: Schema.optionalKey(Schema.String),
   warnings: Schema.optionalKey(Schema.String),
   notes: Schema.optionalKey(Schema.String),
-  logs: Schema.optionalKey(Schema.String),
 })
 
 const retained = { lines: Schema.Array(Schema.String), dropped: Schema.optionalKey(Schema.String) }
@@ -101,16 +112,24 @@ const retained = { lines: Schema.Array(Schema.String), dropped: Schema.optionalK
 export const GuestMessageSchema = Schema.Union([
   /** Console lines (`log`) or `text()` items (`text`) the guest newly
    *  retained, in order, and the current drop marker once the retention
-   *  budget has dropped one. The host keeps both for an ending it reports
-   *  itself, such as a timeout. */
+   *  budget has dropped one. Only the host keeps them, for every ending
+   *  and across a suspension. */
   Schema.Struct({ type: Schema.Literal("log"), ...retained, /** The end of the dropped lines. */ droppedTail: Schema.optionalKey(Schema.String) }),
   Schema.Struct({ type: Schema.Literal("text"), ...retained }),
-  /** The program passed every check that can refuse it, and starts now. */
+  /** The program passed every check that can refuse it, and starts or continues now. */
   Schema.Struct({ type: Schema.Literal("started") }),
-  /** The guest took the reply of this call, so the host no longer counts its bytes. */
-  Schema.Struct({ type: Schema.Literal("taken"), id: Schema.Number }),
-  Schema.Struct({ type: Schema.Literal("call"), id: Schema.Number, name: Schema.String, input: Schema.Unknown }),
-  /** The program's redacted result sections, which the host assembles into the model text within the output budget. */
+  /** The program made a call. The key names it for as long as the script runs, on every Worker. */
+  Schema.Struct({ type: Schema.Literal("call"), key: Schema.String, name: Schema.String, input: Schema.Unknown }),
+  /** The program took the reply of this call, so the host drops it. */
+  Schema.Struct({ type: Schema.Literal("taken"), key: Schema.String }),
+  /** The program has only waited on its calls for `suspendAfterMs`. */
+  Schema.Struct({ type: Schema.Literal("waiting") }),
+  /** The whole script, which no longer runs here. */
+  Schema.Struct({ type: Schema.Literal("suspended"), state: SuspendedState }),
+  /** The script still runs here: it went on before the request came, or it could not be suspended. `bytes` is the size
+   *  of a state over `maxBytes`. */
+  Schema.Struct({ type: Schema.Literal("kept"), bytes: Schema.optionalKey(Schema.Number) }),
+  /** What the program ended with, as its result sections. The host adds the output that it kept, and redacts all. */
   Schema.Struct({
     type: Schema.Literal("result"), outcome: Schema.Literals(["ok", "error"]), sections: Sections, ending: Ending,
     /** A tool call that rejected is what failed the program. */

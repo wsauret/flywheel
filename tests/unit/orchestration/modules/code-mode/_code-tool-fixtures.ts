@@ -31,7 +31,7 @@ export function codeToolFixtures() {
 
   /** The `code` tool over `tools`, with a context whose nested calls record `<kind>:<toolUseId>` facts and whose
    *  live output collects in `outputs`. */
-  function fixture(tools: RuntimeTool[], limits: Partial<CodeModeLimits> = {}, service = codeModeService({ limits })) {
+  function fixture(tools: RuntimeTool[], limits: Partial<CodeModeLimits> = {}, service = codeModeService({ limits }), holdMs?: number) {
     const eligibleTools = new Map(tools.map((tool) => [tool.name, tool]));
     const facts: string[] = [];
     const outputs: string[] = [];
@@ -56,7 +56,7 @@ export function codeToolFixtures() {
         result: (call, result) => { facts.push(`result:${call.id}:${result.outcome}`); },
       },
     });
-    return { tool: codeToolOver(eligibleTools, service), context: base, facts, outputs };
+    return { tool: codeToolOver(eligibleTools, service, undefined, holdMs), context: base, facts, outputs };
   }
 
   return { codeModeService, fixture };

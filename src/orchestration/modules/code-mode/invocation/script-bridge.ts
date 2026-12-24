@@ -11,65 +11,94 @@ import { callInput, type ExecuteCall } from "../script/script-calls.js"
 import { GuestMessageSchema, type CallReply, type HostMessage } from "./invocation-protocol.js"
 import type { LogMirror } from "./log-mirror.js"
 import type { Ended } from "./result-text.js"
+import type { SuspendedShare } from "./suspended-bytes.js"
 import type { InvocationWorker } from "./worker-pool.js"
 
 const log = Log.create({ service: "code-mode" })
 
+/** The whole state of a suspended script, and how long the guest took to answer the request for it. */
+interface Suspension {
+  readonly state: Uint8Array<ArrayBuffer>
+  readonly ms: number
+}
+
 type ImagePart = Extract<LlmToolOutputPart, { type: "image" }>
 
-/** Answers the guest's calls through the nested batch and accounts their
- *  results. The bridge encodes what the batch's dispatcher resolved and never
- *  resolves a name itself: a name that resolved to no tool of this
- *  invocation's callable map is `unresolved`. A tool whose encoding states how
- *  the script receives it resolves to its value or rejects; any other tool
- *  resolves to the `{ outcome, content }` envelope. The images of every call
- *  go to the code result, because a script receives text and data only.
+/** Answers the calls of one script through its nested batch and accounts their
+ *  results, on every Worker that the script runs on. It holds each reply until
+ *  the script took it, so a reply that finds the script suspended, or that
+ *  crosses its suspension, reaches it on its next Worker (ARCH-TOOLS-081). It
+ *  encodes what the batch's dispatcher resolved and never resolves a name
+ *  itself: a name that resolved to no tool of this invocation's callable map is
+ *  `unresolved`. A tool whose encoding states how the script receives it
+ *  resolves to its value or rejects; any other tool resolves to the
+ *  `{ outcome, content }` envelope. The images of every call go to the code
+ *  result, because a script receives text and data only.
  *
  *  A planned replacement moves a held command to the background and then
  *  interrupts the turn. An answer in that window would let the script run its
  *  next step while the command still runs, so from the moved result on the
  *  bridge answers and dispatches nothing, and the interrupt or the script's
  *  deadline ends the invocation (ARCH-TOOLS-074). */
-export function attachBridge({ worker, batch, logs, limits, calls, end, onStarted }: {
-  readonly worker: InvocationWorker
+export function createBridge({ batch, logs, limits, share, calls, over, end, scriptId }: {
   readonly batch: NestedToolDispatchBatch
   readonly logs: LogMirror
   readonly limits: CodeModeLimits
+  /** Holds the bytes of the script's state from the request for it on. */
+  readonly share: SuspendedShare
   /** Receives every call that the script makes. */
   readonly calls: ExecuteCall[]
+  /** Aborts once the script ended. */
+  readonly over: AbortSignal
   readonly end: (ended: Ended) => void
-  /** The guest confirmed that the program starts. */
-  readonly onStarted: () => void
+  /** Names the script in the records. */
+  readonly scriptId: string
 }) {
-  let closed = false
+  /** The Worker that the script runs on; absent while it is suspended. */
+  let worker: InvocationWorker | undefined
   let replacing = false
-  // The bytes of the results that the script did not take yet, by call. The images stay for the script's result.
-  const untaken = new Map<number, number>()
+  /** The replies that the script did not take yet, by call, with the bytes of their results. The images stay for the
+   *  script's result. */
+  const untaken = new Map<string, { readonly answer: CallReply; readonly bytes: number }>()
   let heldBytes = 0
+  let replied = Promise.withResolvers<void>()
+  let refusedForSize = false
+  /** Records the first time that a size limit keeps the script on its Worker. `bytes` is absent when nothing was left to ask for. */
+  const refuseForSize = (maxBytes: number, bytes?: number): void => {
+    if (refusedForSize) return log.debug("script kept its Worker", { toolUseId: scriptId, bytes })
+    refusedForSize = true
+    log.info("script kept its Worker, because its state is too large to suspend", { toolUseId: scriptId, bytes, maxBytes, limit: maxBytes < limits.maxSuspendedBytes ? "service" : "script" })
+  }
   const collected: { readonly index: number; readonly toolUseId: string; readonly images: readonly ImagePart[] }[] = []
-  const reply = (id: number, answer: CallReply): void => {
-    if (closed || replacing) return
+  const post = (to: InvocationWorker, key: string, answer: CallReply): void => {
     // The post clones the whole result on this thread, which takes several
     // milliseconds for a result of some megabytes, so it is a probed loop unit.
     // oxlint-disable-next-line unicorn/require-post-message-target-origin -- boundary: Bun Worker.postMessage has no target origin
-    probeLoopUnit("code-mode", "call-result-post", () => worker.postMessage({ type: "call-result", id, reply: answer } satisfies HostMessage))
+    probeLoopUnit("code-mode", "call-result-post", () => to.postMessage({ type: "call-result", key, reply: answer } satisfies HostMessage))
+  }
+  const reply = (key: string, answer: CallReply, bytes = 0): void => {
+    if (over.aborted || replacing) return
+    untaken.set(key, { answer, bytes })
+    if (worker) post(worker, key, answer)
+    replied.resolve()
   }
   // oxlint-disable-next-line anti-slop/no-unknown-parameters -- boundary: the argument that model-written Code Mode code passes to a tool, which the nested tool dispatch decodes
-  const call = (id: number, name: string, input: unknown): void => {
+  const call = (key: string, name: string, input: unknown): void => {
     const made: ExecuteCall = { tool: name, input: callInput(input), status: "running" }
     const index = calls.push(made) - 1
     void Effect.runPromise(batch.execute(name, input)).then(({ result, tool, toolUseId }) => {
       if (tool === undefined) {
         made.status = "error"
-        return reply(id, { kind: "unresolved" })
+        return reply(key, { kind: "unresolved" })
       }
       const encoded = (tool.codeModeOutput ?? directCodeModeOutput).encode(result)
       const failed = encoded.script === undefined ? encoded.outcome !== "ok" : encoded.script === "reject"
       made.tool = tool.name
       made.status = encoded.script === "withhold" ? "moved" : result.outcome === "interrupted" ? "interrupted" : failed ? "error" : "completed"
-      if (closed || replacing) return
+      if (over.aborted || replacing) return
       if (encoded.script === "withhold") {
         replacing = true
+        untaken.clear()
         log.info("script held for a planned replacement", { toolUseId, unsettledCalls: batch.unsettled().length })
         return
       }
@@ -77,53 +106,99 @@ export function attachBridge({ worker, batch, logs, limits, calls, end, onStarte
       const bytes = Buffer.byteLength(encoded.content, "utf8")
       const imageBytes = images.reduce((total, image) => total + Buffer.byteLength(image.data, "utf8"), 0)
       if (heldBytes + bytes + imageBytes > limits.maxAggregateResultBytes) {
-        return reply(id, { kind: "refused", message: `Nested tool results exceeded the ${limits.maxAggregateResultBytes}-byte aggregate limit. Process fewer or smaller results at a time.` })
+        return reply(key, { kind: "refused", message: `Nested tool results exceeded the ${limits.maxAggregateResultBytes}-byte aggregate limit. Process fewer or smaller results at a time.` })
       }
       heldBytes += bytes + imageBytes
-      untaken.set(id, bytes)
       if (images.length > 0 && toolUseId !== undefined) collected.push({ index, toolUseId, images })
-      if (encoded.script === undefined) return reply(id, { kind: "ok", outcome: encoded.outcome, content: encoded.content })
-      if (encoded.script === "reject") return reply(id, { kind: "refused", message: encoded.content || `Tool '${tool.name}' failed.` })
-      reply(id, { kind: "value", content: encoded.content, json: encoded.script === "json" })
+      if (encoded.script === undefined) return reply(key, { kind: "ok", outcome: encoded.outcome, content: encoded.content }, bytes)
+      if (encoded.script === "reject") return reply(key, { kind: "refused", message: encoded.content || `Tool '${tool.name}' failed.` }, bytes)
+      reply(key, { kind: "value", content: encoded.content, json: encoded.script === "json" }, bytes)
     }, (error: unknown) => {
       // The batch's close propagates the refusal to the turn. Do not let
       // guest code catch it as a tool error and issue more calls.
       if (error instanceof PersistenceWriteRefused) return end({ kind: "failed", message: error.message })
       made.status = "error"
-      reply(id, { kind: "refused", message: `Tool '${name}' failed: ${errorMessage(error)}` })
+      reply(key, { kind: "refused", message: `Tool '${name}' failed: ${errorMessage(error)}` })
     })
   }
-  const onMessage = (event: MessageEvent): void => {
-    if (closed) return
-    const decoded = Schema.decodeUnknownExit(GuestMessageSchema)(event.data)
-    if (Exit.isFailure(decoded)) return end({ kind: "failed", message: "Code runtime failed: it sent a malformed message." })
-    const message = decoded.value
-    if (message.type === "log") return logs.receive(message.lines, message.dropped, message.droppedTail)
-    if (message.type === "text") return logs.receiveTexts(message.lines, message.dropped)
-    if (message.type === "started") return onStarted()
-    if (message.type === "taken") {
-      heldBytes -= untaken.get(message.id) ?? 0
-      untaken.delete(message.id)
-      return
-    }
-    if (message.type === "call") return replacing ? undefined : call(message.id, message.name, message.input)
-    if (message.type === "ready") return end({ kind: "failed", message: "Code runtime failed: it reported a reset that no one requested." })
-    const { type: _type, ...result } = message
-    end({ kind: "result", ...result })
-  }
-  const onError = (event: ErrorEvent): void => end({ kind: "failed", message: `Code runtime failed: ${event.message || "it reported no cause"}` })
-  const onClose = (): void => end({ kind: "failed", message: "Code runtime failed: its Worker ended before it answered." })
-  worker.addEventListener("message", onMessage)
-  worker.addEventListener("error", onError)
-  worker.addEventListener("close", onClose)
   return {
     /** The accepted images in invocation order, each with the call that made it. */
     images: () => collected.toSorted((left, right) => left.index - right.index).flatMap(({ images, toolUseId }) => images.map((image) => ({ image, toolUseId }))),
-    detach(): void {
-      closed = true
-      worker.removeEventListener("message", onMessage)
-      worker.removeEventListener("error", onError)
-      worker.removeEventListener("close", onClose)
+
+    /** Settles when a reply exists that the script did not take. */
+    async untaken(): Promise<void> {
+      if (untaken.size > 0) return
+      replied = Promise.withResolvers()
+      await replied.promise
+    },
+
+    /** Connects the script to the Worker that it runs on from now until `detach`. `onStarted` hears that the guest
+     *  confirmed the start. */
+    attach(to: InvocationWorker, onStarted: () => void) {
+      const suspended = Promise.withResolvers<Suspension>()
+      /** The bytes that the open request for the state allows, or 0 when the guest answered every request. */
+      let askedBytes = 0
+      let askedAt = 0
+      const onMessage = (event: MessageEvent): void => {
+        const decoded = Schema.decodeUnknownExit(GuestMessageSchema)(event.data)
+        if (Exit.isFailure(decoded)) return end({ kind: "failed", message: "Code runtime failed: it sent a malformed message." })
+        const message = decoded.value
+        switch (message.type) {
+          case "log": return logs.receive(message.lines, message.dropped, message.droppedTail)
+          case "text": return logs.receiveTexts(message.lines, message.dropped)
+          case "started": return onStarted()
+          case "call": return replacing ? undefined : call(message.key, message.name, message.input)
+          case "taken": {
+            heldBytes -= untaken.get(message.key)?.bytes ?? 0
+            untaken.delete(message.key)
+            return
+          }
+          case "waiting": {
+            // A reply on its way ends the wait. An open request reaches the guest in this wait.
+            if (untaken.size > 0 || askedBytes > 0) return
+            askedBytes = share.reserve(limits.maxSuspendedBytes)
+            if (askedBytes === 0) return refuseForSize(0)
+            askedAt = performance.now()
+            // oxlint-disable-next-line unicorn/require-post-message-target-origin -- boundary: Bun Worker.postMessage has no target origin
+            return to.postMessage({ type: "suspend", maxBytes: askedBytes } satisfies HostMessage)
+          }
+          case "suspended": {
+            share.hold(message.state.byteLength)
+            return suspended.resolve({ state: message.state, ms: performance.now() - askedAt })
+          }
+          case "kept": {
+            const maxBytes = askedBytes
+            askedBytes = 0
+            share.hold(0)
+            if (message.bytes !== undefined) return refuseForSize(maxBytes, message.bytes)
+            return log.debug("script kept its Worker", { toolUseId: scriptId })
+          }
+          case "ready": return end({ kind: "failed", message: "Code runtime failed: it reported a reset that no one requested." })
+          case "result": {
+            const { type: _type, ...result } = message
+            return end({ kind: "result", ...result })
+          }
+        }
+      }
+      const onError = (event: ErrorEvent): void => end({ kind: "failed", message: `Code runtime failed: ${event.message || "it reported no cause"}` })
+      const onClose = (): void => end({ kind: "failed", message: "Code runtime failed: its Worker ended before it answered." })
+      to.addEventListener("message", onMessage)
+      to.addEventListener("error", onError)
+      to.addEventListener("close", onClose)
+      return {
+        suspended: suspended.promise,
+        /** Sends the replies that the script did not take, and from now on each new one. Call it after the start. */
+        open(): void {
+          worker = to
+          for (const [key, { answer }] of untaken) post(to, key, answer)
+        },
+        detach(): void {
+          worker = undefined
+          to.removeEventListener("message", onMessage)
+          to.removeEventListener("error", onError)
+          to.removeEventListener("close", onClose)
+        },
+      }
     },
   }
 }

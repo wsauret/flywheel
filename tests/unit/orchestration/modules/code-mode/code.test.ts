@@ -314,12 +314,12 @@ describe("code tool", () => {
     const replies: unknown[] = [];
     const guest = () => scriptedWorker((message, worker) => {
       if (message.type === "start") {
-        worker.send({ type: "call", id: 0, name: "other.secret", input: {} });
-        worker.send({ type: "call", id: 1, name: "own", input: "not an object" });
+        worker.send({ type: "call", key: "call:0", name: "other.secret", input: {} });
+        worker.send({ type: "call", key: "call:1", name: "own", input: "not an object" });
       }
       if (message.type !== "call-result") return;
       replies.push(message.reply);
-      if (replies.length === 2) worker.send({ type: "result", outcome: "ok", sections: { output: "done" }, ending: "returned" });
+      if (replies.length === 2) worker.send({ type: "result", outcome: "ok", sections: { value: "done" }, ending: "returned" });
     });
     const service = codeModeService({ openWorker: guest });
     const own = runtimeTool("own", async () => { dispatched++; return { outcome: "ok", content: "unused" }; });
@@ -396,13 +396,13 @@ describe("code tool", () => {
   it("names the nested calls still running when the program ends", async () => {
     // The guest calls `done`, then `demo.pending`, and ends once the second call runs.
     const guest = scriptedWorker((message, worker) => {
-      if (message.type === "start") worker.send({ type: "call", id: 0, name: "done", input: {} });
-      if (message.type === "call-result") worker.send({ type: "call", id: 1, name: "demo.pending", input: {} });
+      if (message.type === "start") worker.send({ type: "call", key: "call:0", name: "done", input: {} });
+      if (message.type === "call-result") worker.send({ type: "call", key: "call:1", name: "demo.pending", input: {} });
     });
     const run = fixture([
       runtimeTool("done", async () => ({ content: "ok", outcome: "ok" })),
       runtimeTool("demo.pending", async (_input, context) => {
-        guest.send({ type: "result", outcome: "ok", sections: { output: "returned" }, ending: "returned" });
+        guest.send({ type: "result", outcome: "ok", sections: { value: "returned" }, ending: "returned" });
         await new Promise((resolve) => context.signal?.addEventListener("abort", resolve, { once: true }));
         return { content: "stopped", outcome: "interrupted" };
       }),

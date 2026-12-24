@@ -1,18 +1,37 @@
 import type { Effect } from "effect"
 import { Host } from "psychoscript/effect"
-import type { HostFailure, Json } from "psychoscript/effect"
+import type { Json } from "psychoscript/effect"
 import type { makeScriptStorage } from "../storage.js"
 import { toJson } from "../tool-argument.js"
 import type { ToolCatalog } from "../tool-catalog.js"
 import type { ToolTree } from "./tools.js"
+
+/** One call that the program made. */
+export interface ScriptCall {
+  /** Names the call for as long as the script runs, also after it was suspended. */
+  readonly key: string
+  readonly name: string
+  readonly input: Json
+  /** The console lines that the run kept before the program made the call. */
+  readonly line: number
+}
+
+/** The two halves of a call. A script that is suspended between them waits again when it continues, so `start` runs
+ *  once for each call. */
+export interface ScriptCalls {
+  readonly start: (call: ScriptCall) => void
+  /** The answer of a started call. It fails with what the script sees. */
+  readonly wait: (key: string, name: string) => Effect.Effect<unknown, unknown>
+}
 
 /** What the globals of one run share. */
 export interface RunContext {
   readonly tools: ToolTree
   /** The search index over the same tools, prepared on first use. */
   readonly catalog: () => ToolCatalog
-  /** Runs one call. It fails with what the script sees. */
-  readonly call: (name: string, input: Json) => Effect.Effect<unknown, HostFailure>
+  readonly calls: ScriptCalls
+  /** The console lines that the run kept so far. */
+  readonly loggedLines: () => number
   readonly storage: ReturnType<typeof makeScriptStorage>
   readonly writeText: (item: string) => void
   readonly writeLog: (line: string) => void

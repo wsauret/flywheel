@@ -124,7 +124,7 @@ function unresponsiveGuest(): FakeWorker {
   return scriptedWorker((message: HostMessage, worker) => {
     if (message.type !== "start") return;
     worker.send({ type: "log", lines: ["before the call"] });
-    worker.send({ type: "call", id: 0, name: "slow", input: {} });
+    worker.send({ type: "call", key: "call:0", name: "slow", input: {} });
   });
 }
 
@@ -279,7 +279,8 @@ describe("code tool interruption", () => {
       return { content: "child finalizer", outcome: "interrupted" };
     }, {
       bash,
-      limits: { activeMs: 10_000, maxHeapDeltaBytes: 8 * 1024 * 1024, heapSampleMs: 5 },
+      // The reported heap can lag the allocations for longer than a waiting script keeps its Worker.
+      limits: { activeMs: 10_000, maxHeapDeltaBytes: 8 * 1024 * 1024, heapSampleMs: 5, suspendAfterMs: 60_000 },
       // The in-process guest shares this test process's heap, and it takes
       // its baseline when it starts. Garbage that earlier tests left would sit
       // in that baseline, and a collection during the guest's allocations
@@ -349,7 +350,7 @@ describe("code tool interruption", () => {
     };
     const run = interruptionFixture(async () => ({ content: "unused", outcome: "ok" }), { tools: [control], limits: { activeMs: 20 } });
     run.context.assistantCommitted = () => new Promise(() => {});
-    expect(await run.tool.execute({ source: "return await tools.control({})" }, run.context)).toEqual({ outcome: "error", content: "Execution timed out after 20ms of running time. Run a long command with the shell tool in the background, not in a script." });
+    expect(await run.tool.execute({ source: "return await tools.control({})" }, run.context)).toEqual({ outcome: "error", content: "Execution timed out after 20ms of running time. Move heavy computation to a shell command." });
     expect(run.terminals).toEqual(["interrupted"]);
     expect(ran).toBe(0);
   });
@@ -396,14 +397,14 @@ describe("code tool interruption", () => {
 
   it("dispatches no call that the script makes after a planned replacement moved its command", async () => {
     const workers = workerLog(() => scriptedWorker((message, worker) => {
-      if (message.type === "start") worker.send({ type: "call", id: 0, name: "bash", input: { command: "bun first.ts" } });
+      if (message.type === "start") worker.send({ type: "call", key: "call:0", name: "bash", input: { command: "bun first.ts" } });
     }));
     await using run = heldCommandFixture({ openWorker: workers.openWorker });
     const outer = run.tool.execute({ source: "unused by the scripted guest" }, run.context);
     await run.held;
     await run.hold.transferForReplacement();
     await run.scriptStep(1);
-    workers.opened[0]?.send({ type: "call", id: 1, name: "bash", input: { command: "bun second.ts" } });
+    workers.opened[0]?.send({ type: "call", key: "call:1", name: "bash", input: { command: "bun second.ts" } });
     await run.scriptStep(1);
     run.controller.abort();
     expect((await outer).outcome).toBe("interrupted");

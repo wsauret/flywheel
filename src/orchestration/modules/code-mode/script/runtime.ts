@@ -1,45 +1,54 @@
-import { Cause, Effect } from "effect"
-import { Host, HostFailure, Runtime } from "psychoscript/effect"
+import { Cause, Effect, Schema } from "effect"
+import { Host, HostFailure, Runtime, toBytes } from "psychoscript/effect"
 import type { SnapshotError } from "psychoscript/effect"
 import type { CodeModeToolDescriptor } from "../descriptors.js"
-import type { ToolStateSnapshot } from "../../../../infra/substrate/session-content-schema.js"
+import { ToolStateChangesSchema, type ToolStateSnapshot } from "../../../../infra/substrate/session-content-schema.js"
 import type { CodeModeResult } from "../result-format.js"
+import type { ScriptCalls } from "./globals/run-context.js"
 import { scriptGlobals } from "./globals/script-globals.js"
 import { toolTree } from "./globals/tools.js"
 import { makeScriptStorage, MAX_STORE_TOTAL_CHARS, VARIABLES_PREFIX } from "./storage.js"
 import { toJson } from "./tool-argument.js"
 import { prepareToolCatalog, type ToolCatalog } from "./tool-catalog.js"
-import { runWithVariables } from "./variables.js"
+import { makeScriptVariables, VariablesStart } from "./variables.js"
 
 // The Flywheel layer over psychoscript: the globals of `globals/`, the
 // failure kinds a script sees, and console and `text()` retention. The
 // interpreter owns the language, its values, TypeScript input, console
 // formatting, and error text.
 
-/** The console lines that a run keeps, with the drop marker last once a line was dropped. */
-interface RetainedConsole {
-  readonly logs?: ReadonlyArray<string>
-  readonly truncated?: true
-}
-
-/** The retained console lines or `text()` items of one run, as the stream sees them after each one. */
+/** What one run keeps of its console lines or `text()` items, as the stream sees it after each one. The run counts them
+ *  only: whoever takes the stream holds the entries. */
 export interface RetainedView {
   /** Entries kept so far, not counting the drop marker. */
   readonly retainedLineCount: number
-  /** What the run kept, with the drop marker last once an entry was dropped. */
-  readonly entries: () => ReadonlyArray<string>
+  /** Whether the run dropped an entry. It then drops every later one. */
+  readonly truncated: boolean
+  /** The line that stands for the dropped entries. */
+  readonly marker: () => string
+  /** The end of the dropped entries. */
+  readonly droppedTail: () => string
+}
+
+/** A time in which the program can only wait on its calls. */
+export interface ScriptWait {
+  /** Settles when the program goes on, or stops. */
+  readonly settled: Promise<void>
+  /** Takes the state of the whole script and stops it here: `execute` then gives that state. It fails, and the script
+   *  goes on, when the state takes more than `maxBytes` or cannot be saved. */
+  readonly suspend: (maxBytes: number) => Effect.Effect<unknown, Runtime.SuspendError>
 }
 
 export interface ScriptRuntimeOptions {
   readonly descriptors: readonly CodeModeToolDescriptor[]
-  /** Runs one call. A `HostFailure` reaches the script with its
+  /** Runs the calls. A `HostFailure` of a wait reaches the script with its
    *  own kind and message; any other failure or defect reaches it as a
    *  ToolFailure with no detail, so no host text leaks into the program. */
-  // oxlint-disable-next-line anti-slop/no-unknown-parameters -- boundary: the argument that model-written Code Mode code passes to a tool, which the nested tool dispatch decodes
-  readonly call: (name: string, input: unknown) => Effect.Effect<unknown, unknown>
-  /** UTF-8 bytes of whole console lines kept for the result, one byte per line included. */
+  readonly calls: ScriptCalls
+  readonly onWait?: (wait: ScriptWait) => void
+  /** UTF-8 bytes of whole console lines that a run keeps, one byte per line included. */
   readonly maxLogBytes: number
-  /** UTF-8 bytes of whole `text()` items kept for the result, one byte per item included. */
+  /** UTF-8 bytes of whole `text()` items that a run keeps, one byte per item included. */
   readonly maxTextBytes: number
   /** Sees every console line as the program writes it, also a dropped one, after the view counts it. */
   readonly onLog?: (line: string, view: RetainedView) => void
@@ -53,9 +62,17 @@ export interface ScriptRuntimeOptions {
 export interface ScriptRuntime {
   /** Runs one program against the supplied snapshot, which holds the store() values and the saved variables. A
    *  program that returned or threw returns its private changes; one that did not start changes nothing. A program
-   *  failure is a result. `onStart` hears that the program passed every check that can refuse it. The Effect fails on
-   *  an interruption, and when the engine cannot load or save the variables. */
-  readonly execute: (source: string, snapshot?: ToolStateSnapshot, onStart?: () => void) => Effect.Effect<CodeModeResult, SnapshotError | Runtime.SuspendError>
+   *  failure is a result. A suspended program continues from its state, against the snapshot that it started with.
+   *  `onStart` hears that the program passed every check that can refuse it, or continues. The Effect fails on an
+   *  interruption, and when the engine cannot load or save its state. */
+  readonly execute: (program: ScriptProgram, snapshot?: ToolStateSnapshot, onStart?: () => void) => Effect.Effect<CodeModeResult | SuspendedScript, SnapshotError | Runtime.SuspendError>
+}
+
+/** A script as `execute` takes it: its source, or the state that `ScriptWait.suspend` took of it. */
+export type ScriptProgram = { readonly source: string } | { readonly state: Uint8Array }
+
+interface SuspendedScript {
+  readonly suspended: Uint8Array
 }
 
 /** The diagnostic for a name that resolves to no tool. It names no other
@@ -68,56 +85,84 @@ export const unknownTool = (name: string): HostFailure =>
 /** A tool call that the host refused, with the message the script sees. */
 export const toolFailure = (message: string): HostFailure => Host.fail("ToolFailure", message)
 
-/** A whole-entry prefix of what a run writes, within a byte budget. */
+const RetainedState = Schema.Struct({ kept: Schema.Number, bytes: Schema.Number, dropped: Schema.Number, droppedTail: Schema.String })
+
+/** The state of a script that the interpreter does not hold. It goes into the metadata of the suspended run, so one
+ *  sequence of bytes is the whole script. */
+const BesideEngine = Schema.Struct({ logs: RetainedState, texts: RetainedState, writes: Schema.optionalKey(ToolStateChangesSchema), variables: VariablesStart })
+const decodeBeside = Schema.decodeUnknownSync(BesideEngine)
+
+/** Holds a whole private key, so that the host still recognizes one that the script logs line by line. */
+const DROPPED_TAIL_CHARS = 8 * 1024
+
+/** The key of the host global that the patched interpreter hands each wait to (`scripts/patch-deps.ts`), a symbol for
+ *  the same reason as `CONSOLE_LINE`. */
+const WAITING = Symbol.for("flywheel.waiting")
+
+/** Decides which entries a run keeps: a whole-entry prefix of what it writes, within a byte budget. */
 class RetainedPrefix {
   readonly #maxBytes: number
   /** What a dropped entry is, such as "console lines", for the drop marker. */
   readonly #noun: string
-  readonly #lines: string[] = []
+  #kept = 0
   #retainedBytes = 0
   #droppedLines = 0
+  #tail: string[] = []
+  #tailChars = 0
   readonly view: RetainedView
 
   constructor(maxBytes: number, noun: string) {
     this.#maxBytes = maxBytes
     this.#noun = noun
-    const lines = this.#lines
+    const count = () => this.#kept
+    const truncated = () => this.truncated
     this.view = Object.freeze({
-      get retainedLineCount() { return lines.length },
-      entries: () => this.entries(),
+      get retainedLineCount() { return count() },
+      get truncated() { return truncated() },
+      marker: () => `[${this.#droppedLines} more ${this.#noun} dropped after the ${this.#maxBytes}-byte retention budget]`,
+      droppedTail: () => this.#droppedTail(),
     })
   }
 
   append(line: string): void {
-    if (this.#droppedLines > 0) {
-      this.#droppedLines += 1
-      return
-    }
+    if (this.#droppedLines > 0) return this.#drop(line)
     // One byte per line bounds empty lines. The first overflow closes the prefix.
     const bytes = Buffer.byteLength(line, "utf8") + 1
-    if (this.#retainedBytes + bytes > this.#maxBytes) {
-      this.#droppedLines += 1
-      return
-    }
+    if (this.#retainedBytes + bytes > this.#maxBytes) return this.#drop(line)
     this.#retainedBytes += bytes
-    this.#lines.push(line)
+    this.#kept += 1
+  }
+
+  /** Compacts the tail at twice its bound, so a line costs its own length however many came before it. */
+  #drop(line: string): void {
+    this.#droppedLines += 1
+    const end = line.slice(-DROPPED_TAIL_CHARS)
+    this.#tail.push(end)
+    this.#tailChars += end.length + 1
+    if (this.#tailChars <= 2 * DROPPED_TAIL_CHARS) return
+    this.#tail = [this.#droppedTail()]
+    this.#tailChars = DROPPED_TAIL_CHARS
+  }
+
+  #droppedTail(): string {
+    return this.#tail.join("\n").slice(-DROPPED_TAIL_CHARS)
+  }
+
+  state(): typeof RetainedState.Type {
+    return { kept: this.#kept, bytes: this.#retainedBytes, dropped: this.#droppedLines, droppedTail: this.#droppedTail() }
+  }
+
+  restore({ kept, bytes, dropped, droppedTail }: typeof RetainedState.Type): void {
+    this.#kept = kept
+    this.#retainedBytes = bytes
+    this.#droppedLines = dropped
+    if (dropped > 0) this.#tail = [droppedTail]
+    this.#tailChars = droppedTail.length
   }
 
   get truncated(): boolean {
     return this.#droppedLines > 0
   }
-
-  entries(): string[] {
-    return this.#droppedLines > 0
-      ? [...this.#lines, `[${this.#droppedLines} more ${this.#noun} dropped after the ${this.#maxBytes}-byte retention budget]`]
-      : [...this.#lines]
-  }
-}
-
-function retainedConsole(logs: RetainedPrefix): RetainedConsole {
-  if (logs.truncated) return { logs: logs.entries(), truncated: true }
-  const lines = logs.entries()
-  return lines.length > 0 ? { logs: lines } : {}
 }
 
 const hostFailure = (cause: Cause.Cause<unknown>): HostFailure => {
@@ -134,15 +179,20 @@ export function makeScriptRuntime(options: ScriptRuntimeOptions): ScriptRuntime 
   }
 
   return {
-    execute: (source, given, onStart) => Effect.gen(function* () {
+    execute: (script, given, onStart) => Effect.gen(function* () {
       const snapshot = given ?? []
       const logs = new RetainedPrefix(options.maxLogBytes, "console lines")
       const texts = new RetainedPrefix(options.maxTextBytes, "text() items")
       const isVariable = ([key]: ToolStateSnapshot[number]) => key.startsWith(VARIABLES_PREFIX)
       const storage = makeScriptStorage(snapshot.filter((entry) => !isVariable(entry)))
+      const variables = makeScriptVariables(new Map(snapshot.filter(isVariable)))
       const globals = scriptGlobals({
         tools, catalog, storage,
-        call: (name, input) => options.call(name, input).pipe(Effect.catchCause((cause) => Effect.fail(hostFailure(cause)))),
+        calls: {
+          start: options.calls.start,
+          wait: (key, name) => options.calls.wait(key, name).pipe(Effect.catchCause((cause) => Effect.fail(hostFailure(cause)))),
+        },
+        loggedLines: () => logs.view.retainedLineCount,
         writeText: (item) => {
           texts.append(item)
           options.onText?.(item, texts.view)
@@ -156,14 +206,37 @@ export function makeScriptRuntime(options: ScriptRuntimeOptions): ScriptRuntime 
         typescript: true,
         // Each global decides what a function in its arguments means, so a function crosses as a marker.
         translate: { functions: "mark", promises: "await", arrayBuffers: "preserve" },
-        globals: () => globals,
+        globals: (run) => {
+          // The engine saves the metadata with the session, so it is set only while the state is taken: the saved
+          // variables would keep it.
+          const suspend: ScriptWait["suspend"] = (maxBytes) => Effect.suspend(() => {
+            const writes = storage.writes()
+            const beside: typeof BesideEngine.Type = { logs: logs.state(), texts: texts.state(), ...(writes.length ? { writes } : {}), variables: variables.started() }
+            run.metadata = beside
+            return program.suspend({ maxBytes })
+          }).pipe(Effect.ensuring(Effect.sync(() => { run.metadata = null })))
+          if (run.metadata !== null) {
+            const beside = decodeBeside(run.metadata)
+            run.metadata = null
+            logs.restore(beside.logs)
+            texts.restore(beside.texts)
+            storage.restore(beside.writes ?? [])
+            variables.restore(beside.variables)
+          }
+          return { ...globals, [WAITING]: Host.fn(([settled]) => options.onWait?.({ settled, suspend })) }
+        },
       })
-      const { result, saved } = yield* runWithVariables(runtime, source, new Map(snapshot.filter(isVariable)), () => MAX_STORE_TOTAL_CHARS - storage.size(), onStart && { hostNames: Object.keys(globals), onStart })
+      const opened = "state" in script
+        ? yield* variables.resume(runtime, script.state)
+        : yield* variables.start(runtime, script.source, onStart && { hostNames: Object.keys(globals), onStart })
+      if ("refused" in opened) return opened.refused
+      if ("state" in script) onStart?.()
+      const { session, program } = opened
+      const outcome = yield* program.run()
+      if (outcome.ok === "suspended") return { suspended: toBytes(outcome.state) }
+      const { result, saved } = yield* variables.save(session, outcome, MAX_STORE_TOTAL_CHARS - storage.size())
       const writes = [...storage.writes(), ...saved?.changes ?? []]
-      // The patched console holds no line, so the engine result carries no logs; the retention view supplies them.
       const output = {
-        ...(texts.view.retainedLineCount > 0 || texts.truncated ? { texts: texts.entries() } : {}),
-        ...retainedConsole(logs),
         ...(saved?.notes.length ? { notes: saved.notes } : {}),
         ...(writes.length ? { writes } : {}),
         ...(saved ? { variables: saved.record } : {}),

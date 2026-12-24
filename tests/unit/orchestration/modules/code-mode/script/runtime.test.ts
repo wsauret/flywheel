@@ -1,18 +1,13 @@
 import { describe, expect, test } from "bun:test"
 import { Effect, Exit, Fiber, Schema } from "effect"
 import type { CodeModeToolDescriptor } from "../../../../../../src/orchestration/modules/code-mode/descriptors.js"
-import type { CodeModeResult } from "../../../../../../src/orchestration/modules/code-mode/result-format.js"
-import {
-  makeScriptRuntime,
-  toolFailure,
-  unknownTool,
-  type RetainedView,
-  type ScriptRuntimeOptions,
-} from "../../../../../../src/orchestration/modules/code-mode/script/runtime.js"
+import type { CodeModeResult, RetainedOutput } from "../../../../../../src/orchestration/modules/code-mode/result-format.js"
+import { toolFailure, unknownTool, type RetainedView } from "../../../../../../src/orchestration/modules/code-mode/script/runtime.js"
+import { scriptRuntime, type ScriptFixtureOptions } from "../../../../../helpers/code-mode-script.js"
 
 const tool = (name: string): CodeModeToolDescriptor => ({ name, path: name.split("."), description: `${name} tool`, inputSchema: { type: "object" } })
 
-const runtime = (names: readonly string[], options: Partial<ScriptRuntimeOptions> = {}) => makeScriptRuntime({
+const runtime = (names: readonly string[], options: Partial<ScriptFixtureOptions> = {}) => scriptRuntime({
   descriptors: names.map(tool),
   call: (name) => Effect.succeed(name),
   maxLogBytes: 50 * 1024,
@@ -20,16 +15,16 @@ const runtime = (names: readonly string[], options: Partial<ScriptRuntimeOptions
   ...options,
 })
 
-const run = (code: string, names: readonly string[] = [], options: Partial<ScriptRuntimeOptions> = {}) =>
+const run = (code: string, names: readonly string[] = [], options: Partial<ScriptFixtureOptions> = {}) =>
   Effect.runPromise(runtime(names, options).execute(code))
 
-const value = async (code: string, names: readonly string[] = [], options: Partial<ScriptRuntimeOptions> = {}) => {
+const value = async (code: string, names: readonly string[] = [], options: Partial<ScriptFixtureOptions> = {}) => {
   const result = await run(code, names, options)
   if (!result.ok) throw new Error(`expected success, got ${result.error.kind}: ${result.error.message}`)
   return result.value
 }
 
-const failure = async (code: string, names: readonly string[] = [], options: Partial<ScriptRuntimeOptions> = {}) => {
+const failure = async (code: string, names: readonly string[] = [], options: Partial<ScriptFixtureOptions> = {}) => {
   const result = await run(code, names, options)
   if (result.ok) throw new Error(`expected failure, got value ${JSON.stringify(result.value)}`)
   return result.error
@@ -166,7 +161,7 @@ describe("Code Mode tool paths", () => {
 
   test("a catalog query sent to the file search is refused with the call that finds tools", async () => {
     const asked: string[] = []
-    const call: ScriptRuntimeOptions["call"] = (name) => Effect.sync(() => asked.push(name))
+    const call: ScriptFixtureOptions["call"] = (name) => Effect.sync(() => asked.push(name))
     const fileSearch = { descriptors: [{ ...tool("search"), direct: true as const }], call }
     expect(await failure(`return await tools.search({ query: "issues" })`, [], fileSearch)).toMatchObject({
       kind: "InvalidToolInput",
@@ -307,7 +302,7 @@ describe("Code Mode console retention", () => {
       },
       call: () => Effect.sync(() => { events.push("call") }),
     })
-    const results: CodeModeResult[] = []
+    const results: (CodeModeResult & RetainedOutput)[] = []
     for (let attempt = 0; attempt < 2; attempt++) {
       events.length = 0
       results.push(await Effect.runPromise(script.execute(`console.log("a"); await tools.host.call({}); console.log("b"); console.log("c"); return 1`)))

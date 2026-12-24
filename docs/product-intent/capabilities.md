@@ -84,7 +84,7 @@ An update that changes the script engine can reset script variables. The next sc
 
 ## PI-CAP-034: Long scripts continue in the background
 
-A script that runs longer than the foreground limit continues in the background while the agent goes on, and its result reaches the agent when it ends. An agent can also start a script there.
+A script that runs longer than the foreground limit continues in the background while the agent goes on, and its result reaches the agent when it ends. An agent can also start a script there. A script that only waits does not delay the scripts of other chats.
 
 ## PI-CAP-029: Scripts can inspect callable tools
 

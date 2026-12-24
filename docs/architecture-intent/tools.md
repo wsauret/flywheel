@@ -193,9 +193,13 @@ Not: Implicit detachment as a consequence of a tool returning.
 A script stays in its call until it settles, it reaches the foreground hold cap, or the turn aborts. Its launch can also ask for the background. Registration with the session registry transfers ownership: before it, a turn abort ends the script, and after it, only a stop, a pause of its agent, or the close of its session ends it. A background script is owed work (ARCH-TOOLS-031), and its result reaches the agent once, as a held notice. A command inside a script has no hold cap of its own.
 Not: A second job registry for scripts.
 
+## ARCH-TOOLS-081: A waiting script holds no Worker
+
+A script that only waits on its nested calls is suspended to bytes in executor memory and returns its Worker and its admission slot. It takes any Worker when a reply that it has not received arrives. The host owns each nested call across the move, so no call starts twice. A script that cannot be suspended keeps its Worker.
+
 ## ARCH-TOOLS-082: The host owns the clock of a script
 
-The host counts the time that a script holds a Worker and ends a script that exceeds the limit. A timeout that the script states is a hard deadline that includes its waits. A limit on nested calls ends a script that never stops calling.
+The host counts the time that a script holds a Worker and ends a script that exceeds the limit. The time that a suspended script waits does not count. A timeout that the script states is a hard deadline that includes its waits. A limit on nested calls ends a script that never stops calling.
 Because: The interpreter cannot interrupt one long operation of its own, so only the host can end every script.
 
 ## ARCH-TOOLS-074: A script never reads a moved command as its result
@@ -267,7 +271,7 @@ Agent workspace listing and directory search follow only directory links and nev
 
 ## ARCH-TOOLS-042: A Code Mode Worker is reused only when nothing of the earlier invocation can reach it
 
-Code Mode runs invocations on a bounded pool of reusable Workers, one invocation per Worker at a time, with fair admission across sessions. A Worker is reused only after its program returned on its own, and a reset dropped every pending bridge call and measured a fresh heap baseline. Any other ending terminates the Worker for good. The end of a script aborts and joins its nested calls before its result settles. Workers share process memory and native resources, so a heap budget is a sampled watchdog.
+Code Mode runs invocations on a bounded pool of reusable Workers, one invocation per Worker at a time, with fair admission across sessions. A Worker is reused only after its program returned on its own or was suspended whole, and no answer to an earlier request can still arrive. A reset first drops every pending bridge call and measures a fresh heap baseline. Any other ending terminates the Worker. The end of a script aborts and joins its nested calls before its result settles. Workers share process memory and native resources, so a heap budget is a sampled watchdog.
 Not: Treating a Code Mode Worker as a security sandbox or its heap budget as an enforced limit.
 
 ## ARCH-TOOLS-043: Git AI attribution is isolated runtime infrastructure

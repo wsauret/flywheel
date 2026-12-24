@@ -37,9 +37,10 @@ const workerNames = WORKER_ENTRIES.map((entry) => basename(entry, ".ts"))
 const CODE_MODE_ENTRY = BINARY_ENTRIES.find((entry) => basename(entry) === "code-mode-invocation-worker.ts")
 const CODE_MODE_START: HostMessage = {
   type: "start",
-  source: "const typed: number = 6 * 7; return typed",
+  program: { source: "const typed: number = 6 * 7; return typed" },
+  toolCalls: 0,
   descriptors: [],
-  limits: { maxToolCalls: 1, maxLogBytes: 1024, maxTextBytes: 1024, maxHeapDeltaBytes: CODE_MODE_LIMITS.maxHeapDeltaBytes, heapSampleMs: CODE_MODE_LIMITS.heapSampleMs },
+  limits: { ...CODE_MODE_LIMITS, maxToolCalls: 1, maxLogBytes: 1024, maxTextBytes: 1024 },
   bash: true,
 }
 
@@ -144,7 +145,7 @@ function codeModeProbeSource(entry: string): string {
     `      return worker.postMessage(${JSON.stringify(CODE_MODE_START)})`,
     `    }`,
     `    if (event.data.type !== "result") return`,
-    `    seen.push(\`\${event.data.outcome}: \${event.data.sections.output}\`)`,
+    `    seen.push(\`\${event.data.outcome}: \${event.data.sections.value}\`)`,
     `    if (seen.length === 1) return worker.postMessage({ type: "reset" })`,
     `    clearTimeout(timer)`,
     `    resolve(seen.join(", "))`,

@@ -7,6 +7,13 @@ export interface CodeModeLimits {
   /** The time that one script may hold a Worker, which the host counts. A script's `timeout_ms` is a deadline of its
    *  own beside it. */
   readonly activeMs: number
+  /** How long a script only waits on its nested calls before it is suspended, which gives its Worker back. */
+  readonly suspendAfterMs: number
+  /** The most bytes of the state of a suspended script. A script with a larger state keeps its Worker. */
+  readonly maxSuspendedBytes: number
+  /** The most bytes of the states of all suspended scripts together. A script whose state does not fit in what is left
+   *  keeps its Worker. */
+  readonly maxTotalSuspendedBytes: number
   /** The nested calls of one script, which end a script that never stops calling. */
   readonly maxToolCalls: number
   /** The bytes of the nested results that one script did not take yet, and of the images that its result keeps. */
@@ -29,6 +36,11 @@ export interface CodeModeLimits {
 
 export const CODE_MODE_LIMITS: CodeModeLimits = Object.freeze({
   activeMs: 300_000,
+  // A waiting script delays the scripts that wait for its slot by this whole time, and a move costs a few milliseconds
+  // for a usual state. So the time is short, but a script that waits for a quick call still keeps its Worker.
+  suspendAfterMs: 100,
+  maxSuspendedBytes: 64 * 1024 * 1024,
+  maxTotalSuspendedBytes: 256 * 1024 * 1024,
   // Each call writes its facts and a transcript row, about 8 KB of store for a result of 2 KB, at a cost that does not
   // grow with the calls before it.
   maxToolCalls: 1_000,

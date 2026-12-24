@@ -135,11 +135,12 @@ async function trackScript({ run, move, options, limits, registry, context, pare
   })
   const durationMs = Date.now() - startedAtMs
   log.info("script moved to the background", { toolUseId: parentToolUseId, processId: meta.id, reason: move, heldMs: durationMs })
-  const remainingMs = Math.max(0, Math.min(limits.activeMs - run.usage().activeMs, (options.timeoutMs ?? Infinity) - durationMs))
+  const { timeoutMs } = options
+  const runningMs = Math.max(0, limits.activeMs - run.usage().activeMs)
   return {
     outcome: "ok",
     content: [
-      move === "requested" ? `The script runs in the background as process ${meta.id}.` : `The script reached the foreground limit and continues in the background as process ${meta.id}. It can run for ${formatDuration(remainingMs)} more, and then it ends as failed.`,
+      move === "requested" ? `The script runs in the background as process ${meta.id}.` : `The script reached the foreground limit and continues in the background as process ${meta.id}. It ends as failed after ${formatDuration(runningMs)} more of running time; a long wait on its calls does not count.${timeoutMs === undefined ? "" : ` Its timeout ends it in ${formatDuration(Math.max(0, timeoutMs - durationMs))}.`}`,
       `Its result arrives by itself in a ${SCRIPT_NOTICE_TAG} when it ends. Do not poll, sleep, or run it again.`,
       "It saves no variables and no store() values.",
       `It keeps this session working until it ends or you stop it with process action stop and process_id ${meta.id}.`,

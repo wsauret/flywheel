@@ -2,18 +2,20 @@ import { Cause, Effect, Exit } from "effect"
 import { errorMessage } from "../../../../infra/diagnostics/error-message.js"
 import { Log } from "../../../../infra/diagnostics/log.js"
 import type { SessionFairAdmission } from "../../../../infra/process/session-fair-admission.js"
+import type { ToolStateSnapshot } from "../../../../infra/substrate/session-content-schema.js"
 import { awaitWithAbortSignal } from "../../../../infra/timing/abort.js"
 import type { NestedToolDispatchBatch } from "../../../agent-runtime/tools/dispatch/nested-tool-dispatch.js"
 import type { CreateNestedToolDispatchBatch, ToolContext, ToolResult, ToolStateBatch } from "../../../agent-runtime/tools/types.js"
 import type { RunningScript } from "../../../agent-runtime/tools/bash/execution/running-work-check.js"
 import type { CodeModeToolSet } from "../descriptors.js"
 import type { CodeModeLimits } from "../limits.js"
-import { codeModeSections, sectionsText, type CodeModeSections } from "../result-format.js"
+import { codeModeSections } from "../result-format.js"
 import type { ExecuteCall } from "../script/script-calls.js"
 import type { HostMessage, VariablesRecord } from "./invocation-protocol.js"
-import { createLogMirror, type LogMirror } from "./log-mirror.js"
+import { createLogMirror } from "./log-mirror.js"
 import { resultText, type Ended, type Ending } from "./result-text.js"
-import { attachBridge } from "./script-bridge.js"
+import { createBridge } from "./script-bridge.js"
+import type { SuspendedShare } from "./suspended-bytes.js"
 import type { InvocationWorker, InvocationWorkerPool, RetireReason } from "./worker-pool.js"
 
 const log = Log.create({ service: "code-mode" })
@@ -24,8 +26,12 @@ export interface ScriptHost {
   readonly workers: InvocationWorkerPool
   /** The slots of scripts that hold a Worker. */
   readonly admission: SessionFairAdmission
+  /** Gives one script its share of the bytes for suspended states. */
+  readonly suspendedShare: () => SuspendedShare
   /** Aborts when the executor stops serving scripts, which ends every script. */
   readonly closed: AbortSignal
+  /** Hears of each script, so that disposal can wait for its last cleanup. */
+  readonly track: (done: Promise<unknown>) => void
 }
 
 /** One script with everything of its launch that it keeps for as long as it runs. */
@@ -56,7 +62,7 @@ export interface ScriptRun {
   /** Marks that no call waits for the script any more, so it saves nothing. False when the script already ended or was
    *  stopped: its result then belongs to its call. */
   moveToBackground(): boolean
-  /** The time that the script held a Worker, and the nested calls that it made. */
+  /** The time that the script held Workers, and the nested calls that it made. */
   usage(): { readonly activeMs: number; readonly calls: number }
   readonly progress: RunningScript
 }
@@ -70,7 +76,7 @@ const heldRevisions = new WeakMap<InvocationWorker, string>()
 
 const NOT_SAVED = "The variables and store() changes of this script were not saved"
 
-/** What happens to the Worker of an invocation that ended this way. Only a
+/** What happens to the Worker of a script that ended there this way. Only a
  *  program that returned on its own leaves a guest that a reset can clear. */
 function verdictOf(ended: Ended): "reuse" | RetireReason {
   if (ended.kind === "result") return ended.ending === "returned" ? "reuse" : ended.ending
@@ -79,13 +85,7 @@ function verdictOf(ended: Ended): "reuse" | RetireReason {
 
 /** The failure of a script that held its Worker for the whole limit. */
 const workerTimeMessage = (activeMs: number, bash: boolean): string =>
-  `Execution timed out after ${activeMs}ms of running time. ${bash ? "Run a long command with the shell tool in the background, not in a script." : "Split the work into shorter scripts."}`
-
-/** The sections of an ending that the host reports itself: the program's output and logs as the host retained them,
- *  and the failure. */
-function failure(kind: "ExecutionFailure" | "TimeoutExceeded", message: string, logs: LogMirror): CodeModeSections {
-  return codeModeSections({ ok: false, error: { kind, message }, ...logs.snapshot() })
-}
+  `Execution timed out after ${activeMs}ms of running time. ${bash ? "Move heavy computation to a shell command." : "Split the work into shorter scripts."}`
 
 function logVariables({ restoreMs, saveMs, names, characters, lost, dropped }: VariablesRecord, toolUseId: string): void {
   log.debug("script variables saved", { toolUseId, restoreMs, saveMs, names, characters })
@@ -93,9 +93,10 @@ function logVariables({ restoreMs, saveMs, names, characters, lost, dropped }: V
   for (const { reason, ...loss } of dropped) log.info("script variables dropped", { toolUseId, reason, ...loss })
 }
 
-/** Starts one script and owns it until its result: its admission slot, its Worker lease, its nested batch, its abort
- *  signal, its clock, its call list, and its output. The signal is the script's own, so the end of the turn that
- *  launched it ends it only while a call still waits for it (ARCH-TOOLS-080). */
+/** Starts one script and owns it until its result: its admission slot and Worker lease, both given up while it only waits
+ *  on its nested calls (ARCH-TOOLS-081), its suspended state, its nested batch, its abort signal, its clock, its call
+ *  list, and its output. The signal is the script's own, so the end of the turn that launched it ends it only while a
+ *  call still waits for it (ARCH-TOOLS-080). */
 export function startScript(launch: ScriptLaunch, host: ScriptHost): ScriptRun {
   const { context, parentToolUseId } = launch
   const { limits } = host
@@ -130,16 +131,85 @@ export function startScript(launch: ScriptLaunch, host: ScriptHost): ScriptRun {
     waitedUntilMs ??= Date.now()
     waited.resolve()
   }
+  /** The time on the Workers before the current one. */
   let activeMs = 0
+  const bash = context.capabilities?.("bash") === true
+  const endForWorkerTime = (): void => end({ kind: "timeout", message: workerTimeMessage(limits.activeMs, bash) })
+  const share = host.suspendedShare()
+  const takeSlot = () => host.admission.acquire(context.sessionId ?? context.artifactScopeId, over.signal)
 
-  // The scope acquires the log mirror, the nested batch, the lease, and the
-  // bridge in that order and releases them in reverse on every exit: the
-  // bridge detaches; the lease returns the Worker, which the pool resets for
-  // the next script only when the program returned on its own and otherwise
-  // terminates, so guest work stops; the batch aborts and joins every nested
-  // call and publishes missing terminals; and the logs flush once. The batch
-  // has this one close owner, so no exit path can settle before its join.
-  const program = (state: ToolStateBatch | undefined) => Effect.scoped(Effect.gen(function* () {
+  /** Runs the script on one Worker until it ends or is suspended, and gives the state of a suspended script. The lease
+   *  returns the Worker, which the pool resets for the next script only when nothing of this one still runs there and
+   *  otherwise terminates, so guest work stops. The slot is free only after that, so the pool never holds more Workers
+   *  than the admission has slots. */
+  const runOnWorker = (bridge: ReturnType<typeof createBridge>, snapshot: ToolStateSnapshot, state: Uint8Array<ArrayBuffer> | undefined, releaseSlot: () => void) => Effect.scoped(Effect.gen(function* () {
+    yield* Effect.addFinalizer(() => Effect.sync(releaseSlot))
+    // Retirement is the default: only a program that returned on its own or was
+    // suspended whole, with no interruption, hands its Worker back.
+    let verdict: "reuse" | RetireReason = "failed"
+    const leased = yield* Effect.exit(Effect.acquireRelease(
+      Effect.try({ try: host.workers.lease, catch: (cause) => cause }),
+      (lease, exit) => Effect.promise(() => lease.release(Exit.isSuccess(exit) ? verdict : Exit.hasInterrupts(exit) ? "interrupted" : "failed")),
+    ))
+    if (Exit.isFailure(leased)) {
+      end({ kind: "failed", message: `Code runtime could not start: ${errorMessage(Cause.squash(leased.cause))}` })
+      return undefined
+    }
+    const { worker } = leased.value
+    const bytes = state?.byteLength
+    const startedAt = performance.now()
+    const onStarted = bytes === undefined ? started.resolve : () => log.debug("script resumed", { toolUseId: parentToolUseId, bytes, ms: performance.now() - startedAt })
+    const attached = yield* Effect.acquireRelease(
+      Effect.sync(() => bridge.attach(worker, onStarted)),
+      ({ detach }) => Effect.sync(detach),
+    )
+    const { maxToolCalls, maxLogBytes, maxTextBytes, maxHeapDeltaBytes, heapSampleMs, suspendAfterMs } = limits
+    const { revision, descriptors } = launch.tools
+    const held = revision !== undefined && heldRevisions.get(worker) === revision
+    const start: HostMessage = {
+      type: "start",
+      program: state === undefined ? { source: launch.code } : { state },
+      toolCalls: calls.length,
+      ...(snapshot.length ? { snapshot } : {}),
+      ...(revision === undefined ? {} : { revision }),
+      ...(held ? {} : { descriptors }),
+      limits: { maxToolCalls, maxLogBytes, maxTextBytes, maxHeapDeltaBytes, heapSampleMs, suspendAfterMs },
+      bash,
+      ...(launch.confirmStart || state !== undefined ? { confirmStart: true } : {}),
+    }
+    // A descriptor schema that cannot be cloned fails this invocation only.
+    const posted = yield* Effect.exit(Effect.try({ try: () => worker.postMessage(start, { transfer: state === undefined ? [] : [state.buffer] }), catch: (cause) => cause }))
+    if (Exit.isFailure(posted)) end({ kind: "failed", message: `Code runtime could not start: ${errorMessage(Cause.squash(posted.cause))}` })
+    // A guest that fails to prepare the runtime crashes, and the pool retires its Worker.
+    else {
+      share.hold(0)
+      if (revision !== undefined && !held) heldRevisions.set(worker, revision)
+      attached.open()
+    }
+    // The host's limit on Worker time runs once the program is handed over, so
+    // the time in the queue and the time that the script is suspended never
+    // count, and a Worker that never starts is still bounded (ARCH-TOOLS-082).
+    workerSince = performance.now()
+    endWait()
+    const clock = setTimeout(endForWorkerTime, limits.activeMs - activeMs)
+    const left = yield* Effect.promise(() => Promise.race([finished.promise, attached.suspended]))
+    clearTimeout(clock)
+    activeMs += performance.now() - workerSince
+    workerSince = undefined
+    if ("ended" in left) {
+      verdict = verdictOf(left.ended)
+      return undefined
+    }
+    verdict = "reuse"
+    log.debug("script suspended", { toolUseId: parentToolUseId, bytes: left.state.byteLength, ms: left.ms })
+    return left.state
+  }))
+
+  // The scope acquires the log mirror and the nested batch and releases them in
+  // reverse on every exit: the batch aborts and joins every nested call and
+  // publishes missing terminals, and the logs flush once. The batch has this
+  // one close owner, so no exit path can settle before its join.
+  const program = (state: ToolStateBatch | undefined, firstSlot: () => void) => Effect.scoped(Effect.gen(function* () {
     const snapshot = state?.values() ?? []
     yield* Effect.addFinalizer(() => Effect.sync(() => logs.close()))
     const opened = yield* Effect.acquireRelease(Effect.sync(() => launch.createBatch({
@@ -150,64 +220,25 @@ export function startScript(launch: ScriptLaunch, host: ScriptHost): ScriptRun {
       onNestedStart: logs.publish,
     })), (acquired) => acquired.close())
     batch = opened
-    // Retirement is the default: only an invocation that ends with a program
-    // that returned on its own, and no interruption, hands its Worker back.
-    let verdict: "reuse" | RetireReason = "failed"
-    const leased = yield* Effect.exit(Effect.acquireRelease(
-      Effect.try({ try: host.workers.lease, catch: (cause) => cause }),
-      (lease, exit) => Effect.promise(() => lease.release(Exit.isSuccess(exit) ? verdict : Exit.hasInterrupts(exit) ? "interrupted" : "failed")),
-    ))
-    if (Exit.isFailure(leased)) {
-      const message = `Code runtime could not start: ${errorMessage(Cause.squash(leased.cause))}`
-      end({ kind: "failed", message })
-      return { outcome: "error", content: sectionsText(failure("ExecutionFailure", message, logs)) } satisfies ToolResult
+    yield* Effect.addFinalizer(() => Effect.sync(() => share.hold(0)))
+    const bridge = createBridge({ batch: opened, logs, limits, share, calls, over: over.signal, end, scriptId: parentToolUseId })
+    let suspended = yield* runOnWorker(bridge, snapshot, undefined, firstSlot)
+    while (suspended !== undefined) {
+      // A busy host can take a suspension a little after the limit passed.
+      if (activeMs >= limits.activeMs) endForWorkerTime()
+      // A suspended script that ends takes no Worker again, also when it ends as its slot comes free.
+      const slot = yield* Effect.promise(() => awaitWithAbortSignal(bridge.untaken(), over.signal).then(takeSlot).catch(() => undefined))
+      if (over.signal.aborted) slot?.()
+      if (slot === undefined || over.signal.aborted) break
+      suspended = yield* runOnWorker(bridge, snapshot, suspended, slot)
     }
-    const { worker } = leased.value
-    const bridge = yield* Effect.acquireRelease(
-      Effect.sync(() => attachBridge({ worker, batch: opened, logs, limits, calls, end, onStarted: started.resolve })),
-      (attached) => Effect.sync(() => attached.detach()),
-    )
-    const { maxToolCalls, maxLogBytes, maxTextBytes, maxHeapDeltaBytes, heapSampleMs } = limits
-    const { revision, descriptors } = launch.tools
-    const bash = context.capabilities?.("bash") === true
-    const held = revision !== undefined && heldRevisions.get(worker) === revision
-    const start: HostMessage = {
-      type: "start",
-      source: launch.code,
-      ...(snapshot.length ? { snapshot } : {}),
-      ...(revision === undefined ? {} : { revision }),
-      ...(held ? {} : { descriptors }),
-      limits: { maxToolCalls, maxLogBytes, maxTextBytes, maxHeapDeltaBytes, heapSampleMs },
-      bash,
-      ...(launch.confirmStart ? { confirmStart: true } : {}),
-    }
-    // A descriptor schema that cannot be cloned fails this invocation only.
-    // oxlint-disable-next-line unicorn/require-post-message-target-origin -- boundary: Bun Worker.postMessage has no target origin
-    const posted = yield* Effect.exit(Effect.try({ try: () => worker.postMessage(start), catch: (cause) => cause }))
-    if (Exit.isFailure(posted)) end({ kind: "failed", message: `Code runtime could not start: ${errorMessage(Cause.squash(posted.cause))}` })
-    // A guest that fails to prepare the runtime crashes, and the pool retires its Worker.
-    else if (revision !== undefined && !held) heldRevisions.set(worker, revision)
-    // The host's limit on Worker time starts once the program is handed over,
-    // so the time in the queue never counts and a Worker that never starts is
-    // still bounded (ARCH-TOOLS-082).
-    workerSince = performance.now()
-    endWait()
-    const clock = setTimeout(() => end({ kind: "timeout", message: workerTimeMessage(limits.activeMs, bash) }), limits.activeMs)
     const finish = yield* Effect.promise(() => finished.promise)
-    clearTimeout(clock)
-    activeMs = performance.now() - workerSince
-    workerSince = undefined
     const { ended: how } = finish
-    verdict = verdictOf(how)
     const returned = how.kind === "result" && how.ending === "returned" ? how : undefined
     const outcome = how.kind === "result" ? how.outcome : how.kind === "interrupted" ? "interrupted" : "error"
     const saves = returned !== undefined && !background
-    // A program that the heap watchdog stopped, or whose runtime crashed, has
-    // no result of its own, so its output and logs are what the host retained.
     const sections = {
-      ...returned?.sections ?? (how.kind === "result"
-        ? failure("ExecutionFailure", how.sections.failure ?? "", logs)
-        : failure(how.kind === "timeout" ? "TimeoutExceeded" : "ExecutionFailure", how.message, logs)),
+      ...codeModeSections(how.kind === "result" ? how.sections : { failure: how.message }, logs.snapshot()),
       ...(state && !saves ? { notes: background ? `${NOT_SAVED}, because it ended in the background.` : `${NOT_SAVED}.` } : {}),
     }
     const { text, ...recovery } = resultText(sections, finish, outcome, { outputTokens: launch.outputTokens, diagnosticTokens: limits.maxDiagnosticTokens })
@@ -225,20 +256,19 @@ export function startScript(launch: ScriptLaunch, host: ScriptHost): ScriptRun {
     } satisfies ToolResult
   }))
 
-  // Plain try/finally: the slot is released only after every scope finalizer
-  // settled, including a failed terminal publication, and no interruption can
-  // land between admission and this release. The script reads its own abort
-  // and answers with a result that names the nested calls it leaves running
-  // (ARCH-TOOLS-050).
+  // Plain try/finally: no interruption can land between admission and the
+  // release of the slot, which a script that never reaches a Worker needs. The
+  // script reads its own abort and answers with a result that names the nested
+  // calls it leaves running (ARCH-TOOLS-050).
   const execute = async (): Promise<ToolResult> => {
     const { timeoutMs } = launch
     const deadline = timeoutMs === undefined ? undefined : setTimeout(() => end({ kind: "timeout", message: `Execution timed out after ${timeoutMs}ms.` }), timeoutMs)
     try {
-      const release = await host.admission.acquire(context.sessionId ?? context.artifactScopeId, over.signal)
+      const release = await takeSlot()
       try {
         const state = context.openToolState && await awaitWithAbortSignal(context.openToolState(), over.signal)
         over.signal.throwIfAborted()
-        return await Effect.runPromise(program(state))
+        return await Effect.runPromise(program(state, release))
       } finally {
         release()
       }
@@ -255,17 +285,19 @@ export function startScript(launch: ScriptLaunch, host: ScriptHost): ScriptRun {
     }
   }
 
+  const done = execute()
+  host.track(done)
   return {
     startedAtMs,
     started: started.promise,
-    done: execute(),
+    done,
     stop,
     moveToBackground() {
       if (ended !== undefined) return false
       background = true
       return true
     },
-    usage: () => ({ activeMs: Math.round(workerSince === undefined ? activeMs : performance.now() - workerSince), calls: calls.length }),
+    usage: () => ({ activeMs: Math.round(activeMs + (workerSince === undefined ? 0 : performance.now() - workerSince)), calls: calls.length }),
     progress: {
       workerWait: {
         heldMs: (untilMs = Date.now()) => Math.max(0, Math.min(waitedUntilMs ?? untilMs, untilMs) - startedAtMs),

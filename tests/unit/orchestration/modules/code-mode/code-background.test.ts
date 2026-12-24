@@ -12,7 +12,7 @@ import { NO_CAPABILITY_ACCESS, type RuntimeTool, type ToolContext, type ToolResu
 import type { CodeModeLimits } from "../../../../../src/orchestration/modules/code-mode/limits.js";
 import type { CodeModeServiceOptions } from "../../../../../src/orchestration/modules/code-mode/service.js";
 import { createBackgroundWorkRegistry } from "../../../../../src/orchestration/session/control/background-work/background-work.js";
-import { codeModeServices, codeToolOver, scriptedWorker, workerLog } from "../../../../helpers/code-mode-worker.js";
+import { codeModeServices, codeToolOver, InProcessInvocationWorker, scriptedWorker, workerLog } from "../../../../helpers/code-mode-worker.js";
 import { temporaryDirectories } from "../../../../helpers/directories.js";
 import { dispatchedToolContext } from "../../../../helpers/dispatched-tool-context.js";
 import { capabilityAccessHolding } from "../../agent-runtime/tools/_fixtures.js";
@@ -103,7 +103,7 @@ describe("background scripts", () => {
     expect(receipt.outcome).toBe("ok");
     expect(receipt.details).toMatchObject({ background: true, releaseReason: "runtime_cap" });
     expect(String(receipt.content).replace(/\d+m \d+s/, "5m")).toStartWith([
-      `The script reached the foreground limit and continues in the background as process ${id}. It can run for 5m more, and then it ends as failed.`,
+      `The script reached the foreground limit and continues in the background as process ${id}. It ends as failed after 5m more of running time; a long wait on its calls does not count.`,
       "Its result arrives by itself in a code_script_notification when it ends. Do not poll, sleep, or run it again.",
       "It saves no variables and no store() values.",
       `It keeps this session working until it ends or you stop it with process action stop and process_id ${id}.`,
@@ -199,7 +199,7 @@ describe("background scripts", () => {
       workers.opened[0].dispatchEvent(new MessageEvent("message", { data: { type: "started" } }));
       for (let i = 0; i < step; i++) await Promise.resolve();
       moved = scripts.registry.activeTaskCount() === 1;
-      workers.opened[0].dispatchEvent(new MessageEvent("message", { data: { type: "result", outcome: "ok", sections: { output: "the result" }, ending: "returned" } }));
+      workers.opened[0].dispatchEvent(new MessageEvent("message", { data: { type: "result", outcome: "ok", sections: { value: "the result" }, ending: "returned" } }));
       const { content } = await launched;
       if (moved) expect(await scripts.settled(), `after ${step} steps`).toContain("the result");
       // The end and the move raced, and exactly one of them reported the result.
@@ -228,7 +228,8 @@ describe("background scripts", () => {
 
   it("wait for a Worker inside their call when they start there, past the hold and within their deadline", async () => {
     const reads: string[] = [];
-    const scripts = backgroundScripts({ holdMs: 20, tools: [sharedTool("mark", async () => { reads.push("mark"); return { outcome: "ok", content: "" }; })] });
+    // The four scripts keep their Workers while they wait.
+    const scripts = backgroundScripts({ holdMs: 20, limits: { suspendAfterMs: 60_000 }, tools: [sharedTool("mark", async () => { reads.push("mark"); return { outcome: "ok", content: "" }; })] });
     for (const id of ["a", "b", "c", "d"]) await scripts.run(`// @options: {"background": true}\n${WAITING}`, { toolUseId: id });
     const broken = scripts.run('// @options: {"background": true}\nconst broken = ;', { toolUseId: "broken" });
     expect(await scripts.run('// @options: {"background": true, "timeout_ms": 40}\nawait tools.mark({})', { toolUseId: "late" }))
@@ -246,7 +247,8 @@ describe("background scripts", () => {
 
   it("report that they did not start when they are stopped while they wait for a Worker", async () => {
     const reads: string[] = [];
-    const scripts = backgroundScripts({ holdMs: 20, tools: [sharedTool("mark", async () => { reads.push("mark"); return { outcome: "ok", content: "" }; })] });
+    // The four scripts keep their Workers while they wait.
+    const scripts = backgroundScripts({ holdMs: 20, limits: { suspendAfterMs: 60_000 }, tools: [sharedTool("mark", async () => { reads.push("mark"); return { outcome: "ok", content: "" }; })] });
     for (const id of ["a", "b", "c", "d"]) await scripts.run(`// @options: {"background": true}\n${WAITING}`, { toolUseId: id });
     const receipt = await scripts.run("await tools.mark({})", { toolUseId: "waiting" });
     expect(receipt.content).toContain("<worker>It has not started. It waits for a script worker, because other scripts use all of them.</worker>");
@@ -258,6 +260,23 @@ describe("background scripts", () => {
     scripts.finishSlow();
     await scripts.settled(5);
     expect(reads).toEqual([]);
+  });
+
+  it("give up their Workers while they wait, and are stopped or finished from there", async () => {
+    const workers = workerLog(() => new InProcessInvocationWorker());
+    const scripts = backgroundScripts({ openWorker: workers.openWorker, limits: { suspendAfterMs: 5 } });
+    const ids = ["a", "b", "c", "d", "e"];
+    // The fifth starts too, because the others hold no slot.
+    for (const id of ids) await scripts.run(`// @options: {"background": true}\n${WAITING}`, { toolUseId: id });
+    const suspended = (): number => workers.opened.reduce((sum, { guestMessages }) => sum + guestMessages.filter(({ type }) => type === "suspended").length, 0);
+    while (suspended() < ids.length) await Bun.sleep(1);
+    expect(scripts.registry.terminate("e")).toBe(true);
+    while (scripts.notices.length === 0) await Bun.sleep(1);
+    expect(resultOf(scripts.notices[0]?.text ?? "")).toContain("The script was stopped before it ended.\n\nLogs:\nwaiting\n\nTool calls that already ran; a failed script doesn't undo them:\n- read({})\nCalls still running when the program ended, whose effects may have completed: slow.");
+    scripts.finishSlow("finished later");
+    await scripts.settled(5);
+    expect(scripts.notices.slice(1).map(({ text }) => resultOf(text))).toEqual(Array.from({ length: 4 }, () => "finished later\n\nLogs:\nwaiting"));
+    expect(workers.opened.some(({ terminated }) => terminated)).toBe(false);
   });
 
   it("report a fact of a nested call that the store refused", async () => {
@@ -278,7 +297,7 @@ describe("background scripts", () => {
     expect(resultOf(await deadline.settled())).toStartWith("Execution timed out after 40ms.\n");
     // The receipt of a script that held its call names the time that its own deadline leaves.
     const held = backgroundScripts({ holdMs: 25 });
-    expect((await held.run(`// @options: {"timeout_ms": 30000}\n${WAITING}`)).content).toMatch(/ It can run for (?:[12]\d\.\d|30\.0)s more, /);
+    expect((await held.run(`// @options: {"timeout_ms": 30000}\n${WAITING}`)).content).toMatch(/ Its timeout ends it in (?:[12]\d\.\d|30\.0)s\./);
     await held.registry.terminateAll();
     const limit = backgroundScripts({ limits: { activeMs: 40 } });
     await limit.run(`// @options: {"background": true, "timeout_ms": 60000}\n${WAITING}`);
