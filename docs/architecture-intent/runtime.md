@@ -50,7 +50,7 @@ Not: A runtime inside the terminal process, which gives a project one runtime pe
 
 ## ARCH-RUNTIME-006: Interactive production runs in three placements
 
-Each open project runs in three placements. The account process owns the public protocol, control, the public UI sequence, passive history reads, and startup maintenance. One state Worker owns the primary store, session lifecycle, ordered writes, generation fencing, and recovery. One lower-priority executor process owns the runner host, providers, tools, transcripts, model resolution, and conversation search. Placement and transport change without creating another logical runtime. A focused test may host a composition in-process, substituting only placement or transport. Production has no backend selector, and tests get no alternative runtime semantics. An in-process test proves neither process isolation nor socket lifetime.
+Each open project runs in three placements. The account process owns the public protocol, control, the public UI sequence, passive history reads, and startup maintenance. One state Worker owns the primary store, session lifecycle, ordered writes, generation fencing, and recovery. One executor process owns the runner host, providers, tools, transcripts, model resolution, and conversation search. Placement and transport change without creating another logical runtime. A focused test may host a composition in-process, substituting only placement or transport. Production has no backend selector, and tests get no alternative runtime semantics. An in-process test proves neither process isolation nor socket lifetime.
 Because: Provider and store bursts must not starve public control and rendering, and a turn must outlive the client that started it.
 Not: Running the runtime on the terminal's render event loop.
 
@@ -121,7 +121,7 @@ Not: A migration mark that refuses the rollback after a conversion.
 
 Passive catalog, detail, workflow-view, change-summary, and module reads for sessions with no published execution activity are served by the account's history Worker and never acquire an executor generation. Only the executor builds a transcript, and an open tab's transcript is its runner's, so a transcript read starts or waits for an executor and the transcript is built once. Any executor-published activity keeps all of that session's reads on the executor.
 
-Because: Browsing history must not wake lower-priority execution, and live tail and settlement state stay intact only where they are produced.
+Because: Browsing history must not wake execution, and live tail and settlement state stay intact only where they are produced.
 
 ## ARCH-RUNTIME-017: Executor readiness never resolves a serving profile
 
@@ -141,9 +141,9 @@ Not: Closing a channel or ending a generation on backpressure, a lost socket, or
 
 Process exit, observed through owned-process supervision, is the only death signal; a socket close never implies death. Executor responsiveness is judged by account-side heartbeat periods in which a host sleep or an account stall adds no silence, and a wedge proof ends a generation only while something waits for it to answer. A start has no deadline while heartbeats continue, and the account records the cause of every generation end.
 
-## ARCH-RUNTIME-021: Execution runs at lower priority inside a normal service class
+## ARCH-RUNTIME-021: Tool commands run at lower priority inside a normal service class
 
-The executor, its command supervisors, and tool commands run at a lower OS scheduling priority established before their payload starts, while the account process and the state Worker are not lowered. Every service registration runs the service tree at the normal interactive class, with no manager stop for elapsed time or battery state and no stop timeout shorter than the service's own drain.
+Tool commands and their supervisors run at a lower OS scheduling priority established before their payload starts. The account process, the state Worker, and the executor are not lowered, and the event loops that carry an interrupt are scheduled ahead of tool commands. Every service registration runs the service tree at the normal interactive class, with no manager stop for elapsed time or battery state and no stop timeout shorter than the service's own drain.
 
 Not: A background-class service registration, which throttles every descendant with no way out.
 

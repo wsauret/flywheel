@@ -110,6 +110,10 @@ A Google Vertex express key reaches every model that Vertex serves in its global
 
 An inconclusive access check never erases an earlier success. An explicit refusal hides the model, and every background discovery checks it again, so a model that an account gains appears after the next discovery. A manual recheck checks every model of the account at once. Every check result survives restart and token refresh.
 
+## PI-MODEL-109: OMP Pass lists only the models that the account can use
+
+OMP Pass keeps some models that it lists to its own client. Each discovery of an OMP Pass account checks every listed model without billing. A model that OMP Pass refuses to the account appears in no model list of that account and serves no request. A model that the account gains appears after the next discovery. A check without a clear answer leaves the model listed.
+
 ## PI-MODEL-066: A model refusal affects only that model and account
 
 A provider's refusal of a model, or of only its extended context window, applies to that model on that account alone. Flywheel does not retry the refused model or window on that account, mark the provider unreachable, or mark the account's quota spent. When no candidate can serve the request, the notice names the refused model or window and offers the model command, never a rate limit. The refusal survives restart and token refresh. It ends after 24 hours, when the account gets a new credential, or when an access check of the model changes from refused to passed.

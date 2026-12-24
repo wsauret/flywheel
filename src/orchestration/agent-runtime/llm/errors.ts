@@ -90,6 +90,19 @@ export function extendedContextRefusal(message: string, options?: { cause?: unkn
   return new ModelAccessRefusedError(message, { kind: "extended-context", contextLimit: ANTHROPIC_STANDARD_CONTEXT_WINDOW }, options);
 }
 
+/** The error type with which Stencil Cloud, the OMP Pass service, refuses a model that the account's grant keeps to
+ *  the service's own client. The account's key stays valid for its other models. */
+export const CLIENT_RESTRICTED_GRANT = "grant_client_restricted";
+
+/** The refusal of one model that a 403 states with `CLIENT_RESTRICTED_GRANT`, or undefined for any other answer. The
+ *  Anthropic SDK states the error type only inside its message. */
+export function clientRestrictedRefusal(status: number | undefined, message: string, cause: unknown): ModelAccessRefusedError | undefined {
+  if (status !== 403) return undefined;
+  const type = typeof cause === "object" && cause !== null && "type" in cause ? cause.type : undefined;
+  if (type !== CLIENT_RESTRICTED_GRANT && !message.includes(CLIENT_RESTRICTED_GRANT)) return undefined;
+  return new ModelAccessRefusedError(message, { kind: "model" }, { cause });
+}
+
 /** Terminal provider quota evidence whose durable routing effect is owned by
  * the caller after it saves the failed turn. The bound settlement targets the
  * exact candidate, including its spend mode. */

@@ -5,7 +5,7 @@ import { isAbortError } from "../../../../infra/timing/abort.js";
 import { summarizeProviderError } from "../../../../infra/providers/llm/errors/provider-error-diagnostic.js";
 import type { ProviderRecovery, ProviderUnavailableCause } from "../../../../infra/providers/llm/errors/provider-error-copy.js";
 import { ChatGptAdapterApiError } from "../chatgpt-adapter-error.js";
-import { classifyQuotaError, ContextLengthExceededError, LlmStreamError, ModelAccessRefusedError, OutputLengthExceededError, ProviderRequestValidationError, QuotaCoordinationError, QuotaExhaustedError, RouteUnavailableError, StreamIdleTimeoutError } from "../errors.js";
+import { classifyQuotaError, clientRestrictedRefusal, ContextLengthExceededError, LlmStreamError, ModelAccessRefusedError, OutputLengthExceededError, ProviderRequestValidationError, QuotaCoordinationError, QuotaExhaustedError, RouteUnavailableError, StreamIdleTimeoutError } from "../errors.js";
 import { DegenerateRepetitionError } from "./reasoning-repetition.js";
 import { ThinkingStallError } from "./thinking-stall.js";
 
@@ -393,6 +393,9 @@ export function classifyProviderFailure(error: unknown): ProviderFailure {
     const retryAfterMs = getRetryAfterMs(error);
     return new OverloadedFailure({ ...base, ...(retryAfterMs !== undefined ? { retryAfterMs } : {}) });
   }
+
+  const refusal = clientRestrictedRefusal(status, base.message, error);
+  if (refusal) return new ModelAccessFailure({ ...base, cause: refusal });
 
   if (!forceRetryable && status !== undefined) {
     if (status === 401 || status === 403) return new AuthFailure(base);

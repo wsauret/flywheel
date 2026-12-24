@@ -11,6 +11,7 @@ import { testCapabilityModules, testProviderSelection } from "../../../../helper
 import { AUTH_DIR, AUTH_NONE } from "../../config/_model-listing-fixtures.js";
 
 const LIST_URL = "https://cloud.stencil.so/v1/models";
+const CHAT_URL = "https://cloud.stencil.so/v1/chat/completions";
 const classifySlot = credentialSlotClassifier(testCapabilityModules());
 const temporaryDirectory = temporaryDirectories();
 
@@ -30,8 +31,12 @@ const routerModel = (id: string, output: number, efforts: readonly string[]) => 
   modalities: { input: ["text"], output: ["text"] }, cost: { input: 9, output: 99 }, limit: { context: 200_000, output },
 });
 
-/** The OMP Pass account's catalog when the service answers the model list with `answer`. */
-async function accountCatalog(answer: () => Response) {
+/** The service's answer to a body without messages for a model that the account can use. */
+const missingMessages = () => Response.json({ error: { type: "invalid_request", message: "Field required" } }, { status: 400 });
+
+/** The OMP Pass account's catalog when the service answers the model list with `answer` and an access check of one
+ *  wire model with `check`. */
+async function accountCatalog(answer: () => Response, check: (wireModelId: string) => Response = missingMessages) {
   const document = modelsDevDocument();
   const models = [
     // OpenRouter serves the original model under the undated id that OMP Pass gives to its December snapshot.
@@ -46,6 +51,12 @@ async function accountCatalog(answer: () => Response) {
   const original = globalThis.fetch;
   const authorizations: (string | null)[] = [];
   globalThis.fetch = Object.assign(async (input: string | URL | Request, init?: RequestInit) => {
+    if (String(input) === CHAT_URL) {
+      const body = JSON.parse(String(init?.body));
+      // A body that holds only the model can never be served, so a check never bills.
+      expect(body).toEqual({ model: expect.any(String) });
+      return check(body.model);
+    }
     if (String(input) !== LIST_URL) return Response.json(combinedModelsDevProviders(document));
     authorizations.push(new Headers(init?.headers).get("authorization"));
     return answer();
@@ -104,4 +115,15 @@ test("OMP Pass shows no model when its list fails, although models.dev describes
 
   expect(candidate?.outcome).toMatchObject({ kind: "unavailable", reason: "discovery-failed" });
   expect([...candidate?.models?.keys() ?? []]).toEqual([]);
+});
+
+test("OMP Pass lists no model that it refuses to this account, and keeps a model whose check gives no clear answer", async () => {
+  const candidate = await accountCatalog(() => Response.json({ object: "list", data: LISTING }), (wireModelId) => {
+    if (wireModelId === "openai/gpt-6.3-astra") return Response.json({ error: { type: "grant_client_restricted", message: "Sign in with another client to use this model" } }, { status: 403 });
+    if (wireModelId === "anthropic/claude-opus-5-6") return Response.json({ error: { type: "forbidden", message: "Try again" } }, { status: 403 });
+    if (wireModelId === "meta/muse-glimmer-1.5") throw new TypeError("connection reset");
+    return missingMessages();
+  });
+
+  expect([...candidate?.models?.keys() ?? []].toSorted()).toEqual(["claude-opus-5.6", "deepseek-v4.1-flash-1214", "muse-glimmer-1.5"]);
 });
