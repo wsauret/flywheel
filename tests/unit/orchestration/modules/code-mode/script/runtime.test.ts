@@ -41,7 +41,7 @@ class UnsafeHostError extends Schema.TaggedError<UnsafeHostError>()("UnsafeHostE
 describe("Code Mode host failure boundary", () => {
   test("a refused call keeps its message as a ToolFailure", async () => {
     const error = await failure("return await tools.host.call({})", ["host.call"], { call: () => Effect.fail(toolFailure("File not found: /scratch/report.json")) })
-    expect(error).toStrictEqual({ kind: "ToolFailure", message: "File not found: /scratch/report.json" })
+    expect(error).toStrictEqual({ kind: "ToolFailure", message: "Error: File not found: /scratch/report.json\n    at <program>:1:14", location: { line: 1, column: 14 } })
   })
 
   test("an unknown host failure or defect reaches the script with no host text", async () => {
@@ -50,7 +50,7 @@ describe("Code Mode host failure boundary", () => {
       Effect.die(new Error("postgres://user:defect-secret@example.invalid")),
     ]) {
       const result = await run("return await tools.host.call({})", ["host.call"], { call: () => cause })
-      expect(result).toStrictEqual({ ok: false, error: { kind: "ToolFailure", message: "Tool execution failed" } })
+      expect(result).toStrictEqual({ ok: false, error: { kind: "ToolFailure", message: "Error: Tool execution failed\n    at <program>:1:14", location: { line: 1, column: 14 } } })
     }
   })
 
@@ -125,16 +125,18 @@ describe("Code Mode tool paths", () => {
     expect(asked).toEqual(["later.arrived"])
     expect(error).toStrictEqual({
       kind: "UnknownTool",
-      message: "Unknown tool 'later.arrived'. A script cannot call it. If it is in your own tool list, call it directly, outside the script.",
+      message: "Error: Unknown tool 'later.arrived'. A script cannot call it. If it is in your own tool list, call it directly, outside the script.\n    at <program>:1:14",
+      location: { line: 1, column: 14 },
       suggestions: ["Use searchCatalog to find the tools that a script can call."],
     })
   })
 
-  test("a call takes exactly one input object", async () => {
-    for (const call of ["tools.notes.echo()", "tools.notes.echo({}, {})"]) {
-      const error = await failure(`return await ${call}`, ["notes.echo"])
-      expect(error).toStrictEqual({ kind: "InvalidToolInput", message: "Tool 'notes.echo' expects exactly one input object." })
-    }
+  test("a call with no argument passes an empty object, and a second argument is refused", async () => {
+    const received: unknown[] = []
+    await value(`return await tools.notes.echo()`, ["notes.echo"], { call: (_, input) => Effect.sync(() => received.push(input)) })
+    expect(received).toStrictEqual([{}])
+    const error = await failure(`return await tools.notes.echo({}, {})`, ["notes.echo"])
+    expect(error).toMatchObject({ kind: "InvalidToolInput", message: expect.stringContaining("Tool 'notes.echo' expects at most one input object.") })
   })
 
   test("tool input crosses as JSON data, so a conditional undefined field drops", async () => {
@@ -147,15 +149,43 @@ describe("Code Mode tool paths", () => {
     expect(received).toStrictEqual([{ limit: null, rate: null, items: [1, null, 2], holes: [1, null, 3] }])
   })
 
-  test("an argument that is not data fails with InvalidDataValue, and an un-awaited call says to await it", async () => {
-    expect(await failure(`return await tools.notes["echo"]({ id: tools.notes.echo({}) })`, ["notes.echo"])).toStrictEqual({
-      kind: "InvalidDataValue",
-      message: "Arguments for tool 'notes.echo' contains an un-awaited Promise; await tool calls (e.g. `const result = await tools.ns.tool(...)`) before using their results. (line 1, col 14)",
-      location: { line: 1, column: 14 },
+  test("a promise in an argument is awaited, a function is left out, and a value with no data form is refused", async () => {
+    const received: unknown[] = []
+    await value(
+      `return await tools.notes.save({ id: tools.notes.create({}), format: () => 1, items: [() => 1, new Set([2])] })`,
+      ["notes.create", "notes.save"],
+      { call: (name, input) => Effect.sync(() => name === "notes.create" ? "created" : received.push(input)) },
+    )
+    expect(received).toStrictEqual([{ id: "created", items: [null, [2]] }])
+    expect(await failure(`return await tools.notes.save({ id: 1n })`, ["notes.save"])).toMatchObject({
+      message: expect.stringContaining("Argument 1 to tools.notes.save contains a bigint, which cannot be passed to the host."),
     })
-    for (const argument of ["() => 1", "1n"]) {
-      expect((await failure(`return searchCatalog({ query: ${argument} })`)).message).toStartWith("Arguments for tool 'searchCatalog' must contain data only.")
+    for (const call of ["await tools.notes.save({ bytes: new Uint8Array(1) })", "text(new Uint8Array(1))", 'store("bytes", new Uint8Array(1))']) {
+      expect(await failure(call, ["notes.save"])).toMatchObject({ kind: "InvalidDataValue", message: expect.stringContaining("bytes.toBase64()") })
     }
+  })
+
+  test("a catalog query sent to the file search is refused with the call that finds tools", async () => {
+    const asked: string[] = []
+    const call: ScriptRuntimeOptions["call"] = (name) => Effect.sync(() => asked.push(name))
+    const fileSearch = { descriptors: [{ ...tool("search"), direct: true as const }], call }
+    expect(await failure(`return await tools.search({ query: "issues" })`, [], fileSearch)).toMatchObject({
+      kind: "InvalidToolInput",
+      message: expect.stringContaining("tools.search searches file contents and needs `pattern`. To find tools, call searchCatalog({ query })."),
+    })
+    expect(asked).toEqual([])
+    await value(`await tools.search({ pattern: "issues", limit: 5 }); return await tools.search({ path: "src" })`, [], fileSearch)
+    // An external tool of the same name takes its own `query`.
+    await value(`return await tools.search({ query: "issues" })`, ["search"], { call })
+    expect(asked).toEqual(["search", "search", "search"])
+  })
+
+  test("the copied argument conversion is the pinned upstream slice with only its listed edits", async () => {
+    const upstream = await Bun.file(new URL("upstream-tool-argument.txt", import.meta.url)).text()
+    expect(new Bun.CryptoHasher("sha256").update(upstream).digest("hex")).toBe("85ce5dc84dc690a3dc4d736386f1101e6231d8c107eca02d28e6c4ce95a4d9b7")
+    const copy = await Bun.file(new URL("../../../../../../src/orchestration/modules/code-mode/script/tool-argument.ts", import.meta.url)).text()
+    const unedited = copy.replace(/^\/\/ oxlint-disable-next-line .*\n/m, "").replace("export const toJson", "const toJson").replace("{ [key: string]: Json }", "Record<string, Json>")
+    expect(unedited).toEndWith(`\n${upstream}`)
   })
 })
 
@@ -166,11 +196,9 @@ test("each execution reads its own snapshot and only a success returns private c
     .toEqual({ ok: true, value: 4, writes: [["n", "4"], ["base"]] })
   expect(await execute(`return [typeof load("n"), load("base")]`)).toEqual({ ok: true, value: ["undefined", 3] })
   expect(await execute(`
-    const save = store
-    const parsed = JSON.parse('{"list":[{"__proto__":42,"other":true}]}')
-    try { save("base", parsed) } catch (error) { return [error.name, load("base")] }
+    store("base", JSON.parse('{"list":[{"__proto__":42,"other":true}]}'))
     return load("base")
-  `)).toEqual({ ok: true, value: ["TypeError", 3] })
+  `)).toEqual({ ok: true, value: { list: [{ other: true }] }, writes: [["base", '{"list":[{"other":true}]}']] })
   const failed = await execute(`store("base", 7); text("before"); throw new Error("discard")`)
   expect(failed).toMatchObject({ ok: false, texts: ["before"] })
   expect(failed).not.toHaveProperty("writes")
@@ -180,7 +208,7 @@ describe("Code Mode tool-call budget and searchCatalog", () => {
   test("every call, searchCatalog included, spends the per-run budget, and a new run starts with a full one", async () => {
     const script = runtime(["host.echo"], { maxToolCalls: 2 })
     const result = await Effect.runPromise(script.execute(`searchCatalog({}); await tools.host.echo({}); return await tools.host.echo({})`))
-    expect(result).toStrictEqual({ ok: false, error: { kind: "ToolCallLimitExceeded", message: "Execution exceeded its tool-call limit of 2." } })
+    expect(result).toStrictEqual({ ok: false, error: { kind: "ToolCallLimitExceeded", message: "Error: Execution exceeded its tool-call limit of 2.\n    at <program>:1:60", location: { line: 1, column: 60 } } })
     expect(await Effect.runPromise(script.execute(`searchCatalog({}); return await tools.host.echo({})`)))
       .toStrictEqual({ ok: true, value: "host.echo" })
   })
@@ -192,6 +220,18 @@ describe("Code Mode tool-call budget and searchCatalog", () => {
       all: searchCatalog({ query: undefined }).items.length
     }`, ["host.echo", "host.other"])).toEqual({ type: "function", matches: ["tools.host.echo"], all: 2 })
     expect(await value(`const searchCatalog = () => "local"; return searchCatalog()`)).toBe("local")
+  })
+
+  test("searchCatalog takes a string as its query, also through tools unless a tool owns that path", async () => {
+    expect(await value(`return {
+      global: searchCatalog("echo").items.map((item) => item.path),
+      alias: (await tools.searchCatalog("echo")).items.map((item) => item.path),
+      chained: await tools.searchCatalog({ query: "other" }).then(({ items }) => items.length),
+    }`, ["host.echo", "host.other"])).toEqual({ global: ["tools.host.echo"], alias: ["tools.host.echo"], chained: 1 })
+    expect(await value(`return await tools.searchCatalog("echo")`, ["searchCatalog"])).toBe("searchCatalog")
+    // A string also finds the native tools, which an object request lists only with `includeNative`.
+    const native = { descriptors: [{ ...tool("read"), direct: true as const }] }
+    expect(await value(`return [searchCatalog("read"), searchCatalog({ query: "read" })].map(({ items }) => items.length)`, [], native)).toEqual([1, 0])
   })
 
   test("only renders signatures on the requested page and reuses them across runs", async () => {
@@ -221,7 +261,7 @@ describe("Code Mode tool-call budget and searchCatalog", () => {
     for (const input of [`{ limit: 0.5 }`, `{ offset: -1 }`, `{ offset: 0.5 }`, `{ offset: ${Number.MAX_SAFE_INTEGER + 1} }`, `{ offset: "1" }`, `{ namespace: 7 }`, `{ includeNative: "true" }`]) {
       const error = await failure(`return searchCatalog(${input})`, ["orders.lookup"])
       expect(error.kind).toBe("InvalidToolInput")
-      expect(error.message).toStartWith("Invalid input for tool 'searchCatalog': ")
+      expect(error.message).toStartWith("Error: Invalid input for tool 'searchCatalog': ")
     }
   })
 })
@@ -238,7 +278,7 @@ describe("Code Mode console retention", () => {
       value: "r".repeat(100_000),
       truncated: true,
       logs: ["é", "[2 more console lines dropped after the 5-byte retention budget]"],
-      warnings: [{ kind: "ExecutionFailure", message: "Unhandled rejection from an un-awaited promise: Error: boom" }],
+      warnings: [{ kind: "ExecutionFailure", message: "Unhandled rejection from an un-awaited promise: Error: boom\n    at <program>:1:69" }],
     })
   })
 
@@ -305,8 +345,8 @@ describe("Code Mode TypeScript input", () => {
 
   test("reports a TypeScript parse error at its line in the submitted source", async () => {
     const error = await failure("const answer: number = 42\nreturn answer +")
-    expect(error).toMatchObject({ kind: "ParseError", location: { line: 2, column: 1 } })
-    expect(error.message).toStartWith("Failed to parse TypeScript: ")
+    expect(error).toMatchObject({ kind: "ParseError", location: { line: 2, column: 16 } })
+    expect(error.message).toContain("> 2 | return answer +\n")
   })
 
   test("accepts typed top-level await with an implicit final expression", async () => {
@@ -318,8 +358,19 @@ describe("Code Mode confinement", () => {
   test("exposes no host escape capability", async () => {
     expect((await run("globalCounter = 1; return globalCounter")).ok).toBe(false)
     expect(await value(`return [typeof globalThis, typeof process, typeof eval]`)).toEqual(["undefined", "undefined", "undefined"])
-    for (const escape of [`require("fs")`, `Function("return process")()`]) {
+    // An import reaches a host global by its string name, so the console sink has none.
+    for (const escape of [`require("fs")`, `Function("return process")()`, `require("flywheel.consoleLine")`]) {
       expect((await run(`return ${escape}`)).ok).toBe(false)
     }
+  })
+
+  test("a change to a built-in prototype does not reach the next script", async () => {
+    const script = runtime([])
+    const execute = (source: string) => Effect.runPromise(script.execute(source))
+    const probe = `return [[1].map((n) => n + 1), "leaked" in {}]`
+    // The interpreter hands clean built-ins to the next run, so the first run makes some to hand on.
+    expect(await execute(probe)).toEqual({ ok: true, value: [[2], false] })
+    expect(await execute(`Array.prototype.map = () => "changed"; Object.prototype.leaked = true; ${probe}`)).toEqual({ ok: true, value: ["changed", true] })
+    expect(await execute(probe)).toEqual({ ok: true, value: [[2], false] })
   })
 })

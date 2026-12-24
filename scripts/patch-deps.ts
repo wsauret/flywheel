@@ -126,53 +126,24 @@ const patches: Patch[] = [{
     });`,
   expectedOccurrences: 1,
 }, {
-  // psychoscript keeps every console line of a run in one array and returns it
-  // only with the result, under the output budget it shares with that result.
-  // Code Mode streams each line to the host while the program runs, so the
-  // lines it prints come before the nested calls that follow them, and keeps
-  // its own whole-line retention budget. These three patches add a runtime
-  // option `onLog` that receives each formatted line. The interpreter only
-  // pushes to its log array, and the result reads the array only when its
-  // length is not zero, so a sink of length zero keeps every line out of the
-  // engine's memory and result. The console formatting stays psychoscript's.
-  name: "psychoscript: keep the onLog runtime option",
-  glob: "node_modules/psychoscript/dist/runtime/options.js",
-  find: `    globals: options.globals,
-    modules: options.modules,`,
-  replace: `    globals: options.globals,
-    onLog: options.onLog,
-    modules: options.modules,`,
-  expectedOccurrences: 1,
-}, {
-  name: "psychoscript: send each console line of a run to onLog",
-  glob: "node_modules/psychoscript/dist/runtime/execute.js",
-  find: `        builtins: createBuiltins(),
-        logs: [],`,
-  replace: `        builtins: createBuiltins(),
-        logs: setup.onLog === undefined ? [] : { length: 0, push: setup.onLog },`,
-  expectedOccurrences: 1,
-}, {
-  name: "psychoscript: declare the onLog runtime option",
-  glob: "node_modules/psychoscript/dist/runtime/options.d.ts",
-  find: `    readonly modules?: Readonly<Record<string, string>> | undefined;
-    /** Budgets every run gets; none by default. */`,
-  replace: `    readonly modules?: Readonly<Record<string, string>> | undefined;
-    /** Added by Flywheel's scripts/patch-deps.ts: receives each console line of a run as the program writes it. The run's result then holds no logs. */
-    readonly onLog?: ((line: string) => void) | undefined;
-    /** Budgets every run gets; none by default. */`,
-  expectedOccurrences: 1,
-}, {
-  // The host copy deliberately omits __proto__. Refuse that lossy copy for
-  // store's value before it reaches the host. The crossing carries the same
-  // argument label through every nested value, even for an aliased call.
-  name: "psychoscript: refuse lossy script storage",
-  glob: "node_modules/psychoscript/dist/runtime/extensions.js",
-  find: `        seen.add(value);
-        const next = (item) => {`,
-  replace: `        seen.add(value);
-        if (label === "Argument 2 to store" && value.props.get("__proto__")?.enumerable)
-            throw typeError("store() cannot copy an object with an own __proto__ field.");
-        const next = (item) => {`,
+  // psychoscript returns the console lines of a run only with its result.
+  // Code Mode streams each line while the program runs, so a line comes before
+  // the nested calls that follow it, and keeps its own whole-line retention
+  // budget. This hands each formatted line to the host global under the symbol
+  // key "flywheel.consoleLine" when the runtime has one. The engine binds only
+  // string keys for a program, so neither an identifier nor an import reaches
+  // that global. The console formatting stays psychoscript's.
+  name: "psychoscript: hand each console line to the host",
+  glob: "node_modules/psychoscript/dist/stdlib/console.js",
+  find: `        ctx.logs.push(prefix + (indent === "" ? message : message.replace(/^/gm, indent)));
+        return undefined;`,
+  replace: `        const line = prefix + (indent === "" ? message : message.replace(/^/gm, indent));
+        const sink = ctx.hosts?.resolve([Symbol.for("flywheel.consoleLine")]);
+        if (sink === undefined)
+            ctx.logs.push(line);
+        else
+            sink.run([line]);
+        return undefined;`,
   expectedOccurrences: 1,
 }];
 

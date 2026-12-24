@@ -56,6 +56,15 @@ The model receives one script result with selected output and diagnostics, not s
 
 Code Mode owns script data semantics. The conversation records each accepted change with its successful tool result and derives the active values by branch ancestry in call order. The Worker receives only the invocation snapshot. Saved values never enter model context automatically.
 
+## ARCH-TOOLS-075: A script passes its arguments as data
+
+A value crosses from a script to a host function only as a copy. A promise inside an argument is awaited first. The host function decides what a program function inside an argument means: a tool call leaves it out, and a save of script data refuses it. A value with no useful data form is refused with a message that says how to pass it.
+
+## ARCH-TOOLS-076: One pinned interpreter runs Code Mode
+
+Code Mode's language is one external interpreter package, pinned to an exact version. Flywheel's own layer supplies the tools, the search, the storage, and the result text. Code adapted from another project lives inside that layer with its notice and a drift test. Every agent's scripts get the same constant set of globals.
+Not: A second script runtime package around the interpreter, because Flywheel controls its own dependencies.
+
 ## ARCH-TOOLS-010: The shell write-target guard catches mistakes and contains nothing
 
 In every execution mode, every tool that runs arbitrary commands applies the tree-safety, forbidden-Git, write-target, and read-only rules through one analyzer that enforces the allowance of PI-AGENT-068. The analyzer places write and delete targets statically before any process starts, loads lazily, and never decides tool availability. When analysis cannot load or complete, the command runs, the failure records once, and independent command restrictions still apply. A module rule that protects paths adds no command patterns and applies its own admission to the analyzer's placed targets. The shell's own rule refuses a target that the analyzer cannot place.

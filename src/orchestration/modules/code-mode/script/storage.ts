@@ -1,15 +1,25 @@
+import { Host } from "psychoscript/effect"
 import type { Json } from "psychoscript/effect"
 import { containsSecret } from "../../../../infra/redact-secrets.js"
 import type { ToolStateChanges, ToolStateSnapshot } from "../../../../infra/substrate/session-content-schema.js"
+import { MAX_STORE_TOTAL_CHARS, size, storedSize } from "./storage-quota.js"
+import { toJson } from "./tool-argument.js"
 
 // Adapted from upstream codemode prelude-source.ts:42-43,373-435 at 8d3d0b452c1f4fabe4bdd277df1a5dc616523fc2
 // (MIT, THIRD-PARTY-NOTICES.md). The exact slices are in the script tests. Adaptation ledger:
-// - Typed tuples replace the JSON bridge. The caller binds store and load through Psychoscript Host.fn, which rejects non-data arguments.
+// - Typed tuples replace the JSON bridge. The caller binds store and load through Psychoscript Host.fn, and a value converts as a tool argument does, except that a function is refused.
 // - Check decoded keys and strings for secrets. Errors show no input data and suggest no image helper.
 // - Bound the pending writes as well as the live values, including deletes of missing keys.
 const MAX_STORE_VALUE_CHARS = 256 * 1024
-const MAX_STORE_TOTAL_CHARS = 1024 * 1024
 const STORE_HINT = "store() is for small state such as IDs or summaries. Keep large data in variables, or write it to a file with a tool."
+
+// The interpreter passes a program function as a marker, which toJson would leave out of the saved value.
+// oxlint-disable-next-line anti-slop/no-unknown-parameters -- boundary: the script supplies the value through the interpreter
+function holdsFunction(value: unknown): boolean {
+  if (value === Host.functionMarker) return true
+  if (typeof value !== "object" || value === null) return false
+  return (value instanceof Map || value instanceof Set ? [...value] : Object.values(value)).some(holdsFunction)
+}
 
 function checkSecret(text: string): void {
   if (containsSecret(text)) throw new TypeError("Cannot store a recognized secret.")
@@ -20,18 +30,8 @@ function checkKey(name: string, key: unknown): asserts key is string {
   checkSecret(key)
 }
 
-function size(key: string, json: string | undefined): number {
-  return json === undefined ? 0 : key.length + json.length
-}
-
-function storedSize(stored: ReadonlyMap<string, string>): number {
-  let chars = 0
-  for (const [key, json] of stored) chars += key.length + json.length
-  return chars
-}
-
 /** Make synchronous globals for one execution. The snapshot holds JSON text. Only collect writes after success.
- *  Bad keys or secrets throw TypeError in the script. A quota violation throws RangeError without changing the store. */
+ *  Bad keys, secrets or functions throw TypeError in the script. A quota violation throws RangeError without changing the store. */
 export function makeScriptStorage(snapshot: Iterable<ToolStateSnapshot[number]>) {
   const stored = new Map(snapshot)
   const writes = new Map<string, string | undefined>()
@@ -41,7 +41,9 @@ export function makeScriptStorage(snapshot: Iterable<ToolStateSnapshot[number]>)
   // oxlint-disable-next-line anti-slop/no-unknown-parameters -- boundary: the script supplies both arguments through the interpreter
   function store(key: unknown, value: unknown): void {
     checkKey("store", key)
-    const json = value === undefined ? undefined : JSON.stringify(value, (name, item) => {
+    const data = toJson(value)
+    if (holdsFunction(value)) throw new TypeError("store() cannot save a function. Save JSON data, and define the function again in each script that needs it.")
+    const json = data === undefined ? undefined : JSON.stringify(data, (name, item) => {
       checkSecret(name)
       if (typeof item === "string") checkSecret(item)
       return item
@@ -79,37 +81,5 @@ export function makeScriptStorage(snapshot: Iterable<ToolStateSnapshot[number]>)
       for (const [key, json] of writes) entries.push(json === undefined ? [key] : [key, json])
       return entries
     },
-  }
-}
-
-/** Make one reservation function per batch, from the snapshot all scripts read. Call in completion order
- *  with each successful script's final writes. False refuses the entire save and reserves nothing. */
-export function makeStorageReservation(snapshot: Iterable<ToolStateSnapshot[number]>) {
-  const base = new Map(snapshot)
-  const peaks = new Map<string, number>()
-  let reserved = storedSize(base)
-
-  return (writes: ToolStateChanges): boolean => {
-    if (writes.every(([, json]) => json === undefined)) return true
-
-    // Recovery can include any subset of the completed scripts, in call order. For each key, allow the
-    // largest sibling write or the base value. Only this script's own writes can rule out the base value
-    // when checking subsets that include it. Never release that space for a later script.
-    let required = reserved
-    let next = reserved
-    for (const [key, json] of writes) {
-      const peak = peaks.get(key) ?? 0
-      const before = Math.max(peak, size(key, base.get(key)))
-      const after = Math.max(peak, size(key, json))
-      required += after - before
-      next += Math.max(0, after - before)
-    }
-    if (required > MAX_STORE_TOTAL_CHARS) return false
-
-    for (const [key, json] of writes) {
-      if (json !== undefined) peaks.set(key, Math.max(peaks.get(key) ?? 0, size(key, json)))
-    }
-    reserved = next
-    return true
   }
 }
