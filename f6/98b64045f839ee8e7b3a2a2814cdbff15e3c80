@@ -1,0 +1,16 @@
+src/orchestration/modules/subagents/execution/child-execution.ts
+  h_4b47e9e4a8b456 268,432
+tests/unit/infra/substrate/output/projector/builder-misc.test.ts
+  h_4b47e9e4a8b456 93
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "f698b64045f839ee8e7b3a2a2814cdbff15e3c80",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
