@@ -1,66 +1,7 @@
-import type { Database } from "bun:sqlite"
 import { deserialize, serialize } from "bun:jsc"
-import { decodeHolderFields, processHolders } from "../../process/process-holder.js"
 import { runInTaskTurn, yieldToNextTask } from "../../process/task-scheduling.js"
-
-/** Drops the page tables, for a cache file of another format. */
-export function resetPageStore(db: Database): void {
-  db.exec("drop table if exists page_block; drop table if exists page_root; drop table if exists page_bytes")
-}
-
-/** The page tables of the fold cache file. Blocks are immutable and named by
- *  the SHA-256 of their bytes, and `refs` counts the blocks and roots that
- *  link to each one, which triggers keep current. A root row with an empty
- *  owner is the published head of one slot. Any other root row is a pin of
- *  one open cache: the root that a projection adopted, its last published
- *  save, and the frontier of a save in progress. A pinned block is never
- *  collected, so a lazy read finds the block that its root named also after
- *  another process published or evicted that slot's head.
- *
- *  A pin names its process by its `pid` and, when that process could read its
- *  own identity, by the version 1 holder fields of `process-holder.ts` in `v`,
- *  `start`, and `boot` (ARCH-SUBSTRATE-040). */
-export function preparePageStore(db: Database): void {
-  // Keep the bodies in an ordinary table. In a WITHOUT ROWID index, SQLite
-  // spills even modest bodies to overflow pages that each lookup must read.
-  db.exec(`
-    create table if not exists page_block (
-      hash text primary key, body blob not null, links text not null, refs integer not null default 0
-    );
-    create index if not exists page_unlinked on page_block(refs) where refs = 0;
-    create table if not exists page_root (
-      owner text not null, slot text not null, pid integer not null, hash text not null,
-      cursor integer not null, written integer not null,
-      v integer, start text, boot text, primary key (owner, slot)
-    ) without rowid;
-    create index if not exists page_head_age on page_root(written) where owner = '';
-    create table if not exists page_bytes (id integer primary key, bytes integer not null);
-    insert or ignore into page_bytes values (1, 0);
-    create trigger if not exists page_block_added after insert on page_block begin
-      update page_bytes set bytes = bytes + length(new.body);
-      update page_block set refs = refs + 1 where hash in (select value from json_each(new.links));
-    end;
-    create trigger if not exists page_block_removed after delete on page_block begin
-      update page_bytes set bytes = bytes - length(old.body);
-      update page_block set refs = refs - 1 where hash in (select value from json_each(old.links));
-    end;
-    create trigger if not exists page_root_added after insert on page_root begin
-      update page_block set refs = refs + 1 where hash = new.hash;
-    end;
-    create trigger if not exists page_root_removed after delete on page_root begin
-      update page_block set refs = refs - 1 where hash = old.hash;
-    end;
-  `)
-  // A process that exited without closing its cache leaves its pins. Only a
-  // holder proven gone frees them: a pid that another process now holds
-  // frees them only when the owner recorded an identity.
-  const owners = db.query<{ owner: string; pid: number; v: number | null; start: string | null; boot: string | null }, []>(
-    "select distinct owner, pid, v, start, boot from page_root where owner <> ''").all()
-  for (const { owner, pid, v, start, boot } of owners) {
-    const holder = decodeHolderFields(pid, { v: v ?? undefined, start: start ?? undefined, boot: boot ?? undefined })
-    if (processHolders.state(holder).kind === "gone") db.query("delete from page_root where owner = ?").run(owner)
-  }
-}
+import type { FoldCacheReader, PageBatch, PageBlock } from "./projection-fold-file.js"
+import type { FoldFileWrite } from "./projection-fold-cache.js"
 
 /** Writes the blocks of one save. */
 export interface PageWriter {
@@ -94,42 +35,35 @@ export interface PageSlot {
   save(cursor: number, prepare: () => Promise<PageBuild | string>): void
 }
 
-/** Blocks freed or roots evicted in one step: a write never frees a whole tree at once. */
-const COLLECT_BLOCKS = 64
-/** Blocks written in one transaction. */
+/** Blocks built in one unit of this thread and written in one transaction. */
 const BATCH_BLOCKS = 16
 
 interface PageStoreOptions {
-  readonly database: () => Database | undefined
+  /** The reads of the file on this thread, or undefined for a cache that is closed or has no file yet. */
+  readonly reader: () => FoldCacheReader | undefined
+  /** Runs one write of the file, and answers undefined for a cache that is closed or whose file failed it. */
+  readonly write: FoldFileWrite
+  readonly closed: () => boolean
   /** A fresh coalescing request of the cache's quiet policy. */
   readonly quietRequest: () => (save: () => void) => void
-  readonly maxBytes: number
   readonly onPageSave?: (key: string) => void
   readonly onPageIO?: (operation: "read" | "write", bytes: number) => void
   readonly failure: (operation: string, error: unknown) => void
   readonly decide: (decision: "stale" | "not saved", role: string, key: string, reason: string) => void
 }
 
-function collect(db: Database, maxBytes: number): void {
-  const freed = db.query("delete from page_block where hash in (select hash from page_block where refs = 0 limit ?)").run(COLLECT_BLOCKS)
-  if (freed.changes > 0) return
-  if (db.query("select 1 from page_bytes where bytes > ?").get(maxBytes)) {
-    db.exec("delete from page_root where owner = '' and slot = (select slot from page_root where owner = '' order by written limit 1)")
-  }
-}
-
-/** The page slots of one open cache file. */
+/** The page slots of one open cache file. This thread encodes and hashes the
+ *  blocks, because a block names its children by their hashes, and reads
+ *  them, because a fold reads its collections synchronously. */
 export function createPageStore(options: PageStoreOptions) {
-  const { database, failure } = options
-  const owner = crypto.randomUUID()
+  const { write: writeFile } = options
+  // The root that this cache last unpublished for each slot identity, whose
+  // delete the file may not have written yet. A later save can publish the
+  // same content again.
+  const discarded = new Map<string, string>()
   // A slot's pins live as long as any page or collection that can still read
   // through it, which the registry's eviction of a projection does not end.
-  const unpin = (pins: string): void => {
-    try {
-      database()?.query("delete from page_root where owner = ? and slot >= ? and slot < ?").run(owner, pins, `${pins};`)
-    } catch (error) { failure("release pages", error) }
-  }
-  const collected = new FinalizationRegistry<string>(unpin)
+  const collected = new FinalizationRegistry<string>((pins) => { void writeFile("releasePages", pins) })
 
   function slot(role: string, key: string, version: number, scope: string): PageSlot {
     const identity = JSON.stringify([role, key, version, scope])
@@ -137,46 +71,53 @@ export function createPageStore(options: PageStoreOptions) {
     const request = options.quietRequest()
     let published: string | undefined
     let failed = false
+    // The loaded root while this slot builds on it, and the file's answer to its pin.
+    let adopted: { readonly root: string; pinned: Promise<boolean | undefined> } | undefined
     let pending: (() => Promise<void>) | undefined
     let running = false
 
-    const pin = (db: Database, name: string, hash: string): void => {
-      const holder = processHolders.own()
-      db.query("insert or ignore into page_root values (?, ?, ?, ?, 0, 0, ?, ?, ?)")
-        .run(owner, name, process.pid, hash, holder?.v ?? null, holder?.start ?? null, holder?.boot ?? null)
-    }
-
-    function block<T>(hash: string): T {
-      const row = database()?.query<{ body: Uint8Array }, [string]>("select body from page_block where hash = ?").get(hash)
-      if (!row) throw new Error("a projection page is missing")
-      if (Bun.SHA256.hash(row.body, "hex") !== hash) throw new Error("a projection page is damaged")
-      options.onPageIO?.("read", row.body.byteLength)
+    function decoded<T>(hash: string, body: Uint8Array | null | undefined): T {
+      if (!body) throw new Error("a projection page is missing")
+      if (Bun.SHA256.hash(body, "hex") !== hash) throw new Error("a projection page is damaged")
+      options.onPageIO?.("read", body.byteLength)
       // SAFETY: the bytes match the hash that a root of this slot named, and
       // the slot identity names the version of the code that wrote them.
       // oxlint-disable-next-line typescript/consistent-type-assertions -- boundary: authenticated bytes of a block that this slot's version wrote
-      return deserialize(row.body) as T
+      return deserialize(body) as T
     }
 
     function discard(reason: string): void {
-      if (!published) return
+      const root = published
+      if (!root) return
       options.decide("stale", role, key, reason)
-      try {
-        database()?.query("delete from page_root where owner = '' and slot = ? and hash = ?").run(identity, published)
-      } catch (error) { failure("discard pages", error) }
+      adopted = undefined
+      discarded.set(identity, root)
+      void writeFile("discardPages", identity, root)
+    }
+
+    /** False once a save of this slot could link blocks that the file no longer keeps. */
+    async function buildsOnKeptRoot(): Promise<boolean> {
+      const loaded = adopted
+      if (!loaded) return true
+      // The file failed the pin, for example over another process's lock. The
+      // root's tree is whole for as long as the root itself is stored.
+      if (await loaded.pinned === undefined) loaded.pinned = writeFile("pinPages", pins, loaded.root)
+      return await loaded.pinned === true
     }
 
     function load<T>(): T | undefined {
-      const db = database()
-      if (!db) return undefined
       try {
-        published = db.transaction(() => {
-          const head = db.query<{ hash: string }, [string]>("select hash from page_root where owner = '' and slot = ?").get(identity)
-          if (head) pin(db, pins, head.hash)
-          return head?.hash
-        })()
-        return published ? block<T>(published) : undefined
+        const head = options.reader()?.head(identity)
+        if (!head || discarded.get(identity) === head.hash) return undefined
+        published = head.hash
+        const root = decoded<T>(head.hash, head.body)
+        // Every block names its own content, so a read never waits for the
+        // pin: a block that another process collected first is a missing
+        // block, which the read reports.
+        adopted = { root: head.hash, pinned: writeFile("pinPages", pins, head.hash) }
+        return root
       } catch (error) {
-        failure("load pages", error)
+        options.failure("load pages", error)
         discard("unreadable")
         return undefined
       }
@@ -184,19 +125,18 @@ export function createPageStore(options: PageStoreOptions) {
 
     async function write(cursor: number, prepare: () => Promise<PageBuild | string>): Promise<void> {
       if (failed) return
+      if (!await buildsOnKeptRoot()) {
+        if (!options.closed()) options.decide("not saved", role, key, "the loaded root is not pinned")
+        return
+      }
       const build = await prepare()
       if (typeof build === "string") {
         options.decide("not saved", role, key, build)
         return
       }
-      const db = database()
-      if (!db || failed) return
-      const frontier = `${pins}:frontier:`
-      // Blocks of this save that no written block links yet. Between two
-      // batches another process may collect, so they are pinned at the end
-      // of each batch; inside one batch nothing else writes.
-      const unlinked = new Set<string>()
-      const pinned = new Set<string>()
+      let blocks: PageBlock[] = []
+      // The blocks of this save that no block of it links yet.
+      const frontier = new Set<string>()
       let committed = false
       const writer: PageWriter = {
         get committed() { return committed },
@@ -204,69 +144,60 @@ export function createPageStore(options: PageStoreOptions) {
           const body = serialize(value, { binaryType: "nodebuffer" })
           const hash = Bun.SHA256.hash(body, "hex")
           options.onPageIO?.("write", body.byteLength)
-          // A damaged block of the same hash is repaired in place.
-          db.query(`insert into page_block (hash, body, links) values (?, ?, ?)
-            on conflict (hash) do update set body = excluded.body where body <> excluded.body`).run(hash, body, JSON.stringify(links))
-          unlinked.add(hash)
-          for (const link of links) {
-            unlinked.delete(link)
-            if (pinned.delete(link)) db.query("delete from page_root where owner = ? and slot = ?").run(owner, frontier + link)
-          }
+          blocks.push({ hash, body, links })
+          frontier.add(hash)
+          for (const link of links) frontier.delete(link)
           return hash
         },
       }
       const work = build(writer)
-      const step = db.transaction((): { readonly root: string } | undefined => {
-        let root: string | undefined
-        for (let written = 0; written < BATCH_BLOCKS && root === undefined; written += 1) {
+      const batch = (): string | undefined => {
+        for (let written = 0; written < BATCH_BLOCKS; written += 1) {
           const result = work.next()
-          if (result.done === true) root = result.value
-        }
-        // The root stays unlinked until the publishing transaction.
-        for (const hash of unlinked) {
-          if (pinned.has(hash)) continue
-          pin(db, frontier + hash, hash)
-          pinned.add(hash)
-        }
-        if (root !== undefined) return { root }
-        collect(db, options.maxBytes)
-        return undefined
-      })
-      const writable = (): boolean => database() !== undefined && !failed
-      // A save is background work beside reads that a person waits for, so
-      // it takes one batch for each host turn, never a whole shared slice.
-      async function batches(): Promise<string | undefined> {
-        while (writable()) {
-          const written = await runInTaskTurn("projection-pages", step)
-          if (written) return written.root
-          await yieldToNextTask()
+          if (result.done === true) return result.value
         }
         return undefined
       }
+      const send = (rest: Pick<PageBatch, "frontier" | "publish">) => {
+        const sent = blocks
+        blocks = []
+        return writeFile("savePages", { slot: identity, pins, blocks: sent, ...rest })
+      }
+      // A read of this slot can fail while the save waits.
+      const writable = (): boolean => !options.closed() && !failed
+      // True while the file can hold pins of this save's frontier.
+      let frontierPinned = false
       try {
-        const root = await batches()
-        if (!root || !database() || failed) return
-        committed = db.transaction(() => {
-          if (db.query("select 1 from page_root where owner = '' and slot = ? and cursor > ?").get(identity, cursor)) return false
-          db.query("delete from page_root where (owner = '' and slot = ?) or (owner = ? and slot = ?)").run(identity, owner, `${pins}:saved`)
-          db.query("insert into page_root values ('', ?, 0, ?, ?, ?, null, null, null)").run(identity, root, cursor, Date.now())
-          // The next save links the blocks of this one, which must outlive
-          // the head that another process may replace or evict.
-          pin(db, `${pins}:saved`, root)
-          return true
-        })()
-        if (committed) {
+        while (writable()) {
+          const root = await runInTaskTurn("projection-pages", batch)
+          if (!writable()) return
+          if (root === undefined) {
+            frontierPinned = true
+            if (await send({ frontier: [...frontier] }) === undefined) return
+            await yieldToNextTask()
+            continue
+          }
+          const answer = await send({ frontier: [], publish: { root, cursor } })
+          if (answer === undefined) return
+          frontierPinned = false
+          committed = answer
+          if (!committed) {
+            options.decide("not saved", role, key, "behind")
+            return
+          }
           published = root
-          options.onPageSave?.(key)
-        } else {
-          options.decide("not saved", role, key, "behind")
+          // The new root can link the block that failed while the file published it.
+          if (failed) discard("unreadable")
+          else {
+            discarded.delete(identity)
+            options.onPageSave?.(key)
+          }
+          return
         }
       } finally {
-        if (database()) {
-          db.transaction(() => {
-            db.query("delete from page_root where owner = ? and slot >= ? and slot < ?").run(owner, frontier, `${pins}:frontier;`)
-            collect(db, options.maxBytes)
-          })()
+        if (frontierPinned) {
+          blocks = []
+          await send({ frontier: [] })
         }
       }
     }
@@ -280,7 +211,7 @@ export function createPageStore(options: PageStoreOptions) {
           pending = undefined
           try {
             await save()
-          } catch (error) { failure("save pages", error) }
+          } catch (error) { options.failure("save pages", error) }
         }
       } finally { running = false }
     }
@@ -291,7 +222,9 @@ export function createPageStore(options: PageStoreOptions) {
       discard,
       read<T>(hash: string): T {
         try {
-          return block<T>(hash)
+          const reader = options.reader()
+          if (!reader) throw new Error("the projection fold cache is closed")
+          return decoded<T>(hash, reader.block(hash))
         } catch (error) {
           failed = true
           discard("unreadable")
@@ -309,13 +242,5 @@ export function createPageStore(options: PageStoreOptions) {
     return pageSlot
   }
 
-  return {
-    slot,
-    /** Drops every pin of this cache. */
-    close(db: Database): void {
-      try {
-        db.query("delete from page_root where owner = ?").run(owner)
-      } catch (error) { failure("close pages", error) }
-    },
-  }
+  return { slot }
 }

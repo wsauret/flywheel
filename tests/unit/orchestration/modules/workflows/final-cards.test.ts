@@ -20,6 +20,7 @@ import { SESSION_DURATION_FACT_TYPES } from "../../../../../src/orchestration/se
 import { EPISODE_EVIDENCE_FACT_TYPES } from "../../../../../src/orchestration/session-store/duration.js"
 import { WorkflowSessionFactSchema } from "../../../../../src/workflows/vm/facts/session-facts.js"
 import { temporaryDirectories } from "../../../../helpers/directories.js"
+import { holdingHost, trackedSaves } from "../../../../helpers/fold-cache-hosts.js"
 import { countStateRequests } from "../../../../helpers/state-requests.js"
 import { memberCreated, usageFact } from "../../../../fixtures/session-summary-history.js"
 import { terminalWorkflowFacts } from "../../session/_child-session-reconciliation-fixtures.js"
@@ -100,7 +101,7 @@ describe("final workflow cards", () => {
     const [first, second] = launches.map(({ toolUseId }) => toolUseId)
     const { workflowId } = launches[1]!
     store.append({ aggregateId: `workflow:${workflowId}`, sessionId: workflowId, type: "queue.state.changed", version: 2, timestamp: 6, actor: "flywheel", payload: { status: "paused", cursor: 0, maxAttempts: null } })
-    const cache = openProjectionFoldCache(join(root, "folds.sqlite"), "test-code", {})
+    const { cache, ended } = trackedSaves(openProjectionFoldCache(join(root, "folds.sqlite"), "test-code", {}))
     // The process after an install folds with another code identity.
     const nextBuild = openProjectionFoldCache(join(root, "folds.sqlite"), "next-build-code", {})
     try {
@@ -120,6 +121,7 @@ describe("final workflow cards", () => {
       expect(entry).toEqual(full!)
       expect(await next.measure(entry!)).toBe(entry!)
 
+      await ended()
       store.close()
       store = createSqliteEventStore(resolveEventStoreDbFile(root))
       const counter = countStateRequests(asAsyncEventReadSurface(store))
@@ -136,9 +138,25 @@ describe("final workflow cards", () => {
       expect(computed.get(first!)).toEqual(full!)
       expect(computed.get(second!)).toEqual(measured.get(second!)!)
     } finally {
-      cache.close()
-      nextBuild.close()
+      await cache.close()
+      await nextBuild.close()
     }
+  })
+
+  test("the first draw of a completed card does not wait for the write of its entry", async () => {
+    const { parent, launches } = await parentWithCompletedWorkflows(1)
+    const { host, calls, endsWhileHeld } = holdingHost("saveFold")
+    const { cache, ended } = trackedSaves(openProjectionFoldCache(join(root, "folds.sqlite"), "test-code", {}, host))
+    try {
+      const reader = asAsyncEventReadSurface(store)
+      attachProjectionFoldCache([reader], cache, "test")
+      const snapshot = await createWorkflowToolSummaryReader(reader, parent).replay()
+      const drawn = snapshot.measure(snapshot.summaries.get(launches[0]!.toolUseId)!)
+      expect(await endsWhileHeld(drawn)).toBe(true)
+      expect(await drawn).toMatchObject({ status: "completed", totalToolCount: 2 })
+      await ended()
+      expect(calls).toContain("saveFold")
+    } finally { await cache.close() }
   })
 
   test("a late Cancel of one launch, a member's late fact, and a deleted run each move only their own card", async () => {

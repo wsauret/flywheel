@@ -1,22 +1,25 @@
 import { Database } from "bun:sqlite"
 import { afterEach, expect, spyOn, test } from "bun:test"
 import { randomBytes } from "node:crypto"
-import { statSync, writeFileSync } from "node:fs"
+import { copyFileSync, existsSync, readFileSync, statSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { Equal, HashMap, HashSet, Option } from "effect"
+import { Log } from "../../../../../src/infra/diagnostics/log.js"
+import { WORKER_GENERATION_BUDGETS } from "../../../../../src/infra/process/workers/bounded-worker-spawner.js"
 import { createEventProjection } from "../../../../../src/infra/substrate/projection/event-projection.js"
 import { asAsyncEventReadSurface, type AsyncEventReadSurface, type EventStoreAppend, type FactQuery, type StoredFact } from "../../../../../src/infra/substrate/store/event-store-types.js"
-import { attachProjectionFoldCache, openProjectionFoldCache, type FoldCacheSlot, type FoldSavePolicy } from "../../../../../src/infra/substrate/projection/projection-fold-cache.js"
+import { attachProjectionFoldCache, openProjectionFoldCache, writesOnWorker, type FoldCacheSlot, type FoldSavePolicy } from "../../../../../src/infra/substrate/projection/projection-fold-cache.js"
 import { heldProjection } from "../../../../../src/infra/substrate/projection/projection-registry.js"
 import { createSqliteEventStore } from "../../../../../src/infra/substrate/store/sqlite-event-store.js"
 import { migrateFactVersions } from "../../../../../src/orchestration/workspace-state/migrations/engine.js"
 import { pruneRetiredFactFamilies } from "../../../../../src/orchestration/session/persistence/storage/event-store-maintenance.js"
 import { temporaryDirectories } from "../../../../helpers/directories.js"
+import { endableWorkerHost, holdingHost, trackedSaves, type FoldFileHost } from "../../../../helpers/fold-cache-hosts.js"
 
 const directory = temporaryDirectories()
-const opened: { close(): void }[] = []
-afterEach(() => {
-  for (const owned of opened.splice(0).toReversed()) owned.close()
+const opened: { close(): void | Promise<void> }[] = []
+afterEach(async () => {
+  for (const owned of opened.splice(0).toReversed()) await owned.close()
 })
 
 const HISTORY = 20
@@ -62,22 +65,22 @@ function fixture() {
   return { store, storePath, cachePath: join(root, "folds.sqlite") }
 }
 
-/** Lets the requested saves start, then waits for every one of them. */
+/** Lets the requested saves start, then waits until none of them reads a state. */
 async function saves(...replays: (() => Promise<object | null>)[]): Promise<void> {
   await Bun.sleep(1)
   for (const replay of replays) await replay()
 }
 
 /** One process over the store: its own reader, held registry, and cache. */
-function processOver(store: LocalSqliteEventStore, cachePath: string, identity = "build-a", scope: TallyScope = TALLY_SCOPE) {
+function processOver(store: LocalSqliteEventStore, cachePath: string, identity = "build-a", scope: TallyScope = TALLY_SCOPE, host?: FoldFileHost) {
   const reader: AsyncEventReadSurface = { ...asAsyncEventReadSurface(store) }
-  const cache = openProjectionFoldCache(cachePath, identity, SAVE_AT_ONCE)
+  const { cache, ended } = trackedSaves(openProjectionFoldCache(cachePath, identity, SAVE_AT_ONCE, host))
   opened.push(cache)
   attachProjectionFoldCache([reader], cache, "executor")
   let reduced = 0
   const projection = () => heldProjection(reader, KEY, () => createEventProjection(reader, tallyDefinition(() => { reduced += 1 }, scope)))
   const replay = () => projection().replay()
-  return { replay, reduced: () => reduced, saved: () => saves(replay), cache }
+  return { replay, reduced: () => reduced, saved: async () => { await saves(replay); await ended() }, cache }
 }
 
 /** The state a projection with no cache folds from every fact. */
@@ -124,7 +127,7 @@ test("an entry bound to a format version serves every build of that version and 
   expect(cacheSlot(path, "build-a").load()).toBeUndefined()
 })
 
-test("a cache file of an older format is emptied when it opens, and then saves and loads folds and pages", async () => {
+test("a cache file of an older format is a miss, and its first write empties it and then saves and loads folds and pages", async () => {
   const path = join(directory("fold-cache-format-"), "folds.sqlite")
   const old = new Database(path)
   old.exec(`create table fold (role text not null, key text not null, code text not null, position integer not null, read_position integer not null,
@@ -141,10 +144,10 @@ test("a cache file of an older format is emptied when it opens, and then saves a
   opened.push(cache)
   const slot = cache.slot("executor", KEY)
   expect(slot.load()).toBeUndefined()
+  expect(await saveAt(slot, { at: 1 })).toBe(true)
   const reopened = new Database(path, { readonly: true })
   expect(reopened.query<{ user_version: number }, []>("pragma user_version").get()?.user_version).toBe(3)
   reopened.close()
-  expect(await saveAt(slot, { at: 1 })).toBe(true)
   expect(slot.adopt(slot.load()!, evidenceAt(1))).toEqual({ at: 1 })
   const pages = () => cache.pages!("executor", KEY, 1, "tally:a")
   pages().save(1, async () => function* (writer) { return writer.put({ at: 1 }, []) })
@@ -271,8 +274,8 @@ test("a store created before the rewrite generation existed records rewrites onc
   expect(store.foldEvidence({ aggregateId: "tally:a" }, 1).generation).toBe(1)
 })
 
-function cacheSlot(path = join(directory("fold-cache-slot-"), "folds.sqlite"), identity = "build-a", policy: FoldSavePolicy = {}): FoldCacheSlot {
-  const cache = openProjectionFoldCache(path, identity, policy)
+function cacheSlot(path = join(directory("fold-cache-slot-"), "folds.sqlite"), identity = "build-a", host?: FoldFileHost): FoldCacheSlot {
+  const cache = openProjectionFoldCache(path, identity, {}, host)
   opened.push(cache)
   return cache.slot("executor", KEY)
 }
@@ -509,8 +512,7 @@ test("closing the cache cancels the saves that its projections requested, before
   const projection = heldProjection(counted, KEY, () => createEventProjection(counted, tallyDefinition(() => {})))
   await projection.replay()
   expect(evidenceReads).toBe(1)
-  cache.close()
-  cache.close()
+  await Promise.all([cache.close(), cache.close()])
   await saves(() => projection.replay())
   expect(evidenceReads).toBe(1)
   const slot = cacheSlot(cachePath)
@@ -519,7 +521,7 @@ test("closing the cache cancels the saves that its projections requested, before
   const queued = closing.slot("executor", KEY)
   let ran = 0
   queued.folded(1, 0, () => { ran += 1 })
-  closing.close()
+  await closing.close()
   await Bun.sleep(1)
   expect(ran).toBe(0)
   expect(queued.accepts()).toBe(false)
@@ -557,4 +559,121 @@ test("M cached projections read evidence once each and save once each, however m
   expect(evidence).toHaveLength(aggregates.length)
   await saves(...projections.map((projection) => () => projection.replay()))
   expect(evidence).toHaveLength(2 * aggregates.length)
+})
+
+test("a thread whose host does the writes only reads the file", async () => {
+  const root = directory("fold-cache-reader-")
+  const writer = cacheSlot(join(root, "folds.sqlite"))
+  expect(await saveAt(writer, { at: 1 })).toBe(true)
+  // The live writer keeps its write-ahead log, which a connection that can
+  // write folds into the file and removes when it closes as the last one.
+  const copied = join(root, "copied.sqlite")
+  for (const suffix of ["", "-wal"]) copyFileSync(join(root, `folds.sqlite${suffix}`), copied + suffix)
+  const content = () => ["", "-wal"].map((suffix) => readFileSync(copied + suffix).toString("base64"))
+  const before = content()
+
+  const asked: string[] = []
+  const elsewhere: FoldFileHost = () => ({
+    call: async (method, ..._args) => { asked.push(method); throw new Error("this test writes nothing") },
+    close: async () => {},
+  })
+  using _warn = spyOn(Log.create({ service: "projection-fold-cache" }), "warn").mockImplementation(() => {})
+  const missing = join(root, "missing.sqlite")
+  for (const path of [copied, missing]) {
+    const cache = openProjectionFoldCache(path, "build-a", SAVE_AT_ONCE, elsewhere)
+    const slot = cache.slot("executor", KEY)
+    const fold = slot.load()
+    expect(fold?.readPosition).toBe(path === copied ? 1 : undefined)
+    if (fold) expect(slot.adopt(fold, { ...evidenceAt(1), generation: 1 })).toBeUndefined()
+    expect(await saveAt(slot, { at: 2 }, 2)).toBe(false)
+    await cache.close()
+  }
+  expect(asked).toEqual(["open", "open"])
+  expect(content()).toEqual(before)
+  expect(existsSync(missing)).toBe(false)
+})
+
+test("a projection folds a newer fact while the write of its earlier fold still waits", async () => {
+  const { store, cachePath } = fixture()
+  const { host, calls, endsWhileHeld } = holdingHost("saveFold")
+  const run = processOver(store, cachePath, "build-a", TALLY_SCOPE, host)
+  await run.replay()
+  while (!calls.includes("saveFold")) await Bun.sleep(1)
+  store.append(fact("tally:a", 1_000))
+  const newer = run.replay()
+  expect(await endsWhileHeld(newer)).toBe(true)
+  expect(await newer).toEqual(await rebuilt(store))
+  // The newer fold is written after the earlier one, so a later process folds nothing.
+  await run.saved()
+  const later = processOver(store, cachePath)
+  await later.replay()
+  expect(later.reduced()).toBe(0)
+})
+
+test.each([
+  { write: "a later write", first: false },
+  { write: "its first write", first: true },
+])("a Worker waits with $write for another process's lock while this thread runs and reads", async ({ first }) => {
+  const path = join(directory("fold-cache-lock-"), "folds.sqlite")
+  const slot = cacheSlot(path, "build-a", writesOnWorker)
+  expect(await saveAt(first ? cacheSlot(path) : slot, { at: 1 }, 1)).toBe(true)
+  const other = new Database(path)
+  try {
+    other.exec("begin immediate")
+    let settled = false
+    const saving = saveAt(slot, { at: 2 }, 2).finally(() => { settled = true })
+    for (let turn = 0; turn < 10; turn += 1) await Bun.sleep(2)
+    expect([settled, slot.load()?.readPosition]).toEqual([false, 1])
+    other.exec("commit")
+    expect(await saving).toBe(true)
+  } finally { other.close() }
+  expect(slot.adopt(slot.load()!, evidenceAt(2))).toEqual({ at: 2 })
+})
+
+test.each([
+  { writer: "this thread", host: undefined, withinMs: 1_000 },
+  // The start of the Worker has no time bound on a busy host.
+  { writer: "a Worker that waits for no lock", host: endableWorkerHost(undefined, 0).host, withinMs: Infinity },
+])("a first open on $writer that meets a held lock fails its own write at once, and a write after the unlock saves", async ({ host, withinMs }) => {
+  const path = join(directory("fold-cache-busy-"), "folds.sqlite")
+  expect(await saveAt(cacheSlot(path), { at: 1 })).toBe(true)
+  using warn = spyOn(Log.create({ service: "projection-fold-cache" }), "warn").mockImplementation(() => {})
+  const slot = cacheSlot(path, "build-a", host)
+  const other = new Database(path)
+  try {
+    other.exec("begin immediate")
+    const start = performance.now()
+    expect(await saveAt(slot, { at: 2 }, 2)).toBe(false)
+    expect(performance.now() - start).toBeLessThan(withinMs)
+  } finally { other.close() }
+  expect(await saveAt(slot, { at: 2 }, 2)).toBe(true)
+  expect(warn.mock.calls).toEqual([["projection fold cache failed", { operation: "open", error: expect.stringContaining("locked") }]])
+})
+
+test("a Worker that cannot start is a miss, and the projection folds from the store", async () => {
+  const { store, cachePath } = fixture()
+  using warn = spyOn(Log.create({ service: "projection-fold-cache" }), "warn").mockImplementation(() => {})
+  const run = processOver(store, cachePath, "build-a", TALLY_SCOPE, endableWorkerHost(new URL("no-such-worker.ts", import.meta.url).href).host)
+  const state = await run.replay()
+  expect(state).toEqual(await rebuilt(store))
+  const slot = run.cache.slot("executor", "other")
+  expect(await saveAt(slot, { at: 1 })).toBe(false)
+  expect([slot.load(), slot.accepts()]).toEqual([undefined, false])
+  expect(warn.mock.calls.map(([message]) => message)).toEqual(["projection fold cache unavailable"])
+})
+
+test("a Worker that ends is replaced, and a cache that spent its Workers still reads and saves nothing", async () => {
+  using warn = spyOn(Log.create({ service: "projection-fold-cache" }), "warn").mockImplementation(() => {})
+  const { host, end } = endableWorkerHost()
+  const slot = cacheSlot(undefined, "build-a", host)
+  const budget = WORKER_GENERATION_BUDGETS["projection-fold-cache"]
+  for (let at = 1; at <= budget; at += 1) {
+    expect(await saveAt(slot, { at }, at)).toBe(true)
+    await end()
+  }
+  expect(warn).not.toHaveBeenCalled()
+  expect(await saveAt(slot, { at: 9 }, 9)).toBe(false)
+  expect(await saveAt(slot, { at: 9 }, 9)).toBe(false)
+  expect(slot.adopt(slot.load()!, evidenceAt(budget))).toEqual({ at: budget })
+  expect(warn.mock.calls).toEqual([["projection fold cache failed", { operation: "saveFold", error: expect.stringContaining("exhausted") }]])
 })

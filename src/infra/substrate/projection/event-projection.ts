@@ -9,7 +9,8 @@ import {
 import { InvariantViolation } from "../../guards/invariant.js"
 import { Log } from "../../diagnostics/log.js"
 import { durationMs, logCompletion } from "../../diagnostics/operation-log.js"
-import { foldCacheSlot, type CachedFold, type FoldCacheSlot } from "./projection-fold-cache.js"
+import { foldCacheSlot, type FoldCacheSlot } from "./projection-fold-cache.js"
+import type { CachedFold } from "./projection-fold-file.js"
 import { openProjectionPages, ProjectionPageError, type ProjectionPages } from "./projection-pages.js"
 import { createReadQueue } from "./read-queue.js"
 import { yieldToNextTask } from "../../process/task-scheduling.js"
@@ -264,7 +265,11 @@ export function createEventProjection<S extends object>(
     const at = readPosition
     const { foldEvidence } = await reader.readPage(scope, at, at, tolerant, "deferred", { anchorAt: at })
     // A reader that proved the first page reads evidence for every page.
-    if (foldEvidence) await cache.save({ state, position, readPosition: at, generation, evidence: foldEvidence, contended: reads.contended })
+    if (!foldEvidence) return state
+    // The lane protects the state only while the save encodes it. The write
+    // can then wait for a lock or the disk, and no read waits for it.
+    const { promise: encoded, resolve: onEncoded } = Promise.withResolvers<void>()
+    await Promise.race([encoded, cache.save({ state, position, readPosition: at, generation, evidence: foldEvidence, contended: reads.contended, onEncoded })])
     return state
   }
 

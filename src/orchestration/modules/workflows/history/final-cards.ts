@@ -126,14 +126,16 @@ export function createFinalCards(reader: AsyncEventStateReadSurface, watch: Aggr
       if (before === undefined) return summary
       const [after, joined] = await Promise.all([evidenceOf(scope, at), readWorkflowTotalsAggregates(reader, childId)])
       const recorded = after !== undefined && after.generation === before.generation && sameAnchor(after.anchor, before.anchor) && sameScope(scope, joined)
-      let saved = false
+      let saving: Promise<boolean> | undefined
       if (recorded) {
         const state: FinalCardState = { summary, stop: stop ?? null }
         pending.set(childId, { state, scope, position: at, anchor: before.anchor, generation: before.generation })
         // A save records its own failures, and a failed save is a miss of a later process.
-        saved = await foldCacheSlot(reader, entryKey(childId, scope), FINAL_CARD_FORMAT)?.save({ state, position: at, readPosition: at, generation: before.generation, evidence: after, contended: () => false }) === true
+        saving = foldCacheSlot(reader, entryKey(childId, scope), FINAL_CARD_FORMAT)?.save({ state, position: at, readPosition: at, generation: before.generation, evidence: after, contended: () => false })
       }
-      log.debug("workflow final card built", { workflowId: childId, aggregates: scope.length, recorded, saved, durationMs: durationMs(start) })
+      const built = { workflowId: childId, aggregates: scope.length, recorded, durationMs: durationMs(start) }
+      // The card is drawn now, and only this record waits for the file.
+      void Promise.resolve(saving).then((saved = false) => log.debug("workflow final card built", { ...built, saved }))
       return summary
     },
 

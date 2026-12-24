@@ -11,6 +11,8 @@ describe("loop probes", () => {
   test("late samples name the units that ran across the gap, summed per unit, and coalesce repeats", async () => {
     let now = 0
     const clock = spyOn(performance, "now").mockImplementation(() => now)
+    let cpuMs = 1_000
+    const cpuClock = spyOn(process, "threadCpuUsage").mockImplementation(() => ({ user: cpuMs * 750, system: cpuMs * 250 }))
     const callbacks: { delay: number; run: () => void }[] = []
     // A real handle, already cleared, stands in for each manually delivered timer.
     const inert = setTimeout(() => {}, 0)
@@ -46,11 +48,14 @@ describe("loop probes", () => {
       // still names the stall; a span that ended before the gap does not.
       endExit()
       endExit()
+      // The loop ran for the whole stall.
+      cpuMs += 180
       now = 225
       callbacks.shift()!.run()
       endOpen()
       expect(warn.mock.calls).toEqual([["event loop stalled", {
         lagMs: 175,
+        cpuMs: 180,
         recentSlowUnit: "bus-subscriber:tail 10ms",
         inflight: ["worker-exit:invocation+195ms", "rpc:dispatch+185ms"],
         gapUnits: [
@@ -83,10 +88,14 @@ describe("loop probes", () => {
       respond!(encodeProjectStateResponseFrame({ id: 1, result: { kind: "position", position: 1 } }))
       await position
       await state.close()
+      // The loop waited for the CPU or the disk for almost the whole stall.
+      cpuMs += 2
       now = 460
       callbacks.shift()!.run()
       expect(warn.mock.calls).toHaveLength(1)
       expect(debug.mock.calls).toContainEqual(["event loop stall observed", expect.objectContaining({
+        lagMs: 185,
+        cpuMs: 2,
         inflight: ["project-state:control:position.capture+190ms"],
         gapUnits: [{ unit: "projection-apply:session-placement", count: 1, overlapMs: 175 }],
       })])
@@ -95,11 +104,12 @@ describe("loop probes", () => {
       now = 900
       probeLoopUnit("bus-subscriber", "after-gap", () => { now = 901 })
       callbacks.shift()!.run()
+      cpuMs += 292
       now = 1400
       probeLoopUnit("bus-subscriber", "after-gap", () => { now = 1401 })
       callbacks.shift()!.run()
       repeatWindow.run()
-      expect(warn.mock.calls[1]).toEqual(["event loop stalled again", expect.objectContaining({ count: 3, maxLagMs: 450, topUnit: "projection-apply:session-placement", unattributed: 2 })])
+      expect(warn.mock.calls[1]).toEqual(["event loop stalled again", expect.objectContaining({ count: 3, maxLagMs: 450, cpuShare: 0.25, topUnit: "projection-apply:session-placement", unattributed: 2 })])
     } finally {
       sampler?.[Symbol.dispose]()
       unit?.mockRestore()
@@ -107,6 +117,7 @@ describe("loop probes", () => {
       debug.mockRestore()
       warn.mockRestore()
       timers.mockRestore()
+      cpuClock.mockRestore()
       clock.mockRestore()
     }
   })

@@ -11,9 +11,9 @@ import { countStateRequests, factsRead } from "../../../helpers/state-requests.j
 import { createdFact, memberCreated, sessionSummaryFact, usageFact } from "../../../fixtures/session-summary-history.js"
 
 const temporary = temporaryDirectories()
-const opened: { close(): void }[] = []
-afterEach(() => {
-  for (const owned of opened.splice(0).toReversed()) owned.close()
+const opened: { close(): void | Promise<void> }[] = []
+afterEach(async () => {
+  for (const owned of opened.splice(0).toReversed()) await owned.close()
 })
 
 /** Every durable read through `reader`, by aggregate, or `*` for a read across aggregates. */

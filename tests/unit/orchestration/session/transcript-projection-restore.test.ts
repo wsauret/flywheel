@@ -54,7 +54,7 @@ describe("SessionTranscriptProjection restore", () => {
       } })
       attachProjectionFoldCache([counter.reader], cache, "executor")
       const projection = new SessionTranscriptProjection({ ...ids, store: counter.reader, executionCwd: baseDir })
-      return { projection, counter, saved, sourcesSaved: sourcesSaved.promise, close: async () => { await projection.dispose(); cache.close() } }
+      return { projection, counter, saved, sourcesSaved: sourcesSaved.promise, close: async () => { await projection.dispose(); await cache.close() } }
     }
     const initial = open("initial")
     try {
@@ -140,7 +140,7 @@ describe("SessionTranscriptProjection restore", () => {
       }[change])
     } finally {
       await projection.dispose()
-      cache.close()
+      await cache.close()
       tree.dispose()
     }
   })
@@ -260,7 +260,7 @@ describe("SessionTranscriptProjection restore", () => {
           await Promise.all([`conversation-tree:${ids.conversationId}`, `tool-display-sources:${ids.sessionId}`, `subagent-parent-runs:${ids.sessionId}`, "transcript-sources"].map((key) => publication(key).promise))
           await foldsSaved()
         }
-        return { projection, cost, allSaved, close: async () => { await projection.dispose(); cache.close() } }
+        return { projection, cost, allSaved, close: async () => { await projection.dispose(); await cache.close() } }
       }
       const initial = open()
       try {
@@ -368,7 +368,7 @@ describe("SessionTranscriptProjection restore", () => {
           const pages = [`conversation-tree:${ids.conversationId}`, `tool-display-sources:${ids.sessionId}`, `transcript-sources:${ids.sessionId}:${ids.conversationId}:`]
           while (!pages.every((prefix) => [...saved].some((key) => key.startsWith(prefix)))) await Bun.sleep(1)
         }
-        return { projection, io, allSaved, close: async () => { await projection.dispose(); cache.close() } }
+        return { projection, io, allSaved, close: async () => { await projection.dispose(); await cache.close() } }
       }
       const cold = open()
       try {

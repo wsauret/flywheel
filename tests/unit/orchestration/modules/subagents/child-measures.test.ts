@@ -20,8 +20,8 @@ beforeEach(() => {
   store = createSqliteEventStore(resolveEventStoreDbFile(directory))
   cache = openProjectionFoldCache(join(directory, "folds.sqlite"), "build-a", { afterFacts: 1, quietMs: 0 })
 })
-afterEach(() => {
-  cache.close()
+afterEach(async () => {
+  await cache.close()
   store.close()
 })
 

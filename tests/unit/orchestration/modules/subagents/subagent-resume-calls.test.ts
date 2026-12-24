@@ -9,9 +9,9 @@ import { temporaryDirectories } from "../../../../helpers/directories.js"
 import { countStateRequests, factsRead } from "../../../../helpers/state-requests.js"
 
 const directory = temporaryDirectories()
-const opened: { close(): void }[] = []
-afterEach(() => {
-  for (const owned of opened.splice(0).toReversed()) owned.close()
+const opened: { close(): void | Promise<void> }[] = []
+afterEach(async () => {
+  for (const owned of opened.splice(0).toReversed()) await owned.close()
 })
 
 const parent = "parent"

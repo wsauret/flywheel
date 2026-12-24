@@ -11,9 +11,9 @@ import { countStateRequests, factsRead } from "../../../../helpers/state-request
 import { entriesVisited } from "../../../../helpers/entries-visited.js"
 
 const directory = temporaryDirectories()
-const opened: { close(): void }[] = []
-afterEach(() => {
-  for (const owned of opened.splice(0).toReversed()) owned.close()
+const opened: { close(): void | Promise<void> }[] = []
+afterEach(async () => {
+  for (const owned of opened.splice(0).toReversed()) await owned.close()
 })
 
 const parent = "parent"
@@ -51,7 +51,7 @@ async function reopenCost(settled: number) {
   await earlierSummaries.replay()
   await saved.promise
   earlierSummaries.dispose()
-  earlier.close()
+  await earlier.close()
 
   const io = { reads: 0, bytes: 0 }
   const cache = openProjectionFoldCache(foldsPath, "build", {
@@ -188,7 +188,7 @@ test("a parent opened from saved pages states the revision of a fold from its fa
   const rebuiltPosition = (await rebuilt.replay()).position
   await saved.promise
   rebuilt.dispose()
-  rebuild.close()
+  await rebuild.close()
 
   const restore = openProjectionFoldCache(foldsPath, "build", { afterFacts: 1_000_000, quietMs: 60_000 })
   opened.push(restore)

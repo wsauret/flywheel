@@ -235,7 +235,7 @@ describe("transcript auxiliary cursor readers", () => {
       attachProjectionFoldCache([first], cache, "executor")
       await createToolResultDisplayMetaCursorReader(first, sessionId).replay()
       await saved.promise
-    } finally { cache.close() }
+    } finally { await cache.close() }
 
     const counter = countStateRequests({ ...local })
     const reopened = openProjectionFoldCache(path, "second")
@@ -274,7 +274,7 @@ describe("transcript auxiliary cursor readers", () => {
       expect(restored.childrenByParent.get("parent")?.[1]?.positions).toHaveLength(1)
       expect(restored.children("parent", context).blockId(0)).toBe("tool:call-0")
       expect(await children.readBlock(1)).toMatchObject({ status: "pending" })
-    } finally { reopened.close() }
+    } finally { await reopened.close() }
   })
 
   it("seeds a session whose saved sources are damaged into new pages that the next open restores", async () => {
@@ -300,7 +300,7 @@ describe("transcript auxiliary cursor readers", () => {
       try {
         attachProjectionFoldCache([counter.reader], cache, "executor")
         await use(counter, saved.promise)
-      } finally { cache.close() }
+      } finally { await cache.close() }
     }
     await open("first", async ({ reader }, saved) => {
       await createToolResultDisplayMetaCursorReader(reader, sessionId).replay()

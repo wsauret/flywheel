@@ -548,7 +548,7 @@ async function createWorkerProjectStateService(init: ProjectStateWorkerInit) {
       },
       close: async () => {
         // Closed first, so no fold is saved while the store shuts down.
-        ownedFoldCache.close()
+        await ownedFoldCache.close()
         try {
           const drained = await writerLane.dispose()
           if (drained.kind === "failed") throw new Error(`event-store writer lane drain failed: ${drained.error.message}`)
