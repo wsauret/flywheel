@@ -662,6 +662,10 @@ Flywheel includes agent-browser and its matching guides on every supported platf
 
 An agent's search and list tool calls stop after 30 processor seconds, or 120 seconds waiting on reads, and tell the agent to narrow the search. On macOS and Linux, an agent's shell runs of grep, egrep, fgrep, rg, find, fd, and du get the same processor limit and advice, except find or fd running a per-result command. Searches other than du never report or delete anything inside artifact directories, such as installed dependencies, the Git folder, and Flywheel's state folder, or inside ignored directories, unless the call names one. Otherwise these programs keep their arguments, matching, and output.
 
+## PI-AGENT-185: A file change shows a bounded number of diffs
+
+A tool call's row shows diffs for at most 100 changed files and 1 MiB of diff text, project files first. It lists up to 1,000 changed files by name and then states how many more changed. Every change still lands.
+
 ## PI-AGENT-049: Agent file changes keep what they did not change
 
 A file change by an agent tool keeps every byte it did not change. Text decodes as strict UTF-8. An existing byte-order mark and existing line endings stay exact. A new line ending follows the replaced line ending, then the nearest local style, then the file style. An update, overwrite, or move keeps the file's existing permissions without widening them. A project file or directory that a tool creates gets the permissions that the person's own tools would give it.

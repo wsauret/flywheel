@@ -31,7 +31,7 @@ An external system of record remains the authority for its own values. Flywheel 
 
 ## ARCH-SUBSTRATE-005: A fact earns durability through a consumer
 
-A record becomes a fact only when a projection, replay, resume, or recovery consumer reads it. Request audit evidence is session state that lives as long as its session. Diagnostics that nothing replays, such as raw provider stream milestones and deltas, are debug-log records that stay searchable beside the store. They are never facts or session-directory files, and no projection, report, or product behavior reads them. A new fact family names its aggregate, schema owner, causality, and projection consumers.
+A record becomes a fact only when a projection, replay, resume, or recovery consumer reads it. Request audit evidence is session state that lives as long as its session. Diagnostics that nothing replays, such as raw provider stream milestones and deltas, are debug-log records that stay searchable beside the store. They are never facts or session-directory files, and no projection or product behavior reads them. Only the debugging search and the development module's reports read them back. A new fact family names its aggregate, schema owner, causality, and projection consumers.
 Because: Causal detail without a consumer turns the store into telemetry clutter and an untyped dumping ground.
 
 ## ARCH-SUBSTRATE-006: Every fact has explicit scope and parentage
@@ -152,9 +152,23 @@ Each complete durable request is measured before admission, and each durable pay
 
 ## ARCH-SUBSTRATE-022: Session content has one content-addressed byte owner
 
-One content-addressed store, keyed by session and content hash, owns every byte of large session content, such as recorded tool output. Facts and conversation entries carry bounded typed references, and content commits in the same atomic append as the first fact that references it, so a reference never exists without its bytes. Writers prove each reference at append and readers verify exact content when they restore it. Content belongs to its session and leaves the store with it, so no reference counting exists.
+One content-addressed store, keyed by session and content hash, owns every byte of large content that belongs to one session, such as recorded tool output. Facts and conversation entries carry bounded typed references. Content commits with the first fact that references it, or earlier under a hold, so a reference never exists without its bytes. Writers prove each reference at append and readers verify exact content when they restore it. Proven content belongs to its session and leaves the store with it, so no reference counting exists.
 
-Not: A second byte owner, a separate lifecycle store, or a periodic collector.
+Not: A second byte owner for session content, or a separate lifecycle store.
+
+## ARCH-SUBSTRATE-056: Staged content is held until a fact proves it
+
+Content that commits before a fact proves it carries a hold in the hold store, written in the same commit. The append whose proof reads the content retires the hold. A hold is live while the executor generation that staged it is served, and staging the same content again renews it. Idle reclaim removes content whose hold is no longer live and that no other hold of its session names. Content that lost its facts, or that predates holds, is removed only by the whole-store scan of an exclusive store owner.
+
+Not: Reference counts, or a scan of history beside a live project.
+
+## ARCH-SUBSTRATE-055: Text that sessions share has one project-wide owner
+
+One content-addressed store per project owns each system prompt section and each tool surface that a request records. Facts name a text by hash and size. The store records which sessions name each text, in the same commit as the naming fact, and proves each name at append. The erase of a deleted session removes its names and every text that no other session names. Readers restore and verify a text where they read its fact.
+
+Because: Each agent repeats the same sections and tool surface.
+
+Not: A text without recorded names, which only a collector that reads every fact could remove.
 
 ## ARCH-SUBSTRATE-023: Large display evidence is chunked and settled by closure
 
@@ -175,6 +189,22 @@ Every durable fact family declares in one registry whether it is history or repl
 ## ARCH-SUBSTRATE-026: Pruning whole retired families and compacting the whole store need an exclusive owner
 
 Only an exclusive store owner prunes whole retired fact families or compacts the whole store: the Reclaim storage run or an explicit maintenance command. No path beside a live project does either. The erase of a deleted session still removes that session's retired rows beside a live project.
+
+## ARCH-SUBSTRATE-057: A rebuilt primary store replaces the old one in one rename
+
+A whole-store rebuild copies the store into a new file in the same directory and never rewrites the store in place. Its owner holds the store's write lock from before the copy until the swap, proves the copy, and flushes it to the drive. Then one rename gives the copy the store's name. An interrupted run leaves the old store whole, and the next open removes the unfinished copy. No backup of the old file stays.
+
+Because: A rebuild in place needs free space for two copies of the live data.
+
+Not: Renaming the old store aside first, which leaves a moment with no store.
+
+## ARCH-SUBSTRATE-058: Reads of stored history are counted in memory
+
+The store's read surface counts each fact row and content row that it returns to a project's state Worker and history Worker. The count is an in-memory increment by fact family and row age, and by session for a read that names one. It adds no durable read and no write to the store. Each of the two owners reports its totals by session kind in one diagnostic record per hour with reads, and at close. No behavior reads the totals.
+
+Because: A rule that deletes old history must rest on how often old history is read.
+
+Not: A fact or a table for the totals, which makes a passive read write the store.
 
 ## ARCH-SUBSTRATE-027: Historical rewrites validate first and isolate failure
 

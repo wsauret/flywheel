@@ -25,13 +25,13 @@ Not: Passing over a model that cannot serve to another role preference.
 
 ## ARCH-RUNTIME-083: The project's control composition owns store usage and idle reclaim
 
-The project's control composition owns the store's usage as live state, which each maintenance job reports. Only idle reclaim looks for deleted chats and superseded rows, so no per-change path reads the history. It runs after the startup job, while executors report no work, hourly at most, except that a deletion makes a run due at once. It erases deleted chats first, then superseded rows, then returns free pages. It writes through the state Worker in bounded steps and is withdrawn when work starts.
+The project's control composition owns the store's usage as live state, which each maintenance job reports. Only idle reclaim looks for deleted chats and superseded rows, so no per-change path reads the history. It runs after the startup job, while executors report no work, hourly at most, except that a deletion makes a run due at once. It erases deleted chats, then superseded rows, then staged content that nothing names, then moves inline prompt text to the shared store, then returns free pages. It writes through the state Worker in bounded steps and is withdrawn when work starts.
 Because: Bounded steps keep a write's wait to one step.
 
 ## ARCH-RUNTIME-091: A full store rebuild runs only while the project is closed
 
-A full VACUUM runs only in the Reclaim storage run, with the project closed, under the exclusive state generation. The service starts that run by itself, unannounced and at most once per open, for a store not in incremental mode with less than 8 GiB of live data. It does so after an idle reclaim run has finished, once executors report no work and no client has asked for an action for 10 minutes.
-Because: A VACUUM holds the store's only lock for minutes, which only a closed project can give it.
+A full rebuild of the primary store runs only in the Reclaim storage run, with the project closed, under the exclusive state generation. The service starts that run by itself, unannounced and at most once per open, for a store not in incremental mode with less than 8 GiB of live data. It does so after an idle reclaim run has finished, once executors report no work and no client has asked for an action for 10 minutes.
+Because: The rebuilt file takes the store's name, which only a closed project allows.
 
 ## ARCH-RUNTIME-004: Headless chat is a frontend over the production runtime
 

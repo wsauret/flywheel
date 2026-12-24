@@ -143,9 +143,13 @@ Attribution receives only mutations whose durable publication settled, as one im
 
 ## ARCH-TOOLS-020: Only a declared mutating shell command lands its file changes
 
-A command declared as mutating runs in a private copy of the project as it was when it started. An interrupted command lands nothing. Any other lands only its accepted file-content changes, with the real project root wherever it wrote the copy's root, and removes each directory it removed once that directory is empty. Its evidence names each removed directory once and records, at every settlement, its writes to the session's own folder, which it shares and never publishes. A plain shell command, and every command of a headless runtime, writes in place and enters no file-change record or attribution.
+A command declared as mutating runs in a private copy of the project as it was when it started. An interrupted command lands nothing. Any other lands only its accepted file-content changes, with the real project root wherever it wrote the copy's root, and removes each directory it removed once that directory is empty. Its evidence names each removed directory once and records, within its budget, its writes to the session's own folder, which it shares and never publishes. A plain shell command, and every command of a headless runtime, writes in place and enters no file-change record or attribution.
 Because: Agents of one chat can share a worktree, and a private copy is the only way that another agent's concurrent writes never appear in the command or get attributed to it.
 Not: Diffing the worktree after a command, which attributes concurrent work to it.
+
+## ARCH-TOOLS-088: One tool call records file-change evidence within a budget
+
+One tool call keeps diffs for at most 100 files and 1 MiB of diff text, published project files before session-folder files, and lists at most 1,000 changed files. Files beyond the list are counted. A session-folder file beyond the list is judged by its fingerprint, with no bytes read.
 
 ## ARCH-TOOLS-053: A session reuses its mutating-command copy only from a clean, settled state
 

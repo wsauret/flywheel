@@ -18,7 +18,7 @@ Hooks, automatic checks, background tasks, and runtime coordination can attach e
 
 ## ARCH-CONTEXT-004: Provenance travels with selection
 
-A selected source carries provenance that identifies what supplied it and which version or content identity was used, so two different files, package revisions, definitions, tool surfaces, facts, or settings stay distinguishable. Bulk prompt content is content-addressed and deduplicated per durable owner: within a conversation, or across the repeated one-shot calls of one caller.
+A selected source carries provenance that identifies what supplied it and which version or content identity was used, so two different files, package revisions, definitions, tool surfaces, facts, or settings stay distinguishable. Bulk prompt content is content-addressed and stored once per project, as system prompt sections and tool surfaces.
 Not: storing every full prompt independently, which makes storage grow quadratically with repeated conversation prefixes.
 
 ## ARCH-CONTEXT-005: Durability claims match the boundary
