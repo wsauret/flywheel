@@ -1,0 +1,28 @@
+src/infra/process/container/process-container.ts
+  h_4b47e9e4a8b456 182-183,772
+src/infra/process/container/windows-job-object.ts
+  h_4b47e9e4a8b456 42-44,189-190,192-193,195
+src/infra/supervision/launch/owned-command-control.ts
+  h_4b47e9e4a8b456 219-224,230-231,277
+src/infra/supervision/launch/owned-subprocess-backend.ts
+  h_4b47e9e4a8b456 592
+tests/unit/infra/process/container/container-processor.test.ts
+  h_4b47e9e4a8b456 93
+tests/unit/infra/process/container/process-container.test.ts
+  h_4b47e9e4a8b456 272
+tests/unit/infra/supervision/launch/_owned-subprocess-platform-fixtures.ts
+  h_4b47e9e4a8b456 86-87,128
+tests/unit/infra/supervision/launch/owned-subprocess-platform.test.ts
+  h_4b47e9e4a8b456 1,446-461
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "042c5fb77e0b09181c1b90d165866b491dc9f639",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
