@@ -1,0 +1,40 @@
+scripts/regenerate-output-seam-corpus.ts
+  h_4b47e9e4a8b456 457
+src/orchestration/app-service/projections/frontend-projections.ts
+  h_4b47e9e4a8b456 65
+src/orchestration/app-service/projections/output/output-projection.ts
+  h_4b47e9e4a8b456 9,36-38,41-42,48,101-104,113-119,196-204,210-212,264-270,376-403,408-410,432,444,455,457,481
+src/orchestration/app-service/projections/output/shipped-output.ts
+  h_4b47e9e4a8b456 2,48-53,145-149,151-160
+src/orchestration/app-service/projections/output/transcript-projection-cache.ts
+  h_4b47e9e4a8b456 29,31,96-110,124-125,141-146,470-472,475,479,482-486,489-493,495-497,501-502,504-505,508-513,515-517,519-520,526-527,532,552-554,556,560,562,572,579,587,604,630-635
+src/orchestration/module-contract/module-seams.ts
+  h_4b47e9e4a8b456 321-325
+src/orchestration/modules/subagents/execution/child-execution.ts
+  h_4b47e9e4a8b456 33,51,159
+src/orchestration/modules/workflows/history/tool-summary.ts
+  h_4b47e9e4a8b456 17,72-74,254,331-334,360,437-450
+src/orchestration/modules/workflows/protocol/live-protocol.ts
+  h_4b47e9e4a8b456 59,68-83,376,378-382,384
+tests/helpers/output-projection-deps.ts
+  h_4b47e9e4a8b456 4,6,9
+tests/unit/orchestration/app-service/_interruptible-children-fixture.ts
+  h_4b47e9e4a8b456 1-141
+tests/unit/orchestration/app-service/output-projection-child-cards.test.ts
+  h_4b47e9e4a8b456 9,17-18,250,326-328,330-331,333,335,337-339,341-395
+tests/unit/orchestration/modules/subagents/subagent-pause.test.ts
+  h_4b47e9e4a8b456 6,108-113,115-116
+tests/unit/orchestration/modules/workflows/protocol/live-protocol.test.ts
+  h_4b47e9e4a8b456 493-494,497,508-509,511-515
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "7186bcef7d7f3d11bd8a745e136480378a2424eb",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
