@@ -1,0 +1,160 @@
+THIRD-PARTY-NOTICES.md
+  h_4b47e9e4a8b456 48
+crates/ripgrep/native-prebuilt.darwin-arm64.json
+  h_4b47e9e4a8b456 3-4
+crates/ripgrep/native-prebuilt.darwin-x64.json
+  h_4b47e9e4a8b456 3-4
+crates/ripgrep/native-prebuilt.linux-arm64-musl.json
+  h_4b47e9e4a8b456 3-4
+crates/ripgrep/native-prebuilt.linux-arm64.json
+  h_4b47e9e4a8b456 3-4
+crates/ripgrep/native-prebuilt.linux-x64-musl.json
+  h_4b47e9e4a8b456 3-4
+crates/ripgrep/native-prebuilt.linux-x64.json
+  h_4b47e9e4a8b456 3-4
+crates/ripgrep/native-prebuilt.win32-arm64.json
+  h_4b47e9e4a8b456 3-4
+crates/ripgrep/native-prebuilt.win32-x64.json
+  h_4b47e9e4a8b456 3-4
+crates/ripgrep/src/fs_walk.rs
+  h_4b47e9e4a8b456 58-61,204,220-222,345,382-388
+crates/ripgrep/src/grep.rs
+  h_4b47e9e4a8b456 1612
+crates/ripgrep/src/lib.rs
+  h_4b47e9e4a8b456 3
+crates/ripgrep/src/list.rs
+  h_4b47e9e4a8b456 3-5,127-129,135,138-143,145-146,173,182,256-328
+docs/architecture-intent/tools.md
+  h_4b47e9e4a8b456 45,49,55-58,105
+docs/product-intent/capabilities.md
+  h_4b47e9e4a8b456 71,89-92
+docs/product-intent/interaction.md
+  h_4b47e9e4a8b456 113-116
+src/infra/platform/files/descriptor-directory/descriptor-directory-posix.ts
+  h_4b47e9e4a8b456 263
+src/infra/substrate/file-mutations/mutation-diff.ts
+  h_4b47e9e4a8b456 12-13,24-28,69-70,92-96,112-121
+src/infra/substrate/runtime-facts/content-evidence.ts
+  h_4b47e9e4a8b456 17-23
+src/orchestration/agent-runtime/tools/dispatch/nested-tool-dispatch.ts
+  h_4b47e9e4a8b456 25,58-59,61-63,250,276,346,375
+src/orchestration/agent-runtime/tools/edit/file-edit-tool-adapter.ts
+  h_4b47e9e4a8b456 1,19-25,35-38,60,101-102,109,130,162,172-173,182,185
+src/orchestration/agent-runtime/tools/edit/file-mutation-artifact.ts
+  h_4b47e9e4a8b456 29-32,39-45,80-82
+src/orchestration/agent-runtime/tools/edit/write-file.ts
+  h_4b47e9e4a8b456 1-45
+src/orchestration/agent-runtime/tools/edit/write.ts
+  h_4b47e9e4a8b456 11-14,21-22,36-103,143
+src/orchestration/agent-runtime/tools/file-edits/file-edit-operation.ts
+  h_4b47e9e4a8b456 4,44-45,75-76,184-188,200,207,216,273
+src/orchestration/agent-runtime/tools/files/file-read-ledger.ts
+  h_4b47e9e4a8b456 27-29,85-86,94,97,104,107
+src/orchestration/agent-runtime/tools/files/ripgrep.ts
+  h_4b47e9e4a8b456 4,96,130-156,166,279-293
+src/orchestration/agent-runtime/tools/files/script-file-call.ts
+  h_4b47e9e4a8b456 1-54
+src/orchestration/agent-runtime/tools/files/tool-paths.ts
+  h_4b47e9e4a8b456 484,489,501-502,509,518
+src/orchestration/agent-runtime/tools/read/read-file.ts
+  h_4b47e9e4a8b456 1-87
+src/orchestration/agent-runtime/tools/search/glob-files.ts
+  h_4b47e9e4a8b456 1-158
+src/orchestration/agent-runtime/tools/search/search-paths.ts
+  h_4b47e9e4a8b456 35,37,41
+src/orchestration/agent-runtime/tools/types.ts
+  h_4b47e9e4a8b456 175-176,182,310-328,366-373,593
+src/orchestration/modules/code-mode/invocation/invocation-guest.ts
+  h_4b47e9e4a8b456 5-6,8,35,37-40,44-46,51,171,224,238
+src/orchestration/modules/code-mode/invocation/invocation-protocol.ts
+  h_4b47e9e4a8b456 28-32,46-47,50,65-77,139-140,142,149-150
+src/orchestration/modules/code-mode/invocation/script-bridge.ts
+  h_4b47e9e4a8b456 5,7,27-38,74-75,80-82,93-101,116-117,121-135,155,157-162,164,167-168,172,237-238
+src/orchestration/modules/code-mode/invocation/script-call.ts
+  h_4b47e9e4a8b456 17,20,38-39,46-47,50-54,57,87
+src/orchestration/modules/code-mode/invocation/script-run.ts
+  h_4b47e9e4a8b456 39,171-172
+src/orchestration/modules/code-mode/limits.ts
+  h_4b47e9e4a8b456 1-2,21-22,50
+src/orchestration/modules/code-mode/script/globals/bun-file.ts
+  h_4b47e9e4a8b456 1-173
+src/orchestration/modules/code-mode/script/globals/bun-glob.ts
+  h_4b47e9e4a8b456 1-42
+src/orchestration/modules/code-mode/script/globals/path.ts
+  h_4b47e9e4a8b456 1-24
+src/orchestration/modules/code-mode/script/globals/run-context.ts
+  h_4b47e9e4a8b456 4,10-11,14-16,23-45,51,56-57,77,86,91-97
+src/orchestration/modules/code-mode/script/globals/script-globals.ts
+  h_4b47e9e4a8b456 2-3,5,12-18,24,29,32-34
+src/orchestration/modules/code-mode/script/input-blocks.ts
+  h_4b47e9e4a8b456 1-87
+src/orchestration/modules/code-mode/script/runtime.ts
+  h_4b47e9e4a8b456 8-9,11,48-49,69-70,73-84,180,182,194,201,218,243,256
+src/orchestration/modules/code-mode/script/source.ts
+  h_4b47e9e4a8b456 2-3,17
+src/orchestration/modules/code-mode/script/variables.ts
+  h_4b47e9e4a8b456 255-257,270-272,279
+src/orchestration/modules/code-mode/tool-text.ts
+  h_4b47e9e4a8b456 147-154
+src/orchestration/modules/code-mode/tool.ts
+  h_4b47e9e4a8b456 6,25
+src/orchestration/modules/discovery.ts
+  h_4b47e9e4a8b456 2-3,9,11,20,28-30
+src/orchestration/modules/file-tools.ts
+  h_4b47e9e4a8b456 6,8,52-60,70
+src/orchestration/session/file-mutations/file-mutation-fact-writers.ts
+  h_4b47e9e4a8b456 4,59-61,63-64,75-76,113,125,219,222-225,249-258
+src/orchestration/session/file-mutations/file-mutation-operation.ts
+  h_4b47e9e4a8b456 112,205-206,210
+src/protocol/client/chat/transcript/file-change-body.ts
+  h_4b47e9e4a8b456 57-74
+src/tui/transcript/output-blocks/tools/diff-preview.tsx
+  h_4b47e9e4a8b456 9,43,277,279
+tests/fixtures/modules/baseline.json
+  h_4b47e9e4a8b456 180-217,256-293,370-407,830-871
+tests/fixtures/mutation-evidence-fixture.ts
+  h_4b47e9e4a8b456 26-27,36
+tests/helpers/code-mode-script.ts
+  h_4b47e9e4a8b456 40,46
+tests/integration/local/code-mode-worker.test.ts
+  h_4b47e9e4a8b456 257,260,265-267
+tests/integration/local/compiled-worker-entry.test.ts
+  h_4b47e9e4a8b456 41
+tests/unit/infra/substrate/file-mutations/mutation-diff.test.ts
+  h_4b47e9e4a8b456 8,115-130
+tests/unit/orchestration/agent-runtime/tools/dispatch/tool-exposure-contract.test.ts
+  h_4b47e9e4a8b456 69,248,250,260,263
+tests/unit/orchestration/agent-runtime/tools/search/glob-files.test.ts
+  h_4b47e9e4a8b456 1-88
+tests/unit/orchestration/modules/code-mode/_file-script-fixtures.ts
+  h_4b47e9e4a8b456 1-80
+tests/unit/orchestration/modules/code-mode/code-files.test.ts
+  h_4b47e9e4a8b456 1-372
+tests/unit/orchestration/modules/code-mode/code-suspension.test.ts
+  h_4b47e9e4a8b456 424,429
+tests/unit/orchestration/modules/code-mode/code-variables.test.ts
+  h_4b47e9e4a8b456 101-112
+tests/unit/orchestration/modules/code-mode/script/input-blocks.test.ts
+  h_4b47e9e4a8b456 1-109
+tests/unit/orchestration/modules/code-mode/script/upstream-input-blocks.txt
+  h_4b47e9e4a8b456 1-83
+tests/unit/orchestration/session/file-mutations/file-mutation-fact-writers.test.ts
+  h_4b47e9e4a8b456 387-390
+tests/unit/tui/transcript/output-blocks/tools/tool-entry-mutation-rendering.test.ts
+  h_4b47e9e4a8b456 253,257-258,268-269
+webview/src/app/transcript/blocks/text/file-diff.tsx
+  h_4b47e9e4a8b456 3,279,281
+webview/src/app/transcript/blocks/tools/write-evidence-render.test.ts
+  h_4b47e9e4a8b456 89,93,118
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "3ac1a5f2447195954853c1445c08eda469b518a0",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
