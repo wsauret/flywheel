@@ -1,0 +1,28 @@
+src/orchestration/agent-runtime/request/prompt/global-guidelines.ts
+  h_4b47e9e4a8b456 18
+src/orchestration/modules/code-mode/catalog.ts
+  h_4b47e9e4a8b456 6-7
+src/orchestration/modules/code-mode/model-call.ts
+  h_4b47e9e4a8b456 29
+src/orchestration/modules/code-mode/script/tool-catalog.ts
+  h_4b47e9e4a8b456 17-18,27-28,33
+src/orchestration/modules/code-mode/tool-text.ts
+  h_4b47e9e4a8b456 82-83,93-95
+tests/unit/orchestration/agent-runtime/request/prompt/system-prompt-assembler.test.ts
+  h_4b47e9e4a8b456 329
+tests/unit/orchestration/modules/code-mode/catalog.test.ts
+  h_4b47e9e4a8b456 24
+tests/unit/orchestration/modules/code-mode/tool-text.test.ts
+  h_4b47e9e4a8b456 8,23,56,62,65-67
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "9445a50f118138df0bab01f811b14636d697adfa",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
