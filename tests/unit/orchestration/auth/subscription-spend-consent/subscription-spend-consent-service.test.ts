@@ -159,7 +159,7 @@ describe("subscription spend consent service", () => {
       thresholds: () => [],
       now: () => now,
     });
-    agingUsage.store()!.record({ ...report("retained", 9_000), metrics, spendSources: funded });
+    await agingUsage.authority.call("record", { ...report("retained", 9_000), metrics, spendSources: funded });
     await agingUsage.check();
     expect(agingUsage.snapshot()?.accounts.map((state) => [state.account.providerId, state.kind])).toEqual([["aged", "supported"], ["retained", "stale"]]);
     now = 10_000 + 5 * 60_000 + 1;

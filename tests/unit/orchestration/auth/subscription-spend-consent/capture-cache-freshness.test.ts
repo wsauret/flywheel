@@ -25,7 +25,7 @@ describe("consent memoization is independent of usage", () => {
       ])),
       thresholds: () => [], now: () => now,
     })
-    usage.store()!.record(report("stale", 1))
+    await usage.authority.call("record", report("stale", 1))
     let usageReads = 0
     const envelope = (id: string) => createSubscriptionSpendEnvelope("default", createSubscriptionAccountIdentity(id, "account", `${id}-identity`), "prepaid").id
     let lockedReads = 0

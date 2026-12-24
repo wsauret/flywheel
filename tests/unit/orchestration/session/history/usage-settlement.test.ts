@@ -2,7 +2,7 @@ import { afterEach, describe, expect, jest, spyOn, test } from "bun:test"
 import { join } from "node:path"
 import { asAsyncEventReadSurface, asAsyncEventWriter, type InFlightPayload } from "../../../../../src/infra/substrate/store/event-store-types.js"
 import { createSqliteEventStore } from "../../../../../src/infra/substrate/store/sqlite-event-store.js"
-import { createUsageAuthority, UsageEntryConflictError } from "../../../../../src/infra/providers/llm/usage/usage-authority.js"
+import { createUsageAuthority } from "../../../../../src/infra/providers/llm/usage/usage-authority.js"
 import type { MeasuredUsageEntry, UsageEntry } from "../../../../../src/infra/providers/llm/usage/usage-entry.js"
 import { Log } from "../../../../../src/infra/diagnostics/log.js"
 import {
@@ -54,7 +54,7 @@ const unmeasuredDraft: UsageSettlementDraft = { ...draft, entry: unmeasuredEntry
  *  lease release (`dispose`). */
 function harness(options: {
   checkpointError?: Error
-  append?: () => { readonly kind: "appended" | "duplicate" }
+  append?: () => { readonly kind: "appended" | "duplicate" } | Promise<{ readonly kind: "appended" }>
   publishError?: Error
 } = {}) {
   const store = createSqliteEventStore(join(temporaryDirectory("flywheel-usage-settlement-steps-"), "events.sqlite"))
@@ -88,7 +88,7 @@ function harness(options: {
       return {
         profileId,
         authorityIncarnation: "incarnation-1",
-        append: () => {
+        append: async () => {
           calls.push("append")
           return options.append?.() ?? { kind: "appended" as const }
         },
@@ -121,7 +121,7 @@ describe("usage settlement", () => {
       acquireAuthority: async () => ({
         profileId: entry.profileId,
         authorityIncarnation: authority.incarnation(),
-        append: authority.append,
+        append: async (value: UsageEntry) => authority.append(value),
         release: async () => {},
       }),
       onCommitted: (value: UsageEntry) => { committed.push(value) },
@@ -160,7 +160,7 @@ describe("usage settlement", () => {
     const store = createSqliteEventStore(join(directory, "events.sqlite"))
     const authority = createUsageAuthority({ dbFile: join(directory, "usage.sqlite"), profileId: entry.profileId })
     const writer = createSessionFactWriter({ sessionId: "parent", writer: asAsyncEventWriter(store) })
-    const lease = async () => ({ profileId: entry.profileId, authorityIncarnation: authority.incarnation(), append: authority.append, release: async () => {} })
+    const lease = async () => ({ profileId: entry.profileId, authorityIncarnation: authority.incarnation(), append: async (value: UsageEntry) => authority.append(value), release: async () => {} })
     const base = { owner: { kind: "session" as const, sessionId: "parent" }, reader: asAsyncEventReadSurface(store), writer }
     try {
       const crashed: UsageSettlementDraft = { ...unmeasuredDraft, requestId: "request-0", entry: { ...unmeasuredEntry, attemptId: "00000000-0000-4000-8000-000000000000" } }
@@ -197,7 +197,7 @@ describe("usage settlement", () => {
         owner: { kind: "session", sessionId: "parent" },
         reader: asAsyncEventReadSurface(store),
         writer,
-        acquireAuthority: async () => ({ profileId: entry.profileId, authorityIncarnation: authority.incarnation(), append: authority.append, release: async () => {} }),
+        acquireAuthority: async () => ({ profileId: entry.profileId, authorityIncarnation: authority.incarnation(), append: async (value: UsageEntry) => authority.append(value), release: async () => {} }),
       })
       await settlement.begin(unmeasuredDraft)
       await settlement.settle(entry.attemptId, { served: true })
@@ -223,6 +223,19 @@ describe("usage settlement", () => {
     expect(calls).toEqual(["checkpoint", "checkpoint", "open", "append", "publish", "dispose"])
     expect(opened).toEqual([entry.profileId])
     expect(cells()).toEqual([])
+  })
+
+  test("publishes only once the ledger has committed the append", async () => {
+    const committed = Promise.withResolvers<{ readonly kind: "appended" }>()
+    const { settlement, calls, facts } = harness({ append: () => committed.promise })
+    await settlement.checkpoint(draft)
+    const settling = settlement.settle(entry.attemptId, { served: true })
+    await Bun.sleep(1)
+    expect(calls).toEqual(["checkpoint", "open", "append"])
+    expect(facts()).toEqual([])
+    committed.resolve({ kind: "appended" })
+    await settling
+    expect(calls).toEqual(["checkpoint", "open", "append", "publish", "dispose"])
   })
 
   test("an attempt the provider did not serve retires without opening the ledger or publishing facts", async () => {
@@ -276,12 +289,23 @@ describe("usage settlement", () => {
     expect(calls).toEqual(["checkpoint"])
   })
 
-  test("disposes the authority and stops publication on conflict", async () => {
-    const conflict = new UsageEntryConflictError(entry.attemptId)
-    const { settlement, calls } = harness({ append: () => { throw conflict } })
+  test("a refused append releases the authority, publishes nothing, and keeps the record, which recovery settles later", async () => {
+    const refusal = new Error("database is locked")
+    let locked = true
+    const { settlement, calls, cells, facts, recoverSession } = harness({ append: () => {
+      if (locked) throw refusal
+      return { kind: "appended" }
+    } })
     await settlement.checkpoint(draft)
-    await expect(settlement.settle(entry.attemptId, { served: true })).rejects.toBe(conflict)
+    await expect(settlement.settle(entry.attemptId, { served: true })).rejects.toBe(refusal)
     expect(calls).toEqual(["checkpoint", "open", "append", "dispose"])
+    expect(cells()).toEqual([{ kind: "usage.settlement", key: entry.attemptId, payload: draft }])
+    expect(facts()).toEqual([])
+
+    locked = false
+    await recoverSession()
+    expect(cells()).toEqual([])
+    expect(facts().filter((fact) => fact.type === "model.usage.measured").map((fact) => fact.payload.attemptId)).toEqual([entry.attemptId])
   })
 
   test("attempts publication after a duplicate append and retains the checkpoint if publication fails", async () => {

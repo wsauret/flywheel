@@ -6,14 +6,14 @@ import { Schema } from "effect";
 import { Log } from "../../../diagnostics/log.js";
 import { authProfileId } from "../../../platform/auth-profile-id.js";
 import { writeFileAtomic } from "../../../platform/files/atomic-write.js";
-import { applySqliteDurabilityPragmas } from "../../../platform/files/sqlite-durability.js";
+import { applySqliteBusyTimeout, applySqliteDurabilityPragmas } from "../../../platform/files/sqlite-durability.js";
 import { subscriptionUsageAuthorityDbFile } from "../../../platform/files/paths.js";
 import { createSubscriptionUsageStore, type SubscriptionUsageAccount, type SubscriptionUsageStore } from "./subscription-usage-store.js";
 import { decodeUsageEntry, type UsageEntry } from "./usage-entry.js";
 import { selectSubscriptionUsageResetCredit, SubscriptionUsageMetricSchema } from "./subscription-usage.js";
 import { canonicalUsageEntry, initializeUsageLedger, INSERT_USAGE_LEDGER_ROW, ledgerRowFlags, type RawUsageLedgerEntry, USAGE_AUTHORITY_PROTOCOL_VERSION, USAGE_LEDGER_HOURLY, usageLedgerRow, usageRangeBounds } from "./usage-authority-codec.js";
 import { initializeSubscriptionUsageAuthority, statedUsageAuthority } from "./subscription-usage-store-schema.js";
-export type { SubscriptionUsageAccount, SubscriptionUsageAccountRef } from "./subscription-usage-store.js";
+export type { SubscriptionUsageAccountRef } from "./subscription-usage-store.js";
 
 const log = Log.create({ service: "usage-authority" });
 
@@ -22,7 +22,15 @@ export class UsageEntryConflictError extends Error {
   constructor(readonly attemptId: string) { super(`Usage attempt ${attemptId} conflicts with its existing ledger entry`); }
 }
 
-export interface UsageAuthorityOptions { readonly profileDir?: string; readonly dbFile?: string; readonly profileId?: string; readonly now?: () => number }
+export interface UsageAuthorityOptions {
+  readonly profileDir?: string;
+  readonly dbFile?: string;
+  readonly profileId?: string;
+  readonly now?: () => number;
+  /** How long the open and each later statement wait for another process's lock, which blocks the thread of the authority.
+   *  By default a wait that an event loop can hold: 250 ms for the open and 100 ms for a statement. */
+  readonly lockWaitMs?: number;
+}
 /** Coverage of a set of settled attempts: `attempts` counts the measured ones, whose tokens the sums hold;
  *  `unmeasuredAttempts` were served with no usage report and add no tokens or money; `partialAttempts` are measured
  *  attempts whose report ended early, so their tokens are lower bounds; `cacheComplete` is false when a measured
@@ -65,13 +73,10 @@ export interface UsageAuthority extends Omit<SubscriptionUsageStore, "dbFile" | 
 
 
 
-type LedgerCoverageRow = { attempts: number; unmeasured_attempts: number; partial_attempts: number; cache_read_unreported_attempts: number }
-type LedgerGroupRow = LedgerCoverageRow & { provider_id: string; instance_id: string | null; spend_mode: UsageEntry["spendMode"]; credential_lineage: string; model: string; classification: UsageEntry["classification"]; input_tokens: number; output_tokens: number; cache_read_tokens: number; cache_write_tokens: number; reasoning_tokens: number; estimated_usd: number; price_unavailable: number ; hour_start_ms: number }
+type LedgerSumsRow = { attempts: number; unmeasured_attempts: number; partial_attempts: number; cache_read_unreported_attempts: number; input_tokens: number; output_tokens: number; cache_read_tokens: number; cache_write_tokens: number; reasoning_tokens: number; estimated_usd: number; price_unavailable: number }
+type LedgerGroupRow = LedgerSumsRow & { provider_id: string; instance_id: string | null; spend_mode: UsageEntry["spendMode"]; credential_lineage: string; model: string; classification: UsageEntry["classification"]; hour_start_ms: number }
 
-/** The grouped ledger read behind `rangeEntries` and `hourlySpend`: one SQL
- *  text, with the hour bucket added to the select and the grouping when
- *  asked, so the two reads cannot drift apart in what they attribute. */
-function ledgerCoverage(row: LedgerCoverageRow): UsageCoverage {
+function ledgerCoverage(row: LedgerSumsRow): UsageCoverage {
   return { attempts: row.attempts - row.unmeasured_attempts, unmeasuredAttempts: row.unmeasured_attempts, partialAttempts: row.partial_attempts, cacheComplete: row.cache_read_unreported_attempts === 0 };
 }
 
@@ -81,33 +86,53 @@ function ledgerGroup(row: LedgerGroupRow): UsageLedgerGroup {
 
 const HOUR_MS = 3_600_000;
 // A type alias, because bun:sqlite bindings need the implicit index signature an interface lacks.
-type LedgerGroupBindings = { readonly $profile: string; readonly $start: number; readonly $end: number; readonly $wholeStart: number; readonly $wholeEnd: number }
+type LedgerBindings = { readonly $profile: string; readonly $start: number; readonly $end: number; readonly $wholeStart: number; readonly $wholeEnd: number }
 const LEDGER_FLAGS = ledgerRowFlags("usage_ledger");
 const RAW_LEDGER_PART = `select provider_id, instance_id, spend_mode, credential_lineage, model, classification, (occurred_at_ms / ${HOUR_MS}) * ${HOUR_MS} hour_start_ms, 1 attempts, ${LEDGER_FLAGS.unmeasured} unmeasured_attempts, ${LEDGER_FLAGS.partial} partial_attempts, ${LEDGER_FLAGS.cacheReadUnreported} cache_read_unreported_attempts, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, reasoning_tokens, coalesce(estimated_usd, 0) estimated_usd, ${LEDGER_FLAGS.priceUnavailable} price_unavailable from usage_ledger where profile_id = $profile`;
 
-/** Whole hours inside the range come from the hourly summary and the partial
- *  hour at each edge from the ledger, so the cost follows the hours in the
- *  range, not the ledger rows. Each summary compensation enters the one
- *  compensated `sum()` as its own USD part, which gives the same USD as
- *  `sum()` over the ledger rows; adding the compensations afterwards does not. */
-function ledgerGroups(db: Database, profileId: string, bounds: { readonly startMs: number; readonly endMs: number }, hourColumn: "" | "hour_start_ms"): LedgerGroupRow[] {
-  const hourSelect = hourColumn === "" ? "" : ", hour_start_ms";
+const LEDGER_SUMS = "coalesce(sum(attempts), 0) attempts, coalesce(sum(unmeasured_attempts), 0) unmeasured_attempts, coalesce(sum(partial_attempts), 0) partial_attempts, coalesce(sum(cache_read_unreported_attempts), 0) cache_read_unreported_attempts, coalesce(sum(input_tokens), 0) input_tokens, coalesce(sum(output_tokens), 0) output_tokens, coalesce(sum(cache_read_tokens), 0) cache_read_tokens, coalesce(sum(cache_write_tokens), 0) cache_write_tokens, coalesce(sum(reasoning_tokens), 0) reasoning_tokens, coalesce(sum(estimated_usd), 0) estimated_usd, coalesce(max(price_unavailable), 0) price_unavailable";
+
+/** The parts of the ledger that every sum over a range reads, as the table `parts`; `filter` narrows them to some rows.
+ *  Whole hours inside the range come from the hourly summary and the partial hour at each edge from the ledger, so the
+ *  cost follows the hours in the range, not the ledger rows. Each summary compensation enters the one compensated
+ *  `sum()` as its own USD part, which gives the same USD as `sum()` over the ledger rows; adding the compensations
+ *  afterwards does not. */
+function ledgerParts(filter = ""): string {
+  return `with whole as (
+    select provider_id, nullif(instance_id, '') instance_id, spend_mode, credential_lineage, model, classification, hour_start_ms, attempts, unmeasured_attempts, partial_attempts, cache_read_unreported_attempts, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, reasoning_tokens, estimated_usd, estimated_usd_compensation, price_unavailable
+      from ${USAGE_LEDGER_HOURLY} where profile_id = $profile and hour_start_ms >= $wholeStart and hour_start_ms < $wholeEnd ${filter}
+  ), parts as (
+    select provider_id, instance_id, spend_mode, credential_lineage, model, classification, hour_start_ms, attempts, unmeasured_attempts, partial_attempts, cache_read_unreported_attempts, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, reasoning_tokens, estimated_usd, price_unavailable from whole
+    union all select provider_id, instance_id, spend_mode, credential_lineage, model, classification, hour_start_ms, 0, 0, 0, 0, 0, 0, 0, 0, 0, estimated_usd_compensation, 0 from whole
+    union all ${RAW_LEDGER_PART} ${filter} and occurred_at_ms >= $start and occurred_at_ms < $wholeStart
+    union all ${RAW_LEDGER_PART} ${filter} and occurred_at_ms >= $wholeEnd and occurred_at_ms < $end
+  )`;
+}
+
+function ledgerBindings(profileId: string, bounds: { readonly startMs: number; readonly endMs: number }): LedgerBindings {
   const wholeStartMs = Math.ceil(bounds.startMs / HOUR_MS) * HOUR_MS;
   const wholeEndMs = Math.floor(bounds.endMs / HOUR_MS) * HOUR_MS;
   // An empty whole span at the range end makes the leading ledger part cover the whole range.
   const whole = wholeStartMs > wholeEndMs ? { startMs: bounds.endMs, endMs: bounds.endMs } : { startMs: wholeStartMs, endMs: wholeEndMs };
-  return db.query<LedgerGroupRow, LedgerGroupBindings>(`with whole as (
-    select provider_id, nullif(instance_id, '') instance_id, spend_mode, credential_lineage, model, classification, hour_start_ms, attempts, unmeasured_attempts, partial_attempts, cache_read_unreported_attempts, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, reasoning_tokens, estimated_usd, estimated_usd_compensation, price_unavailable
-      from ${USAGE_LEDGER_HOURLY} where profile_id = $profile and hour_start_ms >= $wholeStart and hour_start_ms < $wholeEnd
-  ), parts as (
-    select provider_id, instance_id, spend_mode, credential_lineage, model, classification, hour_start_ms, attempts, unmeasured_attempts, partial_attempts, cache_read_unreported_attempts, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, reasoning_tokens, estimated_usd, price_unavailable from whole
-    union all select provider_id, instance_id, spend_mode, credential_lineage, model, classification, hour_start_ms, 0, 0, 0, 0, 0, 0, 0, 0, 0, estimated_usd_compensation, 0 from whole
-    union all ${RAW_LEDGER_PART} and occurred_at_ms >= $start and occurred_at_ms < $wholeStart
-    union all ${RAW_LEDGER_PART} and occurred_at_ms >= $wholeEnd and occurred_at_ms < $end
-  )
-  select provider_id, instance_id, spend_mode, credential_lineage, model, classification, sum(attempts) attempts, sum(unmeasured_attempts) unmeasured_attempts, sum(partial_attempts) partial_attempts, sum(cache_read_unreported_attempts) cache_read_unreported_attempts, sum(input_tokens) input_tokens, sum(output_tokens) output_tokens, sum(cache_read_tokens) cache_read_tokens, sum(cache_write_tokens) cache_write_tokens, sum(reasoning_tokens) reasoning_tokens, sum(estimated_usd) estimated_usd, max(price_unavailable) price_unavailable${hourSelect}
+  return { $profile: profileId, $start: bounds.startMs, $end: bounds.endMs, $wholeStart: whole.startMs, $wholeEnd: whole.endMs };
+}
+
+/** The grouped ledger read behind `rangeEntries` and `hourlySpend`: one SQL text, with the hour bucket added to the
+ *  select and the grouping when asked, so the two reads cannot drift apart in what they attribute. */
+function ledgerGroups(db: Database, profileId: string, bounds: { readonly startMs: number; readonly endMs: number }, hourColumn: "" | "hour_start_ms"): LedgerGroupRow[] {
+  const hourSelect = hourColumn === "" ? "" : ", hour_start_ms";
+  return db.query<LedgerGroupRow, LedgerBindings>(`${ledgerParts()}
+  select provider_id, instance_id, spend_mode, credential_lineage, model, classification, ${LEDGER_SUMS}${hourSelect}
   from parts group by provider_id, instance_id, spend_mode, credential_lineage, model, classification${hourSelect}
-  order by provider_id, instance_id, credential_lineage, model, classification, spend_mode${hourSelect}`).all({ $profile: profileId, $start: bounds.startMs, $end: bounds.endMs, $wholeStart: whole.startMs, $wholeEnd: whole.endMs });
+  order by provider_id, instance_id, credential_lineage, model, classification, spend_mode${hourSelect}`).all(ledgerBindings(profileId, bounds));
+}
+
+const INCLUDED_ACCOUNT_USE = "and attribution_kind = 'candidate' and provider_id = $provider and instance_id = $instance and spend_mode = 'included' and classification = 'subscription_equivalent'";
+
+/** What one account used of its included allowance in a quota window. */
+function includedAccountUse(db: Database, profileId: string, account: UsageQuotaAccountIdentity, bounds: { readonly startMs: number; readonly endMs: number }): LedgerSumsRow | null {
+  return db.query<LedgerSumsRow, LedgerBindings & { readonly $provider: string; readonly $instance: string }>(`${ledgerParts(INCLUDED_ACCOUNT_USE)} select ${LEDGER_SUMS} from parts`)
+    .get({ ...ledgerBindings(profileId, bounds), $provider: account.providerId, $instance: account.instanceId });
 }
 
 /** Moves the content of a database whose protocol is older than this build reads to a file beside it, and leaves
@@ -144,7 +169,7 @@ export function createUsageAuthority(options: UsageAuthorityOptions): UsageAutho
       fs.mkdirSync(path.dirname(dbFile), { recursive: true });
       const opened = new Database(dbFile, { create: true });
       try {
-      applySqliteDurabilityPragmas(opened, 250);
+      applySqliteDurabilityPragmas(opened, options.lockWaitMs ?? 250);
       const openedAtMs = now();
       const setAside = opened.transaction(() => {
         const aside = setAsideOlderProtocol(opened, dbFile, profileId);
@@ -153,7 +178,7 @@ export function createUsageAuthority(options: UsageAuthorityOptions): UsageAutho
         return aside;
       }).immediate();
       if (setAside !== undefined) log.warn("a usage database of an earlier release cannot be read, so it was set aside and a new one was started", { profileId, ...setAside });
-      opened.exec("pragma busy_timeout = 100");
+      applySqliteBusyTimeout(opened, options.lockWaitMs ?? 100);
       const current = opened.query<{ profile_id: string; tracking_start: string; incarnation: string }, []>("select profile_id, tracking_start, incarnation from subscription_usage_authority where id = 0").get();
       if (current === null || typeof current.tracking_start !== "string" || typeof current.incarnation !== "string") throw new Error("Usage authority metadata is malformed");
       return { db: opened, metadata: current };
@@ -226,9 +251,9 @@ export function createUsageAuthority(options: UsageAuthorityOptions): UsageAutho
               continue;
             }
             const { startMs, endMs } = metric.timing;
-            const total = opened.query<LedgerCoverageRow & { input_tokens: number; output_tokens: number; cache_read_tokens: number; cache_write_tokens: number; reasoning_tokens: number; included_usd: number; price_unavailable: number }, [string, string, string, number, number]>(`select count(*) attempts, coalesce(sum(${LEDGER_FLAGS.unmeasured}),0) unmeasured_attempts, coalesce(sum(${LEDGER_FLAGS.partial}),0) partial_attempts, coalesce(sum(${LEDGER_FLAGS.cacheReadUnreported}),0) cache_read_unreported_attempts, coalesce(sum(input_tokens),0) input_tokens, coalesce(sum(output_tokens),0) output_tokens, coalesce(sum(cache_read_tokens),0) cache_read_tokens, coalesce(sum(cache_write_tokens),0) cache_write_tokens, coalesce(sum(reasoning_tokens),0) reasoning_tokens, coalesce(sum(estimated_usd),0) included_usd, coalesce(max(${LEDGER_FLAGS.priceUnavailable}),0) price_unavailable from usage_ledger where profile_id = ? and attribution_kind = 'candidate' and provider_id = ? and instance_id = ? and spend_mode = 'included' and classification = 'subscription_equivalent' and occurred_at_ms >= ? and occurred_at_ms < ?`).get(ledgerProfileId, account.providerId, account.instanceId, startMs, endMs);
+            const total = includedAccountUse(opened, ledgerProfileId, account, { startMs, endMs });
             if (total === null) return { sourceId: account.sourceId, quotaAccounting: { state: "ledger-unavailable" as const } };
-            windows.push({ state: "available", metricKey: metric.metricKey, startMs, endMs, trackingStartMs, partial: trackingStartMs > startMs, ...ledgerCoverage(total), inputTokens: total.input_tokens, outputTokens: total.output_tokens, cacheReadTokens: total.cache_read_tokens, cacheWriteTokens: total.cache_write_tokens, reasoningTokens: total.reasoning_tokens, includedValueUsd: total.included_usd, priceUnavailable: total.price_unavailable === 1 });
+            windows.push({ state: "available", metricKey: metric.metricKey, startMs, endMs, trackingStartMs, partial: trackingStartMs > startMs, ...ledgerCoverage(total), inputTokens: total.input_tokens, outputTokens: total.output_tokens, cacheReadTokens: total.cache_read_tokens, cacheWriteTokens: total.cache_write_tokens, reasoningTokens: total.reasoning_tokens, includedValueUsd: total.estimated_usd, priceUnavailable: total.price_unavailable === 1 });
           }
           return { sourceId: account.sourceId, quotaAccounting: { state: "available" as const, windows } };
         });

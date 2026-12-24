@@ -63,7 +63,7 @@ describe("subscription spend consent protocol", () => {
     expect(decodeRuntimeUiPatch(patch)).toEqual(patch);
   });
 
-  test("usage open publishes consent before it returns", async () => {
+  test("usage open releases its lease, then publishes consent before it returns", async () => {
     const sessionStore = fakeSessionStore(new Map());
     const manager = fakeManager();
     const projections = fakeProjections();
@@ -75,7 +75,7 @@ describe("subscription spend consent protocol", () => {
       runtimeSupervisor: runtimeSupervisor(),
       bus: createRuntimeUiBus(),
       subscriptionUsage: {
-        acquireScope: async () => ({ profile: { id: "default", directory: "/scratch" }, service: usage, release: async () => {} }),
+        acquireScope: async () => ({ profile: { id: "default", directory: "/scratch" }, service: usage, release: async () => { events.push("release"); } }),
         subscribePublications: () => () => {},
       },
       refreshSubscriptionSpendConsent: async () => { events.push("consent"); },
@@ -84,7 +84,7 @@ describe("subscription spend consent protocol", () => {
     const service = createFlywheelAppService(deps);
 
     expect(await service.dispatch({ type: "usage.open", scope: { kind: "defaults" }, freshnessMs: 0 })).toMatchObject({ ok: true });
-    expect(events).toEqual(["usage", "consent"]);
+    expect(events).toEqual(["usage", "release", "consent"]);
   });
 
   test("auth cursor advancement does not invalidate a current consent mutation", async () => {

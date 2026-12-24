@@ -192,7 +192,7 @@ describe("the durable records of an image request", () => {
     const ledger: UsageEntry[] = [];
     const options = {
       owner: { kind: "session" as const, sessionId: SESSION }, reader: asAsyncEventReadSurface(store), writer,
-      acquireAuthority: async (profileId: string) => ({ profileId, authorityIncarnation: "i", append: (entry: UsageEntry) => { ledger.push(entry); return { kind: "appended" as const }; }, release: async () => {} }),
+      acquireAuthority: async (profileId: string) => ({ profileId, authorityIncarnation: "i", append: async (entry: UsageEntry) => { ledger.push(entry); return { kind: "appended" as const }; }, release: async () => {} }),
     };
     return {
       writer, ledger,

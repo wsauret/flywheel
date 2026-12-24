@@ -36,7 +36,7 @@ export function createHeadlessUsageAuthorityOwner(profile: HeadlessUsageProfile)
     return {
       profileId: admitted.profileId,
       authorityIncarnation: admitted.incarnation(),
-      append: (entry) => {
+      append: async (entry) => {
         if (released) throw new Error("headless Usage authority lease is released")
         return admitted.append(entry)
       },

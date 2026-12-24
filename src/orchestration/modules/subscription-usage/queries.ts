@@ -1,5 +1,6 @@
 import type { AccessProviderDefinition } from "../../../infra/providers/llm/access/access-provider.js"
-import type { UsageAuthority, UsageQuotaAccounting } from "../../../infra/providers/llm/usage/usage-authority.js"
+import type { UsageQuotaAccounting } from "../../../infra/providers/llm/usage/usage-authority.js"
+import type { UsageAuthorityMetadata } from "../../../infra/providers/llm/usage/usage-authority-host.js"
 import { localMonthBounds } from "../../../infra/providers/llm/usage/usage-authority-codec.js"
 import type { SubscriptionUsageService } from "../../auth/provider-observations/subscription-usage-service.js"
 import type { SubscriptionUsageServiceLease } from "../../auth/provider-observations/subscription-usage-service-pool.js"
@@ -46,50 +47,52 @@ export function createUnifiedUsage(deps: UnifiedUsageDeps) {
     return service.generation()
   }
 
-  function storeRevision(store: UsageAuthority): number {
-    return store.revision()
-  }
-  function usageMetadata(service: SubscriptionUsageService, asOf: number, generation = usageGeneration(service), fallbackProfileId = "unavailable"): UsageProtocolMetadata {
-    const profileId = service.snapshot()?.profileId ?? generation?.profileId ?? fallbackProfileId
-    const store = openUsageStore(service)
-    return { profileId, authorityIncarnation: store?.incarnation() ?? "unavailable", revision: store ? storeRevision(store) : 0, generation: generation?.generation ?? 0, asOf }
+  /** What the profile's usage authority states of itself, or undefined while its database does not open. A request reads
+   *  it before anything else, so a change that commits during the request leaves its result with the older revision, and
+   *  the client reads again. */
+  function statedAuthority(service: SubscriptionUsageService): Promise<UsageAuthorityMetadata | undefined> {
+    return service.authority.call("metadata").catch(() => undefined)
   }
 
-  function openUsageStore(service: SubscriptionUsageService): UsageAuthority | undefined {
-    return service.store()
+  function protocolMetadata(service: SubscriptionUsageService, stated: UsageAuthorityMetadata | undefined, asOf: number, fallbackProfileId: string, generation = usageGeneration(service)): UsageProtocolMetadata {
+    const profileId = service.snapshot()?.profileId ?? generation?.profileId ?? fallbackProfileId
+    return { profileId, authorityIncarnation: stated?.incarnation ?? "unavailable", revision: stated?.revision ?? 0, generation: generation?.generation ?? 0, asOf }
+  }
+
+  async function usageMetadata(service: SubscriptionUsageService, asOf: number, fallbackProfileId: string): Promise<UsageProtocolMetadata> {
+    return protocolMetadata(service, await statedAuthority(service), asOf, fallbackProfileId)
   }
 
   const USAGE_CURRENT_FRESHNESS_MS = 15 * 60_000
-  function currentUsageResult(service: SubscriptionUsageService, freshnessMs = USAGE_CURRENT_FRESHNESS_MS, asOf = usageNow(), profileId?: string): CurrentUsageObservationSet {
+  async function currentUsageResult(service: SubscriptionUsageService, stated: UsageAuthorityMetadata | undefined, freshnessMs: number, asOf: number, profileId: string): Promise<CurrentUsageObservationSet> {
     const generation = usageGeneration(service)
     const published = service.snapshot()
     const currentPublished = published?.generation === generation?.generation ? published : undefined
-    const store = openUsageStore(service)
     const accounts = currentPublished !== undefined
       ? currentPublished.accounts
-      : generation?.accounts.map((account) => {
-          const snapshot = store && account.identity !== undefined ? store.current({ providerId: account.providerId, instanceId: account.instanceId, identity: account.identity }) : undefined
+      : await Promise.all(generation?.accounts.map(async (account) => {
+          const snapshot = stated && account.identity !== undefined ? await service.authority.call("current", { providerId: account.providerId, instanceId: account.instanceId, identity: account.identity }) : undefined
           return snapshot !== undefined && asOf - snapshot.observedAtMs > freshnessMs
             ? { kind: "stale" as const, account, snapshot }
             : { kind: "pending" as const, account }
-        }) ?? []
+        }) ?? [])
     return {
-      ...usageMetadata(service, currentPublished?.checkedAtMs ?? asOf, generation, profileId),
+      ...protocolMetadata(service, stated, currentPublished?.checkedAtMs ?? asOf, profileId, generation),
       accounts: accounts.map((entry): CurrentUsageAccount => {
         const account = entry.account
         switch (entry.kind) {
           case "supported": {
             const snapshot = entry.snapshot
-            return { ...account, state: "supported", ...(snapshot.plan === undefined ? {} : { plan: snapshot.plan }), ...(snapshot.tier === undefined ? {} : { tier: snapshot.tier }), providerStatus: snapshot.providerStatus, observedAtMs: snapshot.observedAtMs, readerGeneration: snapshot.readerGeneration, metrics: snapshot.metrics, spendSources: snapshot.spendSources, ...(snapshot.resetCredits === undefined ? {} : { resetCredits: snapshot.resetCredits }), crossedThresholds: store ? store.crossedThresholds(snapshot) : [] }
+            return { ...account, state: "supported", ...(snapshot.plan === undefined ? {} : { plan: snapshot.plan }), ...(snapshot.tier === undefined ? {} : { tier: snapshot.tier }), providerStatus: snapshot.providerStatus, observedAtMs: snapshot.observedAtMs, readerGeneration: snapshot.readerGeneration, metrics: snapshot.metrics, spendSources: snapshot.spendSources, ...(snapshot.resetCredits === undefined ? {} : { resetCredits: snapshot.resetCredits }) }
           }
           case "stale": {
             const snapshot = entry.snapshot
-            return { ...account, state: "stale", ...(snapshot.plan === undefined ? {} : { plan: snapshot.plan }), ...(snapshot.tier === undefined ? {} : { tier: snapshot.tier }), providerStatus: snapshot.providerStatus, observedAtMs: snapshot.observedAtMs, readerGeneration: snapshot.readerGeneration, metrics: snapshot.metrics, spendSources: snapshot.spendSources, crossedThresholds: store ? store.crossedThresholds(snapshot) : [], ...("message" in entry && typeof entry.message === "string" ? { message: entry.message } : {}) }
+            return { ...account, state: "stale", ...(snapshot.plan === undefined ? {} : { plan: snapshot.plan }), ...(snapshot.tier === undefined ? {} : { tier: snapshot.tier }), providerStatus: snapshot.providerStatus, observedAtMs: snapshot.observedAtMs, readerGeneration: snapshot.readerGeneration, metrics: snapshot.metrics, spendSources: snapshot.spendSources, ...("message" in entry && typeof entry.message === "string" ? { message: entry.message } : {}) }
           }
           case "failure": {
             const snapshot = entry.snapshot
             if (snapshot === undefined) return { ...account, state: "failure", observation: "absent", message: entry.message }
-            return { ...account, state: "failure", observation: "retained", ...(snapshot.plan === undefined ? {} : { plan: snapshot.plan }), ...(snapshot.tier === undefined ? {} : { tier: snapshot.tier }), providerStatus: snapshot.providerStatus, observedAtMs: snapshot.observedAtMs, readerGeneration: snapshot.readerGeneration, metrics: snapshot.metrics, spendSources: snapshot.spendSources, crossedThresholds: store ? store.crossedThresholds(snapshot) : [], message: entry.message }
+            return { ...account, state: "failure", observation: "retained", ...(snapshot.plan === undefined ? {} : { plan: snapshot.plan }), ...(snapshot.tier === undefined ? {} : { tier: snapshot.tier }), providerStatus: snapshot.providerStatus, observedAtMs: snapshot.observedAtMs, readerGeneration: snapshot.readerGeneration, metrics: snapshot.metrics, spendSources: snapshot.spendSources, message: entry.message }
           }
           case "pending":
             return { ...account, state: "pending" }
@@ -105,12 +108,11 @@ export function createUnifiedUsage(deps: UnifiedUsageDeps) {
     }
   }
 
-  function historyUsageResult(service: SubscriptionUsageService, range: UsageHistoryRange, asOf = usageNow()): UsageHistoryObservation {
+  async function historyUsageResult(service: SubscriptionUsageService, stated: UsageAuthorityMetadata | undefined, range: UsageHistoryRange, asOf: number): Promise<UsageHistoryObservation> {
     const generation = usageGeneration(service)
     const monthStart = localMonthBounds(asOf).startMs
     const requestedStart = range === "24h" ? asOf - 24 * 60 * 60_000 : range === "7d" ? asOf - 7 * 24 * 60 * 60_000 : range === "Month" ? monthStart : 0
-    const store = openUsageStore(service)
-    const histories = generation?.accounts.map((account) => ({ account, entries: store && account.identity !== undefined ? store.history({ providerId: account.providerId, instanceId: account.instanceId, identity: account.identity }, { startMs: requestedStart, endMs: asOf }) : [] })) ?? []
+    const histories = await Promise.all(generation?.accounts.map(async (account) => ({ account, entries: stated && account.identity !== undefined ? await service.authority.call("history", { providerId: account.providerId, instanceId: account.instanceId, identity: account.identity }, { startMs: requestedStart, endMs: asOf }) : [] })) ?? [])
     const startMs = range === "All" ? Math.min(asOf, ...histories.flatMap(({ entries }) => entries.map((entry) => entry.hourStartMs))) : requestedStart
     const accounts = histories.map(({ account, entries }) => historyAccount(account, entries, startMs, asOf))
     return { range, startMs, endMs: asOf, accounts }
@@ -129,30 +131,30 @@ export function createUnifiedUsage(deps: UnifiedUsageDeps) {
     return providerDefinition(providerId)?.usage?.metricDetail?.(metricKey) ?? false
   }
 
-  async function unifiedUsageSpend(service: SubscriptionUsageService, profile: SubscriptionUsageServiceLease["profile"], range: UsageHistoryRange = "Month", asOf = usageNow(), current = currentUsageResult(service, USAGE_CURRENT_FRESHNESS_MS, asOf, profile.id)): Promise<UsageSpendResult> {
-    const store = openUsageStore(service)
-    if (!store) throw new Error("Usage authority is unavailable")
+  async function unifiedUsageSpend(service: SubscriptionUsageService, profile: SubscriptionUsageServiceLease["profile"], range: UsageHistoryRange = "Month", asOf = usageNow(), observed?: CurrentUsageObservationSet): Promise<UsageSpendResult> {
+    const stated = await service.authority.call("metadata")
     const monthStart = localMonthBounds(asOf).startMs
-    const startMs = range === "24h" ? asOf - 24 * 60 * 60_000 : range === "7d" ? asOf - 7 * 24 * 60 * 60_000 : range === "Month" ? monthStart : Math.min(asOf, Date.parse(store.trackingStart))
+    const startMs = range === "24h" ? asOf - 24 * 60 * 60_000 : range === "7d" ? asOf - 7 * 24 * 60 * 60_000 : range === "Month" ? monthStart : Math.min(asOf, Date.parse(stated.trackingStart))
     const entries = startMs === asOf
       ? { start: new Date(asOf).toISOString(), end: new Date(asOf).toISOString(), groups: [] }
-      : store.rangeEntries({ startMs, endMs: asOf })
-    const metadata = usageMetadata(service, asOf, undefined, profile.id)
-    if (metadata.profileId !== profile.id || store.profileId !== profile.id) throw new Error("Usage authority does not match the resolved profile")
-    return projectUsageSpend({ metadata, range, entries, trackingStart: store.trackingStart, incomplete: (await deps.usageIncomplete?.(profile.id)) ?? false, current, metered: deps.meteredUsageSources?.(profile) ?? [], providerDisplayName })
+      : await service.authority.call("rangeEntries", { startMs, endMs: asOf })
+    const metadata = protocolMetadata(service, stated, asOf, profile.id)
+    if (metadata.profileId !== profile.id || stated.profileId !== profile.id) throw new Error("Usage authority does not match the resolved profile")
+    const current = observed ?? await currentUsageResult(service, stated, USAGE_CURRENT_FRESHNESS_MS, asOf, profile.id)
+    return projectUsageSpend({ metadata, range, entries, trackingStart: stated.trackingStart, incomplete: (await deps.usageIncomplete?.(profile.id)) ?? false, current, metered: deps.meteredUsageSources?.(profile) ?? [], providerDisplayName })
   }
 
   async function unifiedUsageAccounts(service: SubscriptionUsageService, profile: SubscriptionUsageServiceLease["profile"], asOf = usageNow(), freshnessMs = USAGE_CURRENT_FRESHNESS_MS): Promise<UsageAccountsResult> {
-    const current = currentUsageResult(service, freshnessMs, asOf, profile.id)
-    const store = openUsageStore(service)
-    if (store && store.profileId !== profile.id) throw new Error("Usage authority does not match the resolved profile")
+    const stated = await statedAuthority(service)
+    if (stated && stated.profileId !== profile.id) throw new Error("Usage authority does not match the resolved profile")
+    const current = await currentUsageResult(service, stated, freshnessMs, asOf, profile.id)
     const identified = current.accounts.flatMap((account) => account.identity === undefined ? [] : [{ sourceId: subscriptionSpendAccountCorrelationId(profile.id, account.providerId, account.instanceId), providerId: account.providerId, instanceId: account.instanceId, identity: account.identity }])
-    const captured = store?.accountsQuotaAccounting({ accounts: identified, asOf })
+    const captured = stated && await service.authority.call("accountsQuotaAccounting", { accounts: identified, asOf })
     const quotaBySource = new Map<string, UsageQuotaAccounting>(captured?.results.map((result) => [result.sourceId, result.quotaAccounting]))
     for (const account of current.accounts) {
       const sourceId = subscriptionSpendAccountCorrelationId(profile.id, account.providerId, account.instanceId)
       if (account.identity === undefined) quotaBySource.set(sourceId, { state: "window-unavailable" })
-      else if (!store) quotaBySource.set(sourceId, { state: "ledger-unavailable" })
+      else if (!stated) quotaBySource.set(sourceId, { state: "ledger-unavailable" })
     }
     // Each provider reads its own cap from its settings for this profile; the
     // config view already carries every declared key with its default.
@@ -161,32 +163,35 @@ export function createUnifiedUsage(deps: UnifiedUsageDeps) {
       const cap = definition.usage?.allowanceCap?.(providerSettings[definition.id] ?? {})
       return cap === undefined ? [] : [[definition.id, cap] as const]
     }))
-    const projectedCurrent = captured === undefined ? current : { ...current, revision: captured.revision, asOf: captured.asOf }
-    const activity = store ? await unifiedUsageSpend(service, profile, "Month", asOf, projectedCurrent) : undefined
+    const projectedCurrent = captured === undefined ? current : { ...current, asOf: captured.asOf }
+    const activity = stated ? await unifiedUsageSpend(service, profile, "Month", asOf, projectedCurrent) : undefined
     return projectUsageAccounts({ current: projectedCurrent, metered: deps.meteredUsageSources?.(profile) ?? [], quotaBySource, providerDisplayName, metricDetail, allowanceCaps, activity })
   }
 
-  function unifiedUsageHistory(service: SubscriptionUsageService, profile: SubscriptionUsageServiceLease["profile"], range: UsageHistoryRange, asOf = usageNow()): UsageHistoryResult {
-    const metadata = usageMetadata(service, asOf, undefined, profile.id)
+  async function unifiedUsageHistory(service: SubscriptionUsageService, profile: SubscriptionUsageServiceLease["profile"], range: UsageHistoryRange, asOf = usageNow()): Promise<UsageHistoryResult> {
+    const stated = await statedAuthority(service)
+    const metadata = protocolMetadata(service, stated, asOf, profile.id)
     if (metadata.profileId !== profile.id) throw new Error("Usage authority does not match the resolved profile")
-    const store = openUsageStore(service)
-    const observed = historyUsageResult(service, range, asOf)
+    const observed = await historyUsageResult(service, stated, range, asOf)
     // The All range reaches back to the ledger's first entry as well as the first sample, so spend and samples share one axis.
-    const history = store && range === "All" ? { ...observed, startMs: Math.min(observed.startMs, Date.parse(store.trackingStart)) } : observed
-    return projectUsageHistory({ metadata, history, spend: store && history.startMs < asOf ? store.hourlySpend({ startMs: history.startMs, endMs: asOf }) : undefined, current: currentUsageResult(service, USAGE_CURRENT_FRESHNESS_MS, asOf, profile.id), metered: deps.meteredUsageSources?.(profile) ?? [], providerDisplayName, metricDetail })
+    const history = stated && range === "All" ? { ...observed, startMs: Math.min(observed.startMs, Date.parse(stated.trackingStart)) } : observed
+    return projectUsageHistory({ metadata, history, spend: stated && history.startMs < asOf ? await service.authority.call("hourlySpend", { startMs: history.startMs, endMs: asOf }) : undefined, current: await currentUsageResult(service, stated, USAGE_CURRENT_FRESHNESS_MS, asOf, profile.id), metered: deps.meteredUsageSources?.(profile) ?? [], providerDisplayName, metricDetail })
   }
 
   async function openUnifiedUsage(scope: RuntimeAuthStatusScope, freshnessMs = 15 * 60_000, forceRefresh = false): Promise<UsageMutationResult> {
     if (!usageAuthority) return { ok: false, error: "Usage is unavailable" }
-    return withUsage(scope, async (service, profile) => {
-      const current = service.snapshot()
-      if (forceRefresh || current === undefined || usageNow() - current.checkedAtMs > freshnessMs) await service.check({ forceRefresh })
-      await deps.refreshSubscriptionSpendConsent?.(scope, service)
-      const metadata = usageMetadata(service, usageNow(), undefined, profile.id)
+    const { usage, service } = await withUsage(scope, async (leased, profile) => {
+      const current = leased.snapshot()
+      if (forceRefresh || current === undefined || usageNow() - current.checkedAtMs > freshnessMs) await leased.check({ forceRefresh })
+      const metadata = await usageMetadata(leased, usageNow(), profile.id)
       if (metadata.profileId !== profile.id) throw new Error("Usage authority does not match the resolved profile")
-      return { ok: true, usage: metadata }
+      return { usage: metadata, service: leased }
     })
+    // The consent read takes the profile lock. A profile deletion holds that lock while it waits for this lease, so the
+    // lease is released first.
+    await deps.refreshSubscriptionSpendConsent?.(scope, service)
+    return { ok: true, usage }
   }
 
-  return { withUsage, usageMetadata, currentUsageResult, usageNow, USAGE_CURRENT_FRESHNESS_MS, unifiedUsageAccounts, unifiedUsageSpend, unifiedUsageHistory, openUnifiedUsage }
+  return { withUsage, usageMetadata, usageNow, unifiedUsageAccounts, unifiedUsageSpend, unifiedUsageHistory, openUnifiedUsage }
 }

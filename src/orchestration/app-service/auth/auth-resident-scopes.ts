@@ -26,9 +26,10 @@ export function createResidentAuthScopes(options: {
   type ResidentScope = RuntimeAuthStatusScope | { readonly kind: "workflow"; readonly workflowId: string }
   const leases = new Map<string, { readonly scope: ResidentScope; readonly lease: SubscriptionUsageServiceLease }>()
   const subscriptionUsage = Object.assign(options.pool, {
+    /** Leases the service of the scope's profile for one request, which the close of the profile waits for. */
     acquireScope: async (scope: RuntimeAuthStatusScope) => {
       const resolved = await options.resolveProfile(scope)
-      return options.pool.acquire({ id: resolved.id, directory: resolved.directory })
+      return options.pool.acquireSettlement({ id: resolved.id, directory: resolved.directory })
     },
     subscribePublications: (listener: (profile: SubscriptionUsageServiceLease["profile"], scopes: readonly RuntimeAuthStatusScope[], service: SubscriptionUsageServiceLease["service"]) => void) => options.pool.onPublished((profile, service) => {
       const scopes: RuntimeAuthStatusScope[] = []

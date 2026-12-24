@@ -23,7 +23,7 @@ test("headless Usage authority drains the exact captured profile", async () => {
   expect(generation.profileId).toBe("profile-a")
   owner.assertGeneration(generation)
   expect(() => owner.assertGeneration({ ...generation, authorityIncarnation: "recreated" })).toThrow("identity does not match")
-  lease.append({
+  await lease.append({
     attemptId: "10000000-0000-4000-8000-000000000001",
     occurredAt: "2026-09-02T00:00:00.000Z",
     profileId: "profile-a",

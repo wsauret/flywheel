@@ -4,11 +4,8 @@ import { storedTokensToCredential } from "../../../infra/providers/auth/openai/o
 import { replaceCredentialInstance } from "../../../infra/providers/auth/store/auth-store-mutations.js"
 import { captureSubscriptionCredentials, meteredKeyAccount, type SubscriptionCredentials } from "../../../infra/providers/auth/auth-context.js"
 import { loadAuthStoreWithDiagnostics } from "../../../infra/providers/auth/store/auth-store.js"
-import {
-  createUsageAuthority,
-  type SubscriptionUsageAccount,
-  type UsageAuthority,
-} from "../../../infra/providers/llm/usage/usage-authority.js"
+import { awaitFetchLease, type SubscriptionUsageAccount } from "../../../infra/providers/llm/usage/subscription-usage-store.js"
+import { usageAuthorityHere, type HostedUsageAuthority, type UsageAuthorityHost } from "../../../infra/providers/llm/usage/usage-authority-host.js"
 import type { SubscriptionUsageSnapshot } from "../../../infra/providers/llm/usage/subscription-usage-store-codec.js"
 import type { SubscriptionUsageMetric, SubscriptionUsageOutcome, SubscriptionUsageReader, SubscriptionUsageResetConsumer, SubscriptionUsageResetOutcome, SubscriptionUsageRuntimeAccount } from "../../../infra/providers/llm/usage/subscription-usage.js"
 
@@ -94,7 +91,8 @@ interface SubscriptionUsageServiceDeps {
   readonly now?: () => number
   readonly random?: () => number
   readonly scheduler?: SubscriptionUsageScheduler
-  readonly openStore?: (profile: SubscriptionUsageProfile) => UsageAuthority
+  /** The thread that the usage authority runs on: the thread of the service by default. */
+  readonly authorityHost?: UsageAuthorityHost
   /** The runtime's launch authority, which each reader receives (`SubscriptionUsageReaderContext`). */
   readonly launcher?: LauncherScope
 }
@@ -102,12 +100,10 @@ interface SubscriptionUsageServiceDeps {
 export interface SubscriptionUsageService {
   readonly generation: () => SubscriptionUsageProfileGeneration | undefined
   readonly snapshot: () => SubscriptionUsagePublishedSnapshot | undefined
-  /** The profile-service-owned durable authority, stable across refresh. Callers never dispose it. Undefined while the
-   *  profile has no directory, and while its database does not open (ARCH-PROVIDERS-097). */
-  readonly store: () => UsageAuthority | undefined
-  /** The durable authority for work that cannot go on without it. It opens a database again that did not open before,
-   *  such as one that another process had locked, and throws the reason when it still does not open. */
-  readonly requireStore: () => UsageAuthority
+  /** The profile-service-owned durable authority, stable across refresh. The service opens its database when it starts,
+   *  and closes it when it settles. While the database does not open, such as one that another process has locked, each
+   *  call rejects with the reason and the next call opens it again (ARCH-PROVIDERS-097). */
+  readonly authority: Pick<HostedUsageAuthority, "call">
   /** The accounts of the current generation's providers as their owners hold them now: the auth store for a stored
    *  login, and the program for an external one. A paid-use decision is saved only for one of them. */
   readonly currentAccounts: () => readonly SubscriptionAccountIdentity[]
@@ -118,7 +114,6 @@ export interface SubscriptionUsageService {
   /** Replaces alert policy on the current generation without provider I/O. */
   readonly replaceThresholds: (thresholds: readonly number[]) => Promise<SubscriptionUsageProfileGeneration | undefined>
   /** Checks every captured account and publishes only after all accounts settle.
-   *  A check first opens a database again that did not open before.
    *  Without `forceRefresh`, a check does not read an account whose evidence is
    *  fresh, or whose last read failed less than one retry spacing ago. */
   readonly check: (options?: { readonly forceRefresh?: boolean }) => Promise<SubscriptionUsagePublishedSnapshot | undefined>
@@ -157,11 +152,6 @@ interface RuntimeGeneration {
   readonly abort: AbortController
   resetInFlight: Promise<SubscriptionUsageResetOutcome | { readonly kind: "stale" }> | undefined
   closed: boolean
-}
-
-interface CurrentUsage {
-  readonly snapshot: SubscriptionUsageSnapshot | undefined
-  readonly error: string | undefined
 }
 
 function defaultScheduler(): SubscriptionUsageScheduler {
@@ -267,14 +257,6 @@ function stateForOutcome(
   return stateForFailure(account, message, snapshot)
 }
 
-function currentUsage(store: UsageAuthority, account: SubscriptionUsageAccount): CurrentUsage {
-  try {
-    return { snapshot: store.current(account), error: undefined }
-  } catch {
-    return { snapshot: undefined, error: "subscription usage store read failed" }
-  }
-}
-
 export function createSubscriptionUsageService(deps: SubscriptionUsageServiceDeps): SubscriptionUsageService {
   const profile = Object.freeze({ ...deps.profile() })
   const scheduler = deps.scheduler ?? defaultScheduler()
@@ -286,8 +268,10 @@ export function createSubscriptionUsageService(deps: SubscriptionUsageServiceDep
   let closed = false
   let started = false
   let current: RuntimeGeneration | undefined
-  let store: UsageAuthority | undefined
+  const authority = (deps.authorityHost ?? usageAuthorityHere)(profile)
   let thresholds = immutableThresholds(deps.thresholds())
+  /** False from the first write of a replacement until its last one succeeds. */
+  let thresholdsStored = true
   let published: SubscriptionUsagePublishedSnapshot | undefined
   const transitions = createOrderedLane()
   let monitorCycle: Promise<void> | undefined
@@ -389,23 +373,25 @@ export function createSubscriptionUsageService(deps: SubscriptionUsageServiceDep
       .get(captured.definition.id)
       ?.find((account) => account.instanceId === captured.view.instanceId)
 
-  const readAccount = async (generation: RuntimeGeneration, captured: CapturedAccount, storeRefusal: string | undefined): Promise<SubscriptionUsageAccountState> => {
+  const readAccount = async (generation: RuntimeGeneration, captured: CapturedAccount): Promise<SubscriptionUsageAccountState> => {
     const view = captured.view
     if (view.identity === undefined || view.identity.trim() === "") return { kind: "identity-unavailable", account: view }
     if (captured.reader === undefined) return { kind: "unsupported", account: view }
-    if (store === undefined) return { kind: "failure", account: view, message: `subscription usage store is unavailable${storeRefusal === undefined ? "" : `: ${storeRefusal}`}` }
     const accountRef: SubscriptionUsageAccount = { providerId: view.providerId, instanceId: view.instanceId, identity: view.identity }
-    const before = currentUsage(store, accountRef)
+    const readCurrent = () => authority.call("current", accountRef)
+    let before: SubscriptionUsageSnapshot | undefined
+    try {
+      before = await readCurrent()
+    } catch (error) {
+      return { kind: "failure", account: view, message: `subscription usage store is unavailable: ${errorMessage(error)}` }
+    }
     let lease
     try {
-      lease = await store.acquireFetch(accountRef, { signal: generation.abort.signal })
+      lease = await awaitFetchLease({ claim: () => authority.call("claimFetch", accountRef), current: readCurrent }, { signal: generation.abort.signal })
     } catch {
-      return stateForFailure(view, "subscription usage fetch could not start", before.snapshot)
+      return stateForFailure(view, "subscription usage fetch could not start", before)
     }
-    if (lease === undefined) {
-      const after = currentUsage(store, accountRef)
-      return retainedState(view, after.error ?? "subscription usage fetch is busy; retained provider observation is inspection-only", after.snapshot)
-    }
+    if (lease === undefined) return retainedState(view, "subscription usage fetch is busy; retained provider observation is inspection-only", await readCurrent().catch(() => before))
     let outcome: SubscriptionUsageOutcome
     try {
       // An account removed since the capture has nothing to check until the
@@ -427,11 +413,11 @@ export function createSubscriptionUsageService(deps: SubscriptionUsageServiceDep
     }
     captured.providerReadAtMs = now()
     try {
-      const completion = store.completeFetch(lease, outcome, thresholds)
+      const completion = await authority.call("completeFetch", lease, outcome, thresholds)
       const snapshot = outcome.kind === "success" && completion.snapshot !== undefined && outcome.report.resetCredits !== undefined ? { ...completion.snapshot, resetCredits: outcome.report.resetCredits } : completion.snapshot
       return stateForOutcome(view, captured.definition.shortName, outcome, snapshot, completion.kind === "committed" || completion.kind === "unchanged")
     } catch {
-      return retainedState(view, "subscription usage result could not be stored; retained provider observation is inspection-only", before.snapshot)
+      return retainedState(view, "subscription usage result could not be stored; retained provider observation is inspection-only", before)
     }
   }
 
@@ -443,19 +429,17 @@ export function createSubscriptionUsageService(deps: SubscriptionUsageServiceDep
     ? isFresh(captured.state.snapshot, now(), freshnessMs)
     : captured.providerReadAtMs !== undefined && now() - captured.providerReadAtMs < SUBSCRIPTION_USAGE_FAILED_RETRY_MS
 
-  const checkAccount = (generation: RuntimeGeneration, captured: CapturedAccount, forceRefresh: boolean, storeRefusal: string | undefined): Promise<void> => {
+  const checkAccount = (generation: RuntimeGeneration, captured: CapturedAccount, forceRefresh: boolean): Promise<void> => {
     if (captured.inFlight !== undefined) return captured.inFlight
     if (!forceRefresh && settledRecently(captured)) return Promise.resolve()
-    const operation = readAccount(generation, captured, storeRefusal).then((state) => { captured.state = state }).finally(() => { captured.inFlight = undefined })
+    const operation = readAccount(generation, captured).then((state) => { captured.state = state }).finally(() => { captured.inFlight = undefined })
     captured.inFlight = operation
     return operation
   }
 
   const checkGeneration = async (generation: RuntimeGeneration, forceRefresh: boolean, accounts = generation.accounts): Promise<SubscriptionUsagePublishedSnapshot | undefined> => {
     if (closed || generation.closed || current !== generation) return undefined
-    // Once for the whole check, so a profile with no account recovers too.
-    const storeRefusal = openRefusal()
-    await Promise.all(accounts.map((captured) => checkAccount(generation, captured, forceRefresh, storeRefusal)))
+    await Promise.all(accounts.map((captured) => checkAccount(generation, captured, forceRefresh)))
     return publish(generation)
   }
 
@@ -513,28 +497,12 @@ export function createSubscriptionUsageService(deps: SubscriptionUsageServiceDep
     })
   }
 
-  const requireStore = (): UsageAuthority => {
-    if (store !== undefined) return store
-    if (closed || !existsSync(profile.directory)) throw new Error(`usage authority is unavailable for profile ${profile.id}`)
-    store = (deps.openStore ?? ((value) => createUsageAuthority({ profileDir: value.directory, profileId: value.id })))(profile)
-    return store
-  }
-
-  /** Opens the database of a profile that has a directory, unless it is open, and returns the reason when it does not
-   *  open. The database of one profile must not stop the project from opening, so only the work that needs it fails. */
-  const openRefusal = (): string | undefined => {
-    if (store !== undefined || !existsSync(profile.directory)) return undefined
-    try {
-      requireStore()
-      return undefined
-    } catch (error) {
-      return errorMessage(error)
-    }
-  }
-
   current = capture()
-  const startRefusal = openRefusal()
-  if (startRefusal !== undefined) log.warn("the usage database of an auth profile did not open, so requests of that profile fail until it opens", { profileId: profile.id, error: startRefusal })
+  // Opened now, so that the first request finds it open. Nothing waits for it: the database of one profile must not stop
+  // the project from opening, so only the work that needs it fails.
+  if (existsSync(profile.directory)) void authority.call("metadata").catch((error: unknown) => {
+    log.warn("the usage database of an auth profile did not open, so requests of that profile fail until it opens", { profileId: profile.id, error: errorMessage(error) })
+  })
 
   return {
     generation: () => current?.descriptor,
@@ -546,8 +514,7 @@ export function createSubscriptionUsageService(deps: SubscriptionUsageServiceDep
       return [...credentials].flatMap(([providerId, accounts]) => accounts.flatMap(({ instanceId, identity }) =>
         identity === undefined || identity.trim() === "" ? [] : [createSubscriptionAccountIdentity(providerId, instanceId, identity)]))
     },
-    store: () => store,
-    requireStore,
+    authority,
     snapshot: () => published,
     metric: (providerId, instanceId, metricName) => {
       const generation = current
@@ -572,13 +539,13 @@ export function createSubscriptionUsageService(deps: SubscriptionUsageServiceDep
           const resetConsumer = captured?.resetConsumer
           const credential = captured === undefined ? undefined : currentAccount(generation, captured)?.credential
           const identity = captured?.view.identity
-          if (store !== undefined && resetConsumer !== undefined && credential?.type === "oauth" && identity !== undefined) {
-            const prepared = store.prepareReset({ account: { providerId: input.providerId, instanceId: input.instanceId, identity }, expectedIncarnation: input.authorityIncarnation, expectedRevision: input.revision, actionId: input.actionId, providerKey: crypto.randomUUID() })
+          if (resetConsumer !== undefined && credential?.type === "oauth" && identity !== undefined) {
+            const prepared = await authority.call("prepareReset", { account: { providerId: input.providerId, instanceId: input.instanceId, identity }, expectedIncarnation: input.authorityIncarnation, expectedRevision: input.revision, actionId: input.actionId, providerKey: crypto.randomUUID() })
             if (prepared.kind === "stale") outcome = { kind: "stale" }
             else if (prepared.kind === "no-credit") outcome = { kind: "noCredit" }
             else {
               outcome = await resetConsumer({ accessToken: credential.access, accountId: credential.accountId, creditId: prepared.checkpoint.creditId, providerKey: prepared.checkpoint.providerKey, signal: generation.abort.signal })
-              if (outcome.kind !== "uncertain") store.completeReset(prepared.checkpoint)
+              if (outcome.kind !== "uncertain") await authority.call("completeReset", prepared.checkpoint)
             }
           }
         } catch {
@@ -594,18 +561,20 @@ export function createSubscriptionUsageService(deps: SubscriptionUsageServiceDep
       try { return await operation } finally { if (generation.resetInFlight === operation) generation.resetInFlight = undefined }
     },
     refresh,
-    replaceThresholds: (nextThresholds) => transitions.run(() => {
+    replaceThresholds: (nextThresholds) => transitions.run(async () => {
       const generation = current
-      if (closed || generation === undefined || isDeepStrictEqual(thresholds, nextThresholds)) return generation?.descriptor
-      const next = immutableThresholds(nextThresholds)
-      if (published !== undefined) {
-        for (const state of published.accounts) {
-          if (!("snapshot" in state) || state.snapshot === undefined) continue
-          for (const metric of state.snapshot.metrics) store?.setThresholds(state.snapshot, metric.metricKey, next)
-        }
-      }
-      thresholds = next
+      if (closed || generation === undefined || (thresholdsStored && isDeepStrictEqual(thresholds, nextThresholds))) return generation?.descriptor
+      // Set before the writes, so a report that commits between two of them stores the new thresholds too. After a refused
+      // write some accounts can hold the old thresholds and others the new ones, so the next replacement writes them all,
+      // also when it names the same thresholds.
+      thresholds = immutableThresholds(nextThresholds)
+      thresholdsStored = false
       generation.descriptor = Object.freeze({ ...generation.descriptor, thresholds })
+      for (const state of published?.accounts ?? []) {
+        if (!("snapshot" in state) || state.snapshot === undefined) continue
+        for (const metric of state.snapshot.metrics) await authority.call("setThresholds", state.snapshot, metric.metricKey, thresholds)
+      }
+      thresholdsStored = true
       if (published !== undefined) publish(generation)
       return generation.descriptor
     }),
@@ -648,7 +617,7 @@ export function createSubscriptionUsageService(deps: SubscriptionUsageServiceDep
       await transitions.settled()
       await monitorCycle?.catch(() => {})
       if (current !== undefined) await closeGeneration(current)
-      store?.dispose()
+      await authority.close()
     },
   }
 }

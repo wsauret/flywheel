@@ -36,6 +36,19 @@ export function hostedHere<T extends Closable<T>>(object: T): HostedMethods<T> {
   }
 }
 
+/** The object that `open` opens, on the thread that calls it. The first call
+ *  opens it. While `open` throws, each call rejects with its reason, and the
+ *  next call opens it again. */
+export function openedHere<T extends Closable<T>>(open: () => T): HostedMethods<T> {
+  const object = openedOnUse(open)
+  return {
+    call: async (method, ...args) => invoke(object.use(), method, args),
+    async close() {
+      try { object.close() } catch { /* The caller is done with the object, as with a Worker that fails to close it. */ }
+    },
+  }
+}
+
 /** The object that the Worker at `specifier` opens from `init` with
  *  `serveMethods`. The first call starts the Worker. A Worker that fails or
  *  ends fails each call it holds, and the next call starts a new one within

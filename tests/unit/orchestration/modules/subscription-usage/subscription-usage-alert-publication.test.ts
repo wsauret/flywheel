@@ -4,7 +4,9 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import type { AccessProviderDefinition } from "../../../../../src/infra/providers/llm/access/access-provider.js"
 import type { SubscriptionUsageReport } from "../../../../../src/infra/providers/llm/usage/subscription-usage.js"
+import { hostedHere } from "../../../../../src/infra/process/workers/worker-methods.js"
 import { createUsageAuthority } from "../../../../../src/infra/providers/llm/usage/usage-authority.js"
+import { servedUsageAuthority } from "../../../../../src/infra/providers/llm/usage/usage-authority-host.js"
 import { createUsageAppService as createFlywheelAppService } from "../../../../helpers/usage-app-service.js"
 import { createFrontendProjection } from "../../../../../src/orchestration/app-service/projections/frontend-projection.js"
 import { createRuntimeUiBus } from "../../../../../src/orchestration/app-service/projections/runtime-ui-bus.js"
@@ -89,9 +91,10 @@ describe("subscription usage current query", () => {
     }))
     let now = 10_000
     const providerRegistry = registry([provider], new Map([[provider.id, async () => ({ kind: "success" as const, report: report(now, 0.5) })]]))
+    const authority = trackStore(createUsageAuthority({ profileDir, profileId: "default", now: () => now }))
     const subscriptionUsage = createSubscriptionUsageService({
       profile: () => ({ id: "default", directory: profileDir }), registry: () => providerRegistry, thresholds: () => [], now: () => now,
-      openStore: () => trackStore(createUsageAuthority({ profileDir, profileId: "default", now: () => now })),
+      authorityHost: () => hostedHere(servedUsageAuthority(authority)),
     })
     const service = appService(profileDir, subscriptionUsage, () => now)
     const pool = createSubscriptionUsageServicePool({ create: () => subscriptionUsage })
@@ -100,15 +103,13 @@ describe("subscription usage current query", () => {
     expect((await service.query({ type: "usage.accounts", scope: { kind: "defaults" } })).sources.find((source) => source.kind === "subscription")?.observation.state).toBe("pending")
     await subscriptionUsage.check({ forceRefresh: true })
     await subscriptionUsage.refresh()
-    const generationStore = subscriptionUsage.store()
-    if (!generationStore) throw new Error("expected a generation-owned usage store")
     expect((await service.query({ type: "usage.accounts", scope: { kind: "defaults" }, freshnessMs: 1_000 })).sources.find((source) => source.kind === "subscription")?.observation.state).toBe("pending")
     now += 1
     expect((await service.query({ type: "usage.accounts", scope: { kind: "defaults" }, freshnessMs: 0 })).sources.find((source) => source.kind === "subscription")?.observation.state).toBe("stale")
 
     const finishRemoval = await pool.closeProfile("default")
     finishRemoval()
-    expect(() => generationStore.revision()).toThrow("disposed")
+    expect(() => authority.revision()).toThrow("disposed")
   })
 })
 
@@ -124,7 +125,7 @@ describe("subscription usage history query", () => {
     const usageStore = trackStore(createUsageAuthority({ profileDir, profileId: "default", now: () => now }))
     const subscriptionUsage = createSubscriptionUsageService({
       profile: () => ({ id: "default", directory: profileDir }), registry: () => providerRegistry, thresholds: () => [], now: () => now,
-      openStore: () => usageStore,
+      authorityHost: () => hostedHere(servedUsageAuthority(usageStore)),
     })
     await subscriptionUsage.check({ forceRefresh: true })
     const native = (remaining: number, observedAtMs: number) => ({

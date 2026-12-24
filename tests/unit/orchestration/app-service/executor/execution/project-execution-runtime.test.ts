@@ -1,12 +1,12 @@
 import { expect, mock, spyOn, test } from "bun:test"
 import { childRunCreated } from "../../../../../helpers/subagent-runs.js"
 import { Database } from "bun:sqlite"
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { createPersistentProcessManager } from "../../../../../../src/infra/supervision/persistent/persistent-process-manager.js"
 import * as eventLoopLag from "../../../../../../src/infra/diagnostics/event-loop-lag.js"
-import { resolveEventStoreDbFile } from "../../../../../../src/infra/platform/files/paths.js"
+import { authDir, resolveEventStoreDbFile, subscriptionUsageAuthorityDbFile } from "../../../../../../src/infra/platform/files/paths.js"
 import { EventReaderService } from "../../../../../../src/infra/substrate/store/event-store-effect.js"
 import { createConversationTreeProjection } from "../../../../../../src/orchestration/session/conversation/conversation-projection.js"
 import { installedChildSessionHistory } from "../../../../../../src/orchestration/session/control/module-session-operations.js"
@@ -80,8 +80,12 @@ async function composeExecutionKernel(f: ReturnType<typeof fixture>, persistent:
   }
 }
 
-test("execution composition opens no primary state connection, holds the lag sampler until shutdown, and leaves its authority usable after it", async () => {
+test("execution composition opens no primary state connection and no usage database, holds the lag sampler until shutdown, and leaves its authority usable after it", async () => {
   const f = fixture()
+  const profileDir = authDir(f.paths.userDataRoot, "default")
+  mkdirSync(profileDir, { recursive: true })
+  const usageDbFile = subscriptionUsageAuthorityDbFile(profileDir)
+  const usageConnections: string[] = []
   const releaseSampler = mock(() => {})
   using _sampler = spyOn(eventLoopLag, "ensureEventLoopLagSampler").mockReturnValue({ [Symbol.dispose]: releaseSampler })
   const persistent = createPersistentProcessManager()
@@ -89,6 +93,7 @@ test("execution composition opens no primary state connection, holds the lag sam
   const original = Database.prototype.exec
   const probe = spyOn(Database.prototype, "exec").mockImplementation(function(this: Database, sql: string) {
     if (this.filename === resolveEventStoreDbFile(f.paths.projectRoot) && !primaryConnections.has(this)) primaryConnections.set(this, new Error(sql).stack ?? sql)
+    if (this.filename === usageDbFile) usageConnections.push(new Error(sql).stack ?? sql)
     return original.call(this, sql)
   })
   const fetchProbe = spyOn(globalThis, "fetch")
@@ -98,10 +103,14 @@ test("execution composition opens no primary state connection, holds the lag sam
     expect(fetchProbe).not.toHaveBeenCalled()
     // Update work is the account service's. An executor composes none of it,
     // so it answers neither an update read nor the auto-install setting.
-    await expect(composition.client.query({ type: "updateSnapshot" })).rejects.toThrow(ACCOUNT_UPDATES_ONLY)
-    await expect(composition.client.dispatch({ type: "settings.set_update_auto_install", expected: true, value: false })).rejects.toThrow(ACCOUNT_UPDATES_ONLY)
-    probe.mockRestore()
+    // A matcher that waits for the promise itself hangs when a Worker message resumed this test.
+    const refusal = (call: Promise<unknown>) => call.then(() => "no refusal", (error: Error) => error.message)
+    expect(await refusal(composition.client.query({ type: "updateSnapshot" }))).toContain(ACCOUNT_UPDATES_ONLY)
+    expect(await refusal(composition.client.dispatch({ type: "settings.set_update_auto_install", expected: true, value: false }))).toContain(ACCOUNT_UPDATES_ONLY)
     expect(primaryConnections.size).toBe(0)
+    // The answer comes from the usage database, which only its Worker opens (ARCH-RUNTIME-011).
+    expect(await composition.client.query({ type: "usage.spend", scope: { kind: "defaults" } })).toMatchObject({ profileId: "default", revision: 0 })
+    expect(existsSync(usageDbFile)).toBe(true)
     let settlementWakes = 0
     const unsubscribe = composition.client.subscribe((event) => { if (event.type === "patch" && event.patch.payload.kind === "settlement.changed") settlementWakes++ })
     const opened = await composition.client.dispatch({ type: "chat.open" })
@@ -143,6 +152,7 @@ test("execution composition opens no primary state connection, holds the lag sam
     expect(shutdown).toMatchObject({ kind: "settled" })
     expect(releaseSampler).toHaveBeenCalledTimes(1)
     composition = undefined
+    expect(usageConnections).toEqual([])
     expect(f.state.available).toBe(true)
     await f.state.writer.append({ aggregateId: "probe", sessionId: "probe", type: "test.fact", version: 1, timestamp: 1, actor: "test", payload: {} })
     expect(f.store.aggregateSeq("probe")).toBe(0)
@@ -233,7 +243,7 @@ test("remote kernel uses the existing supervisor and chat runner delivery path",
     expect(kernel.projectionReader).toBe(f.state)
     expect(kernel.runtime.runSync(EventReaderService)).toBe(f.state)
     const sessionId = await supervisor.openSessionRuntime()
-    await expect(supervisor.sendChat(sessionId, "same runner")).resolves.toEqual({ ok: true })
+    expect(await supervisor.sendChat(sessionId, "same runner")).toEqual({ ok: true })
     await supervisor.ensureChatRunner(sessionId)
     expect(delivered).toEqual(["same runner"])
     const metadata = await f.state.sessions.read(sessionId)

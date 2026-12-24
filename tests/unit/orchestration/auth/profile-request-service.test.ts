@@ -24,7 +24,7 @@ describe("profile request service", () => {
     const authority = {
       profileId: "profile-a",
       authorityIncarnation: "incarnation-a",
-      append: () => ({ kind: "appended" as const }),
+      append: async () => ({ kind: "appended" as const }),
       release: async () => { calls.push("authority.release") },
     }
     const service = createProfileRequestService({
@@ -76,7 +76,7 @@ describe("profile request service", () => {
       acquireUsageSettlementAuthority: async () => ({
         profileId: "profile-b",
         authorityIncarnation: "incarnation-b",
-        append: () => ({ kind: "appended" as const }),
+        append: async () => ({ kind: "appended" as const }),
         release: async () => {},
       }),
       authConditions: {},
@@ -101,7 +101,7 @@ describe("profile request service", () => {
       acquireUsageSettlementAuthority: async ({ profileId }) => ({
         profileId,
         authorityIncarnation: `incarnation-${profileId}`,
-        append: () => ({ kind: "appended" as const }),
+        append: async () => ({ kind: "appended" as const }),
         release: async () => {},
       }),
       authConditions: {},

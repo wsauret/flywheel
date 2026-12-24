@@ -173,8 +173,8 @@ const PRODUCTION_COMPOSITION: BenchmarkRuntimeComposition = {
     });
     const residentUsage = await usagePool.acquire(authProfile);
     resources.defer(async () => { await residentUsage.release(); });
-    const authority = residentUsage.service.store();
-    if (!authority) throw new Error(`Usage authority is unavailable for profile ${authProfile.id}`);
+    // A run whose usage cannot be recorded does not start.
+    await residentUsage.service.authority.call("metadata");
     const usageOwner = createHeadlessUsageAuthorityOwner(authProfile);
     resources.defer(async () => { await usageOwner.settled(); });
     const resolveKey = createKeyResolver(createOwnedCredentialCommandRunner(launcher.scope));

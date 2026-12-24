@@ -45,7 +45,7 @@ test("child live cost counts each settled request once before and after terminal
           profileId: "profile-a", authorityIncarnation: "test",
           acquireAuthority: async () => ({
             profileId: "profile-a", authorityIncarnation: "test",
-            append: () => ({ kind: "appended" as const }), release: async () => {},
+            append: async () => ({ kind: "appended" as const }), release: async () => {},
           }),
         },
       },

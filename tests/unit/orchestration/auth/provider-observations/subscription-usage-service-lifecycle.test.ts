@@ -2,8 +2,9 @@ import { afterEach, describe, expect, spyOn, test } from "bun:test"
 import { Redacted } from "effect"
 import { Log } from "../../../../../src/infra/diagnostics/log.js"
 import type { SubscriptionUsageReader, SubscriptionUsageResetConsumer } from "../../../../../src/infra/providers/llm/usage/subscription-usage.js"
+import { hostedHere, openedHere } from "../../../../../src/infra/process/workers/worker-methods.js"
 import { createSubscriptionUsageStore } from "../../../../../src/infra/providers/llm/usage/subscription-usage-store.js"
-import { createUsageAuthority } from "../../../../../src/infra/providers/llm/usage/usage-authority.js"
+import { openServedUsageAuthority } from "../../../../../src/infra/providers/llm/usage/usage-authority-host.js"
 import { createSubscriptionUsageService } from "../../../../../src/orchestration/auth/provider-observations/subscription-usage-service.js"
 import { createProfileFixture, definition, readerFor, registry, report, writeAccounts } from "./_service-fixtures.js"
 
@@ -26,12 +27,13 @@ describe("subscription usage service lifecycle", () => {
       return { kind: "fetch-failure" }
     }
     let activeReader = reader
+    let opens = 0
     const service = createSubscriptionUsageService({
       profile: () => ({ id: "default", directory }),
       registry: () => registry(definitions, new Map([["supported", activeReader]])),
       thresholds: () => [],
+      authorityHost: (captured) => openedHere(() => { opens += 1; return openServedUsageAuthority(captured) }),
     })
-    const authority = service.store()
     const publications: number[] = []
     service.onPublished((snapshot) => { publications.push(snapshot.generation) })
     const check = service.check({ forceRefresh: true })
@@ -50,7 +52,7 @@ describe("subscription usage service lifecycle", () => {
     expect(publications).toEqual([])
     expect((await service.check())?.accounts[0]?.kind).toBe("supported")
     expect(publications).toEqual([generation.generation])
-    expect(service.store()).toBe(authority)
+    expect(opens).toBe(1)
     await service.settled()
   })
 
@@ -70,7 +72,6 @@ describe("subscription usage service lifecycle", () => {
       thresholds: () => [],
     })
     const first = service.generation()
-    const authority = service.store()
     await service.check({ forceRefresh: true })
     writeAccounts(directory, definitions, "second-secret")
     const second = await service.refresh()
@@ -79,7 +80,6 @@ describe("subscription usage service lifecycle", () => {
     expect(second?.generation).not.toBe(first?.generation)
     expect(second?.identity).not.toBe(first?.identity)
     expect(seen).toEqual(["first-secret", "second-secret"])
-    expect(service.store()).toBe(authority)
     await service.settled()
   })
 
@@ -158,7 +158,7 @@ describe("subscription usage service lifecycle", () => {
   test.each([
     { name: "one account", definitions: [definition("chatgpt")] },
     { name: "no account", definitions: [] },
-  ])("a usage database that does not open fails only the work that needs it, and the next check opens it again: $name", async ({ definitions }) => {
+  ])("a usage database that does not open fails only the work that needs it, and the next work opens it again: $name", async ({ definitions }) => {
     const directory = profile("refused-database")
     writeAccounts(directory, definitions)
     using warn = spyOn(Log.create({ service: "subscription-usage-service" }), "warn").mockImplementation(() => {})
@@ -168,21 +168,20 @@ describe("subscription usage service lifecycle", () => {
       registry: () => registry(definitions, new Map(definitions.map(({ id }) => [id, async () => ({ kind: "success" as const, report: report(id, 10_000) })]))),
       thresholds: () => [],
       now: () => 10_000,
-      openStore: ({ id, directory: profileDir }) => {
+      authorityHost: (captured) => openedHere(() => {
         if (locked) throw new Error("database is locked")
-        return createUsageAuthority({ profileDir, profileId: id })
-      },
+        return openServedUsageAuthority(captured)
+      }),
     })
     try {
-      expect(service.store()).toBeUndefined()
       const refused = await service.check({ forceRefresh: true })
       expect(refused?.accounts.map((state) => "message" in state ? state.message : state.kind)).toEqual(definitions.map(() => "subscription usage store is unavailable: database is locked"))
-      expect(() => service.requireStore()).toThrow("database is locked")
+      await expect(service.authority.call("metadata")).rejects.toThrow("database is locked")
       expect(warn.mock.calls).toEqual([["the usage database of an auth profile did not open, so requests of that profile fail until it opens", { profileId: "default", error: "database is locked" }]])
 
       locked = false
       const recovered = await service.check()
-      expect(service.store()).toBeDefined()
+      expect(await service.authority.call("metadata")).toMatchObject({ profileId: "default" })
       expect(recovered?.accounts.map(({ kind }) => kind)).toEqual(definitions.map(() => "supported"))
     } finally {
       service.closeAdmission()
@@ -206,11 +205,11 @@ describe("subscription usage service lifecycle", () => {
       }]])),
       thresholds: () => [],
       now: () => 10_000,
-      openStore: (capturedProfile) => {
-        const store = createUsageAuthority({ profileDir: capturedProfile.directory, profileId: capturedProfile.id })
-        store.acquireFetch = async () => undefined
-        return store
-      },
+      // Another process holds the fetch lease, and its reading is the snapshot above.
+      authorityHost: (captured) => hostedHere({
+        ...openServedUsageAuthority(captured),
+        claimFetch: () => ({ kind: "lost", lease: { providerId: "supported", instanceId: "account", subjectDigest: "digest", owner: "other-process", readerGeneration: 1, fence: 1, leaseExpiresAtMs: 0 } }),
+      }),
     })
 
     expect((await service.check())?.accounts[0]).toMatchObject({ kind: "stale", message: "subscription usage fetch is busy; retained provider observation is inspection-only" })
@@ -237,9 +236,8 @@ describe("subscription usage service lifecycle", () => {
       now: () => 10_000,
     })
     await service.check({ forceRefresh: true })
-    const authority = service.store()
-    if (authority === undefined) throw new Error("Usage authority did not open")
-    const reviewed = { authorityIncarnation: authority.incarnation(), revision: authority.revision() }
+    const { incarnation: authorityIncarnation, revision } = await service.authority.call("metadata")
+    const reviewed = { authorityIncarnation, revision }
 
     expect(await service.applyReset({ providerId: provider.id, instanceId: "account", ...reviewed, actionId: "first" })).toEqual({ kind: "nothingToReset" })
     expect(providerReads).toBe(2)
@@ -261,10 +259,9 @@ describe("subscription usage service lifecycle", () => {
     } })
     const service = createSubscriptionUsageService({ profile: () => ({ id: "default", directory }), registry: () => registry([provider], new Map([[provider.id, reader]])), thresholds: () => [], now: () => 10_000 })
     await service.check({ forceRefresh: true })
-    const authority = service.store()
-    if (authority === undefined) throw new Error("Usage authority did not open")
+    const { incarnation: authorityIncarnation, revision } = await service.authority.call("metadata")
 
-    expect(await service.applyReset({ providerId: provider.id, instanceId: "account", authorityIncarnation: authority.incarnation(), revision: authority.revision(), actionId: "isolated" })).toEqual({ kind: "noCredit" })
+    expect(await service.applyReset({ providerId: provider.id, instanceId: "account", authorityIncarnation, revision, actionId: "isolated" })).toEqual({ kind: "noCredit" })
     expect(providerReads).toBe(2)
     await service.settled()
   })
@@ -285,9 +282,8 @@ describe("subscription usage service lifecycle", () => {
     }
     const service = createSubscriptionUsageService({ profile: () => ({ id: "default", directory }), registry: () => registry([provider], new Map([[provider.id, reader]]), new Map([[provider.id, consumer]])), thresholds: () => [], now: () => 10_000 })
     await service.check({ forceRefresh: true })
-    const authority = service.store()
-    if (authority === undefined) throw new Error("Usage authority did not open")
-    const operation = service.applyReset({ providerId: provider.id, instanceId: "account", authorityIncarnation: authority.incarnation(), revision: authority.revision(), actionId: "lifecycle" })
+    const { incarnation: authorityIncarnation, revision } = await service.authority.call("metadata")
+    const operation = service.applyReset({ providerId: provider.id, instanceId: "account", authorityIncarnation, revision, actionId: "lifecycle" })
     await started.promise
 
     service.closeAdmission()
@@ -295,10 +291,10 @@ describe("subscription usage service lifecycle", () => {
     const shutdown = Promise.all([service.settled(), service.settled()]).then(() => { settled = true })
     await aborted.promise
     expect(settled).toBe(false)
-    expect(() => authority.revision()).not.toThrow()
+    await expect(service.authority.call("metadata")).resolves.toMatchObject({ revision })
     release.resolve()
     await shutdown
     expect(await operation).toEqual({ kind: "uncertain" })
-    expect(() => authority.revision()).toThrow("Usage authority is disposed")
+    await expect(service.authority.call("metadata")).rejects.toThrow("closed")
   })
 })

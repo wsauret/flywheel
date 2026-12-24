@@ -345,6 +345,55 @@ describe("usage authority", () => {
     store.dispose();
   });
 
+  test("a quota window that cuts an hour at each bound sums exactly the included ledger rows of its account", () => {
+    const { store } = authority();
+    const startMs = at("10:30:00.000");
+    const endMs = at("13:30:00.000");
+    const included = { attribution: { kind: "candidate", providerId: "chatgpt", instanceId: "account-a" }, spendMode: "included", classification: "subscription_equivalent" } as const;
+    let attempts = 0;
+    const append = (atMs: number, overrides: Partial<MeasuredUsageEntry> = {}) => {
+      attempts += 1;
+      store.append(entry({ ...included, attemptId: `00000000-0000-4000-8000-${String(attempts).padStart(12, "0")}`, occurredAt: new Date(atMs).toISOString(), ...overrides }));
+    };
+    const priced = (estimatedUsd: number) => ({ price: { kind: "priced", estimatedUsd, rateCard: {}, provenance: "live" } }) as const;
+    // Both sides of each bound, both sides of each hour that a bound cuts, and whole hours between them.
+    const times = [startMs - 1, startMs, at("10:59:59.999"), at("11:00:00.000"), at("11:20:00.000"), at("12:10:00.000"), at("12:59:59.999"), at("13:00:00.000"), endMs - 1, endMs, at("13:59:59.999")];
+    // Plain addition of these amounts is off by the rounding that the compensated sum() keeps.
+    for (const [index, time] of times.entries()) for (const usd of [0.1, 0.1, 0.1, 0.005]) append(time, { ...priced(usd), model: index % 2 === 0 ? "gpt-a" : "gpt-b" });
+    append(at("12:05:00.000"), { coverage: "partial" });
+    append(at("12:06:00.000"), { tokens: { input: 7, output: 3, cacheRead: null, cacheWrite: 2, reasoning: 1 } });
+    append(at("12:07:00.000"), { price: { kind: "unavailable", reason: "no rate card" } });
+    append(at("12:08:00.000"), { credentialLineage: "00000000-0000-4000-8000-000000000099" });
+    store.append({ ...unmeasured("00000000-0000-4000-8000-000000000900", "2025-01-15T12:09:00.000Z"), ...included });
+    // Each of these differs from a row that counts in one filtered column.
+    append(at("11:30:00.000"), { attribution: { ...included.attribution, providerId: "anthropic" } });
+    append(at("11:30:00.000"), { attribution: { ...included.attribution, instanceId: "account-b" } });
+    append(at("11:30:00.000"), { spendMode: "prepaid", classification: "real_spend" });
+    const ledger = new Database(store.dbFile);
+    try {
+      // The entry codec refuses these two pairs, but the columns can hold them.
+      for (const [index, [mode, classification]] of ([["included", "real_spend"], ["prepaid", "subscription_equivalent"]] as const).entries()) {
+        ledger.query("insert into usage_ledger select ?, occurred_at_ms, profile_id, attribution_kind, provider_id, instance_id, ?, credential_lineage, model, ?, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, reasoning_tokens, price_available, estimated_usd, entry_json, coverage, cache_read_unreported from usage_ledger where occurred_at_ms = ? limit 1").run(`direct-${index}`, mode, classification, at("11:20:00.000"));
+      }
+      store.record({ providerId: "chatgpt", instanceId: "account-a", identity: "subject-a", providerStatus: "ok", observedAtMs: startMs, metrics: [
+        { metricKey: "window", label: "Window", scope: { kind: "account" }, rank: 0, timing: { kind: "exact", startMs, endMs }, usedFraction: 0.5 },
+      ] });
+
+      const rows = ledger.query<{ [column: string]: number }, [number, number]>(`select sum(coverage <> 'unmeasured') attempts, sum(coverage = 'unmeasured') unmeasuredAttempts, sum(coverage = 'partial') partialAttempts, sum(cache_read_unreported) = 0 cacheComplete,
+        sum(input_tokens) inputTokens, sum(output_tokens) outputTokens, sum(cache_read_tokens) cacheReadTokens, sum(cache_write_tokens) cacheWriteTokens, sum(reasoning_tokens) reasoningTokens, sum(estimated_usd) includedValueUsd, max(coverage <> 'unmeasured' and price_available = 0) priceUnavailable
+        from usage_ledger where profile_id = 'default' and attribution_kind = 'candidate' and provider_id = 'chatgpt' and instance_id = 'account-a' and spend_mode = 'included' and classification = 'subscription_equivalent' and occurred_at_ms >= ? and occurred_at_ms < ?`).get(startMs, endMs)!;
+      // Eight of the eleven times are inside the window, and four single entries have usage.
+      expect(rows).toMatchObject({ attempts: 8 * 4 + 4, unmeasuredAttempts: 1, partialAttempts: 1, cacheComplete: 0, priceUnavailable: 1 });
+      const result = store.accountsQuotaAccounting({ accounts: [{ sourceId: "chatgpt:a", providerId: "chatgpt", instanceId: "account-a", identity: "subject-a" }], asOf: at("12:00:00.000") });
+      expect(result.results).toEqual([{ sourceId: "chatgpt:a", quotaAccounting: { state: "available", windows: [
+        expect.objectContaining({ ...rows, cacheComplete: false, priceUnavailable: true, startMs, endMs }),
+      ] } }]);
+    } finally {
+      ledger.close();
+      store.dispose();
+    }
+  });
+
   test("an interrupted protocol 7 upgrade counts the remaining attempts exactly once", () => {
     const { store, root } = authority();
     store.append(entry());

@@ -44,7 +44,7 @@ test("child request spend reaches the parent on a tool-use response before attem
         acquireAuthority: async () => ({
           profileId: "profile",
           authorityIncarnation: "test-authority",
-          append: (entry) => { entries.push(entry); return { kind: "appended" } },
+          append: async (entry) => { entries.push(entry); return { kind: "appended" } },
           release: async () => {},
         }),
       })
@@ -118,7 +118,7 @@ test.each([false, true])("settled child requests update parent metrics before ch
         acquireAuthority: async (profileId) => ({
           profileId,
           authorityIncarnation: "test-authority",
-          append: () => ({ kind: "appended" }),
+          append: async () => ({ kind: "appended" as const }),
           release: async () => {},
         }),
       })

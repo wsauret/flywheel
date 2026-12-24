@@ -92,6 +92,7 @@ import { heldSessionLineage, sessionSubtree } from "../../../session/metadata/ca
 import { readChatTurnEnd } from "../../../session/control/chat-session-run-evidence.js"
 import { isResumableTurnEnd } from "../../../session/conversation/turn-end-record.js"
 import type { MutationEvidenceService } from "../../projections/changes/mutation-evidence-service.js"
+import type { UsageAuthorityHost } from "../../../../infra/providers/llm/usage/usage-authority-host.js"
 const log = Log.create({ service: "runtime-composition" })
 
 export interface RuntimeCompositionOptions extends StartupDirectories {
@@ -118,6 +119,8 @@ export interface RuntimeCompositionOptions extends StartupDirectories {
    *  such as headless chat, is headless: its shell offers no mutating
    *  declaration (PI-AGENT-119). */
   readonly interactive?: boolean
+  /** The thread that each profile's usage authority runs on: the thread of the composition by default. */
+  readonly usageAuthorityHost?: UsageAuthorityHost
   /** Canonical active tools omitted from every runner and workflow admission in this run. */
   readonly disabledTools?: readonly string[]
   /** A headless run's own profile selector and auth snapshot. */
@@ -401,6 +404,7 @@ async function composeRuntime(options: RuntimeCompositionOptions, scope: Runtime
     resolveKey,
     own: (name, resource, dispose) => scope.own(name, resource, dispose),
     subscriptionUsageThresholds: () => [],
+    usageAuthorityHost: options.usageAuthorityHost,
     interactive: options.interactive === true,
     sessionStore, workflowHosts, capacityWaits, eventReader, eventWriter, onStored: eventStore.onStored, availability, runtimeConfig,
     chatDefault: options.chatDefault ?? { kind: "pending" },

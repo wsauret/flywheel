@@ -406,7 +406,6 @@ function freePlanHarness(service: ReturnType<typeof createProviderModelPreferenc
       const plan = plans.get(account.instanceId)
       return plan === undefined || account.identity !== `${account.instanceId}@example.com` ? undefined : snapshot(account.instanceId, plan)
     },
-    dispose: () => {},
   })
   let opened = 0
   let publications = 0
@@ -423,7 +422,7 @@ function freePlanHarness(service: ReturnType<typeof createProviderModelPreferenc
       ...testAuthContext(),
       subscriptionCredentials: new Map([["chatgpt", accounts.map((instanceId) => ({ instanceId, identity: identity(instanceId), credential: { type: "oauth" as const, access: Redacted.make("at"), expires: 0 } }))]]),
     }),
-    openUsage: () => { opened += 1; return counter.reader },
+    readUsage: async (_profile, read) => { opened += 1; return read.map((account) => counter.reader.current(account)) },
     resolveCatalog: async () => ({
       providers: new Map([["chatgpt", models]]),
       accounts: new Map(accounts.map((id) => [accessProviderAccountKey(candidate(id)), models])),

@@ -62,7 +62,7 @@ export function imageRequests(answers: { readonly chatgpt?: Answer; readonly ope
   });
   const { availability, ...observed } = fakeAvailability(script);
   const settlement = createProcessUsageSettlement({
-    acquireAuthority: async (profileId) => ({ profileId, authorityIncarnation: "i", append: () => ({ kind: "appended" }), release: async () => {} }),
+    acquireAuthority: async (profileId) => ({ profileId, authorityIncarnation: "i", append: async () => ({ kind: "appended" as const }), release: async () => {} }),
     onCommitted: (entry) => { settled.push(entry); },
   });
   const usage = {

@@ -33,6 +33,7 @@ import { createSessionAuthAdmission, ensureSessionAuthProfile, type SessionAuthA
 import { prepareWorkflowDeps, type WorkflowDeps } from "../../agent-runtime/runner/workflow-deps.js"
 import { createSubscriptionUsageRuntime } from "../../auth/provider-observations/runtime-composition.js"
 import type { SubscriptionUsageServiceLease, SubscriptionUsageServicePool } from "../../auth/provider-observations/subscription-usage-service-pool.js"
+import { acquireUsageSettlementLease, readProfileUsage } from "../../auth/provider-observations/usage-authority-leases.js"
 import { createProfileRefreshCoordinator } from "./profile-refresh-coordinator.js"
 import { getSharedModelsClient } from "../../config/models/llm-clients.js"
 import { createSubscriptionSpendConsentRuntime } from "../../auth/subscription-spend-consent/runtime-composition.js"
@@ -62,6 +63,7 @@ import { capacityWaitRechecks, type CapacityWaits } from "./capacity-wait-rechec
 import type { RuntimeChatDefault } from "../../../protocol/runtime/app-service-types.js"
 import type { RuntimeModelCatalogRefreshScope } from "../../../protocol/auth/provider-model-preference-protocol-types.js"
 import { isExternalLoginDefinition, type AccessProviderAccountIdentity } from "../../../infra/providers/auth/provider-account.js"
+import type { UsageAuthorityHost } from "../../../infra/providers/llm/usage/usage-authority-host.js"
 const log = Log.create({ service: "auth-runtime" })
 
 export interface AuthRuntimeOptions {
@@ -77,6 +79,8 @@ export interface AuthRuntimeOptions {
   readonly persistentProcessesForcedByCli: boolean
   readonly own: <T>(name: string, resource: T, dispose: (owned: T) => Promise<void> | void) => T
   readonly subscriptionUsageThresholds: () => readonly number[]
+  /** The thread that each profile's usage authority runs on: the calling thread by default. */
+  readonly usageAuthorityHost?: UsageAuthorityHost
   readonly interactive: boolean
   readonly sessionStore: Pick<SessionStore, "get" | "refreshDeps">
   readonly workflowHosts: Pick<WorkflowHosts, "refreshDeps">
@@ -219,6 +223,7 @@ export async function createAuthRuntime(options: AuthRuntimeOptions): Promise<Au
     thresholds: options.subscriptionUsageThresholds,
     monitor: options.interactive,
     onCapabilitiesChanged: (listener) => options.capabilities.onChange(() => listener()),
+    authorityHost: options.usageAuthorityHost,
     ...(launcher === undefined ? {} : { launcher }),
   })
   const residentScopes = createResidentAuthScopes({
@@ -274,6 +279,7 @@ export async function createAuthRuntime(options: AuthRuntimeOptions): Promise<Au
       },
     }),
     refreshMetadata: (signal) => getSharedModelsClient(options.userDataRoot).refresh(signal),
+    readUsage: (profile, accounts) => readProfileUsage(subscriptionUsagePool, { id: profile.id, directory: profile.directory }, accounts),
     // Every session takes the eligibility that background discovery or a saved refusal published. A profile that a
     // session, a workflow, or the defaults hold resident is open; a released or deleted one is not.
     apply: async (profileId) => { await settleProviderModelMutation(async () => ({ profileId })) }, holdsProfile: (profile) => residentLease(profile.id, profile.directory) !== undefined,
@@ -301,21 +307,6 @@ export async function createAuthRuntime(options: AuthRuntimeOptions): Promise<Au
       pool: subscriptionUsagePool, consentCache: consentCaptureCache,
       ...(view === undefined ? {} : { view }),
     })
-  }
-  const acquireUsageSettlementAuthority = async (profile: { readonly profileDir: string; readonly profileId: string }) => {
-    const lease = await subscriptionUsagePool.acquireSettlement({ id: profile.profileId, directory: profile.profileDir })
-    try {
-      const authority = lease.service.requireStore()
-      return {
-        profileId: authority.profileId,
-        authorityIncarnation: authority.incarnation(),
-        append: authority.append,
-        release: lease.release,
-      }
-    } catch (error) {
-      await lease.release()
-      throw error
-    }
   }
   const refreshConsentView = async (profileId: string, profileDirectory: string, refreshEvidence = false): Promise<SubscriptionSpendConsentView> => {
     const resident = residentLease(profileId, profileDirectory)
@@ -370,7 +361,7 @@ export async function createAuthRuntime(options: AuthRuntimeOptions): Promise<Au
     },
     awaitDiscovery: prepareEligibility.awaitDiscovery,
     captureSubscriptionAdmissionFor: captureProfileSubscriptionAdmission,
-    acquireUsageSettlementAuthority,
+    acquireUsageSettlementAuthority: (profile) => acquireUsageSettlementLease(subscriptionUsagePool, { id: profile.profileId, directory: profile.profileDir }),
     authConditions,
     captureRuntimeConfigFor: (profileId) => () => captureRuntimeConfigRequest(options.runtimeConfig.snapshot(), profileId, options.persistentProcessesForcedByCli),
     recordModelRefusal: (record) => { prepareEligibility.recordModelRefusal(record) },

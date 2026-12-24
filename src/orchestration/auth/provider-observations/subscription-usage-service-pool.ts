@@ -10,7 +10,12 @@ type SubscriptionUsagePublicationListener = (profile: SubscriptionUsageProfile, 
 type ThresholdPolicy = readonly number[] | ((profileId: string) => readonly number[])
 
 export interface SubscriptionUsageServicePool {
-  acquire(profile: SubscriptionUsageProfile): Promise<SubscriptionUsageServiceLease>
+  /** Leases the profile's service, which monitors its accounts while the pool runs. A lease with `monitor: false` starts
+   *  no monitoring, for work that only reads what the usage authority holds and must cause no provider read. */
+  acquire(profile: SubscriptionUsageProfile, options?: { readonly monitor?: boolean }): Promise<SubscriptionUsageServiceLease>
+  /** Leases the service for work that ends by itself, such as one settlement or one Usage request. A close of the profile
+   *  or of the pool that begins later keeps the usage authority open until the lease is released, so the holder must not
+   *  wait for that close before it releases. */
   acquireSettlement(profile: SubscriptionUsageProfile): Promise<SubscriptionUsageServiceLease>
   onPublished(listener: SubscriptionUsagePublicationListener): () => void
   closeProfile(profileId: string): Promise<() => void>
@@ -34,9 +39,12 @@ interface PoolEntry {
   readonly service: SubscriptionUsageService
   readonly unsubscribe: () => void
   leases: number
+  /** An ordinary lease asked for monitoring, so the service monitors while the pool runs. */
+  monitored: boolean
   closing: Promise<void> | undefined
-  settlementLeases: number
-  settlementWaiter: (() => void) | undefined
+  /** The leases of admitted work, which a close waits for. */
+  admittedLeases: number
+  admittedWaiter: (() => void) | undefined
 }
 
 interface ProfileClosure {
@@ -65,7 +73,7 @@ export function createSubscriptionUsageServicePool(options: SubscriptionUsageSer
     if (entry.closing !== undefined) return entry.closing
     entry.service.closeAdmission()
     entry.closing = (async () => {
-      if (entry.settlementLeases > 0) await new Promise<void>((resolve) => { entry.settlementWaiter = resolve })
+      if (entry.admittedLeases > 0) await new Promise<void>((resolve) => { entry.admittedWaiter = resolve })
       await entry.service.settled()
     })().finally(() => {
       entry.unsubscribe()
@@ -74,12 +82,12 @@ export function createSubscriptionUsageServicePool(options: SubscriptionUsageSer
     return entry.closing
   }
 
-  const acquire = async (profile: SubscriptionUsageProfile): Promise<SubscriptionUsageServiceLease> => {
+  const acquire: SubscriptionUsageServicePool["acquire"] = async (profile, { monitor = true } = {}) => {
     if (closed) throw closedPoolRefusal()
     const closure = profileClosures.get(profile.id)
     if (closure !== undefined) {
       await closure.admission
-      return acquire(profile)
+      return acquire(profile, { monitor })
     }
     let entry = entries.get(profile.id)
     if (entry?.closing !== undefined) {
@@ -89,7 +97,7 @@ export function createSubscriptionUsageServicePool(options: SubscriptionUsageSer
         // A failed generation close is replaced before new work is admitted.
       }
       if (closed) throw closedPoolRefusal()
-      return acquire(profile)
+      return acquire(profile, { monitor })
     }
     if (entry !== undefined && entry.profile.directory !== profile.directory) {
       throw new Error(`subscription usage profile directory changed for ${profile.id}`)
@@ -101,15 +109,19 @@ export function createSubscriptionUsageServicePool(options: SubscriptionUsageSer
         profile: captured,
         service,
         leases: 0,
+        monitored: false,
         closing: undefined,
-        settlementLeases: 0,
-        settlementWaiter: undefined,
+        admittedLeases: 0,
+        admittedWaiter: undefined,
         unsubscribe: service.onPublished(() => {
           for (const listener of publicationListeners) listener(captured, service)
         }),
       }
       entries.set(captured.id, entry)
-      if (started) service.start()
+    }
+    if (monitor) {
+      entry.monitored = true
+      if (started) entry.service.start()
     }
     entry.leases += 1
     let released = false
@@ -129,19 +141,19 @@ export function createSubscriptionUsageServicePool(options: SubscriptionUsageSer
     const entry = entries.get(profile.id)
     if (!entry || entry.service !== lease.service || entry.closing !== undefined) {
       await lease.release()
-      throw new Error(`usage settlement admission is closed for profile ${profile.id}`)
+      throw new Error(`usage admission is closed for profile ${profile.id}`)
     }
-    entry.settlementLeases += 1
+    entry.admittedLeases += 1
     let released = false
     return Object.freeze({
       ...lease,
       release: async () => {
         if (released) return
         released = true
-        entry.settlementLeases -= 1
-        if (entry.settlementLeases === 0) {
-          entry.settlementWaiter?.()
-          entry.settlementWaiter = undefined
+        entry.admittedLeases -= 1
+        if (entry.admittedLeases === 0) {
+          entry.admittedWaiter?.()
+          entry.admittedWaiter = undefined
         }
         await lease.release()
       },
@@ -189,7 +201,7 @@ export function createSubscriptionUsageServicePool(options: SubscriptionUsageSer
     start: () => {
       if (closed || started) return
       started = true
-      for (const entry of entries.values()) entry.service.start()
+      for (const entry of entries.values()) if (entry.monitored) entry.service.start()
     },
     pause: () => {
       started = false

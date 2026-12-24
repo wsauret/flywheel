@@ -67,13 +67,10 @@ export function createSubscriptionUsageService(services: UsageServicePorts): Sub
     start() {
       if (started || !accepting) return
       started = true
-      unsubscribe.push(services.onSelectionChanged(follow), services.config.subscribe(subscriptionUsageConfigSection, follow), accounting().subscriptionUsage.subscribePublications((_profile, _scopes, service) => {
+      unsubscribe.push(services.onSelectionChanged(follow), services.config.subscribe(subscriptionUsageConfigSection, follow), accounting().subscriptionUsage.subscribePublications((profile, _scopes, service) => {
         if (!accepting || !services.enabled()) return
-        const generation = service.generation()
-        const store = service.store()
-        if (!generation || !store) return
-        for (const account of generation.accounts) if (account.identity !== undefined) {
-          void materializer.materializePending(store, account).catch((error: unknown) => log.warn("usage alert materialization failed", { error: errorMessage(error) }))
+        for (const account of service.generation()?.accounts ?? []) if (account.identity !== undefined) {
+          void materializer.materializePending({ profileId: profile.id, authority: service.authority }, account).catch((error: unknown) => log.warn("usage alert materialization failed", { error: errorMessage(error) }))
         }
       }))
       void follow().catch((error: unknown) => log.warn("usage monitoring start failed", { error: errorMessage(error) }))

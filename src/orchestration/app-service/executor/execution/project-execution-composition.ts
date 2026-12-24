@@ -6,6 +6,7 @@ import type { RuntimeOwnership } from "../../runtime/runtime-ownership.js"
 import { runningFoldCodeIdentity } from "../../../../infra/update/distribution/running-build.js"
 import { resolveProjectionFoldCacheDbFile } from "../../../../infra/platform/files/paths.js"
 import { attachProjectionFoldCache, openProjectionFoldCache, writesOnWorker } from "../../../../infra/substrate/projection/projection-fold-cache.js"
+import { usageAuthorityOnWorker } from "../../../../infra/providers/llm/usage/usage-authority-host.js"
 
 /** Composes execution over state-worker authority without acquiring its generation.
  * The caller keeps state alive until disposal completes. No startup maintenance
@@ -17,7 +18,7 @@ export async function createProjectExecutionRuntime(
     readonly accountPid: number
   },
 ): Promise<RuntimeComposition> {
-  return await assembleProjectRuntime({ ...options, served: options.state.sessions }, (scope, backgroundLane) =>
+  return await assembleProjectRuntime({ ...options, served: options.state.sessions, usageAuthorityHost: usageAuthorityOnWorker }, (scope, backgroundLane) =>
     createProjectExecutionKernel(options.projectRoot, options.state, options.accountPid, scope, backgroundLane))
 }
 

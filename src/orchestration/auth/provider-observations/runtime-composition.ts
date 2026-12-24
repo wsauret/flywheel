@@ -7,6 +7,7 @@ import { foldSubscriptionUsageIntoAvailability } from "./usage-availability-fold
 
 import type { AccessProviderRegistry } from "../../config/models/access-provider-registry.js"
 import type { LauncherScope } from "../../../infra/process-supervisor.js"
+import type { UsageAuthorityHost } from "../../../infra/providers/llm/usage/usage-authority-host.js"
 const log = Log.create({ service: "runtime-composition" })
 
 interface UsageOwnership {
@@ -18,6 +19,8 @@ interface SubscriptionUsagePoolOptions {
   /** The initial monitoring policy; the pool owns every later replacement. */
   readonly thresholds?: readonly number[]
   readonly monitor: boolean
+  /** The thread that each profile's usage authority runs on: the calling thread by default. */
+  readonly authorityHost?: UsageAuthorityHost
   /** The runtime's launch authority, for a usage reader that asks a program that owns the login. */
   readonly launcher?: LauncherScope
 }
@@ -33,6 +36,7 @@ export function createSubscriptionUsagePool(options: SubscriptionUsagePoolOption
       registry: options.registry,
       thresholds: () => thresholds,
       monitor: options.monitor,
+      authorityHost: options.authorityHost,
       ...(options.launcher === undefined ? {} : { launcher: options.launcher }),
     }),
   })
@@ -44,6 +48,8 @@ export interface SubscriptionUsageRuntimeOptions {
   readonly thresholds: () => readonly number[]
   readonly monitor: boolean
   readonly onCapabilitiesChanged: (listener: () => void) => () => void
+  /** The thread that each profile's usage authority runs on: the calling thread by default. */
+  readonly authorityHost?: UsageAuthorityHost
   /** The runtime's launch authority, for a usage reader that asks a program that owns the login. */
   readonly launcher?: LauncherScope
 }
@@ -53,6 +59,7 @@ export function createSubscriptionUsageRuntime(options: SubscriptionUsageRuntime
     registry: options.registry,
     thresholds: options.thresholds(),
     monitor: options.monitor,
+    authorityHost: options.authorityHost,
     ...(options.launcher === undefined ? {} : { launcher: options.launcher }),
   }), (servicePool) => { servicePool.closeAdmission(); return servicePool.settled() })
   // Publications start after the composition acquires the availability owner; a

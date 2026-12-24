@@ -335,7 +335,6 @@ describe("subscription usage authority", () => {
     const account = { providerId: "github_copilot", instanceId: "account-a", identity: "example-user" } as const;
     store.record({ providerId: account.providerId, instanceId: account.instanceId, identity: account.identity, providerStatus: "ok", observedAtMs: 1_700_000_000_000, spendSources: [], metrics: [{ metricKey: "credits", label: "Credits", scope: { kind: "account" }, rank: 0, timing: { kind: "unavailable" }, used: { kind: "count", value: 12.5, unit: "credits", provenance: "provider", precision: "exact" } }] }, [75]);
     expect(store.current(account)?.metrics[0]?.used?.value).toBe(12.5);
-    expect(store.crossedThresholds(account)).toEqual([]);
     expect(store.alerts(account)).toEqual([]);
     store.dispose();
   });
