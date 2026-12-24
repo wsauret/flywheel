@@ -1,0 +1,66 @@
+README.md
+  h_4b47e9e4a8b456 57
+docs/privacy.md
+  h_4b47e9e4a8b456 58,64,68,70,72
+docs/product-intent/agent-methods.md
+  h_4b47e9e4a8b456 714
+src/infra/providers/llm/access/model-listing.ts
+  h_4b47e9e4a8b456 162
+src/infra/providers/llm/access/stencil-cloud.ts
+  h_4b47e9e4a8b456 1
+src/infra/providers/llm/provider-request-identity.ts
+  h_4b47e9e4a8b456 10,52
+src/orchestration/agent-runtime/llm/adapters/chat-completions/chat-completions.ts
+  h_4b47e9e4a8b456 204
+src/orchestration/modules/provider-omp-pass/module.ts
+  h_4b47e9e4a8b456 22-23,27,36,48,53,64,91
+src/orchestration/modules/provider-omp-pass/usage-reader.ts
+  h_4b47e9e4a8b456 19-20,25,27,30,33,38,41
+src/orchestration/modules/provider-omp-pass/wire.ts
+  h_4b47e9e4a8b456 3
+src/orchestration/modules/spotlight/module.ts
+  h_4b47e9e4a8b456 10
+src/orchestration/modules/spotlight/ranker.ts
+  h_4b47e9e4a8b456 2
+tests/fixtures/modules/baseline.json
+  h_4b47e9e4a8b456 1776-1777
+tests/unit/cli/commands/cli-auth.test.ts
+  h_4b47e9e4a8b456 404
+tests/unit/infra/providers/llm/access/api-key-rejection.test.ts
+  h_4b47e9e4a8b456 29,31-32
+tests/unit/infra/providers/llm/provider-request-identity.test.ts
+  h_4b47e9e4a8b456 32,34
+tests/unit/orchestration/agent-runtime/llm/adapters/chat-completions/openrouter-request-shape.test.ts
+  h_4b47e9e4a8b456 258-259
+tests/unit/orchestration/agent-runtime/llm/routing/client-factory-omp-pass.test.ts
+  h_4b47e9e4a8b456 2,31,75
+tests/unit/orchestration/modules/provider-omp-pass/catalog.test.ts
+  h_4b47e9e4a8b456 33,66,100
+tests/unit/orchestration/modules/provider-omp-pass/usage-reader.test.ts
+  h_4b47e9e4a8b456 18,31,40
+tests/unit/orchestration/modules/spotlight/module.test.ts
+  h_4b47e9e4a8b456 41
+tests/unit/orchestration/modules/spotlight/ranker.test.ts
+  h_4b47e9e4a8b456 15
+vscode/README.md
+  h_4b47e9e4a8b456 37
+vscode/docs/about-flywheel.md
+  h_4b47e9e4a8b456 49
+vscode/package.json
+  h_4b47e9e4a8b456 4
+vscode/walkthroughs/what.md
+  h_4b47e9e4a8b456 16
+website/src/pages/index.astro
+  h_4b47e9e4a8b456 74
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "5f43dbcd2f35d14c3c2a89ee35210b5ab2d9cf31",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
