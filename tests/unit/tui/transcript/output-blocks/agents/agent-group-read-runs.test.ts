@@ -304,6 +304,15 @@ describe("AgentGroupBlock read runs", () => {
     expect(frame).not.toContain("tokens")
   })
 
+  it("says that an interrupt holds the agents still to start beside the header's Interrupt and Resume, on one whole line at 80 columns", async () => {
+    const row = workflowDetail({ workflowId: "workflow-session", admittedActions: ["workflow.interrupt", "workflow.resume", "workflow.delete"], startsHeld: true })
+    const held = await renderToolGroup(workflowCard("active", cardOf(FANOUT.reviews, false)), { width: 80, cards: { row: () => row } })
+    expect(held).toMatch(/interrupt\s+resume/)
+    expect(held.match(/│ An interrupt holds the agents still to start\. Resume starts them\. +│/g)).toHaveLength(1)
+    const failing = await renderToolGroup(workflowCard("active", cardOf(FANOUT.reviewsFailing, false)), { width: 100, cards: { row: () => row } })
+    expect(failing).toContain("│ An interrupt holds the agents still to start. Resume starts them and runs failed agents again. │")
+  })
+
   // A hold that drops empties its cache until a fresh read lands, so the
   // card's live activity and Interrupt would vanish for a moment.
   it("keeps a running card's holds across a token update and drops them once the run completes", async () => {

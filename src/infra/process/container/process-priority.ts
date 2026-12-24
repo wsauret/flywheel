@@ -46,10 +46,7 @@ function priorityApi(): PriorityApi | undefined {
 export function establishProcessPriority(priority: ProcessPriority | undefined, api: PriorityApi | undefined = priorityApi()): boolean {
   if (priority === undefined || process.platform === "win32") return true
   if (!api) return false
-  const lowered = (): boolean => {
-    const nice = api.symbols.getpriority(PRIO_PROCESS, 0)
-    return nice >= BACKGROUND_NICE && nice <= 19
-  }
+  const lowered = (): boolean => api.symbols.getpriority(PRIO_PROCESS, 0) >= BACKGROUND_NICE
   return lowered() || (api.symbols.setpriority(PRIO_PROCESS, 0, BACKGROUND_NICE) === 0 && lowered())
 }
 

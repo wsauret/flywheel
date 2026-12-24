@@ -225,6 +225,26 @@ test("the full-size card says why a changed definition stops the run and offers 
   } finally { damaged.dispose() }
 })
 
+test("the full-size card says that an interrupt holds the agents still to start, and what the Resume beside its Interrupt starts", () => {
+  const failed: LoadedWorkflowView = { ...VIEW, tree: { ...VIEW.tree, nodes: VIEW.tree.nodes.map(node => node.id === "map:item:1:phase:1" ? { ...node, disposition: "failed" as const } : node) } }
+  const live = [{ attemptId: "map:item:1:phase:2:attempt:1", sessionId: "review-a", operations: 1, duration: 0, revision: 1 }]
+  const held = "Start every agent that an interrupt holds and run any failed agent again, with no new message."
+  const both = ["workflow.interrupt", "workflow.resume"] as const
+  for (const { view, detail, notice, title } of [
+    { view: VIEW, detail: { admittedActions: both, startsHeld: true as const }, notice: "An interrupt holds the agents still to start. Resume starts them.", title: held },
+    { view: failed, detail: { admittedActions: both, startsHeld: true as const }, notice: "An interrupt holds the agents still to start. Resume starts them and runs failed agents again.", title: held },
+    { view: failed, detail: { admittedActions: both }, notice: undefined, title: "Run the failed agents again, with no new message. Every finished agent that does not read a failed agent's output keeps its result." },
+    { view: VIEW, detail: { admittedActions: ["workflow.interrupt"] as const }, notice: undefined, title: undefined },
+  ]) {
+    const mounted = fixture.mountCardScreen(view, detail, undefined, live)
+    try {
+      assert.deepEqual(mounted.text().match(/An interrupt holds.*?(?:them|again)\./g) ?? [], notice === undefined ? [] : [notice])
+      assert.deepEqual(mounted.labels(), title === undefined ? ["Interrupt", "Models"] : ["Interrupt", "Resume", "Models"])
+      assert.equal(mounted.title("Resume"), title)
+    } finally { mounted.dispose() }
+  }
+})
+
 test("the full-size card's header counts active time for interrupted and canceled runs", () => {
   // The phases started at the epoch, so a wall-clock span would read years.
   const interrupted = fixture.mountCardScreen(VIEW, {

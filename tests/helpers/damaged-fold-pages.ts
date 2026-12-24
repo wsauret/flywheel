@@ -10,7 +10,7 @@ interface LaterProcess {
   readonly store: LocalSqliteEventStore
   readonly reader: AsyncEventStateReadSurface
   readonly writer: AsyncEventWriter
-  close(): void
+  close(): Promise<void>
 }
 
 /** Saves the fold of conversation `conversationId` to the fold cache at
@@ -36,7 +36,7 @@ export async function laterProcessWithDamagedPages(input: {
     await createConversationTreeProjection(reader, input.conversationId).replay()
     await saved.promise
   } finally {
-    seedCache.close()
+    await seedCache.close()
     seeding.close()
   }
   const damage = new Database(input.cachePath)
@@ -50,5 +50,5 @@ export async function laterProcessWithDamagedPages(input: {
   const cache = openProjectionFoldCache(input.cachePath, "build-a")
   const reader = asAsyncEventReadSurface(store)
   attachProjectionFoldCache([reader], cache, "state")
-  return { store, reader, writer: asAsyncEventWriter(store), close: () => { cache.close(); store.close() } }
+  return { store, reader, writer: asAsyncEventWriter(store), close: async () => { await cache.close(); store.close() } }
 }

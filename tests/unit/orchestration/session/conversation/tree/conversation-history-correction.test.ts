@@ -388,7 +388,7 @@ describe("history correction pass", () => {
       expect([corrected("paged"), corrected("adjacent")]).toEqual([1, 0])
       expect(store.read({ aggregateId: "workspace", types: ["workspace.facts.checked"] })).toHaveLength(1)
     } finally {
-      later.close()
+      await later.close()
     }
   })
 

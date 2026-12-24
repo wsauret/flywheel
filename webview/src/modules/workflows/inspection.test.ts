@@ -214,6 +214,39 @@ test("inline workflow menus keep admitted controls and dispatch the selected act
   } finally { mounted.dispose() }
 })
 
+test("an inline workflow card says in place that an interrupt holds agents, and what the Resume beside its Interrupt starts", async () => {
+  const { mountWorkflowActivity } = await loadActivityFixture()
+  let publish: ((reading: WorkflowReading) => void) | undefined
+  const running: WorkflowDetail = { ...detail, workflowState: "running", admittedActions: ["workflow.interrupt"] }
+  const beside: WorkflowDetail = { ...running, admittedActions: ["workflow.interrupt", "workflow.resume"] }
+  const run = (first: "completed" | "failed"): LoadedWorkflowView => {
+    const agent = (id: string, status: LoadedWorkflowView["attempts"][number]["status"]) => ({ id, definitionId: id, briefId: id, name: id, status })
+    const attempts = [agent("draft", first), agent("review", "running"), agent("report", "pending")]
+    return { attemptsStatus: "loaded", state: "running", attempts, tree: plainAgentTree(attempts) }
+  }
+  const plan = run("completed")
+  const failing = run("failed")
+  const mounted = mountWorkflowActivity({
+    kind: "agentGroup", id: "held-card", toolUseId: "workflow-call", containerKind: "workflow", status: "active", label: "Review", description: "Review files",
+    children: [], totalToolCount: 1, timestamp: 0, linkUri: "flywheel://workflow/run",
+  }, { subscribe: (_id, notify) => { publish = notify; notify({ detail: running, view: plan, live: [] }); return Object.assign(() => {}, { update() {} }) } })
+  const notices = () => mounted.text().match(/An interrupt holds.*?(?:them|again)\./g) ?? []
+  const resumeTitles = () => mounted.elements().filter(node => node.properties["aria-label"] === "Resume").map(node => node.properties.title)
+  const held = "Start every agent that an interrupt holds and run any failed agent again, with no new message."
+  try {
+    const card = mounted.elements().find(node => String(node.properties.class).split(" ").includes("workflow-card"))
+    assert.ok(card)
+    assert.deepEqual([notices(), resumeTitles()], [[], []])
+    publish?.({ detail: { ...beside, startsHeld: true }, view: plan, live: [] })
+    assert.deepEqual([notices(), resumeTitles()], [["An interrupt holds the agents still to start. Resume starts them."], [held]])
+    publish?.({ detail: { ...beside, startsHeld: true }, view: failing, live: [] })
+    assert.deepEqual([notices(), resumeTitles()], [["An interrupt holds the agents still to start. Resume starts them and runs failed agents again."], [held]])
+    publish?.({ detail: beside, view: failing, live: [] })
+    assert.deepEqual([notices(), resumeTitles()], [[], ["Run the failed agents again, with no new message. Every finished agent that does not read a failed agent's output keeps its result."]])
+    assert.ok(mounted.elements().includes(card), "the hold must not replace the card")
+  } finally { mounted.dispose() }
+})
+
 test("a resident transcript card keeps its values across demand changes and new lanes, and reads only the domains it demands", async () => {
   const reads: string[] = []
   const populated = view("running")

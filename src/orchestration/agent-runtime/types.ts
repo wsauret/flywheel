@@ -184,7 +184,6 @@ export interface AgentLifecycleCallbacks {
   readonly continuedWait?: RestoredAgentWait;
   /** Set for a maintenance runner (`AgentLoopMaintenance`). */
   readonly maintenance?: AgentLoopMaintenance;
-  readonly onCompactionContinuation?: () => void | Promise<void>;
   readonly onTurnEnded?: (ctx: TurnEndedContext) => void | Promise<void>;
   /** After each settled tool batch outside a compaction's save round; a runtime notice enqueued here reaches the next request with the batch's results. */
   readonly onToolBatchSettled?: () => void | Promise<void>;
@@ -292,6 +291,8 @@ interface AgentBaseOptions {
   speed?: ModelSpeed;
   /** The recorded brief of an unattended agent, which every reset opening restates. */
   standingBrief?: () => Promise<import("../session/conversation/tree/brief-entry.js").StandingBrief | undefined>;
+  /** The bounded text that the enabled modules add to every reset opening. See AgentLoopOptions. */
+  resetContribution?: () => Promise<string | undefined>;
   /** Token cap for proactive compaction before ratio-based context pressure.
    *  An accessor read per compaction check so live settings edits apply. */
   proactiveCompactionThreshold?: () => number;

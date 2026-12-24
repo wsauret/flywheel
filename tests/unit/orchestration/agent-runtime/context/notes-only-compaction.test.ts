@@ -49,7 +49,10 @@ for (const [trigger, checkpointState] of [
   ["automatic", "oversized"],
   ["overflow", "present"],
   ["idle", "present"],
+  ["parked manual", "present"],
 ] as const) {
+  // A reset of a parked chat runs its save round, opens the fresh context, and requests nothing more.
+  const parked = trigger === "idle" || trigger === "parked manual";
   test(`${trigger} reset, checkpoint ${checkpointState}, is durable`, async () => {
     const projectRoot = mkdtempSync(join(tmpdir(), "notes-reset-"));
     const store = createSqliteEventStore(join(projectRoot, "events.sqlite"));
@@ -59,7 +62,7 @@ for (const [trigger, checkpointState] of [
       await writer.commitUserTurn("old task");
       writer.beginTurn();
       writer.recordCanonicalMessage({ kind: "assistant", content: "old answer ".repeat(4000) });
-      if (trigger === "idle") writer.recordCanonicalMessage({ kind: "user", content: "Prepare to park.", origin: "human" });
+      if (parked) writer.recordCanonicalMessage({ kind: "user", content: "Prepare to park.", origin: "human" });
       await writer.flushSavePoint();
       const initial = await writer.buildContext({ allowAssistantTail: true });
       const requests: StreamOptions[] = [];
@@ -106,7 +109,7 @@ for (const [trigger, checkpointState] of [
         async *streamWithTools(request) {
           requests.push({ ...request, messages: [...request.messages] });
           if (trigger === "overflow" && requests.length === 1) throw normalizeProviderAttemptFailure(new ContextLengthExceededError());
-          if (trigger !== "overflow" && checkpointState !== "oversized" && requests.length === (trigger === "idle" ? 2 : 1)) {
+          if (trigger !== "overflow" && checkpointState !== "oversized" && requests.length === (parked ? 2 : 1)) {
             yield { kind: "tool_use", toolCall: { id: "latest", name: "checkpoint_replace", input: { section: "nextStep", value: "Saved immediately before compaction." } } } as const;
             yield { kind: "done", stopReason: "tool_use" } as const;
             return;
@@ -121,14 +124,15 @@ for (const [trigger, checkpointState] of [
         providerSessionKey: "reset", promptCacheKey: "reset", artifactScopeId: "reset", retrievalSessionId: "reset",
         seed: { kind: "resume", priorMessages: [...initial.messages] },
         checkpoint,
+        resetContribution: async () => "The module's record.",
         onContextReset: () => { contextResets += 1; },
         onSystemMessage: (content) => { visibleMessages.push(content); },
         onEvent: (event) => events.push(event), flushCanonicalMessages: () => writer.flushSavePoint(),
         persistence: { history: { append: writer.recordCanonicalMessage }, recordCompaction: async (input) => (await writer.recordCompaction(input))?.messages },
         inputSource: {
           drainPending: () => { if (trigger === "manual" && !queued) { queued = true; return compactInput(); } return null; },
-          ...(trigger === "idle" ? { prepareWaitForInput: () => ({
-            commit: async () => { if (queued) return null; queued = true; return { ...compactInput(), source: "idle" as const }; },
+          ...(parked ? { prepareWaitForInput: () => ({
+            commit: async () => { if (queued) return null; queued = true; return trigger === "idle" ? { ...compactInput(), source: "idle" as const } : compactInput(); },
             cancel: async () => {},
           }) } : {}),
         },
@@ -145,7 +149,8 @@ for (const [trigger, checkpointState] of [
       const opening = replay[0];
       expect(opening).toMatchObject({ kind: "user", origin: "system" });
       if (opening?.kind !== "user" || typeof opening.content !== "string") throw new Error("missing checkpoint opening");
-      expect(opening.content).toContain("fresh context window");
+      expect(opening.content).toContain("\n\nThe module's record.\n\nA fresh context window has started");
+      expect(JSON.stringify(replay).split("The module's record.")).toHaveLength(2);
       expect(visibleMessages).not.toContain(opening.content);
       const blocks = branchBlocks(branch, { executionCwd: projectRoot });
       expect(blocks.filter((block) => block.kind === "system" && block.message === opening.content)).toHaveLength(0);
@@ -179,7 +184,7 @@ for (const [trigger, checkpointState] of [
       // A save round that never writes asks until its bound of four requests before it resets unsaved.
       const checkpointRequests = requests.filter((request) => JSON.stringify(request.messages).includes("Save the checkpoint now:"));
       expect(checkpointRequests.length).toBe(trigger === "overflow" ? 0 : checkpointState === "oversized" ? 4 : 1);
-      if (trigger === "idle") expect(requests).toHaveLength(2);
+      if (parked) expect(requests).toHaveLength(2);
       else if (trigger !== "manual") {
         expect(JSON.stringify(requests.at(-1)?.messages)).not.toContain("old task");
         expect(requests.at(-1)?.messages[0]).toEqual(opening);

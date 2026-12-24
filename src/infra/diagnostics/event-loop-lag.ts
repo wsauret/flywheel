@@ -86,7 +86,7 @@ export function ensureEventLoopLagSampler(options: { readonly observeStallsFromM
     },
   };
   holds.add(hold);
-  if (holds.size === 1) schedule(performance.now() + SAMPLE_INTERVAL_MS);
+  if (holds.size === 1) schedule(performance.now() + SAMPLE_INTERVAL_MS, threadCpuMs());
   return hold;
 }
 
@@ -100,27 +100,38 @@ function stop(): void {
   stalls.end();
 }
 
-function schedule(targetAt: number): void {
+/** The CPU time that the calling thread has used, which costs about 1 us to read. */
+function threadCpuMs(): number {
+  const { user, system } = process.threadCpuUsage();
+  return (user + system) / 1000;
+}
+
+function schedule(targetAt: number, cpuFromMs: number): void {
   sampleTargetAt = targetAt;
   sampleTimer = scheduleTimer(() => {
     const now = performance.now();
     const lagMs = Math.max(0, now - targetAt);
+    const cpuNowMs = threadCpuMs();
     samples.push({ at: now, lagMs });
     if (samples.length > MAX_SAMPLES) {
       const cutoff = now - RETENTION_MS;
       samples = samples.filter((sample) => sample.at >= cutoff);
     }
     const observeFrom = observeStallsFromMs ?? warnOnStallMs;
-    if (observeFrom !== null && lagMs >= observeFrom) observeStall(now, lagMs);
+    if (observeFrom !== null && lagMs >= observeFrom) observeStall(now, lagMs, cpuNowMs - cpuFromMs);
     gapUnits = new Map();
     gapEndedSpans = [];
-    schedule(now + SAMPLE_INTERVAL_MS);
+    schedule(now + SAMPLE_INTERVAL_MS, cpuNowMs);
   }, SAMPLE_INTERVAL_MS);
   sampleTimer.unref?.();
 }
 
 interface Stall {
   readonly lagMs: number;
+  /** The CPU time that the loop's thread used since the sample before the
+   *  stall. Near `lagMs`, the loop ran for the whole stall. Near zero, it
+   *  waited for a CPU, the disk, or a lock. */
+  readonly cpuMs: number;
   /** The last probed unit that blew its budget before the stall, as kind:name. */
   readonly unit?: string;
   readonly unitMs?: number;
@@ -133,6 +144,7 @@ const stalls = coalesceRepeats<Stall>({
   first: (_condition, stall) => {
     log.warn("event loop stalled", {
       lagMs: stall.lagMs,
+      cpuMs: stall.cpuMs,
       recentSlowUnit: stall.unit === undefined ? undefined : `${stall.unit} ${stall.unitMs}ms`,
       inflight: stall.inflight,
       gapUnits: stall.gapUnits,
@@ -145,11 +157,15 @@ const stalls = coalesceRepeats<Stall>({
       return cause === undefined ? [] : [cause];
     });
     const unattributed = repeats.events.length - causes.length;
+    const cpuMs = repeats.events.reduce((sum, stall) => sum + stall.cpuMs, 0);
+    const elapsedMs = repeats.events.reduce((sum, stall) => sum + SAMPLE_INTERVAL_MS + stall.lagMs, 0);
     log.warn("event loop stalled again", {
       count: repeats.count,
       windowMs: repeats.windowMs,
       maxLagMs: lags.at(-1),
       p90LagMs: lags[Math.min(lags.length - 1, Math.floor(lags.length * 0.9))],
+      // The share of the stalled time in which the loop ran instead of waited.
+      cpuShare: Math.round((cpuMs / elapsedMs) * 100) / 100,
       topUnit: mostFrequent(causes),
       ...(unattributed > 0 ? { unattributed } : {}),
     });
@@ -182,7 +198,7 @@ function mostFrequent(values: readonly string[]): string | undefined {
  *  delayed async work, or native work outside any JS frame, such as the
  *  thread join of an ending Worker. A span does not prove that its work
  *  occupied the loop. */
-function observeStall(now: number, lagMs: number): void {
+function observeStall(now: number, lagMs: number, cpuMs: number): void {
   const inflight = [
     ...gapEndedSpans,
     ...[...inflightSpans.values()].map((span) => `${span.kind}:${span.name}+${Math.round(now - span.startedAt)}ms`),
@@ -190,6 +206,7 @@ function observeStall(now: number, lagMs: number): void {
   const slow = recentSlowUnit && now - recentSlowUnit.endedAt <= RECENT_SLOW_RETENTION_MS ? recentSlowUnit : undefined;
   const stall: Stall = {
     lagMs: Math.round(lagMs),
+    cpuMs: Math.round(cpuMs),
     gapUnits: [...gapUnits].map(([unit, total]) => ({ unit, count: total.count, overlapMs: Math.round(total.overlapMs) }))
       .sort((a, b) => b.overlapMs - a.overlapMs)
       .slice(0, MAX_ATTRIBUTED_SPANS),

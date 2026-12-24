@@ -8,7 +8,7 @@ import { createExperimentChatObserver } from "./experiments/chat-observer.js"
 import { executeExperimentCommand } from "./experiments/experiment-command.js"
 import { createExperimentWorktree, validateExperimentWorktree } from "./experiments/git/git-worktree.js"
 import { experimentFilesAreTracked } from "./experiments/charter.js"
-import { experimentStopRetirement, findExperimentInterruption } from "./experiments/operation-owner.js"
+import { experimentStopRetirement, findExperimentInterruption, findPendingResult } from "./experiments/operation-owner.js"
 import { createExperimentProjection } from "./experiments/state/projection.js"
 import { renderExperimentSystemPromptFragment } from "./experiments/system-prompt-fragment.js"
 import { experimentToolExecutionGate, experimentToolOmissions } from "./experiments/guards/tool-execution-gate.js"
@@ -134,6 +134,7 @@ export const experimentsModule = {
       const projection = createExperimentProjection(context.projectionReader, context.sessionId)
       return createExperimentChatObserver({
         replay: () => projection.replay(),
+        pendingResult: () => findPendingResult((kinds) => context.eventStore.readInFlight(context.sessionId, kinds)),
         record: async (fact) => { await context.writer.record(fact) },
         enqueueSilentSystem: context.enqueueSilentSystem,
         showSystemMessage: context.showSystemMessage,

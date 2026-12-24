@@ -454,7 +454,7 @@ async function liveArtifacts(corpusCase: CorpusCase, root: string): Promise<Sani
   const sessionStore = createSessionStore(runtime, runtime.runSync(EventReaderService))
   sessionStore.openSessionRuntime({ sessionId: corpusCase.sessionId, conversationId: corpusCase.conversationId })
   const sequencer = createRuntimeUiPatchSequencer(); const patches: RuntimeUiPatch[] = []
-  const outputProjection = createOutputProjection({ sessionStore, projector: () => async (block) => block, onLiveWorkChanged: () => () => {}, onStored: () => () => {}, keptOutput: { liveOutput: () => ({}) }, shipped: createShippedOutput({ publish: (input) => { const patch = sequencer.publish(input); patches.push(patch); return patch } }) })
+  const outputProjection = createOutputProjection({ sessionStore, projector: () => async (block) => block, cutCard: () => undefined, onLiveWorkChanged: () => () => {}, onStored: () => () => {}, keptOutput: { liveOutput: () => ({}) }, shipped: createShippedOutput({ publish: (input) => { const patch = sequencer.publish(input); patches.push(patch); return patch } }) })
   const output = createOutputSession({ sessionId: corpusCase.sessionId, executionCwd: SANITIZED_PROJECT_DIR, updateEntry: (patch) => sessionStore.updateChatEntry(corpusCase.sessionId, patch) })
   try {
     patches.length = 0

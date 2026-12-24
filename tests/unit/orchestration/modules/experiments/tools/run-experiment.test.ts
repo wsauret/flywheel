@@ -36,7 +36,7 @@ const snapshot: ExperimentSnapshot = {
   analysis: { ...emptySegmentAnalysis(1, "lower"), baseline: 10, best: 10, reference: { commit: "abc", metric: 10 } },
   protectedPaths: [],
   sealedPaths: [],
-  guardRevision: 2,
+  initializedSinceStart: true, guardRevision: 2,
 }
 
 const context = makeContext({ executionCwd: "/experiment", projectRoot: "/experiment" })

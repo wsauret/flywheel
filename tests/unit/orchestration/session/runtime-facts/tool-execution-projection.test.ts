@@ -324,7 +324,7 @@ describe("tool execution projection", () => {
         await expect(createAsyncToolExecutionProjection(counter.reader, name).replay()).rejects.toThrow(InvariantViolation)
         expect(factsRead(counter.take())).toBe(1)
       } finally {
-        cache.close()
+        await cache.close()
         caseStore.close()
       }
     }

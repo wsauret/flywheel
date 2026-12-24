@@ -107,8 +107,12 @@ export function WorkflowCardViewer(props: WorkflowCardViewerProps) {
     const chosen = choices()
     return workflowCard(folded, { settled: workflowCardSettled(status()), size: "full", ...(chosen === undefined ? {} : { choices: chosen }) })
   })
-  const tick = useTickPool().createSharedTick(1000, () => props.active() && status() === "active")
-  const now = () => { tick(); return Date.now() }
+  // Only a tick of a run that goes on advances the clock. The run's saved
+  // detail arrives after the cut, so a clock read at each redraw would count
+  // on until then.
+  const ticking = createMemo(() => props.active() && status() === "active")
+  const tick = useTickPool().createSharedTick(1000, ticking)
+  const now = createMemo((held: number) => { tick(); return ticking() ? Date.now() : held }, Date.now())
   const [refusal, setRefusal] = createSignal<string>()
   const notice = () => refusal() ?? workflowCardNotice(row(), { status: status() }, card())
   // The card names the run by the title its launch gave it, as the inline

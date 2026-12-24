@@ -367,7 +367,7 @@ describe("tool execution store", () => {
     } finally {
       tools.dispose()
       writer.dispose()
-      cache.close()
+      await cache.close()
       store.close()
     }
   })
@@ -384,7 +384,7 @@ describe("tool execution store", () => {
     await writer.recordBatch(Array.from({ length: 40 }, (_, i) => [toolCalledFact(`done-${i}`, "read", {}), toolCompletedFact(`done-${i}`, "ok")]).flat())
     await createToolExecutionProjection(firstReader, sessionId).replay()
     await saved.promise
-    first.close()
+    await first.close()
     const damage = new Database(cachePath)
     try {
       damage.run("update page_block set body = x'00' where hash not in (select hash from page_root where owner = '')")
@@ -410,7 +410,7 @@ describe("tool execution store", () => {
     } finally {
       tools.dispose()
       writer.dispose()
-      cache.close()
+      await cache.close()
       store.close()
     }
   })

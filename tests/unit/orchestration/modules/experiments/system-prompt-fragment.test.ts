@@ -18,9 +18,9 @@ describe("renderExperimentSystemPromptFragment", () => {
       "You cannot use status 'keep' when checks have failed.",
       "does NOT affect the primary metric",
       "session checkpoint",
-      "theme ledger",
-      "ideas backlog",
-      "what has been tried",
+      "Flywheel keeps the run record",
+      "ideas backlog and open questions",
+      "stop_reason",
       "Be careful not to overfit to the benchmarks and do not cheat on the benchmarks.",
       "init_experiment measures the unchanged code",
       "Do not run or log a baseline yourself",
@@ -33,6 +33,8 @@ describe("renderExperimentSystemPromptFragment", () => {
     ]) {
       expect(fragment).toContain(marker)
     }
+    // The runs are Flywheel's to keep, so the checkpoint holds no copy of them.
+    expect(fragment).not.toMatch(/theme ledger|what has been tried/)
     expect(fragment).not.toContain(".auto/")
     expect(fragment).not.toContain("log.jsonl")
     expect(fragment).not.toContain("edit .experiment/charter.md")

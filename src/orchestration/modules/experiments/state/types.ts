@@ -24,6 +24,8 @@ export interface ExperimentRun {
   metric: number;
   metrics: ExperimentMetricValues;
   status: ExperimentRunStatus;
+  /** The family of ideas that the run belongs to. Absent on a run recorded before runs named a theme. */
+  theme?: string;
   description: string;
   timestamp: number;
   confidence: number | null;

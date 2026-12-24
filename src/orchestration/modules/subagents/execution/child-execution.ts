@@ -30,10 +30,7 @@ import {
   usageFromStats,
   type SubagentResultContext,
 } from "./result/result-resolver.js";
-import {
-  createFilteredSubagentStream,
-  createSubagentStats,
-} from "./result/stream-filter.js";
+import { createFilteredSubagentStream, createSubagentStats } from "./result/stream-filter.js";
 import { createSubagentTurnLog } from "./result/work-log.js";
 import { resultCharBudget } from "./result/result-budget.js";
 import type { ChildSlotReservation } from "../../../agent-runtime/request/module-services/child-slot-registry.js";
@@ -51,6 +48,7 @@ import { launchAssignmentBrief, recordedEntryBrief } from "../../../session/conv
 import { readRecordedInheritedIntent } from "../../../session/conversation-records/conversation-checkpoint.js";
 import { readAuthorizedRestoredWait, readOwesContinuation } from "../../../session/control/chat-session-run-evidence.js";
 import { restoreChildWork } from "../../../session/control/children/restored-child-work.js";
+import { notifyLiveWorkChanged } from "../../../session/control/live-session-control.js";
 import { recallQueuedInput } from "../../../session/control/messaging/queued-input-recall.js";
 import { createUnattendedRecovery, endingCapacityWaitOnPersonMessage } from "../../../agent-runtime/runner/unattended-recovery.js";
 import { capacityWaitAuthority } from "../../../session/control/capacity-wait.js";
@@ -158,6 +156,7 @@ export function createChildExecution(options: {
     onShownPause: (by) => {
       deps.onRenderEvent(createRuntimeEvent("agent.subagent.paused", { tool_use_id: toolUseId, paused_by: by }));
       published.emit("agent.turn.interrupted", { sessionId: childSessionId, data: {} });
+      notifyLiveWorkChanged(published.projectionReader, `session:${childSessionId}`);
     },
   });
   // The last handoff that the tool refused (refer to `deliveredHandoffResult`).

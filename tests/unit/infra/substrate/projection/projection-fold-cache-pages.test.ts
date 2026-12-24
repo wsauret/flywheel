@@ -1,20 +1,24 @@
 import { Database } from "bun:sqlite"
 import { afterEach, expect, spyOn, test } from "bun:test"
 import { join } from "node:path"
-import { attachProjectionFoldCache, foldCacheSlot, openProjectionFoldCache } from "../../../../../src/infra/substrate/projection/projection-fold-cache.js"
+import { Log } from "../../../../../src/infra/diagnostics/log.js"
+import { attachProjectionFoldCache, foldCacheSlot, openProjectionFoldCache, writesOnWorker } from "../../../../../src/infra/substrate/projection/projection-fold-cache.js"
 import { createEventProjection } from "../../../../../src/infra/substrate/projection/event-projection.js"
+import { createFoldCacheFile } from "../../../../../src/infra/substrate/projection/projection-fold-file.js"
 import { openProjectionPages, ProjectionPageError, recoverProjectionPages } from "../../../../../src/infra/substrate/projection/projection-pages.js"
 import { heldProjection } from "../../../../../src/infra/substrate/projection/projection-registry.js"
 import { processHolders } from "../../../../../src/infra/process/process-holder.js"
+import { hostedHere } from "../../../../../src/infra/process/workers/worker-methods.js"
 import { asAsyncEventReadSurface, type EventStoreAppend, type FoldScope } from "../../../../../src/infra/substrate/store/event-store-types.js"
 import { createSqliteEventStore } from "../../../../../src/infra/substrate/store/sqlite-event-store.js"
 import { temporaryDirectories } from "../../../../helpers/directories.js"
+import { endableWorkerHost, holdingHost, type FoldFileHost } from "../../../../helpers/fold-cache-hosts.js"
 import { countStateRequests } from "../../../../helpers/state-requests.js"
 
 const directory = temporaryDirectories()
-const opened: { close(): void }[] = []
-afterEach(() => {
-  for (const owned of opened.splice(0).toReversed()) owned.close()
+const opened: { close(): void | Promise<void> }[] = []
+afterEach(async () => {
+  for (const owned of opened.splice(0).toReversed()) await owned.close()
 })
 
 const KEY = "tally"
@@ -41,7 +45,7 @@ function fixture() {
 
 /** One process: its own counted reader and cache, attached through a spread
  *  of the cache as a composition that wraps it attaches it. */
-function processOver(store: Store, path: string, build: string | null = "build-a", role = "executor") {
+function processOver(store: Store, path: string, build: string | null = "build-a", role = "executor", host?: FoldFileHost) {
   const counted = countStateRequests(asAsyncEventReadSurface(store))
   const io = { read: 0, write: 0, bytes: 0 }
   let published = Promise.withResolvers<void>()
@@ -52,7 +56,7 @@ function processOver(store: Store, path: string, build: string | null = "build-a
       io[operation] += 1
       io.bytes += bytes
     },
-  })
+  }, host)
   opened.push(cache)
   attachProjectionFoldCache([counted.reader], { ...cache }, role)
   return {
@@ -98,7 +102,7 @@ test("pages restore order, records, sets, and the manifest of the last save, for
   delete names.a
   await first.published()
   expect(first.requests().map((request) => request.facts)).toEqual([0, 0])
-  first.cache.close()
+  await first.cache.close()
 
   const next = processOver(store, cachePath, "build-b", "state")
   expect((await next.open()).position).toBe(0)
@@ -144,7 +148,7 @@ for (const size of [100, 10_000]) {
     for (let at = 0; at < size; at += 1) values.set(String(at), { at })
     pages.save(1, 1, {})
     await first.published()
-    first.cache.close()
+    await first.cache.close()
 
     const reader = processOver(store, cachePath)
     const old = await reader.open()
@@ -161,7 +165,7 @@ for (const size of [100, 10_000]) {
     expect(writer.io.read).toBeLessThanOrEqual(6)
     expect(writer.io.write).toBeLessThanOrEqual(6)
     expect(writer.io.bytes).toBeLessThan(24_000)
-    writer.cache.close()
+    await writer.cache.close()
 
     // Only the reader's pin keeps the replaced path once another save collects.
     const third = processOver(store, cachePath)
@@ -236,7 +240,7 @@ test("a lookup reads its own large value only, never the large values that share
   for (let at = 0; at < 64; at += 1) entries[`small-${at}`] = { body: String(at) }
   pages.save(1, 1, {})
   await first.published()
-  first.cache.close()
+  await first.cache.close()
 
   const reader = processOver(store, cachePath)
   const restored = (await reader.open()).record<{ readonly body: string }>("entries")
@@ -279,7 +283,7 @@ async function savedPages(store: Store, cachePath: string) {
   pages.map("entries").set("a", 1)
   pages.save(1, 5, { saved: true })
   await first.published()
-  first.cache.close()
+  await first.cache.close()
 }
 
 test("pages are a miss after a rewrite in their scope, and over another store", async () => {
@@ -323,7 +327,7 @@ test("a request that meets a damaged page reads again over the facts, and the ne
   const first = processOver(store, cachePath)
   expect((await tally(first.reader).replay()).values.get("7")).toBe(7)
   await first.published()
-  first.cache.close()
+  await first.cache.close()
   rawExec(cachePath, "update page_block set body = x'00' where hash not in (select hash from page_root where owner = '')")
 
   const second = processOver(store, cachePath)
@@ -336,7 +340,7 @@ test("a request that meets a damaged page reads again over the facts, and the ne
   expect([value, attempts]).toEqual([7, 2])
   expect(second.requests().some((request) => request.facts > 0)).toBe(true)
   await second.published()
-  second.cache.close()
+  await second.cache.close()
 
   const third = processOver(store, cachePath)
   expect((await tally(third.reader).replay()).values.get("7")).toBe(7)
@@ -364,8 +368,8 @@ test("pins outlive another open only while their process runs, and the pins of a
   expect(owners.filter(({ owner }) => owner.startsWith("unnamed-"))).toEqual([{ owner: "unnamed-live", start: null }])
   expect(owners.filter(({ owner }) => !owner.startsWith("unnamed-")).map(({ start }) => start)).toEqual([own.start, own.start])
 
-  live.cache.close()
-  reopened.cache.close()
+  await live.cache.close()
+  await reopened.cache.close()
   rawExec(cachePath, "delete from page_root where owner = 'unnamed-live'; delete from page_root where owner = ''")
   // Collection frees a tree from its root down, one level for each pass.
   const collected = new Database(cachePath)
@@ -373,6 +377,190 @@ test("pins outlive another open only while their process runs, and the pins of a
     while (collected.query("delete from page_block where refs = 0").run().changes > 0) { /* the next level */ }
     expect(collected.query("select count(*) as kept from page_block").get()).toEqual({ kept: 0 })
   } finally { collected.close() }
+})
+
+/** Removes the published head and every block that only it kept, as the
+ *  eviction and the collections of another process do. */
+function collectHead(cachePath: string): void {
+  const other = new Database(cachePath)
+  try {
+    other.exec("delete from page_root where owner = ''")
+    while (other.query("delete from page_block where refs = 0").run().changes > 0) { /* the next level */ }
+  } finally { other.close() }
+}
+
+const heads = (cachePath: string) => rawAll<{ slot: string }>(cachePath, "select slot from page_root where owner = ''")
+
+test.each([
+  { pin: "is written", saved: true },
+  { pin: "first meets another process's lock", saved: true },
+  { pin: "finds that another process collected the root", saved: false },
+])("a save waits for the pin of the root that its slot loaded, and when the pin $pin, saved is $saved", async ({ pin, saved }) => {
+  const { store, cachePath } = fixture()
+  await savedPages(store, cachePath)
+  const { host, calls, release, refuse } = holdingHost("pinPages")
+  const info = spyOn(Log.create({ service: "projection-fold-cache" }), "info").mockImplementation(() => {})
+  const warn = spyOn(Log.create({ service: "projection-fold-cache" }), "warn").mockImplementation(() => {})
+  try {
+    const writer = processOver(store, cachePath, "build-a", "executor", host)
+    const pages = await writer.open()
+    // The save never opens "entries", so its root links the blocks of the loaded one.
+    pages.map("other").set("b", 2)
+    pages.save(2, 6, {})
+    await Bun.sleep(5)
+    expect(calls).toEqual(["open", "pinPages"])
+    if (!saved) collectHead(cachePath)
+    if (pin.includes("lock")) refuse("database is locked")
+    else release()
+    if (saved) {
+      await writer.published()
+      const restored = await processOver(store, cachePath).open()
+      expect([Array.from(restored.map("entries")), Array.from(restored.map("other"))]).toEqual([[["a", 1]], [["b", 2]]])
+      return
+    }
+    for (let wait = 0; wait < 500 && info.mock.calls.length === 0; wait += 1) await Bun.sleep(2)
+    pages.save(3, 7, {})
+    await Bun.sleep(5)
+    expect(info.mock.calls).toEqual([["projection fold not saved", { key: KEY, role: "executor", reason: "the loaded root is not pinned" }]])
+    expect(calls).toEqual(["open", "pinPages"])
+    expect(heads(cachePath)).toEqual([])
+  } finally {
+    info.mockRestore()
+    warn.mockRestore()
+  }
+})
+
+test("a page that fails while a save is on its way to the file leaves no published pages that link it", async () => {
+  const { store, cachePath } = fixture()
+  await savedPages(store, cachePath)
+  rawExec(cachePath, "update page_block set body = x'00' where hash not in (select hash from page_root where owner = '')")
+  const { host, calls, release } = holdingHost("savePages")
+  const run = processOver(store, cachePath, "build-a", "executor", host)
+  try {
+    const pages = await run.open()
+    // The save never opens "entries", so its root links the damaged block.
+    pages.map("other").set("b", 2)
+    pages.save(2, 6, {})
+    for (let wait = 0; wait < 500 && !calls.includes("savePages"); wait += 1) await Bun.sleep(2)
+    expect(calls).toEqual(["open", "pinPages", "savePages"])
+    expect(() => pages.map("entries").get("a")).toThrow(ProjectionPageError)
+    release()
+    for (let wait = 0; wait < 500 && heads(cachePath).length > 0; wait += 1) await Bun.sleep(2)
+    expect(heads(cachePath)).toEqual([])
+  } finally { release() }
+})
+
+test("a save whose last batch the file refuses leaves no pin on the blocks that it wrote before", async () => {
+  const cachePath = join(directory("fold-cache-refused-"), "folds.sqlite")
+  const pins = () => rawAll(cachePath, "select slot from page_root where owner <> ''").length
+  const pinsAtRefusal: number[] = []
+  const refusesFirstPublication: FoldFileHost = (path, owner) => {
+    const file = createFoldCacheFile({ path, owner, busyTimeoutMs: 0 })
+    return hostedHere({
+      ...file,
+      savePages(batch: Parameters<typeof file.savePages>[0]) {
+        if (batch.publish && pinsAtRefusal.length === 0) {
+          pinsAtRefusal.push(pins())
+          throw new Error("database is locked")
+        }
+        return file.savePages(batch)
+      },
+    })
+  }
+  using _warn = spyOn(Log.create({ service: "projection-fold-cache" }), "warn").mockImplementation(() => {})
+  const refused = slotsOver(cachePath, refusesFirstPublication).slot("a")
+  refused.save(1, async () => function* (writer) {
+    const leaves: string[] = []
+    for (let at = 0; at < 20; at += 1) {
+      leaves.push(writer.put({ at }, []))
+      yield
+    }
+    return writer.put({ leaves }, leaves)
+  })
+  for (let wait = 0; wait < 500 && (pinsAtRefusal.length === 0 || pins() > 0); wait += 1) await Bun.sleep(2)
+  expect(pinsAtRefusal).toEqual([16])
+  expect(pins()).toBe(0)
+  // This read keeps the slot alive until here, because its collection frees its pins too.
+  expect(refused.load()).toBeUndefined()
+})
+
+test("pages whose root block is gone are a miss that the next save of the same slot replaces", async () => {
+  const { store, cachePath } = fixture()
+  await savedPages(store, cachePath)
+  rawExec(cachePath, "delete from page_block where hash in (select hash from page_root where owner = '')")
+  const run = processOver(store, cachePath)
+  const pages = await run.open()
+  expect(pages.manifest()).toBeUndefined()
+  pages.map("entries").set("a", 2)
+  pages.save(1, 5, { saved: "again" })
+  await run.published()
+  expect((await processOver(store, cachePath).open()).manifest()).toEqual({ saved: "again" })
+})
+
+/** The page slots of one cache, each of whose saves publishes one block of equal content. */
+function slotsOver(cachePath: string, host?: FoldFileHost) {
+  let published = Promise.withResolvers<void>()
+  const cache = openProjectionFoldCache(cachePath, "build-a", { quietMs: 0, onPageSave: () => published.resolve() }, host)
+  opened.push(cache)
+  const slot = (scope: string) => cache.pages!("executor", KEY, 1, scope)
+  return {
+    cache,
+    slot,
+    async save(scope: string) {
+      published = Promise.withResolvers<void>()
+      slot(scope).save(1, async () => function* (writer) { return writer.put({ at: 1 }, []) })
+      await published.promise
+    },
+  }
+}
+
+test("a root that this cache discarded is a miss for its slot while its delete waits, until a save publishes it again", async () => {
+  const cachePath = join(directory("fold-cache-discard-"), "folds.sqlite")
+  const { host, release } = holdingHost("discardPages")
+  const { slot, save } = slotsOver(cachePath, host)
+  try {
+    await save("a")
+    await save("b")
+    const stale = slot("a")
+    expect(stale.load<object>()).toEqual({ at: 1 })
+    stale.discard("stale")
+    expect(slot("a").load()).toBeUndefined()
+    expect(heads(cachePath)).toHaveLength(2)
+    // The other slot published a root of the same bytes, which stays current.
+    expect(slot("b").load<object>()).toEqual({ at: 1 })
+    const again = save("a")
+    release()
+    await again
+    expect(slot("a").load<object>()).toEqual({ at: 1 })
+  } finally { release() }
+})
+
+test.each([
+  { writer: "this thread" },
+  { writer: "a Worker" },
+  { writer: "a Worker that ended" },
+])("closing a cache that writes on $writer finishes the writes already made, refuses later ones, and leaves no pin", async ({ writer }) => {
+  const cachePath = join(directory("fold-cache-close-"), "folds.sqlite")
+  const endable = endableWorkerHost()
+  const { cache, slot, save } = slotsOver(cachePath, writer === "this thread" ? undefined : writer === "a Worker" ? writesOnWorker : endable.host)
+  await save("a")
+  await save("b")
+  const stale = slot("a")
+  stale.load()
+  const pins = rawAll<{ slot: string }>(cachePath, "select slot from page_root where owner <> ''")
+  expect(pins.length).toBeGreaterThan(0)
+  if (writer === "a Worker that ended") await endable.end()
+  stale.discard("stale")
+  await cache.close()
+  const roots = rawAll<{ owner: string; slot: string }>(cachePath, "select owner, slot from page_root")
+  expect(roots).toEqual([{ owner: "", slot: slot("b").identity }])
+
+  let prepared = 0
+  slot("a").save(2, async () => { prepared += 1; return "never" })
+  slot("b").discard("closed")
+  await Bun.sleep(2)
+  expect(prepared).toBe(0)
+  expect(rawAll<{ owner: string; slot: string }>(cachePath, "select owner, slot from page_root")).toEqual(roots)
 })
 
 test("a request retries only while it meets newly failed pages", async () => {

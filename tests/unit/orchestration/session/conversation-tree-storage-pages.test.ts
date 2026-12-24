@@ -69,7 +69,7 @@ describe("guarded append over damaged saved pages", () => {
         }
       } finally {
         storage.dispose()
-        later.close()
+        await later.close()
       }
     }
   })
