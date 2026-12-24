@@ -1,0 +1,60 @@
+.github/workflows/ci.yml
+  h_4b47e9e4a8b456 153
+knip.production.jsonc
+  h_4b47e9e4a8b456 5
+scripts/anti-slop-llm/diff-rules/backends.ts
+  h_4b47e9e4a8b456 6
+scripts/architecture-allowlist.ts
+  h_4b47e9e4a8b456 26
+scripts/test-parallel.ts
+  h_4b47e9e4a8b456 461-467
+src/infra/providers/auth/resolve-key.ts
+  h_4b47e9e4a8b456 6
+src/infra/substrate/events/agent-loop-events.ts
+  h_4b47e9e4a8b456 128
+src/orchestration/agent-runtime/loop/agent-loop-input-consumer.ts
+  h_4b47e9e4a8b456 3
+src/orchestration/agent-runtime/loop/batch-observers.ts
+  h_4b47e9e4a8b456 4
+src/orchestration/agent-runtime/loop/nudges/doom-loop.ts
+  h_4b47e9e4a8b456 2
+src/orchestration/agent-runtime/tools/bash/execution/running-command-check.ts
+  h_4b47e9e4a8b456 19
+src/orchestration/agent-runtime/tools/sessions/process.ts
+  h_4b47e9e4a8b456 8
+src/orchestration/modules/experiments/chat-observer.ts
+  h_4b47e9e4a8b456 1
+src/orchestration/modules/learning/review/reconciliation.ts
+  h_4b47e9e4a8b456 23
+src/orchestration/modules/provider-claude-agent-sdk/artifact/artifact-tool.ts
+  h_4b47e9e4a8b456 10
+src/orchestration/session/control/background-work/background-work-notifications.ts
+  h_4b47e9e4a8b456 1
+src/orchestration/session/control/messaging/reply-waits.ts
+  h_4b47e9e4a8b456 7
+src/orchestration/update/install-engine.ts
+  h_4b47e9e4a8b456 269-287
+tests/integration/orchestration/modules/provider-claude-agent-sdk/agent-host-notices.test.ts
+  h_4b47e9e4a8b456 9
+tests/unit/bench/judge-accounting.test.ts
+  h_4b47e9e4a8b456 266-270
+tests/unit/bench/persona-benchmark.test.ts
+  h_4b47e9e4a8b456 210,222,229,239
+tests/unit/orchestration/agent-runtime/context/scratch-reminder.test.ts
+  h_4b47e9e4a8b456 1,5,125-129,133-136
+tests/unit/orchestration/session/persistence/storage/deleted-session-erase.test.ts
+  h_4b47e9e4a8b456 209-210
+webview/src/test-support/render-ownership-host-fixture.ts
+  h_4b47e9e4a8b456 333-335
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "6209657d7c9576c2de3f83de8ac9b06b8e78a130",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
