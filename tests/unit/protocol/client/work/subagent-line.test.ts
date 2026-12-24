@@ -69,13 +69,15 @@ describe("subagent agent line", () => {
   })
 
   it("offers only the admitted primary control, including a person's Resume", () => {
-    const row = { kind: "subagent" as const, admittedActions: ["subagent.interrupt", "subagent.resume"] as const }
-    expect(subagentCardControls(row, true)).toEqual({ primary: "interrupt", stop: true })
-    expect(subagentCardControls(row, false)).toEqual({ primary: "resume", stop: false })
-    expect(subagentCardControls({ kind: "subagent", admittedActions: [] }, false)).toEqual({ primary: null, stop: false })
-    expect(subagentCardControls(undefined, true)).toEqual({ primary: null, stop: true })
+    const row = { kind: "subagent" as const, admittedActions: ["subagent.interrupt", "subagent.resume"] as const, parentSessionId: "chat" }
+    expect(subagentCardControls(row, true, "chat")).toEqual({ primary: "interrupt", stop: true })
+    expect(subagentCardControls(row, false, "chat")).toEqual({ primary: "resume", stop: false })
+    expect(subagentCardControls({ ...row, admittedActions: [] }, false, "chat")).toEqual({ primary: null, stop: false })
+    expect(subagentCardControls(undefined, true, "chat")).toEqual({ primary: null, stop: true })
     // An interrupted, partial, or failed child keeps the Cancel its row admits.
     const settled = { kind: "subagent" as const, admittedActions: ["subagent.resume", "background.terminate"] as const, parentSessionId: "chat", parentToolUseId: "call" }
-    expect(subagentCardControls(settled, false)).toEqual({ primary: "resume", stop: true })
+    expect(subagentCardControls(settled, false, "chat")).toEqual({ primary: "resume", stop: true })
+    // A forked chat shows the card of its source's child, and controls nothing of it.
+    expect(subagentCardControls(settled, false, "fork")).toEqual({ primary: null, stop: false })
   })
 })

@@ -3,12 +3,15 @@ import { buildMutationEvidence, buildMutationFileEvidence, readMutationEvidenceF
 import { extractContent } from "../../../../src/infra/substrate/runtime-facts/tool-content"
 import { asAsyncEventReadSurface, asAsyncEventWriter, type StoredFact } from "../../../../src/infra/substrate/store/event-store-types"
 import { planStoredAttachment } from "../../../../src/infra/substrate/stored-images"
+import { createTranscriptProjectionCache } from "../../../../src/orchestration/app-service/projections/output/transcript-projection-cache"
+import { readSubagentParentRuns } from "../../../../src/orchestration/modules/subagents/history/subagent-history"
 import { inspectAnsweredDecision } from "../../../../src/orchestration/session/agent-input/agent-input-decision"
 import { SessionTranscriptProjection } from "../../../../src/orchestration/session/conversation/transcript/transcript-projection"
 import { ConversationTree } from "../../../../src/orchestration/session/conversation/tree/conversation-tree"
 import { ConversationTreeStorage } from "../../../../src/orchestration/session/conversation/tree/conversation-tree-storage"
 import { createSessionManager } from "../../../../src/orchestration/session/manager"
 import { readToolExecution } from "../../../../src/orchestration/session/runtime-facts/tool-execution-projection"
+import { childRunCreated } from "../../../helpers/subagent-runs"
 import { cleanupTmpRoot, makeDepsWithStore, makeTmpDir } from "./_session-manager-fixtures"
 
 /** Records facts and messages in a chat, and reads the rows that a transcript of a chat shows. */
@@ -51,13 +54,26 @@ async function recordedChat() {
       return await Promise.all(Array.from({ length: history.blockCount }, (_, index) => history.readBlock(index)))
     } finally { await projection.dispose() }
   }
+  /** The subagent cards that a client shows for `sessionId`, by call. */
+  const cards = async (sessionId: string) => {
+    const session = await manager.read(sessionId)
+    if (session?.kind !== "chat") throw new Error("expected chat")
+    const cache = createTranscriptProjectionCache({ reader, projectionReader: reader, sessionStore: { get: () => undefined }, projectRoot: deps.projectRoot })
+    try {
+      const view = cache.createSessionReader(sessionId, deps.projectRoot, "session")
+      const history = await view.readConversation(session.conversationId)
+      if (!history) throw new Error("expected history")
+      const shown = await Promise.all(Array.from({ length: history.blockCount }, async (_, index) => view.projectBlock(await history.readBlock(index))))
+      return new Map(shown.flatMap((block) => block.kind === "agentGroup" ? [[block.toolUseId, block] as const] : []))
+    } finally { await cache.dispose() }
+  }
   const remove = async (sessionId: string) => {
     const plan = await manager.admitDeletion(sessionId)
     for (const target of plan.targets) await manager.finalizeDeletionTarget(target)
   }
   /** The ids of the calls that any fact of `sessionId` names. */
   const callsNamedIn = (sessionId: string) => new Set(store.read({ aggregateId: `session:${sessionId}` }).flatMap(({ payload }) => typeof payload.toolUseId === "string" ? [payload.toolUseId] : []))
-  return { deps, store, manager, sourceSessionId, source, reader, writer, record, input, stage, exchange, rows, remove, callsNamedIn }
+  return { deps, store, manager, sourceSessionId, source, reader, writer, record, input, stage, exchange, rows, cards, remove, callsNamedIn }
 }
 
 afterEach(cleanupTmpRoot)
@@ -172,5 +188,102 @@ describe("the evidence that a fork copies", () => {
     const call = await readToolExecution(chat.reader, forkId, "launch")
     expect(call?.resultOutcome).toBe(outcome)
     if (outcome) expect(call).toEqual({ ...(await readToolExecution(chat.reader, chat.sourceSessionId, "launch"))!, callEventId: call!.callEventId, resultEventId: call!.resultEventId, modelRequestId: "request" })
+  })
+})
+
+describe("the subagent cards of a fork", () => {
+  /** A chat that dispatched one child per call, each named after its call. */
+  async function dispatchingChat() {
+    const chat = await recordedChat()
+    const { sourceSessionId, writer } = chat
+    const work = async (child: string, type: string, version: number, payload: StoredFact["payload"], actor = "flywheel") => {
+      await writer.append({ aggregateId: `session:${child}`, sessionId: child, timestamp: Date.now(), type, version, actor, payload })
+    }
+    const start = (child: string, childRunId = child) => writer.append({
+      ...childRunCreated({ childSessionId: child, childRunId, parentSessionId: sourceSessionId, parentToolCallId: child, description: `Goal of ${child}` }),
+      aggregateId: `session:${child}`, sessionId: child, timestamp: Date.now(),
+    })
+    const operate = (child: string, toolUseId: string) => work(child, "tool.input.completed", 2, {
+      toolUseId, providerCallId: toolUseId, providerToolName: "read", toolName: "read", modelRequestId: "request", input: { path: "a" }, inputBytes: 2, inputSha256: "sha", inputPreview: "{}",
+      executionMode: "foreground", traceKind: "tool", childHasOwnViewport: false,
+    }, "agent")
+    /** Settles the run `childRunId`, and records the active time of its whole session, which is not the time of the run. */
+    const settle = async (child: string, status: "completed" | "partial" | "failed", activeMs: number, childRunId = child) => {
+      const result = JSON.stringify({ summary: `Handoff of ${childRunId}.` })
+      await work(child, "subagent.completed", 6, { childRunId, status, isError: status === "failed", durationMs: 25, totalTokens: 30, toolUses: 5, result, resultBytes: result.length, resultSha256: "sha", resultPreview: result, publications: [] })
+      await work(child, "session.duration.recorded", 1, { accumulatedActiveMs: activeMs })
+    }
+    const dispatch = async (child: string) => {
+      await chat.input(child, "subagent", { persona: "explorer", description: `Goal of ${child}` })
+      await chat.record("session.child.linked", 1, { childSessionId: child, lastUpdated: new Date().toISOString() })
+      await start(child)
+      await operate(child, `${child}-read`)
+    }
+    const answer = (child: string) => chat.record("tool.result.recorded", 3, { toolUseId: child, outcome: "ok" })
+    const save = (...children: string[]) => chat.exchange(...children.map((id) => ({ id, name: "subagent", input: { persona: "explorer", description: `Goal of ${id}` } })))
+    return { ...chat, work, start, operate, settle, dispatch, answer, save }
+  }
+
+  it("state what the source showed at the fork point, also in a fork of the fork, whatever the source's agents do later", async () => {
+    const chat = await dispatchingChat()
+    const { manager, sourceSessionId, cards } = chat
+    for (const [child, status] of [["done", "completed"], ["cut", "partial"], ["lost", "failed"]] as const) {
+      await chat.dispatch(child)
+      await chat.settle(child, status, 9_000)
+      await chat.answer(child)
+    }
+    await chat.dispatch("running")
+    await chat.dispatch("paused")
+    await chat.work("paused", "subagent.paused", 1, { childRunId: "paused", pausedBy: "person" })
+    await chat.save("done", "cut", "lost", "running", "paused")
+    const shown = await cards(sourceSessionId)
+    expect(shown.get("done")).toMatchObject({ status: "completed", summary: "Handoff of done", model: "test-model", totalToolCount: 1, totalTokens: 30, duration: 9_000, linkUri: "flywheel://session/done" })
+
+    const forkId = await manager.forkChat(sourceSessionId)
+    const copied = await cards(forkId)
+    for (const child of ["done", "cut", "lost"]) expect(copied.get(child)).toEqual(shown.get(child)!)
+    // Neither call had settled, so the fork shows the work until the fork point and nothing live.
+    for (const child of ["running", "paused"]) {
+      expect(copied.get(child)).toMatchObject({ status: "interrupted", model: "test-model", totalToolCount: 1, linkUri: `flywheel://session/${child}`, children: [] })
+      expect(copied.get(child)).not.toHaveProperty("pausedBy")
+    }
+
+    // The source resumes the partial child in a new run, and the other two end.
+    await chat.start("cut", "cut-again")
+    await chat.operate("cut", "cut-again-read")
+    await chat.settle("cut", "completed", 60_000, "cut-again")
+    await chat.work("paused", "subagent.resumed", 2, { childRunId: "paused", authorizationId: "resume", continuation: 1 })
+    for (const child of ["running", "paused"]) {
+      await chat.operate(child, `${child}-late`)
+      await chat.settle(child, "completed", 70_000)
+      await chat.answer(child)
+    }
+    expect((await cards(sourceSessionId)).get("cut")).toMatchObject({ status: "completed", summary: "Handoff of cut-again", duration: 60_000 })
+    expect(await cards(forkId)).toEqual(copied)
+
+    const secondId = await manager.forkChat(forkId)
+    expect(await cards(secondId)).toEqual(copied)
+    // What supervises a chat's children, such as its completion sweep, finds none in a fork.
+    for (const id of [forkId, secondId]) expect((await readSubagentParentRuns(chat.reader, id)).callCount()).toBe(0)
+  })
+
+  it("lose the figures and the link, and still show, once the source is deleted", async () => {
+    const chat = await dispatchingChat()
+    await chat.dispatch("done")
+    await chat.settle("done", "completed", 9_000)
+    await chat.answer("done")
+    await chat.save("done")
+    const forkId = await chat.manager.forkChat(chat.sourceSessionId)
+    const secondId = await chat.manager.forkChat(forkId)
+    expect((await chat.cards(secondId)).get("done")).toMatchObject({ linkUri: "flywheel://session/done" })
+
+    await chat.remove(chat.sourceSessionId)
+
+    for (const id of [forkId, secondId]) {
+      const card = (await chat.cards(id)).get("done")
+      expect(card).toMatchObject({ status: "completed", description: "Goal of done", totalToolCount: 0 })
+      expect(card).not.toHaveProperty("linkUri")
+      expect(card).not.toHaveProperty("model")
+    }
   })
 })

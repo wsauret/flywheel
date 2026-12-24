@@ -455,7 +455,7 @@ export function mountMarkdown(initial: string) {
 }
 
 /** Mounts one agent group through its first disclosure and hydration. */
-export function mountAgentGroup(initial: Extract<FrontendOutputBlock, { kind: "agentGroup" }>, extension?: WebModuleClient, admittedActions: readonly ("subagent.interrupt" | "subagent.resume")[] = [], failDetail = false) {
+export function mountAgentGroup(initial: Extract<FrontendOutputBlock, { kind: "agentGroup" }>, extension?: WebModuleClient, admittedActions: readonly ("subagent.interrupt" | "subagent.resume")[] = [], failDetail = false, parentSessionId = "render-ownership") {
   return createRoot((dispose) => {
     const [children, setChildren] = createSignal<{ readonly children: readonly FrontendToolEntry[]; readonly total: number } | undefined>()
     const [block, setBlock] = createSignal(initial)
@@ -464,7 +464,7 @@ export function mountAgentGroup(initial: Extract<FrontendOutputBlock, { kind: "a
     let hydrationRequests = 0
     const selectedSessions: string[] = []
     const terminated: string[] = []
-    const controls = agentGroupClient(admittedActions, failDetail)
+    const controls = agentGroupClient(admittedActions, failDetail, parentSessionId)
     const openedFiles: [string, string | undefined][] = []
     insert(root, () => createComponent(ClientContext.Provider, {
       value: controls.client,

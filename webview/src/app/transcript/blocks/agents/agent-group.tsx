@@ -53,7 +53,7 @@ export function AgentGroup(props: {
     get: id => client?.sessionDetails?.get(id),
     subscribe: (id, listener) => client?.sessionDetails?.subscribe(id, listener) ?? (() => {}),
   })
-  const controls = () => subagentCardControls(row(), active())
+  const controls = () => subagentCardControls(row(), active(), props.sessionId)
   const control = (kind: "interrupt" | "resume") => {
     const target = row()
     if (client === undefined || target === undefined) return

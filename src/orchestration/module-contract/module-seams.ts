@@ -330,6 +330,10 @@ interface ToolHistorySummaryBase {
    *  launching call gave, such as the file name of a launched file. */
   readonly label?: string
   readonly ownsSettlement: boolean
+  /** The fork point of a chat that copied this call. The run belongs to the
+   *  chat it was copied from, so whatever a reader adds from the child's own
+   *  session it reads through this position. */
+  readonly through?: number
   /** Ordered attempts of this parent call, derived from the child's run facts.
    * Accepted Resume calls identify the attempt admitted before their acknowledgement. */
   readonly attempts?: readonly {

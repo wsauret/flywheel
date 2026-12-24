@@ -63,6 +63,17 @@ test("subagent controls use child admission and dispatch its interrupt, resume, 
   } finally { mounted.dispose() }
 })
 
+test("a forked chat opens the child of its source and offers no control of it", async () => {
+  const mounted = mountAgentGroup({ ...group, status: "interrupted" }, undefined, ["subagent.interrupt", "subagent.resume"], false, "source")
+  try {
+    await settle()
+    assert.deepEqual(mounted.detailReads, ["child"])
+    assert.doesNotMatch(mounted.text(), /Resume|Cancel/)
+    mounted.open()
+    assert.deepEqual(mounted.selectedSessions(), ["child"])
+  } finally { mounted.dispose() }
+})
+
 test("without child admission a linked group still opens its session and offers only Cancel", async () => {
   const mounted = mountAgentGroup(group)
   try {

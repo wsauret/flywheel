@@ -67,10 +67,10 @@ interface SessionNames {
 /** What one unit of projection work reads once for all its blocks: the
  *  snapshot its cards read, taken when the first card needs it, the names
  *  of its rows, and the recorded active time of its cards' children in one
- *  read for the cards that ask together. */
+ *  read for the cards that ask together, one more for each fork point. */
 interface ProjectionUnit extends SessionNames {
   snapshot(): Promise<CardSnapshot>
-  readonly durations: MicrotaskBatch<string, SessionDurationProjectionState>
+  durations(childSessionId: string, through?: number): Promise<SessionDurationProjectionState>
 }
 
 interface NamedSession {
@@ -288,10 +288,15 @@ export function createTranscriptProjectionCache(deps: TranscriptProjectionCacheD
       taken ??= snapshot()
       return taken
     }
+    const durations = new Map<number | undefined, MicrotaskBatch<string, SessionDurationProjectionState>>()
     const unit: ProjectionUnit = {
       ...sessionNames({ sessionId, snapshot: unitSnapshot }),
       snapshot: unitSnapshot,
-      durations: createMicrotaskBatch((childSessionIds) => readSessionDurationsFromReader(projectionReader, childSessionIds)),
+      durations: (childSessionId, through) => {
+        let batch = durations.get(through)
+        if (!batch) durations.set(through, batch = createMicrotaskBatch((childSessionIds) => readSessionDurationsFromReader(projectionReader, childSessionIds, through)))
+        return batch(childSessionId)
+      },
     }
     return (block) => projectBlock(sessionId, block, unit)
   }
@@ -558,7 +563,7 @@ export function createTranscriptProjectionCache(deps: TranscriptProjectionCacheD
     if (!isAgentInFlight(group.status)) {
       const linkUri = group.linkUri
       if (summaries.linking(linkUri).latest !== run) return { block: await nameSessions(unit, group) }
-      const duration = (await unit.durations(childSessionId)).accumulatedActiveMs
+      const duration = (await unit.durations(childSessionId, run?.through)).accumulatedActiveMs
       return { block: await nameSessions(unit, duration > 0 ? { ...group, duration } : group) }
     }
     const child = deps.sessionStore.get(childSessionId)

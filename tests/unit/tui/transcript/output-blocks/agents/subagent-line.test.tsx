@@ -26,10 +26,10 @@ const base: AgentGroupBlock = {
   activity: { name: "Read", detail: "src/file.ts" }, summary: "Fixed the issue",
 }
 
-async function renderBlock(block: () => AgentGroupBlock, width = 100, controls?: SubagentControls) {
+async function renderBlock(block: () => AgentGroupBlock, width = 100, controls?: SubagentControls, sessionId = () => "parent") {
   const render = await testRender(() => <TickPoolProvider><ThemeProvider mode="dark"><RowWidthProvider value={{ width: () => width, report() {} }}>
     <SubagentControlsProvider value={controls}><NavigationProvider value={() => {}}>
-      <AgentBlock block={block()} processControls={{ status: () => undefined, onStop() {}, onDetach() {}, onStopChild() {} }} />
+      <AgentBlock block={block()} sessionId={sessionId()} processControls={{ status: () => undefined, onStop() {}, onDetach() {}, onStopChild() {} }} />
     </NavigationProvider></SubagentControlsProvider>
   </RowWidthProvider></ThemeProvider></TickPoolProvider>, { width, height: 8 })
   renders.push(render)
@@ -117,6 +117,7 @@ it("dispatches admitted Interrupt and person Resume, preserving the held detail 
   const original = viewerSurface("subagent").summary()!
   if (original.kind !== "subagent") throw new Error("expected a subagent row")
   const [row, setRow] = createSignal({ ...original, admittedActions: ["subagent.interrupt", "subagent.resume"] as const })
+  const [sessionId, setSessionId] = createSignal("parent")
   const dispatched: unknown[] = []
   const answered = async (mutation: FrontendMutation) => { dispatched.push(mutation); return { ok: true as const } }
   let retains = 0
@@ -137,7 +138,7 @@ it("dispatches admitted Interrupt and person Resume, preserving the held detail 
     // Answers only the subagent controls.
     client: { dispatch: runtimeDispatch({ "subagent.interrupt": answered, "subagent.resume": answered }) },
     report: (message) => { throw new Error(message) },
-  })
+  }, sessionId)
   const click = async (label: string) => {
     const rows = render.captureCharFrame().split("\n")
     const y = rows.findIndex((line) => line.includes(label))
@@ -156,6 +157,13 @@ it("dispatches admitted Interrupt and person Resume, preserving the held detail 
   await render.renderOnce()
   expect(render.captureCharFrame()).toContain("Interrupted by you")
   expect(render.captureCharFrame()).not.toContain("cancel")
+  // A fork of the parent shows the same card, and controls nothing of the child.
+  setSessionId("fork")
+  await render.renderOnce()
+  expect(render.captureCharFrame()).toContain("↗ Open")
+  expect(render.captureCharFrame()).not.toContain("resume")
+  setSessionId("parent")
+  await render.renderOnce()
   await click("resume")
   expect(dispatched).toEqual([{ type: "subagent.interrupt", sessionId: "child" }, { type: "subagent.resume", sessionId: "child" }])
   setBlock({ ...base, status: "completed" })

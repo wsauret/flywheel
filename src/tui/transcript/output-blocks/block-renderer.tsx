@@ -38,7 +38,7 @@ export interface BlockRendererProps {
   processControls?: RowProcessControls
   roleView?: (sessionId: string) => RoleAssignmentView | undefined
   /** The session whose transcript holds the row, for reads such as a
-   *  question's images. */
+   *  question's images and for the controls that it has over its children. */
   sessionId?: string | undefined
   /** What a child session waits on, such as "Waiting on parent", for its card. */
   childStatus?: (sessionId: string) => ChildCardStatus
@@ -75,6 +75,7 @@ export function BlockRenderer(props: BlockRendererProps) {
                 processControls={props.processControls}
                 roleView={props.roleView}
                 childStatus={props.childStatus}
+                sessionId={props.sessionId}
               />
             )}
           </Match>
