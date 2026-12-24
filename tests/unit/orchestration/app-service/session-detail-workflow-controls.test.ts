@@ -124,6 +124,36 @@ describe("workflow aggregate detail controls", () => {
     expect(many.first.activeIntervals[1]).toEqual({ start: 1000 + 1000 + 3_600_000, end: 1000 + 1000 + 3_600_000 + 1000 })
     expect({ requests: many.requests, same: many.same }).toEqual({ requests: few.requests, same: true })
   })
+  test("an agent resumed alone runs the time of its held run, which offers Resume until the whole run continues", async () => {
+    const root = tmp("workflow-held-detail-")
+    const store = createSqliteEventStore(resolveEventStoreDbFile(root))
+    const clock = spyOn(Date, "now").mockReturnValue(1000)
+    try {
+      const manager = createSessionManager({ projectRoot: root, executionCwd: root, store })
+      const reader = asAsyncEventReadSurface(store)
+      const detail = createWorkflowDetailReader({ projectRoot: root, manager, reader, isRunning: () => true })
+      const cut = (workflowId: string, timestamp: number, recorded: { readonly by: "person"; readonly timestamp: number; readonly scope?: "unstarted" } | null) =>
+        store.append({ aggregateId: `workflow:${workflowId}`, sessionId: workflowId, type: "workflow.run.cut.updated", version: 1, actor: "flywheel", timestamp, payload: { cut: recorded } })
+      const workflowId = await publishTestWorkflow(manager, { id: "held" })
+      await startTestWorkflowMember(manager, store, workflowId)
+      expect((await detail(workflowId))?.admittedActions).not.toContain("workflow.resume")
+      cut(workflowId, 2000, { by: "person", timestamp: 2000 })
+      expect(await detail(workflowId)).toMatchObject({ startsHeld: true, durationMs: 1000, streamingStartedAt: null })
+      cut(workflowId, 5000, { by: "person", timestamp: 2000, scope: "unstarted" })
+      const alone = await detail(workflowId)
+      expect(alone).toMatchObject({ startsHeld: true, durationMs: 1000, streamingStartedAt: 5000 })
+      expect(alone?.admittedActions).toEqual(expect.arrayContaining(["workflow.interrupt", "workflow.resume"]))
+      expect(Schema.decodeUnknownSync(runtimeQueryResultSchema("workflowDetail"))({ snapshotPosition: 0, view: alone })).toEqual({ snapshotPosition: 0, view: alone })
+      cut(workflowId, 8000, { by: "person", timestamp: 8000 })
+      expect(await detail(workflowId)).toMatchObject({ startsHeld: true, durationMs: 4000, streamingStartedAt: null, admittedActions: expect.arrayContaining(["workflow.resume"]) })
+      cut(workflowId, 9000, null)
+      expect(await detail(workflowId)).not.toHaveProperty("startsHeld")
+
+      const unstarted = await publishTestWorkflow(manager, { id: "unstarted" })
+      cut(unstarted, 2000, { by: "person", timestamp: 2000 })
+      expect((await detail(unstarted))?.admittedActions).toContain("workflow.resume")
+    } finally { clock.mockRestore(); store.close() }
+  })
   test("measures an open interval to the newest member evidence while the workflow head stays", async () => {
     const root = tmp("workflow-duration-evidence-")
     const store = createSqliteEventStore(resolveEventStoreDbFile(root))

@@ -158,11 +158,21 @@ describe("workflow card summaries", () => {
     expect(moved.changedToolUseIds.size).toBe(0)
     expect(moved.summaries.get("workflow-tool")?.linkUri).toBe("flywheel://workflow/workflow-child")
 
-    const settle = (status: "running" | "completed" | "failed") => store.append({ ...childControl, type: "queue.state.changed", version: 2, timestamp: 1, payload: { status, cursor: 0, maxAttempts: null } })
+    const settle = (status: "idle" | "running" | "completed" | "failed") => store.append({ ...childControl, type: "queue.state.changed", version: 2, timestamp: 1, payload: { status, cursor: 0, maxAttempts: null } })
     settle("running")
     expect((await summaries.replay()).summaries.get("workflow-tool")).toMatchObject({ status: "active" })
     store.append({ ...childControl, type: "workflow.run.cut.updated", version: 1, timestamp: 1, payload: { cut: { by: "runtime", timestamp: 1 } } })
     expect((await summaries.replay()).summaries.get("workflow-tool")).toMatchObject({ status: "paused", pausedBy: "runtime" })
+
+    // A cut that only holds the agents that have not started lets the others run.
+    const cut = (cut: { readonly by: string; readonly timestamp: number; readonly scope?: string } | null) => store.append({ ...childControl, type: "workflow.run.cut.updated", version: 1, timestamp: 1, payload: { cut } })
+    cut({ by: "person", timestamp: 2, scope: "unstarted" })
+    expect((await summaries.replay()).summaries.get("workflow-tool")).toMatchObject({ status: "active" })
+    // An Interrupt that lands before any agent starts holds a run whose control waits.
+    settle("idle")
+    expect((await summaries.replay()).summaries.get("workflow-tool")).toMatchObject({ status: "pending" })
+    cut({ by: "person", timestamp: 3 })
+    expect((await summaries.replay()).summaries.get("workflow-tool")).toMatchObject({ status: "paused", pausedBy: "person" })
 
     settle("completed")
     const completed = await summaries.replay()

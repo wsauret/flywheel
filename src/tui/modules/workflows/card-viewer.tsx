@@ -152,7 +152,7 @@ export function WorkflowCardViewer(props: WorkflowCardViewerProps) {
   const admitted = createMemo(() => workflowCardControls(childCardFinal(status()) ? undefined : row(), false, parked(), view()))
   const controls = createMemo(() => {
     const current = row()
-    const { primary, resumeFailed, stop: cancels } = admitted()
+    const { primary, resumeBeside, stop: cancels } = admitted()
     const stop = cancels ? { type: "workflow.stop", workflowId: props.workflowId } as const : undefined
     return [
       ...(current === undefined || primary === undefined ? [] : [{
@@ -164,7 +164,7 @@ export function WorkflowCardViewer(props: WorkflowCardViewerProps) {
           else if (pressed === "restart") void props.appService.dispatch({ type: "workflow.restart", workflowId: current.workflowId }).then(report)
         },
       }]),
-      ...(current === undefined || !resumeFailed ? [] : [{ label: "Resume", press: () => { void props.appService.dispatch(resumeMutation(current)).then(report) } }]),
+      ...(current === undefined || resumeBeside === undefined ? [] : [{ label: "Resume", press: () => { void props.appService.dispatch(resumeMutation(current)).then(report) } }]),
       ...(stop === undefined ? [] : [{ label: "Cancel", press: () => {
         void props.confirmCancel(label())
           .then((confirmed) => confirmed ? props.appService.dispatch(stop) : undefined)

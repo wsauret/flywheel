@@ -9,6 +9,7 @@ import { createWorkflowController } from "../../../../src/orchestration/workflow
 import { PERSON_INTERRUPT_REFUSAL } from "../../../../src/orchestration/session/control/child-continuation"
 import { createSessionManager } from "../../../../src/orchestration/session/manager"
 import { workflowMembershipReader } from "../../../../src/orchestration/session/metadata/workflow-membership"
+import { isRecord } from "../../../../src/infra/guards/record"
 import { loadQueueSnapshotFromReader } from "../../../../src/workflows/vm/recovery/workflow-view"
 import { attemptIdOf, attemptNodeIdOf } from "../../../../src/workflows/control-facts/graph-types"
 import { createWorkflowDurationReader } from "../../../../src/orchestration/modules/workflows/runs/duration"
@@ -155,21 +156,21 @@ test.each(["whole", "automatic"] as const)("a %s hand-back with a held message r
   } finally { await f.dispose() }
 })
 
-test("a person's addressed hand-back that starts its turn before the cut is cleared leaves the agent parked by the next whole Interrupt", async () => {
+test("a person's addressed hand-back that starts its turn before the cut is narrowed leaves the agent parked by the next whole Interrupt", async () => {
   const f = await fixture()
   try {
     const a = await f.address("a")
     const { first } = await f.pair()
     expect(await f.runner.interrupt("person")).toBe(true)
     await Promise.all([...f.parks.values()].map(({ promise }) => promise))
-    // A durable append as slow as a live store's: the record that clears the
+    // A durable append as slow as a live store's: the record that narrows the
     // cut lands only after the woken agent started its hand-back turn.
     const append = f.localStore.append.bind(f.localStore)
     const handBackTurn = f.resumed.get(first)!.promise
-    let clearedCuts = 0
+    let narrowedCuts = 0
     f.localStore.append = async (event) => {
-      if (event.type === "workflow.run.cut.updated" && event.payload.cut === null) {
-        clearedCuts += 1
+      if (event.type === "workflow.run.cut.updated" && isRecord(event.payload.cut) && event.payload.cut.scope === "unstarted") {
+        narrowedCuts += 1
         await handBackTurn
       }
       return append(event)
@@ -178,7 +179,7 @@ test("a person's addressed hand-back that starts its turn before the cut is clea
     await holdAddressedWorkflowMessage(f.store, "session", "agent-view-a", { text: "Continue agent a." }, a)
     await f.control.deliver({ text: "Continue agent a.", dispatchIds: ["agent-view-a"] }, person, a)
     await handBackTurn
-    expect(clearedCuts).toBe(1)
+    expect(narrowedCuts).toBe(1)
     f.resumed.set(first, Promise.withResolvers<string>())
     f.parks.set(first, Promise.withResolvers<void>())
     expect(await f.runner.interrupt("person")).toBe(true)
@@ -218,6 +219,10 @@ test.each(["grouped", "individual"] as const)("a %s Resume releases whole-cut au
     expect(await f.runner.cut(b)).toBeUndefined()
     expect(await f.runner.cut(c)).toBeUndefined()
     expect(await f.runner.cut()).toBeUndefined()
+    // The Interrupt still holds the agents of the next phase, which only a Resume of the whole run releases.
+    expect((await workflowRunReader(f.store).readCut("session"))?.scope).toBe("unstarted")
+    expect(await f.runner.handBack()).toEqual({ kind: "continued" })
+    expect(await workflowRunReader(f.store).readCut("session")).toBeNull()
     expect(await f.runner.handBack()).toEqual({ kind: "not_parked" })
     const producer = { kind: "session" as const, sessionId: "parent", conversationId: "parent-conversation", toolUseId: "message", hop: 0, envelope: { name: "Parent", relation: "parent" as const, waits: false } }
     const decide = (state: Parameters<typeof messageDisposition>[0]["state"]) => messageDisposition({ state, origin: "session", hop: 0, self: false, relation: "parent" })
@@ -324,7 +329,7 @@ test.each(["Resume", "hand-back"] as const)("a whole-run Interrupt stops the run
       expect(await f.message((await f.member(first!)).sessionId)).toMatchObject({ status: "delivered", startsTurn: true })
     }
     await f.resumed.get(first!)!.promise
-    expect(await workflowRunReader(f.store).readCut("session")).toBeNull()
+    expect((await workflowRunReader(f.store).readCut("session"))?.scope).toBe(release === "Resume" ? undefined : "unstarted")
     const resumed = await times(f, Date.now())
     expect(resumed.ticking).toBe(true)
     // The times go on from where the Interrupt stopped them, with none of the hour.

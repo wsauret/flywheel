@@ -1,6 +1,6 @@
 import type { TurnParkedContext } from "../../../infra/substrate/events/agent-loop-events.js"
 import type { ConversationMessage } from "../../../infra/providers/llm/conversation/conversation-message.js"
-import type { TurnInterruption } from "../../session/conversation/turn-end-record.js"
+import { interruptedTurnEnd, isVisibleTurnEnd, type TurnInterruption } from "../../session/conversation/turn-end-record.js"
 import type { WorkflowAgentInput } from "./agent-inputs.js"
 
 /** The interruptions of one workflow turn owner, an agent's worker. It knows
@@ -14,6 +14,16 @@ export interface WorkflowTurnInterruptions {
   /** The owner's loop records its interrupted turn end through the held
    *  conversation, naming who cut the turn. */
   record(): Promise<ConversationMessage>
+  /** A new cut landed on the turn. A cut that surfaces show (an exit's is
+   *  not one, PI-INTERACTION-102) shows at once, and its save is pending
+   *  until the loop parks on it. */
+  cut(): void
+  /** The save of a shown cut that the store does not hold yet. */
+  readonly saving: Promise<void> | undefined
+  /** The loop parked. After an interrupt's park the turn end is durable. */
+  parked(byInterrupt: boolean): void
+  /** The loop continued or ended, so nothing saves a cut any more. */
+  settled(): void
   /** Records a cut between runs and waits for an admitted hand-back without taking the next run's input. */
   parkCutWait(
     agentInput: Pick<WorkflowAgentInput, "cut" | "takeOpeningInterrupt" | "waitForHandBack">,
@@ -23,7 +33,13 @@ export interface WorkflowTurnInterruptions {
   ): Promise<void>
 }
 
-export function createWorkflowTurnInterruptions(currentInterruption: () => TurnInterruption): WorkflowTurnInterruptions {
+export function createWorkflowTurnInterruptions(currentInterruption: () => TurnInterruption, show: () => void): WorkflowTurnInterruptions {
+  let parkedByInterrupt = false
+  let pendingSave: PromiseWithResolvers<void> | undefined
+  function saved(): void {
+    pendingSave?.resolve()
+    pendingSave = undefined
+  }
   let held: ((by: TurnInterruption) => Promise<ConversationMessage>) | null = null
   function record(): Promise<ConversationMessage> {
     if (held === null) return Promise.reject(new Error("No workflow turn holds a conversation to record its turn end in"))
@@ -35,6 +51,20 @@ export function createWorkflowTurnInterruptions(currentInterruption: () => TurnI
       return () => { if (held === commitTurnEnd) held = null }
     },
     record,
+    cut() {
+      if (!isVisibleTurnEnd(interruptedTurnEnd(currentInterruption()))) return
+      if (!parkedByInterrupt) pendingSave ??= Promise.withResolvers()
+      show()
+    },
+    get saving() { return pendingSave?.promise },
+    parked(byInterrupt) {
+      parkedByInterrupt = byInterrupt
+      if (byInterrupt) saved()
+    },
+    settled() {
+      parkedByInterrupt = false
+      saved()
+    },
     async parkCutWait(agentInput, onTurnParked, awaitedTaskCount, signal) {
       do {
         agentInput.takeOpeningInterrupt()

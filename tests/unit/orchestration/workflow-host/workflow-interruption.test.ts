@@ -503,7 +503,7 @@ describe("workflow interruption ownership", () => {
     }
   })
 
-  it("carries a person's interrupt that lands before the step's worker starts into that worker: its first turn opens interrupted and records the person's turn end", async () => {
+  it("opens an agent interrupted when the person's interrupt lands as its start commits: it sends no request, records the person's turn end, and takes a Resume", async () => {
     const root = mkdtempSync(join(tmpdir(), "flywheel-worker-early-interrupt-"))
     let providerCalls = 0
     const { runtime, store, runner } = await fixtureWorkflowRun(root, async function* () {
@@ -512,19 +512,20 @@ describe("workflow interruption ownership", () => {
       yield { kind: "done", stopReason: "end_turn" }
     })
     const recorded = Promise.withResolvers<void>()
+    const accepted = Promise.withResolvers<boolean>()
     const stopWatching = store.onStored((facts) => {
+      if (facts.some(({ type }) => type === "attempt.started")) runner.interrupt("person").then(accepted.resolve, accepted.reject)
       const entries = facts.flatMap((fact) => fact.type === "chat.entries.appended" && Array.isArray(fact.payload.entries) ? fact.payload.entries : [])
       if (entries.some((entry: { readonly id?: unknown }) => typeof entry.id === "string" && entry.id.startsWith("itb-paused-person-"))) recorded.resolve()
     })
     try {
-      // The run has begun, as a Resume's dispatch begins it, and no worker
-      // has a generation yet when the person's Escape lands.
       const running = runner.run()
-      expect(await runner.interrupt("person")).toBe(true)
-
+      expect(await accepted.promise).toBe(true)
       await recorded.promise
       expect(resumableAgentTurnEnd(await readWorkflowAgentTurnEnds(store, "session"))?.end).toEqual({ reason: "paused", pausedBy: "person" })
       expect(providerCalls).toBe(0)
+      expect(await runner.handBack()).toEqual({ kind: "continued" })
+      while (providerCalls === 0) await Bun.sleep(1)
       await runner.abort("runtime")
       await running.catch(() => undefined)
     } finally {

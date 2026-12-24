@@ -6,6 +6,7 @@ import type { HeldBackgroundNotification } from "../conversation/queued-backgrou
 import type { TurnInterruption } from "../conversation/turn-end-record.js"
 import type { PausedBy } from "../../../infra/substrate/events/output-blocks.js"
 import type { BackgroundWorkTracking } from "./background-work/background-work.js"
+import type { WorkflowView } from "../../../workflows/view/types.js"
 import type { DeliveryOutcome, LiveRecipientState } from "../message-disposition.js"
 
 /** What a running subagent's card shows of its current run, read live. */
@@ -63,6 +64,10 @@ export interface LiveSessionControl {
     readonly backgroundTasks: BackgroundWorkTracking
     compact(): Promise<boolean>
     interrupt(by: TurnInterruption): boolean
+    /** The save of an interrupt that surfaces show already and the store does not hold yet. */
+    readonly savingInterrupt?: Promise<void> | undefined
+    /** When the interrupt that surfaces show now cut the agent, also before it is saved. */
+    readonly interruptedAt?: number | undefined
     releaseForegroundBash(toolUseId: string): boolean
     transferForegroundForReplacement(): Promise<void>
     terminateBackgroundWork(toolUseId: string): void
@@ -102,6 +107,14 @@ export interface LiveSessionControl {
 export interface LiveWorkflowControl extends Omit<LiveSessionControl, "sessionId" | "child" | "member"> {
   readonly kind: "workflow"
   readonly workflowId: string
+  /** The session that launched the run, which can control it. */
+  readonly parentSessionId?: string | undefined
+  /** The run's committed view as its runner last read it. An interrupt
+   *  resolves its targets here, so no store read comes before the cut. */
+  readonly view?: WorkflowView | undefined
+  /** Who interrupted the whole run and when its last agent was cut, until
+   *  the store holds every record of it. */
+  readonly unsavedInterrupt?: { readonly by: PausedBy; readonly timestamp: number } | undefined
   /** Hands one parked member back for a message that reached it: rechecks
    *  the run's capability admission, then runs `continueMember`. A member
    *  that continues continues the run, so the run's interrupt cut clears.
@@ -189,6 +202,12 @@ export function liveChildRun(store: AsyncEventStateReadSurface, sessionId: strin
 export function savingChildInterrupt(store: AsyncEventStateReadSurface, sessionId: string): Promise<void> | undefined {
   const control = liveChildRun(store, sessionId)
   return control?.child.interruptedBy === undefined ? undefined : control.settled
+}
+
+/** The save of a visible cut that a live child of either kind made and the
+ *  store does not hold yet, so its status reads interrupted before it. */
+export function savingInterrupt(store: AsyncEventStateReadSurface, sessionId: string): Promise<void> | undefined {
+  return savingChildInterrupt(store, sessionId) ?? liveSessionControl(store, sessionId)?.member?.savingInterrupt
 }
 
 /** Every session live in this process, for the sessions a lookup lists. */

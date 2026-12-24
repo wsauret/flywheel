@@ -1,6 +1,7 @@
 import { errorMessage } from "../../../../infra/diagnostics/error-message.js"
 import { Log } from "../../../../infra/diagnostics/log.js"
 import type { AsyncEventStateReadSurface } from "../../../../infra/substrate/store/event-store-types.js"
+import { interruptsRun } from "../../../../workflows/run/run-facts.js"
 import { workflowRunReader } from "../../../module-contract/module-catalog.js"
 import type { TurnEnd } from "../../conversation/turn-end-record.js"
 import { readSessionMetadata } from "../../metadata/catalog/session-metadata-store.js"
@@ -108,7 +109,9 @@ async function pausedSubagents({ projectionReader: reader, parentSessionId, pare
 async function personInterruptedWorkflows({ projectionReader: reader, parentSessionId, parentConversationId }: ParentWork): Promise<readonly BackgroundWorkMeta[]> {
   const runs = workflowRunReader(reader)
   const launched = (await runs.listOpen()).filter(({ run }) => run.launchedFrom.parentSessionId === parentSessionId && run.launchedFrom.conversationId === parentConversationId)
-  const workflows = await Promise.all(launched.map(async ({ workflowId, run }): Promise<BackgroundWorkMeta[]> =>
-    (await runs.readCut(workflowId))?.by === "person" ? [{ id: workflowId, type: "workflow", description: run.workflowDefinitionId, toolUseId: run.launchedFrom.toolUseId }] : []))
+  const workflows = await Promise.all(launched.map(async ({ workflowId, run }): Promise<BackgroundWorkMeta[]> => {
+    const cut = await runs.readCut(workflowId)
+    return interruptsRun(cut) && cut.by === "person" ? [{ id: workflowId, type: "workflow", description: run.workflowDefinitionId, toolUseId: run.launchedFrom.toolUseId }] : []
+  }))
   return workflows.flat()
 }

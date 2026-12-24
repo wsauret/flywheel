@@ -31,7 +31,7 @@ import type { ProviderStreamEvent } from "../../../../src/orchestration/agent-ru
 import { DebugLog } from "../../../../src/infra/diagnostics/debug-log"
 import { countStateRequests } from "../../../helpers/state-requests"
 import { capabilityAccessHolding } from "../agent-runtime/tools/_fixtures"
-import { WHOLE_WORKFLOW } from "../../../../src/orchestration/session/conversation/addressed-workflow-messages"
+import { createWorkflowRunCut } from "../../../../src/orchestration/workflow-host/execution/run-cut"
 import { registerCapacityWaits } from "../../../../src/orchestration/session/control/capacity-wait"
 import { liveSessionControl } from "../../../../src/orchestration/session/control/live-session-control"
 import { messageDisposition } from "../../../../src/orchestration/session/message-disposition"
@@ -197,8 +197,9 @@ describe("a step's loop notices", () => {
       await tree.appendMessage({ kind: "user", origin: "system", content: interruptedTurnMessage(end.pausedBy, false) }, turnEndEntryId(end, "wait-cut"))
     } finally { setSystemTime() }
     tree.dispose()
-    const inputs = workflowAgentInputs(authority.projectionReader, WORKFLOW)
-    if (by === "person") inputs.agentInputs.interrupt(WHOLE_WORKFLOW, "person")
+    const run = createWorkflowRunCut({ sessionId: WORKFLOW, save: async () => {}, onChange() {}, unstartedAgents: () => 0 })
+    if (by === "person") run.interrupt("person")
+    const inputs = workflowAgentInputs(authority.projectionReader, WORKFLOW, run)
     const stop = new AbortController()
     const parked = Promise.withResolvers<void>()
     const requested = Promise.withResolvers<void>()
@@ -217,7 +218,7 @@ describe("a step's loop notices", () => {
         async *streamWithTools() { requests += 1; requested.resolve(); stop.abort(); yield { kind: "done", stopReason: "end_turn" } },
       }))
     }, authority, undefined, inputs)
-    const run = worker(STEP, attemptBrief("work"), stop.signal, CONVERSATION)
+    const running = worker(STEP, attemptBrief("work"), stop.signal, CONVERSATION)
     try {
       await parked.promise
       expect(requests).toBe(0)
@@ -230,7 +231,7 @@ describe("a step's loop notices", () => {
         expect(restored).toBeUndefined()
         expect(inputs.agentInputs.stateOf(STEP.id)).toBe("interrupted")
       }
-    } finally { stop.abort(); task.resolve({ status: "completed", content: "" }); await run; store.close() }
+    } finally { stop.abort(); task.resolve({ status: "completed", content: "" }); await running; store.close() }
   })
 
   // The continuation has no Resume input, so the run takes the open wait of

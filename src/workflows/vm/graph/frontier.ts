@@ -492,6 +492,13 @@ export function admitsAnotherAttempt(control: CommittedWorkflowControl): boolean
   return maxParallel === undefined || runningAttemptCount(control) < maxParallel;
 }
 
+/** Whether the agent of `attempt` ran before: the attempt itself did, or it
+ *  retries or continues an attempt that did. A rerun starts the agent over,
+ *  so it counts as a new start. */
+export function continuesAgent({ conversationId, provenance }: Pick<Attempt, "conversationId" | "provenance">): boolean {
+  return conversationId !== null || provenance._tag === "retry" || (provenance._tag === "continuation" && provenance.reason !== "rerun");
+}
+
 /** The next attempt to run: the first pending attempt of the first runnable
  *  node in graph order whose own attempt does not run now. Each logical node
  *  runs at most one attempt at a time, so a retry and a reassessment keep
@@ -499,15 +506,17 @@ export function admitsAnotherAttempt(control: CommittedWorkflowControl): boolean
  *  their own attempt. Graph order is the
  *  authored preorder, so the attempt array's order can never select a
  *  different worker. An explicit attempt id selects that attempt when its
- *  node is runnable and runs no other attempt. */
-export function readyAttempt(control: CommittedWorkflowControl, explicitAttemptId?: string): Attempt | undefined {
+ *  node is runnable and runs no other attempt. `startedAgentsOnly` passes over
+ *  every agent that never ran (`continuesAgent`). */
+export function readyAttempt(control: CommittedWorkflowControl, explicitAttemptId?: string, startedAgentsOnly = false): Attempt | undefined {
   const busy = new Set(control.attempts.flatMap((attempt) => attempt.state._tag === "running" ? [attempt.logicalNodeId] : []));
   const runnable = control.graph.nodes
     .filter((node) => !isContainerNode(node) && !busy.has(node.id) && (node.state._tag === "ready" || node.state._tag === "running"))
     .toSorted((a, b) => a.order - b.order || a.id.localeCompare(b.id));
   for (const node of runnable) {
     const selected = control.attempts.find((attempt) => attempt.state._tag === "pending" && attempt.logicalNodeId === node.id
-      && (explicitAttemptId === undefined || attempt.id === explicitAttemptId));
+      && (explicitAttemptId === undefined || attempt.id === explicitAttemptId)
+      && (!startedAgentsOnly || continuesAgent(attempt)));
     if (selected) return selected;
   }
   if (explicitAttemptId === undefined) return undefined;

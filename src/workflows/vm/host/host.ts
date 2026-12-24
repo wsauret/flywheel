@@ -9,7 +9,7 @@ import { resolveWorkflowAgents } from "../../definitions/agent-resolution.js"
 import type { TurnBudget } from "../../../infra/definitions/turn-budget.js"
 import { attemptConversations } from "./attempt-conversations.js"
 import type { AttemptRunOutcome } from "./attempt-runner.js"
-import type { AttemptExecutionInput, WorkflowTransitionResult } from "../control/commands.js"
+import type { AttemptExecutionInput, WorkflowMutation, WorkflowTransitionResult } from "../control/commands.js"
 import type { BudgetLimitKind, CommittedWorkflowControl } from "../../control-facts/committed-control.js"
 import type { WorkflowProposalEvent } from "../../control-facts/events.js"
 import { resumesFailedAgents, resumesLiveFailedAgents } from "../recovery/fact-fold.js"
@@ -26,7 +26,7 @@ import {
 } from "./host-types.js"
 import { validateWorkflowBootstrap } from "../recovery/bootstrap-validation.js"
 import { createWorkflowHostChildController, type WorkflowHostChildSettlement } from "./host-child-controller.js"
-import { runningAttemptCount, waitingAttemptCount } from "../graph/frontier.js"
+import { continuesAgent, runningAttemptCount, waitingAttemptCount } from "../graph/frontier.js"
 import { createWorkflowHostCommitController } from "./host-commit-controller.js"
 import { failureResult, lifecycleError, publicFailureCause, terminalResult, toPublicFailure } from "./host-failures.js"
 import { disposeWorkflowHostLifecycle } from "./host-lifecycle.js"
@@ -110,6 +110,8 @@ export function createWorkflowVmHost(deps: WorkflowVmHostDeps): WorkflowVmHost {
   // the loop records at its next turn, as it proposes a live Resume.
   const budgetSets: Extract<WorkflowProposalEvent, { type: "TURN_BUDGET_SET" }>[] = []
   let wake = Promise.withResolvers<void>()
+  // Whether the hold on new starts changed since admission last answered.
+  let admissionStale = false
   // The next end of a child, taken from the queue once and kept while a
   // Resume wakes the loop, so no end is lost.
   let childEnd: Promise<WorkflowHostChildSettlement<AttemptRunOutcome, WorkflowHostWorkerError>> | null = null
@@ -189,6 +191,8 @@ export function createWorkflowVmHost(deps: WorkflowVmHostDeps): WorkflowVmHost {
       stops.push({ type: "PAUSE", ...refusal })
       return { event: transition.event, result: { state: transition.result.state, command: { kind: "none" } } }
     }
+    // An Interrupt can land while the policy and the budget are read.
+    if (startHeld(command)) return transition
     const conversationId = command.attempt.conversationId ?? deps.conversationId(command.attempt)
     // The start records the budget that the attempt runs with, unless the
     // attempt already holds its own (ARCH-RUNTIME-003).
@@ -230,6 +234,21 @@ export function createWorkflowVmHost(deps: WorkflowVmHostDeps): WorkflowVmHost {
     )
     admitted += 1
     return { event: transition.event, result: { state: transition.result.state, command: admissionCommand(transition.result.state) } }
+  }
+
+  /** Whether an Interrupt of the whole run keeps `command` from the first
+   *  start of an agent. An agent that ran before reopens, so it can park and
+   *  take its own Resume. */
+  function startHeld(command: WorkflowMutation): boolean {
+    return command.kind === "prepare_attempt" && !continuesAgent(command.attempt) && deps.admissionHeld?.() === true
+  }
+
+  /** The command to act on now. A held start gives way to an agent that ran
+   *  before, or to none, so the loop still serves a Resume and a budget. Once
+   *  the hold changed, a loop that starts nothing asks admission again. */
+  function admittedCommand({ state, command }: WorkflowTransitionResult): WorkflowMutation {
+    const asksAgain = admissionStale && command.kind === "none" && stops.length === 0
+    return startHeld(command) || asksAgain ? admissionCommand(state, deps.admissionHeld?.() === true) : command
   }
 
   /** One record per admission decision, once admission starts no more. */
@@ -326,7 +345,11 @@ export function createWorkflowVmHost(deps: WorkflowVmHostDeps): WorkflowVmHost {
       let commandsSinceYield = 0
       while (current) {
         if (stopping) throw new WorkflowHostInterruptionError({ operation: "host", message: "Workflow host disposed" })
-        const command = current.result.command
+        const command = admittedCommand(current.result)
+        if (command !== current.result.command) {
+          admissionStale = false
+          current = { event: current.event, result: { state: current.result.state, command } }
+        }
         if (command.kind !== "commit") {
           const input = inputs.shift()
           if (input) {
@@ -367,6 +390,7 @@ export function createWorkflowVmHost(deps: WorkflowVmHostDeps): WorkflowVmHost {
           // Every attempt that can start runs; wait for the first to end, or
           // for a Resume of the failed agents.
           recordAdmission()
+          if (deps.admissionHeld?.() === true) deps.onAdmissionHeld?.()
           childEnd ??= children.next()
           const end = await Promise.race([childEnd, wake.promise.then(() => null)])
           if (end === null) {
@@ -379,6 +403,13 @@ export function createWorkflowVmHost(deps: WorkflowVmHostDeps): WorkflowVmHost {
           continue
         } else if (stops.length > 0) {
           current = proposeHeldStop(current)
+          continue
+        } else if (startHeld(admissionCommand(current.result.state))) {
+          // Every agent that ran has ended, and the hold keeps the others.
+          recordAdmission()
+          deps.onAdmissionHeld?.()
+          await wake.promise
+          wake = Promise.withResolvers()
           continue
         } else {
           recordAdmission()
@@ -452,6 +483,7 @@ export function createWorkflowVmHost(deps: WorkflowVmHostDeps): WorkflowVmHost {
     abortState = "accepted"
     inputs.push({ type: "ABORT", reason })
     children.interrupt()
+    wake.resolve()
     const result = await drainAcceptedControls()
     if (result.kind === "failed") throw publicFailureCause(result.failure)
     // A run that completed before the abort could commit refused it.
@@ -482,6 +514,11 @@ export function createWorkflowVmHost(deps: WorkflowVmHostDeps): WorkflowVmHost {
     wake.resolve()
   }
 
+  function admissionChanged(): void {
+    admissionStale = true
+    wake.resolve()
+  }
+
   async function disposeHost(): Promise<WorkflowVmHostDisposeResult> {
     acceptingInputs = false
     if (abortState === "accepted") {
@@ -490,6 +527,7 @@ export function createWorkflowVmHost(deps: WorkflowVmHostDeps): WorkflowVmHost {
     }
     stopping = true
     children.interrupt()
+    wake.resolve()
     const result = await disposeWorkflowHostLifecycle(
       deps.lifecycle,
       async () => {
@@ -521,13 +559,13 @@ export function createWorkflowVmHost(deps: WorkflowVmHostDeps): WorkflowVmHost {
   function hasRunnableWork(): boolean {
     if (stopping) return false
     if (!current) return true
-    const command = current.result.command
+    const command = admittedCommand(current.result)
     // A worker starts inside `children.fork`, before `current` leaves the start command it was forked from.
     if (command.kind === "run_attempts") return command.attempts.some(({ attemptId }) => !children.inFlight().has(attemptId))
     return runnableAction(command) !== undefined
   }
 
-  return { preflight, run, abort, resumeFailedAgents, replaceTurnBudget, dispose, hasRunnableWork }
+  return { preflight, run, abort, resumeFailedAgents, replaceTurnBudget, admissionChanged, dispose, hasRunnableWork }
 }
 
 /** The RECOVER of a crashed run. It names each attempt in flight whose

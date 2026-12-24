@@ -8,7 +8,7 @@ import { FAILED_WORKFLOW_MESSAGE_REFUSAL, readChildCall, readChildStop, readWork
 import { readWorkflowControlStatuses } from "../../../workflows/vm/recovery/control-status.js"
 import type { StoppedBy } from "../../../protocol/runtime/app-service-types.js"
 import { parentMayContinue, PERSON_INTERRUPT_REFUSAL, workflowStepCut, type ChildCut } from "../../session/control/child-continuation.js"
-import { WHOLE_WORKFLOW, type WorkflowDeliveryAddress } from "../../session/conversation/addressed-workflow-messages.js"
+import { addressesWholeWorkflow, WHOLE_WORKFLOW, type WorkflowDeliveryAddress } from "../../session/conversation/addressed-workflow-messages.js"
 import { Log } from "../../../infra/diagnostics/log.js"
 import { waitWithin, type ResumeAnswer, type ResumeWindow } from "../../session/control/resume-deadline.js"
 import type { TurnBudget } from "../../../infra/definitions/turn-budget.js"
@@ -37,7 +37,7 @@ import { assessWorkflowRecovery, commitWorkflowRecovery } from "../recovery-comm
 import { describeWorkflowRecoveryDegradation } from "../../../workflows/vm/recovery/recovery.js"
 import { workflowCanceledText } from "../../../workflows/vm/recovery/workflow-completion.js"
 import { failedRerunRefusal, isWorkflowCompletion, replayWorkflowControl, retryEvidenceOf } from "../../../workflows/vm/recovery/fact-fold.js"
-import { workflowAggregateId } from "../../../workflows/run/run-facts.js"
+import { interruptsRun, workflowAggregateId } from "../../../workflows/run/run-facts.js"
 import { createWorkflowLaunchLifecycle, type WorkflowLaunchLifecycleDeps } from "./launch-lifecycle.js"
 import type { WorkflowLaunchHost } from "./launch-operation-contract.js"
 import { createWorkflowLaunchPipeline, type AdmitWorkflowOperation, type StartWorkflowResult, type WorkflowLaunchPipelineDeps } from "./launch-pipeline.js"
@@ -257,7 +257,7 @@ export function createWorkflowController(deps: WorkflowControllerDeps): Workflow
   }
 
   /** The latest cut of a launched workflow: a current Cancel, which is
-   *  final, its recorded run cut, its live runner's cut of the addressed
+   *  final, its recorded interrupt of the whole run, its live runner's cut of the addressed
    *  agents, or the turn end its agent recorded while no runner holds it. A
    *  cut that only a person may continue wins over any cut the parent may
    *  continue, wherever each is recorded. */
@@ -265,7 +265,7 @@ export function createWorkflowController(deps: WorkflowControllerDeps): Workflow
     const stoppedBy = await readChildStop(projectionReader, (await runs.read(sessionId))?.launchedFrom)
     if (stoppedBy) return { kind: "cancel", by: stoppedBy }
     const pending = await runs.readCut(sessionId)
-    const recorded = pending && (pending.by === "person" || pending.by === "agent") ? { kind: "interrupt", by: pending.by } as const : undefined
+    const recorded = interruptsRun(pending) && (pending.by === "person" || pending.by === "agent") ? { kind: "interrupt", by: pending.by } as const : undefined
     if (recorded?.by === "person") return recorded
     const runner = workflowHosts.get(sessionId)
     const reached = runner ? await runner.cut(address) : workflowStepCut(await readWorkflowAgentTurnEnds(projectionReader, sessionId), address)
@@ -275,7 +275,9 @@ export function createWorkflowController(deps: WorkflowControllerDeps): Workflow
   async function resumeLaunch(sessionId: string, address: WorkflowDeliveryAddress = WHOLE_WORKFLOW, window?: ResumeWindow, turnBudget?: TurnBudget): Promise<ResumeAnswer> {
     const cut = await launchCut(sessionId, address)
     if (cut?.kind === "cancel") return { ok: false, error: workflowCanceledText(cut.by) }
-    if (cut && !parentMayContinue(cut)) return { ok: false, error: PERSON_INTERRUPT_REFUSAL }
+    // A person who continued single agents still holds the rest of the run.
+    const heldByPerson = addressesWholeWorkflow(address) && (await runs.readCut(sessionId))?.by === "person"
+    if (heldByPerson || (cut && !parentMayContinue(cut))) return { ok: false, error: PERSON_INTERRUPT_REFUSAL }
     const resumed = await resumeWorkflow(sessionId, address, { explicit: "agent", ...(window ? { window } : {}), ...(turnBudget === undefined ? {} : { turnBudget }) })
     switch (resumed.kind) {
       case "resumed": return { ok: true }

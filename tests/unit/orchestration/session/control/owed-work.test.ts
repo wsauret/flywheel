@@ -131,6 +131,28 @@ test("a workflow between attempts needs its host only when the exit left a hoste
   // A crash can land after the cut commits but before the host drops its record.
   await writer.append(workflowRunOwner().cut(workflowId, { by: "person", timestamp: Date.now() }))
   expect(await readOwedWork(reader, workflowId)).toBeUndefined()
+  // A cut that holds only the agents that have not started leaves nothing to host here.
+  await writer.append(workflowRunOwner().cut(workflowId, { by: "person", timestamp: Date.now(), scope: "unstarted" }))
+  expect(await readOwedWork(reader, workflowId)).toBeUndefined()
+  await writer.append(workflowRunOwner().cut(workflowId, null))
+  expect(await readOwedWork(reader, workflowId)).toEqual({ kind: "workflow", workflowId })
+})
+
+test("a run whose interrupt holds only the agents that have not started is owed the agent that an exit cut", async () => {
+  const project = fixture()
+  const { manager, reader, writer, store } = project
+  const workflowId = await publishTestWorkflow(manager, { id: "flow" })
+  const sessionId = await startTestWorkflowMember(manager, store, workflowId)
+  await withConversation(project, sessionId, async (tree) => { await prompt(tree); await cut(tree, "exit") })
+  await putHostedWorkflow(writer, workflowId)
+  await writer.append(workflowRunOwner().cut(workflowId, { by: "person", timestamp: 1 }))
+  expect(await readOwedWork(reader, workflowId)).toBeUndefined()
+  await writer.append(workflowRunOwner().cut(workflowId, { by: "person", timestamp: 1, scope: "unstarted" }))
+  expect(await readOwedWork(reader, workflowId)).toEqual({ kind: "workflow", workflowId })
+  // An Interrupt of the whole run takes that continuation back.
+  expect(await interruptOwedWork({ reader, writer, manager, id: workflowId, by: "person" })).toBe(true)
+  expect(await workflowRunReader(reader).readCut(workflowId)).toEqual({ by: "person", timestamp: expect.any(Number) })
+  expect(await readOwedWork(reader, workflowId)).toBeUndefined()
 })
 
 test.each(["attempt", "whole run"] as const)("a workflow interrupt of %s settles its waiting member", async (scope) => {

@@ -107,8 +107,8 @@ export function WorkflowCardScreen(props: {
             ><span aria-hidden="true">{WORKFLOW_CONTROLS[control()].icon}</span><span class="control-word">{WORKFLOW_CONTROLS[control()].word}</span></button>
           )}
         </Show>
-        <Show when={controls().resumeFailed}>
-          <button type="button" class="workflow-action" aria-label={WORKFLOW_CONTROLS.resume.word} title={workflowResumeTitle("failed")}
+        <Show when={controls().resumeBeside}>
+          <button type="button" class="workflow-action" aria-label={WORKFLOW_CONTROLS.resume.word} title={workflowResumeTitle(controls().resumeBeside === "failed" ? "failed" : undefined)}
             aria-busy={client.host.actions.working(controlActionKey("resume", sessionId())) || undefined}
             onClick={() => client.control(sessionId(), "resume")}
           ><span aria-hidden="true">{WORKFLOW_CONTROLS.resume.icon}</span><span class="control-word">{WORKFLOW_CONTROLS.resume.word}</span></button>

@@ -276,14 +276,15 @@ describe("workflow full-size card", () => {
     expect(frame()).toMatch(/‹\s+⚙ \S+ · Interrupted · 1m 20s\s+Resume\s+Cancel\s+x/)
   })
 
-  it("offers Resume of a failed agent beside the Interrupt of its running siblings, and resumes the workflow", async () => {
-    const view = { ...mapRun(), state: "running" as const }
+  it.each(["failed", "held"] as const)("offers Resume beside the Interrupt of the running agents while other agents are %s, and resumes the workflow", async (others) => {
+    const run = mapRun()
+    const view = { ...run, state: "running" as const, ...(others === "failed" ? {} : { tree: { ...run.tree, nodes: run.tree.nodes.map((node) => node.disposition === "failed" ? { ...node, disposition: "pending" as const } : node) } }) }
     const running = view.attempts.find(({ status }) => status === "running")
     if (!running) throw new Error("The map run holds a running agent")
     const dispatched: FrontendMutation[] = []
     const { frame, render } = await renderCard(view, { admittedActions: ["workflow.interrupt", "workflow.resume", "session.delete"] }, {
       appService: { dispatch: runtimeDispatch({ "workflow.resume": async (command) => { dispatched.push(command); return { ok: true } } }) },
-      inspectWorkflow: () => ({ detail: () => workflowDetail({ admittedActions: ["workflow.interrupt", "workflow.resume", "workflow.delete"] }), view: () => view, live: () => [{ attemptId: running.id, sessionId: "running-agent", operations: 1, duration: 0, revision: 1 }] }),
+      inspectWorkflow: () => ({ detail: () => workflowDetail({ admittedActions: ["workflow.interrupt", "workflow.resume", "workflow.delete"], ...(others === "held" ? { startsHeld: true as const } : {}) }), view: () => view, live: () => [{ attemptId: running.id, sessionId: "running-agent", operations: 1, duration: 0, revision: 1 }] }),
     }, 120)
     const rows = frame().split("\n")
     const y = rows.findIndex((row) => row.includes(" Interrupt ") && row.includes(" Resume "))

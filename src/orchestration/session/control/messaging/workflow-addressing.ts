@@ -5,9 +5,10 @@ import type { LoadedWorkflowView } from "../../../../protocol/session/workflow-v
 import { addressReachesAgent, type AddressedAgent, type WorkflowMessageAddress } from "../../../../workflows/context-bundle/context-facts.js"
 import { loadQueueSnapshotFromReader } from "../../../../workflows/vm/recovery/workflow-view.js"
 import type { WorkflowView } from "../../../../workflows/view/types.js"
-import type { WorkflowDeliveryAddress } from "../../conversation/addressed-workflow-messages.js"
+import { addressesWholeWorkflow, type WorkflowDeliveryAddress } from "../../conversation/addressed-workflow-messages.js"
 import { frontendAttempts } from "../../metadata/frontend-attempts.js"
 import { startedAgents } from "../../../../workflows/vm/host/host-commit-controller.js"
+import { liveWorkflowControl } from "../live-session-control.js"
 import { attemptNodeIdOf } from "../../../../workflows/control-facts/graph-types.js"
 
 /** The workflow view of one session as every client reads it: its attempts
@@ -117,7 +118,7 @@ function attemptsReached(queue: WorkflowView | null, address: WorkflowDeliveryAd
 /** The started attempts that `address` reaches, or nothing when it reaches
  *  the whole run. */
 export async function workflowAttemptsReached(reader: AsyncEventStateReadSurface, workflowId: string, address: WorkflowDeliveryAddress): Promise<readonly string[] | undefined> {
-  if (address.addressedTo.some(({ _tag }) => _tag === "workflow")) return undefined
+  if (addressesWholeWorkflow(address)) return undefined
   return attemptsReached(await loadQueueSnapshotFromReader(reader, workflowId), address)
 }
 
@@ -135,14 +136,16 @@ function attemptResolution(view: LoadedWorkflowView, attemptId: string): Workflo
 
 /** Resolves message or interrupt targets, or the refusal text
  *  that lists every valid target with its state. Nothing is written either
- *  way. Interrupt refuses the whole request if any target has not started. */
+ *  way. Interrupt refuses the whole request if any target has not started. It
+ *  resolves against the live run's own view, so it cuts before any store read. */
 export async function resolveWorkflowDeliveryAddress(
   reader: AsyncEventStateReadSurface,
   sessionId: string,
   targets: WorkflowTargets,
   operation: "message" | "interrupt" = "message",
 ): Promise<{ readonly ok: true; readonly address: WorkflowDeliveryAddress } | { readonly ok: false; readonly refusal: string }> {
-  return deliveryAddress(await loadQueueSnapshotFromReader(reader, sessionId), targets, operation)
+  const live = operation === "interrupt" ? liveWorkflowControl(reader, sessionId)?.view : undefined
+  return deliveryAddress(live ?? await loadQueueSnapshotFromReader(reader, sessionId), targets, operation)
 }
 
 function deliveryAddress(queue: WorkflowView | null, targets: WorkflowTargets, operation: "message" | "interrupt"):
@@ -164,7 +167,7 @@ function deliveryAddress(queue: WorkflowView | null, targets: WorkflowTargets, o
 
 /** Refuses an addressed Interrupt before any cut if a target has no started attempt. Whole Interrupt keeps its between-agents behavior. */
 export function workflowInterruptRefusal(address: WorkflowDeliveryAddress, agents: readonly AddressedAgent[]): string | undefined {
-  if (address.addressedTo.some(({ _tag }) => _tag === "workflow")) return undefined
+  if (addressesWholeWorkflow(address)) return undefined
   const unstarted = address.addressedTo.flatMap((target) => target._tag === "workflow" || agents.some((agent) => addressReachesAgent([target], agent)) ? [] : [target._tag === "item" ? target.key : target.definitionId])
   return unstarted.length === 0 ? undefined : `${unstarted.join(", ")} ${unstarted.length === 1 ? "has" : "have"} not started; interrupt ${unstarted.length === 1 ? "it" : "them"} once running, or interrupt the whole workflow. No agents were interrupted.`
 }

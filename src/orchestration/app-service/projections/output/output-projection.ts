@@ -4,6 +4,7 @@ import { parseSessionLink, parseWorkflowLink } from "../../../../protocol/client
 import { projectFrontendOutputBlock } from "./frontend-output-blocks.js"
 import type { SessionEntry, SessionStore } from "../../../session-store/types.js"
 import { runsWorkflowClock } from "../../../session-store/activity.js"
+import type { LiveWorkKey } from "../../../session/control/live-session-control.js"
 import type { CommandKeeper } from "../../runtime/command-keeper.js"
 import type { AgentGroupBlock, AnyBlock } from "../../../../infra/substrate/events/output-blocks.js"
 import type { StoredFact } from "../../../../infra/substrate/store/event-store-types.js"
@@ -13,6 +14,7 @@ import { probeLoopUnit } from "../../../../infra/diagnostics/event-loop-lag.js"
 import type { ProjectedBlockChange, ShippedOutput } from "./shipped-output.js"
 
 const log = Log.create({ service: "output-projection" })
+const WORKFLOW_KEY = "workflow:"
 
 export interface OutputProjection {
   /** Publish output changes currently committed for the requested session.
@@ -33,6 +35,9 @@ export interface OutputProjectionDeps {
   /** A projector for one pass of the session (`TranscriptProjectionCache.projector`). */
   readonly projector: (sessionId: string) => (block: AnyBlock) => Promise<AnyBlock>
   readonly onStored: (listener: (events: readonly StoredFact[]) => void) => () => void
+  /** Live work changed (`onLiveWorkChanged`): an interrupt that holds a run
+   *  shows on its card although no agent and no stored fact moved. */
+  readonly onLiveWorkChanged: (listener: (key: LiveWorkKey) => void) => () => void
   readonly sessionStore: SessionStore
   readonly keptOutput: Pick<CommandKeeper, "liveOutput">
   /** The one publisher of the output cursor and owner of what the session's
@@ -363,6 +368,9 @@ export function createOutputProjection(deps: OutputProjectionDeps): OutputProjec
     const renamed = new Set(events.flatMap((event) => event.type === SESSION_TITLE_FACT_TYPE ? [event.sessionId] : []))
     refreshParents([...sessionIds].flatMap((id) => [id, storedWorkflowCard(id)]), renamed)
   })
+  const unsubscribeLiveWork = deps.onLiveWorkChanged((key) => {
+    if (key.startsWith(WORKFLOW_KEY)) refreshParents([key.slice(WORKFLOW_KEY.length)])
+  })
   // A client reads the blocks below the runtime view from history, and no
   // drained change ships them again. Each workflow card such a read served is
   // linked and held here, so it follows its workflow as a card of the view
@@ -403,6 +411,7 @@ export function createOutputProjection(deps: OutputProjectionDeps): OutputProjec
       disposed = true
       unsubscribe()
       unsubscribeStored()
+      unsubscribeLiveWork()
       unsubscribeServed()
       parentsByChild.clear()
       rowsByNamedSession.clear()

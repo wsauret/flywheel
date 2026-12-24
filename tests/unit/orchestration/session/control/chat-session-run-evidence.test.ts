@@ -69,6 +69,8 @@ describe("workflow session admission", () => {
     // A failed agent resumes while its sibling still runs (PI-AGENT-072).
     expect(workflowSessionActions("active", "running", { retriesFailedAgents: true })).toEqual(["workflow.interrupt", "workflow.resume", "session.delete"])
     expect(workflowSessionActions("active", "running", { retriesFailedAgents: true, executable: false })).toEqual(["workflow.interrupt", "session.delete"])
+    // An agent that a person resumed alone works while an interrupt holds the starts of the others (PI-INTERACTION-240).
+    expect(workflowSessionActions("active", "running", { startsHeld: true })).toEqual(["workflow.interrupt", "workflow.resume", "session.delete"])
     expect(workflowSessionActions("active", "running", { toolCall: { read: true } })).toEqual(["workflow.interrupt", "background.terminate", "session.delete"])
     // A step whose continuation already committed is a turn in progress.
     expect(workflowSessionActions("active", "running", { stepTurnEnd: { end: { reason: "crash" }, recorded: false } })).toEqual(["workflow.interrupt", "session.delete"])

@@ -15,6 +15,8 @@ import { lostToCleanClose } from "../runtime/connection-failures.js"
 import { CANCELED_LABEL, interruptedLabel, PARENT_CANCELED_LABEL, PARTIAL_LABEL, SUBAGENT_INTERRUPTED_LABEL } from "../../../infra/substrate/output/run-labels.js"
 interface WorkControlOwner {
   readonly workflowId: string
+  /** An interrupt holds the agents that have not started. */
+  readonly startsHeld?: true
   readonly admittedActions: readonly ("workflow.send" | "workflow.interrupt" | "workflow.resume" | "workflow.restart" | "workflow.stop" | "workflow.delete")[]
 }
 
@@ -184,11 +186,13 @@ export function workflowParked(live: readonly WorkflowAgentLive[], row?: Control
 export type WorkflowControl = "interrupt" | "resume" | "restart"
 
 /** The controls of a workflow card's header: the workflow's own control,
- *  when the row admits one, whether Resume of its failed agents shows beside
- *  an Interrupt, and whether Cancel shows. */
+ *  when the row admits one, which agents a Resume beside its Interrupt runs,
+ *  and whether Cancel shows. */
 export interface WorkflowCardControls {
   readonly primary?: WorkflowControl
-  readonly resumeFailed: boolean
+  /** A Resume shows beside the Interrupt of the agents that run: it starts
+   *  the agents that an interrupt holds, or runs the failed agents again. */
+  readonly resumeBeside?: "held" | "failed"
   readonly stop: boolean
 }
 
@@ -205,10 +209,14 @@ export interface WorkflowCardControls {
 export function workflowCardControls(row: ControlRow | undefined, inFlight: boolean, parked: boolean, view?: FrontendWorkflowView): WorkflowCardControls {
   const admitted = sessionControls(row)
   const primary = workflowPrimaryControl(admitted, parked)
-  // While other agents run, the row admits Resume for an agent that failed
-  // (PI-AGENT-072), so the card offers it beside the Interrupt.
-  const resumeFailed = primary === "interrupt" && admitted.resume && view?.attemptsStatus === "loaded" && workflowHoldsFailedAgent(view)
-  return { ...(primary === undefined ? {} : { primary }), resumeFailed, stop: inFlight || admitted.stop }
+  // While other agents run, the row admits Resume for the agents that an
+  // interrupt holds (PI-INTERACTION-240) and for an agent that failed
+  // (PI-AGENT-072), so the card offers it beside the Interrupt. The Resume of
+  // a held run also runs its failed agents again.
+  const resumeBeside = primary !== "interrupt" || !admitted.resume ? undefined
+    : row !== undefined && "startsHeld" in row && row.startsHeld ? "held"
+      : view?.attemptsStatus === "loaded" && workflowHoldsFailedAgent(view) ? "failed" : undefined
+  return { ...(primary === undefined ? {} : { primary }), ...(resumeBeside === undefined ? {} : { resumeBeside }), stop: inFlight || admitted.stop }
 }
 
 /** Whether an agent of the workflow failed, which a Resume runs again. */

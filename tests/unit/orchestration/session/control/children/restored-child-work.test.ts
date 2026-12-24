@@ -53,6 +53,9 @@ test("a restored parent waits on each child that a person interrupted until it r
       await publishTestWorkflow(manager, { id, launchedFrom: { parentSessionId: "parent", conversationId: "parent-conversation", toolUseId: `${id}-tool` } })
       await writer.append(workflowRunOwner().cut(id, { by, timestamp: Date.now() }))
     }
+    // A person resumed one agent of this run, so its narrowed cut interrupts nothing.
+    await publishTestWorkflow(manager, { id: "held-flow", launchedFrom: { parentSessionId: "parent", conversationId: "parent-conversation", toolUseId: "held-flow-tool" } })
+    for (const scope of [{}, { scope: "unstarted" }] as const) await writer.append(workflowRunOwner().cut("held-flow", { by: "person", timestamp: 1, ...scope }))
 
     const notices: string[] = []
     const tasks = createBackgroundWorkRegistry({ kind: "chat", enqueueNotification: (text) => { notices.push(text) } })

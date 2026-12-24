@@ -73,7 +73,7 @@ export function WorkflowActivity(props: BlockProps) {
       result.push({ kind, ...CARD_ACTION_COPY[kind], title: WORKFLOW_CONTROLS[kind].title,
         busyKey: controlActionKey(kind, workflowId() ?? ""), run: () => { const id = workflowId(); if (id) client.control(id, kind) } })
     }
-    if (admitted.resumeFailed) result.push({ kind: "resume", ...CARD_ACTION_COPY.resume, title: workflowResumeTitle("failed"),
+    if (admitted.resumeBeside) result.push({ kind: "resume", ...CARD_ACTION_COPY.resume, title: workflowResumeTitle(admitted.resumeBeside === "failed" ? "failed" : undefined),
       busyKey: controlActionKey("resume", workflowId() ?? ""), run: () => { const id = workflowId(); if (id) client.control(id, "resume") } })
     if (admitted.stop) result.push({ kind: "stop", ...CARD_ACTION_COPY.stop, title: "Cancel this workflow for good. It cannot resume.",
       busyKey: actionKey("stop-tool", block()?.toolUseId ?? ""), run: () => {

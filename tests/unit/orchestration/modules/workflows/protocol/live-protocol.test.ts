@@ -10,6 +10,8 @@ import type { StartedAgent } from "../../../../../../src/workflows/vm/host/host-
 import { tryOpenConversationTree } from "../../../../../../src/orchestration/session/conversation/tree/conversation-tree-handle.js"
 import { interruptedTurnEnd, interruptedTurnMessage, turnEndEntryId } from "../../../../../../src/orchestration/session/conversation/turn-end-record.js"
 import { workflowMembershipReader } from "../../../../../../src/orchestration/session/metadata/workflow-membership.js"
+import { registerLiveSessionControl } from "../../../../../../src/orchestration/session/control/live-session-control.js"
+import { createBackgroundWorkRegistry } from "../../../../../../src/orchestration/session/control/background-work/background-work.js"
 import type { SessionEntry } from "../../../../../../src/orchestration/session-store/types.js"
 import type { RuntimeUiPatchInput } from "../../../../../../src/protocol/runtime/runtime-ui-protocol-types.js"
 import type { WorkflowLiveView } from "../../../../../../src/protocol/session/workflow-view-protocol-types.js"
@@ -461,6 +463,62 @@ describe("workflow live protocol projection", () => {
         projection.dispose()
       }
     } finally {
+      store.close()
+    }
+  })
+
+  it("shows an agent interrupted at its cut while the store answers no read, and running again once it is handed back", async () => {
+    const dir = temporary("flywheel-workflow-live-")
+    const store = createSqliteEventStore(resolveEventStoreDbFile(dir))
+    const base = asAsyncEventReadSurface(store)
+    const writer = asAsyncEventWriter(store)
+    const { member } = await publishWorkerAttempt({ projectRoot: dir, reader: base, writer, workflowId: "wf", attemptId: "a", conversationId: "conv-a" })
+    let gate: PromiseWithResolvers<void> | undefined
+    const reader: AsyncEventStateReadSurface = {
+      ...base,
+      readSlice: async (query, tolerant) => { await gate?.promise; return base.readSlice(query, tolerant) },
+      readPage: async (query, upper, after, tolerant, content) => { await gate?.promise; return base.readPage(query, upper, after, tolerant, content) },
+    }
+    let interruptedAt: number | undefined
+    const unregister = registerLiveSessionControl(reader, {
+      sessionId: member.sessionId, state: async () => "running", deliver: async () => ({ status: "refused", reason: "settled" }), notify: async () => false,
+      member: {
+        workflowId: "wf", modules: async () => undefined, backgroundTasks: createBackgroundWorkRegistry({ kind: "workflow", enqueueNotification: () => {} }),
+        compact: async () => false, interrupt: () => true, get interruptedAt() { return interruptedAt },
+        releaseForegroundBash: () => false, transferForegroundForReplacement: async () => {}, terminateBackgroundWork() {},
+      },
+    })
+    let storeChanged: (changed: ReadonlySet<string> | undefined) => void = () => {}
+    const published: RuntimeUiPatchInput[] = []
+    const projection = liveProjection({
+      reader, onStored: store.onStored,
+      sessionStore: { get: () => ({ outputBlocks: () => [], runnerState: "streaming", streamPhase: "waiting", accumulatedActiveMs: 0, streamingStartedAt: 1, operations: 1 }), onChange: (listener) => { storeChanged = listener; return () => {} } },
+      publish: (patch) => { published.push(patch); return undefined },
+    })
+    try {
+      const client = clientView(published, await projection.snapshot("wf"))
+      // An earlier change waits on the held store.
+      const held = Promise.withResolvers<void>()
+      gate = held
+      const tree = (await tryOpenConversationTree({ conversationId: "conv-a", sessionId: member.sessionId, store: base, writer }))!
+      await tree.appendMessage({ kind: "user", content: interruptedTurnMessage("person", true), origin: "system" }, turnEndEntryId({ reason: "paused", pausedBy: "person" }, "k"))
+      interruptedAt = 42
+      storeChanged(new Set([member.sessionId]))
+      expect(client()?.agents).toMatchObject([{ attemptId: "a", interruptedAt: 42 }])
+
+      held.resolve()
+      gate = undefined
+      await projection.settled()
+      expect(client()?.agents).toMatchObject([{ attemptId: "a", interruptedAt: 42 }])
+      // The saved interrupt stays the newest turn end until the continued turn commits.
+      interruptedAt = undefined
+      storeChanged(new Set([member.sessionId]))
+      await projection.settled()
+      expect(client()?.agents[0]).not.toHaveProperty("interruptedAt")
+      expect(client()).toEqual(await projection.snapshot("wf"))
+    } finally {
+      unregister()
+      projection.dispose()
       store.close()
     }
   })

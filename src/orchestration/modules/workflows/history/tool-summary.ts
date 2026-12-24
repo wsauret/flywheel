@@ -12,7 +12,8 @@ import { seedControlActivity, type WorkflowControlActivity } from "../../../../w
 import { workflowCard, workflowCardCut, workflowCardSettled } from "../../../../protocol/client/work/workflow/workflow-card.js"
 import { workflowOutline, type WorkflowRunActivity } from "../../../../protocol/client/work/workflow/workflow-outline.js"
 import { frontendAttempts, readLaunchedRunRecords, type WorkflowRunRecords } from "../../../session/metadata/frontend-attempts.js"
-import { workflowAggregateId } from "../../../../workflows/run/run-facts.js"
+import { interruptsRun, workflowAggregateId } from "../../../../workflows/run/run-facts.js"
+import type { WorkflowRunCut } from "../../../session/metadata/workflow-run-record.js"
 import type { AgentFailureDisplay, PausedBy } from "../../../../infra/substrate/events/output-blocks.js"
 import type { SessionToolSummaryReader, SessionToolSummarySnapshot, ToolHistorySummary } from "../../../module-contract/module-seams.js"
 import { childCallOf, readChatTurnEnd } from "../../../session/control/chat-session-run-evidence.js"
@@ -276,7 +277,7 @@ export function createWorkflowToolSummaryReader(reader: AsyncEventStateReadSurfa
       // Only control that the runtime's stop paused reads as at rest while it is owed.
       queue?.status === "paused" ? awaitsContinuation(reader, childId) : false,
     ])
-    const cardState = evidence.unreadable ? UNREADABLE_PROGRESS_STATE : workflowCardState(owed ? "running" : queue?.status, agentTurnEnd, run.cut?.by)
+    const cardState = evidence.unreadable ? UNREADABLE_PROGRESS_STATE : workflowCardState(owed ? "running" : queue?.status, agentTurnEnd, run.cut)
     const summary: UntotalledSummary = {
       toolUseId, linkUri,
       // Only a live card asks whether a member's turn runs.
@@ -459,26 +460,30 @@ type WorkflowCardState =
  *  no ticking time. Interrupted means paused control, running control that no
  *  runner holds (an unexpected exit), or a recorded interrupt or crash of its
  *  agent. The agent's turn end names who interrupted it; anything else is the
- *  runtime's. A planned replacement's cut of a running workflow reads as the
+ *  runtime's, unless the run's own cut names its author. A cut that only
+ *  holds the agents that have not started leaves the run at work. A planned replacement's cut of a running workflow reads as the
  *  running workflow that its successor continues, as it does for a subagent,
  *  and so does the paused control that the cut's abort commits while the
  *  successor owes the run its continuation (the caller passes it as
  *  running). This reader holds only the durable evidence of one agent; the
  *  transcript's card join lays the live run of every member over it, as a
  *  row's live status wins over its evidence. */
-function workflowCardState(status: WorkflowView["status"] | undefined, agentTurnEnd: ChatTurnEnd | undefined, cut: "person" | "agent" | "runtime" | "replacement" | undefined): WorkflowCardState {
+function workflowCardState(status: WorkflowView["status"] | undefined, agentTurnEnd: ChatTurnEnd | undefined, cut: WorkflowRunCut | null): WorkflowCardState {
+  const interrupted = interruptsRun(cut) && cut.by !== "replacement" ? { status: "paused" as const, pausedBy: cut.by } : undefined
   switch (status) {
     case undefined:
-    case "idle":
       return { status: "pending" }
+    // No agent runs: none started yet, or an interrupt holds the ones left.
+    case "idle":
+      return interrupted ?? { status: "pending" }
     case "completed":
       return { status: "completed" }
     case "failed":
       return { status: "error", failure: formatAgentFailureDisplay("Workflow failed") }
     case "paused":
-      return { status: "paused", pausedBy: interruptedBy(agentTurnEnd) }
+      return agentTurnEnd?.end.reason === "paused" ? { status: "paused", pausedBy: agentTurnEnd.end.pausedBy } : interrupted ?? { status: "paused", pausedBy: "runtime" }
     case "running": {
-      if (cut !== undefined && cut !== "replacement") return { status: "paused", pausedBy: cut }
+      if (interrupted) return interrupted
       return holdsForPerson(agentTurnEnd) ? { status: "paused", pausedBy: interruptedBy(agentTurnEnd) } : { status: "active" }
     }
   }

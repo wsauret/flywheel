@@ -59,6 +59,29 @@ describe("workflow run reader", () => {
     }
   })
 
+  it("narrows a run's cut to the agents that have not started, and a later Interrupt covers the whole run again", async () => {
+    const dir = temporary("flywheel-workflow-run-cut-")
+    const store = createSqliteEventStore(resolveEventStoreDbFile(dir))
+    try {
+      const base = asAsyncEventReadSurface(store)
+      await publishWorkerAttempt({ projectRoot: dir, reader: base, writer: asAsyncEventWriter(store), workflowId: "wf", attemptId: "a", conversationId: "conv-a" })
+      const runs = createWorkflowRunReader(base)
+      const after = async (cut: { readonly by: string; readonly timestamp: number; readonly scope?: string } | null) => {
+        store.append({ aggregateId: "workflow:wf", sessionId: "wf", timestamp: 1, type: "workflow.run.cut.updated", version: 1, actor: "flywheel", payload: { cut } })
+        return await runs.readCut("wf")
+      }
+      expect(await after({ by: "agent", timestamp: 1 })).toEqual({ by: "agent", timestamp: 1 })
+      expect(await after({ by: "person", timestamp: 2 })).toEqual({ by: "person", timestamp: 2 })
+      // The author of the first cut keeps it, also over a later cut of a lower rank.
+      expect(await after({ by: "agent", timestamp: 3 })).toEqual({ by: "person", timestamp: 2 })
+      expect(await after({ by: "person", timestamp: 2, scope: "unstarted" })).toEqual({ by: "person", timestamp: 2, scope: "unstarted" })
+      expect(await after({ by: "agent", timestamp: 5 })).toEqual({ by: "person", timestamp: 5 })
+      expect(await after(null)).toBeNull()
+    } finally {
+      store.close()
+    }
+  })
+
   it("keeps a registration that does not read inside its own workflow, until its deletion", async () => {
     const dir = temporary("flywheel-workflow-run-unreadable-")
     const store = createSqliteEventStore(resolveEventStoreDbFile(dir))

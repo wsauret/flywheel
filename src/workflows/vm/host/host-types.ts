@@ -146,6 +146,13 @@ export interface WorkflowVmHostDeps {
   /** Why an attempt may not start now, or null when it may, before the
    *  budget (`budgetGate`). */
   readonly preAttemptPolicy: (input: AttemptExecutionInput) => string | null | Promise<string | null>
+  /** Whether an Interrupt of the whole run holds its starts now, from live
+   *  state. While it does, the host starts no agent that never ran, and it
+   *  waits when nothing else runs. `admissionChanged` makes it ask again. */
+  readonly admissionHeld?: () => boolean
+  /** Called each time the host can start nothing while starts are held, so
+   *  the owner of the hold can see when no agent works any more. */
+  readonly onAdmissionHeld?: () => void
   /** The messages that the attempt read from its parent session, in reading
    *  order, from every generation of its conversation. The commit that
    *  settles the attempt records each one that the workflow context does not
@@ -187,5 +194,7 @@ export interface WorkflowVmHost {
    *  so a recovered attempt keeps it (ARCH-RUNTIME-003). The record commits
    *  at the run's next turn; an attempt that ended meanwhile keeps its own. */
   replaceTurnBudget(attemptIds: readonly string[], turnBudget: TurnBudget): void
+  /** Tells the run that `admissionHeld` may answer differently now. */
+  admissionChanged(): void
   dispose(): Promise<WorkflowVmHostDisposeResult>
 }

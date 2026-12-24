@@ -18,6 +18,7 @@
 import { isSessionHistoryFailure, type AsyncEventStateReadSurface, type AsyncEventWriter, type InFlightWrite } from "../../../infra/substrate/store/event-store-types.js"
 import type { KeyedLanes } from "../../../infra/async/ordered-lane.js"
 import { Log } from "../../../infra/diagnostics/log.js"
+import { interruptsRun } from "../../../workflows/run/run-facts.js"
 import { loadQueueSnapshotFromReader } from "../../../workflows/vm/recovery/workflow-view.js"
 import { readWorkflowControls } from "../../../workflows/vm/recovery/recovery-fold.js"
 import { admitsAnotherAttempt, readyAttempt } from "../../../workflows/vm/graph/frontier.js"
@@ -73,15 +74,17 @@ async function workflowOwed(reader: AsyncEventStateReadSurface, workflowId: stri
   if (!await isHostedWorkflow(reader, workflowId) || liveWorkflowControl(reader, workflowId)) return false
   const runs = workflowRunReader(reader)
   const run = await runs.readOpen(workflowId)
-  if (run === null || await runs.readCut(workflowId) !== null || await readChildStop(reader, run.launchedFrom) !== undefined) return false
-  return await workflowNeedsHost(reader, workflowId)
+  const cut = await runs.readCut(workflowId)
+  if (run === null || interruptsRun(cut) || await readChildStop(reader, run.launchedFrom) !== undefined) return false
+  return await workflowNeedsHost(reader, workflowId, cut !== null)
 }
 
 /** Whether the committed state of a run needs a host again. A run that holds
  *  only agents that a person or a parent agent interrupted, or that wait for
  *  model capacity, does not. A run between two agents does: nothing else
- *  starts its next attempt. */
-async function workflowNeedsHost(reader: AsyncEventStateReadSurface, workflowId: string): Promise<boolean> {
+ *  starts its next attempt. While an interrupt still holds the agents that
+ *  have not started (`held`), only an agent that ran needs one. */
+async function workflowNeedsHost(reader: AsyncEventStateReadSurface, workflowId: string, held: boolean): Promise<boolean> {
   const queue = await loadQueueSnapshotFromReader(reader, workflowId).catch((error: unknown) => {
     // A run whose attempts this build cannot read offers its own recovery
     // to the person, so no runtime continues it.
@@ -91,14 +94,14 @@ async function workflowNeedsHost(reader: AsyncEventStateReadSurface, workflowId:
   })
   if (queue === null || queue.status === "completed" || queue.status === "failed") return false
   const agents = startedAgents(queue)
-  if (agents.length === 0) return true
+  if (agents.length === 0 && !held) return true
   const sessionOf = new Map((await workflowMembershipReader(reader).list(workflowId)).map(({ conversationId, sessionId }) => [conversationId, sessionId]))
   const waiting = new Set((await readCapacityWaits(reader, [...sessionOf.values()])).map(({ sessionId }) => sessionId))
   const needs = await Promise.all(agents.map(async ({ conversationId }) =>
     !waiting.has(sessionOf.get(conversationId) ?? "") && await readAttemptNeedsHost(reader, conversationId)))
   if (needs.some(Boolean)) return true
   const control = (await readWorkflowControls(reader, [workflowId])).get(workflowId)?.control
-  return control?.status === "executing" && admitsAnotherAttempt(control) && Boolean(readyAttempt(control))
+  return control?.status === "executing" && admitsAnotherAttempt(control) && Boolean(readyAttempt(control, undefined, held))
 }
 
 /** One piece of work whose saved state could not be read. */

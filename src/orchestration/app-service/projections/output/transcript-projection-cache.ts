@@ -12,7 +12,7 @@ import { createToolResultDisplayMetaCursorReader, type IndexedGroupChildren, typ
 import type { SessionEntry } from "../../../session-store/types.js"
 import { runsWorkflowClock } from "../../../session-store/activity.js"
 import { createAgentInputCursorReader, type AgentInputCursorReader } from "../../../session/agent-input/agent-input-projection.js"
-import { isAgentInFlight, type AgentGroupBlock, type AnyBlock, type ToolEntry } from "../../../../infra/substrate/events/output-blocks.js"
+import { isAgentInFlight, type AgentGroupBlock, type AnyBlock, type PausedBy, type ToolEntry } from "../../../../infra/substrate/events/output-blocks.js"
 import { singleLine } from "../../../../infra/substrate/output/tools/detail-helpers.js"
 import { sessionDisplayName, type Session } from "../../../session/metadata/schemas.js"
 import { createChildExecutionCwdReader, readSessionMetadata } from "../../../session/metadata/catalog/session-metadata-store.js"
@@ -25,8 +25,8 @@ import { errorMessage } from "../../../../infra/diagnostics/error-message.js"
 import { Log } from "../../../../infra/diagnostics/log.js"
 import { memoizeSuccess } from "../../../../infra/async/success-memo.js"
 import { ProjectionPageError } from "../../../../infra/substrate/projection/projection-pages.js"
-import { parseSessionLink } from "../../../../protocol/client/session/session-links.js"
-import { liveChildRun } from "../../../session/control/live-session-control.js"
+import { parseSessionLink, parseWorkflowLink } from "../../../../protocol/client/session/session-links.js"
+import { liveChildRun, liveWorkflowControl, onLiveWorkChanged } from "../../../session/control/live-session-control.js"
 import { messageSessionLabel } from "../../../../protocol/client/chat/message-sender.js"
 
 /** Formats a proven session type for a message row. */
@@ -105,7 +105,7 @@ interface ResidentSession {
   readonly projections: Map<string, { readonly conversationId: string; readonly projection: TranscriptProjection }>
   /** The subagent children whose residents this session's live cards keep. */
   readonly children: Set<string>
-  /** Each subagent card as last projected while its run was in flight, by its
+  /** Each child card as last projected while its run was in flight, by its
    *  tool call: a cut that still saves shows on it without a store read. */
   readonly runningCards: Map<string, AgentGroupBlock>
   lastAccess: number
@@ -446,34 +446,72 @@ export function createTranscriptProjectionCache(deps: TranscriptProjectionCacheD
     return { ...indexed, readBlock: async (index) => nameTarget(names, await indexed.readBlock(index)) }
   }
 
-  /** The card of a subagent whose cut still saves, from live state alone:
-   *  the saved run reads as active until then. `shown` is the running card
-   *  as last projected, which the pause goes over. Undefined when no such
-   *  cut holds the card's run. */
-  function cutCard(card: AgentGroupBlock, shown: AgentGroupBlock | undefined): AgentGroupBlock | undefined {
-    const childSessionId = parseSessionLink(card.linkUri)?.sessionId
-    if (shown === undefined || childSessionId === undefined || card.containerKind !== "subagent") return undefined
-    const run = liveChildRun(deps.reader, childSessionId)?.child
-    if (run?.interruptedBy === undefined || run.parentToolCallId !== card.toolUseId) return undefined
+  /** The card of a child whose cut still saves, from live state alone: the
+   *  saved run reads as active until then. `shown` is the running card as
+   *  last projected, which the pause goes over. Undefined when no such cut
+   *  holds the card's run. */
+  function cutCard(shown: AgentGroupBlock): AgentGroupBlock | undefined {
+    const cut = shown.containerKind === "workflow" ? workflowCut(shown) : subagentCut(shown)
+    if (cut === undefined) return undefined
     const { activity: _activity, duration: _running, ...held } = withoutState(shown)
-    const child = deps.sessionStore.get(childSessionId)
-    return { ...held, ...(child && child.accumulatedActiveMs > 0 ? { duration: child.accumulatedActiveMs } : {}), status: "paused", pausedBy: run.interruptedBy }
+    return { ...held, ...(cut.duration > 0 ? { duration: cut.duration } : {}), status: "paused", pausedBy: cut.by }
   }
 
-  /** The block as a client shows it. A cut that still saves decides a
-   *  subagent card, also one that lands while the store holds a read. */
+  function subagentCut(shown: AgentGroupBlock): { readonly by: PausedBy; readonly duration: number } | undefined {
+    const childSessionId = parseSessionLink(shown.linkUri)?.sessionId
+    const run = childSessionId === undefined ? undefined : liveChildRun(deps.reader, childSessionId)?.child
+    if (childSessionId === undefined || run?.interruptedBy === undefined || run.parentToolCallId !== shown.toolUseId) return undefined
+    return { by: run.interruptedBy, duration: deps.sessionStore.get(childSessionId)?.accumulatedActiveMs ?? 0 }
+  }
+
+  /** A run's time runs from the start that its card states to the cut of its
+   *  last agent. */
+  function workflowCut(shown: AgentGroupBlock): { readonly by: PausedBy; readonly duration: number } | undefined {
+    const workflowId = parseWorkflowLink(shown.linkUri)?.workflowId
+    const interrupt = workflowId === undefined ? undefined : liveWorkflowControl(deps.reader, workflowId)?.unsavedInterrupt
+    if (interrupt === undefined) return undefined
+    const open = shown.activeStartedAt === undefined ? 0 : Math.max(0, interrupt.timestamp - shown.activeStartedAt)
+    return { by: interrupt.by, duration: (shown.duration ?? 0) + open }
+  }
+
+  /** Resolves with the card once a cut of its workflow lands. The facts of
+   *  its agents refresh a running workflow's card all the time, so a cut
+   *  often lands while such a refresh waits for the store. */
+  function untilCut(shown: AgentGroupBlock): { readonly card: Promise<AgentGroupBlock>; readonly stop: () => void } {
+    const { promise, resolve } = Promise.withResolvers<AgentGroupBlock>()
+    const stop = onLiveWorkChanged(deps.reader, () => {
+      const card = cutCard(shown)
+      if (card) resolve(card)
+    })
+    return { card: promise, stop }
+  }
+
+  /** The block as a client shows it. A cut that still saves decides a child's
+   *  card, also one that lands while the store holds a read. */
   async function projectBlock(sessionId: string, block: AnyBlock, unit: ProjectionUnit): Promise<AnyBlock> {
-    const runningCards = residents.get(sessionId)?.runningCards
-    const cut = block.kind === "agentGroup" ? cutCard(block, runningCards?.get(block.toolUseId)) : undefined
+    const shown = block.kind === "agentGroup" ? residents.get(sessionId)?.runningCards.get(block.toolUseId) : undefined
+    const cut = shown && cutCard(shown)
     if (cut) return cut
-    const projected = await projectStoredBlock(sessionId, block, unit)
-    if (projected.kind !== "agentGroup" || projected.containerKind !== "subagent") return projected
+    const stored = projectStoredBlock(sessionId, block, unit)
+    if (shown?.containerKind !== "workflow") return keepRunning(sessionId, await stored)
+    const landing = untilCut(shown)
+    try {
+      return await Promise.race([stored.then((projected) => keepRunning(sessionId, projected)), landing.card])
+    } finally {
+      landing.stop()
+    }
+  }
+
+  /** Keeps a child's card while its run is in flight, as the base of a cut. */
+  function keepRunning(sessionId: string, projected: AnyBlock): AnyBlock {
+    if (projected.kind !== "agentGroup") return projected
+    const runningCards = residents.get(sessionId)?.runningCards
     if (!isAgentInFlight(projected.status)) {
       runningCards?.delete(projected.toolUseId)
       return projected
     }
-    residents.get(sessionId)?.runningCards.set(projected.toolUseId, projected)
-    return cutCard(projected, projected) ?? projected
+    runningCards?.set(projected.toolUseId, projected)
+    return cutCard(projected) ?? projected
   }
 
   /** The block as the store states it: a card states its run, and every row

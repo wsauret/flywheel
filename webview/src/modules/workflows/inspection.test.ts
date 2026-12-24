@@ -305,7 +305,7 @@ test("a cold failed transcript card reads detail and offers Resume without openi
     const release = inspections.subscribe("run", reading => { controls = workflowCardControls(reading.detail, false, false) }, { kind: "card", status: "error", hasChoices: false })
     await settle()
     expect(reads).toEqual(["workflowDetail"])
-    expect(controls).toEqual({ primary: "resume", resumeFailed: false, stop: false })
+    expect(controls).toEqual({ primary: "resume", stop: false })
     release()
   } finally { inspections.dispose() }
 })

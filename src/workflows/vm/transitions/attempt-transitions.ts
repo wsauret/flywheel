@@ -166,9 +166,10 @@ export function startExecution(
 
 /** The input of the next attempt that admission may start now, or null
  *  when every ready attempt waits on another or the author's `max_parallel`
- *  admits no more. */
-export function admissibleExecutionInput(control: CommittedWorkflowControl): AttemptExecutionInput | null {
-  const attempt = admitsAnotherAttempt(control) ? readyAttempt(control) : undefined;
+ *  admits no more. `startedAgentsOnly` passes over every agent that never
+ *  ran. */
+export function admissibleExecutionInput(control: CommittedWorkflowControl, startedAgentsOnly = false): AttemptExecutionInput | null {
+  const attempt = admitsAnotherAttempt(control) ? readyAttempt(control, undefined, startedAgentsOnly) : undefined;
   return attempt ? executionInput(attempt, control) : null;
 }
 

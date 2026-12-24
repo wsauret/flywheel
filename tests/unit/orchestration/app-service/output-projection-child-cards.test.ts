@@ -14,6 +14,10 @@ import { buildSessionMetadataAppend } from "../../../../src/orchestration/sessio
 import { buildSessionCreatedFact } from "../../../../src/orchestration/session/metadata/session-metadata-facts.js"
 import { temporaryDirectories } from "../../../helpers/directories.js"
 import { registerTestChildRun } from "../../../helpers/live-child-run.js"
+import { notifyLiveWorkChanged, onLiveWorkChanged, registerLiveWorkflowControl } from "../../../../src/orchestration/session/control/live-session-control.js"
+import { asAsyncEventWriter } from "../../../../src/infra/substrate/store/event-store-types.js"
+import { publishWorkerAttempt } from "../workflow-host/_workflow-host-fixtures.js"
+import { workflowRunReader } from "../../../../src/orchestration/module-contract/module-catalog.js"
 import { countStateRequests } from "../../../helpers/state-requests.js"
 import { batch, deltas, outputProjectionRuntime, sink, textBlock, upsertChange } from "./_output-projection-fixtures.js"
 import { quietOutputCollaborators } from "../../../helpers/output-projection-deps.js"
@@ -310,6 +314,71 @@ describe("output projection child cards", () => {
       hold = undefined
       unregister()
     } finally {
+      projection.dispose()
+      await cache.dispose()
+      events.close()
+    }
+  })
+
+  test.each([
+    ["at rest", "an agent"],
+    ["at rest", "no agent"],
+    ["during a refresh", "an agent"],
+  ] as const)("a workflow card %s reads interrupted at the cut of its run with %s working while the store answers no read", async (when, working) => {
+    const root = directory("fw-workflow-card-cut-")
+    const events = createSqliteEventStore(resolveEventStoreDbFile(root))
+    const local = asAsyncEventReadSurface(events)
+    const { member } = await publishWorkerAttempt({ projectRoot: root, reader: local, writer: asAsyncEventWriter(events), workflowId: "wf", attemptId: "a", conversationId: "conv-a" })
+    const parentId = (await workflowRunReader(local).read("wf"))!.launchedFrom.parentSessionId
+    events.append({
+      aggregateId: `session:${parentId}`, sessionId: parentId, timestamp: Date.now(), actor: "agent", type: "tool.input.completed", version: 2, payload: {
+        toolUseId: "worker-launch", providerCallId: "worker-launch", providerToolName: "workflow", modelRequestId: "request-1", toolName: "workflow", input: { workflow: "worker-fixture" }, inputBytes: 2, inputSha256: "sha", inputPreview: "{}", executionMode: "background", traceKind: "subagent", childHasOwnViewport: true,
+      },
+    })
+    let gate: PromiseWithResolvers<void> | undefined
+    const held: typeof local = {
+      ...local,
+      capturePosition: async () => { await gate?.promise; return local.capturePosition() },
+      readSlice: async (query, tolerant) => { await gate?.promise; return local.readSlice(query, tolerant) },
+      readPage: async (query, upper, after, tolerant, content) => { await gate?.promise; return local.readPage(query, upper, after, tolerant, content) },
+    }
+    const store = createSessionStore(runtime, runtime.runSync(EventReaderService))
+    const cache = createTranscriptProjectionCache({ reader: held, projectionReader: held, sessionStore: store, projectRoot: SCRATCH })
+    const s = sink()
+    const projection = createOutputProjection({ ...quietOutputCollaborators(), sessionStore: store, shipped: s.shipped, onLiveWorkChanged: (listener) => onLiveWorkChanged(held, listener), projector: cache.projector })
+    let cutAt: number | undefined
+    const unregister = registerLiveWorkflowControl(held, {
+      kind: "workflow", workflowId: "wf", handBackMember: async () => false, memberHost: async () => undefined, state: async () => "running",
+      get unsavedInterrupt() { return cutAt === undefined ? undefined : { by: "person" as const, timestamp: cutAt } },
+      deliver: async () => ({ status: "refused", reason: "settled" }), notify: async () => false,
+    })
+    const card: AnyBlock = { kind: "agentGroup", containerKind: "workflow", id: "worker-launch", toolUseId: "worker-launch", label: "Run", description: "", children: [], totalToolCount: 0, status: "pending", timestamp: 1, linkUri: "flywheel://workflow/wf" }
+    try {
+      store.openSessionRuntime({ sessionId: parentId, conversationId: "conv-parent" })
+      store.openSessionRuntime({ sessionId: member.sessionId, conversationId: "conv-a", kind: "workflow-agent", workflowId: "wf" })
+      store.updateChatEntry(member.sessionId, { runnerState: "streaming", streamingStartedAt: 5 })
+      store.updateChatEntry(parentId, { outputBlocks: [card], visibleMessageCountSuffix: 0, outputChanges: batch([upsertChange(0, card)]) })
+      await projection.flush(parentId)
+      const running = deltas(s.patches, parentId).at(-1)?.blocks[0]
+      if (running?.kind !== "upsert" || running.block.kind !== "agentGroup" || running.block.activeStartedAt === undefined) throw new Error("Expected a running workflow card")
+      s.patches.length = 0
+
+      gate = Promise.withResolvers()
+      if (when === "during a refresh") {
+        notifyLiveWorkChanged(held, "workflow:wf")
+        await Bun.sleep(0)
+        expect(deltas(s.patches, parentId)).toEqual([])
+      }
+      cutAt = running.block.activeStartedAt + 3_000
+      if (working === "an agent") store.updateChatEntry(member.sessionId, { runnerState: "idle", streamingStartedAt: null })
+      if (working === "no agent" || when === "during a refresh") notifyLiveWorkChanged(held, "workflow:wf")
+      await Bun.sleep(1)
+      const shown = deltas(s.patches, parentId).at(-1)?.blocks[0]
+      expect(shown).toMatchObject({ kind: "upsert", block: { containerKind: "workflow", status: "paused", pausedBy: "person", duration: 3_000 } })
+      expect(shown).not.toHaveProperty("block.activeStartedAt")
+    } finally {
+      gate?.resolve()
+      unregister()
       projection.dispose()
       await cache.dispose()
       events.close()
