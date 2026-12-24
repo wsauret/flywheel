@@ -67,7 +67,7 @@ function createSubagentsProtocol(services: ModuleProtocolServices): ModuleProtoc
       },
       "subagent.resume": (mutation) => resume(mutation.sessionId),
     },
-    send: {
+    session: {
       kind: "subagent",
       // A person's message to a subagent. A child that an interrupt or an
       // unexpected exit left waiting holds the message and starts again with

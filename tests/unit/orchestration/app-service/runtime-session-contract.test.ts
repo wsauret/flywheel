@@ -258,7 +258,6 @@ describe("session runtime actor command contract", () => {
       discardTransientChat: held("discardTransientChat", { removed: true }),
       deleteSession: held("deleteSession", true),
       renameSession: held("renameSession", true),
-      resumeChat: held("resumeChat", { ok: true }),
       terminateBackgroundWork: held("terminateBackgroundWork", undefined),
       answerQuestion: held("answerQuestion", { ok: true }),
       cancelQuestion: held("cancelQuestion", { ok: true }),
@@ -277,7 +276,6 @@ describe("session runtime actor command contract", () => {
     const ordered = [
       [{ type: "chat.open" }, "openSessionRuntime"],
       [{ type: "chat.compact", sessionId: "chat-1" }, "compactChat"],
-      [{ type: "chat.resume", sessionId: "chat-1" }, "resumeChat"],
       [{ type: "background.terminate", sessionId: "chat-1", toolUseId: "bash-1" }, "terminateBackgroundWork"],
       [{ type: "session.activate", sessionId: "chat-1" }, "activateSession"],
       [{ type: "session.release", sessionId: "chat-1" }, "releaseSession"],

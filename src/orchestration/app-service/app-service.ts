@@ -411,7 +411,7 @@ export function createFlywheelAppService(deps: FlywheelAppServiceDeps): Flywheel
     if (isAdmittedMutation(mutation) || mutation.type.startsWith("auth.profile.")) {
       throw new Error(`Mutation ${mutation.type} reached the basic mutation dispatcher`)
     }
-    const result = await dispatchFrontendMutation(mutation, { chat: { supervisor: deps.runtimeSupervisor }, send: { supervisor: deps.runtimeSupervisor, modules: deps.moduleProtocol }, commands: deps.commandInvoke, modules: deps.moduleProtocol })
+    const result = await dispatchFrontendMutation(mutation, { chat: { supervisor: deps.runtimeSupervisor }, send: { supervisor: deps.runtimeSupervisor, modules: deps.moduleProtocol }, resume: { supervisor: deps.runtimeSupervisor, modules: deps.moduleProtocol }, commands: deps.commandInvoke, modules: deps.moduleProtocol })
     startupTrace(`app-service dispatch ${mutation.type} done`)
     // A command that created a session answers only its id; the row it needs
     // is published here, as a fork's is, so the client can foreground it at once.

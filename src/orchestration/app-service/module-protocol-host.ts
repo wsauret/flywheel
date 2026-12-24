@@ -11,6 +11,7 @@ import type { FirstPartyModule } from "../module-contract/module-catalog.js"
 import type { SessionStore } from "../session-store/types.js"
 import type { SessionManager } from "../session/manager.js"
 import type { SessionKind } from "../session/metadata/types.js"
+import type { ResumeAnswer } from "../session/control/resume-deadline.js"
 import type { ChatRunner } from "../chat/runner-types.js"
 
 /** What the runtime hands a module that serves protocol domains: the kernel
@@ -85,13 +86,18 @@ type ModuleSessionKind = Exclude<SessionKind, "chat">
 /** How a module answers a person's message to one of its sessions. */
 type SessionSendAnswer = { readonly ok: true; readonly confirmedSubmissionIds?: readonly string[]; readonly inTranscript?: boolean } | { readonly ok: false; readonly error: string; readonly kind?: "handing_off" }
 
-/** A person's message to a session of the kind this module owns: the kernel
- *  mutation `session.send` routes here by the kind of the session. The
- *  module delivers through the kernel delivery operation and starts the work
- *  of an interrupted session again (PI-INTERACTION-050). */
-interface ModuleSessionSend {
+/** The owner of one kind of session. The kernel mutations that address any
+ *  session route here by the kind of the session. */
+interface ModuleSessionOwner {
   readonly kind: ModuleSessionKind
+  /** A person's message (`session.send`). The module delivers through the
+   *  kernel delivery operation and starts the work of an interrupted session
+   *  again (PI-INTERACTION-050). */
   send(sessionId: string, input: ChatInputLike): Promise<SessionSendAnswer>
+  /** A person's Resume (`chat.resume`), for a kind whose rows admit that
+   *  action. It continues the session's interrupted work without a new
+   *  message (PI-INTERACTION-044). */
+  resume?(sessionId: string): Promise<ResumeAnswer>
 }
 
 /** The live half: constructed once per runtime composition, answers the
@@ -101,8 +107,8 @@ interface ModuleSessionSend {
 export interface ModuleProtocolRuntime<M extends ProtocolModule> {
   readonly serve: ModuleQueryServers<M>
   readonly mutate: ModuleMutationServers<M>
-  /** The message handler of the kind of session this module owns, if any. */
-  readonly send?: ModuleSessionSend
+  /** The owner of the kind of session that this module owns, if any. */
+  readonly session?: ModuleSessionOwner
   dispose(): void
 }
 
@@ -134,7 +140,7 @@ export interface ModuleProtocolContribution<Services = ModuleProtocolServices> {
   readonly create: (services: Services) => {
     readonly serve: { readonly [query: string]: (query: never) => Promise<ModuleReadAnswer> }
     readonly mutate: { readonly [type: string]: (mutation: never) => Promise<ModuleMutationAnswer> }
-    readonly send?: ModuleSessionSend
+    readonly session?: ModuleSessionOwner
     dispose(): void
   }
   readonly background?: (reader: EventReader, context: { readonly projectRoot: string }) => { readonly [domain: string]: (ownerId: string) => Promise<ModuleBackgroundAnswer> }
@@ -153,6 +159,8 @@ export interface ModuleProtocolRoutes {
   mutate<C extends ProtocolModuleMutation>(mutation: C): Promise<ProtocolModuleMutationResult<C["type"]>>
   /** A person's message to a session whose kind a module owns. */
   send(kind: ModuleSessionKind, sessionId: string, input: ChatInputLike): Promise<SessionSendAnswer>
+  /** A person's Resume of a session whose kind a module owns. */
+  resume(kind: ModuleSessionKind, sessionId: string): Promise<ResumeAnswer>
   dispose(): void
 }
 
@@ -183,7 +191,7 @@ export function composeAccountModuleProtocolRuntimes(modules: readonly FirstPart
 function protocolRoutes(runtimes: readonly ReturnType<ModuleProtocolContribution["create"]>[]): AccountModuleProtocolRoutes {
   const servers = new Map(runtimes.flatMap((runtime) => Object.entries(runtime.serve)))
   const handlers = new Map(runtimes.flatMap((runtime) => Object.entries(runtime.mutate)))
-  const senders = new Map(runtimes.flatMap((runtime) => runtime.send ? [[runtime.send.kind, runtime.send] as const] : []))
+  const owners = new Map(runtimes.flatMap((runtime) => runtime.session ? [[runtime.session.kind, runtime.session] as const] : []))
   return {
     owns<R extends { readonly type: string }>(request: R): request is R & (ProtocolModuleQuery | ProtocolModuleMutation) {
       return servers.has(request.type) || handlers.has(request.type)
@@ -203,8 +211,10 @@ function protocolRoutes(runtimes: readonly ReturnType<ModuleProtocolContribution
       return handle(mutation as never) as Promise<ProtocolModuleMutationResult<(typeof mutation)["type"]>>
     },
     async send(kind, sessionId, input) {
-      const sender = senders.get(kind)
-      return sender ? sender.send(sessionId, input) : { ok: false, error: `No installed module takes messages for a ${kind}` }
+      return owners.get(kind)?.send(sessionId, input) ?? { ok: false, error: `No installed module takes messages for a ${kind}` }
+    },
+    async resume(kind, sessionId) {
+      return owners.get(kind)?.resume?.(sessionId) ?? { ok: false, error: `No installed module resumes a ${kind}` }
     },
     dispose() {
       for (const runtime of runtimes) runtime.dispose()

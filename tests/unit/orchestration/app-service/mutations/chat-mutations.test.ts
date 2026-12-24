@@ -46,17 +46,6 @@ describe("chat.interrupt", () => {
   })
 })
 
-describe("chat.resume", () => {
-  test("answers the supervisor's outcome in its own words", async () => {
-    const resumed: string[] = []
-    const deps = { supervisor: runtimeSupervisor({ resumeChat: async (sessionId) => { resumed.push(sessionId); return { ok: true } } }) }
-
-    expect(await handleChatMutation({ type: "chat.resume", sessionId: "chat-1" }, deps)).toEqual({ ok: true, sessionId: "chat-1" })
-    expect(resumed).toEqual(["chat-1"])
-    expect(await handleChatMutation({ type: "chat.resume", sessionId: "chat-1" }, { supervisor: runtimeSupervisor({ resumeChat: async () => ({ ok: false, reason: "Nothing to resume" }) }) })).toEqual({ ok: false, error: "Nothing to resume" })
-  })
-})
-
 describe("question settlement", () => {
   test("a refused skip says why in words a client shows", async () => {
     const deps = { supervisor: runtimeSupervisor({ cancelQuestion: async () => ({ ok: false, refusal: "already_answered" }) }) }

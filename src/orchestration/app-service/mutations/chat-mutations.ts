@@ -4,7 +4,7 @@ import { errorMessage } from "../../../infra/diagnostics/error-message.js"
 import { Log } from "../../../infra/diagnostics/log.js"
 import type { AgentInputAnswer } from "../../../protocol/session/question-protocol-types.js"
 import { NO_COMPACTION_CONTEXT, type MutationResult, type FrontendMutation, type SessionTitlePatch } from "../../../protocol/runtime/app-service-types.js"
-import type { DiscardTransientOutcome, QuestionRefusal, QuestionSettlementOutcome, ResumeChatOutcome, SendChatOutcome } from "../supervisor/runtime-supervisor-types.js"
+import type { DiscardTransientOutcome, QuestionRefusal, QuestionSettlementOutcome, SendChatOutcome } from "../supervisor/runtime-supervisor-types.js"
 import { SessionForkRefusal } from "../../session/manager.js"
 
 interface QuestionAnswers {
@@ -24,7 +24,6 @@ export interface ChatMutationDeps {
     reorderSession(sessionId: string, beforeSessionId: string | null): boolean
     dismissNotice(sessionId: string, scope: string): boolean
     interruptSession(sessionId: string, by: "person"): Promise<boolean>
-    resumeChat(sessionId: string): Promise<ResumeChatOutcome>
     releaseForegroundBash(sessionId: string, toolUseId: string): boolean
     answerQuestion(sessionId: string, toolUseId: string, answers: QuestionAnswers): Promise<QuestionSettlementOutcome>
     terminateBackgroundWork(sessionId: string, toolUseId: string): Promise<void>
@@ -33,7 +32,7 @@ export interface ChatMutationDeps {
   }
 }
 
-type ChatMutation = Extract<FrontendMutation, { type: "chat.open" | "chat.compact" | "chat.interrupt" | "chat.resume" | "bash.detach" | "background.terminate" | "session.activate" | "session.release" | "session.fork" | "session.close" | "session.discard_transient" | "session.delete" | "session.rename" | "session.reorder" | "session.dismiss_notice" | "question.answer" | "question.cancel" }>
+type ChatMutation = Extract<FrontendMutation, { type: "chat.open" | "chat.compact" | "chat.interrupt" | "bash.detach" | "background.terminate" | "session.activate" | "session.release" | "session.fork" | "session.close" | "session.discard_transient" | "session.delete" | "session.rename" | "session.reorder" | "session.dismiss_notice" | "question.answer" | "question.cancel" }>
 
 export async function handleChatMutation(mutation: ChatMutation, deps: ChatMutationDeps): Promise<MutationResult> {
   // `chat.interrupt` and `bash.detach` are preemptive: they act at once on the
@@ -50,10 +49,6 @@ export async function handleChatMutation(mutation: ChatMutation, deps: ChatMutat
       case "bash.detach":
         deps.supervisor.releaseForegroundBash(mutation.sessionId, mutation.toolUseId)
         return { ok: true, sessionId: mutation.sessionId }
-      case "chat.resume": {
-        const resumed = await deps.supervisor.resumeChat(mutation.sessionId)
-        return resumed.ok ? { ok: true, sessionId: mutation.sessionId } : { ok: false, error: resumed.reason }
-      }
       case "chat.open": {
         const sessionId = await deps.supervisor.openSessionRuntime()
         if (mutation.initialMessage !== undefined) {

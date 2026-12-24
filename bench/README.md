@@ -112,20 +112,27 @@ The coding and guidance workers report trial stages and tool activity from the m
 
 ### Coding diagnostic panel
 
-The `flywheel-coding` suite has twelve pinned DeepSWE 1.1 tasks. Seven were ported first because archived Flywheel versions often failed them. Five are candidates (marked below) until a live screen shows how often current Flywheel fails them:
+The `flywheel-coding` suite has 29 pinned DeepSWE 1.1 tasks. Ten are screen-only. The other 19 have a supplementary check. A case marked as a candidate becomes a hill-climb target only when repeated live trials show that current Flywheel fails it. A case marked as regression detects the loss of behavior that current Flywheel has:
 
 | Case | Language | Extra behavior that the supplementary check covers |
 |---|---|---|
 | `anko-default-function-arguments` (candidate) | Go | explicit nil, fresh evaluation per call, declaration rules, plain REPL |
 | `dasel-html-document-format` | Go | nested lists and tables, entities, orphan content, command line use |
+| `dateutil-rfc5545-timezone-interop` (candidate) | Python | round trips of every parameter and time zone, component order, set operations |
+| `helm-array-merge-strategies` (candidate) | Go | values that templates receive, subchart and global scopes, value reuse, numeric merge keys |
+| `ink-grid-box-layout` (regression) | TypeScript | created tracks, spans with gaps, `minmax` space distribution, borders and padding |
+| `ipython-session-bundle-replay` (candidate) | Python | one file per recording, literal redaction, Unicode line separators, each schema violation |
 | `kea-atomic-signal-selectors` (candidate) | JavaScript | array search and map membership after a change, health API after a remount |
 | `kombu-virtual-queue-dead-lettering` | Python | absolute expiry, dead-letter routing, cycles, redeclared queues |
 | `koota-deferred-mutation-buffer` (candidate) | TypeScript | every flush trigger, reads equal to the flushed state, one event per pair |
 | `koota-entity-snapshot-rollback` | TypeScript | exact IDs after a rollback, deep copies |
 | `koota-pair-relation-tracking` | TypeScript | observation windows, combined constraints |
 | `koota-query-predicates` (candidate) | TypeScript | deferral during iteration, truthiness transitions, combined trackers |
+| `meriyah-explicit-resource-declarations` (regression) | TypeScript | nested scopes, sync and async contexts, line breaks, `using` as an identifier |
 | `pebble-durability-wait-apis` | Go | every key of a batch, error precedence, sync time |
+| `python-statemachine-state-data-scoping` (candidate) | Python | history recall, parallel regions, change records, SCXML data, diagrams |
 | `scc-bounded-memory-spilling` | Go | measured live memory, sort order, spill directory exclusion |
+| `sqlfmt-create-table-ddl-formatting` (candidate) | Python | whole statement layout, long columns, several statements, unchanged pass-through |
 | `termenv-preserve-ansi-resets` (candidate) | Go | rendered style after a reset, zero-width sequences, plain output under Ascii |
 | `textual-kitty-key-phases` | Python | shifted text, aliases, legacy key names |
 
@@ -138,7 +145,7 @@ Two graders decide the strict pass of a case with a check, and both must accept 
 
 A case may omit `check` from the catalog. Such a case is screen-only: it shows whether a task is hard enough to be worth a check. Only the original verifier runs, `supplementary_passed` is unknown, and `passed` is the original strict pass alone, after the flaky and disputed rules. No gap is raised, and the agent report puts a `note` on the case. Do not read this result as a fair strict pass, because nobody has tested whether the original verifier accepts wrong patches or rejects valid ones. Add a check before the case becomes a hill-climb target. The check changes the case identity, so start a new run.
 
-Start with this no-spend A/A plan. The standard panel has three attempts per case and arm, for 72 slots. The schedule alternates the first arm across cases and repeats. Use `--concurrency 1` when you want that order to govern serial dispatch.
+Start with this no-spend A/A plan. The standard panel has three attempts per case and arm, for 174 slots. The schedule alternates the first arm across cases and repeats. Use `--concurrency 1` when you want that order to govern serial dispatch.
 
 ```bash
 baseline=$(git rev-parse HEAD)
@@ -171,7 +178,7 @@ bun run evals grade bench/evals/results/coding
 bun run evals compare bench/evals/results/coding --json
 ```
 
-Add `--execute` to `resume` to run only the missing or unmeasured slots. Keep `--concurrency 1` to preserve serial dispatch because resume recalculates concurrency. A native agent timeout is a scored failure even when the original verifier reward is unavailable. Patch collection has a separate 300-second deadline. Provider refusals and missed collection, verifier, or check results for completed subjects are gaps. A check scores a trial only from a complete report that states a verdict. Any other result is a gap, also when the original verifier rejects the patch: the slot keeps its patch, original verdict, and cost, has no score, and runs again on `resume`. A patch that does not compile with a Go check, or whose sources do not load in the check of `kea-atomic-signal-selectors`, `koota-deferred-mutation-buffer`, or `koota-query-predicates`, fails that check, and the report names the assertion `builds`. `compare` withholds a verdict for missing, duplicate, mismatched, or ungraded slots.
+Add `--execute` to `resume` to run only the missing or unmeasured slots. Keep `--concurrency 1` to preserve serial dispatch because resume recalculates concurrency. A native agent timeout is a scored failure even when the original verifier reward is unavailable. Patch collection has a separate 300-second deadline. Provider refusals and missed collection, verifier, or check results for completed subjects are gaps. A check scores a trial only from a complete report that states a verdict. Any other result is a gap, also when the original verifier rejects the patch: the slot keeps its patch, original verdict, and cost, has no score, and runs again on `resume`. A patch that does not compile with a Go check, or whose sources do not load in the check of `ink-grid-box-layout`, `kea-atomic-signal-selectors`, `koota-deferred-mutation-buffer`, `koota-query-predicates`, or `meriyah-explicit-resource-declarations`, fails that check, and the report names the assertion `builds`. `compare` withholds a verdict for missing, duplicate, mismatched, or ungraded slots.
 
 Read strict pass rate separately from feature, preservation, supplementary, patch application, and integrity results. In the agent report, `failures` in each trial of a case file lists the failed original tests and the failed check assertions. `compare --json` shows results per case and arm, including missing values. The report averages repeats per case before weighting cases equally. Its verdict describes observed movement in this panel, not a demonstrated improvement or regression. Use A/A to measure noise. Confirm changes on fresh tasks before drawing broader conclusions.
 
