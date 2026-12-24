@@ -84,6 +84,37 @@ describe("mounted render ownership", () => {
     } finally { mounted.dispose() }
   })
 
+  test("a script gains its row with Stop when it continues in the background, and no other row is replaced", () => {
+    const script: FrontendToolEntry = { kind: "tool", id: "script", name: "code", action: "shell_exec", timestamp: 1, status: "pending", presentation: { name: "Code", detail: "const rows = await load()" } }
+    const call = (id: string, timestamp: number): FrontendToolEntry => ({ kind: "tool", id, name: "bash", action: "shell_exec", timestamp, status: "completed", presentation: { name: "Bash", detail: id }, runCategoryOverride: "execute" })
+    const managed = { activeForegroundBashToolCallIds: [], processorHeldToolCallIds: [], activeBackgroundCommands: [{ id: "code-bg-1", toolUseId: "script", description: "const rows = await load()", startedAtMs: 1 }] }
+    const reply: FrontendOutputBlock = { kind: "text", id: "reply", content: "The script runs.", timestamp: 4 }
+    const mounted = mountToolGroup([script, call("script#1", 2)])
+    const group = () => mounted.rows().find(row => row.id === "toolGroup:tool:script")?.node
+    const line = (label: string) => mounted.elements().filter(node => node.textContent.includes(label)).at(-1)
+    try {
+      const before = group()
+      const nested = line("script#1")
+      assert.ok(before && nested)
+      assert.doesNotMatch(mounted.text(), /const rows/)
+      const moved: FrontendToolEntry = { ...script, status: "completed", background: true }
+      mounted.publish({ blocks: [moved, call("script#1", 2), reply], processStatus: managed })
+      assert.equal(group(), before)
+      assert.ok(mounted.elements().includes(nested))
+      assert.match(mounted.text(), /const rows = await load\(\)/)
+      const row = line("const rows")
+      const stop = mounted.elements().find(node => node.tag === "button" && node.textContent === "Stop")
+      assert.ok(row && stop)
+      // A later call of the script lands between rows that stay.
+      const answer = line("The script runs.")
+      mounted.publish({ blocks: [moved, call("script#1", 2), call("script#2", 5), reply] })
+      assert.ok([before, nested, row, stop, answer].every(node => node !== undefined && mounted.elements().includes(node)))
+      assert.match(mounted.text(), /script#2/)
+      stop.click()
+      assert.deepEqual(mounted.terminated(), ["script"])
+    } finally { mounted.dispose() }
+  })
+
   test("token-only publications do not reread settled time labels", () => {
     const blocks: FrontendOutputBlock[] = Array.from({ length: 100 }, (_, i) => ({ kind: "text", id: `timed-${i}`, timestamp: i * 1000, content: "Settled" }))
     const mounted = mountTimedRows(blocks)

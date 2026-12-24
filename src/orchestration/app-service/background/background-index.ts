@@ -502,6 +502,8 @@ function commandRow(sessionId: string, record: BackgroundCommandRecord, held: bo
   if (record.state === "running") {
     return held ? { ...base, status: "running", stop: { sessionId, toolUseId: record.toolUseId } } : { ...base, status: "ended" }
   }
+  // Flywheel did not see the end, so the row states only that it ended (PI-INTERACTION-093).
+  if (record.settledAtMs === record.startedAtMs && record.exitCode === undefined) return { ...base, status: "ended" }
   return {
     ...base,
     status: record.status,

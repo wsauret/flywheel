@@ -5,6 +5,7 @@ import { isAgentInFlight, type AnyBlock } from "../../../../infra/substrate/even
 import { terminateWorker } from "../../../../infra/process/workers/worker-termination.js"
 import { blockIdentity } from "../../../../protocol/transcript/block-identity.js"
 import { compileFind, type FindRange, TRANSCRIPT_FIND_LIMIT, visibleThinking } from "../../../../protocol/transcript/transcript-find.js"
+import { isScriptCarrier } from "../../../../protocol/client/chat/transcript/transcript-model.js"
 import { watchRowView } from "../../../../protocol/transcript/notice-rows.js"
 import type { TranscriptFindMatch, TranscriptFindRequest, TranscriptFindResult } from "../../../../protocol/transcript/transcript-protocol-types.js"
 import type { IndexedBlockReader } from "../../../session/conversation/transcript/branch-history-builder.js"
@@ -143,7 +144,8 @@ async function countOnWorker(job: FindJob): Promise<FindCounts> {
  *  own, so only the last block of a transcript counts as one that can grow. */
 function isSettled(block: AnyBlock): boolean {
   switch (block.kind) {
-    case "tool": return block.status !== "pending" && block.status !== "streaming" && block.status !== "blocked"
+    // A script in the background still gains rows after its own, which moves every later row.
+    case "tool": return block.status !== "pending" && block.status !== "streaming" && block.status !== "blocked" && !(block.name === "code" && block.background === true && block.endedAt === undefined)
     case "thinking": return block.status === "completed"
     case "agentGroup": return !isAgentInFlight(block.status)
     case "userMessage": return !block.pending
@@ -155,13 +157,14 @@ function isSettled(block: AnyBlock): boolean {
 /** The words a reader sees in one block, one field per line so that no match
  *  spans two fields. A queued message is not sent yet, and the operations of
  *  an agent card belong to the agent's own transcript. A watch row is found
- *  by its label, as every client shows it, and by all of its lines. */
+ *  by its label, as every client shows it, and by all of its lines. A script
+ *  without a row shows nothing of itself. */
 function searchableText(block: AnyBlock, includeThinking: boolean): string {
   switch (block.kind) {
     case "text": return block.content
     case "thinking": return includeThinking ? visibleThinking(block) : ""
     case "userMessage": return block.pending ? "" : joinFields([block.content, block.from?.personWords])
-    case "tool": return joinFields([block.presentation.name, block.presentation.summary, block.presentation.detail, block.invocationBody?.content, block.imageText, block.content])
+    case "tool": return isScriptCarrier(block) ? "" : joinFields([block.presentation.name, block.presentation.summary, block.presentation.detail, block.invocationBody?.content, block.imageText, block.content])
     case "agentGroup": return joinFields([block.label, block.description])
     case "question": return joinFields(block.questions.flatMap((entry) => [entry.header, entry.question, ...entry.choices.map((choice) => choice.label)]).concat(Object.values(block.answers ?? {})))
     case "system": {

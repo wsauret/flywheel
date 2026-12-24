@@ -17,7 +17,7 @@ import { installedModules } from "../../../src/orchestration/module-contract/mod
 import { createNestedToolDispatchBatch, createNestedToolFactPublisher } from "../../../src/orchestration/agent-runtime/tools/dispatch/nested-tool-dispatch.js";
 import { createToolConcurrencyGate } from "../../../src/orchestration/agent-runtime/tools/dispatch/tool-concurrency-gate.js";
 import { boundedStringCodeModeOutput, type DispatchedToolContext, type RuntimeTool, type ToolResult } from "../../../src/orchestration/agent-runtime/tools/types.js";
-import { spawnInvocationWorker } from "../../../src/orchestration/modules/code-mode/worker-pool.js";
+import { spawnInvocationWorker } from "../../../src/orchestration/modules/code-mode/invocation/worker-pool.js";
 import type { CodeModeLimits } from "../../../src/orchestration/modules/code-mode/limits.js";
 import { createCodeModeService, type CodeModeService } from "../../../src/orchestration/modules/code-mode/service.js";
 import { createMcpNestedTool } from "../../../src/orchestration/modules/mcp/nested-tool.js";
@@ -273,15 +273,19 @@ describe("Code Mode invocation Worker", () => {
     // and its reply never reached the next program.
     expect(fixture.workerClosedAt).toEqual([undefined]);
     expect(fixture.terminals.map(({ name }) => name)).toEqual(["hold", "echo"]);
-    // The resets collect the previous programs' garbage: a baseline returns
-    // to within a small margin of the first, far below one 40 MiB array.
-    // JavaScriptCore scans the stack conservatively, so on a loaded machine a
-    // stale stack slot can keep a program's array through one reset, and a
-    // later reset frees it. So the test reads the lower of the two later
-    // baselines. Without the collection, both are at least 40 MiB higher.
+    // No reset keeps a program for the Worker's life, so a baseline does not
+    // grow with the programs before it. It can keep one value of a finished
+    // program: JavaScriptCore scans the stack conservatively, and a heap
+    // snapshot of such a Worker shows the array with no root and no holder
+    // but its own interpreter cell. The baseline that the next program is
+    // measured from includes that value, so no program pays for it. A
+    // baseline that kept one measured 110 to 130 MiB above the first, more
+    // than the 40 MiB of the array alone, and one without a collection 270 MiB.
+    const programs = 6;
+    for (let run = 1; run < programs; run++) expect((await fixture.code.execute({ source: `return ${allocate}.length` }, fixture.context("isolation"))).content).toBe(String(items + 1));
     const [clean = 0, ...later] = fixture.resetHeapBytes;
-    expect(later).toHaveLength(2);
-    expect(Math.min(...later.map((heapBytes) => Math.abs(heapBytes - clean)))).toBeLessThan(4 * 1024 * 1024);
+    expect(later).toHaveLength(programs + 1);
+    expect(Math.max(...later) - clean).toBeLessThan(200 * 1024 * 1024);
   }, 30_000);
 
   it("does not charge a host allocation to the guest's heap budget", async () => {
@@ -349,17 +353,16 @@ describe("Code Mode invocation Worker", () => {
     const source = '// @options: {"timeout_ms": 2000}\ntext(await tools.read({})); await tools.hold({})';
     const started = performance.now();
     const results = await Promise.all(Array.from({ length: 5 }, (_, index) => fixture.code.execute({ source }, fixture.context(`deadline-${index}`))));
-    // Four run at once and the fifth after a Worker frees, each at its own shortened deadline, far below the host's.
+    // Four run at once. The fifth waits for a Worker, and that wait counts against its deadline too (ARCH-TOOLS-082).
     expect(performance.now() - started).toBeLessThan(10_000);
-    expect(results).toEqual(Array.from({ length: 5 }, () => ({
-      outcome: "error",
-      content: "read reply\n\nScript error:\nExecution timed out after 2000ms.\n\nTool calls that already ran; a failed script doesn't undo them:\n- read({})\nCalls still running when the program ended, whose effects may have completed: hold. Check their effects before you run them again.",
-    })));
+    const ran = "read reply\n\nScript error:\nExecution timed out after 2000ms.\n\nTool calls that already ran; a failed script doesn't undo them:\n- read({})\nCalls still running when the program ended, whose effects may have completed: hold. Check their effects before you run them again.";
+    expect(results.map(({ content }) => content)).toEqual([ran, ran, ran, ran, "Execution timed out after 2000ms.\n\nThe script did not start."]);
+    expect(results.every(({ outcome }) => outcome === "error")).toBe(true);
     expect(fixture.maxOpenWorkers()).toBe(4);
     const outcomes = fixture.terminals.map(({ name, outcome }) => `${name}:${outcome}`);
-    expect(outcomes.filter((entry) => entry === "read:ok")).toHaveLength(6);
+    expect(outcomes.filter((entry) => entry === "read:ok")).toHaveLength(5);
     expect(outcomes.filter((entry) => entry === "fail:error")).toHaveLength(1);
-    expect(outcomes.filter((entry) => entry === "hold:interrupted")).toHaveLength(5);
+    expect(outcomes.filter((entry) => entry === "hold:interrupted")).toHaveLength(4);
   }, 30_000);
 
   it("interrupts a computing guest within the ceiling, through Worker close and service idle", async () => {

@@ -1,4 +1,5 @@
 import type { ConversationTreeWriterController } from "../../chat/tree-writer.js"
+import type { NoticedEnd } from "../../session/control/background-work/background-work-types.js"
 import type { WorkflowInjectionQueue } from "./injection-queue.js"
 
 /** Holds produced input before mailbox admission. A notification that names
@@ -12,6 +13,8 @@ import type { WorkflowInjectionQueue } from "./injection-queue.js"
 export function createBackgroundNotificationDelivery(options: {
   conversation: Pick<ConversationTreeWriterController, "holdBackgroundNotification" | "waitForBackgroundNotification">
   queue: WorkflowInjectionQueue
+  /** Settles once the runtime facts emitted so far are durable. */
+  awaitDurableFacts: () => Promise<void>
   abort: () => void
 }) {
   let tail = Promise.resolve()
@@ -20,7 +23,7 @@ export function createBackgroundNotificationDelivery(options: {
   return {
     /** `runtimeNotice` is the registry's label (`RegistryOptions.enqueueNotification`); any other notice, such as a
      *  command's completion or returned messages, reaches the queue unlabeled. */
-    enqueue(text: string, key?: string, runtimeNotice = false): Promise<void> {
+    enqueue(text: string, key?: string, runtimeNotice = false, end?: NoticedEnd): Promise<void> {
       if (key !== undefined) {
         const delivery = pending.get(key)
         if (delivery) return delivery
@@ -28,7 +31,10 @@ export function createBackgroundNotificationDelivery(options: {
       let committed: Promise<void> = Promise.resolve()
       let refused: { cause: unknown } | undefined
       tail = tail.then(async () => {
-        const held = await options.conversation.holdBackgroundNotification(text, key)
+        // The record that the work runs is stored first, so it never replaces the record of its end.
+        if (end) await options.awaitDurableFacts()
+        const held = await options.conversation.holdBackgroundNotification(text, key, end?.record)
+        end?.recorded()
         if (held === undefined) return
         const admitted = runtimeNotice
           ? options.queue.enqueueRuntimeNotice(held.text, held.key)

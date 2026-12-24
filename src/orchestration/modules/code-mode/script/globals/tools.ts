@@ -4,7 +4,7 @@ import type { Json } from "psychoscript/effect"
 import { isRecord } from "../../../../../infra/guards/record.js"
 import type { CodeModeToolDescriptor } from "../../descriptors.js"
 import { SearchInput } from "../tool-catalog.js"
-import type { RunContext } from "./run-context.js"
+import { callArgument, type RunContext } from "./run-context.js"
 import { searchCatalog } from "./search-catalog.js"
 
 /** The callable tools by path segment. A node can be a tool, a namespace, or both. */
@@ -55,7 +55,7 @@ export function tools(run: RunContext) {
   // call as unhandled, so a stopped call, which no program reads, resolves.
   // The nested tool dispatch decodes a tool's input.
   const call = (name: string, decode = (data: Json) => data) =>
-    Host.fn(async (args, { signal }) => await Effect.runPromise(run.call(name, run.admit(name, args, decode)), { signal }).catch((error: unknown) => {
+    Host.fn(async (args, { signal }) => await Effect.runPromise(run.call(name, callArgument(name, args, decode)), { signal }).catch((error: unknown) => {
       if (!signal.aborted) throw error
     }))
   // A rejected promise, not a thrown failure, so `.catch` on the call recovers.

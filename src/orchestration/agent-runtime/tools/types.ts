@@ -551,6 +551,8 @@ export type CreateNestedToolDispatchBatch = (options: {
   readonly tools: ReadonlyMap<string, RuntimeTool>;
   readonly parentToolUseId: string;
   readonly modelRequestId?: string;
+  /** Ends the calls of the batch in place of the outer call's own signal, for work that can outlive its call. */
+  readonly signal?: AbortSignal;
   readonly onNestedStart?: (breadcrumb: string) => void;
 }) => NestedToolDispatchBatch;
 

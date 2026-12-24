@@ -4,7 +4,6 @@ import type { SnapshotError } from "psychoscript/effect"
 import type { CodeModeToolDescriptor } from "../descriptors.js"
 import type { ToolStateSnapshot } from "../../../../infra/substrate/session-content-schema.js"
 import type { CodeModeResult } from "../result-format.js"
-import { callAdmission } from "./globals/run-context.js"
 import { scriptGlobals } from "./globals/script-globals.js"
 import { toolTree } from "./globals/tools.js"
 import { makeScriptStorage, MAX_STORE_TOTAL_CHARS, VARIABLES_PREFIX } from "./storage.js"
@@ -33,12 +32,11 @@ export interface RetainedView {
 
 export interface ScriptRuntimeOptions {
   readonly descriptors: readonly CodeModeToolDescriptor[]
-  /** Runs one admitted call. A `HostFailure` reaches the script with its
+  /** Runs one call. A `HostFailure` reaches the script with its
    *  own kind and message; any other failure or defect reaches it as a
    *  ToolFailure with no detail, so no host text leaks into the program. */
   // oxlint-disable-next-line anti-slop/no-unknown-parameters -- boundary: the argument that model-written Code Mode code passes to a tool, which the nested tool dispatch decodes
   readonly call: (name: string, input: unknown) => Effect.Effect<unknown, unknown>
-  readonly maxToolCalls: number
   /** UTF-8 bytes of whole console lines kept for the result, one byte per line included. */
   readonly maxLogBytes: number
   /** UTF-8 bytes of whole `text()` items kept for the result, one byte per item included. */
@@ -55,8 +53,9 @@ export interface ScriptRuntimeOptions {
 export interface ScriptRuntime {
   /** Runs one program against the supplied snapshot, which holds the store() values and the saved variables. A
    *  program that returned or threw returns its private changes; one that did not start changes nothing. A program
-   *  failure is a result. The Effect fails on an interruption, and when the engine cannot load or save the variables. */
-  readonly execute: (source: string, snapshot?: ToolStateSnapshot) => Effect.Effect<CodeModeResult, SnapshotError | Runtime.SuspendError>
+   *  failure is a result. `onStart` hears that the program passed every check that can refuse it. The Effect fails on
+   *  an interruption, and when the engine cannot load or save the variables. */
+  readonly execute: (source: string, snapshot?: ToolStateSnapshot, onStart?: () => void) => Effect.Effect<CodeModeResult, SnapshotError | Runtime.SuspendError>
 }
 
 /** The diagnostic for a name that resolves to no tool. It names no other
@@ -135,30 +134,31 @@ export function makeScriptRuntime(options: ScriptRuntimeOptions): ScriptRuntime 
   }
 
   return {
-    execute: (source, snapshot = []) => Effect.gen(function* () {
+    execute: (source, given, onStart) => Effect.gen(function* () {
+      const snapshot = given ?? []
       const logs = new RetainedPrefix(options.maxLogBytes, "console lines")
       const texts = new RetainedPrefix(options.maxTextBytes, "text() items")
       const isVariable = ([key]: ToolStateSnapshot[number]) => key.startsWith(VARIABLES_PREFIX)
       const storage = makeScriptStorage(snapshot.filter((entry) => !isVariable(entry)))
+      const globals = scriptGlobals({
+        tools, catalog, storage,
+        call: (name, input) => options.call(name, input).pipe(Effect.catchCause((cause) => Effect.fail(hostFailure(cause)))),
+        writeText: (item) => {
+          texts.append(item)
+          options.onText?.(item, texts.view)
+        },
+        writeLog: (line) => {
+          logs.append(line)
+          options.onLog?.(line, logs.view)
+        },
+      })
       const runtime = Runtime.make({
         typescript: true,
         // Each global decides what a function in its arguments means, so a function crosses as a marker.
         translate: { functions: "mark", promises: "await", arrayBuffers: "preserve" },
-        globals: () => scriptGlobals({
-          tools, catalog, storage,
-          admit: callAdmission(options.maxToolCalls),
-          call: (name, input) => options.call(name, input).pipe(Effect.catchCause((cause) => Effect.fail(hostFailure(cause)))),
-          writeText: (item) => {
-            texts.append(item)
-            options.onText?.(item, texts.view)
-          },
-          writeLog: (line) => {
-            logs.append(line)
-            options.onLog?.(line, logs.view)
-          },
-        }),
+        globals: () => globals,
       })
-      const { result, saved } = yield* runWithVariables(runtime, source, new Map(snapshot.filter(isVariable)), () => MAX_STORE_TOTAL_CHARS - storage.size())
+      const { result, saved } = yield* runWithVariables(runtime, source, new Map(snapshot.filter(isVariable)), () => MAX_STORE_TOTAL_CHARS - storage.size(), onStart && { hostNames: Object.keys(globals), onStart })
       const writes = [...storage.writes(), ...saved?.changes ?? []]
       // The patched console holds no line, so the engine result carries no logs; the retention view supplies them.
       const output = {

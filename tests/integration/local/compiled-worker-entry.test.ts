@@ -26,7 +26,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { basename, join } from "node:path"
 import { BINARY_COMPILE_FLAGS, BINARY_ENTRIES, bundledEntryName } from "../../../scripts/binary-entries.js"
-import type { HostMessage } from "../../../src/orchestration/modules/code-mode/invocation-protocol.js"
+import type { HostMessage } from "../../../src/orchestration/modules/code-mode/invocation/invocation-protocol.js"
 import { CODE_MODE_LIMITS } from "../../../src/orchestration/modules/code-mode/limits.js"
 
 const REPO_ROOT = join(import.meta.dir, "..", "..", "..")

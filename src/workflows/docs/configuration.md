@@ -288,7 +288,7 @@ Flywheel writes whether the font tip was dismissed. Users must not set this key.
 - Default: `240`
 - Application: `next-request`. Applies when the next provider request captures configuration.
 
-Maximum seconds a foreground Bash command can hold the tool call before it transfers to managed execution.
+Maximum seconds a foreground Bash command or script can hold the tool call before it continues in the background.
 
 ```toml
 foreground_bash_hold_seconds = 240

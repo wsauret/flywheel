@@ -395,6 +395,8 @@ export function createChatRunnerLifecycle(lifecycleInput: ChatRunnerLifecycleInp
       try {
         // A command a previous build handed to this conversation is this
         // chat's before any request, so the turn parks on it as on its own.
+        // The report of a lost script arrives like any notice, so no request waits for it.
+        void background.reportLostScripts()
         await background.adoptHandedOver()
         if (opts.releasesHeld) await questionHold.release()
         result = await generation.runTurn({

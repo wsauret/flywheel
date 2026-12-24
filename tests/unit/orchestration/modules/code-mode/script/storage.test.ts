@@ -9,7 +9,7 @@ test("the upstream storage slices match the pinned source", async () => {
 
 /** The value of a script and the store() changes that it made. */
 async function run(source: string, snapshot: readonly (readonly [string, string])[] = []) {
-  const runtime = makeScriptRuntime({ descriptors: [], call: () => Effect.die("no tools"), maxToolCalls: 0, maxLogBytes: 0, maxTextBytes: 0 })
+  const runtime = makeScriptRuntime({ descriptors: [], call: () => Effect.die("no tools"), maxLogBytes: 0, maxTextBytes: 0 })
   const result = await Effect.runPromise(runtime.execute(source, snapshot))
   if (!result.ok) throw new Error(result.error.message)
   return { value: result.value, writes: (result.writes ?? []).filter(([key]) => !key.startsWith("flywheel:variables/")) }

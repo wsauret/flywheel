@@ -162,7 +162,6 @@ interface NestedEntry {
   readonly call: ToolCall;
   /** The call waits for its assistant message to commit, so it has not started. */
   held?: true;
-  refusal?: PersistenceWriteRefused;
   terminal?: ToolResult;
   fiber?: Fiber.Fiber<ToolResult, PersistenceWriteRefused>;
 }
@@ -173,6 +172,8 @@ export function createNestedToolDispatchBatch(options: {
   readonly gate: ToolConcurrencyGate;
   readonly parentToolUseId: string;
   readonly modelRequestId?: string;
+  /** Ends every call. The context's own signal by default. */
+  readonly signal?: AbortSignal;
   readonly publisher: NestedToolFactPublisher;
   readonly executionWhitelist?: ExecutionWhitelist;
   readonly onNestedStart?: (breadcrumb: string) => void;
@@ -184,7 +185,12 @@ export function createNestedToolDispatchBatch(options: {
   }
   const scope = Scope.makeUnsafe("sequential");
   const abort = new AbortController();
-  const entries: NestedEntry[] = [];
+  const callSignal = mergeAbortSignals(options.signal ?? options.context.signal, abort.signal);
+  /** The calls without a terminal result, so a long script keeps no settled call. */
+  const entries = new Set<NestedEntry>();
+  /** The first record of a call that the store refused. The guest may catch a failed call or finish without awaiting
+   *  it, so the close reports it. */
+  let refusal: PersistenceWriteRefused | undefined;
   let sequence = 0;
   let closed = false;
   const meta: NestedToolFactMeta = {
@@ -234,7 +240,7 @@ export function createNestedToolDispatchBatch(options: {
     ];
     if (notices.length > 0) prepared.repairNotice = notices.join("\n");
     const entry: NestedEntry = { call: prepared.call };
-    entries.push(entry);
+    entries.add(entry);
 
     const work = Effect.gen(function* () {
       const refused = options.context.refuseAfterHandoff?.(prepared.call);
@@ -269,7 +275,7 @@ export function createNestedToolDispatchBatch(options: {
       }
       const context: ToolDispatchContext = {
         ...options.context,
-        signal: mergeAbortSignals(options.context.signal, abort.signal),
+        signal: callSignal,
         toolUseId: prepared.call.id,
         // The facts that the call writes itself, such as a command's live output, echo the identity of its input fact.
         parentToolUseId: meta.parentToolUseId,
@@ -280,7 +286,7 @@ export function createNestedToolDispatchBatch(options: {
         prepared,
         context,
         gate: options.gate,
-        signal: mergeAbortSignals(options.context.signal, abort.signal),
+        signal: callSignal,
         admissionSignal: abort.signal,
         ...(options.executionWhitelist ? { executionWhitelist: options.executionWhitelist } : {}),
         ...(options.toolExecutionGate ? { toolExecutionGate: options.toolExecutionGate } : {}),
@@ -288,7 +294,11 @@ export function createNestedToolDispatchBatch(options: {
       const result = yield* Effect.promise(() => recoverDroppedOutput(prepared.call.name, executed, options.context));
       yield* publishTerminal(entry, result);
       return result;
-    });
+    }).pipe(Effect.onExit((exit) => Effect.sync(() => {
+      const failure = Exit.isFailure(exit) ? Cause.squash(exit.cause) : undefined;
+      if (failure instanceof PersistenceWriteRefused) refusal ??= failure;
+      if (entry.terminal !== undefined || failure instanceof PersistenceWriteRefused) entries.delete(entry);
+    })));
     entry.fiber = Effect.runSync(Effect.forkIn(work, scope));
     return Fiber.join(entry.fiber).pipe(Effect.catchCause((cause) => {
       const failure = Cause.squash(cause);
@@ -303,42 +313,33 @@ export function createNestedToolDispatchBatch(options: {
 
   return {
     execute,
-    unsettled: () => entries.flatMap((entry) => entry.terminal === undefined && !entry.held ? [entry.call.name] : []),
+    unsettled: () => [...entries].flatMap((entry) => entry.terminal === undefined && !entry.held ? [entry.call.name] : []),
     close: () => Effect.uninterruptible(Effect.gen(function* () {
       if (closed) return;
       closed = true;
       abort.abort();
-      for (const entry of entries) {
-        if (!entry.fiber) continue;
-        const exit = yield* Fiber.await(entry.fiber);
-        if (Exit.isFailure(exit)) {
-          const error = Cause.squash(exit.cause);
-          if (error instanceof PersistenceWriteRefused) entry.refusal = error;
-        }
-      }
+      // Each call that settles during the join leaves the set, which a set's iteration allows.
+      for (const { fiber } of entries) if (fiber) yield* Fiber.await(fiber);
       yield* Scope.close(scope, Exit.void);
       for (const entry of entries) {
-        if (entry.terminal !== undefined || entry.refusal) continue;
         yield* publishTerminal(entry, {
           content: `Tool '${entry.call.name}' was interrupted before it could complete.`,
           outcome: "interrupted",
         });
       }
-      // The guest may catch a failed call or finish without awaiting it.
-      // The batch owner must still fail after all other calls have settled.
-      const refusal = entries.find((entry) => entry.refusal)?.refusal;
       // oxlint-disable-next-line flywheel/no-effect-escape-hatch -- boundary: a scoped release has no typed error channel; the service Promise rejects with this refusal.
       if (refusal) yield* Effect.die(refusal);
     })),
   };
 }
 
-/** A nested result whose tool dropped part of its output passes the same tool-output boundary as a direct call's
- *  (`limitOutput`): the full output is saved, and the text that the script and the transcript row read ends with the
- *  boundary's recovery notice. The boundary adds no byte cap here, because a script exists to filter large output and
- *  the code tool bounds what it returns. The saved file becomes `retainedFullContent`; a `fullContent` that stays
- *  on the result was not saved. A result with no dropped output is returned unchanged. */
-async function recoverDroppedOutput(toolName: string, result: ToolResult, context: ToolDispatchContext): Promise<ToolResult> {
+/** A result that no turn finalizes, and whose tool dropped part of its output, passes the same tool-output boundary
+ *  as a direct call's (`limitOutput`): the full output is saved, and the text ends with the boundary's recovery
+ *  notice. It is the result of a nested call, or of a script that ended in the background. The boundary adds no byte cap here, because a
+ *  script exists to filter large output and the code tool bounds what it returns. The saved file becomes
+ *  `retainedFullContent`; a `fullContent` that stays on the result was not saved. A result with no dropped output is
+ *  returned unchanged. */
+export async function recoverDroppedOutput(toolName: string, result: ToolResult, context: ToolContext): Promise<ToolResult> {
   const { fullContent, retainedFullContent } = result;
   if (fullContent === undefined && retainedFullContent === undefined) return result;
   const parts: readonly LlmToolOutputPart[] = typeof result.content === "string" ? toTextParts(result.content) : result.content;
@@ -510,9 +511,7 @@ export function createNestedToolFactPublisher(context: ToolContext, scheduling: 
       ...(meta.modelRequestId ? { model_request_id: meta.modelRequestId } : {}),
     })),
     output: (call, output, meta) => {
-      const redacted = redactSecrets(output);
-      context.onExecutionOutput?.(redacted);
-      queueOutput(call, redacted, meta);
+      queueOutput(call, output, meta);
     },
     result: (call, result, meta) => {
       const earlierResults = resultsRecorded;

@@ -115,6 +115,37 @@ describe("a chat host built with a command handover", () => {
     expect(JSON.stringify(calls[1])).toContain("exited with code 0")
   })
 
+  it("makes its first request while it still looks for scripts that a crash ended", async () => {
+    const store = openStore(temporary("chat-lost-scripts-"))
+    const looks = Promise.withResolvers<void>()
+    const found = Promise.withResolvers<void>()
+    const parked = Promise.withResolvers<void>()
+    const eventBus = new EventBus()
+    eventBus.subscribeToType("agent.turn.parked", () => { parked.resolve() })
+    const reader = asAsyncEventReadSurface(store)
+    const createClient = async () => asModelClient({
+      accessProvider: "anthropic_api", modelFamily: "anthropic", model: "test", contextLimit: 100_000, outputLimit: 8_000, supportsReasoning: false,
+      priceFor: () => ({ status: "unavailable", reason: "missing-rate-card" }),
+      async *streamWithTools() {
+        yield { kind: "text_delta", text: "answer", blockKey: "b0" } as const
+        yield { kind: "done", stopReason: "end_turn" } as const
+      },
+    })
+    const base = createTestChatSessionDeps({ sessionId: "chat-lost", eventBus, createAgent: (options) => newTestRunner(options, createClient) })
+    session = createChatSession({ onError: () => {}, onEnded: () => {} }, { ...base, infra: { ...base.infra, projectionReader: {
+      ...reader,
+      readPage: async (query, ...rest) => {
+        if (query.types?.includes("tool.background_command.recorded")) { looks.resolve(); await found.promise }
+        return reader.readPage(query, ...rest)
+      },
+    } } })
+    try {
+      expect(await session.send("go on")).toBe("accepted")
+      await looks.promise
+      await parked.promise
+    } finally { found.resolve() }
+  })
+
   // A command's completion is keyed, so a second delivery of one the
   // conversation committed, from a stray hold or a repeat, adds nothing.
   it("commits a command's completion once: a repeat of one its conversation committed retires its hold and starts no turn", async () => {

@@ -20,7 +20,9 @@ import { errorMessage } from "../../../../infra/diagnostics/error-message.js";
 import { Log } from "../../../../infra/diagnostics/log.js";
 import { redactSecretsWork } from "../../../../infra/redact-secrets.js";
 import { runInTaskSlices } from "../../../../infra/process/task-scheduling.js";
-import { writeArtifactBreadcrumb } from "../../../session/persistence/storage/session-artifacts.js";
+import type { LlmToolOutputPart } from "../../../../infra/providers/llm/tool-output-part-schema.js";
+import { ACCEPTED_IMAGE_TYPES } from "../../../../protocol/client/chat/attachments.js";
+import { writeArtifactBreadcrumb, type ArtifactBreadcrumbWrite } from "../../../session/persistence/storage/session-artifacts.js";
 
 const log = Log.create({ service: "agent-output-breadcrumb" });
 
@@ -50,8 +52,24 @@ export async function saveFullOutput(
   // there too), but the on-disk artifact must not hold the raw secret, and must
   // not be world-readable. The breadcrumb is a durable egress (ARCH-BOUNDARIES-010).
   const redacted = await runInTaskSlices("output-breadcrumb:redact", redactSecretsWork(content));
+  return writeRecoverably({ projectRoot, artifactScopeId, toolName, content: redacted });
+}
+
+/** Saves one image of a result that no tool call carries, such as a background script's, and returns its absolute
+ *  path, or null as `saveFullOutput` does. The server of a tool names the kind of its image, so a kind that no provider
+ *  accepts is not saved. */
+export function saveOutputImage(image: Extract<LlmToolOutputPart, { type: "image" }>, toolName: string, projectRoot: string, artifactScopeId: string): string | null {
+  if (!ACCEPTED_IMAGE_TYPES.includes(image.mediaType)) {
+    log.warn("an image of an unsupported kind was not saved", { toolName, artifactScopeId });
+    return null;
+  }
+  return writeRecoverably({ projectRoot, artifactScopeId, toolName, content: Buffer.from(image.data, "base64"), extension: image.mediaType.slice("image/".length) });
+}
+
+function writeRecoverably(write: ArtifactBreadcrumbWrite): string | null {
+  const { toolName, artifactScopeId } = write;
   try {
-    return writeArtifactBreadcrumb({ projectRoot, artifactScopeId, toolName, content: redacted });
+    return writeArtifactBreadcrumb(write);
   } catch (err) {
     const code = typeof err === "object" && err !== null && "code" in err ? err.code : undefined;
     if (typeof code !== "string" || !RECOVERABLE_WRITE_CODES.has(code)) throw err;

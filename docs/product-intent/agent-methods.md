@@ -300,7 +300,7 @@ A person, the parent agent, or the runtime can interrupt a running subagent from
 
 ## PI-AGENT-177: Interrupting a child pauses its work, and Resume continues it
 
-Interrupting a subagent or a workflow agent also ends its background commands and pauses its subagents, at every depth. Resume also continues the subagents that the interrupt paused, and tells the agent which of its commands were stopped. The agent decides whether to run a stopped command again. A subagent that a person interrupted on its own stays interrupted. An interrupted chat pauses none of its work (PI-INTERACTION-043).
+Interrupting a subagent or a workflow agent also ends its background commands and scripts and pauses its subagents, at every depth. Resume also continues the subagents that the interrupt paused, and tells the agent which of its commands and scripts were stopped. The agent decides whether to run stopped work again. A subagent that a person interrupted on its own stays interrupted. An interrupted chat pauses none of its work (PI-INTERACTION-043).
 
 ## PI-AGENT-072: Any non-final subagent can resume under its running parent
 
@@ -366,13 +366,13 @@ A child that its parent or the runtime interrupted is not active work, so no wai
 
 An agent sets how long it waits on managed work from its estimate of the remaining work, at most one hour. Without an estimate, a wait lasts at most four minutes. A wait that starts before the agent's own command has run for eight minutes ends at the latest once the command has run for four more (PI-AGENT-052). Completion, a watch event, or expiry wakes the agent once without ending the work. An agent that finds nothing to act on waits again without writing to the transcript. A restart or planned replacement keeps a wait's deadline and wakes no agent.
 
-## PI-AGENT-174: An agent is asked whether its long command should still run
+## PI-AGENT-174: An agent is asked whether its long command or script should still run
 
-When a wait expires while an agent's own command still runs, Flywheel asks the agent whether the command should still run. A command that reaches its foreground limit brings the same question. The question states what the command is for, how long it has run, when it last wrote output, and its latest output. Asking never stops, slows, or limits the command: only the agent or a person stops it. A watch, a subagent, a workflow, or a command that waits for processor time (PI-AGENT-052) brings no such question and shortens no wait.
+When a wait expires while an agent's own command or background script still runs, Flywheel asks the agent whether it should still run. A command or a script that reaches its foreground limit brings the same question. The question states what the work is, how long it has run, when it last wrote output, and its latest output. Asking never stops, slows, or limits the work: only the agent or a person stops it. A watch, a subagent, a workflow, or a command that waits for processor time (PI-AGENT-052) brings no such question and shortens no wait.
 
 ## PI-AGENT-175: A slow tool call does not hold its agent
 
-A tool call that shows no progress for four minutes ends, and the agent learns to narrow it or to try another approach. A shell command holds its agent no longer than that by default (PI-AGENT-174). Tools that set their own limits, such as searches and scripts, keep them.
+A tool call that shows no progress for four minutes ends, and the agent learns to narrow it or to try another approach. A shell command or a script holds its agent no longer than that by default (PI-AGENT-174). Tools that set their own limits, such as searches, keep them.
 
 ## PI-AGENT-136: A watch delivers a command's output while it runs
 
@@ -396,7 +396,7 @@ An agent can read the progress of its own child without waking it or sending it 
 
 ## PI-AGENT-026: A child hands off only after its background work ends
 
-A subagent or an agent of a workflow hands off only when none of its background work remains. No command, subagent, or workflow that it started still runs or has a result that has not reached it. It waits for work that ends on its own and stops a command that does not, such as a server. A handoff that it tries earlier is refused, and the refusal names each item of work. While it waits on its background work, it is still working and never ends because of inactivity. Canceled work is not background work.
+A subagent or an agent of a workflow hands off only when none of its background work remains. No command, script, subagent, or workflow that it started still runs or has a result that has not reached it. It waits for work that ends on its own and stops a command that does not, such as a server. A handoff that it tries earlier is refused, and the refusal names each item of work. While it waits on its background work, it is still working and never ends because of inactivity. Canceled work is not background work.
 
 ## PI-AGENT-027: A message to a workflow reaches the agents that it is for
 
@@ -560,7 +560,7 @@ Flywheel carries out a tool call whose meaning is clear even when its form is wr
 
 ## PI-AGENT-033: Every finished background task reaches its parent
 
-When a subagent, workflow, or background command ends, its result reaches the conversation of the agent that started it. This holds after contention, a restart, a planned replacement, or a stop, and while that agent is mid-turn or waiting. Until it arrives, it counts as that agent's outstanding work.
+When a subagent, workflow, background command, or background script ends, its result reaches the conversation of the agent that started it. This holds after contention, a restart, a planned replacement, or a stop, and while that agent is mid-turn or waiting. Until it arrives, it counts as that agent's outstanding work.
 
 ## PI-AGENT-034: Each model request is inspectable
 

@@ -7,7 +7,7 @@ const LIMIT = 1024 * 1024
 /** Runs scripts one after another, each over the entries that the one before left. */
 function branch() {
   const entries = new Map<string, string>()
-  const runtime = makeScriptRuntime({ descriptors: [], call: () => Effect.die("no tools"), maxToolCalls: 0, maxLogBytes: 0, maxTextBytes: 0 })
+  const runtime = makeScriptRuntime({ descriptors: [], call: () => Effect.die("no tools"), maxLogBytes: 0, maxTextBytes: 0 })
   return {
     entries,
     async run(source: string) {

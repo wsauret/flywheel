@@ -7,6 +7,7 @@
 
 import type { MutationEvidence } from "../../../../infra/substrate/file-mutations/mutation-evidence.js";
 import type { PausedBy } from "../../../../infra/substrate/events/output-blocks.js";
+import type { BackgroundCommandRecord } from "../../../../infra/substrate/runtime-facts/runtime-fact-types.js";
 
 /** The result of background work, by status. */
 export type BackgroundWorkResult =
@@ -88,6 +89,10 @@ interface BackgroundWorkMetaBase extends ToolCallIdentity {
    *  already formatted, an empty one sends no notice, and its index record
    *  marks it. */
   watch?: true;
+  /** Set for work that ran in a tool call of this host and left it, such as a script. The background index lists it as a
+   *  command, a stop of it is a request until it settles, its end is owed to its agent also when the host closes
+   *  (PI-AGENT-033), and one write records that end and holds its notice (`NoticedEnd`). */
+  leftItsCall?: true;
 }
 
 export type BackgroundWorkMeta = BackgroundWorkMetaBase & (
@@ -99,6 +104,13 @@ export type BackgroundWorkMeta = BackgroundWorkMetaBase & (
  *  by a signal, which leaves it no exit code. `signal` is null when the
  *  platform named none. */
 export type CommandExit = { readonly code: number } | { readonly signal: string | null };
+
+/** The end of the work that a notice reports. The sink records it in the write that holds the notice, so a crash leaves
+ *  both or neither, and then calls `recorded`, again for each retry. */
+export interface NoticedEnd {
+  readonly record: BackgroundCommandRecord;
+  readonly recorded: () => void;
+}
 
 /** What asked a task to stop: its requesting agent, a person, the runtime,
  *  or `pause`, the interrupt of the agent that started it. A pause ends a

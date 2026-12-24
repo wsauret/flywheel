@@ -17,6 +17,8 @@ interface Slot { readonly block: FrontendOutputBlock; readonly token: string | n
 export class TranscriptPages {
   private readonly slots: Slot[] = []
   private readonly spans: Span[] = []
+  /** The identities the slots hold, so a redelivered row is not a new one. */
+  private readonly held = new Set<string>()
   private tail?: { end: number; position: RuntimePosition; streamingToolText: TranscriptView["streamingToolText"] }
 
   /** The first span ending at or beyond this index. */
@@ -39,7 +41,10 @@ export class TranscriptPages {
 
   private put(start: number, blocks: readonly FrontendOutputBlock[], token: string | null): void {
     if (blocks.length === 0) return
-    for (const [offset, block] of blocks.entries()) this.slots[start + offset] = { block, token }
+    for (const [offset, block] of blocks.entries()) {
+      this.slots[start + offset] = { block, token }
+      this.held.add(blockIdentity(block))
+    }
     const end = start + blocks.length - 1
     const at = this.from(start - 1)
     const first = this.spans[at]
@@ -62,6 +67,8 @@ export class TranscriptPages {
   /** Only a coordinate change invalidates an entire suffix. */
   private cut(from: number): void {
     if (this.slots.length <= from) return
+    // `flatMap` skips the holes of a jump, which `for...of` over the slots would visit.
+    for (const id of this.slots.slice(from).flatMap((slot) => [blockIdentity(slot.block)])) this.held.delete(id)
     this.slots.length = from
     const at = this.from(from)
     const span = this.spans[at]
@@ -70,6 +77,20 @@ export class TranscriptPages {
       this.spans.length = at + 1
     } else this.spans.length = at
     this.tail = undefined
+  }
+
+  /** A new row moves every later one by a slot. It takes the token of its
+   * neighbour, because a page answers with the token of its edge. */
+  private insert(index: number, block: FrontendOutputBlock): void {
+    if (this.tail) this.tail = index > this.tail.end ? undefined : { ...this.tail, end: this.tail.end + 1 }
+    if (index >= this.slots.length) return
+    const token = (this.slots[index] ?? this.slots[index - 1])?.token ?? null
+    this.slots.splice(index, 0, { block, token })
+    for (const span of this.spans.slice(this.from(index))) {
+      if (span.start >= index) span.start += 1
+      span.end += 1
+    }
+    this.put(index, [block], token)
   }
 
   /** A snapshot or a window about to be replaced can be the only copy of
@@ -146,12 +167,21 @@ export class TranscriptPages {
    * only off-screen edits here. The window owns its own slots until a trim. */
   apply(delta: OutputDelta, view: TranscriptView, position: RuntimePosition): void {
     if (delta.truncateTo !== undefined) this.cut(delta.truncateTo)
-    const start = view.startBlockIndex ?? 0
-    const end = start + view.blocks.length
+    let start = view.startBlockIndex ?? 0
+    let end = start + view.blocks.length
     for (const change of delta.blocks) {
       const { index } = change
+      if (change.kind === "insert" && !this.held.has(change.blockId)) {
+        // A window read that ran ahead of these rows counts them differently.
+        if (view.blocks.some((block) => blockIdentity(block) === change.blockId)) this.cut(index)
+        else {
+          this.insert(index, change.block)
+          if (index < start) start += 1
+          if (index < end) end += 1
+          continue
+        }
+      }
       const slot = this.slots[index]
-      if (change.kind === "insert" && (!slot || blockIdentity(slot.block) !== change.blockId)) this.cut(index)
       if (index >= start && index < end) continue
       if (!slot || !this.slots[index]) {
         if (this.tail && index > this.tail.end) this.tail = undefined

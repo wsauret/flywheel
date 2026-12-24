@@ -24,9 +24,13 @@ import {
   formatWatchEvent,
   formatSubagentNotificationBatch,
   type BackgroundNotificationEntry,
+  type NotificationSink,
 } from "./background-work-notifications.js";
-import { commandIndexRecord, createBackgroundProcessTable, type BackgroundOutputRequest, type BackgroundProcessRecord, type BackgroundWorkOutput, type LiveProcessTask } from "./background-work-processes.js";
+import { commandIndexRecord, createBackgroundProcessTable, isHostExecution, type BackgroundOutputRequest, type BackgroundProcessRecord, type BackgroundWorkOutput, type LiveProcessTask } from "./background-work-processes.js";
+import { lostScripts } from "./background-scripts.js";
+import type { AsyncEventReadSurface } from "../../../../infra/substrate/store/event-store-types.js";
 import type { ManagedCommand } from "../../../agent-runtime/tools/bash/execution/managed-command.js";
+import type { RunningScript } from "../../../agent-runtime/tools/bash/execution/running-work-check.js";
 import type { BackgroundWorkProgress, WorkReference } from "./background-work-progress.js";
 import { backgroundHandoffBlock, ownedWork, type HandoffBlock } from "./background-work-readiness.js";
 import { backgroundWorkOutcome } from "./background-work-outcome.js";
@@ -119,6 +123,8 @@ interface TrackArgs {
    *  replacement's close hands to the next build. Its process record keeps
    *  it for as long as the record lasts. */
   command?: ManagedCommand;
+  /** Set for a script. */
+  script?: RunningScript;
   /** Removes a person's raw command files. The registry calls it once the
    *  settled tail is durable; a registry that settles kept commands leaves it
    *  to the handover row's retirement instead. */
@@ -136,6 +142,11 @@ interface TaskLifecycle extends BackgroundWorkProgress {
    *  way. The managed shell owner reads its presence, its ownership, and its
    *  handover from this one live view; copy it to keep a snapshot. */
   liveCommands(): ReadonlyMap<string, ManagedCommand>;
+  /** Tells the agent, once, of each script that `sessionId` records as running
+   *  and that no host owns, because the process that ran it crashed, and
+   *  records its end with that notice. Resolves once each notice is owed work
+   *  of this registry, not once it is delivered. */
+  reportLostScripts(reader: AsyncEventReadSurface, sessionId: string): Promise<void>;
   /** The agent's active and settled process records, keyed by task metadata id. */
   processRecords(): BackgroundProcessRecord[];
   processRecord(processId: string): BackgroundProcessRecord | undefined;
@@ -257,7 +268,7 @@ interface RegistryOptions {
    *  time. `runtimeNotice` is true for a notice of the closed set that a route may deliver with the parked tool
    *  results it follows (`ConversationMessage` `runtimeNotice`): a child's completion, stop, or runtime interrupt, and
    *  a reply wait's end without a reply. A command's completion and every other wait's end are false. */
-  enqueueNotification: ((text: string, key?: string, runtimeNotice?: boolean) => void) | ((text: string, key?: string, runtimeNotice?: boolean) => Promise<void>);
+  enqueueNotification: NotificationSink;
   /** Initial delivery retry delay; tests can shorten it without a fake clock. */
   notificationRetryMs?: number;
   settleNotificationAdmission?: () => Promise<void>;
@@ -392,6 +403,7 @@ export function createBackgroundWorkRegistry(opts: RegistryOptions): BackgroundW
       kill: args.kill,
       readOutput: args.readOutput,
       command: args.command,
+      script: args.script,
       interruption: args.interruption,
       stopObservingInterruption: undefined,
       startedAtMs: args.startedAtMs ?? Date.now(),
@@ -429,19 +441,34 @@ export function createBackgroundWorkRegistry(opts: RegistryOptions): BackgroundW
     const settle = (outcome: { ok: true; result: BackgroundWorkResult } | { ok: false; err: unknown }) => {
       // A detached entry already left, and a later task may track under its id.
       if (active.get(args.meta.id) !== entry) return;
-      release(entry);
       const result = backgroundWorkOutcome({
         description: entry.meta.description, isChildRun: isChildRun(entry.meta.type), stallFired: entry.stallFired, stallTimeoutMs: entry.stall?.timeoutMs,
         killedBy: entry.stopRequestedBy,
       }, outcome);
-      const evictedToolUseId = processes.settle(entry, { status: result.status, exit: result.exit });
-      if (evictedToolUseId) lastExecutionOutputs.delete(evictedToolUseId);
-      // A command the host tore down ended too, so its outcome is recorded
-      // even when no notification is. The record goes before the change, so
-      // an index read for the change does not find the command running with
-      // no owner and show it as ended.
-      recordCommand(commandIndexRecord(entry.meta, entry.startedAtMs, { result, settledAtMs: Date.now() }));
-      notifyChange(entry);
+      const record = commandIndexRecord(entry.meta, entry.startedAtMs, { result, settledAtMs: Date.now() });
+      const leave = (): void => {
+        release(entry);
+        const evictedToolUseId = processes.settle(entry, { status: result.status, exit: result.exit });
+        if (evictedToolUseId) lastExecutionOutputs.delete(evictedToolUseId);
+        // A command the host tore down ended too, so its outcome is recorded
+        // even when no notification is. The record goes before the change, so
+        // an index read for the change does not find the command running with
+        // no owner and show it as ended.
+        recordCommand(record);
+        notifyChange(entry);
+      };
+      // It stays live until the write that holds its notice also recorded its end. The live event then repeats that
+      // record for the clients.
+      if (entry.meta.leftItsCall && record) {
+        const recorded = (): void => {
+          if (active.get(args.meta.id) !== entry) return;
+          leave();
+          void recordSettledOutput(entry.meta, result);
+        };
+        void enqueueNotification(commandCompletionText(entry.meta, result), entry.meta.notificationKey, [entry.meta], false, { record, recorded });
+        return;
+      }
+      leave();
       if (entry.suppressNotification) return;
       const output = recordSettledOutput(entry.meta, result);
       if (entry.command && opts.settleKeptCommand) return opts.settleKeptCommand(entry.command, result, output);
@@ -463,7 +490,7 @@ export function createBackgroundWorkRegistry(opts: RegistryOptions): BackgroundW
     // Admission can close while a task is launching. Host-owned work dies at
     // once; session-owned work only loses this host's observer.
     if (!admitting) {
-      entry.suppressNotification = entry.meta.type !== "background_command";
+      entry.suppressNotification = !isHostExecution(entry.meta);
       if (entry.hostClose === "detach") detach(args.meta.id);
       else requestStop(entry, "runtime", false);
     }
@@ -508,9 +535,9 @@ export function createBackgroundWorkRegistry(opts: RegistryOptions): BackgroundW
     const commands: ActiveBackgroundCommandDescriptor[] = [];
     for (const entry of active.values()) {
       if (entry.meta.toolUseId === undefined || entry.wait) continue;
-      // A shell stop is a request, not process settlement. Keep its live
+      // The stop of a host execution is a request, not its settlement. Keep its live
       // descriptor until `done` settles so the project stays open for it.
-      if (!entry.kill || (entry.stopRequestedBy !== undefined && entry.meta.type !== "background_command")) continue;
+      if (!entry.kill || (entry.stopRequestedBy !== undefined && !isHostExecution(entry.meta))) continue;
       const descriptor = {
         id: entry.meta.id,
         description: entry.meta.description,
@@ -603,7 +630,7 @@ export function createBackgroundWorkRegistry(opts: RegistryOptions): BackgroundW
   function stopAdmission(): void {
     admitting = false;
     interruptedByPerson.clear();
-    for (const entry of active.values()) entry.suppressNotification = entry.meta.type !== "background_command";
+    for (const entry of active.values()) entry.suppressNotification = !isHostExecution(entry.meta);
   }
 
   function pauseEntry(entry: ActiveEntry): boolean {
@@ -627,7 +654,7 @@ export function createBackgroundWorkRegistry(opts: RegistryOptions): BackgroundW
         detach(id);
         continue;
       }
-      entry.suppressNotification = entry.meta.type !== "background_command";
+      entry.suppressNotification = !isHostExecution(entry.meta);
       owned.push(entry);
       requestStop(entry, "runtime", false);
     }
@@ -763,6 +790,13 @@ export function createBackgroundWorkRegistry(opts: RegistryOptions): BackgroundW
     holdsWait: (toolUseId) => activeByToolUse.get(toolUseId)?.wait === true,
     activeBackgroundCommands,
     liveCommands: () => liveCommands,
+    async reportLostScripts(reader, sessionId) {
+      for (const { meta, startedAtMs, result } of await lostScripts(reader, sessionId, (processId) => processes.record(processId) !== undefined)) {
+        // No one saw the end, which the record states by the start.
+        const record = commandIndexRecord(meta, startedAtMs, { result, settledAtMs: startedAtMs });
+        void enqueueNotification(commandCompletionText(meta, result), meta.notificationKey, [meta], false, record && { record, recorded: () => { recordCommand(record); } });
+      }
+    },
     processRecords: processes.records,
     processRecord: processes.record,
     processCommand: processes.command,

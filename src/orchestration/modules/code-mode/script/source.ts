@@ -1,6 +1,7 @@
 // Copied from upstream codemode `source.ts` (MIT), credited in THIRD-PARTY-NOTICES.md. Flywheel edits: the
 // provider grammar lives with the `code` tool's wire presentation, so this file holds only the parser; nothing
-// else exports; the record guard and a set of supported keys avoid casts. The host applies its own ceilings.
+// else exports; the record guard and a set of supported keys avoid casts; `background` is a supported
+// field. The host applies its own ceilings.
 import { isRecord } from "../../../../infra/guards/record.js"
 
 /**
@@ -15,8 +16,8 @@ import { isRecord } from "../../../../infra/guards/record.js"
 
 const CODEMODE_OPTIONS_PREFIX = "// @options:";
 
-const SUPPORTED_FIELDS = new Set(["max_output_tokens", "timeout_ms"]);
-const SUPPORTED_FIELDS_TEXT = "`max_output_tokens` and `timeout_ms`";
+const SUPPORTED_FIELDS = new Set(["max_output_tokens", "timeout_ms", "background"]);
+const SUPPORTED_FIELDS_TEXT = "`max_output_tokens`, `timeout_ms` and `background`";
 /** Largest delay `setTimeout` supports, which bounds `timeout_ms`. */
 const MAX_TIMEOUT_MS = 2_147_483_647;
 
@@ -25,6 +26,8 @@ interface CodemodeSourceOptions {
   maxOutputTokens?: number;
   /** Hard deadline for the whole script in milliseconds, including tool calls. */
   timeoutMs?: number;
+  /** Whether the script starts in the background. */
+  background?: boolean;
 }
 
 interface ParsedCodemodeSource {
@@ -65,7 +68,7 @@ function parseOptions(directive: string): CodemodeSourceOptions {
     }
   }
   const options: CodemodeSourceOptions = {};
-  const { max_output_tokens, timeout_ms } = value;
+  const { max_output_tokens, timeout_ms, background } = value;
   if (max_output_tokens !== undefined) {
     if (!isSafeInteger(max_output_tokens)) {
       throw new CodemodeSourceError("@options field `max_output_tokens` must be a non-negative safe integer");
@@ -79,6 +82,10 @@ function parseOptions(directive: string): CodemodeSourceOptions {
       );
     }
     options.timeoutMs = timeout_ms;
+  }
+  if (background !== undefined) {
+    if (typeof background !== "boolean") throw new CodemodeSourceError("@options field `background` must be true or false");
+    options.background = background;
   }
   return options;
 }

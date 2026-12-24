@@ -51,6 +51,7 @@ export function materializeImmediateTool(
   timestamp: number,
   presentationOverride?: ToolEntry["presentation"],
   runCategoryOverride?: ToolEntry["runCategoryOverride"],
+  script?: string,
 ): void {
   const contract = getToolDisplay(name);
   const derived = toolEntryFields(name, contract, input, options.executionCwd, {
@@ -68,7 +69,7 @@ export function materializeImmediateTool(
     ...(runCategoryOverride ? { runCategoryOverride } : {}),
     status: contract.isOptimistic ? "completed" : "pending",
   };
-  const tracked = placeToolRow(options.builder, entry, name, contract.streamingInput !== undefined, input);
+  const tracked = placeToolRow(options.builder, entry, name, contract.streamingInput !== undefined, input, script);
   if (tracked) options.trackedTools.set(toolUseId, tracked);
 }
 
@@ -145,7 +146,7 @@ function materializeToolRow(
     ...(pending.runCategoryOverride ? { runCategoryOverride: pending.runCategoryOverride } : {}),
   };
 
-  const tracked = placeToolRow(builder, entry, name, contract.streamingInput !== undefined, streaming ? undefined : input);
+  const tracked = placeToolRow(builder, entry, name, contract.streamingInput !== undefined, streaming ? undefined : input, pending.script);
   if (tracked) {
     trackedTools.set(toolUseId, tracked);
     if (streaming) streamingToolIds.add(toolUseId);
@@ -320,7 +321,7 @@ function toolEntryFields(
 }
 
 /** Place one tool row as its own transcript block. */
-function placeToolRow(builder: StructuredOutputBuilder, entry: ToolEntry, name: string, streamsInput: boolean, input: JsonFields | undefined): PlacedTool | null {
-  const index = builder.pushStandaloneToolEntry(entry);
-  return index >= 0 ? { kind: "standalone", toolName: name, streamsInput, ...(input ? { input } : {}) } : null;
+function placeToolRow(builder: StructuredOutputBuilder, entry: ToolEntry, name: string, streamsInput: boolean, input: JsonFields | undefined, script: string | undefined): PlacedTool | null {
+  const index = builder.pushStandaloneToolEntry(entry, script);
+  return index >= 0 ? { kind: "standalone", toolName: name, streamsInput, ...(input ? { input } : {}), ...(script === undefined ? {} : { script }) } : null;
 }

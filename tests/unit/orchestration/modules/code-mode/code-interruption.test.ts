@@ -7,14 +7,15 @@ import { admitEveryTool } from "../../../../helpers/request-tool-surface.js";
 import { createBashDefinition } from "../../../../../src/orchestration/agent-runtime/tools/bash/bash.js";
 import { loadBashParser } from "../../../../../src/orchestration/agent-runtime/tools/bash/policy/bash-parser.js";
 import { boundedStringCodeModeOutput, type RuntimeTool, type ToolContext } from "../../../../../src/orchestration/agent-runtime/tools/types.js";
-import type { HostMessage } from "../../../../../src/orchestration/modules/code-mode/invocation-protocol.js";
-import type { InvocationWorker } from "../../../../../src/orchestration/modules/code-mode/worker-pool.js";
+import type { HostMessage } from "../../../../../src/orchestration/modules/code-mode/invocation/invocation-protocol.js";
+import type { InvocationWorker } from "../../../../../src/orchestration/modules/code-mode/invocation/worker-pool.js";
 import type { CodeModeLimits } from "../../../../../src/orchestration/modules/code-mode/limits.js";
 import { createBackgroundWorkRegistry } from "../../../../../src/orchestration/session/control/background-work/background-work.js";
 import { createForegroundBashHoldController } from "../../../../../src/orchestration/session/control/background-work/foreground-bash-hold.js";
 import { codeModeServices, codeToolOver, InProcessInvocationWorker, scriptedWorker, workerLog, type FakeWorker } from "../../../../helpers/code-mode-worker.js";
 import { temporaryDirectories } from "../../../../helpers/directories.js";
 import { dispatchedToolContext } from "../../../../helpers/dispatched-tool-context.js";
+import { capabilityAccessHolding } from "../../agent-runtime/tools/_fixtures.js";
 import { bashExecution, makeMockOps, makeMockOwnedProcess, ownedSpawnProbe, type OwnedExit } from "../../agent-runtime/tools/bash/_bash-fixtures.js";
 
 const codeModeService = codeModeServices();
@@ -31,7 +32,7 @@ interface InterruptionOptions {
   readonly bash?: boolean;
   /** Tools the script can call besides `slow`. */
   readonly tools?: readonly RuntimeTool[];
-  readonly context?: Pick<ToolContext, "spawnOwned" | "scratchDir">;
+  readonly context?: Partial<Pick<ToolContext, "spawnOwned" | "scratchDir" | "backgroundTasks" | "capabilityAccess">>;
 }
 
 function interruptionFixture(execute: RuntimeTool["execute"], options: InterruptionOptions = {}) {
@@ -75,7 +76,7 @@ function interruptionFixture(execute: RuntimeTool["execute"], options: Interrupt
       ),
     };
   };
-  const service = codeModeService({ limits: { timeoutMs: 1_000, ...options.limits }, ...(options.openWorker ? { openWorker: options.openWorker } : {}) });
+  const service = codeModeService({ limits: { activeMs: 1_000, ...options.limits }, ...(options.openWorker ? { openWorker: options.openWorker } : {}) });
   return { tool: codeToolOver(eligibleTools, service), context, terminals, outputs, batches };
 }
 
@@ -87,21 +88,25 @@ function untilAborted(context: ToolContext): Promise<void> {
 }
 
 /** A script over the real Bash tool and hold controller, whose commands run until the test ends them. */
-function heldCommandFixture(options: Pick<InterruptionOptions, "openWorker"> & { readonly slow?: RuntimeTool["execute"] } = {}) {
+function heldCommandFixture(options: Pick<InterruptionOptions, "openWorker"> & { readonly slow?: RuntimeTool["execute"]; readonly backgroundScripts?: true } = {}) {
   const exit = Promise.withResolvers<OwnedExit>();
   const held = Promise.withResolvers<string>();
   const controller = new AbortController();
   const hold = createForegroundBashHoldController(([toolUseId]) => { if (toolUseId !== undefined) held.resolve(toolUseId); });
   const spawn = ownedSpawnProbe(() => makeMockOwnedProcess({ exited: exit.promise }));
-  const registry = createBackgroundWorkRegistry({ kind: "chat", enqueueNotification: () => {} });
+  const notices: string[] = [];
+  const registry = createBackgroundWorkRegistry({ kind: "chat", enqueueNotification: (text) => { notices.push(text); } });
   const run = interruptionFixture(options.slow ?? (async () => ({ content: "unused", outcome: "ok" })), {
     signal: controller.signal,
     ...(options.openWorker ? { openWorker: options.openWorker } : {}),
     tools: [createBashDefinition({ ...bashExecution(registry, hold), operations: makeMockOps(), totalYieldMs: 60_000 })],
-    context: { spawnOwned: spawn.spawnOwned, scratchDir: temporaryDirectory("flywheel-code-replacement-") },
+    context: {
+      spawnOwned: spawn.spawnOwned, scratchDir: temporaryDirectory("flywheel-code-replacement-"),
+      ...(options.backgroundScripts ? { backgroundTasks: registry, capabilityAccess: capabilityAccessHolding(["background-commands"]) } : {}),
+    },
   });
   return {
-    ...run, controller, hold, held: held.promise, launches: spawn.launches,
+    ...run, controller, hold, registry, notices, held: held.promise, launches: spawn.launches,
     /** Waits for `calls` nested results, then long enough for an answered script to make its next call. */
     async scriptStep(calls: number): Promise<void> {
       while (run.terminals.length < calls) await Bun.sleep(1);
@@ -131,7 +136,7 @@ describe("code tool interruption", () => {
     const outer = run.tool.execute({
       source: `console.log("dirty-tail"); while (true) {}`,
     }, run.context);
-    await Promise.resolve();
+    while (workers.opened.length === 0) await Bun.sleep(0);
     await workers.opened[0]?.posted("log");
     controller.abort();
     expect((await outer).outcome).toBe("interrupted");
@@ -206,7 +211,7 @@ describe("code tool interruption", () => {
 
   it("closes the batch exactly once and retires the Worker on timeout, guest failure, and outer abort, even when publication fails", async () => {
     const triggers = {
-      timeout: { openWorker: () => scriptedWorker(), limits: { timeoutMs: 5 } },
+      timeout: { openWorker: () => scriptedWorker(), limits: { activeMs: 5 } },
       "guest failure": {
         openWorker: () => scriptedWorker((message, worker) => {
           if (message.type === "start") worker.send({ type: "result", outcome: "error", sections: { failure: "Execution exceeded the 8-byte heap growth budget." }, ending: "heap-limit" });
@@ -274,7 +279,7 @@ describe("code tool interruption", () => {
       return { content: "child finalizer", outcome: "interrupted" };
     }, {
       bash,
-      limits: { timeoutMs: 10_000, maxHeapDeltaBytes: 8 * 1024 * 1024, heapSampleMs: 5 },
+      limits: { activeMs: 10_000, maxHeapDeltaBytes: 8 * 1024 * 1024, heapSampleMs: 5 },
       // The in-process guest shares this test process's heap, and it takes
       // its baseline when it starts. Garbage that earlier tests left would sit
       // in that baseline, and a collection during the guest's allocations
@@ -342,9 +347,9 @@ describe("code tool interruption", () => {
       name: "control", action: "ui_meta", description: "control", inputSchema: { type: "object" }, isConcurrencySafe: true,
       deferUntilAssistantCommitted: true, execute: async () => { ran++; return { content: "ran", outcome: "ok" }; },
     };
-    const run = interruptionFixture(async () => ({ content: "unused", outcome: "ok" }), { tools: [control], limits: { timeoutMs: 20 } });
+    const run = interruptionFixture(async () => ({ content: "unused", outcome: "ok" }), { tools: [control], limits: { activeMs: 20 } });
     run.context.assistantCommitted = () => new Promise(() => {});
-    expect(await run.tool.execute({ source: "return await tools.control({})" }, run.context)).toEqual({ outcome: "error", content: "Execution timed out after 20ms." });
+    expect(await run.tool.execute({ source: "return await tools.control({})" }, run.context)).toEqual({ outcome: "error", content: "Execution timed out after 20ms of running time. Run a long command with the shell tool in the background, not in a script." });
     expect(run.terminals).toEqual(["interrupted"]);
     expect(ran).toBe(0);
   });
@@ -404,6 +409,36 @@ describe("code tool interruption", () => {
     expect((await outer).outcome).toBe("interrupted");
     expect(run.launches).toHaveLength(1);
     expect(workers.opened[0]?.hostMessages.map(({ type }) => type)).toEqual(["start"]);
+  });
+
+  it.each([
+    { place: "its call", options: "" },
+    { place: "the background", options: '// @options: {"background": true}\n' },
+  ])("moves only the command of a script in $place at a planned replacement, and starts nothing after it", async ({ options }) => {
+    await using run = heldCommandFixture({ backgroundScripts: true });
+    const outer = run.tool.execute({ source: `${options}await tools.bash({ command: "bun first.ts" }); return await tools.bash({ command: "bun second.ts" })` }, run.context);
+    await run.held;
+    await run.hold.transferForReplacement();
+    await run.scriptStep(1);
+    // The command continues with the registry, which the next build takes over. The script holds no command itself.
+    expect([...run.registry.liveCommands().values()].map(({ meta }) => meta.toolUseId)).toEqual(["outer#1"]);
+    const moved = "- bash({\"command\":\"bun first.ts\"}) (moved to the background)";
+    if (options === "") {
+      run.controller.abort();
+      const result = await outer;
+      expect(result.outcome).toBe("interrupted");
+      expect(result.content).toEndWith(moved);
+      expect(run.notices).toEqual([]);
+    } else {
+      expect((await outer).outcome).toBe("ok");
+      const [script] = run.registry.processRecords().filter(({ kind }) => kind === "code_script");
+      expect(script?.status).toBe("running");
+      run.registry.terminateProcess(script?.id ?? "", "agent");
+      while (run.notices.length === 0) await Bun.sleep(1);
+      expect(run.notices[0]).toContain("(moved to the background)");
+    }
+    expect(run.launches).toHaveLength(1);
+    expect(run.registry.liveCommands().size).toBe(1);
   });
 
   it("lets a script go on when the person detaches the command it awaits", async () => {

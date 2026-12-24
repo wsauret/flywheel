@@ -214,7 +214,7 @@ class Win32ContainedDirectory implements ContainedDirectory {
     return { content, identity: `${stats.dev}:${stats.ino}`, linkCount: stats.nlink, executable: false, metadata: { kind: "win32", dacl: Buffer.alloc(0) } };
   }
 
-  writeFile(name: string, content: string): Error | undefined {
+  writeFile(name: string, content: string | Uint8Array): Error | undefined {
     const expected = this.readFileSnapshot(name, Number.MAX_SAFE_INTEGER);
     const result = this.publishFileBytesThrough(`.flywheel-write.${process.pid}.${randomBytes(6).toString("hex")}`, name, Buffer.from(content), expected);
     return result.status === "published" ? undefined : result.error;

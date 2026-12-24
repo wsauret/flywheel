@@ -10,8 +10,10 @@ import { forkConversationTree } from "../../../../../src/orchestration/session/c
 import { ConversationTree } from "../../../../../src/orchestration/session/conversation/tree/conversation-tree.js"
 import { ConversationTreeStorage } from "../../../../../src/orchestration/session/conversation/tree/conversation-tree-storage.js"
 import { createSessionFactWriter } from "../../../../../src/orchestration/session/persistence/session-fact-writer.js"
+import { createBackgroundWorkRegistry } from "../../../../../src/orchestration/session/control/background-work/background-work.js"
 import { codeModeServices, codeToolOver } from "../../../../helpers/code-mode-worker.js"
 import { temporaryDirectories } from "../../../../helpers/directories.js"
+import { capabilityAccessHolding } from "../../agent-runtime/tools/_fixtures.js"
 import { turnDispatchHarnesses } from "../../agent-runtime/_turn-dispatch.js"
 
 const temporary = temporaryDirectories()
@@ -20,11 +22,11 @@ const codeModeService = codeModeServices()
 
 /** A store of chats whose scripts run through the real dispatcher and guest, and whose results fold through the real
  *  conversation. */
-function chats(options: CodeModeServiceOptions = {}) {
+function chats(options: CodeModeServiceOptions = {}, holdMs = 60_000) {
   const store = createSqliteEventStore(join(temporary("code-variables-"), "events.sqlite"))
   const reader = asAsyncEventReadSurface(store)
   const writer = asAsyncEventWriter(store)
-  const code = codeToolOver(new Map(), codeModeService(options))
+  const code = codeToolOver(new Map(), codeModeService(options), undefined, holdMs)
   const tools = new Map([[code.name, code]])
   const cleanup = new DisposableStack()
   cleanup.defer(() => store.close())
@@ -35,6 +37,8 @@ function chats(options: CodeModeServiceOptions = {}) {
     cleanup.defer(() => storage.dispose())
     const facts = createSessionFactWriter({ sessionId: id, writer })
     cleanup.defer(() => facts.dispose())
+    const notices: string[] = []
+    const backgroundTasks = createBackgroundWorkRegistry({ kind: "chat", enqueueNotification: (text) => { notices.push(text) } })
     const tree = new ConversationTree(storage)
     const commit = async (messages: Parameters<ConversationTree["appendMessages"]>[0]) => {
       const outcome = await tree.appendMessages(messages)
@@ -45,11 +49,16 @@ function chats(options: CodeModeServiceOptions = {}) {
       /** Runs the scripts of one request and commits their results. */
       async request(...scripts: string[]) {
         const uses = scripts.map((input) => ({ id: `call-${++calls}`, name: code.name, input: { input } }))
-        const turn = harness({ tools, toolContext: { ...makeContext(), sessionEventWriter: facts }, committedTree: () => storage.getState() })
+        const turn = harness({ tools, toolContext: { ...makeContext(), sessionEventWriter: facts, backgroundTasks, capabilityAccess: capabilityAccessHolding(["background-commands"]) }, committedTree: () => storage.getState() })
         for (const use of uses) turn.onToolUse(use)
         const { toolResults } = await turn.settle(uses)
         await commit([{ kind: "assistant", content: uses.map((use) => ({ type: "tool_use" as const, ...use })) }, ...toolResultMessages(toolResults)])
         return toolResults.map(({ outcome, content }) => `${outcome}: ${content.map((part) => part.type === "text" ? part.text : "").join("")}`)
+      },
+      /** The notices of the scripts that ended in the background, once none runs. */
+      async ended() {
+        while (backgroundTasks.activeTaskCount() > 0) await Bun.sleep(1)
+        return notices
       },
       async values() {
         const state = await storage.getState()
@@ -116,8 +125,25 @@ describe("script variables of a chat", () => {
     expect(await chat.request("return [n, load('n'), typeof load('extra')]")).toEqual([`ok: ${JSON.stringify([1, 1, "undefined"], null, 2)}`])
   })
 
+  it("stay as they were for a script that ends in the background, which holds up no later script of its request", async () => {
+    using store = chats({}, 25)
+    const chat = await store.open("a")
+    await chat.request("let n = 1; store('n', 1)")
+    const slow = "n = 2; store('n', 2); const until = Date.now() + 60; while (Date.now() < until) await Promise.resolve(); return n"
+    expect(await chat.request(slow, "return [n, load('n')]", `// @options: {"background": true}\nn = 3; return n`, "return [n, load('n')]")).toEqual([
+      expect.stringMatching(/^ok: The script reached the foreground limit and continues in the background[\s\S]*\nIt saves no variables and no store\(\) values\.\n/),
+      `ok: ${JSON.stringify([1, 1], null, 2)}`,
+      expect.stringMatching(/^ok: The script runs in the background/),
+      `ok: ${JSON.stringify([1, 1], null, 2)}`,
+    ])
+    const notices = await chat.ended()
+    const note = "The variables and store() changes of this script were not saved, because it ended in the background."
+    expect(notices.toSorted()).toEqual([expect.stringContaining(`<result>\n2\n\n${note}\n</result>`), expect.stringContaining(`<result>\n3\n\n${note}\n</result>`)])
+    expect(await chat.request("return [n, load('n')]")).toEqual([`ok: ${JSON.stringify([1, 1], null, 2)}`])
+  })
+
   it("stay as they were when a script times out, and its result says so", async () => {
-    using store = chats({ limits: { timeoutMs: 10_000 } })
+    using store = chats({ limits: { activeMs: 10_000 } })
     const chat = await store.open("a")
     await chat.request("let n = 1; store('n', 1)")
     expect(await chat.request('// @options: {"timeout_ms": 30}\nn = 2; store("n", 2); while (true) {}', "return [n, load('n')]")).toEqual([

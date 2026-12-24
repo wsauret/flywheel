@@ -1,6 +1,6 @@
 import { createNestedToolDispatchBatch } from "../../../../../src/orchestration/agent-runtime/tools/dispatch/nested-tool-dispatch.js";
 import { createToolConcurrencyGate } from "../../../../../src/orchestration/agent-runtime/tools/dispatch/tool-concurrency-gate.js";
-import { boundedStringCodeModeOutput, type RuntimeTool } from "../../../../../src/orchestration/agent-runtime/tools/types.js";
+import { boundedStringCodeModeOutput, type BoundedStringCodeModeOutput, type RuntimeTool } from "../../../../../src/orchestration/agent-runtime/tools/types.js";
 import type { CodeModeLimits } from "../../../../../src/orchestration/modules/code-mode/limits.js";
 import { codeModeServices, codeToolOver } from "../../../../helpers/code-mode-worker.js";
 import { dispatchedToolContext } from "../../../../helpers/dispatched-tool-context.js";
@@ -17,6 +17,11 @@ export function runtimeTool(name: string, execute: RuntimeTool["execute"], input
     isConcurrencySafe: true,
     execute,
   };
+}
+
+/** A direct tool, which a script's call resolves to its value and rejects on failure. */
+export function sharedTool(name: string, execute: RuntimeTool["execute"], codeModeOutput?: BoundedStringCodeModeOutput): RuntimeTool {
+  return { ...runtimeTool(name, execute), codeMode: undefined, codeModeOutput };
 }
 
 /** The Code Mode services of one test file, disposed after each case, and the `code` tool fixture over them.

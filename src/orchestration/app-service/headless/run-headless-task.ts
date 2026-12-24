@@ -27,7 +27,7 @@ import { getSharedModelsClient } from "../../config/models/llm-clients.js"
 import type { ModelsClient } from "../../../infra/providers/llm/models/models.js"
 import { createBackgroundExecutionOwner } from "../../agent-runtime/background-execution/background-execution-owner.js"
 import { createBackgroundWorkRegistry } from "../../session/control/background-work/background-work.js"
-import { emitToolExecutionOutput } from "../../agent-runtime/runner/emit.js"
+import { emitBackgroundCommandRecorded, emitToolExecutionOutput } from "../../agent-runtime/runner/emit.js"
 import { createForegroundBashHoldController } from "../../session/control/background-work/foreground-bash-hold.js"
 import { capabilityAccessFor } from "../../agent-runtime/tools/types.js"
 import { subscribeSessionRuntimeFacts } from "../../session/persistence/create-session-infra.js"
@@ -293,6 +293,9 @@ export async function runHeadlessTask(task: string, options: RunHeadlessTaskOpti
           enqueueNotification: (text, key) => inputMailbox.enqueueBackgroundNotification({ text, ...(key ? { key } : {}) }),
           onExecutionOutput: (toolUseId, output, identity) => {
             emitToolExecutionOutput((event) => { emit(event.type, { sessionId: activeSessionId, data: event.data }) }, toolUseId, output, identity)
+          },
+          onCommandRecorded: (record) => {
+            emitBackgroundCommandRecorded((event) => { emit(event.type, { sessionId: activeSessionId, data: event.data }) }, record)
           },
         }))
         const foregroundBashHold = createForegroundBashHoldController(() => {})

@@ -447,6 +447,33 @@ describe("createOutputTranscriptCache (one shared store per resident session)", 
     })
   })
 
+  it.each(["shown", "hidden"] as const)("gives a %s reader in history a new coordinate generation when a script writes a row above them, and reads nothing", async (surface) => {
+    await run(async () => {
+      const fake = fakeRuntimeClient({ s1: [textBlock("a", "first"), textBlock("b", "reading"), textBlock("c", "last")] })
+      const cache = createOutputTranscriptCache({ appService: fake.client })
+      const shown = cache.retain("s1")
+      await cache.open("s1")
+      const view = cache.bindSession(() => "s1")
+      const publish = (id: string, index: number) => fake.liveDelta("s1", { visibleMessageCount: 3, blocks: [{ kind: "insert", index, blockId: `text:${id}`, block: textBlock(id, id) }] })
+      const generation = () => cache.visibleRange("s1")?.generation
+      const before = generation()
+      // At the live end the place is the end, so the measured rows stay.
+      publish("x", 1)
+      expect(generation()).toBe(before)
+      view.protectReader({ following: false, blockIds: ["text:b"] })
+      if (surface === "hidden") shown.release()
+      publish("y", 1)
+      if (surface === "hidden") cache.retain("s1")
+      expect(cache.visibleRange("s1")?.blocks.map(blockIdentity)).toEqual(["text:a", "text:y", "text:x", "text:b", "text:c"])
+      const moved = generation()
+      expect(moved).not.toBe(before)
+      // A row below the last one moves nothing the reader sees.
+      publish("z", 5)
+      expect(generation()).toBe(moved)
+      expect(fake.outputWindowCalls()).toBe(1)
+    })
+  })
+
   it("releases a hidden following reader's buffer from residency but keeps a hidden reader's place in history", async () => {
     await run(async () => {
       const blocks = Array.from({ length: 64 }, (_, i) => textBlock(`b${i}`, `row ${i}`))

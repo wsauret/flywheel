@@ -195,14 +195,15 @@ export function createTranscriptHistory(options: {
   /** Read at the current seam. A completed read still has to meet the window
    * that received live edits while the request was out. */
   async function readPage(direction: Direction, current: () => boolean, attempts = 2): Promise<PageAttempt> {
-    const edge = edgeOf(direction)
-    if (!edge) return "skipped"
+    if (!edgeOf(direction)) return "skipped"
     const initial = options.availability()
     if (initial !== "ready") return initial === "gap" ? "deferred" : "skipped"
     const active = collecting
     const held = pages?.page(direction, options.window(), options.pageBlocks)
     if (held) return options.adopt(direction, held, true, active) === true ? "loaded" : "skipped"
     for (let attempt = 0; attempt < attempts; attempt++) {
+      const edge = edgeOf(direction)
+      if (!edge) return "skipped"
       const read = request(edge)
       read.expedite()
       const page = await read.promise
@@ -317,7 +318,8 @@ export function createTranscriptHistory(options: {
         }
         for (const { index, kind } of delta.blocks) {
           if (direction === "older") {
-            if (index <= anchor) read.touched = Math.max(read.touched, index)
+            // A new row before the anchor moves the anchor, so the page can count from either side of it.
+            if (index <= anchor) read.touched = kind === "insert" ? anchor : Math.max(read.touched, index)
           } else if (index >= anchor || kind === "insert") read.touched = Math.min(read.touched, index)
         }
       }

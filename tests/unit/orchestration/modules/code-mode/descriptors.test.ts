@@ -34,7 +34,7 @@ describe("describeCodeModeTools", () => {
       expect(described.omissions).toEqual([]);
       expect(described.callable.get("read")).toBe(read);
       expect(described.callable.get("read.lookup")).toBe(lookup);
-      const runtime = makeScriptRuntime({ descriptors: described.descriptors, call: (name, input) => Effect.succeed({ name, input }), maxToolCalls: 6, maxLogBytes: 1024, maxTextBytes: 1024 });
+      const runtime = makeScriptRuntime({ descriptors: described.descriptors, call: (name, input) => Effect.succeed({ name, input }), maxLogBytes: 1024, maxTextBytes: 1024 });
       const result = await Effect.runPromise(runtime.execute(`
         const paths = (request) => searchCatalog(request).items.map(item => item.path)
         return [await tools.read({ path: 'a' }), await tools.read.lookup({ q: 1 }), await tools['read.lookup']({ q: 2 }),
@@ -87,7 +87,7 @@ describe("describeCodeModeTools", () => {
     expect(render(limited, [])).toBe(render(full, []));
     expect(limited.callable.get("read") === readDefinition).toBe(true);
     const runtime = makeScriptRuntime({
-      descriptors: limited.descriptors, maxToolCalls: 5, maxLogBytes: 1024, maxTextBytes: 1024,
+      descriptors: limited.descriptors, maxLogBytes: 1024, maxTextBytes: 1024,
       call: (name) => Effect.fail(toolFailure(`${name} refused`)),
     });
     const result = await Effect.runPromise(runtime.execute(`
@@ -129,7 +129,7 @@ describe("describeCodeModeTools", () => {
   it("allows an MCP namespace named searchCatalog because the discovery global is a separate binding", async () => {
     const described = describeTools(tool("searchCatalog.remote"));
     expect(described.omissions).toEqual([]);
-    const runtime = makeScriptRuntime({ descriptors: described.descriptors, call: (name) => Effect.succeed(name), maxToolCalls: 5, maxLogBytes: 1024, maxTextBytes: 1024 });
+    const runtime = makeScriptRuntime({ descriptors: described.descriptors, call: (name) => Effect.succeed(name), maxLogBytes: 1024, maxTextBytes: 1024 });
     const result = await Effect.runPromise(runtime.execute("return [Object.keys(tools), await tools.searchCatalog.remote({}), searchCatalog({}).items.map((item) => item.path)]"));
     expect(result).toEqual({ ok: true, value: [["searchCatalog"], "searchCatalog.remote", ["tools.searchCatalog.remote"]] });
   });

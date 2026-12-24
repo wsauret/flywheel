@@ -2,7 +2,7 @@ import { Schema } from "effect"
 import { Host } from "psychoscript/effect"
 import type { Json } from "psychoscript/effect"
 import { SearchInput } from "../tool-catalog.js"
-import type { RunContext } from "./run-context.js"
+import { callArgument, type RunContext } from "./run-context.js"
 
 const decodeSearch = Schema.decodeUnknownSync(SearchInput)
 
@@ -18,4 +18,4 @@ function searchRequest(data: Json): typeof SearchInput.Type {
  *  included, because an empty answer would tell the agent that a tool it can call does not exist.
  *  Synchronous, as the catalog prompt's signature states, and also awaitable, because each other call is awaited. */
 export const searchCatalog = (run: RunContext) =>
-  Host.fn((args) => run.catalog().search(run.admit("searchCatalog", args, searchRequest)), { type: "sync-thenable" })
+  Host.fn((args) => run.catalog().search(callArgument("searchCatalog", args, searchRequest)), { type: "sync-thenable" })

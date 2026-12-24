@@ -17,7 +17,7 @@ import { rankForegroundLines, settledForegroundResult } from "./bash-output-tail
 import { buildBackgroundScript, exitStatusPath, scriptExtension, shellInvocation } from "../bash-script.js";
 import { BACKGROUND_COMMAND_FILE_PREFIX } from "../../../../../infra/platform/files/paths.js";
 import { landingEvidence, settledLandingOutput, startManagedCommand } from "./managed-command.js";
-import { runningCommandFacts, runningCommandQuestion } from "./running-command-check.js";
+import { runningCommand, runningWorkFacts, runningWorkQuestion } from "./running-work-check.js";
 import { toolCallIdentity, type ToolResult } from "../../types.js";
 import type { ManagedShellExecutionOptions, OwnedSpawn, ProjectMutationLanding } from "./shell-runtime-types.js";
 import type { ProcessorClaims } from "./processor-claims.js";
@@ -203,6 +203,7 @@ export async function runManagedShell(options: ManagedShellExecutionOptions & Ex
     releaseReason = first;
     await managed.track().finally(() => foregroundHold?.cleanup());
   }
+  const work = runningCommand(registry, managed);
   return {
     content: [
       releaseReason
@@ -217,7 +218,7 @@ export async function runManagedShell(options: ManagedShellExecutionOptions & Ex
       `It keeps this session working until it ends or you stop it, and it ends when the runtime exits. Stop it with process action stop and process_id ${processId} (PID ${owned.pid}), not with a pattern kill.${options.serverLaunch === "persistent" && !releaseReason ? " If it is a server that must keep running after you stop waiting, stop it and wait for its confirmed exit, then launch it again with persist_after_exit=true." : ""}`,
       // The person who selected Detach, or the runtime that replaced itself,
       // decided about the command already; the cap decided nothing.
-      ...(releaseReason === "runtime_cap" ? [await runningCommandFacts(registry, [managed]), runningCommandQuestion([managed])] : []),
+      ...(releaseReason === "runtime_cap" ? [await runningWorkFacts([work]), runningWorkQuestion([work])] : []),
     ].filter((line) => line !== undefined).join("\n"),
     outcome: "ok",
     details: releaseReason ? { background: true, durationMs: Date.now() - startedAtMs, releaseReason } : { background: true },

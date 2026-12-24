@@ -3,7 +3,7 @@ import { mergeAbortSignals } from "../../../infra/timing/abort.js";
 import { formatRuntimeNotification } from "../../session/control/background-work/runtime-notifications.js";
 import { Log } from "../../../infra/diagnostics/log.js";
 import type { BackgroundWorkRegistry } from "../../session/control/background-work/background-work.js";
-import { armEarlyLook, checkedCommands, NEW_COMMAND_SECONDS, runningCommandFacts, runningCommandQuestion } from "../tools/bash/execution/running-command-check.js";
+import { armEarlyLook, checkedWork, NEW_WORK_SECONDS, runningWorkFacts, runningWorkQuestion } from "../tools/bash/execution/running-work-check.js";
 import type { CurrentTurnInterruption } from "./turn/run-lifecycle.js";
 import type { PlannedCompactionOperation } from "../compaction/triggers.js";
 import type { TurnHopTracker } from "./turn-hop.js";
@@ -38,7 +38,7 @@ interface ConsumeLoopInputOptions {
   readonly compactAfter?: "continue" | "park";
 }
 
-/** What the model does when its process wait expires with no question about a running command: the handling of the wait-expired notice. */
+/** What the model does when its process wait expires with no question about running work: the handling of the wait-expired notice. */
 const WAIT_EXPIRED_HANDLING = "This wait expired once. Expiry does not stop managed work. Inspect progress or interact if needed. If nothing needs action or a reply, call process(action='wait') again with a fresh remaining-work estimate in soft_timeout seconds and no visible text. Estimate all managed work. Do not send status chatter.";
 
 /** A park's consumption: whether the input starts a new turn of the session
@@ -139,14 +139,14 @@ interface LoopInputWaiter {
 }
 
 /** The runtime notice that ends a wait at its deadline or for an early look. It
- *  asks about the agent's running commands, with the facts to decide on, and
+ *  asks about the agent's running commands and scripts, with the facts to decide on, and
  *  names the other work still running. */
 async function waitExpiredInput({ seconds, deadlineMs }: WaitExpiry, backgroundTasks: LoopInputWaiter["backgroundTasks"]): Promise<AgentLoopInput> {
-  const commands = checkedCommands(backgroundTasks);
-  const question = runningCommandQuestion(commands);
-  const others = backgroundTasks?.processRecords().filter((record) => (record.status === "running" || record.status === "stopping") && !commands.some(({ meta }) => meta.id === record.id)) ?? [];
+  const work = checkedWork(backgroundTasks);
+  const question = runningWorkQuestion(work);
+  const others = backgroundTasks?.processRecords().filter((record) => (record.status === "running" || record.status === "stopping") && !work.some(({ meta }) => meta.id === record.id)) ?? [];
   const waitedSeconds = seconds - Math.round((deadlineMs - Date.now()) / 1000);
-  if (commands.length > 0) log.info("wait ended with commands running", { processIds: commands.map(({ meta }) => meta.id), seconds, waitedSeconds, asked: question !== undefined });
+  if (work.length > 0) log.info("wait ended with commands or scripts running", { processIds: work.map(({ meta }) => meta.id), seconds, waitedSeconds, asked: question !== undefined });
   return messageInput(formatRuntimeNotification({
     tag: WAIT_EXPIRED_TAG,
     fields: [
@@ -157,8 +157,8 @@ async function waitExpiredInput({ seconds, deadlineMs }: WaitExpiry, backgroundT
       })))],
     ],
     handling: question === undefined ? WAIT_EXPIRED_HANDLING
-      : `${waitedSeconds < seconds ? `This wait ended after ${waitedSeconds} of its ${seconds} seconds, because it opened on work that had run for less than ${NEW_COMMAND_SECONDS / 60} minutes.` : "This wait expired once."} The work still runs. ${question}`,
-    ...(backgroundTasks && commands.length > 0 ? { body: await runningCommandFacts(backgroundTasks, commands) } : {}),
+      : `${waitedSeconds < seconds ? `This wait ended after ${waitedSeconds} of its ${seconds} seconds, because it opened on work that had run for less than ${NEW_WORK_SECONDS / 60} minutes.` : "This wait expired once."} The work still runs. ${question}`,
+    ...(work.length > 0 ? { body: await runningWorkFacts(work) } : {}),
   }), { origin: "silent-system", runtimeNotice: true });
 }
 
@@ -225,7 +225,7 @@ export function createAgentLoopInputWaiter(input: LoopInputWaiter) {
           // The rest of the wait: the requests since its call, such as a
           // reply nudge or a compaction, and a restart's downtime count.
           const clearDeadline = schedule(Math.max(0, (waitExpiry.deadlineMs - Date.now()) / 1000), () => { expiry.abort(); });
-          const clearLook = armEarlyLook(waitExpiry, checkedCommands(input.backgroundTasks), () => { expiry.abort(); });
+          const clearLook = armEarlyLook(waitExpiry, checkedWork(input.backgroundTasks), () => { expiry.abort(); });
           clearExpiry = () => { clearDeadline(); clearLook(); };
         }
       } catch (error) {

@@ -29,7 +29,7 @@ Not: Serializing every tool, which forfeits bounded parallel reads, searches, an
 
 ## ARCH-TOOLS-006: Every duration has one owner
 
-The shared dispatcher applies an inactivity watchdog to every ordinary tool. A timeout aborts the owned execution and returns a model-readable result with the tool's own account, so the turn never freezes. A tool opts out only by declaring an unbounded duration and naming another owner, such as a user-input wait, a command's own deadline and cancellation, or the Code Mode host deadline. The declaration transfers timeout ownership and never permits an ownerless wait. Flywheel raises any third-party client timer past every Flywheel owner. An agent's soft timeout on managed work returns control without changing the work's lifetime.
+The shared dispatcher applies an inactivity watchdog to every ordinary tool. A timeout aborts the owned execution and returns a model-readable result with the tool's own account, so the turn never freezes. A tool opts out only by declaring an unbounded duration and naming another owner, such as a user-input wait, a command's own deadline and cancellation, or the Code Mode host's clock. The declaration transfers timeout ownership and never permits an ownerless wait. Flywheel raises any third-party client timer past every Flywheel owner. An agent's soft timeout on managed work returns control without changing the work's lifetime.
 
 ## ARCH-TOOLS-007: Each agent loop observes repeated call sequences once
 
@@ -42,7 +42,7 @@ Not: Treating the gate as an approval step or as containment.
 
 ## ARCH-TOOLS-009: Code Mode is an ordinary tool whose nested calls admit separately
 
-Code Mode's outer invocation holds no concurrency permit, and each nested call enters the ordinary safe, reserved-path, or exclusive admission independently. Nested calls resolve only against the exact callable map of their request, so a program can neither widen the tool map nor bypass the shared boundary. The interpreter grants the program no ambient filesystem, network, process, import, timer, or evaluation capability, and its Worker isolates the executor's event loop without being a sandbox. Code Mode admission has its own bound, separate from processor admission of shell containers.
+Code Mode's outer invocation holds no concurrency permit, and each nested call enters the ordinary safe, reserved-path, or exclusive admission independently. Nested calls resolve only against the callable map, grants, gates and execution directory of the request that launched the script, for as long as it runs. The interpreter grants the program no ambient filesystem, network, process, import, timer, or evaluation capability, and its Worker isolates the executor's event loop without being a sandbox. Code Mode admission has its own bound, separate from processor admission of shell containers.
 
 ## ARCH-TOOLS-064: Native script calls share the direct tool boundary
 
@@ -50,7 +50,7 @@ The request plan offers eligible native tools directly and to scripts. A tool, o
 
 ## ARCH-TOOLS-065: A script returns one result to the model
 
-The model receives one script result with selected output, diagnostics and the images that nested calls returned, in call order, not separate messages for nested calls.
+The model receives one script result with selected output, diagnostics and the images that nested calls returned, in call order. The completion notice of a background script holds the same text and names each image as a saved file. Nested calls add no messages of their own.
 
 ## ARCH-TOOLS-079: A script's call waits for its message no longer than the script's calls live
 
@@ -58,7 +58,7 @@ A tool that starts only after its assistant message commits waits for that commi
 
 ## ARCH-TOOLS-066: Script data follows committed results
 
-Code Mode owns script data semantics. The conversation records each accepted change with the tool result of a script that returned or failed on its own, and derives the active values by branch ancestry in call order. Each change states the final value of everything that the scripts of its request touched so far, so a later change never depends on whether an earlier one was accepted. The Worker receives only the invocation snapshot. Saved values never enter model context automatically, but an error can name them.
+Code Mode owns script data semantics. The conversation records each accepted change with the tool result of a script that returned or failed on its own inside its call, and derives the active values by branch ancestry in call order. Each change states the final value of everything that the scripts of its request touched so far, so a later change never depends on whether an earlier one was accepted. The Worker receives only the invocation snapshot. Saved values never enter model context automatically, but an error can name them.
 
 ## ARCH-TOOLS-077: No Worker keeps the variables of a chat
 
@@ -188,6 +188,16 @@ A launcher scope closes with the owner that opened it, ends every container it s
 A foreground shell command stays in its tool call until it settles, the person detaches that exact call, a planned replacement moves it, it reaches the foreground hold cap, or the turn aborts. Registration with the session registry is the ownership linearization point: before it, a turn abort ends the container, and after it, the session owns the process, its readers, and its result. A process that settles first completes as a foreground call and never becomes background work, and the transcript's controls follow the current owner.
 Not: Implicit detachment as a consequence of a tool returning.
 
+## ARCH-TOOLS-080: A script moves to the background like a foreground command
+
+A script stays in its call until it settles, it reaches the foreground hold cap, or the turn aborts. Its launch can also ask for the background. Registration with the session registry transfers ownership: before it, a turn abort ends the script, and after it, only a stop, a pause of its agent, or the close of its session ends it. A background script is owed work (ARCH-TOOLS-031), and its result reaches the agent once, as a held notice. A command inside a script has no hold cap of its own.
+Not: A second job registry for scripts.
+
+## ARCH-TOOLS-082: The host owns the clock of a script
+
+The host counts the time that a script holds a Worker and ends a script that exceeds the limit. A timeout that the script states is a hard deadline that includes its waits. A limit on nested calls ends a script that never stops calling.
+Because: The interpreter cannot interrupt one long operation of its own, so only the host can end every script.
+
 ## ARCH-TOOLS-074: A script never reads a moved command as its result
 
 When a planned replacement moves a foreground command that a script waits for, Code Mode stops answering that script before the script can read the move as the command's result. The script takes no further step, and the interrupt that follows ends it with an account of the calls that it made. The moved command keeps its ordinary ownership and reports to the agent.
@@ -257,7 +267,7 @@ Agent workspace listing and directory search follow only directory links and nev
 
 ## ARCH-TOOLS-042: A Code Mode Worker is reused only when nothing of the earlier invocation can reach it
 
-Code Mode runs invocations on a bounded pool of reusable Workers, one invocation per Worker at a time, with fair admission across sessions. A Worker is reused only after its program returned on its own, and a reset dropped every pending bridge call and measured a fresh heap baseline. Any other ending terminates the Worker for good. Every exit detaches the invocation's bridge, releases its Worker, and aborts and joins every nested call before the result settles. The host owns the one execution deadline. Workers share process memory and native resources, so a heap budget is a sampled watchdog.
+Code Mode runs invocations on a bounded pool of reusable Workers, one invocation per Worker at a time, with fair admission across sessions. A Worker is reused only after its program returned on its own, and a reset dropped every pending bridge call and measured a fresh heap baseline. Any other ending terminates the Worker for good. The end of a script aborts and joins its nested calls before its result settles. Workers share process memory and native resources, so a heap budget is a sampled watchdog.
 Not: Treating a Code Mode Worker as a security sandbox or its heap budget as an enforced limit.
 
 ## ARCH-TOOLS-043: Git AI attribution is isolated runtime infrastructure

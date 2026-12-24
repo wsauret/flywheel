@@ -1,6 +1,7 @@
-import { describe, it, expect, beforeEach } from "bun:test";
+import { describe, it, expect, beforeEach, spyOn } from "bun:test";
+import { ScriptCallRows } from "../../../../../../src/infra/substrate/output/projector/structured-output-helpers";
 import { StructuredOutputBuilder } from "../../../../../../src/infra/substrate/output/projector/structured-output-builder";
-import type { AnyBlock } from "../../../../../../src/infra/substrate/events/output-blocks";
+import type { AnyBlock, ToolEntry } from "../../../../../../src/infra/substrate/events/output-blocks";
 
 describe("StructuredOutputBuilder — misc", () => {
   let builder: StructuredOutputBuilder;
@@ -74,6 +75,24 @@ describe("StructuredOutputBuilder — misc", () => {
       // Oldest evicted: the first text block is gone, the newest survives.
       expect(blocks.some((block) => block.kind === "text" && block.content.startsWith("text-0\n"))).toBe(false);
       expect(blocks.some((block) => block.kind === "text" && block.content.startsWith("text-59\n"))).toBe(true);
+    });
+
+    it("remembers no script whose rows it dropped", () => {
+      using prune = spyOn(ScriptCallRows.prototype, "prune");
+      const capped = new StructuredOutputBuilder({ blocksCap: 100 });
+      const row = (id: string, name: string): ToolEntry => ({ kind: "tool", id, name, action: "shell_exec", presentation: { name, detail: id }, timestamp: 1, status: "completed" });
+      for (let script = 0; script < 300; script++) {
+        capped.pushStandaloneToolEntry(row(`code-${script}`, "code"));
+        capped.pushStandaloneToolEntry(row(`call-${script}`, "bash"), `code-${script}`);
+      }
+      // A prune asks about each script once, so the questions count the scripts it remembers.
+      const asked: string[] = [];
+      const index = new Map<string, number>();
+      index.has = (id) => { asked.push(id); return true; };
+      const rows = prune.mock.contexts.at(-1);
+      if (!(rows instanceof ScriptCallRows)) throw new Error("The cap never pruned the scripts");
+      rows.prune(index);
+      expect(asked).toEqual(capped.getBlocks().flatMap((block) => block.kind === "tool" && block.name === "bash" ? [block.id] : []));
     });
   });
 

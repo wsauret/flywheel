@@ -17,6 +17,7 @@ import { RESIDENT_BLOCK_BUDGET, type LoadDirection, type LoadPageResult, type Ou
 import { transcriptIdentitySample } from "../../../protocol/client/chat/transcript/transcript-delta.js"
 import { adoptedBlocks, adoptionOf, type ChatAdoption, type ChatSubmissionWindow } from "../../../protocol/client/chat/chat-submissions.js"
 import { createResidency, type ResidentLanes } from "../../../protocol/client/session/residency.js"
+import { coordinatesMoved } from "./transcript-coordinates.js"
 import { mountTranscript } from "./transcript-mount.js"
 
 type Mutable<T> = { -readonly [K in keyof T]: T[K] }
@@ -286,17 +287,7 @@ export function createOutputTranscriptCache(deps: {
       case "window":
         // Protected recovery uses "merge" even after a rebase. Surviving ids,
         // not that operation name, establish whether measured coordinates moved.
-        if (change.reason === "install" || change.reason === "around" || untrack(() => {
-          const prior = cache[id]
-          const beforeStart = prior?.window.startBlockIndex
-          const afterStart = view.startBlockIndex
-          if (!prior || beforeStart === undefined || beforeStart === null || afterStart === null) return false
-          const coordinates = new Map(view.blocks.map((block, index) => [blockIdentity(block), index + afterStart]))
-          return prior.blocks.some((block, index) => {
-            const next = coordinates.get(blockIdentity(block))
-            return next !== undefined && next !== index + beforeStart
-          })
-        })) resident.generation = ++generationCounter
+        if (change.reason === "install" || change.reason === "around" || untrack(() => coordinatesMoved(cache[id], view))) resident.generation = ++generationCounter
         if (resident.recovering) { resident.recovering = false; probe("output.recovery") }
         resident.repave = true
         resident.streamingChanged = true
@@ -379,6 +370,10 @@ export function createOutputTranscriptCache(deps: {
     if (resident.repave) {
       resident.repave = false
       resident.replaced = []
+      // A new row above a reader in history moves the rows they read to later
+      // indexes. A new generation makes their place resolve by identity. At
+      // the live end the place is the end, so the measured rows stay.
+      if (resident.reader?.following === false && untrack(() => coordinatesMoved(cache[id], view))) resident.generation = ++generationCounter
       resident.estimateUpdates.clear()
       setCache(id, reconcile(snapshotFrom(id, resident, view, store)))
       resident.streamingChanged = false

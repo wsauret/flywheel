@@ -76,11 +76,15 @@ Top-level variables, functions and classes of a script stay available to later s
 
 ## PI-CAP-032: A script result names the values that were not kept
 
-A script that is interrupted or times out saves nothing, and its result says so. A variable that holds a recognized secret is never kept. When the values of a branch exceed their limit, the variables that scripts used least recently are dropped. The result names each variable that was not kept and says why. A later script that uses such a variable is refused before it starts, with the same reason, until a script declares it again.
+A script that is interrupted, times out, or ends in the background saves nothing, and its result says so. A variable that holds a recognized secret is never kept. When the values of a branch exceed their limit, the variables that scripts used least recently are dropped. The result names each variable that was not kept and says why. A later script that uses such a variable is refused before it starts, with the same reason, until a script declares it again.
 
 ## PI-CAP-033: An update can reset script variables
 
 An update that changes the script engine can reset script variables. The next script result names the variables that were lost. Small JSON values that a script saved are kept.
+
+## PI-CAP-034: Long scripts continue in the background
+
+A script that runs longer than the foreground limit continues in the background while the agent goes on, and its result reaches the agent when it ends. An agent can also start a script there.
 
 ## PI-CAP-029: Scripts can inspect callable tools
 

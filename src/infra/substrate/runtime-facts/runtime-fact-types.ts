@@ -298,8 +298,11 @@ const BackgroundCommandFields = {
 /** One background command of a session, as the background index lists it:
  *  `running` from when its registry tracks it, and `settled` with its
  *  outcome once it ends. `stopped` is a person's Stop and `cancelled` an
- *  agent's. One row remains for each command (`replace-latest-keyed` on the
- *  tool use id), and it carries no command output. */
+ *  agent's. A `settledAtMs` equal to `startedAtMs` states that no one saw the
+ *  end, as for a script whose process crashed: the time of the report would
+ *  count the time that nothing ran. One row remains for each command
+ *  (`replace-latest-keyed` on the tool use id), and it carries no command
+ *  output. */
 export const BackgroundCommandRecordSchema = Schema.Union([
   Schema.Struct({ ...BackgroundCommandFields, state: Schema.Literal("running") }),
   Schema.Struct({

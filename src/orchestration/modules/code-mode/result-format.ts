@@ -2,7 +2,7 @@
 import type { Diagnostic } from "psychoscript/effect"
 import type { ToolStateChanges } from "../../../infra/substrate/session-content-schema.js"
 import { redactSecrets } from "../../../infra/redact-secrets.js"
-import type { VariablesRecord } from "./invocation-protocol.js"
+import type { VariablesRecord } from "./invocation/invocation-protocol.js"
 
 /** The end of one Code Mode program: its value or the diagnostic it failed
  *  with, the `text()` items it wrote, and the console lines that the

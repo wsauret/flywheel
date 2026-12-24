@@ -2,6 +2,7 @@ import { describe, expect, it } from "bun:test";
 import { pathToFileURL } from "node:url";
 import { join, resolve } from "node:path";
 import { OutputProjector } from "../../../../../../src/infra/substrate/output/projector/output-projector";
+import { StructuredOutputBuilder } from "../../../../../../src/infra/substrate/output/projector/structured-output-builder";
 import { RuntimeEventProjector } from "../../../../../../src/infra/substrate/output/projector/runtime-event-projector";
 import type { RuntimeEvent } from "../../../../../../src/infra/substrate/runtime-facts/runtime-event-types";
 import type { ToolEntry } from "../../../../../../src/infra/substrate/events/output-blocks";
@@ -520,5 +521,78 @@ describe("code tool projection", () => {
     expect(projector.getBlocks()).toMatchObject([
       { kind: "tool", name: "list", runCategoryOverride: "execute", content: "3 entries", status: "completed" },
     ]);
+  });
+
+  it("keeps the calls of a background script running over the end of its turn, under the script, until each one settles", () => {
+    const projector = new OutputProjector({ executionCwd: "/workspace", onChange: () => {} });
+    const runtime = new RuntimeEventProjector(projector);
+    const record = { toolUseId: "code-1", processId: "code-bg-1", description: "const rows = 1", startedAtMs: 1 };
+    const nested = (id: string, timestamp: number) => projector.apply({ type: "tool-input-complete", toolUseId: id, name: "bash", input: { command: id }, timestamp, parentToolUseId: "code-1", nestedInCode: true });
+    const settle = (id: string, timestamp: number) => projector.apply({ type: "tool-result", toolUseId: id, outcome: "ok", content: [{ type: "text", text: `${id} done` }], source: "render", timestamp, parentToolUseId: "code-1" });
+    const rows = () => projector.getBlocks().map((block) => block.kind === "tool" ? `${block.id} ${block.status}` : block.kind);
+
+    projector.apply({ type: "tool-use", toolUseId: "code-1", name: "code", input: { input: '// @options: {"background": true}\n\nconst rows = 1' }, timestamp: 1 });
+    // A script without a row carries none of its code.
+    expect(projector.getBlocks()[0]).toMatchObject({ presentation: { name: "Code", detail: "" } });
+    nested("code-1#1", 2);
+    runtime.dispatch({ type: "tool.background_command.recorded", data: { ...record, state: "running" } });
+    projector.apply({ type: "tool-result", toolUseId: "code-1", outcome: "ok", content: [{ type: "text", text: "receipt" }], details: { background: true, targetName: "const rows = 1" }, source: "render", timestamp: 3 });
+    // The turn waits for no call of the script.
+    expect(projector.snapshot().streamPhase).not.toBe("tool_executing");
+    projector.apply({ type: "push-text", text: "The script runs.", timestamp: 4, blockKey: "reply" });
+    projector.apply({ type: "end-turn", timestamp: 5, finalStatus: "completed" });
+    expect(rows()).toEqual(["code-1 completed", "code-1#1 pending", "text"]);
+    expect(projector.getBlocks()[0]).toMatchObject({ background: true, presentation: { name: "Code", detail: "const rows = 1" } });
+
+    runtime.dispatch({ type: "tool.execution_output.delta", data: { tool_use_id: "code-1", output: "a log line" } });
+    expect(projector.snapshot().streamingToolText["code-1"]).toEqual({ content: "a log line" });
+    settle("code-1#1", 6);
+    // A call that starts now lands where the stored transcript puts it: after the script's earlier calls.
+    nested("code-1#2", 7);
+    expect(rows()).toEqual(["code-1 completed", "code-1#1 completed", "code-1#2 pending", "text"]);
+    settle("code-1#2", 8);
+    runtime.dispatch({ type: "tool.background_command.recorded", data: { ...record, state: "settled", status: "completed", settledAtMs: 9 } });
+    runtime.dispatch({ type: "tool.execution_output.recorded", data: { tool_use_id: "code-1", output: "a log line\nthe result" } });
+    expect(projector.getBlocks()).toMatchObject([
+      { id: "code-1", endedAt: 9, content: "a log line\nthe result" }, { id: "code-1#1", content: "code-1#1 done" }, { id: "code-1#2", content: "code-1#2 done", status: "completed" }, { kind: "text" },
+    ]);
+  });
+
+  it("places a script's call with work that grows only with the rows after the script", () => {
+    // One read of a row's id each, wherever that row stands.
+    const costOf = (before: number, calls: number, after: number): number => {
+      const builder = new StructuredOutputBuilder({ onChange: () => {} });
+      let reads = 0;
+      const push = (id: string, script?: string): void => {
+        const entry: ToolEntry = { kind: "tool", get id() { reads++; return id; }, name: "read", action: "file_read", presentation: { name: "Read", detail: "a.ts" }, timestamp: 1, status: "completed" };
+        builder.pushStandaloneToolEntry(entry, script);
+      };
+      const range = (count: number, prefix: string) => Array.from({ length: count }, (_, index) => `${prefix}${index}`);
+      for (const id of range(before, "before")) push(id);
+      push("code-1");
+      for (const id of range(after, "after")) push(id);
+      for (const id of range(calls, "call")) push(id, "code-1");
+      reads = 0;
+      push("new", "code-1");
+      const cost = reads;
+      expect(builder.getBlocks().map((block) => "id" in block ? block.id : block.kind)).toEqual([...range(before, "before"), "code-1", ...range(calls, "call"), "new", ...range(after, "after")]);
+      return cost;
+    };
+    const base = costOf(1, 1, 1);
+    expect(costOf(200, 300, 1)).toBe(base);
+    expect(costOf(1, 1, 101) - base).toBe(costOf(1, 1, 201) - costOf(1, 1, 101));
+    expect(costOf(200, 300, 101)).toBe(costOf(1, 1, 101));
+  });
+
+  it("continues a script's calls that history seeded, and moves no call that names another script", () => {
+    const projector = new OutputProjector({ executionCwd: "/workspace", onChange: () => {} });
+    const nested = (id: string, script: string) => projector.apply({ type: "tool-input-complete", toolUseId: id, name: "bash", input: { command: id }, timestamp: 1, parentToolUseId: script, nestedInCode: true });
+    const row = (id: string, name: string): ToolEntry => ({ kind: "tool", id, name, action: "shell_exec", presentation: { name, detail: id }, timestamp: 1, status: "completed", ...(name === "code" ? {} : { runCategoryOverride: "execute" }) });
+    projector.seedBlocks([row("one", "code"), row("first", "bash"), row("two", "code"), { kind: "text", id: "reply", content: "Both run.", timestamp: 1 }], 0);
+    // A provider names its calls as it likes: only the recorded parent places a row.
+    nested("two#1", "one");
+    nested("plain", "two");
+    nested("last", "one");
+    expect(projector.getBlocks().map((block) => "id" in block ? block.id : block.kind)).toEqual(["one", "first", "two#1", "last", "two", "plain", "reply"]);
   });
 });

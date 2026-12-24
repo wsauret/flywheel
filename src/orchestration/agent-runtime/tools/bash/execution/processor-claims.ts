@@ -29,14 +29,15 @@ interface ProcessorHold {
   readonly ahead: number;
 }
 
-/** The hold time of one claimed container. */
-export interface HeldTime {
+/** The hold time of one claimed container, or of a script that waits for its Worker. `Hold` is what a hold in progress
+ *  states. */
+export interface HeldTime<Hold = ProcessorHold> {
   /** The milliseconds this container was held from the moment this executor
    *  claimed it until `untilMs`, by default until now, a hold in progress
    *  included. */
   heldMs(untilMs?: number): number;
   /** The hold in progress, or nothing while the container runs. */
-  hold(): ProcessorHold | undefined;
+  hold(): Hold | undefined;
   /** Resolves once the hold in progress ends, or at once when there is none. */
   released(): Promise<void>;
 }
@@ -229,7 +230,7 @@ export function sharedProcessorClaims(): ProcessorClaims {
 /** Calls `expire` once the time `held` was not held reaches `deadlineAtMs`:
  *  the deadline moves later by every hold, at the release of that hold
  *  (ARCH-TOOLS-033). Answers the cancel. */
-export function armUnheldDeadline(deadlineAtMs: number, held: HeldTime, expire: () => void): () => void {
+export function armUnheldDeadline(deadlineAtMs: number, held: HeldTime<unknown>, expire: () => void): () => void {
   let timer: ReturnType<typeof setTimeout> | undefined;
   let cancelled = false;
   const arm = (): void => {

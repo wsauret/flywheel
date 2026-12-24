@@ -59,7 +59,7 @@ export interface ContainedDirectory {
   readFile(name: string, maxBytes: number): Buffer | undefined;
   readOwnedFile(name: string, maxBytes: number): ContainedOwnedFile | undefined;
   readFileSnapshot(name: string, maxBytes: number): ContainedFileSnapshot | undefined;
-  writeFile(name: string, content: string): Error | undefined;
+  writeFile(name: string, content: string | Uint8Array): Error | undefined;
   /** Atomically replaces the named entry without reading its previous bytes. Throws before publication; returns any post-publication durability error. */
   publishFileThrough(pending: string, name: string, content: string, mode?: number): Error | undefined;
   publishFileBytesThrough(pending: string, name: string, content: Uint8Array, expected: ContainedFileSnapshot | undefined, publicationMetadata?: ContainedFileMetadata): FileMutationAttemptResult;

@@ -1,7 +1,7 @@
 import { Schema } from "effect"
-import { TOOL_OUTCOME_VALUES } from "../../../infra/substrate/runtime-facts/tool-outcome.js"
-import { ToolStateChangesSchema, ToolStateSnapshotSchema } from "../../../infra/substrate/session-content-schema.js"
-import { isJsonSchema } from "./descriptors.js"
+import { TOOL_OUTCOME_VALUES } from "../../../../infra/substrate/runtime-facts/tool-outcome.js"
+import { ToolStateChangesSchema, ToolStateSnapshotSchema } from "../../../../infra/substrate/session-content-schema.js"
+import { isJsonSchema } from "../descriptors.js"
 
 // The messages between the executor (host) and one pooled invocation Worker
 // (guest). A Worker runs one invocation at a time: `start` begins it,
@@ -58,6 +58,8 @@ export const HostMessageSchema = Schema.Union([
     descriptors: Schema.optionalKey(Schema.Array(Descriptor)),
     limits: GuestLimits,
     bash: Schema.Boolean,
+    /** Asks for `started`. */
+    confirmStart: Schema.optionalKey(Schema.Literal(true)),
   }),
   Schema.Struct({ type: Schema.Literal("call-result"), id: Schema.Number, reply: CallReplySchema }),
   /** Drops the ended invocation's state, collects the Worker's heap, and
@@ -68,8 +70,9 @@ export type HostMessage = typeof HostMessageSchema.Type
 
 /** How a program ended. Only `returned` leaves a Worker the host may reuse:
  *  the program ran to its own result or diagnostic. `heap-limit` means the
- *  heap watchdog stopped it, and `crashed` means the guest runtime failed. */
-const Ending = Schema.Literals(["returned", "heap-limit", "crashed"])
+ *  heap watchdog stopped it, `call-limit` means it made one call too many,
+ *  and `crashed` means the guest runtime failed. */
+const Ending = Schema.Literals(["returned", "heap-limit", "call-limit", "crashed"])
 
 /** What a script's save of its variables did, for the host's records: counts, sizes and times, never a name. */
 const VariablesRecordSchema = Schema.Struct({
@@ -93,16 +96,19 @@ const Sections = Schema.Struct({
   logs: Schema.optionalKey(Schema.String),
 })
 
-const retained = <Type extends "log" | "text">(type: Type) =>
-  Schema.Struct({ type: Schema.Literal(type), lines: Schema.Array(Schema.String), dropped: Schema.optionalKey(Schema.String) })
+const retained = { lines: Schema.Array(Schema.String), dropped: Schema.optionalKey(Schema.String) }
 
 export const GuestMessageSchema = Schema.Union([
   /** Console lines (`log`) or `text()` items (`text`) the guest newly
    *  retained, in order, and the current drop marker once the retention
    *  budget has dropped one. The host keeps both for an ending it reports
    *  itself, such as a timeout. */
-  retained("log"),
-  retained("text"),
+  Schema.Struct({ type: Schema.Literal("log"), ...retained, /** The end of the dropped lines. */ droppedTail: Schema.optionalKey(Schema.String) }),
+  Schema.Struct({ type: Schema.Literal("text"), ...retained }),
+  /** The program passed every check that can refuse it, and starts now. */
+  Schema.Struct({ type: Schema.Literal("started") }),
+  /** The guest took the reply of this call, so the host no longer counts its bytes. */
+  Schema.Struct({ type: Schema.Literal("taken"), id: Schema.Number }),
   Schema.Struct({ type: Schema.Literal("call"), id: Schema.Number, name: Schema.String, input: Schema.Unknown }),
   /** The program's redacted result sections, which the host assembles into the model text within the output budget. */
   Schema.Struct({

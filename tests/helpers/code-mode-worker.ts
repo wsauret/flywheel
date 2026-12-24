@@ -2,9 +2,9 @@ import { afterAll, afterEach } from "bun:test";
 import { composeModuleServices } from "../../src/infra/definitions/modules/module-service.js";
 import { trackWorkerClose } from "../../src/infra/process/workers/worker-termination.js";
 import type { RuntimeTool } from "../../src/orchestration/agent-runtime/tools/types.js";
-import { runGuest } from "../../src/orchestration/modules/code-mode/invocation-guest.js";
-import type { GuestMessage, HostMessage } from "../../src/orchestration/modules/code-mode/invocation-protocol.js";
-import type { InvocationWorker } from "../../src/orchestration/modules/code-mode/worker-pool.js";
+import { runGuest } from "../../src/orchestration/modules/code-mode/invocation/invocation-guest.js";
+import type { GuestMessage, HostMessage } from "../../src/orchestration/modules/code-mode/invocation/invocation-protocol.js";
+import type { InvocationWorker } from "../../src/orchestration/modules/code-mode/invocation/worker-pool.js";
 import { createCodeModeRuntime, type CodeModeRuntime } from "../../src/orchestration/modules/code-mode/runtime.js";
 import { createCodeModeService, type CodeModeService, type CodeModeServiceOptions } from "../../src/orchestration/modules/code-mode/service.js";
 
@@ -147,7 +147,8 @@ export function codeModeRuntimeOver(service: CodeModeService = createCodeModeSer
   return runtime;
 }
 
-/** The `code` tool one request would plan over `eligible`, with no revision unless the caller names one. */
-export function codeToolOver(eligible: ReadonlyMap<string, RuntimeTool>, service?: CodeModeService, revision?: string): RuntimeTool {
-  return codeModeRuntimeOver(service).createTool(revision)(eligible, new Set()).tool;
+/** The `code` tool one request would plan over `eligible`, with no revision and the default foreground hold unless the
+ *  caller names them. */
+export function codeToolOver(eligible: ReadonlyMap<string, RuntimeTool>, service?: CodeModeService, revision?: string, holdMs?: number): RuntimeTool {
+  return codeModeRuntimeOver(service).createTool(revision, holdMs)(eligible, new Set()).tool;
 }

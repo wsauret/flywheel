@@ -198,6 +198,20 @@ describe("OutputWindow find landing", () => {
     } finally { result.renderer.destroy() }
   })
 
+  it("scrolls to a match that shows after its landing when rows were inserted above the block meanwhile", async () => {
+    const blocks = Array.from({ length: 60 }, (_, index) => textBlock(`b${index}`, `filler ${index}`))
+    const { result, land, publish } = await renderFind(blocks, 8)
+    try {
+      land("text:b30", 0)
+      for (let frame = 0; frame < 4; frame += 1) await result.renderOnce()
+      const loaded = textBlock("b30", `${Array.from({ length: 30 }, (_, line) => `line ${line}\n\n`).join("")}the needle`)
+      const inserted = Array.from({ length: 5 }, (_, index) => textBlock(`script${index}`, `call ${index}`))
+      publish([...blocks.slice(0, 10), ...inserted, ...blocks.slice(10, 30), loaded, ...blocks.slice(31)])
+      for (let frame = 0; frame < 6; frame += 1) await result.renderOnce()
+      expect(result.captureCharFrame()).toContain("the needle")
+    } finally { result.renderer.destroy() }
+  })
+
   it("leaves the scroll position alone when the find closes while the target's page loads", async () => {
     const blocks = Array.from({ length: 40 }, (_, index) => textBlock(`b${index}`, index === 3 ? "a needle" : `filler ${index}`))
     const { result, land, close } = await renderFind(blocks, 8)

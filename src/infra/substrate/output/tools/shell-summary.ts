@@ -31,14 +31,19 @@ function shown(sanitized: string): string | undefined {
   return bounded.length < masked.length ? `${bounded}…` : bounded;
 }
 
+/** One line of text that names a row: escape sequences and controls removed,
+ *  whitespace folded, recognized credentials masked, and cut to the bound of a
+ *  summary. Undefined when it has no visible text. */
+export function boundedHeadline(text: string): string | undefined {
+  return shown(sanitizePresentationText(text));
+}
+
 /** The summary that an agent wrote for a shell call (PI-AGENT-158), as every
- *  surface shows it: one line, with escape sequences and controls removed,
- *  whitespace folded, recognized credentials masked, and cut to a bound.
- *  Undefined when the value is not a string or has no visible text, so
+ *  surface shows it. Undefined when the value is not a string or has no visible text, so
  *  execution and display both accept a call without a usable summary and show
  *  its command (ARCH-TOOLS-063). */
 export function normalizeShellSummary(value: unknown): string | undefined {
-  return typeof value === "string" ? shown(sanitizePresentationText(value)) : undefined;
+  return typeof value === "string" ? boundedHeadline(value) : undefined;
 }
 
 /** The summary of one shell call while its input streams. Each piece is

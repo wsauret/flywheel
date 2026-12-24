@@ -168,9 +168,10 @@ export function isCommandMessage(block: FrontendOutputBlock): block is CommandMe
   return block.kind === "userMessage" && block.from !== undefined && block.from.relation !== "parent"
 }
 
-/** A contract lookup has the same name as a script but is an ordinary search. */
-function isScriptCarrier(member: StretchMember): boolean {
-  return member.kind === "tool" && member.name === "code" && member.action !== "search"
+/** A script that has no row of its own, because it runs or ran in its call. One that continues in the background is
+ *  a row like a command's (PI-INTERACTION-149). A contract lookup has the same name but is an ordinary search. */
+export function isScriptCarrier(member: Pick<FrontendToolEntry, "name" | "action" | "background">): boolean {
+  return member.name === "code" && member.action !== "search" && member.background !== true
 }
 
 function stretchStatus(members: readonly StretchMember[], scriptInterrupted: boolean): ToolStretch["status"] {

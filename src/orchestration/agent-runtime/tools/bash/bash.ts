@@ -18,9 +18,10 @@ import { checkNumericRange } from "../input/numeric-input.js";
 import { boundedStringCodeModeOutput, isNestedToolCall, type AdvertisedTool, type BashOperations, type BoundedStringCodeModeOutput, type RuntimeTool, type RuntimeToolInput, type ShellCommand, type ToolAdmissionContext, type ToolContext, type ToolResult } from "../types.js";
 import type { RuntimePlatform } from "./bash-script.js";
 import type { ForegroundBashHoldController } from "../../../session/control/background-work/foreground-bash-hold.js";
+import { DEFAULT_FOREGROUND_HOLD_MS } from "../kernel-tool-deps.js";
 import type { LineRanker, ShellRuntimeClient } from "./execution/shell-runtime-types.js";
 import { DEFAULT_EXECUTION_OUTPUT_THROTTLE_MS, POST_EXIT_DRAIN_GRACE_MS } from "./execution/shell-execution.js";
-import { createToolEnvironmentFactory, refuseBackgroundCommand, runPersistentCommand } from "./shell-environment.js";
+import { createToolEnvironmentFactory, refuseBackgroundWork, runPersistentCommand } from "./shell-environment.js";
 import { runInPrivateCopy, type MutationExecution } from "./private-copy/bash-project-mutation.js";
 import { harnessShellRestriction, restrictedLauncher, type ShellRestriction } from "./shell-restriction.js";
 import { WATCH_DEFAULT_DEADLINE_SEC } from "./execution/watch-stream.js";
@@ -35,11 +36,6 @@ interface BashInput {
 const log = Log.create({ service: "agent-bash" });
 
 const MAX_TIMEOUT_SEC = 3600;
-
-/** Default foreground hold before an auto-yield transfers a still-running
- *  command to a managed process. Shared by every shell dialect; the
- *  configured foreground_bash_hold_seconds overrides it per request. */
-const DEFAULT_TOTAL_YIELD_MS = 240_000;
 
 /** Structured execution evidence carried on current Bash results. */
 const SynchronousBashResultDetailsSchema = Schema.Struct({
@@ -254,7 +250,7 @@ export function createBashDefinition(options: BashAdvertisement & {
   const executionOutputThrottleMs = options.executionOutputThrottleMs
     ?? DEFAULT_EXECUTION_OUTPUT_THROTTLE_MS;
   const postExitDrainGraceMs = options.postExitDrainGraceMs ?? POST_EXIT_DRAIN_GRACE_MS;
-  const totalYieldMs = options.totalYieldMs ?? DEFAULT_TOTAL_YIELD_MS;
+  const totalYieldMs = options.totalYieldMs ?? DEFAULT_FOREGROUND_HOLD_MS;
   const backgroundRefusal = options.backgroundRefusal;
   const backgroundCommands = backgroundRefusal === undefined;
   const persistentProcesses = options.persistentProcesses ?? false;
@@ -319,7 +315,7 @@ export function createBashDefinition(options: BashAdvertisement & {
       return { content: "bash cannot run here: this runtime has no process-ownership context, so no command can be launched. Report this as an infrastructure failure.", outcome: "error" };
     }
     if (background) {
-      const refusal = await refuseBackgroundCommand(context);
+      const refusal = await refuseBackgroundWork(context, "command");
       if (refusal) return { content: refusal, outcome: "error" };
     }
 
@@ -327,7 +323,8 @@ export function createBashDefinition(options: BashAdvertisement & {
     // planned replacement's move to the background reach it whatever its
     // deadline. The runtime cap runs only when the deadline leaves room for it.
     const held = !background;
-    const deadlineAllowsYield = timeoutSec === undefined || timeoutSec * 1000 > totalYieldMs;
+    // A command inside a script has no cap of its own (ARCH-TOOLS-080).
+    const capped = held && !isNestedToolCall(context) && (timeoutSec === undefined || timeoutSec * 1000 > totalYieldMs);
 
     // A private copy joins the restriction to its own guard and launches through `spawnOwned` itself.
     const launchShell = restrictedLauncher(restriction, spawnOwned);
@@ -355,7 +352,7 @@ export function createBashDefinition(options: BashAdvertisement & {
         ? persistentProcesses ? "persistent" : "background"
         : context.capabilityAccess?.unattended ? "unattended-foreground" : "foreground",
       postExitDrainGraceMs,
-      ...(held && deadlineAllowsYield ? { totalYieldMs } : {}),
+      ...(capped ? { totalYieldMs } : {}),
       ...(timeoutSec !== undefined ? { timeoutSec } : {}),
       ...(watch ? { watch: true as const } : {}),
       statusSource: resolved?.statusSource,

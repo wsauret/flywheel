@@ -3,12 +3,7 @@ import { join } from "node:path";
 import { boundedStringCodeModeOutput, type BoundedStringCodeModeOutput, type RuntimeTool, type ToolResult } from "../../../../../src/orchestration/agent-runtime/tools/types.js";
 import { codeModeRuntimeOver, codeToolOver, InProcessInvocationWorker, scriptedWorker, workerLog } from "../../../../helpers/code-mode-worker.js";
 import { turnDispatchHarnesses } from "../../agent-runtime/_turn-dispatch.js";
-import { codeToolFixtures, runtimeTool } from "./_code-tool-fixtures.js";
-
-/** A direct tool, which a script's call resolves to its value and rejects on failure. */
-function sharedTool(name: string, execute: RuntimeTool["execute"], codeModeOutput?: BoundedStringCodeModeOutput): RuntimeTool {
-  return { ...runtimeTool(name, execute), codeMode: undefined, codeModeOutput };
-}
+import { codeToolFixtures, runtimeTool, sharedTool } from "./_code-tool-fixtures.js";
 
 /** A shared tool's output type: the call resolves to the JSON document in its text, also when it failed. */
 const jsonOutput: BoundedStringCodeModeOutput = {
@@ -79,7 +74,7 @@ describe("code tool", () => {
     run.context.createNestedToolDispatchBatch = (options) => { batches++; return inner(options); };
     expect(await run.tool.execute({ source: '// @options: {"retries": 2}\nreturn 1' }, run.context)).toEqual({
       outcome: "error",
-      content: "@options only supports `max_output_tokens` and `timeout_ms`; got `retries`\n\nThe script did not start.",
+      content: "@options only supports `max_output_tokens`, `timeout_ms` and `background`; got `retries`\n\nThe script did not start.",
     });
     expect(await run.tool.execute({ source: "return 1\n// @options: {}" }, run.context)).toEqual({
       outcome: "error",
@@ -169,16 +164,16 @@ describe("code tool", () => {
   it("copies the call list from the pinned upstream slice with only its listed edits", async () => {
     const upstream = await Bun.file(new URL("upstream-script-calls.txt", import.meta.url)).text();
     expect(new Bun.CryptoHasher("sha256").update(upstream).digest("hex")).toBe("d90417219d6aaa2f771ffe3461f3f001faf79b992f6b5314bbfa2feb94a9adb2");
-    const copy = await Bun.file(new URL("../../../../../src/orchestration/modules/code-mode/script-calls.ts", import.meta.url)).text();
+    const copy = await Bun.file(new URL("../../../../../src/orchestration/modules/code-mode/script/script-calls.ts", import.meta.url)).text();
     const edits = [
       ["export function failedCall", "function failedCall"],
       ["export function ranCalls", "function ranCalls"],
       ["  const [failed, ...others] = calls", "  const failed = calls"],
       ["if (failed === undefined || others.length > 0 || calls.length < 2)", "if (failed.length !== 1 || calls.length < 2)"],
-      ["callLine(failed, 300)", "callLine(failed[0], 300)"],
+      ["callLine(failed, FAILED_INPUT_CHARS)", "callLine(failed[0], 300)"],
       [' || call.status === "moved"', ""],
       [`\${call.status === "moved" ? " (moved to the background)" : ""}`, ""],
-      ["redactDeep(call.input ?? {})", "call.input ?? {}"],
+      ["  const { input } = call\n", "  const input = JSON.stringify(call.input ?? {})\n"],
       ["{head(input, limit)}", "{TextBoundary.head(input, limit)}"],
     ] as const;
     expect(edits.reduce((text, [edited, original]) => text.replace(edited, () => original), copy)).toEndWith(`\n${upstream}`);
@@ -193,7 +188,7 @@ describe("code tool", () => {
         await pending.promise;
         return { outcome: "interrupted", content: "stopped" };
       }),
-    ], { timeoutMs: 10_000 });
+    ], { activeMs: 10_000 });
     const started = performance.now();
     const result = await run.tool.execute({ source: '// @options: {"timeout_ms": 30}\ntext(await tools.read({})); await tools.bash({})' }, run.context);
     expect(performance.now() - started).toBeLessThan(5_000);
@@ -210,9 +205,9 @@ describe("code tool", () => {
       content: `Warning: truncated output (original token count: ${Math.ceil(whole.length / 4)})\nTotal output lines: 8\n\n${"x".repeat(16)}…92 tokens truncated…${"x".repeat(16)}\n\n${diagnostics}`,
       fullContent: whole,
     });
-    // The deadline can only shorten: a longer option keeps the host's.
-    const capped = fixture([], { timeoutMs: 1 });
-    expect(await capped.tool.execute({ source: '// @options: {"timeout_ms": 60000}\nwhile (true) {}' }, capped.context)).toEqual({ outcome: "error", content: "Execution timed out after 1ms." });
+    // A longer deadline does not extend the time that the script may hold its Worker.
+    const capped = fixture([], { activeMs: 1 });
+    expect(await capped.tool.execute({ source: '// @options: {"timeout_ms": 60000}\nwhile (true) {}' }, capped.context)).toEqual({ outcome: "error", content: "Execution timed out after 1ms of running time. Split the work into shorter scripts." });
   });
 
   it("runs five concurrent scripts with nested shared calls, the fifth after a Worker frees", async () => {
@@ -374,16 +369,28 @@ describe("code tool", () => {
   it("enforces nested call and aggregate text limits", async () => {
     let calls = 0;
     const nested = runtimeTool("read", async () => { calls += 1; return { content: "payload", outcome: "ok" }; });
-    const capped = fixture([nested], { maxToolCalls: 2, maxAggregateResultBytes: 100, timeoutMs: 1000 });
-    const result = await capped.tool.execute({ source: "await tools.read({}); await tools.read({}); return await tools.read({})" }, capped.context);
-    expect(result.outcome).toBe("error");
-    expect(result.content).toContain("Execution exceeded its tool-call limit of 2.");
-    expect(calls).toBe(2);
+    const capped = fixture([nested], { maxToolCalls: 2, maxAggregateResultBytes: 100, activeMs: 10_000 });
+    // The call over the limit ends the script, which cannot catch it and go on.
+    for (const last of ["return await tools.read({})", "try { await tools.read({}) } catch {} return 'went on'", "tools.read({}); return 'went on'", "while (true) tools.read({}).catch(() => {})"]) {
+      calls = 0;
+      expect(await capped.tool.execute({ source: `searchCatalog({}); await tools.searchCatalog({}); await tools.read({}); await tools.read({}); ${last}` }, capped.context), last).toEqual({
+        outcome: "error",
+        content: "Execution exceeded its tool-call limit of 2.\n\nTool calls that already ran; a failed script doesn't undo them:\n- read({})\n- read({})",
+      });
+      expect(calls).toBe(2);
+    }
+    // Each script starts with a full budget.
+    expect((await capped.tool.execute({ source: "await tools.read({}); await tools.read({}); return 'done'" }, capped.context)).content).toBe("done");
 
     const aggregate = fixture([nested], { maxAggregateResultBytes: 3 });
     const aggregateResult = await aggregate.tool.execute({ source: "return await tools.read({})" }, aggregate.context);
     expect(aggregateResult.outcome).toBe("error");
     expect(String(aggregateResult.content)).toContain("aggregate limit");
+    // Only results that the script did not take yet count, so many calls one after another fit.
+    const taken = fixture([nested], { maxAggregateResultBytes: 7 });
+    expect((await taken.tool.execute({ source: "for (let i = 0; i < 5; i++) await tools.read({}); return 'done'" }, taken.context)).content).toBe("done");
+    const together = await taken.tool.execute({ source: "return (await Promise.allSettled([tools.read({}), tools.read({})])).map(({ status }) => status).join()" }, taken.context);
+    expect(together.content).toBe("fulfilled,rejected");
   });
 
   it("names the nested calls still running when the program ends", async () => {

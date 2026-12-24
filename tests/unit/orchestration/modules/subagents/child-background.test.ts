@@ -16,10 +16,14 @@ import { commandHandoversOfAsync, writeCommandHandover } from "../../../../../sr
 import { subscribeSessionRuntimeFacts } from "../../../../../src/orchestration/session/persistence/create-session-infra.js"
 import { createSessionFactWriter } from "../../../../../src/orchestration/session/persistence/session-fact-writer.js"
 import { WorkflowInjectionQueue } from "../../../../../src/orchestration/workflow-host/execution/injection-queue.js"
+import { backgroundScriptMeta } from "../../../../../src/orchestration/session/control/background-work/background-scripts.js"
+import { readBackgroundCommands } from "../../../../../src/orchestration/session/runtime-facts/background-index-projection.js"
 import { temporaryDirectories } from "../../../../helpers/directories.js"
 import { handedOverRow, handoverAuthority } from "../../agent-runtime/_command-handover-fixtures.js"
 
 const temporaryDirectory = temporaryDirectories()
+/** The records of a child that never looks for a lost script. */
+const NO_RECORDS = { get reader(): never { throw new Error("unused") }, sessionId: "child" }
 
 // The child's status names the commands its own session entry states, and
 // the background index of its session lists the commands it records, so the
@@ -34,6 +38,7 @@ test("a child run states and records the background commands it runs each time t
     abort: () => {},
     onChildEvent: (event) => { if (event.type === "tool.background_command.recorded") recorded.push(event.data) },
     awaitDurableFacts: async () => {},
+    records: NO_RECORDS,
     onCommandsChanged: (commands: readonly ActiveBackgroundCommandDescriptor[]) => {
       seen.push(commands.map((command) => command.id))
       if (commands.length === 0) emptied.resolve()
@@ -59,7 +64,7 @@ test.each(["closing", "closed"] as const)("a command that settles while its host
   const attempts = spyOn(conversation, "holdBackgroundNotification")
   const background = createChildBackgroundExecution({
     conversation, queue: new WorkflowInjectionQueue(), abort: () => {},
-    onChildEvent: () => {}, awaitDurableFacts: async () => {}, onCommandsChanged: () => {},
+    onChildEvent: () => {}, awaitDurableFacts: async () => {}, records: { reader, sessionId: "child" }, onCommandsChanged: () => {},
     notificationRetryMs: 1,
   })
   const done = Promise.withResolvers<BackgroundWorkResult>()
@@ -116,7 +121,7 @@ test("closing a child cancels an already scheduled delivery retry and leaves rec
   })
   const background = createChildBackgroundExecution({
     conversation, queue: new WorkflowInjectionQueue(), abort: () => {}, notificationRetryMs: 1,
-    onChildEvent: () => {}, awaitDurableFacts: async () => {}, onCommandsChanged: () => {},
+    onChildEvent: () => {}, awaitDurableFacts: async () => {}, records: { reader, sessionId: "child" }, onCommandsChanged: () => {},
   })
   try {
     background.owner.tasks.track({
@@ -183,6 +188,7 @@ test("a child preserves ended-command recovery evidence when final-output persis
         queue: new WorkflowInjectionQueue(), abort: () => {}, onCommandsChanged: () => {},
         onChildEvent: (event) => { emit(event.type, { sessionId: scope.sessionId, data: event.data }) },
         awaitDurableFacts: () => subscription.awaitDurableFacts(),
+        records: { reader, sessionId: scope.sessionId },
         handover: { authority, ...scope },
       })
       try {
@@ -213,6 +219,73 @@ test("a child preserves ended-command recovery evidence when final-output persis
     await recover(true)
     await recover(false)
   } finally {
+    store.close()
+  }
+})
+
+// A crash between the record of a script's end and the hold of its notice would lose the result, or report it twice
+// (PI-AGENT-033), so both are one write.
+test.each([
+  ["a script's end", "before", "Flywheel stopped unexpectedly"], ["a script's end", "after", "the result"],
+  ["the report of a lost script", "before", "Flywheel stopped unexpectedly"], ["the report of a lost script", "after", "Flywheel stopped unexpectedly"],
+] as const)("a crash that cuts %s %s its write leaves one notice", async (work, cut, says) => {
+  const projectRoot = temporaryDirectory("child-script-crash-")
+  const store = createSqliteEventStore(join(projectRoot, "facts.sqlite"))
+  const reader = asAsyncEventReadSurface(store)
+  const writer = asAsyncEventWriter(store)
+  const crashed = Promise.withResolvers<void>()
+  const released = Promise.withResolvers<void>()
+  const conversations: { dispose(): Promise<void> }[] = []
+  /** One process of the child: its host over the shared store, which crashes at the write of a settled script when told to. */
+  const start = (crashes: boolean) => {
+    const conversation = createConversationTreeWriterController({
+      conversationId: "conversation", sessionId: "child", projectRoot, store: reader, projectionReader: reader,
+      writer: { ...writer, append: async (event) => {
+        if (!crashes || event.type !== "tool.background_command.recorded") return await writer.append(event)
+        const stored = cut === "after" ? await writer.append(event) : undefined
+        crashed.resolve()
+        await released.promise
+        if (!stored) throw new Error("the process crashed before this write")
+        return stored
+      } },
+    })
+    conversations.push(conversation)
+    const facts = createSessionFactWriter({ sessionId: "child", writer })
+    let dead = false
+    if (crashes) void crashed.promise.then(() => { dead = true })
+    return { conversation, background: createChildBackgroundExecution({
+      conversation, queue: new WorkflowInjectionQueue(), abort: () => {}, onCommandsChanged: () => {}, awaitDurableFacts: async () => {},
+      records: { reader, sessionId: "child" },
+      onChildEvent: (event) => { if (event.type === "tool.background_command.recorded" && !dead) void facts.record({ type: event.type, version: 1, actor: "flywheel", payload: event.data }) },
+    }) }
+  }
+  const commands = async () => [...(await readBackgroundCommands(reader, "child")).values()]
+  try {
+    const meta = backgroundScriptMeta({ code: "await tools.build({})", toolUseId: "toolu_script" })
+    const first = start(true)
+    if (work === "a script's end") first.background.owner.tasks.track({ done: Promise.resolve({ status: "completed", content: "the result" }), meta, startedAtMs: 1, kill: { run: () => {} } })
+    else {
+      await writer.append({ aggregateId: "session:child", sessionId: "child", timestamp: 1, type: "tool.background_command.recorded", version: 1, actor: "flywheel", payload: { toolUseId: "toolu_script", processId: meta.id, description: meta.description, startedAtMs: 1, state: "running" } })
+      await first.background.adoptHandedOver()
+    }
+    await crashed.promise
+    const held = async () => (await reader.readInFlight("child", QUEUED_BACKGROUND_NOTIFICATION_IN_FLIGHT_KIND)).flatMap((row) => decodeQueuedBackgroundNotification(row, "conversation") ?? [])
+    expect([(await held()).length, (await commands()).map(({ state }) => state)]).toEqual(cut === "before" ? [0, ["running"]] : [1, ["settled"]])
+
+    // Each later process reports what the store says is lost, and commits what it holds.
+    for (let restart = 0; restart < 2; restart++) {
+      const next = start(false)
+      await next.background.adoptHandedOver()
+      await next.background.close()
+      for (const notice of await held()) await next.conversation.commitBackgroundNotification(notice)
+      const notices = Object.values((await next.conversation.getState()).entriesById).filter((entry) => JSON.stringify(entry).includes("code_script_notification"))
+      expect(notices.map(({ id }) => id)).toEqual(["code-script:toolu_script"])
+      expect(JSON.stringify(notices)).toContain(says)
+    }
+    expect(await commands()).toMatchObject([{ toolUseId: "toolu_script", state: "settled", status: cut === "after" && work === "a script's end" ? "completed" : "failed" }])
+  } finally {
+    released.resolve()
+    for (const conversation of conversations) await conversation.dispose()
     store.close()
   }
 })

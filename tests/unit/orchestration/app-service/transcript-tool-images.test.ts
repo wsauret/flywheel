@@ -112,6 +112,33 @@ describe("images of tool results in reopened and live history", () => {
   })
 })
 
+describe("the order of a script's calls", () => {
+  // ARCH-PROTOCOL-054
+  it.each([
+    ["after its row", ["text", "code-1", "code-1#1", "read-1", "code-1#2"]],
+    ["before its row", ["code-1#1", "text", "code-1", "read-1", "code-1#2"]],
+    ["before its row, all of them", ["code-1#1", "code-1#2", "text", "code-1", "read-1"]],
+  ] as const)("is the stored one when a live call arrives %s", async (_when, arrivals) => {
+    const projector = new OutputProjector({ executionCwd: FIXTURE_EXECUTION_CWD, onChange: () => {} })
+    for (const id of arrivals) {
+      if (id === "text") projector.apply({ type: "push-text", text: "Both run.", timestamp: 1, blockKey: "reply" })
+      else projector.apply({ type: "tool-input-complete", toolUseId: id, name: id === "code-1" ? "code" : id === "read-1" ? "read" : "capture", input: {}, timestamp: 1, ...(id.includes("#") ? { parentToolUseId: "code-1", nestedInCode: true } : {}) })
+    }
+    const order = (blocks: readonly { readonly kind: string; readonly id?: string }[]) => blocks.map((block) => block.kind === "tool" ? block.id : block.kind)
+    await withDerivedChatHistory([
+      { kind: "assistant", content: [{ type: "text", text: "Both run." }, { type: "tool_use", id: "code-1", name: "code", input: { code: "return 1" } }, { type: "tool_use", id: "read-1", name: "read", input: { path: "shot.png" } }] },
+      { kind: "toolResult", toolUseId: "code-1", content: [{ type: "text", text: "done" }] },
+      { kind: "toolResult", toolUseId: "read-1", content: [{ type: "text", text: "read" }] },
+    ], async (projection, store) => {
+      appendScriptCalls(store, ["one", "two"], undefined)
+      const range = await projection.outputRange("session-1", { anchor: { kind: "tail" }, maxBlocks: 10, maxBytes: 1024 * 1024 })
+      if (range.kind !== "ok") throw new Error("expected hydrated range")
+      expect(order(range.blocks)).toEqual(["text", "code-1", "code-1#1", "code-1#2", "read-1"])
+      expect(order(projector.getBlocks())).toEqual(order(range.blocks))
+    })
+  })
+})
+
 /** One read of an image, then a script whose result holds `images` as PNG parts. */
 function scriptHistory(images: readonly { readonly data: string; readonly source?: string }[]): ConversationMessage[] {
   return [

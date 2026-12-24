@@ -81,17 +81,18 @@ export function readFileSnapshotUnder(
   }
 }
 
-/** Write one file below a trusted base, publishing with a descriptor-relative rename. */
+/** Write one file below a trusted base, publishing with a descriptor-relative rename. Answers the error of a file that
+ *  was not published, or whose publication the disk did not confirm. */
 export function writeFileUnder(
   baseDir: string,
   relativePath: string,
-  content: string,
+  content: string | Uint8Array,
   options: ContainedDirectoryOptions = {},
-): void {
+): Error | undefined {
   const { dirs, file } = splitRelative(relativePath);
   const directory = openContainedDirectory(baseDir, dirs, options);
   try {
-    directory.writeFile(file, content);
+    return directory.writeFile(file, content);
   } finally {
     directory.close();
   }

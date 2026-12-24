@@ -182,7 +182,7 @@ describe("subagent completion delivery", () => {
       // Resume commit, before the loop pushes the copy through a save point.
       const treeWriter = createConversationTreeWriterController({ conversationId, sessionId: parentSessionId, projectRoot, store: asAsyncEventReadSurface(store), projectionReader: asAsyncEventReadSurface(store), writer })
       const queue = new WorkflowInjectionQueue()
-      const liveDelivery = createRunnerNotificationDelivery({ conversation: treeWriter, queue, abort: () => { throw new Error("delivery failed") } })
+      const liveDelivery = createRunnerNotificationDelivery({ conversation: treeWriter, queue, awaitDurableFacts: async () => {}, abort: () => { throw new Error("delivery failed") } })
       const registry = createBackgroundWorkRegistry({
         kind: "chat",
         enqueueNotification: liveDelivery.enqueue,

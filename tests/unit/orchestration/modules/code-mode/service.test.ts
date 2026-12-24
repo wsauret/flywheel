@@ -3,7 +3,7 @@ import { Effect } from "effect";
 import { DebugLog } from "../../../../../src/infra/diagnostics/debug-log.js";
 import type { NestedToolDispatchBatch } from "../../../../../src/orchestration/agent-runtime/tools/dispatch/nested-tool-dispatch.js";
 import type { ToolContext } from "../../../../../src/orchestration/agent-runtime/tools/types.js";
-import type { CodeModeInvocation } from "../../../../../src/orchestration/modules/code-mode/invocation-runner.js";
+import type { CodeModeInvocation } from "../../../../../src/orchestration/modules/code-mode/invocation/script-call.js";
 import { createCodeModeService } from "../../../../../src/orchestration/modules/code-mode/service.js";
 import { scriptedWorker, workerLog, type FakeWorker } from "../../../../helpers/code-mode-worker.js";
 
@@ -41,6 +41,7 @@ function invocation(batches: { opened: number }): CodeModeInvocation {
     tools: { revision: undefined, descriptors: [], callable: new Map(), omissions: [] },
     parentToolUseId: "outer",
     createBatch: () => { batches.opened++; return batch; },
+    holdMs: 60_000,
   };
 }
 
@@ -86,7 +87,7 @@ describe("Code Mode service", () => {
     using _clock = fakeClock();
     const resetRequested = Promise.withResolvers<void>();
     const guests = heldGuests((message) => { if (message.type === "reset") resetRequested.resolve(); });
-    const service = createCodeModeService({ openWorker: guests.openWorker, limits: { timeoutMs: 5 }, pool: { maxUses: 2, resetTimeoutMs: 5 } });
+    const service = createCodeModeService({ openWorker: guests.openWorker, limits: { activeMs: 5 }, pool: { maxUses: 2, resetTimeoutMs: 5 } });
     const batches = { opened: 0 };
     // A timeout retires the first Worker.
     const timingOut = service.run(invocation(batches), context("a"));

@@ -108,7 +108,7 @@ A tool result that holds images previews them in its opened row on every client,
 
 ## PI-INTERACTION-149: A code-tool script reads as its tool calls
 
-A script the agent runs through the code tool has no row of its own. On every client its calls follow the same grouping rules as direct calls (PI-INTERACTION-157). Their call summaries show at most two displayed lines, with an ellipsis for omitted input, a limit that ordinary shell command rows do not have.
+A script the agent runs through the code tool has no row of its own while it runs in its call. A script that continues in the background has one row, named by its first line of code, that shows its state and offers Stop. On every client a script's calls follow the same grouping rules as direct calls (PI-INTERACTION-157). Their call summaries show at most two displayed lines, with an ellipsis for omitted input, a limit that ordinary shell command rows do not have.
 
 ## PI-INTERACTION-150: A subagent reads as one compact row
 
@@ -462,7 +462,7 @@ When the background service cannot start for a cause that the kill command alone
 
 ## PI-INTERACTION-037: The background list shows a chat's background work
 
-Each chat has one background list, which shows its background commands, subagents and workflows in the order they started. A subagent or a workflow that another child started shows under that child. Each row is one command or tool call whose work continues in the background, so a workflow is one row and its agents have no rows of their own. The list is complete, also for work whose card is outside the loaded part of the transcript and for work that finished before Flywheel restarted.
+Each chat has one background list, which shows its background commands, background scripts, subagents and workflows in the order they started. A subagent or a workflow that another child started shows under that child. Each row is one command or tool call whose work continues in the background, so a workflow is one row and its agents have no rows of their own. The list is complete, also for work whose card is outside the loaded part of the transcript and for work that finished before Flywheel restarted.
 
 ## PI-INTERACTION-092: The background list opens on active work
 
@@ -516,7 +516,7 @@ A session open in a tab is always served. After a runtime restart it returns on 
 
 ## PI-INTERACTION-043: A chat turn is interrupted, never stopped
 
-A running chat turn has one way to stop, which is interrupt, and a chat offers no terminal stop. Every surface's control interrupts the turn, and so does Escape in the message prompt when no question waits. Interrupting cuts the turn at once, including a tool call or a wait that it is in, keeps everything already committed, and leaves the session idle. Subagents, workflows, and background commands that the turn started keep running. Each subagent and workflow has its own Cancel, and each command its own Stop.
+A running chat turn has one way to stop, which is interrupt, and a chat offers no terminal stop. Every surface's control interrupts the turn, and so does Escape in the message prompt when no question waits. Interrupting cuts the turn at once, including a tool call or a wait that it is in, keeps everything already committed, and leaves the session idle. Subagents, workflows, background commands, and background scripts that the turn started keep running. Each subagent and workflow has its own Cancel, and each command and script its own Stop.
 
 ## PI-INTERACTION-101: Interrupted work says who interrupted it
 
@@ -900,7 +900,7 @@ Closing a chat's tab only stops showing the chat. Its running turn, its backgrou
 
 ## PI-INTERACTION-119: Close chat interrupts the turn and leaves workflows running
 
-Close chat is the close command, which acts on the chat in front in every client and is refused in a subagent or a workflow agent. Every client offers Close chat on an active chat's session row, and Close chat asks for no confirmation. It interrupts the running turn as the runtime so that Resume can continue it, stops the chat's background commands, pauses its subagents, and closes the chat. Workflows that the chat started keep running, each with its own Cancel.
+Close chat is the close command, which acts on the chat in front in every client and is refused in a subagent or a workflow agent. Every client offers Close chat on an active chat's session row, and Close chat asks for no confirmation. It interrupts the running turn as the runtime so that Resume can continue it, stops the chat's background commands and scripts, pauses its subagents, and closes the chat. Workflows that the chat started keep running, each with its own Cancel.
 
 ## PI-INTERACTION-181: The service gives back store space while a project is idle
 

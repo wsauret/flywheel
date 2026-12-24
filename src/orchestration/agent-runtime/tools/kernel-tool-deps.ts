@@ -125,3 +125,11 @@ export interface KernelToolDeps {
    *  offers no mutating declaration (PI-AGENT-119). */
   readonly headless?: true;
 }
+
+/** How long a command or a script may hold its call when no setting says otherwise. */
+export const DEFAULT_FOREGROUND_HOLD_MS = 240_000;
+
+/** How long a command or a script of one agent's request may hold its call, from the captured setting. */
+export function foregroundHoldMs({ foregroundBashHoldSeconds: seconds }: Pick<KernelToolDeps, "foregroundBashHoldSeconds">): number {
+  return seconds === undefined ? DEFAULT_FOREGROUND_HOLD_MS : seconds * 1_000;
+}

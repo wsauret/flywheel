@@ -1,6 +1,6 @@
 import type { RuntimeEvent } from "../../../../infra/substrate/runtime-facts/runtime-event-types.js";
 import { probeLoopUnit, trackLoopSpan } from "../../../../infra/diagnostics/event-loop-lag.js";
-import { createBackgroundExecutionOwner } from "../../../agent-runtime/background-execution/background-execution-owner.js";
+import { createBackgroundExecutionOwner, type SessionRecords } from "../../../agent-runtime/background-execution/background-execution-owner.js";
 import { createBackgroundWorkRegistry, type ActiveBackgroundCommandDescriptor } from "../../../session/control/background-work/background-work.js";
 import type { CommandHandoverScope } from "../../../agent-runtime/background-execution/command-handover.js";
 import { emitBackgroundCommandRecorded, emitToolExecutionOutput, emitToolExecutionOutputRecorded } from "../../../agent-runtime/runner/emit.js";
@@ -30,13 +30,15 @@ export function createChildBackgroundExecution(input: {
   readonly awaitDurableFacts: () => Promise<void>;
   /** The child's running background commands, each time they change. */
   readonly onCommandsChanged: (commands: readonly ActiveBackgroundCommandDescriptor[]) => void;
+  /** The child's session records, from which its lost scripts are found. */
+  readonly records: SessionRecords;
   readonly handover?: CommandHandoverScope;
   /** Whether an interrupt pauses the child's work (`RegistryOptions.isPaused`). */
   readonly isPaused?: () => boolean;
   /** Initial delivery retry delay; tests shorten it to observe owner shutdown. */
   readonly notificationRetryMs?: number;
 }) {
-  const notifications = createBackgroundNotificationDelivery({ conversation: input.conversation, queue: input.queue, abort: input.abort });
+  const notifications = createBackgroundNotificationDelivery({ conversation: input.conversation, queue: input.queue, awaitDurableFacts: input.awaitDurableFacts, abort: input.abort });
   const owner = createBackgroundExecutionOwner(createBackgroundWorkRegistry({
     kind: "workflow",
     enqueueNotification: notifications.enqueue,
@@ -55,10 +57,11 @@ export function createChildBackgroundExecution(input: {
     holder: "conversation",
     // Adoption runs before the child's first request, which then reads it.
     deliver: async (completion) => { await input.conversation.commitBackgroundNotification(completion); },
-  });
+  }, { records: input.records });
   return {
     owner,
-    adoptHandedOver: () => owner.adoptHandedOver(),
+    // The child waits for both, so it cannot hand off before it owes the report of a lost script.
+    adoptHandedOver: async () => { await Promise.all([owner.adoptHandedOver(), owner.reportLostScripts()]); },
     async close() {
       const endOwner = trackLoopSpan("subagent-teardown", "background-owner.close");
       try {

@@ -313,7 +313,7 @@ export function createWorkerCallback(
     // replacement's handoff.
     const treeWriter = resources.conversation
     const notifications = createBackgroundNotificationDelivery({
-      conversation: treeWriter, queue: injectionQueue, abort: () => slot.runner?.abort(),
+      conversation: treeWriter, queue: injectionQueue, awaitDurableFacts: resources.awaitDurableFacts, abort: () => slot.runner?.abort(),
     })
     // Every run of this attempt keeps the role pair that its first run resolved (ARCH-RUNTIME-082).
     const roleHold: RoleHold = {}
@@ -336,7 +336,7 @@ export function createWorkerCallback(
       authority: opts.commandHandover, sessionId, conversationId, holder: "conversation",
       // Adoption runs before the agent's first request, which then reads it.
       deliver: async (completion) => { await treeWriter.commitBackgroundNotification(completion) },
-    } : undefined)
+    } : undefined, { records: { reader: opts.projectionReader, sessionId } })
     const recovery = createUnattendedRecovery({
       sessionId,
       runId: attempt.id,
@@ -643,7 +643,8 @@ export function createWorkerCallback(
       if (agentInput.cut !== undefined) await privateInputs.continueHeld()
       // A re-entered agent adopts the commands a previous build handed to its
       // conversation before its first request, and parks on them as on its own.
-      await background.adoptHandedOver()
+      // It owes the report of a lost script before it can hand off.
+      await Promise.all([background.adoptHandedOver(), background.reportLostScripts()])
       const runStartedAt = Date.now()
       const agentResult = await createAgentGeneration({ createRunner: createAgent }).runTurn({
         createContextOptions,

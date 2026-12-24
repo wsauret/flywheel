@@ -1,5 +1,6 @@
 import type { ToolDeclaration } from "../../module-contract/module-seams.js"
 import type { FirstPartyModule } from "../../module-contract/module-catalog.js"
+import { foregroundHoldMs } from "../../agent-runtime/tools/kernel-tool-deps.js"
 import { codeModeRuntime, createCodeModeRuntime } from "./runtime.js"
 import { codeModeService, createCodeModeService } from "./service.js"
 
@@ -27,7 +28,7 @@ const code = {
           return generation === undefined ? undefined : `${contribution.module}:${generation}`
         })
         const revision = parts.every((part) => part !== undefined) ? parts.join(" ") : undefined
-        return { deferred: runtime.createTool(revision) }
+        return { deferred: runtime.createTool(revision, foregroundHoldMs(kernel)) }
       },
     },
   },

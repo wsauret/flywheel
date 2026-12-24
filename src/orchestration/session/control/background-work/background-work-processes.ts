@@ -11,17 +11,24 @@ import { isPersonShellId } from "../../../../infra/substrate/person-shell.js";
 import type { BackgroundCommandRecord } from "../../../../infra/substrate/runtime-facts/runtime-fact-types.js";
 import type { BackgroundKillSource, BackgroundWorkMeta, BackgroundWorkResult, CommandExit } from "./background-work-types.js";
 import type { ManagedCommand } from "../../../agent-runtime/tools/bash/execution/managed-command.js";
+import type { RunningScript } from "../../../agent-runtime/tools/bash/execution/running-work-check.js";
 
 const SETTLED_PROCESS_HISTORY_LIMIT = 100;
 
 /** The kinds of work a session process record names. A reply wait
  *  (ARCH-SESSIONS-032) and an artifact comment watch are ones, so a stop of
  *  the process can end them. */
-const PROCESS_KINDS = ["background_command", "subagent", "workflow", "benchmark", "reply_wait", "artifact_watch"] as const;
+const PROCESS_KINDS = ["background_command", "code_script", "subagent", "workflow", "benchmark", "reply_wait", "artifact_watch"] as const;
 type BackgroundProcessKind = (typeof PROCESS_KINDS)[number];
 
 function isProcessKind(type: string): type is BackgroundProcessKind {
   return PROCESS_KINDS.some((kind) => kind === type);
+}
+
+/** Whether the work is an execution of this host, whose end no session of its
+ *  own records, so its agent is owed that end also when the host closes. */
+export function isHostExecution({ type, leftItsCall }: Pick<BackgroundWorkMeta, "type" | "leftItsCall">): boolean {
+  return type === "background_command" || leftItsCall === true;
 }
 
 export interface BackgroundOutputRequest {
@@ -39,13 +46,13 @@ function exitCodeOf(exit: CommandExit | undefined): number | undefined {
 }
 
 /** The background index record of work that the index lists as a command
- *  (a background command or a benchmark, with the tool call that started
- *  it): running, or how it `settled`. Other work has no record. A background
+ *  (a background command, a script, or a benchmark, with the tool call that
+ *  started it): running, or how it `settled`. Other work has no record. A background
  *  command whose exit no one observed records nothing when it settles: its
  *  record stays `running`, which the index reads as ended once no owner
  *  holds the command (D17). */
 export function commandIndexRecord(meta: BackgroundWorkMeta, startedAtMs: number, settled?: { readonly result: BackgroundWorkResult; readonly settledAtMs: number }): BackgroundCommandRecord | undefined {
-  if ((meta.type !== "background_command" && meta.type !== "benchmark") || meta.toolUseId === undefined) return undefined;
+  if ((!isHostExecution(meta) && meta.type !== "benchmark") || meta.toolUseId === undefined) return undefined;
   const fields = {
     toolUseId: meta.toolUseId,
     processId: meta.id,
@@ -77,6 +84,8 @@ export interface BackgroundProcessRecord {
   startedAtMs: number;
   settledAtMs?: number;
   exitCode?: number;
+  /** A script that runs. */
+  script?: RunningScript;
 }
 
 /** One read of a task's retained output, or the reason none exists. */
@@ -96,6 +105,7 @@ export interface LiveProcessTask {
   readonly stopRequestedBy: BackgroundKillSource | undefined;
   readonly readOutput: OutputReader | undefined;
   readonly command: ManagedCommand | undefined;
+  readonly script: RunningScript | undefined;
 }
 
 /** What the settled history reads of a process after its task left. */
@@ -121,8 +131,8 @@ export interface BackgroundProcessTable {
   readOutput(id: string, request: BackgroundOutputRequest): Promise<BackgroundWorkOutput>;
 }
 
-function liveRecord({ meta, startedAtMs, stopRequestedBy }: LiveProcessTask & { readonly meta: { readonly type: BackgroundProcessKind } }): BackgroundProcessRecord {
-  return { id: meta.id, kind: meta.type, description: meta.description, startedAtMs, status: stopRequestedBy === undefined ? "running" : "stopping" };
+function liveRecord({ meta, startedAtMs, stopRequestedBy, script }: LiveProcessTask & { readonly meta: { readonly type: BackgroundProcessKind } }): BackgroundProcessRecord {
+  return { id: meta.id, kind: meta.type, description: meta.description, startedAtMs, status: stopRequestedBy === undefined ? "running" : "stopping", ...(script ? { script } : {}) };
 }
 
 /** The process tool and its bounded history belong to the agent, not to the host. */

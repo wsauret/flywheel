@@ -20,6 +20,7 @@ import { createCodeModeService } from "../../../src/orchestration/modules/code-m
 import { createCodeTool } from "../../../src/orchestration/modules/code-mode/tool.js"
 import { tryOpenConversationTree } from "../../../src/orchestration/session/conversation/tree/conversation-tree-handle.js"
 import { createConversationTreeWriter } from "../../../src/orchestration/session/conversation/tree/conversation-tree-writer.js"
+import { DEFAULT_FOREGROUND_HOLD_MS } from "../../../src/orchestration/agent-runtime/tools/kernel-tool-deps.js"
 import { createSessionManager } from "../../../src/orchestration/session/manager.js"
 import { subscribeSessionRuntimeFacts } from "../../../src/orchestration/session/persistence/create-session-infra.js"
 import { createSessionFactWriter } from "../../../src/orchestration/session/persistence/session-fact-writer.js"
@@ -112,7 +113,7 @@ export async function runTurn(project: Project, chat: Chat, mode: Mode, schedule
     },
   }
   const tools = new RequestToolMap([[submit.name, submit]])
-  const code = createCodeTool({ tools: describeCodeModeTools(tools, undefined), catalog: undefined, service })
+  const code = createCodeTool({ tools: describeCodeModeTools(tools, undefined), catalog: undefined, service, holdMs: DEFAULT_FOREGROUND_HOLD_MS })
   tools.set(code.name, code)
   const requests: ConversationMessage[][] = []
   const client = asModelClient({ ...fakeAttempt("openai_api", "test-model"), async *streamWithTools(options) {

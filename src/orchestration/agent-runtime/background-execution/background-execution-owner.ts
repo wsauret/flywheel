@@ -42,6 +42,7 @@
 import { Effect, Exit, Fiber, Scope } from "effect";
 import { errorMessage } from "../../../infra/diagnostics/error-message.js";
 import { Log } from "../../../infra/diagnostics/log.js";
+import type { AsyncEventReadSurface } from "../../../infra/substrate/store/event-store-types.js";
 import type { OwnedProcess } from "../../../infra/supervision/launch/owned-subprocess.js";
 import type { BackgroundWorkRegistry } from "../../session/control/background-work/background-work.js";
 import type { CommandHandoverHost } from "./command-handover.js";
@@ -81,12 +82,22 @@ export interface BackgroundExecutionOwner<R extends BackgroundWorkRegistry = Bac
    *  after the first pass, at once for a host built without a command
    *  handover, and never rejects. */
   adoptHandedOver(): Promise<void>;
+  /** Tells the agent, once, of each background script that a crash ended.
+   *  Resolves once each report is owed work of `tasks`, at once for a host
+   *  built without its session's records, and never rejects. */
+  reportLostScripts(): Promise<void>;
   /** Gives the running command `processId` to another host in this process,
    *  once an adoption pass under way has finished, and answers its
    *  container. Nothing when this owner holds no such command or has begun
    *  to close. */
   release(processId: string): Promise<OwnedProcess | undefined>;
   close(): Promise<void>;
+}
+
+/** The stored records of the session that a host runs. */
+export interface SessionRecords {
+  readonly reader: AsyncEventReadSurface;
+  readonly sessionId: string;
 }
 
 export function createBackgroundExecutionOwner<R extends BackgroundWorkRegistry>(
@@ -98,6 +109,9 @@ export function createBackgroundExecutionOwner<R extends BackgroundWorkRegistry>
     readonly processorExempt?: boolean;
     /** The first wait before a left row is tried again; a test shortens it. */
     readonly adoptionRetryFirstMs?: number;
+    /** Where the host finds the scripts that a crash ended. The keeper of an
+     *  executor runs no agent and has none. */
+    readonly records?: SessionRecords;
   } = {},
 ): BackgroundExecutionOwner<R> {
   const adoptionRetryFirstMs = options.adoptionRetryFirstMs ?? ADOPTION_RETRY_FIRST_MS;
@@ -108,6 +122,7 @@ export function createBackgroundExecutionOwner<R extends BackgroundWorkRegistry>
   let closing: Promise<void> | null = null;
   let firstAdoption: Promise<void> | undefined;
   let adoption: Promise<number> | undefined;
+  let lostReport: Promise<void> | undefined;
   let retryTimer: ReturnType<typeof setTimeout> | undefined;
 
   /** One adoption pass, which answers how many rows it left. */
@@ -118,6 +133,9 @@ export function createBackgroundExecutionOwner<R extends BackgroundWorkRegistry>
     });
     return adoption;
   };
+  const reportLost = ({ reader, sessionId }: SessionRecords): Promise<void> => tasks.reportLostScripts(reader, sessionId).catch((err: unknown) => {
+    log.warn("scripts that a crash ended could not be read; they are left for a later host", { sessionId, errorName: err instanceof Error ? err.name : typeof err });
+  });
   const retryAdoption = (host: CommandHandoverHost, delayMs: number): void => {
     if (closing) return;
     retryTimer = setTimeout(() => {
@@ -132,7 +150,9 @@ export function createBackgroundExecutionOwner<R extends BackgroundWorkRegistry>
     // hands over or ends what it adopted instead of racing it. Without one,
     // admission stops within the call to close().
     clearTimeout(retryTimer);
+    if (firstAdoption) await firstAdoption;
     if (adoption) await adoption;
+    await lostReport;
     tasks.stopAdmission();
     abort.abort();
     // Decided and started before any await: the handover reads the running
@@ -173,6 +193,11 @@ export function createBackgroundExecutionOwner<R extends BackgroundWorkRegistry>
       if (handover === undefined || closing) return firstAdoption ?? Promise.resolve();
       firstAdoption ??= adopt(handover, false).then((left) => { if (left > 0) retryAdoption(handover, adoptionRetryFirstMs); });
       return firstAdoption;
+    },
+    reportLostScripts() {
+      if (options.records === undefined || closing) return lostReport ?? Promise.resolve();
+      lostReport ??= reportLost(options.records);
+      return lostReport;
     },
     async release(processId) {
       await adoption;

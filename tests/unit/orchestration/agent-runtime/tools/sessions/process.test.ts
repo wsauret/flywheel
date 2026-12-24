@@ -205,6 +205,22 @@ describe("process tool", () => {
     expect(requests).toEqual([{ offset: 1, limit: 2 }, { limit: 100, query: "error:" }]);
   });
 
+  it("lists, reports, and stops a background script, waits for it, and says that it has no output to read", async () => {
+    const registry = createBackgroundWorkRegistry({ kind: "chat", enqueueNotification: () => {} });
+    const done = deferredTask();
+    registry.track({ done: done.promise, meta: { id: "code-bg-1", type: "code_script", description: "const rows = 1", toolUseId: "tool-code", leftItsCall: true }, script: { workerWait: { heldMs: () => 0, hold: () => undefined, released: async () => {} }, latestOutput: () => undefined }, kill: { run: () => { done.resolve({ status: "failed", content: "stopped" }); } } });
+    const tool = createProcessTool(registry);
+    const run = (input: Parameters<typeof tool.execute>[0]) => tool.execute(input, context);
+    expect((await run({ action: "list" })).content).toContain("- code-bg-1 | running | code_script | const rows = 1 (0s)");
+    expect((await run({ process_id: "code-bg-1" })).content).toContain("code-bg-1 | running | code_script");
+    expect(await run({ action: "read_output", process_id: "code-bg-1" })).toEqual({ outcome: "error", content: expect.stringContaining("Process 'code-bg-1' has no pull-readable output stream. The logs of a script arrive with its result.\n") });
+    expect((await run({ action: "wait" })).outcome).toBe("ok");
+    expect(registry.assertHandoffReady()).toMatchObject({ active: 1, activeDescriptions: ["const rows = 1"] });
+    expect((await run({ action: "stop", process_id: "code-bg-1" })).outcome).toBe("ok");
+    await done.promise;
+    expect((await run({ process_id: "code-bg-1" })).content).toContain("code-bg-1 | cancelled | code_script");
+  });
+
   it("retains agent cancellation as a settled process", async () => {
     const registry = createBackgroundWorkRegistry({ kind: "chat", enqueueNotification: () => {} });
     const done = deferredTask();

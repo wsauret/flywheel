@@ -4,15 +4,11 @@ import type { KernelToolDeps } from "../../agent-runtime/tools/kernel-tool-deps.
 import type { ToolDeclaration } from "../../module-contract/module-seams.js"
 import type { FirstPartyModule } from "../../module-contract/module-catalog.js"
 import { backgroundShellModuleRequirements } from "../../module-contract/module-requirements.js"
+import { foregroundHoldMs } from "../../agent-runtime/tools/kernel-tool-deps.js"
 import { canonicalModuleIds, moduleDisabledReason } from "../../../protocol/runtime/module-ids.js"
 import { bashProtocol } from "../../../protocol/modules/bash.js"
 import { moduleProtocol } from "../../app-service/module-protocol-host.js"
 import { bashHost, createBashHost, createBashProtocol } from "./protocol.js"
-
-function holdMs(kernel: KernelToolDeps): number | undefined {
-  const seconds = kernel.foregroundBashHoldSeconds
-  return seconds === undefined ? undefined : seconds * 1_000
-}
 
 /** The line ranker that this agent's own selection holds now, so a module that a person turns off ranks nothing from
  *  the next request, also in a chat tree that keeps the module selection of its start. */
@@ -63,7 +59,7 @@ const bash = {
             ...advertisement,
             shell,
             foregroundBashHold,
-            totalYieldMs: holdMs(kernel),
+            totalYieldMs: foregroundHoldMs(kernel),
             ...(backgroundCommands ? {} : { backgroundRefusal: moduleDisabledReason(backgroundOff) }),
             persistentProcesses: backgroundCommands && kernel.persistentProcesses === true,
             readOnly: kernel.readOnly === true,

@@ -27,7 +27,7 @@ describe("workflow background notification delivery", () => {
     const conversationId = "member-notices"
     const tree = createConversationTreeWriterController({ sessionId, conversationId, projectRoot, store: read, projectionReader: read, writer })
     const queue = new WorkflowInjectionQueue()
-    const notifications = createBackgroundNotificationDelivery({ conversation: tree, queue, abort() { throw new Error("notice delivery failed") } })
+    const notifications = createBackgroundNotificationDelivery({ conversation: tree, queue, awaitDurableFacts: async () => {}, abort() { throw new Error("notice delivery failed") } })
     const inputs = createWorkflowMemberInputs({ sessionId, conversationId, reader: read, writer, tree, deactivate: async () => {}, queue, notifications })
     try {
       const live = await tree.holdBackgroundNotification("live command finished", "notice-live")
@@ -58,7 +58,7 @@ describe("workflow background notification delivery", () => {
     const hold = conversation.holdBackgroundNotification.bind(conversation)
     const delivery = createBackgroundNotificationDelivery({
       conversation: { ...conversation, async holdBackgroundNotification(...args) { const value = await hold(...args); held.resolve(); await release.promise; return value } },
-      queue, abort() { aborted = true },
+      queue, awaitDurableFacts: async () => {}, abort() { aborted = true },
     })
     try {
       const receipt = delivery.enqueue("finished result", "command:late")
@@ -88,7 +88,7 @@ describe("workflow background notification delivery", () => {
       heldAtEnqueue.push(store.readInFlight("flow", QUEUED_BACKGROUND_NOTIFICATION_IN_FLIGHT_KIND).map((row) => row.key))
       return enqueue(text, options)
     }
-    const delivery = createBackgroundNotificationDelivery({ conversation, queue, abort: () => { throw new Error("the delivery failed") } })
+    const delivery = createBackgroundNotificationDelivery({ conversation, queue, awaitDurableFacts: async () => {}, abort: () => { throw new Error("the delivery failed") } })
     const text = "<background_command_notification>exited with code 0</background_command_notification>"
 
     let committed = false
@@ -143,7 +143,7 @@ describe("workflow background notification delivery", () => {
     const conversation = createConversationTreeWriterController({ conversationId: "conversation", sessionId: "parent", projectRoot, store: asAsyncEventReadSurface(store), projectionReader: asAsyncEventReadSurface(store), writer })
     let aborted = false
     const queue = new WorkflowInjectionQueue()
-    const delivery = createBackgroundNotificationDelivery({ conversation, queue, abort: () => { aborted = true } })
+    const delivery = createBackgroundNotificationDelivery({ conversation, queue, awaitDurableFacts: async () => {}, abort: () => { aborted = true } })
     try {
       const acknowledgement = delivery.enqueue("completed", "command:failed")
       void acknowledgement.catch(() => {})

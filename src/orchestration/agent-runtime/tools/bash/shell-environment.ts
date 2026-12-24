@@ -110,16 +110,17 @@ export async function runPersistentCommand(command: string, context: ToolContext
   };
 }
 
-/** Admission of one detached command (ARCH-RUNTIME-068), or the model-visible refusal.
+/** Admission of work that its launch starts in the background (ARCH-RUNTIME-068), or the model-visible refusal.
  *
- *  Foreground shell execution is core and admits nothing. This branch admits
+ *  Foreground execution is core and admits nothing. This branch admits
  *  before the tool reads its environment, prepares scratch, writes a script,
  *  spawns, or registers a task, so a refusal leaves no trace. An operation
  *  whose grant already covers Background Commands continues on that grant. */
-export async function refuseBackgroundCommand(context: ToolContext): Promise<string | undefined> {
+export async function refuseBackgroundWork(context: ToolContext, work: "command" | "script"): Promise<string | undefined> {
   const access = context.capabilityAccess ?? NO_CAPABILITY_ACCESS;
   if (grantCovers(access.grant, backgroundShellModuleRequirements())) return undefined;
-  const admission = await access.admit({ operation: "a background shell command", required: backgroundShellModuleRequirements() });
+  const admission = await access.admit({ operation: work === "script" ? "a background script" : "a background shell command", required: backgroundShellModuleRequirements() });
   if (admission.ok) return undefined;
+  if (work === "script") return `${admission.reason}. Run the script without \`"background": true\`.`;
   return `${admission.reason}. Run the command in the foreground without background=true. ${foregroundCommandLifetime(access.unattended === true)}`;
 }

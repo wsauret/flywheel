@@ -70,6 +70,21 @@ describe("findInTranscript", () => {
     expect((await find(blocks, { pattern: credential })).matches).toEqual([])
   })
 
+  // PI-INTERACTION-149
+  it("finds nothing of a script without a row, and a background script by its title", async () => {
+    const script = (background: boolean, endedAt?: number): AnyBlock => ({
+      kind: "tool", id: "code-1", name: "code", action: "shell_exec", presentation: { name: "Code", detail: "const rows = 1" }, status: "completed", timestamp: 1,
+      invocationBody: { content: "const rows = 1\nsecond line", filetype: "typescript" }, content: "a logged result", ...(background ? { background } : {}), ...(endedAt === undefined ? {} : { endedAt }),
+    })
+    const hits = async (block: AnyBlock, pattern: string) => (await find([block], { pattern })).matches.length
+    expect(await Promise.all(["Code", "const rows", "second line", "logged result"].map((pattern) => hits(script(false), pattern)))).toEqual([0, 0, 0, 0])
+    expect((await find([script(true, 2)], { pattern: "const rows = 1" })).matches[0]).toEqual({ blockId: "tool:code-1", blockIndex: 0, occurrence: 0 })
+    // Each new row of a running script moves the later matches, so a client asks again from the script on.
+    const after = [text("a1", "needle"), text("a2", "end")]
+    expect((await find([script(true), ...after], { pattern: "needle" })).openFromBlockIndex).toBe(0)
+    expect((await find([script(true, 2), ...after], { pattern: "needle" })).openFromBlockIndex).toBe(2)
+  })
+
   // PI-INTERACTION-179: a closed watch row is found by the label it shows, and by its hidden lines, each once.
   it("finds a watch row by its label and its lines", async () => {
     const watch = { processId: "bash-bg-1", description: "bun test --watch", summary: "Watch parser CI" }

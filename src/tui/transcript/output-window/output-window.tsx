@@ -243,10 +243,10 @@ export function OutputWindow(props: OutputWindowProps) {
   }
   onCleanup(() => clearTimeout(landingTimer))
   // A find landing lands on its block and then on the match within it. The
-  // block's index stays known so that a match that shows only after the
+  // block's entry stays known so that a match that shows only after the
   // landing, such as in a body that loads, can still scroll into view. While
   // no rendered text of the block shows the match, the block holds the mark.
-  let findBlockIndex: number | undefined
+  let findEntryId: string | undefined
   const [findMark, setFindMark] = createSignal<string>()
   const markedTarget = () => findMark() ?? landingTarget()
   const matchColors = createMemo(() => findColors(themeCtx.theme))
@@ -254,9 +254,10 @@ export function OutputWindow(props: OutputWindowProps) {
     matcher: () => props.find?.matcher(),
     colors: matchColors,
     reveal: (spot) => {
-      if (findBlockIndex === undefined) return
+      const entryId = findEntryId
+      const blockIndex = entryId === undefined ? undefined : untrack(() => targetTimelineRow(projection(), entryId))?.blockIndex
+      if (blockIndex === undefined) return
       setFindMark(undefined)
-      const blockIndex = findBlockIndex
       scroll.toBlock(blockIndex, () => findRow(blockIndex, spot))
     },
   })
@@ -317,7 +318,7 @@ export function OutputWindow(props: OutputWindowProps) {
           visible = { blockId: blockIdentity(delivery), occurrence }
         }
       }
-      findBlockIndex = blockIndex
+      findEntryId = entryId
       scroll.toBlock(blockIndex, () => {
         const spot = findHighlight.locate(visible)
         setFindMark(spot === undefined ? visible.blockId.slice(visible.blockId.indexOf(":") + 1) : undefined)
@@ -326,7 +327,7 @@ export function OutputWindow(props: OutputWindowProps) {
     }).catch(() => {})
   }
   createEffect(on(() => props.find?.landing(), (landing) => {
-    findBlockIndex = undefined
+    findEntryId = undefined
     setFindMark(undefined)
     setWatchHit(undefined)
     if (landing === undefined) {

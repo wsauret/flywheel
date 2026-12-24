@@ -13,6 +13,9 @@ import { createBackgroundExecutionOwner } from "../../../../../src/orchestration
 import { createBackgroundWorkRegistry } from "../../../../../src/orchestration/session/control/background-work/background-work"
 import type { BackgroundWorkResult } from "../../../../../src/orchestration/session/control/background-work/background-work-types"
 import type { BackgroundCommandRecord } from "../../../../../src/infra/substrate/runtime-facts/runtime-fact-types"
+import { createRuntimeEvent } from "../../../../../src/infra/substrate/runtime-facts/runtime-event-factory"
+import { mapRuntimeEventToSessionRuntimeFacts } from "../../../../../src/infra/substrate/runtime-facts/runtime-fact-mapper"
+import { createSessionFactWriter } from "../../../../../src/orchestration/session/persistence/session-fact-writer"
 import { newPersonShellId } from "../../../../../src/infra/substrate/person-shell"
 import { bridgeExternalPromise } from "../../../../../src/orchestration/agent-runtime/external-promise-bridge"
 import { COMMAND_HANDOVER_IN_FLIGHT_KIND, commandHandoversOfAsync, retireCommandHandover, type CommandCompletion, type CommandHandoverRow } from "../../../../../src/orchestration/session/command-handover"
@@ -676,6 +679,34 @@ describe("BackgroundExecutionOwner command handover", () => {
     expect(worktrees.remind(project)).toEqual({ unpublished: [], published: [unnamed, named] })
     await fixture.owner.close()
     fixture.store.close()
+  })
+
+  it("tells the agent once of a script that a crash ended, and of no other work, also without a command handover", async () => {
+    const fixture = handoverOwner({ handsOver: false })
+    const owner = createBackgroundExecutionOwner(fixture.tasks, undefined, { records: { reader: asAsyncEventReadSurface(fixture.store), sessionId: SESSION } })
+    try {
+      const facts = createSessionFactWriter({ sessionId: SESSION, writer: fixture.writer })
+      const record = (data: BackgroundCommandRecord) => facts.recordBatch(mapRuntimeEventToSessionRuntimeFacts(createRuntimeEvent("tool.background_command.recorded", data)))
+      const script = { toolUseId: "toolu_lost", processId: "code-bg-lost", description: "const rows = 1", startedAtMs: 1 }
+      await record({ ...script, state: "running" })
+      await record({ ...script, toolUseId: "toolu_ended", processId: "code-bg-ended", state: "settled", status: "completed", settledAtMs: 2 })
+      await record({ ...script, toolUseId: "toolu_command", processId: "bash-bg-1", state: "running" })
+      // A script that this host runs already is not lost.
+      const done = Promise.withResolvers<BackgroundWorkResult>()
+      fixture.tasks.track({ done: done.promise, meta: { id: "code-bg-live", type: "code_script", description: "live", toolUseId: "toolu_live", leftItsCall: true }, kill: { run: () => { done.resolve({ status: "failed", content: "closed" }) } } })
+      await record({ ...script, toolUseId: "toolu_live", processId: "code-bg-live", state: "running" })
+      fixture.records.splice(0)
+
+      await owner.reportLostScripts()
+      await owner.reportLostScripts()
+      expect(fixture.notifications.map(({ key }) => key)).toEqual(["code-script:toolu_lost"])
+      expect(fixture.notifications[0]?.text).toContain("<status>failed</status>\n<result>\nThe script ended without a result, because Flywheel stopped unexpectedly while it ran.")
+      // No one saw the end, so its record states no time that nothing ran.
+      expect(fixture.records).toMatchObject([{ toolUseId: "toolu_lost", processId: "code-bg-lost", state: "settled", status: "failed", settledAtMs: script.startedAtMs }])
+    } finally {
+      await owner.close()
+      fixture.store.close()
+    }
   })
 })
 

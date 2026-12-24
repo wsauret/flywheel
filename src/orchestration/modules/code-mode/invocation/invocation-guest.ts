@@ -1,11 +1,11 @@
 import { Effect, Schema } from "effect"
 import type { HostFailure } from "psychoscript/effect"
-import { errorMessage } from "../../../infra/diagnostics/error-message.js"
-import { redactDeep, redactSecrets } from "../../../infra/redact-secrets.js"
-import { CodeToolResultSchema, type CodeToolResult } from "./descriptors.js"
+import { errorMessage } from "../../../../infra/diagnostics/error-message.js"
+import { redactDeep, redactSecrets } from "../../../../infra/redact-secrets.js"
+import { CodeToolResultSchema, type CodeToolResult } from "../descriptors.js"
 import { HostMessageSchema, type CallReply, type GuestMessage, type HostMessage } from "./invocation-protocol.js"
-import { codeModeSections, type CodeModeResult } from "./result-format.js"
-import { makeScriptRuntime, toolFailure, unknownTool, type RetainedView, type ScriptRuntime } from "./script/runtime.js"
+import { codeModeSections, type CodeModeResult } from "../result-format.js"
+import { makeScriptRuntime, toolFailure, unknownTool, type RetainedView, type ScriptRuntime } from "../script/runtime.js"
 
 /** The guest's side of its Worker's channel: the Worker global scope, or a
  *  message port when a test hosts the guest on its own thread. */
@@ -48,23 +48,38 @@ function replyEffect(name: string, reply: CallReply): Effect.Effect<CodeToolResu
   return Effect.sync(() => Schema.decodeUnknownSync(CodeToolResultSchema)({ outcome: reply.outcome, content: redactDeep(parseJsonDocument(reply.content)) }))
 }
 
+/** Holds a whole private key, so that the host still recognizes one that the script logs line by line. */
+const DROPPED_TAIL_CHARS = 8 * 1024
+
 /** Streams newly retained console lines or `text()` items to the host.
  *  They leave in a microtask and before every call or result, so a nested row
  *  the host records always lands after the console lines that preceded its
- *  call. The drop marker is read once per flush, never once per dropped entry. */
+ *  call. The drop marker is read once per flush, never once per dropped entry.
+ *  The end of the dropped console lines goes with it, for the latest output. */
 function createRetainedStream(port: GuestPort, type: "log" | "text") {
   let view: RetainedView | undefined
   let sentLines = 0
   let lines: string[] = []
   let droppedSinceFlush = false
+  let tail: string[] = []
+  let tailChars = 0
   let scheduled = false
   const flush = (): void => {
     scheduled = false
     if (lines.length === 0 && !droppedSinceFlush) return
     const dropped = droppedSinceFlush ? view?.entries().at(-1) : undefined
-    port.postMessage({ type, lines, ...(dropped === undefined ? {} : { dropped }) })
+    if (type === "text") port.postMessage({ type, lines, ...(dropped === undefined ? {} : { dropped }) })
+    else port.postMessage({ type, lines, ...(dropped === undefined ? {} : { dropped, droppedTail: tail.join("\n").slice(-DROPPED_TAIL_CHARS) }) })
     lines = []
     droppedSinceFlush = false
+  }
+  /** Compacts at twice the bound, so a line costs its own length however many came before it. */
+  const keepTail = (line: string): void => {
+    tail.push(line)
+    tailChars += line.length + 1
+    if (tailChars <= 2 * DROPPED_TAIL_CHARS) return
+    tail = [tail.join("\n").slice(-DROPPED_TAIL_CHARS)]
+    tailChars = DROPPED_TAIL_CHARS
   }
   return {
     flush,
@@ -75,6 +90,7 @@ function createRetainedStream(port: GuestPort, type: "log" | "text") {
         lines.push(line)
       } else {
         droppedSinceFlush = true
+        if (type === "log") keepTail(line.slice(-DROPPED_TAIL_CHARS))
       }
       if (scheduled) return
       scheduled = true
@@ -93,6 +109,10 @@ function heapLimitResult(maxHeapDeltaBytes: number, bash: boolean): CodeModeResu
   }
 }
 
+function callLimitResult(maxToolCalls: number): CodeModeResult {
+  return { ok: false, error: { kind: "ExecutionFailure", message: `Execution exceeded its tool-call limit of ${maxToolCalls}.` } }
+}
+
 type Resume = (reply: CallReply) => void
 
 /** The state of the one invocation a guest runs. It exists from `start`
@@ -100,6 +120,10 @@ type Resume = (reply: CallReply) => void
 interface Invocation {
   /** The bridge calls that wait for a host reply, by call id. */
   readonly pending: Map<number, Resume>
+  readonly maxToolCalls: number
+  toolCalls: number
+  /** Resolves at the first call over the limit, which ends the program from outside, so it cannot catch the end. */
+  readonly overLimit: PromiseWithResolvers<void>
   readonly logs: ReturnType<typeof createRetainedStream>
   readonly texts: ReturnType<typeof createRetainedStream>
   /** Whether the program ended and its result was posted. */
@@ -139,6 +163,8 @@ export function runGuest(port: GuestPort): () => void {
   // oxlint-disable-next-line anti-slop/no-unknown-parameters -- boundary: the argument that model-written Code Mode code passes to a tool, which the nested tool dispatch decodes
   const call = (name: string, input: unknown) => Effect.callback<CodeToolResult | JsonValue, HostFailure>((resume) => {
     const current = running()
+    current.toolCalls += 1
+    if (current.toolCalls > current.maxToolCalls) return current.overLimit.resolve()
     const id = nextCallId++
     current.pending.set(id, (reply) => resume(replyEffect(name, reply)))
     current.logs.flush()
@@ -158,8 +184,8 @@ export function runGuest(port: GuestPort): () => void {
       if (held === undefined || held.revision !== start.revision) throw new Error(`Code runtime does not hold the prepared tools of revision '${start.revision}'.`)
       return held.runtime
     }
-    const { maxToolCalls, maxLogBytes, maxTextBytes } = start.limits
-    const runtime = makeScriptRuntime({ descriptors: start.descriptors, call, maxToolCalls, maxLogBytes, maxTextBytes, onLog, onText })
+    const { maxLogBytes, maxTextBytes } = start.limits
+    const runtime = makeScriptRuntime({ descriptors: start.descriptors, call, maxLogBytes, maxTextBytes, onLog, onText })
     if (start.revision !== undefined) held = { revision: start.revision, runtime }
     return runtime
   }
@@ -170,15 +196,18 @@ export function runGuest(port: GuestPort): () => void {
     // Worker's start or from the last reset, which collected every earlier
     // invocation's garbage first, so growth past it is this program's alone.
     const baseline = baselineHeapBytes
-    const execution = prepare(start).execute(start.source, start.snapshot)
-      .pipe(Effect.map((result) => ({ result, ending: "returned" as const })))
+    const onStart = start.confirmStart ? () => port.postMessage({ type: "started" }) : undefined
+    const overLimit = { result: callLimitResult(current.maxToolCalls), ending: "call-limit" as const }
+    const execution = prepare(start).execute(start.source, start.snapshot, onStart)
+      .pipe(Effect.map((result) => current.toolCalls > current.maxToolCalls ? overLimit : { result, ending: "returned" as const }))
     const heapWatchdog = Effect.gen(function* () {
       while (true) {
         yield* Effect.sleep(heapSampleMs)
         if (process.memoryUsage().heapUsed - baseline > maxHeapDeltaBytes) return { result: heapLimitResult(maxHeapDeltaBytes, start.bash), ending: "heap-limit" as const }
       }
     })
-    const { result, ending } = await Effect.runPromise(Effect.raceFirst(execution, heapWatchdog), { signal: stopped.signal })
+    const callLimit = Effect.promise(() => current.overLimit.promise).pipe(Effect.as(overLimit))
+    const { result, ending } = await Effect.runPromise(Effect.raceAllFirst([execution, heapWatchdog, callLimit]), { signal: stopped.signal })
     current.logs.flush()
     current.texts.flush()
     current.ended = true
@@ -202,6 +231,7 @@ export function runGuest(port: GuestPort): () => void {
   port.addEventListener("message", (event) => {
     const message = Schema.decodeUnknownSync(HostMessageSchema)(event.data)
     if (message.type === "call-result") {
+      port.postMessage({ type: "taken", id: message.id })
       const resume = invocation?.pending.get(message.id)
       invocation?.pending.delete(message.id)
       resume?.(message.reply)
@@ -209,7 +239,7 @@ export function runGuest(port: GuestPort): () => void {
     }
     if (message.type === "reset") return reset()
     if (invocation !== undefined) throw new Error("Code runtime received a program before the previous one was reset.")
-    const current: Invocation = { pending: new Map(), logs: createRetainedStream(port, "log"), texts: createRetainedStream(port, "text"), ended: false }
+    const current: Invocation = { pending: new Map(), maxToolCalls: message.limits.maxToolCalls, toolCalls: 0, overLimit: Promise.withResolvers(), logs: createRetainedStream(port, "log"), texts: createRetainedStream(port, "text"), ended: false }
     invocation = current
     run(message, current).catch((error: unknown) => {
       if (stopped.signal.aborted) return

@@ -85,6 +85,20 @@ describe("bash automatic yield", () => {
     await waitUntil(() => registry.activeTaskCount() === 0);
   });
 
+  it("gives a command inside a script no cap of its own", async () => {
+    const exit = Promise.withResolvers<OwnedExit>();
+    const registry = createBackgroundWorkRegistry({ kind: "chat", enqueueNotification: () => {} });
+    const spawn = ownedSpawnProbe(() => makeMockOwnedProcess({ exited: exit.promise }));
+    const def = createBashDefinition({ ...bashExecution(registry), operations: makeMockOps(), totalYieldMs: 5 });
+    const running = def.execute({ command: "bun slow-task.ts" }, backgroundContext({ executionCwd: "/mock", toolUseId: "outer#1", parentToolUseId: "outer", spawnOwned: spawn.spawnOwned }));
+    await waitUntil(() => spawn.launches.length > 0);
+    // Several times the cap.
+    await Bun.sleep(25);
+    expect(registry.activeTaskCount()).toBe(0);
+    exit.resolve({ code: 0, signal: null, statusOf: "payload", ownership: "surrendered" });
+    expect(await running).toMatchObject({ outcome: "ok", details: { background: false, exitCode: 0 } });
+  });
+
   it("shows Detach while its launch has not started, and moves the command to the background once it runs", async () => {
     const exit = Promise.withResolvers<OwnedExit>();
     const launched = Promise.withResolvers<void>();

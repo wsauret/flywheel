@@ -2,6 +2,8 @@ import { expect, it, mock } from "bun:test"
 import { spinnerPattern } from "../../../../../helpers/tui-render.js"
 import type { ToolEntry } from "../../../../../../src/infra/substrate/events/output-blocks.js"
 import { terminalTranscript } from "../../../../../../src/tui/transcript/output-blocks/visible-output-blocks.js"
+import { resolveToolRowPresentation } from "../../../../../../src/infra/substrate/output/tools/tool-display-registry.js"
+import { renderToolRun } from "./_tool-entry-render.js"
 import { processStatus } from "../../../../../helpers/runtime-views.js"
 
 it.each(["standalone", "grouped"] as const)("keeps %s background Stop live through a transcript history reload", async (kind) => {
@@ -139,4 +141,23 @@ it("targets stop after an active grouped row wraps", async () => {
   } finally {
     result.renderer.destroy()
   }
+})
+
+it("shows a background script by its title, with Stop while it runs", async () => {
+  const { presentation } = resolveToolRowPresentation("code", { input: "const secret = 1" }, "/workspace", { targetDescription: "const rows = await load()" })
+  const script: ToolEntry = { kind: "tool", id: "script", name: "code", action: "shell_exec", presentation, status: "completed", background: true, timestamp: 0 }
+  const nested: ToolEntry = { kind: "tool", id: "script#1", name: "bash", action: "shell_exec", presentation: { name: "Bash", detail: "echo nested" }, status: "completed", timestamp: 1 }
+  const run = terminalTranscript([script, nested], false).timelineBlocks[0]
+  if (run?.kind !== "toolRun") throw new Error("expected a tool run")
+  const stopped: string[] = []
+  const result = await renderToolRun(run, { managed: () => new Set(["script"]), onStop: (id) => stopped.push(id) })
+  try {
+    await result.renderOnce()
+    await result.renderOnce()
+    const lines = result.captureCharFrame().split("\n")
+    const y = lines.findIndex((line) => line.includes("Code const rows = await load()"))
+    expect(y).toBeGreaterThan(0)
+    await result.mockMouse.click(lines[y]!.indexOf("stop"), y)
+    expect(stopped).toEqual(["script"])
+  } finally { result.renderer.destroy() }
 })

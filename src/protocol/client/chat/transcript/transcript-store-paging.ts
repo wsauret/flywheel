@@ -8,11 +8,12 @@ import type { RuntimePosition } from "../../../runtime/runtime-ui-protocol-types
 import { watchEventLineCount } from "../../../../infra/substrate/events/output-blocks.js"
 
 /** Insert identity can refresh without growing the window, so its applied
- * end, not its operation count, determines the total. */
-export function totalAfterDelta(view: TranscriptView, delta: OutputDelta, appliedLength: number): number {
-  return delta.blocks.some((change) => change.kind === "insert")
-    ? Math.max(view.totalBlocks, (view.startBlockIndex ?? 0) + appliedLength)
-    : totalBlocksAfterDelta(view.totalBlocks, delta)
+ * length, not its operation count, determines the total. */
+export function totalAfterDelta(view: TranscriptView, { delta, before }: WindowDelta, appliedLength: number): number {
+  if (!delta.blocks.some((change) => change.kind === "insert")) return before + totalBlocksAfterDelta(view.totalBlocks, delta)
+  // A detached window ends before the total, so only its own growth moves it.
+  const end = view.atTail ? (view.startBlockIndex ?? 0) + appliedLength : view.totalBlocks + appliedLength - view.blocks.length
+  return before + Math.max(view.totalBlocks, end)
 }
 
 /** Retains fetched children when a bounded wire tail updates their owner. */
@@ -162,17 +163,51 @@ export function protectedCut(cut: number, start: number | null, index: ReadonlyM
   return protectedIndex
 }
 
-/** Detached windows apply retained-owner updates, not new off-screen members.
- * A changed coordinate inside the span needs authoritative identity recovery. */
-export function detachedDelta(delta: OutputDelta, view: TranscriptView, index: ReadonlyMap<string, number>): OutputDelta | undefined {
-  const start = view.startBlockIndex ?? 0
-  const end = start + view.blocks.length
-  if ((delta.truncateTo !== undefined && delta.truncateTo < end)
-    || delta.blocks.some((change) => change.index < end && (change.kind === "insert" || change.index >= start) && !index.has(change.blockId))) return undefined
+/** A live delta as one window takes it. */
+interface WindowDelta {
+  /** The operations the window applies, in the coordinates it had before the delta. */
+  readonly delta: OutputDelta
+  /** New rows before the window. They move its start and its total, and none of its blocks. */
+  readonly before: number
+}
+
+/** Splits a delta at the window's start, because a background script gains rows
+ *  far above the live end. A window that a reader holds away from the live end
+ *  also takes a new row between its own rows. A detached one leaves out the
+ *  members past its end. Answers nothing when a held window cannot prove an
+ *  operation: a cut inside it, or an unknown block at a slot it holds. */
+export function windowDelta(delta: OutputDelta, view: TranscriptView, index: ReadonlyMap<string, number>, held: boolean): WindowDelta | undefined {
+  let start = view.startBlockIndex ?? 0
+  let end = start + view.blocks.length
+  if (held && delta.truncateTo !== undefined && delta.truncateTo < end) return undefined
+  const inserted = new Set<string>()
+  const resident = (blockId: string) => index.has(blockId) || inserted.has(blockId)
+  const blocks: OutputDelta["blocks"][number][] = []
+  let before = 0
+  for (const change of delta.blocks) {
+    const known = resident(change.blockId)
+    const isNew = change.kind === "insert" && !known
+    if (isNew && change.index < start) {
+      before += 1
+      start += 1
+      end += 1
+      continue
+    }
+    if (isNew && change.index < end) {
+      inserted.add(change.blockId)
+      end += 1
+    } else if (held && !known && change.index >= start && change.index < end) return undefined
+    if (view.atTail || resident(change.blockId)) blocks.push(before === 0 ? change : { ...change, index: change.index - before })
+  }
+  const visibleMessageCount = delta.visibleMessageCount ?? view.visibleMessageCount
+  if (view.atTail) return { before, delta: before === 0 ? delta : { ...delta, visibleMessageCount, blocks } }
   return {
-    visibleMessageCount: delta.visibleMessageCount ?? view.visibleMessageCount,
-    blocks: delta.blocks.filter((change) => index.has(change.blockId)),
-    streamingToolTextOps: delta.streamingToolTextOps?.filter((change) => index.has(`tool:${change.toolUseId}`)),
+    before,
+    delta: {
+      visibleMessageCount,
+      blocks,
+      streamingToolTextOps: delta.streamingToolTextOps?.filter((change) => resident(`tool:${change.toolUseId}`)),
+    },
   }
 }
 
@@ -259,6 +294,15 @@ export interface TranscriptPage {
 /** History ends at the furthest derived read; a live window has no settled rows. */
 export function historicalThrough(range: TranscriptPage, previous: number): number {
   return range.consistencyToken === null ? -1 : Math.max(previous, range.window.endBlockIndex ?? -1)
+}
+
+/** History still ends at the same row after a delta moved that row. */
+export function historicalThroughAfterDelta(view: TranscriptView, before: number, index: ReadonlyMap<string, number>): number {
+  const through = view.historicalThroughIndex
+  if (through < 0) return through
+  const start = view.startBlockIndex ?? 0
+  const edge = view.blocks[through - start]
+  return before + (edge === undefined ? through : start + (index.get(blockIdentity(edge)) ?? through - start))
 }
 
 /** The fetched-body key, including questions whose owner is a tool call. */

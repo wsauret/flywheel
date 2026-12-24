@@ -5,7 +5,7 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { CONTAINMENT_REFUSAL } from "../../../../helpers/containment-refusal.js";
 import { POSIX_FILE_MODES } from "../../../../helpers/posix-modes.js";
-import { mkdirSync, mkdtempSync, lstatSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, lstatSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ContainedPathError } from "../../../../../src/infra/platform/files/descriptor-directory/descriptor-directory-contract.js";
@@ -43,6 +43,19 @@ describe("writeFileUnder", () => {
 
     writeFileUnder(base, "nested/store/note.md", "second");
     expect(readFileSync(join(base, "nested", "store", "note.md"), "utf8")).toBe("second");
+  });
+
+  // Windows does not enforce directory modes.
+  it.skipIf(!POSIX_FILE_MODES)("answers the error of a file that a directory would not take", () => {
+    mkdirSync(join(base, "sealed"));
+    chmodSync(join(base, "sealed"), 0o500);
+    try {
+      expect(writeFileUnder(base, "sealed/note.md", "lost")).toMatchObject({ code: "EACCES" });
+      expect(existsSync(join(base, "sealed", "note.md"))).toBe(false);
+      expect(writeFileUnder(base, "note.md", "kept")).toBeUndefined();
+    } finally {
+      chmodSync(join(base, "sealed"), 0o700);
+    }
   });
 
   it("removes the temporary entry when the publication cannot land", () => {

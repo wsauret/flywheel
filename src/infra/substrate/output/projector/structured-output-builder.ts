@@ -22,7 +22,7 @@ import { Log } from "../../../diagnostics/log.js";
 import { EMPTY_OUTPUT_CHANGE_BATCH, NO_CHANGED_TOOLS, type OutputBlockChange, type OutputChangeBatch } from "../output-block-delta.js";
 import { StreamingToolTextStore } from "../streaming/streaming-tool-text.js";
 import { appendKeyedDelta } from "./structured-output-grouping.js";
-import { contentKey, definedProps, rebuildBlockIndexes } from "./structured-output-helpers.js";
+import { contentKey, definedProps, insertBlockAt, rebuildBlockIndexes, ScriptCallRows } from "./structured-output-helpers.js";
 import { resetFailedFileChange } from "./file-change-settlement.js";
 import type { StandaloneToolSink } from "../tools/types.js";
 import {
@@ -117,6 +117,7 @@ export class StructuredOutputBuilder implements StandaloneToolSink {
   // resolves without scanning the whole block array. Kept local to this class
   // because insertOutputBlock only shifts the helper-owned maps.
   private toolIndexById = new Map<string, number>();
+  private readonly scriptRows = new ScriptCallRows();
   private readonly stepRows = new LiveStepRows();
   private readonly systemIds = new Set<string>();
   private readonly watches = new LiveWatchCommands();
@@ -440,12 +441,22 @@ export class StructuredOutputBuilder implements StandaloneToolSink {
     this.enforceBlocksCap();
     this.notifyChange();
   }
-  pushStandaloneToolEntry(tool: ToolEntry): number {
-    if (!tool.personShell) this.completeThinking(tool.timestamp);
-    const idx = this.insertBlock(tool);
+  /** Adds one tool row. `script` is the call of the script that made this call: the row stands with the script's
+   *  earlier calls, also when other rows follow them already. */
+  pushStandaloneToolEntry(tool: ToolEntry, script?: string): number {
+    const place = script === undefined ? undefined : this.scriptRows.place(script, this.blocks, this.toolIndexById);
+    // A row that lands inside an earlier script says nothing about the thought that streams now.
+    if (!tool.personShell && place === undefined) this.completeThinking(tool.timestamp);
+    const idx = this.insertBlock(tool, place);
+    if (script !== undefined) this.scriptRows.track(script, tool.id);
+    const moved = this.scriptRows.adopt(tool.id, idx, this.blocks, this.toolIndexById);
+    if (moved > 0) {
+      this.rebuildIndexes();
+      this.recordStructuralChange();
+    }
     this.enforceBlocksCap();
     this.notifyChange();
-    return idx;
+    return idx - moved;
   }
   startAgent(id: string, identity: AgentBlockIdentity, timestamp: number, toolUseId: string): void {
     this.completeThinking(timestamp);
@@ -595,6 +606,7 @@ export class StructuredOutputBuilder implements StandaloneToolSink {
    *  place preserves the live array identity held by store readers. */
   seedBlocks(prior: readonly AnyBlock[], sequenceStart: number, watchCommands?: WatchCommandSeed): void {
     this.stepRows.clear();
+    this.scriptRows.clear();
     if (this.blocks.length > 0) this.recordStructuralChange();
     this.blocks.splice(0, this.blocks.length, ...prior);
     this.sequenceStart = sequenceStart;
@@ -650,11 +662,12 @@ export class StructuredOutputBuilder implements StandaloneToolSink {
     this.recordStructuralChange();
     this.notifyChange();
   }
-  private insertBlock(block: AnyBlock): number {
-    const idx = insertOutputBlock(this.indexes(), block);
+  private insertBlock(block: AnyBlock, place?: number): number {
+    const idx = place ?? insertOutputBlock(this.indexes(), block);
+    if (place === undefined) this.shiftToolIndexesFrom(idx);
+    else insertBlockAt(this.blocks, place, block, this.agentIndexById, this.contentIndexById, this.toolIndexById);
     if (this.onChange) this.stepRows.track(block);
     if (isVisibleMessageBlock(block)) this._visibleMessageCountSuffix++;
-    this.shiftToolIndexesFrom(idx);
     if (block.kind === "tool") this.toolIndexById.set(block.id, idx);
     if (block.kind === "system") this.systemIds.add(block.id);
     this.recordBlock("insert", idx);
@@ -672,6 +685,7 @@ export class StructuredOutputBuilder implements StandaloneToolSink {
   private enforceBlocksCap() {
     const evicted = enforceOutputBlockCap(this.indexes(), this.blocksCap, this.toolIndexById, this.systemIds);
     if (evicted.length > 0) {
+      this.scriptRows.prune(this.toolIndexById);
       let visibleMessages = 0;
       for (const block of evicted) {
         this.watches.evict(block, this.sequenceStart++);
@@ -685,6 +699,7 @@ export class StructuredOutputBuilder implements StandaloneToolSink {
   }
   private rebuildIndexes(): void {
     rebuildBlockIndexes(this.blocks, this.agentIndexById, this.contentIndexById, this.toolIndexById, this.systemIds);
+    this.scriptRows.prune(this.toolIndexById);
   }
   // Why mutable refs: indexes() is private; the refs go only to extracted
   // helper functions in structured-output-state.ts, not to external consumers.

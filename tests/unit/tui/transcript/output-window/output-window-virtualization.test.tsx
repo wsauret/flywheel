@@ -5,6 +5,10 @@ import { ManualClock } from "@opentui/core/testing"
 import { describe, expect, it, spyOn } from "bun:test"
 import { DebugLog } from "../../../../../src/infra/diagnostics/debug-log.js"
 import type { FrontendOutputBlock } from "../../../../../src/protocol/runtime/app-service-types.js"
+import { createRoot } from "solid-js"
+import { blockIdentity } from "../../../../../src/protocol/transcript/block-identity.js"
+import { createOutputTranscriptCache } from "../../../../../src/tui/transcript/transcript-store/create-output-transcript-cache.js"
+import { fakeRuntimeClient } from "../../hooks/_output-transcript-cache-fixtures.js"
 import { DEFAULT_ESTIMATE } from "../../../../../src/tui/transcript/transcript-store/output-height-estimates.js"
 import { createTranscriptWindowProjector } from "../../../../../src/tui/transcript/output-window/output-window-projection.js"
 import { makeView, mutationTranscriptFixture, renderScheduledFrame, renderWindow, snapshot, textBlock, transcriptOf, windowOf } from "./_output-window-transcript.js"
@@ -462,6 +466,41 @@ describe("OutputWindow virtualization", () => {
       expect(scrollbox.scrollTop).toBeGreaterThanOrEqual(userTop)
     } finally {
       result.renderer.destroy()
+    }
+  })
+
+  it("paints the same rows for a reader in history while a background script writes rows above them", async () => {
+    const rows = Array.from({ length: 80 }, (_, i) => textBlock(`b${i}`, i % 3 === 0 ? `row ${i} first\n\nrow ${i} second` : `row ${i}`))
+    const fake = fakeRuntimeClient({ s1: rows })
+    const { cache, dispose } = createRoot((disposeRoot) => ({ cache: createOutputTranscriptCache({ appService: fake.client }), dispose: disposeRoot }))
+    cache.retain("s1")
+    await cache.open("s1")
+    const { result, setCommand } = await renderWindow(cache.bindSession(() => "s1"), 10)
+    const painted = () => result.captureCharFrame().split("\n").flatMap((line) => /row \d+(?: \w+)?/.exec(line)?.[0] ?? [])
+    const frames = async (count: number) => { for (let frame = 0; frame < count; frame++) await result.renderOnce() }
+    try {
+      await frames(20)
+      setCommand({ id: 1, type: "page-up" })
+      await frames(3)
+      setCommand({ id: 2, type: "page-up" })
+      await frames(3)
+      const before = painted()
+      expect(before.length).toBeGreaterThan(3)
+      expect(before).not.toContain("row 79")
+      for (let call = 0; call < 15; call++) {
+        const block = textBlock(`call${call}`, `script call ${call}\n\nwith two lines`)
+        const index = 20 + call
+        fake.liveDelta("s1", { visibleMessageCount: 80, blocks: [{ kind: "insert", index, blockId: blockIdentity(block), block }] })
+        for (let frame = 0; frame < 3; frame++) {
+          await result.renderOnce()
+          expect(painted(), `call ${call}, frame ${frame}`).toEqual(before)
+        }
+      }
+      expect(cache.visibleRange("s1")?.totalBlocks).toBe(95)
+      expect(fake.outputWindowCalls()).toBe(1)
+    } finally {
+      result.renderer.destroy()
+      dispose()
     }
   })
 

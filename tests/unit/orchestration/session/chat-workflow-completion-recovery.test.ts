@@ -294,7 +294,7 @@ describe("fresh-store chat workflow completion recovery", () => {
     await treeWriter.getState()
     treeWriter.beginTurn()
     const queue = new WorkflowInjectionQueue()
-    const delivery = createBackgroundNotificationDelivery({ conversation: treeWriter, queue, abort: () => { throw new Error("notification hold failed") } })
+    const delivery = createBackgroundNotificationDelivery({ conversation: treeWriter, queue, awaitDurableFacts: async () => {}, abort: () => { throw new Error("notification hold failed") } })
     // A runner mid-turn: its registry holds a delivered notification durably
     // for its next save point instead of committing it now.
     const registry = createBackgroundWorkRegistry({ kind: "chat", enqueueNotification: (text, key) => delivery.enqueue(text, key) })

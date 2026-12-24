@@ -50,6 +50,19 @@ export function contentKey(kind: "text" | "thinking", id: string): string {
   return `${kind}:${id}`;
 }
 
+/** Inserts one block at `place` and corrects the entry of each later block. It adds no entry, because a finished turn
+ *  drops the entries of its rows. */
+export function insertBlockAt(blocks: AnyBlock[], place: number, inserted: AnyBlock, agentIndexById: Map<string, number>, contentIndexById: Map<string, number>, toolIndexById: Map<string, number>): void {
+  const move = (index: Map<string, number>, key: string, at: number): void => { if (index.has(key)) index.set(key, at); };
+  blocks.splice(place, 0, inserted);
+  for (let at = place + 1; at < blocks.length; at++) {
+    const block = blocks[at];
+    if (block?.kind === "agentGroup") move(agentIndexById, block.id, at);
+    else if (block?.kind === "text" || block?.kind === "thinking") move(contentIndexById, contentKey(block.kind, block.id), at);
+    else if (block?.kind === "tool") move(toolIndexById, block.id, at);
+  }
+}
+
 export function rebuildBlockIndexes(
   blocks: AnyBlock[],
   agentIndexById: Map<string, number>,
@@ -67,4 +80,43 @@ export function rebuildBlockIndexes(
     if (block.kind === "tool") toolIndexById?.set(block.id, i);
     if (block.kind === "system") systemIds?.add(block.id);
   }
+}
+
+/** Where the calls of each script stand: directly after the script, in call order, as the stored transcript orders
+ *  them, so both sides count the same index (ARCH-PROTOCOL-054). It remembers the last row of each script, so a script
+ *  of many calls finds the place of its next row without a walk over the earlier ones. */
+export class ScriptCallRows {
+  private readonly last = new Map<string, { readonly id: string; readonly calls: number }>();
+  clear(): void { this.last.clear(); }
+  /** Forgets each script whose last row left the transcript. */
+  prune(toolIndexById: ReadonlyMap<string, number>): void {
+    for (const [script, { id }] of this.last) if (!toolIndexById.has(id)) this.last.delete(script);
+  }
+  track(script: string, id: string): void {
+    this.last.set(script, { id, calls: (this.last.get(script)?.calls ?? 0) + 1 });
+  }
+  /** The index that the next call of `script` takes among other rows, or nothing when it goes to the end. */
+  place(script: string, blocks: readonly AnyBlock[], toolIndexById: ReadonlyMap<string, number>): number | undefined {
+    const last = this.last.get(script);
+    const at = toolIndexById.get(last?.id ?? script);
+    if (at === undefined) return undefined;
+    let end = at + 1;
+    // The rows that history seeded name no script, so the first live call finds their end.
+    if (last === undefined) while (isScriptCall(blocks[end])) end += 1;
+    return end < blocks.length ? end : undefined;
+  }
+  /** Moves the calls that arrived before the row of their script to their place after it, and answers how many moved.
+   *  They stand together, because each one was placed after the one before. */
+  adopt(script: string, scriptIndex: number, blocks: AnyBlock[], toolIndexById: ReadonlyMap<string, number>): number {
+    const last = this.last.get(script);
+    const end = last === undefined ? undefined : toolIndexById.get(last.id);
+    if (last === undefined || end === undefined) return 0;
+    const calls = blocks.splice(Math.max(0, end - last.calls + 1), Math.min(last.calls, end + 1));
+    blocks.splice(scriptIndex - calls.length + 1, 0, ...calls);
+    return calls.length;
+  }
+}
+
+function isScriptCall(block: AnyBlock | undefined): boolean {
+  return block?.kind === "tool" && block.runCategoryOverride === "execute";
 }

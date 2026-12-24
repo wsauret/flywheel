@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto"
 import type { ConversationMessage } from "../../infra/providers/llm/conversation/conversation-message.js"
 import { historyCorrected } from "../session/conversation/tree/conversation-history-correction-pass.js"
 import { carriedTurnEndRecord, contextResetRecordId, isRuntimeInterruption, type TurnInterruption } from "../session/conversation/turn-end-record.js"
@@ -6,6 +7,7 @@ import type { AsyncEventStateReadSurface, AsyncEventWriter } from "../../infra/s
 import type { ChatInputLike } from "../../infra/substrate/events/chat-input.js"
 import { chatInputContent, normalizeChatInput } from "../../infra/substrate/events/chat-input.js"
 import type { MutationEvidence } from "../../infra/substrate/file-mutations/mutation-evidence.js"
+import type { BackgroundCommandRecord } from "../../infra/substrate/runtime-facts/runtime-fact-types.js"
 import { runInTaskSlices } from "../../infra/process/task-scheduling.js"
 import type { RecallPort, RecallInput, RecallResult } from "../../protocol/transcript/conversation-recall.js"
 import { buildSessionContextWork, type SessionContext } from "../session/conversation/tree/conversation-tree-context.js"
@@ -13,7 +15,8 @@ import type { CompactionEntry, ConversationEntry } from "../session/conversation
 import { createConversationTree, persistDanglingToolResults, tryOpenConversationTree } from "../session/conversation/tree/conversation-tree-handle.js"
 import { decodeQueuedUserInput, dropQueuedUserInput as dropQueuedInput, holdQueuedUserInput as holdQueuedInput, hydrateHeldAttachments, personMessageKey, QUEUED_USER_INPUT_IN_FLIGHT_KIND, type QueuedUserInputCell, type QueuedUserInputCommitResult } from "../session/conversation/queued-user-inputs.js"
 import { conversationPersonMessage, type PersonMessageRecord } from "../session/control/messaging/person-message-ledger.js"
-import { dropQueuedBackgroundNotification, holdQueuedBackgroundNotification, type HeldBackgroundNotification } from "../session/conversation/queued-background-notifications.js"
+import { prepareSessionFactAppend } from "../session/persistence/session-fact-writer.js"
+import { dropQueuedBackgroundNotification, heldBackgroundNotification, heldBackgroundNotificationPut, holdQueuedBackgroundNotification, type HeldBackgroundNotification } from "../session/conversation/queued-background-notifications.js"
 import { createConversationTreeWriter, type ConversationTreeWriter, type FinalizedCheckpointSwap } from "../session/conversation/tree/conversation-tree-writer.js"
 import { createConversationTreeProjection, type ConversationTreeProjectionState } from "../session/conversation/conversation-projection.js"
 import type { ContextOpening, ConversationTree } from "../session/conversation/tree/conversation-tree.js"
@@ -188,8 +191,9 @@ export interface ConversationTreeWriterController {
   /** Durably hold and canonicalize produced background input before mailbox
    *  admission. Nothing for a keyed notification the conversation already
    *  committed, whose repeat then reaches no turn; a cell a repeat left under
-   *  its key is retired. */
-  holdBackgroundNotification(text: string, notificationKey?: string): Promise<HeldBackgroundNotification | undefined>
+   *  its key is retired. `ends` is the end of the work that the notice
+   *  reports, which the same write records. */
+  holdBackgroundNotification(text: string, notificationKey?: string, ends?: BackgroundCommandRecord): Promise<HeldBackgroundNotification | undefined>
   /** Resolves only after the keyed entry commits. A failed flush or disposal
    * rejects the wait; the durable hold remains the recovery authority. */
   waitForBackgroundNotification(key: string): Promise<void>
@@ -505,14 +509,23 @@ export function createConversationTreeWriterController(
     return writer.commitUserTurn(message, message.dispatchIds?.length === 1 ? message.dispatchIds[0] : undefined)
   }
 
-  async function holdBackgroundNotification(text: string, notificationKey?: string): Promise<HeldBackgroundNotification | undefined> {
+  async function holdBackgroundNotification(text: string, notificationKey?: string, ends?: BackgroundCommandRecord): Promise<HeldBackgroundNotification | undefined> {
     if (notificationKey !== undefined && await retireIfCommitted(notificationKey)) return undefined
-    const held = await holdQueuedBackgroundNotification(deps.writer, deps.sessionId, deps.conversationId, text, notificationKey)
+    const held = ends === undefined
+      ? await holdQueuedBackgroundNotification(deps.writer, deps.sessionId, deps.conversationId, text, notificationKey)
+      : await holdWithEnd(text, notificationKey ?? randomUUID(), ends)
     if (held.key !== undefined) {
       liveNotificationKeys.add(held.key)
       noteBackgroundNotificationHeld(deps.projectionReader, deps.sessionId, held.key)
     }
     return held
+  }
+
+  /** One append records the end and holds the notice that reports it, so a crash leaves both or neither (PI-AGENT-033). */
+  async function holdWithEnd(text: string, key: string, ends: BackgroundCommandRecord): Promise<HeldBackgroundNotification> {
+    const destination = { target: "conversation", conversationId: deps.conversationId } as const
+    await deps.writer.append(prepareSessionFactAppend(deps.sessionId, { type: "tool.background_command.recorded", version: 1, actor: "flywheel", payload: ends }, undefined, [heldBackgroundNotificationPut(destination, text, key)]))
+    return heldBackgroundNotification(destination, text, key)
   }
 
   function waitForBackgroundNotification(key: string): Promise<void> {

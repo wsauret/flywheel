@@ -5,7 +5,8 @@ import { load, store } from "./storage.js"
 import { text } from "./text.js"
 import { tools } from "./tools.js"
 
-/** Every global that Flywheel adds to the language, for one run. All agents' scripts get this same set. */
+/** Every global that Flywheel adds to the language, for one run. All agents' scripts get this same set. A script that
+ *  declares one of the string names at its top level does not start. */
 export const scriptGlobals = (run: RunContext) => ({
   tools: tools(run),
   searchCatalog: searchCatalog(run),

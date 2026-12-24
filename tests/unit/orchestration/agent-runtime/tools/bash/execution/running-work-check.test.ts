@@ -4,7 +4,7 @@ import { join } from "node:path";
 
 import { createBackgroundWorkRegistry } from "../../../../../../../src/orchestration/session/control/background-work/background-work.js";
 import type { BackgroundWorkResult } from "../../../../../../../src/orchestration/session/control/background-work/background-work-types.js";
-import { armEarlyLook, checkedCommands, runningCommandFacts, runningCommandQuestion } from "../../../../../../../src/orchestration/agent-runtime/tools/bash/execution/running-command-check.js";
+import { armEarlyLook, checkedWork, runningCommand, runningWorkFacts, runningWorkQuestion } from "../../../../../../../src/orchestration/agent-runtime/tools/bash/execution/running-work-check.js";
 import { NEVER_HELD } from "../../../../../../../src/orchestration/agent-runtime/tools/bash/execution/processor-claims.js";
 import type { WaitExpiry } from "../../../../../../../src/orchestration/session/conversation/turn-end-record.js";
 import { temporaryDirectories } from "../../../../../../helpers/directories.js";
@@ -19,14 +19,14 @@ function registry() {
 
 /** A command log that holds `output`, last written `silentMs` ago. */
 async function writtenLog(output: string, silentMs = 0): Promise<string> {
-  const logPath = join(temporaryDirectory("running-command-check-"), "command.log");
+  const logPath = join(temporaryDirectory("running-work-check-"), "command.log");
   await Bun.write(logPath, output);
   const written = new Date(Date.now() - silentMs);
   await utimes(logPath, written, written);
   return logPath;
 }
 
-describe("running command check", () => {
+describe("running work check", () => {
   /** How many seconds into a wait of an hour the early look comes, over commands of these ages at its opening. */
   function earlyLookAfter(...ages: number[]): number | undefined {
     jest.useFakeTimers();
@@ -56,7 +56,7 @@ describe("running command check", () => {
       const tasks = registry();
       claims.claim(makeMockOwnedProcess({ token: "owned:suite", exited: new Promise(() => {}) }), { order: 1, exempt: false });
       const heldTime = claims.heldTime("owned:suite");
-      const command = await unendingCommand(tasks, { id: "suite", startedAtMs: Date.now(), heldTime });
+      const command = runningCommand(tasks, await unendingCommand(tasks, { id: "suite", startedAtMs: Date.now(), heldTime }));
       const hold = () => { claims.applyHolds([{ token: "owned:suite", ahead: 2 }]); };
       /** Ends the hold, if there is one, and lets the suite run for `minutes`. */
       const run = async (minutes: number) => {
@@ -75,7 +75,7 @@ describe("running command check", () => {
       let cancel = arm(first);
       await run(1);
       hold();
-      expect(runningCommandQuestion([command])).toBeUndefined();
+      expect(runningWorkQuestion([command])).toBeUndefined();
       jest.advanceTimersByTime(6 * 60_000);
       // The wait parks again after the hold, as after a compaction.
       cancel();
@@ -84,8 +84,8 @@ describe("running command check", () => {
       expect(looks).toBe(0);
       await run(0.1);
       expect(looks).toBe(1);
-      expect(runningCommandQuestion([command])).toStartWith("Do you expect it to take this long?");
-      expect(await runningCommandFacts(tasks, [command])).toContain("<running_for>4m 0s, not counting 6m 0s of waiting for processor time</running_for>");
+      expect(runningWorkQuestion([command])).toStartWith("Do you expect it to take this long?");
+      expect(await runningWorkFacts([command])).toContain("<running_for>4m 0s, not counting 6m 0s of waiting for processor time</running_for>");
       cancel();
 
       // Ten minutes after its start the suite has run for four, so it is still new, and the earlier hold does not delay the next look.
@@ -107,7 +107,7 @@ describe("running command check", () => {
     }
   });
 
-  it("covers the agent's running commands and no other work", async () => {
+  it("covers the agent's running commands and background scripts and no other work", async () => {
     const tasks = registry();
     const startedAtMs = Date.now();
     for (const type of ["subagent", "workflow", "benchmark", "reply_wait", "artifact_watch"]) tasks.track({ done: new Promise<BackgroundWorkResult>(() => {}), meta: { id: type, type, description: type } });
@@ -115,10 +115,29 @@ describe("running command check", () => {
     await unendingCommand(tasks, { id: "person", startedAtMs, toolUseId: "person-shell:1" });
     await unendingCommand(tasks, { id: "stopping", startedAtMs });
     tasks.terminateProcess("stopping", "agent");
-    expect(checkedCommands(tasks)).toEqual([]);
+    for (const id of ["code-bg-stopping", "code-bg-1"]) tasks.track({ done: new Promise<BackgroundWorkResult>(() => {}), meta: { id, type: "code_script", description: id }, script: { workerWait: { heldMs: () => 0, hold: () => undefined, released: async () => {} }, latestOutput: () => undefined }, kill: { run: () => {} } });
+    tasks.terminateProcess("code-bg-stopping", "agent");
+    expect(checkedWork(tasks).map(({ meta }) => meta.id)).toEqual(["code-bg-1"]);
 
     await unendingCommand(tasks, { id: "build", startedAtMs });
-    expect(checkedCommands(tasks).map(({ meta }) => meta.id)).toEqual(["build"]);
+    expect(checkedWork(tasks).map(({ meta }) => meta.id)).toEqual(["build", "code-bg-1"]);
+  });
+
+  it("asks nothing about a script that waits for its Worker, and counts none of that time", async () => {
+    const tasks = registry();
+    const startedAtMs = Date.now() - 90_000;
+    let workerAtMs: number | undefined = undefined;
+    tasks.track({ done: new Promise<BackgroundWorkResult>(() => {}), startedAtMs, meta: { id: "code-bg-1", type: "code_script", description: "const rows = 1" }, script: {
+      workerWait: { heldMs: () => (workerAtMs ?? Date.now()) - startedAtMs, hold: () => workerAtMs === undefined ? true : undefined, released: async () => {} },
+      latestOutput: () => undefined,
+    } });
+    const waiting = checkedWork(tasks);
+    expect(runningWorkQuestion(waiting)).toBeUndefined();
+    expect(await runningWorkFacts(waiting)).toMatch(/<title>const rows = 1<\/title>\n<running_for>0m?s, not counting 1m 30s of waiting for a script worker<\/running_for>\n<worker>It has not started\./);
+    workerAtMs = startedAtMs + 30_000;
+    const started = checkedWork(tasks);
+    expect(runningWorkQuestion(started)).toStartWith("Do you expect it to take this long?");
+    expect(await runningWorkFacts(started)).toMatch(/<running_for>1m 0s, not counting 30.0s of waiting for a script worker<\/running_for>\n<last_output>/);
   });
 
   it("states the purpose, the age, the processor hold, and the end of the output, and escapes what the command wrote", async () => {
@@ -129,7 +148,7 @@ describe("running command check", () => {
     await unendingCommand(tasks, { id: "bash-b", startedAtMs: now - 500_000, description: `python3 train.py \\\n  --data ${"d".repeat(200)}` });
     await unendingCommand(tasks, { id: "bash-c", startedAtMs: now, logPath: await writtenLog(`${lines}\n`) });
 
-    const [a, b, c] = (await runningCommandFacts(tasks, checkedCommands(tasks))).split("</running_command>");
+    const [a, b, c] = (await runningWorkFacts(checkedWork(tasks))).split("</running_command>");
     expect(a).toBe([
       "<running_command>", "<process_id>bash-a</process_id>", "<purpose>Run the unit tests</purpose>", "<running_for>4m 0s</running_for>",
       "<processor>It waits for processor time, with 1 command ahead of it.</processor>", "<last_output>1m 5s ago</last_output>",

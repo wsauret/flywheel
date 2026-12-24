@@ -15,7 +15,6 @@ const tool = (name: string): CodeModeToolDescriptor => ({ name, path: name.split
 const runtime = (names: readonly string[], options: Partial<ScriptRuntimeOptions> = {}) => makeScriptRuntime({
   descriptors: names.map(tool),
   call: (name) => Effect.succeed(name),
-  maxToolCalls: 50,
   maxLogBytes: 50 * 1024,
   maxTextBytes: 50 * 1024,
   ...options,
@@ -204,15 +203,17 @@ test("each execution reads its own snapshot and returns private changes unless t
   expect(await execute(`store("base", 7); const x = ;`)).not.toHaveProperty("writes")
 })
 
-describe("Code Mode tool-call budget and searchCatalog", () => {
-  test("every call, searchCatalog included, spends the per-run budget, and a new run starts with a full one", async () => {
-    const script = runtime(["host.echo"], { maxToolCalls: 2 })
-    const result = await Effect.runPromise(script.execute(`searchCatalog({}); await tools.host.echo({}); return await tools.host.echo({})`))
-    expect(result).toStrictEqual({ ok: false, error: { kind: "ToolCallLimitExceeded", message: "Error: Execution exceeded its tool-call limit of 2.\n    at <program>:1:60", location: { line: 1, column: 60 } } })
-    expect(await Effect.runPromise(script.execute(`searchCatalog({}); return await tools.host.echo({})`)))
-      .toStrictEqual({ ok: true, value: "host.echo" })
-  })
+test("reports the start of exactly the programs that the engine runs", async () => {
+  const starts = async (source: string) => {
+    let started = false
+    const result = await Effect.runPromise(runtime([]).execute(source, [], () => { started = true }))
+    return { started, refused: !result.ok && result.error.kind === "ParseError" }
+  }
+  for (const source of ["return 1", "throw new Error('ran')", "'use strict'; const x = 8", "const console = 1", "{ const tools = 1 }"]) expect(await starts(source), source).toEqual({ started: true, refused: false })
+  for (const source of ["const x = ;", "'use strict'; const x = 010", "'use strict'; with ({}) {}", ...["tools", "searchCatalog", "store", "load", "text"].map((name) => `const ${name} = 1`)]) expect(await starts(source), source).toEqual({ started: false, refused: true })
+})
 
+describe("Code Mode searchCatalog", () => {
   test("searchCatalog is a synchronous global", async () => {
     expect(await value(`return {
       type: typeof searchCatalog,

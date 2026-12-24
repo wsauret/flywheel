@@ -259,6 +259,16 @@ describe("foldTranscript: stretches of tool work", () => {
     expect(listing(model)).toEqual(["stretch[nested,lookup]"])
   })
 
+  it("gives a script a row once it continues in the background, in the group that held its calls already", () => {
+    const script = tool("s", "code", "shell_exec", 1)
+    const background = { ...script, background: true }
+    const held = foldTranscript([script, bash("nested", 2), text("done", 3)], false)
+    const moved = foldTranscript([background, bash("nested", 2), text("done", 3)], false)
+    expect([listing(held), listing(moved)]).toEqual([["stretch[nested]", "text:done"], ["stretch[s,nested]", "text:done"]])
+    expect([held, moved].map((model) => model.rows[0]?.kind === "toolStretch" ? model.rows[0].id : undefined)).toEqual(["tool:s", "tool:s"])
+    expect(toolActivity(background, { held: false, managed: true })).toEqual({ active: true, control: "stop" })
+  })
+
   it("shows a shell call once its command text or summary arrives, also when it continues a run of shell calls", () => {
     const waiting = foldTranscript([bash("b1", 1, "streaming", "")], false)
     expect(waiting.rows).toEqual([])

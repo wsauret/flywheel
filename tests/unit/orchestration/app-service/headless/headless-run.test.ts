@@ -18,6 +18,7 @@ import { AuthProfileManager } from "../../../../../src/orchestration/auth/auth-p
 import * as headlessDeadline from "../../../../../src/orchestration/app-service/headless/headless-deadline.js"
 import type { HeadlessDeadlineController } from "../../../../../src/orchestration/app-service/headless/headless-deadline.js"
 import { runHeadlessTask } from "../../../../../src/orchestration/app-service/headless/run-headless-task.js"
+import { backgroundScriptMeta } from "../../../../../src/orchestration/session/control/background-work/background-scripts.js"
 import { readSessionMetadata } from "../../../../../src/orchestration/session/metadata/catalog/session-metadata-store.js"
 import { prepareWorkspaceState } from "../../../../../src/orchestration/workspace-state/workspace-state.js"
 import { temporaryDirectories, testDirectories } from "../../../../helpers/directories.js"
@@ -105,6 +106,25 @@ describe("runHeadlessTask ownership", () => {
     expect(result.termination).toEqual({ version: 2, terminal: { kind: "completed" }, deadlineFired: false })
     expect(tools).toBeDefined()
     expect(tools).not.toContain("web")
+  })
+
+  test("records the background scripts of a task, which holds the code tool", async () => {
+    const projectRoot = directory("headless-script-")
+    const createAgent: AgentFactory = (options) => {
+      const tasks = options.runtimeSurfaces?.background?.tasks
+      if (!tasks) throw new Error("expected a background owner")
+      const done = Promise.withResolvers<Awaited<ReturnType<AgentFactory>["done"]>>()
+      return { send() {
+        tasks.track({ done: Promise.resolve({ status: "completed", content: "the result" }), meta: backgroundScriptMeta({ code: "const rows = 1", toolUseId: "toolu_script" }), kill: { run: () => {} } })
+        setImmediate(() => { done.resolve({ servedRequests: 0, durationMs: 1, terminal: { kind: "completed" } }) })
+      }, abort() {}, done: done.promise }
+    }
+    const result = await runHeadlessTask("work", { modelsClient: fakeModelsClient, directories: testDirectories(projectRoot), launcher, printErrorsToStderr: false, prepareWorkflowDeps: async () => makeWorkflowDeps(createAgent) })
+    expect(result.error).toBeUndefined()
+    const store = createSqliteEventStore(resolveEventStoreDbFile(projectRoot))
+    try {
+      expect(store.read({ types: ["tool.background_command.recorded"] }).map(({ payload }) => payload)).toMatchObject([{ toolUseId: "toolu_script", state: "running" }, { toolUseId: "toolu_script", state: "settled", status: "completed" }])
+    } finally { store.close() }
   })
 
   test("prepares legacy workspace state before config and event-store startup", async () => {

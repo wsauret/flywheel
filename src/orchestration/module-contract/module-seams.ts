@@ -483,8 +483,9 @@ export interface ChildSessionConversation extends ChildConversation {
   /** Holds a background outcome durably for the child's next run, which
    *  commits it into the conversation before it reads its context. A key
    *  names the hold, so a repeat of the outcome commits once: nothing is held
-   *  for a key the conversation already committed. */
-  holdBackgroundNotification(text: string, notificationKey?: string): Promise<import("../session/conversation/queued-background-notifications.js").HeldBackgroundNotification | undefined>
+   *  for a key the conversation already committed. The write that holds it
+   *  also records `ends`, the end of the work that it reports. */
+  holdBackgroundNotification(text: string, notificationKey?: string, ends?: import("../../infra/substrate/runtime-facts/runtime-fact-types.js").BackgroundCommandRecord): Promise<import("../session/conversation/queued-background-notifications.js").HeldBackgroundNotification | undefined>
   /** Commits a held background outcome into the conversation now, for a
    *  child whose first request has not run yet. */
   commitBackgroundNotification(notification: import("../session/conversation/queued-background-notifications.js").HeldBackgroundNotification): Promise<string | null>

@@ -57,19 +57,22 @@ export interface ArtifactBreadcrumbWrite {
   readonly artifactScopeId: string
   /** Breadcrumb filename prefix, so one tree's files stay attributable. */
   readonly toolName: string
-  readonly content: string
+  readonly content: string | Uint8Array
+  /** The file extension of content that is not text, such as `png`. */
+  readonly extension?: string
 }
 
 /** Write one breadcrumb into its artifact scope and return its absolute path.
- * The file is owner-only, as is every directory this creates. An id that is not
- * one path component, and a replaced component anywhere below the project root,
+ * The file is owner-only, as is every directory this creates. A write that was
+ * not published throws its error. An id that is not one path component, and a replaced component anywhere below the project root,
  * both throw: those are defects of the caller or attacks on the tree, never
  * conditions to degrade past. */
 export function writeArtifactBreadcrumb(write: ArtifactBreadcrumbWrite): string {
   const safeTool = write.toolName.replace(/[^a-zA-Z0-9_-]/g, "_")
-  const name = `${safeTool}_${breadcrumbStamp(Date.now())}_${randomUUID().slice(0, 6)}.txt`
+  const name = `${safeTool}_${breadcrumbStamp(Date.now())}_${randomUUID().slice(0, 6)}.${write.extension ?? "txt"}`
   const relativePath = `${breadcrumbRelativeDir(write.artifactScopeId)}/${name}`
-  writeFileUnder(write.projectRoot, relativePath, write.content, { ...OWNED_ROOT, privateDirectories: true })
+  const failure = writeFileUnder(write.projectRoot, relativePath, write.content, { ...OWNED_ROOT, privateDirectories: true })
+  if (failure) throw failure
   return join(write.projectRoot, relativePath)
 }
 
@@ -433,4 +436,4 @@ function breadcrumbStamp(at: number): string {
   return new Date(at).toISOString().replace(/[:.]/g, "-")
 }
 
-const BREADCRUMB_NAME = /_\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}-\d{3}Z_[0-9a-f]{6}\.txt$/
+const BREADCRUMB_NAME = /_\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}-\d{3}Z_[0-9a-f]{6}\.[a-z0-9]+$/

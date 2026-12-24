@@ -281,7 +281,7 @@ class PosixContainedDirectory implements ContainedDirectory {
     }
   }
 
-  writeFile(name: string, content: string): Error | undefined {
+  writeFile(name: string, content: string | Uint8Array): Error | undefined {
     componentBuffer(name);
     const expected = this.readFileSnapshot(name, Number.MAX_SAFE_INTEGER);
     const result = this.publishFileBytesThrough(`.flywheel-write.${process.pid}.${randomBytes(6).toString("hex")}`, name, Buffer.from(content), expected);

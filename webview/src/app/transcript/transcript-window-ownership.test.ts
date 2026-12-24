@@ -504,6 +504,39 @@ describe("a restored reading place", () => {
     } finally { mounted.dispose() }
   })
 
+  test("keeps the reader's rows mounted and in place while a background script writes rows before and inside the window", async () => {
+    const settle = async () => { for (let turn = 0; turn < 20; turn += 1) await Promise.resolve() }
+    const mounted = mountToolGroup([text("a"), text("b"), text("c")], { sessionId: "render-ownership", following: false, top: { index: 1, offset: 0 }, open: [] })
+    try {
+      const viewport = mounted.viewport()
+      assert.ok(viewport)
+      viewport.scrollHeight = 5000
+      viewport.scrollTop = 500
+      const row = (id: string) => {
+        const found = mounted.rows().find(entry => entry.id === id)?.node
+        assert.ok(found)
+        return found
+      }
+      const nodes = ["text:a", "text:b", "text:c"].map(row)
+      row("text:a").properties.rectTop = -500
+      row("text:a").properties.rectHeight = 500
+      row("text:b").properties.rectHeight = 1000
+      await settle()
+      assert.equal(viewport.scrollTop, 500)
+      // Rows before the window move only its start.
+      for (let start = 1; start <= 5; start += 1) mounted.publish({ startBlockIndex: start, hasBefore: true })
+      mounted.mutate()
+      assert.equal(viewport.scrollTop, 500)
+      // A row above the reader pushes the reader's row down by its height.
+      mounted.publish({ blocks: [text("a"), text("call"), text("b"), text("c")] })
+      row("text:b").properties.rectTop = 120
+      mounted.mutate()
+      assert.equal(viewport.scrollTop, 620, "the reader's row keeps its place on screen")
+      assert.match(mounted.text(), /call/)
+      assert.deepEqual(["text:a", "text:b", "text:c"].map(row), nodes)
+    } finally { mounted.dispose() }
+  })
+
   test("keeps the restored row when a scroll near the tail arrives before the older page lands", async () => {
     const settle = async () => { for (let turn = 0; turn < 20; turn += 1) await Promise.resolve() }
     const tail = [text("c"), text("d")]

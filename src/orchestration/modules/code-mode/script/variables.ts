@@ -3,7 +3,7 @@ import { toBytes } from "psychoscript/effect"
 import type { Runtime } from "psychoscript/effect"
 import { containsSecret } from "../../../../infra/redact-secrets.js"
 import type { ToolStateChanges } from "../../../../infra/substrate/session-content-schema.js"
-import type { VariablesRecord } from "../invocation-protocol.js"
+import type { VariablesRecord } from "../invocation/invocation-protocol.js"
 import { MAX_STORE_TOTAL_CHARS, storedSize, VARIABLES_PREFIX } from "./storage.js"
 
 // The persistent variables of a chat (ARCH-TOOLS-077). Each script restores the engine session that the branch saved,
@@ -147,6 +147,15 @@ function droppedUse<R>(runtime: Runtime.Runtime<R>, source: string, dropped: Rea
   return undefined
 }
 
+/** Whether the engine starts this source: it parses, and it declares no host global at its top level. */
+function canStart<R>(runtime: Runtime.Runtime<R>, source: string, hostNames: readonly string[]): boolean {
+  // The names before the source would take the meaning of its leading "use strict", so it compiles as written first.
+  if (!runtime.compile(source).ok) return false
+  // The compiler lists each name that a source uses and does not declare, so a name that is missing is declared.
+  const compiled = runtime.compile(`${hostNames.join(";")};\n${source}`)
+  return compiled.ok && hostNames.every((name) => compiled.value.globals.includes(name))
+}
+
 interface Loss {
   readonly reason: "secret" | "limit"
   readonly names: readonly string[]
@@ -210,8 +219,10 @@ interface SavedVariables {
 
 /** Runs one script over the variables that `entries` hold, and saves them again. `room` is read after the script ran,
  *  and gives the characters that the variables may take. `saved` is absent when the script did not start, and when it
- *  neither found nor left a variable. The Effect fails only when the engine cannot load or save its own state. */
-export const runWithVariables = Effect.fnUntraced(function* <R>(runtime: Runtime.Runtime<R>, source: string, entries: ReadonlyMap<string, string>, room: () => number) {
+ *  neither found nor left a variable. `start.onStart` hears that the script starts, before its first step, because a
+ *  script that never yields could not report it later; `start.hostNames` are the names of the host globals. The Effect
+ *  fails only when the engine cannot load or save its own state. */
+export const runWithVariables = Effect.fnUntraced(function* <R>(runtime: Runtime.Runtime<R>, source: string, entries: ReadonlyMap<string, string>, room: () => number, start?: { readonly hostNames: readonly string[]; readonly onStart: () => void }) {
   const restoring = performance.now()
   const groups = new ValueGroups(entries)
   const root = entries.get(ROOT)
@@ -233,6 +244,7 @@ export const runWithVariables = Effect.fnUntraced(function* <R>(runtime: Runtime
     return { result: { ok: false as const, error: { kind: "ExecutionFailure" as const, message } } }
   }
 
+  if (start && canStart(runtime, source, start.hostNames)) start.onStart()
   const result = yield* session.eval(source)
   // The engine reports this kind only for a script that it did not start, such as one that declares a host global.
   if (!result.ok && result.error.kind === "ParseError") return { result }

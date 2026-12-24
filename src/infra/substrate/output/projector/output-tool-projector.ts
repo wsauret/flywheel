@@ -96,8 +96,8 @@ export class OutputToolProjector {
 
   reset(): void {
     this.retainStreamingProposals();
-    for (const toolUseId of this.trackedTools.keys()) {
-      if (!this.deferredToolResults.has(toolUseId)) this.trackedTools.delete(toolUseId);
+    for (const [toolUseId, tracked] of this.trackedTools) {
+      if (!this.deferredToolResults.has(toolUseId) && !this.runsInBackgroundScript(tracked)) this.trackedTools.delete(toolUseId);
     }
     this.streamingInputs.reset();
     this.streamingToolIds.clear();
@@ -127,12 +127,23 @@ export class OutputToolProjector {
 
   get trackedToolCount(): number { return this.trackedTools.size; }
 
-  get hasActiveTools(): boolean { return this.trackedTools.size > 0; }
+  /** Whether a call of the turn still runs. */
+  get hasActiveTools(): boolean {
+    for (const tracked of this.trackedTools.values()) if (!this.runsInBackgroundScript(tracked)) return true;
+    return false;
+  }
+
+  /** Whether a script that continues in the background made this call. The
+   *  script outlives its turn, so the call's own result settles the row. */
+  private runsInBackgroundScript(tracked: PlacedTool): boolean {
+    const script = tracked.kind === "agent" || tracked.script === undefined ? undefined : this.builder.commandBlock(tracked.script);
+    return script?.background === true && script.endedAt === undefined;
+  }
 
   finalizeActiveTopLevelTools(finalStatus: "completed" | "paused"): void {
     this.retainStreamingProposals();
     for (const [toolUseId, tracked] of this.trackedTools) {
-      if (tracked.kind !== "standalone" || this.deferredToolResults.has(toolUseId)) continue;
+      if (tracked.kind !== "standalone" || this.deferredToolResults.has(toolUseId) || this.runsInBackgroundScript(tracked)) continue;
       const index = this.builder.toolBlockIndex(toolUseId);
       if (index === undefined) continue;
       if (finalStatus === "paused") this.builder.interruptTool(index);
@@ -204,7 +215,7 @@ export class OutputToolProjector {
         name,
         timestamp: event.timestamp,
         renderLayout: "row",
-        ...(nestedInCode ? { runCategoryOverride: "execute", presentationOverride: nestedExecutePresentation(event.name, input) } : {}),
+        ...(nestedInCode ? { runCategoryOverride: "execute", presentationOverride: nestedExecutePresentation(event.name, input), script: event.parentToolUseId } : {}),
       };
       this.pendingTools.set(toolUseId, pending);
       materializePendingTool(this.opts, pending, toolUseId, {}, true);
@@ -215,7 +226,8 @@ export class OutputToolProjector {
     if (toolUseId) {
       materializeImmediateTool(this.opts, name, input, toolUseId, event.timestamp,
         nestedInCode ? nestedExecutePresentation(event.name, input) : undefined,
-        nestedInCode ? "execute" : undefined);
+        nestedInCode ? "execute" : undefined,
+        nestedInCode ? event.parentToolUseId : undefined);
     } else {
       this.pushUntrackedToolRow(name, contract, input, event.timestamp);
     }

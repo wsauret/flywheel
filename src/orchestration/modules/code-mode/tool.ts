@@ -13,6 +13,8 @@ export interface CodeToolOptions {
   readonly catalog: string | undefined
   readonly tools: CodeModeToolSet
   readonly service: CodeModeService
+  /** How long a script may hold its call. */
+  readonly holdMs: number
 }
 
 /** The `code` tool of one request: a script transport over that request's
@@ -45,7 +47,7 @@ export function createCodeTool(options: CodeToolOptions): RuntimeTool {
     // The script's output budget (10,000 estimated tokens, or its `max_output_tokens` within the host ceiling) bounds
     // the result, and the cut text's whole output is saved through the ordinary output boundary.
     boundsOwnOutput: true,
-    // The Code Mode host deadline bounds the program, and each nested call
+    // The Code Mode host's clock and the foreground hold bound the call, and each nested call
     // keeps the dispatcher watchdog; a second timer on the program would end
     // it while nested progress shows it busy (ARCH-TOOLS-006, ARCH-TOOLS-042).
     unboundedDuration: true,
@@ -53,7 +55,7 @@ export function createCodeTool(options: CodeToolOptions): RuntimeTool {
       const decoded = Schema.decodeUnknownSync(CodeInput)(input)
       const source = decoded.input ?? decoded.source
       if (source === undefined) throw new Error("The code tool needs the script in `input`.")
-      return await options.service.run({ source, tools, parentToolUseId: context.toolUseId, createBatch: context.createNestedToolDispatchBatch }, context)
+      return await options.service.run({ source, tools, parentToolUseId: context.toolUseId, createBatch: context.createNestedToolDispatchBatch, holdMs: options.holdMs }, context)
     },
   }
   // The tool joins the map that its scripts dispatch against, so a script that calls it reads why it cannot.

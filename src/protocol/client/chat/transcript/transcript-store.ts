@@ -9,7 +9,7 @@ import type { OutputRangeAnchor, TranscriptUnavailable } from "../../../transcri
 import { cursorKey, type RuntimePosition } from "../../../runtime/runtime-ui-protocol-types.js"
 import { createCursorIntake, isLaneBreak, type CursorIntake } from "../../runtime/cursor-intake.js"
 import type { RuntimeConnection } from "../../runtime/connection.js"
-import { bodyId, boundedWindow, coversResidentSpan, detachedDelta, detachedWindowFromRead, EMPTY_TRANSCRIPT_VIEW, showsNothingOfOutput, historicalThrough, aroundAnchor, residentTarget, notifyWatchLines, pageSplice, protectedCut, protectedWindow, readerAccepts, recoveryAnchor, retainPayloads, rewrittenWindow, unchangedOwner, foldHydratedGroups, tailUpserts, totalAfterDelta, transcriptRangeRequest, unheldUserMessages, windowFromRead, withPage, type AroundTarget, type ReadWindow, type TranscriptPage, type WatchLineListener } from "./transcript-store-paging.js"
+import { bodyId, boundedWindow, coversResidentSpan, detachedWindowFromRead, EMPTY_TRANSCRIPT_VIEW, showsNothingOfOutput, historicalThrough, historicalThroughAfterDelta, aroundAnchor, residentTarget, notifyWatchLines, pageSplice, protectedCut, protectedWindow, readerAccepts, recoveryAnchor, retainPayloads, rewrittenWindow, unchangedOwner, foldHydratedGroups, tailUpserts, totalAfterDelta, transcriptRangeRequest, unheldUserMessages, windowDelta, windowFromRead, withPage, type AroundTarget, type ReadWindow, type TranscriptPage, type WatchLineListener } from "./transcript-store-paging.js"
 import { createTranscriptHistory, type PageLoadResult } from "./paging/history.js"
 import type { BlockReplacement, TranscriptReader, TranscriptStatus, TranscriptView } from "./transcript-view.js"
 import { readTranscriptGroupChildren } from "./paging/group-children.js"
@@ -42,8 +42,8 @@ export type TranscriptChange =
   | {
     readonly kind: "deltas"
     readonly replaced: readonly BlockReplacement[]
-    /** Resident indices moved through truncation, displacement, or a head trim,
-     *  so slot-wise updates are not safe and the window is re-read whole. */
+    /** Resident indices moved through truncation, displacement, a head trim, or
+     *  a new row before the window, so slot-wise updates are not safe and the window is re-read whole. */
     readonly structural: boolean
     readonly streamingChanged: boolean
   }
@@ -359,17 +359,14 @@ export function createTranscriptStore(options: TranscriptStoreOptions): Resumabl
   function applyDelta(input: OutputDelta, position: RuntimePosition, previousPosition: RuntimePosition): void {
     if (options.onWatchLines) notifyWatchLines(input, view.totalBlocks, options.onWatchLines)
     history.apply(input, position)
-    let delta = input
-    const visibleMessageCount = delta.visibleMessageCount ?? view.visibleMessageCount
-    const streamingOutputChars = delta.streamingOutputChars ?? view.streamingOutputChars
-    if (!view.atTail || options.reader?.()?.following === false) {
-      const retained = detachedDelta(delta, view, blockIndex)
-      if (!retained) { void rejoin("repave", true); return }
-      if (!view.atTail) {
-        view = { ...view, hasNewer: true, visibleMessageCount, streamingOutputChars }
-        if (retained.blocks.length === 0 && !retained.streamingToolTextOps?.length) { emit({ kind: "status" }); return }
-        delta = retained
-      }
+    const visibleMessageCount = input.visibleMessageCount ?? view.visibleMessageCount
+    const streamingOutputChars = input.streamingOutputChars ?? view.streamingOutputChars
+    const placed = windowDelta(input, view, blockIndex, !view.atTail || options.reader?.()?.following === false)
+    if (!placed) { void rejoin("repave", true); return }
+    const { delta, before } = placed
+    if (!view.atTail) {
+      view = { ...view, hasNewer: true, visibleMessageCount, streamingOutputChars }
+      if (before === 0 && delta.blocks.length === 0 && !delta.streamingToolTextOps?.length) { emit({ kind: "status" }); return }
     }
     const draft: MutableOutputView = { blocks: [...view.blocks], streamingToolText: view.streamingToolText }
     // A structural delta mutates the index in place as it is walked, so it
@@ -408,17 +405,17 @@ export function createTranscriptStore(options: TranscriptStoreOptions): Resumabl
       bodies: view.bodies,
       groups,
       groupRequests: view.groupRequests,
-      startBlockIndex: view.startBlockIndex ?? (draft.blocks.length > 0 ? 0 : null),
-      totalBlocks: totalAfterDelta(view, delta, draft.blocks.length),
+      startBlockIndex: view.startBlockIndex === null ? (draft.blocks.length > 0 ? 0 : null) : view.startBlockIndex + before,
+      totalBlocks: totalAfterDelta(view, placed, draft.blocks.length),
       visibleMessageCount,
       streamingOutputChars,
       hasBefore: view.hasBefore,
       atTail: view.atTail,
       hasNewer: view.hasNewer,
       consistencyToken: view.consistencyToken,
-      historicalThroughIndex: view.historicalThroughIndex,
+      historicalThroughIndex: historicalThroughAfterDelta(view, before, draftIndex),
     }, { index: draftIndex, rewrites: slotsOnly ? replaced : undefined })
-    const structural = delta.truncateTo !== undefined || droppedHead > 0 || displaced || draft.blocks.length !== view.blocks.length
+    const structural = before > 0 || delta.truncateTo !== undefined || droppedHead > 0 || displaced || draft.blocks.length !== view.blocks.length
     emit({ kind: "deltas", replaced, structural, streamingChanged })
     // A patch that a seed drains belongs to that read's render.
     if (seedingAdopted === undefined) emptyRenders.note(view, "patch")

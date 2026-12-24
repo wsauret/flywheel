@@ -76,8 +76,12 @@ describe("the background index of a chat", () => {
     // The previous shape: the store holds the record as JSON with no `watch` key.
     fixture.store.append({ aggregateId: "session:chat", sessionId: "chat", timestamp: Date.now(), type: "tool.background_command.recorded", version: 1, actor: "flywheel", payload: JSON.parse('{"toolUseId":"toolu_old","processId":"bash-4","description":"bun run build","startedAtMs":600,"state":"settled","status":"completed","exitCode":0,"settledAtMs":700}') })
 
+    // A script that a crash ended: its record states no end that anyone saw.
+    await fixture.command("chat", { toolUseId: "toolu_lost", processId: "code-bg-1", description: "const rows = 1", startedAtMs: 700, state: "settled", status: "failed", settledAtMs: 700 })
+
     const rows = await fixture.restarted().rows("chat")
 
+    expect(rows.find((row) => row.id === "toolu_lost")).toEqual({ id: "toolu_lost", kind: "command", title: "const rows = 1", startedAtMs: 700, cardToolUseId: "toolu_lost", status: "ended" })
     expect(rows.find((row) => row.id === "toolu_watch")).toMatchObject({ kind: "command", title: "Watch the app log for errors", status: "completed", watch: true })
     expect(rows.find((row) => row.id === "toolu_old")).toMatchObject({ kind: "command", title: "bun run build", status: "completed" })
     expect(rows.filter((row) => "watch" in row).map((row) => row.id)).toEqual(["toolu_watch"])

@@ -107,8 +107,8 @@ export const TEXT_LEDGER: readonly TextReplacement[] = [
   {
     text: "description",
     find: '"timeout_ms": 60000}`.',
-    replace: `"timeout_ms": 60000}\`. The most that \`max_output_tokens\` can ask for is ${CODE_MODE_LIMITS.maxOutputTokens}.`,
-    reason: "the host caps the option, and a script that asks for more gets a cut result",
+    replace: `"timeout_ms": 60000}\`. The most that \`max_output_tokens\` can ask for is ${CODE_MODE_LIMITS.maxOutputTokens}. A long script continues in the background, and \`"background": true\` in that line starts it there. Its result arrives when it ends. It saves no variables or \`store()\` values. Do not poll for it.`,
+    reason: "the host caps the first option, so a script that asks for more gets a cut result; and a script can outlive its call (PI-CAP-034), which upstream states in the description of opencode `packages/core/src/codemode/tool.ts`",
   },
   {
     text: "editGuidelines",

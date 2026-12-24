@@ -87,7 +87,7 @@ function parentNotifications(store: LocalSqliteEventStore, writer: AsyncEventWri
   trees.push(tree)
   tree.beginTurn()
   const queue = new WorkflowInjectionQueue()
-  const delivery = createBackgroundNotificationDelivery({ conversation: tree, queue, abort() { throw new Error("notification hold failed") } })
+  const delivery = createBackgroundNotificationDelivery({ conversation: tree, queue, awaitDurableFacts: async () => {}, abort() { throw new Error("notification hold failed") } })
   return {
     queue,
     deliverNotification: async (notification: { text: string; key?: string }) => {

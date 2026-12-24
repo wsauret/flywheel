@@ -3,6 +3,7 @@ import type { createEmit } from "../../../infra/substrate/events/event-bus.js"
 import type { RuntimeEvent } from "../../../infra/substrate/runtime-facts/runtime-event-types.js"
 import { createBackgroundExecutionOwner } from "../../agent-runtime/background-execution/background-execution-owner.js"
 import { createBackgroundWorkRegistry } from "../../session/control/background-work/background-work.js"
+import type { NoticedEnd } from "../../session/control/background-work/background-work-types.js"
 import type { ConversationTreeWriterController } from "../tree-writer.js"
 import type { HeldBackgroundNotification } from "../../session/conversation/queued-background-notifications.js"
 import type { ChatSessionDeps } from "../types.js"
@@ -14,13 +15,17 @@ function createChatNotificationDelivery(options: {
   conversation: Pick<ConversationTreeWriterController, "holdBackgroundNotification" | "waitForBackgroundNotification">
   admitsInput: () => boolean
   submit: (notification: HeldBackgroundNotification) => Promise<boolean>
+  awaitDurableFacts: () => Promise<void>
 }) {
   let admission = Promise.resolve()
   return {
-    enqueue(text: string, key?: string): Promise<void> {
+    enqueue(text: string, key?: string, _runtimeNotice?: boolean, end?: NoticedEnd): Promise<void> {
       let held: HeldBackgroundNotification | undefined
       const admitted = admission.catch(() => {}).then(async () => {
-        held = await options.conversation.holdBackgroundNotification(text, key)
+        // The record that the work runs is stored first, so it never replaces the record of its end.
+        if (end) await options.awaitDurableFacts()
+        held = await options.conversation.holdBackgroundNotification(text, key, end?.record)
+        end?.recorded()
         if (held && options.admitsInput() && !await options.submit(held)) throw new Error("Background notification was not admitted to Chat")
       })
       admission = admitted
@@ -56,6 +61,7 @@ export function createChatBackground(input: {
   const notifications = createChatNotificationDelivery({
     conversation: deps.treeWriter, admitsInput: input.admitsInput,
     submit: (held) => input.deliver(held.text, held.key),
+    awaitDurableFacts: input.awaitDurableFacts,
   })
   const background = createBackgroundExecutionOwner(createBackgroundWorkRegistry({
     kind: "chat",
@@ -81,6 +87,7 @@ export function createChatBackground(input: {
     // this owner's commands. Its learning review shares the owner but runs
     // no shell command.
     processorExempt: true,
+    records: { reader: deps.infra.projectionReader, sessionId },
   })
   return { background, notifications, onBackgroundEvent }
 }

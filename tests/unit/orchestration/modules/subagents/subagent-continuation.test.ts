@@ -225,6 +225,30 @@ describe("explicit child Resume", () => {
     } finally { await harness.close() }
   })
 
+  test("reads the report of a script that a crash ended once, though its own run holds it", async () => {
+    const runner = heldRunner()
+    const harness = createHarness(runner.createAgent)
+    const { child } = await pausedGeneral(harness)
+    harness.store.append(prepareSessionFactAppend(child, { type: "tool.background_command.recorded", version: 1, actor: "flywheel", payload: { toolUseId: "toolu_lost", processId: "code-bg-lost", description: "const rows = 1", startedAtMs: 1, state: "running" } }))
+    // The run holds the report on its way to its own queue before it reads what its conversation holds.
+    const readInFlight = harness.reader.readInFlight.bind(harness.reader)
+    using _held = spyOn(harness.reader, "readInFlight").mockImplementation(async (sessionId, kind) => {
+      if (sessionId === child && kind === QUEUED_BACKGROUND_NOTIFICATION_IN_FLIGHT_KIND && harness.store.readInFlight(child, kind).length === 0) await Bun.sleep(5)
+      return readInFlight(sessionId, kind)
+    })
+    const host = continuationService(harness, runner.createAgent)
+    try {
+      expect((await host.service.resume(child)).outcome).toBe("ok")
+      expect(harness.store.readInFlight(child, QUEUED_BACKGROUND_NOTIFICATION_IN_FLIGHT_KIND).map(({ key }) => key)).toEqual(["code-script:toolu_lost"])
+      const options = runner.options.at(-1)
+      if (options?.conversation.kind !== "durable-tree" || options.lifecycle.kind !== "parkable") throw new Error("expected the child's own loop")
+      expect(JSON.stringify(options.conversation.priorMessages)).not.toContain("code_script_notification")
+      const { inputSource } = options.lifecycle
+      expect(inputSource.drainPending()).toMatchObject({ kind: "message", backgroundNotificationIds: ["code-script:toolu_lost"] })
+      expect(inputSource.drainPending()).toBeNull()
+    } finally { await host.close(); await harness.close() }
+  })
+
   test("records the resumed child's failed work without a second request or charge", async () => {
     const runner = heldRunner()
     const harness = createHarness(runner.createAgent)

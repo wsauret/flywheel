@@ -4,9 +4,12 @@
  *  Worker's heap past the baseline that the guest takes when it starts and
  *  after each reset, not an allocation cap. */
 export interface CodeModeLimits {
-  /** The host deadline. A script's `timeout_ms` option can only shorten it. */
-  readonly timeoutMs: number
+  /** The time that one script may hold a Worker, which the host counts. A script's `timeout_ms` is a deadline of its
+   *  own beside it. */
+  readonly activeMs: number
+  /** The nested calls of one script, which end a script that never stops calling. */
   readonly maxToolCalls: number
+  /** The bytes of the nested results that one script did not take yet, and of the images that its result keeps. */
   readonly maxAggregateResultBytes: number
   readonly maxHeapDeltaBytes: number
   readonly heapSampleMs: number
@@ -25,8 +28,10 @@ export interface CodeModeLimits {
 }
 
 export const CODE_MODE_LIMITS: CodeModeLimits = Object.freeze({
-  timeoutMs: 300_000,
-  maxToolCalls: 50,
+  activeMs: 300_000,
+  // Each call writes its facts and a transcript row, about 8 KB of store for a result of 2 KB, at a cost that does not
+  // grow with the calls before it.
+  maxToolCalls: 1_000,
   maxAggregateResultBytes: 50 * 1024 * 1024,
   maxHeapDeltaBytes: 512 * 1024 * 1024,
   heapSampleMs: 25,
@@ -42,6 +47,6 @@ export const CODE_MODE_LIMITS: CodeModeLimits = Object.freeze({
   // context: about 100 KB of text. The turn's aggregate budget still applies.
   maxOutputTokens: 25_000,
   // About 8 KB: a long error message, the failed call, the last ten calls that
-  // ran, and the names of every running call that the tool-call limit allows.
+  // ran, and the names of some dozens of running calls.
   maxDiagnosticTokens: 2_000,
 })

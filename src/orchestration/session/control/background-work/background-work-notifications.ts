@@ -1,5 +1,5 @@
 import { escapeXml, formatRuntimeNotification } from "./runtime-notifications.js"
-import type { BackgroundWorkMeta, BackgroundWorkResult } from "./background-work-types.js"
+import type { BackgroundWorkMeta, BackgroundWorkResult, NoticedEnd } from "./background-work-types.js"
 import { WATCH_ENDED_TAG, WATCH_EVENT_TAG, WATCH_SUMMARY_ELEMENT, watchLabel } from "../../../../infra/substrate/events/watch-notices.js"
 import { PERSON_STOP_INSTRUCTION } from "../../../../infra/substrate/runtime-facts/tool-outcome.js"
 import { SUBAGENT_COMPLETIONS_KEY_PREFIX, subagentCompletionRunIds } from "../../conversation/queued-background-notifications.js"
@@ -10,21 +10,29 @@ interface NotificationReceipt {
   timer?: ReturnType<typeof setTimeout>
 }
 
+type NotificationArguments = [text: string, key?: string, runtimeNotice?: boolean, end?: NoticedEnd]
+/** Takes one notification of a host. A sink that returns a promise records `end` with its hold; one that returns nothing
+ *  keeps nothing for a crash to lose, so its notice has already recorded the end. */
+export type NotificationSink = ((...notification: NotificationArguments) => void) | ((...notification: NotificationArguments) => Promise<void>)
+
 /** Owns notification promises until the conversation sink settles their delivery. */
 export function createBackgroundNotificationDelivery(
-  sink: ((text: string, key?: string, runtimeNotice?: boolean) => void) | ((text: string, key?: string, runtimeNotice?: boolean) => Promise<void>),
+  sink: NotificationSink,
   changed: () => void,
   retryFirstMs = 1_000,
 ) {
   const delivering = new Map<string, NotificationReceipt>()
   let closed = false
   return {
-    enqueueNotification(text: string, key?: string, work?: readonly { id: string; description: string }[], runtimeNotice = false): void | Promise<void> {
+    enqueueNotification(text: string, key?: string, work?: readonly { id: string; description: string }[], runtimeNotice = false, end?: NoticedEnd): void | Promise<void> {
       const notificationKey = key ?? `background-notification:${crypto.randomUUID()}`
       const existing = delivering.get(notificationKey)
       if (existing) return existing.promise
-      const first = sink(text, notificationKey, runtimeNotice)
-      if (!(first instanceof Promise)) return
+      const first = sink(text, notificationKey, runtimeNotice, end)
+      if (!(first instanceof Promise)) {
+        end?.recorded()
+        return
+      }
       if (closed) { void first.catch(() => {}); return }
       const completed = Promise.withResolvers<void>()
       const entry: NotificationReceipt = { promise: completed.promise, work: work ?? [{ id: notificationKey, description: "background notification delivery" }] }
@@ -34,7 +42,7 @@ export function createBackgroundNotificationDelivery(
         entry.timer = setTimeout(() => {
           entry.timer = undefined
           if (closed) return
-          attempt(Promise.resolve().then(() => { if (!closed) return sink(text, notificationKey, runtimeNotice) }), Math.min(delayMs * 2, 30_000))
+          attempt(Promise.resolve().then(() => { if (!closed) return sink(text, notificationKey, runtimeNotice, end) }), Math.min(delayMs * 2, 30_000))
         }, delayMs)
         entry.timer.unref?.()
       }

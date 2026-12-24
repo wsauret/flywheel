@@ -33,6 +33,7 @@ function captureLogTimers() {
       for (const flush of current) flush();
     },
     restore() { timeout.mockRestore(); clear.mockRestore(); },
+    [Symbol.dispose]() { this.restore(); },
   };
 }
 
@@ -54,9 +55,9 @@ describe("code tool logs and live output", () => {
     const end = `-----END ${"RSA PRIVATE KEY"}-----`;
     const body = "console-private-body";
     const incomplete = `-----BEGIN ${"PRIVATE KEY"}-----\nordinary-incomplete-body`;
-    const nested = runtimeTool("read", async () => ({ content: "ok", outcome: "ok" }), TEXT_INPUT);
-    const run = fixture([nested], { maxLogBytes: Buffer.byteLength(`${begin}\n${body}\n`) });
     const timers = captureLogTimers();
+    const nested = runtimeTool("read", async () => { timers.tick(); return { content: "ok", outcome: "ok" }; }, TEXT_INPUT);
+    const run = fixture([nested], { maxLogBytes: Buffer.byteLength(`${begin}\n${body}\n`) });
     try {
       const result = await run.tool.execute({
         source: `console.log(${JSON.stringify(begin)}); await tools.read({text: ${JSON.stringify(end)}}); console.log(${JSON.stringify(body)}); console.log(${JSON.stringify(end)}); console.log("later"); return ${JSON.stringify(incomplete)}`,
@@ -85,7 +86,7 @@ describe("code tool logs and live output", () => {
       source: `console.log(${JSON.stringify(incomplete)}); await tools.read({text: "x".repeat(50 * 1024)}); console.log("tail"); return "done"`,
     }, run.context);
     const notice = "[1 additional nested input previews omitted]";
-    expect(run.outputs).toEqual([`${incomplete}\n${notice}`, `${incomplete}\ntail\n${notice}`]);
+    expect(run.outputs.at(-1)).toBe(`${incomplete}\ntail\n${notice}`);
     expect(result.content).toBe(`done\n\nLogs:\n${incomplete}\ntail`);
   });
 
@@ -123,9 +124,7 @@ describe("code tool logs and live output", () => {
     const secret = ["Bearer", "fixturevalue123"].join(" ");
     await run.tool.execute({ source: `return await Promise.all([tools.context7["resolve-library-id"]({ nested: { token: "${secret}" } }), tools.context7["resolve-library-id"]({ nested: { token: "safe" } })])` }, run.context);
 
-    expect(run.outputs).toHaveLength(2);
-    expect(run.outputs[0]).toBe('-> tools.context7["resolve-library-id"] {"nested":{"token":"[redacted secret]"}}');
-    expect(run.outputs[1]).toBe('-> tools.context7["resolve-library-id"] {"nested":{"token":"[redacted secret]"}}\n-> tools.context7["resolve-library-id"] {"nested":{"token":"safe"}}');
+    expect(run.outputs.at(-1)).toBe('-> tools.context7["resolve-library-id"] {"nested":{"token":"[redacted secret]"}}\n-> tools.context7["resolve-library-id"] {"nested":{"token":"safe"}}');
     expect(run.outputs.join("\n")).not.toContain(secret);
     expect(run.facts.some((fact) => fact.startsWith("output:"))).toBe(false);
   });
@@ -133,11 +132,7 @@ describe("code tool logs and live output", () => {
   it("interleaves small nested rows at retained console positions and keeps terminal logs console-only", async () => {
     const run = fixture([runtimeTool("read", async () => ({ content: "ok", outcome: "ok" }))]);
     const result = await run.tool.execute({ source: `console.log("before"); await tools.read({}); console.log("between"); await tools.read({}); console.log("after"); return "done"` }, run.context);
-    expect(run.outputs).toEqual([
-      "before\n-> tools.read {}",
-      "before\n-> tools.read {}\nbetween\n-> tools.read {}",
-      "before\n-> tools.read {}\nbetween\n-> tools.read {}\nafter",
-    ]);
+    expect(run.outputs.at(-1)).toBe("before\n-> tools.read {}\nbetween\n-> tools.read {}\nafter");
     expect(result.content).toBe("done\n\nLogs:\nbefore\nbetween\nafter");
 
     // A call starts where the program makes it, also when the program awaits it later.
@@ -145,11 +140,13 @@ describe("code tool logs and live output", () => {
     expect(run.outputs.at(-1)).toBe("before\n-> tools.read {}\nbetween\n-> tools.read {}\nafter");
   });
 
-  it("publishes count-only feedback immediately on every nested start after prefix saturation", async () => {
+  it("counts every nested start after prefix saturation", async () => {
+    using timers = captureLogTimers();
     let started = 0;
     const atStart: string[] = [];
     const nested = runtimeTool("read", async () => {
       started++;
+      timers.tick();
       atStart.push(run.outputs.at(-1)!);
       return { content: "ok", outcome: "ok" };
     }, TEXT_INPUT);
@@ -180,7 +177,15 @@ describe("code tool logs and live output", () => {
       onNestedStart: () => options.onNestedStart?.(`-> fixture ${begin}\n${"private-body".repeat(6_000)}\n${end}`),
     });
     await run.tool.execute({ source: "await tools.read({}); await tools.read({}); return 1" }, run.context);
-    expect(run.outputs).toEqual(["-> fixture [redacted secret]", "-> fixture [redacted secret]\n-> fixture [redacted secret]"]);
+    expect(run.outputs.at(-1)).toBe("-> fixture [redacted secret]\n-> fixture [redacted secret]");
+  });
+
+  it("sends the whole live output once for the calls that start within one interval", async () => {
+    using timers = captureLogTimers();
+    const run = fixture([runtimeTool("read", async () => ({ content: "ok", outcome: "ok" }))]);
+    await run.tool.execute({ source: "for (let i = 0; i < 100; i++) await tools.read({}); return 1" }, run.context);
+    expect(run.outputs).toEqual([Array.from({ length: 100 }, () => "-> tools.read {}").join("\n")]);
+    expect(timers.callbacks.size).toBe(0);
   });
 
   it("coalesces logs on the trailing timer and cancels the final timer with no after-close output", async () => {

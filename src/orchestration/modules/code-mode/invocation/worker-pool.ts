@@ -1,9 +1,9 @@
 import { Exit, Schema } from "effect"
-import { createBoundedWorkerSpawner } from "../../../infra/process/workers/bounded-worker-spawner.js"
-import { embeddedEntrySpecifier, runsThroughBun } from "../../../infra/platform/cli-subprocess.js"
-import { DebugLog } from "../../../infra/diagnostics/debug-log.js"
-import { trackLoopSpan } from "../../../infra/diagnostics/event-loop-lag.js"
-import { terminateWorker } from "../../../infra/process/workers/worker-termination.js"
+import { createBoundedWorkerSpawner } from "../../../../infra/process/workers/bounded-worker-spawner.js"
+import { embeddedEntrySpecifier, runsThroughBun } from "../../../../infra/platform/cli-subprocess.js"
+import { DebugLog } from "../../../../infra/diagnostics/debug-log.js"
+import { trackLoopSpan } from "../../../../infra/diagnostics/event-loop-lag.js"
+import { terminateWorker } from "../../../../infra/process/workers/worker-termination.js"
 import { GuestMessageSchema, type HostMessage } from "./invocation-protocol.js"
 
 /** The host's view of one invocation Worker. A Bun `Worker` satisfies it,
@@ -15,7 +15,7 @@ export type InvocationWorker = Pick<Worker, "postMessage" | "addEventListener" |
 export function spawnInvocationWorker(): InvocationWorker {
   const spawn = createBoundedWorkerSpawner("code-mode-invocation")
   const specifier = runsThroughBun(process.execPath)
-    ? new URL("code-mode-invocation-worker.ts", import.meta.url).href
+    ? new URL("../code-mode-invocation-worker.ts", import.meta.url).href
     : embeddedEntrySpecifier(import.meta.dir, "code-mode-invocation-worker.js")
   const worker = spawn(specifier, { name: "code-mode-invocation" })
   DebugLog.record({ type: "runtime.worker.allocated", payload: { kind: "code-mode" } })
@@ -24,7 +24,7 @@ export function spawnInvocationWorker(): InvocationWorker {
 
 /** Why the pool terminates a Worker instead of keeping it. */
 export type RetireReason =
-  | "interrupted" | "timeout" | "failed" | "heap-limit" | "crashed"
+  | "interrupted" | "timeout" | "failed" | "heap-limit" | "call-limit" | "crashed"
   | "used-up" | "reset-failed" | "idle" | "closed"
 
 /** The retirements that a defect causes. Every other reason is a decision
