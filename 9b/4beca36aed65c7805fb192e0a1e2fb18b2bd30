@@ -1,0 +1,152 @@
+THIRD-PARTY-NOTICES.md
+  h_4b47e9e4a8b456 47-48
+bench/linux-runtime-verification/smoke.ts
+  h_4b47e9e4a8b456 86
+docs/architecture-intent/directories.md
+  h_4b47e9e4a8b456 100
+docs/architecture-intent/sessions.md
+  h_4b47e9e4a8b456 83
+docs/architecture-intent/tools.md
+  h_4b47e9e4a8b456 49,53-57
+docs/product-intent/capabilities.md
+  h_4b47e9e4a8b456 71
+src/infra/substrate/output/nested-fact-projection.ts
+  h_4b47e9e4a8b456 6-7,35-52
+src/orchestration/agent-runtime/loop/tool-calls/agent-loop-tools.ts
+  h_4b47e9e4a8b456 148-150,267
+src/orchestration/agent-runtime/loop/tool-calls/agent-turn-settlement.ts
+  h_4b47e9e4a8b456 66-67
+src/orchestration/agent-runtime/tools/bash/bash.ts
+  h_4b47e9e4a8b456 204-207
+src/orchestration/agent-runtime/tools/definitions/skill.ts
+  h_4b47e9e4a8b456 132-134
+src/orchestration/agent-runtime/tools/definitions/workflow.ts
+  h_4b47e9e4a8b456 94,99
+src/orchestration/agent-runtime/tools/dispatch/nested-tool-dispatch.ts
+  h_4b47e9e4a8b456 53-54,163-164,203-216,254-255,258-259,265-269,306
+src/orchestration/agent-runtime/tools/dispatch/tool-exposure-planner.ts
+  h_4b47e9e4a8b456 264,270,286-294,308-309,311
+src/orchestration/agent-runtime/tools/edit/apply-patch.ts
+  h_4b47e9e4a8b456 11
+src/orchestration/agent-runtime/tools/edit/edit.ts
+  h_4b47e9e4a8b456 8
+src/orchestration/agent-runtime/tools/edit/write.ts
+  h_4b47e9e4a8b456 15
+src/orchestration/agent-runtime/tools/read/read.ts
+  h_4b47e9e4a8b456 29,622-626,641
+src/orchestration/agent-runtime/tools/search/list.ts
+  h_4b47e9e4a8b456 13
+src/orchestration/agent-runtime/tools/search/search.ts
+  h_4b47e9e4a8b456 33
+src/orchestration/agent-runtime/tools/sessions/ask-user.ts
+  h_4b47e9e4a8b456 124,142
+src/orchestration/agent-runtime/tools/sessions/change-directory.ts
+  h_4b47e9e4a8b456 23
+src/orchestration/agent-runtime/tools/sessions/handoff.ts
+  h_4b47e9e4a8b456 19,29
+src/orchestration/agent-runtime/tools/sessions/message-session.ts
+  h_4b47e9e4a8b456 214
+src/orchestration/agent-runtime/tools/sessions/process.ts
+  h_4b47e9e4a8b456 260-262
+src/orchestration/agent-runtime/tools/sessions/recall.ts
+  h_4b47e9e4a8b456 59-60,72-75
+src/orchestration/agent-runtime/tools/types.ts
+  h_4b47e9e4a8b456 185-187,189-195,233-243,350-352,566-569
+src/orchestration/agent-runtime/tools/web.ts
+  h_4b47e9e4a8b456 86-89,121-122
+src/orchestration/modules/code-mode/descriptors.ts
+  h_4b47e9e4a8b456 2,25-26,30,41,48,64,66,72-73,78-80,93,102
+src/orchestration/modules/code-mode/invocation-guest.ts
+  h_4b47e9e4a8b456 187
+src/orchestration/modules/code-mode/invocation-protocol.ts
+  h_4b47e9e4a8b456 110-111
+src/orchestration/modules/code-mode/invocation-runner.ts
+  h_4b47e9e4a8b456 9,15,47-48,52,86-99,101,221-224,231,245-246,248-255,262,268-269,276,338,366-367,370
+src/orchestration/modules/code-mode/limits.ts
+  h_4b47e9e4a8b456 22-23,44-45
+src/orchestration/modules/code-mode/module.ts
+  h_4b47e9e4a8b456 47
+src/orchestration/modules/code-mode/script-calls.ts
+  h_4b47e9e4a8b456 1-55
+src/orchestration/modules/code-mode/script/globals/tools.ts
+  h_4b47e9e4a8b456 54-56,58-60
+src/orchestration/modules/code-mode/tool-text.ts
+  h_4b47e9e4a8b456 60-61,98-99
+src/orchestration/modules/code-mode/tool.ts
+  h_4b47e9e4a8b456 25,42,56,59-61
+src/orchestration/modules/development/benchmark-tool.ts
+  h_4b47e9e4a8b456 453
+src/orchestration/modules/experiments/tools/init-experiment.ts
+  h_4b47e9e4a8b456 65
+src/orchestration/modules/experiments/tools/run-experiment.ts
+  h_4b47e9e4a8b456 57
+src/orchestration/modules/image-generation/tool.ts
+  h_4b47e9e4a8b456 55
+src/orchestration/modules/provider-claude-agent-sdk/artifact/artifact-tool.ts
+  h_4b47e9e4a8b456 480
+src/orchestration/modules/subagents/tool.ts
+  h_4b47e9e4a8b456 79
+src/orchestration/modules/workflows/models.ts
+  h_4b47e9e4a8b456 27,74-87,90
+tests/fixtures/modules/baseline.json
+  h_4b47e9e4a8b456 43-48,84-87,124-127,162-165,200-203,238-241,276-279,316-317,357-358,417-418,473-474,514-518,556-557,615-616,698-699,738-742,801-802,840-841,881-884,938-939,979-980,1020-1021,1058-1059,1096-1097
+tests/helpers/dispatched-tool-context.ts
+  h_4b47e9e4a8b456 8-9,11
+tests/integration/local/_tool-crash.ts
+  h_4b47e9e4a8b456 16
+tests/integration/local/code-mode-worker.test.ts
+  h_4b47e9e4a8b456 19,105,349,356
+tests/unit/infra/module-baseline-generator.ts
+  h_4b47e9e4a8b456 29-30
+tests/unit/infra/substrate/output/nested-fact-projection.test.ts
+  h_4b47e9e4a8b456 120-133
+tests/unit/orchestration/agent-runtime/_turn-dispatch.ts
+  h_4b47e9e4a8b456 76
+tests/unit/orchestration/agent-runtime/context/truncation.test.ts
+  h_4b47e9e4a8b456 39
+tests/unit/orchestration/agent-runtime/loop/agent-loop-tool-finalization.test.ts
+  h_4b47e9e4a8b456 206
+tests/unit/orchestration/agent-runtime/loop/tool-calls/agent-loop-tools.test.ts
+  h_4b47e9e4a8b456 7,451-509
+tests/unit/orchestration/agent-runtime/tools/dispatch/nested-tool-dispatch.test.ts
+  h_4b47e9e4a8b456 6,8,136-199
+tests/unit/orchestration/agent-runtime/tools/dispatch/nested-tool-script-calls.test.ts
+  h_4b47e9e4a8b456 19,38,50
+tests/unit/orchestration/agent-runtime/tools/dispatch/tool-exposure-code-mode.test.ts
+  h_4b47e9e4a8b456 7-8,134-135,139-142,148-162
+tests/unit/orchestration/agent-runtime/tools/dispatch/tool-exposure-contract.test.ts
+  h_4b47e9e4a8b456 17-32,41-62,265-312
+tests/unit/orchestration/agent-runtime/tools/sessions/recall/recall-tool.test.ts
+  h_4b47e9e4a8b456 26,47
+tests/unit/orchestration/agent-runtime/tools/web.test.ts
+  h_4b47e9e4a8b456 103,122,126-130,142,157,161,260,328
+tests/unit/orchestration/agent-runtime/turn-settlement.test.ts
+  h_4b47e9e4a8b456 300-301
+tests/unit/orchestration/modules/code-mode/catalog.test.ts
+  h_4b47e9e4a8b456 88
+tests/unit/orchestration/modules/code-mode/code-interruption.test.ts
+  h_4b47e9e4a8b456 339-351,366,389
+tests/unit/orchestration/modules/code-mode/code-mcp.test.ts
+  h_4b47e9e4a8b456 104,106,118-119
+tests/unit/orchestration/modules/code-mode/code.test.ts
+  h_4b47e9e4a8b456 3,8-10,105-106,114-115,124-125,131,146-184,202,205,210,242-254
+tests/unit/orchestration/modules/code-mode/descriptors.test.ts
+  h_4b47e9e4a8b456 30,104,114-121
+tests/unit/orchestration/modules/code-mode/tool-text.test.ts
+  h_4b47e9e4a8b456 68,71-72
+tests/unit/orchestration/modules/code-mode/upstream-script-calls.txt
+  h_4b47e9e4a8b456 1-32
+tests/unit/orchestration/modules/workflows/models.test.ts
+  h_4b47e9e4a8b456 63
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "9b4beca36aed65c7805fb192e0a1e2fb18b2bd30",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
