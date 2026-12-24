@@ -1,0 +1,16 @@
+src/orchestration/agent-runtime/loop/tool-calls/agent-loop-tools.ts
+  h_4b47e9e4a8b456 423-428
+tests/unit/orchestration/modules/learning/review/chat-review-run.test.ts
+  h_4b47e9e4a8b456 1-64
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "b4c419954829b473008821d4ea8e456ca83e668b",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
