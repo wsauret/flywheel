@@ -1,0 +1,24 @@
+bench/chat-ab/README.md
+  h_4b47e9e4a8b456 377
+bench/chat-ab/guidance-auth.ts
+  h_4b47e9e4a8b456 28,83
+bench/evals/suites/worker_support.py
+  h_4b47e9e4a8b456 22,249
+bench/evals/tests/test_coding.py
+  h_4b47e9e4a8b456 77
+bench/evals/tests/test_guidance.py
+  h_4b47e9e4a8b456 746-748,806,832
+tests/unit/bench/guidance-auth.test.ts
+  h_4b47e9e4a8b456 44,58-65
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "6c7cc99ae23f6d09b61fb5bd6df9560197fc6201",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
