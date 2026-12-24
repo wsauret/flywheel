@@ -1,0 +1,22 @@
+THIRD-PARTY-LICENSES.txt
+  h_4b47e9e4a8b456 56516-56517,59300-59301,87608-87609
+bun.lock
+  h_4b47e9e4a8b456 9-10,24,132,362,1542
+package.json
+  h_4b47e9e4a8b456 140-141,155
+src/orchestration/agent-runtime/llm/adapters/google/google.ts
+  h_4b47e9e4a8b456 68-69,71,515
+tests/unit/orchestration/agent-runtime/llm/adapters/google/google-failure-signals.test.ts
+  h_4b47e9e4a8b456 158
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "9c63c771c2e27fc771ca8802661987562924c41b",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
