@@ -207,6 +207,7 @@ describe("persona benchmark service", () => {
     let running = 0;
     let runningAtCancellation: number | undefined;
     let snapshots = 0;
+    const extracting = Promise.withResolvers<void>();
     const workspaces = new Set<string>();
     const runtime: BenchmarkRuntime = {
       definitions: fixedDefinitions(),
@@ -218,13 +219,14 @@ describe("persona benchmark service", () => {
       authorityIncarnation: "persona-test-incarnation",
       // One cell is stopped while its runner works, and the other while it
       // still extracts its workspace: the stop ends that command as it ends a
-      // real one.
+      // real one. The stop waits until both cells are there.
       runOwnedCommand: async (command, options) => {
         // A sandbox command's home lies inside the workspace it serves.
         if (options?.env?.HOME) workspaces.add(dirname(options.env.HOME));
         if (command[0] !== "git" || ++snapshots !== 2) return await succeedingCommands(command, options);
         const signal = options?.signal;
         if (!signal) throw new Error("a benchmark command carries the run's signal");
+        extracting.resolve();
         await new Promise((resolve) => signal.addEventListener("abort", resolve, { once: true }));
         throw signal.reason;
       },
@@ -234,7 +236,7 @@ describe("persona benchmark service", () => {
         const done = new Promise<{ servedRequests: 0, durationMs: number; terminal: { kind: "interrupted" } }>((resolve) => { settleDone = resolve; });
         running++;
         return {
-          send: () => { controller.abort(); },
+          send: () => { void extracting.promise.then(() => controller.abort()); },
           // A real runner settles only after its own teardown; the terminal
           // event must wait for that, not for the abort call.
           abort: () => { setTimeout(() => { running--; settleDone({ servedRequests: 0, durationMs: 1, terminal: { kind: "interrupted" } }); }, 5); },

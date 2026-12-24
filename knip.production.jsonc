@@ -2,7 +2,7 @@
   "$schema": "node_modules/knip/schema.json",
   "ignoreExportsUsedInFile": false,
   "includeEntryExports": true,
-  // VS Code consumes these named exports outside the TypeScript import graph.
+  // A host outside the TypeScript import graph consumes these named exports: VS Code, or JSX that a test compiles.
   "tags": ["-externalHost"],
   "workspaces": {
     ".": {

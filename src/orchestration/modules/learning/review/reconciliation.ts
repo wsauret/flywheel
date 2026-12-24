@@ -20,7 +20,7 @@ import { Log } from "../../../../infra/diagnostics/log.js";
 import type { SkillRecommendationRecordedFact } from "../../../../workflows/skills/skill-facts.js";
 import type { MemoryCurationHandling } from "../curation/memory-curation.js";
 import { ownedSkillStoreDirs } from "../../../../workflows/skills/skills.js";
-import { escapeXml, formatRuntimeNotification } from "../../../session/control/background-work/runtime-notifications.js";
+import { escapeXml, formatRuntimeNotification } from "../../../../infra/providers/llm/runtime-notifications.js";
 import { createConversationTreeProjection, currentContextIdentities } from "../../../session/conversation/conversation-projection.js";
 import type { ContextContentIdentities } from "../../../session/conversation/indexes/context-identities.js";
 import { reconcilePendingAudits } from "../skills/learning-journal.js";
