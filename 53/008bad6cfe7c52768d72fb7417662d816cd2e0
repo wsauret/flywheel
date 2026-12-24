@@ -1,0 +1,52 @@
+src/infra/substrate/store/event-store-types.ts
+  h_4b47e9e4a8b456 47-51,206,219
+src/infra/substrate/store/event-store-writer-lane-types.ts
+  h_4b47e9e4a8b456 85,108-111,122-130,132
+src/infra/substrate/store/event-store-writer-lane.ts
+  h_4b47e9e4a8b456 11,42-43,70-72,90-94,131-136,237,242,251-273,275,329-333,415-421,430-442,444,446,449,452-453,457,466,473,477,511,553-555,608-618
+src/orchestration/app-service/project-state/project-execution-state.ts
+  h_4b47e9e4a8b456 3,41-46,49-64,66,68-77
+src/orchestration/app-service/project-state/project-state-payload.ts
+  h_4b47e9e4a8b456 47,49
+src/orchestration/modules/subagents/execution/child-execution.ts
+  h_4b47e9e4a8b456 696-697
+src/orchestration/modules/workflows/run-facts.ts
+  h_4b47e9e4a8b456 54-58,60
+src/orchestration/session/control/hosted-workflow-cell.ts
+  h_4b47e9e4a8b456 1,14-16
+src/orchestration/session/control/owed-work.ts
+  h_4b47e9e4a8b456 36,182,216,278-280,284-285
+src/orchestration/session/conversation/tree/conversation-tree-storage.ts
+  h_4b47e9e4a8b456 526-528,559,671,673
+src/orchestration/session/conversation/tree/conversation-tree-writer.ts
+  h_4b47e9e4a8b456 10,88-90,211-212,354-355
+src/orchestration/session/conversation/tree/conversation-tree.ts
+  h_4b47e9e4a8b456 497-498,508
+src/orchestration/session/persistence/session-fact-writer.ts
+  h_4b47e9e4a8b456 36-38,59-60,274,276
+tests/unit/infra/substrate/store/event-store-writer-lane.test.ts
+  h_4b47e9e4a8b456 6,312-422
+tests/unit/orchestration/agent-runtime/subagent/pause.test.ts
+  h_4b47e9e4a8b456 44-45,52-56,95,168,180,251,256
+tests/unit/orchestration/app-service/project-state/project-execution-state.test.ts
+  h_4b47e9e4a8b456 11-12,19,33,62,74-75,83-109,111-232,356-357
+tests/unit/orchestration/app-service/session-detail-workflow-controls.test.ts
+  h_4b47e9e4a8b456 9,16,128-149
+tests/unit/orchestration/session/control/owed-work.test.ts
+  h_4b47e9e4a8b456 4,35-47,161,163,166-171,181-182,206-207
+tests/unit/orchestration/session/interrupted-turn-record.test.ts
+  h_4b47e9e4a8b456 2,6,65-86
+tests/unit/orchestration/session/persistence/session-fact-writer.test.ts
+  h_4b47e9e4a8b456 71-81
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "53008bad6cfe7c52768d72fb7417662d816cd2e0",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
