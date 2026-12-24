@@ -916,7 +916,7 @@ Close chat is the close command, which acts on the chat in front in every client
 
 ## PI-INTERACTION-181: The service gives back store space while a project is idle
 
-While a project runs no work, the Flywheel service erases deleted chats, deletes stored values that newer values replaced, and gives the freed space back to the disk, a little at a time. When work starts, it stops at once, so work never waits on it.
+While a project runs no work, the Flywheel service erases deleted chats and deletes stored values that newer values replaced or that no record names. It stores repeated prompt text once and gives the freed space back to the disk, a little at a time. When work starts, it stops at once, so work never waits on it.
 
 ## PI-INTERACTION-230: An older store is rebuilt once while nobody uses the project
 
@@ -924,7 +924,7 @@ A store that an older release created needs one rebuild before it can shrink a l
 
 ## PI-INTERACTION-182: Reclaim storage frees a project's space on request
 
-Reclaim storage is a command in every client. It first shows the store's size, the space it can give back, and the free disk space. On confirmation, the service pauses the project's sessions, rebuilds the store, and opens the project again with the sizes before and after. A paused session continues on its next message. When the disk has too little free space, the command says how much more it needs and changes nothing.
+Reclaim storage is a command in every client. It first shows the store's size, the space it can give back, and the free disk space. On confirmation, the service pauses the project's sessions, rebuilds the store, and opens the project again with the sizes before and after. A paused session continues on its next message. The rebuild needs free disk space for one copy of the store's live data. When the disk has too little free space, the command says how much more it needs and changes nothing.
 
 ## PI-INTERACTION-183: The welcome card suggests Reclaim storage when much space is reclaimable
 
