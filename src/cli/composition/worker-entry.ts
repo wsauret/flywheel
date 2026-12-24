@@ -1,5 +1,6 @@
 import type { WorkerSelf } from "../../infra/process/workers/bun-worker-rpc.js"
 import { errorMessage } from "../../infra/diagnostics/error-message.js"
+import { prioritizeEventLoop } from "../../infra/process/container/event-loop-priority.js"
 import { importComposing } from "./module-registries.js"
 
 /** One Worker entry for source and compiled distributions. The first control
@@ -15,7 +16,14 @@ declare const self: WorkerSelf
 
 let roleStarted = false
 let stateRole: Promise<typeof import("../../orchestration/app-service/project-state/worker/project-state-worker.js")> | undefined
-const importStateRole = () => (stateRole ??= importComposing(() => import("../../orchestration/app-service/project-state/worker/project-state-worker.js")))
+const importStateRole = () => {
+  if (stateRole === undefined) {
+    // The state role alone carries interrupts: its writes save them.
+    prioritizeEventLoop()
+    stateRole = importComposing(() => import("../../orchestration/app-service/project-state/worker/project-state-worker.js"))
+  }
+  return stateRole
+}
 const importFailure = (error: unknown) => { throw new Error(`project state worker import failed: ${errorMessage(error)}`) }
 
 self.addEventListener("message", (event: MessageEvent) => {

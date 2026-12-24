@@ -20,9 +20,9 @@ import { createStoredSession } from "../../../orchestration/session/_session-met
 import { minimalSession } from "../../../orchestration/session/_session-manager-fixtures.js"
 
 const directory = temporaryDirectories()
-const opened: { close(): void }[] = []
-afterEach(() => {
-  for (const owned of opened.splice(0).toReversed()) owned.close()
+const opened: { close(): void | Promise<void> }[] = []
+afterEach(async () => {
+  for (const owned of opened.splice(0).toReversed()) await owned.close()
 })
 
 /** Saves every fold as soon as the folding task ends. */

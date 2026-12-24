@@ -431,7 +431,7 @@ describe("conversation-projection invariants", () => {
     }
 
     expect(caught).toBeInstanceOf(InvariantViolation)
-    if (!(caught instanceof InvariantViolation)) throw new Error("expected a typed projection error")
+    if (!(caught instanceof InvariantViolation)) throw new TypeError("expected a typed projection error")
     expect(caught.kind).toBe("missing-producer-event")
   })
 

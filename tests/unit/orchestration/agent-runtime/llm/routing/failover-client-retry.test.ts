@@ -222,7 +222,7 @@ describe("in-place retry on the walk", () => {
       (thrown) => thrown,
     );
     expect(error).toBeInstanceOf(AllCandidatesExhaustedError);
-    if (!(error instanceof AllCandidatesExhaustedError)) throw new Error("expected aggregate exhaustion");
+    if (!(error instanceof AllCandidatesExhaustedError)) throw new TypeError("expected aggregate exhaustion");
     expect(attempts).toBe(4);
     expect(error.message).toContain("OpenAI: unreachable after 4 attempts (WebSocket closed 1006 Connection ended)");
     expect(availability.availability.serviceStanding("openai_api").kind).toBe("live");
@@ -245,7 +245,7 @@ describe("in-place retry on the walk", () => {
       () => { throw new Error("expected the request to reject") },
       (thrown) => thrown,
     );
-    if (!(error instanceof AllCandidatesExhaustedError)) throw new Error("expected aggregate exhaustion");
+    if (!(error instanceof AllCandidatesExhaustedError)) throw new TypeError("expected aggregate exhaustion");
     expect(error.message.match(/ChatGPT: unreachable/g)).toHaveLength(1);
   });
 });

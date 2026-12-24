@@ -26,11 +26,13 @@ import { composeWorkflowCompanions } from "../../../../src/workflows/vm/control/
 import { loadQueueFromEvents } from "../../../../src/workflows/vm/recovery/workflow-view.js";
 import { WorkflowDefinitionSchema, type WorkflowDefinition } from "../../../../src/workflows/schema/workflow-schema.js";
 
+const testBindings = (ids: readonly string[]) => testResolvedAgents(ids.map((id) => testResolvedAgent(id, TEST_SKILL, { name: TEST_SKILL.name })));
+
 /** Commits one control transition with the companion facts the runtime publishes.
  *  One clock read stamps the commit, as in the runtime, so durations derived
  *  across its facts never depend on when each was mapped. */
 export async function advanceTestWorkflow(manager: SessionManager, store: EventStoreReadSurface, workflowId: string, event: Parameters<typeof transitionDecodedWorkflow>[1], timestamp = Date.now()): Promise<void> {
-  const bindings = testResolvedAgents([testResolvedAgent(TEST_BINDING_ID, TEST_SKILL, { name: TEST_SKILL.name })]);
+  const bindings = testBindings([TEST_BINDING_ID, LATER_BINDING_ID]);
   const facts = store.read({ aggregateId: `workflow:${workflowId}` });
   const control = replayWorkflowControl(facts);
   const result = composeWorkflowCompanions(transitionDecodedWorkflow(replayDecodedWorkflow(control), event), {
@@ -124,6 +126,7 @@ export function makeDepsWithStore(
 
 const TEST_SKILL = testSkill("fixture-step", { name: "Fixture step" });
 const TEST_BINDING_ID = "fixture-step";
+const LATER_BINDING_ID = "later-step";
 
 /** Publishes a one-step workflow. Without `launchedFrom`, it creates the
  *  parent chat that every workflow has. */
@@ -138,22 +141,25 @@ export async function publishTestWorkflow(
     initialRoles?: RoleSettings;
     authProfileId?: string;
     executionCwd?: string;
+    /** A second phase follows the first agent, so work is left once that agent started. */
+    laterPhase?: true;
   } = {},
 ): Promise<string> {
   const workflowDefinitionId = opts.workflowDefinitionId ?? "fixture-workflow";
+  const phases = opts.laterPhase ? [TEST_BINDING_ID, LATER_BINDING_ID] : [TEST_BINDING_ID];
   // The bindings come from the test skill, so the definition carries no
   // loaded briefs; its id may be one that no workflow file can name.
   const workflow: WorkflowDefinition = {
     ...Schema.decodeUnknownSync(WorkflowDefinitionSchema)({
       id: workflowDefinitionId,
       name: opts.name ?? "Fixture workflow",
-      phases: [{ phase: TEST_BINDING_ID, brief: `Do the ${TEST_SKILL.id} work.`, name: TEST_SKILL.id, writes: [] }],
+      phases: phases.map((phase) => ({ phase, brief: `Do the ${TEST_SKILL.id} work.`, name: TEST_SKILL.id, writes: [] })),
     }),
     provenance: { layer: "project", filePath: "fixture-workflow.workflow.yaml", id: workflowDefinitionId },
     briefs: new Map(),
     inputContract: null,
   };
-  const bindings = testResolvedAgents([testResolvedAgent(TEST_BINDING_ID, TEST_SKILL, { name: TEST_SKILL.name })]);
+  const bindings = testBindings(phases);
   const control = compileWorkflowControl(workflow, bindings, { skills: testSkillRevision([TEST_SKILL]) });
   const queueFacts = queueFactsForState(null, flattenWorkflowView(control, bindings)).map(parseWorkflowSessionFact);
   return manager.publishWorkflow({

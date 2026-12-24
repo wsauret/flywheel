@@ -68,7 +68,7 @@ describe("render-probe diagnostics", () => {
     })
     const at = probePayloadField(call?.payload, "monotonicEpochMs")
     expect(typeof at).toBe("number")
-    if (typeof at !== "number") throw new Error("expected a monotonic probe timestamp")
+    if (typeof at !== "number") throw new TypeError("expected a monotonic probe timestamp")
     expect(at).toBeGreaterThanOrEqual(before)
     expect(at).toBeLessThanOrEqual(after)
   })

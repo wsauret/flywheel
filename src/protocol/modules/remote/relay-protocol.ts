@@ -451,7 +451,7 @@ export function parsePairingCodeUrl(text: string): PairingCode {
     throw new Error("not a Flywheel pairing code")
   }
   const expiresAt = Number.parseInt(expires, 36)
-  if (!Number.isFinite(expiresAt)) throw new Error("not a Flywheel pairing code")
+  if (!Number.isFinite(expiresAt)) throw new TypeError("not a Flywheel pairing code")
   return {
     v: 1,
     relay: relay === undefined ? DEFAULT_RELAY_URL : new TextDecoder().decode(fromBase64Url(relay)),

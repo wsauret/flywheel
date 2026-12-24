@@ -11,7 +11,7 @@ import { errorDetail, errorMessage } from "../../../../infra/diagnostics/error-m
 import { ensureEventLoopLagSampler } from "../../../../infra/diagnostics/event-loop-lag.js"
 import { startupTrace } from "../../../../infra/diagnostics/startup-trace.js"
 import { createStartupTimeline } from "../../../../infra/diagnostics/startup-timeline.js"
-import type { LauncherScope } from "../../../../infra/process-supervisor.js"
+import { backgroundLauncher, type LauncherScope } from "../../../../infra/process-supervisor.js"
 import type { PersistentProcessClient } from "../../../../infra/supervision/persistent/persistent-process-manager.js"
 import type { BridgedPersistentProcessClient } from "../../../../infra/supervision/persistent/persistent-process-bridge.js"
 import type { RuntimeChatDefault } from "../../../../protocol/runtime/app-service-types.js"
@@ -92,6 +92,7 @@ import { heldSessionLineage, sessionSubtree } from "../../../session/metadata/ca
 import { readChatTurnEnd } from "../../../session/control/chat-session-run-evidence.js"
 import { isResumableTurnEnd } from "../../../session/conversation/turn-end-record.js"
 import type { MutationEvidenceService } from "../../projections/changes/mutation-evidence-service.js"
+import type { UsageAuthorityHost } from "../../../../infra/providers/llm/usage/usage-authority-host.js"
 const log = Log.create({ service: "runtime-composition" })
 
 export interface RuntimeCompositionOptions extends StartupDirectories {
@@ -118,6 +119,8 @@ export interface RuntimeCompositionOptions extends StartupDirectories {
    *  such as headless chat, is headless: its shell offers no mutating
    *  declaration (PI-AGENT-119). */
   readonly interactive?: boolean
+  /** The thread that each profile's usage authority runs on: the thread of the composition by default. */
+  readonly usageAuthorityHost?: UsageAuthorityHost
   /** Canonical active tools omitted from every runner and workflow admission in this run. */
   readonly disabledTools?: readonly string[]
   /** A headless run's own profile selector and auth snapshot. */
@@ -339,7 +342,7 @@ async function composeRuntime(options: RuntimeCompositionOptions, scope: Runtime
   const configProjection = scope.own("runtime-config-projection", createRuntimeConfigProjection({ owner: runtimeConfig, projectRoot, publish: bus.publish, notify }), (projection) => projection.dispose())
   const gitAiAttributionService = options.canonicalRepositoryRoot === undefined
     ? undefined
-    : scope.own("git-ai-attribution-service", createGitAiAttributionService({ canonicalRepositoryRoot: options.canonicalRepositoryRoot, runOwnedCommand: ownedCommandRunner(options.launcher) }), (service) => service.dispose())
+    : scope.own("git-ai-attribution-service", createGitAiAttributionService({ canonicalRepositoryRoot: options.canonicalRepositoryRoot, runOwnedCommand: ownedCommandRunner(backgroundLauncher(options.launcher)) }), (service) => service.dispose())
   const gitAiAttribution = scope.own("git-ai-attribution-projection", createGitAiAttributionProjection({ ...(gitAiAttributionService ? { service: gitAiAttributionService } : {}), publish: bus.publish }), (projection) => { projection.dispose() })
 
   const persistentPolicy = await persistentProcessPolicy({ userDataRoot, forcedByCli: options.allowPersistentProcesses, owner: runtimeConfig })
@@ -401,6 +404,7 @@ async function composeRuntime(options: RuntimeCompositionOptions, scope: Runtime
     resolveKey,
     own: (name, resource, dispose) => scope.own(name, resource, dispose),
     subscriptionUsageThresholds: () => [],
+    usageAuthorityHost: options.usageAuthorityHost,
     interactive: options.interactive === true,
     sessionStore, workflowHosts, capacityWaits, eventReader, eventWriter, onStored: eventStore.onStored, availability, runtimeConfig,
     chatDefault: options.chatDefault ?? { kind: "pending" },

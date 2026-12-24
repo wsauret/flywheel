@@ -106,7 +106,7 @@ export async function runHeadless(options: HeadlessRunOptions, startup: StartupD
   const started = performance.now()
   const requests: (RequestUsage & { readonly turn: number })[] = []
   let authProfile: string | undefined
-  const commands = launcher.open()
+  const commands = launcher.open({ priority: "background" })
 
   const run = async (): Promise<LoopResult> => {
     const { userDataRoot } = directories

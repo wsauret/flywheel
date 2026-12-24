@@ -12,7 +12,7 @@ import { createToolResultDisplayMetaCursorReader, type IndexedGroupChildren, typ
 import type { SessionEntry } from "../../../session-store/types.js"
 import { runsWorkflowClock } from "../../../session-store/activity.js"
 import { createAgentInputCursorReader, type AgentInputCursorReader } from "../../../session/agent-input/agent-input-projection.js"
-import { isAgentInFlight, type AgentGroupBlock, type AnyBlock, type ToolEntry } from "../../../../infra/substrate/events/output-blocks.js"
+import { isAgentInFlight, type AgentGroupBlock, type AnyBlock, type PausedBy, type ToolEntry } from "../../../../infra/substrate/events/output-blocks.js"
 import { singleLine } from "../../../../infra/substrate/output/tools/detail-helpers.js"
 import { sessionDisplayName, type Session } from "../../../session/metadata/schemas.js"
 import { createChildExecutionCwdReader, readSessionMetadata } from "../../../session/metadata/catalog/session-metadata-store.js"
@@ -25,7 +25,10 @@ import { errorMessage } from "../../../../infra/diagnostics/error-message.js"
 import { Log } from "../../../../infra/diagnostics/log.js"
 import { memoizeSuccess } from "../../../../infra/async/success-memo.js"
 import { ProjectionPageError } from "../../../../infra/substrate/projection/projection-pages.js"
+import { parseSessionLink, parseWorkflowLink } from "../../../../protocol/client/session/session-links.js"
+import { liveChildRun, liveWorkflowControl } from "../../../session/control/live-session-control.js"
 import { messageSessionLabel } from "../../../../protocol/client/chat/message-sender.js"
+import { blockIdentity } from "../../../../protocol/transcript/block-identity.js"
 
 /** Formats a proven session type for a message row. */
 function messageSessionTypeLabel(type: string): string {
@@ -90,6 +93,21 @@ interface TranscriptProjectionCacheDeps {
   readonly createProjection?: (options: SessionTranscriptProjectionOptions) => TranscriptProjection
 }
 
+/** A block as the store states it, with what an interrupt would leave the
+ *  card of a workflow run to state. */
+interface StoredBlock {
+  readonly block: AnyBlock
+  readonly atInterrupt?: ToolHistorySummary["atInterrupt"]
+}
+
+/** A child's card as last projected while its run was in flight, the base of a cut. */
+interface RunningCard extends Pick<StoredBlock, "atInterrupt"> {
+  readonly card: AgentGroupBlock
+  /** The card of the workflow's interrupt last shown. Every save of an
+   *  interrupted agent asks for it again, so it folds once per interrupt. */
+  cut?: { readonly by: PausedBy; readonly timestamp: number; readonly card: AgentGroupBlock }
+}
+
 interface ResidentSession {
   readonly sessionId: string
   /** The execution directory resolved for the access that created this resident. */
@@ -103,6 +121,8 @@ interface ResidentSession {
   readonly projections: Map<string, { readonly conversationId: string; readonly projection: TranscriptProjection }>
   /** The subagent children whose residents this session's live cards keep. */
   readonly children: Set<string>
+  /** By row identity: a cut that still saves shows on it without a store read. */
+  readonly runningCards: Map<string, RunningCard>
   lastAccess: number
   /** The reads building this resident now. */
   reads: number
@@ -118,6 +138,12 @@ export interface TranscriptProjectionCache {
    *  named session once. A later unit takes a new projector, which reads
    *  what committed since. */
   projector(sessionId: string): BlockProjector
+  /** The card of the session's row `identity` while a cut that still saves
+   *  holds its child, else undefined. It reads live state alone, because the
+   *  saved run reads as active until the save: the pause goes over the
+   *  running card as last projected, and states what the saved interrupt
+   *  states later. */
+  cutCard(sessionId: string, identity: string): AgentGroupBlock | undefined
   /** The operations of a card, each named as a projector names a row. */
   projectGroupChildren(children: IndexedGroupChildren): IndexedGroupChildren
   read(sessionId: string, conversationId: string, executionCwd: string): Promise<IndexedTranscript | null>
@@ -292,6 +318,7 @@ export function createTranscriptProjectionCache(deps: TranscriptProjectionCacheD
         },
         projections: new Map(),
         children: new Set(),
+        runningCards: new Map(),
         lastAccess: now(),
         reads: 0,
       }
@@ -440,15 +467,69 @@ export function createTranscriptProjectionCache(deps: TranscriptProjectionCacheD
     return { ...indexed, readBlock: async (index) => nameTarget(names, await indexed.readBlock(index)) }
   }
 
-  /** The block as a client shows it: a card states its run, and every row
+  function cutCard(sessionId: string, identity: string): AgentGroupBlock | undefined {
+    const running = residents.get(sessionId)?.runningCards.get(identity)
+    return running && (running.card.containerKind === "workflow" ? workflowCut(running) : subagentCut(running.card))
+  }
+
+  function subagentCut(shown: AgentGroupBlock): AgentGroupBlock | undefined {
+    const childSessionId = parseSessionLink(shown.linkUri)?.sessionId
+    const run = childSessionId === undefined ? undefined : liveChildRun(deps.reader, childSessionId)?.child
+    if (childSessionId === undefined || run?.interruptedBy === undefined || run.parentToolCallId !== shown.toolUseId) return undefined
+    return pausedCard(shown, run.interruptedBy, { duration: deps.sessionStore.get(childSessionId)?.accumulatedActiveMs })
+  }
+
+  /** A run's time, and the time of its phases, runs to the cut of its last
+   *  agent. The run can show its interrupt before each agent's own clock
+   *  stops, so an open clock counts to that cut too. */
+  function workflowCut(running: RunningCard): AgentGroupBlock | undefined {
+    const workflowId = parseWorkflowLink(running.card.linkUri)?.workflowId
+    const interrupt = workflowId === undefined ? undefined : liveWorkflowControl(deps.reader, workflowId)?.unsavedInterrupt
+    if (interrupt === undefined) return undefined
+    const { by, timestamp } = interrupt
+    if (running.cut?.by === by && running.cut.timestamp === timestamp) return running.cut.card
+    const figures = running.atInterrupt?.(timestamp, (memberId) => {
+      const entry = deps.sessionStore.get(memberId)
+      return entry && Math.round(entry.accumulatedActiveMs + (entry.streamingStartedAt === null ? 0 : Math.max(0, timestamp - entry.streamingStartedAt)))
+    })
+    const card = pausedCard(running.card, by, figures ?? running.card)
+    running.cut = { by, timestamp, card }
+    return card
+  }
+
+  /** The block as a client shows it. A cut that still saves decides a child's
+   *  card with no store read, so a client that opens the session meanwhile
+   *  reads it too. */
+  async function projectBlock(sessionId: string, block: AnyBlock, unit: ProjectionUnit): Promise<AnyBlock> {
+    const cut = block.kind === "agentGroup" ? cutCard(sessionId, blockIdentity(block)) : undefined
+    return cut ?? keepRunning(sessionId, await projectStoredBlock(sessionId, block, unit))
+  }
+
+  /** Keeps a child's card while its run is in flight, as the base of a cut.
+   *  A read that a cut overtook can state the run between the two, so the
+   *  card kept before the cut stays the base until the cut ends. */
+  function keepRunning(sessionId: string, { block, atInterrupt }: StoredBlock): AnyBlock {
+    if (block.kind !== "agentGroup") return block
+    const identity = blockIdentity(block)
+    const runningCards = residents.get(sessionId)?.runningCards
+    if (!isAgentInFlight(block.status)) {
+      runningCards?.delete(identity)
+      return block
+    }
+    if (cutCard(sessionId, identity) === undefined) runningCards?.set(identity, { card: block, ...(atInterrupt === undefined ? {} : { atInterrupt }) })
+    return cutCard(sessionId, identity) ?? block
+  }
+
+  /** The block as the store states it: a card states its run, and every row
    *  names the sessions it reads by their titles. A running subagent card
    *  names its newest call as it reads it, so each name is read once. */
-  async function projectBlock(sessionId: string, block: AnyBlock, unit: ProjectionUnit): Promise<AnyBlock> {
-    if (block.kind !== "agentGroup") return nameSessions(unit, block)
+  async function projectStoredBlock(sessionId: string, block: AnyBlock, unit: ProjectionUnit): Promise<StoredBlock> {
+    if (block.kind !== "agentGroup") return { block: await nameSessions(unit, block) }
     const { resident, toolSummaries: toolSummarySnapshot, toolMeta: meta } = await unit.snapshot()
     const summaries = toolSummarySnapshot.summaries
     const { toolUseId } = block
     let group: AnyBlock = block
+    let atInterrupt: StoredBlock["atInterrupt"]
     const source = meta.sources.get(toolUseId)
     const subagentRun = source?.toolName === "subagent" ? summaries.get(toolUseId) : undefined
     const input = source && subagentRun ? (await meta.readChild(source)).tool.input : undefined
@@ -468,15 +549,17 @@ export function createTranscriptProjectionCache(deps: TranscriptProjectionCacheD
         const entry = deps.sessionStore.get(id)
         return entry !== undefined && runsWorkflowClock(entry)
       }) ?? false
-      group = stateWorkflowCard(block, await toolSummarySnapshot.measure(workflowRun, live), live)
+      const measured = await toolSummarySnapshot.measure(workflowRun, live)
+      group = stateWorkflowCard(block, measured, live)
+      atInterrupt = measured.atInterrupt
     }
-    if (group.kind !== "agentGroup" || !group.linkUri?.startsWith("flywheel://session/")) return nameSessions(unit, group)
+    if (group.kind !== "agentGroup" || !group.linkUri?.startsWith("flywheel://session/")) return { block: await nameSessions(unit, group), ...(atInterrupt === undefined ? {} : { atInterrupt }) }
     const childSessionId = group.linkUri.slice("flywheel://session/".length)
     if (!isAgentInFlight(group.status)) {
       const linkUri = group.linkUri
-      if (summaries.linking(linkUri).latest !== run) return nameSessions(unit, group)
+      if (summaries.linking(linkUri).latest !== run) return { block: await nameSessions(unit, group) }
       const duration = (await unit.durations(childSessionId)).accumulatedActiveMs
-      return nameSessions(unit, duration > 0 ? { ...group, duration } : group)
+      return { block: await nameSessions(unit, duration > 0 ? { ...group, duration } : group) }
     }
     const child = deps.sessionStore.get(childSessionId)
     resident.children.add(childSessionId)
@@ -486,14 +569,14 @@ export function createTranscriptProjectionCache(deps: TranscriptProjectionCacheD
     const live = { ...(await childActiveTime(unit, childSessionId, child)), ...(child ? { totalTokens: child.tokens } : {}) }
     // A workflow card draws its plan from its outline, never the tool calls
     // inside the workflow, so it reads no tool rows of the child.
-    if (card.containerKind === "workflow") return { ...card, children: [], ...live }
+    if (card.containerKind === "workflow") return { block: { ...card, children: [], ...live } }
     const childCwd = await childDirectory(childSessionId, resident.executionCwd)
     const indexed = (await ensureResident(childSessionId, childCwd).auxiliaryReaders.toolMeta.replay()).sessionActivity({
       executionCwd: childCwd, idSuffix: `#${group.id}`, presentation: "container",
     })
     const newest = indexed.blockCount > 0 ? await nameTarget(unit, await indexed.readBlock(0)) : undefined
     const activity = newest === undefined ? undefined : newestCall([newest])
-    return {
+    return { block: {
       ...card,
       totalToolCount: indexed.totalCount,
       // The publisher indexes the newest call's named-session dependency here.
@@ -501,7 +584,7 @@ export function createTranscriptProjectionCache(deps: TranscriptProjectionCacheD
       children: newest === undefined ? [] : [newest],
       ...(activity === undefined ? {} : { activity }),
       ...live,
-    }
+    } }
   }
 
   /** A running card's time, from the child's own clock: the settled active
@@ -518,7 +601,7 @@ export function createTranscriptProjectionCache(deps: TranscriptProjectionCacheD
     }
   }
 
-  return { read, createSessionReader, children, projector, projectGroupChildren, release, dispose }
+  return { read, createSessionReader, children, projector, cutCard, projectGroupChildren, release, dispose }
 }
 
 /** A workflow card with the state and the counts its workflow's summary
@@ -542,6 +625,12 @@ function stateWorkflowCard(card: AgentGroupBlock, run: ToolHistorySummary, live:
   }
   if (run.status === "paused") return { ...base, status: "paused", pausedBy: run.pausedBy }
   return { ...base, status: run.status }
+}
+
+/** The card of a child that `pausedBy` interrupted, with the figures of the cut. */
+function pausedCard(shown: AgentGroupBlock, pausedBy: PausedBy, { duration, card }: Pick<AgentGroupBlock, "duration" | "card">): AgentGroupBlock {
+  const { activity: _activity, duration: _running, ...held } = withoutState(shown)
+  return { ...held, ...(duration ? { duration } : {}), ...(card === undefined ? {} : { card }), status: "paused", pausedBy }
 }
 
 /** The card without the details of its own state: who paused it, its

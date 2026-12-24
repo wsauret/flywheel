@@ -106,7 +106,7 @@ describe("a spent model window on one account", () => {
     });
     const before = Date.now();
     const error = await requestEvents(client).then(() => { throw new Error("expected the request to reject") }, (thrown: unknown) => thrown);
-    if (!(error instanceof AllCandidatesExhaustedError)) throw new Error("expected aggregate exhaustion");
+    if (!(error instanceof AllCandidatesExhaustedError)) throw new TypeError("expected aggregate exhaustion");
     expectSafeRecheck(error, before);
     expect(error.requestFault).toBe("connection");
     expect(error.heldRoutes).toBe(true);

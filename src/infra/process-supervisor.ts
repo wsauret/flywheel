@@ -236,6 +236,15 @@ export interface LauncherScopePolicy {
   readonly priority?: ProcessPriority
 }
 
+/** `scope`'s launch capability with every launch at background priority. Tool
+ *  commands, and work that nobody waits for, start through it, so they never
+ *  compete as equals with the event loops that carry an interrupt
+ *  (ARCH-RUNTIME-021). `scope` holds each launch as its own, so there is
+ *  nothing here to close. */
+export function backgroundLauncher(scope: Pick<LauncherScope, "spawnOwned">): Pick<LauncherScope, "spawnOwned"> {
+  return { spawnOwned: (command, options) => scope.spawnOwned(command, { ...options, priority: "background" }) }
+}
+
 /** The launch authority of one command: a scope for the containers this
  *  process launches, and the guardian control a peer thread's generation is
  *  opened through for the containers it must launch itself. */

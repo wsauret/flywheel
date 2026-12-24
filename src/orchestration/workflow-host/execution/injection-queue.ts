@@ -61,6 +61,7 @@ export class WorkflowInjectionQueue implements InputSource {
   private waiter: Deferred.Deferred<WaiterWake> | null = null;
   private observeDrain: ((result: DrainResult) => void) | null = null;
   private handingOff = false;
+  private readsAtPark = false;
 
   /** The admitted stream-start boundary closes every input channel for this agent. */
   handoffStarted(): boolean {
@@ -70,6 +71,15 @@ export class WorkflowInjectionQueue implements InputSource {
   }
 
   get isHandingOff(): boolean { return this.handingOff; }
+
+  /** The loop has yet to park on an interrupt that a hand-back here already
+   *  answers. The loop also reads its input between turns, before the
+   *  interrupt that its next turn takes. A hand-back read there would leave
+   *  the agent parked with nothing to continue it, so only the park reads. */
+  holdForPark(): void { this.readsAtPark = true; }
+
+  /** The loop parked or continued, or no interrupt is left for it to park on. */
+  releaseHold(): void { this.readsAtPark = false; }
 
   /** Set a hook that observes each drain (used by the runtime adapter to
    *  emit `agent.message.injected` events and clear the subagent pending
@@ -234,6 +244,10 @@ export class WorkflowInjectionQueue implements InputSource {
   }
 
   drainPending(): AgentLoopInput | null {
+    return this.readsAtPark ? null : this.takePending();
+  }
+
+  private takePending(): AgentLoopInput | null {
     const index = this.nextPendingIndex();
     const control = this.queue[index];
     if (control?.kind === "compact" || control?.kind === "resume") {
@@ -264,7 +278,7 @@ export class WorkflowInjectionQueue implements InputSource {
     return {
       commit: async () => {
         finalize();
-        return await wake === "cancelled" ? null : this.drainPending();
+        return await wake === "cancelled" ? null : this.takePending();
       },
       cancel: async () => {
         finalize();

@@ -5,7 +5,8 @@ import { assembleProjectRuntime, type RuntimeComposition, type RuntimeCompositio
 import type { RuntimeOwnership } from "../../runtime/runtime-ownership.js"
 import { runningFoldCodeIdentity } from "../../../../infra/update/distribution/running-build.js"
 import { resolveProjectionFoldCacheDbFile } from "../../../../infra/platform/files/paths.js"
-import { attachProjectionFoldCache, openProjectionFoldCache } from "../../../../infra/substrate/projection/projection-fold-cache.js"
+import { attachProjectionFoldCache, openProjectionFoldCache, writesOnWorker } from "../../../../infra/substrate/projection/projection-fold-cache.js"
+import { usageAuthorityOnWorker } from "../../../../infra/providers/llm/usage/usage-authority-host.js"
 
 /** Composes execution over state-worker authority without acquiring its generation.
  * The caller keeps state alive until disposal completes. No startup maintenance
@@ -17,7 +18,7 @@ export async function createProjectExecutionRuntime(
     readonly accountPid: number
   },
 ): Promise<RuntimeComposition> {
-  return await assembleProjectRuntime({ ...options, served: options.state.sessions }, (scope, backgroundLane) =>
+  return await assembleProjectRuntime({ ...options, served: options.state.sessions, usageAuthorityHost: usageAuthorityOnWorker }, (scope, backgroundLane) =>
     createProjectExecutionKernel(options.projectRoot, options.state, options.accountPid, scope, backgroundLane))
 }
 
@@ -37,7 +38,7 @@ async function createProjectExecutionKernel(
   })
   // A process whose code cannot be named, such as a live checkout, reuses
   // only the versioned folds, whose owners state each change of format.
-  const cache = scope.own("projection-fold-cache", openProjectionFoldCache(resolveProjectionFoldCacheDbFile(projectRoot), runningFoldCodeIdentity()), (owned) => owned.close())
+  const cache = scope.own("projection-fold-cache", openProjectionFoldCache(resolveProjectionFoldCacheDbFile(projectRoot), runningFoldCodeIdentity(), {}, writesOnWorker), (owned) => owned.close())
   // Closed first, so no fold is saved while the runtime shuts down.
   scope.shutdown("projection-fold-cache", "stop-runners")
   attachProjectionFoldCache([state, execution.eventStore], cache, "executor")

@@ -73,7 +73,7 @@ export function mountSessionCopyActions(currentSessionId: string | null = sessio
     }
     const invoke = (node: ReturnType<typeof find>, property: string, event: FixtureEvent): void => {
       const handler = node.properties[property]
-      if (typeof handler !== "function") throw new Error(`Missing ${property} handler`)
+      if (typeof handler !== "function") throw new TypeError(`Missing ${property} handler`)
       handler(event)
     }
 

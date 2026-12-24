@@ -23,17 +23,17 @@ test("Find navigates saved occurrences inside one collapsed call and follows onl
     const bar = mounted.elements().find(node => node.properties.role === "search")!
     const type = (value: string) => {
       const handler = input.properties.onInput
-      if (typeof handler !== "function") throw new Error("No search input")
+      if (typeof handler !== "function") throw new TypeError("No search input")
       handler({ currentTarget: { value } })
     }
     const tap = (label: string) => {
       const click = mounted.elements().find(node => (node.properties["aria-label"] ?? node.children[0]?.text) === label)?.properties.onClick
-      if (typeof click !== "function") throw new Error(`Missing ${label}`)
+      if (typeof click !== "function") throw new TypeError(`Missing ${label}`)
       click()
     }
     const press = (key: string, altKey = false) => {
       const handler = bar.properties.onKeyDown
-      if (typeof handler !== "function") throw new Error("Missing Find keyboard control")
+      if (typeof handler !== "function") throw new TypeError("Missing Find keyboard control")
       handler({ key, altKey, target: input, preventDefault() {} })
     }
     tap("Each match")

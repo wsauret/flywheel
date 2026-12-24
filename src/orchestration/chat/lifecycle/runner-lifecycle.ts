@@ -247,6 +247,7 @@ export function createChatRunnerLifecycle(lifecycleInput: ChatRunnerLifecycleInp
         onAssistantMessage: (message) => { moduleHosts.noteAssistantMessage(message.content) },
       }),
       ...(requestContext ? { requestContext } : {}),
+      resetContribution: () => moduleObserver.resetContribution(),
       ...busBridge,
       waitForEventCapacity: (signal) => lifecycleInput.eventBus.waitForCapacity(signal),
       onNotification: deps.onNotification,
@@ -298,7 +299,6 @@ export function createChatRunnerLifecycle(lifecycleInput: ChatRunnerLifecycleInp
           durability.begin()
           busBridge.lifecycle.onTurnResumed()
         },
-        onCompactionContinuation: () => moduleObserver.onCompactionContinuation(),
         onTurnEnded: ({ runtimeConfig, contentRefused }) => {
           if (isLiveTurn(turn)) {
             lastTurnEnding = turn.completion.turnEnded(contentRefused === true)
@@ -669,6 +669,8 @@ export function createChatRunnerLifecycle(lifecycleInput: ChatRunnerLifecycleInp
         // A background wait may already have settled its last save point.
         if (wait.turnCut() === undefined) durability.begin()
         wait.cut("person")
+        const { saving } = durability
+        if (saving) deps.infra.sessionEventWriter.openInterruptWindow(saving)
         emit("agent.turn.interrupted", { sessionId, data: {} })
       }
       return interrupted
@@ -754,6 +756,7 @@ export function createChatRunnerLifecycle(lifecycleInput: ChatRunnerLifecycleInp
     get pendingTurnSettlement() { return durability.pendingTurnSettlement },
     get lastTurnEnding() { return lastTurnEnding },
     awaitLogicalTurnDurability: durability.awaitDurable,
+    get savingPersonInterrupt() { return wait.turnCut()?.kind === "interrupted" ? durability.saving : undefined },
     learn() {
       if (deps.rootChatCompletion?.sealed) return false
       return moduleHosts.review()

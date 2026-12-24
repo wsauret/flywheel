@@ -27,12 +27,13 @@ const temporary = temporaryDirectories();
 /** A dispatch whose runner holds until it is aborted, the way a held
  *  provider request does, or until `finish`, with every seam the pause
  *  touches recorded. With `holdOnAbort`, an abort does not end the runner, so
- *  that `finish` decides what its loop returns. `sessionEventStore` is the
- *  child's event store. With `commandHandover`, its
+ *  that `finish` decides what its loop returns. `pauseSaved` holds the save of
+ *  the child's pause, and `rolesRead` the role read of its startup, before its
+ *  runner exists. `sessionEventStore` is the child's event store. With `commandHandover`, its
  *  parent lends the child the executor's handover, and the child's run is
  *  `child-run`, its session `child`, and its conversation
  *  `child-conversation`. */
-function heldDispatch({ commandHandover, holdOnAbort = false, sessionEventStore }: { commandHandover?: CommandHandoverAuthority; holdOnAbort?: boolean; sessionEventStore?: AsyncEventStateReadSurface } = {}) {
+function heldDispatch({ commandHandover, holdOnAbort = false, pauseSaved, rolesRead, sessionEventStore }: { commandHandover?: CommandHandoverAuthority; holdOnAbort?: boolean; pauseSaved?: Promise<void>; rolesRead?: Promise<void>; sessionEventStore?: AsyncEventStateReadSurface } = {}) {
   const done = Promise.withResolvers<AgentRunResult>();
   const aborted = (): void => { if (!holdOnAbort) done.resolve({ servedRequests: 0, durationMs: 1, terminal: { kind: "aborted" } }); };
   const background = Promise.withResolvers<BackgroundExecutionOwner>();
@@ -40,13 +41,27 @@ function heldDispatch({ commandHandover, holdOnAbort = false, sessionEventStore 
   const facts: SessionFact[] = [];
   const events: RuntimeEvent[] = [];
   const deactivated: string[] = [];
+  // The windows in which the child's saves pass other sessions' saves, and
+  // whether one was open at each save of the run's pause.
+  const windows: { open: boolean }[] = [];
+  const pausesSavedFirst: boolean[] = [];
   let control: LiveChildControl | undefined;
   let runnerOptions: AgentOptions | undefined;
   const notification = createNotificationCapture();
   const track = notification.backgroundTasks.track;
   notification.backgroundTasks.track = (work) => track({ ...work, ...(work.stall ? { stall: { ...work.stall, timeoutMs: 10 } } : {}) });
   const sessionEventWriter: SessionFactWriter = discardingSessionFactWriter({
-    record: async (fact) => { facts.push(fact); return null; },
+    openInterruptWindow: (saved) => {
+      const window = { open: true };
+      windows.push(window);
+      const end = (): void => { window.open = false; };
+      void saved.then(end, end);
+    },
+    record: async (fact) => {
+      if (fact.type === "subagent.paused") { pausesSavedFirst.push(windows.some(({ open }) => open)); await pauseSaved; }
+      facts.push(fact);
+      return null;
+    },
     recordBatch: async () => null,
     recordGuarded: async () => null,
     transaction: async (fn) => { fn(); },
@@ -68,8 +83,13 @@ function heldDispatch({ commandHandover, holdOnAbort = false, sessionEventStore 
     },
   });
   const ids = ["child-run", "child", "child-conversation"];
+  const { publish } = deps.subagentSessions;
   deps.subagentSessions = {
     ...deps.subagentSessions,
+    ...(rolesRead ? { publish: async (publication) => {
+      const published = await publish(publication);
+      return { ...published, resolveRoles: async (capture) => { await rolesRead; return published.resolveRoles(capture); } };
+    } } : {}),
     ...(commandHandover ? { allocateId: () => ids.shift() ?? crypto.randomUUID() } : {}),
     registerLiveControl: (run) => { control = run; return () => { control = undefined; }; },
     deactivate: async (childSessionId) => { deactivated.push(childSessionId); },
@@ -80,10 +100,13 @@ function heldDispatch({ commandHandover, holdOnAbort = false, sessionEventStore 
     facts,
     events,
     deactivated,
+    windows,
+    pausesSavedFirst,
     notification,
     output,
     runningAtRequest,
     background: background.promise,
+    started: () => runnerOptions !== undefined,
     control: () => { if (!control) throw new Error("no live session control"); return control; },
     runner: () => { if (!runnerOptions) throw new Error("no runner"); return runnerOptions; },
     finish: (terminal: AgentRunTerminal) => { done.resolve({ servedRequests: 1, durationMs: 1, terminal }); },
@@ -151,7 +174,7 @@ describe("subagent pause", () => {
     expect(run.notification.read()).toContain("The runtime interrupted this child.");
     run.output.dispose();
   });
-  it("cuts the run, records who paused it instead of a completion, takes the child inactive, and keeps it the parent's work without a notice", async () => {
+  it("cuts the run, records who paused it ahead of other sessions' saves instead of a completion, takes the child inactive, and keeps it the parent's work without a notice", async () => {
     const run = heldDispatch();
     const launched: { session_id: string } = JSON.parse((await run.tool.execute(
       { persona: "explorer", rationale: TEST_RATIONALE, prompt: "investigate" },
@@ -163,6 +186,8 @@ describe("subagent pause", () => {
 
     expect(run.facts.map((fact) => fact.type)).toContain("subagent.paused");
     expect(run.facts.find((fact) => fact.type === "subagent.paused")?.payload).toMatchObject({ pausedBy: "person" });
+    expect(run.pausesSavedFirst).toEqual([true]);
+    expect(run.windows).toEqual([{ open: false }]);
     expect(run.facts.some((fact) => fact.type === "subagent.completed")).toBe(false);
     expect(run.deactivated).toEqual([launched.session_id]);
     // The parent's card learns of the pause; no result reaches the parent.
@@ -177,11 +202,82 @@ describe("subagent pause", () => {
     run.output.dispose();
   });
 
-  it("the runtime's pause at a planned shutdown is the same operation with its own name", async () => {
+  it.each(["person", "agent"] as const)("the card names the %s who interrupted at the cut, while the pause still saves", async (by) => {
+    const saved = Promise.withResolvers<void>();
+    const run = heldDispatch({ pauseSaved: saved.promise });
+    await run.tool.execute({ persona: "explorer", rationale: TEST_RATIONALE, prompt: "investigate" }, makeContext({ conversationId: "parent-conversation", toolUseId: "dispatch-call" }));
+    const { child } = run.control();
+    expect(child.interruptedBy).toBeUndefined();
+    let answered = false;
+    const interrupted = child.interrupt(by).then((answer) => { answered = true; return answer; });
+    expect(run.output.getBlocks().find((block) => block.kind === "agentGroup")).toMatchObject({ status: "paused", pausedBy: by });
+    expect(child.interruptedBy).toBe(by);
+    await Bun.sleep(1);
+    expect(run.facts.some((fact) => fact.type === "subagent.paused")).toBe(false);
+    expect(answered).toBe(false);
+
+    saved.resolve();
+    expect(await interrupted).toBe(true);
+    expect(run.facts.some((fact) => fact.type === "subagent.paused")).toBe(true);
+    expect(run.events.filter((event) => event.type === "agent.subagent.paused")).toHaveLength(1);
+    run.output.dispose();
+  });
+
+  it("a pause with its parent whose save fails also ends the time in which the child's saves go first", async () => {
+    const saved = Promise.withResolvers<void>();
+    const run = heldDispatch({ pauseSaved: saved.promise });
+    await run.tool.execute({ persona: "explorer", rationale: TEST_RATIONALE, prompt: "investigate" }, makeContext({ conversationId: "parent-conversation", toolUseId: "dispatch-call" }));
+    const { child, settled } = run.control();
+    void child.interrupt("with-parent");
+    expect(run.windows).toEqual([{ open: true }]);
+    saved.reject(new Error("the store refused the pause"));
+    await settled;
+    expect(run.facts.some((fact) => fact.type === "subagent.paused")).toBe(false);
+    expect(run.windows).toEqual([{ open: false }]);
+    run.output.dispose();
+  });
+
+  it("a cut while the child still starts keeps its runner from starting", async () => {
+    const read = Promise.withResolvers<void>();
+    const run = heldDispatch({ rolesRead: read.promise });
+    const launched = run.tool.execute({ persona: "explorer", rationale: TEST_RATIONALE, prompt: "investigate" }, makeContext({ conversationId: "parent-conversation", toolUseId: "dispatch-call" })).catch((error: unknown) => error);
+    await Bun.sleep(1);
+    const interrupted = run.control().child.interrupt("person");
+    read.resolve();
+    await launched;
+    expect(run.started()).toBe(false);
+    expect(await interrupted).toBe(true);
+    expect(run.output.getBlocks().find((block) => block.kind === "agentGroup")).toMatchObject({ status: "paused", pausedBy: "person" });
+    expect(run.facts.find((fact) => fact.type === "subagent.paused")?.payload).toMatchObject({ pausedBy: "person" });
+    run.output.dispose();
+  });
+
+  it("a refused interrupt of a person or the parent answers while the handoff still settles, and the exit's waits for it", async () => {
+    const run = heldDispatch();
+    await run.tool.execute({ persona: "explorer", rationale: TEST_RATIONALE, prompt: "investigate" }, makeContext({ conversationId: "parent-conversation", toolUseId: "dispatch-call" }));
+    const settlement = await holdSettlement(run);
+    run.runner().runtimeSurfaces?.handoff?.onContent({ summary: "the result" });
+    run.finish({ kind: "completed" });
+    await settlement.closing;
+    const { child } = run.control();
+    const answers: string[] = [];
+    const asked = (["exit", "person", "agent"] as const).map((by) => child.interrupt(by).then((answer) => { answers.push(`${by}:${answer}`); }));
+    await Bun.sleep(1);
+    expect(answers).toEqual(["person:false", "agent:false"]);
+
+    settlement.release();
+    await Promise.all(asked);
+    expect(answers).toEqual(["person:false", "agent:false", "exit:false"]);
+    expectCompletedAs(run, "completed");
+    run.output.dispose();
+  });
+
+  it("the runtime's pause at a planned shutdown is the same operation with its own name, and its save passes no other session's", async () => {
     const run = heldDispatch();
     await run.tool.execute({ persona: "explorer", rationale: TEST_RATIONALE, prompt: "investigate" }, makeContext({ conversationId: "parent-conversation", toolUseId: "dispatch-call" }));
     await run.control().child.interrupt("runtime");
     expect(run.facts.find((fact) => fact.type === "subagent.paused")?.payload).toMatchObject({ pausedBy: "runtime" });
+    expect(run.windows).toEqual([]);
     expect(run.output.getBlocks().find((block) => block.kind === "agentGroup")).toMatchObject({ status: "paused", pausedBy: "runtime" });
     run.output.dispose();
   });
@@ -290,11 +386,11 @@ describe("subagent pause", () => {
     await run.tool.execute({ persona: "explorer", rationale: TEST_RATIONALE, prompt: "investigate" }, makeContext({ conversationId: "parent-conversation", toolUseId: "dispatch-call" }));
     run.runner().runtimeSurfaces?.handoff?.onContent({ summary: "the result" });
     // The runner returns aborted if the interrupt cuts it, and completed if not.
-    const interrupted = run.control().child.interrupt("person");
+    const { child, settled } = run.control();
+    expect(await child.interrupt("person")).toBe(false);
     run.finish({ kind: "completed" });
-    const answer = await interrupted;
+    await settled;
     expectCompletedAs(run, "completed");
-    expect(answer).toBe(false);
     run.output.dispose();
   });
 
@@ -311,11 +407,11 @@ describe("subagent pause", () => {
       run.runner().onEvent(createRuntimeEvent("model.assistant_message.recorded", { type: "model.assistant_message.recorded", message: { content: [{ type: "text", text: "the answer" }] } }));
       run.finish(terminal);
       await settlement.closing;
-      const interrupted = run.control().child.interrupt("person");
+      const { child, settled } = run.control();
+      expect(await child.interrupt("person")).toBe(false);
       settlement.release();
-      const answer = await interrupted;
+      await settled;
       expectCompletedAs(run, status);
-      expect(answer).toBe(false);
       run.output.dispose();
     } finally {
       capacity?.dispose();
@@ -368,7 +464,9 @@ describe("subagent pause", () => {
     const interrupted = run.control().child.interrupt("person");
     run.finish(refusedWrite);
     const answer = await interrupted;
-    expectCompletedAs(run, "failed");
+    expect(run.facts.find((fact) => fact.type === "subagent.completed")?.payload).toMatchObject({ status: "failed" });
+    expect(run.facts.some((fact) => fact.type === "subagent.paused")).toBe(false);
+    expect(run.deactivated).toEqual([]);
     expect(answer).toBe(true);
     run.output.dispose();
   });

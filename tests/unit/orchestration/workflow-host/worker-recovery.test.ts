@@ -45,8 +45,9 @@ it("parks a step with a model that fails selection without starting another run 
   try {
     expect(await Promise.race([firstWait.promise, run.then(() => "ended")])).toMatchObject({ model, reason: "not_offered" })
     const control = liveSessionControl(authority.reader, sessionId)
-    expect(control?.member?.interrupt("person")).toBe(true)
+    const interrupted = control?.member?.interrupt("person")
     expect(await Promise.race([parked.promise, secondWait.promise.then(() => "rearmed"), run.then(() => "ended")])).toBe("parked")
+    expect(await interrupted).toBe(true)
     expect(attempts).toBe(1)
     expect(await control?.state()).toBe("interrupted")
     expect(await readChatTurnEnd(authority.projectionReader, CONVERSATION)).toMatchObject({ end: { reason: "paused", pausedBy: "person" } })

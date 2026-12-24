@@ -106,7 +106,7 @@ test("the real state Worker fences every executor state producer while account w
       expect((await recovered.eventReader.readSlice({})).facts.slice(0, before.length)).toEqual([...before])
       expect(await recovered.eventReader.readInFlight("session", ["usage.settlement", "finalized-tool-result"])).toEqual([])
       expect((await recovered.eventReader.readSlice({ sessionId: "session", types: ["tool.result.recorded"] })).facts.map((event) => {
-        if (event instanceof Error) throw new Error("Unexpected corrupt result fact", { cause: event })
+        if (event instanceof Error) throw new TypeError("Unexpected corrupt result fact", { cause: event })
         return [event.payload.toolUseId, event.payload.outcome]
       })).toEqual([["finished", "ok"], ["interrupted", "interrupted"]])
       const fileFacts = createSessionFactWriter({ sessionId: "session", writer: recovered.eventWriter })
@@ -126,7 +126,7 @@ test("the real state Worker fences every executor state producer while account w
         expect(await state.execution({ kind: "generation.recover", projectId: "project", generation: 2 })).toEqual({ kind: "ok" })
         expect(await recovered.eventReader.readInFlight("session", "file.mutation")).toEqual([])
         expect((await recovered.eventReader.readSlice({ sessionId: "session", types: ["file.mutation.settled", "file.changed"] })).facts.map((event) => {
-          if (event instanceof Error) throw new Error("Unexpected corrupt file fact", { cause: event })
+          if (event instanceof Error) throw new TypeError("Unexpected corrupt file fact", { cause: event })
           return [event.type, event.payload.outcome]
         })).toEqual([["file.mutation.settled", "indeterminate"]])
         expect(await state.execution({ kind: "generation.admit", projectId: "project", generation: 3 })).toEqual({ kind: "ok" })

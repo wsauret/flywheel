@@ -275,7 +275,7 @@ export async function requestValidSkillCorpusCleanupResponse(
     remainingAttempts -= result.attempts;
     const parsed = parseSkillCorpusCleanupResponse(request, result.output);
     if (parsed.ok) {
-      if (typeof result.output !== "string") throw new Error("Cleanup response parser accepted missing output");
+      if (typeof result.output !== "string") throw new TypeError("Cleanup response parser accepted missing output");
       return result.output;
     }
     if (typeof result.output !== "string" || remainingAttempts === 0) {

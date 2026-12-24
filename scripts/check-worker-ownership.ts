@@ -55,6 +55,8 @@ const APPROVED_SPAWNER_SITES = [
   { role: "streaming-edit-validation", file: "src/orchestration/agent-runtime/tools/edit/streaming-edit-validation.ts", owner: "createStreamingEditValidationService", factory: "createBoundedWorkerSpawner" },
   { role: "bash-private-copy", file: "src/orchestration/agent-runtime/tools/bash/private-copy/bash-private-copy-jobs.ts", owner: "createPrivateCopyJobs", factory: "createBoundedWorkerSpawner" },
   { role: "models-document", file: "src/infra/providers/llm/models/models-document-job.ts", owner: "runModelsDocumentJob", factory: "createBoundedWorkerSpawner" },
+  { role: "projection-fold-cache", file: "src/infra/substrate/projection/projection-fold-cache.ts", owner: "writesOnWorker", factory: "createBoundedWorkerSpawner" },
+  { role: "usage-authority", file: "src/infra/providers/llm/usage/usage-authority-host.ts", owner: "usageAuthorityOnWorker", factory: "createBoundedWorkerSpawner" },
   { role: "transcript-find", file: "src/orchestration/app-service/projections/output/transcript-find.ts", owner: "countOnWorker", factory: "createBoundedWorkerSpawner" },
   { role: "code-mode-invocation", file: "src/orchestration/modules/code-mode/invocation/worker-pool.ts", owner: "spawnInvocationWorker", factory: "createBoundedWorkerSpawner" },
   { role: "runtime-maintenance", file: "src/orchestration/app-service/background/runtime-maintenance-owner.ts", owner: "runMaintenanceWorkerJob", factory: "createBoundedWorkerSpawner" },

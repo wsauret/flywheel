@@ -56,7 +56,7 @@ export function makeMockOwnedProcess(overrides?: Partial<OwnedProcess>): OwnedPr
 export interface OwnedSpawnProbe {
   readonly spawnOwned: OwnedSpawn;
   /** One entry per launch, in order. */
-  readonly launches: Array<{ cmd: readonly string[]; cwd: string | undefined; env: { [key: string]: string | undefined } | undefined; stdin?: "ignore"; handover?: boolean }>;
+  readonly launches: Array<{ cmd: readonly string[]; cwd: string | undefined; env: { [key: string]: string | undefined } | undefined; stdin?: "ignore"; handover?: boolean; priority?: "background" }>;
   /** Containers this tool asked its owner to terminate, in order. */
   readonly terminated: number[];
 }
@@ -70,7 +70,7 @@ export function ownedSpawnProbe(make: () => OwnedProcess = () => makeMockOwnedPr
     launches,
     terminated,
     spawnOwned: async (cmd, options) => {
-      launches.push({ cmd, cwd: options?.cwd, env: options?.env, ...(options?.stdin ? { stdin: options.stdin } : {}), ...(options?.handover === undefined ? {} : { handover: options.handover }) });
+      launches.push({ cmd, cwd: options?.cwd, env: options?.env, ...(options?.stdin ? { stdin: options.stdin } : {}), ...(options?.handover === undefined ? {} : { handover: options.handover }), ...(options?.priority === undefined ? {} : { priority: options.priority }) });
       const owned = make();
       return {
         ...owned,

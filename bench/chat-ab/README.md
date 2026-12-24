@@ -374,7 +374,7 @@ For a source comparison, use the same provider for both revisions. Local runs ca
 | Provider | Credential |
 |---|---|
 | `chatgpt` | The selected profile must have exactly one ChatGPT account. The host keeps its refresh token. |
-| `opencode_go` | The selected profile must have exactly one subscription account for this provider. |
+| `opencode_go`, `omp_pass` | The selected profile must have exactly one subscription account for this provider. |
 | `claude_agent_sdk` | A Claude subscription token from `claude setup-token`. Set `CLAUDE_CODE_OAUTH_TOKEN` or select a macOS keychain item with `GUIDANCE_CLAUDE_KEYCHAIN_ITEM`, not both. The supported items are `flywheel-claude-oauth-token` (default) and `flywheel-claude-oauth-token-2`. |
 | `openai_api` | The selected profile's OpenAI API key. Requests incur API charges. |
 | `anthropic_api` | The selected profile's Anthropic API key. Requests incur API charges. |
@@ -675,4 +675,4 @@ A coding, Chat, or workflow-audit results directory holds:
 - `summary-<pair-hash>.json` (coding and workflow audit): the latest judge run's slot results, beside the ledger of the same hash. Its shape is `{ "a": { "campaign": <dir>, "treatment": <id>, "wins": <n> }, "b": { "campaign": <dir>, "treatment": <id>, "wins": <n> }, "ties": <n>, "unjudged": <n>, "usd": <number or null> }`. `b.campaign` is the baseline directory of a baseline judge. `unjudged` counts pairs with no current verdict, and `usd` is the estimated spend of every recorded judge call, or null when any call's spend is unavailable. The judge also prints it as `summary`; a dry run prints it and writes nothing.
 - `score-<judge>/` and `compare-<baseline>-<judge>/` (Chat): judge ledgers and reports.
 
-Before you change this harness, run `bun run test -- tests/unit/bench` and `bun run lint:bench`. Check the documented no-spend commands again after you change source preparation, isolation, or subject arguments.
+Before you change this harness, run `bun run test -- tests/unit/bench` and `bun run lint:test-types`. Check the documented no-spend commands again after you change source preparation, isolation, or subject arguments.

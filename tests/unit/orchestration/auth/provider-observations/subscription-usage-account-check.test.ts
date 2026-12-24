@@ -122,7 +122,6 @@ describe("account-scoped subscription usage checks", () => {
       }]])),
       thresholds: () => [],
     })
-    const authority = service.store()!
     const target = service.checkAccounts([key("a")], { forceRefresh: true })
     await started.promise
     service.closeAdmission()
@@ -130,11 +129,11 @@ describe("account-scoped subscription usage checks", () => {
     const shutdown = service.settled().then(() => { closed = true })
     await aborted.promise
     expect(closed).toBe(false)
-    expect(() => authority.revision()).not.toThrow()
+    await expect(service.authority.call("metadata")).resolves.toMatchObject({ profileId: "default" })
     release.resolve()
     expect(await target).toBeUndefined()
     await shutdown
-    expect(() => authority.revision()).toThrow("disposed")
+    await expect(service.authority.call("metadata")).rejects.toThrow("closed")
   })
 
   test("a successful reset refreshes metrics captured before a pending credit-detail read", async () => {
@@ -174,8 +173,8 @@ describe("account-scoped subscription usage checks", () => {
     })
     try {
       await service.check()
-      const authority = service.store()!
-      const reviewed = { authorityIncarnation: authority.incarnation(), revision: authority.revision() }
+      const { incarnation: authorityIncarnation, revision } = await service.authority.call("metadata")
+      const reviewed = { authorityIncarnation, revision }
       const sibling = service.snapshot()?.accounts.find((row) => row.account.providerId === "sibling")
       const oldRead = service.checkAccounts([key("chatgpt")], { forceRefresh: true })
       await detailsStarted.promise
@@ -196,7 +195,6 @@ describe("account-scoped subscription usage checks", () => {
       })
       expect(reads).toEqual({ chatgpt: 3, sibling: 1 })
       expect(service.snapshot()?.accounts.find((row) => row.account.providerId === "sibling")).toBe(sibling)
-      expect(service.store()).toBe(authority)
     } finally {
       releaseDetails.resolve()
       service.closeAdmission()
@@ -227,8 +225,8 @@ describe("account-scoped subscription usage checks", () => {
       thresholds: () => [], now: () => 10_000,
     })
     await service.check()
-    const authority = service.store()!
-    const reviewed = { authorityIncarnation: authority.incarnation(), revision: authority.revision() }
+    const { incarnation: authorityIncarnation, revision } = await service.authority.call("metadata")
+    const reviewed = { authorityIncarnation, revision }
     hold = true
     const full = service.check({ forceRefresh: true })
     await started.promise
@@ -244,7 +242,6 @@ describe("account-scoped subscription usage checks", () => {
       kind: "supported", snapshot: { observedAtMs: 10_003 },
     })
     expect(service.snapshot()?.accounts.find((row) => row.account.providerId === "b")).toBe(fullSnapshot?.accounts.find((row) => row.account.providerId === "b"))
-    expect(service.store()).toBe(authority)
     await service.settled()
   })
 })

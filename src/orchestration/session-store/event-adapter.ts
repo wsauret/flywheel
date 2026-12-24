@@ -73,6 +73,11 @@ export class SessionEventAdapter implements SessionOutputSink {
       return
     }
     switch (event.type) {
+      // An interrupt shows at its cut. The loop parks only after the cut
+      // turn unwinds and its record is saved, and then changes nothing here.
+      case "agent.turn.interrupted":
+        updateEntry({ runnerState: "idle", streamingStartedAt: null, waitingOnBackgroundWork: false })
+        break
       case "agent.turn.parked":
         updateEntry({
           runnerState: "idle",

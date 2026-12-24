@@ -7,6 +7,7 @@ import type { WorkflowAgentLive, WorkflowLiveView } from "../../../../protocol/s
 import { workflowLiveCursor } from "../../../../protocol/modules/workflows.js"
 import type { StartedAgent } from "../../../../workflows/vm/host/host-commit-controller.js"
 import type { SessionEntry, SessionStore } from "../../../session-store/types.js"
+import { liveSessionControl } from "../../../session/control/live-session-control.js"
 import { entryActivity } from "../../../session-store/activity.js"
 import { workflowMembershipReader, type WorkflowMember } from "../../../session/metadata/workflow-membership.js"
 import { workflowRunReader } from "../../../module-contract/module-catalog.js"
@@ -44,21 +45,40 @@ interface Member { readonly sessionId: string; readonly attemptId: string }
  *  clock there; any other member reads the active time that its session
  *  recorded. Only a started agent, one whose attempt runs or that an
  *  interrupt holds, counts its operations live; a settled agent's count is
- *  its attempt's outcome. Compact activity derives from ordinary member
+ *  its attempt's outcome. While the agent runs, its own cut says whether it
+ *  is interrupted, because the store learns of a cut and of its end later.
+ *  Compact activity derives from ordinary member
  *  state, never another transcript buffer. */
-function composeAgent(workflow: Pick<HeldWorkflow, "conversationOf" | "durable" | "recorded">, { sessionId, attemptId }: Member, sessions: LiveEntries | undefined): WorkflowAgentLive {
+function composeAgent(workflow: Pick<HeldWorkflow, "conversationOf" | "durable" | "recorded">, { sessionId, attemptId }: Member, sessions: LiveEntries | undefined, reader: AsyncEventStateReadSurface): WorkflowAgentLive {
+  const live = liveSessionControl(reader, sessionId)?.member
   const entry = sessions?.get(sessionId)
   const prior = workflow.durable.get(attemptId)
+  const interruptedAt = live ? live.interruptedAt : prior?.interruptedAt
   const operations = workflow.conversationOf.has(attemptId) ? entry?.operations ?? prior?.operations ?? 0 : undefined
   if (entry) {
-    const time = { duration: entry.accumulatedActiveMs, ...(entry.streamingStartedAt === null ? {} : { activeStartedAt: entry.streamingStartedAt }) }
-    return agentLive(sessionId, attemptId, operations, entry.outputBlocks(), entryActivity(entry), time, prior?.interruptedAt)
+    return agentLive(sessionId, attemptId, operations, entry.outputBlocks(), entryActivity(entry), entryTime(entry), interruptedAt)
   }
   return {
     attemptId, sessionId, duration: workflow.recorded.get(sessionId) ?? 0, revision: 0,
     ...(operations === undefined ? {} : { operations }),
-    ...(prior?.interruptedAt ? { interruptedAt: prior.interruptedAt } : {}),
+    ...(interruptedAt === undefined ? {} : { interruptedAt }),
   }
+}
+
+/** The active clock of a member that a live entry holds. */
+function entryTime(entry: Pick<SessionEntry, "accumulatedActiveMs" | "streamingStartedAt">): Pick<WorkflowAgentLive, "duration" | "activeStartedAt"> {
+  return { duration: entry.accumulatedActiveMs, ...(entry.streamingStartedAt === null ? {} : { activeStartedAt: entry.streamingStartedAt }) }
+}
+
+/** The held agent with its cut, or with the end of its cut, and with the
+ *  state and the clock that move with it. It never scans the agent's blocks:
+ *  a cut changes none of them. */
+function withCut(held: WorkflowAgentLive, interruptedAt: number | undefined, entry: ReturnType<LiveEntries["get"]>): WorkflowAgentLive {
+  const { interruptedAt: _interruptedAt, ...agent } = held
+  const cut = interruptedAt === undefined ? {} : { interruptedAt }
+  if (!entry) return { ...agent, ...cut }
+  const { activeStartedAt: _activeStartedAt, ...rest } = agent
+  return { ...rest, ...entryTime(entry), ...(held.runtimeActivity === undefined ? {} : { runtimeActivity: entryActivity(entry) }), ...cut }
 }
 
 /** Whether composing the named members reads recorded active time: only a
@@ -170,7 +190,7 @@ async function loadWorkflow(reader: AsyncEventStateReadSurface, workflowId: stri
   const workflow = heldWorkflow(memberships, started, servedAttempts(starts, queue?.attempts ?? []))
   await readDurable(agents, workflowId, workflow, started.map(({ conversationId }) => conversationId), sessions)
   if (readsRecorded(workflow, workflow.members.keys(), sessions)) workflow.recorded = await readWorkflowMemberDurations(reader, workflowId)
-  for (const member of workflow.members.values()) workflow.agents.set(member.sessionId, composeAgent(workflow, member, sessions))
+  for (const member of workflow.members.values()) workflow.agents.set(member.sessionId, composeAgent(workflow, member, sessions, reader))
   return workflow
 }
 
@@ -223,7 +243,7 @@ export function createWorkflowLiveProtocolProjection(deps: WorkflowLiveProtocolP
     for (const sessionId of sessionIds) {
       const member = workflow.members.get(sessionId)
       const kept = workflow.agents.get(sessionId)
-      const agent = member && composeAgent(workflow, member, deps.sessionStore)
+      const agent = member && composeAgent(workflow, member, deps.sessionStore, deps.reader)
       if (!agent) {
         if (workflow.agents.delete(sessionId)) reordered = true
         continue
@@ -348,6 +368,21 @@ export function createWorkflowLiveProtocolProjection(deps: WorkflowLiveProtocolP
       }
     }
     if (touched.size === 0) return
+    // A cut and its end show at once. The queued work below waits for the
+    // store reads of every earlier change.
+    for (const [workflowId, sessionIds] of touched) {
+      const workflow = held.get(workflowId)
+      if (!workflow) continue
+      const moved = sessionIds.flatMap((sessionId) => {
+        const live = liveSessionControl(deps.reader, sessionId)?.member
+        const agent = workflow.agents.get(sessionId)
+        if (!live || !agent || live.interruptedAt === agent.interruptedAt) return []
+        const patched = withCut(agent, live.interruptedAt, deps.sessionStore.get(sessionId))
+        workflow.agents.set(sessionId, patched)
+        return [patched]
+      })
+      if (moved.length > 0) deps.publish({ cursor: workflowLiveCursor(workflowId), payload: { kind: "workflow_live.changed", agents: moved } })
+    }
     sync(async () => {
       for (const [workflowId, sessionIds] of touched) {
         const workflow = held.get(workflowId)

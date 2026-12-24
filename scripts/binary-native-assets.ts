@@ -345,7 +345,7 @@ function stringDictionary(value: unknown): StringDictionary | undefined {
   if (typeof value !== "object" || value === null || Array.isArray(value)) throw new Error("Invalid package.json dependency map");
   const dictionary: StringDictionary = {};
   for (const [name, version] of Object.entries(value)) {
-    if (typeof version !== "string") throw new Error("Invalid package.json dependency version");
+    if (typeof version !== "string") throw new TypeError("Invalid package.json dependency version");
     dictionary[name] = version;
   }
   return dictionary;

@@ -11,6 +11,7 @@
 import { Log } from "../../../../infra/diagnostics/log.js";
 import { loggedOperation } from "../../../../infra/diagnostics/operation-log.js";
 import { ownedCommandRunner } from "../../../../infra/owned-command.js";
+import { backgroundLauncher } from "../../../../infra/process-supervisor.js";
 import { liveExecutionCwd } from "../../types.js";
 import type { AgentLoopOptions } from "../../agent-loop-types.js";
 import { createScratchReminder } from "./scratch-reminder.js";
@@ -41,7 +42,8 @@ export function createCleanupReminders(options: CleanupReminderOptions, handsOff
   const worktrees = options.background?.shell.worktrees;
   const scratch = createScratchReminder(options.scratchDir, options.providerSessionKey);
   // A loop with no launcher runs no command, so it created no worktree that a published check could judge.
-  const runGit = options.launcher ? ownedCommandRunner(options.launcher) : undefined;
+  // Nobody waits for these checks, so they run below the service (ARCH-RUNTIME-021).
+  const runGit = options.launcher ? ownedCommandRunner(backgroundLauncher(options.launcher)) : undefined;
   const measure = (): Promise<void> => loggedOperation({ log, operation: "cleanup reminder measurement", slowMs: SLOW_MEASUREMENT_MS, fields: { providerSessionKey: options.providerSessionKey } }, async () => {
     await Promise.all([runGit ? worktrees?.refresh(runGit) : undefined, scratch.refresh()]);
   });

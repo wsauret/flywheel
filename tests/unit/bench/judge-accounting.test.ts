@@ -262,10 +262,13 @@ describe("judge call held by provider capacity", () => {
   });
 
   it("ends as cancelled when the caller cancels during the wait", async () => {
-    const held = heldJudge(() => Date.now() + 60_000);
     const controller = new AbortController();
+    // The run that states the hold schedules the stop, so the stop always falls in the wait that follows that run.
+    const held = heldJudge(() => {
+      setTimeout(() => controller.abort(), 0);
+      return Date.now() + 60_000;
+    });
     const attempts: JudgeAttemptReport[] = [];
-    setTimeout(() => controller.abort(), 10);
 
     const scores = await scoreReviews(REVIEWS, REVIEW_MANIFESTS, held.judge, {
       signal: controller.signal,

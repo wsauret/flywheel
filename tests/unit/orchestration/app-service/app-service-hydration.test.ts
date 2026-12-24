@@ -277,6 +277,28 @@ describe("FlywheelAppService session hydration", () => {
     expect((await outputBlocks(service, "chat-1"))[0]).toMatchObject({ kind: "text", content: "compacted" })
   })
 
+  test("a held catalog read does not delay an interrupt's cut", async () => {
+    const entries = new Map<string, SessionEntry>([["chat-1", chatEntry()]])
+    const read = Promise.withResolvers<void>()
+    const manager = managerWithSessions([durableRow("chat-1")], {
+      listForIds: async (ids) => { await read.promise; return { sessions: ids.includes("chat-1") ? [durableRow("chat-1")] : [], errors: [] } },
+    })
+    const cut: string[] = []
+    const service = createFlywheelAppService({
+      projection: createFrontendProjection({ projectRoot: tmpdir(), sessionStore: fakeSessionStore(entries), manager }),
+      bus: createRuntimeUiBus(),
+      ...projectionsFor(entries),
+      runtimeSupervisor: runtimeSupervisor({ interruptSession: async (sessionId) => { cut.push(sessionId); return true } }),
+    })
+
+    const answer = service.dispatch({ type: "chat.interrupt", sessionId: "chat-1" })
+    await Bun.sleep(0)
+    expect(cut).toEqual(["chat-1"])
+
+    read.resolve()
+    expect(await answer).toMatchObject({ ok: true, sessionId: "chat-1", sessionCatalogRow: { id: "chat-1" } })
+  })
+
   test("recallQueuedMessage resolves the supervisor's async recall payload", async () => {
     const entries = new Map<string, SessionEntry>([["chat-1", chatEntry()]])
     const store = fakeSessionStore(entries)

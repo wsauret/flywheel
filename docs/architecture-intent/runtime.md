@@ -80,7 +80,7 @@ The account placement constructs and invokes no runners, providers, tools, or pr
 
 ## ARCH-RUNTIME-011: Auxiliary Workers are bounded owned resources, not runtimes
 
-Auxiliary Workers, such as history, maintenance, update installation, edit copies, model documents, Code Mode, and hard-exit timing, are owned resources inside one process lifetime. They are never agent runtimes or detached services, and none shares the primary write connection. One reviewed Worker construction authority and one registry of per-role generation budgets bound every role, so no restart path can create unbounded native handles. Filesystem and interpreter work run on these Workers so they never block the executor event loop.
+Auxiliary Workers, such as history, maintenance, update installation, edit copies, model documents, Code Mode, fold cache writes, the profile Usage authority, and hard-exit timing, are owned resources inside one process lifetime. They are never agent runtimes or detached services, and none shares the primary write connection. One reviewed Worker construction authority and one registry of per-role generation budgets bound every role, so no restart path can create unbounded native handles. Filesystem and interpreter work run on these Workers so they never block the executor event loop.
 Because: Each Worker retains a native resource for its lifetime on some platforms, so construction is a safety contract, not only retry policy.
 
 ## ARCH-RUNTIME-087: The owner of an operation prepares for the next action
@@ -143,7 +143,7 @@ Process exit, observed through owned-process supervision, is the only death sign
 
 ## ARCH-RUNTIME-021: Tool commands run at lower priority inside a normal service class
 
-Tool commands and their supervisors run at a lower OS scheduling priority established before their payload starts. The account process, the state Worker, and the executor are not lowered, and the event loops that carry an interrupt are scheduled ahead of tool commands. Every service registration runs the service tree at the normal interactive class, with no manager stop for elapsed time or battery state and no stop timeout shorter than the service's own drain.
+Tool commands and their supervisors run at a lower OS scheduling priority established before their payload starts. The account process, the state Worker, and the executor are not lowered, and the event loops that carry an interrupt are scheduled ahead of tool commands. On Windows, the account process and the executor run one priority class above normal, which no command that they start inherits. Every service registration runs the service tree at the normal interactive class, with no manager stop for elapsed time or battery state and no stop timeout shorter than the service's own drain.
 
 Not: A background-class service registration, which throttles every descendant with no way out.
 

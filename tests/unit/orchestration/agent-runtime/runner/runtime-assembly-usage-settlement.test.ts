@@ -143,7 +143,7 @@ test.each(["durable-tree", "replay"] as const)("only the durable owner recovers 
       usageProfile: {
         profileId: "profile-1",
         authorityIncarnation: "incarnation-1",
-        acquireAuthority: async (profileId) => ({ profileId, authorityIncarnation: "incarnation-1", append: () => { acquired.push(profileId); return { kind: "appended" as const } }, release: async () => {} }),
+        acquireAuthority: async (profileId) => ({ profileId, authorityIncarnation: "incarnation-1", append: async () => { acquired.push(profileId); return { kind: "appended" as const } }, release: async () => {} }),
       },
     }
     const signal = new AbortController().signal
@@ -245,7 +245,7 @@ test.each(["session", "workflow"] as const)("auxiliary replay settles once under
       acquireAuthority: async (profileId) => ({
         profileId,
         authorityIncarnation: "incarnation-1",
-        append: (entry) => { entries.push(entry); return { kind: "appended" as const } },
+        append: async (entry) => { entries.push(entry); return { kind: "appended" as const } },
         release: async () => {},
       }),
     },
@@ -331,7 +331,7 @@ test("stateless profile-backed runs report subscription-equivalent cost", async 
       acquireAuthority: async () => ({
         profileId: "profile-1",
         authorityIncarnation: "incarnation-1",
-        append: (entry) => {
+        append: async (entry) => {
           appended.push(entry)
           return { kind: "appended" as const }
         },

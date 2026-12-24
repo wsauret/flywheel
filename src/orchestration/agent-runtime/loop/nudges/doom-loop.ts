@@ -1,5 +1,5 @@
 import type { ToolCall } from "../../llm/types.js";
-import { formatRuntimeNotification } from "../../../session/control/background-work/runtime-notifications.js";
+import { formatRuntimeNotification } from "../../../../infra/providers/llm/runtime-notifications.js";
 
 const THRESHOLD = 3;
 

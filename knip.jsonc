@@ -32,10 +32,12 @@
       "ignoreDependencies": ["babel-preset-solid", "@babel/preset-typescript"]
     },
     "relay": {
-      // The Worker entry wrangler deploys, the counting Worker the storage
-      // tests serve by path, the bootstrap the hosted page bundles, and the
-      // build and dev scripts that produce and serve it.
-      "entry": ["worker/src/index.ts", "worker/test/counting-relay.ts", "app/bootstrap.ts", "app/sw/sw.ts", "app/serve.ts", "**/*.test.ts"],
+      // The Worker's own tsconfig names its runtime types; nothing imports them.
+      "typescript": { "config": ["worker/tsconfig.json"] },
+      // The counting Worker the storage tests serve by path, the bootstrap the
+      // hosted page bundles, and the build and dev scripts that produce and
+      // serve it. knip reads the Worker entry from the wrangler configuration.
+      "entry": ["worker/test/counting-relay.ts", "app/bootstrap.ts", "app/sw/sw.ts", "app/serve.ts", "**/*.test.ts"],
       "project": ["worker/src/**/*.ts", "worker/test/**/*.ts", "app/sw/*.ts", "app/*.ts"]
     },
     "website": {

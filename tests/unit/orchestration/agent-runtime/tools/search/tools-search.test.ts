@@ -93,7 +93,7 @@ describe("search tool", () => {
 
     expect(result.outcome).toBe("ok");
     // Five lines total; the three overlapping windows must not repeat any of them.
-    if (typeof result.content !== "string") throw new Error("expected text search output");
+    if (typeof result.content !== "string") throw new TypeError("expected text search output");
     expect(result.content.split("filler a").length - 1).toBe(1);
     expect(result.content.split("needle two").length - 1).toBe(1);
     expect(result.content.split("# clustered.txt").length - 1).toBe(1);
@@ -424,7 +424,7 @@ describe("search tool", () => {
         makeContext({ executionCwd: tmpDir, protectedTraversalRoots: [fs.realpathSync.native(protectedRoot)] }),
       );
       expect(result.content).toContain("No matches found");
-      if (typeof result.content !== "string") throw new Error("expected string content");
+      if (typeof result.content !== "string") throw new TypeError("expected string content");
       expect(result.content.match(/file\(s\) were skipped/g)).toHaveLength(1);
       expect(result.content.match(/linked directory branch\(es\)/g)).toHaveLength(1);
     } finally {
@@ -528,7 +528,7 @@ describe("search tool", () => {
 
     for (const result of results) {
       expect(result.outcome).toBe("ok");
-      if (typeof result.content !== "string") throw new Error("expected text search output");
+      if (typeof result.content !== "string") throw new TypeError("expected text search output");
       expect(result.content.indexOf("z-bundle.js")).toBeLessThan(result.content.indexOf("a-usage.js"));
     }
   });
@@ -604,7 +604,7 @@ describe("search tool", () => {
       );
       expect(result.outcome).toBe("ok");
       expect(result.content).toStartWith("Found matches in 3 file(s); best: c-definition.ts [def]");
-      if (typeof result.content !== "string") throw new Error("expected text search output");
+      if (typeof result.content !== "string") throw new TypeError("expected text search output");
       expect(result.content.split("\n\n")[1]?.split("\n")).toEqual([
         "c-definition.ts", "b-sparse.ts", "a-dense.ts",
       ]);

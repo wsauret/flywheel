@@ -224,7 +224,7 @@ describe("protocol module registry composition", () => {
       eventWriter: {
         append: refuseWrite, appendBatch: refuseWrite, appendGuarded: refuseWrite, appendBatchGuarded: refuseWrite, stageSessionContentNodes: refuseWrite,
         pruneSupersededEvents: async () => 0, pruneSupersededKeyedEvents: async () => 0,
-        putInFlight: refuseWrite, dropInFlight: refuseWrite, swapInFlight: refuseWrite, swapInFlightBatch: refuseWrite,
+        putInFlight: refuseWrite, dropInFlight: refuseWrite, swapInFlight: refuseWrite, swapInFlightBatch: refuseWrite, openInterruptWindow: refuseWrite,
       },
       manager: fakeManager(),
       sessionStore: fakeSessionStore(new Map()),

@@ -8,7 +8,7 @@
 // when debt is paid. Prints each such finding and entry; a clean run prints
 // one summary line.
 //
-// The model asks the TypeScript 7 compiler (`typescript/unstable/async`),
+// The model asks the TypeScript 7 compiler (`typescript/async`),
 // which runs in its own process that the `typescript` package starts. Its
 // API takes no spawn options, so that launch cannot state `windowsHide`.
 import * as path from "node:path";

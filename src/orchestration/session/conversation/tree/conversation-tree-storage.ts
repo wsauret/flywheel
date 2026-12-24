@@ -124,36 +124,33 @@ export class ConversationTreeStorage {
   ) {}
 
   static async create(options: StorageOptions): Promise<ConversationTreeStorage> {
+    const { conversationId } = options
     const storage = await ConversationTreeStorage.openHandle(options)
     try {
-      return await storage.createTree(options.conversationId)
+      if (storage.state.created) throw new ConversationTreeError("already_exists", `Chat tree ${conversationId} already exists`)
+      // expectedSeq 0: creation must write the aggregate's FIRST event. Two
+      // processes racing to create the same conversation would otherwise both
+      // commit and brick every later replay on the duplicate-creation gate.
+      const created = await storage.appendGuardedFacts([{
+        type: "chat.tree.created",
+        version: 1,
+        actor: "flywheel",
+        payload: {
+          conversationId,
+          createdAt: storage.now(),
+        },
+      }], 0)
+      if (created.kind === "conflict") {
+        await storage.refresh()
+        throw new ConversationTreeError("already_exists", `Chat tree ${conversationId} already exists`, { cause: created.conflict })
+      }
+      storage.state = await storage.projection.apply(onlyStoredEvent(created))
+      return storage
     } catch (error) {
       // The caller gets no handle to dispose, so the hold on the tree ends here.
       storage.dispose()
       throw error
     }
-  }
-
-  private async createTree(conversationId: string): Promise<ConversationTreeStorage> {
-    if (this.state.created) throw new ConversationTreeError("already_exists", `Chat tree ${conversationId} already exists`)
-    // expectedSeq 0: creation must write the aggregate's FIRST event. Two
-    // processes racing to create the same conversation would otherwise both
-    // commit and brick every later replay on the duplicate-creation gate.
-    const created = await this.appendGuardedFacts([{
-      type: "chat.tree.created",
-      version: 1,
-      actor: "flywheel",
-      payload: {
-        conversationId,
-        createdAt: this.now(),
-      },
-    }], 0)
-    if (created.kind === "conflict") {
-      await this.refresh()
-      throw new ConversationTreeError("already_exists", `Chat tree ${conversationId} already exists`, { cause: created.conflict })
-    }
-    this.state = await this.projection.apply(onlyStoredEvent(created))
-    return this
   }
 
   /** Build guarded tree creation for a larger owner-managed atomic batch. */
@@ -523,8 +520,9 @@ export class ConversationTreeStorage {
    *  guarded on (`BranchExtension`), retrying on a guard conflict until they
    *  commit, `extend` refuses, or the store refuses. Nothing to append
    *  commits nothing. A signal withdraws before writer admission only; an
-   *  accepted append must finish and advance the projection. */
-  extendBranch(extend: BranchExtension, inFlight?: readonly InFlightWrite[], signal?: AbortSignal, scheduling?: TaskSliceScheduling): Promise<AppendOutcome> {
+   *  accepted append must finish and advance the projection. `urgent` marks
+   *  an append that records an interrupt (`EventStoreAppend`). */
+  extendBranch(extend: BranchExtension, inFlight?: readonly InFlightWrite[], signal?: AbortSignal, scheduling?: TaskSliceScheduling, urgent = false): Promise<AppendOutcome> {
     return recoverProjectionPages(async () => {
       for (;;) {
         // Guard token BEFORE refresh: the batch must extend exactly the state
@@ -555,7 +553,7 @@ export class ConversationTreeStorage {
             log.info("context reset withdrawn before writer admission", { conversationId: this.conversationId, sessionId: this.sessionId })
             return { kind: "notCommitted", cause: signal.reason }
           }
-          result = await this.appendGuardedFacts(chatEntriesFacts(this.conversationId, entries), expectedSeq, inFlight)
+          result = await this.appendGuardedFacts(chatEntriesFacts(this.conversationId, entries), expectedSeq, inFlight, urgent)
         } catch (cause) {
           return { kind: "notCommitted", cause }
         }
@@ -667,9 +665,9 @@ export class ConversationTreeStorage {
 
   /** Appends `facts` in one transaction, each guarded on the sequence after
    *  the one before it. `inFlight` rides on the first. */
-  private async appendGuardedFacts(facts: readonly InlineConversationTreeFact[], expectedSeq: number, inFlight?: readonly InFlightWrite[]): Promise<GuardedAppendResult> {
+  private async appendGuardedFacts(facts: readonly InlineConversationTreeFact[], expectedSeq: number, inFlight?: readonly InFlightWrite[], urgent = false): Promise<GuardedAppendResult> {
     if (this.disposed) throw new Error("Session tree storage is disposed")
-    return this.writer.appendBatchGuarded(facts.map((fact, index) => this.toAppend(fact, expectedSeq + index, index === 0 ? inFlight : undefined)))
+    return this.writer.appendBatchGuarded(facts.map((fact, index) => ({ ...this.toAppend(fact, expectedSeq + index, index === 0 ? inFlight : undefined), ...(urgent ? { urgent } : {}) })))
   }
 
   // Extraction happens here, the last point before the payload turns durable

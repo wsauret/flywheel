@@ -113,6 +113,10 @@ const WorkflowDetailSchema = Schema.Struct({
    *  continuation: committed control can read paused, and the run still
    *  goes on (ARCH-SESSIONS-039). */
   continuationOwed: Schema.optionalKey(Schema.Literal(true)),
+  /** Present while an interrupt holds the run's agents that have not
+   *  started, also while an agent that was resumed alone works. A Resume of
+   *  the whole workflow starts them (PI-INTERACTION-240). */
+  startsHeld: Schema.optionalKey(Schema.Literal(true)),
   readability: Schema.Literals(["readable", "unavailable"]),
   definitionDrift: Schema.optionalKey(Schema.Struct({ workflowDefinitionId: Id, changes: Schema.Array(change) })),
   admittedActions: Schema.Array(Schema.Literals(["workflow.send", "workflow.interrupt", "workflow.resume", "workflow.restart", "workflow.stop", "workflow.delete"])),

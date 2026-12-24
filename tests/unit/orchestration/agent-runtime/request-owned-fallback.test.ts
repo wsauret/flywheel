@@ -227,7 +227,7 @@ async function fixture(scenario: Scenario) {
     conversation: { kind: "durable-tree", reserveMessageId: async () => crypto.randomUUID(), sessionId: "session", conversationId: "conversation", priorMessages: [{ kind: "user", content: "work" }], append: (message, entryId) => { history.push(message); leafId = entryId ?? null; order.push(`canonical:${message.kind}`) }, captureCommittedForkMessages: async () => [], resolveLeafId: async () => leafId, committedTree: async () => ({ leafId: null, entriesById: {} }) },
     sessionEventStore: asAsyncEventReadSurface(store), sessionEventReader: asAsyncEventReadSurface(store), sessionEventWriter: writer,
     auditObserver: (fact) => { audit.push(fact); order.push(`audit:${fact.type}`) },
-    usageProfile: { profileId: "default", authorityIncarnation: "test-authority", acquireAuthority: async () => ({ profileId: "default", authorityIncarnation: "test-authority", append: (entry) => {
+    usageProfile: { profileId: "default", authorityIncarnation: "test-authority", acquireAuthority: async () => ({ profileId: "default", authorityIncarnation: "test-authority", append: async (entry) => {
       usage.push(entry); order.push(`usage:${entry.attribution.providerId}`); return { kind: "appended" }
     }, release: async () => {} }) },
     onEvent: (event) => { bridge.onEvent(event); events.push(event); output.dispatchRuntimeEvent(event); snapshots.push(JSON.stringify(output.getBlocks())) },

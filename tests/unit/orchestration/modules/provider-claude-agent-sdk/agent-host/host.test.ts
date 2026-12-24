@@ -331,7 +331,7 @@ describe("the shared agent host", () => {
     } finally {
       jest.useRealTimers();
     }
-    if (!(failure instanceof LlmStreamError)) throw new Error("the dispatch did not fail as a stream error");
+    if (!(failure instanceof LlmStreamError)) throw new TypeError("the dispatch did not fail as a stream error");
     expect(failure.kind).toBe("transient");
     expect(await host.ended).toBe(failure);
     expect(await closedRecord()).toMatchObject([{ sessionId: host.sessionId, reason: "dispatcher-stalled" }]);

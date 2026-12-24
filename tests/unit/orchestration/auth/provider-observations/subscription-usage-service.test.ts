@@ -1,10 +1,12 @@
 import { writeFileSync } from "node:fs"
 import { join } from "node:path"
+import { Database } from "bun:sqlite"
 import { afterEach, describe, expect, spyOn, test } from "bun:test"
 import { Redacted } from "effect"
 import type { SubscriptionUsageReader } from "../../../../../src/infra/providers/llm/usage/subscription-usage.js"
 import type { AccessProviderDefinition } from "../../../../../src/infra/providers/llm/access/access-provider.js"
 import { createSubscriptionAccountIdentity } from "../../../../../src/infra/providers/auth/subscription/subscription-account-identity.js"
+import { subscriptionUsageAuthorityDbFile } from "../../../../../src/infra/platform/files/paths.js"
 import { createSubscriptionUsageStore } from "../../../../../src/infra/providers/llm/usage/subscription-usage-store.js"
 import { createSubscriptionUsageService, type SubscriptionUsageService } from "../../../../../src/orchestration/auth/provider-observations/subscription-usage-service.js"
 import { captureCopilotAllowanceAdmission } from "../../../../../src/orchestration/modules/provider-github-copilot/allowance-admission.js"
@@ -183,6 +185,44 @@ describe("subscription usage service", () => {
     expect(service.snapshot()?.thresholds).toEqual([80, 95])
     expect(profileReads).toBe(1)
     expect(providerReads).toBe(1)
+    await service.settled()
+  })
+
+  test("stores and publishes thresholds that are applied again after the usage database refused them, so the next crossing alerts", async () => {
+    const directory = profile("refused-thresholds")
+    const definitions = [definition("supported")]
+    writeAccounts(directory, definitions)
+    let now = 10_000
+    let usedFraction = 0.6
+    const service = createSubscriptionUsageService({
+      profile: () => ({ id: "default", directory }),
+      registry: () => registry(definitions, new Map([["supported", async () => {
+        const reading = report("supported", now)
+        return { kind: "success", report: { ...reading, metrics: reading.metrics.map((metric) => ({ ...metric, usedFraction })) } }
+      }]])),
+      thresholds: () => [],
+      now: () => now,
+    })
+    await service.check({ forceRefresh: true })
+
+    const otherProcess = new Database(subscriptionUsageAuthorityDbFile(directory))
+    let refusal: unknown
+    try {
+      otherProcess.exec("begin immediate")
+      refusal = await service.replaceThresholds([75]).then(() => undefined, (error: unknown) => error)
+    } finally {
+      otherProcess.close()
+    }
+    expect(String(refusal)).toContain("locked")
+
+    await service.replaceThresholds([75])
+    expect(service.snapshot()?.thresholds).toEqual([75])
+
+    now += 1
+    usedFraction = 0.9
+    await service.check({ forceRefresh: true })
+    const alerts = await service.authority.call("alerts", { providerId: "supported", instanceId: "account", identity: "supported-identity" })
+    expect(alerts.map(({ threshold }) => threshold)).toEqual([75])
     await service.settled()
   })
 

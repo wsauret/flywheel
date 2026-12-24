@@ -10,7 +10,16 @@ import type {
   MetricDirection,
 } from "./types.js";
 
-function isBetter(current: number, best: number, direction: MetricDirection): boolean {
+/** Whether a run's metric is a measurement of its idea. A crash or failed
+ *  checks gave no result, whatever metric the run carries. */
+export function isMeasured(run: ExperimentRun): boolean {
+  return run.status === "keep" || run.status === "discard";
+}
+
+/** The one status that logs a result which failed its measurement or its checks. */
+export const FAILED_RESULT_STATUS = { measurement_failed: "crash", checks_failed: "checks_failed" } as const;
+
+export function isBetter(current: number, best: number, direction: MetricDirection): boolean {
   return direction === "lower" ? current < best : current > best;
 }
 

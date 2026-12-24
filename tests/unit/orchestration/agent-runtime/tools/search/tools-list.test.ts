@@ -210,7 +210,7 @@ describe("list tool", () => {
       );
 
       expect(result.outcome).toBe("ok");
-      if (typeof result.content !== "string") throw new Error("expected string content");
+      if (typeof result.content !== "string") throw new TypeError("expected string content");
       expect(pathLines(result.content)).toEqual(expect.arrayContaining([
         "external-link/",
         "external-link/outside.txt",

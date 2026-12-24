@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test"
+import { describe, expect, spyOn, test } from "bun:test"
 import { Database } from "bun:sqlite"
 import { mkdirSync } from "node:fs"
 import { dirname } from "node:path"
@@ -20,6 +20,7 @@ import { createSessionViewLoader } from "../../../../src/orchestration/app-servi
 import { createSupervisorTestContext, disposeSupervisorTestContext, mockRunner, supervisorBaseDeps, resumeDispatch } from "../../../fixtures/runtime-supervisor-fixtures.js"
 import { temporaryDirectories, testDirectories } from "../../../helpers/directories.js"
 import { recoverProject } from "../../../helpers/project-recovery.js"
+import { until } from "./_status-projection-fixtures.js"
 import { withProject, append, userTurn, recordTurnEnd, cutChat, CHILD, CHILD_CONVERSATION, CHILD_RUN, runningChild, interruptChild, successorContinues, slowToEndModel, admissionStreamingFrom, predecessorChat } from "./_session-recovery-fixture.js"
 
 const temporary = temporaryDirectories()
@@ -60,6 +61,84 @@ describe("a person's interrupt during session recovery", () => {
         } finally {
           await disposeSupervisorTestContext(snapshot)
         }
+      } finally {
+        model.unwind()
+        await supervisor.disposeAll()
+      }
+    })
+  })
+
+  test("a chat reads idle at the cut, and an open or a Resume before the save keeps its display and continues it once", async () => {
+    await withProject(async (ctx, writer) => {
+      const { sessionId, conversationId, model, supervisor } = await predecessorChat(ctx, writer)
+      const shown = () => (ctx.sessionStore.get(sessionId)?.outputBlocks() ?? []).flatMap((block) => block.kind === "system" ? [block.message] : block.kind === "text" ? [block.content] : [])
+      try {
+        expect(await supervisor.sendChat(sessionId, "Count to one hundred.")).toEqual({ ok: true })
+        await model.requested
+        await until("the streamed text", () => shown().includes("1\n2\n3\n"))
+        using windows = spyOn(ctx.store.writerLane, "openInterruptWindow")
+        const interrupt = supervisor.interruptSession(sessionId, "person")
+        await model.aborted
+        expect(ctx.sessionStore.get(sessionId)?.runnerState).toBe("idle")
+        expect(windows.mock.calls.map(([id]) => id)).toEqual([sessionId])
+
+        expect(await supervisor.activateSession(sessionId, { shown: true })).toBe(true)
+        expect(shown()).toEqual(["Done.", "1\n2\n3\n", "Interrupted"])
+
+        const resumed = supervisor.resumeChat(sessionId)
+        await Bun.sleep(1)
+        model.unwind()
+        expect(await interrupt).toBe(true)
+        expect(await resumed).toEqual({ ok: true })
+        const tree = await tryOpenConversationTree({ conversationId, sessionId, store: asAsyncEventReadSurface(ctx.store), writer })
+        if (!tree) throw new Error("missing conversation")
+        try {
+          expect((await tree.getBranch()).flatMap((entry) => turnEndOfEntry(entry) ?? [])).toContainEqual(interruptedTurnEnd("person"))
+        } finally { tree.dispose() }
+        expect(shown().filter((text) => text === "Resumed")).toHaveLength(1)
+      } finally {
+        model.unwind()
+        await supervisor.disposeAll()
+      }
+    })
+  })
+
+  test("a message sent before the interrupt is saved continues the chat once and voids the approvals of the turn it leaves", async () => {
+    await withProject(async (ctx, writer) => {
+      const { sessionId, conversationId, model, supervisor } = await predecessorChat(ctx, writer)
+      const question = "Launch the Implement workflow?"
+      const approve = { choiceId: "approve", label: "Start the Implement workflow" }
+      const reject = { choiceId: "reject", label: "Implement directly" }
+      try {
+        expect(await supervisor.sendChat(sessionId, "Count to one hundred.")).toEqual({ ok: true })
+        await model.requested
+        await writer.appendBatch([
+          prepareSessionFactAppend(sessionId, { type: "agent_input.requested", version: 3, actor: "agent", payload: {
+            interactionId: "ask", conversationId, toolUseId: "ask",
+            request: [{ question, choices: [{ kind: "option", ...approve }, { kind: "option", ...reject }], multiSelect: false }],
+            decision: { kind: "workflow_launch", source: { kind: "path", path: "/scratch/implement.workflow.yaml", definitionSha256: "a".repeat(64) }, question, approve, reject },
+          } }),
+          prepareSessionFactAppend(sessionId, { type: "agent_input.answered", version: 3, actor: "user", payload: {
+            interactionId: "ask", answers: { [question]: { kind: "choice", selections: [{ choiceId: "approve" }], text: approve.label } },
+          } }),
+        ])
+        const interrupt = supervisor.interruptSession(sessionId, "person")
+        await model.aborted
+        expect(await supervisor.sendChat(sessionId, "Count to ten instead.")).toEqual({ ok: true })
+        model.unwind()
+        expect(await interrupt).toBe(true)
+
+        const reader = asAsyncEventReadSurface(ctx.store)
+        const conversation = async () => {
+          const tree = await tryOpenConversationTree({ conversationId, sessionId, store: reader, writer })
+          if (!tree) throw new Error("missing conversation")
+          try { return JSON.stringify(await tree.getBranch()) } finally { tree.dispose() }
+        }
+        for (let polls = 0; polls < 200 && !(await conversation()).includes("Count to ten instead."); polls++) await Bun.sleep(1)
+        expect((await conversation()).split("Count to ten instead.")).toHaveLength(2)
+        const consumed = () => reader.readLatestByAggregateAndTypes(`session:${sessionId}`, ["agent_input.consumed"])
+        for (let polls = 0; polls < 200 && (await consumed()).length === 0; polls++) await Bun.sleep(1)
+        expect((await consumed()).map((fact) => fact.payload)).toEqual([{ interactionId: "ask", claimId: "voided:user-interrupt" }])
       } finally {
         model.unwind()
         await supervisor.disposeAll()

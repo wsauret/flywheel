@@ -196,7 +196,7 @@ describe("unified Usage protocol", () => {
     const value = projectUsageAccounts({
       current: { profileId: "default", authorityIncarnation: "authority", revision: 1, generation: 1, asOf: 1, accounts: [{
         state: "supported", providerId: "chatgpt", instanceId: "account", identity: "me@example.com",
-        providerStatus: "ok", observedAtMs: 1, readerGeneration: 1, metrics: [], spendSources: [], crossedThresholds: [],
+        providerStatus: "ok", observedAtMs: 1, readerGeneration: 1, metrics: [], spendSources: [],
         resetCredits: { availableCount: 2, credits: [
           { id: "later", resetType: "codex_rate_limits", status: "available", expiresAtMs: null, title: "Reset" },
           { id: "spent", resetType: "codex_rate_limits", status: "redeemed", expiresAtMs: 1 },
@@ -222,7 +222,7 @@ describe("unified Usage protocol", () => {
     const value = projectUsageAccounts({
       current: { profileId: "default", authorityIncarnation: "authority", revision: 1, generation: 1, asOf: 1, accounts: [{
         state: "supported", providerId: "deepseek", instanceId: lineage, identity: "••••1234",
-        providerStatus: "ok", observedAtMs: 1, readerGeneration: 1, metrics: [], spendSources: [balance], crossedThresholds: [],
+        providerStatus: "ok", observedAtMs: 1, readerGeneration: 1, metrics: [], spendSources: [balance],
       }] },
       metered, providerDisplayName: () => "DeepSeek", metricDetail: () => false, quotaBySource: new Map(), allowanceCaps: new Map(), activity: undefined,
     })

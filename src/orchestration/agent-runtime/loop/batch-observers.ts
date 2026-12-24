@@ -1,7 +1,7 @@
 import type { CapabilityCheck } from "../../../infra/definitions/capability-text.js";
 import { errorMessage } from "../../../infra/diagnostics/error-message.js";
 import { Log } from "../../../infra/diagnostics/log.js";
-import { formatRuntimeNotification } from "../../session/control/background-work/runtime-notifications.js";
+import { formatRuntimeNotification } from "../../../infra/providers/llm/runtime-notifications.js";
 import type { ContextUtilization } from "../../session/runtime-facts/budget-store-types.js";
 
 const log = Log.create({ service: "batch-observers" });

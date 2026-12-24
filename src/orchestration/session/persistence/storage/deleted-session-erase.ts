@@ -24,7 +24,7 @@ const ERASE_STEP_MS = 10
 
 /** Sessions one step may name. Most deleted sessions are small, so one step
  *  erases several, and the step's checks of the named sessions stay short. */
-export const ERASE_STEP_SESSIONS = 32
+const ERASE_STEP_SESSIONS = 32
 
 /** Positions one read of a session's newest rows takes. */
 const ERASE_READ_ROWS = 256

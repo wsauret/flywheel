@@ -8,6 +8,8 @@ import { createMemoryStore } from "../../../workflows/vm/host-test-support.js"
 import { fourLaneControl, wideBindings } from "../../../workflows/vm/_tree-fixtures.js"
 import { fakeManager, fakeSessionStore, runtimeSupervisor, workflowController, workflowProtocol } from "../../app-service/app-service-doubles.js"
 import { RESUME_DEADLINE_MS } from "../../../../../src/orchestration/session/control/resume-deadline.js"
+import { asAsyncEventReadSurface } from "../../../../../src/infra/substrate/store/event-store-types.js"
+import { registerLiveWorkflowControl } from "../../../../../src/orchestration/session/control/live-session-control.js"
 
 type ControlOverrides = Partial<Pick<WorkflowController, "resumeWorkflow" | "restartWorkflow">>
 
@@ -74,6 +76,27 @@ describe("workflows module protocol controls", () => {
     }
     expect(resumed).toHaveLength(3)
     expect(interrupted).toHaveLength(3)
+  })
+
+  test("an interrupt of named targets of a live run cuts them before any store read", async () => {
+    const control = fourLaneControl()
+    const queue = flattenWorkflowView(control, wideBindings)
+    const memory = queueStore(queue, control)
+    let reads = 0
+    const store = { ...memory, readTolerant: (...args: Parameters<typeof memory.readTolerant>) => { reads += 1; return memory.readTolerant(...args) }, read: (...args: Parameters<typeof memory.read>) => { reads += 1; return memory.read(...args) } }
+    const cut: { readonly label: string | undefined; readonly reads: number }[] = []
+    const protocol = controls({ store, interrupt: async (_sessionId, address) => { cut.push({ label: address?.label, reads }); return true } })
+    const unregister = registerLiveWorkflowControl(asAsyncEventReadSurface(store), {
+      kind: "workflow", workflowId: "wf-targets", view: queue, handBackMember: async () => false, memberHost: async () => undefined, state: async () => "running",
+      deliver: async () => ({ status: "refused", reason: "settled" }), notify: async () => false,
+    })
+    try {
+      reads = 0
+      expect(await protocol.mutate({ type: "workflow.interrupt", workflowId: "wf-targets", targets: ["t2"] })).toEqual({ kind: "interrupt", interrupted: true })
+      expect(cut).toEqual([{ label: "item t2", reads: 0 }])
+      const refused = await protocol.mutate({ type: "workflow.interrupt", workflowId: "wf-targets", targets: ["t3"] })
+      expect(refused).toMatchObject({ interrupted: false, reason: expect.stringContaining("t3 has not started") })
+    } finally { unregister() }
   })
 
   test("interrupt reports when the foreground session was idle", async () => {

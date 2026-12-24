@@ -1,3 +1,4 @@
+import { backgroundLauncher } from "../../../../infra/process-supervisor.js"
 import type { AgentLoopOptions } from "../../agent-loop-types.js"
 import { liveExecutionCwd } from "../../types.js"
 import type { RequestToolSurfaceOwner } from "../../request/request-tool-surface.js"
@@ -56,7 +57,7 @@ export function createAgentLoopToolContext(input: AgentLoopToolContextInput): Ag
     backgroundSignal: options.background?.signal,
     handoff,
     scratchDir: options.scratchDir,
-    spawnOwned: options.launcher?.spawnOwned,
+    spawnOwned: options.launcher && backgroundLauncher(options.launcher).spawnOwned,
     moduleRuntimes: options.moduleRuntimes,
     snapshotConversation,
     contextAdmission,

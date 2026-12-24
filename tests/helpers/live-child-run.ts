@@ -14,6 +14,7 @@ export function registerTestChildRun(store: AsyncEventStateReadSurface, run: {
   readonly parentToolCallId: string
   readonly stop?: (by: "person" | "agent" | "deletion") => void
   readonly interrupt?: (by: TurnInterruption) => Promise<void>
+  readonly interruptedBy?: ControlInterruption
   readonly settled?: Promise<void>
 }): () => void {
   const { sessionId, stop, interrupt, settled, ...binding } = run

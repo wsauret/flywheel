@@ -209,12 +209,12 @@ export function mountToolGroup(initial: readonly FrontendOutputBlock[], restored
       foldOpen: () => withClass("turn-fold")[0]?.properties["aria-expanded"],
       toggleFold() {
         const click = withClass("turn-fold")[0]?.properties.onClick
-        if (typeof click !== "function") throw new Error("Missing turn fold")
+        if (typeof click !== "function") throw new TypeError("Missing turn fold")
         click()
       },
       toggle() {
         const click = withClass("tool-head")[0]?.children.find(node => node.tag === "button")?.properties.onClick
-        if (typeof click !== "function") throw new Error("Missing tool group disclosure")
+        if (typeof click !== "function") throw new TypeError("Missing tool group disclosure")
         click()
       },
     }
@@ -327,7 +327,7 @@ export function mountUserMessage(initial: Extract<FrontendOutputBlock, { kind: "
       toggleText: () => {
         const button = nodes(root).find(node => node.tag === "button" && /Show more|Show less/.test(textContent(node)))
         const click = button?.properties.onClick
-        if (typeof click !== "function") throw new Error("Missing text disclosure control")
+        if (typeof click !== "function") throw new TypeError("Missing text disclosure control")
         click()
       },
       text: () => textContent(root),
@@ -512,7 +512,7 @@ export function mountAgentGroup(initial: Extract<FrontendOutputBlock, { kind: "a
       click(label: string, menu = false) {
         const button = nodes(root).find(node => node.tag === "button" && node.properties["aria-label"] === label && (!menu || node.properties.role === "menuitem"))
         const handler = button?.properties.onClick
-        if (typeof handler !== "function") throw new Error(`Missing subagent control: ${label}`)
+        if (typeof handler !== "function") throw new TypeError(`Missing subagent control: ${label}`)
         handler({})
       },
       expansionPending: () => disclosure().properties["data-expansion-pending"] === true,
@@ -524,7 +524,7 @@ export function mountAgentGroup(initial: Extract<FrontendOutputBlock, { kind: "a
       },
       open() {
         const handler = disclosure().properties.onClick
-        if (typeof handler !== "function") throw new Error("Agent group disclosure has no click handler")
+        if (typeof handler !== "function") throw new TypeError("Agent group disclosure has no click handler")
         handler({})
       },
     }

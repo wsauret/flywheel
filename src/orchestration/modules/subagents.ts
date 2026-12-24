@@ -13,6 +13,7 @@ import type { KernelToolDeps, ServingModel } from "../agent-runtime/tools/kernel
 import { createSubagentTool, subagentToolDefinition, subagentToolWith } from "./subagents/tool.js"
 import { createSubagentDispatch } from "./subagents/execution/tool.js"
 import type { SubagentDispatchDeps } from "./subagents/execution/dispatch/dispatch-deps.js"
+import { savingChildInterrupt } from "../session/control/live-session-control.js"
 import { deliverSessionInput } from "../session/control/messaging/session-input-delivery.js"
 import { createSubagentContinuationService, subagentContinuationService } from "./subagents/execution/control/continuation-service.js"
 import { subagentsRuntime, type SubagentsRuntime } from "./subagents/execution/control/runtime-binding.js"
@@ -47,6 +48,7 @@ function createSubagentsProtocol(services: ModuleProtocolServices): ModuleProtoc
     const continuation = services.modules.get(subagentContinuationService)
     if (!continuation) return { ok: false as const, error: "Subagent execution is unavailable" }
     return resumeWithinDeadline({ entry: "subagent.resume" }, async (window) => {
+      await window.wait("the save of the interrupt", Promise.resolve(savingChildInterrupt(services.eventStore, sessionId)))
       const result = await continuation.resume(sessionId, { window })
       return result.outcome === "ok" ? { ok: true as const } : { ok: false as const, error: result.content }
     })
@@ -75,6 +77,7 @@ function createSubagentsProtocol(services: ModuleProtocolServices): ModuleProtoc
         if (!services.manager || !services.eventWriter) return { ok: false as const, error: "Subagent control is unavailable" }
         const child = await services.manager.read(sessionId)
         if (child?.kind !== "subagent") return { ok: false as const, error: "Subagent session was not found" }
+        await savingChildInterrupt(services.eventStore, sessionId)
         const outcome = await deliverSessionInput({
           manager: services.manager,
           projectionReader: services.eventStore,

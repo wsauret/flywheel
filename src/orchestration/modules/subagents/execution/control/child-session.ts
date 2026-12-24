@@ -9,10 +9,12 @@ import { subagentContinuationService } from "./continuation-service.js"
 import { stopSubagentSession } from "./direct-child-control.js"
 import { waitWithin } from "../../../../session/control/resume-deadline.js"
 
-/** The latest cut of a subagent that no process runs now. A live run has no
- *  cut: it works. */
+/** The latest cut of a subagent. A live run that works has none. A live run
+ *  that an interrupt cut has that interrupt, also before its save: a parent's
+ *  Resume in that time must meet a person's interrupt (ARCH-SESSIONS-019). */
 async function subagentCut({ sessionId, session, reader, projectionReader }: ChildSessionTarget): Promise<ChildCut | undefined> {
-  if (liveChildRun(reader, sessionId)) return undefined
+  const live = liveChildRun(reader, sessionId)
+  if (live) return live.child.interruptedBy === undefined ? undefined : { kind: "interrupt", by: live.child.interruptedBy }
   const run = (await readSubagentRuns(projectionReader, sessionId)).at(-1)
   if (!run) return undefined
   const cutByInterrupt = run.status === "paused" || run.status === "interrupted" || (run.status === "created" && session.lifecycleState === "inactive")

@@ -9,8 +9,9 @@ import type { LauncherScope } from "../../../../infra/process-supervisor.js"
 import { resolveProviderModelCatalog } from "../../../config/models/model-assignment-providers.js"
 import { type FirstPartyModuleSnapshot, type FirstPartyModuleComposition, credentialSlotClassifier } from "../../../module-contract/module-catalog.js"
 import type { ProviderModelEligibilitySnapshots, ProviderModelEligibilityState, ProviderModelInventoryCandidate } from "./provider-model-preference-service.js"
-import { idleFreePlanAccounts, type IdleFreePlanMark, type PlanAccount, type PlanEvidence } from "../../../../infra/providers/llm/access/free-plan-accounts.js"
-import { createUsageAuthority, type UsageAuthority } from "../../../../infra/providers/llm/usage/usage-authority.js"
+import { freePlanRuledAccounts, idleFreePlanAccounts, type IdleFreePlanMark, type PlanAccount, type PlanEvidence } from "../../../../infra/providers/llm/access/free-plan-accounts.js"
+import { createUsageAuthority } from "../../../../infra/providers/llm/usage/usage-authority.js"
+import type { SubscriptionUsageSnapshot } from "../../../../infra/providers/llm/usage/subscription-usage-store-codec.js"
 import type { SubscriptionUsagePublishedSnapshot } from "../../../auth/provider-observations/subscription-usage-service.js"
 import { deriveProviderModelPreferences } from "../../../../infra/providers/auth/provider-models/provider-model-preferences.js"
 import type { CatalogJsonValue, CatalogModelOffering } from "../../../../infra/providers/catalog-model-offering.js"
@@ -32,6 +33,8 @@ import { type AccessProviderAccountIdentity, accessProviderAccountKey } from "..
 
 const log = Log.create({ service: "eligibility-preparation" })
 const PROFILE_INPUT_PREPARATION_ATTEMPTS = 2
+type ReadProfileUsage = (profile: EligibilityProfile, accounts: readonly Required<PlanAccount>[]) => Promise<readonly (SubscriptionUsageSnapshot | undefined)[]>
+
 interface EligibilityPreparationDeps {
   readonly userDataRoot: string
   readonly resolveKey: KeyResolver
@@ -47,8 +50,8 @@ interface EligibilityPreparationDeps {
   readonly resolveCatalog?: typeof resolveProviderModelCatalog
   readonly refreshMetadata?: (signal: AbortSignal) => Promise<void>
   readonly now?: () => number
-  /** Opens the profile's usage authority, which keeps the plan of each account's latest usage reading. */
-  readonly openUsage?: (profile: EligibilityProfile) => Pick<UsageAuthority, "current" | "dispose">
+  /** The latest usage reading of each account, which holds its plan, from the profile's usage authority. */
+  readonly readUsage?: ReadProfileUsage
   /** Brings the profile's files to the shape this release writes before any read. */
   readonly normalizeProfile?: (profile: EligibilityProfile, signal: AbortSignal) => Promise<"normalized" | "read-only">
   readonly observeAuth: (profile: EligibilityProfile) => AuthStoreLoadResult
@@ -192,31 +195,21 @@ export function createEligibilityPreparation(deps: EligibilityPreparationDeps): 
     const { definitions } = accessProviderRegistry(composition).selection
     return (providerId: string) => definitions.find(({ id }) => id === providerId)
   }
-  /** The free-plan accounts of the profile that sit beside another account of their provider (PI-MODEL-038), from the
-   *  latest usage reading of each account's current identity. A preparation runs on an input change, a discovery or
-   *  an audit result, not per request, so it may read the usage authority, and it opens it only when a provider with
-   *  a free plan holds more than one account. */
-  const idleFreePlans = (profile: EligibilityProfile, auth: AuthContext, composition: FirstPartyModuleComposition, previous: ReadonlyMap<string, IdleFreePlanMark>): ReadonlyMap<string, IdleFreePlanMark> => {
-    let usage: Pick<UsageAuthority, "current" | "dispose"> | undefined
-    let failed = false
-    const evidence = ({ identity, ...account }: PlanAccount): PlanEvidence => {
-      if (identity === undefined) return { kind: "unavailable" }
-      try {
-        usage ??= (deps.openUsage ?? openProfileUsage)(profile)
-        const reading = usage.current({ ...account, identity })
-        return reading === undefined ? { kind: "unavailable" } : { kind: "read", reading }
-      } catch (error) {
-        if (!failed) log.info("free-plan accounts keep their marks because the usage authority was not read", { profileId: profile.id, error: errorMessage(error) })
-        failed = true
-        return { kind: "unavailable" }
-      }
-    }
-    try {
-      const accounts = [...auth.subscriptionCredentials ?? []].flatMap(([providerId, captured]) => captured.map(({ instanceId, identity }) => ({ providerId, instanceId, ...(identity === undefined ? {} : { identity }) })))
-      return idleFreePlanAccounts(accounts, evidence, definitionOf(composition), previous)
-    } finally {
-      usage?.dispose()
-    }
+  /** The stored accounts of the profile, and what the usage authority knows of the plan of each account that the free-plan
+   *  rule decides about (PI-MODEL-038). A preparation runs on an input change, a discovery or an audit result, not per
+   *  request, so it may read the authority, and it reads it only when the rule decides about an account. */
+  const readPlans = async (profile: EligibilityProfile, auth: AuthContext, composition: FirstPartyModuleComposition): Promise<{ readonly accounts: readonly PlanAccount[]; readonly evidence: (account: PlanAccount) => PlanEvidence }> => {
+    const accounts = [...auth.subscriptionCredentials ?? []].flatMap(([providerId, captured]) => captured.map(({ instanceId, identity }) => ({ providerId, instanceId, ...(identity === undefined ? {} : { identity }) })))
+    const identified = freePlanRuledAccounts(accounts, definitionOf(composition)).flatMap(({ identity, ...account }) => identity === undefined ? [] : [{ ...account, identity }])
+    const readings = identified.length === 0 ? [] : await (deps.readUsage ?? readProfileUsage)(profile, identified).catch((error: unknown) => {
+      log.info("free-plan accounts keep their marks because the usage authority was not read", { profileId: profile.id, error: errorMessage(error) })
+      return []
+    })
+    const read = new Map(identified.map(({ providerId, instanceId }, index) => [accessProviderAccountKey({ kind: "subscription", providerId, instanceId }), readings[index]]))
+    return { accounts, evidence: ({ providerId, instanceId }) => {
+      const reading = read.get(accessProviderAccountKey({ kind: "subscription", providerId, instanceId }))
+      return reading === undefined ? { kind: "unavailable" } : { kind: "read", reading }
+    } }
   }
   const prepare = async (profile: EligibilityProfile, discoveryMode: ModelDiscoveryMode, signal: AbortSignal, { audit, composition: capturedComposition, providerIds }: PreparationRun = {}): Promise<ProviderModelEligibilityState> => {
     for (let attempt = 0; attempt < PROFILE_INPUT_PREPARATION_ATTEMPTS; attempt += 1) {
@@ -233,6 +226,8 @@ export function createEligibilityPreparation(deps: EligibilityPreparationDeps): 
       const resolved = await (deps.resolveCatalog ?? resolveProviderModelCatalog)({ userDataRoot: deps.userDataRoot, authDirectory: () => profile.directory, moduleSelection: () => composition, auth, discoveryMode, signal, ...(normalization === "read-only" ? { preferencePersistence: "read-only" } : {}), ...(deps.launcher === undefined ? {} : { launcher: deps.launcher }), ...(audit?.projection === undefined ? {} : { onAccessAudit: audit.projection.notify }), ...(audit?.recheck === undefined ? {} : { recheckAccount: audit.recheck }), ...(providerIds === undefined ? {} : { providerIds }) })
       // Every projected result publishes before this final state, so an older view never replaces it.
       await audit?.projection?.settled()
+      signal.throwIfAborted()
+      const plans = await readPlans(profile, auth, composition)
       signal.throwIfAborted()
       if (!sameInputRevision(inputRevision, deps.inputRevision(profile)) || providers !== customProviderGeneration()) {
         continue
@@ -281,7 +276,7 @@ export function createEligibilityPreparation(deps: EligibilityPreparationDeps): 
         }))].map(([providerId, models]) => [providerId, { ...models, catalog: models.effective, curatedDefault: models.effective }]))
         : resolved.providers
       const releaseDates = resolveReleaseDates(inventoryCandidates)
-      const idle = idleFreePlans(profile, auth, composition, idleOf(current))
+      const idle = idleFreePlanAccounts(plans.accounts, plans.evidence, definitionOf(composition), idleOf(current))
       signal.throwIfAborted()
       const state = deps.prepare({ profileId: profile.id, manualProviders: resolved.manualProviders, inputRevision: { ...inputRevision, migration: resolved.migration }, catalogs: new Map(catalogs), accountCatalogs: accounts, inventoryCandidates: withIdleFreePlans(inventoryCandidates, idle), releaseDates })
       signal.throwIfAborted()
@@ -653,7 +648,14 @@ export function createEligibilityPreparation(deps: EligibilityPreparationDeps): 
   return prepareEligibility
 }
 
-const openProfileUsage = (profile: EligibilityProfile): UsageAuthority => createUsageAuthority({ profileDir: profile.directory, profileId: profile.id })
+const readProfileUsage: ReadProfileUsage = async (profile, accounts) => {
+  const authority = createUsageAuthority({ profileDir: profile.directory, profileId: profile.id })
+  try {
+    return accounts.map((account) => authority.current(account))
+  } finally {
+    authority.dispose()
+  }
+}
 
 /** The marks of the free-plan accounts that `state` holds idle, by account key. */
 function idleOf(state: ProviderModelEligibilityState | undefined): ReadonlyMap<string, IdleFreePlanMark> {

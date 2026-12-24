@@ -230,6 +230,14 @@ At start, Flywheel measures the unchanged code several times, three by default, 
 
 When the person runs the experiment finalize command, an independent read-only auditor checks the kept changes before any branch exists. It checks them against known benchmark-gaming tricks and the charter's rules, and checks that no section the person did not review loosens the goal as they wrote it. It also runs the measure and checks commands again from a clean state. Flywheel shows each finding, and creates no branch while a finding stands, unless the person overrides it.
 
+## PI-AGENT-181: An experiment agent keeps its run record across a context reset
+
+When the context of an experiment agent resets, its fresh context opens with a record that Flywheel computes from the recorded runs. The record lists each theme with its measured runs, its kept runs, and its runs that gave no result, and then the latest runs with their results. A run that crashed or failed its checks reads as inconclusive, not as evidence against its idea. The agent names a theme for each run.
+
+## PI-AGENT-182: A stalled experiment loop stops
+
+An experiment loop stops after more than 20 runs in a row without a kept change, also within one turn. Discarded, crashed, and checks-failed runs all count. The reason states how many of these runs were measured and how many gave no result.
+
 ## PI-AGENT-122: A stopped or interrupted experiment never stays blocked
 
 A stop ends the experiment loop and leaves it free to start again. When an earlier operation was interrupted, Flywheel says so and does not rerun, revert, commit, or discard it by itself. After the person confirms, the experiment clear command discards the interrupted operation and leaves the experiment worktree as it is.

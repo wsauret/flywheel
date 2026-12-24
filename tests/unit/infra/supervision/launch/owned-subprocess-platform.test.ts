@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test"
+import { describe, expect, spyOn, test } from "bun:test"
 
 import { commandSupervisorEntry } from "../../../../../src/infra/supervision/launch/command-supervisor-entry.js"
 import { createOwnedProcessBackend } from "../../../../../src/infra/supervision/launch/owned-subprocess-backend.js"
@@ -429,6 +429,36 @@ describe("windows job object container", () => {
     expect(recorded.said).toEqual(["stop", "<closed>"])
   })
 
+  test("raises a running command's job before it asks the supervisor to stop, and not before", () => {
+    // The supervisor acts on the word only once it gets a processor, which
+    // under load it does not get at background priority.
+    const recorded = recordingHost({}, { supervisorRuns: true })
+    const launch = createOwnedProcessBackend(recorded.windows).launch(["node.exe", "server.js"], LAUNCH)
+    launch.admit()
+    const running = [`create ${windowsContainerName(TOKEN)}`, "admit 4242", "say go"]
+    expect(recorded.jobs.order).toEqual(running)
+
+    launch.stop()
+
+    expect(recorded.jobs.order).toEqual([...running, `raise ${windowsContainerName(TOKEN)}`, "say stop"])
+  })
+
+  test("a raise that the system refuses is recorded once, and the stop still goes to the supervisor", () => {
+    using warn = spyOn(Log.create({ service: "owned-command-control" }), "warn").mockImplementation(() => {})
+    const stop = (refuseRaise: boolean): string[] => {
+      const recorded = recordingHost({}, { supervisorRuns: true, refuseRaise })
+      const launch = createOwnedProcessBackend(recorded.windows).launch(["node.exe", "server.js"], LAUNCH)
+      launch.admit()
+      launch.stop()
+      return recorded.jobs.order.slice(-2)
+    }
+
+    expect(stop(false)).toEqual([`raise ${windowsContainerName(TOKEN)}`, "say stop"])
+    expect(warn).not.toHaveBeenCalled()
+    expect(stop(true)).toEqual([`raise ${windowsContainerName(TOKEN)}`, "say stop"])
+    expect(warn.mock.calls).toEqual([["a stop could not raise its command out of background priority", { container: 4242 }]])
+  })
+
   test("refuses a launch whose container could not be created", () => {
     const recorded = recordingHost({}, { refuseCreate: true })
 
@@ -592,16 +622,19 @@ describe("windows job object container", () => {
     const recorded = recordingHost()
     const backend = createOwnedProcessBackend(recorded.windows)
 
-    backend.launch(["flywheel.exe", "--internal-role=project-executor"], { ...LAUNCH, token: "owned:executor", childrenBreakAway: true })
+    backend.launch(["flywheel.exe", "--internal-role=project-executor"], { ...LAUNCH, priority: undefined, token: "owned:executor", childrenBreakAway: true })
     backend.launch(["cmd.exe", "/c", "build"], { ...LAUNCH, token: "owned:command", handover: true })
 
     // Both jobs keep their children at creation. A job that already lets
     // them leave would not take the supervisor's payload either, so only the
     // supervisor lets them leave, once its payload runs inside the job.
-    expect(recorded.jobs.created.get(windowsContainerName("owned:executor"))?.limits).toEqual({ priority: "background" })
+    // Only the command's job lowers its members, so the executor is not
+    // lowered and each command is lowered by its own job.
+    expect(recorded.jobs.created.get(windowsContainerName("owned:executor"))?.limits).toEqual({})
     expect(recorded.jobs.created.get(windowsContainerName("owned:command"))?.limits).toEqual({ priority: "background" })
     expect(recorded.spawns[0]?.argv).toContain("--children-break-away")
     expect(recorded.spawns[1]?.argv).not.toContain("--children-break-away")
+    expect(recorded.spawns.map(({ argv }) => argv.includes("--background-priority"))).toEqual([false, true])
   })
 
   test("keeps a container owned when its membership cannot be read", () => {

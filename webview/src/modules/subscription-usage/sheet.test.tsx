@@ -23,7 +23,7 @@ test("Usage updates the rendered allowance and its color in place", async () => 
     const row = mounted.row("ChatGPT Work")
     assert.ok(row)
     const click = row.properties.onClick
-    if (typeof click !== "function") throw new Error("Expected the account to open")
+    if (typeof click !== "function") throw new TypeError("Expected the account to open")
     click()
     const elements = () => mounted.elements()
     const detail = () => elements().find((node) => node.properties.class === "usage-metric-reading")

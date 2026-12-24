@@ -202,8 +202,9 @@ test.concurrent("a client file transfer the machine abandoned leaves the object 
   const runtime = await relayIdentity()
   const machine = held.hold(await attachMachine(runtime, await relayIdentity(), { clientIdentity: CLIENT_IDENTITY }))
   const { response } = await requestClientFile(machine, runtime)
-  // The machine never ends the file, so the phone's body ends only when the
-  // relay gives up on a machine silent for its asset silence window.
-  expect(new Uint8Array(await response.arrayBuffer())).toEqual(new Uint8Array([1, 2, 3]))
+  // The machine never ends the file, so the relay breaks the phone's body off
+  // once the machine was silent for its asset silence window. The phone must
+  // see that as a failure, not as a complete file.
+  await expect(response.arrayBuffer()).rejects.toThrow()
   await expectHibernates(runtime, () => answersPing(machine.ws))
 }, TIMEOUT_MS + 15_000)

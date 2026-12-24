@@ -28,7 +28,8 @@
           "to": "currentSegment uses the initialized fact's canonical segment",
           "reason": "Durable initialization and run facts already record the segment identity."
         },
-        {"from": "ExperimentResult fields", "to": "ExperimentRun adds optional proxy and simplification; ExperimentState adds measuredBaseline, noiseFloor, per-run assessments, proxy references, and proxy inversion state", "reason": "Flywheel measures the noise floor at start and checks the agent's proxy against full measurements (PI-AGENT-146, PI-AGENT-147)."}
+        {"from": "ExperimentResult fields", "to": "ExperimentRun adds optional proxy and simplification; ExperimentState adds measuredBaseline, noiseFloor, per-run assessments, proxy references, and proxy inversion state", "reason": "Flywheel measures the noise floor at start and checks the agent's proxy against full measurements (PI-AGENT-146, PI-AGENT-147)."},
+        {"from": "ExperimentResult without a theme", "to": "ExperimentRun adds an optional theme", "reason": "The run record groups the runs by theme (PI-AGENT-181)."}
       ]
     },
     {
@@ -70,14 +71,18 @@
     },
     {
       "source": "inspiration/pi-autoresearch/extensions/pi-autoresearch/index.ts",
-      "target": "src/orchestration/modules/experiments/guards/auto-resume-guards.ts",
+      "target": "src/orchestration/modules/experiments/state/stop-rule.ts",
       "startMarker": "export const AUTORESUME_TURN_LIMIT = 200;",
       "endMarker": "  return null;\n}",
       "sha256": "6e3fabb4d974aa38df07196a246e74688afce3d2637f4306da9f6ac3d9288d85",
       "substitutions": [
-        { "from": "AUTORESUME_TURN_LIMIT", "to": "AUTO_RESUME_TURN_LIMIT" },
-        { "from": "countConsecutiveDiscardOrCrashResults", "to": "countConsecutiveDiscardOrCrashRuns" },
-        { "from": "Autoresearch auto-resume", "to": "Experiment auto-resume" }
+        { "from": "AUTORESUME_TURN_LIMIT", "to": "AUTO_RESUME_TURN_LIMIT in chat-observer.ts, the only owner of resumed turns" },
+        {
+          "from": "countConsecutiveDiscardOrCrashResults, checked at a turn end",
+          "to": "experimentStopReason counts every run of the segment since its last keep, checks_failed included, joins the iteration cap, and decides when log_experiment settles a run",
+          "reason": "A stalled loop also stops inside one long turn, and the reason separates measured runs from runs with no result (PI-AGENT-182)."
+        },
+        { "from": "Autoresearch auto-resume", "to": "Experiment auto-resume, or Experiment loop for a stall" }
       ]
     },
     {
@@ -178,7 +183,9 @@
         { "from": "state.results.push and .auto/log.jsonl append", "to": "experiment.run.recorded fact settled through record-before-act Git settlement" },
         { "from": "params.commit.slice(0, 7)", "to": "commit \"pending\" until settlement records the kept revision" },
         { "from": "fireHook after and overlay refresh", "to": "removed: hooks and overlay are not ported" },
-        {"from": "keep accepted for any passing result", "to": "keep of a result within the noise floor is refused unless simplification: true; confidence uses the measured noise floor when the segment has one; the result reports the label and the proxy standing", "reason": "PI-AGENT-146 and PI-AGENT-147."}
+        {"from": "keep accepted for any passing result", "to": "keep of a result within the noise floor is refused unless simplification: true; confidence uses the measured noise floor when the segment has one; the result reports the label and the proxy standing", "reason": "PI-AGENT-146 and PI-AGENT-147."},
+        {"from": "discard accepted for any result", "to": "a pending result whose measurement or checks failed accepts only its own status, and a refusal names it", "reason": "The run record and the stall reason separate a measured run from a run with no result (PI-AGENT-181, PI-AGENT-182)."},
+        {"from": "the result without theme or stop reason", "to": "theme is required and recorded, and a settlement that ends the loop returns stop_reason", "reason": "PI-AGENT-181 and PI-AGENT-182."}
       ]
     },
     {
@@ -247,7 +254,9 @@
       "substitutions": [
         { "from": "Autoresearch Mode (ACTIVE)", "to": "Experiment Mode (ACTIVE)" },
         { "from": "Experiment rules: ${mdPath}", "to": "Experiment rules: .experiment/charter.md is read-only during the loop." },
-        { "from": ".auto/ideas.md bullet points", "to": "session checkpoint as working memory" },
+        { "from": ".auto/ideas.md bullet points", "to": "session checkpoint for the ideas backlog and open questions" },
+        { "from": "NEVER STOP until interrupted", "to": "NEVER STOP until interrupted or until log_experiment returns a stop_reason", "reason": "The stop rule can end the loop inside a turn (PI-AGENT-182)." },
+        { "from": "the agent rereads its log after a reset", "to": "Flywheel keeps the run record and gives it back when the context resets", "reason": "PI-AGENT-181." },
         { "from": "${checksPath} exists and runs automatically", "to": "The recorded checks command (${options.checksCommand}) runs automatically" },
         { "from": "Ideas backlog exists hint", "to": "removed: notes replace the ideas file" },
         {
@@ -267,8 +276,8 @@
         { "from": "persisted autoresearch state", "to": "persisted experiment state" },
         {
           "from": "Do not re-read .auto/prompt.md or .auto/log.jsonl",
-          "to": "Re-read .experiment/charter.md after compaction and recover the theme ledger, ideas backlog, and prior attempts from the session checkpoint",
-          "reason": "There is no deterministic compaction summary, so the resume text names the durable sources instead."
+          "to": "removed: a reset sends no resume message; the observer contributes the run record (state/run-record.ts) to the message that opens the fresh context",
+          "reason": "A reset must not restart a stopped or waiting loop (PI-AGENT-091), and the recorded opening cannot be lost (PI-AGENT-181)."
         },
         { "from": "pendingResumeTimer and pi.sendUserMessage", "to": "experiment.resumed fact plus enqueueSilentSystem runtime notification" },
         {
@@ -293,7 +302,8 @@
           "reason": "init_experiment must restate the whole charter so the fact records the admitted configuration."
         },
         { "from": "Actionable Side Information — structured", "to": "Actionable Side Information - structured" },
-        {"from": "InitParams, RunParams, and LogParams without baseline, proxy, or simplification fields", "to": "init baseline_runs, run proxy_command and proxy_files, log simplification", "reason": "PI-AGENT-146 and PI-AGENT-147."}
+        {"from": "InitParams, RunParams, and LogParams without baseline, proxy, or simplification fields", "to": "init baseline_runs, run proxy_command and proxy_files, log simplification", "reason": "PI-AGENT-146 and PI-AGENT-147."},
+        {"from": "LogParams without a theme", "to": "log theme, required", "reason": "PI-AGENT-181."}
       ]
     },
     {
@@ -329,17 +339,17 @@
     },
     {
       "source": "inspiration/pi-autoresearch/tests/auto-resume-guards.test.mjs",
-      "target": "tests/unit/orchestration/modules/experiments/guards/auto-resume-guards.test.ts",
+      "target": "tests/unit/orchestration/modules/experiments/state/stop-rule.test.ts",
       "startMarker": "test(\"auto-resume turn ceiling is 200\", () => {",
       "endMarker": "      state([...previousSegmentFailures, currentSegmentFailure], 1),",
       "sha256": "c934c6c6f0b556c55d4a5994083c136693a3c492b21f48b1cb224e78e2389813",
       "substitutions": [
         { "from": "node:test and node:assert", "to": "bun:test describe/expect" },
-        { "from": "countConsecutiveDiscardOrCrashResults", "to": "countConsecutiveDiscardOrCrashRuns" },
+        { "from": "auto-resume turn ceiling and countConsecutiveDiscardOrCrashResults", "to": "experimentStopReason; the turn ceiling is asserted in chat-observer.test.ts" },
         {
-          "from": "keep resets the streak",
-          "to": "checks_failed resets the streak",
-          "reason": "The port asserts every non-failure status resets the count."
+          "from": "consecutive discards and crashes count",
+          "to": "discards, crashes, and failed checks count, and only a keep or a new segment resets the count",
+          "reason": "PI-AGENT-182."
         }
       ]
     },
@@ -440,7 +450,7 @@
       "endMarker": "re-discovering the same dead ends.",
       "sha256": "7545ec2c379da06a3744d621738808e6af796b053c0c3631c99aeb2cc791ae10",
       "substitutions": [
-        { "from": "description and ASI in .auto/log.jsonl", "to": "description and ASI in the recorded run facts" }
+        { "from": "only the description and ASI in .auto/log.jsonl survive", "to": "the run record shows theme, result, and the start of the description after a reset, and recorded history keeps the full description and ASI", "reason": "PI-AGENT-181." }
       ]
     },
     {
@@ -510,7 +520,8 @@
       "sha256": "8562a76c6b7dde34705962952163c7128e5462651fcd36e3281cb9c4b4af8df3",
       "substitutions": [
         { "from": ".auto paths", "to": ".experiment paths" },
-        { "from": ".auto/log.jsonl", "to": "recorded run facts" },
+        { "from": ".auto/log.jsonl", "to": "the run record that Flywheel keeps" },
+        { "from": "Keep going until interrupted", "to": "Keep going until interrupted or until log_experiment returns a stop_reason", "reason": "PI-AGENT-182." },
         {
           "from": "After 3 or more runs, log_experiment reports a confidence score; below 1.0x consider re-running; the score is advisory",
           "to": "the confidence score is the best kept gain as a multiple of the noise floor that init_experiment measured",
@@ -549,7 +560,7 @@
     "Not ported: the browser export HTTP server and assets/template.html.",
     "Not ported: keyboard shortcuts (extensions/pi-autoresearch/shortcuts.ts).",
     "Not ported: before/after hooks (extensions/pi-autoresearch/hooks.ts) and the hooks skill.",
-    "Not ported: the deterministic compaction summary (extensions/pi-autoresearch/compaction.ts).",
+    "Not ported: the deterministic compaction summary (extensions/pi-autoresearch/compaction.ts). state/run-record.ts is Flywheel's own record of the runs.",
     "Not ported: custom tool-result renderers (renderCall/renderResult).",
     "Not ported: the legacy flat file layout in extensions/pi-autoresearch/paths.ts.",
     "Not ported: the .auto/log.jsonl and .auto/config.json files; session facts and the charter TOML replace them."

@@ -5,7 +5,7 @@ import { Database } from "bun:sqlite";
 import { Schema } from "effect";
 import { errorMessage } from "../../../diagnostics/error-message.js";
 import { authProfileId } from "../../../platform/auth-profile-id.js";
-import { applySqliteDurabilityPragmas, isSqliteBusyError } from "../../../platform/files/sqlite-durability.js";
+import { applySqliteBusyTimeout, applySqliteDurabilityPragmas, isSqliteBusyError } from "../../../platform/files/sqlite-durability.js";
 import { subscriptionUsageAuthorityDbFile } from "../../../platform/files/paths.js";
 import { normalizeSubscriptionUsageReport, SubscriptionUsageMetricSchema, type NormalizedSubscriptionUsageReport, type SubscriptionUsageOutcome, type SubscriptionUsageReport } from "./subscription-usage.js";
 import type { CapturedSubscriptionCredential } from "../../auth/auth-context.js";
@@ -97,7 +97,7 @@ export interface SubscriptionUsageStoreOptions {
   readonly fetchLeaseMs?: number;
   readonly fetchDeadlineMs?: number;
   readonly freshnessMs?: number;
-  /** Initialized authority-owned connection. The store validates it but does not migrate or publish protocol metadata. */
+  /** Initialized authority-owned connection, which keeps the lock wait that its owner set. The store validates it but does not migrate or publish protocol metadata. */
   readonly database?: Database;
 }
 
@@ -120,7 +120,6 @@ export interface SubscriptionUsageStore {
   thresholds(account: SubscriptionUsageAccountRef): readonly SubscriptionUsageThreshold[];
   setThreshold(account: SubscriptionUsageAccountRef, metricName: string, value: number): void;
   setThresholds(account: SubscriptionUsageAccountRef, metricName: string, values: readonly number[]): void;
-  crossedThresholds(account: SubscriptionUsageAccountRef): readonly { readonly metricName: string; readonly threshold: number }[];
   pendingAlerts(account: SubscriptionUsageAccountRef, limit: number): readonly SubscriptionUsageAlert[];
   alerts(account: SubscriptionUsageAccountRef, metricName?: string): readonly SubscriptionUsageAlert[];
   claimAlert(input: { readonly alertId: string; readonly projectRoot?: string; readonly nowMs?: number; readonly leaseMs?: number; readonly owner?: string }): SubscriptionUsageAlertClaim;
@@ -138,6 +137,31 @@ export interface SubscriptionUsageStore {
 
 
 
+
+/** The fetch lease of one account in its store, on whatever thread that store runs. */
+interface FetchLeaseSource {
+  claim(): SubscriptionUsageFetchClaim | Promise<SubscriptionUsageFetchClaim>;
+  current(): SubscriptionUsageSnapshot | undefined | Promise<SubscriptionUsageSnapshot | undefined>;
+}
+
+/** Claims the fetch lease of one account, and waits while another reader holds it. Undefined once that reader commits its
+ *  observation, or at the deadline. Rejects when `signal` aborts. */
+export async function awaitFetchLease(source: FetchLeaseSource, options: { readonly signal?: AbortSignal; readonly deadlineMs?: number; readonly now?: () => number }): Promise<SubscriptionUsageFetchLease | undefined> {
+  const now = options.now ?? Date.now;
+  const signal = options.signal ?? new AbortController().signal;
+  const configuredDeadline = options.deadlineMs ?? FETCH_DEADLINE_MS;
+  const deadline = configuredDeadline <= now() ? now() + configuredDeadline : configuredDeadline;
+  while (true) {
+    throwIfAborted(signal);
+    const claimed = await source.claim();
+    if (claimed.kind === "won") return claimed.lease;
+    const remaining = deadline - now();
+    if (remaining <= 0) return undefined;
+    await sleepFor(Math.min(FETCH_WAIT_MS, remaining, Math.max(1, claimed.lease.leaseExpiresAtMs - now())));
+    const current = await source.current();
+    if (current !== undefined && current.readerGeneration >= claimed.lease.readerGeneration) return undefined;
+  }
+}
 
 export function createSubscriptionUsageStore(options: SubscriptionUsageStoreOptions): SubscriptionUsageStore {
   const configuredDbFile = options.dbFile;
@@ -200,7 +224,7 @@ export function createSubscriptionUsageStore(options: SubscriptionUsageStoreOpti
       if (!authority && objects.length > 0) throw new SubscriptionUsageProtocolError(SUBSCRIPTION_USAGE_PROTOCOL_VERSION, 0);
       if (ownsDatabase) initialize(opened);
       assertSchema(opened);
-      opened.exec(`PRAGMA busy_timeout = ${OPERATION_BUSY_TIMEOUT_MS}`);
+      if (ownsDatabase) applySqliteBusyTimeout(opened, OPERATION_BUSY_TIMEOUT_MS);
       assertMetadata(readMetadata(opened));
       return opened;
     } catch (error) {
@@ -405,19 +429,6 @@ export function createSubscriptionUsageStore(options: SubscriptionUsageStoreOpti
         }
       }).immediate());
     },
-    crossedThresholds(account) {
-      const key = accountKeyFromRef(account);
-      return run("reading crossed usage thresholds", (opened) => {
-        const snapshot = snapshotForOpened(opened, key);
-        if (snapshot === undefined) return [];
-        const thresholds = opened.query<RawThreshold, [SqlBinding]>("select provider_id, instance_id, subject_digest, metric_name, threshold_value, cycle_key, last_value, armed from subscription_usage_thresholds where provider_id = $provider and instance_id = $instance and subject_digest = $subject order by metric_name, threshold_value").all(bindings(key)).map(decodeThreshold);
-        return thresholds.flatMap((threshold) => {
-          const metric = snapshot.metrics.find((candidate) => candidate.metricKey === threshold.metricName);
-          const fraction = metric === undefined ? undefined : metricUsedFraction(metric);
-          return fraction !== undefined && fraction >= threshold.value / 100 ? [{ metricName: threshold.metricName, threshold: threshold.value }] : [];
-        });
-      });
-    },
     alerts(account, metricName) {
       const key = accountKeyFromRef(account);
       return run("reading usage alerts", (opened) => {
@@ -498,21 +509,11 @@ export function createSubscriptionUsageStore(options: SubscriptionUsageStoreOpti
         return { kind: "won", lease: { ...key, owner: claimOwner, readerGeneration: generation, fence, leaseExpiresAtMs: nowMs + leaseMs } };
       }).immediate());
     },
-    async acquireFetch(account, input = {}) {
-      const signal = input.signal ?? new AbortController().signal;
-      const configuredDeadline = input.deadlineMs ?? options.fetchDeadlineMs ?? FETCH_DEADLINE_MS;
-      const deadline = configuredDeadline <= now() ? now() + configuredDeadline : configuredDeadline;
-      const leaseMs = input.leaseMs ?? options.fetchLeaseMs ?? FETCH_LEASE_MS;
-      while (true) {
-        throwIfAborted(signal);
-        const claimed = store.claimFetch(account, { leaseMs });
-        if (claimed.kind === "won") return claimed.lease;
-        const remaining = deadline - now();
-        if (remaining <= 0) return undefined;
-        await sleepFor(Math.min(FETCH_WAIT_MS, remaining, Math.max(1, claimed.lease.leaseExpiresAtMs - now())));
-        const current = store.current(account);
-        if (current !== undefined && current.readerGeneration >= claimed.lease.readerGeneration) return undefined;
-      }
+    acquireFetch(account, input = {}) {
+      return awaitFetchLease({
+        claim: () => store.claimFetch(account, { leaseMs: input.leaseMs }),
+        current: () => store.current(account),
+      }, { signal: input.signal, deadlineMs: input.deadlineMs ?? options.fetchDeadlineMs, now });
     },
     completeFetch(lease, outcome, thresholds) {
       const result = run("completing usage fetch lease", (opened) => opened.transaction((): SubscriptionUsageFetchCompletion => {

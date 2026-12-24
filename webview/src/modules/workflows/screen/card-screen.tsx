@@ -3,7 +3,7 @@ import { createEffect, createMemo, createSignal, For, onCleanup, Show, untrack, 
 import type { LoadedWorkflowView } from "../../../../../src/protocol/session/workflow-view-protocol-types.js"
 import { formatElapsed } from "../../../../../src/protocol/client/format.js"
 import { activeTimeMs } from "../../../../../src/protocol/client/work/session-time.js"
-import { childCardFinal, workflowCardControls, workflowResumeTitle } from "../../../../../src/protocol/client/work/session-controls.js"
+import { childCardFinal, workflowCardControls, workflowResumeBesideTitle, workflowResumeTitle } from "../../../../../src/protocol/client/work/session-controls.js"
 import { workflowCard, workflowCardChoice, workflowCardNotice, workflowCardSettled, workflowRunConfigurable, workflowRunName, workflowRunState, type WorkflowCardChoices } from "../../../../../src/protocol/client/work/workflow/workflow-card.js"
 import { workflowOutline } from "../../../../../src/protocol/client/work/workflow/workflow-outline.js"
 import { workflowAgentOpenTarget } from "../../../../../src/protocol/client/work/workflow/workflow-agent.js"
@@ -107,11 +107,11 @@ export function WorkflowCardScreen(props: {
             ><span aria-hidden="true">{WORKFLOW_CONTROLS[control()].icon}</span><span class="control-word">{WORKFLOW_CONTROLS[control()].word}</span></button>
           )}
         </Show>
-        <Show when={controls().resumeFailed}>
-          <button type="button" class="workflow-action" aria-label={WORKFLOW_CONTROLS.resume.word} title={workflowResumeTitle("failed")}
+        <Show when={controls().resumeBeside}>
+          {(beside) => <button type="button" class="workflow-action" aria-label={WORKFLOW_CONTROLS.resume.word} title={workflowResumeBesideTitle(beside())}
             aria-busy={client.host.actions.working(controlActionKey("resume", sessionId())) || undefined}
             onClick={() => client.control(sessionId(), "resume")}
-          ><span aria-hidden="true">{WORKFLOW_CONTROLS.resume.icon}</span><span class="control-word">{WORKFLOW_CONTROLS.resume.word}</span></button>
+          ><span aria-hidden="true">{WORKFLOW_CONTROLS.resume.icon}</span><span class="control-word">{WORKFLOW_CONTROLS.resume.word}</span></button>}
         </Show>
         <Show when={controls().stop}>
           <button type="button" class="workflow-action" aria-label="Cancel" title="Cancel this workflow for good. It cannot resume."

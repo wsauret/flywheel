@@ -31,12 +31,19 @@ export interface IdleFreePlanMark {
   readonly identity?: string;
 }
 
+/** The accounts that the rule decides about: each account of a provider that declares a free plan and holds more than
+ *  one account. */
+export function freePlanRuledAccounts(accounts: Iterable<PlanAccount>, definition: (providerId: string) => Pick<AccessProviderDefinition, "usage"> | undefined): readonly PlanAccount[] {
+  return [...Map.groupBy(accounts, (account) => account.providerId)].flatMap(([providerId, provided]) =>
+    definition(providerId)?.usage?.freePlan !== undefined && new Set(provided.map(({ instanceId }) => instanceId)).size > 1 ? provided : []);
+}
+
 /** The marks of the free-plan accounts that do not serve, by account key (`accessProviderAccountKey`), because each
  *  sits beside another account of its provider. `accounts` holds every stored account of the profile. `evidence` is
- *  asked only for the named accounts of a provider that declares a free plan and holds more than one account. An
- *  account without evidence keeps the mark that `previous` gives it while its identity is the one that mark was
- *  decided for, so a reading that fails never makes a known free-plan account serve again, and a reconnect as another
- *  identity never inherits the mark of the identity it replaced. */
+ *  asked only for the accounts that the rule decides about (`freePlanRuledAccounts`). An account without evidence keeps
+ *  the mark that `previous` gives it while its identity is the one that mark was decided for, so a reading that fails
+ *  never makes a known free-plan account serve again, and a reconnect as another identity never inherits the mark of
+ *  the identity it replaced. */
 export function idleFreePlanAccounts(
   accounts: Iterable<PlanAccount>,
   evidence: (account: PlanAccount) => PlanEvidence,
@@ -44,16 +51,12 @@ export function idleFreePlanAccounts(
   previous: ReadonlyMap<string, IdleFreePlanMark>,
 ): ReadonlyMap<string, IdleFreePlanMark> {
   const idle = new Map<string, IdleFreePlanMark>();
-  for (const [providerId, provided] of Map.groupBy(accounts, (account) => account.providerId)) {
-    const declared = definition(providerId);
-    if (declared?.usage?.freePlan === undefined || new Set(provided.map(({ instanceId }) => instanceId)).size < 2) continue;
-    for (const account of provided) {
-      const key = accessProviderAccountKey({ kind: "subscription", providerId, instanceId: account.instanceId });
-      const known = evidence(account);
-      const kept = previous.get(key);
-      const free = known.kind === "read" ? isFreePlan(declared, known.reading) : kept !== undefined && kept.identity === account.identity;
-      if (free) idle.set(key, account.identity === undefined ? {} : { identity: account.identity });
-    }
+  for (const account of freePlanRuledAccounts(accounts, definition)) {
+    const key = accessProviderAccountKey({ kind: "subscription", providerId: account.providerId, instanceId: account.instanceId });
+    const known = evidence(account);
+    const kept = previous.get(key);
+    const free = known.kind === "read" ? isFreePlan(definition(account.providerId), known.reading) : kept !== undefined && kept.identity === account.identity;
+    if (free) idle.set(key, account.identity === undefined ? {} : { identity: account.identity });
   }
   return idle;
 }

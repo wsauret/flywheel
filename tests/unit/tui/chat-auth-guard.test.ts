@@ -78,7 +78,7 @@ describe("chat input — auth guard", () => {
     const { handleComposerSubmit } = createHarness({ showToast, sendMessage, providerSetup: setup })
 
     const result = handleComposerSubmit("hello there")
-    if (typeof result === "boolean") throw new Error("a send before the provider list is known must stay pending")
+    if (typeof result === "boolean") throw new TypeError("a send before the provider list is known must stay pending")
     expect(showToast).not.toHaveBeenCalled()
 
     setSetup("none")
@@ -93,7 +93,7 @@ describe("chat input — auth guard", () => {
     const { handleComposerSubmit } = createHarness({ sendMessage, providerSetup: setup })
 
     const result = handleComposerSubmit("hello there")
-    if (typeof result === "boolean") throw new Error("a send before the provider list is known must stay pending")
+    if (typeof result === "boolean") throw new TypeError("a send before the provider list is known must stay pending")
     expect(sendMessage).not.toHaveBeenCalled()
 
     setSetup("usable")
@@ -109,7 +109,7 @@ describe("chat input — auth guard", () => {
       const { handleComposerSubmit } = createHarness({ sendMessage, providerSetup: () => "loading" })
 
       const result = handleComposerSubmit("hello there")
-      if (typeof result === "boolean") throw new Error("a send before the provider list is known must stay pending")
+      if (typeof result === "boolean") throw new TypeError("a send before the provider list is known must stay pending")
       jest.advanceTimersByTime(runtimeCallPolicies.authStatusSnapshot.deadlineMs - 1)
       await Promise.resolve()
       expect(sendMessage).not.toHaveBeenCalled()

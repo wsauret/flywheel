@@ -23,7 +23,7 @@ import { runtimeDispatchResultSchema } from "../../../../../src/protocol/rpc/run
 import { readSubagentRuns } from "../../../../../src/orchestration/modules/subagents/history/subagent-run-projection.js"
 import type { WorkflowDeps } from "../../../../../src/orchestration/agent-runtime/runner/workflow-deps.js"
 import type { Agent, AgentOptions, AgentRunResult } from "../../../../../src/orchestration/agent-runtime/types.js"
-import { interruptLiveChild } from "../../../../helpers/live-child-run"
+import { interruptLiveChild, registerTestChildRun } from "../../../../helpers/live-child-run"
 import { asModelClient } from "../../agent-runtime/_model-client.js"
 import { createConversationTreeWriterController } from "../../../../../src/orchestration/chat/tree-writer.js"
 import { createBackgroundWorkRegistry } from "../../../../../src/orchestration/session/control/background-work/background-work.js"
@@ -103,6 +103,25 @@ describe("a person's message to a subagent", () => {
     expect(await here.protocol.send("subagent", here.child, "Look at the parser first.")).toEqual({ ok: true })
     expect(here.resumed).toEqual([here.child])
     expect(await here.unread()).toEqual(["Look at the parser first."])
+  })
+
+  test.each(["message", "Resume"] as const)("a %s to a child whose interrupt still saves waits for the save and then starts the child once", async (kind) => {
+    const here = await project(async () => ({ outcome: "ok" }))
+    const saved = Promise.withResolvers<void>()
+    const release = registerTestChildRun(here.reader, {
+      sessionId: here.child, runId: `${here.child}-run`, parentSessionId: here.parent, parentConversationId: here.parentConversationId, parentToolCallId: "dispatch",
+      interruptedBy: "person", settled: saved.promise,
+    })
+    const answer = kind === "message" ? here.protocol.send("subagent", here.child, "Look at the parser first.") : here.protocol.mutate({ type: "subagent.resume", sessionId: here.child })
+    await Bun.sleep(1)
+    expect(here.resumed).toEqual([])
+
+    await here.record(buildSubagentPaused({ childRunId: `${here.child}-run`, pausedBy: "person" }))
+    release()
+    saved.resolve()
+    expect(await answer).toEqual({ ok: true })
+    expect(here.resumed).toEqual([here.child])
+    expect(await here.unread()).toEqual(kind === "message" ? ["Look at the parser first."] : [])
   })
 
   test("keeps a message after a failed start and acknowledges retries without duplicating it or restarting a finished child", async () => {

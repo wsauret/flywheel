@@ -1,14 +1,16 @@
-import { Database } from "bun:sqlite"
 import { deserialize, serialize } from "bun:jsc"
 import { HashMap, HashSet } from "effect"
 import { errorMessage } from "../../diagnostics/error-message.js"
-import type { AsyncEventReadSurface, FoldAnchor, FoldEvidence } from "../store/event-store-types.js"
+import type { AsyncEventReadSurface, FoldEvidence } from "../store/event-store-types.js"
 import { Log } from "../../diagnostics/log.js"
 import { durationMs } from "../../diagnostics/operation-log.js"
-import { admitPrivateDatabaseFiles, ensurePrivateFile } from "../../platform/files/private-path.js"
 import { coalesceRepeats } from "../../diagnostics/repeat-coalescer.js"
-import { applySqliteBusyTimeout, applySqliteDurabilityPragmas, isSqliteBusyError } from "../../platform/files/sqlite-durability.js"
-import { createPageStore, preparePageStore, resetPageStore, type PageSlot } from "./projection-page-store.js"
+import { embeddedEntrySpecifier, runsThroughBun } from "../../platform/cli-subprocess.js"
+import { isSqliteBusyError } from "../../platform/files/sqlite-durability.js"
+import { createBoundedWorkerSpawner } from "../../process/workers/bounded-worker-spawner.js"
+import { hostedHere, hostedOnWorker, type HostedMethods } from "../../process/workers/worker-methods.js"
+import { createFoldCacheFile, openFoldCacheReader, type CachedFold, type FoldCacheFile, type FoldCacheFileInit, type FoldCacheReader } from "./projection-fold-file.js"
+import { createPageStore, type PageSlot } from "./projection-page-store.js"
 
 /** The persisted fold cache (ARCH-SUBSTRATE-003, ARCH-SUBSTRATE-020,
  *  ARCH-SUBSTRATE-046): the folded state of a held projection, saved so that
@@ -24,9 +26,6 @@ import { createPageStore, preparePageStore, resetPageStore, type PageSlot } from
 
 const log = Log.create({ service: "projection-fold-cache" })
 
-/** The layout of the file. A file of another layout is emptied when it opens,
- *  so no entry is ever decoded by code that did not write its layout. */
-const FOLD_CACHE_FORMAT = 3
 /** A state that compresses to more bytes is refused, because the write of
  *  one entry grows with its bytes: a 20 MB replace takes about 100 ms. The
  *  encoding counts the bytes slice by slice, so a refusal stops at the
@@ -44,23 +43,6 @@ const SAVE_AFTER_FOLD_MS = 100
 /** A slot saves once it has folded nothing for this long, so a busy
  *  aggregate never pays for an encoding per catch-up. */
 const SAVE_QUIET_MS = 2_000
-/** The file keeps at most this many state bytes; a write drops the entries
- *  written longest ago past it. */
-const MAX_CACHE_BYTES = 256 * 1024 * 1024
-/** A process that reads the cache must never wait for another one's lock. */
-const BUSY_TIMEOUT_MS = 0
-/** The one wait the cache allows: for another process that resets the
- *  format of the same file, which commits within a few milliseconds. */
-const FORMAT_RESET_WAIT_MS = 1_000
-
-/** One persisted fold, not yet proven current. */
-export interface CachedFold {
-  readonly position: number
-  readonly readPosition: number
-  readonly anchor: FoldAnchor | null
-  readonly generation: number
-  readonly bytes: Uint8Array
-}
 
 /** The fold of one held projection to persist. */
 interface FoldToSave {
@@ -72,9 +54,12 @@ interface FoldToSave {
   /** What the store read at `readPosition`, after the last fold. */
   readonly evidence: FoldEvidence
   /** True once another task waits on the projection's read lane. The save
-   *  holds that lane so that no fold changes the state between its slices,
-   *  so it gives up rather than delay the waiting task. */
+   *  holds that lane while it encodes, so that no fold changes the state
+   *  between its slices, so it gives up rather than delay the waiting task. */
   readonly contended: () => boolean
+  /** Called once the encoding ends and nothing reads the state again. The
+   *  save then still waits for the file. A save that never encodes only settles. */
+  readonly onEncoded?: () => void
 }
 
 /** The cache entry of one held projection in one placement. */
@@ -122,8 +107,9 @@ export interface ProjectionFoldCache {
   slot(role: string, key: string, version?: number): FoldCacheSlot
   /** Stops admission and closes the file: every requested save is
    *  cancelled, a save already queued writes nothing, later loads miss, and
-   *  later requests do nothing. */
-  close(): void
+   *  later requests do nothing. Resolves once the file holds the writes made
+   *  before and no pin of this cache, and is closed. Never rejects. */
+  close(): Promise<void>
 }
 
 interface Attachment { readonly cache: ProjectionFoldCache; readonly role: string }
@@ -174,14 +160,42 @@ export interface FoldSavePolicy {
   readonly onPageIO?: (operation: "read" | "write", bytes: number) => void
 }
 
+/** Runs one write of the cache file, or answers undefined when the cache is
+ *  closed or its file or thread fails the write. Never rejects. */
+export type FoldFileWrite = <K extends keyof FoldCacheFile>(operation: K, ...args: Parameters<FoldCacheFile[K]>) => Promise<ReturnType<FoldCacheFile[K]> | undefined>
+
+/** The thread that writes the file of one cache. */
+type FoldFileHost = (path: string, owner: string) => HostedMethods<FoldCacheFile>
+
+/** Writes the file on the thread that folds, which never waits there for another process's lock. */
+function writesHere(path: string, owner: string): HostedMethods<FoldCacheFile> {
+  return hostedHere(createFoldCacheFile({ path, owner, busyTimeoutMs: 0 }))
+}
+
+/** Writes the file on a Worker of its own, so that no write, lock, or sync of
+ *  the file holds an event loop that a person waits on (ARCH-RUNTIME-011). */
+export function writesOnWorker(path: string, owner: string): HostedMethods<FoldCacheFile> {
+  return hostedOnWorker({
+    name: "projection-fold-cache",
+    specifier: runsThroughBun(process.execPath)
+      ? new URL("projection-fold-worker.ts", import.meta.url).href
+      : embeddedEntrySpecifier(import.meta.dir, "projection-fold-worker.js"),
+    init: { path, owner, busyTimeoutMs: 5_000 } satisfies FoldCacheFileInit,
+    spawn: createBoundedWorkerSpawner("projection-fold-cache"),
+  })
+}
+
 /** A cache in the SQLite file at `path`, opened on its first use so that
  *  composing it costs nothing. `codeIdentity` names the code that folds:
  *  an entry of another identity is never read, and with null no unversioned
- *  entry is read or written. */
-export function openProjectionFoldCache(path: string, codeIdentity: string | null, policy: FoldSavePolicy = {}): ProjectionFoldCache {
+ *  entry is read or written. The thread that folds reads the file, and
+ *  `host` decides the thread that writes it. */
+export function openProjectionFoldCache(path: string, codeIdentity: string | null, policy: FoldSavePolicy = {}, host: FoldFileHost = writesHere): ProjectionFoldCache {
   const afterFacts = policy.afterFacts ?? SAVE_AFTER_FACTS
   const quietMs = policy.quietMs ?? SAVE_QUIET_MS
-  let db: Database | undefined
+  const file = host(path, crypto.randomUUID())
+  let reader: FoldCacheReader | undefined
+  let opening: Promise<boolean> | undefined
   let unavailable = false
   const requestedSaves = new Set<ReturnType<typeof setTimeout>>()
   const failures = coalesceRepeats<string>({
@@ -198,66 +212,41 @@ export function openProjectionFoldCache(path: string, codeIdentity: string | nul
   // never hides behind a save that a rewrite overtook.
   const decide = (entry: FoldDecision): void => decisions.observe(`${entry.decision}:${entry.reason}:${entry.role}:${entry.key}`, entry)
 
-  function database(): Database | undefined {
-    if (db || unavailable) return db
-    try {
-      // Private before the first open, as every database of the workspace is.
-      admitPrivateDatabaseFiles(path)
-      ensurePrivateFile(path)
-      const opened = new Database(path)
-      try {
-        applySqliteDurabilityPragmas(opened, BUSY_TIMEOUT_MS)
-        const prepare = opened.transaction(() => {
-          if (opened.query<{ user_version: number }, []>("pragma user_version").get()?.user_version !== FOLD_CACHE_FORMAT) {
-            opened.exec(`drop table if exists fold; drop table if exists uncacheable; pragma user_version = ${FOLD_CACHE_FORMAT}`)
-            resetPageStore(opened)
-          }
-          opened.exec(`create table if not exists fold (
-            role text not null, key text not null, code text not null,
-            position integer not null, read_position integer not null,
-            anchor_position integer, anchor_id text, generation integer not null,
-            written_at integer not null, state blob not null,
-            primary key (role, key)
-          ) without rowid`)
-          opened.exec(`create table if not exists uncacheable (
-            role text not null, key text not null, code text not null,
-            primary key (role, key)
-          ) without rowid`)
-          preparePageStore(opened)
-        })
-        try {
-          prepare()
-        } catch (error) {
-          if (!isSqliteBusyError(error)) throw error
-          // Two processes that open a file of an old format at once both
-          // reset it. The loser reads the old version and then fails at once
-          // to upgrade its read to a write, which no busy timeout covers, and
-          // an immediate second deferred attempt fails the same way. A
-          // write transaction from its start waits for the winner's commit,
-          // after which the format is current and nothing is reset.
-          applySqliteBusyTimeout(opened, FORMAT_RESET_WAIT_MS)
-          prepare.immediate()
-          applySqliteBusyTimeout(opened, BUSY_TIMEOUT_MS)
-        }
-      } catch (error) {
-        opened.close()
-        throw error
-      }
-      db = opened
-    } catch (error) {
-      unavailable = true
-      log.warn("projection fold cache unavailable", { path, error: errorMessage(error) })
-    }
-    return db
+  function openReader(): FoldCacheReader | undefined {
+    if (unavailable) return undefined
+    reader ??= openFoldCacheReader(path)
+    return reader
   }
-
   // A failed cache operation is a miss: the file is disposable, and the
   // projection it would have sped up folds from the store instead.
-  function attempt<T>(operation: string, run: (db: Database) => T): T | undefined {
-    const open = database()
-    if (!open) return undefined
+  function read<T>(operation: string, from: (open: FoldCacheReader) => T): T | undefined {
     try {
-      return run(open)
+      const open = openReader()
+      return open && from(open)
+    } catch (error) {
+      failures.observe(operation, errorMessage(error))
+      return undefined
+    }
+  }
+  const write: FoldFileWrite = async (operation, ...args) => {
+    if (unavailable) return undefined
+    opening ??= file.call("open").then(() => true, (error: unknown) => {
+      // A lock ends, so only the writes that wait on this open are lost, and
+      // the next one opens the file again. No other failure repairs itself.
+      if (isSqliteBusyError(error)) {
+        opening = undefined
+        failures.observe("open", errorMessage(error))
+      } else {
+        unavailable = true
+        log.warn("projection fold cache unavailable", { path, error: errorMessage(error) })
+      }
+      return false
+    })
+    // A write admitted here reaches the file also when the cache closes during
+    // this wait: `close` waits on `opening` after it, so it runs after it.
+    if (!await opening) return undefined
+    try {
+      return await file.call(operation, ...args)
     } catch (error) {
       failures.observe(operation, errorMessage(error))
       return undefined
@@ -284,9 +273,10 @@ export function openProjectionFoldCache(path: string, codeIdentity: string | nul
   }
 
   const pages = createPageStore({
-    database,
+    reader: openReader,
+    write,
+    closed: () => unavailable,
     quietRequest,
-    maxBytes: MAX_CACHE_BYTES,
     onPageSave: policy.onPageSave,
     onPageIO: policy.onPageIO,
     failure: (operation, error) => failures.observe(operation, errorMessage(error)),
@@ -297,37 +287,20 @@ export function openProjectionFoldCache(path: string, codeIdentity: string | nul
     // A version is never a code identity, so an entry bound to one is never
     // read as an entry bound to the other.
     const identity = version === undefined ? codeIdentity : `version:${version}`
+    const at = { role, key, code: identity ?? "" }
     const request = quietRequest()
     let requestedSave: (() => void) | undefined
     let unsavedFacts = 0
     let unsavedFoldMs = 0
-    const discard = (readPosition: number): void => {
-      attempt("discard", (open) => open.query("delete from fold where role = ? and key = ? and read_position = ?").run(role, key, readPosition))
-    }
-    const accepts = (): boolean => identity !== null && (attempt("accepts", (open) =>
-      open.query("select 1 from uncacheable where role = ? and key = ? and code = ?").get(role, key, identity) === null) ?? false)
-    const refuse = (reason: string): false => {
-      decide({ decision: "not cached", role, key, reason })
-      attempt("refuse", (open) => open.query("insert into uncacheable (role, key, code) values (?, ?, ?) on conflict (role, key) do update set code = excluded.code")
-        .run(role, key, identity))
-      return false
-    }
+    const discard = (readPosition: number): void => { void write("discardFold", at, readPosition) }
+    const accepts = (): boolean => identity !== null && !unavailable && read("accepts", (open) => open.refused(at)) !== true
     return {
       load() {
         if (identity === null) return undefined
         const start = performance.now()
-        const row = attempt("load", (open) => open.query<{
-          position: number; read_position: number; anchor_position: number | null; anchor_id: string | null; generation: number; state: Uint8Array
-        }, [string, string, string]>("select position, read_position, anchor_position, anchor_id, generation, state from fold where role = ? and key = ? and code = ?").get(role, key, identity))
-        if (!row) return undefined
-        log.debug("projection fold loaded", { key, role, bytes: row.state.byteLength, durationMs: durationMs(start) })
-        return {
-          position: row.position,
-          readPosition: row.read_position,
-          anchor: row.anchor_position === null || row.anchor_id === null ? null : { position: row.anchor_position, id: row.anchor_id },
-          generation: row.generation,
-          bytes: row.state,
-        }
+        const fold = read("load", (open) => open.fold(at))
+        if (fold) log.debug("projection fold loaded", { key, role, bytes: fold.bytes.byteLength, durationMs: durationMs(start) })
+        return fold
       },
       adopt<S extends object>(fold: CachedFold, evidence: FoldEvidence): S | undefined {
         const stale = staleReason(fold, evidence)
@@ -369,14 +342,16 @@ export function openProjectionFoldCache(path: string, codeIdentity: string | nul
           return false
         }
         const start = performance.now()
-        let encoded: EncodedFold | undefined
-        try {
-          encoded = await encodeFoldState(fold, () => unavailable || fold.contended())
-        } catch (error) {
+        const encoded = await encodeFoldState(fold, () => unavailable || fold.contended())
+          .catch((error: unknown) => error instanceof Error ? error : new Error(errorMessage(error)))
+        fold.onEncoded?.()
+        if (encoded instanceof Error) {
           unsavedFacts = 0
           unsavedFoldMs = 0
-          if (error instanceof UncacheableState) return refuse(error.message)
-          failures.observe("encode", errorMessage(error))
+          if (encoded instanceof UncacheableState) {
+            decide({ decision: "not cached", role, key, reason: encoded.message })
+            await write("refuseFold", at)
+          } else failures.observe("encode", errorMessage(encoded))
           return false
         }
         // The folds since the last save still count, so a fold that moves
@@ -390,20 +365,10 @@ export function openProjectionFoldCache(path: string, codeIdentity: string | nul
         unsavedFoldMs = 0
         const encodeMs = durationMs(start)
         const writeStart = performance.now()
-        const anchor = fold.evidence.anchor
         const { bytes, slices } = encoded
-        const written = attempt("save", (open) => open.transaction(() => {
-          const { changes } = open.query(`insert into fold (role, key, code, position, read_position, anchor_position, anchor_id, generation, written_at, state)
-            values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            on conflict (role, key) do update set code = excluded.code, position = excluded.position, read_position = excluded.read_position,
-              anchor_position = excluded.anchor_position, anchor_id = excluded.anchor_id, generation = excluded.generation,
-              written_at = excluded.written_at, state = excluded.state
-            where fold.code <> excluded.code or fold.read_position < excluded.read_position`)
-            .run(role, key, identity, fold.position, fold.readPosition, anchor?.position ?? null, anchor?.id ?? null,
-              fold.generation, Date.now(), bytes)
-          if (changes > 0) evictPastCap(open)
-          return changes > 0
-        })()) === true
+        const written = await write("saveFold", at, {
+          position: fold.position, readPosition: fold.readPosition, anchor: fold.evidence.anchor, generation: fold.generation, bytes,
+        }) === true
         log.debug("projection fold written", { key, role, written, bytes: bytes.byteLength, slices, encodeMs, writeMs: durationMs(writeStart), readPosition: fold.readPosition })
         return written
       },
@@ -414,15 +379,18 @@ export function openProjectionFoldCache(path: string, codeIdentity: string | nul
     codeIdentity,
     pages: pages.slot,
     slot,
-    close() {
-      if (db) pages.close(db)
+    async close() {
+      // The last write of the cache. A cache that never opened the file has no pin.
+      const released = opening && write("releaseAllPages")
       unavailable = true
       for (const timer of requestedSaves) clearTimeout(timer)
       requestedSaves.clear()
+      reader?.close()
+      reader = undefined
+      await released
+      await file.close()
       failures.end()
       decisions.end()
-      db?.close()
-      db = undefined
     },
   }
 }
@@ -433,14 +401,6 @@ export function staleReason(fold: Pick<CachedFold, "readPosition" | "generation"
   if (evidence.generation !== fold.generation) return "rewritten"
   if (evidence.anchor?.position !== fold.anchor?.position || evidence.anchor?.id !== fold.anchor?.id) return "anchor"
   return undefined
-}
-
-function evictPastCap(db: Database): void {
-  let total = 0
-  for (const row of db.query<{ role: string; key: string; bytes: number }, []>("select role, key, length(state) as bytes from fold order by written_at desc").all()) {
-    total += row.bytes
-    if (total > MAX_CACHE_BYTES) db.query("delete from fold where role = ? and key = ?").run(row.role, row.key)
-  }
 }
 
 // The encoding. Structured clone restores plain objects, arrays, Map, Set,
@@ -743,7 +703,7 @@ function pushRebuilt(stack: unknown[], code: number, count: number): void {
       const record: { [key: string]: unknown } = {}
       for (let index = 0; index < items.length; index += 2) {
         const key = items[index]
-        if (typeof key !== "string") throw new Error("a record key is not a string")
+        if (typeof key !== "string") throw new TypeError("a record key is not a string")
         // A data property even for the key `__proto__`, which JSON.parse
         // makes an own key and which an assignment would make the prototype.
         if (key === "__proto__") Object.defineProperty(record, key, { value: items[index + 1], writable: true, enumerable: true, configurable: true })
@@ -770,14 +730,14 @@ function decodeFoldState(bytes: Uint8Array): object {
     const length = view.getUint32(at, true)
     const slice: unknown = deserialize(stream.subarray(at + 4, at + 4 + length))
     at += 4 + length
-    if (!Array.isArray(slice) || !Array.isArray(slice[0]) || !Array.isArray(slice[1])) throw new Error("a slice is not values and operations")
+    if (!Array.isArray(slice) || !Array.isArray(slice[0]) || !Array.isArray(slice[1])) throw new TypeError("a slice is not values and operations")
     const values: unknown[] = slice[0]
     const ops: unknown[] = slice[1]
     let taken = 0
     for (let index = 0; index < ops.length; index += 2) {
       const code = ops[index]
       const count = ops[index + 1]
-      if (typeof code !== "number" || typeof count !== "number") throw new Error("an operation is not a code and a count")
+      if (typeof code !== "number" || typeof count !== "number") throw new TypeError("an operation is not a code and a count")
       if (code === PUSH) {
         if (taken + count > values.length) throw new Error("a slice pushes more values than it holds")
         for (let pushed = 0; pushed < count; pushed += 1) stack.push(values[taken + pushed])

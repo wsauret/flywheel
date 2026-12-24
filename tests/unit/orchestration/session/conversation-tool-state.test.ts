@@ -68,7 +68,7 @@ describe("conversation tool state", () => {
       attachProjectionFoldCache([cold.reader], first, "executor")
       await createConversationTreeProjection(cold.reader, conversationId).replay()
       await saved.promise
-      first.close()
+      await first.close()
       const hot = countStateRequests(reader)
       attachProjectionFoldCache([hot.reader], second, "state")
       const resumed = await ConversationTreeStorage.open({ sessionId, conversationId, store: hot.reader, writer })
@@ -91,8 +91,8 @@ describe("conversation tool state", () => {
       } finally { resumed.dispose() }
     } finally {
       storage.dispose()
-      first.close()
-      second.close()
+      await first.close()
+      await second.close()
     }
   })
 
@@ -111,7 +111,7 @@ describe("conversation tool state", () => {
       attachProjectionFoldCache([cold], first, "executor")
       await createConversationTreeProjection(cold, conversationId).replay()
       await saved.promise
-      first.close()
+      await first.close()
       const damage = new Database(path)
       try {
         damage.run("update page_block set body = x'00' where hash not in (select hash from page_root where owner = '')")
@@ -126,8 +126,8 @@ describe("conversation tool state", () => {
     } finally {
       facts.dispose()
       storage.dispose()
-      first.close()
-      second.close()
+      await first.close()
+      await second.close()
     }
   })
 

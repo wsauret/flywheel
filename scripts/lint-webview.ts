@@ -161,7 +161,7 @@ function report(name: string, violations: Violation[]): StepResult {
 
 async function main(): Promise<void> {
   const [typecheck, oxlint] = await Promise.all([
-    runCommand("tsc (webview project)", ["bunx", "--bun", "tsc", "-p", "webview/tsconfig.json"]),
+    runCommand("tsc (webview project)", ["bunx", "--bun", "tsc", "-p", "webview/tsconfig.json", "--checkers", "2", "--incremental", "--tsBuildInfoFile", "node_modules/.cache/tsbuildinfo-webview"]),
     runCommand("oxlint (webview)", ["bunx", "--bun", "oxlint", "--deny-warnings", "--config", "oxlint.config.ts", ...sourceRoots.filter((root) => fs.existsSync(path.join(repoRoot, root)))], {
       NAPI_RS_NATIVE_LIBRARY_PATH: "",
     }),

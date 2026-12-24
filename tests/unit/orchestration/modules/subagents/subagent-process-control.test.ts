@@ -249,6 +249,37 @@ describe("a parent's process control of its own children", () => {
     }
   })
 
+  test("a parent's interrupt of its live workflow cuts it before any store read, and never the workflow of another chat", async () => {
+    const runner = heldRunner()
+    const harness = createHarness(runner.createAgent)
+    const parent = await parentWithChildren(harness, runner.createAgent)
+    const view = flattenWorkflowView(fourLaneControl(), wideBindings)
+    const off = registerLiveWorkflowControl(harness.reader, {
+      kind: "workflow", workflowId: parent.workflow, parentSessionId: parent.root.sessionId, view, handBackMember: async () => false, memberHost: async () => undefined, state: async () => "running",
+      deliver: async () => ({ status: "refused", reason: "settled" }), notify: async () => false,
+    })
+    const slices = spyOn(harness.reader, "readSlice")
+    const pages = spyOn(harness.reader, "readPage")
+    const reads = () => slices.mock.calls.length + pages.mock.calls.length
+    try {
+      for (const [targets, label] of [[["t2"], "item t2"], [undefined, "the whole workflow"]] as const) {
+        const before = reads()
+        void parent.process.execute({ action: "interrupt", process_id: parent.workflow, ...(targets === undefined ? {} : { targets: [...targets] }) }, parent.context("live-interrupt"))
+        await Bun.sleep(0)
+        expect(parent.addresses.at(-1)).toMatchObject({ action: "interrupt", address: targets === undefined ? { addressedTo: [{ _tag: "workflow" }] } : { label } })
+        expect(reads()).toBe(before)
+      }
+      expect(await parent.children.interrupt(parent.other, parent.workflow)).toMatchObject({ ok: false, error: expect.stringContaining("is not a child that you started") })
+      expect(parent.addresses).toHaveLength(2)
+    } finally {
+      slices.mockRestore()
+      pages.mockRestore()
+      off()
+      await parent.continuation.close()
+      await harness.close()
+    }
+  })
+
   // A parent's Resume answers within one minute: withdrawn, naming its wait,
   // before its commit point, and accepted and starting after it, while the
   // started work goes on (PI-AGENT-140).
@@ -432,6 +463,33 @@ describe("a parent's process control of its own children", () => {
       expect(await send("held", "Check the docs too.")).toMatchObject({ status: "held", reason: "interrupted" })
       expect(runner.options).toHaveLength(2)
     } finally {
+      await parent.continuation.close()
+      await harness.close()
+    }
+  })
+
+  test("a person's interrupt that is not saved yet already refuses the parent's resume", async () => {
+    // The run ends only when the test lets it, so the interrupt stays unsaved.
+    const cut = Promise.withResolvers<void>()
+    const ended = Promise.withResolvers<AgentRunResult>()
+    const started: AgentOptions[] = []
+    const createAgent = (input: AgentOptions) => {
+      started.push(input)
+      return { send() {}, abort() { cut.resolve() }, done: ended.promise }
+    }
+    const harness = createHarness(createAgent)
+    const parent = await parentWithChildren(harness, createAgent)
+    try {
+      const interrupting = parent.personInterrupt(parent.subagent)
+      await cut.promise
+      const refused = await parent.process.execute({ action: "resume", process_id: parent.subagent }, parent.context("resume"))
+      expect(refused).toMatchObject({ outcome: "error" })
+      expect(refused.content).toContain("A person interrupted this child, so only a person can continue it")
+      expect(started).toHaveLength(1)
+      ended.resolve({ servedRequests: 0, durationMs: 1, terminal: { kind: "aborted" } })
+      expect(await interrupting).toBe(true)
+    } finally {
+      ended.resolve({ servedRequests: 0, durationMs: 1, terminal: { kind: "aborted" } })
       await parent.continuation.close()
       await harness.close()
     }

@@ -96,8 +96,8 @@ function commitCommand(pending: PendingWorkflowCommit): WorkflowMutation {
 /** The command that admits the next attempt in graph order beside the
  *  attempts that run now, or none when every ready attempt waits on another
  *  or the author's `max_parallel` admits no more. */
-function admission(control: CommittedWorkflowControl): WorkflowMutation {
-  const attempt = admissibleExecutionInput(control);
+function admission(control: CommittedWorkflowControl, startedAgentsOnly = false): WorkflowMutation {
+  const attempt = admissibleExecutionInput(control, startedAgentsOnly);
   return attempt ? { kind: "prepare_attempt", attempt } : { kind: "none" };
 }
 
@@ -124,11 +124,12 @@ function postCommitCommand(pending: PendingWorkflowCommit): WorkflowMutation {
 /** The command that admits the next attempt once the host has forked the
  *  attempt that the last commit started, so every attempt that waits on no
  *  other starts before the host waits for any result. It reads committed
- *  control only and proposes nothing. */
-export function admissionCommand(state: WorkflowMachineState): WorkflowMutation {
+ *  control only and proposes nothing. While an interrupt holds the run,
+ *  `startedAgentsOnly` admits only an agent that ran before. */
+export function admissionCommand(state: WorkflowMachineState, startedAgentsOnly = false): WorkflowMutation {
   if (state.context.pending) throw new Error(`Workflow invariant rejected admission while "${state.context.pending.proposalId}" is pending`);
   if (state.lifecycle !== "ready" && state.lifecycle !== "executing") return { kind: "none" };
-  return admission(state.context.committed);
+  return admission(state.context.committed, startedAgentsOnly);
 }
 
 /** Inspect the next executable command without acknowledging or persisting a pending commit. */
@@ -186,6 +187,10 @@ const workflowMachine = createMachine({
         PAUSE: { to: ({ context, event }, enq) => proposalRoute(context, event, enq) },
         ABORT: { to: ({ context, event }, enq) => proposalRoute(context, event, enq) },
         RECOVER: { to: ({ context, event }, enq) => proposalRoute(context, event, enq) },
+        // As in `executing`, while an interrupt keeps every agent that has
+        // not started and no other agent runs. Before this arm the machine
+        // ignored the event, so no earlier history holds one.
+        RESUME: { to: ({ context, event }, enq) => proposalRoute(context, event, enq) },
       },
     },
     awaiting_commit: {

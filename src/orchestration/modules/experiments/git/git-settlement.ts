@@ -46,7 +46,7 @@ export function createExperimentGitSettlement(
       await publishRun(fact, commit)
       return
     }
-    if (!deps.transaction) throw new Error("Capped experiment settlement requires transaction authority.")
+    if (!deps.transaction) throw new Error("An experiment settlement that stops the loop requires transaction authority.")
     // Inside a transaction `record` queues the fact for the batch and
     // resolves without a stored fact, so its result is not an acknowledgment.
     await deps.transaction(() => {

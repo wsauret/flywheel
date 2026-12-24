@@ -1,5 +1,5 @@
 import { createComponent, createRoot } from "solid-js"
-import type { LoadedWorkflowView } from "../../../../../src/protocol/session/workflow-view-protocol-types.js"
+import type { LoadedWorkflowView, WorkflowAgentLive } from "../../../../../src/protocol/session/workflow-view-protocol-types.js"
 import type { WorkflowDetail } from "../../../../../src/protocol/modules/workflows.js"
 import { fakeClientActions, fakeWebModuleHost } from "../../../app/client-context-fixture.js"
 import type { WorkflowAgentViewTarget } from "../navigation.js"
@@ -24,14 +24,14 @@ export function mountRunModels(script: FakeConnectionScript) {
     insert(root, <WorkflowModelsSheet host={host} workflowId="run-42" inspect={() => () => {}} onClose={() => {}} />)
     return {
       confirmations, reports, dispose, text: () => textContent(root),
-      flipFast() { const flip = nodes(root).find(node => node.properties.role === "switch")?.properties.onClick; if (typeof flip !== "function") throw new Error("No Fast switch"); flip() },
+      flipFast() { const flip = nodes(root).find(node => node.properties.role === "switch")?.properties.onClick; if (typeof flip !== "function") throw new TypeError("No Fast switch"); flip() },
       button: (label: string) => nodes(root).find(node => node.tag === "button" && textContent(node).includes(label)),
     }
   })
 }
 
 /** Mounts the passive aggregate card, with no selected session or session hold. */
-export function mountCardScreen(view: LoadedWorkflowView | undefined, overrides: Partial<WorkflowDetail> = {}, pending?: ReadonlyMap<string, string>) {
+export function mountCardScreen(view: LoadedWorkflowView | undefined, overrides: Partial<WorkflowDetail> = {}, pending?: ReadonlyMap<string, string>, live: readonly WorkflowAgentLive[] = []) {
   return createRoot(dispose => {
     const opened: WorkflowAgentViewTarget[] = []
     /** The record of each agent, or the workflow, whose model settings opened. */
@@ -48,14 +48,15 @@ export function mountCardScreen(view: LoadedWorkflowView | undefined, overrides:
     const context: WorkflowsClient = { host, subscribe: () => Object.assign(() => {}, { update() {} }), open: (_id, target) => { if (target) opened.push(target) }, place: () => undefined, control: (workflowId, control) => { controls.push({ workflowId, control }) }, choices: () => undefined, choose() {},
       configure: (workflowId, definitionId) => { configured.push(definitionId ?? workflowId) }, models: { pendingLabel: (_run, definitionId) => definitionId === undefined ? undefined : pending?.get(definitionId) } }
     const root = createElement("root")
-    insert(root, createComponent(WorkflowsProvider, { value: context, get children() { return <WorkflowCardScreen workflowId="workflow" reading={() => ({ detail, view, live: [] })} view={() => view} onOpen={target => opened.push(target)} onBack={() => {}} /> } }))
+    insert(root, createComponent(WorkflowsProvider, { value: context, get children() { return <WorkflowCardScreen workflowId="workflow" reading={() => ({ detail, view, live })} view={() => view} onOpen={target => opened.push(target)} onBack={() => {}} /> } }))
     const tree = () => nodes(root).find(node => node.properties.role === "tree")
     return {
       opened, controls, configured, confirmations, dispose, text: () => textContent(root),
       selected: () => nodes(root).filter(node => node.properties["aria-selected"] === true).map(textContent),
-      key(key: string) { const handler = tree()?.properties.onKeyDown; if (typeof handler !== "function") throw new Error("No tree"); handler({ key, preventDefault() {} }) },
+      key(key: string) { const handler = tree()?.properties.onKeyDown; if (typeof handler !== "function") throw new TypeError("No tree"); handler({ key, preventDefault() {} }) },
       labels: () => nodes(root).filter(node => node.properties.class === "workflow-action").map(node => node.properties["aria-label"]),
-      click(label: string) { const handler = nodes(root).find(node => node.properties.class === "workflow-action" && node.properties["aria-label"] === label)?.properties.onClick; if (typeof handler !== "function") throw new Error(`No ${label} control`); handler() },
+      title: (label: string) => nodes(root).find(node => node.properties.class === "workflow-action" && node.properties["aria-label"] === label)?.properties.title,
+      click(label: string) { const handler = nodes(root).find(node => node.properties.class === "workflow-action" && node.properties["aria-label"] === label)?.properties.onClick; if (typeof handler !== "function") throw new TypeError(`No ${label} control`); handler() },
     }
   })
 }

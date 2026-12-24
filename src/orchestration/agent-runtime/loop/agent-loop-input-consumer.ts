@@ -1,6 +1,6 @@
 import { messageInput, type AgentLoopInput, type InputWaitReservation, type TurnParkedContext, type TurnParkState } from "../../../infra/substrate/events/agent-loop-events.js";
 import { mergeAbortSignals } from "../../../infra/timing/abort.js";
-import { formatRuntimeNotification } from "../../session/control/background-work/runtime-notifications.js";
+import { formatRuntimeNotification } from "../../../infra/providers/llm/runtime-notifications.js";
 import { Log } from "../../../infra/diagnostics/log.js";
 import type { BackgroundWorkRegistry } from "../../session/control/background-work/background-work.js";
 import { armEarlyLook, checkedWork, NEW_WORK_SECONDS, runningWorkFacts, runningWorkQuestion } from "../tools/bash/execution/running-work-check.js";
@@ -23,7 +23,6 @@ interface LoopInputEffects {
   scheduleCompaction(operation: PlannedCompactionOperation): void;
   canCompact(): boolean;
   refuseCompaction(): void;
-  onCompactionContinuation?(): void | Promise<void>;
   /** The wake hop of the session's turn, which each consumed input updates. */
   readonly turnHop?: TurnHopTracker;
 }
@@ -94,7 +93,6 @@ async function applyLoopInput(
       effects.scheduleCompaction(input.source === "idle"
         ? { kind: "idle", after: "park" }
         : { kind: "manual", after: options.compactAfter ?? "continue" });
-      await effects.onCompactionContinuation?.();
       return "continue";
     }
   }

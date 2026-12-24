@@ -5,6 +5,7 @@ import { runningSourceSnapshot, sourceSnapshotHome } from "../../infra/platform/
 import { errorMessage } from "../../infra/diagnostics/error-message.js"
 import { Log } from "../../infra/diagnostics/log.js"
 import { startupTrace } from "../../infra/diagnostics/startup-trace.js"
+import { prioritizeEventLoop } from "../../infra/process/container/event-loop-priority.js"
 import { keepingStackTraceSettings } from "./solid-transform-stack-trace.js"
 import type { TUIOptions } from "./app.js"
 
@@ -54,6 +55,11 @@ async function installSolidTransform(): Promise<void> {
 // Dynamic import ensures the OpenTUI plugin is registered before any JSX is parsed.
 export async function startTUI(options: TUIOptions) {
   let endImports: ReturnType<NonNullable<TUIOptions["timeline"]>["begin"]> | undefined
+  // The terminal client takes the key press of an interrupt and draws its
+  // result. The service's loops take the same class, so without it they
+  // outrank this loop on a busy machine: the first frame of a remote attach
+  // then came at 140 ms instead of 95 ms while the service started.
+  prioritizeEventLoop()
   startupTrace("startTUI entered")
   log.debug("startTUI called")
   try {

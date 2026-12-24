@@ -74,7 +74,7 @@ PIN = Treatment(
 pytest_plugins = ("test_fargate",)
 
 
-@pytest.mark.parametrize("provider", ["chatgpt", "opencode_go"])
+@pytest.mark.parametrize("provider", ["chatgpt", "opencode_go", "omp_pass"])
 def test_plan_pins_every_coding_case_without_credentials(monkeypatch: pytest.MonkeyPatch, provider: str) -> None:
     """A dry plan only resolves source and package inputs, not credentials or an image."""
     monkeypatch.delenv("FLYWHEEL_AUTH_SNAPSHOT", raising=False)

@@ -172,7 +172,7 @@ describe("headless cached catalog ownership", () => {
       acquireUsageSettlementAuthority: async () => ({
         profileId: "default",
         authorityIncarnation: "test",
-        append: () => ({ kind: "appended" }),
+        append: async () => ({ kind: "appended" as const }),
         release: async () => {},
       }),
       prepareWorkflowDeps: async (input) => {
@@ -362,7 +362,7 @@ describe("headless cached catalog ownership", () => {
         return {
           profileId: "default",
           authorityIncarnation: "test",
-          append: () => ({ kind: "appended" }),
+          append: async () => ({ kind: "appended" as const }),
           release: async () => {},
         };
       },

@@ -182,7 +182,7 @@ export function keyName(key: ESTree.Node): string | null {
 }
 
 /** The `name` property of an object expression, or null. */
-function objectProperty(object: ESTree.ObjectExpression, name: string): ESTree.ObjectProperty | null {
+function objectProperty(object: ESTree.ObjectExpression, name: string): ESTree.ObjectProperty | ESTree.ObjectMethodProperty | null {
 	for (const property of object.properties) {
 		if (property.type === "Property" && !property.computed && keyName(property.key) === name) return property;
 	}

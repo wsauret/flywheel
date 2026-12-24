@@ -162,7 +162,7 @@ describe("code tool", () => {
   });
 
   it("copies the call list from the pinned upstream slice with only its listed edits", async () => {
-    const upstream = await Bun.file(new URL("upstream-script-calls.txt", import.meta.url)).text();
+    const upstream = await Bun.file(new URL("script/upstream-script-calls.txt", import.meta.url)).text();
     expect(new Bun.CryptoHasher("sha256").update(upstream).digest("hex")).toBe("d90417219d6aaa2f771ffe3461f3f001faf79b992f6b5314bbfa2feb94a9adb2");
     const copy = await Bun.file(new URL("../../../../../src/orchestration/modules/code-mode/script/script-calls.ts", import.meta.url)).text();
     const edits = [

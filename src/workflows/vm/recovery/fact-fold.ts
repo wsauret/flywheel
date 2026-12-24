@@ -104,11 +104,11 @@ function resumeFailsAtOnce(control: CommittedWorkflowControl): boolean {
 }
 
 /** Whether a person's Resume reopens failed agents of `control` while its
- *  other agents still run: a run that executes and holds a failed agent to
- *  run again, whatever the kind of its failure. A live run commits at the
+ *  other agents still run, or wait to start behind an interrupt: a run that
+ *  has work left and holds a failed agent to run again, whatever the kind of its failure. A live run commits at the
  *  current encoding, so the agents of items count. */
 export function resumesLiveFailedAgents(control: CommittedWorkflowControl): boolean {
-  return control.status === "executing" && retriableFailedNodes(control, CURRENT_PROPOSAL_ENCODING).length > 0
+  return (control.status === "executing" || control.status === "ready") && retriableFailedNodes(control, CURRENT_PROPOSAL_ENCODING).length > 0
 }
 
 /** A known workflow fact that is not control: a view, context, provenance,

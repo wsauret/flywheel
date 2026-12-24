@@ -35,8 +35,16 @@ export interface WindowsJob {
    *  that container may decide the command's end, as each POSIX launch leads
    *  its own session. False when the limit could not be set and read back. */
   letChildrenLeave(): boolean
-  /** Ends every process the container holds, at once. Windows offers no
-   *  graceful group signal, so this is a kill and is named as one. */
+  /** Runs every member of a background container at normal priority from now
+   *  on, for a container that is about to end: under load a thread at
+   *  background priority can wait a minute for the processor, and a process
+   *  acts on a stop, and ends, only when its threads run. A container created
+   *  without a priority is left as it is. False when the system refused the
+   *  change, so the members stay at background priority. */
+  raisePriority(): boolean
+  /** Ends every process the container holds, at once, at raised priority.
+   *  Windows offers no graceful group signal, so this is a kill and is named
+   *  as one. */
   terminate(): void
   /** The pids the container still holds, or nothing when the query failed.
    *  Nothing is not an empty container: a failed query proves no absence. */
@@ -178,6 +186,14 @@ export function createWindowsJobApi(kernel32: Kernel32, ntdll: Ntdll): WindowsJo
 
   const held = (handle: JobHandle): WindowsJob => {
     let live = true
+    const raisePriority = (): boolean => {
+      if (!live) return true
+      const limits = readLimits(handle)
+      if (limits === undefined) return false
+      if ((limits.getUint32(LIMIT_FLAGS_OFFSET, true) & JOB_OBJECT_LIMIT_PRIORITY_CLASS) === 0) return true
+      limits.setUint32(PRIORITY_CLASS_OFFSET, NORMAL_PRIORITY_CLASS, true)
+      return Boolean(symbols.SetInformationJobObject(handle, JOB_OBJECT_EXTENDED_LIMIT_INFORMATION, ptr(limits), EXTENDED_LIMIT_SIZE))
+    }
     return {
       admit(pid) {
         if (!live) return false
@@ -197,16 +213,10 @@ export function createWindowsJobApi(kernel32: Kernel32, ntdll: Ntdll): WindowsJo
         if (!symbols.SetInformationJobObject(handle, JOB_OBJECT_EXTENDED_LIMIT_INFORMATION, ptr(limits), EXTENDED_LIMIT_SIZE)) return false
         return ((readLimits(handle)?.getUint32(LIMIT_FLAGS_OFFSET, true) ?? 0) & JOB_OBJECT_LIMIT_SILENT_BREAKAWAY_OK) !== 0
       },
+      raisePriority,
       terminate() {
         if (!live) return
-        // A process ends only when its threads run, and under load a thread
-        // at background priority waits seconds for the processor. So the
-        // members run at normal priority for the little that is left of them.
-        const limits = readLimits(handle)
-        if (limits !== undefined && (limits.getUint32(LIMIT_FLAGS_OFFSET, true) & JOB_OBJECT_LIMIT_PRIORITY_CLASS) !== 0) {
-          limits.setUint32(PRIORITY_CLASS_OFFSET, NORMAL_PRIORITY_CLASS, true)
-          symbols.SetInformationJobObject(handle, JOB_OBJECT_EXTENDED_LIMIT_INFORMATION, ptr(limits), EXTENDED_LIMIT_SIZE)
-        }
+        raisePriority()
         symbols.TerminateJobObject(handle, 1)
       },
       pids() {

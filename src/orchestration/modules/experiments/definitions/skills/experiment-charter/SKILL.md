@@ -23,7 +23,7 @@ Two references travel with this package; read each with the skill tool's resourc
 7. Write the charter, then `git add .experiment/charter.md .experiment/measure.sh .experiment/checks.sh` and `git commit -m "chore(experiment): add <name> charter"`. The commit holds only these three paths; confirm a clean tree afterward.
 8. Call `init_experiment` with the charter's values. It starts experiment mode in this worktree and measures the unchanged code to set the baseline and the noise floor. Then make your first change, call `run_experiment`, log it with `log_experiment`, and start looping immediately. Do not ask for another confirmation. Call `run_experiment` exactly once before each `log_experiment`, and never run the measure or checks commands yourself during the loop.
 
-Working memory (candidate levers, open questions, rejected drafts) goes to the session checkpoint through `checkpoint_replace`, never into the charter.
+Flywheel keeps the run record of the loop and gives it back when your context resets. Only the ideas backlog and open questions go to the session checkpoint, through `checkpoint_replace`, and never into the charter.
 
 ## Baseline evidence
 
@@ -102,7 +102,7 @@ The observed `METRIC` lines verbatim from one run on the unchanged tree (see Bas
 
 ### Search strategy
 
-`###` subsections: Recommended order (lever families from cheapest to most invasive, starting with baseline and error mining), Portfolio management (each lever family is a theme; a new theme gets one reconnaissance experiment, a kept one earns at most two adjacent follow-ups, two consecutive failures park it, and rotation is mandatory when momentum fades; the theme ledger lives in the session checkpoint), Lever menu (concrete actions grouped by lever family and the files each may touch), Experiment loop (the per-iteration cycle), ASI shape (the `asi` object fields), and Keep/discard policy. Copy the operating rules from `references/loop-rules.md` into this section verbatim.
+`###` subsections: Recommended order (lever families from cheapest to most invasive, starting with baseline and error mining), Portfolio management (each lever family is a theme; a new theme gets one reconnaissance experiment, a kept one earns at most two adjacent follow-ups, two consecutive measured losses park it, and rotation is mandatory when momentum fades), Lever menu (concrete actions grouped by lever family and the files each may touch), Experiment loop (the per-iteration cycle), ASI shape (the `asi` object fields), and Keep/discard policy. Copy the operating rules from `references/loop-rules.md` into this section verbatim.
 
 ## Review
 

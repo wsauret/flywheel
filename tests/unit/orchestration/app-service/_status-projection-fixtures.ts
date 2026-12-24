@@ -20,7 +20,7 @@ export async function until(what: string, condition: () => boolean, limit = 500)
 }
 
 /** A runtime whose sessions no successor owes a continuation. */
-export const NOTHING_OWED = { awaitsContinuation: async () => false, recordedActiveMs: async () => 0, onStored: () => () => {}, handedOver: { commands: async () => [], liveCommands: () => undefined, onChange: () => () => {} }, replyWaits: { addressees: async () => [], onChange: () => () => {} }, processorHolds: { heldToolCallIds: () => [], onHoldsChanged: () => () => {} } }
+export const NOTHING_OWED = { savingInterrupt: (): Promise<void> | undefined => undefined, awaitsContinuation: async () => false, recordedActiveMs: async () => 0, onStored: () => () => {}, handedOver: { commands: async () => [], liveCommands: () => undefined, onChange: () => () => {} }, replyWaits: { addressees: async () => [], onChange: () => () => {} }, processorHolds: { heldToolCallIds: () => [], onHoldsChanged: () => () => {} } }
 
 /** Drives continuation and handover signals and counts continuation reads. */
 export function owing(

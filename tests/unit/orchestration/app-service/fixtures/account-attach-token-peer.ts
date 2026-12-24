@@ -28,7 +28,7 @@ if (!Array.isArray(roots) || (role !== "create" && role !== "observe")) {
 
 const seen: string[] = []
 for (const root of roots) {
-  if (typeof root !== "string") throw new Error("a root is not a path")
+  if (typeof root !== "string") throw new TypeError("a root is not a path")
   try {
     if (role === "create") {
       seen.push(Redacted.value(readOrCreateAccountAttachToken(root, "installed")))

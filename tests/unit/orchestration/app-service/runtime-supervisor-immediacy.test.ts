@@ -108,7 +108,7 @@ describe("RuntimeSupervisor preemptive immediacy and two-phase lifecycle", () =>
       sessionId, state: async () => "running", deliver: async (_input, decide) => decide("running"), notify: async () => false,
       member: {
         workflowId: "workflow", modules: async () => NO_MODULE_RUNTIMES, backgroundTasks: createBackgroundWorkRegistry({ kind: "chat", enqueueNotification: () => {} }),
-        compact: async () => false, interrupt: () => false, terminateBackgroundWork: () => {},
+        compact: async () => false, interrupt: async () => false, terminateBackgroundWork: () => {},
         releaseForegroundBash: id => controller.release(id), transferForegroundForReplacement: () => controller.transferForReplacement(),
       },
     })
@@ -156,7 +156,7 @@ describe("RuntimeSupervisor preemptive immediacy and two-phase lifecycle", () =>
               sessionId, state: async () => "running", deliver: async (_input, decide) => decide("running"), notify: async () => false,
               member: {
                 workflowId: "workflow", modules: async () => NO_MODULE_RUNTIMES, backgroundTasks: createBackgroundWorkRegistry({ kind: "chat", enqueueNotification: () => {} }),
-                compact: async () => { compactCalls += 1; return true }, interrupt: () => false, terminateBackgroundWork: () => {},
+                compact: async () => { compactCalls += 1; return true }, interrupt: async () => false, terminateBackgroundWork: () => {},
                 releaseForegroundBash: () => false, transferForegroundForReplacement: async () => {},
               },
             })

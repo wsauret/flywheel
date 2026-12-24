@@ -68,8 +68,20 @@ const WorkflowRunDeletedSchema = defineFact({
 })
 const WorkflowRunCutUpdatedSchema = defineFact({
   type: "workflow.run.cut.updated", version: 1, actor: Schema.Literal("flywheel"),
-  payload: Schema.Struct({ cut: Schema.NullOr(Schema.Struct({ by: Schema.Literals(["person", "agent", "runtime", "replacement"]), timestamp: Schema.Number })) }),
+  payload: Schema.Struct({ cut: Schema.NullOr(Schema.Struct({
+    by: Schema.Literals(["person", "agent", "runtime", "replacement"]), timestamp: Schema.Number,
+    /** Set once a Resume or a message continued single agents of an interrupted run: the cut then only holds the
+     *  agents that have not started. Absent in every cut of the whole run, which is the shape that every earlier
+     *  release wrote, so the earlier shape needs no conversion. */
+    scope: Schema.optionalKey(Schema.Literal("unstarted")),
+  })) }),
 })
+/** Whether `cut` interrupts the whole run. A cut that only holds the agents
+ *  that have not started leaves the agents that a person or the parent
+ *  handed back at work. */
+export function interruptsRun<Cut extends { readonly scope?: "unstarted" }>(cut: Cut | null | undefined): cut is Cut {
+  return cut !== null && cut !== undefined && cut.scope === undefined
+}
 export const WorkflowRunFactSchemas = [
   WorkflowRunRegisteredSchema, WorkflowRunSettingsUpdatedSchema, WorkflowRunAdoptedSchema, WorkflowRunDeletedSchema, WorkflowRunCutUpdatedSchema,
 ] as const

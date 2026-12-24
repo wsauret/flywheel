@@ -1,6 +1,6 @@
 import { parseProjectionFact } from "../../../infra/substrate/projection/event-projection.js"
 import { CorruptEventRowError, type StoredFact } from "../../../infra/substrate/store/event-store-types.js"
-import { parseWorkflowRunFact } from "../../run/run-facts.js"
+import { interruptsRun, parseWorkflowRunFact } from "../../run/run-facts.js"
 import type { CommittedWorkflowControl } from "../../control-facts/committed-control.js"
 import { foldWorkflowControl } from "./fact-fold.js"
 import { parseWorkflowControlFact } from "../../control-facts/family.js"
@@ -56,13 +56,15 @@ function isActive(control: CommittedWorkflowControl): boolean {
   return control.status === "executing"
 }
 
-/** The run cut that `fact` records, null for a cleared cut, or undefined
- *  when `fact` is no run cut or this build cannot read it. */
+/** The interrupt of the run that `fact` records, null when the fact lets the
+ *  run work again, whole or with the agents that were handed back, or
+ *  undefined when `fact` is no run cut or this build cannot read it. */
 function recordedCut(fact: StoredFact): { readonly timestamp: number } | null | undefined {
   if (fact.type !== "workflow.run.cut.updated") return undefined
   try {
     const parsed = parseWorkflowRunFact({ type: fact.type, version: fact.version, actor: fact.actor, payload: fact.payload })
-    return parsed.type === "workflow.run.cut.updated" ? parsed.payload.cut : undefined
+    if (parsed.type !== "workflow.run.cut.updated") return undefined
+    return interruptsRun(parsed.payload.cut) ? parsed.payload.cut : null
   } catch {
     return undefined
   }

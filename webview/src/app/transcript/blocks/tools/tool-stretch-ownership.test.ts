@@ -14,7 +14,7 @@ const childButtons = (mounted: ReturnType<typeof mountToolGroup>) =>
 
 function toggleChild(mounted: ReturnType<typeof mountToolGroup>, index = 0) {
   const click = childButtons(mounted)[index]?.properties.onClick
-  if (typeof click !== "function") throw new Error("Missing child disclosure")
+  if (typeof click !== "function") throw new TypeError("Missing child disclosure")
   click()
 }
 
@@ -29,7 +29,7 @@ for (const mode of ["foreground", "background"] as const) {
       const action = mounted.elements().find(node => node.tag === "button" && node.properties.class === "tool-action")
       assert.ok(action, "the running command exposes its control")
       const click = action.properties.onClick
-      if (typeof click !== "function") throw new Error("Missing command action")
+      if (typeof click !== "function") throw new TypeError("Missing command action")
       action.focus()
       mounted.publish({ blocks: [{ ...entry, status: "completed" }, call("second", "streaming")] })
       assert.ok(mounted.elements().includes(action), "growth keeps the original control")
@@ -105,7 +105,7 @@ test("only a visible watch heading reports delivered lines, and its open output 
     assert.equal(String(heading.properties["data-watch-lines"]), "1")
     assert.match(mounted.text(), /Watchfollow.*1 line.*Stop/)
     const open = headings()[0]?.properties.onClick
-    if (typeof open !== "function") throw new Error("Missing watch disclosure")
+    if (typeof open !== "function") throw new TypeError("Missing watch disclosure")
     open()
     const body = mounted.elements().find(node => node.properties.class === "tool-body")
     assert.ok(body)
@@ -298,7 +298,7 @@ test("a read grows into one disclosure without losing its open preview or the in
     assert.match(mounted.text(), /one_19/)
     assert.doesNotMatch(mounted.text(), /one_20/)
     const more = mounted.elements().find(node => node.textContent === "Show all" && node.tag === "button")?.properties.onClick
-    if (typeof more !== "function") throw new Error("Missing preview disclosure")
+    if (typeof more !== "function") throw new TypeError("Missing preview disclosure")
     more()
     const blocks = [first, second, call("stop", "completed"), read("three", "later.ts")]
     mounted.publish({ blocks })
@@ -454,7 +454,7 @@ test("a read without output can still open its file in the editor without a disc
     mounted.toggle()
     assert.equal(childButtons(mounted).length, 1)
     const open = mounted.elements().find(node => node.properties.title === "Open this file in the editor")?.properties.onClick
-    if (typeof open !== "function") throw new Error("Missing empty file action")
+    if (typeof open !== "function") throw new TypeError("Missing empty file action")
     open()
     assert.deepEqual(mounted.openedFiles(), ["/repo/src/empty.ts"])
   } finally { mounted.dispose() }
@@ -482,7 +482,7 @@ test("a settled read keeps its stretch header and ordinary file navigation", () 
     toggleChild(mounted)
     assert.equal(mounted.elements().filter(node => node.properties.class === "tool-title").length, 1)
     const open = mounted.elements().find(node => node.properties.class === "tool-file-path")?.properties.onClick
-    if (typeof open !== "function") throw new Error("Missing ordinary read file action")
+    if (typeof open !== "function") throw new TypeError("Missing ordinary read file action")
     open()
     assert.deepEqual(mounted.openedFiles(), ["/repo/src/agent.ts"])
   } finally { mounted.dispose() }

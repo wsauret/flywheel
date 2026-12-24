@@ -48,7 +48,6 @@
  *    shape this engine writes. Any other file, directory, link, or extra hard
  *    link blocks installation instead of being deleted. */
 
-import { isExecutableFile } from "../../infra/platform/executable-file.js";
 import { cpSync, closeSync, existsSync, fsyncSync, openSync, readdirSync, readFileSync, statSync, type Stats } from "node:fs";
 import { randomBytes } from "node:crypto";
 import * as path from "node:path";
@@ -265,6 +264,25 @@ function digestOf(dir: string, subject: string, platform: string): string {
 function requireDigest(dir: string, digest: string, subject: string, platform: string): void {
   const computed = digestOf(dir, subject, platform);
   if (computed !== digest) refuse(`${subject} at ${JSON.stringify(dir)} digests to ${computed}, not the ${digest} of the payload it was copied from`);
+}
+
+/** The extensions Windows will execute directly. A program is proven runnable
+ *  there by naming one of these, and nothing else in the file's metadata says
+ *  so. */
+const WINDOWS_EXECUTABLE_EXTENSIONS: ReadonlySet<string> = new Set([".exe", ".com", ".bat", ".cmd"]);
+
+/** Whether this file may be executed.
+ *
+ *  POSIX states the answer in a mode bit. Windows keeps no execute bit at all:
+ *  `stat` reports the same mode for every regular file, so a mode test there
+ *  refuses every program, including one Windows would run. Windows decides by
+ *  extension instead, which is what this reads.
+ *
+ *  The caller proves the path is a regular file; this answers only the
+ *  permission question. */
+function isExecutableFile(filePath: string, stats: Stats, platform: string): boolean {
+  if (platform === "win32") return WINDOWS_EXECUTABLE_EXTENSIONS.has(path.extname(filePath).toLowerCase());
+  return (Number(stats.mode) & 0o111) !== 0;
 }
 
 /** The build's own platform decides what "executable" means, not the platform

@@ -281,7 +281,7 @@ export function mountComposerSubmission(options: { readonly inputScope?: string;
     }
     const dispatch = (node: ReturnType<typeof createElement>, name: string, event: FixtureEvent) => {
       const handler = node.properties[name]
-      if (typeof handler !== "function") throw new Error(`No ${name} handler`)
+      if (typeof handler !== "function") throw new TypeError(`No ${name} handler`)
       handler(event)
     }
     const rows = () => nodes(root).filter((node) => node.properties.role === "option")

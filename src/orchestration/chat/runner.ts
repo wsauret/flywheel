@@ -24,7 +24,7 @@ import type { SessionManager } from "../session/manager.js"
 import { createSessionMessaging } from "../session/control/messaging/session-messaging.js"
 import type { ChildSessionControl } from "../session/control/messaging/child-session-control.js"
 import type { SessionAuthAdmission } from "../auth/session-auth-profile.js"
-import type { LauncherScope } from "../../infra/process-supervisor.js"
+import { backgroundLauncher, type LauncherScope } from "../../infra/process-supervisor.js"
 import type { CommandHandoverAuthority } from "../agent-runtime/background-execution/command-handover.js"
 import { ownedCommandRunner } from "../../infra/owned-command.js"
 import type { KeyResolver } from "../../infra/providers/auth/resolve-key.js"
@@ -218,6 +218,7 @@ async function createChatRunnerInner(deps: ChatRunnerDeps): Promise<ChatRunner> 
     })
 
 
+    const commands = deps.launcher && backgroundLauncher(deps.launcher)
     const chatSessionDeps: ChatSessionDeps = {
       rootChatCompletion: deps.rootChatCompletion,
       projectRoot,
@@ -244,7 +245,7 @@ async function createChatRunnerInner(deps: ChatRunnerDeps): Promise<ChatRunner> 
         return async () => { unsubscribeSession(); await unsubscribeProfiles() }
       },
       resolveEnvSnapshot: workflowDeps.resolveEnvSnapshot,
-      ...(deps.launcher ? { runOwnedCommand: ownedCommandRunner(deps.launcher), spawnOwned: deps.launcher.spawnOwned } : {}),
+      ...(commands ? { runOwnedCommand: ownedCommandRunner(commands), spawnOwned: commands.spawnOwned } : {}),
       ...(workflowDeps.enforcedShellWriteGuard ? { enforcedShellWriteGuard: workflowDeps.enforcedShellWriteGuard } : {}),
       ...(deps.commandHandover ? { commandHandover: deps.commandHandover } : {}),
       // Profile state is admitted by the supervisor before each interactive turn.

@@ -7,7 +7,7 @@ import { isRecord } from "../../../../infra/guards/record.js";
 import { redactSecrets } from "../../../../infra/redact-secrets.js";
 import { toolCallIdentity, type RuntimeTool, type RuntimeToolInput, type ToolContext, type ToolResult } from "../../../agent-runtime/tools/types.js";
 import type { BackgroundKillSource, BackgroundWorkMeta, BackgroundWorkResult } from "../../../session/control/background-work/background-work-types.js";
-import { escapeXml, formatRuntimeNotification } from "../../../session/control/background-work/runtime-notifications.js";
+import { escapeXml, formatRuntimeNotification } from "../../../../infra/providers/llm/runtime-notifications.js";
 import { WATCH_ENDED_TAG, WATCH_SUMMARY_ELEMENT, watchEndKey } from "../../../../infra/substrate/events/watch-notices.js";
 import type { QueryLauncherConfig } from "../engine/query-launcher.js";
 import type { ArtifactAction } from "./artifact-engine.js";

@@ -27,6 +27,12 @@ const read = (path: string): string => renderCapabilityText(readFileSync(join(SK
 
 const loadExample = (example: string) => loadedWorkflow(yaml.load(read(`examples/${example}.workflow.yaml`)))
 
+/** The tool results of the submitting agent, which its quotes must occur in. */
+const TOOL_RESULTS = [
+  { toolUseId: "toolu_read", toolName: "read", text: "11|storage.save(draft)\n12|editor.clear(draft)" },
+  { toolUseId: "toolu_bash", toolName: "bash", text: "error: no device attached\n[exit code: 1]" },
+]
+
 function exampleOutput(workflow: ReturnType<typeof loadedWorkflow>, phase: string) {
   const brief = workflow.briefs.get(phase)
   if (!brief) throw new Error(`No ${phase} brief in ${workflow.id}`)
@@ -35,6 +41,7 @@ function exampleOutput(workflow: ReturnType<typeof loadedWorkflow>, phase: strin
     pathExists: (path) => Bun.file(path).exists(),
     fileExists: (path) => Bun.file(path).exists(),
     readText: (path) => Bun.file(path).text(),
+    readToolResults: async () => TOOL_RESULTS,
   })
 }
 
@@ -64,25 +71,33 @@ const LOOP_KEYS = { while: true, max: true, stuck: true, each: true, reassess: t
 describe("the workflow-authoring reference", () => {
   const grammar = read("SKILL.md")
   const buildReview = loadExample("build-review-loop")
-  for (const [example, phase, positive, negative] of [
-    ["review-changes", "checks", "confirmed", "refuted"],
-    ["build-review-loop", "checks", "confirmed", "refuted"],
-    ["dedupe-before-verify", "judge", "real", "not_real"],
-    ["loop-until-dry", "judge", "real", "not_real"],
+  // The judge of dedupe-before-verify reads a reproduction and may run no tool,
+  // so it alone states its evidence as text.
+  for (const [example, phase, positive, negative, quotes] of [
+    ["review-changes", "checks", "confirmed", "refuted", true],
+    ["build-review-loop", "checks", "confirmed", "refuted", true],
+    ["dedupe-before-verify", "judge", "real", "not_real", false],
+    ["loop-until-dry", "judge", "real", "not_real", true],
   ] as const) {
     it(`keeps inconclusive observations distinct from both decisions in ${example}`, async () => {
       const accept = exampleOutput(example === "build-review-loop" ? buildReview : loadExample(example), phase)
       const claim = { summary: "Check the save action.", expected: "Save retains the draft." }
-      for (const [verdict, observed, evidence] of [
-        [positive, "Draft lost.", "Save clears the only copy at editor.ts:12."],
-        [negative, "Draft retained.", "Save copies the draft to storage at editor.ts:11."],
-        ["uncertain", "Editor unavailable.", "No device. Open the saved draft on a device."],
-      ]) {
-        const payload = { ...claim, verdict, observed, evidence }
-        expect(await accept(payload)).toMatchObject({ ok: true, notes: [], payload })
+      const evidenceOf = (line: string) => quotes ? [line] : line
+      for (const [verdict, observed, line] of [
+        [positive, "Draft lost.", "editor.clear(draft)"],
+        [negative, "Draft retained.", "storage.save(draft)"],
+        ["uncertain", "Editor unavailable. Open the saved draft on a device.", "error: no device attached"],
+      ] as const) {
+        const payload = { ...claim, verdict, observed }
+        const evidence = quotes ? [{ quote: line, verified: true }] : line
+        expect(await accept({ ...payload, evidence: evidenceOf(line) })).toMatchObject({ ok: true, notes: [], payload: { ...payload, evidence } })
       }
-      const citationOnly = await accept({ ...claim, verdict: positive, evidence: "editor.ts:12" })
+      const citationOnly = await accept({ ...claim, verdict: positive, evidence: evidenceOf("editor.clear(draft)") })
       expect(citationOnly).toMatchObject({ ok: false, problems: [{ path: "observed" }] })
+      if (!quotes) return
+      const decided = { ...claim, verdict: positive, observed: "Draft lost." }
+      expect(await accept({ ...decided, evidence: [] })).toMatchObject({ ok: false, problems: [{ path: "evidence" }] })
+      expect(await accept({ ...decided, evidence: ["editor.discard(draft)"] })).toMatchObject({ ok: false, problems: [{ path: "evidence.0" }] })
     })
   }
 

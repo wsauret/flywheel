@@ -138,7 +138,7 @@ async function serve() {
     /** Writes one client frame as a raw client would. */
     send: (message: RpcMessage.FromClientEncoded) => {
       const bytes = encoder.encode(message)
-      if (!(bytes instanceof Uint8Array)) throw new Error("Expected binary RPC codec")
+      if (!(bytes instanceof Uint8Array)) throw new TypeError("Expected binary RPC codec")
       return (writer ??= toServer.writable.getWriter()).write(bytes)
     },
     /** The client side of the socket, for the shipped client protocol. */

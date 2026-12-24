@@ -45,7 +45,7 @@ function stubServe(listen: (hostname: string | undefined, handle: CallbackFetch)
     const { fetch } = options;
     listen(options.hostname, async (req) => {
       const response = await fetch?.call(server, req, server);
-      if (!(response instanceof Response)) throw new Error("the callback handler answered no response");
+      if (!(response instanceof Response)) throw new TypeError("the callback handler answered no response");
       return response;
     });
     return server;

@@ -27,7 +27,7 @@ describe("search path resolution", () => {
   async function dispatchSearch(input: RuntimeToolInput, context = makeContext({ executionCwd: tmpDir })) {
     const prepared = prepareToolCall({ id: "search-call", name: "search", input }, new Map([["search", searchDefinition]]), admitEveryTool);
     const result = await executePreparedTool(prepared, context);
-    if (typeof result.content !== "string") throw new Error("search returned non-text content");
+    if (typeof result.content !== "string") throw new TypeError("search returned non-text content");
     return { outcome: result.outcome, content: result.content, input: prepared.input };
   }
 

@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test"
-import { cpus } from "node:os"
+import { constants, cpus, getPriority } from "node:os"
 
 import { windowsJobApi } from "../../../src/infra/process/container/windows-job-object.js"
 
@@ -79,6 +79,26 @@ describe("windows job objects", () => {
     const job = windowsJobApi()?.create(`Flywheel.test.priority.${crypto.randomUUID()}`, { priority: "background" })
     expect(job).toBeDefined()
     job?.close()
+  })
+
+  test.skipIf(!onWindows)("raises a background container's members to normal priority and ends none of them", () => {
+    const job = windowsJobApi()?.create(`Flywheel.test.priority-raise.${crypto.randomUUID()}`, { priority: "background" })
+    expect(job).toBeDefined()
+    if (!job) return
+    const payload = spawnPayload()
+    try {
+      expect(job.admit(payload.pid)).toBe(true)
+      expect(getPriority(payload.pid)).toBe(constants.priority.PRIORITY_BELOW_NORMAL)
+
+      job.raisePriority()
+
+      expect(getPriority(payload.pid)).toBe(constants.priority.PRIORITY_NORMAL)
+      expect(job.pids()).toContain(payload.pid)
+    } finally {
+      payload.kill()
+      job.terminate()
+      job.close()
+    }
   })
 
   // A process ends only when its threads run. With every processor taken at

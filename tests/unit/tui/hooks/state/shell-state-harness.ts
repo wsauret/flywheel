@@ -206,7 +206,7 @@ export function buildAppService(sessionStore: ReturnType<typeof createSessionSto
   const projection = createFrontendProjection({ sessionStore, manager, summaries, projectRoot: HARNESS_PROJECT_ROOT, maxSnapshotHz: 1000 })
   const bus = createRuntimeUiBus()
   const outputProjection = createOutputProjection({ ...quietOutputCollaborators(), sessionStore, shipped: createShippedOutput({ publish: bus.publish }) })
-  const statusProjection = createStatusProjection({ sessionStore, publish: bus.publish, flushOutput: outputProjection.flush, outputPosition: (sessionId) => bus.snapshotPosition({ kind: "cursor", cursor: outputCursor(sessionId) }), awaitsContinuation: async () => false, recordedActiveMs: async () => 0, onStored: () => () => {}, handedOver: { commands: async () => [], liveCommands: () => undefined, onChange: () => () => {} }, replyWaits: { addressees: async () => [], onChange: () => () => {} }, processorHolds: { heldToolCallIds: () => [], onHoldsChanged: () => () => {} } })
+  const statusProjection = createStatusProjection({ sessionStore, publish: bus.publish, flushOutput: outputProjection.flush, outputPosition: (sessionId) => bus.snapshotPosition({ kind: "cursor", cursor: outputCursor(sessionId) }), savingInterrupt: () => undefined, awaitsContinuation: async () => false, recordedActiveMs: async () => 0, onStored: () => () => {}, handedOver: { commands: async () => [], liveCommands: () => undefined, onChange: () => () => {} }, replyWaits: { addressees: async () => [], onChange: () => () => {} }, processorHolds: { heldToolCallIds: () => [], onHoldsChanged: () => () => {} } })
   const budgetProjection = createBudgetProtocolProjection({
     sessionStore,
     summaries,

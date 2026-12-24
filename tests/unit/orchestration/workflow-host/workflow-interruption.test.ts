@@ -23,7 +23,8 @@ import { EventReaderService, EventStoreLive, EventStoreService } from "../../../
 import { liveWorkflowControl } from "../../../../src/orchestration/session/control/live-session-control.js"
 import { messageDisposition, type LiveRecipientState } from "../../../../src/orchestration/session/message-disposition.js"
 import type { ProviderStreamEvent, StreamOptions } from "../../../../src/orchestration/agent-runtime/llm/types.js"
-import { readWorkflowAgentTurnEnds, resumableAgentTurnEnd, workflowSessionActions } from "../../../../src/orchestration/session/control/chat-session-run-evidence.js"
+import { interruptedTurnEnd } from "../../../../src/orchestration/session/conversation/turn-end-record.js"
+import { readPendingTurnEnd, readWorkflowAgentTurnEnds, resumableAgentTurnEnd, workflowSessionActions } from "../../../../src/orchestration/session/control/chat-session-run-evidence.js"
 import { createWorkflowRunner } from "../../../../src/orchestration/workflow-host/execution/runner.js"
 import { workflowRunReader } from "../../../../src/orchestration/module-contract/module-catalog.js"
 import { definition, fixtureSkills, workflow } from "../../workflows/vm/host-test-support"
@@ -159,7 +160,7 @@ describe("workflow interruption ownership", () => {
     }
   })
 
-  it("interrupts every step worker that runs at the same time without involving workflow control", async () => {
+  it.each([["person", 2], ["runtime", 0]] as const)("a %s interrupt cuts every step worker that runs at the same time without involving workflow control, and puts the saves of %i of them first", async (by, windows) => {
     const projectRoot = mkdtempSync(join(tmpdir(), "flywheel-worker-interrupt-"))
     const store = createSqliteEventStore(resolveEventStoreDbFile(projectRoot))
 
@@ -167,14 +168,16 @@ describe("workflow interruption ownership", () => {
       const emit = createEmit(new EventBus())
       const writer = asAsyncEventWriter(store)
       const { manager } = await publishWorkerAttempt({ projectRoot, reader: asAsyncEventReadSurface(store), writer, workflowId: "workflow-worker-interrupt", attemptId: "step-1", conversationId: "conversation-1", siblings: [{ attemptId: "step-2", conversationId: "conversation-2" }] })
-      const runners: { readonly done: PromiseWithResolvers<AgentRunResult>; interrupts: number }[] = []
+      const runners: { readonly options: AgentOptions; readonly done: PromiseWithResolvers<AgentRunResult>; interrupts: number }[] = []
       const bothReady = Promise.withResolvers<void>()
+      const opened = new Map<string, Promise<unknown>>()
+      const { agentInputs } = workflowAgentInputs(asAsyncEventReadSurface(store), "workflow-worker-interrupt")
 
       const controls = createWorkerCallback({
         ...makeWorkflowDeps(),
         skills: fixtureSkills, availability: () => fixedAvailability(), planCapabilities: planEveryCapability,
-        createAgent: () => {
-          const runner = { done: Promise.withResolvers<AgentRunResult>(), interrupts: 0 }
+        createAgent: (options) => {
+          const runner = { options, done: Promise.withResolvers<AgentRunResult>(), interrupts: 0 }
           runners.push(runner)
           if (runners.length === 2) bothReady.resolve()
           return {
@@ -190,11 +193,11 @@ describe("workflow interruption ownership", () => {
         proactiveCompactionThreshold: () => 270_000,
         resolveRoles: async () => new Map([["workflow-agent", { roleId: "workflow-agent", model: "test", effort: "high" }]]),
         emit, sessionId: "workflow-worker-interrupt", projectRoot, executionCwd: projectRoot,
-        agentInputs: workflowAgentInputs(asAsyncEventReadSurface(store), "workflow-worker-interrupt").agentInputs,
+        agentInputs,
         updateLifecycleState: (id, state) => manager.updateLifecycleState(id, state),
         sessionEventWriter: createSessionFactWriter({ sessionId: "workflow-worker-interrupt", writer }),
         eventStore: asAsyncEventReadSurface(store), projectionReader: asAsyncEventReadSurface(store),
-        eventWriter: asAsyncEventWriter(store),
+        eventWriter: { ...asAsyncEventWriter(store), openInterruptWindow: (sessionId, saved) => { opened.set(sessionId, saved) } },
         resolvedAgents: new Map([["test-step", { ...definition, stepId: "test-step", contentId: "test-step" }]]),
       })
       const step = (id: string): AttemptRow => ({ id, definitionId: "test-step", workflowDefinitionId: "test-workflow", name: "Test step", briefId: "test-step", status: "pending", writes: [], resumeRevertCount: 0 })
@@ -203,14 +206,24 @@ describe("workflow interruption ownership", () => {
       const second = controls.worker(step("step-2"), attemptBrief("Do the other work"), undefined, "conversation-2")
       await bothReady.promise
 
-      // The two workers start concurrently, so the order they register in is
-      // not part of the contract.
-      expect(controls.interruptWorkers("person").toSorted()).toEqual(["step-1", "step-2"])
+      expect(agentInputs.interrupt(WHOLE_WORKFLOW, by)).toBe(true)
       expect(runners.map(({ interrupts }) => interrupts)).toEqual([1, 1])
+      // Each agent is its own session, so each cut opens that session's window.
+      expect(opened.size).toBe(windows)
+      // A window stays open until the loop stored the turn end and parked on it.
+      for (const { options } of by === "person" ? runners : []) {
+        if (options.conversation.kind !== "durable-tree") throw new Error("Expected a durable agent conversation")
+        const { conversation, lifecycle } = options
+        const window = opened.get(conversation.sessionId)!
+        await conversation.recordInterruption?.()
+        expect([Bun.peek.status(window), await readPendingTurnEnd(asAsyncEventReadSurface(store), conversation.conversationId)]).toEqual(["pending", undefined])
+        await lifecycle.onTurnParked?.({ park: "interrupted", userResumeRequired: true, handoffWritten: false, turnCount: 1, activeBackgroundCount: 0, parkedOnBackgroundWork: false, waitRequested: false })
+        expect([Bun.peek.status(window), await readPendingTurnEnd(asAsyncEventReadSurface(store), conversation.conversationId)]).toEqual(["fulfilled", interruptedTurnEnd("person")])
+      }
 
       for (const runner of runners) runner.done.resolve({ servedRequests: 0, durationMs: 1, terminal: { kind: "completed" } })
       await expect(Promise.all([first, second])).resolves.toMatchObject([{ output: "completed" }, { output: "completed" }])
-      expect(controls.interruptWorkers("person")).toEqual([])
+      expect(agentInputs.interrupt(WHOLE_WORKFLOW, by)).toBe(false)
     } finally {
       store.close()
       rmSync(projectRoot, { recursive: true, force: true })
@@ -503,28 +516,31 @@ describe("workflow interruption ownership", () => {
     }
   })
 
-  it("carries a person's interrupt that lands before the step's worker starts into that worker: its first turn opens interrupted and records the person's turn end", async () => {
+  it("opens an agent interrupted when the person's interrupt lands as its start commits: it sends no request, records the person's turn end, and takes a Resume", async () => {
     const root = mkdtempSync(join(tmpdir(), "flywheel-worker-early-interrupt-"))
     let providerCalls = 0
+    const requested = Promise.withResolvers<void>()
     const { runtime, store, runner } = await fixtureWorkflowRun(root, async function* () {
       providerCalls += 1
+      requested.resolve()
       yield { kind: "text_delta", text: "working", blockKey: "text" }
       yield { kind: "done", stopReason: "end_turn" }
     })
     const recorded = Promise.withResolvers<void>()
+    const accepted = Promise.withResolvers<boolean>()
     const stopWatching = store.onStored((facts) => {
+      if (facts.some(({ type }) => type === "attempt.started")) runner.interrupt("person").then(accepted.resolve, accepted.reject)
       const entries = facts.flatMap((fact) => fact.type === "chat.entries.appended" && Array.isArray(fact.payload.entries) ? fact.payload.entries : [])
       if (entries.some((entry: { readonly id?: unknown }) => typeof entry.id === "string" && entry.id.startsWith("itb-paused-person-"))) recorded.resolve()
     })
     try {
-      // The run has begun, as a Resume's dispatch begins it, and no worker
-      // has a generation yet when the person's Escape lands.
       const running = runner.run()
-      expect(await runner.interrupt("person")).toBe(true)
-
+      expect(await accepted.promise).toBe(true)
       await recorded.promise
       expect(resumableAgentTurnEnd(await readWorkflowAgentTurnEnds(store, "session"))?.end).toEqual({ reason: "paused", pausedBy: "person" })
       expect(providerCalls).toBe(0)
+      expect(await runner.handBack()).toEqual({ kind: "continued" })
+      await requested.promise
       await runner.abort("runtime")
       await running.catch(() => undefined)
     } finally {

@@ -514,7 +514,7 @@ export function createRelayControlChannel(options: RelayControlChannelOptions): 
         const handle = Effect.gen(function*() {
           const frame = yield* Effect.try({
             try: () => {
-              if (typeof event.data !== "string") throw new Error("the relay sent a binary frame on the control channel")
+              if (typeof event.data !== "string") throw new TypeError("the relay sent a binary frame on the control channel")
               return decodeJsonFrame(decodeRelayControlFrame, event.data)
             },
             catch: (error) => error,

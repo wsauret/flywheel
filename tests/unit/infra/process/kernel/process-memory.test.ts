@@ -62,7 +62,7 @@ async function recordedFields(footprints: readonly (number | undefined)[], heldP
   }
   expect(scheduled).toHaveLength(1);
   const [sample] = scheduled;
-  if (typeof sample !== "function") throw new Error("the sampler scheduled no sample");
+  if (typeof sample !== "function") throw new TypeError("the sampler scheduled no sample");
   for (let index = 0; index < footprints.length; index += 1) sample();
   return info.mock.calls.map(([, fields]) => fields);
 }

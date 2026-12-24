@@ -6,7 +6,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import type { ConversationMessage } from "../../../../../src/infra/providers/llm/conversation/conversation-message.js";
 import { formatChildInterruptedNotification, formatSubagentNotificationBatch } from "../../../../../src/orchestration/session/control/background-work/background-work-notifications.js";
-import { formatRuntimeNotification } from "../../../../../src/orchestration/session/control/background-work/runtime-notifications.js";
+import { formatRuntimeNotification } from "../../../../../src/infra/providers/llm/runtime-notifications.js";
 import { captureForkMessages } from "../../../../../src/orchestration/agent-runtime/loop/turn/agent-loop-history.js";
 import { toOpenAIResponsesRequestInput } from "../../../../../src/orchestration/agent-runtime/llm/conversions/openai-responses.js";
 import { openAIResponsesTarget, resolveOpenAISystemPrompt } from "../../../../../src/orchestration/agent-runtime/llm/adapters/openai/openai-adapter-helpers.js";

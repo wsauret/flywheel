@@ -50,6 +50,9 @@ export function createSessionContinuation(
     const entry = ctx.sessionStore.get(sessionId)
     if (entry?.kind !== "chat") return refused(`Session ${sessionId} is not a chat`)
     if (entry.runner && isActiveActivity(entryActivity(entry))) return refused("A turn is already running")
+    // The cut of an interrupt that still saves is what this Resume continues.
+    // A save that fails reports itself, and the read below then decides.
+    await entry.runner?.savingPersonInterrupt?.catch(() => {})
     // A deferred cut can be what makes the turn resumable.
     await ctx.projectionReader.settleBefore?.([sessionId])
     const turnEnd = (await readChatTurnEnd(ctx.projectionReader, entry.conversationId))?.end

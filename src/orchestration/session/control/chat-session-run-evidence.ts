@@ -394,6 +394,9 @@ interface WorkflowActionEvidence {
    *  other agents still run (`resumesLiveFailedAgents`), whatever the kind
    *  of their failure. */
   readonly retriesFailedAgents?: boolean
+  /** Whether an interrupt keeps the run's agents that have not started from
+   *  their start, from the detail read. */
+  readonly startsHeld?: boolean
 }
 
 /** The actions a workflow's row admits. A final workflow, completed or
@@ -405,7 +408,8 @@ interface WorkflowActionEvidence {
  *  ended it admits Cancel only while it runs. A running workflow admits
  *  Interrupt and Resume while any started agent's turn end records an
  *  interrupt or any of its agents failed (`retriesFailedAgents`), whatever
- *  the kind of the failure (PI-AGENT-072). An inactive one admits Resume
+ *  the kind of the failure (PI-AGENT-072), or while an interrupt holds its
+ *  other agents (`startsHeld`, PI-INTERACTION-240). An inactive one admits Resume
  *  while its committed control is not terminal: paused by the runtime, or
  *  left running by an unexpected exit; a listed one with an unread
  *  launching call admits neither Resume nor Cancel. A workflow a successor
@@ -435,7 +439,7 @@ export function workflowSessionActions(lifecycleState: SessionLifecycleState, wo
     return [
       ...message,
       "workflow.interrupt",
-      ...(executable && (admitsResume("workflow-agent", lifecycleState, evidence.stepTurnEnd) || evidence.retriesFailedAgents === true) ? ["workflow.resume" as const] : []),
+      ...(executable && (admitsResume("workflow-agent", lifecycleState, evidence.stepTurnEnd) || evidence.retriesFailedAgents === true || evidence.startsHeld === true) ? ["workflow.resume" as const] : []),
       ...cancel,
       "session.delete",
     ]

@@ -38,6 +38,11 @@ export interface WorkflowDeliveryAddress {
  *  that runs now and every agent that starts later, on any item. */
 export const WHOLE_WORKFLOW: WorkflowDeliveryAddress = { addressedTo: [{ _tag: "workflow" }], label: "the workflow" }
 
+/** Whether `address` names the whole workflow, not single items or agents. */
+export function addressesWholeWorkflow(address: WorkflowDeliveryAddress): boolean {
+  return address.addressedTo.some(({ _tag }) => _tag === "workflow")
+}
+
 /** One held addressed message: the input as its sender sent it, under its
  *  delivery key, and its address. */
 export interface HeldAddressedMessage {

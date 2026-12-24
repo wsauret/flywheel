@@ -269,7 +269,7 @@ describe("own container escalation", () => {
     // The kernel names one member's executable and refuses the other's.
     const probe = windowsProbe(() => [], { executables: { [MEMBER]: "C:\\Python\\python.EXE" } })
     const container = ownWindowsJobContainer({
-      pids: () => jobMembers, admit: () => true, letChildrenLeave: () => true, terminate: () => {}, close: () => {},
+      pids: () => jobMembers, admit: () => true, letChildrenLeave: () => true, raisePriority: () => true, terminate: () => {}, close: () => {},
       suspend: () => false, resume: () => false,
     }, (pid, signal) => { signaled.push(`${signal} ${pid}`) }, probe)
     const cause = { reason: "stop requested", evidence: { guardianPid: 7 } }

@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test"
 import { isAbortError } from "../../../../../src/infra/timing/abort.js"
+import { openedHere } from "../../../../../src/infra/process/workers/worker-methods.js"
 import { createSubscriptionUsageServicePool } from "../../../../../src/orchestration/auth/provider-observations/subscription-usage-service-pool.js"
 import { createSubscriptionUsageService, type SubscriptionUsageProfile, type SubscriptionUsageService } from "../../../../../src/orchestration/auth/provider-observations/subscription-usage-service.js"
 import { createProfileFixture, definition, registry, report, writeAccounts } from "./_service-fixtures.js"
@@ -14,8 +15,7 @@ function fakeService(profile: SubscriptionUsageProfile, closed: string[]): Subsc
     generation: () => ({ generation: 1, profileId: profile.id, profileDirectory: profile.directory, providerIds: [], enabledModuleIds: [], readerProviderIds: [], accounts: [], thresholds, identity: profile.id }),
     snapshot: () => undefined,
     currentAccounts: () => [],
-    store: () => undefined,
-    requireStore: () => { throw new Error("usage authority is unavailable") },
+    authority: openedHere(() => { throw new Error("usage authority is unavailable") }),
     metric: () => ({ kind: "unknown" }),
     refresh: async () => undefined,
     replaceThresholds: async (next) => { thresholds = next; return undefined },
@@ -153,9 +153,9 @@ describe("subscription usage service pool", () => {
       writeAccounts(directory, providers)
       return (await pool.acquire({ id, directory })).service
     }
-    const alerts = (service: SubscriptionUsageService) => service.store()?.pendingAlerts({
+    const alerts = async (service: SubscriptionUsageService) => (await service.authority.call("pendingAlerts", {
       providerId: "subscription", instanceId: "account", identity: "subscription-identity",
-    }, 10).map((alert) => alert.threshold)
+    }, 10)).map((alert) => alert.threshold)
     try {
       const a = await acquire("a")
       await pool.replaceThresholds((id) => id === "a" ? [70, 100] : [90])
@@ -167,14 +167,14 @@ describe("subscription usage service pool", () => {
       }
       await check(4)
       await check(2)
-      expect(alerts(a)).toEqual([70])
-      expect(alerts(b)).toEqual([])
+      expect(await alerts(a)).toEqual([70])
+      expect(await alerts(b)).toEqual([])
       const unchanged = b.generation()
       await pool.replaceThresholds((id) => id === "a" ? [] : [90])
       expect(b.generation()).toBe(unchanged)
       await check(0)
-      expect(alerts(a)).toEqual([70])
-      expect(alerts(b)).toEqual([90])
+      expect(await alerts(a)).toEqual([70])
+      expect(await alerts(b)).toEqual([90])
     } finally {
       await pool.settled()
     }
@@ -232,6 +232,22 @@ test("pausing optional polling preserves resident accounting leases and can rest
   await lease.release()
 })
 
+
+test("a lease that only reads starts no monitoring, and an ordinary lease of the same service does", async () => {
+  const calls: string[] = []
+  const pool = createSubscriptionUsageServicePool({ create: (profile) => ({ ...fakeService(profile, []), start: () => { calls.push("start") } }) })
+  const profile = { id: "a", directory: "/profiles/a" }
+  const readingBeforeStart = await pool.acquire(profile, { monitor: false })
+  pool.start()
+  const readingAfterStart = await pool.acquire(profile, { monitor: false })
+  expect(calls).toEqual([])
+  const resident = await pool.acquire(profile)
+  expect(resident.service).toBe(readingBeforeStart.service)
+  expect(calls).toEqual(["start"])
+  await readingBeforeStart.release()
+  await readingAfterStart.release()
+  await resident.release()
+})
 
 test("new and recreated profiles capture the current pool threshold policy before polling", async () => {
   const captured: Array<{ id: string; thresholds: readonly number[] }> = []

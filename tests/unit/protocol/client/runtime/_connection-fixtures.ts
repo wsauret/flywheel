@@ -30,7 +30,7 @@ export function unixSocketLayer(socketPath: string): Layer.Layer<Socket.Socket> 
   ).pipe(Effect.map((connection) => {
     const { readable, writable } = Duplex.toWeb(connection)
     // Bun's node:stream/web stream is the global class, which the declarations of node:stream/web do not state.
-    if (!(readable instanceof ReadableStream)) throw new Error("node:stream/web returned a foreign ReadableStream")
+    if (!(readable instanceof ReadableStream)) throw new TypeError("node:stream/web returned a foreign ReadableStream")
     return { readable, writable }
   }))
   return Layer.effect(Socket.Socket)(Socket.fromTransformStream(connect))

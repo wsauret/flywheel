@@ -89,9 +89,8 @@ jobs:
       # needs more room below the hang guard.
       TEST_HANG_GUARD_SECONDS: "900"
       # Lint and the unit suite keep their own parallelism. A public
-      # repository's Linux and Windows runners have 16 GB, above the 10 GB that
-      # lint needs with all steps at once, and four cores, which carry the
-      # suite's default of four shards.
+      # repository's Linux and Windows runners have four cores, which carry the
+      # defaults of four lint steps at a time and four unit test shards.
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -111,13 +110,16 @@ jobs:
           key: ${{ runner.os }}-bun-${{ hashFiles('bun.lock') }}
       - name: Install dependencies
         run: bun install --frozen-lockfile
-      # The validation lane (scripts/validation-lane.ts) admits one gate at a
-      # time through ticket files in the temporary directory. Each runner is a
-      # new machine and the steps run in order, so every gate enters an empty
-      # lane at once.
+      # The validation lane (scripts/validation-lane.ts) limits the gates that
+      # run at the same time through ticket files in the temporary directory.
+      # Each runner is a new machine and the steps run in order, so every gate
+      # enters an empty lane at once.
+      # `--all` lints every file. Without it, oxlint checks only the files that
+      # differ from origin/main and their importers, which on a push to main is
+      # no file.
       - name: Lint
         if: matrix.lint
-        run: bun run lint
+        run: bun run lint --all
       - name: Layer boundaries
         if: matrix.lint
         run: bun run check:boundaries
@@ -149,8 +151,5 @@ jobs:
           "HOME=$userProfile" >> $env:GITHUB_ENV
           "TEMP=$temp" >> $env:GITHUB_ENV
           "TMP=$temp" >> $env:GITHUB_ENV
-      # Bun's 5-second test deadline assumes a development machine. On a
-      # hosted runner, healthy slow cases take up to about 8 seconds, so CI
-      # uses the 20-second deadline that Windows already gets locally.
       - name: Unit tests
-        run: bun run test --timeout 20000
+        run: bun run test

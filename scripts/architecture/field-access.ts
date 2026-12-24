@@ -4,9 +4,9 @@
 // of it escape (return, argument, stored, aliased). Reading, comparing,
 // copying, and calling non-mutating methods are reads. A value escapes
 // harmlessly when its type is immutable.
-import { SignatureKind, SymbolFlags, TypeFlags, type NodeHandle, type Type } from "typescript/unstable/async";
-import * as is from "typescript/unstable/ast/is";
-import { SyntaxKind as K, ModifierFlags, type Node, type ParameterDeclaration } from "typescript/unstable/ast";
+import { SignatureKind, SymbolFlags, TypeFlags, type NodeHandle, type Type } from "typescript/async";
+import * as is from "typescript/ast/is";
+import { SyntaxKind as K, ModifierFlags, type Node, type ParameterDeclaration } from "typescript/ast";
 import type { Declarations } from "./build-model.ts";
 import type { Item, Reference, Wrapper } from "./model.ts";
 import {
@@ -218,7 +218,7 @@ function immutability(decls: Declarations, libMutators: Set<string>, mutates: Ma
     if (array || tuple) {
       if (!t.isTypeReference()) return false;
       const target = tuple ? await t.getTarget() : undefined;
-      const readonly = (await t.getSymbol())?.name === "ReadonlyArray" || Boolean(target?.isTupleType() && target.readonly);
+      const readonly = (await t.getSymbol())?.name === "ReadonlyArray" || Boolean(target?.isTupleTypeTarget() && target.readonly);
       return readonly && all(await checker.getTypeArguments(t), depth);
     }
     for (const info of await checker.getIndexInfosOfType(t)) if (!info.isReadonly || !(await immutable(info.valueType, depth + 1))) return false;

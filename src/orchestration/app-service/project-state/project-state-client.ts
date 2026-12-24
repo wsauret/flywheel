@@ -233,6 +233,8 @@ export function createProjectStateClient(
       requireStored(settlement)
       return true
     },
+    // This writer sends each write at once and queues none.
+    openInterruptWindow() {},
   }
 
   async function appendSettlement(

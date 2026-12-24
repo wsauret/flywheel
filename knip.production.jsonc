@@ -2,7 +2,7 @@
   "$schema": "node_modules/knip/schema.json",
   "ignoreExportsUsedInFile": false,
   "includeEntryExports": true,
-  // VS Code consumes these named exports outside the TypeScript import graph.
+  // A host outside the TypeScript import graph consumes these named exports: VS Code, or JSX that a test compiles.
   "tags": ["-externalHost"],
   "workspaces": {
     ".": {
@@ -33,6 +33,8 @@
       "ignoreDependencies": ["babel-preset-solid", "@babel/preset-typescript"],
     },
     "relay": {
+      // The Worker's own tsconfig names its runtime types; nothing imports them.
+      "typescript": { "config": ["worker/tsconfig.json"] },
       // The Worker and the hosted phone page are production deployables that
       // consume the protocol and the phone shell's host contract.
       // The build script is an entry through the package scripts; the icon

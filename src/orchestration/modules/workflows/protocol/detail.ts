@@ -10,6 +10,8 @@ import { workflowActionEvidence } from "../../../session/control/session-catalog
 import { awaitsContinuation } from "../../../session/control/owed-work.js"
 import { assessWorkflowRecovery } from "../../../workflow-host/recovery-commit.js"
 import { recordedExecutionCwd } from "../../../session/metadata/session-execution-directory.js"
+import { loadQueueSnapshotFromReader } from "../../../../workflows/vm/recovery/workflow-view.js"
+import { unstartedWork } from "../../../workflow-host/execution/run-cut.js"
 import { createWorkflowRunReader } from "../runs/run-record.js"
 import { readWorkflowStatees } from "../../../../workflows/view/view-store.js"
 import type { SessionManager } from "../../../session/manager.js"
@@ -31,6 +33,8 @@ interface WorkflowRecord {
   readonly restartable: boolean
   readonly childCall: Awaited<ReturnType<typeof readChildCall>>
   readonly continuationOwed: boolean
+  /** Whether an interrupt keeps work of the run from its start now. */
+  readonly startsHeld: boolean
   readonly controlState: WorkflowDetail["workflowState"]
   readonly executionCwd: string
 }
@@ -68,13 +72,18 @@ export function createWorkflowDetailPartsReader(input: WorkflowDetailReaderInput
   const readRecord = async (workflowId: string): Promise<WorkflowRecord | null> => {
     const run = await runs.read(workflowId)
     if (!run) return null
+    // A planned replacement's cut is not an interrupt: its successor continues the run.
+    const cut = await runs.readCut(workflowId)
+    const held = cut !== null && cut.by !== "replacement"
     const classification = await readWorkflowRecovery(input.reader, workflowId)
+    const startsHeld = held && classification.plan.executable
+      && unstartedWork(await loadQueueSnapshotFromReader(input.reader, workflowId) ?? undefined)?.length !== 0
     const recovery = classification.plan.executable ? undefined : await assessWorkflowRecovery(input.reader, workflowId)
     const childCall = await readChildCall(input.reader, run.launchedFrom)
     const continuationOwed = await awaitsContinuation(input.reader, workflowId)
     const controlState = (await readWorkflowStatees([workflowId], input.reader)).statuses.get(workflowId)
     return {
-      run, classification, restartable: recovery?.kind === "recoverable", childCall, continuationOwed, controlState,
+      run, classification, restartable: recovery?.kind === "recoverable", childCall, continuationOwed, startsHeld, controlState,
       executionCwd: recordedExecutionCwd(run, input.projectRoot),
     }
   }
@@ -104,7 +113,7 @@ export function composeWorkflowDetail(workflowId: string, parts: WorkflowDetailP
     workflowRestartable: record.restartable,
     // A failed run's Resume runs its failed agents again, and so does the
     // Resume of a run whose other agents still run.
-    workflowRetriesFailedAgents: retry || (plan.executable && resumesLiveFailedAgents(plan.control)), continuationOwed: record.continuationOwed,
+    workflowRetriesFailedAgents: retry || (plan.executable && resumesLiveFailedAgents(plan.control)), continuationOwed: record.continuationOwed, workflowStartsHeld: record.startsHeld,
     ...(turnEnd ? { stepTurnEnd: turnEnd } : {}),
     ...(childCall ? { childCall } : {}),
   }))
@@ -132,6 +141,7 @@ export function composeWorkflowDetail(workflowId: string, parts: WorkflowDetailP
     auth: parts.auth,
     ...(controlState ? { workflowState: controlState } : {}),
     ...(record.continuationOwed ? { continuationOwed: true as const } : {}),
+    ...(record.startsHeld ? { startsHeld: true as const } : {}),
     readability: plan.executable ? "readable" : "unavailable",
     ...(rejection && !childCall?.stoppedBy ? { definitionDrift: publishedDefinitionDrift(rejection.workflowId, rejection.changes) } : {}),
     admittedActions, totals: publishedUsage(usage.display), policyUsage: publishedUsage(usage.policy),

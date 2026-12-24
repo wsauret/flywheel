@@ -256,7 +256,7 @@ describe("process tool", () => {
     const tool = createProcessTool(registry);
 
     const list = await tool.execute({ action: "list" }, context);
-    if (typeof list.content !== "string") throw new Error("expected process list text");
+    if (typeof list.content !== "string") throw new TypeError("expected process list text");
     // The header, 100 rows, and the line that names list_sessions.
     expect(list.content.split("\n")).toHaveLength(102);
     expect(list.content).not.toContain("history-0 |");

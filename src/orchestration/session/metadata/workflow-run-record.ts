@@ -1,3 +1,4 @@
+import type { PausedBy } from "../../../infra/substrate/events/output-blocks.js"
 import type { StoredFact } from "../../../infra/substrate/store/event-store-types.js"
 import type { DefinitionLineageView } from "../../../workflows/run/definition-provenance-projection.js"
 import type { WorkflowCapabilityBoundary, WorkflowLaunchBindingSchema, WorkflowRunSettingsSchema } from "../../../workflows/run/run-facts.js"
@@ -12,15 +13,21 @@ export function strongestInterrupt<T extends { readonly by: TurnInterruption | W
 }
 import type { TurnInterruption } from "../conversation/turn-end-record.js"
 
-/** Who holds a workflow run's whole-run cut, and when it was made. */
-export type WorkflowRunCut = { readonly by: "person" | "agent" | "runtime" | "replacement"; readonly timestamp: number }
+/** Who interrupted a workflow run, and when. With `scope`, single agents were
+ *  handed back since, so the cut only holds the agents that have not started. */
+export type WorkflowRunCut<By extends PausedBy | "replacement" = PausedBy | "replacement"> = { readonly by: By; readonly timestamp: number; readonly scope?: "unstarted" }
 
-/** The run cut after `recorded` commits over `current`. A release clears
- *  any cut. A cut replaces the current one only when its author ranks
- *  above the current author (person, then parent agent, then runtime),
- *  so a person's cut yields only to a release. */
-export function nextRunCut(current: WorkflowRunCut | null, recorded: WorkflowRunCut | null): WorkflowRunCut | null {
-  return recorded === null ? null : strongestInterrupt([current ?? undefined, recorded]) ?? null
+/** The run cut after `recorded` follows `current`, for the live run and for
+ *  the fold of its record alike. A release clears any cut, and a narrowed cut
+ *  replaces the cut that it narrows. A cut of the whole run replaces the
+ *  current one only when its author ranks above the current author (person,
+ *  then parent agent, then runtime), so a person's cut yields only to a
+ *  release. Over a narrowed cut it interrupts the run again, so it takes the
+ *  new time and keeps the stronger author. */
+export function nextRunCut<By extends PausedBy | "replacement">(current: WorkflowRunCut<By> | null, recorded: WorkflowRunCut<By> | null): WorkflowRunCut<By> | null {
+  if (current === null || recorded === null || recorded.scope !== undefined) return recorded
+  const strongest = strongestInterrupt([current, recorded]) ?? current
+  return current.scope === undefined ? strongest : { by: strongest.by, timestamp: recorded.timestamp }
 }
 
 /** Configuration and current invocation ownership, independent of replaceable VM control roots. */

@@ -50,7 +50,7 @@ function toolFor(revision: SkillRegistryRevision): ReturnType<typeof createSkill
 }
 
 function text(content: string | ReadonlyArray<unknown>): string {
-  if (typeof content !== "string") throw new Error("skill tool must return string content");
+  if (typeof content !== "string") throw new TypeError("skill tool must return string content");
   return content;
 }
 

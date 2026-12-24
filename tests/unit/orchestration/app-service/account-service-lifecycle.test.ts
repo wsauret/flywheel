@@ -32,7 +32,7 @@ describe("AccountService monotonic lifecycle", () => {
     service.openAdmission()
     const failure = await service.open("/project").catch((error: unknown) => error)
     expect(failure).toBeInstanceOf(AggregateError)
-    if (!(failure instanceof AggregateError)) throw new Error("expected both open and rollback errors")
+    if (!(failure instanceof AggregateError)) throw new TypeError("expected both open and rollback errors")
     expect(failure.errors).toEqual([transport, rollback])
     expect(events).toEqual(["claim", "dispose"])
     expect(service.state("/project")).toBe("failed")
@@ -85,7 +85,7 @@ describe("AccountService monotonic lifecycle", () => {
       startup.reject(transport)
       const failure = await opened
       expect(failure).toBeInstanceOf(AggregateError)
-      if (!(failure instanceof AggregateError)) throw new Error("expected startup and rollback errors")
+      if (!(failure instanceof AggregateError)) throw new TypeError("expected startup and rollback errors")
       expect(failure.errors).toEqual([transport, rollback])
       expect(await closed.promise).toBe(failure)
       expect(service.state("/project")).toBe("failed")

@@ -233,7 +233,9 @@ function rankedQueue(rank: readonly number[]) {
   const entry = (place: number) => heap[place]!;
   const before = (left: number, right: number) => (rank[entry(left)] ?? 0) < (rank[entry(right)] ?? 0);
   const swap = (left: number, right: number) => {
-    [heap[left], heap[right]] = [entry(right), entry(left)];
+    const moved = entry(left);
+    heap[left] = entry(right);
+    heap[right] = moved;
   };
   return {
     push(index: number) {
@@ -492,6 +494,13 @@ export function admitsAnotherAttempt(control: CommittedWorkflowControl): boolean
   return maxParallel === undefined || runningAttemptCount(control) < maxParallel;
 }
 
+/** Whether the agent of `attempt` ran before: the attempt itself did, or it
+ *  retries or continues an attempt that did. A rerun starts the agent over,
+ *  so it counts as a new start. */
+export function continuesAgent({ conversationId, provenance }: Pick<Attempt, "conversationId" | "provenance">): boolean {
+  return conversationId !== null || provenance._tag === "retry" || (provenance._tag === "continuation" && provenance.reason !== "rerun");
+}
+
 /** The next attempt to run: the first pending attempt of the first runnable
  *  node in graph order whose own attempt does not run now. Each logical node
  *  runs at most one attempt at a time, so a retry and a reassessment keep
@@ -499,17 +508,26 @@ export function admitsAnotherAttempt(control: CommittedWorkflowControl): boolean
  *  their own attempt. Graph order is the
  *  authored preorder, so the attempt array's order can never select a
  *  different worker. An explicit attempt id selects that attempt when its
- *  node is runnable and runs no other attempt. */
-export function readyAttempt(control: CommittedWorkflowControl, explicitAttemptId?: string): Attempt | undefined {
+ *  node is runnable and runs no other attempt. `startedAgentsOnly` passes over
+ *  every agent that never ran (`continuesAgent`). */
+export function readyAttempt(control: CommittedWorkflowControl, explicitAttemptId?: string, startedAgentsOnly = false): Attempt | undefined {
   const busy = new Set(control.attempts.flatMap((attempt) => attempt.state._tag === "running" ? [attempt.logicalNodeId] : []));
-  const runnable = control.graph.nodes
-    .filter((node) => !isContainerNode(node) && !busy.has(node.id) && (node.state._tag === "ready" || node.state._tag === "running"))
-    .toSorted((a, b) => a.order - b.order || a.id.localeCompare(b.id));
-  for (const node of runnable) {
-    const selected = control.attempts.find((attempt) => attempt.state._tag === "pending" && attempt.logicalNodeId === node.id
-      && (explicitAttemptId === undefined || attempt.id === explicitAttemptId));
-    if (selected) return selected;
+  // The first pending attempt that this selection admits, by its node: one
+  // pass over the attempts, whatever the number of runnable nodes. A hold
+  // admits none of many ready agents, and asks again at each change.
+  const admitted = new Map<string, Attempt>();
+  for (const attempt of control.attempts) {
+    if (attempt.state._tag !== "pending" || admitted.has(attempt.logicalNodeId)) continue;
+    if (explicitAttemptId !== undefined && attempt.id !== explicitAttemptId) continue;
+    if (startedAgentsOnly && !continuesAgent(attempt)) continue;
+    admitted.set(attempt.logicalNodeId, attempt);
   }
+  let first: LogicalNode | undefined;
+  for (const node of control.graph.nodes) {
+    if (!admitted.has(node.id) || isContainerNode(node) || busy.has(node.id) || (node.state._tag !== "ready" && node.state._tag !== "running")) continue;
+    if (first === undefined || node.order < first.order || (node.order === first.order && node.id.localeCompare(first.id) < 0)) first = node;
+  }
+  if (first) return admitted.get(first.id);
   if (explicitAttemptId === undefined) return undefined;
   const explicit = control.attempts.find(({ id }) => id === explicitAttemptId);
   if (explicit !== undefined && busy.has(explicit.logicalNodeId)) {

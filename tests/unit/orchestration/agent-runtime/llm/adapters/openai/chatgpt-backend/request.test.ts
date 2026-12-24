@@ -28,7 +28,7 @@ describe("extractAccountId", () => {
       captured = err;
     }
     expect(captured).toBeInstanceOf(Error);
-    if (!(captured instanceof Error)) throw new Error("expected Error");
+    if (!(captured instanceof Error)) throw new TypeError("expected Error");
     const error = captured;
     // The generic prefix is kept, but the real cause is appended (not collapsed away).
     expect(error.message).toContain("Failed to extract accountId from token:");

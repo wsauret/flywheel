@@ -577,7 +577,7 @@ describe("createAgentRuntime connection forwarding", () => {
       } catch (error) {
         caught = error;
       }
-      if (!(caught instanceof Error)) throw new Error("expected missing consent error");
+      if (!(caught instanceof Error)) throw new TypeError("expected missing consent error");
       expect(caught.message).toContain("requires review");
     }
     expect(providerDispatches.count).toBe(0);

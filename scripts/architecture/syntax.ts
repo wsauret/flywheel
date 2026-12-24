@@ -1,10 +1,10 @@
 // Syntax helpers over the remote AST of the TypeScript 7 API, shared by the
 // two phases of the model builder.
-import * as is from "typescript/unstable/ast/is";
+import * as is from "typescript/ast/is";
 import {
   SyntaxKind as K, ModifierFlags, type MemberName as TsMemberName, type ModifiersBase, type Node, type PostfixUnaryExpression,
   type PrefixUnaryExpression, type StringLiteralLikeNode,
-} from "typescript/unstable/ast";
+} from "typescript/ast";
 
 // A name that resolves to a member: an identifier, or the literal of `a["b"]`.
 export type MemberName = TsMemberName | StringLiteralLikeNode;

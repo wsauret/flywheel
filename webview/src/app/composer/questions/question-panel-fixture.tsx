@@ -43,7 +43,7 @@ export function mountQuestionPanel(questions: FrontendQuestionBlock["questions"]
     }
     const press = (node: MemoryNode) => {
       const handler = node.properties.onClick
-      if (typeof handler !== "function") throw new Error("The control has no click handler")
+      if (typeof handler !== "function") throw new TypeError("The control has no click handler")
       handler()
     }
     return {
@@ -83,7 +83,7 @@ export function mountQuestionPanel(questions: FrontendQuestionBlock["questions"]
       type(label: string, value: string) {
         const target = field(label)
         const handler = target.properties.onInput
-        if (typeof handler !== "function") throw new Error(`The ${label} field takes no input`)
+        if (typeof handler !== "function") throw new TypeError(`The ${label} field takes no input`)
         handler({ currentTarget: Object.assign(target, { value }) })
       },
       minimize() {

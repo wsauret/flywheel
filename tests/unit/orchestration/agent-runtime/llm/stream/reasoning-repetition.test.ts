@@ -54,7 +54,7 @@ describe("reasoning repetition detection", () => {
   test("stops the attempt on the same loop window regardless of delta size", async () => {
     const { streamed, disableReasoning, error } = await streamReasoning(loop, "detect");
 
-    if (!(error instanceof ProviderAttemptFailure)) throw new Error(`expected a provider attempt failure, got ${String(error)}`);
+    if (!(error instanceof ProviderAttemptFailure)) throw new TypeError(`expected a provider attempt failure, got ${String(error)}`);
     expect(error.failure).toMatchObject({ _tag: "DegenerateRepetitionFailure", windowChars: 8192, reasoningChars: streamed });
     if (error.failure._tag !== "DegenerateRepetitionFailure") throw new Error("expected a repetition failure");
     expect(error.failure.ratio).toBeLessThanOrEqual(0.12);
@@ -80,7 +80,7 @@ describe("reasoning repetition detection", () => {
     const counting = fixture("counting-loop.txt");
     const { streamed, error } = await streamReasoning(counting, "detect");
 
-    if (!(error instanceof ProviderAttemptFailure)) throw new Error(`expected a provider attempt failure, got ${String(error)}`);
+    if (!(error instanceof ProviderAttemptFailure)) throw new TypeError(`expected a provider attempt failure, got ${String(error)}`);
     expect(error.failure).toMatchObject({ _tag: "DegenerateRepetitionFailure", reasoningChars: streamed });
     expect(streamed).toBeLessThan(counting.length);
   });

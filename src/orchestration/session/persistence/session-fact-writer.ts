@@ -49,13 +49,17 @@ export interface SessionFactWriter {
   dropInFlight(kind: string, key: string): Promise<void>
   /** Guarded transition of one in-flight cell through the shared writer lane. */
   swapInFlight(kind: string, key: string, expectedRaw: string | null, payload: InFlightPayload | null): Promise<boolean>
+  /** Puts every write of this session first until `saved` settles, for an
+   *  interrupt that cut it (`AsyncEventWriter.openInterruptWindow`). */
+  openInterruptWindow(saved: Promise<unknown>): void
   /** Appends a fact at exactly `expectedSeq`. A lost race resolves as a typed
    * conflict. Real storage failures still reject. */
   recordGuarded(fact: SessionFact, expectedSeq: number): Promise<GuardedAppendResult | null>
   /** Available only with a writer-lane lease. Makes one synchronous enqueue
    *  attempt; the caller handles pressure/closed results and the commit promise. */
   enqueue?(fact: SessionFact): EventStoreEnqueueResult
-  /** Flushes the shared lane queue and joins this writer's accepted publications.
+  /** Joins this writer's accepted facts and publications, not the facts of
+   * other writers that share the lane.
    * Publication failures reject after all accepted publications settle. */
   flush?(): Promise<EventStoreDrainResult>
   /** Available only with a writer-lane lease. Waits for this lease's accepted
@@ -168,7 +172,7 @@ type SessionFactWriterDeps = ({
 }) & {
   /** The one append authority. An offline root adapts a local store once with
    *  `asAsyncEventWriter` and passes the result here. */
-  readonly writer: Pick<AsyncEventWriter, "append" | "appendBatch" | "appendGuarded" | "putInFlight" | "dropInFlight" | "swapInFlight" | "stageSessionContentNodes">
+  readonly writer: Pick<AsyncEventWriter, "append" | "appendBatch" | "appendGuarded" | "putInFlight" | "dropInFlight" | "swapInFlight" | "stageSessionContentNodes" | "openInterruptWindow">
   readonly lane?: EventStoreWriterLease
   readonly sleep?: (ms: number) => Promise<void>
   /** Projects each committed fact, including transaction and enqueue writes.
@@ -361,6 +365,7 @@ export function createSessionFactWriter(deps: SessionFactWriterDeps): SessionFac
     putInFlight: (kind, key, payload) => eventWriter.putInFlight(sessionId, kind, key, payload),
     dropInFlight: (kind, key) => eventWriter.dropInFlight(sessionId, kind, key),
     swapInFlight: (kind, key, expectedRaw, payload) => eventWriter.swapInFlight(sessionId, kind, key, expectedRaw, payload),
+    openInterruptWindow: (saved) => { eventWriter.openInterruptWindow(sessionId, saved) },
     async stageSessionContentNodes(nodes) {
       if (disposed) throw new Error("session event writer disposed")
       await eventWriter.stageSessionContentNodes(sessionId, nodes)

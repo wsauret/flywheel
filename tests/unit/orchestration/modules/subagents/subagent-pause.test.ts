@@ -3,11 +3,12 @@ import { composeModuleServices } from "../../../../../src/infra/definitions/modu
 import { composeModuleHosts } from "../../../../../src/infra/definitions/modules/retained-operation-hosts.js"
 import type { BackgroundWorkResult } from "../../../../../src/orchestration/session/control/background-work/background-work-types.js"
 import { readPendingTurnEnd } from "../../../../../src/orchestration/session/control/chat-session-run-evidence.js"
-import { liveChildRun, liveChildRuns } from "../../../../../src/orchestration/session/control/live-session-control.js"
+import { liveChildRun, liveChildRuns, onLiveWorkChanged } from "../../../../../src/orchestration/session/control/live-session-control.js"
 import { readOwedWork } from "../../../../../src/orchestration/session/control/owed-work.js"
 import { createChildSessionControl } from "../../../../../src/orchestration/session/control/messaging/child-session-control.js"
 import { QUEUED_BACKGROUND_NOTIFICATION_IN_FLIGHT_KIND } from "../../../../../src/orchestration/session/conversation/queued-background-notifications.js"
 import { repoDefinitions } from "../../../../helpers/project-definitions.js"
+import { registerTestChildRun } from "../../../../helpers/live-child-run.js"
 import { makeContext, TEST_RATIONALE } from "../../agent-runtime/subagent/_fixtures.js"
 import { continuationParentHost, continuationService, createRoot, heldRunner, runs, subagentChildHarnesses } from "./_subagent-child-fixtures.js"
 
@@ -66,6 +67,23 @@ test.each(["person", "agent"] as const)("an interrupt of a subagent by the %s en
   } finally { await host.close(); await rootHost.owner.close(); await harness.close() }
 })
 
+test("the parent agent's interrupt cuts its live child while the store holds the child's saved state", async () => {
+  const harness = createHarness(heldRunner().createAgent)
+  const cut: string[] = []
+  const release = registerTestChildRun(harness.reader, { sessionId: "child", runId: "run", parentSessionId: "parent", parentConversationId: "conversation", parentToolCallId: "dispatch" })
+  const children = createChildSessionControl({
+    manager: { ...harness.manager, read: () => new Promise(() => {}) }, reader: harness.reader, projectionReader: harness.reader, writer: harness.writer, projectRoot: harness.projectRoot,
+    modules: composeModuleServices([]), deliverNotification: async () => false,
+    hosts: () => composeModuleHosts([]), interrupt: async (id) => { cut.push(id); return true },
+  })
+  try {
+    void children.interrupt("another parent", "child")
+    void children.interrupt("parent", "child")
+    await Bun.sleep(1)
+    expect(cut).toEqual(["child"])
+  } finally { release(); await harness.close() }
+})
+
 // The exit cuts every live run at once, the interrupted subagent's own
 // subagents among them. The person's interrupt reached them first, at every
 // depth, so the next start continues none of them, and the Resume does
@@ -87,7 +105,15 @@ test("an exit right after a person's interrupt of a subagent leaves its subagent
       chain.push(sessionId)
     }
 
+    // Each cut tells the live-work listeners, which show it on the parent's card.
+    const shown = new Set<string>()
+    const stopObserving = onLiveWorkChanged(harness.reader, (key) => {
+      const id = key.slice("session:".length)
+      if (liveChildRun(harness.reader, id)?.child.interruptedBy !== undefined) shown.add(id)
+    })
     const interrupted = liveChildRun(harness.reader, chain[0]!)!.child.interrupt("person")
+    stopObserving()
+    expect([...shown].toSorted()).toEqual(chain.toSorted())
     await Promise.all(liveChildRuns(harness.reader).map((control) => control.child.interrupt("exit")))
     expect(await interrupted).toBe(true)
 

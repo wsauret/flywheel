@@ -16,7 +16,7 @@ export function createSubscriptionUsageProtocol(services: Pick<ModuleProtocolSer
   }
   return {
     serve: {
-      "usage.metadata": async (request) => { const q = requireQueries(); return q.withUsage(request.scope, (service, profile) => ({ ...q.usageMetadata(service, q.usageNow(), undefined, profile.id), kind: "usage.metadata" as const })) },
+      "usage.metadata": async (request) => { const q = requireQueries(); return q.withUsage(request.scope, async (service, profile) => ({ ...await q.usageMetadata(service, q.usageNow(), profile.id), kind: "usage.metadata" as const })) },
       "usage.stats": async ({ sessionId }) => {
         if (!services.enabled()) throw new Error("Usage is off")
         return stats(sessionId)
@@ -32,7 +32,7 @@ export function createSubscriptionUsageProtocol(services: Pick<ModuleProtocolSer
         const q = current()
         if (!q) return { kind: "stale" }
         return q.withUsage(request.scope, async (service, profile) => {
-          const account = q.currentUsageResult(service, q.USAGE_CURRENT_FRESHNESS_MS, q.usageNow(), profile.id).accounts.find((candidate) => subscriptionSpendAccountCorrelationId(profile.id, candidate.providerId, candidate.instanceId) === request.sourceId)
+          const account = service.generation()?.accounts.find((candidate) => subscriptionSpendAccountCorrelationId(profile.id, candidate.providerId, candidate.instanceId) === request.sourceId)
           if (!account) { await service.refresh(); await service.check({ forceRefresh: true }); return { kind: "stale" } }
           return service.applyReset({ providerId: account.providerId, instanceId: account.instanceId, authorityIncarnation: request.authorityIncarnation, revision: request.revision, actionId: request.redeemRequestId })
         })

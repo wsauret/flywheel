@@ -74,12 +74,11 @@ describe("Usage settlement recovery coordination", () => {
     const settlement = createProcessUsageSettlement({
       acquireAuthority: async (profileId) => {
         const lease = await pool.acquireSettlement({ id: profileId, directory: profileRoot })
-        const store = lease.service.store()
-        if (!store) { await lease.release(); throw new Error(`usage authority is unavailable for profile ${profileId}`) }
+        const { incarnation } = await lease.service.authority.call("metadata")
         return {
-          profileId: store.profileId,
-          authorityIncarnation: store.incarnation(),
-          append: store.append,
+          profileId,
+          authorityIncarnation: incarnation,
+          append: (value) => lease.service.authority.call("append", value),
           release: lease.release,
         }
       },

@@ -3,7 +3,7 @@ import { Database } from "bun:sqlite"
 import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { InFlightSwapConflictError, PersistenceWriteRefused, type EventStoreAppend } from "../../../../../src/infra/substrate/store/event-store-types.js"
+import { InFlightSwapConflictError, PersistenceWriteRefused, type EventStoreAppend, type EventStoreItemSettlement } from "../../../../../src/infra/substrate/store/event-store-types.js"
 import { createEventStoreWriterLane } from "../../../../../src/infra/substrate/store/event-store-writer-lane.js"
 import type { EventStoreBatchWriter } from "../../../../../src/infra/substrate/store/event-store-writer-lane-types.js"
 import { createSqliteEventStore } from "../../../../../src/infra/substrate/store/sqlite-event-store.js"
@@ -307,6 +307,78 @@ describe("event store writer lane drain", () => {
       reopened.close()
     }
   }))
+})
+
+describe("event store writer lane pressure", () => {
+  test("an append under pressure waits for the items queued before it, not for the other sessions to stop writing", async () => {
+    const committed: string[] = []
+    const lane = createEventStoreWriterLane({
+      async commitItems(items) {
+        committed.push(...items.map(({ sessionId }) => sessionId))
+        await Promise.resolve()
+        return items.map(() => ({ kind: "stored", events: [] }))
+      },
+    }, { maxBatchEvents: 1, maxQueuedEvents: 6 })
+    const steady = async (sessionId: string) => { for (let n = 0; n < 40; n += 1) await lane.appendWriteItem({ sessionId, events: [fact(sessionId)] }) }
+    const writers = ["a", "b", "c", "d", "e", "f"].map(steady)
+    expect(lane.snapshot().queuedEvents).toBe(6)
+    await lane.appendWriteItem({ sessionId: "pressured", events: [fact("pressured")] })
+    await Promise.all(writers)
+    await lane.dispose()
+    expect(committed.indexOf("pressured")).toBeLessThan(20)
+  })
+})
+
+describe("event store writer lane settlement", () => {
+  /** A lane that commits one item at a time and answers each when the test settles it. */
+  function heldLane() {
+    const settle = new Map<string, (settlement: EventStoreItemSettlement) => void>()
+    const lane = createEventStoreWriterLane({
+      commitItems: ([held]) => new Promise((resolve) => { settle.set(held!.sessionId, (settlement) => resolve([settlement])) }),
+    }, { maxBatchEvents: 1 })
+    const answer = async (sessionId: string, settlement: EventStoreItemSettlement) => {
+      for (let turn = 0; turn < 20 && !settle.has(sessionId); turn += 1) await Bun.sleep(0)
+      settle.get(sessionId)!(settlement)
+    }
+    return { lane, answer }
+  }
+  const stored: EventStoreItemSettlement = { kind: "stored", events: [] }
+  const refused: EventStoreItemSettlement = { kind: "rejected", error: new Error("refused") }
+
+  test("a lease barrier waits for its own items, not for later items of other sessions", async () => {
+    const { lane, answer } = heldLane()
+    const lease = lane.lease({ kind: "session", sessionId: "own" })
+    lease.enqueue(fact("own"))
+    const other = lane.append(fact("other")).catch(() => {})
+    try {
+      const barrier = lease.flush()
+      await answer("own", stored)
+      expect(await Promise.race([barrier.then(({ kind }) => kind), Bun.sleep(20).then(() => "still waiting")])).toBe("drained")
+    } finally {
+      await answer("other", stored)
+      await other
+      await lane.dispose()
+    }
+  })
+
+  test.each([
+    { receiver: "the append's caller", outcome: "drained" },
+    { receiver: "the lease barrier", outcome: "drained" },
+    { receiver: "nobody", outcome: "failed" },
+  ])("disposal that joins a running flush reports $outcome for a failure that $receiver received", async ({ receiver, outcome }) => {
+    const { lane, answer } = heldLane()
+    const lease = lane.lease({ kind: "session", sessionId: "failed" })
+    const failed = receiver === "the append's caller" ? lane.append(fact("failed")) : lease.enqueue(fact("failed"))
+    const last = lane.append(fact("last")).catch(() => {})
+    const barrier = receiver === "the lease barrier" ? lease.flush() : undefined
+    await answer("failed", refused)
+    if (failed instanceof Promise) await expect(failed).rejects.toThrow("refused")
+    const disposed = lane.dispose()
+    await answer("last", stored)
+    await last
+    if (barrier) expect((await barrier).kind).toBe("failed")
+    expect((await disposed).kind).toBe(outcome)
+  })
 })
 
 describe("event store writer lane fairness", () => {

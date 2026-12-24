@@ -107,8 +107,12 @@ export function WorkflowCardViewer(props: WorkflowCardViewerProps) {
     const chosen = choices()
     return workflowCard(folded, { settled: workflowCardSettled(status()), size: "full", ...(chosen === undefined ? {} : { choices: chosen }) })
   })
-  const tick = useTickPool().createSharedTick(1000, () => props.active() && status() === "active")
-  const now = () => { tick(); return Date.now() }
+  // Only a tick of a run that goes on advances the clock. The run's saved
+  // detail arrives after the cut, so a clock read at each redraw would count
+  // on until then.
+  const ticking = createMemo(() => props.active() && status() === "active")
+  const tick = useTickPool().createSharedTick(1000, ticking)
+  const now = createMemo((held: number) => { tick(); return ticking() ? Date.now() : held }, Date.now())
   const [refusal, setRefusal] = createSignal<string>()
   const notice = () => refusal() ?? workflowCardNotice(row(), { status: status() }, card())
   // The card names the run by the title its launch gave it, as the inline
@@ -152,7 +156,7 @@ export function WorkflowCardViewer(props: WorkflowCardViewerProps) {
   const admitted = createMemo(() => workflowCardControls(childCardFinal(status()) ? undefined : row(), false, parked(), view()))
   const controls = createMemo(() => {
     const current = row()
-    const { primary, resumeFailed, stop: cancels } = admitted()
+    const { primary, resumeBeside, stop: cancels } = admitted()
     const stop = cancels ? { type: "workflow.stop", workflowId: props.workflowId } as const : undefined
     return [
       ...(current === undefined || primary === undefined ? [] : [{
@@ -164,7 +168,7 @@ export function WorkflowCardViewer(props: WorkflowCardViewerProps) {
           else if (pressed === "restart") void props.appService.dispatch({ type: "workflow.restart", workflowId: current.workflowId }).then(report)
         },
       }]),
-      ...(current === undefined || !resumeFailed ? [] : [{ label: "Resume", press: () => { void props.appService.dispatch(resumeMutation(current)).then(report) } }]),
+      ...(current === undefined || resumeBeside === undefined ? [] : [{ label: "Resume", press: () => { void props.appService.dispatch(resumeMutation(current)).then(report) } }]),
       ...(stop === undefined ? [] : [{ label: "Cancel", press: () => {
         void props.confirmCancel(label())
           .then((confirmed) => confirmed ? props.appService.dispatch(stop) : undefined)

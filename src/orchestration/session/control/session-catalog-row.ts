@@ -23,6 +23,8 @@ export interface SessionActionEvidence {
   readonly workflowRestartable?: boolean
   /** Whether a Resume runs a failed workflow's failed agents again, from the detail read. */
   readonly workflowRetriesFailedAgents?: boolean
+  /** Whether an interrupt holds a workflow's agents that have not started, from the detail read. */
+  readonly workflowStartsHeld?: boolean
   /** The drift rejection that still holds for a workflow, from the detail read. */
   readonly workflowDefinitionDrift?: WorkflowDefinitionDrift
   readonly childRun?: ChildSessionRunEvidence
@@ -114,6 +116,7 @@ export function workflowActionEvidence(toolUseId: string | undefined, evidence: 
     ...(evidence.workflowMessage !== undefined ? { message: evidence.workflowMessage } : {}),
     ...(evidence.workflowExecutable !== undefined ? { executable: evidence.workflowExecutable } : {}),
     ...(evidence.workflowRetriesFailedAgents === true ? { retriesFailedAgents: true } : {}),
+    ...(evidence.workflowStartsHeld === true ? { startsHeld: true } : {}),
     ...(evidence.workflowRestartable === true ? { restartable: true } : {}),
     ...(evidence.stepTurnEnd ? { stepTurnEnd: evidence.stepTurnEnd } : {}),
     ...(toolCall ? { toolCall } : {}),

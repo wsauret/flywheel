@@ -1,7 +1,8 @@
-import { expect, test } from "bun:test";
+import { expect, spyOn, test } from "bun:test";
 import { closeSync, ftruncateSync, mkdirSync, openSync, utimesSync } from "node:fs";
 import { dirname, join } from "node:path";
 
+import { Log } from "../../../../../src/infra/diagnostics/log.js";
 import { runAgentLoop } from "../../../../../src/orchestration/agent-runtime/loop/agent-loop.js";
 import { createScratchReminder } from "../../../../../src/orchestration/agent-runtime/loop/nudges/scratch-reminder.js";
 import type { RuntimeTool } from "../../../../../src/orchestration/agent-runtime/tools/types.js";
@@ -121,11 +122,18 @@ test("an agent that hands off over a large entry it wrote has its first handoff 
     { kind: "tool_use" as const, toolCall: { id, name: "handoff", input: { summary: "done" } } },
     { kind: "done" as const, stopReason: "tool_use" as const },
   ] });
+  // The model answers each request only after the measurement that the request started in the background completes.
+  let measured = Promise.withResolvers<void>();
+  using _debug = spyOn(Log.create({ service: "agent-loop" }), "debug").mockImplementation((message) => {
+    if (message === "cleanup reminder measurement done") measured.resolve();
+  });
   const { client, capturedMessages } = makeCaptureClient([
     { events: [{ kind: "tool_use", toolCall: { id: "tc_1", name: "clone", input: {} } }, { kind: "done", stopReason: "tool_use" }] },
     handoffCall("first"), handoffCall("second"),
-  // The model's time to answer, in which the measurement that the request started in the background completes.
-  ], { onRequest: () => Bun.sleep(25) });
+  ], { onRequest: async () => {
+    await measured.promise;
+    measured = Promise.withResolvers<void>();
+  } });
   const handedOff: unknown[] = [];
   const result = await runAgentLoop({
     client, tools: new RequestToolMap([[tool.name, tool], ["handoff", testBaseTools().get("handoff")!]]), systemPrompt: stableSystemPrompt("test"), instruction: "clone it",

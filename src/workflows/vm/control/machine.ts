@@ -74,13 +74,14 @@ function eventTransition(context: WorkflowMachineContext, event: WorkflowProposa
     case "RESUME": {
       // A failed run resumes by running its failed agents again; every
       // finished agent that does not read a failed agent's output keeps its
-      // result. A run whose other agents still run reopens its failed agents
-      // the same way, beside the agents that run. A paused run keeps its
+      // result. A run whose other agents still run, or wait to start behind
+      // an interrupt (`ready`), reopens its failed agents the same way. A
+      // paused run keeps its
       // failed agents failed, as stored Resumes of paused runs replay, and
       // the Resume's own turn budget replaces the budget of every attempt
       // that it continues.
       const { status } = context.committed;
-      const resumed = status === "failed" || status === "executing"
+      const resumed = status === "failed" || status === "executing" || status === "ready"
         ? reopenFailedNodes(context.committed, encoding, event.readers, event.turnBudget)
         : withContinuedTurnBudget(context.committed, event.turnBudget);
       const prepared = prepareExecution({ ...liftBudgetPause(resumed, event.liftBudget), status: "ready" }, encoding);

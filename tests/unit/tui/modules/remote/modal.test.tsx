@@ -46,7 +46,7 @@ it("replaces the remote grid with pairing instructions and one wrapped link targ
     expect(text).not.toContain("Available projects")
     const url = nodes.find((node) => node instanceof TextRenderable && node.plainText === code)
     expect(url).toBeInstanceOf(TextRenderable)
-    if (!(url instanceof TextRenderable)) throw new Error("Pairing URL not rendered")
+    if (!(url instanceof TextRenderable)) throw new TypeError("Pairing URL not rendered")
     expect(url.height).toBeGreaterThan(1)
     expect(url.chunks.map((chunk) => chunk.link?.url)).toEqual([code])
     const normalColor = url.chunks[0]?.fg
@@ -124,7 +124,7 @@ it("retains device and project renderables while current labels and presence cha
     paste(" unsent")
     await result.renderOnce()
     const editor = descendants(result.renderer.root).find(node => node instanceof TextRenderable && node.plainText.includes("Renamed phone unsent"))
-    if (!(editor instanceof TextRenderable)) throw new Error("Rename editor did not render")
+    if (!(editor instanceof TextRenderable)) throw new TypeError("Rename editor did not render")
     const cursor = result.renderer.getCursorState()
     const inverse = createTextAttributes({ inverse: true })
     const focusedCursor = () => result.captureSpans().lines.flatMap(line => line.spans).some(span => (span.attributes & inverse) !== 0)
@@ -229,7 +229,7 @@ it("shows the lingering notice under Process initiation from the label's column 
     for (let index = 0; index < nodes.length; index++) nodes.push(...nodes[index]!.getChildren())
     const text = nodes.find((node) => node instanceof TextRenderable && node.plainText === notice)
     const row = nodes.find((node) => node instanceof TextRenderable && node.plainText.includes("Remote process initiation"))
-    if (!(text instanceof TextRenderable) || !(row instanceof TextRenderable)) throw new Error("Lingering notice or Process initiation row not rendered")
+    if (!(text instanceof TextRenderable) || !(row instanceof TextRenderable)) throw new TypeError("Lingering notice or Process initiation row not rendered")
     // The notice starts in the label's column, after the gutter, and wraps
     // across the rest of the frame's 74-cell inner width, not in the detail
     // column.

@@ -10,20 +10,22 @@ import { publishTestSubagent } from "../session/_session-manager-fixtures"
 // An exit that begins right after the person's Interrupt keeps that
 // interrupt's own turn end, so the next start leaves the agent interrupted
 // (PI-INTERACTION-102, ARCH-SESSIONS-018).
-test("an exit right after a person's Interrupt of one agent keeps that agent interrupted while its cut turn ends after its sibling's", async () => {
+test("an exit right after a person's Interrupt of one agent keeps that agent interrupted while its cut turn ends after its sibling's, and shows no interrupt on the sibling", async () => {
   const f = await fixture()
   const unwind = Promise.withResolvers<void>()
   try {
     const { first, second } = await f.pair()
     f.unwinds.set(first, unwind.promise)
     const siblingParked = f.parks.get(second)!.promise
-    expect(await f.runner.interrupt("person", await f.address("a"))).toBe(true)
+    const interrupted = f.runner.interrupt("person", await f.address("a"))
     const restarted = f.restart("exit", [second])
     await siblingParked
     // Time for an exit that does not wait for the agent to abort it.
     await Bun.sleep(20)
     unwind.resolve()
+    expect(await interrupted).toBe(true)
     await restarted
+    expect(f.shownInterrupts).toEqual([(await f.member(first)).sessionId])
     expect(f.counts.get(first)).toBe(1)
     expect(await f.runner.cut(await f.address("a"))).toEqual({ kind: "interrupt", by: "person" })
   } finally { unwind.resolve(); await f.dispose() }
@@ -67,10 +69,11 @@ test("an Interrupt after a Resume queued during unwind prevents a stale request 
     const { first, second } = await f.pair()
     const a = await f.address("a")
     f.unwinds.set(first, unwind.promise)
-    expect(await f.runner.interrupt("person", a)).toBe(true)
+    const interrupted = [f.runner.interrupt("person", a)]
     expect(await f.runner.handBack(a)).toEqual({ kind: "continued" })
-    expect(await f.runner.interrupt("person", a)).toBe(true)
+    interrupted.push(f.runner.interrupt("person", a))
     unwind.resolve()
+    expect(await Promise.all(interrupted)).toEqual([true, true])
     await f.parks.get(first)!.promise
     const parkedAgain = Promise.withResolvers<void>()
     f.parks.set(first, parkedAgain)
@@ -78,6 +81,33 @@ test("an Interrupt after a Resume queued during unwind prevents a stale request 
     await f.restart("exit", [second])
     expect(f.counts.get(first)).toBe(1)
     expect(await f.runner.cut(a)).toEqual({ kind: "interrupt", by: "person" })
+  } finally { unwind.resolve(); await f.dispose() }
+})
+
+test("a run that the runtime ends while an interrupted agent still unwinds saves that agent's interrupt before the record of its sibling's Resume", async () => {
+  const f = await fixture()
+  const unwind = Promise.withResolvers<void>()
+  try {
+    const { first, second } = await f.pair()
+    const { conversationId } = await f.member(second)
+    f.unwinds.set(second, unwind.promise)
+    const savedAtNarrowing: unknown[] = []
+    const append = f.localStore.appendBatch.bind(f.localStore)
+    f.localStore.appendBatch = async (events) => {
+      if (events.some(({ type, payload }) => type === "workflow.run.cut.updated" && JSON.stringify(payload).includes("unstarted"))) savedAtNarrowing.push(await readPendingTurnEnd(f.store, conversationId))
+      return append(events)
+    }
+    expect(await f.runner.interrupt("person")).toBe(true)
+    await f.parks.get(first)!.promise
+    const resumed = f.runner.handBack(await f.address("a"))
+    await f.resumed.get(first)!.promise
+    const ended = f.runner.abort("runtime")
+    unwind.resolve()
+    await ended
+    await f.running
+    await resumed
+    await f.runner.dispose()
+    expect(savedAtNarrowing).toEqual([interruptedTurnEnd("person")])
   } finally { unwind.resolve(); await f.dispose() }
 })
 
@@ -117,10 +147,11 @@ test.each([
     await f.start("exit")
     await reached.promise
     if (made === "after the exit's cut") await f.runner.interruptForExit()
-    expect(await f.runner.interrupt("person", a)).toBe(true)
+    const interrupted = f.runner.interrupt("person", a)
     if (made === "before the exit's cut") await f.runner.interruptForExit()
     const ended = f.endRun()
     release.resolve()
+    expect(await interrupted).toBe(true)
     await ended
     await f.reopen("exit", [second])
     expect(f.counts.get(first)).toBe(1)
@@ -145,9 +176,10 @@ test("an exit keeps a person's Interrupt of an agent whose brief is not committe
     const attempt = (await loadQueueSnapshotFromReader(f.store, "session"))!.attempts.find(({ definitionId }) => definitionId === "c")!.id
     const { conversationId } = await f.member(attempt)
     await f.runner.interruptForExit()
-    expect(await f.runner.interrupt("person", c)).toBe(true)
+    const interrupted = f.runner.interrupt("person", c)
     const ended = f.endRun()
     release.resolve()
+    expect(await interrupted).toBe(true)
     await ended
     expect(await readPendingTurnEnd(f.store, conversationId)).toEqual(interruptedTurnEnd("person"))
 

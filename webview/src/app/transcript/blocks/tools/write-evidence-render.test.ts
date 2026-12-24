@@ -168,7 +168,7 @@ test("a standalone file change keeps its file choice through settlement and subs
     assert.deepEqual(mounted.reading()?.open, [alias, `${alias}#diff:path:src/new.ts`])
     const path = mounted.elements().find(node => node.tag === "button" && node.properties.class === "diff-file-path")
     const open = path?.properties.onClick
-    if (typeof open !== "function") throw new Error("Missing ordinary diff file action")
+    if (typeof open !== "function") throw new TypeError("Missing ordinary diff file action")
     open()
     assert.deepEqual(mounted.openedFiles(), ["src/new.ts"])
     mounted.publish({ blocks: [{ ...script, status: "completed" }, { ...running, status: "completed", mutationEvidence: stored.evidence }, tool({ id: "second", name: "bash", fileChangeKind: undefined, action: "shell_exec", presentation: { name: "Bash", detail: "second" } })] })

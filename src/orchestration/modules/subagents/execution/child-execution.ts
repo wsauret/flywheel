@@ -18,7 +18,7 @@ import { continuedTurnBudgetNotice, SUBAGENT_HANDOFF_SCHEMA } from "./prompts.js
 import { publicationHandoff, publicationScope } from "./publication.js";
 import { recordSubagentCompletion } from "./run-recorder.js";
 import { buildSubagentPaused } from "../history/subagent-run-fact-writers.js";
-import { interruptedTurnEnd, isRuntimeInterruption, isVisibleTurnEnd, CONTINUATION_MESSAGES } from "../../../session/conversation/turn-end-record.js";
+import { interruptedTurnEnd, isRuntimeInterruption, CONTINUATION_MESSAGES } from "../../../session/conversation/turn-end-record.js";
 import { publishLiveParentResult, reconcileParentCompletion } from "./parent-delivery.js";
 import { HandoffCorrectionExhausted } from "../../../agent-runtime/handoff-correction-exhausted.js";
 import { maxLLMCallsOf } from "../../../../infra/definitions/turn-budget.js";
@@ -30,10 +30,7 @@ import {
   usageFromStats,
   type SubagentResultContext,
 } from "./result/result-resolver.js";
-import {
-  createFilteredSubagentStream,
-  createSubagentStats,
-} from "./result/stream-filter.js";
+import { createFilteredSubagentStream, createSubagentStats } from "./result/stream-filter.js";
 import { createSubagentTurnLog } from "./result/work-log.js";
 import { resultCharBudget } from "./result/result-budget.js";
 import type { ChildSlotReservation } from "../../../agent-runtime/request/module-services/child-slot-registry.js";
@@ -51,6 +48,7 @@ import { launchAssignmentBrief, recordedEntryBrief } from "../../../session/conv
 import { readRecordedInheritedIntent } from "../../../session/conversation-records/conversation-checkpoint.js";
 import { readAuthorizedRestoredWait, readOwesContinuation } from "../../../session/control/chat-session-run-evidence.js";
 import { restoreChildWork } from "../../../session/control/children/restored-child-work.js";
+import { notifyLiveWorkChanged } from "../../../session/control/live-session-control.js";
 import { recallQueuedInput } from "../../../session/control/messaging/queued-input-recall.js";
 import { createUnattendedRecovery, endingCapacityWaitOnPersonMessage } from "../../../agent-runtime/runner/unattended-recovery.js";
 import { capacityWaitAuthority } from "../../../session/control/capacity-wait.js";
@@ -149,7 +147,18 @@ export function createChildExecution(options: {
     dispatchAbort.abort();
     runner?.abort();
   };
-  const runEnd = createRunEnd({ childSessionId, childRunId, abort: abortRun });
+  const runEnd = createRunEnd({
+    childSessionId, childRunId, abort: abortRun,
+    // The run settles after its pause is saved, or its save fails.
+    onInterrupt: () => { published.eventWriter.openInterruptWindow(settled.promise); },
+    // The pause shows at the cut, on the parent's card and in the child's own
+    // session. Its save can wait behind a busy store.
+    onShownPause: (by) => {
+      deps.onRenderEvent(createRuntimeEvent("agent.subagent.paused", { tool_use_id: toolUseId, paused_by: by }));
+      published.emit("agent.turn.interrupted", { sessionId: childSessionId, data: {} });
+      notifyLiveWorkChanged(published.projectionReader, `session:${childSessionId}`);
+    },
+  });
   // The last handoff that the tool refused (refer to `deliveredHandoffResult`).
   const refusedHandoff = createRefusedHandoff();
   const scope = agentType === "ship" && agent.kind === "persona" && agent.role === "ship" ? publicationScope(prompt) : undefined;
@@ -279,13 +288,14 @@ export function createChildExecution(options: {
         if (by === "deletion") deleting = true;
         runEnd.stop(by === "agent" ? "agent" : "user");
       },
-      // A refused interrupt still waits for the settlement, so a caller that
-      // goes on, such as the runtime's stop, never outruns the completion.
+      // The runtime's stop goes on after its answer, so a refusal waits for
+      // the settlement too and the stop never outruns the completion.
       async interrupt(by) {
         const interrupted = runEnd.interrupt(by);
-        await settled.promise.catch(() => {});
+        if (interrupted || isRuntimeInterruption(by)) await settled.promise.catch(() => {});
         return interrupted;
       },
+      get interruptedBy() { return runEnd.interruptedBy; },
       progress: () => ({ toolUses: stats.toolUseCount, totalTokens: stats.totalInputTokens + stats.totalOutputTokens, startedAtMs: runStartedAtMs }),
     },
     // Settlement, not outcome: a rejected terminal publication is delivered
@@ -462,6 +472,8 @@ export function createChildExecution(options: {
         childConversation.beginTurn();
         inheritedIntent ??= readRecordedInheritedIntent(published.projectionReader, childSessionId);
         const intent = await inheritedIntent;
+        // A cut during the reads above found no runner to abort.
+        if (dispatchAbort.signal.aborted) throw new AgentTurnAborted();
         return {
           ...runnerOptions,
           ...(intent === undefined ? {} : { purpose: { ...runnerOptions.purpose, inheritedIntent: intent } }),
@@ -671,29 +683,27 @@ export function createChildExecution(options: {
     let backgroundResult: BackgroundWorkResult = settledResult;
     if (end.kind === "paused") {
       // A pause is not a completion: the run keeps its binding for resume,
-      // the parent gets no result, and its card learns who paused the child.
+      // the parent gets no result, and its card named the pause at the cut.
       // The interrupt ends the turn in the child's own conversation, as a
       // chat's does, so the resumed child and a successor's recovery read
       // who interrupted it, not that its process died. The record lands at
       // the cut, before any held message: it states whether a running tool
       // call was cut, which it reads from the tail of the branch. The
       // resumed run then reads every held message after the record.
-      // An exit's cut shows nothing: the card stays active and the next start
-      // continues the child.
       await childConversation.commitTurnEnd(end.by);
       await commitHeldMessages(await readUnreadMessages(published.projectionReader, childSessionId));
-      const turnEnd = interruptedTurnEnd(end.by);
+      const { pausedBy } = interruptedTurnEnd(end.by);
       // `subagent.paused` stays version 1, which an older build reads: the
       // parent agent's interrupt is saved there as a person's, and the turn
       // end above, the one authority for who interrupted the child, names
       // the parent agent.
-      await published.eventWriter.record(buildSubagentPaused({ childRunId, pausedBy: turnEnd.pausedBy === "agent" ? "person" : turnEnd.pausedBy }));
-      if (isVisibleTurnEnd(turnEnd)) deps.onRenderEvent(createRuntimeEvent("agent.subagent.paused", { tool_use_id: toolUseId, paused_by: turnEnd.pausedBy }));
+      await published.eventWriter.record(buildSubagentPaused({ childRunId, pausedBy: pausedBy === "agent" ? "person" : pausedBy }));
       // The parent's process record reads the run as interrupted, the word
       // every surface uses, and never as failed (PI-AGENT-020). An exit's
       // cut names nobody, so the parent gets no notice: the next start
       // continues the child.
-      backgroundResult = { ...settledResult, status: "interrupted", ...(isVisibleTurnEnd(turnEnd) ? { interruptedBy: turnEnd.pausedBy } : {}) };
+      const { interruptedBy } = runEnd;
+      backgroundResult = { ...settledResult, status: "interrupted", ...(interruptedBy ? { interruptedBy } : {}) };
     } else {
       // A recorded handoff returns unread human input before idle recovery can adopt it.
       await deps.subagentSessions.settleUnreadMessages({

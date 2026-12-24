@@ -78,7 +78,7 @@ function emitFailingRunnerToolUses(
     type: "model.assistant_message.recorded",
     ...(parentToolUseId ? { parent_tool_use_id: parentToolUseId } : {}),
     message: {
-      content: opts.toolUses.map((u) => ({ type: "tool_use", id: u.id, name: u.name, input: {} })),
+      content: opts.toolUses.map((u) => ({ type: "tool_use" as const, id: u.id, name: u.name, input: {} })),
       usage: { input_tokens: 100 },
     },
   }));

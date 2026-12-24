@@ -21,7 +21,6 @@ interface CurrentUsageObservation {
   readonly metrics: readonly SubscriptionUsageMetric[]
   readonly spendSources: readonly SubscriptionUsageSpendSource[]
   readonly resetCredits?: import("../../../infra/providers/llm/usage/subscription-usage.js").SubscriptionUsageResetCredits
-  readonly crossedThresholds: readonly { readonly metricName: string; readonly threshold: number }[]
 }
 
 type ObservedCurrentUsageAccount = CurrentUsageAccountBase & CurrentUsageObservation

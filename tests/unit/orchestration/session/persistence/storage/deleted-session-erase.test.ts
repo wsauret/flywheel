@@ -206,7 +206,8 @@ describe("the erase of deleted chats", () => {
     await finalizeTestSessionDeletion(p.manager, p.doomed.chat)
     const before = rows(p.dbPath)
     for (const living of [p.kept.chat, p.kept.subagent, p.kept.workflow, p.kept.member, p.fork]) {
-      expect(() => eraseDeletedSessionsStep(p.dbPath, [p.doomed.chat, living])).toThrow(`Session ${living} is not deleted with its owning chat`)
+      // Without a time budget, the step always goes on to the living session after it erases the deleted one.
+      expect(() => eraseDeletedSessionsStep(p.dbPath, [p.doomed.chat, living], Number.POSITIVE_INFINITY)).toThrow(`Session ${living} is not deleted with its owning chat`)
     }
     expect(rows(p.dbPath)).toEqual(before)
   })

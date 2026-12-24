@@ -60,6 +60,8 @@ export async function fixture(queuedSuccessor = false, opening?: "before" | "ass
     for (const fact of facts) if (fact.type === "attempt.succeeded") completed.get(String(fact.payload.attemptId))?.resolve()
   })
   const interrupted: string[] = []
+  // The agent sessions whose view showed an interrupt, in order.
+  const shownInterrupts: string[] = []
   const aggregate: (string | undefined)[] = []
   const allInterrupted = Promise.withResolvers<void>()
   let failNext = firstFailure === "no handoff"
@@ -83,7 +85,9 @@ export async function fixture(queuedSuccessor = false, opening?: "before" | "ass
   const prepared = await prepareWorkflowLaunch({ workflow: definition, description: "task", deps: base, authProfileId: "default", projectRoot: root, definitionRevision: revision })
   await manager.publishWorkflow({ id: "session", ...prepared, facts: prepared.workflowFacts, launchedFrom: { parentSessionId: "parent", conversationId: "parent-conversation", toolUseId: "launch" } })
   let cutOpening = opening === "assembling"
-  let assemblingCut: Promise<boolean> | undefined
+  let openingCut: Promise<boolean> | undefined
+  let attached = 0
+  const bothAttached = Promise.withResolvers<void>()
   let earlyMessage = messageAtPublication
   // Runs while a member opens, before its input reads the attempt's durable turn end.
   let onAttach: ((memberSessionId: string) => Promise<void>) | undefined
@@ -93,12 +97,20 @@ export async function fixture(queuedSuccessor = false, opening?: "before" | "ass
     runtime, projectionReader: store,
     manager,
     attachChildProjection: async ({ sessionId }) => {
+      // An Interrupt of an opening agent needs the start of each agent committed: it holds every later start.
+      if (opening !== undefined) {
+        attached += 1
+        if (attached === expected) bothAttached.resolve()
+        await bothAttached.promise
+        if (opening === "before") openingCut ??= runner.interrupt("person")
+        await openingCut
+      }
       if (earlyMessage) {
         earlyMessage = false
         await deliverSessionInput({ manager, projectionReader: store, eventWriter: store }, sessionId, { text: "Continue this member during initialization." })
       }
       await onAttach?.(sessionId)
-      return { onEvent() {}, applyProjectionEvent() {}, queueUserMessage() {}, lifecycle: {}, updateMetrics() {}, updateBackgroundCommands() {}, updateForegroundBash() {}, updateOperations() {}, dispose: async () => {} }
+      return { onEvent({ type }) { if (type === "agent.turn.interrupted") shownInterrupts.push(sessionId) }, applyProjectionEvent() {}, queueUserMessage() {}, lifecycle: {}, updateMetrics() {}, updateBackgroundCommands() {}, updateForegroundBash() {}, updateOperations() {}, dispose: async () => {} }
     },
     workflowDeps: {
       ...base,
@@ -137,7 +149,7 @@ export async function fixture(queuedSuccessor = false, opening?: "before" | "ass
         }
         if (cutOpening) {
           cutOpening = false
-          assemblingCut = runner.interrupt("person")
+          openingCut = runner.interrupt("person")
         }
         finishes.set(id, Promise.withResolvers<void>())
         return newTestRunner({ ...options, runtimeSurfaces: { ...options.runtimeSurfaces, launcher: refusingLauncher }, agentRegistry: new Map(), agentsMd: "",
@@ -181,10 +193,9 @@ export async function fixture(queuedSuccessor = false, opening?: "before" | "ass
   let runner = makeRunner()
   expect(await runner.prepare()).toBeNull()
   let running = runner.run()
-  if (opening === "before") expect(await runner.interrupt("person")).toBe(true)
   const agentsReady = ledger === undefined ? ready.promise : Promise.all([ready.promise, capacityArmed.promise])
   await Promise.race([agentsReady, running.then((result) => { throw new Error(`Workflow ended before both agents opened: ${JSON.stringify(result)}`) })])
-  if (assemblingCut) expect(await assemblingCut).toBe(true)
+  if (openingCut) expect(await openingCut).toBe(true)
   const address = async (key: string) => {
     const result = await resolveWorkflowDeliveryAddress(store, "session", [key])
     if (!result.ok) throw new Error(result.refusal)
@@ -222,7 +233,7 @@ export async function fixture(queuedSuccessor = false, opening?: "before" | "ass
   }
   return {
     endRun, stop, start, reopen, unwinds,
-    failed, opened, backgrounds, manager, localStore: runtime.runSync(LocalEventStoreService), get runner() { return runner }, get running() { return running }, store, root, counts, interrupted, aggregate, address, attempts, parks, resumed, finishes, completed, allInterrupted: allInterrupted.promise,
+    failed, opened, backgrounds, manager, localStore: runtime.runSync(LocalEventStoreService), get runner() { return runner }, get running() { return running }, store, root, counts, interrupted, shownInterrupts, aggregate, address, attempts, parks, resumed, finishes, completed, allInterrupted: allInterrupted.promise,
     capacityAttempt,
     control: liveWorkflowControl(runtime.runSync(EventReaderService), "session")!,
     async pair() {

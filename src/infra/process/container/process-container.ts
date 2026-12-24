@@ -177,6 +177,10 @@ export interface ManagedContainer {
    *  assumed: a probe that could not answer leaves the container populated,
    *  because an owner may not surrender a container on no evidence. */
   populated(): boolean
+  /** Lifts the container out of background priority, so that its supervisor
+   *  and members act on a stop at once. Only a container addressed through a
+   *  Windows job object has it. False when the system refused the change. */
+  raisePriority?(): boolean
   /** The launch's stop hold, when it declared one. */
   readonly stopHold?: StopHold
 }
@@ -765,6 +769,7 @@ export function windowsJobContainer(job: WindowsJob, supervisorPid: number): Man
       recordTermination({ container: supervisorPid, target: `windows job members ${job.pids()?.join(",") ?? "unproven"}`, signal, ...cause })
       job.terminate()
     },
+    raisePriority: () => job.raisePriority(),
     // A query that could not answer leaves the container populated: an owner
     // may not surrender a container on no evidence.
     populated: () => (job.pids()?.length ?? 1) > 0,

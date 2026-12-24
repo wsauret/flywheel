@@ -216,7 +216,7 @@ describe("desktop command boundary", () => {
   test("fits a private PNG under the finalized image bound, names the captured window, and gives native coordinate context", async () => {
     const data = await sharp({ create: { width: 1250, height: 770, channels: 3, background: "black", noise: { type: "gaussian", mean: 128, sigma: 70 } } }).png().toBuffer()
     const result = await capture(data)
-    if (!Array.isArray(result.content)) throw new Error("missing screenshot parts")
+    if (!Array.isArray(result.content)) throw new TypeError("missing screenshot parts")
     const image = result.content.find(part => part.type === "image")
     const text = result.content.find(part => part.type === "text")?.text
     if (!image) throw new Error("missing image")

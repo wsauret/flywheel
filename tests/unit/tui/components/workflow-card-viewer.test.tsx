@@ -8,7 +8,7 @@ import { TickPoolProvider } from "../../../../src/tui/context/tick-pool-context.
 import type { FrontendMutation, WorkflowDefinitionDrift, WorkflowSessionAction } from "../../../../src/protocol/runtime/app-service-types.js"
 import type { RoleAssignmentView } from "../../../../src/protocol/auth/role-protocol-types.js"
 import type { WorkflowAgentTarget } from "../../../../src/protocol/client/work/workflow/workflow-agent.js"
-import type { LoadedWorkflowView } from "../../../../src/protocol/session/workflow-view-protocol-types.js"
+import type { LoadedWorkflowView, WorkflowAgentLive } from "../../../../src/protocol/session/workflow-view-protocol-types.js"
 import { attemptOf, stage } from "../../workflows/vm/_map-fixtures.js"
 import { drive, frontendView, items, mapBindings, mapControl, mapOutcome, startNext, wideBindings, wideControl } from "../../workflows/vm/_tree-fixtures.js"
 import { workflowDetail } from "../../../helpers/runtime-views.js"
@@ -106,7 +106,7 @@ describe("workflow full-size card", () => {
       const view = frontendView(startNext(wideControl(40)), wideBindings)
       const { render, frame, key, setView } = await renderCard(view, { streamingStartedAt: start })
       const tick = intervals.mock.calls.find(([, delay]) => delay === 1000)?.[0]
-      if (typeof tick !== "function") throw new Error("TickPool did not subscribe")
+      if (typeof tick !== "function") throw new TypeError("TickPool did not subscribe")
       for (let index = 0; index < 12; index++) { await render.mockMouse.scroll(10, 15, "down"); await render.flush() }
       const visible = () => frame().split("\n").flatMap((text, y) => /[├└] [○●] t\d/.test(text) ? [{ key: text.match(/t\d+/)?.[0], y }] : [])[0]
       const anchor = visible()
@@ -125,6 +125,40 @@ describe("workflow full-size card", () => {
       expect(visible()).toEqual(anchor)
       await key("home")
       expect(frame()).toContain("▸ ● implement")
+    } finally { clock.mockRestore(); intervals.mockRestore() }
+  })
+  it("advances the header's time only on a tick, so an interrupt stops it at the cut and not when the stored detail arrives", async () => {
+    const start = Date.now()
+    const clock = spyOn(Date, "now").mockReturnValue(start)
+    const intervals = spyOn(globalThis, "setInterval")
+    try {
+      const view = mapRun()
+      const running = view.attempts.find(({ status }) => status === "running")
+      if (!running) throw new Error("The map run holds a running agent")
+      const agent = { attemptId: running.id, sessionId: "running-agent", operations: 1, duration: 0, revision: 1 }
+      const [detail, setDetail] = createSignal(workflowDetail({ admittedActions: ["workflow.interrupt"], durationMs: 80_000, streamingStartedAt: start }))
+      const [live, setLive] = createSignal<readonly WorkflowAgentLive[]>([agent])
+      const { render, frame } = await renderCard(view, {}, { inspectWorkflow: () => ({ detail, view: () => view, live }) })
+      const tick = intervals.mock.calls.find(([, delay]) => delay === 1000)?.[0]
+      if (typeof tick !== "function") throw new TypeError("TickPool did not subscribe")
+      const republish = async () => { setDetail((current) => ({ ...current })); await render.flush() }
+      clock.mockReturnValue(start + 5000)
+      await republish()
+      expect(frame()).toMatch(/Probe each surface · 1m 20s/)
+      tick()
+      await render.flush()
+      expect(frame()).toMatch(/Probe each surface · 1m 25s/)
+      setLive([{ ...agent, interruptedAt: start + 5000 }])
+      await render.flush()
+      expect(frame()).toMatch(/Interrupted · 1m 25s/)
+      clock.mockReturnValue(start + 14_000)
+      await republish()
+      tick()
+      await render.flush()
+      expect(frame()).toMatch(/Interrupted · 1m 25s/)
+      setDetail((current) => ({ ...current, durationMs: 85_000, streamingStartedAt: null }))
+      await render.flush()
+      expect(frame()).toMatch(/Interrupted · 1m 25s/)
     } finally { clock.mockRestore(); intervals.mockRestore() }
   })
   it("names the pair that an agent that has not started starts with, and opens the run's model settings at it (PI-INTERACTION-170)", async () => {
@@ -276,15 +310,18 @@ describe("workflow full-size card", () => {
     expect(frame()).toMatch(/‹\s+⚙ \S+ · Interrupted · 1m 20s\s+Resume\s+Cancel\s+x/)
   })
 
-  it("offers Resume of a failed agent beside the Interrupt of its running siblings, and resumes the workflow", async () => {
-    const view = { ...mapRun(), state: "running" as const }
+  it.each(["failed", "held", "held and failed"] as const)("offers Resume beside the Interrupt of the running agents while other agents are %s, says what an interrupt holds, and resumes the workflow", async (others) => {
+    const run = mapRun()
+    const view = { ...run, state: "running" as const, ...(others !== "held" ? {} : { tree: { ...run.tree, nodes: run.tree.nodes.map((node) => node.disposition === "failed" ? { ...node, disposition: "pending" as const } : node) } }) }
     const running = view.attempts.find(({ status }) => status === "running")
     if (!running) throw new Error("The map run holds a running agent")
     const dispatched: FrontendMutation[] = []
     const { frame, render } = await renderCard(view, { admittedActions: ["workflow.interrupt", "workflow.resume", "session.delete"] }, {
       appService: { dispatch: runtimeDispatch({ "workflow.resume": async (command) => { dispatched.push(command); return { ok: true } } }) },
-      inspectWorkflow: () => ({ detail: () => workflowDetail({ admittedActions: ["workflow.interrupt", "workflow.resume", "workflow.delete"] }), view: () => view, live: () => [{ attemptId: running.id, sessionId: "running-agent", operations: 1, duration: 0, revision: 1 }] }),
+      inspectWorkflow: () => ({ detail: () => workflowDetail({ admittedActions: ["workflow.interrupt", "workflow.resume", "workflow.delete"], ...(others === "failed" ? {} : { startsHeld: true as const }) }), view: () => view, live: () => [{ attemptId: running.id, sessionId: "running-agent", operations: 1, duration: 0, revision: 1 }] }),
     }, 120)
+    const notices = frame().match(/! An interrupt holds[^│\n]*/g)?.map((notice) => notice.trimEnd()) ?? []
+    expect(notices).toEqual(others === "failed" ? [] : [`! An interrupt holds the agents still to start. Resume starts them${others === "held" ? "" : " and runs failed agents again"}.`])
     const rows = frame().split("\n")
     const y = rows.findIndex((row) => row.includes(" Interrupt ") && row.includes(" Resume "))
     expect(y).toBeGreaterThanOrEqual(0)

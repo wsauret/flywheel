@@ -2,7 +2,7 @@ import { Schema } from "effect"
 import { InFlightSwapConflictError } from "../../../infra/substrate/store/event-store-types.js"
 import type { AsyncEventStateReadSurface, InFlightPayload, InFlightWrite } from "../../../infra/substrate/store/event-store-types.js"
 import type { UsageAuthority } from "../../../infra/providers/llm/usage/usage-authority.js"
-import { decodeUsageEntry, UsageEntrySchema } from "../../../infra/providers/llm/usage/usage-entry.js"
+import { decodeUsageEntry, UsageEntrySchema, type UsageEntry } from "../../../infra/providers/llm/usage/usage-entry.js"
 import { Log } from "../../../infra/diagnostics/log.js"
 import { coalesceRepeats } from "../../../infra/diagnostics/repeat-coalescer.js"
 import { ProviderRequestIdentitySchema } from "../runtime-facts/provider-request-audit-types.js"
@@ -53,7 +53,8 @@ export interface UsageAuthorityGeneration {
 }
 
 export interface UsageSettlementAuthorityLease extends UsageAuthorityGeneration {
-  append: UsageAuthority["append"]
+  /** Resolves once the ledger has committed the entry, and rejects when it did not. */
+  append(entry: UsageEntry): Promise<ReturnType<UsageAuthority["append"]>>
   release(): Promise<void>
 }
 
@@ -231,7 +232,8 @@ function createUsageSettlement(options: UsageSettlementOptions): UsageSettlement
       if (lease.profileId !== draft.entry.profileId) {
         throw new Error(`Usage authority profile mismatch: expected ${draft.entry.profileId}, received ${lease.profileId}`)
       }
-      lease.append(draft.entry)
+      // The ledger commits first (ARCH-PROVIDERS-056): a refused append publishes nothing and keeps the record for recovery.
+      await lease.append(draft.entry)
       await options.publish(draft, retirement(draft.entry.attemptId))
     } finally {
       await lease.release()

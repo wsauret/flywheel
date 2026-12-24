@@ -107,7 +107,7 @@ describe("subagent tool — execute lifecycle", () => {
       expect(typeof sessionId).toBe("string");
       expect(typeof processId).toBe("string");
 
-      if (typeof processId !== "string") throw new Error("dispatch did not return a process id");
+      if (typeof processId !== "string") throw new TypeError("dispatch did not return a process id");
       if (authority === "agent") expect(backgroundTasks.terminateProcess(processId, "agent")).toBe("requested");
       else expect(backgroundTasks.terminate("dispatch-call")).toBe(true);
       expect(await processSettled(backgroundTasks, processId)).toBe(true);

@@ -11,7 +11,7 @@ function clickIn(mounted: ReturnType<typeof mountPreview>) {
     const button = mounted.elements().find((node) => node.properties["aria-label"] === label && (!mounted.sheet() || mounted.sheet()?.contains(node)))
     assert.ok(button, label)
     const action = button.properties.onClick
-    if (typeof action !== "function") throw new Error(label)
+    if (typeof action !== "function") throw new TypeError(label)
     action({ stopPropagation() {}, currentTarget: button })
   }
 }

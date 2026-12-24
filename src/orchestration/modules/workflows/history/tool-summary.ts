@@ -12,8 +12,9 @@ import { seedControlActivity, type WorkflowControlActivity } from "../../../../w
 import { workflowCard, workflowCardCut, workflowCardSettled } from "../../../../protocol/client/work/workflow/workflow-card.js"
 import { workflowOutline, type WorkflowRunActivity } from "../../../../protocol/client/work/workflow/workflow-outline.js"
 import { frontendAttempts, readLaunchedRunRecords, type WorkflowRunRecords } from "../../../session/metadata/frontend-attempts.js"
-import { workflowAggregateId } from "../../../../workflows/run/run-facts.js"
-import type { AgentFailureDisplay, PausedBy } from "../../../../infra/substrate/events/output-blocks.js"
+import { interruptsRun, workflowAggregateId } from "../../../../workflows/run/run-facts.js"
+import type { WorkflowRunCut } from "../../../session/metadata/workflow-run-record.js"
+import { isAgentInFlight, type AgentFailureDisplay, type PausedBy } from "../../../../infra/substrate/events/output-blocks.js"
 import type { SessionToolSummaryReader, SessionToolSummarySnapshot, ToolHistorySummary } from "../../../module-contract/module-seams.js"
 import { childCallOf, readChatTurnEnd } from "../../../session/control/chat-session-run-evidence.js"
 import { holdsForPerson, type ChatTurnEnd } from "../../../session/conversation/turn-end-record.js"
@@ -68,6 +69,9 @@ export function createWorkflowToolSummaryReader(reader: AsyncEventStateReadSurfa
   // The member times that each published card folded, by the version of the
   // held member fold's durations, so a card folds again only when they move.
   const timed = new Map<string, number>()
+  // The active time that each member of a live card recorded, which the held
+  // member fold advances in place.
+  const memberTimes = new Map<string, ReadonlyMap<string, number>>()
   // A child whose attempt rows this build cannot read shows no outline, and
   // the parent's transcript still reads.
   const queueReads = containSessionReads(log, "read workflow view")
@@ -247,6 +251,7 @@ export function createWorkflowToolSummaryReader(reader: AsyncEventStateReadSurfa
     liveMembers.delete(childId)
     activities.delete(childId)
     timed.delete(childId)
+    memberTimes.delete(childId)
   }
 
   async function resolveChild(run: ParentRun, head: number) {
@@ -276,7 +281,7 @@ export function createWorkflowToolSummaryReader(reader: AsyncEventStateReadSurfa
       // Only control that the runtime's stop paused reads as at rest while it is owed.
       queue?.status === "paused" ? awaitsContinuation(reader, childId) : false,
     ])
-    const cardState = evidence.unreadable ? UNREADABLE_PROGRESS_STATE : workflowCardState(owed ? "running" : queue?.status, agentTurnEnd, run.cut?.by)
+    const cardState = evidence.unreadable ? UNREADABLE_PROGRESS_STATE : workflowCardState(owed ? "running" : queue?.status, agentTurnEnd, run.cut)
     const summary: UntotalledSummary = {
       toolUseId, linkUri,
       // Only a live card asks whether a member's turn runs.
@@ -323,7 +328,10 @@ export function createWorkflowToolSummaryReader(reader: AsyncEventStateReadSurfa
       card === undefined ? summary : memoizeSuccess(measurements, summary, async () => totalled(childId, card, await readWorkflowMemberTotals(reader, childId))),
       durationOf(childId, live, sourcesOf(childId)),
     ])
-    return timedSummary(measured, time, live)
+    const timedRun = timedSummary(measured, time, live)
+    if (!live && !isAgentInFlight(summary.status)) return timedRun
+    const running = live ? time : await durationOf(childId, true, sourcesOf(childId))
+    return { ...timedRun, atInterrupt: interruptedCard(cards.get(childId)?.plan, running, memberTimes.get(childId)) }
   }
 
   /** The full computation of a final card, from inputs read at or after
@@ -349,6 +357,7 @@ export function createWorkflowToolSummaryReader(reader: AsyncEventStateReadSurfa
    *  card that a client does not fold itself is one whose run does not run,
    *  so its phases read the run's intervals with no open one. */
   async function totalled(childId: string, card: CardEntry, totals: WorkflowMemberTotals): Promise<ToolHistorySummary> {
+    memberTimes.set(childId, totals.durations.bySession)
     const folded = card.plan === undefined ? undefined : foldCard(card.plan, totals.durations.bySession, await durationOf(childId, false, sourcesOf(childId)))
     return { ...card.summary, ...(folded === undefined ? {} : { card: folded }), ...figuresOf(totals) }
   }
@@ -425,6 +434,20 @@ function foldCard(plan: CardPlan, durations: ReadonlyMap<string, number>, activi
   return workflowCard(workflowOutline(plan.view, workflowCardCut(plan.status), live, activity), { settled: workflowCardSettled(plan.status) })
 }
 
+/** The card of a run in flight once an interrupt holds it, from what its
+ *  last measurement read: the run's open interval ends at the cut, and every
+ *  figure folds as the reader folds the saved interrupt. */
+function interruptedCard(plan: CardPlan | undefined, running: WorkflowRunTime, recorded: ReadonlyMap<string, number> | undefined): NonNullable<ToolHistorySummary["atInterrupt"]> {
+  return (at, activeMs) => {
+    const start = running.streamingStartedAt ?? at
+    const end = Math.max(start, at)
+    const duration = running.durationMs + end - start
+    if (plan === undefined) return { duration }
+    const durations = new Map(plan.agents.map(({ sessionId }) => [sessionId, activeMs(sessionId) ?? recorded?.get(sessionId) ?? 0]))
+    return { duration, card: foldCard({ ...plan, status: "paused" }, durations, { activeIntervals: [...running.activeIntervals, { start, end }], streamingStartedAt: null }) }
+  }
+}
+
 function tokensOf(totals: WorkflowMemberTotals): number {
   return totals.display.totalInputTokens + totals.display.totalOutputTokens
 }
@@ -459,26 +482,30 @@ type WorkflowCardState =
  *  no ticking time. Interrupted means paused control, running control that no
  *  runner holds (an unexpected exit), or a recorded interrupt or crash of its
  *  agent. The agent's turn end names who interrupted it; anything else is the
- *  runtime's. A planned replacement's cut of a running workflow reads as the
+ *  runtime's, unless the run's own cut names its author. A cut that only
+ *  holds the agents that have not started leaves the run at work. A planned replacement's cut of a running workflow reads as the
  *  running workflow that its successor continues, as it does for a subagent,
  *  and so does the paused control that the cut's abort commits while the
  *  successor owes the run its continuation (the caller passes it as
  *  running). This reader holds only the durable evidence of one agent; the
  *  transcript's card join lays the live run of every member over it, as a
  *  row's live status wins over its evidence. */
-function workflowCardState(status: WorkflowView["status"] | undefined, agentTurnEnd: ChatTurnEnd | undefined, cut: "person" | "agent" | "runtime" | "replacement" | undefined): WorkflowCardState {
+function workflowCardState(status: WorkflowView["status"] | undefined, agentTurnEnd: ChatTurnEnd | undefined, cut: WorkflowRunCut | null): WorkflowCardState {
+  const interrupted = interruptsRun(cut) && cut.by !== "replacement" ? { status: "paused" as const, pausedBy: cut.by } : undefined
   switch (status) {
     case undefined:
-    case "idle":
       return { status: "pending" }
+    // No agent runs: none started yet, or an interrupt holds the ones left.
+    case "idle":
+      return interrupted ?? { status: "pending" }
     case "completed":
       return { status: "completed" }
     case "failed":
       return { status: "error", failure: formatAgentFailureDisplay("Workflow failed") }
     case "paused":
-      return { status: "paused", pausedBy: interruptedBy(agentTurnEnd) }
+      return agentTurnEnd?.end.reason === "paused" ? { status: "paused", pausedBy: agentTurnEnd.end.pausedBy } : interrupted ?? { status: "paused", pausedBy: "runtime" }
     case "running": {
-      if (cut !== undefined && cut !== "replacement") return { status: "paused", pausedBy: cut }
+      if (interrupted) return interrupted
       return holdsForPerson(agentTurnEnd) ? { status: "paused", pausedBy: interruptedBy(agentTurnEnd) } : { status: "active" }
     }
   }

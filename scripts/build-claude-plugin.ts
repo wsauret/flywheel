@@ -240,7 +240,7 @@ if (import.meta.main) {
   const manifest: unknown = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8"));
   const version = isRecord(manifest) ? manifest["version"] : undefined;
   const author = isRecord(manifest) ? manifest["author"] : undefined;
-  if (typeof version !== "string" || typeof author !== "string") throw new Error("package.json states no version and author");
+  if (typeof version !== "string" || typeof author !== "string") throw new TypeError("package.json states no version and author");
   const plugin = buildClaudePlugin(version, author);
   const out = values.out ?? join(ROOT, "dist", "claude-plugin");
   writePluginDirectory(plugin, out);

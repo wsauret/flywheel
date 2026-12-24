@@ -24,6 +24,7 @@ import { createRuntimeSummaryProjection } from "./catalog/runtime-summary-projec
 import { createSessionPlacements } from "../../session/metadata/catalog/session-metadata-store.js"
 import { workflowPlacements } from "../../module-contract/module-catalog.js"
 import { awaitsContinuation } from "../../session/control/owed-work.js"
+import { onLiveWorkChanged, savingInterrupt } from "../../session/control/live-session-control.js"
 import { keptCommandsOf } from "../../session/command-handover.js"
 import { readSessionDurationFromReader } from "../../session/runtime-facts/session-duration-projection.js"
 import { sharedProcessorClaims } from "../../agent-runtime/tools/bash/execution/processor-claims.js"
@@ -61,12 +62,13 @@ export async function createFrontendProjections(scope: RuntimeOwnership, deps: F
   // The session store's output and the keeper's live tails publish on one
   // cursor, so they share the one owner of what that cursor's clients hold.
   const shippedOutput = createShippedOutput({ publish: bus.publish })
-  const outputProjection = scope.own("output-projection", createOutputProjection({ sessionStore, keptOutput: deps.keeper, shipped: shippedOutput, projector: transcriptCache.projector, onStored: deps.onStored }), (owned) => { owned.dispose() })
+  const outputProjection = scope.own("output-projection", createOutputProjection({ sessionStore, keptOutput: deps.keeper, shipped: shippedOutput, projector: transcriptCache.projector, cutCard: transcriptCache.cutCard, onStored: deps.onStored, onLiveWorkChanged: (listener) => onLiveWorkChanged(projectionReader, listener) }), (owned) => { owned.dispose() })
   const statusProjection = scope.own("status-projection", createStatusProjection({
     sessionStore,
     publish: bus.publish,
     flushOutput: outputProjection.flush,
     outputPosition: (sessionId) => bus.snapshotPosition({ kind: "cursor", cursor: outputCursor(sessionId) }),
+    savingInterrupt: (sessionId) => sessionStore.activeRunner(sessionId)?.savingPersonInterrupt ?? savingInterrupt(eventReader, sessionId),
     awaitsContinuation: (sessionId) => awaitsContinuation(projectionReader, sessionId),
     recordedActiveMs: async (sessionId) => (await readSessionDurationFromReader(projectionReader, sessionId)).accumulatedActiveMs,
     onStored: eventStore.onStored,

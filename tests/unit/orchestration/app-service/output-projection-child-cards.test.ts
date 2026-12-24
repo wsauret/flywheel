@@ -13,6 +13,9 @@ import { createTranscriptProjectionCache } from "../../../../src/orchestration/a
 import { buildSessionMetadataAppend } from "../../../../src/orchestration/session/metadata/catalog/session-metadata-store.js"
 import { buildSessionCreatedFact } from "../../../../src/orchestration/session/metadata/session-metadata-facts.js"
 import { temporaryDirectories } from "../../../helpers/directories.js"
+import { registerTestChildRun } from "../../../helpers/live-child-run.js"
+import { notifyLiveWorkChanged } from "../../../../src/orchestration/session/control/live-session-control.js"
+import { interruptibleChildren } from "./_interruptible-children-fixture.js"
 import { countStateRequests } from "../../../helpers/state-requests.js"
 import { batch, deltas, outputProjectionRuntime, sink, textBlock, upsertChange } from "./_output-projection-fixtures.js"
 import { quietOutputCollaborators } from "../../../helpers/output-projection-deps.js"
@@ -244,6 +247,7 @@ describe("output projection child cards", () => {
       shipped: s.shipped,
       onStored: (listener) => { stored = listener; return () => {} },
       projector: cache.projector,
+      cutCard: cache.cutCard,
     })
     const card: AnyBlock = { kind: "agentGroup", containerKind: "subagent", id: "dispatch", toolUseId: "dispatch", label: "Agent", description: "Read files", children: [], totalToolCount: 0, status: "pending", timestamp: 1 }
     try {
@@ -290,10 +294,105 @@ describe("output projection child cards", () => {
         kind: "upsert", blockId: "tool:dispatch",
         block: { kind: "agentGroup", totalTokens: 23900, totalToolCount: 2, children: [] },
       }])
+
+      // A live cut shows on the card at once: its save and every store read
+      // can still wait. The card keeps the figures that the client holds.
+      s.patches.length = 0
+      const cut = Promise.withResolvers<void>()
+      const unregister = registerTestChildRun(reader, { sessionId: "child", runId: "dispatch", parentSessionId: "parent", parentConversationId: "conv-parent", parentToolCallId: "dispatch", interruptedBy: "person", settled: cut.promise })
+      hold = { reached: Promise.withResolvers(), release: Promise.withResolvers() }
+      const { release } = hold
+      const paused: AnyBlock = { ...card, status: "paused", pausedBy: "person", linkUri: "flywheel://session/child" }
+      store.updateChatEntry("child", { runnerState: "idle", streamingStartedAt: null })
+      store.updateChatEntry("parent", { outputBlocks: [paused], visibleMessageCountSuffix: 0, outputChanges: batch([upsertChange(0, paused)]) })
+      await Bun.sleep(1)
+      const shown = deltas(s.patches, "parent").at(-1)?.blocks[0]
+      expect(shown).toMatchObject({ kind: "upsert", blockId: "tool:dispatch", block: { status: "paused", pausedBy: "person", model: "test", totalTokens: 23900, totalToolCount: 2, children: [] } })
+      expect(shown).not.toHaveProperty("block.activeStartedAt")
+      release.resolve()
+      hold = undefined
+      unregister()
     } finally {
       projection.dispose()
       await cache.dispose()
       events.close()
+    }
+  })
+
+  test.each([
+    ["at rest", "an agent"],
+    ["at rest", "no agent"],
+    ["during a refresh", "an agent"],
+  ] as const)("a workflow card %s reads interrupted at the cut of its run with %s working while the store answers no read, and runs again once handed back", async (when, working) => {
+    const f = await interruptibleChildren(runtime, directory("fw-child-cut-"))
+    const { store, live, members } = f
+    try {
+      const running = await f.show("workflow")
+      f.gates.store = Promise.withResolvers()
+      if (when === "during a refresh") {
+        f.writeBefore("workflow")
+        await Bun.sleep(0)
+        expect(f.cards()).toEqual([])
+      }
+      live.cutAt = running.activeStartedAt! + 3_000
+      if (working === "an agent") store.updateChatEntry(members[0]!, { runnerState: "idle", streamingStartedAt: null })
+      if (working === "no agent" || when === "during a refresh") notifyLiveWorkChanged(f.reader, "workflow:wf")
+      await Bun.sleep(1)
+      const shown = f.cards().at(-1)
+      expect(shown).toMatchObject({ containerKind: "workflow", status: "paused", pausedBy: "person", duration: 3_000 })
+      expect(shown).not.toHaveProperty("activeStartedAt")
+
+      f.gates.store.resolve()
+      live.cutAt = undefined
+      store.updateChatEntry(members[0]!, { runnerState: "streaming", streamingStartedAt: Date.now() })
+      notifyLiveWorkChanged(f.reader, "workflow:wf")
+      await f.projection.flush(f.parentId)
+      expect(f.cards().at(-1)).toMatchObject({ status: "active", activeStartedAt: running.activeStartedAt })
+    } finally { await f.close() }
+  })
+
+  // The pass read the card as running before the cut, and waits for a row
+  // that has nothing to do with it, inserted before the card. The cut ships at
+  // the index the clients hold, and the save lands before that row is read.
+  test.each(["subagent", "workflow"] as const)("an interrupted %s shows at its cut while an earlier pass waits for another row, and its card keeps its state and times once saved", async (kind) => {
+    const f = await interruptibleChildren(runtime, directory("fw-child-cut-"), 3)
+    try {
+      expect(await f.show(kind)).toMatchObject({ status: "active" })
+      const row = { entered: Promise.withResolvers<void>(), release: Promise.withResolvers<void>() }
+      f.gates.row = row
+      f.writeBefore(kind)
+      await row.entered.promise
+      f.cut(kind)
+      const [shown] = f.cards()
+      expect(f.client()).toEqual([shown!])
+      expect(shown).toMatchObject({ status: "paused", pausedBy: "person" })
+      expect(shown?.duration).toBeGreaterThanOrEqual(129_000)
+      if (kind === "workflow") {
+        expect(shown?.card?.phases).toMatchObject([{ activeMs: 129_000 }])
+        expect(shown?.card?.phases[0]?.agents?.map(({ activeMs }) => activeMs! >= 129_000)).toEqual([true, true, true])
+      }
+      f.save(kind)
+      row.release.resolve()
+      await f.projection.flush(f.parentId)
+      await f.projection.flush(f.parentId)
+      expect(f.cards()).toEqual([shown!])
+      expect(f.client()).toEqual([projectFrontendOutputBlock(textBlock("beside")), shown!])
+      expect(projectFrontendOutputBlock(await f.cache.projector(f.parentId)(f.launch(kind)))).toEqual(shown!)
+    } finally { await f.close() }
+  })
+
+  test("a change of a workflow's live work reads no store for its card, whatever the number of its agents", async () => {
+    for (const agents of [2, 12]) {
+      const f = await interruptibleChildren(runtime, directory("fw-child-cut-"), agents)
+      try {
+        await f.show("workflow")
+        f.counter.take()
+        for (let change = 0; change < 5; change++) {
+          notifyLiveWorkChanged(f.reader, "workflow:wf")
+          await f.projection.flush(f.parentId)
+        }
+        expect(f.counter.take()).toEqual([])
+      } finally { await f.close() }
     }
   })
 

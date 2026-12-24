@@ -224,7 +224,7 @@ describe("direct headless system prompt override", () => {
       const surface = await assembled.tools.resolve()
       const runtime = providerRuntime(surface)
       const systemPrompt = assembled.systemPrompt
-      if (typeof systemPrompt !== "function") throw new Error("expected request-local system prompt")
+      if (typeof systemPrompt !== "function") throw new TypeError("expected request-local system prompt")
       await surface.prepareStablePrompt(
         () => systemPrompt(runtime.plannedAttempt, runtime.interactionProfile, []),
         runtime.interactionProfile,
@@ -256,7 +256,7 @@ describe("environment block", () => {
     const resolveEnvSnapshot = async () => ({ envBlock: `<env>read ${++reads}</env>` })
     const turnPrompt = async (assembled: AgentLoopOptions, messages: readonly ConversationMessage[] = []) => {
       const surface = await assembled.tools.resolve()
-      if (typeof assembled.systemPrompt !== "function") throw new Error("expected request-local system prompt")
+      if (typeof assembled.systemPrompt !== "function") throw new TypeError("expected request-local system prompt")
       return renderSystemPrompt(await assembled.systemPrompt(providerRuntime(surface).plannedAttempt, providerRuntime(surface).interactionProfile, messages))
     }
     const turn = await assembledRuntime("headless", { resolveEnvSnapshot })
@@ -287,7 +287,7 @@ describe("universal scoped notes assembly", () => {
     expect(assembled.checkpoint).toBeDefined()
     for (const name of ["checkpoint_read", "checkpoint_replace", "checkpoint_decide"]) expect(surface.tools.has(name)).toBe(true)
     for (const name of ["read", "write", "edit"]) expect(surface.tools.has(name)).toBe(false)
-    if (typeof assembled.systemPrompt !== "function") throw new Error("expected assembled prompt")
+    if (typeof assembled.systemPrompt !== "function") throw new TypeError("expected assembled prompt")
     const prompt = renderSystemPrompt(await assembled.systemPrompt(providerRuntime(surface).plannedAttempt, providerRuntime(surface).interactionProfile, []))
     expect(prompt).toContain("with the checkpoint tools")
     expect(prompt.includes("Persistent: Auto")).toBe(purpose.kind !== "workflow-follow-up")
@@ -364,7 +364,7 @@ describe("model interaction profile provider boundary", () => {
     const surface = await assembled.tools.resolve()
     const runtime = providerRuntime(surface)
     const systemPrompt = assembled.systemPrompt
-    if (typeof systemPrompt !== "function") throw new Error("expected request-local system prompt")
+    if (typeof systemPrompt !== "function") throw new TypeError("expected request-local system prompt")
     await surface.prepareStablePrompt(
       () => systemPrompt(runtime.plannedAttempt, runtime.interactionProfile, []),
       runtime.interactionProfile,
@@ -518,7 +518,7 @@ describe("request-local skill revision", () => {
     }, definitions)
     if (!assembled.tools || !("resolve" in assembled.tools)) throw new Error("expected request tool surface owner")
     const systemPrompt = assembled.systemPrompt
-    if (typeof systemPrompt !== "function") throw new Error("expected request-local system prompt")
+    if (typeof systemPrompt !== "function") throw new TypeError("expected request-local system prompt")
     const attempt = await modelClient().plannedAttempt()
     const history: ConversationMessage[] = [{ kind: "user", content: "review my change", origin: "human" }]
     // One request: its system prompt, then the entries that state the prompt's changes, which the history keeps.

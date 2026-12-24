@@ -10,6 +10,7 @@ import { listState, type RecipientState, type SessionListState } from "../../mes
 import { resolveWorkflowDeliveryAddress } from "./workflow-addressing.js"
 import { WHOLE_WORKFLOW, type WorkflowDeliveryAddress } from "../../conversation/addressed-workflow-messages.js"
 import type { BackgroundWorkTracking } from "../background-work/background-work.js"
+import { liveChildRun, liveWorkflowControl } from "../live-session-control.js"
 import { workflowRunOwner, workflowRunReader } from "../../../module-contract/module-catalog.js"
 import type { TurnBudget } from "../../../../infra/definitions/turn-budget.js"
 import { resumeWithinDeadline, type ResumeAnswer } from "../resume-deadline.js"
@@ -132,6 +133,13 @@ export function createChildSessionControl(deps: ChildSessionControlDeps): ChildS
       state: await workflowRunOwner().state(input), addresses: await workflowRunOwner().work.addresses?.(input) ?? [] }
   }
 
+  /** The kind of the caller's own child that runs now. A live run names its
+   *  parent, so an interrupt waits for no store read to find it. */
+  function liveChildKind(parentSessionId: string, childSessionId: string): ChildRow["kind"] | undefined {
+    if (liveChildRun(ports.projectionReader, childSessionId)?.child.parentSessionId === parentSessionId) return "subagent"
+    return liveWorkflowControl(ports.projectionReader, childSessionId)?.parentSessionId === parentSessionId ? "workflow" : undefined
+  }
+
   const notChild = (childSessionId: string): Extract<ChildControlAnswer, { ok: false }> => ({ ok: false, error: `${childSessionId} is not a child that you started. Use process(action='list') to find your children.` })
 
   async function controlAddress(_sessionId: string, _session: ChildSession, targets: readonly string[] | undefined, _operation: "message" | "interrupt" = "message") {
@@ -189,26 +197,28 @@ export function createChildSessionControl(deps: ChildSessionControlDeps): ChildS
     },
 
     async isChild(parentSessionId, childSessionId) {
-      return await childOf(parentSessionId, childSessionId) !== undefined || await workflowOf(parentSessionId, childSessionId) !== undefined
+      return liveChildKind(parentSessionId, childSessionId) !== undefined || await childOf(parentSessionId, childSessionId) !== undefined || await workflowOf(parentSessionId, childSessionId) !== undefined
     },
 
     async interrupt(parentSessionId, childSessionId, targets) {
-      const workflow = await workflowOf(parentSessionId, childSessionId)
-      if (workflow) {
-        const resolved = targets?.length ? await resolveWorkflowDeliveryAddress(ports.projectionReader, workflow.workflowId, targets, "interrupt") : { ok: true as const, address: WHOLE_WORKFLOW }
+      const live = liveChildKind(parentSessionId, childSessionId)
+      if (live === "workflow" || (live === undefined && await workflowOf(parentSessionId, childSessionId))) {
+        const resolved = targets?.length ? await resolveWorkflowDeliveryAddress(ports.projectionReader, childSessionId, targets, "interrupt") : { ok: true as const, address: WHOLE_WORKFLOW }
         if (!resolved.ok) return { ok: false, error: resolved.refusal }
-        return await interrupt(workflow.workflowId, resolved.address) ? { ok: true } : { ok: false, error: `${resolved.address.label} is not running, so there is nothing to interrupt.` }
+        return await interrupt(childSessionId, resolved.address) ? { ok: true } : { ok: false, error: `${resolved.address.label} is not running, so there is nothing to interrupt.` }
       }
-      const session = await childOf(parentSessionId, childSessionId)
-      if (!session) return notChild(childSessionId)
-      const resolved = await controlAddress(childSessionId, session, targets, "interrupt")
-      if (!resolved.ok) return { ok: false, error: resolved.refusal }
-      const interrupted = await interrupt(childSessionId, resolved.address)
+      if (live === undefined || targets?.length) {
+        const session = await childOf(parentSessionId, childSessionId)
+        if (!session) return notChild(childSessionId)
+        const resolved = await controlAddress(childSessionId, session, targets, "interrupt")
+        if (!resolved.ok) return { ok: false, error: resolved.refusal }
+      }
+      const interrupted = await interrupt(childSessionId, WHOLE_WORKFLOW)
       // The interrupt reports to the waits on the child, so the end rules
       // read it now and the parent does not wait on work that it cut.
       if (interrupted) await observeSessionChanged(ports.projectionReader, childSessionId)
       log.info("parent agent interrupt of its child", { parentSessionId, childSessionId, interrupted })
-      return interrupted ? { ok: true } : { ok: false, error: targets?.length ? `${resolved.address.label} is not running, so there is nothing to interrupt.` : "This child is not running, so there is nothing to interrupt." }
+      return interrupted ? { ok: true } : { ok: false, error: "This child is not running, so there is nothing to interrupt." }
     },
 
     resume(parentSessionId, childSessionId, { targets, signal, turnBudget } = {}) {

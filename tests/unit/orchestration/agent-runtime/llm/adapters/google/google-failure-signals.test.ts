@@ -155,7 +155,7 @@ it("sends each Gemini generation the thinking setting that it accepts", async ()
   expect(await thinking("gemini-2.5-flash", "medium")).toEqual({ includeThoughts: true, thinkingBudget: 8192 });
 });
 
-// Gemini 4 takes the XHIGH level, which the SDK's ThinkingLevel enum does not name (Gemini 4 Neon developer guide).
+// Gemini 4 takes the XHIGH level (Gemini 4 Neon developer guide).
 it("sends XHIGH only to a model whose catalog declares it, and clamps the efforts above it", async () => {
   streamChunks = [{ candidates: [{ finishReason: "STOP", content: { parts: [{ text: "ok" }] } }], usageMetadata: USAGE }];
   const thinkingLevel = async (reasoningEfforts: ModelInfo["reasoningEfforts"], reasoningEffort: "high" | "xhigh" | "max" | "ultra") => {

@@ -1,6 +1,5 @@
 import { createEmit, type EventBus, type EmitFn } from "../../../infra/substrate/events/event-bus.js"
 import { personaRoleIds } from "../../../workflows/definitions/definition-registry.js"
-import type { TurnInterruption } from "../../session/conversation/turn-end-record.js"
 import type { ModuleRuntimes } from "../../../infra/definitions/modules/module-runtime.js"
 import type { AsyncEventStateReadSurface, AsyncEventWriter } from "../../../infra/substrate/store/event-store-types.js"
 import type { SessionManager } from "../../session/manager.js"
@@ -62,6 +61,10 @@ interface CreateWorkflowHostInput {
   attachChildProjection?: AttachChildSessionProjection
   initializeInfra: () => SessionResources
   agentInputs: WorkflowAgentInputs
+  /** Whether an Interrupt of the whole run holds its new agents, and what
+   *  hears that the host can start nothing meanwhile (`WorkflowVmHostDeps`). */
+  admissionHeld: () => boolean
+  onAdmissionHeld: () => void
   /** Runs after durable definition replay accepts the pinned revision and before any model role is resolved. */
   onDefinitionAccepted?: () => void | Promise<void>
   onPostPreflight?: () => void | Promise<void>
@@ -77,8 +80,6 @@ interface CreateWorkflowHostResult {
   host: WorkflowVmHost
   resolveRoles: RoleResolver
   readQueue: () => Promise<WorkflowView>
-  /** The addressed workers whose attempt cuts were accepted, including generation assembly. */
-  interruptWorkers: (by: TurnInterruption, attemptIds?: readonly string[]) => readonly string[]
   continueMemberMessages(): Promise<void>
   /** Waits for an admitted agent's host, bounded by the caller's live workflow. */
   workerModules: (conversationId: string, signal: AbortSignal) => Promise<ModuleRuntimes | undefined>
@@ -245,6 +246,8 @@ export function createWorkflowHost(input: CreateWorkflowHostInput): CreateWorkfl
     attemptRunner,
     conversationId: () => `agent-${crypto.randomUUID()}`,
     emit: (event) => { emit(event.type, { sessionId, data: event.data }) },
+    admissionHeld: input.admissionHeld,
+    onAdmissionHeld: input.onAdmissionHeld,
     preAttemptPolicy: async () => {
       // A child whose parent's call holds a current Cancel starts no attempt.
       // A Cancel can land while the child's runtime still starts, so only
@@ -280,7 +283,6 @@ export function createWorkflowHost(input: CreateWorkflowHostInput): CreateWorkfl
     host,
     resolveRoles,
     readQueue,
-    interruptWorkers: (by, attemptIds) => workerCallback?.interruptWorkers(by, attemptIds) ?? [],
     continueMemberMessages: async () => { await workerCallback?.continueMemberMessages() },
     workerModules: (conversationId, signal) => getWorkerCallback().workerModules(conversationId, signal),
     workerBackgroundTasks: (conversationId) => getWorkerCallback().workerBackgroundTasks(conversationId),

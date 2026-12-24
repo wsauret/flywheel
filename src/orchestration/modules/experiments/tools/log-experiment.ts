@@ -1,12 +1,13 @@
 import { Schema } from "effect"
 import { ExperimentPreCommitCandidateMismatchError } from "../git/git-operations.js"
 import type { ExperimentOperation } from "../operation-owner.js"
-import { advanceSegment, isProxySuspect, type AdvancedSegment } from "../state/result-analysis.js"
+import { advanceSegment, FAILED_RESULT_STATUS, isProxySuspect, type AdvancedSegment } from "../state/result-analysis.js"
 import type { ExperimentMetricValues, ExperimentProxyValue, ExperimentRun, ExperimentSideInformation } from "../state/types.js"
 import type { ExperimentRunRecordedFact } from "../state/facts.js"
 import type { ExperimentSnapshot } from "../state/projection.js"
+import { experimentStopReason } from "../state/stop-rule.js"
 import { outsideWorktree } from "./run-experiment.js"
-import { logExperimentSchema } from "../../../agent-runtime/tools/experiment-schemas.js"
+import { EXPERIMENT_THEME_MAX_LENGTH, logExperimentSchema } from "../../../agent-runtime/tools/experiment-schemas.js"
 import type { RuntimeTool, RuntimeToolInput, ToolResult } from "../../../agent-runtime/tools/types.js"
 
 interface LogExperimentDependencies {
@@ -33,6 +34,7 @@ export function createLogExperimentTool(deps: LogExperimentDependencies): Runtim
       try {
         const status = requiredStatus(input)
         const metric = requiredFiniteNumber(input, "metric")
+        const theme = requiredTheme(input)
         const description = requiredString(input, "description")
         const suppliedMetrics = input.metrics === undefined ? {} : decodeMetrics(input.metrics)
         const asi = input.asi === undefined ? undefined : decodeSideInformation(input.asi)
@@ -44,8 +46,10 @@ export function createLogExperimentTool(deps: LogExperimentDependencies): Runtim
           if (!snapshot.mode.active || snapshot.configuration === null) return refuse("Experiment mode is not active.")
           const { workDir } = snapshot.configuration
           if (context.executionCwd !== workDir) return refuse(outsideWorktree(workDir))
-          if (status === "keep" && pending.status === "checks_failed") return refuse("Cannot keep an experiment whose checks failed.")
-          if (status === "keep" && pending.status === "measurement_failed") return refuse("Cannot keep an experiment whose measurement failed.")
+          if (pending.status !== "passed" && status !== FAILED_RESULT_STATUS[pending.status]) {
+            const failed = pending.status === "checks_failed" ? "checks" : "measurement"
+            return refuse(`Cannot log status ${status} for an experiment whose ${failed} failed. Log it with status ${FAILED_RESULT_STATUS[pending.status]}.`)
+          }
           let currentTree: string
           try {
             currentTree = await deps.captureTree(workDir)
@@ -79,6 +83,7 @@ export function createLogExperimentTool(deps: LogExperimentDependencies): Runtim
             metric,
             metrics,
             status,
+            theme,
             description,
             timestamp: Date.now(),
             confidence: null,
@@ -106,6 +111,7 @@ export function createLogExperimentTool(deps: LogExperimentDependencies): Runtim
               metric,
               metrics,
               status,
+              theme,
               description,
               ...(asi === undefined ? {} : { asi }),
               confidence: analysis.confidence,
@@ -114,12 +120,10 @@ export function createLogExperimentTool(deps: LogExperimentDependencies): Runtim
               ...(simplification ? { simplification: true as const } : {}),
             },
           }
-          const segmentRuns = snapshot.runs.filter((run) => run.segment === configuration.segment).length + 1
-          const deactivate = configuration.maxIterations !== null
-            && segmentRuns >= configuration.maxIterations
+          const stopReason = experimentStopReason(configuration, [...snapshot.runs, projectedRun])
 
           try {
-            await deps.settle(workDir, fact, deactivate, pending.measuredTree)
+            await deps.settle(workDir, fact, stopReason !== null, pending.measuredTree)
           } catch (error) {
             const outcome = error instanceof ExperimentPreCommitCandidateMismatchError ? "kept-pending" as const : "unresolved" as const
             return { outcome, result: failure(errorText(error)) }
@@ -130,7 +134,8 @@ export function createLogExperimentTool(deps: LogExperimentDependencies): Runtim
             baseline: analysis.baseline,
             best: analysis.best,
             confidence: analysis.confidence,
-            active: !deactivate,
+            active: stopReason === null,
+            ...(stopReason === null ? {} : { stop_reason: stopReason }),
             ...(label === null ? {} : { label, noise_floor: analysis.noiseFloor }),
             ...(pending.proxy === undefined ? {} : { proxy: proxySummary(advanced, pending.proxy) }),
           }
@@ -173,9 +178,17 @@ function requiredString(input: RuntimeToolInput, key: string): string {
   return value
 }
 
+/** The theme as one trimmed line, so that the same tag always names the same theme. */
+function requiredTheme(input: RuntimeToolInput): string {
+  const theme = typeof input.theme === "string" ? input.theme.replace(/\s+/g, " ").trim() : ""
+  if (theme === "") throw new Error("theme must be a non-empty string.")
+  if (theme.length > EXPERIMENT_THEME_MAX_LENGTH) throw new Error(`theme must be at most ${EXPERIMENT_THEME_MAX_LENGTH} characters; it has ${theme.length}. Put the detail of this run in description.`)
+  return theme
+}
+
 function requiredFiniteNumber(input: RuntimeToolInput, key: string): number {
   const value = input[key]
-  if (typeof value !== "number" || !Number.isFinite(value)) throw new Error(`${key} must be finite.`)
+  if (typeof value !== "number" || !Number.isFinite(value)) throw new TypeError(`${key} must be finite.`)
   return value
 }
 

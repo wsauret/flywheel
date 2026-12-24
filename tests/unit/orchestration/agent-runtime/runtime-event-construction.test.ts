@@ -19,7 +19,7 @@ test("every runtime event of a turn with thinking, text, tool calls, a retry, an
       usageProfile: {
         profileId: "default",
         authorityIncarnation: "test-authority",
-        acquireAuthority: async () => ({ profileId: "default", authorityIncarnation: "test-authority", append: () => ({ kind: "appended" }), release: async () => {} }),
+        acquireAuthority: async () => ({ profileId: "default", authorityIncarnation: "test-authority", append: async () => ({ kind: "appended" as const }), release: async () => {} }),
       },
     }),
     async () => asModelClient({

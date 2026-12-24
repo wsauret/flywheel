@@ -49,7 +49,7 @@ export function createModuleChatObservers(
     }
   }
   // A module selection applies from the next request, so the observer set is
-  // reconciled once here and at every turn boundary. The tool inputs between
+  // reconciled once here, at every turn boundary, and at every context reset. The tool inputs between
   // them are delivered to the set as it stands.
   function reconcileObservers(): ReadonlyMap<Declaration, ModuleChatObserver> {
     if (disposed) return active
@@ -74,8 +74,13 @@ export function createModuleChatObservers(
     async onTurnComplete(reason) {
       await Promise.all([...reconcileObservers()].map(([id, observer]) => track(id, () => observer.onTurnComplete?.(reason))))
     },
-    async onCompactionContinuation() {
-      await Promise.all([...reconcileObservers()].map(([id, observer]) => track(id, () => observer.onCompactionContinuation?.())))
+    async resetContribution() {
+      const texts = await Promise.all([...reconcileObservers()].map(async ([id, observer]) => {
+        let text: string | undefined
+        await track(id, async () => { text = await observer.resetContribution?.() })
+        return text
+      }))
+      return texts.filter((text) => text !== undefined).join("\n\n") || undefined
     },
     async dispose() {
       if (!disposed) {

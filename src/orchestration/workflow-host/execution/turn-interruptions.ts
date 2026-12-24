@@ -1,6 +1,6 @@
 import type { TurnParkedContext } from "../../../infra/substrate/events/agent-loop-events.js"
 import type { ConversationMessage } from "../../../infra/providers/llm/conversation/conversation-message.js"
-import type { TurnInterruption } from "../../session/conversation/turn-end-record.js"
+import { interruptedTurnEnd, isRuntimeInterruption, isVisibleTurnEnd, type TurnInterruption } from "../../session/conversation/turn-end-record.js"
 import type { WorkflowAgentInput } from "./agent-inputs.js"
 
 /** The interruptions of one workflow turn owner, an agent's worker. It knows
@@ -14,6 +14,11 @@ export interface WorkflowTurnInterruptions {
   /** The owner's loop records its interrupted turn end through the held
    *  conversation, naming who cut the turn. */
   record(): Promise<ConversationMessage>
+  /** A new cut landed on the turn. A cut that surfaces show (an exit's is
+   *  not one, PI-INTERACTION-102) shows at once. While its save is pending
+   *  (`WorkflowAgentInput.saving`), the saves of a cut that the runtime did
+   *  not make pass those of other sessions (ARCH-SESSIONS-055). */
+  cut(): void
   /** Records a cut between runs and waits for an admitted hand-back without taking the next run's input. */
   parkCutWait(
     agentInput: Pick<WorkflowAgentInput, "cut" | "takeOpeningInterrupt" | "waitForHandBack">,
@@ -23,11 +28,11 @@ export interface WorkflowTurnInterruptions {
   ): Promise<void>
 }
 
-export function createWorkflowTurnInterruptions(currentInterruption: () => TurnInterruption): WorkflowTurnInterruptions {
+export function createWorkflowTurnInterruptions(input: Pick<WorkflowAgentInput, "interruptionToRecord" | "saving">, show: () => void, saveFirst: (saved: Promise<void>) => void): WorkflowTurnInterruptions {
   let held: ((by: TurnInterruption) => Promise<ConversationMessage>) | null = null
   function record(): Promise<ConversationMessage> {
     if (held === null) return Promise.reject(new Error("No workflow turn holds a conversation to record its turn end in"))
-    return held(currentInterruption())
+    return held(input.interruptionToRecord())
   }
   return {
     hold(commitTurnEnd) {
@@ -35,6 +40,12 @@ export function createWorkflowTurnInterruptions(currentInterruption: () => TurnI
       return () => { if (held === commitTurnEnd) held = null }
     },
     record,
+    cut() {
+      const by = input.interruptionToRecord()
+      if (!isVisibleTurnEnd(interruptedTurnEnd(by))) return
+      if (input.saving && !isRuntimeInterruption(by)) saveFirst(input.saving)
+      show()
+    },
     async parkCutWait(agentInput, onTurnParked, awaitedTaskCount, signal) {
       do {
         agentInput.takeOpeningInterrupt()

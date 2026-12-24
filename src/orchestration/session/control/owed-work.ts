@@ -18,6 +18,7 @@
 import { isSessionHistoryFailure, type AsyncEventStateReadSurface, type AsyncEventWriter, type InFlightWrite } from "../../../infra/substrate/store/event-store-types.js"
 import type { KeyedLanes } from "../../../infra/async/ordered-lane.js"
 import { Log } from "../../../infra/diagnostics/log.js"
+import { interruptsRun } from "../../../workflows/run/run-facts.js"
 import { loadQueueSnapshotFromReader } from "../../../workflows/vm/recovery/workflow-view.js"
 import { readWorkflowControls } from "../../../workflows/vm/recovery/recovery-fold.js"
 import { admitsAnotherAttempt, readyAttempt } from "../../../workflows/vm/graph/frontier.js"
@@ -33,7 +34,7 @@ import { workflowMembershipReader } from "../metadata/workflow-membership.js"
 import { nextRunCut } from "../metadata/workflow-run-record.js"
 import { capacityWaitRetirement, readCapacityWait, readCapacityWaits } from "./capacity-wait-cell.js"
 import { readAttemptNeedsHost, readChildStop, readOwesContinuation } from "./chat-session-run-evidence.js"
-import { dropHostedWorkflow, HOSTED_WORKFLOW_IN_FLIGHT_KIND, isHostedWorkflow } from "./hosted-workflow-cell.js"
+import { dropHostedWorkflow, hostedWorkflowDrop, HOSTED_WORKFLOW_IN_FLIGHT_KIND, isHostedWorkflow } from "./hosted-workflow-cell.js"
 import { liveWorkflowControl, whenLiveChildRun } from "./live-session-control.js"
 import { installedChildSessionHistory } from "./module-session-operations.js"
 
@@ -73,15 +74,17 @@ async function workflowOwed(reader: AsyncEventStateReadSurface, workflowId: stri
   if (!await isHostedWorkflow(reader, workflowId) || liveWorkflowControl(reader, workflowId)) return false
   const runs = workflowRunReader(reader)
   const run = await runs.readOpen(workflowId)
-  if (run === null || await runs.readCut(workflowId) !== null || await readChildStop(reader, run.launchedFrom) !== undefined) return false
-  return await workflowNeedsHost(reader, workflowId)
+  const cut = await runs.readCut(workflowId)
+  if (run === null || interruptsRun(cut) || await readChildStop(reader, run.launchedFrom) !== undefined) return false
+  return await workflowNeedsHost(reader, workflowId, cut !== null)
 }
 
 /** Whether the committed state of a run needs a host again. A run that holds
  *  only agents that a person or a parent agent interrupted, or that wait for
  *  model capacity, does not. A run between two agents does: nothing else
- *  starts its next attempt. */
-async function workflowNeedsHost(reader: AsyncEventStateReadSurface, workflowId: string): Promise<boolean> {
+ *  starts its next attempt. While an interrupt still holds the agents that
+ *  have not started (`held`), only an agent that ran needs one. */
+async function workflowNeedsHost(reader: AsyncEventStateReadSurface, workflowId: string, held: boolean): Promise<boolean> {
   const queue = await loadQueueSnapshotFromReader(reader, workflowId).catch((error: unknown) => {
     // A run whose attempts this build cannot read offers its own recovery
     // to the person, so no runtime continues it.
@@ -91,14 +94,14 @@ async function workflowNeedsHost(reader: AsyncEventStateReadSurface, workflowId:
   })
   if (queue === null || queue.status === "completed" || queue.status === "failed") return false
   const agents = startedAgents(queue)
-  if (agents.length === 0) return true
+  if (agents.length === 0 && !held) return true
   const sessionOf = new Map((await workflowMembershipReader(reader).list(workflowId)).map(({ conversationId, sessionId }) => [conversationId, sessionId]))
   const waiting = new Set((await readCapacityWaits(reader, [...sessionOf.values()])).map(({ sessionId }) => sessionId))
   const needs = await Promise.all(agents.map(async ({ conversationId }) =>
     !waiting.has(sessionOf.get(conversationId) ?? "") && await readAttemptNeedsHost(reader, conversationId)))
   if (needs.some(Boolean)) return true
   const control = (await readWorkflowControls(reader, [workflowId])).get(workflowId)?.control
-  return control?.status === "executing" && admitsAnotherAttempt(control) && Boolean(readyAttempt(control))
+  return control?.status === "executing" && admitsAnotherAttempt(control) && Boolean(readyAttempt(control, undefined, held))
 }
 
 /** One piece of work whose saved state could not be read. */
@@ -179,7 +182,7 @@ export async function interruptOwedWork(input: OwedInterrupt): Promise<boolean> 
 /** The members of a run in an interrupt's scope that would continue, and,
  *  for the whole run, the run itself. */
 async function interruptOwedWorkflow(input: OwedInterrupt): Promise<boolean> {
-  const { reader, writer, id: workflowId, by, attemptIds } = input
+  const { reader, id: workflowId, by, attemptIds } = input
   const members = await workflowConversations(reader, workflowId, attemptIds)
   await input.settle?.([...new Set([...members.values()].filter((id) => id !== undefined))])
   const owed = attemptIds === undefined && await workflowOwed(reader, workflowId)
@@ -192,7 +195,6 @@ async function interruptOwedWorkflow(input: OwedInterrupt): Promise<boolean> {
   }
   if (attemptIds === undefined && interrupted) {
     await recordRunInterrupt(input, workflowId, by)
-    await dropHostedWorkflow(writer, workflowId)
   }
   if (interrupted) log.info("an interrupt ended a workflow that would have continued", { workflowId, by, whole: attemptIds === undefined })
   return interrupted
@@ -214,7 +216,7 @@ export async function endOwedTurn(input: OwedWorkPorts, turn: {
     // Pause before the cut: either run status still allows continuation if
     // the cut has not landed, but a committed person cut must keep the parent waiting.
     if (run?.status === "created" && run.conversationId === conversationId) {
-      await input.writer.append(history.preparePaused(sessionId, run.childRunId, interruptedTurnEnd(by).pausedBy))
+      await input.writer.append({ ...history.preparePaused(sessionId, run.childRunId, interruptedTurnEnd(by).pausedBy), urgent: !isRuntimeInterruption(by) })
     }
   }
   await recordInterrupt(input, turn, [capacityWaitRetirement])
@@ -276,11 +278,14 @@ async function workflowConversations(reader: AsyncEventStateReadSurface, workflo
   return new Map(conversations.map((id) => [id, members.get(id)]))
 }
 
-/** Persists a whole-run interrupt through the run's control owner. */
+/** Persists a whole-run interrupt through the run's control owner. The write
+ *  that records the cut also retires the run's hosted cell, so the interrupt
+ *  waits for one save, and an exit cannot leave the cell behind the cut. */
 async function recordRunInterrupt(input: Pick<OwedInterrupt, "reader" | "writer">, workflowId: string, by: PausedBy): Promise<void> {
   const current = await workflowRunReader(input.reader).readCut(workflowId)
   const next = nextRunCut(current, { by, timestamp: Date.now() })
-  if (next !== current) await input.writer.append(workflowRunOwner().cut(workflowId, next))
+  if (next === current) await dropHostedWorkflow(input.writer, workflowId)
+  else await input.writer.append({ ...workflowRunOwner().cut(workflowId, next), inFlight: [hostedWorkflowDrop] })
 }
 
 /** Records the turn end of an interrupt at the tail of a conversation that

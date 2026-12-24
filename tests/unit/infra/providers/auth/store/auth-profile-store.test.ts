@@ -216,7 +216,7 @@ describe("AuthProfileStore", () => {
     let changes = 0;
     const watcher = store.watchCatalog(() => { changes += 1; }, (error) => { throw error; });
     try {
-      if (typeof notify !== "function") throw new Error("catalog watcher did not register its callback");
+      if (typeof notify !== "function") throw new TypeError("catalog watcher did not register its callback");
       for (const filename of [
         "profiles/profile-locks",
         "profiles\\profile-locks",

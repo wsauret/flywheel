@@ -63,7 +63,7 @@ function abortReason(): Error {
   const controller = new AbortController()
   controller.abort()
   const reason: unknown = controller.signal.reason
-  if (!(reason instanceof Error)) throw new Error("an abort reason is an Error on Bun")
+  if (!(reason instanceof Error)) throw new TypeError("an abort reason is an Error on Bun")
   return reason
 }
 
