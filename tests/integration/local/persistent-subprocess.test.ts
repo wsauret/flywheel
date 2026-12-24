@@ -3,6 +3,7 @@ import { fileURLToPath } from "node:url"
 import { existsSync, mkdirSync, rmSync } from "node:fs"
 
 import { sweepPersistentSpools, type PersistentSpool } from "../../../src/infra/supervision/persistent/persistent-spool.js"
+import { runDaemonizingCommand } from "../../../src/infra/supervision/persistent/daemonizing-command.js"
 import { launchPersistentSubprocess } from "../../../src/infra/supervision/persistent/persistent-subprocess.js"
 import { lingerAfter, sourceModule } from "../../helpers/process-linger.js"
 import { createRealProcessFixture, processAlive, type RealProcessFixture } from "../../helpers/real-process-fixture.js"
@@ -198,6 +199,16 @@ describe("persistent subprocess host contract", () => {
     await scratch.waitForGone(descendantPid, 10_000)
     await sweepPersistentSpools({ temporary })
     expect(existsSync(spool.directory)).toBe(false)
+  }, 20_000)
+
+  // An owned container would end the process with the command that starts it.
+  test("a daemonizing command answers its exit code, and the process that it leaves running stays", async () => {
+    const scratch = fixture("persistent-daemonizing")
+
+    expect(await runDaemonizingCommand(target("daemonize", scratch), { timeoutMs: 10_000 })).toBe(0)
+    const left = await pidFrom(scratch, "descendant.pid")
+    await Bun.sleep(100)
+    expect(processAlive(left)).toBe(true)
   }, 20_000)
 
   // A released payload has nobody to end it, so a test runner killed before

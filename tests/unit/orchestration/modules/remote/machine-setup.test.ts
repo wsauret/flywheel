@@ -201,9 +201,9 @@ function save(path: string, text: string) {
 
 function withClone(run: ReturnType<typeof setup>, remote = "git@github.com:Octocat/Spoon-Knife.git"): typeof run.deps {
   const { projectRoot } = run.deps.directories
+  mkdirSync(join(projectRoot, ".git"), { recursive: true })
   return {
     ...run.deps,
-    directories: { ...run.deps.directories, canonicalRepositoryRoot: projectRoot },
     runCommand: async (command) => {
       if (command.includes("--error-unmatch")) return { stdout: "", stdoutBytes: new Uint8Array(), stderr: "", exitCode: command.at(-1) === join(projectRoot, "tracked") ? 0 : 1, timedOut: false }
       const stdout = command.includes("ls-files") ? ".env\0nested/.env.local\0" : `remote.origin.url ${remote}\n`

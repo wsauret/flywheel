@@ -5,6 +5,7 @@ import { resolve } from "node:path"
 import { Log } from "../../../../infra/diagnostics/log.js"
 import { createKeyResolver, createOwnedCredentialCommandRunner } from "../../../../infra/providers/auth/resolve-key.js"
 import { ownedCommandRunner } from "../../../../infra/owned-command.js"
+import { runDaemonizingCommand } from "../../../../infra/supervision/persistent/daemonizing-command.js"
 import { commandUsageFile } from "../../../../infra/platform/files/paths.js"
 import type { ProjectDirectories, StartupDirectories } from "../../../../infra/platform/files/directory-authorities.js"
 import { errorDetail, errorMessage } from "../../../../infra/diagnostics/error-message.js"
@@ -352,10 +353,8 @@ async function composeRuntime(options: RuntimeCompositionOptions, scope: Runtime
   const settledNotify: (episode: NotificationEpisodeInput) => Promise<void> = options.notify ?? createNotifySeam(moduleSelection, () => moduleServices.services)
   const { notify } = scope.own("notification-delivery-failures", containNotifyFailures(settledNotify), (contained) => { contained.end() })
   const configProjection = scope.own("runtime-config-projection", createRuntimeConfigProjection({ owner: runtimeConfig, projectRoot, publish: bus.publish, notify }), (projection) => projection.dispose())
-  const gitAiAttributionService = options.canonicalRepositoryRoot === undefined
-    ? undefined
-    : scope.own("git-ai-attribution-service", createGitAiAttributionService({ canonicalRepositoryRoot: options.canonicalRepositoryRoot, runOwnedCommand: ownedCommandRunner(backgroundLauncher(options.launcher)) }), (service) => service.dispose())
-  const gitAiAttribution = scope.own("git-ai-attribution-projection", createGitAiAttributionProjection({ ...(gitAiAttributionService ? { service: gitAiAttributionService } : {}), publish: bus.publish }), (projection) => { projection.dispose() })
+  const gitAiAttributionService = scope.own("git-ai-attribution-service", createGitAiAttributionService({ runOwnedCommand: ownedCommandRunner(backgroundLauncher(options.launcher)), runDaemonizingCommand }), (service) => service.dispose())
+  const gitAiAttribution = scope.own("git-ai-attribution-projection", createGitAiAttributionProjection({ service: gitAiAttributionService, publish: bus.publish }), (projection) => { projection.dispose() })
 
   const persistentPolicy = await persistentProcessPolicy({ userDataRoot, forcedByCli: options.allowPersistentProcesses, owner: runtimeConfig })
   // The permission in force at use time: the config file is re-read, so a
@@ -436,7 +435,7 @@ async function composeRuntime(options: RuntimeCompositionOptions, scope: Runtime
       persistentProcesses: options.persistentProcesses,
       allowPersistentProcesses: effectivePersistent,
       enforcedShellWriteGuard: shellWriteGuardObserver(runtimeConfig),
-      ...(gitAiAttributionService ? { gitAiAttribution: gitAiAttributionService } : {}),
+      gitAiAttribution: gitAiAttributionService,
       streamingEditValidation,
       breadcrumbMaintenance,
       onNotification: notify,
@@ -662,7 +661,6 @@ async function composeRuntime(options: RuntimeCompositionOptions, scope: Runtime
 
   const ownershipOwners = completeProjectExecutionOwnership(scope, {
     served: served !== undefined,
-    hasAttributionService: Boolean(gitAiAttributionService),
     stateReleaseResources: kernel.stateReleaseResources,
   })
   endServices()

@@ -3,7 +3,7 @@ import { mkdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "nod
 import path, { join, relative, resolve } from "node:path"
 
 import {
-  accountProjectDirectories,
+  containingRepositoryRoot,
   resolveExecutionDirectoryInput,
   selectInteractiveStartupDirectories,
   selectStartupDirectories,
@@ -30,24 +30,19 @@ function repository(): string {
 const REDIRECTED_HOME = resolve("/home/redirected")
 const SOME_HOME = resolve("/home/someone")
 
-/** The repository an account service gives a project opened at `projectRoot`. */
-function repositoryOf(projectRoot: string): string | undefined {
-  return accountProjectDirectories({ userDataRoot: join(SOME_HOME, ".flywheel"), accountHome: SOME_HOME }, projectRoot).canonicalRepositoryRoot
-}
-
-describe("the repository that contains a project", () => {
+describe("the repository that contains a directory", () => {
   test("absolute, relative and nested paths resolve to the nearest repository root", () => {
     const root = repository()
     const inner = join(root, "packages", "cli")
     const nested = join(inner, "src")
     mkdirSync(nested, { recursive: true })
 
-    expect(repositoryOf(nested)).toBe(root)
-    expect(repositoryOf(root)).toBe(root)
-    expect(repositoryOf(relative(process.cwd(), root))).toBe(root)
+    expect(containingRepositoryRoot(nested)).toBe(root)
+    expect(containingRepositoryRoot(root)).toBe(root)
+    expect(containingRepositoryRoot(relative(process.cwd(), root))).toBe(root)
 
     mkdirSync(join(inner, ".git"))
-    expect(repositoryOf(nested)).toBe(inner)
+    expect(containingRepositoryRoot(nested)).toBe(inner)
   })
 
   test("a `.git` file marks the root, so a worktree or submodule resolves like a repository", () => {
@@ -56,14 +51,14 @@ describe("the repository that contains a project", () => {
     const nested = join(root, "src")
     mkdirSync(nested)
 
-    expect(repositoryOf(nested)).toBe(root)
+    expect(containingRepositoryRoot(nested)).toBe(root)
   })
 
   test("a directory with no repository above it has none", () => {
     const nested = join(tempDir(), "a", "b")
     mkdirSync(nested, { recursive: true })
 
-    expect(repositoryOf(nested)).toBeUndefined()
+    expect(containingRepositoryRoot(nested)).toBeUndefined()
   })
 })
 
@@ -103,7 +98,6 @@ describe("selectStartupDirectories", () => {
       accountHome: SOME_HOME,
       projectRoot: root,
       executionCwd: nested,
-      canonicalRepositoryRoot: root,
     })
   })
 
@@ -134,7 +128,6 @@ describe("selectStartupDirectories", () => {
       accountHome: SOME_HOME,
       projectRoot: chosen,
       executionCwd: root,
-      canonicalRepositoryRoot: root,
     })
   })
 

@@ -1,68 +1,65 @@
-import { describe, expect, test } from "bun:test"
+import { describe, expect, spyOn, test } from "bun:test"
 
-import { mkdtemp, rm, symlink, writeFile } from "node:fs/promises"
-import { tmpdir } from "node:os"
-import { join, resolve as resolvePath } from "node:path"
+import { mkdirSync, realpathSync, writeFileSync } from "node:fs"
+import { join } from "node:path"
+import { Log } from "../../../../src/infra/diagnostics/log.js"
 import { createLoginShellPath } from "../../../../src/infra/environment/login-shell-path.js"
-import type { OwnedCommandOptions, OwnedCommandResult, OwnedCommandRunner } from "../../../../src/infra/owned-command.js"
-import { createGitAiAttributionService } from "../../../../src/orchestration/agent-runtime/git-ai-attribution-service.js"
+import type { OwnedCommandOptions } from "../../../../src/infra/owned-command.js"
+import { createGitAiAttributionService, type GitAiAttributionServiceOptions } from "../../../../src/orchestration/agent-runtime/git-ai-attribution-service.js"
+import { temporaryDirectories } from "../../../helpers/directories.js"
+import type { DaemonizingCommandOptions } from "../../../../src/infra/supervision/persistent/daemonizing-command.js"
+import { fakeOwnedCommandRunner, ownedCommandResult } from "../../../helpers/owned-command-fake.js"
 
-const ok: OwnedCommandResult = { exitCode: 0, timedOut: false, stdoutBytes: new Uint8Array(), stdout: "", stderr: "" }
-const REPOSITORY_ROOT = resolvePath("/repo")
+const identity = { model: "openai/gpt-5", conversationId: "conversation-1" }
+const change = (path: string) => ({ path, beforeContent: "before\n", afterContent: "after\n" })
 
-function request() {
-  return {
-    requestId: "request-1",
-    model: "openai/gpt-5",
-    conversationId: "conversation-1",
-    transcript: () => ({ messages: [{ type: "user" as const, text: "Change it", timestamp: "2026-01-01T00:00:00.000Z" }] }),
-    transcriptBytes: 0,
-  }
+function serviceOver(answer?: Parameters<typeof fakeOwnedCommandRunner>[0], options: Partial<GitAiAttributionServiceOptions> = {}) {
+  const { run, calls } = fakeOwnedCommandRunner(answer)
+  return { service: createGitAiAttributionService({ runOwnedCommand: run, runDaemonizingCommand: async () => 0, resolveExecutable: () => "git-ai", ...options }), calls }
+}
+
+function payloadOf(options: OwnedCommandOptions | undefined) {
+  return JSON.parse(options?.stdin ?? "null")
 }
 
 describe("GitAiAttributionService", () => {
+  const directory = temporaryDirectories()
+
+  /** A directory that Git reads as a work tree: a clone holds a `.git` directory, and a linked worktree a file. */
+  function workTree(kind: "clone" | "linked" = "clone"): string {
+    const root = realpathSync(directory("git-ai-work-tree-"))
+    if (kind === "clone") mkdirSync(join(root, ".git"))
+    else writeFileSync(join(root, ".git"), "gitdir: /scratch/clone/.git/worktrees/linked\n")
+    return root
+  }
+
   test("emits one exact human and ai_agent pair without passing secrets to either checkpoint", async () => {
-    const calls: Array<{ command: readonly string[]; options?: OwnedCommandOptions }> = []
-    const run: OwnedCommandRunner = async (command, options) => { calls.push({ command, options }); return ok }
+    const root = workTree()
+    const file = join(root, "src", "a.ts")
     const previous = process.env.FLYWHEEL_GIT_AI_TEST_SECRET
     process.env.FLYWHEEL_GIT_AI_TEST_SECRET = "must-not-cross"
+    const { service, calls } = serviceOver()
     try {
-      const service = createGitAiAttributionService({ canonicalRepositoryRoot: REPOSITORY_ROOT, runOwnedCommand: run, resolveExecutable: () => "git-ai" })
-      try {
-        const identity = service.registerRequest(request())!
-        await expect(service.checkAvailability()).resolves.toEqual({ kind: "available" })
-        expect(calls).toEqual([])
-        service.direct({ identity, files: [{ path: "src/a.ts", beforeContent: "before\n", afterContent: "after\n" }] })
-      } finally {
-        await service.dispose()
-      }
+      await expect(service.checkAvailability()).resolves.toEqual({ kind: "available" })
+      expect(calls).toEqual([])
+      service.direct({ identity, files: [change(file)] })
+      await service.readyForCommit()
     } finally {
+      await service.dispose()
       if (previous === undefined) delete process.env.FLYWHEEL_GIT_AI_TEST_SECRET
       else process.env.FLYWHEEL_GIT_AI_TEST_SECRET = previous
     }
 
-    expect(calls.map((call) => call.command)).toEqual([
-      ["git-ai", "checkpoint", "agent-v1", "--hook-input", "stdin"],
-      ["git-ai", "checkpoint", "agent-v1", "--hook-input", "stdin"],
+    expect(calls.map(({ options }) => payloadOf(options))).toEqual([
+      { type: "human", repo_working_dir: root, will_edit_filepaths: [file], dirty_files: { [file]: "before\n" } },
+      {
+        type: "ai_agent", repo_working_dir: root, transcript: { messages: [] }, agent_name: "opencode",
+        edited_filepaths: [file], dirty_files: { [file]: "after\n" }, model: "openai/gpt-5", conversation_id: "conversation-1",
+      },
     ])
-    expect(JSON.parse(calls[0]!.options!.stdin!)).toEqual({
-      type: "human",
-      repo_working_dir: REPOSITORY_ROOT,
-      will_edit_filepaths: [join(REPOSITORY_ROOT, "src/a.ts")],
-      dirty_files: { [join(REPOSITORY_ROOT, "src/a.ts")]: "before\n" },
-    })
-    expect(JSON.parse(calls[1]!.options!.stdin!)).toEqual({
-      type: "ai_agent",
-      repo_working_dir: REPOSITORY_ROOT,
-      transcript: request().transcript(),
-      agent_name: "opencode",
-      edited_filepaths: [join(REPOSITORY_ROOT, "src/a.ts")],
-      dirty_files: { [join(REPOSITORY_ROOT, "src/a.ts")]: "after\n" },
-      model: "openai/gpt-5",
-      conversation_id: "conversation-1",
-    })
-    for (const { options } of calls) {
-      expect(options).toMatchObject({ cwd: REPOSITORY_ROOT, timeoutMs: 2_000 })
+    for (const { command, options } of calls) {
+      expect(command).toEqual(["git-ai", "checkpoint", "agent-v1", "--hook-input", "stdin"])
+      expect(options?.cwd).toBe(root)
       expect(options?.env).toBeDefined()
       expect(options?.env?.FLYWHEEL_GIT_AI_TEST_SECRET).toBeUndefined()
     }
@@ -71,14 +68,7 @@ describe("GitAiAttributionService", () => {
   test("finds and runs git-ai on a login shell PATH that arrives after the startup check", async () => {
     const LOGIN_PATH = "/scratch/login/bin:/usr/bin"
     const loginShellPath = createLoginShellPath({ platform: "darwin" })
-    const runs: Array<{ command: readonly string[]; path?: string }> = []
-    const run: OwnedCommandRunner = async (command, options) => { runs.push({ command, path: options?.env?.PATH }); return ok }
-    const service = createGitAiAttributionService({
-      canonicalRepositoryRoot: REPOSITORY_ROOT,
-      runOwnedCommand: run,
-      loginShellPath,
-      resolveExecutable: (path) => path === LOGIN_PATH ? "/scratch/login/bin/git-ai" : null,
-    })
+    const { service, calls } = serviceOver(undefined, { loginShellPath, resolveExecutable: (path) => path === LOGIN_PATH ? "/scratch/login/bin/git-ai" : null })
     const published: unknown[] = []
     service.subscribe((status) => { published.push(status) })
 
@@ -87,94 +77,108 @@ describe("GitAiAttributionService", () => {
     expect(service.status()).toEqual({ kind: "available" })
     expect(published.at(-1)).toEqual({ kind: "available" })
 
-    service.direct({ identity: service.registerRequest(request())!, files: [{ path: "a.ts", beforeContent: "a", afterContent: "b" }] })
+    service.direct({ identity, files: [change(join(workTree(), "a.ts"))] })
     await service.dispose()
-    expect(runs).toHaveLength(2)
-    expect(runs.every((entry) => entry.command[0] === "/scratch/login/bin/git-ai" && entry.path === LOGIN_PATH)).toBe(true)
+    expect(calls.map(({ command, options }) => [command[0], options?.env?.PATH])).toEqual([["/scratch/login/bin/git-ai", LOGIN_PATH], ["/scratch/login/bin/git-ai", LOGIN_PATH]])
   })
 
-  test("bounds queued operations while a repository lane is busy", async () => {
-    let releaseFirst!: () => void
-    const first = new Promise<void>((resolve) => { releaseFirst = resolve })
-    let launches = 0
-    const run: OwnedCommandRunner = async () => {
-      launches += 1
-      if (launches === 1) await first
-      return ok
-    }
-    const service = createGitAiAttributionService({ canonicalRepositoryRoot: REPOSITORY_ROOT, runOwnedCommand: run, resolveExecutable: () => "git-ai" })
-    const identity = service.registerRequest(request())!
-
-    for (let index = 0; index < 40; index += 1) {
-      service.direct({ identity, files: [{ path: `${index}.ts`, beforeContent: "a", afterContent: "b" }] })
-    }
-    releaseFirst()
-    await service.dispose()
-
-    expect(launches).toBe(64)
-  })
-
-  test("drops a direct job larger than the queue byte budget", async () => {
-    let launches = 0
-    const service = createGitAiAttributionService({
-      canonicalRepositoryRoot: REPOSITORY_ROOT,
-      runOwnedCommand: async () => { launches += 1; return ok },
-      resolveExecutable: () => "git-ai",
+  // The container of an owned command ends the service that git-ai starts from it, and no report or commit is recorded
+  // without that service.
+  test("starts git-ai's own service with the person's whole environment before a report and a commit, and again only after the last start is old", async () => {
+    const previous = process.env.SSH_AUTH_SOCK
+    process.env.SSH_AUTH_SOCK = "/scratch/agent.sock"
+    const events: string[] = []
+    const environments: DaemonizingCommandOptions["env"][] = []
+    let clock = 0
+    let exitCode: number | undefined = 0
+    const { service } = serviceOver(async (_command, options) => { events.push(payloadOf(options).type); return ownedCommandResult() }, {
+      now: () => clock,
+      runDaemonizingCommand: async (command, { env }) => { events.push(command.join(" ")); environments.push(env); return exitCode },
     })
-    const identity = service.registerRequest(request())!
-
-    service.direct({ identity, files: [{ path: "large.ts", beforeContent: "x".repeat(5 * 1_024 * 1_024), afterContent: "" }] })
-    await service.dispose()
-
-    expect(launches).toBe(0)
-  })
-
-  test("counts lazy transcript work against the repository queue budget", async () => {
-    let releaseFirst!: () => void
-    const first = new Promise<void>((resolveFirst) => { releaseFirst = resolveFirst })
-    let launches = 0
-    let transcriptCalls = 0
-    const service = createGitAiAttributionService({
-      canonicalRepositoryRoot: REPOSITORY_ROOT,
-      runOwnedCommand: async () => { launches += 1; if (launches === 1) await first; return ok },
-      resolveExecutable: () => "git-ai",
-    })
-    const identity = service.registerRequest({
-      ...request(),
-      transcriptBytes: 5 * 1_024 * 1_024,
-      transcript: () => { transcriptCalls += 1; return { messages: [] } },
-    })!
-
-    service.direct({ identity, files: [{ path: "first.ts", beforeContent: "a", afterContent: "b" }] })
-    service.direct({ identity, files: [{ path: "second.ts", beforeContent: "a", afterContent: "b" }] })
-    expect(transcriptCalls).toBe(0)
-    releaseFirst()
-    await service.dispose()
-
-    expect(launches).toBe(2)
-    expect(transcriptCalls).toBe(1)
-  })
-
-  test("rejects a direct path that escapes through a repository symlink", async () => {
-    const root = await mkdtemp(join(tmpdir(), "flywheel-git-ai-repo-"))
-    const outside = await mkdtemp(join(tmpdir(), "flywheel-git-ai-outside-"))
-    let launches = 0
+    using warn = spyOn(Log.create({ service: "git-ai-attribution" }), "warn").mockImplementation(() => {})
+    const file = join(workTree(), "a.ts")
     try {
-      await writeFile(join(outside, "secret.ts"), "secret")
-      await symlink(outside, join(root, "linked"))
-      const service = createGitAiAttributionService({
-        canonicalRepositoryRoot: root,
-        runOwnedCommand: async () => { launches += 1; return ok },
-        resolveExecutable: () => "git-ai",
-      })
-      const identity = service.registerRequest(request())!
+      await service.checkAvailability()
+      // Nothing was reported, as after a restart of the computer between an edit and its commit.
+      await service.readyForCommit()
+      service.direct({ identity, files: [change(file)] })
+      await service.readyForCommit()
+      expect(events.splice(0)).toEqual(["git-ai bg start", "human", "ai_agent"])
 
-      service.direct({ identity, files: [{ path: join(root, "linked", "secret.ts"), beforeContent: "secret", afterContent: "changed" }] })
-      await service.dispose()
-
-      expect(launches).toBe(0)
+      clock += 60 * 60_000
+      exitCode = 1
+      service.direct({ identity, files: [change(file)] })
+      await service.readyForCommit()
+      // A git-ai without that service still takes the reports, and a failed start is no proof for the next one.
+      expect(events.splice(0)).toEqual(["git-ai bg start", "human", "ai_agent", "git-ai bg start"])
+      expect(warn.mock.calls).toEqual([["git-ai did not learn of agent work", { reason: "service-not-started", files: 1, exitCode: 1 }]])
+      expect(environments.map((env) => env?.SSH_AUTH_SOCK)).toEqual(Array.from({ length: 3 }, () => "/scratch/agent.sock"))
     } finally {
-      await Promise.all([rm(root, { recursive: true, force: true }), rm(outside, { recursive: true, force: true })])
+      await service.dispose()
+      if (previous === undefined) delete process.env.SSH_AUTH_SOCK
+      else process.env.SSH_AUTH_SOCK = previous
     }
+  })
+
+  test("reports each file to the work tree that holds it, one in session scratch too, and leaves out other scratch and files of no repository", async () => {
+    const clone = workTree()
+    const linked = workTree("linked")
+    const scratch = join(clone, ".flywheel", "sessions", "s1", "scratch")
+    const inScratch = join(scratch, "clone")
+    mkdirSync(join(inScratch, ".git"), { recursive: true })
+    const outside = realpathSync(directory("git-ai-no-repository-"))
+    const { service, calls } = serviceOver()
+
+    service.direct({ identity, files: [
+      change(join(clone, "a.ts")), change(join(outside, "b.ts")), change(join(linked, "new", "c.ts")),
+      change(join(scratch, "d.ts")), change(join(clone, "gone", "e.ts")), change(join(inScratch, "f.ts")),
+    ] })
+    await service.dispose()
+
+    expect(calls.map(({ options }) => { const { type, dirty_files } = payloadOf(options); return [options?.cwd, type, Object.keys(dirty_files)] })).toEqual([
+      [clone, "human", [join(clone, "a.ts"), join(clone, "gone", "e.ts")]], [clone, "ai_agent", [join(clone, "a.ts"), join(clone, "gone", "e.ts")]],
+      [linked, "human", [join(linked, "new", "c.ts")]], [linked, "ai_agent", [join(linked, "new", "c.ts")]],
+      [inScratch, "human", [join(inScratch, "f.ts")]], [inScratch, "ai_agent", [join(inScratch, "f.ts")]],
+    ])
+  })
+
+  test("sends a 600-file operation whole, in pairs of at most 256 files", async () => {
+    const root = workTree()
+    const paths = Array.from({ length: 600 }, (_, index) => join(root, `${index}.ts`))
+    const { service, calls } = serviceOver()
+
+    service.direct({ identity, files: paths.map(change) })
+    await service.dispose()
+
+    const sent = (type: string) => calls.map(({ options }) => payloadOf(options)).filter((payload) => payload.type === type).map((payload) => Object.keys(payload.dirty_files))
+    expect(sent("human").map((files) => files.length)).toEqual([256, 256, 88])
+    expect(sent("human").flat()).toEqual(paths)
+    expect(sent("ai_agent")).toEqual(sent("human"))
+  })
+
+  test("records an operation dropped past 64 MiB and a failed checkpoint once each, without a path, then counts the repeats", async () => {
+    using warn = spyOn(Log.create({ service: "git-ai-attribution" }), "warn").mockImplementation(() => {})
+    const root = workTree()
+    const released = Promise.withResolvers<void>()
+    const { service, calls } = serviceOver(async () => { await released.promise; return { ...ownedCommandResult("", 3), stderr: "private output" } })
+    // The text counts two bytes for each character.
+    const large = { path: join(root, "large.ts"), beforeContent: "x".repeat(20 * 1_024 * 1_024), afterContent: "" }
+
+    for (let index = 0; index < 3; index += 1) service.direct({ identity, files: [large] })
+    for (let index = 0; index < 40; index += 1) service.direct({ identity, files: [change(join(root, `${index}.ts`))] })
+    released.resolve()
+    await service.readyForCommit()
+    // A failed human checkpoint sends no AI checkpoint, which would credit the agent with the text before the change.
+    expect(calls).toHaveLength(41)
+    service.direct({ identity, files: [large] })
+    await service.dispose()
+
+    expect(calls).toHaveLength(42)
+    expect(warn.mock.calls).toEqual([
+      ["git-ai did not learn of agent work", { reason: "queue-full", files: 1 }],
+      ["git-ai did not learn of agent work", { reason: "checkpoint-failed", files: 1, exitCode: 3 }],
+      ["git-ai still did not learn of agent work", { reason: "queue-full", repeats: 1, windowMs: expect.any(Number), exitCodes: [] }],
+      ["git-ai still did not learn of agent work", { reason: "checkpoint-failed", repeats: 41, windowMs: expect.any(Number), exitCodes: [3] }],
+    ])
   })
 })

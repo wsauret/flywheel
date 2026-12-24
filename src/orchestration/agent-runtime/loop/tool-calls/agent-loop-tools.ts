@@ -265,11 +265,7 @@ export function createTurnDispatcher(deps: TurnDispatcherDeps): TurnDispatcher {
       servedImages,
       messageCallCount: () => messageCallCount,
       assistantCommitted: () => Effect.runPromise(Deferred.await(commitGate)),
-      ...(attributionIdentity ? {
-        attributionIdentity,
-        gitAiAttribution: attributionIdentity.service,
-        canonicalRepositoryRoot: attributionIdentity.repositoryRoot,
-      } : {}),
+      ...(attributionIdentity ? { attributionIdentity } : {}),
       onExecutionOutput: (text) => deps.onEvent({
         kind: "tool_execution_output",
         toolUseId: call.id,

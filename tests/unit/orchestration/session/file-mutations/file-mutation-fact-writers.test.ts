@@ -10,7 +10,7 @@ import { reconcilePendingFileMutations } from "../../../../../src/orchestration/
 import { withStore, mutationFacts, context as mutationContext } from "../file-mutation-recovery-fixture.js"
 import type { ContainedFileSnapshot } from "../../../../../src/infra/platform/files/descriptor-directory/descriptor-directory-contract.js"
 import { prepareFileMutationOperation, retireFileMutationNotApplied, settleFileMutation } from "../../../../../src/orchestration/session/file-mutations/file-mutation-fact-writers.js"
-import { createGitAiAttributionService } from "../../../../../src/orchestration/agent-runtime/git-ai-attribution-service.js"
+import { recordingAttribution } from "../../../../helpers/git-ai-attribution.js"
 import { publishFileMutationAttribution, settleFileMutationArtifact } from "../../../../../src/orchestration/agent-runtime/tools/edit/file-mutation-artifact.js"
 import { createRecordingFileMutationStore } from "../../agent-runtime/tools/_fixtures.js"
 import { readFileMutationOperation, snapshotToFileObjectProof } from "../../../../../src/orchestration/session/file-mutations/file-mutation-operation.js"
@@ -347,25 +347,17 @@ describe("not-applied mutation retirement", () => {
 
 describe("direct mutation attribution", () => {
   it("offers only the durably settled publication prefix", async () => {
-    const service = createGitAiAttributionService({
-      canonicalRepositoryRoot: "/repo",
-      runOwnedCommand: async () => ({ exitCode: 0, timedOut: false, stdoutBytes: new Uint8Array(), stdout: "", stderr: "" }),
-    })
+    const { identity, offered } = recordingAttribution()
     const writer = {
       stageSessionContentNodes: async () => {},
       record: async () => null,
       transaction: async (run: () => void) => { run() },
       swapInFlight: async () => true,
     }
-    const registration = service.registerRequest({ requestId: "request-1", model: "model-1", conversationId: "conversation-1", transcriptBytes: 0, transcript: () => ({ messages: [] }) })!
-    const identity = Object.freeze({ ...registration, service, repositoryRoot: "/repo", profileId: "work", enabled: true as const })
-    const offered: Array<Parameters<typeof service.direct>[0]> = []
-    const direct: typeof service.direct = (operation) => { offered.push(operation) }
     const context = {
       sessionEventWriter: writer,
       toolUseId: "tool-1",
       origin: { kind: "tool_call" as const, toolUseId: "tool-1" },
-      gitAiAttribution: { ...service, direct },
       attributionIdentity: identity,
     }
     const [first] = await prepareFileMutationOperation(context, [
@@ -388,6 +380,5 @@ describe("direct mutation attribution", () => {
     settleFileMutationArtifact(context, { path: "/repo/a.bin", beforeContent: new Uint8Array([0xff]), afterContent: new Uint8Array([0xfe]) })
     publishFileMutationAttribution(context)
     expect(offered).toHaveLength(1)
-    await service.dispose()
   })
 })

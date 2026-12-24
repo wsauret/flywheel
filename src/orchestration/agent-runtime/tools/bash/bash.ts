@@ -6,11 +6,14 @@ import { join } from "node:path";
 import { MutationEvidenceSchema } from "../../../../infra/substrate/file-mutations/mutation-evidence-schema.js";
 import { Log } from "../../../../infra/diagnostics/log.js";
 import { errorMessage } from "../../../../infra/diagnostics/error-message.js";
+import { awaitWithAbortSignal } from "../../../../infra/timing/abort.js";
+import { withDeadline } from "../../../../infra/timing/with-deadline.js";
 import { processLoginShellPath } from "../../../../infra/environment/login-shell-path.js";
 import { SCRATCH_MUTATIONS_DIR } from "../../../../infra/platform/files/paths.js";
 import { interceptBashCommand, type BashPolicyOptions, type ResolvedShellCommands } from "./policy/bash-command-policy.js";
 import type { ShellDialect } from "./policy/bash-write-words.js";
 import { recordShellFileReads, recordShownFileVersions } from "./bash-file-reads.js";
+import { gitChanges, observeWrittenFiles } from "./bash-write-credit.js";
 import { hasShellBackgroundJob } from "./policy/bash-parser.js";
 import { bashToolSurface, type BashSurfaceOptions, type FileEditToolName } from "./bash-guidance.js";
 import { resolveToolPath, sessionPathInput } from "../files/tool-paths.js";
@@ -37,6 +40,9 @@ interface BashInput {
 const log = Log.create({ service: "agent-bash" });
 
 const MAX_TIMEOUT_SEC = 3600;
+
+/** How long a Git command that changes the repository waits until git-ai can record it (ARCH-TOOLS-089). */
+const ATTRIBUTION_WAIT_MS = 10_000;
 
 /** Structured execution evidence carried on current Bash results. */
 const SynchronousBashResultDetailsSchema = Schema.Struct({
@@ -271,6 +277,10 @@ export function createBashDefinition(options: BashAdvertisement & {
   const resolvedCommands = new WeakMap<Readonly<RuntimeToolInput>, ResolvedShellCommands>();
 
   async function runCommandInner(command: string, summary: string | undefined, background: boolean, persistence: "required" | "when-admitted" | false, context: ToolContext, timeoutSec: number | undefined, raw: boolean, mutates: boolean, resolved: ResolvedShellCommands | undefined, watch = false): Promise<ToolResult> {
+    // The wait comes first, so an interrupt that ends it starts no command.
+    if (context.attributionIdentity && gitChanges(resolved).length > 0) {
+      await withDeadline(awaitWithAbortSignal(context.attributionIdentity.service.readyForCommit(), context.signal), ATTRIBUTION_WAIT_MS).catch(() => undefined);
+    }
     if (context.signal?.aborted) {
       return { content: "The bash invocation was aborted before it started. The signal was already triggered; likely the user interrupted the previous turn. Wait for the user's next instruction before retrying.", outcome: "interrupted" };
     }
@@ -359,9 +369,11 @@ export function createBashDefinition(options: BashAdvertisement & {
       statusSource: resolved?.statusSource,
     });
     const scratchDir = context.scratchDir ?? tempDir;
+    const creditWrites = held && !mutates ? await observeWrittenFiles(command, resolved, context) : undefined;
     const result = mutates
       ? await runInPrivateCopy({ context, spawnOwned, command, env, platform, execPath, pool: shell.privateCopies, scratchDir, home: join(scratchDir, SCRATCH_MUTATIONS_DIR, randomUUID()), ...(restriction ? { restriction } : {}), run: launch })
       : await launch();
+    await creditWrites?.();
     // A private copy's reads are of the copy, not the project file.
     if (!mutates) {
       await recordShellFileReads(resolved, parseBashResultDetails(result.details ?? {}).exitCode, context);

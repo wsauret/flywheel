@@ -17,7 +17,7 @@ Because: A redirected home must move every account-global path together, and a s
 
 ## ARCH-DIRECTORIES-003: Project identity is selected once at the composition boundary
 
-The composition root of a project, and a client for each project that it connects to, selects and canonicalizes its root before any project-scoped log, store, configuration, registry, migration, worker, runtime, or client service starts. After that, the project root and the optional canonical repository root are injected values. No downstream consumer reads the project-root environment value, searches for a repository or a state directory, or derives project identity from the execution directory. The repository root keys repository-scoped services and is not a fourth directory authority.
+The composition root of a project, and a client for each project that it connects to, selects and canonicalizes its root before any project-scoped log, store, configuration, registry, migration, worker, runtime, or client service starts. After that, the project root is an injected value. No downstream consumer reads the project-root environment value, searches for a state directory, or derives project identity from the execution directory or from a Git repository. A consumer that needs the repository of a file or directory finds it from that path, and a repository is not a fourth directory authority.
 Because: Repeated discovery can disagree with an explicit or interactive selection and lets a nested sandbox escape to an enclosing repository.
 Not: Rediscovering the project at each consumer.
 

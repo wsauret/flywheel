@@ -8,12 +8,8 @@ export interface GitAiAttributionProjection {
   dispose(): void
 }
 
-const NO_REPOSITORY_STATUS = Object.freeze({ kind: "unavailable", reason: "no-repository" } as const)
-
-export function createGitAiAttributionProjection(options: { readonly service?: GitAiAttributionService; readonly publish: (patch: RuntimeUiPatchInput) => void }): GitAiAttributionProjection {
+export function createGitAiAttributionProjection(options: { readonly service: GitAiAttributionService; readonly publish: (patch: RuntimeUiPatchInput) => void }): GitAiAttributionProjection {
   const service = options.service
-  if (service === undefined) return Object.freeze({ view: () => NO_REPOSITORY_STATUS, check: async () => NO_REPOSITORY_STATUS, dispose: () => {} })
-
   let view: GitAiAttributionStatus = service.status()
   const unsubscribe = service.subscribe((status) => {
     view = status

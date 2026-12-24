@@ -12,7 +12,8 @@ import { repoDefinitions } from "../../../../helpers/project-definitions.js"
 import { testDirectories } from "../../../../helpers/directories.js"
 import { asModelClient } from "../_model-client.js"
 import { testCapabilityModules, testRuntimeConfigCapture } from "../../../../helpers/request-tool-surface.js"
-import type { GitAiAttributionService, GitAiRequestRegistration } from "../../../../../src/orchestration/agent-runtime/git-ai-attribution-service.js"
+import { deriveChildRuntimeSurfaces } from "../../../../../src/orchestration/agent-runtime/tools/dispatch/tool-registry.js"
+import { recordingAttribution } from "../../../../helpers/git-ai-attribution.js"
 
 /** A client that answers its first `toolTurns` requests with a tool call, so one
  *  run sends `toolTurns + 1` requests through the same audit writer. */
@@ -38,7 +39,7 @@ function modelClient(toolTurns = 0) {
   })
 }
 
-async function assembledRuntime(extraOptions: AgentOptionsOverride, facts: ProviderRequestAuditFact[], client = modelClient()) {
+async function assembledRuntime(extraOptions: AgentOptionsOverride, facts: ProviderRequestAuditFact[], client = modelClient(), captureRuntimeConfig = testRuntimeConfigCapture) {
   const options: RunnableAgentOptions = {
     model: "test",
     ...testDirectories(process.cwd()),
@@ -46,7 +47,7 @@ async function assembledRuntime(extraOptions: AgentOptionsOverride, facts: Provi
     agentsMd: "",
     onEvent: () => {},
     moduleSelection: testCapabilityModules,
-    awaitModelAccessSettled: async () => {}, captureRuntimeConfig: testRuntimeConfigCapture,
+    awaitModelAccessSettled: async () => {}, captureRuntimeConfig,
     conversation: { kind: "stateless" },
     lifecycle: { kind: "one-shot" },
     auditObserver: (fact: ProviderRequestAuditFact) => { facts.push(fact) },
@@ -154,26 +155,16 @@ describe("runtime request audit conversation identity", () => {
     expect("treeLeafEntryId" in fact.payload ? fact.payload.treeLeafEntryId : undefined).toBeUndefined()
   })
 
-  it("registers enabled requests with immutable serving attribution and retires them on response", async () => {
-    const registrations: GitAiRequestRegistration[] = []
+  it("gives an enabled request the identity of its serving model and its conversation until its response", async () => {
     const initialConfig = { ...testRuntimeConfigCapture(), gitAiAttribution: true };
     let observedConfig: typeof initialConfig | undefined;
     const observerEntered = Promise.withResolvers<void>();
     const observerReleased = Promise.withResolvers<void>();
     let providerPrepared = false;
-    const service: GitAiAttributionService = {
-      canonicalRepositoryRoot: process.cwd(),
-      status: () => ({ kind: "available" }),
-      subscribe: () => () => {},
-      checkAvailability: async () => ({ kind: "available" }),
-      registerRequest: (registration) => { registrations.push(registration); return registration },
-      direct: () => {},
-      dispose: async () => {},
-    }
+    const { service } = recordingAttribution()
     const facts: ProviderRequestAuditFact[] = []
     const options = {
       model: "planned-model",
-      activeProfileId: "work",
       ...testDirectories(process.cwd()),
       purpose: { kind: "interactive-chat" as const },
       agentsMd: "",
@@ -226,11 +217,31 @@ describe("runtime request audit conversation identity", () => {
       providerOptions: undefined,
     })
     expect(handle).toBeDefined()
-    expect(registrations).toEqual([expect.objectContaining({ requestId: handle?.requestId, model: "served-model", conversationId: "conversation-1" })])
-    expect(assembled.requestAttribution?.resolve(handle!.requestId)).toMatchObject({ profileId: "work", enabled: true, model: "served-model", conversationId: "conversation-1" })
+    expect(assembled.requestAttribution?.resolve(handle!.requestId)).toEqual({ service, model: "served-model", conversationId: "conversation-1" })
     await assembled.requestAudit?.recordResponse(handle!, { outcome: "ok" })
     expect(assembled.requestAttribution?.resolve(handle!.requestId)).toBeUndefined()
     expect(facts.some((fact) => fact.type === "model.requested")).toBe(true)
+  })
+
+  it.each([[true, "child-conversation"], [false, undefined]] as const)("with Git AI attribution %p, a nested subagent's request carries the conversation %p", async (gitAiAttribution, conversationId) => {
+    const { service } = recordingAttribution()
+    const inherited = deriveChildRuntimeSurfaces(deriveChildRuntimeSurfaces({ accountRequests: noAccountRequests, gitAiAttribution: service }))
+    const assembled = await assembledRuntime({
+      purpose: { kind: "subagent", renderAs: "chat", parentToolUseId: "dispatch-1" },
+      runtimeSurfaces: inherited,
+      conversation: {
+        kind: "durable-tree", sessionId: "child-session", conversationId: "child-conversation", priorMessages: [], append: () => {},
+        reserveMessageId: async () => crypto.randomUUID(), captureCommittedForkMessages: async () => [],
+        resolveLeafId: async () => null, committedTree: async () => ({ leafId: null, entriesById: {} }),
+      },
+    }, [], modelClient(1), () => ({ ...testRuntimeConfigCapture(), gitAiAttribution }))
+    const resolved: Array<string | undefined> = []
+    const { requestAttribution } = assembled
+    await runAgentLoop({
+      ...assembled, instruction: "work",
+      requestAttribution: { resolve: (requestId) => { const identity = requestAttribution?.resolve(requestId); resolved.push(identity?.conversationId); return identity }, retire: () => {} },
+    })
+    expect(resolved).toStrictEqual([conversationId])
   })
 })
 

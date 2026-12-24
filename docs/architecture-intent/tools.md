@@ -296,8 +296,14 @@ Not: Treating a Code Mode Worker as a security sandbox or its heap budget as an 
 
 ## ARCH-TOOLS-043: Git AI attribution is isolated runtime infrastructure
 
-Git AI attribution is runtime infrastructure, not a selectable module, a durable fact family, a retry authority, or a tool-execution gate. Each project runtime owns one attribution service per canonical repository. The service serializes checkpoints through one bounded lane and invokes Git AI only through owned commands. It isolates every discovery, launch, timeout, status, cancellation, and disposal failure from tool behavior. Request admission supplies it an immutable profile and transcript capture, so a later configuration or profile change cannot relabel a captured request.
-Not: Modeling attribution as a tool-execution gate or a module.
+Git AI attribution is runtime infrastructure, not a selectable module, a durable fact family, a retry authority, or a tool-execution gate. Each project runtime owns one attribution service, which credits each changed file in the Git work tree that holds it. The service reports a file's text before and after a change through one bounded lane of owned commands. It starts Git AI's own background service through the persistent authority. No failure of the attribution service changes a tool's behavior. Each request captures the model and the conversation that its reports name, so a later configuration change cannot relabel them.
+Because: Git AI's own shell events credit an agent with every file that anyone saves while a command runs, and an owned command ends the background service that Git AI starts from it.
+Not: Modeling attribution as a tool-execution gate or a module, or sending Git AI's shell events.
+
+## ARCH-TOOLS-089: A Git command waits for the reports of earlier changes
+
+A Git command that changes the repository starts only after the attribution reports of the agent's earlier changes were sent and Git AI's service runs, or after a short bound. Every other command starts without a wait.
+Because: Git AI loses the credit of a change that it learns of after the commit, and of a commit that its service does not see.
 
 ## ARCH-TOOLS-044: A tool states its policy once, and the serving model selects its registration
 
@@ -318,7 +324,7 @@ Exactly one installed module contributes the runtime-invocation tool: its provid
 
 ## ARCH-TOOLS-047: Persistent launch and stop follow each platform's contract
 
-On macOS and Linux, a persistent process runs under the shared supervisor as a detached group leader. It keeps a retained control channel and has no guardian watch. Its stop is a request over that channel, never a signal from the host to its group. A stop that does not settle within its bound reports unsettled and can be retried. Flywheel's own project runtime is the one self-managed persistent launch. An unsupported platform refuses before spool creation or launch. ARCH-TOOLS-036 states the Windows contract.
+On macOS and Linux, a persistent process runs under the shared supervisor as a detached group leader. It keeps a retained control channel and has no guardian watch. Its stop is a request over that channel, never a signal from the host to its group. A stop that does not settle within its bound reports unsettled and can be retried. Only two launches manage themselves without a supervisor: Flywheel's own service, and a command that exits and leaves a process of its own program running. An unsupported platform refuses before spool creation or launch. ARCH-TOOLS-036 states the Windows contract.
 Because: A process that must outlive Flywheel cannot be held by a handle that dies with Flywheel.
 
 ## ARCH-TOOLS-048: Special launch authorities stay bounded

@@ -14,9 +14,8 @@ import type { OwnedProcess } from "../../../../../../../src/infra/supervision/la
 import { asRecord } from "../../../../../../../src/infra/guards/record.js";
 import { advertisedBashTool, parseBashResultDetails } from "../../../../../../../src/orchestration/agent-runtime/tools/bash/bash.js";
 import { loadBashParser } from "../../../../../../../src/orchestration/agent-runtime/tools/bash/policy/bash-parser.js";
-import type { ToolAttributionIdentity } from "../../../../../../../src/orchestration/agent-runtime/tools/types.js";
-import type { GitAiAttributionService } from "../../../../../../../src/orchestration/agent-runtime/git-ai-attribution-service.js";
 import { temporaryDirectories } from "../../../../../../helpers/directories.js";
+import { recordingAttribution } from "../../../../../../helpers/git-ai-attribution.js";
 import { makeMockOwnedProcess, type MergeFileFake, type OwnedExit } from "../_bash-fixtures.js";
 import { bashMutationHarness, settled } from "./_bash-mutations-harness.js";
 import { conflictMarkersNotice, notAppliedNotice } from "../../../../../../../src/protocol/client/chat/transcript/file-change-body.js";
@@ -578,18 +577,8 @@ describe("bash tool: mutation commands", () => {
 
   it.each(["foreground", "background"] as const)("offers a %s command's landed files to Git AI attribution once, through direct attribution", async (mode) => {
     const root = project([["a.txt", "a\n"], ["gone.txt", "bye\n"]]);
-    const offered: Array<Parameters<GitAiAttributionService["direct"]>[0]> = [];
-    const service: GitAiAttributionService = {
-      canonicalRepositoryRoot: root,
-      status: () => ({ kind: "available" }),
-      subscribe: () => () => {},
-      checkAvailability: async () => ({ kind: "available" }),
-      registerRequest: (registration) => registration,
-      direct: (operation) => { offered.push(operation); },
-      dispose: async () => {},
-    };
-    const identity: ToolAttributionIdentity = { service, repositoryRoot: root, requestId: "request-1", profileId: "work", enabled: true, conversationId: "conversation-1", model: "model-1", transcriptBytes: 0, transcript: () => ({ messages: [] }) };
-    const attribution = { gitAiAttribution: service, attributionIdentity: identity };
+    const { identity, offered } = recordingAttribution();
+    const attribution = { attributionIdentity: identity };
     const mutate = (cwd: string): void => {
       fs.writeFileSync(path.join(cwd, "a.txt"), "mine\n");
       fs.rmSync(path.join(cwd, "gone.txt"));

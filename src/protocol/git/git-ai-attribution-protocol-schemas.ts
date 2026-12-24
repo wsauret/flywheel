@@ -4,7 +4,7 @@ import type { GitAiAttributionPatchPayload, GitAiAttributionStatus, RuntimeGitAi
 const GitAiAttributionStatusSchema: Schema.Codec<GitAiAttributionStatus> = Schema.Union([
   Schema.Struct({ kind: Schema.Literal("checking") }),
   Schema.Struct({ kind: Schema.Literal("available") }),
-  Schema.Struct({ kind: Schema.Literal("unavailable"), reason: Schema.Literals(["no-repository", "command-not-found", "check-failed", "check-timed-out"]) }),
+  Schema.Struct({ kind: Schema.Literal("unavailable"), reason: Schema.Literals(["command-not-found", "check-failed"]) }),
 ])
 export const GitAiAttributionPatchPayloadSchema: Schema.Codec<GitAiAttributionPatchPayload> = Schema.Struct({ kind: Schema.Literal("gitAiAttribution.changed"), status: GitAiAttributionStatusSchema })
 export const RuntimeGitAiAttributionSnapshotResultSchema: Schema.Codec<RuntimeGitAiAttributionSnapshotResult> = Schema.Struct({ snapshotPosition: Schema.Number, status: GitAiAttributionStatusSchema })

@@ -76,7 +76,6 @@ const ProjectExecutorInitializationDtoSchema = Schema.Struct({
     accountHome: NonEmptyString,
     projectRoot: NonEmptyString,
     executionCwd: NonEmptyString,
-    canonicalRepositoryRoot: Schema.optionalKey(NonEmptyString),
   }),
   endpoints: Schema.Struct({
     control: NonEmptyString,

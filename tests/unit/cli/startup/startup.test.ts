@@ -360,7 +360,7 @@ describe("a launch in the account home", () => {
     const { home, project, io, asked, entered } = fixture(interactive)
     const directories = await selectRunDirectories({ kind: "run", args: ["--print-logs"] }, io)
     expect(directories).toEqual(await selectRunDirectories({ kind: "run", args: [] }, { ...io, cwd: project }))
-    expect(directories).toEqual({ accountHome: home, userDataRoot: join(home, ".flywheel"), projectRoot: project, executionCwd: project, canonicalRepositoryRoot: project })
+    expect(directories).toEqual({ accountHome: home, userDataRoot: join(home, ".flywheel"), projectRoot: project, executionCwd: project })
     expect(entered).toEqual([project])
     // The launch in the project's own folder read no known project.
     expect(asked).toEqual([join(home, ".flywheel")])

@@ -9,7 +9,7 @@ describe("git AI attribution projection", () => {
   test("publishes availability on its own workspace cursor", async () => {
     const patches: unknown[] = []
     const run: OwnedCommandRunner = async () => result
-    const service = createGitAiAttributionService({ canonicalRepositoryRoot: "/repo", runOwnedCommand: run, resolveExecutable: () => "git-ai" })
+    const service = createGitAiAttributionService({ runOwnedCommand: run, runDaemonizingCommand: async () => 0, resolveExecutable: () => "git-ai" })
     const projection = createGitAiAttributionProjection({ service, publish: (patch) => patches.push(patch) })
 
     expect(projection.view()).toEqual({ kind: "checking" })
@@ -20,15 +20,5 @@ describe("git AI attribution projection", () => {
     ])
     projection.dispose()
     await service.dispose()
-  })
-
-  test("reports no repository without publishing a change", async () => {
-    const patches: unknown[] = []
-    const projection = createGitAiAttributionProjection({ publish: (patch) => patches.push(patch) })
-
-    expect(projection.view()).toEqual({ kind: "unavailable", reason: "no-repository" })
-    await expect(projection.check()).resolves.toEqual({ kind: "unavailable", reason: "no-repository" })
-    expect(patches).toEqual([])
-    projection.dispose()
   })
 })

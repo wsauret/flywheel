@@ -101,7 +101,7 @@ export async function recordShownFileVersions(command: string, shown: string, co
 
 const UTF8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 // Bounds the files one command can name, so a broad glob costs a bounded number of reads.
-const MAX_NAMED_FILES = 64;
+export const MAX_NAMED_FILES = 64;
 const WORD_SEPARATORS = /[\s;&|()<>'"`{}]+/;
 const GLOB = /[*?[]/;
 
@@ -112,21 +112,28 @@ function catNumbered(text: string): string {
   return lines.map((line, index) => `${String(index + 1).padStart(6)}\t${line}`).join("\n") + ending;
 }
 
-/** The project files that the words of `command` name. Words are split without shell parsing, since the output, not
- *  the syntax, proves what the model saw; a word that needs expansion other than a glob names nothing. */
+/** The files inside the project that the words of `command` name. */
 async function namedProjectFiles(command: string, context: ToolContext): Promise<string[]> {
-  const words = command.split(WORD_SEPARATORS).filter((word) => word !== "" && !word.startsWith("-") && !word.startsWith("~") && !word.includes("$"));
-  const bases = [context.executionCwd, ...words.flatMap((word, index) => words[index - 1] === "cd" ? [resolve(context.executionCwd, word)] : [])];
   const projectRoot = await resolveCanonicalMutationPath(context.projectRoot);
   const files = new Set<string>();
-  const add = async (path: string): Promise<boolean> => {
+  for await (const path of namedPaths(command, context.executionCwd)) {
     const file = await projectFile(path, projectRoot);
     if (file !== undefined) files.add(file);
-    return files.size < MAX_NAMED_FILES;
-  };
-  for (const word of words) {
+    if (files.size === MAX_NAMED_FILES) break;
+  }
+  return [...files];
+}
+
+/** Finds the paths that the words of `command` can name, from `executionCwd` and from each directory that the command
+ *  enters with `cd`. Words are split without shell parsing, so a path inside an inline script counts too; a word that
+ *  needs expansion other than a glob names nothing.
+ *  @yields {string} An absolute path: each match of a glob, and for another word a path that need not exist. */
+export async function* namedPaths(command: string, executionCwd: string): AsyncGenerator<string> {
+  const words = command.split(WORD_SEPARATORS).filter((word) => word !== "" && !word.startsWith("-") && !word.startsWith("~") && !word.includes("$"));
+  const bases = [executionCwd, ...words.flatMap((word, index) => words[index - 1] === "cd" ? [resolve(executionCwd, word)] : [])];
+  for (const word of new Set(words)) {
     if (!GLOB.test(word)) {
-      for (const base of isAbsolute(word) ? [word] : bases) if (!await add(resolve(base, word))) return [...files];
+      for (const base of isAbsolute(word) ? [word] : bases) yield resolve(base, word);
       continue;
     }
     // A recursive glob can walk the whole project for every command that spells one, such as a search filter.
@@ -135,15 +142,12 @@ async function namedProjectFiles(command: string, context: ToolContext): Promise
     const roots = isAbsolute(word) ? [/[\\/]$/.test(prefix) ? prefix : dirname(prefix)] : bases;
     for (const root of roots) {
       try {
-        for await (const match of new Bun.Glob(isAbsolute(word) ? relative(root, word) : word).scan({ cwd: root, onlyFiles: true, absolute: true })) {
-          if (!await add(match)) return [...files];
-        }
+        yield* new Bun.Glob(isAbsolute(word) ? relative(root, word) : word).scan({ cwd: root, onlyFiles: true, absolute: true });
       } catch {
         // A directory that does not exist matches nothing.
       }
     }
   }
-  return [...files];
 }
 
 /** The canonical form of `path` when it lies inside the canonical `projectRoot`, or undefined. A command names a

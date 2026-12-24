@@ -379,8 +379,11 @@
  *  changed files past the limit of its call; an omitted diff can have the
  *  reason `call_over_budget`; and an omitted entry can carry `change`, how
  *  its file changed. An older client rejects the fields and the reason.
+ *  Version 112: Git AI attribution is no longer unavailable for the reason
+ *  `no-repository` or `check-timed-out`. A newer client rejects the reasons
+ *  of an older service.
  */
-export const RUNTIME_PROTOCOL_VERSION = 111
+export const RUNTIME_PROTOCOL_VERSION = 112
 
 const RUNTIME_EVENT_HEARTBEAT_INTERVAL_MS = 5_000
 

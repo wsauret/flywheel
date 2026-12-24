@@ -1,4 +1,5 @@
 import { existsSync, realpathSync, statSync } from "node:fs"
+import { access } from "node:fs/promises"
 import { homedir } from "node:os"
 import path, { dirname, join, resolve } from "node:path"
 
@@ -7,9 +8,7 @@ import path, { dirname, join, resolve } from "node:path"
 export const FLYWHEEL_DIR_NAME = ".flywheel"
 
 /** The startup directory metadata of one Flywheel process (ARCH-DIRECTORIES-001,
- * ARCH-DIRECTORIES-003). Root
- * authorities do not substitute for each other. Repository identity is optional
- * metadata derived once from `executionCwd`, never a durable-state authority. */
+ * ARCH-DIRECTORIES-003). Root authorities do not substitute for each other. */
 export interface StartupDirectories {
   /** Final account-global data directory: `<account home>/.flywheel`. */
   readonly userDataRoot: string
@@ -23,8 +22,6 @@ export interface StartupDirectories {
   readonly projectRoot: string
   /** Canonical directory a session created by this command executes in. */
   readonly executionCwd: string
-  /** Canonical containing Git repository, when execution starts in one. */
-  readonly canonicalRepositoryRoot?: string
 }
 
 /** The account-global directory inputs one Flywheel process publishes at
@@ -83,7 +80,6 @@ interface StartupDirectoryDiscovery {
   readonly selection: StartupDirectorySelection
   readonly accountHome: string
   readonly executionCwd: string
-  readonly canonicalRepositoryRoot?: string
   readonly selectedProjectRoot?: string
   readonly fallbackCandidates: readonly StartupDirectoryFallbackCandidate[]
 }
@@ -96,24 +92,22 @@ interface StartupDirectoryDiscovery {
 function discoverStartupDirectories(selection: StartupDirectorySelection): StartupDirectoryDiscovery {
   const accountHome = selection.home ? canonicalAccountHome(selection.home) : environmentAccountHome(selection.env)
   const executionCwd = canonicalDirectory(selection.cwd, "starting directory")
-  const canonicalRepositoryRoot = containingRepositoryRoot(executionCwd)
   const explicit = selection.projectRootOption ?? emptyToUndefined(selection.env.FLYWHEEL_PROJECT_ROOT)
   if (explicit !== undefined) {
     return {
       selection,
       accountHome,
       executionCwd,
-      canonicalRepositoryRoot,
       selectedProjectRoot: canonicalDirectory(explicit, "project directory"),
       fallbackCandidates: [],
     }
   }
 
-  const gitRoot = canonicalRepositoryRoot ?? executionCwd
+  const gitRoot = containingRepositoryRoot(executionCwd) ?? executionCwd
   let current = executionCwd
   while (true) {
     if (current !== accountHome && directoryExists(join(current, FLYWHEEL_DIR_NAME))) {
-      return { selection, accountHome, executionCwd, canonicalRepositoryRoot, selectedProjectRoot: current, fallbackCandidates: [] }
+      return { selection, accountHome, executionCwd, selectedProjectRoot: current, fallbackCandidates: [] }
     }
     if (current === gitRoot) break
     current = dirname(current)
@@ -125,28 +119,25 @@ function discoverStartupDirectories(selection: StartupDirectorySelection): Start
   if (selection.opensProject === true && fallbackCandidates.length === 1 && fallbackCandidates[0]?.path === accountHome) {
     throw new AccountHomeRefusal(accountHome)
   }
-  return { selection, accountHome, executionCwd, canonicalRepositoryRoot, fallbackCandidates }
+  return { selection, accountHome, executionCwd, fallbackCandidates }
 }
 
 /** The directories an account service opens a project with. Its sessions
  *  start at the project root, so the project root is the execution directory,
- *  and the repository that contains the project root is the repository
- *  identity. The service's own starting directory gives neither. */
+ *  never the service's own starting directory. */
 export function accountProjectDirectories(account: AccountDirectories, projectRoot: string): StartupDirectories {
-  const canonicalRepositoryRoot = containingRepositoryRoot(projectRoot)
   return {
     userDataRoot: account.userDataRoot,
     accountHome: account.accountHome,
     projectRoot,
     executionCwd: projectRoot,
-    ...(canonicalRepositoryRoot ? { canonicalRepositoryRoot } : {}),
   }
 }
 
 /** Nearest ancestor of `startDir` holding a `.git` entry, or undefined
  *  outside a repository. A worktree or submodule marks its root with a `.git`
  *  file rather than a directory, so both count. */
-function containingRepositoryRoot(startDir: string): string | undefined {
+export function containingRepositoryRoot(startDir: string): string | undefined {
   let current = resolve(startDir)
   while (!existsSync(join(current, ".git"))) {
     const parent = dirname(current)
@@ -156,14 +147,21 @@ function containingRepositoryRoot(startDir: string): string | undefined {
   return canonicalDirectory(current, "repository directory")
 }
 
+/** `containingRepositoryRoot` of a canonical directory, which need not exist, for a caller that can wait: no file call
+ *  runs on the calling thread. */
+export async function resolveContainingRepositoryRoot(directory: string): Promise<string | undefined> {
+  if (await access(join(directory, ".git")).then(() => true, () => false)) return directory
+  const parent = dirname(directory)
+  return parent === directory ? undefined : await resolveContainingRepositoryRoot(parent)
+}
+
 function publishStartupDirectories(discovery: StartupDirectoryDiscovery, projectRoot: string): StartupDirectories {
-  const { accountHome, executionCwd, canonicalRepositoryRoot } = discovery
+  const { accountHome, executionCwd } = discovery
   return {
     userDataRoot: join(accountHome, FLYWHEEL_DIR_NAME),
     accountHome,
     projectRoot,
     executionCwd,
-    ...(canonicalRepositoryRoot ? { canonicalRepositoryRoot } : {}),
   }
 }
 

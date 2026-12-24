@@ -12,7 +12,7 @@ import type { ToolCall, ToolWirePresentation } from "../llm/types.js";
 import type { ConversationMessage } from "../../../infra/providers/llm/conversation/conversation-message.js";
 import type { FileReadLedger } from "./files/file-read-ledger.js";
 import type { ContextAdmission } from "../compaction/compaction-policy.js";
-import type { GitAiAttributionService, GitAiRequestRegistration } from "../git-ai-attribution-service.js";
+import type { GitAiAttributionService, GitAiCredit } from "../git-ai-attribution-service.js";
 import type { NestedToolDispatchBatch } from "./dispatch/nested-tool-dispatch.js";
 import type { ReadCommandEvidence, ReadToolResults } from "../../../workflows/output-contract/evidence.js";
 import type { HandoffRejection } from "./sessions/handoff-tool-schema.js";
@@ -28,14 +28,11 @@ import type { RuntimeToolExecution } from "../../../infra/substrate/output/tools
 /** Closed tool authority for an execution. Absence retains ordinary selection. */
 export type ToolProfile = "none";
 
-/** Immutable provider-request identity copied into a call before tool effects start. */
-export interface ToolAttributionIdentity extends GitAiRequestRegistration {
+/** Whom the file changes of one provider request are credited to, and the service that reports them. Captured when
+ *  the request starts, and only while Git AI attribution is on. */
+export interface ToolAttributionIdentity extends GitAiCredit {
   readonly service: GitAiAttributionService;
-  readonly repositoryRoot: string;
-  readonly profileId: string;
-  readonly enabled: true;
 }
-
 
 export interface RuntimeToolInput {
   [field: string]: unknown;
@@ -470,12 +467,7 @@ export interface ToolContext {
   userDataRoot: string;
   /** Canonical credential roots rejected only when directory traversal discovers them through a linked child. */
   protectedTraversalRoots?: readonly string[];
-  /** Canonical containing Git repository derived at startup. Tools and runtime
-   * services consume this metadata and never repeat repository discovery. */
-  canonicalRepositoryRoot?: string;
-  /** Runtime-owned, repository-keyed Git AI attribution surface. */
-  gitAiAttribution?: import("../git-ai-attribution-service.js").GitAiAttributionService;
-  /** Request-captured attribution identity. It is non-durable and absent for ordinary tools. */
+  /** The attribution of the request that made this call. Absent while Git AI attribution is off. */
   attributionIdentity?: ToolAttributionIdentity;
   signal?: AbortSignal;
   /** Run-scoped disposal signal. Unlike signal, this survives turn interrupt/ESC. */

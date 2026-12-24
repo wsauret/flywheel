@@ -9,7 +9,7 @@ describe("git-ai attribution service", () => {
   test("disposing holds its process open no longer than the dispose", async () => {
     const setup = [
       `import { createGitAiAttributionService } from ${JSON.stringify(sourceModule("orchestration/agent-runtime/git-ai-attribution-service.ts"))}`,
-      `const service = createGitAiAttributionService({ canonicalRepositoryRoot: "/scratch/repository", runOwnedCommand: async () => { throw new Error("no command runs") }, resolveExecutable: () => null })`,
+      `const service = createGitAiAttributionService({ runOwnedCommand: async () => { throw new Error("no command runs") }, runDaemonizingCommand: async () => { throw new Error("no command runs") }, resolveExecutable: () => null })`,
     ].join("\n")
 
     const { lingerMs } = await lingerAfter(setup, "service.dispose()")
