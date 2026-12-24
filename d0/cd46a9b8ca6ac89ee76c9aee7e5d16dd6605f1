@@ -1,0 +1,82 @@
+THIRD-PARTY-NOTICES.md
+  h_4b47e9e4a8b456 48
+docs/architecture-intent/boundaries.md
+  h_4b47e9e4a8b456 68-71
+docs/architecture-intent/tools.md
+  h_4b47e9e4a8b456 57-66
+docs/product-intent/capabilities.md
+  h_4b47e9e4a8b456 73,75-83
+scripts/check-terminology.ts
+  h_4b47e9e4a8b456 295-296
+src/infra/substrate/session-content-schema.ts
+  h_4b47e9e4a8b456 22-24
+src/orchestration/agent-runtime/loop/tool-calls/agent-loop-tools.ts
+  h_4b47e9e4a8b456 248-254,257-258,262,363,392
+src/orchestration/agent-runtime/loop/tool-calls/finalized-tool-result-checkpoint.ts
+  h_4b47e9e4a8b456 36-37,41,45,47-62,72-75,77-78
+src/orchestration/agent-runtime/tools/sessions/handoff-tool.ts
+  h_4b47e9e4a8b456 291,305
+src/orchestration/agent-runtime/tools/types.ts
+  h_4b47e9e4a8b456 320,322-326,364-370,506-513
+src/orchestration/modules/code-mode/invocation-guest.ts
+  h_4b47e9e4a8b456 112-113,187-188
+src/orchestration/modules/code-mode/invocation-protocol.ts
+  h_4b47e9e4a8b456 74-87,92,110,112
+src/orchestration/modules/code-mode/invocation-runner.ts
+  h_4b47e9e4a8b456 11,90,315-320,338-339,374,394,398-405,408-409,416
+src/orchestration/modules/code-mode/result-format.ts
+  h_4b47e9e4a8b456 5,10-22,26-27,35-36,84,89-90,92,95
+src/orchestration/modules/code-mode/script/runtime.ts
+  h_4b47e9e4a8b456 3,10,13,53-54,56-59,138,141-142,161-162,164-172
+src/orchestration/modules/code-mode/script/storage.ts
+  h_4b47e9e4a8b456 13-16,19-26,41,45-46,58,92-93
+src/orchestration/modules/code-mode/script/variables.ts
+  h_4b47e9e4a8b456 1-263
+src/orchestration/modules/code-mode/service.ts
+  h_4b47e9e4a8b456 2,42-45
+src/orchestration/modules/code-mode/tool-text.ts
+  h_4b47e9e4a8b456 83-94
+src/orchestration/session/conversation/conversation-facts.ts
+  h_4b47e9e4a8b456 222-226,229,305
+src/orchestration/session/conversation/conversation-projection.ts
+  h_4b47e9e4a8b456 415
+src/orchestration/session/conversation/indexes/tool-state.ts
+  h_4b47e9e4a8b456 124
+tests/unit/orchestration/agent-runtime/_turn-dispatch.ts
+  h_4b47e9e4a8b456 7,39,52
+tests/unit/orchestration/agent-runtime/loop/agent-loop-tool-finalization.test.ts
+  h_4b47e9e4a8b456 149,200,202,205
+tests/unit/orchestration/agent-runtime/loop/tool-calls/agent-loop-tools.test.ts
+  h_4b47e9e4a8b456 139-174
+tests/unit/orchestration/modules/code-mode/code-variables.test.ts
+  h_4b47e9e4a8b456 1-173
+tests/unit/orchestration/modules/code-mode/code.test.ts
+  h_4b47e9e4a8b456 108,113
+tests/unit/orchestration/modules/code-mode/descriptors.test.ts
+  h_4b47e9e4a8b456 44
+tests/unit/orchestration/modules/code-mode/script/runtime.test.ts
+  h_4b47e9e4a8b456 192,203-204,216,356-360,371
+tests/unit/orchestration/modules/code-mode/script/storage.test.ts
+  h_4b47e9e4a8b456 10,15,47,66-75
+tests/unit/orchestration/modules/code-mode/script/variables.test.ts
+  h_4b47e9e4a8b456 1-98
+tests/unit/orchestration/modules/code-mode/service.test.ts
+  h_4b47e9e4a8b456 175-198
+tests/unit/orchestration/modules/code-mode/tool-text.test.ts
+  h_4b47e9e4a8b456 71,73,95
+tests/unit/orchestration/session/conversation-tool-state.test.ts
+  h_4b47e9e4a8b456 12-15,99,124,148-149,158-196
+tests/unit/orchestration/session/conversation/tree/conversation-history-correction.test.ts
+  h_4b47e9e4a8b456 139-163
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "d0cd46a9b8ca6ac89ee76c9aee7e5d16dd6605f1",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
