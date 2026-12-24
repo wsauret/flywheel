@@ -164,16 +164,32 @@ describe("script variables of a chat", () => {
   })
 
   it("stay as they were for a script that ends in the background, which holds up no later script of its request", async () => {
-    using store = chats({}, 25)
+    // The test ends the foreground hold of the slow script itself, so no script races a timer on a busy machine.
+    const hold = 59_999
+    using timers = spyOn(globalThis, "setTimeout")
+    const [waits, release] = [Promise.withResolvers<void>(), Promise.withResolvers<void>()]
+    const wait = sharedTool("wait", async () => {
+      waits.resolve()
+      await release.promise
+      return { outcome: "ok" as const, content: "" }
+    })
+    using store = chats({}, hold, [wait])
     const chat = await store.open("a")
     await chat.request("let n = 1; store('n', 1)")
-    const slow = "n = 2; store('n', 2); const until = Date.now() + 60; while (Date.now() < until) await Promise.resolve(); return n"
-    expect(await chat.request(slow, "return [n, load('n')]", `// @options: {"background": true}\nn = 3; return n`, "return [n, load('n')]")).toEqual([
+    timers.mockClear()
+    const slow = "n = 2; store('n', 2); await tools.wait({}); return n"
+    const results = chat.request(slow, "return [n, load('n')]", `// @options: {"background": true}\nn = 3; return n`, "return [n, load('n')]")
+    await waits.promise
+    const [endHold] = timers.mock.calls.find(([, delay]) => delay === hold) ?? []
+    if (typeof endHold !== "function") throw new TypeError("The slow script set no foreground hold")
+    endHold()
+    expect(await results).toEqual([
       expect.stringMatching(/^ok: The script reached the foreground limit and continues in the background[\s\S]*\nIt saves no variables and no store\(\) values\.\n/),
       `ok: ${JSON.stringify([1, 1], null, 2)}`,
       expect.stringMatching(/^ok: The script runs in the background/),
       `ok: ${JSON.stringify([1, 1], null, 2)}`,
     ])
+    release.resolve()
     const notices = await chat.ended()
     const note = "The variables and store() changes of this script were not saved, because it ended in the background."
     expect(notices.toSorted()).toEqual([expect.stringContaining(`<result>\n2\n\n${note}\n</result>`), expect.stringContaining(`<result>\n3\n\n${note}\n</result>`)])
