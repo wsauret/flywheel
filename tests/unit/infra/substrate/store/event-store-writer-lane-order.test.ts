@@ -50,7 +50,7 @@ describe("event store writer lane interrupt window", () => {
   /** A lane that sends one item at a time and holds the first one, so the test
    *  decides what is queued behind it. An item carries its number, its
    *  session, and the sessions whose aggregates it also writes. */
-  async function laneWithOneSent() {
+  async function laneWithOneSent(maxQueuedEvents?: number) {
     const committed: unknown[] = []
     const sent = Promise.withResolvers<void>()
     const gate = Promise.withResolvers<void>()
@@ -61,13 +61,14 @@ describe("event store writer lane interrupt window", () => {
         committed.push(...batch.map(({ events }) => events[0]?.payload.n))
         return batch.map(() => ({ kind: "stored", events: [] }))
       },
-    }, { maxBatchEvents: 1 })
-    const save = (n: number, sessionId: string, alsoWrites: readonly string[] = []): void => {
-      void lane.appendBatch([item(n, sessionId), ...alsoWrites.map((id) => item(n, sessionId, { aggregateId: `session:${id}` }))])
+    }, { maxBatchEvents: 1, ...(maxQueuedEvents === undefined ? {} : { maxQueuedEvents }) })
+    const stored: Promise<unknown>[] = []
+    const save = (n: number, sessionId: string, alsoWrites: readonly string[] = [], fields: Partial<GuardedEventStoreAppend> = {}): void => {
+      stored.push(lane.appendBatch([item(n, sessionId, fields), ...alsoWrites.map((id) => item(n, sessionId, { aggregateId: `session:${id}` }))]))
     }
     save(0, "sent")
     await sent.promise
-    return { lane, save, committed: async () => { gate.resolve(); await lane.dispose(); return committed } }
+    return { lane, save, committed: async () => { gate.resolve(); await Promise.all(stored); await lane.dispose(); return committed } }
   }
 
   test("moves the queued saves of its session ahead when it opens, and every later one until it ends", async () => {
@@ -85,6 +86,18 @@ describe("event store writer lane interrupt window", () => {
     await saved.promise
     save(8, "cut")
     expect(await committed()).toEqual([0, 2, 4, 6, 7, 1, 3, 5, 8])
+  })
+
+  test("a full queue admits an urgent save and the saves of an open window, and holds back only the others", async () => {
+    const { lane, save, committed } = await laneWithOneSent(2)
+    save(1, "other")
+    save(2, "other")
+    expect(lane.snapshot().queuedEvents).toBe(2)
+    save(3, "rest", [], { urgent: true })
+    lane.openInterruptWindow("cut", new Promise(() => {}))
+    save(4, "cut")
+    save(5, "other")
+    expect(await committed()).toEqual([0, 3, 4, 1, 2, 5])
   })
 
   test("keeps the order of another session that shares an aggregate with an item it moves", async () => {

@@ -19,12 +19,13 @@ function unprivileged(nice: number) {
 }
 
 test.skipIf(process.platform === "win32")("background priority lowers a process, and keeps the value of one that a person already lowered further", () => {
-  const outcomes = [0, 10, 15].map((nice) => {
+  const outcomes = [0, 10, 15, 20].map((nice) => {
     const api = unprivileged(nice)
     return { established: establishProcessPriority("background", api), nice: api.process.nice }
   })
 
-  expect(outcomes).toEqual([{ established: true, nice: 10 }, { established: true, nice: 10 }, { established: true, nice: 15 }])
+  // 20 is the lowest priority on macOS, one below the lowest on Linux.
+  expect(outcomes).toEqual([{ established: true, nice: 10 }, { established: true, nice: 10 }, { established: true, nice: 15 }, { established: true, nice: 20 }])
 })
 
 test("a session's weight is lowered once the kernel's rate limit admits the write, and a kernel without session weights needs none", async () => {

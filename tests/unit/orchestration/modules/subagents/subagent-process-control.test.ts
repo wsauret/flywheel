@@ -468,6 +468,33 @@ describe("a parent's process control of its own children", () => {
     }
   })
 
+  test("a person's interrupt that is not saved yet already refuses the parent's resume", async () => {
+    // The run ends only when the test lets it, so the interrupt stays unsaved.
+    const cut = Promise.withResolvers<void>()
+    const ended = Promise.withResolvers<AgentRunResult>()
+    const started: AgentOptions[] = []
+    const createAgent = (input: AgentOptions) => {
+      started.push(input)
+      return { send() {}, abort() { cut.resolve() }, done: ended.promise }
+    }
+    const harness = createHarness(createAgent)
+    const parent = await parentWithChildren(harness, createAgent)
+    try {
+      const interrupting = parent.personInterrupt(parent.subagent)
+      await cut.promise
+      const refused = await parent.process.execute({ action: "resume", process_id: parent.subagent }, parent.context("resume"))
+      expect(refused).toMatchObject({ outcome: "error" })
+      expect(refused.content).toContain("A person interrupted this child, so only a person can continue it")
+      expect(started).toHaveLength(1)
+      ended.resolve({ servedRequests: 0, durationMs: 1, terminal: { kind: "aborted" } })
+      expect(await interrupting).toBe(true)
+    } finally {
+      ended.resolve({ servedRequests: 0, durationMs: 1, terminal: { kind: "aborted" } })
+      await parent.continuation.close()
+      await harness.close()
+    }
+  })
+
   test("Cancel stops descendants before it answers and neither the parent nor a person can resume the canceled child", async () => {
     const runner = heldRunner()
     const harness = createHarness(runner.createAgent)

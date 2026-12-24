@@ -13,6 +13,7 @@ import { stableSystemPrompt } from "../../../../../src/orchestration/agent-runti
 import { RequestToolMap } from "../../../../helpers/request-tool-surface.js";
 import { temporaryDirectories } from "../../../../helpers/directories.js";
 import { makeCaptureClient } from "./_loop-fixtures.js";
+import { ownedSpawnProbe } from "../tools/bash/_bash-fixtures.js";
 
 const temporary = temporaryDirectories();
 const loopIdentity = { userDataRoot: "/scratch/.test-account", projectRoot: "/scratch", providerSessionKey: "worktree-reminder", promptCacheKey: "worktree-reminder", artifactScopeId: "worktree-reminder", retrievalSessionId: "worktree-reminder" };
@@ -46,6 +47,7 @@ async function run(options: { readonly record: boolean; readonly removeBeforeEnd
   const registry = createBackgroundWorkRegistry({ kind: "chat", enqueueNotification: () => {} });
   const background = createBackgroundExecutionOwner(registry);
   let executionCwd = "/scratch";
+  const git = ownedSpawnProbe();
   // Stands in for a bash call of `git worktree add`, which the shell watches the same way; without the record, another session adds it.
   const add: RuntimeTool = { name: "add", action: "shell_exec", description: "adds a worktree", inputSchema: { type: "object" }, isConcurrencySafe: true, execute: async () => {
     const exited = options.record ? background.shell.worktrees.track("git worktree add ../wt", project) : undefined;
@@ -59,11 +61,11 @@ async function run(options: { readonly record: boolean; readonly removeBeforeEnd
   const result = await runAgentLoop({
     client, tools: new RequestToolMap([[add.name, add]]), systemPrompt: stableSystemPrompt("test"), instruction: "check in a worktree",
     executionCwd: "/scratch", currentExecutionCwd: () => executionCwd, ...loopIdentity, completeOnIdle: {}, persistence: { history: { append: () => {} } }, seed: { kind: "fresh" },
-    background, inputSource: { drainPending: () => null }, onEvent: () => {}, lifecycle: { onTurnEnded: () => { turnEnds++; } },
+    background, launcher: { ...git, adoptOwned: async () => ({ kind: "refused" as const }), open: () => { throw new Error("the loop opens no scope"); }, close: async () => ({ settled: true }) }, inputSource: { drainPending: () => null }, onEvent: () => {}, lifecycle: { onTurnEnded: () => { turnEnds++; } },
   });
   await background.close();
   const reminders = capturedMessages.flat().filter((message) => message.kind === "user" && typeof message.content === "string" && message.content.startsWith("[worktree reminder]"));
-  return { result, requests: capturedMessages.length, turnEnds, worktree, project, worktrees: background.shell.worktrees, reminders: [...new Set(reminders.map((message) => message.content))] };
+  return { result, requests: capturedMessages.length, turnEnds, worktree, project, worktrees: background.shell.worktrees, gitChecks: git.launches, reminders: [...new Set(reminders.map((message) => message.content))] };
 }
 
 test("a turn that ends over a worktree its commands created gets one reminder naming it, inside that turn", async () => {
@@ -74,6 +76,9 @@ test("a turn that ends over a worktree its commands created gets one reminder na
   expect(kept.turnEnds).toBe(1);
   expect(kept.reminders).toHaveLength(1);
   expect(kept.reminders[0]).toContain(`- ${kept.worktree}`);
+  // Nobody waits for the Git checks behind the reminder, so they run below the service (ARCH-RUNTIME-021).
+  expect(kept.gitChecks.length).toBeGreaterThan(0);
+  expect(kept.gitChecks.every(({ priority }) => priority === "background")).toBe(true);
 });
 
 test("no reminder names a created worktree that was removed, or a worktree that the session did not create", async () => {

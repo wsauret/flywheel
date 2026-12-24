@@ -232,11 +232,6 @@ export function createEventStoreWriterLane(
       + (serializedInFlight ? serializedInFlight.reduce((sum, write) => sum + inFlightBytes(write), Buffer.byteLength(sessionId)) : 0)
       + nodeBytes
 
-    if (queuedEvents + units > cfg.maxQueuedEvents) return pressure("queued_events", sessionId, serialized, bytes)
-    // A single atomic item reaches the substrate even when it exceeds the
-    // queue's memory target. Only the transport knows its complete wire size.
-    if (queuedBytes > 0 && queuedBytes + bytes > cfg.maxQueuedBytes) return pressure("queued_bytes", sessionId, serialized, bytes)
-
     const item: PendingItem = {
       id: nextId,
       sessionId,
@@ -251,12 +246,24 @@ export function createEventStoreWriterLane(
       awaited: false,
       state: "queued",
     }
+    const keys = windows.size === 0 ? [] : orderKeys(item)
+    const itsWindows = [...windows.values()].filter(({ key }) => keys.includes(key))
+    const urgent = serialized.some((event) => event.urgent)
+    // An interrupt's saves pass the queue's limits as they pass its items
+    // (ARCH-SESSIONS-055): a full queue is the busy store that an interrupt
+    // must not wait for, and one session's saves until its interrupt is
+    // stored are few.
+    if (itsWindows.length === 0 && !urgent) {
+      if (queuedEvents + units > cfg.maxQueuedEvents) return pressure("queued_events", sessionId, serialized, bytes)
+      // A single atomic item reaches the substrate even when it exceeds the
+      // queue's memory target. Only the transport knows its complete wire size.
+      if (queuedBytes > 0 && queuedBytes + bytes > cfg.maxQueuedBytes) return pressure("queued_bytes", sessionId, serialized, bytes)
+    }
     nextId += 1
     queue.push(item)
-    const itsWindows = [...windows.values()].filter(({ key }) => orderKeys(item).includes(key))
     for (const window of itsWindows) window.saves += 1
     if (itsWindows.length > 0) moveAhead((queued) => queued === item)
-    else if (serialized.some((event) => event.urgent)) {
+    else if (urgent) {
       const order = moveAhead((queued) => queued === item)
       if (order.passed > 0) log.info("urgent write moved ahead of other sessions", { sessionId, ...order })
     }
