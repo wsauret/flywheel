@@ -1,0 +1,32 @@
+THIRD-PARTY-LICENSES.txt
+  h_4b47e9e4a8b456 87215-87216,87302-87389
+bun.lock
+  h_4b47e9e4a8b456 17,55,65,87,1082
+package.json
+  h_4b47e9e4a8b456 148
+relay/package.json
+  h_4b47e9e4a8b456 23
+src/orchestration/app-service/account/connections/runtime-protocol-socket-server.ts
+  h_4b47e9e4a8b456 35
+src/protocol/client/runtime/socket-protocol.ts
+  h_4b47e9e4a8b456 1,19-23,29-31,61-71,81-84,99-100,105,125-130,134-140
+tests/unit/orchestration/app-service/project-state/project-state-channel.test.ts
+  h_4b47e9e4a8b456 3,552-555,557,559-562,565
+tests/unit/protocol/client/runtime/connection-lane.test.ts
+  h_4b47e9e4a8b456 10,471-484
+vscode/package.json
+  h_4b47e9e4a8b456 345
+webview/package.json
+  h_4b47e9e4a8b456 12
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "8fdd55da4a4f157bd70e1b2b7bf3b24e28b7f913",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
