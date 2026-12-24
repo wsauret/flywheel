@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test"
+import { describe, expect, spyOn, test } from "bun:test"
 
 import { commandSupervisorEntry } from "../../../../../src/infra/supervision/launch/command-supervisor-entry.js"
 import { createOwnedProcessBackend } from "../../../../../src/infra/supervision/launch/owned-subprocess-backend.js"
@@ -441,6 +441,22 @@ describe("windows job object container", () => {
     launch.stop()
 
     expect(recorded.jobs.order).toEqual([...running, `raise ${windowsContainerName(TOKEN)}`, "say stop"])
+  })
+
+  test("a raise that the system refuses is recorded once, and the stop still goes to the supervisor", () => {
+    using warn = spyOn(Log.create({ service: "owned-command-control" }), "warn").mockImplementation(() => {})
+    const stop = (refuseRaise: boolean): string[] => {
+      const recorded = recordingHost({}, { supervisorRuns: true, refuseRaise })
+      const launch = createOwnedProcessBackend(recorded.windows).launch(["node.exe", "server.js"], LAUNCH)
+      launch.admit()
+      launch.stop()
+      return recorded.jobs.order.slice(-2)
+    }
+
+    expect(stop(false)).toEqual([`raise ${windowsContainerName(TOKEN)}`, "say stop"])
+    expect(warn).not.toHaveBeenCalled()
+    expect(stop(true)).toEqual([`raise ${windowsContainerName(TOKEN)}`, "say stop"])
+    expect(warn.mock.calls).toEqual([["a stop could not raise its command out of background priority", { container: 4242 }]])
   })
 
   test("refuses a launch whose container could not be created", () => {

@@ -589,7 +589,7 @@ function launchedContainer(
         return status
       },
       say: (line) => { channel.say(line) },
-      stop: (end) => { stopContainer(container, control.stop, end) },
+      stop: (end) => { stopContainer({ pid: child.pid, container }, control.stop, end) },
       letGo() {
         void diagnosticsDrained.release()
         channel.close()

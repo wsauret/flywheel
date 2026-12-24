@@ -39,8 +39,9 @@ export interface WindowsJob {
    *  on, for a container that is about to end: under load a thread at
    *  background priority can wait a minute for the processor, and a process
    *  acts on a stop, and ends, only when its threads run. A container created
-   *  without a priority is left as it is. */
-  raisePriority(): void
+   *  without a priority is left as it is. False when the system refused the
+   *  change, so the members stay at background priority. */
+  raisePriority(): boolean
   /** Ends every process the container holds, at once, at raised priority.
    *  Windows offers no graceful group signal, so this is a kill and is named
    *  as one. */
@@ -185,12 +186,13 @@ export function createWindowsJobApi(kernel32: Kernel32, ntdll: Ntdll): WindowsJo
 
   const held = (handle: JobHandle): WindowsJob => {
     let live = true
-    const raisePriority = (): void => {
-      if (!live) return
+    const raisePriority = (): boolean => {
+      if (!live) return true
       const limits = readLimits(handle)
-      if (limits === undefined || (limits.getUint32(LIMIT_FLAGS_OFFSET, true) & JOB_OBJECT_LIMIT_PRIORITY_CLASS) === 0) return
+      if (limits === undefined) return false
+      if ((limits.getUint32(LIMIT_FLAGS_OFFSET, true) & JOB_OBJECT_LIMIT_PRIORITY_CLASS) === 0) return true
       limits.setUint32(PRIORITY_CLASS_OFFSET, NORMAL_PRIORITY_CLASS, true)
-      symbols.SetInformationJobObject(handle, JOB_OBJECT_EXTENDED_LIMIT_INFORMATION, ptr(limits), EXTENDED_LIMIT_SIZE)
+      return Boolean(symbols.SetInformationJobObject(handle, JOB_OBJECT_EXTENDED_LIMIT_INFORMATION, ptr(limits), EXTENDED_LIMIT_SIZE))
     }
     return {
       admit(pid) {

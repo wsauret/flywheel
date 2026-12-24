@@ -83,6 +83,8 @@ function windowsSurface(fake: WindowsFake): WindowsProcessApi {
 interface JobScript {
   readonly refuseCreate?: boolean
   readonly refuseAdmit?: boolean
+  /** The system refuses to raise the job out of background priority. */
+  readonly refuseRaise?: boolean
   /** A process the container still holds after the payload is gone. */
   readonly survivor?: number
   readonly unreadableMembership?: boolean
@@ -123,7 +125,7 @@ function fakeJobs(script: JobScript) {
       order.push(`let children leave ${name}`)
       return true
     },
-    raisePriority() { order.push(`raise ${name}`) },
+    raisePriority() { order.push(`raise ${name}`); return script.refuseRaise !== true },
     terminate() {
       order.push(`terminate ${name}`)
       record.terminated = true

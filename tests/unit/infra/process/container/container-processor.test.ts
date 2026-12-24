@@ -90,7 +90,7 @@ describe("container processor", () => {
         return {
           kind: "opened",
           job: {
-            admit: () => true, letChildrenLeave: () => true, raisePriority: () => undefined, terminate: () => undefined, close: () => { calls.push(`close ${name}`) },
+            admit: () => true, letChildrenLeave: () => true, raisePriority: () => true, terminate: () => undefined, close: () => { calls.push(`close ${name}`) },
             pids: () => members,
             suspend: (pid) => { calls.push(`suspend ${pid}`); return true },
             resume: (pid) => { calls.push(`resume ${pid}`); return true },
