@@ -29,7 +29,7 @@ import { bridgeSessionId } from "../engine/session-id.js";
 import {
   countBySource, recordLateRequests, silentDebugOutputFailure, type StderrSignal, type StoppedQuery,
 } from "../engine/stderr-signals.js";
-import { createStepGate, STEP_GATE_PLUGIN, stepGateFailure, stepUnsentFailure, type StepGateFault } from "../engine/step-gate.js";
+import { createStepGate, policyReadFault, STEP_GATE_PLUGIN, stepGateFailure, stepUnsentFailure, type PolicyReadFault, type StepGateFault } from "../engine/step-gate.js";
 import { cliKeyOrder, removeTranscript, sessionLocks, transcriptFiles, transcriptRows, userRowIds, writeTranscript, type WrittenTranscript } from "../engine/transcript.js";
 
 /** How long a failed request waits for the CLI's error report and turn result before it fails without them. */
@@ -205,18 +205,20 @@ export function makeBridge(config: BridgeConfig): Effect.Effect<(window: Admitte
     });
 
     /** The step gate does not hold for this query: without it the CLI can send requests that Flywheel did not admit,
-     *  or it refuses Flywheel's own. */
-    const refuseToServe = (live: LiveQuery, fault: StepGateFault) =>
-      stopLive(live, { reason: "step-gate", rule: fault, evidence: live.launched.stepGateEvidence() }, { turnActive: turnActive(live), poisoned: true, error: stepGateFailure(fault) });
+     *  or it refuses Flywheel's own. `cause` is the engine's own reason for the fault, when its output names one. */
+    const refuseToServe = (live: LiveQuery, fault: StepGateFault, cause?: PolicyReadFault) =>
+      stopLive(live, { reason: "step-gate", rule: cause?.kind ?? fault, evidence: live.launched.stepGateEvidence() }, { turnActive: turnActive(live), poisoned: true, error: cause?.error ?? stepGateFailure(fault) });
 
     /**
      * The hook refused the unread request's own step because it could not ask the gate, so the request reached no
-     * service. A fault of the engine's process, such as a socket that its hook could not open, can clear on a new
-     * process, so the same request gets that fresh start once. A fresh engine that meets the fault again refuses to
-     * serve.
+     * service. An engine that names the cause fails the request with it (`policyReadFault`): a new process meets the
+     * same login and the same network. Any other fault of the engine's process, such as a socket that its hook could
+     * not open, can clear on a new process, so the same request gets that fresh start once. A fresh engine that meets
+     * the fault again refuses to serve.
      */
     const gateUnreachable = (live: LiveQuery, request: OpenRequest) => Effect.gen(function* () {
-      if (request.freshEngineRetried) return yield* refuseToServe(live, "gate-unreachable");
+      const cause = policyReadFault(live.signIn);
+      if (cause !== undefined || request.freshEngineRetried) return yield* refuseToServe(live, "gate-unreachable", cause);
       const decision: StopDecision = { reason: "step-gate", rule: "gate-unreachable", evidence: { ...live.launched.stepGateEvidence(), retry: "fresh-engine" } };
       yield* stopLive(live, decision, { turnActive: turnActive(live), poisoned: true, keepRequest: true });
       yield* resendUnread(request, stepGateFailure("gate-unreachable"), true);

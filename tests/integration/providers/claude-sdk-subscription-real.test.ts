@@ -36,6 +36,7 @@ import { createQueryLauncher, type EngineLaunch } from "../../../src/orchestrati
 import type { StepAsk } from "../../../src/orchestration/modules/provider-claude-agent-sdk/engine/step-gate.js";
 import { temporaryDirectories } from "../../helpers/directories.js";
 import { captureDiagnostics, ownInPlaceGate, removeEngineProbes, until } from "../orchestration/modules/provider-claude-agent-sdk/_claude-sdk-client.js";
+import { madeUpTokenFailures } from "../orchestration/modules/provider-claude-agent-sdk/_agent-host.js";
 import { LIVE_AUTH_PROFILE, liveDirectories, withLiveClient, type LiveRoute } from "./_live-client.js";
 
 const MODEL = "claude-haiku-5-5";
@@ -139,6 +140,12 @@ describe(`the bundled Claude engine on the ${LIVE_AUTH_PROFILE} profile`, () => 
       expect(text(answer).toLowerCase()).toContain("pong");
     });
   }, 120_000);
+
+  // It uses no login of the profile: only the service refuses a token in the words that the engine logs.
+  test("a made-up token fails as a refused login, in a chat and in the shared agent engine", async () => {
+    const { chat, shared } = await madeUpTokenFailures(temporary("claude-login-refused-"), {});
+    for (const error of [chat, shared]) expect(error).toMatchObject({ failure: { _tag: "AuthFailure", message: expect.stringContaining("Claude refused this account's login (HTTP 401)") } });
+  }, 60_000);
 
   test("same-thread hooks admit a tool call and its continuation, and the model reads the result", async () => {
     const sameThreadEngines = new Set<string>();

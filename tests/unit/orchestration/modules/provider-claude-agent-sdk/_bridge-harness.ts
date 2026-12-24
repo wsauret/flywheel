@@ -79,6 +79,10 @@ export const assistantError = (error: SDKAssistantMessageError | undefined, text
   message: { id: "msg", type: "message", role: "assistant", model: "claude-sonnet-5-5", content: [{ type: "text", text, citations: null }], stop_reason: null, stop_sequence: null,
     container: null, context_management: null, diagnostics: null, stop_details: null, usage: { ...NO_USAGE, cache_creation: null } },
 });
+/** The debug lines of engine 2.1.332 about a failed read of the account's policy: Claude refused the login, and the
+ *  connection was refused. */
+export const POLICY_REFUSED_LINE = "2026-12-24T19:33:17.104Z [DEBUG] Policy limits: fetch failed (auth 401) from api.anthropic.com \u2014 Request failed with status code 401";
+export const POLICY_UNREAD_LINE = "2026-12-24T19:33:17.104Z [DEBUG] Policy limits: fetch failed (network) from api.anthropic.com \u2014 connect ECONNREFUSED";
 /** The CLI fires the step gate plugin's hook before it sends a model request: the fake asks the query's gate there.
  *  `STEP` is a step that the CLI starts by itself, which continues its current turn. */
 export const STEP = Symbol("step");

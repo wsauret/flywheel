@@ -2,13 +2,16 @@
  * The agent loop and the scripted dispatcher of the shared agent host tests: a fake host's requests read as the
  * dispatcher's and the agents' own, and one agent loop that drives a staged client as the production loop does.
  */
+import { mkdirSync } from "node:fs";
+import { join } from "node:path";
+import { TOKEN_LOGIN_VARIABLE } from "../../../../../src/orchestration/modules/provider-claude-agent-sdk/names.js";
 import type { StreamOptions, ToolDef } from "../../../../../src/orchestration/agent-runtime/llm/types.js";
 import type { ConversationMessage } from "../../../../../src/infra/providers/llm/conversation/conversation-message.js";
 import { applyContentSubstitutions } from "../../../../../src/orchestration/agent-runtime/llm/history/content-substitution.js";
 import { projectToolHistory } from "../../../../../src/orchestration/agent-runtime/llm/history/tool-history-projection.js";
 import type { SystemPromptTiers } from "../../../../../src/orchestration/agent-runtime/llm/system-prompt-tiers.js";
-import { assistantMessage, type StagedSdkClient, type StreamResult } from "./_claude-sdk-client.js";
-import { declaredTools, type FakeReply, type RecordedRequest } from "./_fake-host.js";
+import { assistantMessage, withSdkClient, type StagedSdkClient, type StreamResult } from "./_claude-sdk-client.js";
+import { declaredTools, FAKE_ACCOUNT, type FakeReply, type RecordedRequest } from "./_fake-host.js";
 import { SHELL_CAPABILITIES } from "../../../../helpers/prompt-capabilities.js";
 
 export const LOOKUP = { name: "lookup", description: "Looks a key up.", input_schema: { type: "object", properties: { key: { type: "string" } }, required: ["key"] } };
@@ -131,4 +134,24 @@ export function effortOf(request: RecordedRequest): string | undefined {
 /** The dispatcher requests that a hosted request's transport record names. */
 export function hiddenRequests(result: StreamResult) {
   return result.events.flatMap((event) => event.kind === "transport_context" ? event.context.hiddenRequests : []);
+}
+
+/**
+ * The failures of a chat's first request and of a shared agent's first request on a token login whose token is made
+ * up. The engine reads that account's policy from the first-party API before its gate plugin can ask, so `environment`
+ * names no base URL, and only the engine's own debug line states why the read failed (`policyReadFault`).
+ */
+export async function madeUpTokenFailures(root: string, environment: { readonly [name: string]: string }): Promise<{ readonly chat: Error | undefined; readonly shared: Error | undefined }> {
+  const [home, configDir, projectRoot, engineTemporary] = [join(root, "home"), join(root, "login"), join(root, "project"), join(root, "engine-tmp")];
+  for (const dir of [home, configDir, projectRoot, engineTemporary]) mkdirSync(dir);
+  return await withSdkClient({
+    configDir, accountId: FAKE_ACCOUNT.accountUuid, projectRoot, wireModelId: "claude-haiku-5-5", contextLimit: 200_000,
+    seams: { cliEnvironment: { ...environment, [TOKEN_LOGIN_VARIABLE]: "sk-ant-oat01-made-up-token", CLAUDE_CODE_TMPDIR: engineTemporary }, account: () => ({ home, user: "qualification" }) },
+  }, async (open, stage) => {
+    const [chat, shared] = await Promise.all([
+      open().then((conversation) => conversation.stream({ messages: [{ kind: "user", origin: "human", content: "Say hello." }], tools: [LOOKUP], systemPrompt: SYSTEM })),
+      stage({ sharedHost: TREE }).then((client) => agentLoop(client, projectRoot, "Say hello.").request()),
+    ]);
+    return { chat: chat.error, shared: shared.error };
+  });
 }

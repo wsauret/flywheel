@@ -19,7 +19,7 @@ import type { CliUserFrame, HostLaunch, LaunchedHost } from "../engine/query-lau
 import { classifySdkMessage, cliFailure, quotaFailure, reportsSpentUsage, type CliErrorReport, type CliTurnResult, type QuotaMark } from "../query/sdk-events.js";
 import { wireFailure, type WireFailure } from "../engine/service-requests.js";
 import { bridgeSessionId } from "../engine/session-id.js";
-import { stepGateFailure, type PluginGateServer } from "../engine/step-gate.js";
+import { policyReadFault, stepGateFailure, type PluginGateServer } from "../engine/step-gate.js";
 import { createToolGate, type ToolGate } from "../query/tool-gate.js";
 import { silentDebugOutputFailure, type SilentVersions } from "../engine/stderr-signals.js";
 import { lockSession, sweepLeftBehindSessions, transcriptFiles } from "../engine/transcript.js";
@@ -294,7 +294,7 @@ export function openAgentHost(config: AgentHostConfig): AgentHost {
   const toolGate = createToolGate(config.values.tools);
   const prompt = Effect.runSync(Queue.unbounded<CliUserFrame, Error | Cause.Done>());
   // The observer's calls come after this function returns, because the engine's SDK stream yields nothing at once.
-  const { launched } = observeEngine((onStderrLine) => {
+  const { launched, signIn } = observeEngine((onStderrLine) => {
     try {
       return config.launchHost({
         ...config.values, model: config.coordinators[0].model, prompt: queueIterable(prompt, undefined), mcpServer: toolGate.server,
@@ -600,6 +600,13 @@ export function openAgentHost(config: AgentHostConfig): AgentHost {
     }
     if (input.kind !== "turn-result" || frame === undefined || input.result.userMessageUuid !== frame.uuid) return;
     const { result } = input;
+    // An engine whose policy read failed can refuse its plugin the gate also after the network works again (CLI
+    // 2.1.332), so the host ends and the next request opens a new engine.
+    const policy = result.isError && gate.dispatcherSteps(frame.nonce) === 0 ? policyReadFault(signIn) : undefined;
+    if (policy !== undefined) {
+      void close(policy.kind, policy.error);
+      return;
+    }
     const done = frame;
     frame = undefined;
     clearTimeout(done.watchdog);

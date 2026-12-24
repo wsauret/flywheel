@@ -10,7 +10,7 @@ import { hostValues } from "../../../../../../src/orchestration/modules/provider
 import type { CliUserFrame, HostLaunch, LaunchedHost } from "../../../../../../src/orchestration/modules/provider-claude-agent-sdk/engine/query-launcher.js";
 import { queueIterable } from "../../../../../../src/orchestration/modules/provider-claude-agent-sdk/engine/queue-iterable.js";
 import { temporaryDirectories } from "../../../../../helpers/directories.js";
-import { apiErrorLine, assistantError, cliInit, concurrentsRejected, ENVELOPE, GENERIC_USAGE_LIMIT_TEXT, includedReport, forwardDiagnostics, payloads, rateLimitReport, refused, responseBlock, sentBlock } from "../_bridge-harness.js";
+import { apiErrorLine, assistantError, cliInit, concurrentsRejected, ENVELOPE, GENERIC_USAGE_LIMIT_TEXT, includedReport, forwardDiagnostics, payloads, POLICY_REFUSED_LINE, POLICY_UNREAD_LINE, rateLimitReport, refused, responseBlock, sentBlock, turnResult } from "../_bridge-harness.js";
 import { silentVersions, type SilentVersions } from "../../../../../../src/orchestration/modules/provider-claude-agent-sdk/engine/stderr-signals.js";
 import type { ExtraUsage, ExtraUsageStop } from "../../../../../../src/orchestration/modules/provider-claude-agent-sdk/bridge/extra-usage-guard.js";
 import { hostSessionFolder } from "../../../../../../src/orchestration/modules/provider-claude-agent-sdk/agent-host/agent-file.js";
@@ -339,15 +339,17 @@ describe("the shared agent host", () => {
   });
 
   test("a dispatcher turn that the engine ends with an error fails the frame's dispatch as transient, keeps the host, and leaves the gate no record of the frame", async () => {
-    const { host, emit, ask, openFrame } = fakeEngineHost({ dispatcherStepDeadlineMs: 25 });
+    const { host, emit, ask, openFrame, stderr } = fakeEngineHost({ dispatcherStepDeadlineMs: 25 });
     const first = host.dispatch("a0000000000000001", noListener, AGENT_MODEL).then(() => undefined, (error: unknown) => error);
     emit(cliInit({ session_id: host.sessionId, plugins: [{ name: AGENT_HOST_PLUGIN, path: "/plugins/agent-host" }] }));
     const uuid = await openFrame("frame");
     await ask("/step", { turnId: "frame", index: 0, messageCount: 1, agentId: null });
+    // An early policy read failed and a later one succeeded, so the plugin reached the gate and that line decides nothing.
+    stderr([POLICY_UNREAD_LINE]);
     // The engine ends a response without bytes itself and reports the timeout.
     const [report, result] = refused("unknown", null, "API Error: Request timed out.");
     emit(report, { ...result, user_message_uuid: uuid });
-    expect(classifyAnthropicError(await first)).toMatchObject({ kind: "transient" });
+    expect(classifyAnthropicError(await first)).toMatchObject({ kind: "transient", message: expect.stringContaining("Request timed out") });
     // The ended frame's turn admits no more steps, and its watchdog no longer runs.
     expect(await ask("/step", { turnId: "frame", index: 1, messageCount: 3, agentId: null })).toEqual({ admit: false });
     await Bun.sleep(30);
@@ -359,6 +361,37 @@ describe("the shared agent host", () => {
     await second;
     await host.close("lifetime-end");
     expect(payloads("provider.claude_sdk.host.closed")).toMatchObject([{ reason: "lifetime-end" }]);
+  });
+
+  // A hook that cannot ask the gate opens no turn and sends no step: the engine then ends its completed turn with no request.
+  const unsentTurn = (uuid: string) => turnResult({ is_error: true, api_error_status: null, terminal_reason: "completed", result: "[ede_diagnostic] result_type=user last_content_type=n/a stop_reason=null", user_message_uuid: uuid });
+
+  test.each([
+    ["Claude refused the login", POLICY_REFUSED_LINE, "AuthFailure", "Claude refused this account's login (HTTP 401). Log in again.", "policy-login-refused"],
+    ["the engine could not read the account's policy", POLICY_UNREAD_LINE, "TransientNetworkFailure", "from api.anthropic.com, so it sent no request. Check your network.", "policy-unread"],
+  ] as const)("a dispatcher turn that sent nothing because %s fails every waiting agent with that cause and closes the host, so the next request opens a new engine", async (_case, line, failure, message, reason) => {
+    const { host, emit, nextFrame, stderr } = fakeEngineHost();
+    const dispatched = ["a0000000000000001", "a0000000000000002"].map((agentId) => host.dispatch(agentId, noListener, AGENT_MODEL).then(() => undefined, (error: unknown) => error));
+    emit(cliInit({ session_id: host.sessionId, plugins: [{ name: AGENT_HOST_PLUGIN, path: "/plugins/agent-host" }] }));
+    stderr([line]);
+    emit(unsentTurn(await nextFrame()));
+    for (const error of await Promise.all(dispatched)) {
+      expect(classifyProviderFailure(error)._tag).toBe(failure);
+      expect(String(error)).toContain(message);
+    }
+    expect(await closedRecord()).toMatchObject([{ sessionId: host.sessionId, reason, asks: 0 }]);
+  });
+
+  test("a dispatcher turn that sent nothing without such a cause blames neither the login nor the network, and keeps the host", async () => {
+    const { host, emit, nextFrame } = fakeEngineHost();
+    const dispatched = host.dispatch("a0000000000000001", noListener, AGENT_MODEL).then(() => undefined, (error: unknown) => error);
+    emit(cliInit({ session_id: host.sessionId, plugins: [{ name: AGENT_HOST_PLUGIN, path: "/plugins/agent-host" }] }));
+    emit(unsentTurn(await nextFrame()));
+    const error = await dispatched;
+    expect(classifyProviderFailure(error)._tag).toBe("TransientNetworkFailure");
+    expect(String(error)).not.toContain("api.anthropic.com");
+    expect(payloads("provider.claude_sdk.host.closed")).toEqual([]);
+    await host.close("lifetime-end");
   });
 });
 

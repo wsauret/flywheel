@@ -404,6 +404,21 @@ describe("headless auth snapshot export", () => {
     }
   })
 
+  test("exports a setup token from a home whose default profile has no folder yet", async () => {
+    const root = mkdtempSync(join(tmpdir(), "flywheel-headless-auth-first-use-"))
+    const directories = privateAccountDirectories(root)
+    const output = join(privateStage(root), "auth.json")
+    try {
+      expect(await writeHeadlessAuthSnapshot({
+        userDataRoot: directories.userDataRoot, projectRoot: directories.projectRoot, selector: "default", output, resolveKey: async () => Redacted.make("unused"),
+        providers: PROVIDERS, providerIds: ["claude_agent_sdk"], environment: { CLAUDE_CODE_OAUTH_TOKEN: "made-up-token" },
+      })).toBe("default")
+      expect(JSON.parse(readFileSync(output, "utf8"))).toMatchObject({ profile: "default", credentials: {}, externalLogins: { claude_agent_sdk: [{ access: "made-up-token" }] } })
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
+
   test("rejects a missing selected profile without writing a snapshot", async () => {
     const root = mkdtempSync(join(tmpdir(), "flywheel-headless-auth-missing-"))
     const directories = privateAccountDirectories(root)
@@ -462,10 +477,13 @@ describe("headless auth snapshot export", () => {
     }
   })
 
-  test("rejects output outside a dedicated private stage", async () => {
+  test.each([
+    ["in a folder without the name prefix", (root: string) => join(root, "snapshot.json")],
+    ["in a folder that does not exist", (root: string) => join(root, "flywheel-auth-bundle-absent", "auth.json")],
+  ])("refuses an output path %s, and says which file name, folder prefix, and mode it needs", async (_case, outputIn) => {
     const root = mkdtempSync(join(tmpdir(), "flywheel-headless-auth-path-"))
     const directories = privateAccountDirectories(root)
-    const output = join(root, "snapshot.json")
+    const output = outputIn(root)
     try {
       await expect(writeHeadlessAuthSnapshot({
         userDataRoot: directories.userDataRoot,
@@ -474,7 +492,7 @@ describe("headless auth snapshot export", () => {
         output,
         resolveKey: async () => Redacted.make("unused"),
         providers: PROVIDERS,
-      })).rejects.toThrow("dedicated stage")
+      })).rejects.toThrow("dedicated stage: a file named auth.json in an existing folder whose name starts with flywheel-auth-bundle- and that only this account can open (mode 700)")
       expect(existsSync(output)).toBe(false)
     } finally {
       rmSync(root, { recursive: true, force: true })

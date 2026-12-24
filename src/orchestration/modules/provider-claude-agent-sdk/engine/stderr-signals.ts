@@ -14,6 +14,10 @@ const SIGN_IN_LINES = [
   ["refresh-lock-release-failed", /^\[(?:DEBUG|ERROR)\] OAuth refresh (?:new-lock |legacy-lock |lock )release failed:/u],
   ["oauth-callback-failed", /^\[ERROR\] SDK getOAuthToken callback failed:/u],
   ["existing-sign-in-check-failed", /^\[WARN\] Existing sign-in check failed:/u],
+  // The engine reads the account's policy, such as for a token login, before it lets a plugin use the network, a Unix
+  // socket included, and writes one line for each failed read (CLI 2.1.332). `policyReadFault` reads both kinds.
+  ["policy-login-refused", /^\[DEBUG\] Policy limits: fetch failed \(auth 401\)/u],
+  ["policy-unread", /^\[DEBUG\] Policy limits: fetch failed \(/u],
 ] as const;
 
 type SignInKind = (typeof SIGN_IN_LINES)[number][0];

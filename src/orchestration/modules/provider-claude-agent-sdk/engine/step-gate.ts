@@ -5,7 +5,9 @@ import type { JsonValue } from "../../../../infra/providers/auth/bounded-json.js
 import { DebugLog } from "../../../../infra/diagnostics/debug-log.js";
 import { asRecord } from "../../../../infra/guards/record.js";
 import { LlmStreamError, ProviderRequestValidationError } from "../../../agent-runtime/llm/errors.js";
-import { CLAUDE_AGENT_SDK_LABEL } from "../names.js";
+import { ProviderAuthenticationError } from "../../../agent-runtime/llm/stream/provider-failure.js";
+import { CLAUDE_AGENT_SDK_LABEL, CLAUDE_AGENT_SDK_LOGIN_COMMAND } from "../names.js";
+import type { signInTrace } from "./stderr-signals.js";
 import pluginManifest from "./step-gate-plugin/plugin.json" with { type: "json" };
 import pluginHooks from "./step-gate-plugin/hooks/hooks.json" with { type: "json" };
 import pluginHookModule from "./step-gate-plugin/hooks/register.js.txt";
@@ -247,6 +249,28 @@ export function stepGateFailure(fault: StepGateFault, plugin: string = STEP_GATE
       : `the Claude CLI's ${plugin} plugin could not reach Flywheel's step gate, so it refused every model request. `
         + "A sandbox that blocks Unix domain sockets, or a temporary directory path that is too long for a socket, stops the plugin's hook.";
   return new ProviderRequestValidationError(CLAUDE_AGENT_SDK_LABEL, reason);
+}
+
+/** Why the engine kept a gate's hook off its socket, and the failure of the requests that the hook then refused. */
+export interface PolicyReadFault {
+  readonly kind: "policy-login-refused" | "policy-unread";
+  readonly error: ProviderAuthenticationError | LlmStreamError;
+}
+
+/**
+ * The cause of a hook that never asked its gate, when the engine's debug output names it: the engine could not read
+ * the account's policy, because Claude refused the login or because the read got no usable answer, as without a
+ * network. The engine then refuses every plugin the network, so it sent no model request. The newest failed read
+ * decides, because the engine repeats the read. Undefined when no read failed: the hook then could not open the socket
+ * itself (`stepGateFailure`). A caller asks only after a turn whose hook never reached the gate, because a read that
+ * failed once can succeed later.
+ */
+export function policyReadFault(signIn: ReturnType<typeof signInTrace>): PolicyReadFault | undefined {
+  for (const { kind } of signIn.snapshot().signals.toReversed()) {
+    if (kind === "policy-login-refused") return { kind, error: new ProviderAuthenticationError(`Claude refused this account's login (HTTP 401). Log in again. Run: ${CLAUDE_AGENT_SDK_LOGIN_COMMAND}`) };
+    if (kind === "policy-unread") return { kind, error: new LlmStreamError("The Claude engine could not read the account's policy from api.anthropic.com, so it sent no request. Check your network.", "transient") };
+  }
+  return undefined;
 }
 
 /** The failure of a request whose admitted step the plugin refused by itself after it asked the gate, such as when the

@@ -10,7 +10,7 @@ import { join } from "node:path";
 import { temporaryDirectories } from "../../../../../helpers/directories.js";
 import {
   A1, A2, admittedStart, answers, apiErrorLine, assistantError, callHandler, cliInit, concurrentsRejected, ENVELOPE, event, extendedWindowRefused, forwardDiagnostics, GENERIC_USAGE_LIMIT_TEXT, includedReport, init, logLines, messageStart, messageStop, MODEL_REQUEST_LINE, parked,
-  modelRequest, payloads, ping, R1, rateLimitReport, records, refused, request, REQUEST_STEP, responseBlock, send, settle, STEP, stopReason, text, toolUse, turnDone, turnResult, U1, U1_WITH_ENVIRONMENT, U2, until, withBridge, type FakeQuery, originsOf,
+  modelRequest, payloads, ping, POLICY_REFUSED_LINE, POLICY_UNREAD_LINE, R1, rateLimitReport, records, refused, request, REQUEST_STEP, responseBlock, send, settle, STEP, stopReason, text, toolUse, turnDone, turnResult, U1, U1_WITH_ENVIRONMENT, U2, until, withBridge, type FakeQuery, originsOf,
 } from "../_bridge-harness.js";
 
 forwardDiagnostics();
@@ -270,6 +270,23 @@ describe("the bridge request machine", () => {
     const stops = payloads("provider.claude_sdk.query.stopped");
     expect(stops).toMatchObject([{ rule: "gate-unreachable", evidence: { retry: "fresh-engine" } }, { reason: "step-gate", rule: "gate-unreachable", evidence: { asks: 0, rejected: 0 } }]);
     expect(stops[1]).not.toHaveProperty("evidence.retry");
+  }));
+
+  test.each([
+    ["Claude refused the login", [POLICY_REFUSED_LINE], "AuthFailure", "Claude refused this account's login (HTTP 401). Log in again. Run: flywheel auth login --claude-agent-sdk", "policy-login-refused", ["login-rejected"]],
+    ["it could not read the account's policy", [POLICY_UNREAD_LINE], "TransientNetworkFailure", "from api.anthropic.com, so it sent no request. Check your network.", "policy-unread", []],
+    ["its last policy read met a refused login", [POLICY_UNREAD_LINE, POLICY_REFUSED_LINE], "AuthFailure", "Claude refused this account's login (HTTP 401)", "policy-login-refused", ["login-rejected"]],
+  ] as const)("a hook that the engine kept from the gate because %s fails the request at once with that cause, on no fresh engine", (_case, lines, failure, message, rule, recorded) => withBridge(async ({ ops, queries, outcomes }) => {
+    const first = await send(ops, request([U1]));
+    logLines(queries[0], lines);
+    queries[0]?.emit(init, GATE_UNREACHABLE);
+    const error = await first.error;
+    expect(classifyProviderFailure(error)._tag).toBe(failure);
+    expect(String(error)).toContain(message);
+    expect(outcomes).toEqual([...recorded]);
+    await settle();
+    expect(queries).toHaveLength(1);
+    expect(payloads("provider.claude_sdk.query.stopped")).toMatchObject([{ reason: "step-gate", rule, poisoned: true, evidence: { asks: 0 } }]);
   }));
 
   test("a hook that reports that it sent nothing for the request's admitted step, as after a gate answer that came past its fetch timeout, fails the request at once as transient", () => withBridge(async ({ ops, queries }) => {

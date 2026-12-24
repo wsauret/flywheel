@@ -19,7 +19,8 @@ import { cliLaunch, type ClaudeAgentSdkSeams } from "../../../../../src/orchestr
 import { describeCliLogin, readCliUsage } from "../../../../../src/orchestration/modules/provider-claude-agent-sdk/engine/query-launcher.js";
 import { temporaryDirectories } from "../../../../helpers/directories.js";
 import { assistantMessage, captureDiagnostics, onFakeHost, ownInPlaceGate, removeEngineProbes, streamedText, streamedToolCalls, until } from "./_claude-sdk-client.js";
-import { CREDENTIAL_BETAS, declaredTools, nativeBetasOnFakeHost, type RecordedRequest } from "./_fake-host.js";
+import { CREDENTIAL_BETAS, declaredTools, nativeBetasOnFakeHost, startFakeHost, type RecordedRequest } from "./_fake-host.js";
+import { madeUpTokenFailures } from "./_agent-host.js";
 import { SHELL_CAPABILITIES } from "../../../../helpers/prompt-capabilities.js";
 
 const temporary = temporaryDirectories();
@@ -232,6 +233,20 @@ describe("the bundled Claude engine on a fake host", () => {
       expect(streamedText(resumed)).toBe("ok");
       expect(conversationTexts(host.requests[1]!)).toEqual(["user: Read note.txt.", "assistant thinking: Only a thought.", "user: Now say done."]);
     });
+  }, 60_000);
+
+  // The live tier proves the engine's other policy line, which only the service's own refusal of a login writes.
+  test("a token login whose policy the engine cannot read fails with the connection as its cause, in a chat and in the shared agent engine", async () => {
+    const host = startFakeHost(() => ({ blocks: [] }));
+    try {
+      const { ANTHROPIC_BASE_URL: _firstParty, ...trapped } = host.environment;
+      const { chat, shared } = await madeUpTokenFailures(temporary("claude-policy-unread-"), trapped);
+      for (const error of [chat, shared]) expect(error).toMatchObject({ failure: { _tag: "TransientNetworkFailure", message: expect.stringContaining("could not read the account's policy from api.anthropic.com") } });
+      expect(host.requests).toEqual([]);
+      expect(new Set(host.trapped)).toEqual(new Set(["CONNECT api.anthropic.com:443"]));
+    } finally {
+      await host.stop();
+    }
   }, 60_000);
 
   test("with paid use off, a response that extra usage served stops the account, and no later request reaches the API", async () => {

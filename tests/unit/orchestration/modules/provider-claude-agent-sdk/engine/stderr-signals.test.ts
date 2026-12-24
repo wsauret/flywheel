@@ -18,6 +18,12 @@ describe("the CLI stderr signals", () => {
       "2026-10-15T00:28:13.681Z [ERROR] OAuth refresh lock release failed: secret-value",
       "2026-10-15T00:28:13.682Z [ERROR] SDK getOAuthToken callback failed: secret-value",
       "2026-10-15T00:28:13.683Z [WARN] Existing sign-in check failed: secret-value",
+      // Engine 2.1.332 on a made-up token, on a proxy that refuses the connection, and on no network.
+      "2026-12-24T19:33:17.104Z [DEBUG] Policy limits: fetch failed (auth 401) from api.anthropic.com \u2014 secret-value",
+      "2026-12-24T19:33:17.104Z [DEBUG] Policy limits: fetch failed (http) from api.anthropic.com \u2014 proxy refused the connection",
+      "2026-12-24T19:33:17.104Z [DEBUG] Policy limits: fetch failed (network) from api.anthropic.com \u2014 connect ECONNREFUSED",
+      "2026-12-24T19:33:17.104Z [DEBUG] Policy limits: fetch failed (auth 403) from api.anthropic.com \u2014 secret-value",
+      "2026-12-24T19:33:17.147Z [DEBUG] Policy limits: Retry 1/5 after 532ms",
       "2026-10-15T00:28:13.684Z [DEBUG] unrelated secret-value",
     ]) trace.read(line);
     const { signals, omitted } = trace.snapshot();
@@ -25,6 +31,7 @@ describe("the CLI stderr signals", () => {
     expect(signals).toEqual(([
       "authentication-unresolved", "keychain-read-failed-stale", "keychain-async-read-failed", "refresh-failed",
       "refresh-lock-compromised", "refresh-lock-release-failed", "oauth-callback-failed", "existing-sign-in-check-failed",
+      "policy-login-refused", "policy-unread", "policy-unread", "policy-unread",
     ] as const).map((kind) => ({ kind, sinceStartMs: 75 })));
   });
 

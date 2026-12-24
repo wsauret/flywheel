@@ -16,7 +16,7 @@ import type { StartPlan } from "../query/request-plan.js";
 import type { CliErrorReport, QuotaMark, SdkInput } from "../query/sdk-events.js";
 import type { ServiceRequests, WireFailure } from "../engine/service-requests.js";
 import type { DebugLine, RequestLine, SilentVersions, StoppedQuery } from "../engine/stderr-signals.js";
-import type { StepAsk, StepGate, StepGateEvidence, StepGateFault } from "../engine/step-gate.js";
+import type { PolicyReadFault, StepAsk, StepGate, StepGateEvidence, StepGateFault } from "../engine/step-gate.js";
 import type { ToolGate } from "../query/tool-gate.js";
 import type { TranscriptFiles, WrittenTranscript } from "../engine/transcript.js";
 
@@ -237,9 +237,10 @@ export type StopDecision =
   /** `engine-not-started`: the engine's process could not start (`OwnedClaudeProcess.cannotStart`). */
   | { readonly reason: "cli-exited"; readonly rule: "sdk-stream-ended" | "sdk-stream-failed" | "engine-not-started"; readonly evidence?: { readonly errorClass: string } }
   /** The step gate does not hold, so the bridge refuses to serve, or sends the request once more on a fresh engine.
+   *  `policy-login-refused` and `policy-unread`: the engine kept the hook from the gate (`policyReadFault`).
    *  `step-unsent`: the plugin refused the admitted step by itself after it asked the gate, so the request sent nothing
    *  and fails as transient. */
-  | { readonly reason: "step-gate"; readonly rule: StepGateFault | "step-unsent"; readonly evidence: StepGateEvidence & { readonly retry?: "fresh-engine" } }
+  | { readonly reason: "step-gate"; readonly rule: StepGateFault | PolicyReadFault["kind"] | "step-unsent"; readonly evidence: StepGateEvidence & { readonly retry?: "fresh-engine" } }
   /** The query's CLI version announces no model request, so the bridge cannot see a request of the CLI's own. */
   | { readonly reason: "debug-output"; readonly rule: "requests-unannounced" }
   | { readonly reason: "turn-ended"; readonly rule: "turn-result-at-rest" }

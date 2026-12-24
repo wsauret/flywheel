@@ -19,6 +19,7 @@ import { credentialIdOf, type AccessProviderAccountIdentity, accessProviderAccou
 
 const MAX_BYTES = 64 * 1024
 const STAGE_PREFIX = "flywheel-auth-bundle-"
+const STAGE_REFUSAL = `Headless auth snapshot must be inside a private, owner-controlled dedicated stage: a file named auth.json in an existing folder whose name starts with ${STAGE_PREFIX} and that only this account can open (mode 700)`
 const log = Log.create({ service: "headless-auth-snapshot" })
 
 function unlinkIfSameFile(path: string, opened: { readonly dev: number; readonly ino: number }): void {
@@ -36,7 +37,7 @@ function requireSnapshotStage(path: string): void {
   const metadata = lstatSync(stage)
   if (basename(path) !== "auth.json" || !basename(stage).startsWith(STAGE_PREFIX)
     || !metadata.isDirectory() || !stageAdmitsOwnerOnly(stage, metadata)) {
-    throw new Error("Headless auth snapshot must be inside a private, owner-controlled dedicated stage")
+    throw new Error(STAGE_REFUSAL)
   }
 }
 
@@ -398,7 +399,12 @@ function lifetimeRefusal(token: OAuthToken, minimumMs: number, reason: string): 
  *  no line break. Each token is its own account of the run. The export refuses a variable that is unset or empty,
  *  that has an empty line, or that names one token twice, because one token is one account. */
 export async function writeHeadlessAuthSnapshot(options: { readonly userDataRoot: string; readonly projectRoot: string; readonly selector: string; readonly output: string; readonly resolveKey: KeyResolver; readonly providers: readonly AccessProviderDefinition[]; readonly minValidSeconds?: number; readonly asProfile?: string; readonly providerIds?: readonly string[]; readonly environment?: { readonly [name: string]: string | undefined } }): Promise<string> {
-  requireSnapshotStage(options.output)
+  try {
+    requireSnapshotStage(options.output)
+  } catch (error) {
+    // A folder that does not exist needs the same answer as one that the stage rule refuses.
+    throw isMissingFile(error) ? new Error(STAGE_REFUSAL, { cause: error }) : error
+  }
   if (options.asProfile !== undefined) requireAuthProfileId(options.asProfile)
   const installed = installedCredentialProviderIds()
   const unknown = options.providerIds?.find((providerId) => !installed.includes(providerId))
@@ -480,7 +486,8 @@ export async function writeHeadlessAuthSnapshot(options: { readonly userDataRoot
 async function captureProfileStore(options: Parameters<typeof writeHeadlessAuthSnapshot>[0]): Promise<{ readonly profile: string; readonly store: AuthStore; readonly credentialLineages: CredentialLineages; readonly modelAccess: readonly ProviderModelAccessSnapshot[] }> {
   const manager = new AuthProfileManager({ userDataRoot: options.userDataRoot, projectRoot: options.projectRoot, env: { FLYWHEEL_AUTH_PROFILE: options.selector } })
   const profile = await manager.resolve()
-  const access = await manager.acquireAccess()
+  // The default profile has no folder before its first use, and an export of a token login needs nothing in it.
+  const access = await manager.acquireAccess({ createDefault: true })
   const minimumMs = options.minValidSeconds === undefined ? undefined : options.minValidSeconds * 1000
   try {
     if (minimumMs !== undefined) await renewShortLivedTokens(access, options.providers, minimumMs, options.providerIds)
