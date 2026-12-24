@@ -1,0 +1,24 @@
+docs/architecture-intent/providers.md
+  h_4b47e9e4a8b456 191-192
+docs/product-intent/model-access.md
+  h_4b47e9e4a8b456 45-48
+src/infra/providers/llm/access/model-listing-rows.ts
+  h_4b47e9e4a8b456 150
+src/infra/providers/llm/catalog/model-catalog-resolution.ts
+  h_4b47e9e4a8b456 142-146
+src/orchestration/modules/provider-omp-pass/module.ts
+  h_4b47e9e4a8b456 36-39
+tests/unit/orchestration/modules/provider-omp-pass/catalog.test.ts
+  h_4b47e9e4a8b456 37-39,82-83
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "a0a8e836a49ebb615c048c40c54b598f80a04342",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
