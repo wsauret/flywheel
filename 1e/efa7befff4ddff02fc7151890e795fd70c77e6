@@ -1,0 +1,16 @@
+src/workflows/vm/graph/frontier.ts
+  h_4b47e9e4a8b456 515-523,525-530
+tests/unit/workflows/vm/graph/frontier.test.ts
+  h_4b47e9e4a8b456 7-9,37-60
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "1eefa7befff4ddff02fc7151890e795fd70c77e6",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
