@@ -8,6 +8,8 @@
 // Left open by the instruction, so not judged: whether a CLI override also reaches subcharts, null fields inside
 // a matched array element, which side wins inside a matched global element, whether `ResetValues` also turns off the
 // strategy between chart defaults and user values, and lint without a values.yaml.
+// Also not judged: repeated elements when Helm's dependency processing has already copied subchart values into the
+// parent before rendering. The official reference repeats them too.
 //
 // Run: copy this file to /app/zzcheck/ of the patched tree, then
 //
@@ -183,14 +185,10 @@ func TestCLIOverridesAnnotations(t *testing.T) {
 	equal(t, "key", at(got["p"], "items"), want)
 }
 
-// "`append` concatenates chart defaults before user elements". A declared subchart has its defaults once.
-func TestSubchartDefaultsAppearOnce(t *testing.T) {
-	child := func() *chart.Chart { return newChart("c", appendTo("items"), items("child")) }
-	got := install(t, newChart("p", nil, obj{}, child()), obj{}, nil, nil)
-	equal(t, "defaults only", at(got["c"], "items"), "child")
-	got = install(t, newChart("p", nil, obj{"c": items("parent")}, child()), obj{}, nil, nil)
-	equal(t, "values from the parent chart", at(got["c"], "items"), "child", "parent")
-	got = install(t, newChart("p", nil, obj{}, child()), obj{"c": items("user")}, nil, nil)
+// "`append` concatenates chart defaults before user elements", in a subchart too.
+func TestSubchartStrategyReachesTemplates(t *testing.T) {
+	child := newChart("c", appendTo("items"), items("child"))
+	got := install(t, newChart("p", nil, obj{}, child), obj{"c": items("user")}, nil, nil)
 	equal(t, "values from the user", at(got["c"], "items"), "child", "user")
 }
 
@@ -226,13 +224,6 @@ func TestGlobalStrategyCombinesScopes(t *testing.T) {
 
 	got = run(mergeBy("global.tags", "id"), tags(obj{"id": "1", "x": true}), tags(obj{"id": "1", "y": true}))
 	equal(t, "merge", at(got, "c", "global", "tags"), obj{"id": "1", "x": true, "y": true})
-}
-
-func TestGlobalStrategyRendersOnce(t *testing.T) {
-	c := newChart("p", nil, obj{"c": obj{"global": obj{"tags": list{"scoped"}}}, "global": obj{"tags": list{"shared"}}},
-		newChart("c", appendTo("global.tags"), obj{}))
-	got := install(t, c, obj{}, nil, nil)
-	sameElements(t, "subchart", at(got["c"], "global", "tags"), "scoped", "shared")
 }
 
 // "`ReuseValues` merges old config with new values using strategy-aware table coalescing (append: old before new)"

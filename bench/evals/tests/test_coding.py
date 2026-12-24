@@ -44,7 +44,6 @@ CASES = {
     "meriyah-explicit-resource-declarations",
     "onedump-dump-encryption-pipeline",
     "pebble-durability-wait-apis",
-    "pest-character-class-coalescing",
     "python-statemachine-state-data-scoping",
     "scc-bounded-memory-spilling",
     "sqlfmt-create-table-ddl-formatting",

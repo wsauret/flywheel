@@ -496,25 +496,6 @@
       }
     }
   },
-  "pest-character-class-coalescing": {
-    "base": "79dd30d11aab6f0fba3cd79bd48f456209b966b3",
-    "package": "sha256:2db976b6eeb361bd715b74de2d1ad66d09d310ea99c0a3c118d812bdafdce9f8",
-    "image": "public.ecr.aws/d3j8x8q7/swe-bench-202605@sha256:3147fd9b5a532ba679ac2c933ddf16e7ade6f32ddcf3b2d93576f243be3bd6af",
-    "agent_s": 5400,
-    "verifier_s": 1800,
-    "files": {
-      "environment/Dockerfile": "d437fa558f843fe5a839d26e7f6fddc8e913660ccdfc8426f93215d7db63f60d",
-      "instruction.md": "0368afdee566cf6b3685fb3be6432afb26104661c06c8d3102175eb8c2a31438",
-      "task.toml": "1c3e7ecbc6572d474cb0fd4c88e8e114d375306cace912f799686aa24b9bf34c",
-      "tests/Dockerfile": "78a0a672c83df85a639466b07fd72fd27f9aa45353e17a41185af7a31826e175",
-      "tests/config.json": "3fa5b7f456d3527539878ae5df3b82f9c08e8446ff6ac421addddc82c80984d0",
-      "tests/grader.py": "47cc9eaadf21e636323c360ec4fa786f0733ec9fd1d21ea5a5717ff9f8c4077c",
-      "tests/test.patch": "e415499694272a9e232b8e824306093996cae3a6d8783656464f1c4eedfdc9d5",
-      "tests/test.sh": "a65c498000b2b71fdc1249152cd6ea54223232db203dc15fa88706cdbf428dbb"
-    },
-    "flaky_tests": [],
-    "disputed_tests": []
-  },
   "ink-grid-box-layout": {
     "base": "0cea59169ef0f3f83e4aa7fbedbff9d165646472",
     "package": "sha256:5d1499ab0b27daafc310ab4a23866d61b2731aa0c7a3ffea6ecd693ac63abc5f",
@@ -619,7 +600,7 @@
     ],
     "check": {
       "files": {
-        "check_test.go": "cbb3c9adcb0567a48150e8bd94a6f7359e5963a67a6a8afcaa71aa81fbe19746"
+        "check_test.go": "3c63c8d658be68f9ba7059d704e872267a02c0f663d120fe7b4b97b3d7ccd582"
       },
       "command": [
         "/bin/bash",
@@ -848,11 +829,12 @@
       "tests.test_session_bundle.test_session_bundle_magic_flags_overwrite_and_redact",
       "tests.test_session_bundle.test_session_bundle_magic_multiple_redact_patterns",
       "tests.test_session_bundle.test_session_bundle_magic_start_existing_path_raises_without_overwrite",
-      "tests.test_session_bundle.test_session_bundle_magic_start_status_stop"
+      "tests.test_session_bundle.test_session_bundle_magic_start_status_stop",
+      "tests.test_session_bundle.test_session_bundle_replay_stop_on_error_and_store_history"
     ],
     "check": {
       "files": {
-        "check.py": "fc3737de3d81107880a34022432231dccbe5ceaf8ce27e6e0333c1c6762adf82"
+        "check.py": "efc256a77318bdf44025223245dfce1bb056654b963ae0749874411a63e60088"
       },
       "command": [
         "python3",

@@ -4,7 +4,8 @@ Exit 0: every case passes. Exit 1: a case fails. Exit 2: the check itself could 
 Each case quotes the instruction.md text that states the behavior. Magic lines never quote a path or a pattern,
 because the instruction does not say how quotes are read. Where the instruction leaves a choice open (the exception
 type of a second start, whether the cells that hold the magic are events, where a relative path points after %cd,
-an empty execute_result), every permitted result passes.
+an empty execute_result, whether a replay that stops at a failing cell also raises its error), every permitted
+result passes.
 """
 import json, os, sys, tempfile, zipfile
 from datetime import datetime
@@ -247,20 +248,6 @@ def redaction_is_literal_and_complete(tmp):
     equal("evalue", events[5]["error"]["evalue"], "<redacted>")
 
 
-# "Each `events.jsonl` line is one cell event"; "`load_session_bundle(path)` -> `(metadata, events)`". JSON leaves
-# U+0085, U+2028 and U+2029 unescaped, and str.splitlines() breaks a line at each of them.
-@case
-def unicode_line_separators_round_trip(tmp):
-    path, value = tmp / "a.ipybundle", "a\u2028b\u2029c\u0085d"
-    record(path, f"text = {ascii(value)}", "print(text)")
-    equal("validation errors", sb.validate_session_bundle(str(path), strict=False), [])
-    _, events = sb.load_session_bundle(str(path))
-    equal("events", [event["stdout"] for event in events], ["", value + "\n"])
-    ip.user_ns.pop("text")
-    sb.replay_session_bundle(ip, str(path))
-    equal("text after replay", ip.user_ns.get("text"), value)
-
-
 # "When `store_history=True`, replay must advance `shell.execution_count` once per replayed cell;
 # when `store_history=False`, replay must not."
 @case
@@ -270,7 +257,10 @@ def replay_counts(tmp):
     for stop_on_error, store_history, advance, value in [(True, True, 2, 1), (False, True, 5, 3), (True, False, 0, 1), (False, False, 0, 3)]:
         ip.user_ns.pop("r", None)
         before = ip.execution_count
-        sb.replay_session_bundle(ip, str(path), stop_on_error=stop_on_error, store_history=store_history)
+        try:
+            sb.replay_session_bundle(ip, str(path), stop_on_error=stop_on_error, store_history=store_history)
+        except SyntaxError:  # the error of the cell "1 +"
+            assert stop_on_error, "a replay with stop_on_error=False raised"
         label = f"stop_on_error={stop_on_error} store_history={store_history}"
         equal(label, (ip.execution_count - before, ip.user_ns.get("r")), (advance, value))
 

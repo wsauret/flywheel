@@ -112,29 +112,31 @@ The coding and guidance workers report trial stages and tool activity from the m
 
 ### Coding diagnostic panel
 
-The `flywheel-coding` suite has 29 pinned DeepSWE 1.1 tasks. Ten are screen-only. The other 19 have a supplementary check. A case marked as a candidate becomes a hill-climb target only when repeated live trials show that current Flywheel fails it. A case marked as regression detects the loss of behavior that current Flywheel has:
+The `flywheel-coding` suite has 28 pinned DeepSWE 1.1 tasks. Nine are screen-only. The other 19 have a supplementary check. The status of each of these 19 cases comes from repeated trials of current Flywheel on DeepSeek V4.1 Flash high. A number shows the strict passes over the trials.
 
-| Case | Language | Extra behavior that the supplementary check covers |
-|---|---|---|
-| `anko-default-function-arguments` (candidate) | Go | explicit nil, fresh evaluation per call, declaration rules, plain REPL |
-| `dasel-html-document-format` | Go | nested lists and tables, entities, orphan content, command line use |
-| `dateutil-rfc5545-timezone-interop` (candidate) | Python | round trips of every parameter and time zone, component order, set operations |
-| `helm-array-merge-strategies` (candidate) | Go | values that templates receive, subchart and global scopes, value reuse, numeric merge keys |
-| `ink-grid-box-layout` (regression) | TypeScript | created tracks, spans with gaps, `minmax` space distribution, borders and padding |
-| `ipython-session-bundle-replay` (candidate) | Python | one file per recording, literal redaction, Unicode line separators, each schema violation |
-| `kea-atomic-signal-selectors` (candidate) | JavaScript | array search and map membership after a change, health API after a remount |
-| `kombu-virtual-queue-dead-lettering` | Python | absolute expiry, dead-letter routing, cycles, redeclared queues |
-| `koota-deferred-mutation-buffer` (candidate) | TypeScript | every flush trigger, reads equal to the flushed state, one event per pair |
-| `koota-entity-snapshot-rollback` | TypeScript | exact IDs after a rollback, deep copies |
-| `koota-pair-relation-tracking` | TypeScript | observation windows, combined constraints |
-| `koota-query-predicates` (candidate) | TypeScript | deferral during iteration, truthiness transitions, combined trackers |
-| `meriyah-explicit-resource-declarations` (regression) | TypeScript | nested scopes, sync and async contexts, line breaks, `using` as an identifier |
-| `pebble-durability-wait-apis` | Go | every key of a batch, error precedence, sync time |
-| `python-statemachine-state-data-scoping` (candidate) | Python | history recall, parallel regions, change records, SCXML data, diagrams |
-| `scc-bounded-memory-spilling` | Go | measured live memory, sort order, spill directory exclusion |
-| `sqlfmt-create-table-ddl-formatting` (candidate) | Python | whole statement layout, long columns, several statements, unchanged pass-through |
-| `termenv-preserve-ansi-resets` (candidate) | Go | rendered style after a reset, zero-width sequences, plain output under Ascii |
-| `textual-kitty-key-phases` | Python | shifted text, aliases, legacy key names |
+Over ten trials, 1 to 6 passes make a hill-climb target, 7 is held in reserve, 8 or more make a regression case, and 0 is too hard. Three hill-climb targets have only six trials so far. A regression case detects the loss of behavior that current Flywheel has. `helm-array-merge-strategies` is currently too hard to show movement, so it is held in reserve. The `helm-array-merge-strategies` and `ipython-session-bundle-replay` numbers are regrades of saved patches with the current checks.
+
+| Case | Status | Language | Extra behavior that the supplementary check covers |
+|---|---|---|---|
+| `anko-default-function-arguments` | regression | Go | explicit nil, fresh evaluation per call, declaration rules, plain REPL |
+| `dasel-html-document-format` | hill-climb, 4/6 | Go | nested lists and tables, entities, orphan content, command line use |
+| `dateutil-rfc5545-timezone-interop` | regression, 10/10 | Python | round trips of every parameter and time zone, component order, set operations |
+| `helm-array-merge-strategies` | reserve, 0/10 | Go | values that templates receive, user values of a subchart, global scopes, value reuse, numeric merge keys |
+| `ink-grid-box-layout` | regression | TypeScript | created tracks, spans with gaps, `minmax` space distribution, borders and padding |
+| `ipython-session-bundle-replay` | hill-climb, 2/10 | Python | one file per recording, literal redaction, cells and counts of a replay, each schema violation |
+| `kea-atomic-signal-selectors` | regression | JavaScript | array search and map membership after a change, health API after a remount |
+| `kombu-virtual-queue-dead-lettering` | regression | Python | absolute expiry, dead-letter routing, cycles, redeclared queues |
+| `koota-deferred-mutation-buffer` | regression | TypeScript | every flush trigger, reads equal to the flushed state, one event per pair |
+| `koota-entity-snapshot-rollback` | regression | TypeScript | exact IDs after a rollback, deep copies |
+| `koota-pair-relation-tracking` | hill-climb, 2/6 | TypeScript | observation windows, combined constraints |
+| `koota-query-predicates` | regression | TypeScript | deferral during iteration, truthiness transitions, combined trackers |
+| `meriyah-explicit-resource-declarations` | regression | TypeScript | nested scopes, sync and async contexts, line breaks, `using` as an identifier |
+| `pebble-durability-wait-apis` | regression | Go | every key of a batch, error precedence, sync time |
+| `python-statemachine-state-data-scoping` | regression, 9/10 | Python | history recall, parallel regions, change records, SCXML data, diagrams |
+| `scc-bounded-memory-spilling` | hill-climb, 4/6 | Go | measured live memory, sort order, spill directory exclusion |
+| `sqlfmt-create-table-ddl-formatting` | hill-climb, 2/10 | Python | whole statement layout, long columns, several statements, unchanged pass-through |
+| `termenv-preserve-ansi-resets` | regression | Go | rendered style after a reset, zero-width sequences, plain output under Ascii |
+| `textual-kitty-key-phases` | regression | Python | shifted text, aliases, legacy key names |
 
 Each trial starts the selected Flywheel revision on a fresh task checkout. It grades only `git diff --binary BASE HEAD` on a second fresh checkout. Staged or uncommitted work does not count.
 
@@ -145,7 +147,7 @@ Two graders decide the strict pass of a case with a check, and both must accept 
 
 A case may omit `check` from the catalog. Such a case is screen-only: it shows whether a task is hard enough to be worth a check. Only the original verifier runs, `supplementary_passed` is unknown, and `passed` is the original strict pass alone, after the flaky and disputed rules. No gap is raised, and the agent report puts a `note` on the case. Do not read this result as a fair strict pass, because nobody has tested whether the original verifier accepts wrong patches or rejects valid ones. Add a check before the case becomes a hill-climb target. The check changes the case identity, so start a new run.
 
-Start with this no-spend A/A plan. The standard panel has three attempts per case and arm, for 174 slots. The schedule alternates the first arm across cases and repeats. Use `--concurrency 1` when you want that order to govern serial dispatch.
+Start with this no-spend A/A plan. The standard panel has three attempts per case and arm, for 168 slots. The schedule alternates the first arm across cases and repeats. Use `--concurrency 1` when you want that order to govern serial dispatch.
 
 ```bash
 baseline=$(git rev-parse HEAD)
