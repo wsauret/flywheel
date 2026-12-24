@@ -2,7 +2,7 @@ import type { Node, Tree } from "web-tree-sitter";
 import { bashCommandNodes, loadBashParser } from "./bash-parser.js";
 import { extractShellCommand, gitSubcommand, gitSubcommandIndex, type ParsedCommand } from "./bash-command-parts.js";
 import { shellStatusSource, type ShellStatusSource } from "./bash-status-source.js";
-import { scopeAdmission, shellWriteViolation, type WriteScope } from "./bash-write-targets.js";
+import { scopeAdmission, shellWriteViolation, type WriteScope, type WriteViolation } from "./bash-write-targets.js";
 import { resolveShellWrappers } from "./bash-write-wrappers.js";
 import type { CapabilityCheck } from "../../../../../infra/definitions/capability-text.js";
 import { DebugLog } from "../../../../../infra/diagnostics/debug-log.js";
@@ -401,11 +401,23 @@ export async function interceptBashCommand(command: string, options?: BashPolicy
  *  the rule fails open (ARCH-TOOLS-010), and that failure records once through
  *  the shared coalescer. Never throws. */
 export async function refusedShellWrite(command: string, cwd: string, admits: (path: string) => boolean): Promise<string | null> {
+  const violation = await judgeShellWrites(command, cwd, admits);
+  return violation?.kind === "refused" ? violation.path : null;
+}
+
+/** The physical path of each target that `command`, run from `cwd`, writes. Analysis stops at a target that cannot be
+ *  placed, so the targets after it are missing, and a failed analysis gives none. Never throws. */
+export async function placedShellWrites(command: string, cwd: string): Promise<ReadonlySet<string>> {
+  const targets = new Set<string>();
+  await judgeShellWrites(command, cwd, (path) => { targets.add(path); return true; });
+  return targets;
+}
+
+async function judgeShellWrites(command: string, cwd: string, admits: (path: string) => boolean): Promise<WriteViolation | null> {
   const inspection = await inspectBashCommand(command);
   if (!inspection) return null;
   try {
-    const violation = await shellWriteViolation(inspection.tree.rootNode, { cwd, env: process.env, dialect: process.platform === "win32" ? "powershell" : "bash", admits });
-    return violation?.kind === "refused" ? violation.path : null;
+    return await shellWriteViolation(inspection.tree.rootNode, { cwd, env: process.env, dialect: process.platform === "win32" ? "powershell" : "bash", admits });
   } catch {
     analysisFailures.observe("targets", undefined);
     return null;

@@ -13,11 +13,12 @@ import type { BashOperations, RuntimeTool, RuntimeToolInput, ToolContext, ToolDi
 import { backgroundLogPath } from "../../../../../helpers/background-log-path.js";
 
 /** A call as the dispatcher runs it: input repair, the tool's execution policy, then its execution. */
-export function dispatchTool(def: RuntimeTool, input: RuntimeToolInput, context: ToolDispatchContext): Promise<ToolResult> {
+export function dispatchTool(def: RuntimeTool, input: RuntimeToolInput, context: ToolDispatchContext, signal?: AbortSignal): Promise<ToolResult> {
   return Effect.runPromise(executeDispatchedTool({
     prepared: prepareToolCall({ id: "call-1", name: def.name, input }, new Map([[def.name, def]]), () => ({ ok: true })),
     context,
     gate: createToolConcurrencyGate(1),
+    ...(signal ? { signal } : {}),
   }));
 }
 

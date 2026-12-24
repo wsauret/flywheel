@@ -29,7 +29,7 @@ const MODEL_DIFF_LINE_LIMIT = 120
 const utf8Decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true })
 
 /** What publishing as a tool call reads of the call's context. */
-type ToolPublicationContext = Pick<ToolContext, "executionCwd" | "signal" | "sessionEventWriter" | "toolUseId" | "modelRequestId" | "parentToolUseId" | "readLedger" | "projectionReader" | "gitAiAttribution" | "attributionIdentity"> & Pick<FileEditContext, "diffBudget">
+type ToolPublicationContext = Pick<ToolContext, "executionCwd" | "signal" | "sessionEventWriter" | "toolUseId" | "modelRequestId" | "parentToolUseId" | "readLedger" | "projectionReader" | "attributionIdentity"> & Pick<FileEditContext, "diffBudget">
 
 /** Publishes through the shared publisher as this tool call: every item carries the call's origin, and each
  * settled item feeds Git AI attribution and the read ledger. Paths resolve against `context.executionCwd`

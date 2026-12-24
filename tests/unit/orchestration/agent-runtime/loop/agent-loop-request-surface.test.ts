@@ -22,7 +22,7 @@ import { asModelClient, fakeAttempt, ownHistoryTarget } from "../_model-client.j
 import { NO_MODULE_RUNTIMES } from "../../../../../src/infra/definitions/modules/module-runtime.js"
 import { composeFirstPartyModules } from "../../../../../src/orchestration/module-contract/module-composition.js"
 import { RequestToolMap, testCapabilityModules, testKernelToolDeps, testRuntimeConfigCapture, plannedRequest } from "../../../../helpers/request-tool-surface.js"
-import type { GitAiAttributionService } from "../../../../../src/orchestration/agent-runtime/git-ai-attribution-service.js"
+import { recordingAttribution } from "../../../../helpers/git-ai-attribution.js"
 import { chain, fakeAvailability, fakeClient, singletonCandidate, textStream } from "../llm/_provider-chain-harness.js"
 import { normalizeProviderAttemptFailure } from "../../../../../src/orchestration/agent-runtime/llm/stream/provider-failure.js"
 import { StreamIdleTimeoutError } from "../../../../../src/orchestration/agent-runtime/llm/errors.js"
@@ -355,16 +355,7 @@ describe("per-request persistent-process policy", () => {
       },
       recordResponse() {}, recordStreamStarted() {}, recordStreamEvent() {}, recordStreamCompleted() {},
     }
-    const service: GitAiAttributionService = {
-      canonicalRepositoryRoot: tmpdir(),
-      status: () => ({ kind: "available" }),
-      subscribe: () => () => {},
-      checkAvailability: async () => ({ kind: "available" }),
-      registerRequest: () => {},
-      direct: () => {},
-      dispose: async () => {},
-    }
-    const identity: ToolAttributionIdentity = Object.freeze({ service, repositoryRoot: tmpdir(), requestId: "request-1", profileId: "work", enabled: true, conversationId: "conversation-1", model: "served-model", transcriptBytes: 0, transcript: () => ({ messages: [] }) })
+    const { identity } = recordingAttribution()
     let availableIdentity: ToolAttributionIdentity | undefined = identity
 
     const attributionAdmissions: string[] = []

@@ -1,6 +1,6 @@
 import type { RuntimePosition } from "../runtime/runtime-ui-protocol-types.js"
 
-type GitAiAttributionUnavailableReason = "no-repository" | "command-not-found" | "check-failed" | "check-timed-out"
+type GitAiAttributionUnavailableReason = "command-not-found" | "check-failed"
 
 export type GitAiAttributionStatus =
   | { readonly kind: "checking" }

@@ -4,7 +4,6 @@ import { join, relative, sep } from "node:path";
 import { Effect } from "effect";
 import { asRecord } from "../../../../../../src/infra/guards/record.js";
 import type { StoredFact } from "../../../../../../src/infra/substrate/store/event-store-types.js";
-import type { GitAiAttributionService } from "../../../../../../src/orchestration/agent-runtime/git-ai-attribution-service.js";
 import { FUNCTION_TOOL_PRESENTATION } from "../../../../../../src/orchestration/agent-runtime/llm/types.js";
 import { stableSystemPrompt } from "../../../../../../src/orchestration/agent-runtime/llm/system-prompt-tiers.js";
 import { resolveModelInteractionProfile } from "../../../../../../src/orchestration/agent-runtime/request/prompt/model-interaction-profile.js";
@@ -16,9 +15,10 @@ import { createToolConcurrencyGate } from "../../../../../../src/orchestration/a
 import { callerToolGrant } from "../../../../../../src/orchestration/agent-runtime/tools/dispatch/tool-exposure-planner.js";
 import type { ExecutionWhitelist } from "../../../../../../src/orchestration/agent-runtime/tools/dispatch/tool-policy.js";
 import { settleFileMutationArtifact } from "../../../../../../src/orchestration/agent-runtime/tools/edit/file-mutation-artifact.js";
-import { directCodeModeOutput, type RuntimeTool, type ToolAttributionIdentity, type ToolResult } from "../../../../../../src/orchestration/agent-runtime/tools/types.js";
+import { directCodeModeOutput, type RuntimeTool, type ToolResult } from "../../../../../../src/orchestration/agent-runtime/tools/types.js";
 import * as sessionArtifacts from "../../../../../../src/orchestration/session/persistence/storage/session-artifacts.js";
 import { temporaryDirectories } from "../../../../../helpers/directories.js";
+import { recordingAttribution } from "../../../../../helpers/git-ai-attribution.js";
 import { codeModeRuntimeOver, codeModeServices } from "../../../../../helpers/code-mode-worker.js";
 import { plannedRequest, RequestToolMap, testCapabilityModules, testKernelToolDeps, testRuntimeConfigCapture } from "../../../../../helpers/request-tool-surface.js";
 import { committingFactWriter, eventPublisher, nestedContext, nestedTool } from "./_nested-tool-dispatch-fixtures.js";
@@ -181,17 +181,7 @@ describe("script calls of direct tools", () => {
   });
 
   it("offers a script's file edit to Git AI attribution once, under the nested call", async () => {
-    const offered: Array<Parameters<GitAiAttributionService["direct"]>[0]> = [];
-    const service: GitAiAttributionService = {
-      canonicalRepositoryRoot: "/scratch/repository",
-      status: () => ({ kind: "available" }),
-      subscribe: () => () => {},
-      checkAvailability: async () => ({ kind: "available" }),
-      registerRequest: (registration) => registration,
-      direct: (operation) => { offered.push(operation); },
-      dispose: async () => {},
-    };
-    const identity: ToolAttributionIdentity = { service, repositoryRoot: "/scratch/repository", requestId: "request-1", profileId: "work", enabled: true, conversationId: "conversation-1", model: "model-1", transcriptBytes: 0, transcript: () => ({ messages: [] }) };
+    const { identity, offered } = recordingAttribution();
     const ids: string[] = [];
     const edit = nestedTool("edit", async (_input, ctx) => {
       ids.push(ctx.toolUseId);
@@ -200,7 +190,7 @@ describe("script calls of direct tools", () => {
     });
     const batch = createNestedToolDispatchBatch({
       executionAdmission: () => ({ ok: true }), tools: new RequestToolMap([["edit", edit]]),
-      context: { ...nestedContext(), gitAiAttribution: service, attributionIdentity: identity }, gate: createToolConcurrencyGate(10),
+      context: { ...nestedContext(), attributionIdentity: identity }, gate: createToolConcurrencyGate(10),
       parentToolUseId: "outer", publisher: eventPublisher([]),
     });
     await Effect.runPromise(batch.execute("edit", {}));

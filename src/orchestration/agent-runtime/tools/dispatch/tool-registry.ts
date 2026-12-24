@@ -203,6 +203,7 @@ export function deriveChildRuntimeSurfaces(
     ...(parent.allowPersistentProcesses ? { allowPersistentProcesses: parent.allowPersistentProcesses } : {}),
     ...(parent.enforcedShellWriteGuard ? { enforcedShellWriteGuard: parent.enforcedShellWriteGuard } : {}),
     ...(parent.foregroundBashHold ? { foregroundBashHold: parent.foregroundBashHold } : {}),
+    ...(parent.gitAiAttribution ? { gitAiAttribution: parent.gitAiAttribution } : {}),
     ...(parent.streamingEditValidation ? { streamingEditValidation: parent.streamingEditValidation } : {}),
     ...(parent.headless ? { headless: true } : {}),
     ...(parent.sessions ? { sessions: parent.sessions } : {}),

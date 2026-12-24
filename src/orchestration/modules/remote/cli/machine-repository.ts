@@ -3,7 +3,7 @@ import { isAbsolute, sep } from "node:path"
 
 import type { OwnedCommandRunner } from "../../../../infra/owned-command.js"
 import { serveLaneFor } from "../../../../infra/platform/cli-subprocess.js"
-import { accountProjectDirectories, type StartupDirectories } from "../../../../infra/platform/files/directory-authorities.js"
+import { containingRepositoryRoot, type StartupDirectories } from "../../../../infra/platform/files/directory-authorities.js"
 import { parseRepository } from "../../../../protocol/git/repository-reference.js"
 import { createAccountProjectRegistry } from "../../../app-service/account/account-project-registry.js"
 import type { MachineSetupHost } from "../../../module-contract/cli-contribution.js"
@@ -62,7 +62,7 @@ export async function inspectMachineProject(placement: string, directories: Star
   try {
     const root = (await registry.list()).find(({ projectRoot }) => identity.placementId(projectRoot) === placement)?.projectRoot
     if (root === undefined) throw new Error("The machine no longer offers that project.")
-    const { canonicalRepositoryRoot: repositoryRoot } = accountProjectDirectories(directories, root)
+    const repositoryRoot = containingRepositoryRoot(root)
     if (!repositoryRoot) return { home, root }
     const names = await repositories(repositoryRoot, run)
     return { home, root, repositoryRoot, repository: names.get("origin") ?? names.values().next().value ?? "" }
@@ -91,7 +91,7 @@ export async function machineProject(host: MachineSetupHost, placement: string):
 /** Only a matching remote of the Git work tree containing this invocation
  *  admits project files. A same-named checkout alone is not evidence. */
 export async function localClone(directories: StartupDirectories, project: MachineProject, run: OwnedCommandRunner): Promise<string | undefined> {
-  const root = directories.canonicalRepositoryRoot
+  const root = containingRepositoryRoot(directories.executionCwd)
   if (!root || !project.repository) return
   const names = await repositories(root, run)
   return [...names.values()].includes(project.repository) ? root : undefined

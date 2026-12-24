@@ -6,7 +6,6 @@ import type { RuntimeShutdownOwners } from "../../runtime/runtime-shutdown.js"
 export function completeProjectExecutionOwnership(scope: RuntimeOwnership, input: {
   /** Only a served runtime queues startup recovery; a one-shot runtime continues nothing. */
   readonly served: boolean
-  readonly hasAttributionService: boolean
   readonly stateReleaseResources: readonly string[]
 }): RuntimeShutdownOwners {
   scope.shutdown("provider-observations", "stop-runners")
@@ -54,7 +53,7 @@ export function completeProjectExecutionOwnership(scope: RuntimeOwnership, input
     "module-projection",
     "git-ai-attribution-projection",
     "module-transports",
-    ...(input.hasAttributionService ? ["git-ai-attribution-service"] : []),
+    "git-ai-attribution-service",
     "output-projection", "kept-output-projection", "status-projection", "budget-projection", "question-projection",
     "module-protocol-runtimes",
     "definition-root-watch",

@@ -1,97 +1,105 @@
-import { isAbsolute, resolve, sep } from "node:path"
-import { canonicalPathWithMissingTail } from "../../infra/platform/files/canonical-path.js"
+import { dirname, join, sep } from "node:path"
 import { Log } from "../../infra/diagnostics/log.js"
-import { processLoginShellPath, type LoginShellPath } from "../../infra/environment/login-shell-path.js"
 import { createBackgroundLane } from "../../infra/diagnostics/operation-log.js"
+import { coalesceRepeats } from "../../infra/diagnostics/repeat-coalescer.js"
+import { processLoginShellPath, type LoginShellPath } from "../../infra/environment/login-shell-path.js"
 import type { OwnedCommandRunner } from "../../infra/owned-command.js"
+import { resolveContainingRepositoryRoot } from "../../infra/platform/files/directory-authorities.js"
+import { SESSIONS_DIR } from "../../infra/platform/files/paths.js"
+import type { DaemonizingCommandOptions } from "../../infra/supervision/persistent/daemonizing-command.js"
 import { withDeadline } from "../../infra/timing/with-deadline.js"
 import type { GitAiAttributionStatus } from "../../protocol/git/git-ai-attribution-protocol-types.js"
 
 const CHECKPOINT_ARGS = Object.freeze(["checkpoint", "agent-v1", "--hook-input", "stdin"])
-const COMMAND_TIMEOUT_MS = 2_000
+const COMMAND_TIMEOUT_MS = 10_000
+/** How long one successful start of git-ai's own service counts. The service can end while Flywheel runs, such as on
+ *  `git-ai bg shutdown`. */
+const SERVICE_PROOF_MS = 5 * 60_000
 const DISPOSAL_DRAIN_MS = 500
-const MAX_QUEUED_OPERATIONS = 32
-const MAX_QUEUED_BYTES = 8 * 1_024 * 1_024
+const MAX_QUEUED_BYTES = 64 * 1_024 * 1_024
+/** git-ai ignores each file of one checkpoint after the first 1,000. */
+const MAX_CHECKPOINT_FILES = 256
+const LOSS_WINDOW_MS = 60_000
+/** The folder of session scratch inside a project. Its files are disposable and never committed to the project's
+ *  repository, but a repository that an agent clones into it is an ordinary one. */
+const SESSION_FILES = `${sep}${join(SESSIONS_DIR)}${sep}`
 const log = Log.create({ service: "git-ai-attribution" })
 /** The agent name that every git-ai checkpoint of Flywheel carries: a git-ai wire value, not a name Flywheel shows. */
 const GIT_AI_AGENT_NAME = "opencode"
 const SAFE_ENVIRONMENT_KEYS = ["PATH", "HOME", "USERPROFILE", "TMPDIR", "TMP", "TEMP", "SystemRoot", "SYSTEMROOT", "COMSPEC", "ComSpec", "PATHEXT", "LANG", "LC_ALL"] as const
 
 interface JsonObject { readonly [key: string]: unknown }
-interface StringEnvironment { [key: string]: string }
+interface Environment { readonly [key: string]: string | undefined }
 
-export interface GitAiTranscriptMessage {
-  readonly type: "user" | "assistant" | "tool_use"
-  readonly text?: string
-  readonly name?: string
-  readonly input?: JsonObject
-  readonly timestamp: string
-}
-
-export interface GitAiRequestRegistration {
-  readonly requestId: string
+/** The model and the conversation that the checkpoints of one request name. */
+export interface GitAiCredit {
   readonly model: string
   readonly conversationId: string
-  readonly transcript: () => { readonly messages: readonly GitAiTranscriptMessage[] }
-  readonly transcriptBytes: number
 }
 
-interface GitAiDirectFile {
+/** One changed file under its canonical path. A file that is absent on a side has the text "" there. */
+export interface GitAiFile {
   readonly path: string
   readonly beforeContent: string
   readonly afterContent: string
 }
 
 interface AttributionOperation {
-  readonly identity: GitAiRequestRegistration
-  readonly files: readonly GitAiDirectFile[]
+  readonly identity: GitAiCredit
+  readonly files: readonly GitAiFile[]
 }
 
-function canonicalRepositoryPath(authoredPath: string, repositoryRoot: string): string | undefined {
-  try {
-    const unresolved = isAbsolute(authoredPath) ? authoredPath : resolve(repositoryRoot, authoredPath)
-    const path = canonicalPathWithMissingTail(unresolved)
-    return path === repositoryRoot || path.startsWith(repositoryRoot + sep) ? path : undefined
-  } catch {
-    return undefined
-  }
-}
+/** Why git-ai did not learn of some changed files, or of the next commit, which names no file here. */
+type LossReason = "queue-full" | "git-ai-unavailable" | "service-not-started" | "checkpoint-failed" | "checkpoint-timed-out" | "launch-failed"
+interface Loss { readonly files: number; readonly exitCode?: number | null }
 
 export interface GitAiAttributionService {
-  readonly canonicalRepositoryRoot: string
   status(): GitAiAttributionStatus
   subscribe(listener: (status: GitAiAttributionStatus) => void): () => void
   checkAvailability(): Promise<GitAiAttributionStatus>
-  registerRequest(registration: GitAiRequestRegistration): GitAiRequestRegistration | undefined
-  /** Queues one human and one AI checkpoint for files a tool call published. */
+  /** Queues the report of the files that a tool call changed: for each Git work tree that holds some of them, one human
+   *  checkpoint with their text before the change, then one AI checkpoint with their text after it. Never throws. */
   direct(operation: AttributionOperation): void
+  /** Resolves when git-ai can record a commit: each operation queued before this call was sent, and git-ai's own service
+   *  runs. Resolves also when one of them failed, and never rejects. */
+  readyForCommit(): Promise<void>
   dispose(): Promise<void>
 }
 
 export interface GitAiAttributionServiceOptions {
-  readonly canonicalRepositoryRoot: string
   readonly runOwnedCommand: OwnedCommandRunner
+  readonly runDaemonizingCommand: (command: readonly string[], options: DaemonizingCommandOptions) => Promise<number | undefined>
   /** Finds git-ai on the given search PATH, or on the process's own PATH when it is undefined. */
   readonly resolveExecutable?: (path: string | undefined) => string | null
   /** The PATH agent commands use. A service started from a desktop app
    *  inherits a minimal PATH that misses the user's own install directories. */
   readonly loginShellPath?: Pick<LoginShellPath, "current" | "watch">
+  /** A monotonic clock in milliseconds. */
+  readonly now?: () => number
 }
 
-/** Owns one bounded FIFO checkpoint lane for one canonical repository. Failures
- * are observations only: attribution never changes a tool's result or rejection. */
+/** Owns the one bounded FIFO checkpoint lane of a project runtime. Failures are
+ *  observations only: attribution never changes a tool's result or rejection. */
 export function createGitAiAttributionService(options: GitAiAttributionServiceOptions): GitAiAttributionService {
   const disposal = new AbortController()
   const lane = createBackgroundLane(log, "git-ai-attribution")
+  const now = options.now ?? (() => performance.now())
   const environment = safeEnvironment(process.env)
   const loginShellPath = options.loginShellPath ?? processLoginShellPath
   const resolveExecutable = options.resolveExecutable ?? ((path) => Bun.which("git-ai", path === undefined ? undefined : { PATH: path }))
   let executable: string | undefined
-  let queuedOperations = 0
+  let serviceProvenAtMs = Number.NEGATIVE_INFINITY
   let queuedBytes = 0
   let accepting = true
   let availability: GitAiAttributionStatus = Object.freeze({ kind: "checking" })
   const availabilitySubscribers = new Set<(status: GitAiAttributionStatus) => void>()
+  // At most one WARN for each reason in each window: the first loss, then a count of the repeats.
+  const losses = coalesceRepeats<Loss>({
+    windowMs: LOSS_WINDOW_MS,
+    first: (reason, loss) => log.warn("git-ai did not learn of agent work", { reason, ...loss }),
+    repeated: (reason, { count, events, windowMs }) => log.warn("git-ai still did not learn of agent work", { reason, repeats: count, windowMs, exitCodes: [...new Set(events.flatMap(({ exitCode }) => exitCode ?? []))] }),
+  })
+  const lose = (reason: LossReason, loss: Loss): void => { losses.observe(reason, loss) }
 
   function setAvailability(next: GitAiAttributionStatus): GitAiAttributionStatus {
     availability = Object.freeze(next)
@@ -121,91 +129,85 @@ export function createGitAiAttributionService(options: GitAiAttributionServiceOp
     if (accepting && executable === undefined && availability.kind !== "checking") resolveAvailability()
   })
 
-  function registerRequest(registration: GitAiRequestRegistration): GitAiRequestRegistration | undefined {
-    if (!accepting || resolveAvailability().kind !== "available") return undefined
-    return Object.freeze(registration)
-  }
-
-  function checkpointCommand(): readonly string[] | undefined {
-    if (executable === undefined && resolveAvailability().kind !== "available") return undefined
-    return executable === undefined ? undefined : [executable, ...CHECKPOINT_ARGS]
+  /** Starts git-ai's own background service unless it runs. That service records every report and every commit. Each
+   *  git-ai command starts it too, but the container of an owned command ends what the command leaves running. */
+  async function startService(command: string, files: number): Promise<void> {
+    if (now() - serviceProvenAtMs < SERVICE_PROOF_MS) return
+    const exitCode = await options.runDaemonizingCommand([command, "bg", "start"], {
+      // The service pushes the notes itself, so it needs all that Git finds in an agent's shell command, such as the SSH agent.
+      env: withSearchPath(process.env, loginShellPath.current()),
+      timeoutMs: COMMAND_TIMEOUT_MS,
+      signal: disposal.signal,
+    }).catch(() => undefined)
+    if (exitCode === 0) serviceProvenAtMs = now()
+    else lose("service-not-started", { files, ...(exitCode === undefined ? {} : { exitCode }) })
   }
 
   /** Resolves true only when the checkpoint ran and exited 0. */
-  async function runCheckpoint(stdin: string): Promise<boolean> {
-    const command = checkpointCommand()
-    if (!command) return false
+  async function sendCheckpoint(command: string, root: string, files: number, payload: JsonObject): Promise<boolean> {
     try {
-      const result = await options.runOwnedCommand(command, {
-        cwd: options.canonicalRepositoryRoot,
+      const { exitCode, timedOut } = await options.runOwnedCommand([command, ...CHECKPOINT_ARGS], {
+        cwd: root,
         env: withSearchPath(environment, loginShellPath.current()),
-        stdin,
+        stdin: JSON.stringify(payload),
         timeoutMs: COMMAND_TIMEOUT_MS,
         signal: disposal.signal,
       })
-      return result.exitCode === 0 && !result.timedOut
+      if (exitCode === 0 && !timedOut) return true
+      lose(timedOut ? "checkpoint-timed-out" : "checkpoint-failed", { files, exitCode })
     } catch {
-      return false
+      lose("launch-failed", { files })
     }
+    return false
   }
 
-  /** Drops the job when the lane is closed or its operation or byte budget is spent. */
-  function enqueue(payloads: () => readonly JsonObject[], bytes: number): void {
-    if (!accepting || queuedOperations >= MAX_QUEUED_OPERATIONS || queuedBytes + bytes > MAX_QUEUED_BYTES) return
-    queuedOperations += 1
-    queuedBytes += bytes
-    lane.runInBackground("checkpoint", async () => {
-      try {
-        for (const payload of payloads()) {
-          if (!await runCheckpoint(JSON.stringify(payload))) return
-        }
-      } finally {
-        queuedOperations -= 1
-        queuedBytes -= bytes
+  async function report({ identity, files }: AttributionOperation): Promise<void> {
+    if (executable === undefined) resolveAvailability()
+    if (executable === undefined) return lose("git-ai-unavailable", { files: files.length })
+    const workTrees = await filesByWorkTree(files)
+    if (workTrees.size > 0) await startService(executable, files.length)
+    for (const [root, held] of workTrees) {
+      for (let start = 0; start < held.length; start += MAX_CHECKPOINT_FILES) {
+        const batch = held.slice(start, start + MAX_CHECKPOINT_FILES)
+        const paths = batch.map(({ path }) => path)
+        // `human` keeps the earlier uncommitted lines from the agent, except up to three directly beside its own, which
+        // git-ai's recovery gives to it. `known_human` would keep those too, but it claims that a person wrote every
+        // uncredited line, also one of a formatter or a generator.
+        const before = await sendCheckpoint(executable, root, batch.length, {
+          type: "human",
+          repo_working_dir: root,
+          will_edit_filepaths: paths,
+          dirty_files: Object.fromEntries(batch.map(({ path, beforeContent }) => [path, beforeContent])),
+        })
+        if (before) await sendCheckpoint(executable, root, batch.length, {
+          type: "ai_agent",
+          repo_working_dir: root,
+          agent_name: GIT_AI_AGENT_NAME,
+          model: identity.model,
+          conversation_id: identity.conversationId,
+          // git-ai reads no transcript since 1.4.0, and an older version refuses a checkpoint without the field.
+          transcript: { messages: [] },
+          edited_filepaths: paths,
+          dirty_files: Object.fromEntries(batch.map(({ path, afterContent }) => [path, afterContent])),
+        })
       }
-    })
-  }
-
-  function dirtyFiles(files: readonly GitAiDirectFile[], image: "beforeContent" | "afterContent"): JsonObject {
-    return Object.fromEntries(files.map((file) => [file.path, file[image]]))
-  }
-
-  function humanPayload(operation: AttributionOperation): JsonObject {
-    return {
-      type: "human",
-      repo_working_dir: options.canonicalRepositoryRoot,
-      dirty_files: dirtyFiles(operation.files, "beforeContent"),
-      will_edit_filepaths: operation.files.map((file) => file.path),
     }
-  }
-
-  function aiPayload(operation: AttributionOperation): JsonObject {
-    return {
-      type: "ai_agent",
-      repo_working_dir: options.canonicalRepositoryRoot,
-      transcript: operation.identity.transcript(),
-      agent_name: GIT_AI_AGENT_NAME,
-      dirty_files: dirtyFiles(operation.files, "afterContent"),
-      edited_filepaths: operation.files.map((file) => file.path),
-      model: operation.identity.model,
-      conversation_id: operation.identity.conversationId,
-    }
-  }
-
-  function operationBytes(operation: AttributionOperation): number {
-    let bytes = operation.identity.model.length * 2 + operation.identity.conversationId.length * 2 + operation.identity.transcriptBytes
-    for (const file of operation.files) bytes += (file.path.length + file.beforeContent.length + file.afterContent.length) * 2
-    return bytes
   }
 
   function direct(operation: AttributionOperation): void {
-    const files = operation.files.flatMap((file) => {
-      const path = canonicalRepositoryPath(file.path, options.canonicalRepositoryRoot)
-      return path === undefined ? [] : [{ ...file, path }]
+    if (!accepting) return
+    const bytes = operation.files.reduce((sum, file) => sum + (file.path.length + file.beforeContent.length + file.afterContent.length) * 2, 0)
+    if (queuedBytes + bytes > MAX_QUEUED_BYTES) return lose("queue-full", { files: operation.files.length })
+    queuedBytes += bytes
+    lane.runInBackground("checkpoint", async () => {
+      try { await report(operation) } finally { queuedBytes -= bytes }
     })
-    if (files.length === 0) return
-    const admitted = { ...operation, files }
-    enqueue(() => [humanPayload(admitted), aiPayload(admitted)], operationBytes(admitted))
+  }
+
+  async function readyForCommit(): Promise<void> {
+    const command = executable
+    if (accepting && command !== undefined) lane.runInBackground("service", () => startService(command, 0))
+    await lane.settled()
   }
 
   async function dispose(): Promise<void> {
@@ -219,21 +221,38 @@ export function createGitAiAttributionService(options: GitAiAttributionServiceOp
       disposal.abort()
       await withDeadline(lane.settled(), DISPOSAL_DRAIN_MS).catch(() => undefined)
     }
+    losses.end()
     availabilitySubscribers.clear()
   }
 
   return Object.freeze({
-    canonicalRepositoryRoot: options.canonicalRepositoryRoot,
     status: () => availability,
     subscribe: (listener: (status: GitAiAttributionStatus) => void) => { availabilitySubscribers.add(listener); return () => { availabilitySubscribers.delete(listener) } },
     checkAvailability,
-    registerRequest,
     direct,
+    readyForCommit,
     dispose,
   })
 }
 
-function safeEnvironment(source: NodeJS.ProcessEnv): StringEnvironment {
+/** The files that a Git work tree holds, by the root of that work tree. git-ai refuses a whole checkpoint that names one
+ *  file outside every repository. */
+async function filesByWorkTree(files: readonly GitAiFile[]): Promise<ReadonlyMap<string, readonly GitAiFile[]>> {
+  const roots = new Map<string, string | undefined>()
+  const held = new Map<string, GitAiFile[]>()
+  for (const file of files) {
+    const directory = dirname(file.path)
+    if (!roots.has(directory)) roots.set(directory, await resolveContainingRepositoryRoot(directory))
+    const root = roots.get(directory)
+    if (root === undefined || file.path.includes(SESSION_FILES, root.length)) continue
+    const group = held.get(root)
+    if (group) group.push(file)
+    else held.set(root, [file])
+  }
+  return held
+}
+
+function safeEnvironment(source: Environment): Environment {
   const entries: Array<[string, string]> = []
   for (const key of SAFE_ENVIRONMENT_KEYS) {
     const value = source[key]
@@ -242,6 +261,6 @@ function safeEnvironment(source: NodeJS.ProcessEnv): StringEnvironment {
   return Object.fromEntries(entries)
 }
 
-function withSearchPath(environment: StringEnvironment, path: string | undefined): StringEnvironment {
+function withSearchPath(environment: Environment, path: string | undefined): Environment {
   return path === undefined ? environment : { ...environment, PATH: path }
 }

@@ -2,48 +2,21 @@ import { describe, expect, test } from "bun:test"
 import { mkdirSync, realpathSync, symlinkSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 
-import { accountProjectDirectories, selectInteractiveStartupDirectories, selectStartupDirectories } from "../../../../../src/infra/platform/files/directory-authorities.js"
+import { containingRepositoryRoot, selectInteractiveStartupDirectories, selectStartupDirectories } from "../../../../../src/infra/platform/files/directory-authorities.js"
 import { errorMessage } from "../../../../../src/infra/diagnostics/error-message.js"
 import { temporaryDirectories } from "../../../../helpers/directories.js"
 
 const temporary = temporaryDirectories()
 const temporaryRoot = () => temporary("flywheel-directory-authorities-")
 
-describe("canonical repository identity", () => {
-  test("accepts a .git file used by linked worktrees and submodules", () => {
-    const root = temporaryRoot()
-    writeFileSync(join(root, ".git"), "gitdir: ../common/worktrees/example\n")
-    const nested = join(root, "src")
-    mkdirSync(nested)
+test("a repository reached through a symlink is named by its canonical root", () => {
+  const parent = temporaryRoot()
+  const root = join(parent, "repo")
+  mkdirSync(join(root, ".git"), { recursive: true })
+  const alias = join(parent, "alias")
+  symlinkSync(root, alias, "dir")
 
-    expect(selectStartupDirectories({ cwd: nested, home: root, env: {} }).canonicalRepositoryRoot).toBe(realpathSync(root))
-  })
-
-  test("canonicalizes a symlinked repository before publication", () => {
-    const parent = temporaryRoot()
-    const root = join(parent, "repo")
-    mkdirSync(join(root, ".git"), { recursive: true })
-    const alias = join(parent, "alias")
-    symlinkSync(root, alias, "dir")
-
-    expect(selectStartupDirectories({ cwd: alias, home: parent, env: {} }).canonicalRepositoryRoot).toBe(realpathSync(root))
-  })
-})
-
-describe("an account service project open", () => {
-  test("discovers a new repository when reopening a project that had no Git identity", () => {
-    const root = temporaryRoot()
-    const project = join(root, "packages", "app")
-    mkdirSync(project, { recursive: true })
-    const selected = selectStartupDirectories({ cwd: project, home: root, env: {}, opensProject: true })
-    expect(selected.canonicalRepositoryRoot).toBeUndefined()
-    expect(accountProjectDirectories(selected, selected.projectRoot).canonicalRepositoryRoot).toBeUndefined()
-
-    mkdirSync(join(root, ".git"))
-    const opened = accountProjectDirectories(selected, project)
-    expect(opened.executionCwd).toBe(project)
-    expect(opened.canonicalRepositoryRoot).toBe(realpathSync(root))
-  })
+  expect(containingRepositoryRoot(alias)).toBe(realpathSync(root))
 })
 
 describe("an unusable exact selection", () => {
@@ -78,7 +51,6 @@ describe("the account home is never an implicit project", () => {
     const home = accountHome()
     const cwd = join(home, "notes")
     const startup = selectStartupDirectories({ cwd, home, env: {}, opensProject: true })
-    expect(startup.canonicalRepositoryRoot).toBe(home)
     expect(startup.projectRoot).toBe(cwd)
     const selected = await selectInteractiveStartupDirectories({ cwd, home, env: {}, opensProject: true }, () => { throw new Error("no choice is asked") })
     expect(selected.projectRoot).toBe(cwd)

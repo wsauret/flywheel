@@ -8,7 +8,7 @@ import type { AgentLoopOptions } from "../../../../../src/orchestration/agent-ru
 import type { ProviderRequestAuditWriter } from "../../../../../src/orchestration/agent-runtime/llm/provider-request-audit.js"
 import { createAgentRuntime } from "../../../../../src/orchestration/agent-runtime/runner/factory.js"
 import type { StreamingEditValidationService } from "../../../../../src/orchestration/agent-runtime/tools/edit/streaming-edit-validation.js"
-import type { GitAiAttributionService } from "../../../../../src/orchestration/agent-runtime/git-ai-attribution-service.js"
+import { recordingAttribution } from "../../../../helpers/git-ai-attribution.js"
 import type { AgentOptions, HeadlessPrompt, RunnableAgentOptions } from "../../../../../src/orchestration/agent-runtime/types.js"
 import type { AgentOptionsOverride } from "../_runner-options.js"
 import type { RequestProviderRuntime, RequestToolSurfaceOwner } from "../../../../../src/orchestration/agent-runtime/request/request-tool-surface.js"
@@ -573,13 +573,8 @@ describe("runtime tool surface completion", () => {
       toolsGeneration: () => 0,
     } satisfies McpPorts
     const moduleServices = composeModuleServices([["mcp", { ports }], ["code-mode", codeModeService()]])
-    const attributedRequests: string[] = []
-    const gitAiAttribution: GitAiAttributionService = {
-      canonicalRepositoryRoot: definitions.projectRoot,
-      status: () => ({ kind: "available" }), subscribe: () => () => {}, checkAvailability: async () => ({ kind: "available" }),
-      registerRequest: (registration) => { attributedRequests.push(registration.requestId); return registration },
-      direct: () => {}, dispose: async () => {},
-    }
+    const { service: gitAiAttribution, offered } = recordingAttribution()
+    const written = join(directories.projectRoot, "written.txt")
     const requestedTools: string[][] = []
     let requests = 0
     const client = asModelClient({
@@ -589,6 +584,7 @@ describe("runtime tool surface completion", () => {
         requestedTools.push(options.tools.map((tool) => tool.name))
         if (requests++ === 0) {
           yield { kind: "tool_use", toolCall: { id: "child", name: "skill", input: { action: "child-run", skill_id: "fixture.child", script: "run.ts", input: {} } } }
+          yield { kind: "tool_use", toolCall: { id: "write", name: "write", input: { path: written, content: "made\n" } } }
           yield { kind: "done", stopReason: "tool_use" }
           return
         }
@@ -618,6 +614,6 @@ describe("runtime tool surface completion", () => {
     expect(childRuns).toEqual(["fixture.child"])
     expect(openedTurns).toEqual([directories.executionCwd, directories.executionCwd])
     expect(requestedTools.map((names) => names.includes("code"))).toEqual([true, true])
-    expect(attributedRequests).toHaveLength(2)
+    expect(offered).toEqual([{ identity: expect.objectContaining({ model: "test", conversationId: "conversation-1" }), files: [{ path: written, beforeContent: "", afterContent: "made\n" }] }])
   })
 })

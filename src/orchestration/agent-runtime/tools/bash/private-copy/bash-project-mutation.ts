@@ -62,7 +62,7 @@ const PUBLICATION_WINDOW = 256;
  *  attribution learn of them. A later build that adopted the command holds
  *  only what its handover row carries of the call, so it lands without the
  *  call's read ledger and attribution identity, which live in memory only. */
-type MutationLandingContext = Pick<ToolContext, "sessionId" | "toolUseId" | "modelRequestId" | "parentToolUseId" | "sessionEventWriter" | "sessionEventStore" | "readLedger" | "gitAiAttribution" | "attributionIdentity">;
+type MutationLandingContext = Pick<ToolContext, "sessionId" | "toolUseId" | "modelRequestId" | "parentToolUseId" | "sessionEventWriter" | "sessionEventStore" | "readLedger" | "attributionIdentity">;
 
 /** The landing of each copy this process lands for a command a previous build
  *  handed over, by the copy's home, for the life of the process. A host and the
