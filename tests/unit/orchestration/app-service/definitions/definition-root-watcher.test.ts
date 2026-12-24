@@ -12,13 +12,14 @@ class FakeWatcher {
 
 /** A directory observer the test drives: one listener per root. */
 function fakeDirectories() {
-  const listeners = new Map<string, () => void>()
+  const listeners = new Map<string, (name?: string) => void>()
   return {
-    watchDirectory(dir: string, listener: () => void) {
+    watchDirectory(dir: string, listener: (name?: string) => void) {
       listeners.set(dir, listener)
       return new FakeWatcher()
     },
-    change(dir: string) { listeners.get(dir)?.() },
+    /** Reports a change of the entry `name` below `dir`, or of an entry that the platform does not name. */
+    change(dir: string, name?: string) { listeners.get(dir)?.(name) },
   }
 }
 
@@ -106,4 +107,22 @@ describe("definition root watch", () => {
     expect(reloads).toBe(0)
     expect(() => watch.bind({ reload: () => kept })).toThrow("already bound")
   })
-})
+
+  test("a package lock under a root runs nothing, with either separator; a definition file, another dot entry, and an unnamed change each reload", async () => {
+    const directories = fakeDirectories()
+    const dir = root()
+    const watch = watchDefinitionRoots({ roots: [{ dir, owned: true }], debounceMs: 5, watchDirectory: directories.watchDirectory })
+    let reloads = 0
+    watch.bind({ reload: () => { reloads += 1; return kept } })
+    // Loading an owned skill takes a lock file in the store root's lock directory.
+    for (const name of [".locks", ".locks/probe-skill.lock", ".locks\\probe-skill.lock"]) directories.change(dir, name)
+    await Bun.sleep(15)
+    expect(reloads).toBe(0)
+    // The reload reads operation records and baselines below other dot entries, and persona roots read dot directories.
+    for (const [index, name] of ["probe-skill/SKILL.md", "probe-skill\\SKILL.md", ".operations/0001.json", "probe-skill/.base/SKILL.md", undefined].entries()) {
+      directories.change(dir, name)
+      await Bun.sleep(15)
+      expect(reloads).toBe(index + 1)
+    }
+    await watch.dispose()
+  })})

@@ -23,6 +23,9 @@ import {
   type LockHold,
 } from "./ownership-file-lock.js";
 
+/** The directory, beside the packages of one store, that holds their lock files. A lock file changes no package. */
+export const PACKAGE_LOCK_DIRECTORY = ".locks";
+
 export async function withPackageLocks<T>(packageDirs: readonly string[], fn: () => Promise<T>): Promise<T> {
   const ordered = canonicalPackageDirs(packageDirs);
   return withFileMutationQueues(ordered, () => withDurableLocks(ordered, fn));
@@ -107,7 +110,7 @@ function lockName(packageDir: string): string {
 }
 
 function openLockDirectory(packageDir: string): ContainedDirectory {
-  const missing: string[] = [".locks"];
+  const missing: string[] = [PACKAGE_LOCK_DIRECTORY];
   let ancestor = dirname(packageDir);
   for (;;) {
     const held = openExistingContainedDirectory(ancestor, []);

@@ -1,4 +1,5 @@
 import { lstatSync, readlinkSync, realpathSync } from "node:fs";
+import { realpath } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, parse, resolve, sep, win32 } from "node:path";
 
 function isMissingPathError(error: unknown): boolean {
@@ -18,6 +19,25 @@ export function canonicalPathWithMissingTail(filePath: string): string {
   while (true) {
     try {
       return resolve(realpathSync.native(existing), ...missingTail);
+    } catch (error) {
+      if (!isMissingPathError(error)) throw error;
+      const parent = dirname(existing);
+      if (parent === existing) throw error;
+      missingTail.unshift(basename(existing));
+      existing = parent;
+    }
+  }
+}
+
+/** `canonicalPathWithMissingTail` for a caller that can wait: the same walk and the same result, with no file call
+ *  on the calling thread. */
+export async function resolveCanonicalPathWithMissingTail(filePath: string): Promise<string> {
+  const missingTail: string[] = [];
+  let existing = resolve(filePath);
+
+  while (true) {
+    try {
+      return resolve(await realpath(existing), ...missingTail);
     } catch (error) {
       if (!isMissingPathError(error)) throw error;
       const parent = dirname(existing);

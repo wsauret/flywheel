@@ -1,4 +1,5 @@
 import { spyOn } from "bun:test"
+import * as fs from "node:fs"
 
 /** Whether a confirmed directory watch holds derived values on this platform.
  *  Windows computes every read until a native run proves its watch, so a case
@@ -18,7 +19,20 @@ export function capturedIntervals() {
     },
   }))
   return {
-    revalidate: () => { for (const revalidation of revalidations) if (typeof revalidation === "function") revalidation() },
+    /** Runs each captured revalidation once and resolves when all of them have finished. */
+    revalidate: async (): Promise<void> => { await Promise.all(revalidations.map((revalidation) => typeof revalidation === "function" ? revalidation() : undefined)) },
     restore: () => { spy.mockRestore() },
+  }
+}
+
+/** The `node:fs` calls that examine or read an entry on the calling thread. */
+const SYNCHRONOUS_FILE_CALLS = ["lstatSync", "statSync", "fstatSync", "existsSync", "accessSync", "readdirSync", "readlinkSync", "openSync", "readSync", "readFileSync"] as const
+
+/** Counts the synchronous `node:fs` examinations and reads that this thread makes until `restore`. */
+export function synchronousFileCalls() {
+  const spies = SYNCHRONOUS_FILE_CALLS.map((name) => spyOn(fs, name))
+  return {
+    count: () => spies.reduce((total, spy) => total + spy.mock.calls.length, 0),
+    restore: () => { for (const spy of spies) spy.mockRestore() },
   }
 }

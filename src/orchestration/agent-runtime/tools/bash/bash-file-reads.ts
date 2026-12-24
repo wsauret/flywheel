@@ -21,7 +21,7 @@ import { createHash } from "node:crypto";
 import { readFile, stat } from "node:fs/promises";
 import { dirname, isAbsolute, relative, resolve, sep } from "node:path";
 
-import { canonicalMutationPath } from "../../../../infra/process/locks/file-mutation-queue.js";
+import { resolveCanonicalMutationPath } from "../../../../infra/process/locks/file-mutation-queue.js";
 import type { ResolvedShellCommands } from "./policy/bash-command-policy.js";
 import { shownUncompressed } from "./execution/bash-compressor.js";
 import type { LineRange } from "../files/file-read-ledger.js";
@@ -61,9 +61,9 @@ export async function recordShellFileReads(resolved: ResolvedShellCommands | und
   const reads = shellFileReads(resolved);
   if (reads.length === 0) return;
   const position = await context.projectionReader?.capturePosition() ?? 0;
-  const projectRoot = canonicalMutationPath(context.projectRoot);
+  const projectRoot = await resolveCanonicalMutationPath(context.projectRoot);
   for (const read of reads) {
-    const path = projectFile(resolve(context.executionCwd, read.path), projectRoot);
+    const path = await projectFile(resolve(context.executionCwd, read.path), projectRoot);
     if (path === undefined) continue;
     const bytes = await fileBytes(path);
     if (bytes === undefined) continue;
@@ -117,16 +117,16 @@ function catNumbered(text: string): string {
 async function namedProjectFiles(command: string, context: ToolContext): Promise<string[]> {
   const words = command.split(WORD_SEPARATORS).filter((word) => word !== "" && !word.startsWith("-") && !word.startsWith("~") && !word.includes("$"));
   const bases = [context.executionCwd, ...words.flatMap((word, index) => words[index - 1] === "cd" ? [resolve(context.executionCwd, word)] : [])];
-  const projectRoot = canonicalMutationPath(context.projectRoot);
+  const projectRoot = await resolveCanonicalMutationPath(context.projectRoot);
   const files = new Set<string>();
-  const add = (path: string): boolean => {
-    const file = projectFile(path, projectRoot);
+  const add = async (path: string): Promise<boolean> => {
+    const file = await projectFile(path, projectRoot);
     if (file !== undefined) files.add(file);
     return files.size < MAX_NAMED_FILES;
   };
   for (const word of words) {
     if (!GLOB.test(word)) {
-      for (const base of isAbsolute(word) ? [word] : bases) if (!add(resolve(base, word))) return [...files];
+      for (const base of isAbsolute(word) ? [word] : bases) if (!await add(resolve(base, word))) return [...files];
       continue;
     }
     // A recursive glob can walk the whole project for every command that spells one, such as a search filter.
@@ -136,7 +136,7 @@ async function namedProjectFiles(command: string, context: ToolContext): Promise
     for (const root of roots) {
       try {
         for await (const match of new Bun.Glob(isAbsolute(word) ? relative(root, word) : word).scan({ cwd: root, onlyFiles: true, absolute: true })) {
-          if (!add(match)) return [...files];
+          if (!await add(match)) return [...files];
         }
       } catch {
         // A directory that does not exist matches nothing.
@@ -146,9 +146,10 @@ async function namedProjectFiles(command: string, context: ToolContext): Promise
   return [...files];
 }
 
-/** The canonical form of `path` when it lies inside the canonical `projectRoot`, or undefined. */
-function projectFile(path: string, projectRoot: string): string | undefined {
-  const canonical = canonicalMutationPath(path);
+/** The canonical form of `path` when it lies inside the canonical `projectRoot`, or undefined. A command names a
+ *  path with each of its words, so the path is resolved off the calling thread. */
+async function projectFile(path: string, projectRoot: string): Promise<string | undefined> {
+  const canonical = await resolveCanonicalMutationPath(path);
   const fromRoot = relative(projectRoot, canonical);
   return fromRoot === "" || fromRoot === ".." || fromRoot.startsWith(`..${sep}`) || isAbsolute(fromRoot) ? undefined : canonical;
 }

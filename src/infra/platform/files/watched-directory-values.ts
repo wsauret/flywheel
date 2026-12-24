@@ -23,9 +23,20 @@
  *  the watch. A revalidation that cannot examine the path ends the hold, so a
  *  failed examination never reaches the timer that runs it. Watch events (`changed`) and writers in
  *  this process (`noteDirectoryChange`, which runs before the writer returns,
- *  so this process never reads its own write stale) are faster paths. */
+ *  so this process never reads its own write stale) are faster paths.
+ *
+ *  The identity of the path that a lease arms on is taken in the call that
+ *  makes the lease, so no replacement can come before it.
+ *
+ *  A revalidation runs for the whole life of each watch, so it examines the
+ *  path and the files with asynchronous calls only: the kernel can block a file
+ *  call for seconds on a machine that is short of memory, and a synchronous
+ *  call would stop the caller's event loop for that time. A held value is
+ *  therefore dropped when the examination that started in its period ends, and
+ *  a blocked examination delays that by the time it is blocked. */
 
-import { lstatSync } from "node:fs";
+import { lstatSync, type Stats } from "node:fs";
+import { lstat } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 
 /** Holding is unproven on Windows: a watch event can name an entry by its 8.3
@@ -38,8 +49,9 @@ const HOLDS_VALUES = process.platform !== "win32";
 interface Holder {
   /** Whether the value held for `path` derives from the entry `name`, or from any entry when `name` is undefined. */
   reads(path: string, name: string | undefined): boolean;
-  /** Whether an input of the value held for `path` has another identity than when the value was computed. */
-  stale(path: string): boolean;
+  /** The inputs of the value held for `path`: each entry name with the identity it had when the value was
+   *  computed. Each held value has its own map. */
+  inputs(path: string): ReadonlyMap<string, string> | undefined;
   forget(path: string): void;
 }
 
@@ -55,8 +67,9 @@ export interface DirectoryWatchLease {
   /** The watch's periodic revalidation: drops the values whose files changed,
    *  stops holding when a directory on the path changed or cannot be examined,
    *  and confirms the lease at the first call while `watching` states that
-   *  the watch armed. It never throws. */
-  revalidate(watching: boolean): void;
+   *  the watch armed. It makes no synchronous file call and never rejects.
+   *  A caller starts the next revalidation after this one resolved. */
+  revalidate(watching: boolean): Promise<void>;
   /** The watch stopped, failed, or no longer watches the directory at this path. Idempotent. */
   release(): void;
 }
@@ -94,43 +107,81 @@ function forgetWhere(path: string, entry: WatchedDirectory, test: (holder: Holde
   }
 }
 
-/** The identity of each component that `path` resolves through, from the
- *  root to `path` itself, so a replaced parent or a symlink in its place
+/** The identity of each component that `path` resolves through, from
+ *  `path` itself to the root, so a replaced parent or a symlink in its place
  *  differs. Undefined when a component cannot be examined or `path` is no directory. */
-function containmentIdentity(path: string): string | undefined {
+async function containmentIdentity(path: string): Promise<string | undefined> {
   try {
-    const identities: string[] = [];
-    for (let component = path; ; component = dirname(component)) {
-      const stats = lstatSync(component, { throwIfNoEntry: false });
-      if (stats === undefined || (component === path && !stats.isDirectory())) return undefined;
-      identities.push(`${stats.dev}:${stats.ino}`);
-      if (dirname(component) === component) return identities.join("/");
-    }
+    return containmentIdentityOf(await Promise.all(componentsOf(path).map((component) => lstat(component))));
   } catch {
     return undefined;
   }
 }
 
-/** An entry that cannot be examined has the identity of an absent one. */
-function fileIdentity(directory: string, name: string): string {
+/** `containmentIdentity` for the lease, which takes it before its caller can yield. */
+function containmentIdentitySync(path: string): string | undefined {
   try {
-    const stats = lstatSync(join(directory, name), { throwIfNoEntry: false });
-    return stats === undefined ? "" : `${stats.dev}:${stats.ino}:${stats.size}:${stats.mtimeMs}:${stats.ctimeMs}`;
+    return containmentIdentityOf(componentsOf(path).map((component) => lstatSync(component)));
+  } catch {
+    return undefined;
+  }
+}
+
+function componentsOf(path: string): readonly string[] {
+  const components = [path];
+  for (let parent = dirname(path); parent !== components.at(-1); parent = dirname(parent)) components.push(parent);
+  return components;
+}
+
+function containmentIdentityOf(stats: readonly Stats[]): string | undefined {
+  return stats[0]?.isDirectory() === true ? stats.map(({ dev, ino }) => `${dev}:${ino}`).join("/") : undefined;
+}
+
+function identityOf(stats: Stats | undefined): string {
+  return stats === undefined ? "" : `${stats.dev}:${stats.ino}:${stats.size}:${stats.mtimeMs}:${stats.ctimeMs}`;
+}
+
+/** An entry that cannot be examined has the identity of an absent one. */
+async function fileIdentity(directory: string, name: string): Promise<string> {
+  try {
+    return identityOf(await lstat(join(directory, name)));
   } catch {
     return "";
   }
 }
 
+/** `fileIdentity` for a read, which returns its value in the same call. */
+function fileIdentitySync(directory: string, name: string): string {
+  try {
+    return identityOf(lstatSync(join(directory, name), { throwIfNoEntry: false }));
+  } catch {
+    return "";
+  }
+}
+
+/** Drops each value of which an input has another identity now than when the value was computed. A value
+ *  that a read computed while the inputs were examined has its own inputs, which the next revalidation examines. */
+async function forgetStale(path: string, entry: WatchedDirectory): Promise<void> {
+  const examined = new Map([...entry.holders].map((holder) => [holder, holder.inputs(path)]));
+  const names = new Set([...examined.values()].flatMap((inputs) => [...inputs?.keys() ?? []]));
+  const now = new Map(await Promise.all([...names].map(async (name) => [name, await fileIdentity(path, name)] as const)));
+  forgetWhere(path, entry, (holder) => {
+    const inputs = holder.inputs(path);
+    return inputs !== undefined && inputs === examined.get(holder) && [...inputs].some(([name, identity]) => now.get(name) !== identity);
+  });
+}
+
 /** Starts one watch's claim on `directory`. Reads hold nothing until the lease confirms. */
 export function leaseDirectoryWatch(directory: string): DirectoryWatchLease {
   const path = resolve(directory);
-  const armed = containmentIdentity(path);
+  const armed = containmentIdentitySync(path);
   const entry = directories.get(path) ?? { confirmedLeases: 0, leases: 0, holders: new Set<Holder>() };
   directories.set(path, entry);
   entry.leases += 1;
   let state: "pending" | "confirmed" | "released" = "pending";
+  const released = (): boolean => state === "released";
   const release = (): void => {
-    if (state === "released") return;
+    if (released()) return;
     if (state === "confirmed") entry.confirmedLeases -= 1;
     state = "released";
     entry.leases -= 1;
@@ -138,14 +189,16 @@ export function leaseDirectoryWatch(directory: string): DirectoryWatchLease {
     if (entry.leases === 0) directories.delete(path);
   };
   return {
-    changed: (name) => { if (state !== "released") forgetWhere(path, entry, (holder) => holder.reads(path, name)); },
-    revalidate: (watching) => {
-      if (state === "released") return;
-      if (armed === undefined || containmentIdentity(path) !== armed) {
+    changed: (name) => { if (!released()) forgetWhere(path, entry, (holder) => holder.reads(path, name)); },
+    revalidate: async (watching) => {
+      if (released()) return;
+      const now = await containmentIdentity(path);
+      if (released()) return;
+      if (armed === undefined || now !== armed) {
         release();
         return;
       }
-      forgetWhere(path, entry, (holder) => holder.stale(path));
+      await forgetStale(path, entry);
       if (state !== "pending" || !watching || !HOLDS_VALUES) return;
       state = "confirmed";
       entry.confirmedLeases += 1;
@@ -168,7 +221,7 @@ export function heldDirectoryDerivation<T>(files: readonly string[], options: He
   const values = new Map<string, { readonly value: T; readonly inputs: string; readonly identities: ReadonlyMap<string, string> }>();
   const holder: Holder = {
     reads: (path, name) => name === undefined || (values.get(path)?.identities.has(name) ?? false),
-    stale: (path) => [...values.get(path)?.identities ?? []].some(([name, identity]) => fileIdentity(path, name) !== identity),
+    inputs: (path) => values.get(path)?.identities,
     forget: (path) => { values.delete(path); },
   };
   return {
@@ -179,8 +232,8 @@ export function heldDirectoryDerivation<T>(files: readonly string[], options: He
       const held = values.get(path);
       if (held !== undefined && held.inputs === inputs) return held.value;
       // Taken before the computation, so a file that changes while it reads is computed again.
-      const identities = new Map(files.map((name) => [name, fileIdentity(path, name)]));
-      for (const name of options.listed?.(path) ?? []) identities.set(name, fileIdentity(path, name));
+      const identities = new Map(files.map((name) => [name, fileIdentitySync(path, name)]));
+      for (const name of options.listed?.(path) ?? []) identities.set(name, fileIdentitySync(path, name));
       const value = compute();
       if (options.holds?.(value) === false) {
         values.delete(path);

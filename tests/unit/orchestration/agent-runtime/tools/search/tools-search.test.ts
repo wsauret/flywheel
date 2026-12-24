@@ -69,7 +69,17 @@ describe("search tool", () => {
     const files = await searchDefinition.execute({ pattern: "needle", path: "src" }, context);
     expect(files.content).toEndWith("\n\nsrc/sub/b-new.ts\nsrc/sub/a-old.ts");
 
-    const content = await searchDefinition.execute({ pattern: "needle", path: "src", output_mode: "content" }, context);
+    // Recording the shown matches resolves no path synchronously: a search that shows matches costs what a search that shows none costs.
+    const resolutions = spyOn(fs.realpathSync, "native");
+    let content: Awaited<ReturnType<typeof searchDefinition.execute>>;
+    try {
+      await searchDefinition.execute({ pattern: "absent-from-every-file", path: "src", output_mode: "content" }, context);
+      const withoutMatches = resolutions.mock.calls.length;
+      content = await searchDefinition.execute({ pattern: "needle", path: "src", output_mode: "content" }, context);
+      expect(resolutions.mock.calls.length - withoutMatches).toBe(withoutMatches);
+    } finally {
+      resolutions.mockRestore();
+    }
     expect(content.content).toContain("# src/sub/a-old.ts\n*1|needle");
     const canonical = canonicalMutationPath(older);
     const bytes = fs.readFileSync(older);

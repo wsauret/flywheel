@@ -106,6 +106,21 @@ describe("bash tool: file reads count as reads", () => {
     expect(versionStaleness(unnamed.root, unnamed.ledger, "a.ts")).toBe("unread");
   });
 
+  it("records a file shown through a link under its physical path, skips a missing name, and resolves no path synchronously for the words of a command", async () => {
+    fs.symlinkSync(path.join(project, "a.ts"), path.join(project, "a-link.ts"));
+    try {
+      const linked = await ledgerAfter("cat missing.ts a-link.ts", 0, (root) => fs.readFileSync(path.join(root, "a.ts"), "utf8"));
+      expect(versionStaleness(linked.root, linked.ledger, "a.ts")).toBeUndefined();
+      const inferred = await ledgerAfter("cat a-link.ts");
+      expect(staleness(inferred.root, inferred.ledger, "a.ts", { start: 1, end: 3 })).toBeUndefined();
+    } finally { fs.rmSync(path.join(project, "a-link.ts")); }
+    // The rest of a bash call resolves paths too, so the count is compared between a short and a long command.
+    using resolutions = spyOn(fs.realpathSync, "native");
+    await ledgerAfter("echo one", 0, () => "shown\n");
+    const short = resolutions.mock.calls.length;
+    await ledgerAfter("echo one two three four five six seven eight", 0, () => "shown\n");
+    expect(resolutions.mock.calls.length - short).toBe(short);
+  });
   it("records nothing for a failed command, shell syntax beyond plain reads, a file outside the project, or output compression would shorten", async () => {
     for (const [command, exitCode] of [
       ["cat a.ts", 1],

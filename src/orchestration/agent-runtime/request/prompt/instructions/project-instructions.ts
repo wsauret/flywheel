@@ -87,17 +87,32 @@ interface CollectedInstructions {
   readonly userGlobal?: InstructionSection;
 }
 
+/** The boundaries of each set of roots that this process loaded instructions for. The roots are selected once at
+ *  startup (ARCH-DIRECTORIES-003), so their physical paths are resolved once: resolving them at every load made
+ *  four synchronous file calls on the caller's thread at each turn start. A set that cannot be resolved is not held. */
+const resolvedBoundaries = new Map<string, InstructionBoundaries>();
+
+function instructionBoundaries(projectRoot: string, accountHome: string, userDataRoot: string): InstructionBoundaries {
+  const roots = [projectRoot, accountHome, userDataRoot].join("\0");
+  let boundaries = resolvedBoundaries.get(roots);
+  if (boundaries === undefined) {
+    boundaries = {
+      projectRoots: uniquePaths(projectRoot, canonicalPathWithMissingTail(projectRoot)),
+      homeRoots: uniquePaths(accountHome, canonicalPathWithMissingTail(accountHome)),
+      protectedRoots: uniquePaths(
+        canonicalPathWithMissingTail(userDataRoot),
+        canonicalPathWithMissingTail(join(projectRoot, ".flywheel")),
+      ),
+    };
+    resolvedBoundaries.set(roots, boundaries);
+  }
+  return boundaries;
+}
+
 function collectInstructionSections(input: AgentInstructionsInput): CollectedInstructions {
   const projectRoot = resolve(input.projectRoot);
   const accountHome = resolve(input.accountHome);
-  const boundaries: InstructionBoundaries = {
-    projectRoots: uniquePaths(projectRoot, canonicalPathWithMissingTail(projectRoot)),
-    homeRoots: uniquePaths(accountHome, canonicalPathWithMissingTail(accountHome)),
-    protectedRoots: uniquePaths(
-      canonicalPathWithMissingTail(input.userDataRoot),
-      canonicalPathWithMissingTail(join(projectRoot, ".flywheel")),
-    ),
-  };
+  const boundaries = instructionBoundaries(projectRoot, accountHome, input.userDataRoot);
   const omissions: InstructionOmission[] = [];
   const projectFiles = walkForInstructionFiles(
     startDir(input.executionCwd, projectRoot),

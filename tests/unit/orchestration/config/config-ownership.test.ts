@@ -1,12 +1,13 @@
 import { expect, test, spyOn } from "bun:test";
 import * as fs from "node:fs";
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import * as filePromises from "node:fs/promises";
+import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { heldDirectoryPrototype } from "../../../helpers/contained-directory-spies.js";
 import { join } from "node:path";
-import { withConfigOwnership, withConfigOwnershipBlocking, type ConfigReadResult } from "../../../../src/orchestration/config/config-file.js";
+import { watchConfigFile, withConfigOwnership, withConfigOwnershipBlocking, type ConfigReadResult } from "../../../../src/orchestration/config/config-file.js";
 import { createRuntimeConfigOwner } from "../../../../src/orchestration/config/runtime-config-owner.js";
 import { temporaryDirectories } from "../../../helpers/directories.js";
-import { HOLDS_DIRECTORY_VALUES } from "../../../helpers/held-directory-values.js";
+import { capturedIntervals, HOLDS_DIRECTORY_VALUES, synchronousFileCalls } from "../../../helpers/held-directory-values.js";
 
 const temporaryDirectory = temporaryDirectories();
 
@@ -166,6 +167,52 @@ test("a use-time observer stats nothing while a confirmed watch holds the config
     lstat.mockRestore();
     await owner.dispose();
   }
+});
+
+test("the config watch's periodic revalidation reports a replacement that no watch event reports, once, with no synchronous file call", async () => {
+  const configPath = join(temporaryDirectory("config-watch-sweep-"), "flywheel.toml");
+  writeFileSync(configPath, "show_thinking = true\n");
+  let changes = 0;
+  const intervals = capturedIntervals();
+  const watch = (() => {
+    try {
+      return watchConfigFile({ configPath }, () => { changes += 1; }, { watchDirectory: () => ({ close: () => {} }) });
+    } finally { intervals.restore(); }
+  })();
+  const calls = synchronousFileCalls();
+  try {
+    await intervals.revalidate();
+    expect(changes).toBe(0);
+    // Every Flywheel write publishes a new file by rename.
+    writeFileSync(`${configPath}.next`, "show_thinking = false\n");
+    renameSync(`${configPath}.next`, configPath);
+    await intervals.revalidate();
+    expect(changes).toBe(1);
+    await intervals.revalidate();
+    expect(changes).toBe(1);
+    expect(calls.count()).toBe(0);
+  } finally {
+    calls.restore();
+    watch.dispose();
+  }
+});
+
+test("a disposed config watch examines nothing, whether a late event or a revalidation asks", async () => {
+  const configPath = join(temporaryDirectory("config-watch-disposed-"), "flywheel.toml");
+  writeFileSync(configPath, "show_thinking = true\n");
+  let emit: (name?: string) => void = () => { throw new Error("the watch did not arm"); };
+  const intervals = capturedIntervals();
+  const watch = (() => {
+    try {
+      return watchConfigFile({ configPath }, () => {}, { debounceMs: 1, watchDirectory: (_directory, onChanged) => { emit = onChanged; return { close: () => {} }; } });
+    } finally { intervals.restore(); }
+  })();
+  watch.dispose();
+  using examinations = spyOn(filePromises, "lstat");
+  emit("flywheel.toml");
+  await Bun.sleep(10);
+  await intervals.revalidate();
+  expect(examinations).not.toHaveBeenCalled();
 });
 
 test("a use-time observer never reuses a refused read", async () => {

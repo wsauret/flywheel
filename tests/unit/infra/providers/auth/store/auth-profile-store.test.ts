@@ -7,7 +7,8 @@ import { ContainedPathError } from "../../../../../../src/infra/platform/files/d
 import * as containedDirectories from "../../../../../../src/infra/platform/files/descriptor-directory.js";
 import { authDir } from "../../../../../../src/infra/platform/files/paths.js";
 import { temporaryDirectories } from "../../../../../helpers/directories.js";
-import { HOLDS_DIRECTORY_VALUES } from "../../../../../helpers/held-directory-values.js";
+import { capturedIntervals, HOLDS_DIRECTORY_VALUES, synchronousFileCalls } from "../../../../../helpers/held-directory-values.js";
+import { heldDirectoryPrototype } from "../../../../../helpers/contained-directory-spies.js";
 
 const temporaryDirectory = temporaryDirectories();
 describe("AuthProfileStore", () => {
@@ -245,8 +246,14 @@ describe("AuthProfileStore", () => {
       if (typeof callback === "function") notify = (event, filename) => { callback(event, filename); };
       return controlled;
     });
-    const watcher = store.watchCatalog(() => {}, (error) => { throw error; }, { revalidateMs: 1 });
-    await Bun.sleep(5);
+    const intervals = capturedIntervals();
+    const watcher = (() => {
+      try {
+        return store.watchCatalog(() => {}, (error) => { throw error; });
+      } finally { intervals.restore(); }
+    })();
+    // The first revalidation after the watch armed confirms its hold.
+    await intervals.revalidate();
     const opens = spyOn(containedDirectories, "openExistingContainedDirectory");
     try {
       const held = store.inspect();
@@ -434,6 +441,61 @@ describe("AuthProfileStore", () => {
     watcher.dispose();
     rmSync(directory);
     expect(changes).toBe(0);
+  });
+
+  test("the periodic revalidations of the profile watches make no synchronous file call while nothing changes, and each still reports a change that no watch event reports", async () => {
+    const fs = await import("node:fs");
+    const root = temporaryDirectory("auth-profile-watch-sweep-");
+    const store = new AuthProfileStore(root);
+    const access = await store.create("work", "Work");
+    access.writeFile("auth.json", "{}");
+    access.close();
+    (await store.create("personal", "Personal")).close();
+    await store.writeStickyProfile("work");
+    const directory = authDir(root, "work");
+    const controlled = fs.watch(root, () => {});
+    const watching = spyOn(fs, "watch").mockImplementation(() => controlled);
+    const silent = { watchDirectory: () => ({ close: () => {} }) };
+    const changes = { auth: 0, active: 0 };
+    const intervals = capturedIntervals();
+    const watchers = (() => {
+      try {
+        return [
+          store.watchCatalog(() => {}, (error) => { throw error; }),
+          store.watchAuthFile(directory, () => { changes.auth += 1; }, silent),
+          store.watchActiveProfile(() => { changes.active += 1; }, silent),
+        ];
+      } finally { intervals.restore(); }
+    })();
+    // The first period confirms each hold, and the auth watch then reads the file once more to hold its revision.
+    await intervals.revalidate();
+    const held = store.inspect();
+    const reads = spyOn(heldDirectoryPrototype(), "readFile");
+    const calls = synchronousFileCalls();
+    try {
+      for (let period = 0; period < 3; period += 1) await intervals.revalidate();
+      expect(calls.count()).toBe(0);
+      // Where the platform holds nothing, the auth watch reads its file through its descriptor at each period, as before.
+      expect(reads.mock.calls.length).toBe(HOLDS_DIRECTORY_VALUES ? 0 : 3);
+      expect(changes).toEqual({ auth: 0, active: 0 });
+      if (HOLDS_DIRECTORY_VALUES) expect(store.inspect()).toBe(held);
+
+      // Edits in place: no directory entry is renamed, and the silent watches report nothing.
+      writeFileSync(join(directory, "auth.json"), JSON.stringify({ edited: true }));
+      writeFileSync(join(root, "auth", ".active-profile"), "personal");
+      writeFileSync(join(directory, "profile.json"), JSON.stringify({ displayName: "Edited" }));
+      await intervals.revalidate();
+      expect(changes).toEqual({ auth: 1, active: 1 });
+      expect(store.inspect()).toMatchObject({ stickyProfile: "personal", profiles: [{ id: "personal", displayName: "Personal" }, { id: "work", displayName: "Edited" }] });
+      await intervals.revalidate();
+      expect(changes).toEqual({ auth: 1, active: 1 });
+    } finally {
+      reads.mockRestore();
+      calls.restore();
+      for (const watcher of watchers) watcher.dispose();
+      watching.mockRestore();
+      controlled.close();
+    }
   });
 
   test("refuses symlinks at auth, profile, marker, and manifest boundaries", async () => {

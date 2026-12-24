@@ -18,7 +18,9 @@
 
 import * as path from "node:path";
 import { randomUUID } from "node:crypto";
-import { lstatSync, watch } from "node:fs";
+import { lstatSync, type Stats, watch } from "node:fs";
+import { lstat } from "node:fs/promises";
+import { coalescedRuns } from "../../infra/async/coalesced-runs.js";
 import { withLockIn, acquireLockSyncIn, releaseLockIn, type LockHold } from "../../infra/process/locks/ownership-file-lock.js";
 import type { ContainedDirectory, ContainedFileSnapshot } from "../../infra/platform/files/descriptor-directory/descriptor-directory-contract.js";
 import { openContainedDirectory, openExistingContainedDirectory } from "../../infra/platform/files/descriptor-directory.js";
@@ -39,7 +41,9 @@ const WATCH_DEBOUNCE_MS = 100;
  *  the machine is loaded, and this process would then publish settings the file
  *  stopped stating. Revalidation is one `lstat` of one entry and notifies only
  *  when the published file really changed, so the watch stays the fast path and
- *  this is what makes freshness a guarantee. */
+ *  this is what makes freshness a guarantee. It examines the file with an
+ *  asynchronous call, because it runs for the whole life of the process and
+ *  the kernel can block a file call for seconds on a loaded machine. */
 const WATCH_REVALIDATE_MS = 1000;
 
 const log = Log.create({ service: "config-file" });
@@ -273,22 +277,25 @@ export function watchConfigFile(location: ConfigFileLocation, onChange: () => vo
   const lease = leaseDirectoryWatch(path.dirname(configPath));
   // Taken before the watch arms, so a replacement the watch misses while it
   // arms still differs at the first revalidation.
-  let observed = publishedIdentity(configPath);
+  let observed = publishedIdentitySync(configPath);
   let pending: ReturnType<typeof setTimeout> | undefined;
+  let disposed = false;
 
-  const revalidate = (): void => {
-    const identity = publishedIdentity(configPath);
-    if (identity !== observed) {
-      observed = identity;
-      lease.changed();
-      onChange();
-    }
-  };
+  // One at a time, so each compares with what the one before it saw.
+  const revalidate = coalescedRuns(async () => {
+    if (disposed) return;
+    const identity = await publishedIdentity(configPath);
+    if (disposed || identity === observed) return;
+    observed = identity;
+    lease.changed();
+    onChange();
+  });
 
   const schedule = (name?: string): void => {
+    if (disposed) return;
     lease.changed(name);
     if (pending) clearTimeout(pending);
-    pending = setTimeout(() => { pending = undefined; revalidate(); }, debounceMs);
+    pending = setTimeout(revalidate, debounceMs);
     pending.unref();
   };
 
@@ -310,14 +317,15 @@ export function watchConfigFile(location: ConfigFileLocation, onChange: () => vo
 
   // Unreferenced, so the revalidation of an idle runtime never holds the
   // process open, and cleared on dispose, so it never outlives its consumer.
-  const revalidation = setInterval(() => {
-    lease.revalidate(watcher !== undefined);
-    revalidate();
-  }, options.revalidateMs ?? WATCH_REVALIDATE_MS);
+  const revalidation = setInterval(coalescedRuns(async () => {
+    await lease.revalidate(watcher !== undefined);
+    await revalidate();
+  }), options.revalidateMs ?? WATCH_REVALIDATE_MS);
   revalidation.unref();
 
   return {
     dispose: () => {
+      disposed = true;
       clearInterval(revalidation);
       if (pending) clearTimeout(pending);
       watcher?.close();
@@ -339,25 +347,37 @@ function watchDirectoryEntries(directory: string, onChanged: (name?: string) => 
  *  ownership can compare this identity with the one it took before that read,
  *  and reuse the read while the two are equal. */
 export function publishedConfigIdentity(location: ConfigFileLocation): string {
-  return publishedIdentity(path.resolve(configFilePath(location)));
+  return publishedIdentitySync(path.resolve(configFilePath(location)));
 }
 
 /** `publishedConfigIdentity`, held while a confirmed `watchConfigFile` watches the file's directory.
  *  A file at an overridden path with another name is not the file the hold watches, so it is examined each time. */
 export function heldConfigIdentity(location: ConfigFileLocation): string {
   const configPath = path.resolve(configFilePath(location));
-  if (path.basename(configPath) !== CONFIG_FILE_NAME) return publishedIdentity(configPath);
-  return HELD_IDENTITY.read(path.dirname(configPath), () => publishedIdentity(configPath));
+  if (path.basename(configPath) !== CONFIG_FILE_NAME) return publishedIdentitySync(configPath);
+  return HELD_IDENTITY.read(path.dirname(configPath), () => publishedIdentitySync(configPath));
+}
+
+function identityOf(stats: Stats | undefined): string {
+  return stats === undefined ? "" : `${stats.ino}:${stats.size}:${stats.mtimeMs}:${stats.ctimeMs}`;
 }
 
 /** The identity is a change token and never settings, so this seam still
  *  states nothing about what the file says. An entry that cannot be examined
  *  is treated as absent, because an absent notification is degraded freshness
  *  and never an error. */
-function publishedIdentity(configPath: string): string {
+async function publishedIdentity(configPath: string): Promise<string> {
   try {
-    const stats = lstatSync(configPath, { throwIfNoEntry: false });
-    return stats === undefined ? "" : `${stats.ino}:${stats.size}:${stats.mtimeMs}:${stats.ctimeMs}`;
+    return identityOf(await lstat(configPath));
+  } catch {
+    return "";
+  }
+}
+
+/** `publishedIdentity` for a caller that returns its answer in the same call. */
+function publishedIdentitySync(configPath: string): string {
+  try {
+    return identityOf(lstatSync(configPath, { throwIfNoEntry: false }));
   } catch {
     return "";
   }

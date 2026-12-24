@@ -1,9 +1,11 @@
 import { Schema } from "effect"
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync } from "node:fs"
-import { basename, join } from "node:path"
+import { basename, join, relative } from "node:path"
 import { antigravityEnginePath, separatedAntigravityEnvironment, type AntigravityEngineHost } from "../../../../infra/providers/antigravity-engine.js"
 import { readAppVersion } from "../../../../infra/update/distribution/app-version.js"
 import { writeFileAtomic } from "../../../../infra/platform/files/atomic-write.js"
+import { errnoCode } from "../../../../infra/platform/files/system-error.js"
+import { heldDirectoryDerivation, noteDirectoryChange } from "../../../../infra/platform/files/watched-directory-values.js"
 import { errorMessage } from "../../../../infra/diagnostics/error-message.js"
 import type { ExternalLoginDefinition, ExternalLoginPorts } from "../../../../infra/providers/llm/access/access-provider.js"
 import { Log } from "../../../../infra/diagnostics/log.js"
@@ -66,6 +68,20 @@ type AccountRecord = typeof AccountRecordSchema.Type
 
 const warnedRecords = new Set<string>()
 
+const LOGINS_FOLDER = basename(loginsDirectory(""))
+/** The logins of a profile directory, from its login folder and the account record of each login. A turn start reads
+ *  them many times, and they change only with a login or a logout, so the profile's watch holds them. A record that
+ *  could not be read can heal with no change to a file, so a read that met one is not held. */
+const PROFILE_LOGINS = heldDirectoryDerivation<{ readonly logins: readonly ProfileLogin[]; readonly complete: boolean }>([LOGINS_FOLDER], {
+  listed: (authDir) => loginDirectories(authDir).map((loginDir) => relative(authDir, accountRecordPath(loginDir))),
+  holds: ({ complete }) => complete,
+})
+
+/** This process added, changed, or removed a login of the profile in `authDir`. */
+function noteLoginsChange(authDir: string): void {
+  noteDirectoryChange(authDir, LOGINS_FOLDER)
+}
+
 /** A login again of an account whose sign-in named another Google account. The login's record and observations stay
  *  as they were; its account must log in again with the account it names. */
 class AccountMismatchError extends Error {
@@ -103,14 +119,15 @@ function enginePath(profile: AntigravityProfile): string {
 
 /** The account record of the login directory `loginDir`: none when the directory holds no record yet (a sign-in
  *  that has not completed), and none, with one warning per file and process, when the record has a shape that this
- *  release does not know. The file stays as it is. */
-function readAccountRecord(loginDir: string): AccountRecord | undefined {
+ *  release does not know. The file stays as it is. Throws when the file is there and cannot be read. */
+function accountRecord(loginDir: string): AccountRecord | undefined {
   const path = accountRecordPath(loginDir)
   let text: string
   try {
     text = readFileSync(path, "utf8")
-  } catch {
-    return undefined
+  } catch (error) {
+    if (errnoCode(error) === "ENOENT") return undefined
+    throw error
   }
   let raw: unknown
   try {
@@ -127,6 +144,15 @@ function readAccountRecord(loginDir: string): AccountRecord | undefined {
   return undefined
 }
 
+/** `accountRecord`, with none for a record that cannot be read. */
+function readAccountRecord(loginDir: string): AccountRecord | undefined {
+  try {
+    return accountRecord(loginDir)
+  } catch {
+    return undefined
+  }
+}
+
 /** Every login directory of the auth profile in `authDir`, in name order. */
 function loginDirectories(authDir: string): readonly string[] {
   const root = loginsDirectory(authDir)
@@ -137,10 +163,19 @@ function loginDirectories(authDir: string): readonly string[] {
 /** Every login directory of the auth profile in `authDir`, with the account whose record it holds, if any. A read of
  *  Flywheel's own records with no launch, so it is safe at startup. */
 export function antigravityLogins(authDir: string): readonly ProfileLogin[] {
-  return loginDirectories(authDir).map((loginDir) => {
-    const record = readAccountRecord(loginDir)
-    return record === undefined ? { loginDir } : { loginDir, account: { accountId: record.accountId, identity: record.identity, configDir: loginDir } }
-  })
+  return PROFILE_LOGINS.read(authDir, () => {
+    let complete = true
+    const logins = loginDirectories(authDir).map((loginDir): ProfileLogin => {
+      try {
+        const record = accountRecord(loginDir)
+        return record === undefined ? { loginDir } : { loginDir, account: { accountId: record.accountId, identity: record.identity, configDir: loginDir } }
+      } catch {
+        complete = false
+        return { loginDir }
+      }
+    })
+    return { logins, complete }
+  }).logins
 }
 
 /** The accounts of the auth profile in `authDir`, one per login directory whose account record this release reads. */
@@ -365,7 +400,10 @@ export async function loginAntigravityAccount(profile: AntigravityProfile, ports
   enginePath(profile)
   const accountId = previous?.accountId ?? crypto.randomUUID()
   const loginDir = previous?.configDir ?? join(loginsDirectory(profile.authDir), accountId)
-  if (previous === undefined) mkdirSync(loginDir, { recursive: true, mode: 0o700 })
+  if (previous === undefined) {
+    mkdirSync(loginDir, { recursive: true, mode: 0o700 })
+    noteLoginsChange(profile.authDir)
+  }
   // A logout that failed after a sign-in that named no account keeps the new directory, so a later logout can end the
   // token that agy still holds there.
   let keptForLogout = false
@@ -383,9 +421,13 @@ export async function loginAntigravityAccount(profile: AntigravityProfile, ports
     if (previous !== undefined && signedIn !== previous.identity) throw new AccountMismatchError(previous.identity, signedIn)
     const now = new Date().toISOString()
     writeAccountRecord(loginDir, { version: 1, accountId, identity: signedIn, createdAt: readAccountRecord(loginDir)?.createdAt ?? now, refreshedAt: now })
+    noteLoginsChange(profile.authDir)
     return signedIn
   }).catch((error: unknown) => {
-    if (previous === undefined && !keptForLogout) rmSync(loginDir, { recursive: true, force: true })
+    if (previous === undefined && !keptForLogout) {
+      rmSync(loginDir, { recursive: true, force: true })
+      noteLoginsChange(profile.authDir)
+    }
     throw error
   })
   log.info("Google Antigravity login completed", { login: accountId, reconnect: previous !== undefined })
@@ -404,7 +446,7 @@ async function endLogin(profile: AntigravityProfile, loginDir: string, ports: Lo
  *  every file, so a later attempt can end the token that agy still holds. */
 async function endOwnedLogin(profile: AntigravityProfile, loginDir: string, ports: LogoutPorts): Promise<void> {
   await engineLogout(profile, loginDir, ports)
-  rmSync(loginDir, { recursive: true, force: true })
+  try { rmSync(loginDir, { recursive: true, force: true }) } finally { noteLoginsChange(profile.authDir) }
   profile.observations.forget(loginDir)
   log.info("Google Antigravity login ended", { login: basename(loginDir) })
 }

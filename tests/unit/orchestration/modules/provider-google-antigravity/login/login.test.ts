@@ -1,10 +1,12 @@
 import { describe, expect, spyOn, test } from "bun:test"
+import * as fs from "node:fs"
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs"
 import { join, relative } from "node:path"
 import { Log } from "../../../../../../src/infra/diagnostics/log.js"
 import type { LauncherScope } from "../../../../../../src/infra/process-supervisor.js"
 import {
   antigravityAccounts,
+  antigravityLogins,
   loginAntigravityAccount,
   logoutAntigravityAccount,
   logoutProfileAntigravityAccounts,
@@ -12,7 +14,9 @@ import {
 import { createLoginObservations } from "../../../../../../src/orchestration/modules/provider-google-antigravity/login/login-status.js"
 import { withLoginOwnership } from "../../../../../../src/orchestration/modules/provider-google-antigravity/engine/engine-process.js"
 import { createProcessRecord } from "../../../../../../src/orchestration/modules/provider-google-antigravity/engine/session-files.js"
+import { leaseDirectoryWatch } from "../../../../../../src/infra/platform/files/watched-directory-values.js"
 import { temporaryDirectories } from "../../../../../helpers/directories.js"
+import { HOLDS_DIRECTORY_VALUES, synchronousFileCalls } from "../../../../../helpers/held-directory-values.js"
 import { AGY, engineHost, fakeAgy, GOOD_CODE, pastePorts, profile, SIGN_IN_URL } from "../_fake-agy.js"
 
 const temporaryDirectory = temporaryDirectories()
@@ -306,4 +310,68 @@ describe("the Google Antigravity accounts of a profile", () => {
     }
     expect(readFileSync(join(loginDir, "account.json"), "utf8")).toBe(text)
   })
+
+  // Only a platform that holds values reads the records less often than it is asked.
+  test.if(HOLDS_DIRECTORY_VALUES)("are read once while a confirmed watch holds the profile directory, again after another process changes a login, and at once after a login or a logout in this process", async () => {
+    const { home, authDir } = place()
+    const root = join(authDir, "antigravity")
+    mkdirSync(authDir, { recursive: true })
+    const lease = leaseDirectoryWatch(authDir)
+    await lease.revalidate(true)
+    const calls = synchronousFileCalls()
+    try {
+      expect(antigravityAccounts(authDir)).toEqual([])
+      const agy = fakeAgy({ identity: "person@example.com" })
+      const { ports } = pastePorts(agy.launcher)
+      const account = await loginAntigravityAccount(profile(authDir, engineHost(home)), {
+        ...ports,
+        onAuthorizeUrl: (page) => {
+          // A client reads the accounts while the person signs in: the new login has no record yet.
+          expect(antigravityAccounts(authDir)).toEqual([])
+          ports.onAuthorizeUrl?.(page)
+        },
+      })
+      expect(antigravityAccounts(authDir)).toEqual([account])
+      const first = calls.count()
+      for (let request = 0; request < 20; request += 1) expect(antigravityAccounts(authDir)).toEqual([account])
+      expect(calls.count()).toBe(first)
+
+      // Another process adds a login. Some file systems state a directory's change time in steps of several milliseconds.
+      await Bun.sleep(20)
+      mkdirSync(join(root, "other"))
+      const record = (identity: string) => { writeFileSync(join(root, "other", "account.json"), JSON.stringify({ version: 1, accountId: "other", identity, createdAt: "2026-01-01T00:00:00.000Z", refreshedAt: "2026-01-01T00:00:00.000Z" })) }
+      record("new@example.com")
+      await lease.revalidate(true)
+      expect(antigravityAccounts(authDir).map(({ identity }) => identity).toSorted()).toEqual(["new@example.com", "person@example.com"])
+      // Its record changes where it is: no entry of the login folder changes.
+      record("other@example.com")
+      await lease.revalidate(true)
+      expect(antigravityAccounts(authDir).map(({ identity }) => identity).toSorted()).toEqual(["other@example.com", "person@example.com"])
+
+      await logoutAntigravityAccount(profile(authDir, engineHost(home)), account.accountId, { launcher: agy.launcher })
+      expect(antigravityLogins(authDir).map(({ loginDir }) => loginDir)).toEqual([join(root, "other")])
+    } finally {
+      calls.restore()
+      lease.release()
+    }
+  })
+
+  test("whose record could not be read are read again by the next request", async () => {
+    const { authDir } = place()
+    const loginDir = join(authDir, "antigravity", "first")
+    mkdirSync(loginDir, { recursive: true })
+    writeFileSync(join(loginDir, "account.json"), JSON.stringify({ version: 1, accountId: "first", identity: "person@example.com", createdAt: "2026-01-01T00:00:00.000Z", refreshedAt: "2026-01-01T00:00:00.000Z" }))
+    const lease = leaseDirectoryWatch(authDir)
+    await lease.revalidate(true)
+    const reads = spyOn(fs, "readFileSync").mockImplementation(() => { throw Object.assign(new Error("too many open files"), { code: "EMFILE" }) })
+    try {
+      expect(antigravityAccounts(authDir)).toEqual([])
+      reads.mockRestore()
+      expect(antigravityAccounts(authDir).map(({ accountId }) => accountId)).toEqual(["first"])
+    } finally {
+      reads.mockRestore()
+      lease.release()
+    }
+  })
 })
+

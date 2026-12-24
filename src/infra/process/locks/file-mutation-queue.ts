@@ -1,5 +1,5 @@
 import { resolve } from "node:path";
-import { canonicalPathWithMissingTail } from "../../platform/files/canonical-path.js";
+import { canonicalPathWithMissingTail, resolveCanonicalPathWithMissingTail } from "../../platform/files/canonical-path.js";
 
 const fileMutationQueues = new Map<string, Promise<void>>();
 
@@ -7,6 +7,15 @@ const fileMutationQueues = new Map<string, Promise<void>>();
 export function canonicalMutationPath(filePath: string): string {
   try {
     return canonicalPathWithMissingTail(filePath);
+  } catch {
+    return resolve(filePath);
+  }
+}
+
+/** `canonicalMutationPath` for a caller that can wait: the same identity, with no file call on the calling thread. */
+export async function resolveCanonicalMutationPath(filePath: string): Promise<string> {
+  try {
+    return await resolveCanonicalPathWithMissingTail(filePath);
   } catch {
     return resolve(filePath);
   }
