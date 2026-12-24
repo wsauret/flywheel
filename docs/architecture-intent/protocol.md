@@ -38,7 +38,13 @@ Because: A cold project open can run a historical migration for longer than any 
 
 ## ARCH-PROTOCOL-007: Hub and project addresses never mutate on a plain read
 
-The account hub's reads never mutate project state; it wakes a project only through an exact-origin request authorized by a host-only cookie, and only a ready project redirects to its token-bearing page. A known project's own address starts that project only for a page load or a same-origin socket request and refuses cross-site requests. Known projects claim distinct stable ports, so no two share an origin or its stored browser key.
+A plain read of the account hub names no project and changes nothing. The hub wakes a project only for a request that it admits (ARCH-PROTOCOL-083), and only a ready project gives its token-bearing link. A known project's own address starts that project only for a page load or a same-origin socket request and refuses cross-site requests. Each address answers only for its exact host, and an open project's page states nothing of the project before its key is admitted. Known projects claim distinct stable ports, so no two share an origin or its stored browser key.
+
+## ARCH-PROTOCOL-083: The account hub admits only a browser that holds its key
+
+The account hub names projects, gives their links, and starts or removes one only for a request with the browser key of its lane, its exact host, and its exact origin. The account service gives the web command a link with a code. A browser exchanges that code once, within minutes, for the key, and keeps the key for that origin. The key outlives the service process.
+Because: A browser sends a cookie to every port of its host, and other users of the machine can read the command line that opens a browser.
+Not: The key in a cookie or in the opened address.
 
 ## ARCH-PROTOCOL-008: A relay control channel carries only announcements and its own client files
 

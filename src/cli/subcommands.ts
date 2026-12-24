@@ -224,8 +224,11 @@ export const SUBCOMMANDS: KernelNouns = {
       const { createAccountRuntimeAttach } = await import("./account-service/runtime-attach.js")
       const { openExternalUrl } = await import("../infra/substrate/output/notify/open-external-url.js")
       const { runWeb } = await import("./commands/web.js")
+      const { releaseHarnessHub } = await import("./account-service/release-harness.js")
       const attach = createAccountRuntimeAttach({ ...directories, allowPersistentProcesses: resources.allowPersistentProcesses })
-      await runWeb(args, directories, attach, (url) => openExternalUrl(launcher.scope, url))
+      // The link lets in one browser once, and under the release harness that is
+      // the harness's own browser, not the one of the person at this desktop.
+      await runWeb(args, directories, attach, async (url) => releaseHarnessHub(process.env) === undefined && await openExternalUrl(launcher.scope, url))
     },
   },
   kill: {

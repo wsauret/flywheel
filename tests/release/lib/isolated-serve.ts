@@ -2,8 +2,8 @@
  *  with the account's loopback provider configuration and an ephemeral hub,
  *  so it never collides with the operator's own service on 41000. Scenarios
  *  that measure the runtime through the protocol, not through a terminal,
- *  start it here, open projects through the hub's wake route, and attach the
- *  same socket client a foreground client uses. */
+ *  start it here and attach the same socket client a foreground client uses,
+ *  which opens the project. */
 import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 
@@ -80,15 +80,15 @@ export async function writeAccountConfig(userDataRoot: string, provider: Fixture
 }
 
 export interface RegisteredProject {
-  readonly id: string
   readonly projectRoot: string
 }
 
-/** Records the project in the account registry so the hub can wake it. */
+/** Records the project in the account registry, as a known project. */
 export async function registerProject(userDataRoot: string, projectRoot: string, label: string): Promise<RegisteredProject> {
   const registry = createAccountProjectRegistry({ userDataRoot })
   try {
-    return { id: (await registry.record({ projectRoot, label })).id, projectRoot }
+    await registry.record({ projectRoot, label })
+    return { projectRoot }
   } finally {
     await registry.dispose()
   }
@@ -97,7 +97,7 @@ export async function registerProject(userDataRoot: string, projectRoot: string,
 export interface IsolatedServe {
   readonly lane: ServeLane
   readonly pid: number
-  /** Wakes the project through the hub and attaches a runtime client to it,
+  /** Attaches a runtime client to the project, which opens it, and answers
    *  once the runtime answers a query. */
   openProject(project: RegisteredProject): Promise<AttachedRuntimeClient>
   /** Stops the serve and waits for its identity record to go. */
@@ -117,14 +117,6 @@ function serveIdentity(userDataRoot: string): { readonly lane: ServeLane; readon
     }
   }
   return undefined
-}
-
-async function wakeProject(projectId: string, projectRoot: string, hubOrigin: string): Promise<void> {
-  const page = await fetch(`${hubOrigin}/`, { redirect: "manual" })
-  const cookie = page.headers.get("set-cookie")?.split(";", 1)[0]
-  if (page.status !== 200 || !cookie) throw new Error(`fixed page did not issue its mutation cookie (${page.status})`)
-  const response = await fetch(`${hubOrigin}/projects/${projectId}/open`, { method: "POST", redirect: "manual", headers: { Origin: hubOrigin, Cookie: cookie } })
-  if (response.status !== 303) throw new Error(`wake for ${projectRoot} returned ${response.status}`)
 }
 
 function attachClient(userDataRoot: string, lane: ServeLane, projectRoot: string): AttachedRuntimeClient {
@@ -149,14 +141,13 @@ async function stopServe(child: Bun.Subprocess, userDataRoot: string, lane: Serv
   await waitFor("serve identity removal", () => existsSync(accountServeRecordPath(userDataRoot, lane)) ? undefined : true, 10_000)
 }
 
-/** Starts the serve with HOME at `accountHome` and waits for its hub. Every
+/** Starts the serve with HOME at `accountHome` and waits until it serves. Every
  *  stall past 50 ms is DEBUG evidence, so the serve and the executors it
  *  starts log at DEBUG: the default level records only the stalls a person
  *  notices, coalesced, which a fairness measurement cannot sum. */
 export async function startIsolatedServe(context: ScenarioContext, options: { readonly accountHome: string; readonly projectRoot: string }): Promise<IsolatedServe> {
   const userDataRoot = join(options.accountHome, ".flywheel")
   const stderrPath = join(context.evidenceDir, "serve.stderr.log")
-  const hubRecordPath = join(context.workDir, "hub-origin")
   const child = Bun.spawn([context.binaryPath, "serve"], {
     cwd: options.projectRoot,
     env: {
@@ -168,7 +159,6 @@ export async function startIsolatedServe(context: ScenarioContext, options: { re
       FLYWHEEL_LOG_LEVEL: "DEBUG",
       FLYWHEEL_INTERNAL_RELEASE_HARNESS: "account-service-isolation-v1",
       FLYWHEEL_INTERNAL_RELEASE_HUB_PORT: "0",
-      FLYWHEEL_INTERNAL_RELEASE_HUB_RECORD: hubRecordPath,
     },
     stdout: Bun.file(join(context.evidenceDir, "serve.stdout.log")),
     stderr: Bun.file(stderrPath),
@@ -181,17 +171,11 @@ export async function startIsolatedServe(context: ScenarioContext, options: { re
       return serveIdentity(userDataRoot)
     })
     lane = identity.lane
-    const hubOrigin = await context.timeline.time("hub-ready", () => waitFor("isolated account hub", () => {
-      if (!existsSync(hubRecordPath)) return undefined
-      const origin = readFileSync(hubRecordPath, "utf8").trim()
-      return origin.length > 0 ? origin : undefined
-    }))
     const servedLane = lane
     return {
       lane: servedLane,
       pid: identity.pid,
       async openProject(project) {
-        await context.timeline.time("open-project", () => wakeProject(project.id, project.projectRoot, hubOrigin))
         const client = attachClient(userDataRoot, servedLane, project.projectRoot)
         try {
           await context.timeline.time("runtime-ready", () => client.query({ type: "statusSnapshot", sessionIds: [] }))

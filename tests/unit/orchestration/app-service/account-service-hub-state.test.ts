@@ -41,6 +41,7 @@ async function hubReading(slot: ProjectSlot<Runtime> | undefined, assets: Contro
   }
   startAccountWebAddresses({
     lane: "installed",
+    hubKeyPath: "/scratch/hub.web-token",
     service,
     registry: { list: async () => [record], forget: async () => {} },
     assets: { prepare: () => assets, openable: async () => {} },

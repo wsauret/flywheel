@@ -79,7 +79,10 @@ export interface AccountRuntimeAttach {
    *  the service this client reached after any cutover or launch. The record
    *  is undefined only when it vanished in the instant after that decision. */
   ensure(report: (status: RuntimeStartupStatus) => void): Promise<RuntimeIdentity | undefined>
-  openProject(): Promise<void>
+  /** Opens the project and its web client, and resolves with a link to the
+   *  project list that lets one browser in once, within minutes. Rejects with
+   *  the reason when the project cannot serve its page. */
+  openProject(): Promise<string>
   /** Sends `request` to the account-lifetime service of `module` on a
    *  connection that opens no project, and calls `onAnswer` with each answer
    *  until the service ends the request. Rejects with the service's failure,
@@ -211,18 +214,18 @@ export function createAccountRuntimeAttach(options: AccountRuntimeAttachOptions,
 }
 
 /** Authenticates one short-lived account connection and waits until its
- * canonical project runtime is ready. Closing it leaves registration durable
- * while the normal idle owner decides when the runtime can sleep. */
-function openAccountProject(socketPath: string, preface: Uint8Array): Promise<void> {
+ * canonical project serves its page, which the link in the answer states.
+ * Closing it leaves registration durable while the normal idle owner decides
+ * when the runtime can sleep. */
+function openAccountProject(socketPath: string, preface: Uint8Array): Promise<string> {
   const reader = createAccountAttachResponseReader()
   return new Promise((resolve, reject) => {
     let settled = false
-    const finish = (socket: { end(): void } | undefined, error?: unknown): void => {
+    const finish = (socket: { end(): void } | undefined, settle: () => void): void => {
       if (settled) return
       settled = true
       socket?.end()
-      if (error === undefined) resolve()
-      else reject(error)
+      settle()
     }
     void Bun.connect({
       unix: socketPath,
@@ -231,16 +234,16 @@ function openAccountProject(socketPath: string, preface: Uint8Array): Promise<vo
         data(socket, chunk) {
           try {
             const result = reader.push(chunk)
-            if (result.kind === "ready") finish(socket)
-            else if (result.kind === "failed") finish(socket, new Error(result.error))
+            if (result.kind === "browser") finish(socket, () => { resolve(result.link) })
+            else if (result.kind === "failed") finish(socket, () => { reject(new Error(result.error)) })
           } catch (error) {
-            finish(socket, error)
+            finish(socket, () => { reject(error) })
           }
         },
-        error(socket, error) { finish(socket, error) },
-        close() { finish(undefined, new Error("The account service closed before the project was ready")) },
+        error(socket, error) { finish(socket, () => { reject(error) }) },
+        close() { finish(undefined, () => { reject(new Error("The account service closed before the project was ready")) }) },
       },
-    }).catch((error: unknown) => { finish(undefined, error) })
+    }).catch((error: unknown) => { finish(undefined, () => { reject(error) }) })
   })
 }
 

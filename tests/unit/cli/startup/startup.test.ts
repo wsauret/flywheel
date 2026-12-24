@@ -37,7 +37,7 @@ function recordingBoundaries(order: string[], env: { [name: string]: string | un
       order.push("account service launch")
       return Promise.resolve(undefined)
     },
-    openProject: () => Promise.resolve(),
+    openProject: () => Promise.reject(new Error("a terminal start asks for no link")),
     close: () => {},
   }
   return {

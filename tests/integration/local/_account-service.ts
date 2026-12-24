@@ -7,7 +7,8 @@ import { readRuntimeIdentity } from "../../../src/cli/account-service/runtime-id
 import { launchRuntimeClient } from "../../../src/cli/account-service/runtime-launch.js"
 import { serveLaneFor } from "../../../src/infra/platform/cli-subprocess.js"
 import type { StartupDirectories } from "../../../src/infra/platform/files/directory-authorities.js"
-import { accountServeRecordPath, accountServeSocketPath } from "../../../src/infra/platform/files/paths.js"
+import { accountHubKeyPath, accountServeRecordPath, accountServeSocketPath } from "../../../src/infra/platform/files/paths.js"
+import { loadOrCreateToken } from "../../../src/orchestration/app-service/account/web-serving/token-auth.js"
 import { RUNTIME_PROTOCOL_VERSION } from "../../../src/protocol/runtime-liveness.js"
 
 // The isolated account service is started through this process's bun, so it serves this process's lane.
@@ -22,9 +23,14 @@ export function isolatedHubRecordPath(accountHome: string): string {
   return path.join(accountHome, "isolated-hub-origin")
 }
 
-/** The origin the isolated service's hub answers at, once it has started. */
-export function isolatedHubOrigin(accountHome: string): string {
-  return readFileSync(isolatedHubRecordPath(accountHome), "utf8").trim()
+/** The isolated service's project list, as the page of a browser that holds
+ *  the hub's key gets it. The request opens no project: the list has a notice. */
+export async function isolatedHubList(directories: Pick<StartupDirectories, "accountHome" | "userDataRoot">): Promise<string> {
+  const origin = readFileSync(isolatedHubRecordPath(directories.accountHome), "utf8").trim()
+  const key = await loadOrCreateToken(accountHubKeyPath(directories.userDataRoot, LANE))
+  const response = await fetch(`${origin}/projects?notice=stale`, { method: "POST", headers: { Origin: origin, Authorization: `Bearer ${key}` } })
+  if (!response.ok) throw new Error(`the isolated hub answered ${response.status}`)
+  return (await response.json()).body
 }
 
 export function createIsolatedAccountRuntimeAttach(directories: StartupDirectories) {

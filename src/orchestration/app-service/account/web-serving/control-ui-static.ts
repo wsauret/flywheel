@@ -105,7 +105,7 @@ function unservedResponse(state: Exclude<ControlUiAssetState, { kind: "resolved"
  *  identity of the build the runtime serves now. */
 const PAGE_PATH = "local/index.html"
 
-async function pageResponse(root: string, projectRoot: string): Promise<Response> {
+async function pageResponse(root: string): Promise<Response> {
   const file = await resolveSafeFile(root, PAGE_PATH)
   if (!file) return respondNotFound(secureHeaders())
   const headers = secureHeaders()
@@ -113,8 +113,7 @@ async function pageResponse(root: string, projectRoot: string): Promise<Response
   headers.set("Cache-Control", "no-cache")
   // The server sends the headers of a HEAD answer alone, with the length
   // the GET body has.
-  const body = (await Bun.file(file.path).text()).replace('id="root"', `id="root" data-input-scope="local:${Buffer.from(projectRoot).toString("base64url")}"`)
-  return new Response(body, { status: 200, headers })
+  return new Response(Bun.file(file.path), { status: 200, headers })
 }
 
 function fileResponse(request: Request, pathname: string, file: { path: string; size: number; mtimeMs: number }, immutable: boolean): Response {
@@ -167,7 +166,7 @@ function decodePathname(pathname: string): string | undefined {
  *  cache key, so the answer is immutable, and a page from another build asks
  *  under another identity, gets 404, and loads `/` again. The root serves the
  *  page and the files beside it (the manifest, the icons, the notices). */
-export async function serveControlUiStatic(request: Request, state: ControlUiAssetState, projectRoot: string): Promise<Response> {
+export async function serveControlUiStatic(request: Request, state: ControlUiAssetState): Promise<Response> {
   const url = new URL(request.url)
   const route = classifyControlUiRequest({
     pathname: url.pathname,
@@ -189,12 +188,12 @@ export async function serveControlUiStatic(request: Request, state: ControlUiAss
   const decoded = decodePathname(url.pathname)
   if (decoded === undefined) return respondNotFound(secureHeaders())
   const relativePath = decoded.slice(1)
-  if (relativePath === "") return pageResponse(state.root, projectRoot)
+  if (relativePath === "") return pageResponse(state.root)
   if (!relativePath.includes("/")) {
     const file = await resolveSafeFile(state.root, relativePath)
     if (file) return fileResponse(request, relativePath, file, false)
   }
   const knownAsset = extname(relativePath) !== "" && extname(relativePath).toLowerCase() !== ".html"
-  if (!knownAsset && route.spaFallback) return pageResponse(state.root, projectRoot)
+  if (!knownAsset && route.spaFallback) return pageResponse(state.root)
   return respondNotFound(secureHeaders())
 }

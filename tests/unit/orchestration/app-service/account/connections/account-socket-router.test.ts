@@ -9,6 +9,7 @@ const encoder = new TextEncoder();
 const remainBusy = async (): Promise<"busy"> => "busy";
 // No module service serves these routers; a test that sends a module request supplies its own.
 const noModules = async (): Promise<void> => { throw new Error("no module service in this test"); };
+const browserLink = async (): Promise<string> => "http://127.0.0.1:41000/#code=one";
 const identity = "b".repeat(64);
 const clientRoot = "/opt/flywheel/webview";
 const client = async () => ({ kind: "resolved", root: clientRoot, identity } as const);
@@ -36,6 +37,7 @@ describe("account socket router", () => {
       client,
       answerCutover: answer("cutover", ["busy", "retiring"]),
       answerRestart: answer("restart", ["busy", "retiring"]),
+      browserLink,
       moduleRequest: noModules,
       openProject: async () => {
         projectOpens += 1;
@@ -69,6 +71,7 @@ describe("account socket router", () => {
       credential: Redacted.make(credential),
       answerCutover: remainBusy,
       answerRestart: remainBusy,
+      browserLink,
       moduleRequest: noModules,
       client,
       canonicalizeProjectRoot: (root) => `/real${root}`,
@@ -129,6 +132,7 @@ describe("account socket router", () => {
       credential: Redacted.make(credential),
       answerCutover: remainBusy,
       answerRestart: remainBusy,
+      browserLink,
       moduleRequest: noModules,
       client,
       canonicalizeProjectRoot: (root) => root,
@@ -152,6 +156,7 @@ describe("account socket router", () => {
       credential: Redacted.make(newAccountAttachCredential()),
       answerCutover: remainBusy,
       answerRestart: remainBusy,
+      browserLink,
       moduleRequest: noModules,
       client,
       canonicalizeProjectRoot: (root) => root,
@@ -180,6 +185,7 @@ describe("account socket router", () => {
       credential: Redacted.make(credential),
       answerCutover: remainBusy,
       answerRestart: remainBusy,
+      browserLink,
       moduleRequest: noModules,
       client,
       canonicalizeProjectRoot: (root) => root,
@@ -209,6 +215,7 @@ describe("account socket router", () => {
       credential: Redacted.make(credential),
       answerCutover: remainBusy,
       answerRestart: remainBusy,
+      browserLink,
       moduleRequest: noModules,
       client,
       canonicalizeProjectRoot: (root) => root,
@@ -237,6 +244,7 @@ describe("account socket router", () => {
       credential: Redacted.make(credential),
       answerCutover: remainBusy,
       answerRestart: remainBusy,
+      browserLink,
       moduleRequest: noModules,
       client,
       canonicalizeProjectRoot: (root) => root,
@@ -263,6 +271,7 @@ describe("account socket router", () => {
       credential: Redacted.make(credential),
       answerCutover: remainBusy,
       answerRestart: remainBusy,
+      browserLink,
       moduleRequest: noModules,
       client,
       canonicalizeProjectRoot: (root) => root,
@@ -293,6 +302,7 @@ describe("account socket router", () => {
       credential: Redacted.make(credential),
       answerCutover: remainBusy,
       answerRestart: remainBusy,
+      browserLink,
       moduleRequest: noModules,
       client,
       canonicalizeProjectRoot: (root) => root,
@@ -305,17 +315,20 @@ describe("account socket router", () => {
     expect(failure).toEqual({ kind: "failed", error: "project state is unavailable: newer state", refusal });
   });
 
-  it("passes browser demand without routing protocol bytes", async () => {
+  it("answers a browser demand with a link in place of ready, without routing protocol bytes", async () => {
     const credential = newAccountAttachCredential();
     const demands: string[] = [];
     const received: Uint8Array[] = [];
+    const responses: string[] = [];
     const router = createAccountSocketRouter({
       credential: Redacted.make(credential),
       answerCutover: remainBusy,
       answerRestart: remainBusy,
+      browserLink,
       moduleRequest: noModules,
       client,
       canonicalizeProjectRoot: (root) => `/real${root}`,
+      send: (_connection, bytes) => { responses.push(new TextDecoder().decode(bytes)); },
       openProject: async (root, intent) => {
         demands.push(`${intent}:${root}`);
         return { receive: async (bytes) => { received.push(bytes); }, release: () => {} };
@@ -332,6 +345,28 @@ describe("account socket router", () => {
     expect(result).toBe("accepted");
     expect(demands).toEqual(["browser:/real/project"]);
     expect(received).toEqual([]);
+    expect(createAccountAttachResponseReader().push(encoder.encode(responses.join("")))).toEqual({ kind: "browser", link: await browserLink() });
+  });
+
+  it("answers a browser demand with the reason when no link can be given, and lets the project go", async () => {
+    const credential = newAccountAttachCredential();
+    const responses: string[] = [];
+    let released = 0;
+    const router = createAccountSocketRouter({
+      credential: Redacted.make(credential),
+      answerCutover: remainBusy,
+      answerRestart: remainBusy,
+      browserLink: async () => { throw new Error("the key cannot be kept"); },
+      moduleRequest: noModules,
+      client,
+      canonicalizeProjectRoot: (root) => root,
+      send: (_connection, bytes) => { responses.push(new TextDecoder().decode(bytes)); },
+      openProject: async () => ({ receive: async () => {}, release: () => { released += 1; } }),
+    });
+
+    expect(await router.receive("browser", encoder.encode(encodeAccountAttach({ intent: "browser", projectRoot: "/project", credential })))).toBe("rejected");
+    expect(createAccountAttachResponseReader().push(encoder.encode(responses.join("")))).toEqual({ kind: "failed", error: "the key cannot be kept" });
+    expect(released).toBe(1);
   });
 
   it("admits client and runtime attaches before work, serves the editor without opening a project, and excludes partial or refused attaches", async () => {
@@ -345,6 +380,7 @@ describe("account socket router", () => {
       credential: Redacted.make(credential),
       answerCutover: remainBusy,
       answerRestart: remainBusy,
+      browserLink,
       moduleRequest: noModules,
       client: async () => {
         await build.promise;
@@ -384,6 +420,7 @@ describe("account socket router", () => {
       credential: Redacted.make(credential),
       answerCutover: remainBusy,
       answerRestart: remainBusy,
+      browserLink,
       moduleRequest: noModules,
       client,
       canonicalizeProjectRoot: (root) => root,
@@ -407,6 +444,7 @@ describe("account socket router", () => {
       credential: Redacted.make(credential),
       answerCutover: remainBusy,
       answerRestart: remainBusy,
+      browserLink,
       moduleRequest: noModules,
       client: async () => ({ kind: "failed", error: "the web client is not at /opt/webview" }),
       canonicalizeProjectRoot: (root) => root,
@@ -434,6 +472,7 @@ describe("account socket router", () => {
       credential: Redacted.make(credential),
       answerCutover: remainBusy,
       answerRestart: remainBusy,
+      browserLink,
       moduleRequest: async (module, request, answer, signal) => {
         requests.push({ module, request });
         if (request.type === "fail") throw new Error("the remote module is off for this account");

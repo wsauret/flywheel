@@ -73,6 +73,8 @@ export function createAccountSocketRouter<Connection extends object | string | n
   readonly moduleRequest: (module: string, request: AccountModuleRequest, answer: (payload: Schema.Json) => Promise<void>, withdrawn: AbortSignal) => Promise<void>
   /** The client root and identity this runtime serves, or why it serves none. */
   readonly client: () => Promise<SettledControlUiAssetState>
+  /** The link that answers a `browser` attach once its project serves its page. */
+  readonly browserLink: () => Promise<string>
   /** How often an attach whose project is still opening repeats the step the
    *  open has reached. A step can run for minutes without another report, and
    *  a client takes a longer quiet for a dead service. */
@@ -207,7 +209,7 @@ export function createAccountSocketRouter<Connection extends object | string | n
           connections.delete(connection)
           return "rejected"
         }
-        await send(connection, { kind: "ready" })
+        await send(connection, result.intent === "browser" ? { kind: "browser", link: await options.browserLink() } : { kind: "ready" })
         if (pending.closed) {
           connections.delete(connection)
           return "rejected"

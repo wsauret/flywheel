@@ -4,7 +4,7 @@
 import { appendFileSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import sharp from "sharp"
-import { startTuiUat, stopTuiUat, type TuiUatOptions, type TuiUatSandbox } from "../uat/harness.js"
+import { openTuiUatWeb, startTuiUat, stopTuiUat, type TuiUatOptions, type TuiUatSandbox } from "../uat/harness.js"
 import type { TmuxApp } from "../uat/tmux-driver.js"
 import { closeFirstRunTips, press, startClient, type } from "./client.js"
 import { refusePrivate, type Publish } from "./publish.js"
@@ -140,10 +140,9 @@ class Film {
 const browser = (size: string, ...args: string[]) => runToEnd(["agent-browser", "--session", `flywheel-website-${size}`, ...args])
 
 async function openBrowsers({ root }: TuiUatSandbox): Promise<void> {
-  const hub = readFileSync(join(root, "hub-origin"), "utf8").trim()
   await Promise.all(BROWSERS.map(async ({ size, viewport }) => {
     await browser(size, "set", "viewport", ...viewport, "2")
-    await browser(size, "open", hub)
+    await browser(size, "open", await openTuiUatWeb(root))
     // The hub lists its projects after its first paint.
     await browser(size, "wait", "--fn", "[...document.links].some((link) => (link.ariaLabel ?? link.textContent).includes('Open shop'))")
     await browser(size, "find", "role", "link", "click", "--name", "Open shop")

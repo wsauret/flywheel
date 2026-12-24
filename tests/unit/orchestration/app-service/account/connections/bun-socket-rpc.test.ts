@@ -142,6 +142,7 @@ describe("runtime protocol over a Bun unix socket", () => {
       canonicalizeProjectRoot: (root) => root,
       answerCutover: async () => "busy",
       answerRestart: async () => "busy",
+      browserLink: async () => { throw new Error("no browser in this test") },
       moduleRequest: async () => { throw new Error("no module service in this test") },
       client: async () => ({ kind: "failed", error: "unused" }),
       send: async (connection, bytes) => { await connection.send(bytes); },

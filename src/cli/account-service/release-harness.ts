@@ -8,6 +8,7 @@ type Environment = { readonly [name: string]: string | undefined }
  *  normal launch states none, and its hub binds the lane's fixed port. Under
  *  the harness the hub binds an ephemeral port, so it never collides with the
  *  person's own service, and writes its origin to `record` when one is named.
+ *  `flywheel web` then prints its link instead of opening this desktop's browser.
  *  A port override without a harness identity this build knows, or with any
  *  port but 0, throws instead of changing a production launch. The macOS
  *  acceptance harness identity also throws without the shell restriction it

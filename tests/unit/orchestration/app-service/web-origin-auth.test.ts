@@ -2,7 +2,7 @@ import { describe, expect, spyOn, test } from "bun:test"
 import { readdirSync, readFileSync, statSync, writeFileSync } from "node:fs"
 import * as asyncFs from "node:fs/promises"
 import { dirname, join } from "node:path"
-import { authorizeHubMutation, createHubMutationCredential, isServedOrigin } from "../../../../src/orchestration/app-service/account/web-serving/origin-check"
+import { isServedOrigin } from "../../../../src/orchestration/app-service/account/web-serving/origin-check"
 import {
   authorizeToken,
   loadOrCreateToken,
@@ -32,22 +32,6 @@ describe("local browser origin admission", () => {
     expect(isServedOrigin("", served)).toBe(false)
     expect(isServedOrigin(null, served)).toBe(false)
     expect(isServedOrigin("not a url", served)).toBe(false)
-  })
-
-  test("requires the exact hub origin and an independently timing-safe cookie", () => {
-    const credential = createHubMutationCredential()
-    const headers = new Headers({
-      Origin: "http://127.0.0.1:41000",
-      Cookie: `flywheel_hub=${credential}`,
-    })
-    expect(authorizeHubMutation(headers, "http://127.0.0.1:41000", credential)).toBe(true)
-    headers.set("Origin", "http://127.0.0.1:43110")
-    expect(authorizeHubMutation(headers, "http://127.0.0.1:41000", credential)).toBe(false)
-    headers.set("Origin", "http://127.0.0.1:41000")
-    headers.set("Cookie", `flywheel_hub=${"0".repeat(48)}`)
-    expect(authorizeHubMutation(headers, "http://127.0.0.1:41000", credential)).toBe(false)
-    headers.delete("Origin")
-    expect(authorizeHubMutation(headers, "http://127.0.0.1:41000", credential)).toBe(false)
   })
 })
 

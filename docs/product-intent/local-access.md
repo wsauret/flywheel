@@ -24,7 +24,7 @@ In the browser, the address names the session in view. A reload, a bookmark, or 
 
 ## PI-LOCAL-005: One fixed local address reaches every open project
 
-A machine has one fixed local address that lists every known project and tells open, asleep, starting, and closing projects apart. The address opens an open project and starts an asleep project before opening it. With exactly one known project, the address opens or starts it directly, and retries it once when it failed to start. With no known project, the address says how to open one.
+A machine has one fixed local address that lists every known project and tells open, asleep, starting, and closing projects apart. The address opens an open project and starts an asleep project before opening it. With exactly one known project, the address opens or starts it directly, and retries it once when it failed to start. With no known project, the address says how to open one. A browser that Flywheel's web command never opened sees only how to use that command.
 
 ## PI-LOCAL-007: The project list offers Retry and Remove for projects that do not open
 

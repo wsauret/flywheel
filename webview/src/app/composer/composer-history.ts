@@ -32,6 +32,11 @@ export function historyRows(entries: readonly string[], insert: (text: string) =
   return rows
 }
 
+/** Where a browser keeps the prompt history of the project that `scope` names. */
+export function projectHistoryKey(scope: string): string {
+  return `flywheel.history:${scope}`
+}
+
 /** The input checkpoint's scope identifies the selected machine and project,
  *  but history survives checkpoint consumption and is shared between tabs. */
 export function createProjectHistory(host: Pick<ClientHost, "inputScope">, report: (message: string) => void) {
@@ -43,7 +48,7 @@ export function createProjectHistory(host: Pick<ClientHost, "inputScope">, repor
     if (scope !== current) { scope = current; entries = []; unavailable = false }
     if (scope === undefined || unavailable) return entries
     try {
-      const saved: unknown = JSON.parse(localStorage.getItem(`flywheel.history:${scope}`) ?? "[]")
+      const saved: unknown = JSON.parse(localStorage.getItem(projectHistoryKey(scope)) ?? "[]")
       if (!Array.isArray(saved) || !saved.every((entry): entry is string => typeof entry === "string")) throw new Error("Invalid history")
       entries = saved
     } catch {
@@ -60,7 +65,7 @@ export function createProjectHistory(host: Pick<ClientHost, "inputScope">, repor
       entries = next
       if (scope === undefined || unavailable) return
       try {
-        localStorage.setItem(`flywheel.history:${scope}`, JSON.stringify(entries))
+        localStorage.setItem(projectHistoryKey(scope), JSON.stringify(entries))
       } catch {
         unavailable = true
         report("Cannot save this project's history. New entries will stay in this window.")

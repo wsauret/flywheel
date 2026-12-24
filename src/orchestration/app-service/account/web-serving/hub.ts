@@ -3,10 +3,12 @@ import { ACCOUNT_HUB_HOSTNAME, accountHubOrigin, accountHubPort } from "../../..
 import { brandTileSvg } from "../../../../protocol/client/brand.js"
 import { ServeStartupFailure } from "../../../../protocol/runtime/serve-handshake.js"
 import { applyControlUiSecurityHeaders } from "./control-ui-csp.js"
-import { escapeHtml, renderFlywheelPage, renderLoadingCard } from "./flywheel-page.js"
-import { authorizeHubMutation } from "./origin-check.js"
-
-const HUB_COOKIE = "flywheel_hub"
+import { isReadHttpMethod } from "./control-ui-http-utils.js"
+import { escapeHtml, renderFlywheelPage, renderLoadingCard, renderMessageCard } from "./flywheel-page.js"
+import type { HubKey } from "./hub-key.js"
+import pageScript from "./hub.page.js" with { type: "text" }
+import { isServedHost, isServedOrigin } from "./origin-check.js"
+import { bearerToken } from "./token-auth.js"
 
 export interface Hub {
   /** The origin the hub answers at, which every link to it names. */
@@ -34,7 +36,7 @@ export interface AccountHubOptions {
   readonly openProject: (id: string) => Promise<string>
   /** Forgets one registered project so no surface offers it again until it is opened here. */
   readonly forgetProject: (id: string) => Promise<void>
-  readonly credential: string
+  readonly key: HubKey
 }
 
 /** Starts the account-owned wake surface on its lane's fixed loopback
@@ -85,12 +87,13 @@ function duplicatePath(project: AccountHubProject, projects: readonly AccountHub
   return project.projectRoot
 }
 
-/** What the list says after a mutation that it refused or completed. A page
+/** What the list says after a request that it refused or completed. A list
  *  with a notice is where a person just acted, so it starts no project by
  *  itself. */
 const NOTICES = {
   stale: "The project list was out of date, so nothing changed. Choose the project again.",
   removed: "Removed the project from this list.",
+  used: "That project is in use, so it stays on this list. Close it on every surface first.",
   gone: "That project is no longer on this list. Choose a project again.",
   failed: "The project did not start. Its row says why. Choose Retry after you repair the cause.",
 } as const
@@ -105,9 +108,24 @@ function isHubNotice(value: string): value is HubNotice {
   return Object.hasOwn(NOTICES, value)
 }
 
-const LIST_STYLE = `main{width:min(42rem,100%)}h1{font-size:1rem}.notice{margin:0 0 .75rem;color:var(--fw-fg-muted)}ul{list-style:none;margin:0;padding:0;display:grid;gap:.5rem}li{display:grid;grid-template-columns:minmax(0,1fr) auto 5.5rem 5.5rem;align-items:center;gap:.75rem;padding:.75rem;border:1px solid var(--fw-hairline);border-radius:.5rem;background:var(--fw-raised)}.identity{min-width:0;display:grid}.path,.state,.empty{color:var(--fw-fg-muted)}.path{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.action,button{display:inline-block;width:100%;padding:.45rem .75rem;border:1px solid var(--fw-hairline);border-radius:.35rem;background:var(--fw-secondary);color:inherit;font:inherit;text-align:center;text-decoration:none;cursor:pointer}.action:hover,button:enabled:hover{background:var(--fw-secondary-hover)}button:disabled{opacity:.6;cursor:default}.remove button{border-color:transparent;background:transparent;color:var(--fw-fg-muted)}.remove button:hover{background:transparent;color:var(--fw-error)}@media(max-width:30rem){li{grid-template-columns:minmax(0,1fr) 5.5rem 5.5rem}.state{grid-row:2;grid-column:1}.action,.open{grid-row:1/span 2;grid-column:2}.remove{grid-row:1/span 2;grid-column:3}.path{white-space:normal;overflow-wrap:anywhere}}`
+const PAGE_STYLE = `main{width:min(42rem,100%)}h1{font-size:1rem}.notice{margin:0 0 .75rem;color:var(--fw-fg-muted)}.notice:empty{margin:0}ul{list-style:none;margin:0;padding:0;display:grid;gap:.5rem}li{display:grid;grid-template-columns:minmax(0,1fr) auto 5.5rem 5.5rem;align-items:center;gap:.75rem;padding:.75rem;border:1px solid var(--fw-hairline);border-radius:.5rem;background:var(--fw-raised)}.identity{min-width:0;display:grid}.path,.state,.empty{color:var(--fw-fg-muted)}.path{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.action,button{display:block;width:100%;padding:.45rem .75rem;border:1px solid var(--fw-hairline);border-radius:.35rem;background:var(--fw-secondary);color:inherit;font:inherit;text-align:center;text-decoration:none;cursor:pointer}.action:hover,button:enabled:hover{background:var(--fw-secondary-hover)}button:disabled{opacity:.6;cursor:default}button.remove{border-color:transparent;background:transparent;color:var(--fw-fg-muted)}button.remove:enabled:hover{background:transparent;color:var(--fw-error)}@media(max-width:30rem){li{grid-template-columns:minmax(0,1fr) 5.5rem 5.5rem}.state{grid-row:2;grid-column:1}.action{grid-row:1/span 2;grid-column:2}.remove{grid-row:1/span 2;grid-column:3}.path{white-space:normal;overflow-wrap:anywhere}}`
 
-function renderAccountPage(projects: readonly AccountHubProject[], notice: HubNotice | undefined): string {
+/** What the page shows, or the open project's link that it goes to instead. */
+type HubView =
+  | { readonly link: string }
+  | {
+    readonly title: string
+    /** Markup inside `<main>`. */
+    readonly body: string
+    /** What the page asks for a second later, while a state resolves itself. */
+    readonly next?: string
+  }
+
+function projectPath(id: string): string {
+  return `/projects/${encodeURIComponent(id)}`
+}
+
+function renderList(projects: readonly AccountHubProject[], notice: HubNotice | undefined): HubView {
   const duplicateLabels = new Set(projects.filter((project, index) =>
     projects.findIndex((candidate) => candidate.label === project.label) !== index).map((project) => project.label))
   const rows = projects.map((project) => {
@@ -122,135 +140,148 @@ function renderAccountPage(projects: readonly AccountHubProject[], notice: HubNo
     const failure = failed ? `<span role="alert">${escapeHtml(project.error ?? "Project failed to open")}</span>` : ""
     // The state cell is the one state cue. A control that is not available
     // yet keeps its own name and is disabled.
-    const disabled = project.state === "starting" || project.state === "closing" ? " disabled aria-disabled=\"true\"" : ""
+    const disabled = isChanging(project) ? " disabled aria-disabled=\"true\"" : ""
     const verb = failed ? "Retry" : "Open"
     const action = project.state === "open" && project.link
       ? `<a class="action" href="${escapeHtml(project.link)}" aria-label="Open ${name}">Open</a>`
-      : `<form class="open" method="post" action="/projects/${encodeURIComponent(project.id)}/open"><button type="submit" aria-label="${verb} ${name}"${disabled}>${verb}</button></form>`
+      : `<button type="button" class="action" value="${projectPath(project.id)}/open" aria-label="${verb} ${name}"${disabled}>${verb}</button>`
     // Only a project no surface is using leaves the list from here; an open
     // or starting one is somebody's, and closing it is not this page's call.
     // A row without Remove keeps the cell, so every Open sits in one column.
     const remove = removable(project)
-      ? `<form class="remove" method="post" action="/projects/${encodeURIComponent(project.id)}/forget"><button type="submit" aria-label="Remove ${name} from this list">Remove</button></form>`
+      ? `<button type="button" class="remove" value="${projectPath(project.id)}/forget" aria-label="Remove ${name} from this list">Remove</button>`
       : `<span class="remove"></span>`
-    return `<li><div class="identity"><strong>${escapeHtml(project.label)}</strong>${detail}${failure}</div><span class="state">${escapeHtml(project.state)}</span>${action}${remove}</li>`
+    return `<li id="${escapeHtml(project.id)}"><div class="identity"><strong>${escapeHtml(project.label)}</strong>${detail}${failure}</div><span class="state">${escapeHtml(project.state)}</span>${action}${remove}</li>`
   }).join("")
-  const lead = notice === undefined ? "" : `<p class="notice" role="status">${NOTICES[notice]}</p>`
-  const body = projects.length === 0
+  // The notice keeps its place when it is empty, so a screen reader hears the
+  // text that a request puts in it.
+  const lead = `<p class="notice" role="status">${notice === undefined ? "" : NOTICES[notice]}</p>`
+  const list = projects.length === 0
     ? `<p class="empty">No project is registered. Open Flywheel in a project's terminal to add it.</p>`
     : `<ul>${rows}</ul>`
-  return renderFlywheelPage({
+  return {
     title: "Flywheel",
-    body: `<h1>Flywheel projects</h1>${lead}${body}`,
-    style: LIST_STYLE,
-    ...projects.some((project) => project.state === "starting" || project.state === "closing") ? { refreshSeconds: 1 } : {},
-    // PI-LOCAL-005, PI-LOCAL-007: the address starts the one known project when it sleeps,
-    // and retries it once when it failed to start. A retry that fails again
-    // returns with the failed notice, which starts nothing.
-    ...notice === undefined && projects.length === 1 && (projects[0]?.state === "asleep" || projects[0]?.state === "failed") ? { script: "/hub.js" } : {},
-  })
+    body: `<h1>Flywheel projects</h1>${lead}${list}`,
+    ...projects.some(isChanging) ? { next: notice === undefined ? "/projects" : `/projects?notice=${notice}` } : {},
+  }
 }
 
 function removable(project: AccountHubProject): boolean {
   return project.state === "asleep" || project.state === "failed"
 }
 
-function renderProjectStatus(project: AccountHubProject): string {
-  const label = escapeHtml(project.label)
-  const title = `${label} | Flywheel`
-  if (project.state === "failed" || project.state === "unavailable") {
-    return renderFlywheelPage({
-      title,
-      style: "main{max-width:42ch}h1{font-size:15px}",
-      body: `<h1>${label}</h1><p role="alert">${escapeHtml(project.error ?? "Project failed to open")}</p><p><a href="/?notice=failed">Return to projects.</a></p>`,
-    })
-  }
-  const closing = project.state === "closing"
-  return renderFlywheelPage({
-    title,
-    refreshSeconds: 1,
-    body: renderLoadingCard(closing ? "Closing Flywheel" : "Starting Flywheel", `${closing ? "Closing" : "Opening"} ${label}.`),
-  })
+function isChanging(project: AccountHubProject): boolean {
+  return project.state === "starting" || project.state === "closing"
 }
 
-/** Creates the account hub request boundary for the hub served at `origin`.
- * Reads never open projects; the two mutations start or forget one opaque
- * registry id, only from a page of that origin, and always return to a
- * nonmutating route. */
+function renderStarting(project: AccountHubProject): HubView {
+  const label = escapeHtml(project.label)
+  const closing = project.state === "closing"
+  return {
+    title: `${project.label} | Flywheel`,
+    body: renderLoadingCard(closing ? "Closing Flywheel" : "Starting Flywheel", `${closing ? "Closing" : "Opening"} ${label}.`),
+    next: projectPath(project.id),
+  }
+}
+
+/** The page of the hub, the same for every request: it names no project. Its
+ *  script asks for the projects with the browser's key, or shows how to get
+ *  one (PI-LOCAL-005). */
+const PAGE = renderFlywheelPage({
+  title: "Flywheel",
+  style: PAGE_STYLE,
+  script: "/hub.js",
+  body: `<template id="usage">${renderMessageCard("Run <code>flywheel web</code> in a terminal on this machine. It opens this page with your projects.")}</template>`
+    + `<template id="away">${renderMessageCard(`<span role="status">Flywheel does not answer. This page continues when it does. To start it, run <code>flywheel web</code> in a terminal on this machine.</span>`)}</template>`,
+})
+
+/** Creates the request boundary for the hub served at `origin`
+ * (ARCH-PROTOCOL-007, ARCH-PROTOCOL-083). A read answers with files that name
+ * no project. Every other request is a POST that carries the browser's key,
+ * the hub's exact host, and its exact origin, which a browser states in a POST
+ * and leaves out of a same-origin read. It answers with the view the page
+ * shows next. `/key` alone carries a code of the web command instead, and
+ * answers with the key. A request that is not admitted gets the page itself,
+ * so a tab that shows a page of an older service still learns what to do. */
 export function createAccountHubHandler(options: AccountHubOptions, origin: string): (request: Request) => Promise<Response> {
   const starts = new Set<string>()
   // The same tile the web client serves as its icon, so a bookmark of the
   // project list carries the drawing the project pages carry.
-  const icon = brandTileSvg(512, { corners: "rounded" })
+  const files = new Map([
+    ["/", { type: "text/html; charset=utf-8", body: PAGE }],
+    ["/hub.js", { type: "text/javascript; charset=utf-8", body: pageScript }],
+    ["/icon.svg", { type: "image/svg+xml", body: brandTileSvg(512, { corners: "rounded" }) }],
+  ])
   const projects = async (): Promise<AccountHubProject[]> => (await options.listProjects()).map((project) => {
-    if (!starts.has(project.id) || project.state === "open" || project.state === "starting" || project.state === "closing") return project
+    if (!starts.has(project.id) || project.state === "open" || isChanging(project)) return project
     return { ...project, state: "starting" }
   })
-  const see = (location: string, headers: Headers): Response => {
-    headers.set("Location", location)
-    return new Response(null, { status: 303, headers })
+  const start = (id: string): void => {
+    if (starts.has(id)) return
+    starts.add(id)
+    void options.openProject(id).catch(() => {}).finally(() => {
+      starts.delete(id)
+    })
   }
-  // Every read answers with its whole body, HEAD included: the server sends
-  // the headers of a HEAD answer alone, with the length its GET body has.
-  return async (request) => {
-    const url = new URL(request.url)
-    const headers = accountHeaders()
-    if (url.pathname === "/icon.svg") {
-      if (request.method !== "GET" && request.method !== "HEAD") return new Response("Method Not Allowed", { status: 405, headers })
-      headers.set("Content-Type", "image/svg+xml")
-      return new Response(icon, { headers })
-    }
-    if (url.pathname === "/hub.js") {
-      if (request.method !== "GET" && request.method !== "HEAD") return new Response("Method Not Allowed", { status: 405, headers })
-      headers.set("Content-Type", "text/javascript; charset=utf-8")
-      return new Response(`document.querySelector("form.open")?.requestSubmit();\n`, { headers })
-    }
-    const route = /^\/projects\/([^/]+)\/(open|forget|status)$/.exec(url.pathname)
-    if (route?.[2] === "open" || route?.[2] === "forget") {
-      if (request.method !== "POST") return new Response("Method Not Allowed", { status: 405, headers })
-      // A post from a page that an older service rendered carries a stale
-      // credential. It lands on a fresh list (Post/Redirect/Get), whose GET
-      // sets the current credential, so the browser's Reload reads the list
-      // again instead of posting the stale form again.
-      if (!authorizeHubMutation(request.headers, origin, options.credential)) return see("/?notice=stale", headers)
-      if ((await request.text()).length !== 0) return new Response("Request body is not allowed", { status: 400, headers })
-      const id = decodeURIComponent(route[1] ?? "")
-      const project = (await projects()).find((candidate) => candidate.id === id)
-      if (!project) return see("/?notice=gone", headers)
-      if (route[2] === "forget") {
-        if (!removable(project)) return new Response("Close the project on every surface before removing it", { status: 409, headers })
-        await options.forgetProject(id)
-        return see("/?notice=removed", headers)
-      }
-      if (!starts.has(id)) {
-        starts.add(id)
-        void options.openProject(id).catch(() => {}).finally(() => {
-          starts.delete(id)
-        })
-      }
-      return see(`/projects/${encodeURIComponent(id)}/status`, headers)
-    }
-    if (request.method !== "GET" && request.method !== "HEAD") return new Response("Method Not Allowed", { status: 405, headers })
-    if (route?.[2] === "status") {
-      const id = decodeURIComponent(route[1] ?? "")
-      const project = (await projects()).find((candidate) => candidate.id === id)
-      if (!project) return new Response("Not Found", { status: 404, headers })
-      if (project.state === "open" && project.link) {
-        headers.set("Location", project.link)
-        return new Response(null, { status: 302, headers })
-      }
-      headers.set("Content-Type", "text/html; charset=utf-8")
-      return new Response(renderProjectStatus(project), { headers })
-    }
-    if (url.pathname !== "/") return new Response("Not Found", { status: 404, headers })
+  /** One project on its way to open. An asleep one starts, also when the
+   *  service that began its start was replaced. */
+  const follow = async (id: string): Promise<HubView> => {
     const listed = await projects()
-    const notice = hubNotice(url)
-    if (notice === undefined && listed.length === 1 && listed[0]?.state === "open" && listed[0].link) {
-      headers.set("Location", listed[0].link)
-      return new Response(null, { status: 302, headers })
+    const project = listed.find((candidate) => candidate.id === id)
+    if (!project) return renderList(listed, "gone")
+    if (project.state === "open" && project.link) return { link: project.link }
+    if (project.state === "failed" || project.state === "unavailable") return renderList(listed, "failed")
+    if (project.state === "asleep") start(id)
+    return renderStarting(project)
+  }
+  const open = (id: string): Promise<HubView> => {
+    start(id)
+    return follow(id)
+  }
+  const forget = async (id: string): Promise<HubView> => {
+    const listed = await projects()
+    const project = listed.find((candidate) => candidate.id === id)
+    if (!project) return renderList(listed, "gone")
+    if (!removable(project)) return renderList(listed, "used")
+    await options.forgetProject(id)
+    return renderList(await projects(), "removed")
+  }
+  /** The list. Without a notice it is the address itself, which opens or
+   *  starts the only known project, and retries it when it failed to start
+   *  (PI-LOCAL-005, PI-LOCAL-007). */
+  const list = async (notice: HubNotice | undefined): Promise<HubView> => {
+    const listed = await projects()
+    const only = notice === undefined && listed.length === 1 ? listed[0] : undefined
+    if (only?.state === "asleep" || only?.state === "failed") return open(only.id)
+    if (only?.state === "open" || only?.state === "starting") return follow(only.id)
+    return renderList(listed, notice)
+  }
+  return async (request) => {
+    const url = new URL(request.url, origin)
+    const headers = accountHeaders()
+    const file = files.get(url.pathname)
+    const route = /^\/(?:key|projects(?:\/([^/]+)(?:\/(open|forget))?)?)$/.exec(url.pathname)
+    if (!file && !route) return new Response("Not Found", { status: 404, headers })
+    if (file ? !isReadHttpMethod(request.method) : request.method !== "POST") return new Response("Method Not Allowed", { status: 405, headers })
+    if (file) {
+      // A HEAD answers with the whole body too: the server sends its headers
+      // alone, with the length its GET body has.
+      headers.set("Content-Type", file.type)
+      return new Response(file.body, { headers })
     }
-    if (request.method === "GET") headers.set("Set-Cookie", `${HUB_COOKIE}=${options.credential}; Path=/; HttpOnly; SameSite=Strict`)
-    headers.set("Content-Type", "text/html; charset=utf-8")
-    return new Response(renderAccountPage(listed, notice), { headers })
+    const refuse = (): Response => {
+      headers.set("Content-Type", "text/html; charset=utf-8")
+      return new Response(PAGE, { status: 403, headers })
+    }
+    if (!isServedHost(request.headers, origin) || !isServedOrigin(request.headers.get("Origin"), origin)) return refuse()
+    const presented = bearerToken(request.headers)
+    if (url.pathname === "/key") {
+      const key = await options.key.redeem(presented)
+      return key === undefined ? refuse() : new Response(key, { headers })
+    }
+    if (!await options.key.admits(presented)) return refuse()
+    const id = route?.[1] === undefined ? undefined : decodeURIComponent(route[1])
+    const view = id === undefined ? list(hubNotice(url)) : route?.[2] === "open" ? open(id) : route?.[2] === "forget" ? forget(id) : follow(id)
+    return Response.json(await view, { headers })
   }
 }

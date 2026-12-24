@@ -1,14 +1,13 @@
 import { describe, expect, test } from "bun:test"
 import { mkdir, symlink, writeFile } from "node:fs/promises"
 import { join } from "node:path"
-import { serveControlUiStatic as serveProjectPage } from "../../../../src/orchestration/app-service/account/web-serving/control-ui-static"
+import { serveControlUiStatic } from "../../../../src/orchestration/app-service/account/web-serving/control-ui-static"
 import { temporaryDirectories } from "../../../helpers/directories"
 
 const identity = "e".repeat(64)
 const other = "f".repeat(64)
 
 const temporaryDirectory = temporaryDirectories()
-const serveControlUiStatic = (input: Request, state: Parameters<typeof serveProjectPage>[1]) => serveProjectPage(input, state, "/project")
 
 /** A built client as the runtime finds it: the page and bundles under
  *  `local/`, the root files beside them. The root sits one level inside its
@@ -54,7 +53,7 @@ describe("Bun Response static serving", () => {
     expect(missing.status).toBe(404)
   })
 
-  test("serves an uncached, project-scoped page with a same-origin security policy", async () => {
+  test("serves an uncached page with a same-origin security policy", async () => {
     const root = await makeRoot()
     const page = await serveControlUiStatic(request("/"), resolved(root))
 
@@ -66,13 +65,7 @@ describe("Bun Response static serving", () => {
     expect(csp).not.toContain("ws:")
     expect(csp).not.toContain("https://")
     expect(csp).not.toContain("unsafe-eval")
-    const html = await page.text()
-    expect(html).toContain("Flywheel")
-    // Inspect the raw tag before an HTML parser discards duplicate attributes.
-    const rootScopes = (body: string) => body.match(/<div\b[^>]*\sid="root"[^>]*>/)?.[0].match(/data-input-scope(?:="[^"]*")?/gi)
-    expect(rootScopes(html)).toEqual([`data-input-scope="local:${Buffer.from("/project").toString("base64url")}"`])
-    const otherProject = await serveProjectPage(request("/"), resolved(root), "/other-project")
-    expect(rootScopes(await otherProject.text())).toEqual([`data-input-scope="local:${Buffer.from("/other-project").toString("base64url")}"`])
+    expect(await page.text()).toContain("Flywheel")
   })
 
   test("supports HEAD and Last-Modified revalidation", async () => {

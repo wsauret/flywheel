@@ -161,6 +161,12 @@ describe("AccountAttach", () => {
     }
   });
 
+  it("reads the link that answers a browser attach, and refuses one without a link", () => {
+    const link = `http://127.0.0.1:41000/#code=${"c".repeat(48)}`;
+    expect(createAccountAttachResponseReader().push(encoder.encode(encodeAccountAttachResponse({ kind: "browser", link })))).toEqual({ kind: "browser", link });
+    expect(createAccountAttachResponseReader().push(encoder.encode('{"flywheel":"account.browser"}\n'))).toEqual({ kind: "failed", error: "Account attach response is malformed" });
+  });
+
   it("reads explicit cutover outcomes", () => {
     expect(createAccountAttachResponseReader().push(encoder.encode(
       encodeAccountAttachResponse({ kind: "busy" }),
