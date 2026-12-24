@@ -1,0 +1,18 @@
+src/orchestration/modules/code-mode/model-call.ts
+  h_4b47e9e4a8b456 3,30,40,44
+src/orchestration/modules/code-mode/module.ts
+  h_4b47e9e4a8b456 39,41
+tests/unit/orchestration/modules/code-mode/model-call.test.ts
+  h_4b47e9e4a8b456 6,16-22
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "de821e030a9611ad257b1cde111befff49aa3f56",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
