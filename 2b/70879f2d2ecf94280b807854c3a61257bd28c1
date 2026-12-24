@@ -1,0 +1,26 @@
+docs/product-intent/model-access.md
+  h_4b47e9e4a8b456 163
+src/tui/hooks/overlays/modals/model/use-model-modal.ts
+  h_4b47e9e4a8b456 647
+src/tui/modals/model/model-modal-chrome.ts
+  h_4b47e9e4a8b456 74
+src/tui/modals/model/model-modal-text.ts
+  h_4b47e9e4a8b456 8-11,50-51,59,67-73,90-91,93,101-102,113,118,122-123,130,146-150,160-192
+src/tui/modals/model/model-modal.tsx
+  h_4b47e9e4a8b456 15,23-24,30,67,72-77,137,155-159,265,269
+tests/unit/tui/modals/model/model-modal-operations.test.ts
+  h_4b47e9e4a8b456 186,190,192,194,239
+tests/unit/tui/modals/model/model-modal-regression-rendering.test.ts
+  h_4b47e9e4a8b456 2,203,228,240-241,245,247,249,251,256-257,262,264-265,268-269,271,279-280,406-431
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "2b70879f2d2ecf94280b807854c3a61257bd28c1",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
