@@ -152,6 +152,11 @@ interface AgentLoopLifecycle {
    *  a runtime notice enqueued here reaches the next request with the batch's results.
    *  It does not fire in the save round of a planned compaction. */
   onToolBatchSettled?: () => void | Promise<void>;
+  /** The gate where a child that lent its slot takes one again. It opens each cycle of the loop, whether the cycle then
+   *  sends one model request, several, as an exhausted budget does, or none. It also opens each attempt of the cycle's
+   *  request, because the calls of a response that failed have run before the attempt that repeats it. The loop waits
+   *  only for a returned promise, and input and an abort that arrive meanwhile meet the cycle as usual. */
+  requestGate?: () => Promise<void> | undefined;
   /** Fires after the loop installs its input wait reservation. Distinct from
    *  onTurnEnded, which fires for both the 'continue' and 'park' branches;
    *  this only fires when the loop is actually about to block. The bridge

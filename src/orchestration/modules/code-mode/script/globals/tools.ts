@@ -1,10 +1,9 @@
-import { Effect } from "effect"
 import { Host } from "psychoscript/effect"
 import type { Json } from "psychoscript/effect"
 import { isRecord } from "../../../../../infra/guards/record.js"
 import type { CodeModeToolDescriptor } from "../../descriptors.js"
 import { SearchInput } from "../tool-catalog.js"
-import { callArgument, type RunContext } from "./run-context.js"
+import { callArgument, nestedCall, type RunContext } from "./run-context.js"
 import { searchCatalog } from "./search-catalog.js"
 
 /** The callable tools by path segment. A node can be a tool, a namespace, or both. */
@@ -47,25 +46,11 @@ function fileSearchInput(data: Json): Json {
 
 /** The `tools` namespace: `await tools.<name>(input)`. */
 export function tools(run: RunContext) {
-  // The interpreter can suspend a script around a durable call, and starts one
-  // when the program next stops, at most one slice after the program made it.
-  // It resolves the path where the program makes the call, so the console line
-  // is read here and the nested row lands between the lines before and after
-  // the call. The nested tool dispatch decodes a tool's input.
+  // The interpreter resolves the path where the program makes the call, so the console line is read here and the nested
+  // row lands between the lines before and after the call. The nested tool dispatch decodes a tool's input.
   const call = (name: string, decode = (data: Json) => data) => {
     const line = run.loggedLines()
-    return Host.durableFn({
-      start: (args, { key }) => Effect.try({
-        try: () => {
-          run.calls.start({ key, name, input: callArgument(name, args, decode), line })
-          return null
-        },
-        catch: (error) => error,
-      }),
-      wait: (_data, { key }) => run.calls.wait(key, name),
-      // The host's nested batch owns the call and ends it with the script.
-      cancel: () => Effect.void,
-    })
+    return nestedCall(run, { name }, (args) => callArgument(name, args, decode), () => line)
   }
   // A rejected promise, not a thrown failure, so `.catch` on the call recovers.
   const notCallable = (name: string) => Host.fn(() => Promise.reject(Host.fail("UnknownTool", `Tool '${name}' is not callable.`)))

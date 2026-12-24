@@ -14,6 +14,8 @@ export type Ended =
 export interface Ending {
   readonly ended: Ended
   readonly running: ReadonlyArray<string>
+  /** The work that goes on without the program and reports by itself, such as a subagent. */
+  readonly outliving: ReadonlyArray<string>
   readonly calls: ReadonlyArray<ExecuteCall>
 }
 
@@ -35,7 +37,7 @@ function cutMiddle(text: string, maxChars: number): string {
  *  calls it completed, so the text lists the latest of them, and the call that
  *  failed it, before the model decides what to run again. It names every call
  *  still running, whose request may already have reached its server
- *  (ARCH-TOOLS-050). The program's selected output, its output items and logs,
+ *  (ARCH-TOOLS-050), and the work that outlives the program. The program's selected output, its output items and logs,
  *  stays within its output budget, and the diagnostics (the error, the
  *  warnings, the notes, and those calls) within their own bound, so a small
  *  budget never hides them. While both fit, the text reads output, error,
@@ -45,10 +47,11 @@ function cutMiddle(text: string, maxChars: number): string {
 export function resultText(sections: CodeModeSections, ending: Ending | undefined, outcome: ToolResult["outcome"], budget: { readonly outputTokens: number; readonly diagnosticTokens: number }): Pick<ToolResult, "fullContent"> & { readonly text: string } {
   const failed = ending?.ended.kind === "result" && ending.ended.toolFailure === true
   const calls = ending === undefined || outcome === "ok" ? [] : [...failed ? failedCall(ending.calls) : [], ...ranCalls(ending.calls)]
+  const outliving = ending?.outliving.length ? `Still running after the program ended: ${ending.outliving.join(", ")}. Each one reports by itself in a notice when it ends, so do not start it again.` : undefined
   const running = ending?.running.length ? `Calls still running when the program ended, whose effects may have completed: ${ending.running.join(", ")}. Check their effects before you run them again.` : undefined
   const withCalls = (text: string): string => {
     const reported = [text, calls.join("\n").trim()].filter((part) => part !== "").join("\n\n")
-    return running === undefined ? reported : reported === "" ? running : `${reported}\n${running}`
+    return [reported, running, outliving].filter((part) => part !== undefined && part !== "").join("\n")
   }
   const whole = withCalls(sectionsText(sections))
   const selected = [sections.output, sections.logs].filter((part) => part !== undefined).join("\n\n")

@@ -182,6 +182,7 @@ function createdRunEntry(
     ...(payload.modelRequestId ? { modelRequestId: payload.modelRequestId } : {}),
     ...(payload.effort ? { effort: payload.effort } : {}),
     ...(payload.fork ? { fork: true } : {}),
+    ...(payload.answerSchema === undefined ? {} : { answerSchema: payload.answerSchema }),
   }
 }
 

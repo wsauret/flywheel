@@ -47,6 +47,8 @@ export const ChildRunCreatedV4Schema = defineFact({
     parentDepth: NonNegativeInt,
     description: Schema.String,
     fork: Schema.optionalKey(Schema.Literal(true)),
+    /** The JSON Schema that a script gave for the run's answer, as the script wrote it. */
+    answerSchema: Schema.optionalKey(Schema.JsonObject),
   }),
 })
 

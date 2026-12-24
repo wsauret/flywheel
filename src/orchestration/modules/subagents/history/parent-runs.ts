@@ -6,6 +6,7 @@ import { createReadQueue } from "../../../../infra/substrate/projection/read-que
 import { firstTimestamp, loadSubagentRunsFromEvents, SUBAGENT_RUN_FACT_TYPES } from "./subagent-run-projection.js"
 import { parseSubagentRunFact } from "../facts.js"
 import type { SubagentRunEntry } from "./subagent-run-types.js"
+import type { ChildRunSelection } from "../../../module-contract/module-seams.js"
 import { decodeSessionMetadataFactForReplay } from "../../../session/metadata/session-metadata-facts.js"
 import { heldResumeCalls, resumeAcknowledgementAt, type ResumeAcknowledgement, type ResumeCall } from "./resume-calls.js"
 
@@ -321,14 +322,14 @@ export function createSubagentParentRuns(reader: AsyncEventStateReadSurface, ses
     generationView = next.view()
   }
 
-  function childRuns(childSessionId: string, facts: readonly StoredFact[] | undefined): ChildSessionRuns {
+  function childRuns(childSessionId: string, selection: ChildRunSelection | undefined): ChildSessionRuns {
     const { unreadable, sessionRuns, runs, sessionLatest } = held()
     if (unreadable.has(childSessionId)) return { runs: [], latestRunId: undefined }
-    const ids = facts === undefined ? sessionRuns.get(childSessionId) ?? [] : [...new Set(facts.flatMap((event) => {
+    const ids = selection === undefined ? sessionRuns.get(childSessionId) ?? [] : [...new Set([...selection.runIds, ...selection.facts.flatMap((event) => {
       if (!RUN_FACT_TYPES.has(event.type)) return []
       const fact = salvageDisplayFact(event, parseSubagentRunFact)
       return fact ? [fact.payload.childRunId] : []
-    }))]
+    })])]
     return {
       runs: ids.flatMap((id) => {
         const run = runs.get(id)

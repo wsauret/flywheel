@@ -48,6 +48,10 @@ Code Mode's outer invocation holds no concurrency permit, and each nested call e
 
 The request plan offers eligible native tools directly and to scripts. A tool, or one action of a tool, is unavailable to scripts only when its registration states the reason, and the nested dispatch boundary returns that reason. Each nested call keeps its direct permissions, publication rules and transcript evidence.
 
+## ARCH-TOOLS-083: A function that only scripts call registers like a tool
+
+A module registers a function that only scripts can call as a script-only registration in the tool planner. The call enters the same nested boundary as every other script call, with the same evidence, row, grants and gates. No agent receives it as a direct tool. agent() is the script-only form of the subagent tool. The subagents module owns it, and it exists only for an agent that may call the subagent tool. An answer schema that a script gives goes in the child's task turn and is checked at its handoff (ARCH-CONTEXT-018).
+
 ## ARCH-TOOLS-065: A script returns one result to the model
 
 The model receives one script result with selected output, diagnostics and the images that nested calls returned, in call order. The completion notice of a background script holds the same text and names each image as a saved file. Nested calls add no messages of their own.
@@ -199,7 +203,7 @@ A script that only waits on its nested calls is suspended to bytes in executor m
 
 ## ARCH-TOOLS-082: The host owns the clock of a script
 
-The host counts the time that a script holds a Worker and ends a script that exceeds the limit. The time that a suspended script waits does not count. A timeout that the script states is a hard deadline that includes its waits. A limit on nested calls ends a script that never stops calling.
+The host counts the time that a script holds a Worker and ends a script that exceeds the limit. The time that a suspended script waits does not count. A timeout that the script states is a hard deadline that includes its waits. A limit on nested calls ends a script that never stops calling. A call that starts a subagent does not count, because the child queue bounds it.
 Because: The interpreter cannot interrupt one long operation of its own, so only the host can end every script.
 
 ## ARCH-TOOLS-074: A script never reads a moved command as its result

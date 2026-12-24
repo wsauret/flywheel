@@ -142,17 +142,6 @@ export function toolCallIdentity(context: ToolContext): ToolCallIdentity {
   };
 }
 
-/** The id of the `sequence`th call that a script makes inside the call `parentToolUseId`. Provider ids hold no `#`. */
-export function nestedToolUseId(parentToolUseId: string, sequence: number): string {
-  return `${parentToolUseId}#${sequence}`;
-}
-
-/** Whether a script made this call, so the script, not an agent, reads its result. `parentToolUseId` alone does not
- *  tell: every call of a subagent carries the dispatch that the subagent runs under. */
-export function isNestedToolCall(context: Pick<ToolContext, "toolUseId" | "parentToolUseId">): boolean {
-  return context.parentToolUseId !== undefined && context.toolUseId?.startsWith(`${context.parentToolUseId}#`) === true;
-}
-
 /**
  * Runtime contract for a tool: input schema, prompt fields, execution
  * semantics, and execute handler. Display metadata lives in
@@ -349,7 +338,7 @@ export interface ToolResult {
   commandOutput?: { readonly output: string; readonly landingReport?: string };
   /** The data of a successful result for a script call, in memory only: it is never stored and never sent to the
    *  model, which reads `content`. It must survive `JSON.stringify`. */
-  scriptValue?: object;
+  scriptValue?: object | string | number | boolean | null;
   /** Tool signals the agent loop should exit cleanly after this batch.
    *  The loop honors handoff as final on success; other terminating
    *  tools still require batch unanimity. A pending injected input
@@ -546,15 +535,37 @@ export interface ToolContext {
   turnHasVisibleText?: () => boolean;
 }
 
+/** A function that only scripts call, as one request plans it (ARCH-TOOLS-083). */
+export interface ScriptFunction {
+  /** What a call runs. Its name is the one that the records and the gates of a call use. */
+  readonly tool: RuntimeTool;
+  /** The exact registration, whose capabilities admit each call. */
+  readonly registrationId: string;
+  /** Its registration's `recordsWhenTaken`. */
+  readonly recordsWhenTaken?: true;
+}
+
 /** Opens a nested batch that runs a tool's own calls under this call's id. */
 export type CreateNestedToolDispatchBatch = (options: {
   readonly tools: ReadonlyMap<string, RuntimeTool>;
+  /** The functions that only scripts call, by the name that a script calls each one by. */
+  readonly functions?: ReadonlyMap<string, ScriptFunction>;
   readonly parentToolUseId: string;
   readonly modelRequestId?: string;
   /** Ends the calls of the batch in place of the outer call's own signal, for work that can outlive its call. */
   readonly signal?: AbortSignal;
   readonly onNestedStart?: (breadcrumb: string) => void;
 }) => NestedToolDispatchBatch;
+
+/** The script behind a nested call, for a call whose work can outlive it. */
+interface CallingScript {
+  /** Settles with the outcome on the call's record once that record is stored, or with undefined when the store refused
+   *  it. The calls that the end of their script leaves to record settle together, after the last one. */
+  readonly recorded: Promise<ToolOutcome | undefined>;
+  /** States, for the script's result, the work that the call leaves running if its script ends now, or none. Undefined
+   *  takes the statement back, so the call counts as one that can still have an effect. */
+  readonly outlives: (work: readonly string[] | undefined) => void;
+}
 
 /** The context that the turn dispatcher hands the dispatch seam for one call, in the foreground, in the background,
  *  and in a nested batch, which passes the factory on to each nested call. */
@@ -569,6 +580,8 @@ export type ToolDispatchContext = ToolContext & {
    *  append failed, so a waiter races it with the end of its own work. A nested batch holds a script's call of a
    *  `deferUntilAssistantCommitted` tool on it (ARCH-TOOLS-079). */
   assistantCommitted: () => Promise<void>;
+  /** Set for a call that a script made. */
+  script?: CallingScript;
 };
 
 /** The context a tool executes with: the dispatch seam (`executePreparedTool`) names the call. */

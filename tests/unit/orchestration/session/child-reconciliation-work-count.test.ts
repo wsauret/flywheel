@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, test } from "bun:test"
+import { afterEach, describe, expect, spyOn, test } from "bun:test"
 import { asAsyncEventReadSurface, asAsyncEventWriter, type AsyncEventStateReadSurface, type LocalSqliteEventStore } from "../../../../src/infra/substrate/store/event-store-types"
 import { createSqliteEventStore } from "../../../../src/infra/substrate/store/sqlite-event-store"
 import { readChildCompletionConversation } from "../../../../src/orchestration/session/control/children/child-completion-conversation"
@@ -19,7 +19,8 @@ import { temporaryDirectories } from "../../../helpers/directories"
 import { countStateRequests, factsRead } from "../../../helpers/state-requests"
 import { addSubagentChild, addWorkflowChild, reconcileChatLaunchedWorkflowCompletions, recordTerminalResult, replaceWorkflowState, setupWorkflowParent } from "./_child-session-reconciliation-fixtures"
 import { createSessionManager } from "../../../../src/orchestration/session/manager"
-import { buildSubagentCompleted } from "../../../../src/orchestration/modules/subagents/history/subagent-run-fact-writers"
+import { buildDurableSubagentCreated, buildSubagentCompleted } from "../../../../src/orchestration/modules/subagents/history/subagent-run-fact-writers"
+import { installedChildSessionHistory } from "../../../../src/orchestration/session/control/module-session-operations"
 import { createBackgroundWorkRegistry } from "../../../../src/orchestration/session/control/background-work/background-work"
 import { registerLiveSessionControl, registerLiveWorkflowControl } from "../../../../src/orchestration/session/control/live-session-control"
 
@@ -216,6 +217,73 @@ describe("child reconciliation work", () => {
     }
     const [base] = costs
     expect(costs).toEqual(costs.map(() => base ?? { first: 0, changed: 0, changedFacts: 0 }))
+  }, scaleSetupTimeoutMs)
+
+  test("a script's child costs the same when it ends and when its call gets a result, for any count of siblings and any history of the child", async () => {
+    const owner = installedChildSessionHistory()
+    const readRuns = owner.readParentReconciliationRuns
+    const runs: number[] = []
+    using _runReads = spyOn(owner, "readParentReconciliationRuns").mockImplementation(async (...args) => {
+      const byChild = await readRuns(...args)
+      runs.push(...[...byChild.values()].map((read) => read.runs.length))
+      return byChild
+    })
+    const costs: unknown[] = []
+    for (const [children, history] of [[3, 2], [30, 2], [3, 40]] as const) {
+      const projectRoot = temporaryDirectory("child-reconciliation-script-")
+      const store = openStore()
+      const writer = asAsyncEventWriter(store)
+      const manager = createSessionManager({ projectRoot, executionCwd: projectRoot, store })
+      const parentSessionId = await manager.createChat({ id: "parent", conversationId: "parent-conversation", name: "Parent" })
+      for (let i = 0; i < children; i += 1) await addSubagentChild(store, writer, projectRoot, parentSessionId, "parent-conversation", i, "created", 0, "script")
+      const append = (sessionId: string, fact: ReturnType<typeof buildSubagentCompleted>, timestamp = Date.now()) => store.append({ aggregateId: `session:${sessionId}`, sessionId, timestamp, ...fact })
+      const completed = (childRunId: string) => buildSubagentCompleted({ childRunId, status: "completed", isError: false, content: "Reviewed.", durationMs: 1 })
+      // The earlier runs of each child that ends below.
+      for (const child of ["child-0", "child-1"]) for (let i = 0; i < history; i += 1) {
+        const childRunId = `${child}-earlier-${i}`
+        append(child, buildDurableSubagentCreated({
+          childSessionId: child, childRunId, conversationId: child.replace("child", "conversation"), parentSessionId, parentConversationId: "parent-conversation", parentToolCallId: "an-earlier-call",
+          persona: { name: "explorer", kind: "persona" }, capabilityGrant: { operation: "subagent", required: [], capabilities: [], moduleIds: [], requireWorkflowConfirmation: false, workflowsMode: "off", identity: "grant" },
+          admittedModuleIds: [], skillsRevision: 1, tools: [], executionCwd: projectRoot, budget: { maxTurns: 4, maxTokens: 1_000 }, parentDepth: 0, description: "Review",
+        }), i + 1)
+        append(child, completed(childRunId), i + 1)
+      }
+      const settled: string[] = []
+      const counter = countStateRequests<AsyncEventStateReadSurface>({ ...asAsyncEventReadSurface(store), settleBefore: async (ids) => { settled.push(...ids) } })
+      const input = { parentSessionId, reader: counter.reader, projectionReader: counter.reader, writer, deliverNotification: async () => true }
+      const release = holdChildReconciliationIndex(counter.reader, parentSessionId)
+      const notices = () => store.readInFlight(parentSessionId, "chat.queued_background_notification").length
+      /** What one sweep costs after one change. */
+      const sweep = async () => {
+        settled.length = 0
+        runs.length = 0
+        counter.take()
+        await reconcileChildSessionCompletions(input)
+        const requests = counter.take()
+        return { settled: [...settled], requests: requests.length, facts: factsRead(requests), runs: [...runs], notices: notices() }
+      }
+      try {
+        await sweep()
+        const cost = []
+        // The script waits for each child, so no end reaches the conversation.
+        for (const n of [0, 1]) {
+          append(`child-${n}`, completed(`run-${n}`))
+          cost.push(await sweep())
+        }
+        // It took the first result, and it was cut before it took the second.
+        const calls = createSessionFactWriter({ sessionId: parentSessionId, writer })
+        for (const [n, outcome] of [[0, "ok"], [1, "interrupted"]] as const) {
+          await calls.record({ type: "tool.result.recorded", version: 3, actor: "flywheel", payload: { toolUseId: `script#${n}`, outcome, parentToolUseId: "script" } })
+          cost.push(await sweep())
+        }
+        calls.dispose()
+        expect(cost.map((each) => each.notices)).toEqual([0, 0, 0, 1])
+        expect(cost.map((each) => each.settled)).toEqual([0, 1, 0, 1].map((n) => ["parent", `child-${n}`]))
+        costs.push(cost)
+      } finally { release() }
+    }
+    const [base] = costs
+    expect(costs).toEqual(costs.map(() => base))
   }, scaleSetupTimeoutMs)
 
   test("sends over sibling parents read only this parent's members, and a send with no change runs no pass", async () => {

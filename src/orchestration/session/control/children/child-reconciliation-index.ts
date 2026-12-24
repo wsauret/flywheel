@@ -34,6 +34,16 @@ interface WorkflowBindings {
 interface SweepBatches {
   readonly changes: PendingChanges
   readonly bindings: { readonly routed: WorkflowBindings; readonly taken: ReadonlyMap<string, number> }
+  /** The withheld calls whose result this sweep read. */
+  readonly answered: readonly string[]
+}
+
+/** What a finished sweep learned of the subagent children that it read. */
+interface SweptChildren {
+  /** The children whose runs it read in full. */
+  readonly seeded: readonly string[]
+  /** The ended runs that it withheld, by the open call of the script that waits for each. */
+  readonly withheld: ReadonlyMap<string, string>
 }
 
 /** The parent facts that change membership, a launching call's result, or
@@ -104,6 +114,9 @@ function childReconciliationIndex(reader: AsyncEventReadSurface, parentSessionId
       activeByChild: new Map<string, number>(),
       activeByRun: new Map<string, Map<string, boolean>>(),
       seenChildren: new Set<string>(),
+      /** The ended runs that no sweep delivered, because the script of the call, the key, waits for the run. The call's
+       *  result brings the run, and only that run, before the next sweep. */
+      withheld: new Map<string, string>(),
       resultPositions: new Map<string, { readonly id: string; readonly position: number }>(),
       active: 0,
       /** Marks a finished sweep's batches and full child reads handled, and
@@ -113,9 +126,11 @@ function childReconciliationIndex(reader: AsyncEventReadSurface, parentSessionId
        *  bindings to this parent meanwhile, so only the bindings the sweep
        *  took are released. A failed sweep marks nothing, so its retry reads
        *  the same children in full again. */
-      consume(batches: SweepBatches, seededChildren: readonly string[]) {
+      consume(batches: SweepBatches, { seeded, withheld }: SweptChildren = { seeded: [], withheld: new Map() }) {
         this.initialized = true
-        for (const id of seededChildren) this.seenChildren.add(id)
+        for (const id of seeded) this.seenChildren.add(id)
+        for (const toolUseId of batches.answered) this.withheld.delete(toolUseId)
+        for (const [toolUseId, childRunId] of withheld) this.withheld.set(toolUseId, childRunId)
         batches.changes.facts.splice(0)
         batches.changes.workflowIds.clear()
         const { routed: { byParent }, taken } = batches.bindings
@@ -224,6 +239,9 @@ export async function readChildReconciliationChanges(reader: AsyncEventStateRead
   const bindings = { routed, taken: new Map(routed.byParent.get(parentSessionId)) }
   const changes = index.pending
   const childChanges = new Map<string, StoredFact[]>()
+  const answered: string[] = []
+  /** The withheld runs, by child, whose call holds a result now. */
+  const reconsidered = new Map<string, string[]>()
   const first = !index.initialized
   const changedChildren = new Set<string>()
   const changedWorkflows = new Set([...changes.workflowIds, ...bindings.taken.keys()])
@@ -254,10 +272,16 @@ export async function readChildReconciliationChanges(reader: AsyncEventStateRead
       if (event.type !== "workflow.tool_result.resumed") index.resultPositions.set(toolUseId, { id: event.id, position: event.position })
       const child = index.toolChildren.get(toolUseId)
       if (child && index.workflows.has(child)) changedWorkflows.add(child)
-      else if (child) changedChildren.add(child)
+      else if (child) {
+        changedChildren.add(child)
+        const childRunId = index.withheld.get(toolUseId)
+        if (childRunId === undefined) continue
+        answered.push(toolUseId)
+        reconsidered.set(child, [...reconsidered.get(child) ?? [], childRunId])
+      }
     }
   }
-  return { index, batches: { changes, bindings }, childChanges, first, changedChildren, changedWorkflows }
+  return { index, batches: { changes, bindings, answered }, childChanges, reconsidered, first, changedChildren, changedWorkflows }
 }
 
 /** The call that a parent result fact, or a Resume that passes one, names. A reference-backed stored result

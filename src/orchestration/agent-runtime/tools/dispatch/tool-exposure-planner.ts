@@ -21,7 +21,7 @@ import type { FirstPartyModuleComposition, ToolExposureGate } from "../../../mod
 import type { KernelToolDeps } from "../kernel-tool-deps.js";
 import { exposedToolName, toolRegistryFromComposition, type ToolRegistry } from "./tool-registry.js";
 import type { DeferredToolFactory, RegisteredTool, ToolFactoryResult } from "../../../module-contract/module-seams.js";
-import type { AdvertisedTool, RuntimeTool, ToolProfile } from "../types.js";
+import type { AdvertisedTool, RuntimeTool, ScriptFunction, ToolProfile } from "../types.js";
 import { shortFormTool } from "./short-form.js";
 import { canonicalModuleIds, moduleDisabledReason, type ModuleId } from "../../../../protocol/runtime/module-ids.js";
 
@@ -128,7 +128,7 @@ export async function planToolExposure(input: ToolExposureInput): Promise<ToolEx
       registrationIdentities: new Map(),
       usable: new Set(),
       turnedOff: [],
-      omitted: [...new Set([...registry].map(([id, registration]) => exposedToolName(id, registration)))]
+      omitted: [...new Set([...registry].flatMap(([id, registration]) => registration.scriptFunction === undefined ? [exposedToolName(id, registration)] : []))]
         .map((name) => ({ name, reason: "excluded by the no-tool profile" })),
     };
   }
@@ -144,6 +144,7 @@ export async function planToolExposure(input: ToolExposureInput): Promise<ToolEx
   const registrationIdentities = new Map<string, string>();
   const refinements: Refinement[] = [];
   const scriptSiblings: { direct: string; registrationId: string; refusal: string | undefined }[] = [];
+  const scriptFunctions: { name: string; registrationId: string; registration: RegisteredTool }[] = [];
   // A registration outside the request's file edit contract explains an absence
   // only when no registration inside it provides the same provider-visible name.
   const contractMismatches = new Set<string>();
@@ -152,24 +153,25 @@ export async function planToolExposure(input: ToolExposureInput): Promise<ToolEx
   const unusable = new Set<string>();
   const turnedOff = new Set<string>();
   const liveRegistry = input.live && toolRegistryFromComposition(input.live);
+  /** Whether the request plans a registration, which every form of one tool answers alike. */
+  const admissionOf = (registrationId: string, registration: RegisteredTool): ModuleAdmission => {
+    if (input.selected && registration.category !== "ambient" && !input.selected.has(registration.tool)) return { omitted: "not in selected allowlist" };
+    const gateOmission = gateOmissions.get(registration.tool);
+    return gateOmission ? { omitted: gateOmission } : moduleAdmission(kernel, liveRegistry, registrationId, registration);
+  };
 
   for (const [registrationId, registration] of registry) {
+    if (registration.scriptFunction !== undefined) {
+      scriptFunctions.push({ name: registration.scriptFunction, registrationId, registration });
+      continue;
+    }
     const exposedName = exposedToolName(registrationId, registration);
     const identity = registration.tool;
     if (registration.interactionContract !== undefined && registration.interactionContract !== interactionContract) {
       contractMismatches.add(exposedName);
       continue;
     }
-    if (input.selected && registration.category !== "ambient" && !input.selected.has(identity)) {
-      omitted.push({ name: exposedName, reason: "not in selected allowlist" });
-      continue;
-    }
-    const gateOmission = gateOmissions.get(identity);
-    if (gateOmission) {
-      omitted.push({ name: exposedName, reason: gateOmission });
-      continue;
-    }
-    const admission = moduleAdmission(kernel, liveRegistry, registrationId, registration);
+    const admission = admissionOf(registrationId, registration);
     if ("omitted" in admission) {
       omitted.push({ name: exposedName, reason: admission.omitted });
       continue;
@@ -275,7 +277,7 @@ export async function planToolExposure(input: ToolExposureInput): Promise<ToolEx
       registrationIds.set(tool.name, registrationId);
       registrationIdentities.set(tool.name, sibling.tool);
     }
-    const built = surface.create(eligibleTools, codeOnly.namespaces, new Set([...ungranted, ...unusable]));
+    const built = surface.create(eligibleTools, codeOnly.namespaces, new Set([...ungranted, ...unusable]), plannedFunctions());
     omitted.push(...built.omissions);
     const tool = admit(surface.form(built.tool), surface.granted, surface.unusable);
     for (const id of surface.turnedOff ?? []) turnedOff.add(id);
@@ -294,7 +296,28 @@ export async function planToolExposure(input: ToolExposureInput): Promise<ToolEx
       else if (!direct.shortForm) providerTools.set(name, { ...direct, description: `${direct.description.trim()}\n\n${line}` });
     }
   }
+
+  /** The script-only registrations by function name. One that this agent may not call stays as a refusal where the
+   *  tree still advertises its tool, so every agent of the tree reads the same script text. */
+  function plannedFunctions(): ReadonlyMap<string, ScriptFunction> {
+    const functions = new Map<string, ScriptFunction>();
+    for (const { name, registrationId, registration } of scriptFunctions) {
+      const admission = admissionOf(registrationId, registration);
+      if ("omitted" in admission) continue;
+      const built = registration.create({ kernel, modules });
+      const missing = kernel.treeHosted ? built.unusable : undefined;
+      const tool = built.tool ?? missing?.tool;
+      if (!tool) continue;
+      const refusal = admission.turnedOff ? moduleDisabledReason(admission.turnedOff) : missing?.reason;
+      for (const id of admission.turnedOff ?? []) turnedOff.add(id);
+      const settled = refusal !== undefined ? unusableTool(tool, refusal) : grants(input.granted, registration) ? built.tool : ungrantedTool(tool);
+      if (settled) functions.set(name, { tool: settled, registrationId, ...(registration.recordsWhenTaken ? { recordsWhenTaken: true } : {}) });
+    }
+    return functions;
+  }
 }
+
+type ModuleAdmission = { readonly omitted: string } | { readonly turnedOff?: readonly string[] };
 
 /** Whether the grant lets the agent call this registration's tool. */
 function grants(granted: ToolGrant | undefined, registration: RegisteredTool): boolean {
@@ -346,7 +369,7 @@ function formed(built: ToolFactoryResult, form: ToolForm): ToolFactoryResult {
  *  a tree-hosted agent, which omits only what its whole tree omits: a module that the tree's capture holds and the
  *  agent's own selection turned off (`ToolExposureInput.live`) leaves the tool advertised, and `turnedOff` names why
  *  the agent may not call it. */
-function moduleAdmission(kernel: KernelToolDeps, liveRegistry: ToolRegistry | undefined, registrationId: string, registration: RegisteredTool): { readonly omitted: string } | { readonly turnedOff?: readonly string[] } {
+function moduleAdmission(kernel: KernelToolDeps, liveRegistry: ToolRegistry | undefined, registrationId: string, registration: RegisteredTool): ModuleAdmission {
   const missing = registration.capabilities.filter((capability) => !kernel.capabilities.available(capability));
   if (missing.length > 0 && (!kernel.treeHosted || missing.some((capability) => !kernel.moduleSnapshot.enabledModuleIds.includes(capability)))) {
     return { omitted: moduleDisabledReason(missing) };

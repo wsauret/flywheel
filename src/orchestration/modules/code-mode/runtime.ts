@@ -24,8 +24,8 @@ export function createCodeModeRuntime(services: Pick<ModuleRuntimeServices, "mod
   if (!service) return undefined
   const renderCatalog = createCatalogRenderer()
   return {
-    createTool: (revision, holdMs = DEFAULT_FOREGROUND_HOLD_MS) => (eligible, namespaces, denied) => {
-      const tools = describeCodeModeTools(eligible, revision, denied)
+    createTool: (revision, holdMs = DEFAULT_FOREGROUND_HOLD_MS) => (eligible, namespaces, denied, functions) => {
+      const tools = describeCodeModeTools(eligible, revision, denied, functions)
       // Only the guest's revision includes the agent's grant. The provider catalog depends on the external generation.
       const catalog = renderCatalog({ descriptors: tools.descriptors, revision }, namespaces)
       return {

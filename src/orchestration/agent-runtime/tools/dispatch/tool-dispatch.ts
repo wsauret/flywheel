@@ -52,8 +52,8 @@ type PreparedCallCapabilityAdmission =
   | { readonly ok: true }
   | { readonly ok: false; readonly refusal: ToolResult };
 
-/** The capability admission of one request, fixed with its advertised tool surface (`RequestToolSurface.executionAdmission`) and asked with the resolved name of a call. */
-export type ExecutionAdmission = (toolName: string) => PreparedCallCapabilityAdmission;
+/** The capability admission of one request, fixed with its advertised tool surface (`RequestToolSurface.executionAdmission`) and asked with the resolved name of a call. A function that only scripts call names its own registration, because its name can be a direct tool's. */
+export type ExecutionAdmission = (toolName: string, registrationId?: string) => PreparedCallCapabilityAdmission;
 
 export interface PreparedToolCall {
   call: ToolCall;
@@ -240,7 +240,7 @@ function repairToolCall(call: ToolCall, tools: ReadonlyMap<string, RuntimeTool>)
 export function prepareToolCall(rawCall: ToolCall, tools: ReadonlyMap<string, RuntimeTool>, admission: ExecutionAdmission): PreparedToolCall {
   const call = repairToolCall(rawCall, tools);
   const tool = tools.get(call.name);
-  const capabilityAdmission = admission(call.name);
+  const capabilityAdmission = admission(call.name, call.registrationId);
   if (!tool) {
     const available = [...tools.keys()].join(", ");
     return {

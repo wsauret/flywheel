@@ -1,3 +1,5 @@
+import { Result } from "effect";
+import { checkAnswer, type AnswerSchema } from "../../../../infra/definitions/answer-schema.js";
 import { roleCovers, type AgentDefinition } from "../../../../infra/definitions/agent-definition.js";
 import type { HandoffToolSchema } from "../../../agent-runtime/tools/sessions/handoff-tool-schema.js";
 import type { ToolOutcome } from "../../../../infra/substrate/runtime-facts/tool-outcome.js";
@@ -112,6 +114,44 @@ Your handoff is the result, not a replay of the run. For exploration, analysis, 
 
 Do not give up due to uncertainty or missing information obtainable via your tools.`;
 
+/** The handoff section of a child whose answer a script reads. The handoff tool's own schema names no field of it, so
+ *  every agent shows the same tool bytes (ARCH-CONTEXT-018). The sentence about the reader is adapted from opencode
+ *  (THIRD-PARTY-NOTICES.md). */
+const answerHandoffContract = (answer: AnswerSchema): string => `## Handoff
+
+A script reads your result as data; no person or agent reads it. Call \`handoff\` exactly once, with one JSON object that this JSON Schema describes. Pass each of its properties as a top-level key, and add no other key, such as a summary:
+
+\`\`\`json
+${JSON.stringify(answer.json, null, 2)}
+\`\`\`
+
+A handoff that does not match is refused with the problems to fix. Put no part of the result in a text reply.
+
+Do not give up due to uncertainty or missing information obtainable via your tools.`;
+
+/** The handoff of a child whose answer a script reads: a submission that the script's schema refuses goes back to the
+ *  child with its problems. */
+export function answerHandoff(answer: AnswerSchema): HandoffToolSchema {
+  // The child submits the wrapper of a wrapped answer, so its problems name the paths below that wrapper's root.
+  const submitted = { ...answer, wrapped: false };
+  return {
+    input: answer.json,
+    async accept(submission) {
+      const checked = checkAnswer(submitted, submission);
+      if (Result.isSuccess(checked)) return { ok: true, payload: submission, repairs: [], notes: [] };
+      const problems = checked.failure.split("\n").map((line) => {
+        const [path = "", ...message] = line.slice("- ".length).split(": ");
+        return message.length === 0 ? { path: "", message: path } : { path, message: message.join(": ") };
+      });
+      return {
+        ok: false, payload: submission, problems, repairs: [], notes: [],
+        issues: problems.map(({ path, message }) => path === "" ? message : `${path}: ${message}`),
+        recovery: "Call handoff again with one JSON object that matches the JSON Schema of your task.",
+      };
+    },
+  };
+}
+
 /** Build the subagent addendum appended after the persona (or inherited
  *  parent) instructions. The result is the child runner's `task`, which the
  *  child receives as a turn of its conversation, not in its system prompt.
@@ -121,10 +161,11 @@ Do not give up due to uncertainty or missing information obtainable via your too
  *  files and run git (its premise is "you know your own changes") and sits
  *  beside the turn-economy rules it extends. Which tools the child may call
  *  and its read-only rule follow in its opening turn from its first tool plan
- *  (`tool-notice.ts`), so they state the set its calls meet. */
-export function buildSubagentTask(instructions: string, has: CapabilityCheck, maxTurns: TurnBudget): string {
+ *  (`tool-notice.ts`), so they state the set its calls meet. With `answer`, the child's handoff is the answer that a
+ *  script asked for. */
+export function buildSubagentTask(instructions: string, has: CapabilityCheck, maxTurns: TurnBudget, answer?: AnswerSchema): string {
   const git = gitDisciplineRule(has);
-  const sections = [subagentClosure(maxTurns, has("bash")), ...(git === undefined ? [] : [git]), SUBAGENT_HANDOFF_CONTRACT];
+  const sections = [subagentClosure(maxTurns, has("bash")), ...(git === undefined ? [] : [git]), answer ? answerHandoffContract(answer) : SUBAGENT_HANDOFF_CONTRACT];
   const template = sections.join("\n\n");
   return instructions ? `${instructions}\n\n---\n\n${template}` : template;
 }

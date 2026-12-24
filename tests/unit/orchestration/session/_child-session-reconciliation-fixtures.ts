@@ -253,7 +253,8 @@ export async function addWorkflowChild(
  *  launched from the parent's call `tool-<index>`, and ends the run as
  *  `status` states. A `created` run is still running. A `paused` child's
  *  conversation holds `history` messages, each in its own batch, then the
- *  person's interrupt and a message the person queued behind it. */
+ *  person's interrupt and a message the person queued behind it. With `script`,
+ *  the launching call is one that this script call of the parent made. */
 export async function addSubagentChild(
   store: EventStoreReadSurface,
   writer: AsyncEventWriter,
@@ -263,16 +264,17 @@ export async function addSubagentChild(
   index: number,
   status: "created" | "completed" | "paused",
   history = 0,
+  script?: string,
 ): Promise<void> {
   const childSessionId = `child-${index}`
   const childRunId = `run-${index}`
-  const toolUseId = `tool-${index}`
+  const toolUseId = script === undefined ? `tool-${index}` : `${script}#${index}`
   const toolInput = { persona: "explorer", description: "Review" }
   const evidence = contentEvidence(JSON.stringify(toolInput))
   const parentWriter = createSessionFactWriter({ sessionId: parentSessionId, writer })
   await parentWriter.record({
     type: "tool.input.completed", version: 2, actor: "agent",
-    payload: { toolUseId, providerCallId: toolUseId, providerToolName: "subagent", toolName: "subagent", input: toolInput, inputBytes: evidence.bytes, inputSha256: evidence.sha256, inputPreview: evidence.preview, executionMode: "background", traceKind: "subagent", childHasOwnViewport: true, modelRequestId: "request" },
+    payload: { toolUseId, providerCallId: toolUseId, providerToolName: "subagent", toolName: "subagent", input: toolInput, inputBytes: evidence.bytes, inputSha256: evidence.sha256, inputPreview: evidence.preview, executionMode: "background", traceKind: "subagent", childHasOwnViewport: true, modelRequestId: "request", ...(script === undefined ? {} : { parentToolUseId: script }) },
   })
   parentWriter.dispose()
   const manager = createSessionManager({ projectRoot: executionCwd, executionCwd, projectionReader: asAsyncEventReadSurface(store), writer })

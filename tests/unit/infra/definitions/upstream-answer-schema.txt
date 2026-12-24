@@ -1,0 +1,70 @@
+/** A schema a script passed, ready to send to a model and to check its answer against. */
+export interface Output {
+  /** Sent to the model. Its root is always an object; another root is wrapped as `{ value }`. */
+  readonly json: JsonSchema.JsonSchema
+  /** True when `json` wraps the script's schema in `{ value }`, so the answer is unwrapped before the script gets it. */
+  readonly wrapped: boolean
+  readonly codec: Schema.Codec<unknown>
+}
+
+/**
+ * Normalizes a JSON Schema from a script: wraps a non-object root as `{ value }` and checks that it is a JSON Schema
+ * this runtime can validate against. Fails with a message for the script otherwise.
+ */
+export function compile(json: JsonSchema.JsonSchema, wrapped: boolean): Result.Result<Output, string> {
+  // Patterns guide the model but are not enforced: a regex written by one model and run on another's output could
+  // block the server.
+  const codec = Result.try(() =>
+    Schema.make<Schema.Codec<unknown>>(
+      SchemaRepresentation.fromJsonSchemaDocument(JsonSchema.fromSchemaDraft2020_12(json), { patterns: "ignore" }).ast,
+    ),
+  )
+  if (Result.isFailure(codec))
+    return Result.fail(`schema is not a JSON Schema this runtime can validate against: ${String(codec.failure)}`)
+  return Result.succeed({ json, wrapped, codec: codec.success })
+}
+
+export function output(schema: unknown): Result.Result<Output, string> {
+  if (!isRecord(schema)) return Result.fail("schema must be a JSON Schema object.")
+  // A script's JSON Schema is a boundary value: the codec below is what checks that it is usable.
+  const json = schema as JsonSchema.JsonSchema
+  if (json.type === "object") return compile(json, false)
+  // Refs such as `#/$defs/item` resolve against the root, so definitions and root-only keywords move up to the wrapper.
+  const { $schema, $id, $defs, definitions, ...value } = json
+  return compile(
+    {
+      ...($schema === undefined ? {} : { $schema }),
+      ...($id === undefined ? {} : { $id }),
+      type: "object",
+      properties: { value },
+      required: ["value"],
+      additionalProperties: false,
+      ...($defs === undefined ? {} : { $defs }),
+      ...(definitions === undefined ? {} : { definitions }),
+    },
+    true,
+  )
+}
+
+/** Checks a model's answer against `output`; the failure lists what to fix, for the model to try again. */
+export function check(output: Output, value: unknown): Result.Result<unknown, string> {
+  const decoded = Schema.decodeUnknownResult(output.codec)(value, { errors: "all" })
+  if (Result.isSuccess(decoded))
+    return Result.succeed(output.wrapped && isRecord(decoded.success) ? decoded.success.value : decoded.success)
+  const issues = formatter(decoded.failure.issue).issues
+  const lines = issues.slice(0, 8).map((issue) => `- ${path(output, issue.path) || "root"}: ${issue.message}`)
+  if (issues.length > 8) lines.push(`- ...and ${issues.length - 8} more`)
+  return Result.fail(lines.join("\n"))
+}
+
+const formatter = SchemaIssue.makeFormatterStandardSchemaV1()
+
+const path = (output: Output, segments: ReadonlyArray<PropertyKey | { readonly key: PropertyKey }> | undefined) =>
+  (segments ?? [])
+    .map((segment) => (typeof segment === "object" ? segment.key : segment))
+    .slice(output.wrapped ? 1 : 0)
+    .reduce<string>(
+      (text, key) =>
+        typeof key === "number" ? `${text}[${key}]` : text === "" ? String(key) : `${text}.${String(key)}`,
+      "",
+    )

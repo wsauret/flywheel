@@ -3,14 +3,23 @@ import { callerToolGrant } from "../../../../../../src/orchestration/agent-runti
 import { renderSystemPrompt } from "../../../../../../src/orchestration/agent-runtime/llm/system-prompt-tiers.js";
 import { buildSystemPrompt } from "../../../../../../src/orchestration/agent-runtime/request/prompt/system-prompt.js";
 import { composeFirstPartyModules } from "../../../../../../src/orchestration/module-contract/module-composition.js";
-import type { DeferredToolFactory } from "../../../../../../src/orchestration/module-contract/module-seams.js";
+import type { ScriptFunction } from "../../../../../../src/orchestration/agent-runtime/tools/types.js";
+import type { DeferredToolFactory, ToolDeclaration } from "../../../../../../src/orchestration/module-contract/module-seams.js";
 import { describeCodeModeTools } from "../../../../../../src/orchestration/modules/code-mode/descriptors.js";
 import { prepareToolCatalog } from "../../../../../../src/orchestration/modules/code-mode/script/tool-catalog.js";
 import { codeModeRuntimeOver } from "../../../../../helpers/code-mode-worker.js";
 import { mcpPortsOver, mcpRuntimeOver } from "../../../../../helpers/mcp.js";
 import { promptOptions } from "../../../../../helpers/prompt-capabilities.js";
+import { createToolConcurrencyGate } from "../../../../../../src/orchestration/agent-runtime/tools/dispatch/tool-concurrency-gate.js";
+import { createNestedToolDispatchBatch } from "../../../../../../src/orchestration/agent-runtime/tools/dispatch/nested-tool-dispatch.js";
+import { createRequestToolSurface } from "../../../../../../src/orchestration/agent-runtime/request/request-tool-surface.js";
+import type { FirstPartyModuleComposition } from "../../../../../../src/orchestration/module-contract/module-catalog.js";
+import type { ModuleId } from "../../../../../../src/protocol/runtime/module-ids.js";
+import { plannedRequest, testKernelToolDeps, testRuntimeConfigCapture } from "../../../../../helpers/request-tool-surface.js";
+import { eventPublisher, nestedContext, nestedTool } from "./_nested-tool-dispatch-fixtures.js";
+import { Effect } from "effect";
 import { makeContext } from "../_fixtures.js";
-import { plan } from "./_planner-fixtures.js";
+import { ALL_CAPABILITIES, plan, subagentsRuntime } from "./_planner-fixtures.js";
 
 describe("planToolExposure with Code mode", () => {
   it("keeps the structured sibling inside the patch and script exposure gates", async () => {
@@ -59,6 +68,92 @@ describe("planToolExposure with Code mode", () => {
     expect(granted.registrationIdentities.get("edit.lookup")).toBe("code");
     expect(withheldPaths?.has("edit.lookup")).toBe(false);
     expect(narrowedPaths?.has("edit.lookup")).toBe(true);
+  });
+
+  it("gives a script-only function to scripts alone, by the grant and the switch of its tool", async () => {
+    const runtime = codeModeRuntimeOver();
+    const functions: (ReadonlyMap<string, ScriptFunction> | undefined)[] = [];
+    const createTool = (revision: string | undefined): DeferredToolFactory => (eligible, namespaces, refused, scriptFunctions) => {
+      functions.push(scriptFunctions);
+      return runtime.createTool(revision)(eligible, namespaces, refused, scriptFunctions);
+    };
+    const runtimes = [["code-mode", { createTool }], ["subagents", subagentsRuntime()]] as const;
+    const refusal = async (planned: ReadonlyMap<string, ScriptFunction> | undefined) => planned?.get("agent")?.tool.execute({ persona: "general", prompt: "x" }, makeContext());
+    const kernel = { treeHosted: true, capabilities: ALL_CAPABILITIES };
+    const granted = await plan(kernel, runtimes);
+    const ungranted = await plan(kernel, runtimes, { granted: callerToolGrant(["code"]) });
+    const switchedOff = await plan(kernel, runtimes, { live: composeFirstPartyModules(undefined, ["subagents"]) });
+    const noWorkflows = await plan({ ...kernel, moduleSnapshot: composeFirstPartyModules(undefined, ["workflows"]) }, runtimes);
+    const noSubagents = await plan({ ...kernel, moduleSnapshot: composeFirstPartyModules(undefined, ["subagents"]) }, runtimes);
+    const [allowed, withheld, off, workflowsOff, absent] = functions;
+
+    for (const planned of [granted, ungranted, switchedOff, noWorkflows]) {
+      expect(planned.tools.has("agent")).toBe(false);
+      expect(planned.eligibleTools.has("agent")).toBe(false);
+      expect(planned.omitted.map(({ name }) => name)).not.toContain("agent");
+    }
+    // The direct form keeps its name, its registration, and its refusal to scripts.
+    expect(granted.registrationIds.get("subagent")).toBe("subagent");
+    expect(granted.tools.get("subagent")?.directOnly).toBeDefined();
+    for (const planned of [allowed, workflowsOff]) expect(planned?.get("agent")?.tool.executionPolicy).toBeUndefined();
+    expect((await refusal(withheld))?.content).toContain("not granted");
+    expect((await refusal(off))?.outcome).toBe("error");
+    expect(absent?.has("agent")).toBe(false);
+    // Every agent of the tree reads the same guide, and a tree without subagents reads none.
+    const description = granted.tools.get("code")?.description;
+    expect(description).toContain("await agent(prompt");
+    expect(ungranted.tools.get("code")?.description).toBe(description);
+    expect(switchedOff.tools.get("code")?.description).toBe(description);
+    expect(description).toContain("Use a workflow when");
+    expect(noWorkflows.tools.get("code")?.description).toContain("await agent(prompt");
+    expect(noWorkflows.tools.get("code")?.description).not.toContain("Use a workflow when");
+    expect(noSubagents.tools.get("code")?.description).not.toContain("await agent(prompt");
+  });
+
+  it("admits a script-only function without a direct tool by its own registration, and names the module that turned it off", async () => {
+    const fetched = { ...nestedTool("fetch", async () => ({ content: "page", outcome: "ok" })), action: "web_search" as const };
+    const declaration = {
+      category: "core", action: "web_search", cloneInheritance: "inherit", learningReviewExecutable: false, semanticBundle: null, personaBaseline: false, registryOrder: 900,
+      registrations: { "fetch.script": { capabilities: ["web"], scriptFunction: "fetch", create: () => ({ tool: fetched }) } },
+    } as const satisfies ToolDeclaration;
+    const composed = (disabled: readonly ModuleId[] = []): FirstPartyModuleComposition => {
+      const base = composeFirstPartyModules(undefined, disabled);
+      return { ...base, contributions: [...base.contributions, { module: "code-mode", domain: "tools", id: "fetch", value: { kind: "tool", name: "fetch", declaration } }] };
+    };
+    const runtime = codeModeRuntimeOver();
+    let functions: ReadonlyMap<string, ScriptFunction> = new Map();
+    const createTool = (revision: string | undefined): DeferredToolFactory => (eligible, namespaces, refused, scriptFunctions = new Map()) => {
+      functions = scriptFunctions;
+      return runtime.createTool(revision)(eligible, namespaces, refused, scriptFunctions);
+    };
+    const runtimes = [["code-mode", { createTool }]] as const;
+    const call = async (snapshot: FirstPartyModuleComposition, live?: FirstPartyModuleComposition) => {
+      const kernel = testKernelToolDeps({ treeHosted: true, capabilities: ALL_CAPABILITIES, moduleSnapshot: composed() });
+      const planned = await plan(kernel, runtimes, live ? { live } : {});
+      const surface = await (await createRequestToolSurface(() => plannedRequest(planned, kernel), () => snapshot, testRuntimeConfigCapture)).resolve();
+      const batch = createNestedToolDispatchBatch({
+        tools: planned.eligibleTools, functions, context: nestedContext(), gate: createToolConcurrencyGate(1), parentToolUseId: "outer",
+        publisher: eventPublisher([]), executionAdmission: surface.executionAdmission,
+      });
+      const { result } = await Effect.runPromise(batch.execute("fetch", {}, true));
+      await Effect.runPromise(batch.close());
+      return { planned, result };
+    };
+
+    const admitted = await call(composed());
+    expect(admitted.result).toEqual({ content: "page", outcome: "ok" });
+    expect(functions.get("fetch")?.registrationId).toBe("fetch.script");
+    for (const names of [admitted.planned.tools, admitted.planned.eligibleTools, admitted.planned.registrationIds]) expect(names.has("fetch")).toBe(false);
+    expect(admitted.planned.turnedOff).toEqual([]);
+
+    const without = await call(composed(["web"]));
+    expect(without.result.outcome).toBe("error");
+    expect(without.result.content).toContain("web");
+
+    const live = composeFirstPartyModules();
+    const off = await call(composed(), live);
+    expect(off.result.outcome).toBe("error");
+    expect(off.planned.turnedOff).toContain("code-mode");
   });
 
   it("withholds MCP tools when code is unwired or excluded by selection", async () => {

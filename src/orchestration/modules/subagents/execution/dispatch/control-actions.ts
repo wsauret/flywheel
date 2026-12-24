@@ -4,9 +4,9 @@ import type { CapabilityCheck } from "../../../../../infra/definitions/capabilit
 import type { ContextAdmission } from "../../../../agent-runtime/compaction/compaction-policy.js"
 import type { ToolOutcome } from "../../../../../infra/substrate/runtime-facts/tool-outcome.js"
 import { errorMessage } from "../../../../../infra/diagnostics/error-message.js"
-import { Schema } from "effect"
 import type { ModuleId } from "../../../../../protocol/runtime/module-ids.js"
 import type { SubagentDispatchDeps } from "./dispatch-deps.js"
+import type { BackgroundWorkResult } from "../../../../session/control/background-work/background-work-types.js"
 import type { ChildSessionResumeAttempt } from "../../../../module-contract/module-seams.js"
 import { readSubagentRuns } from "../../history/subagent-run-projection.js"
 import type { TurnBudget } from "../../../../../infra/definitions/turn-budget.js"
@@ -22,10 +22,28 @@ export interface SubagentResult {
   deferCompletion?: boolean
 }
 
+/** One child whose run started or waits for its slot. */
+export interface ChildLaunch {
+  readonly acquisition: ReturnType<SubagentDispatchDeps["childSlots"]["acquire"]>
+  /** Settles with the run, after its end is recorded: its result, and the handoff that the child submitted. It rejects
+   *  when that record was refused. */
+  readonly settlement: () => Promise<{ readonly result: BackgroundWorkResult; readonly handoff?: SubagentInput }>
+}
+
+/** A published child whose run started or waits for its slot, or the refusal that left none. */
+export type SubagentLaunch = {
+  readonly ok: true
+  readonly childRunId: string
+  readonly childSessionId: string
+  readonly agentType: string
+  readonly description: string
+} & ChildLaunch | { readonly ok: false; readonly error: SubagentResult }
+
 export interface SubagentContext {
   spawnOwned?: ToolContext["spawnOwned"]
   executionCwd: string
   projectRoot: string
+  /** The run's lifetime. */
   signal?: AbortSignal
   toolUseId?: string
   modelRequestId?: string
@@ -65,6 +83,8 @@ export interface ContinuationTarget {
   /** The budget that the run's conversation last stated: its recorded one. */
   readonly statedMaxTurns: TurnBudget
   readonly maxTokens: number
+  /** The JSON Schema that the run's answer must match (`agent()`). */
+  readonly answerSchema?: unknown
 }
 
 type ContinueDispatch = (
@@ -72,7 +92,7 @@ type ContinueDispatch = (
   context: SubagentContext,
   deps: SubagentDispatchDeps,
   continuation: ContinuationTarget,
-) => Promise<SubagentResult>
+) => Promise<SubagentLaunch>
 
 /** Continues a non-completed direct child from its saved inputs and history.
  *  The parent's `process` Resume and a person's Resume control both retain
@@ -125,12 +145,12 @@ export async function resumeSubagentSession(
       maxTurns: turnBudget ?? (resume.run.status === "partial" ? "none" : resume.run.maxTurns),
       statedMaxTurns: resume.run.maxTurns,
       maxTokens: resume.run.maxTokens,
+      ...(resume.run.answerSchema === undefined ? {} : { answerSchema: resume.run.answerSchema }),
     })
     // A refused dispatch is the answer; reporting "resumed" over it would
     // leave the caller waiting on a child that never started.
-    if (dispatched.outcome !== "ok") return dispatched
-    const acknowledgement = Schema.decodeUnknownSync(Schema.Struct({ id: Schema.NonEmptyString }))(JSON.parse(dispatched.content))
-    return { content: JSON.stringify({ status: "resumed", session_id: childSessionId, id: acknowledgement.id }), outcome: "ok" }
+    if (!dispatched.ok) return dispatched.error
+    return { content: JSON.stringify({ status: "resumed", session_id: childSessionId, id: dispatched.childRunId }), outcome: "ok" }
   } catch (error) {
     return { content: `Subagent resume was not admitted: ${errorMessage(error)}`, outcome: "error" }
   }

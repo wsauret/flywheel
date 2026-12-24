@@ -39,7 +39,7 @@ import type { WorkflowPublication } from "../session/control/children/child-sess
 import type { WorkflowSessionFact } from "../../workflows/vm/facts/session-facts.js"
 import type { ToolAction } from "../../infra/definitions/workflow/workflow-types.js"
 import type { ToolInteractionContract } from "../agent-runtime/request/prompt/model-interaction-profile.js"
-import type { AdvertisedTool, CapabilityAccess, RuntimeTool, RuntimeToolInput, ShellCommand } from "../agent-runtime/tools/types.js"
+import type { AdvertisedTool, CapabilityAccess, RuntimeTool, RuntimeToolInput, ScriptFunction, ShellCommand } from "../agent-runtime/tools/types.js"
 import type { RuntimeToolExecution } from "../../infra/substrate/output/tools/types.js"
 
 /** Installed run reads stay available when new workflow admission is disabled. */
@@ -429,6 +429,8 @@ export interface ChildSessionRun {
   readonly personaKind: "general" | "persona"
   /** The child started from a copy of its parent's conversation. */
   readonly fork?: true
+  /** The JSON Schema that a script gave for the run's answer, which its handoff must match. */
+  readonly answerSchema?: unknown
   readonly capabilityGrant: NonNullable<CapabilityAccess["grant"]>
   readonly admittedModuleIds: readonly ModuleId[]
   readonly skillsRevision: number
@@ -597,6 +599,12 @@ interface ResumeCommitPoint {
   readonly commit?: () => void
 }
 
+/** The runs of one child to read: the ones that new facts of the child name, and the ones named by id. */
+export interface ChildRunSelection {
+  readonly facts: readonly StoredFact[]
+  readonly runIds: readonly string[]
+}
+
 export interface ModuleChildSessionHistory {
   readonly factTypes: readonly string[]
   /** Finds conservative candidate sessions whose latest execution marker is open. */
@@ -612,8 +620,8 @@ export interface ModuleChildSessionHistory {
   preparePaused(sessionId: string, childRunId: string, by: PausedBy): EventStoreAppend
   /** The runs of each named child of `parentSessionId`, from one held fold
    *  of the parent's children: every run of a child that maps to undefined,
-   *  and only the runs that the new facts of the others name. */
-  readParentReconciliationRuns(reader: AsyncEventStateReadSurface, parentSessionId: string, children: ReadonlyMap<string, readonly StoredFact[] | undefined>): Promise<ReadonlyMap<string, {
+   *  and only the selected runs of the others. */
+  readParentReconciliationRuns(reader: AsyncEventStateReadSurface, parentSessionId: string, children: ReadonlyMap<string, ChildRunSelection | undefined>): Promise<ReadonlyMap<string, {
     readonly runs: readonly ChildSessionRun[]
     readonly latestRunId: string | undefined
   }>>
@@ -661,8 +669,9 @@ type RefinedTool =
  *  registration and every module's code-only tools are planned, with the
  *  namespaces the modules declare before their tools arrive. `denied` names
  *  refusal wrappers to exclude from this agent's discovery, not from the
- *  shared advertisement. It reports tools it cannot carry as named omissions. */
-export type DeferredToolFactory = (eligible: ReadonlyMap<string, RuntimeTool>, namespaces: ReadonlySet<string>, denied?: ReadonlySet<string>) => {
+ *  shared advertisement. `functions` holds the script-only registrations by
+ *  function name. It reports tools it cannot carry as named omissions. */
+export type DeferredToolFactory = (eligible: ReadonlyMap<string, RuntimeTool>, namespaces: ReadonlySet<string>, denied?: ReadonlySet<string>, functions?: ReadonlyMap<string, ScriptFunction>) => {
   readonly tool: RuntimeTool
   readonly omissions: readonly { readonly name: string; readonly reason: string }[]
 }
@@ -721,6 +730,15 @@ export interface ToolRegistration<Capability extends string = string> {
   readonly interactionContract?: ToolInteractionContract
   /** Another registration id of this tool to offer only to scripts when this one is selected. */
   readonly scriptSibling?: string
+  /** Offers this registration only to scripts, as a function that a script calls by this name, such as `agent`. No
+   *  agent gets it as a direct tool. It is admitted and granted as its declaration's tool, and its tool carries the
+   *  name that the records of a call use, so a function that is a form of a direct tool shows as that tool. Its
+   *  description joins the script tool's own (ARCH-TOOLS-083). */
+  readonly scriptFunction?: string
+  /** Set for a script function whose result must reach its reader. The record of a successful call then waits until the
+   *  script took the result, and a call whose script never took it is recorded as failed or interrupted. Without it,
+   *  the record is written as soon as the call ends. */
+  readonly recordsWhenTaken?: true
   /** Provider-visible name when it differs from the registration id. */
   readonly exposedName?: string
   /** A shell registration's command and the absolute directory it runs in,

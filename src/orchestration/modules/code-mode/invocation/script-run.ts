@@ -111,7 +111,7 @@ export function startScript(launch: ScriptLaunch, host: ScriptHost): ScriptRun {
   const end = (how: Ended): void => {
     if (ended !== undefined) return
     ended = how
-    finished.resolve({ ended: how, running: batch?.unsettled() ?? [], calls: calls.map((call) => ({ ...call })) })
+    finished.resolve({ ended: how, running: batch?.unsettled() ?? [], outliving: batch?.outliving() ?? [], calls: calls.map((call) => ({ ...call })) })
     endWait()
     over.abort(new Error(how.kind === "result" ? "The script ended." : how.message))
   }
@@ -169,7 +169,7 @@ export function startScript(launch: ScriptLaunch, host: ScriptHost): ScriptRun {
     const start: HostMessage = {
       type: "start",
       program: state === undefined ? { source: launch.code } : { state },
-      toolCalls: calls.length,
+      toolCalls: bridge.countedCalls(),
       ...(snapshot.length ? { snapshot } : {}),
       ...(revision === undefined ? {} : { revision }),
       ...(held ? {} : { descriptors }),
@@ -214,6 +214,7 @@ export function startScript(launch: ScriptLaunch, host: ScriptHost): ScriptRun {
     yield* Effect.addFinalizer(() => Effect.sync(() => logs.close()))
     const opened = yield* Effect.acquireRelease(Effect.sync(() => launch.createBatch({
       tools: launch.tools.callable,
+      functions: launch.tools.functions,
       parentToolUseId,
       ...(context.modelRequestId ? { modelRequestId: context.modelRequestId } : {}),
       signal: over.signal,

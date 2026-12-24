@@ -1,14 +1,31 @@
 import { expect, test } from "bun:test"
+import type { Schema } from "effect"
 import { join } from "node:path"
 import { asAsyncEventWriter, type StoredFact } from "../../../../../src/infra/substrate/store/event-store-types.js"
 import { resolveEventStoreDbFile } from "../../../../../src/infra/platform/files/paths.js"
 import { createSqliteEventStore } from "../../../../../src/infra/substrate/store/sqlite-event-store.js"
 import { buildDurableSubagentCreated, buildSubagentCompleted, buildSubagentPrompted } from "../../../../../src/orchestration/modules/subagents/history/subagent-run-fact-writers.js"
+import { parseSubagentRunFact } from "../../../../../src/orchestration/modules/subagents/facts.js"
 import { loadSubagentRunsFromEvents } from "../../../../../src/orchestration/modules/subagents/history/subagent-run-projection.js"
 import { createSessionFactWriter } from "../../../../../src/orchestration/session/persistence/session-fact-writer.js"
 import { temporaryDirectories } from "../../../../helpers/directories.js"
 
 const temporaryDirectory = temporaryDirectories()
+
+test("the created fact holds the answer schema of a script as a JSON object, and nothing else in its place", () => {
+  const created = (answerSchema: Schema.Json) => ({
+    type: "child_run.created", version: 4, actor: "flywheel",
+    payload: {
+      childSessionId: "child-1", childRunId: "run-1", conversationId: "child-conversation", parentSessionId: "parent", parentConversationId: "parent-conversation", parentToolCallId: "code#1",
+      persona: { name: "reviewer", kind: "persona" },
+      capabilityGrant: { operation: "subagent", required: [], capabilities: [], moduleIds: [], requireWorkflowConfirmation: false, workflowsMode: "off", identity: "grant" },
+      admittedModuleIds: [], skillsRevision: 1, tools: [], executionCwd: "/scratch/work", budget: { maxTurns: 4, maxTokens: 0 }, parentDepth: 0, description: "count", answerSchema,
+    },
+  })
+  const schema = { type: "array", items: { type: "integer" } }
+  expect(parseSubagentRunFact(created(schema)).payload).toMatchObject({ answerSchema: schema })
+  for (const malformed of [5, "array", [schema], null]) expect(() => parseSubagentRunFact(created(malformed))).toThrow("answerSchema")
+})
 
 test("A created, prompted, and completed subagent records three facts in order", async () => {
   const root = temporaryDirectory("subagent-run-facts-")

@@ -35,10 +35,10 @@ async function terminated(worker: FakeWorker | undefined): Promise<void> {
 }
 
 function invocation(batches: { opened: number }): CodeModeInvocation {
-  const batch: NestedToolDispatchBatch = { execute: () => Effect.die(new Error("no nested calls")), unsettled: () => [], close: () => Effect.void };
+  const batch: NestedToolDispatchBatch = { execute: () => Effect.die(new Error("no nested calls")), unsettled: () => [], outliving: () => [], close: () => Effect.void };
   return {
     source: "return 1",
-    tools: { revision: undefined, descriptors: [], callable: new Map(), omissions: [] },
+    tools: { revision: undefined, descriptors: [], callable: new Map(), functions: new Map(), omissions: [] },
     parentToolUseId: "outer",
     createBatch: () => { batches.opened++; return batch; },
     holdMs: 60_000,

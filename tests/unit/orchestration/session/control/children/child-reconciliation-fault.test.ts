@@ -20,7 +20,7 @@ test("a parent that a settling reader cannot read before the sweep shows the fau
   const local = asAsyncEventReadSurface(store)
   const settled: string[][] = []
   // The state Worker's reader settles before a sweep takes its lane; this one
-  // cannot read the parent whose children the settle step names.
+  // cannot read the parent, which names the children to settle.
   const reader: AsyncEventStateReadSurface = {
     ...local,
     settleBefore: async (sessionIds) => { settled.push([...sessionIds]) },
@@ -33,7 +33,7 @@ test("a parent that a settling reader cannot read before the sweep shows the fau
   const unroute = routeChildResultNotices(reader, (sessionId, operation) => { notices.push({ sessionId, ...operation }) })
   try {
     await expect(reconcileChildSessionCompletions({ parentSessionId, reader, projectionReader: reader, writer })).rejects.toThrow("injected parent read failure")
-    expect(settled).toEqual([])
+    expect(settled).toEqual([[parentSessionId]])
     expect(notices).toEqual([{ sessionId: parentSessionId, type: "upsert", notice: expect.objectContaining({ message: expect.stringContaining("Cause: injected parent read failure.") }) }])
   } finally { unroute() }
 })

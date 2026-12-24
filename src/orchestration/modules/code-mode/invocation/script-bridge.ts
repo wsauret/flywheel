@@ -8,7 +8,7 @@ import type { NestedToolDispatchBatch } from "../../../agent-runtime/tools/dispa
 import { directCodeModeOutput } from "../../../agent-runtime/tools/types.js"
 import type { CodeModeLimits } from "../limits.js"
 import { callInput, type ExecuteCall } from "../script/script-calls.js"
-import { GuestMessageSchema, type CallReply, type HostMessage } from "./invocation-protocol.js"
+import { GuestMessageSchema, type CallReply, type GuestMessage, type HostMessage } from "./invocation-protocol.js"
 import type { LogMirror } from "./log-mirror.js"
 import type { Ended } from "./result-text.js"
 import type { SuspendedShare } from "./suspended-bytes.js"
@@ -57,9 +57,11 @@ export function createBridge({ batch, logs, limits, share, calls, over, end, scr
   /** The Worker that the script runs on; absent while it is suspended. */
   let worker: InvocationWorker | undefined
   let replacing = false
-  /** The replies that the script did not take yet, by call, with the bytes of their results. The images stay for the
-   *  script's result. */
-  const untaken = new Map<string, { readonly answer: CallReply; readonly bytes: number }>()
+  /** The replies that the script did not take yet, by call, with the bytes of their results and what records that the
+   *  script took one. The images stay for the script's result. */
+  const untaken = new Map<string, { readonly answer: CallReply; readonly bytes: number; readonly onTaken: () => void }>()
+  /** The calls that count toward the limit on nested calls. */
+  let countedCalls = 0
   let heldBytes = 0
   let replied = Promise.withResolvers<void>()
   let refusedForSize = false
@@ -76,24 +78,30 @@ export function createBridge({ batch, logs, limits, share, calls, over, end, scr
     // oxlint-disable-next-line unicorn/require-post-message-target-origin -- boundary: Bun Worker.postMessage has no target origin
     probeLoopUnit("code-mode", "call-result-post", () => to.postMessage({ type: "call-result", key, reply: answer } satisfies HostMessage))
   }
-  const reply = (key: string, answer: CallReply, bytes = 0): void => {
+  const reply = (key: string, answer: CallReply, bytes = 0, onTaken = (): void => {}): void => {
     if (over.aborted || replacing) return
-    untaken.set(key, { answer, bytes })
+    untaken.set(key, { answer, bytes, onTaken })
     if (worker) post(worker, key, answer)
     replied.resolve()
   }
-  // oxlint-disable-next-line anti-slop/no-unknown-parameters -- boundary: the argument that model-written Code Mode code passes to a tool, which the nested tool dispatch decodes
-  const call = (key: string, name: string, input: unknown): void => {
+  // The batch's close propagates the refusal to the turn. Do not let guest
+  // code catch it as a tool error and issue more calls.
+  const recordRefused = ({ message }: PersistenceWriteRefused): void => end({ kind: "failed", message })
+  const call = ({ key, name, input, scriptFunction, uncounted }: Extract<GuestMessage, { type: "call" }>): void => {
+    if (!uncounted) countedCalls += 1
     const made: ExecuteCall = { tool: name, input: callInput(input), status: "running" }
     const index = calls.push(made) - 1
-    void Effect.runPromise(batch.execute(name, input)).then(({ result, tool, toolUseId }) => {
+    void Effect.runPromise(batch.execute(name, input, scriptFunction)).then(({ result, tool, toolUseId, settle }) => {
+      const settled = (refused?: string): void => {
+        if (settle) void Effect.runPromise(Effect.match(settle(refused), { onSuccess: () => {}, onFailure: recordRefused }))
+      }
       if (tool === undefined) {
         made.status = "error"
-        return reply(key, { kind: "unresolved" })
+        return reply(key, scriptFunction ? { kind: "refused", message: `${name}() is not available to this agent.` } : { kind: "unresolved" })
       }
       const encoded = (tool.codeModeOutput ?? directCodeModeOutput).encode(result)
       const failed = encoded.script === undefined ? encoded.outcome !== "ok" : encoded.script === "reject"
-      made.tool = tool.name
+      if (!scriptFunction) made.tool = tool.name
       made.status = encoded.script === "withhold" ? "moved" : result.outcome === "interrupted" ? "interrupted" : failed ? "error" : "completed"
       if (over.aborted || replacing) return
       if (encoded.script === "withhold") {
@@ -106,17 +114,18 @@ export function createBridge({ batch, logs, limits, share, calls, over, end, scr
       const bytes = Buffer.byteLength(encoded.content, "utf8")
       const imageBytes = images.reduce((total, image) => total + Buffer.byteLength(image.data, "utf8"), 0)
       if (heldBytes + bytes + imageBytes > limits.maxAggregateResultBytes) {
-        return reply(key, { kind: "refused", message: `Nested tool results exceeded the ${limits.maxAggregateResultBytes}-byte aggregate limit. Process fewer or smaller results at a time.` })
+        const message = `Nested tool results exceeded the ${limits.maxAggregateResultBytes}-byte aggregate limit. Process fewer or smaller results at a time.`
+        settled(message)
+        return reply(key, { kind: "refused", message })
       }
       heldBytes += bytes + imageBytes
       if (images.length > 0 && toolUseId !== undefined) collected.push({ index, toolUseId, images })
-      if (encoded.script === undefined) return reply(key, { kind: "ok", outcome: encoded.outcome, content: encoded.content }, bytes)
-      if (encoded.script === "reject") return reply(key, { kind: "refused", message: encoded.content || `Tool '${tool.name}' failed.` }, bytes)
-      reply(key, { kind: "value", content: encoded.content, json: encoded.script === "json" }, bytes)
+      const answer: CallReply = encoded.script === undefined ? { kind: "ok", outcome: encoded.outcome, content: encoded.content }
+        : encoded.script === "reject" ? { kind: "refused", message: encoded.content || `Tool '${tool.name}' failed.` }
+        : { kind: "value", content: encoded.content, json: encoded.script === "json" }
+      reply(key, answer, bytes, settled)
     }, (error: unknown) => {
-      // The batch's close propagates the refusal to the turn. Do not let
-      // guest code catch it as a tool error and issue more calls.
-      if (error instanceof PersistenceWriteRefused) return end({ kind: "failed", message: error.message })
+      if (error instanceof PersistenceWriteRefused) return recordRefused(error)
       made.status = "error"
       reply(key, { kind: "refused", message: `Tool '${name}' failed: ${errorMessage(error)}` })
     })
@@ -124,6 +133,9 @@ export function createBridge({ batch, logs, limits, share, calls, over, end, scr
   return {
     /** The accepted images in invocation order, each with the call that made it. */
     images: () => collected.toSorted((left, right) => left.index - right.index).flatMap(({ images, toolUseId }) => images.map((image) => ({ image, toolUseId }))),
+
+    /** The calls that the script made and that count toward the limit on nested calls. */
+    countedCalls: () => countedCalls,
 
     /** Settles when a reply exists that the script did not take. */
     async untaken(): Promise<void> {
@@ -147,11 +159,13 @@ export function createBridge({ batch, logs, limits, share, calls, over, end, scr
           case "log": return logs.receive(message.lines, message.dropped, message.droppedTail)
           case "text": return logs.receiveTexts(message.lines, message.dropped)
           case "started": return onStarted()
-          case "call": return replacing ? undefined : call(message.key, message.name, message.input)
+          case "call": return replacing ? undefined : call(message)
           case "taken": {
-            heldBytes -= untaken.get(message.key)?.bytes ?? 0
+            const taken = untaken.get(message.key)
+            if (taken === undefined) return
             untaken.delete(message.key)
-            return
+            heldBytes -= taken.bytes
+            return taken.onTaken()
           }
           case "waiting": {
             // A reply on its way ends the wait. An open request reaches the guest in this wait.

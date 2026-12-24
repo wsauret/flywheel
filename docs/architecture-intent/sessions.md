@@ -41,7 +41,7 @@ Not: Silently truncating a checkpoint to fit its limit.
 
 ## ARCH-SESSIONS-009: Every started child has a durable child session before it runs
 
-Every new subagent and every started workflow attempt receives its own durable child session, conversation, and run binding before it acquires a slot or a runner. An agent that never starts creates no session. A subagent's publication binds it to the parent tool call atomically and records its task and complete instructions first. A workflow attempt's session publishes under the launching chat, in the same commit as the attempt start. Its workflow membership is immutable, and a failed-run reopen binds its new attempt to that session (ARCH-SESSIONS-012). Workflow scheduling stays in the workflow host, outside subagent admission.
+Every new subagent and every started workflow attempt receives its own durable child session, conversation, and run binding before it acquires a slot or a runner. Only a script's call waits for its slot first (ARCH-SESSIONS-056). An agent that never starts creates no session. A subagent's publication binds it to the parent tool call atomically and records its task and complete instructions first. A workflow attempt's session publishes under the launching chat, in the commit of the attempt start. A failed-run reopen binds its new attempt to that session (ARCH-SESSIONS-012). Workflow scheduling stays in the workflow host, outside subagent admission.
 Not: Ephemeral or inline child conversations, or conversation persistence as a runtime mode.
 
 ## ARCH-SESSIONS-010: A child owns its own state, and the parent owns only the call
@@ -109,6 +109,10 @@ A new child run needs explicit Resume. Recovery continues the same unfinished ru
 
 Child completion derives from the child's terminal run facts, the run binding, and the parent conversation's tool state. Reconciliation settles a pending parent tool call and holds the model-visible notification in one atomic publication keyed by the child runs it covers, for every kind of parent. A completion stays owed until its keyed entry commits into the parent conversation, failed delivery is scheduled again, and recovery never runs the child again to recover a result.
 Not: A parallel deduplication table or delivery receipt for completions.
+
+## ARCH-SESSIONS-056: A script reads the result of a subagent that it started
+
+A subagent that a script starts binds to the nested call, whose input commits before the launch. It runs on the session's lifetime, and only the wait follows the script. A successful result is delivered when the script took it. After that, or while a live script owns the call, reconciliation settles the child without a notification. When the call failed or was cut, or no live script owns it, it publishes the result and the notification (ARCH-SESSIONS-022). A script's call waits for a free child slot before it publishes the child, so no script fills the queue with sessions.
 
 ## ARCH-SESSIONS-023: One outstanding-work set governs waits and handoff
 

@@ -1,5 +1,7 @@
 import { describe, expect, it } from "bun:test"
+import { setTimeout as delay } from "node:timers/promises"
 
+import { createBackgroundWorkRegistry } from "../../../../../../src/orchestration/session/control/background-work/background-work.js"
 import {
   childSessionBackgroundResult,
   formatStandaloneNotification,
@@ -33,5 +35,22 @@ describe("subagent completion notifications", () => {
       expect(text).toContain("needs a decision from the person, ask the person")
       expect(text).not.toContain("ask_user")
     }
+  })
+
+  it("retires the result that a script took without reading the other owed results", async () => {
+    const reads = async (owed: number): Promise<number> => {
+      const registry = createBackgroundWorkRegistry({ kind: "chat", enqueueNotification: () => {} })
+      let read = 0
+      const countedMeta = (index: number) => ({ type: "subagent", description: "Review", get id() { read += 1; return `run-${index}` } }) as const
+      for (let index = 0; index < owed; index += 1) registry.track({ done: Promise.resolve({ status: "completed", content: "done" }), meta: countedMeta(index) })
+      await delay(0)
+      expect(registry.pendingDeliveryCount()).toBe(owed)
+      read = 0
+      registry.retireReadSubagent("run-1")
+      const visited = read
+      expect(registry.pendingDeliveryCount()).toBe(owed - 1)
+      return visited
+    }
+    expect(await reads(300)).toBe(await reads(30))
   })
 })

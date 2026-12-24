@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from "bun:test";
+import { afterEach, describe, expect, it, spyOn } from "bun:test";
 
 import * as os from "node:os";
 import * as path from "node:path";
@@ -20,7 +20,7 @@ import { buildRegistry, createNotificationCapture, makeContext, makeDeps, settle
 import { Effect, Exit, Scope } from "effect";
 import { openRequestInputs } from "../../../../../src/orchestration/agent-runtime/request/request-inputs.js";
 import { resolveRuntimeConversation } from "../../../../../src/orchestration/agent-runtime/request/runtime-conversation.js";
-import type { RunnableAgentOptions } from "../../../../../src/orchestration/agent-runtime/types.js";
+import type { AgentOptions, RunnableAgentOptions } from "../../../../../src/orchestration/agent-runtime/types.js";
 import { FUNCTION_TOOL_PRESENTATION } from "../../../../../src/orchestration/agent-runtime/llm/types.js";
 import { subagentsRuntime } from "../../../../../src/orchestration/modules/subagents/execution/control/runtime-binding.js";
 import { definitionAvailabilityOf } from "../../../../../src/orchestration/config/policy/definition-availability.js";
@@ -31,6 +31,14 @@ import type { EnvCaptureResolver } from "../../../../../src/infra/environment/en
 
 /** The check of a child whose plan lets it call exactly `tools`. */
 const holding = (tools: readonly string[]) => (term: string): boolean => tools.includes(term);
+
+/** A child's dispatches take their slots from the registry of its parent. */
+function expectSharedSlots(opts: AgentOptions, deps: ReturnType<typeof makeDeps>): void {
+  using acquire = spyOn(deps.childSlots, "acquire");
+  const acquisition = opts.childSlots?.acquire();
+  expect(acquire).toHaveBeenCalledTimes(1);
+  if (acquisition?.status === "acquired") acquisition.reservation.release();
+}
 
 /** The first plan of a child of a chat tree: the tools it is advertised
  *  and the ones its grant lets it call. */
@@ -83,7 +91,7 @@ describe("subagent tool — execute runner construction", () => {
       expect(opts.agentRegistry).toBe(deps.agentRegistry);
       expect([...(opts.allowedSubagentTypes ?? ["unscoped"])]).toEqual([]);
       expect(opts.toolNames).toBeUndefined();
-      expect(opts.childSlots).toBe(deps.childSlots);
+      expectSharedSlots(opts, deps);
       expect(opts.runtimeSurfaces?.background?.tasks.kind).toBe("workflow");
       expect(opts.runtimeSurfaces?.handoff?.onContent).toBeFunction();
       expect(opts.runtimeSurfaces?.handoff?.schema).toBeDefined();
@@ -379,7 +387,7 @@ describe("subagent tool — execute runner construction", () => {
       expect(opts.toolGrant).toContain("subagent");
       expect(opts.toolGrant).toContain("process");
       expect(opts.runtimeSurfaces?.background?.tasks.kind).toBe("workflow");
-      expect(opts.childSlots).toBe(deps.childSlots);
+      expectSharedSlots(opts, deps);
 
       rmSync(sessionDir, { recursive: true, force: true });
     });

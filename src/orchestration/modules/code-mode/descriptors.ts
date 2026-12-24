@@ -1,5 +1,5 @@
 import { Schema } from "effect"
-import type { RuntimeTool } from "../../agent-runtime/tools/types.js"
+import type { RuntimeTool, ScriptFunction } from "../../agent-runtime/tools/types.js"
 import type { JsonSchema } from "./script/tool-schema.js"
 
 /** What a script sees from a call with the default transport. */
@@ -46,6 +46,8 @@ export interface CodeModeToolSet {
   readonly revision: string | undefined
   readonly descriptors: readonly CodeModeToolDescriptor[]
   readonly callable: ReadonlyMap<string, RuntimeTool>
+  /** The functions that only scripts call, by the name of the global that calls each one (ARCH-TOOLS-083). */
+  readonly functions: ReadonlyMap<string, ScriptFunction>
   readonly omissions: readonly CodeModeOmission[]
 }
 
@@ -87,8 +89,9 @@ function candidate(name: string, tool: RuntimeTool): Candidate {
  *  making a second exposure decision. A tool path may continue past another
  *  tool's path, such as an external server named like a direct tool: the
  *  script calls `tools.read(input)` and `tools.read.lookup(input)` alike.
- *  `denied` names the planner's refusal wrappers, not omitted tools. */
-export function describeCodeModeTools(eligible: ReadonlyMap<string, RuntimeTool>, revision: string | undefined, denied?: ReadonlySet<string>): CodeModeToolSet {
+ *  `denied` names the planner's refusal wrappers, not omitted tools.
+ *  `functions` have no path under `tools`: a global calls each one. */
+export function describeCodeModeTools(eligible: ReadonlyMap<string, RuntimeTool>, revision: string | undefined, denied?: ReadonlySet<string>, functions: ReadonlyMap<string, ScriptFunction> = new Map()): CodeModeToolSet {
   const descriptors: CodeModeToolDescriptor[] = []
   const callable = new Map<string, RuntimeTool>()
   const omissions: CodeModeOmission[] = []
@@ -108,5 +111,5 @@ export function describeCodeModeTools(eligible: ReadonlyMap<string, RuntimeTool>
   const named = revision === undefined || (direct.length === 0 && hidden.length === 0)
     ? revision
     : `${revision} direct:${Bun.hash(JSON.stringify([direct, hidden])).toString(36)}`
-  return { revision: named, descriptors, callable, omissions }
+  return { revision: named, descriptors, callable, functions, omissions }
 }

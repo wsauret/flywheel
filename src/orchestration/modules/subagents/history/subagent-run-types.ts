@@ -42,6 +42,8 @@ export interface DurableSubagentRunCreateInput {
   parentDepth: number
   description: string
   fork?: true
+  /** The JSON Schema that a script gave for the run's answer. */
+  answerSchema?: unknown
 }
 
 export interface SubagentPromptInput {
@@ -115,6 +117,8 @@ export interface SubagentRunEntry {
   model?: string
   effort?: string
   fork?: true
+  /** The JSON Schema that a script gave for the run's answer. */
+  answerSchema?: unknown
   /** The budget of the run's latest start: its dispatch, or the explicit Resume that continued it. */
   maxTurns: TurnBudget
   maxTokens: number

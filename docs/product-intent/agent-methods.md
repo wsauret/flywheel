@@ -552,7 +552,7 @@ While Workflows is On, the root chat agent delegates every substantive task and 
 
 ## PI-AGENT-056: Chat sizes each delegation to its work
 
-The root chat uses a workflow only when at least two agents are needed and a later agent reads an earlier agent's output. It gives one agent's work to a subagent and independent work to parallel subagents. It sizes verification to the cost of acting on a wrong finding. A finding that goes to the person or to an expensive repair gets one independent check. Only a finding that blocks a release or cannot be undone gets several votes.
+The root chat uses a workflow only when at least two agents are needed and a later agent reads an earlier agent's output. It uses a script that starts subagents when code decides which subagents run and only the combined result matters. It gives one agent's work to a subagent and independent work to parallel subagents. It sizes verification to the cost of acting on a wrong finding. A finding that goes to the person or to an expensive repair gets one independent check. Only a finding that blocks a release or cannot be undone gets several votes.
 
 ## PI-AGENT-057: Delegated work runs one part at a time
 
@@ -568,7 +568,7 @@ Flywheel carries out a tool call whose meaning is clear even when its form is wr
 
 ## PI-AGENT-033: Every finished background task reaches its parent
 
-When a subagent, workflow, background command, or background script ends, its result reaches the conversation of the agent that started it. This holds after contention, a restart, a planned replacement, or a stop, and while that agent is mid-turn or waiting. Until it arrives, it counts as that agent's outstanding work.
+When a subagent, workflow, background command, or background script ends, its result reaches the conversation of the agent that started it. The result of a subagent that completed for a script that waits for it reaches only that script. A subagent that did not complete, or whose result the script did not take before it ended, also reports to the conversation. This holds after contention, a restart, a planned replacement, or a stop, and while that agent is mid-turn or waiting. Until it arrives, it counts as that agent's outstanding work.
 
 ## PI-AGENT-034: Each model request is inspectable
 
@@ -625,6 +625,10 @@ The workflow verify command checks a workflow file or a past run with the same r
 ## PI-AGENT-044: Subagents nest at most three deep
 
 Subagents can dispatch their own subagents, at most three deep below the chat or workflow agent that started the chain, and a deeper dispatch is refused with the reason. A dispatch is never refused for its rate or count, but subagents beyond the running limit wait in a queue and start in dispatch order. Persona grants decide which child types an agent can dispatch. On trial since 2026-11-01, every agent of a workflow can also dispatch the advisor without a grant while the advisor is on, except an agent that itself runs as the advisor.
+
+## PI-AGENT-183: A script can start subagents
+
+With Code mode and Subagents on, a script can start subagents with agent() and wait for their results. Each one is an ordinary subagent with its own session, card and controls. It follows the same nesting, grants and queue as a direct dispatch, and no script call limit refuses it (PI-AGENT-044). The result of a subagent that completed reaches only the script that waits for it. One that did not complete, or that still runs when the script ends, also reports to the conversation by a notice (PI-AGENT-033). A script cannot choose a subagent's model.
 
 ## PI-AGENT-045: Large unused session scratch is reclaimed
 

@@ -175,6 +175,8 @@ interface TaskLifecycle extends BackgroundWorkProgress {
    * registry retires the runs it covers, or undefined when the registry admits
    * no more notifications. A repeat of a pending key joins its receipt. */
   deliverDurableSubagentNotification(notification: DurableSubagentNotification): Promise<void> | undefined;
+  /** Retires a settled subagent run whose result a script took, so no notice is owed for it. */
+  retireReadSubagent(runId: string): void;
   /** True while this live owner holds the keyed commit receipt, including retries. */
   ownsNotification(key: string): boolean;
   /** Fences delivery callbacks and settles accepted durable hold admissions. */
@@ -344,7 +346,8 @@ export function createBackgroundWorkRegistry(opts: RegistryOptions): BackgroundW
   const active = new Map<string, ActiveEntry>();
   const activeByToolUse = new Map<string, ActiveEntry>();
   const liveCommands = new Map<string, ManagedCommand>();
-  const completedSubagents: CompletedEntry[] = [];
+  /** The settled child runs whose result the agent is owed, by run id. */
+  const completedSubagents = new Map<string, CompletedEntry>();
   const processes = createBackgroundProcessTable(active);
   const lastExecutionOutputs = new Map<string, string>();
   let publishedIds = "";
@@ -361,7 +364,7 @@ export function createBackgroundWorkRegistry(opts: RegistryOptions): BackgroundW
   const outstanding = () => {
     const live = parentWork();
     const liveIds = new Set(live.map(({ meta }) => meta.id));
-    const pending = [...new Map([...completedSubagents.map(({ meta }) => meta), ...pendingWork()].map((work) => [work.id, work])).values()];
+    const pending = [...new Map([...[...completedSubagents.values()].map(({ meta }) => meta), ...pendingWork()].map((work) => [work.id, work])).values()];
     return { live, pending: pending.filter(({ id }) => !liveIds.has(id)) };
   };
 
@@ -704,13 +707,14 @@ export function createBackgroundWorkRegistry(opts: RegistryOptions): BackgroundW
    *  is a new entry under the same id, so only the entries that were live
    *  when the notification was offered retire. */
   function retireDeliveredSubagents(runIds: readonly string[] | undefined, workflows: ReadonlyMap<string, ActiveEntry>): void {
-    for (const runId of runIds ?? []) interruptedByPerson.delete(runId);
     for (const [runId, entry] of workflows) {
       if (active.get(runId) === entry) detach(runId);
     }
-    const delivered = runIds === undefined ? undefined : new Set(runIds);
-    const owed = completedSubagents.filter((entry) => delivered !== undefined && !delivered.has(entry.meta.id));
-    completedSubagents.splice(0, completedSubagents.length, ...owed);
+    if (runIds === undefined) completedSubagents.clear();
+    for (const runId of runIds ?? []) {
+      interruptedByPerson.delete(runId);
+      completedSubagents.delete(runId);
+    }
   }
 
   function liveWorkflows(runIds: readonly string[] | undefined): ReadonlyMap<string, ActiveEntry> {
@@ -726,7 +730,7 @@ export function createBackgroundWorkRegistry(opts: RegistryOptions): BackgroundW
     if (notification.key !== undefined && notificationIsPending(notification.key)) return enqueueNotification(notification.text, notification.key, undefined, true) ?? Promise.resolve();
     const ids = notification.completionRunIds?.length ? notification.completionRunIds : notification.key === undefined ? undefined : completionWorkIds(notification.key);
     const workflows = liveWorkflows(ids);
-    const batch = completedSubagents.filter((entry) => ids === undefined || ids.includes(entry.meta.id));
+    const batch = ids === undefined ? [...completedSubagents.values()] : ids.flatMap((id) => completedSubagents.get(id) ?? []);
     const interrupted = (ids ?? []).flatMap((id) => {
       const entry = interruptedByPerson.get(id);
       return entry ? [entry.meta] : [];
@@ -753,7 +757,7 @@ export function createBackgroundWorkRegistry(opts: RegistryOptions): BackgroundW
       // Only a parent that a new process restores settles a workflow this
       // way: a live workflow stays tracked through an interrupt.
       if (result.status === "interrupted" && result.interruptedBy === "person") interruptedByPerson.set(entry.meta.id, entry);
-      if (result.status === "stopped" || result.status === "cancelled") completedSubagents.push({ meta: entry.meta, result });
+      if (result.status === "stopped" || result.status === "cancelled") completedSubagents.set(entry.meta.id, { meta: entry.meta, result });
       return;
     }
     if (entry.meta.type !== "subagent") {
@@ -771,7 +775,7 @@ export function createBackgroundWorkRegistry(opts: RegistryOptions): BackgroundW
       announceInterruption(entry, result.interruptedBy);
       return;
     }
-    completedSubagents.push({ meta: entry.meta, result });
+    completedSubagents.set(entry.meta.id, { meta: entry.meta, result });
     // The child session publishes its own completion through
     // reconciliation. When that publication itself rejected, no durable
     // completion exists for reconciliation to deliver, so this registry
@@ -807,6 +811,7 @@ export function createBackgroundWorkRegistry(opts: RegistryOptions): BackgroundW
       return recordSettledOutput(meta, result);
     },
     deliverDurableSubagentNotification,
+    retireReadSubagent: (runId) => { if (completedSubagents.delete(runId)) notifyChange(); },
     ownsNotification: notificationIsPending,
     closeNotifications: async () => { notifications.close(); await opts.settleNotificationAdmission?.(); },
     stopAdmission,

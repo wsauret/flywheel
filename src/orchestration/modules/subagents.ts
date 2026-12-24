@@ -10,7 +10,8 @@ import { holdSubagentParentRuns, readSubagentParentReconciliationRuns } from "./
 import { recoverStaleSubagentRuns } from "./subagents/history/subagent-run-recovery.js"
 import type { ModuleRuntimeServices } from "../agent-runtime/request/module-services/module-runtime-services.js"
 import type { KernelToolDeps, ServingModel } from "../agent-runtime/tools/kernel-tool-deps.js"
-import { createSubagentTool, subagentToolDefinition, subagentToolWith } from "./subagents/tool.js"
+import { createSubagentTool, scriptAgentWith, subagentToolDefinition, subagentToolWith } from "./subagents/tool.js"
+import { createScriptAgent } from "./subagents/script-agent.js"
 import { createSubagentDispatch } from "./subagents/execution/tool.js"
 import type { SubagentDispatchDeps } from "./subagents/execution/dispatch/dispatch-deps.js"
 import { savingChildInterrupt } from "../session/control/live-session-control.js"
@@ -215,6 +216,10 @@ function createSubagentsRuntime(services: ModuleRuntimeServices): SubagentsRunti
   }
 }
 
+const NO_AGENT_TYPE = "every agent type is turned off in subagents.disabled_types"
+const NO_REGISTRY = "no subagent registry available"
+const planRunsNoTool = () => Promise.reject(new Error("A capability plan runs no tool."))
+
 const subagent = {
   category: "opt-in",
   action: "task_subagent",
@@ -231,16 +236,27 @@ const subagent = {
         // While the tree's capture turns every agent type off, the tree has nothing to dispatch, so it plans no
         // dispatch tool, as with this module off (PI-CAP-023). The tree's capture decides, so every agent of the tree
         // plans the same tools (ARCH-CONTEXT-018).
-        if (kernel.definitionAvailability.tree.availablePersonas.size === 0) return { reason: "every agent type is turned off in subagents.disabled_types" }
+        if (kernel.definitionAvailability.tree.availablePersonas.size === 0) return { reason: NO_AGENT_TYPE }
         const runtime = modules.get(subagentsRuntime)
         const unattendedChat = kernel.unattendedTree === true
-        if (!runtime) return { unusable: { tool: subagentToolDefinition(kernel.treeCapabilities, unattendedChat), reason: "no subagent registry available" } }
+        if (!runtime) return { unusable: { tool: subagentToolDefinition(kernel.treeCapabilities, unattendedChat), reason: NO_REGISTRY } }
         // A capability plan (`planRunCapabilities`) reads only whether the tool is usable and calls nothing.
         const tool = kernel.servingModel
           ? createSubagentTool(runtime.toolDeps(kernel.servingModel, kernel.definitionAvailability.live), kernel.treeCapabilities, unattendedChat)
-          : subagentToolWith(() => Promise.reject(new Error("A capability plan runs no tool.")), kernel.treeCapabilities, unattendedChat)
+          : subagentToolWith(planRunsNoTool, kernel.treeCapabilities, unattendedChat)
         // The catalog is this agent's own, so it belongs to the contract that its call reads, never to the tool bytes.
         return { tool: { ...tool, contractReference: () => roster(kernel, kernel.treeCapabilities) } }
+      },
+    },
+    "subagent.script": {
+      capabilities: ["subagents"],
+      scriptFunction: "agent",
+      recordsWhenTaken: true,
+      create: ({ kernel, modules }) => {
+        if (kernel.definitionAvailability.tree.availablePersonas.size === 0) return { reason: NO_AGENT_TYPE }
+        const runtime = modules.get(subagentsRuntime)
+        if (!runtime) return { unusable: { tool: scriptAgentWith(planRunsNoTool, kernel.treeCapabilities), reason: NO_REGISTRY } }
+        return { tool: scriptAgentWith(kernel.servingModel ? createScriptAgent(runtime.toolDeps(kernel.servingModel, kernel.definitionAvailability.live)) : planRunsNoTool, kernel.treeCapabilities) }
       },
     },
   },

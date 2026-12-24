@@ -22,7 +22,8 @@ export interface CodeToolOptions {
  *  provider with grammar-constrained custom tools receives the raw script;
  *  every other provider receives it as the `input` string of a JSON call. */
 export function createCodeTool(options: CodeToolOptions): RuntimeTool {
-  const extras = [codeEditGuidance(options.tools.callable), options.catalog].filter(text => text !== undefined)
+  const guides = [...options.tools.functions.values()].map(({ tool: { description } }) => description)
+  const extras = [codeEditGuidance(options.tools.callable), ...guides, options.catalog].filter(text => text !== undefined)
   const described = (form: DescriptionVariant["form"]) => [codeToolDescription({ form, catalog: options.catalog !== undefined }), ...extras].join("\n\n")
   const tool: RuntimeTool = {
     name: "code",

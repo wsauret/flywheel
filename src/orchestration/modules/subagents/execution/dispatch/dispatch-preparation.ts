@@ -1,5 +1,7 @@
 import { canonicalDirectory, resolveExecutionDirectoryInput } from "../../../../../infra/platform/files/directory-authorities.js"
 import { errorMessage } from "../../../../../infra/diagnostics/error-message.js"
+import type { AnswerSchema } from "../../../../../infra/definitions/answer-schema.js"
+import { isNestedToolCall } from "../../../../../infra/substrate/runtime-facts/runtime-tool-records.js"
 import type { ConversationMessage } from "../../../../../infra/providers/llm/conversation/conversation-message.js"
 import { grantCovers, NO_CAPABILITY_ACCESS, refuseDisabledToolCall, withCapabilityGrant, type CapabilityAccess } from "../../../../agent-runtime/tools/types.js"
 import { buildSubagentTask, forkAssignment, validateDispatchInput } from "../prompts.js"
@@ -51,6 +53,7 @@ export async function prepareSubagentTools(input: {
   readonly context: SubagentContext
   readonly deps: SubagentDispatchDeps
   readonly childDepth: number
+  readonly answer?: AnswerSchema
   readonly continuation?: ContinuationTarget
 }): Promise<{
   readonly ok: true
@@ -123,7 +126,7 @@ export async function prepareSubagentTools(input: {
     toolNames,
     withheldTools,
     promptKind,
-    task: buildSubagentTask(instructions, has, input.maxTurns ?? agent.maxTurns),
+    task: buildSubagentTask(instructions, has, input.maxTurns ?? agent.maxTurns, input.answer),
     maxTurns: input.maxTurns ?? agent.maxTurns,
     grantedTypes,
   }
@@ -215,6 +218,7 @@ export async function prepareSubagentDispatch(
     ? childRole ?? {}
     : await resolveDispatchModel(agent, deps)
   if (!continuation && agentType === "ship" && agent.kind === "persona" && agent.role === "ship") {
+    if (isNestedToolCall(context)) return { ok: false, error: { outcome: "error", content: "Publication works only as a direct subagent call, so a script cannot start the ship agent." } }
     const publication = await publicationBrief(input.publication, prompt, { ...context, executionCwd })
     if ("refusal" in publication) return { ok: false, error: { outcome: "error", content: publication.refusal } }
     prompt = publication.brief

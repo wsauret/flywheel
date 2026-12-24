@@ -160,13 +160,13 @@ export function runGuest(port: GuestPort): () => void {
     replies.set(key, reply)
     return reply
   }
-  const startCall = ({ key, name, input, line }: ScriptCall): void => {
+  const startCall = ({ line, ...call }: ScriptCall): void => {
     const current = running()
-    current.toolCalls += 1
+    if (!call.uncounted) current.toolCalls += 1
     if (current.toolCalls > current.maxToolCalls) return current.overLimit.resolve()
     current.logs.flush(line)
     current.texts.flush()
-    port.postMessage({ type: "call", key, name, input })
+    port.postMessage({ type: "call", ...call })
   }
   // The reply counts as taken only in the step that gives it to the program. A suspension before that step leaves it
   // with the host, which sends it to the next guest.

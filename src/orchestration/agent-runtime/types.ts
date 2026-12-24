@@ -187,6 +187,8 @@ export interface AgentLifecycleCallbacks {
   readonly onTurnEnded?: (ctx: TurnEndedContext) => void | Promise<void>;
   /** After each settled tool batch outside a compaction's save round; a runtime notice enqueued here reaches the next request with the batch's results. */
   readonly onToolBatchSettled?: () => void | Promise<void>;
+  /** The gate that opens each cycle of the loop and each attempt of its request. The loop waits for a returned promise. */
+  readonly requestGate?: () => Promise<void> | undefined;
   readonly onTurnParked?: (ctx: TurnParkedContext) => void | Promise<void>;
   readonly onTurnResumed?: () => void | Promise<void>;
   /** Brackets an account login wait after its failed request has settled. Stop ends the wait. */

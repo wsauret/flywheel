@@ -121,6 +121,7 @@ export async function assembleRuntimeForTurn(input: AssembleInput): Promise<Agen
       maintenance: options.lifecycle.maintenance,
       onTurnEnded: options.lifecycle.onTurnEnded,
       onToolBatchSettled: options.lifecycle.onToolBatchSettled,
+      requestGate: options.lifecycle.requestGate,
       onTurnParked: options.lifecycle.onTurnParked,
       onTurnResumed: options.lifecycle.onTurnResumed,
       onLoginWait: options.lifecycle.onLoginWait,

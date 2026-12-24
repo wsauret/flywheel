@@ -366,6 +366,12 @@ describe("code tool", () => {
     }
   });
 
+  it("refuses a script-only function that the agent's plan does not hold", async () => {
+    const { tool, context, facts } = fixture([]);
+    expect((await tool.execute({ source: 'return await agent("look").catch((error) => error.message)' }, context)).content).toBe("agent() is not available to this agent.");
+    expect(facts).toEqual(["validation:outer#1"]);
+  });
+
   it("enforces nested call and aggregate text limits", async () => {
     let calls = 0;
     const nested = runtimeTool("read", async () => { calls += 1; return { content: "payload", outcome: "ok" }; });

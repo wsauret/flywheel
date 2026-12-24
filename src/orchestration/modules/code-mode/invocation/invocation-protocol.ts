@@ -58,7 +58,7 @@ export const HostMessageSchema = Schema.Union([
     type: Schema.Literal("start"),
     /** The script's source, or the state of a `suspended` message, from which the script continues. */
     program: Schema.Union([Schema.Struct({ source: Schema.String }), Schema.Struct({ state: SuspendedState })]),
-    /** The calls that the script made before this start. */
+    /** The calls that the script made before this start and that count toward the limit. */
     toolCalls: Schema.Number,
     /** The same at every start of one script. An omitted snapshot starts empty, also on a reused Worker. */
     snapshot: Schema.optionalKey(ToolStateSnapshotSchema),
@@ -119,7 +119,10 @@ export const GuestMessageSchema = Schema.Union([
   /** The program passed every check that can refuse it, and starts or continues now. */
   Schema.Struct({ type: Schema.Literal("started") }),
   /** The program made a call. The key names it for as long as the script runs, on every Worker. */
-  Schema.Struct({ type: Schema.Literal("call"), key: Schema.String, name: Schema.String, input: Schema.Unknown }),
+  Schema.Struct({
+    type: Schema.Literal("call"), key: Schema.String, name: Schema.String, input: Schema.Unknown,
+    scriptFunction: Schema.optionalKey(Schema.Literal(true)), uncounted: Schema.optionalKey(Schema.Literal(true)),
+  }),
   /** The program took the reply of this call, so the host drops it. */
   Schema.Struct({ type: Schema.Literal("taken"), key: Schema.String }),
   /** The program has only waited on its calls for `suspendAfterMs`. */

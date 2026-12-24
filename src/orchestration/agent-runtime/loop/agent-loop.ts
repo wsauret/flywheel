@@ -338,6 +338,8 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
   while (true) {
     state = loopTransition.turnStarted(state);
     turnBudget.adopt(state.llmCalls);
+    const cycleGate = lifecycle?.requestGate?.();
+    if (cycleGate) await cycleGate;
 
     if (!handoffTracker.isHandingOff && !compactionState.hasPlanned() && (await consumeLoopInput(options.inputSource?.drainPending())) === "continue") continue;
 
@@ -501,6 +503,8 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
       return {
         input: attemptInput,
         execute: async (candidate, fold) => {
+      const attemptGate = lifecycle?.requestGate?.();
+      if (attemptGate) await attemptGate;
       const servingStartedAt = Date.now();
       const turnSignal = requestSignal;
       const executionScope = Scope.forkUnsafe(ownedTurn.scope, "sequential");

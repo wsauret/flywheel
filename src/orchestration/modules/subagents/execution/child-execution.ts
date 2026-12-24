@@ -14,7 +14,7 @@ import type { BackgroundWorkResult, EndedWorkResult } from "../../../session/con
 import type { ModuleRuntimes } from "../../../../infra/definitions/modules/module-runtime.js";
 import { createChildBackgroundExecution } from "./child-background.js";
 import { isReadOnlyPersona } from "../../../agent-runtime/request/prompt/persona-tool-rules.js";
-import { continuedTurnBudgetNotice, SUBAGENT_HANDOFF_SCHEMA } from "./prompts.js";
+import { answerHandoff, continuedTurnBudgetNotice, SUBAGENT_HANDOFF_SCHEMA } from "./prompts.js";
 import { publicationHandoff, publicationScope } from "./publication.js";
 import { recordSubagentCompletion } from "./run-recorder.js";
 import { buildSubagentPaused } from "../history/subagent-run-fact-writers.js";
@@ -34,11 +34,13 @@ import { createFilteredSubagentStream, createSubagentStats } from "./result/stre
 import { createSubagentTurnLog } from "./result/work-log.js";
 import { resultCharBudget } from "./result/result-budget.js";
 import type { ChildSlotReservation } from "../../../agent-runtime/request/module-services/child-slot-registry.js";
+import { createChildActivity } from "./child-activity.js";
+import { createChildSlot } from "./child-slot.js";
 import { withCapabilityGrant } from "../../../agent-runtime/tools/types.js";
 import { readConversationQueuedUserInputs, readUnreadMessages, type QueuedUserInputCell } from "../../../session/conversation/queued-user-inputs.js";
 import { readConversationBackgroundNotifications, type HeldBackgroundNotification } from "../../../session/conversation/queued-background-notifications.js";
-import { observeOpenReplyWaits } from "../../../session/control/messaging/reply-waits.js";
-import type { ContinuationTarget, SubagentContext } from "./dispatch/control-actions.js";
+import type { AnswerSchema } from "../../../../infra/definitions/answer-schema.js";
+import type { ChildLaunch, ContinuationTarget, SubagentContext } from "./dispatch/control-actions.js";
 import type { prepareSubagentDispatch, prepareSubagentTools } from "./dispatch/dispatch-preparation.js";
 import type { SubagentDispatchDeps } from "./dispatch/dispatch-deps.js";
 import { resolveChildRole } from "./dispatch/dispatch-configuration.js";
@@ -84,8 +86,10 @@ export function createChildExecution(options: {
   readonly parentConversationId: string;
   readonly toolUseId: string;
   readonly descriptionText: string;
+  /** The answer that a script asked for, which the handoff must match. */
+  readonly answer?: AnswerSchema;
   readonly acquireSlot: SubagentDispatchDeps["childSlots"]["acquire"];
-}): Promise<ReturnType<SubagentDispatchDeps["childSlots"]["acquire"]>> {
+}): Promise<ChildLaunch> {
   const { context, deps, continuation, published, childRunId, childSessionId, childConversationId, parentConversationId, toolUseId, descriptionText, acquireSlot } = options;
   const { executionCwd, agentType, prompt, agent, access, model: modelString, effort: effortForRunner, speed: speedForRunner, providerOptions: providerOptionsForRunner } = options.preparation;
   const { toolNames, withheldTools, promptKind: promptKindForRunner, task: subagentTask, maxTurns, grantedTypes } = options.tools;
@@ -120,9 +124,8 @@ export function createChildExecution(options: {
   // the registry grants reservations in FIFO order as running subagents
   // release their slots, and the runner is only constructed on the grant.
   // One reservation covers every recovery attempt of the dispatch.
-  let acquisition: ReturnType<SubagentDispatchDeps["childSlots"]["acquire"]> | undefined;
-  let reservation: ChildSlotReservation | undefined;
-  const launched = Promise.withResolvers<NonNullable<typeof acquisition>>();
+  let acquisition: ChildLaunch["acquisition"] | undefined;
+  const launched = Promise.withResolvers<ChildLaunch["acquisition"]>();
   let startupError: unknown;
 
   let runner: Agent | undefined;
@@ -165,7 +168,6 @@ export function createChildExecution(options: {
 
   // The tracked promise adopts the complete execution before its first asynchronous acquisition.
   const settled = Promise.withResolvers<BackgroundWorkResult>();
-  let stopLoginWaitKeepAlive: (() => void) | undefined;
   const backgroundMeta = {
     id: childRunId,
     type: "subagent",
@@ -184,20 +186,17 @@ export function createChildExecution(options: {
     },
     kill: { run: runEnd.kill },
     stall: {
-      isIdle: () => stopLoginWaitKeepAlive === undefined && inFlightToolIds.size === 0 && childBackground.owner.tasks.awaitedTaskCount() === 0,
+      isIdle: () => activity.isIdle(),
       abort: () => { stalledGeneration = true; runner?.abort(); },
       timeoutMs: STALL_TIMEOUT_MS,
     },
   });
 
-  // The stall watchdog measures idleness, not wall clock: every child event
-  // bumps it, and a phase that is legitimately idle by design holds a scoped
-  // keep-alive that feeds it for exactly the phase's duration.
-  const keepAliveIntervalMs = deps.keepAliveIntervalMs ?? 60_000;
-  const startStallKeepAlive = (): (() => void) => {
-    const timer = setInterval(() => { bumpStall(); }, keepAliveIntervalMs);
-    return () => { clearInterval(timer); };
-  };
+  const activity = createChildActivity({
+    bump: bumpStall, intervalMs: deps.keepAliveIntervalMs ?? 60_000, reader: published.projectionReader, childSessionId,
+    awaitsWork: () => childBackground.owner.tasks.awaitedTaskCount() > 0,
+  });
+  const slot = createChildSlot(deps.childSlots, activity.runsCall);
   // Runs a failed run again from its recorded conversation. Its waits hold
   // the stall watchdog open, and its notice shows on the child's session.
   const recovery = createUnattendedRecovery({
@@ -206,51 +205,13 @@ export function createChildExecution(options: {
     caller: "subagent",
     unattendedRun: capabilityAccess.unattended === true,
     agentName: agentType,
-    holdAlive: startStallKeepAlive,
+    holdAlive: activity.keepAlive,
     onNotice: (operation) => { published.emit("agent.notice.changed", { sessionId: childSessionId, data: { operation } }); },
     awaitAccessSettled: deps.awaitModelAccessSettled,
     capacity: capacityWaitAuthority(published.eventStore, childSessionId),
   });
-  const withStallKeepAlive = async <T>(work: () => Promise<T>): Promise<T> => {
-    bumpStall();
-    const stop = startStallKeepAlive();
-    try {
-      return await work();
-    } finally {
-      stop();
-    }
-  };
-  // An in-flight tool execution is activity, not silence: a foreground tool
-  // call is bounded by its own contract (bash enforces its kill timer and a
-  // post-exit drain cap; nested subagents carry their own stall watchdog in
-  // the child registry), so the stall clock must not preempt a legitimately
-  // quiet long-running tool. While any of the child's tool calls is between
-  // `tool.input.completed` and its result, or its registry still awaits
-  // background work, the keep-alive feeds the watchdog.
-  const inFlightToolIds = new Set<string>();
-  // A child that waits on a reply is not stalled, so the keep-alive holds
-  // while the wait is open. The end rules bound the wait (PI-INTERACTION-136):
-  // its addressee replies, yields, or can no longer read, and a park of the
-  // addressee on this child's run alone is a yield.
-  let stopReplyWaitKeepAlive: (() => void) | undefined;
-  const stopObservingReplyWaits = observeOpenReplyWaits(published.projectionReader, childSessionId, (open) => {
-    if (open) stopReplyWaitKeepAlive ??= startStallKeepAlive();
-    else {
-      stopReplyWaitKeepAlive?.();
-      stopReplyWaitKeepAlive = undefined;
-    }
-  });
-  const trackToolActivity = (event: RuntimeEvent): void => {
-    if (event.type === "tool.input.completed") {
-      inFlightToolIds.add(event.data.tool_use.id);
-    } else if (event.type === "tool.result.recorded" || event.type === "tool.validation.failed") {
-      const id = event.data.tool_use_id;
-      if (id) inFlightToolIds.delete(id);
-    }
-  };
   const onEventWithStallBump = (event: RuntimeEvent): void => {
-    bumpStall();
-    trackToolActivity(event);
+    activity.observe(event);
     published.onEvent(event);
     filteredOnEvent(event);
   };
@@ -310,12 +271,6 @@ export function createChildExecution(options: {
   });
   // A child has message_session exactly when it inherits session messaging.
   const handoffObserver = createHandoffObserver({ injectionQueue, parentChannel: deps.inheritableRuntimeSurfaces.sessions !== undefined });
-  // Registry callbacks only report command descriptor changes, not every
-  // awaited task transition. Read the authority on each owned keep-alive tick.
-  const activityKeepAlive = setInterval(() => {
-    if (inFlightToolIds.size > 0 || childBackground.owner.tasks.awaitedTaskCount() > 0) bumpStall();
-  }, keepAliveIntervalMs);
-
   const runnerOptions: OmitAgentOptions<RunnableAgentOptions, "conversation" | "model"> = {
     effort: typeof effortForRunner === "string" ? effortForRunner : undefined,
     requestSelection: (currentRoles) => resolveChildRole(agent, currentRoles, deps.briefScope) ?? { roleId: agent.kind === "persona" ? agent.role : "chat" },
@@ -349,22 +304,21 @@ export function createChildExecution(options: {
           agent: children && { children, isPaused },
         });
       },
+      // A wait for a slot is idle by design, as a queued dispatch is.
+      requestGate: () => slot.lent ? activity.during(() => slot.reclaim(dispatchSignal)) : undefined,
       onTurnParked: async (ctx) => {
         runInputs.parked(ctx.park);
+        slot.park(true);
         await published.projection?.lifecycle.onTurnParked?.(ctx);
       },
       onHandoffStarted: () => { if (runInputs.handoffStarted()) log.info("subagent handoff admission closed", { childSessionId, childRunId }); },
       onTurnResumed: () => {
         runInputs.resumed();
+        slot.park(false);
         published.projection?.lifecycle.onTurnResumed?.();
       },
       onLoginWait: (waiting) => {
-        bumpStall();
-        if (waiting) stopLoginWaitKeepAlive ??= startStallKeepAlive();
-        else {
-          stopLoginWaitKeepAlive?.();
-          stopLoginWaitKeepAlive = undefined;
-        }
+        activity.loginWait(waiting);
         published.projection?.lifecycle.onLoginWait?.(waiting);
       },
       signal: context.signal,
@@ -399,12 +353,12 @@ export function createChildExecution(options: {
     allowedSubagentTypes: grantedTypes,
     runtimeSurfaces: {
       ...deriveChildRuntimeSurfaces(deps.inheritableRuntimeSurfaces, {
-        handoff: { onContent: runEnd.handOff, onRejected: refusedHandoff.record, schema: scope ? publicationHandoff(scope) : SUBAGENT_HANDOFF_SCHEMA },
+        handoff: { onContent: runEnd.handOff, onRejected: refusedHandoff.record, schema: scope ? publicationHandoff(scope) : options.answer ? answerHandoff(options.answer) : SUBAGENT_HANDOFF_SCHEMA },
         background: childBackground.owner,
       }),
     },
     // Shared cap: grandchildren reserve from the same registry as this child.
-    childSlots: deps.childSlots,
+    childSlots: slot.nested,
     subagentSessions: deps.subagentSessions,
     ...(isReadOnlyPersona(agent) ? { readOnly: true } : {}),
     resolveRoles: async (capture) => published.resolveRoles(capture ?? await deps.captureProviderConnection?.()),
@@ -548,7 +502,7 @@ export function createChildExecution(options: {
   // until the grant lands; after that the runner's own events bump it.
   const startWhenSlotFrees = async (grant: Promise<ChildSlotReservation>): Promise<AgentRunResult> => {
     try {
-      reservation = await withStallKeepAlive(() => grant);
+      slot.hold(await activity.during(() => grant));
     } catch (err) {
       // A cancelled queued dispatch is an intentional stop, not a failure:
       // settle it as `aborted` so the parent gets an interrupted result.
@@ -563,7 +517,7 @@ export function createChildExecution(options: {
       if (continuation) runInputs.adopt(await readConversationQueuedUserInputs(published.projectionReader, childSessionId, childConversationId));
       if (dispatchAbort.signal.aborted) return { durationMs: 0, servedRequests: 0, terminal: { kind: "aborted" } };
       acquisition = acquireSlot();
-      if (acquisition.status === "acquired") reservation = acquisition.reservation;
+      if (acquisition.status === "acquired") slot.hold(acquisition.reservation);
     } catch (error) {
       startupError = error;
       throw error;
@@ -599,8 +553,8 @@ export function createChildExecution(options: {
     const end = trackLoopSpan("subagent-teardown", childSessionId);
     try {
       probeLoopUnit("subagent-teardown", "release-run", () => {
-        reservation?.release();
-        clearInterval(activityKeepAlive);
+        slot.release();
+        activity.loopEnded();
       });
       await runInputs.close();
       await childBackground.close();
@@ -738,11 +692,7 @@ export function createChildExecution(options: {
     .finally(async () => {
       firstAssembly.resolve(undefined);
       unregisterLiveControl();
-      inFlightToolIds.clear();
-      stopObservingReplyWaits();
-      stopReplyWaitKeepAlive?.();
-      stopLoginWaitKeepAlive?.();
-      stopLoginWaitKeepAlive = undefined;
+      activity.close();
       await published.settle();
     }).then(
     // Projection disposal persists duration in the child aggregate before
@@ -759,5 +709,9 @@ export function createChildExecution(options: {
     () => launched.reject(startupError ?? new Error("Subagent ended before its runner started")),
     (error: unknown) => launched.reject(error),
   );
-  return launched.promise;
+  const settlement: ChildLaunch["settlement"] = async () => {
+    const result = await settled.promise;
+    return { result, ...(runEnd.current.kind === "handed_off" ? { handoff: runEnd.current.payload } : {}) };
+  };
+  return launched.promise.then((granted) => ({ acquisition: granted, settlement }));
 }

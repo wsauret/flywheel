@@ -16,6 +16,7 @@ import { createOrderedLane, type OrderedLane } from "../../../../infra/async/ord
 import { Log } from "../../../../infra/diagnostics/log.js"
 import { containSessionReads } from "../../../../infra/substrate/session-read-containment.js"
 import { childSessionResultFact, isCompletionEntry, revisedCompletionEntryId, workflowCompletionEntryId } from "./child-session-completion.js"
+import { isNestedToolCall } from "../../../../infra/substrate/runtime-facts/runtime-tool-records.js"
 import type { ToolOutcome } from "../../../../infra/substrate/runtime-facts/tool-outcome.js"
 import { workflowCompletionContents } from "../../../../workflows/vm/recovery/workflow-completion.js"
 import { readChildCompletionConversation } from "./child-completion-conversation.js"
@@ -62,7 +63,14 @@ export type ChildSessionReconciliationOptions = Pick<ReconcileChildSessionComple
 
 interface ReconciliationContext extends ChildReconciliationReadContext {
   readonly input: ReconcileChildSessionCompletionsInput
-  readonly childChanges: Map<string, StoredFact[]>
+  readonly childChanges: ReadonlyMap<string, readonly StoredFact[]>
+  /** The runs, by child, that an earlier sweep withheld from the conversation and whose call holds a result now. */
+  readonly reconsidered: ReadonlyMap<string, readonly string[]>
+}
+
+/** A sweep left the parent's lane, because it reads or writes these sessions and they are not settled yet. */
+interface UnsettledSessions {
+  readonly unsettled: readonly string[]
 }
 
 /** The fields of a child that the workspace placement fold keeps current,
@@ -100,7 +108,9 @@ interface SubagentReconciliation {
   readonly reconciledCount: number
   readonly durableTerminalChildSessionIds: readonly string[]
   /** Children whose runs this sweep read in full; later sweeps read only their changes. */
-  readonly seededChildSessionIds: readonly string[]
+  readonly seeded: readonly string[]
+  /** The ended runs that this sweep withheld, by the open call of the script that waits for each. */
+  readonly withheld: ReadonlyMap<string, string>
 }
 
 /** Reconstructs child completion delivery from terminal child facts, the durable
@@ -109,19 +119,36 @@ interface SubagentReconciliation {
 export async function reconcileChildSessionCompletions(
   input: ReconcileChildSessionCompletionsInput,
 ): Promise<ChildSessionReconciliation> {
+  const reader = input.projectionReader
+  /** Settles, through the reader, the parent and each subagent child that
+   *  changed: the sessions that the sweep writes or reads a guard sequence of.
+   *  The state Worker's reader recovers such a session first if it owes
+   *  recovery. That recovery sweeps the same parent, so it must finish outside
+   *  this sweep's turn in the parent's lane: started inside it, the recovery
+   *  would wait behind the sweep forever. Only the lane's turn reads which
+   *  children changed, so a turn that finds one not settled ends before it
+   *  handles a change, and the sweep takes another. Other readers settle
+   *  nothing. */
   const sweep = async (): Promise<ChildSessionReconciliation> => {
-    await settleSweptSessions(input)
-    return parentLane(input.reader, input.parentSessionId).run(async () => {
-      const reader = input.projectionReader
-      const held = await reader.readInFlight(input.parentSessionId, QUEUED_BACKGROUND_NOTIFICATION_IN_FLIGHT_KIND)
-      const { wrote, completeDelivery } = await reconcileChildSessionCompletionsNow(input)
-      return completeDelivery(await reofferChildCompletions(input, held, wrote, sweepAfterCommit(input)))
-    })
+    const settled = new Set<string>()
+    let unsettled: readonly string[] = [input.parentSessionId]
+    for (;;) {
+      await reader.settleBefore?.(unsettled)
+      for (const id of unsettled) settled.add(id)
+      const swept = await parentLane(input.reader, input.parentSessionId).run(async () => {
+        const held = await reader.readInFlight(input.parentSessionId, QUEUED_BACKGROUND_NOTIFICATION_IN_FLIGHT_KIND)
+        const pass = await reconcileChildSessionCompletionsNow(input, reader.settleBefore ? settled : undefined)
+        if ("unsettled" in pass) return pass
+        return pass.completeDelivery(await reofferChildCompletions(input, held, pass.wrote, sweepAfterCommit(input)))
+      })
+      if (!("unsettled" in swept)) return swept
+      unsettled = swept.unsettled
+    }
   }
   return sweepWithFaultNotice(input.reader, input.parentSessionId, sweep)
 }
 
-/** The ordered lane of one parent's sweeps. It is taken after the settle
+/** The ordered lane of one parent's sweeps. It is taken after each settle
  *  step, because a lane that went idle while the step waited is gone, and a
  *  second sweep would then run in a new lane beside it. */
 function parentLane(reader: AsyncEventStateReadSurface, parentSessionId: string): OrderedLane {
@@ -135,43 +162,34 @@ function parentLane(reader: AsyncEventStateReadSurface, parentSessionId: string)
   return lane
 }
 
-/** Settles, through the reader, each session that the sweep writes or reads
- *  a guard sequence of: the parent and its subagent children. The state
- *  Worker's reader recovers such a session first if it owes recovery. That
- *  recovery sweeps the same parent, so it must finish before this sweep
- *  takes the parent's lane: started inside the sweep, it would wait behind
- *  the sweep forever. Other readers settle nothing. */
-async function settleSweptSessions(input: ReconcileChildSessionCompletionsInput): Promise<void> {
-  const reader = input.projectionReader
-  if (!reader.settleBefore) return
-  const parent = await readSession({ input }, input.parentSessionId)
-  await reader.settleBefore([input.parentSessionId, ...parent?.childSessionIds ?? []])
-}
-
-/** Runs the child and workflow passes of one sweep. `wrote` is true when a
+/** Runs the child and workflow passes of one sweep, or names the changed
+ *  children that `settled` lacks and handles no change. `wrote` is true when a
  *  pass wrote a result or offered a held notification; every such pass also
  *  counts in `reconciledCount`, and the re-offer step reads the held
  *  notifications again only then. */
 async function reconcileChildSessionCompletionsNow(
   input: ReconcileChildSessionCompletionsInput,
-): Promise<{ wrote: boolean; completeDelivery: (heldKeys: ReadonlySet<string>) => Promise<ChildSessionReconciliation> }> {
+  settled: ReadonlySet<string> | undefined,
+): Promise<UnsettledSessions | { wrote: boolean; completeDelivery: (heldKeys: ReadonlySet<string>) => Promise<ChildSessionReconciliation> }> {
   const reader = input.projectionReader
-  const { index, batches, childChanges, first, changedChildren, changedWorkflows } = await readChildReconciliationChanges(reader, input.parentSessionId)
+  const { index, batches, childChanges, reconsidered, first, changedChildren, changedWorkflows } = await readChildReconciliationChanges(reader, input.parentSessionId)
   // Nothing that a pass reads changed, and no delivered workflow completion
   // waits for its commit, so the passes would read and write nothing. Only
   // the re-offer of held notifications runs.
   if (!first && changedChildren.size === 0 && changedWorkflows.size === 0 && index.pendingWorkflows.size === 0) {
-    index.consume(batches, [])
+    index.consume(batches)
     return { wrote: false, completeDelivery: completeWorkflowDelivery({ input, index }, 0, 0) }
   }
-  const context: ReconciliationContext = { input, index, childChanges, parentTools: input.parentTools ?? createToolExecutionProjection(reader, input.parentSessionId) }
+  const context: ReconciliationContext = { input, index, childChanges, reconsidered, parentTools: input.parentTools ?? createToolExecutionProjection(reader, input.parentSessionId) }
   const measurement: ReconciliationMeasurement = { workflowAggregateReads: 0 }
   const parent = await readSession(context, input.parentSessionId)
   if (!parent) return { wrote: false, completeDelivery: async () => ({ reconciledCount: 0, workflowAggregateReads: 0, durableTerminalChildSessionIds: [], linkedNonterminalWorkflowToolUseIds: [] }) }
 
+  if (first) for (const id of parent.childSessionIds ?? []) changedChildren.add(id)
+  const unsettled = settled === undefined ? [] : [...changedChildren].filter((id) => !settled.has(id))
+  if (unsettled.length > 0) return { unsettled }
   let reconciledCount = 0
   if (first) {
-    for (const id of parent.childSessionIds ?? []) changedChildren.add(id)
     for (const { workflowId, run } of await workflowRunReader(reader).listForParent(input.parentSessionId)) {
       index.workflows.add(workflowId)
       index.toolChildren.set(run.launchedFrom.toolUseId, workflowId)
@@ -231,7 +249,7 @@ async function reconcileChildSessionCompletionsNow(
   const subagents = await reconcileSubagentCompletions(context, children)
   reconciledCount += subagents.reconciledCount
   for (const id of subagents.durableTerminalChildSessionIds) index.durable.add(id)
-  index.consume(batches, subagents.seededChildSessionIds)
+  index.consume(batches, subagents)
   return { wrote: reconciledCount > 0, completeDelivery: completeWorkflowDelivery(context, reconciledCount, measurement.workflowAggregateReads) }
 }
 
@@ -280,15 +298,15 @@ async function reconcileSubagentCompletions(
   const durableTerminalChildSessionIds = new Set<string>()
   const subagents = children.flatMap(({ id, session }) => session?.kind === "subagent" && session.launchedFrom.parentSessionId === input.parentSessionId ? [id] : [])
   // One fold of the parent's children serves all of them: a child seen in a
-  // finished sweep reads only the runs that its new facts name. The fold
-  // keeps a child's unreadable history inside that child, which then has no
-  // runs, so its siblings still settle. A read that throws is the parent's
-  // shared read, so it holds back every subagent child and none of the
-  // parent's workflows.
+  // finished sweep reads only the runs that its new facts name, and the
+  // withheld run of a call that got its result. The fold keeps a child's
+  // unreadable history inside that child, which then has no runs, so its
+  // siblings still settle. A read that throws is the parent's shared read, so
+  // it holds back every subagent child and none of the parent's workflows.
   const none: Awaited<ReturnType<ModuleChildSessionHistory["readParentReconciliationRuns"]>> = new Map()
   const histories = subagents.length === 0 ? none : await childReads.read(input.parentSessionId,
     () => installedChildSessionHistory().readParentReconciliationRuns(reader, input.parentSessionId,
-      new Map(subagents.map((id) => [id, context.index.seenChildren.has(id) ? context.childChanges.get(id) ?? [] : undefined]))),
+      new Map(subagents.map((id) => [id, context.index.seenChildren.has(id) ? { facts: context.childChanges.get(id) ?? [], runIds: context.reconsidered.get(id) ?? [] } : undefined]))),
     none)
   const cuts = await readPendingTurnEnds(reader, [...histories.values()].flatMap(({ runs }) =>
     runs.flatMap((run) => run.status === "paused" ? [run.conversationId] : [])))
@@ -343,7 +361,8 @@ async function reconcileSubagentCompletions(
   return {
     reconciledCount,
     durableTerminalChildSessionIds: [...durableTerminalChildSessionIds],
-    seededChildSessionIds: [...histories.keys()].filter((id) => !context.index.seenChildren.has(id)),
+    seeded: [...histories.keys()].filter((id) => !context.index.seenChildren.has(id)),
+    withheld: new Map(candidates.flatMap(({ run, tool }) => awaitedByScript(tool) ? [[tool.toolUseId, run.childRunId]] : [])),
   }
 }
 
@@ -368,11 +387,14 @@ async function publishSubagentCompletions(
       return tool ? [{ ...candidate, tool }] : []
     })
     const held = await reader.readInFlight(input.parentSessionId, QUEUED_BACKGROUND_NOTIFICATION_IN_FLIGHT_KIND)
-    const notices = currentCandidates.flatMap((candidate) => subagentNotices(candidate)
+    const published = currentCandidates.filter(({ tool }) => !awaitedByScript(tool) && !takenByScript(tool))
+    const notices = published.flatMap((candidate) => subagentNotices(candidate)
       .filter(({ notice }) => !hasDurableSubagentNotificationEvidence(state.completedNotificationRunIds, held, notice.childRunId)))
-    const missingResults = currentCandidates.filter((candidate) =>
+    const missingResults = published.filter((candidate) =>
       candidate.tool.status === "called" || candidate.tool.status === "interrupted")
-    if (notices.length === 0 && missingResults.length === 0) {
+    // A child whose result a script reads settles here all the same.
+    const settling = notices.length > 0 || missingResults.length > 0 ? candidates : currentCandidates.filter((candidate) => !published.includes(candidate))
+    if (settling.length === 0) {
       tree.dispose()
       return 0
     }
@@ -383,7 +405,7 @@ async function publishSubagentCompletions(
     const resultAppends: GuardedEventStoreAppend[] = missingResults.map((candidate, index) => ({
       ...prepareSessionFactAppend(
         input.parentSessionId,
-        childSessionResultFact(candidate.tool, candidate.result.content, subagentToolOutcome(settledAttempt(candidate.run))),
+        childSessionResultFact(candidate.tool, candidate.result.content, isNestedToolCall(candidate.tool) ? scriptCallOutcome(settledAttempt(candidate.run)) : subagentToolOutcome(settledAttempt(candidate.run))),
       ),
       expectedSeq: parentExpectedSeq + index,
     }))
@@ -402,7 +424,7 @@ async function publishSubagentCompletions(
     }
     const now = new Date().toISOString()
     const latestCandidateByChild = new Map<string, SubagentCompletionCandidate>()
-    for (const candidate of candidates) {
+    for (const candidate of settling) {
       if (candidate.settlesLifecycle) latestCandidateByChild.set(candidate.childSessionId, candidate)
     }
     const lifecycleAppends = await prepareLifecycleAppends(context, [...latestCandidateByChild.values()], now)
@@ -460,7 +482,7 @@ async function prepareLifecycleAppends(context: ReconciliationContext, candidate
   const reader = context.input.projectionReader
   const sequences = await Promise.all(candidates.map((candidate) => reader.aggregateSeq(`session:${candidate.childSessionId}`)))
   const current = await installedChildSessionHistory().readParentReconciliationRuns(reader, context.input.parentSessionId,
-    new Map(candidates.map((candidate) => [candidate.childSessionId, undefined])))
+    new Map(candidates.map(({ childSessionId, run }) => [childSessionId, { facts: [], runIds: [run.childRunId] }])))
   const appends = await Promise.all(candidates.map(async (candidate, index) => {
     const runs = current.get(candidate.childSessionId)
     const latest = runs?.runs.find((run) => run.childRunId === runs.latestRunId)
@@ -478,6 +500,25 @@ async function prepareLifecycleAppends(context: ReconciliationContext, candidate
     }
   }))
   return appends.filter((append) => append !== null)
+}
+
+/** Whether a script waits for this call. The script's nested batch records an end for each of its calls, also when the
+ *  script is cut, and the recovery of a session whose process died records each call that it left open as interrupted.
+ *  So a nested call without a result has a live script, or a recovery that sweeps after it repairs the call
+ *  (ARCH-SESSIONS-056). */
+function awaitedByScript(tool: ToolExecutionEntry): boolean {
+  return isNestedToolCall(tool) && tool.status === "called"
+}
+
+/** Whether a script took the child's result, so that only what the script returns enters the conversation. */
+function takenByScript(tool: ToolExecutionEntry): boolean {
+  return isNestedToolCall(tool) && tool.resultOutcome === "ok"
+}
+
+/** A script never reads unfinished work as done, so its call of a run that stopped at its budget failed
+ *  (PI-AGENT-019). */
+function scriptCallOutcome(run: ChildSessionRun): ToolOutcome {
+  return run.status === "partial" ? "error" : subagentToolOutcome(run)
 }
 
 function subagentToolOutcome(run: ChildSessionRun): ToolOutcome {

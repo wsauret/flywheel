@@ -12,6 +12,17 @@ interface ToolResultRecord {
   executionOutputTail?: string;
 }
 
+/** The id of the `sequence`th call that a script makes inside the call `parentToolUseId`. Provider ids hold no `#`. */
+export function nestedToolUseId(parentToolUseId: string, sequence: number): string {
+  return `${parentToolUseId}#${sequence}`;
+}
+
+/** Whether a script made this call, so the script, not an agent, reads its result. `parentToolUseId` alone does not
+ *  tell: every call of a subagent carries the dispatch that the subagent runs under. */
+export function isNestedToolCall({ toolUseId, parentToolUseId }: { readonly toolUseId?: string; readonly parentToolUseId?: string }): boolean {
+  return parentToolUseId !== undefined && toolUseId?.startsWith(`${parentToolUseId}#`) === true;
+}
+
 /** Count unique attempted tool calls, including calls rejected before dispatch.
  *  Seed with committed ids when an attempt resumes. Call without an event to read the count. */
 export function createToolUseCounter(committedIds: Iterable<string> = []): (event?: RuntimeEvent) => number {

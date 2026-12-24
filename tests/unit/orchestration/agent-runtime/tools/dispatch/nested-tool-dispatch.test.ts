@@ -1,7 +1,7 @@
 import { describe, expect, it, spyOn } from "bun:test";
 import * as treeSitter from "../../../../../../src/infra/parsing/tree-sitter-parser.js";
 import { interceptBashCommand } from "../../../../../../src/orchestration/agent-runtime/tools/bash/policy/bash-command-policy.js";
-import { Effect } from "effect";
+import { Cause, Effect, Exit } from "effect";
 import { createNestedToolDispatchBatch, createNestedToolFactPublisher } from "../../../../../../src/orchestration/agent-runtime/tools/dispatch/nested-tool-dispatch.js";
 import { shortFormTool } from "../../../../../../src/orchestration/agent-runtime/tools/dispatch/short-form.js";
 import { createToolConcurrencyGate } from "../../../../../../src/orchestration/agent-runtime/tools/dispatch/tool-concurrency-gate.js";
@@ -133,7 +133,7 @@ describe("nested tool dispatch batch", () => {
     expect(events).toEqual(["validation:outer#1", "validation:outer#2"]);
   });
 
-  it("refuses a direct-only tool, or the direct-only action of one, with its reason, after validation and before it runs", async () => {
+  it("refuses a direct-only tool, or the direct-only action of one, with its reason, before it runs", async () => {
     const events: string[] = [];
     const ran: unknown[] = [];
     const schema = { type: "object", properties: { action: { type: "string" } }, required: ["action"] };
@@ -147,12 +147,14 @@ describe("nested tool dispatch batch", () => {
     });
     const run = async (name: string, input: RuntimeToolInput) => (await Effect.runPromise(batch.execute(name, input))).result;
     expect(await run("ends", { action: "now" })).toEqual({ content: "Tool 'ends' did not run. It ends the turn. Call it directly, outside the script.", outcome: "error" });
-    expect((await run("ends", {})).content).toContain("action");
+    // No correction of the input helps a tool that no script can call, so the refusal names no input fault.
+    expect((await run("ends", {})).content).toBe("Tool 'ends' did not run. It ends the turn. Call it directly, outside the script.");
+    expect((await run("parks", {})).content).toContain("action");
     expect(await run("parks", { action: "wait" })).toEqual({ content: "Tool 'parks' did not run. A wait parks the turn. Call it directly, outside the script.", outcome: "error" });
     expect(await run("parks", { action: "list" })).toEqual({ content: "ran", outcome: "ok" });
     await Effect.runPromise(batch.close());
     expect(ran).toEqual([{ action: "list" }]);
-    expect(events).toEqual(["validation:outer#1", "validation:outer#2", "validation:outer#3", "input:outer#4", '-> tools.parks {"action":"list"}', "result:outer#4:ok"]);
+    expect(events).toEqual(["validation:outer#1", "validation:outer#2", "validation:outer#3", "validation:outer#4", "input:outer#5", '-> tools.parks {"action":"list"}', "result:outer#5:ok"]);
   });
 
   it("holds a call that must follow its message until the message commits, and never starts it when the batch closes first", async () => {
@@ -395,6 +397,30 @@ describe("nested tool dispatch batch", () => {
     await Effect.runPromiseExit(batch.execute("probe", {}));
     await Effect.runPromise(batch.close());
     expect(terminals).toEqual(["outer#1:interrupted"]);
+  });
+
+  it("records the end of every open call when the store refuses one of them, and then reports the refusal", async () => {
+    const events: string[] = [];
+    const slow = nestedTool("slow", (_input, ctx) => new Promise((resolve) => {
+      ctx.signal?.addEventListener("abort", () => resolve({ content: "cut", outcome: "interrupted" }), { once: true });
+    }));
+    const publisher = eventPublisher(events);
+    const batch = createNestedToolDispatchBatch({
+      executionAdmission: () => ({ ok: true }), tools: new RequestToolMap([[slow.name, slow]]), context: nestedContext(), gate: createToolConcurrencyGate(10), parentToolUseId: "outer",
+      // The end of each call is refused once with an ordinary failure, so the close writes each one again, and the first of those fails too.
+      publisher: { ...publisher, result: (call, result, meta) => {
+        events.push(`try:${call.id}`);
+        const tries = events.filter((event) => event === `try:${call.id}`).length;
+        if (tries === 1 || call.id === "outer#1") return Promise.reject(new Error(`no room for ${call.id}`));
+        return publisher.result(call, result, meta);
+      } },
+    });
+    const calls = [1, 2, 3].map(() => Effect.runPromiseExit(batch.execute("slow", {})));
+    await Bun.sleep(1);
+    const closed = await Effect.runPromiseExit(batch.close());
+    await Promise.all(calls);
+    expect(Exit.isFailure(closed) && String(Cause.squash(closed.cause))).toBe("Error: no room for outer#1");
+    expect(events.filter((event) => event.startsWith("result:"))).toEqual(["result:outer#2:interrupted", "result:outer#3:interrupted"]);
   });
 
   it("commits ordinary parent-linked admitted input before the host effect and then one result", async () => {

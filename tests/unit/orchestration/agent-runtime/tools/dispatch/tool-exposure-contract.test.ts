@@ -68,7 +68,7 @@ function plan(kernel: Partial<KernelToolDeps> = {}, runtimes: RuntimeEntries = [
 const expected = {
   core: ["apply_patch", "bash", "edit", "list", "read", "search", "write"],
   ambient: ["change_directory", "handoff", "list_sessions", "message_session", "models", "init_experiment", "log_experiment", "checkpoint_read", "checkpoint_replace", "checkpoint_decide", "papercut_dispose", "papercut_log", "process.native", "run_experiment", "skill"],
-  "opt-in": ["artifact", "computer", "definition_overrides", "generate_image", "memory", "recall", "skill_manage", "ask_user", "code", "subagent", "web", "workflow"],
+  "opt-in": ["artifact", "computer", "definition_overrides", "generate_image", "memory", "recall", "skill_manage", "ask_user", "code", "subagent", "subagent.script", "web", "workflow"],
 } as const;
 const categories = ["core", "ambient", "opt-in"] as const;
 const defaultCore = ["bash", "edit", "list", "read", "search", "write"];
@@ -246,7 +246,7 @@ describe("runtime tool exposure contract", () => {
     for (const [name, entry] of Object.entries(toolRegistrations)) {
       const result = entry.create(deps);
       if (result.unusable) {
-        expect(result.unusable.tool.name, name).toBe(entry.exposedName ?? name);
+        expect(result.unusable.tool.name, name).toBe(entry.scriptFunction === undefined ? entry.exposedName ?? name : entry.tool);
         expect(result.unusable.tool.action, name).toBe(displayActions.get(name) ?? entry.action);
         expect(result.unusable.reason, name).toBeString();
         continue;
@@ -291,7 +291,8 @@ describe("runtime tool exposure contract", () => {
       skill_manage: createSkillManageTool(unusedDeps()),
       workflow: createWorkflowTool({ ...unusedDeps<Parameters<typeof createWorkflowTool>[0]>(), mode: "on", capabilities: () => false }),
     }));
-    const found = new Map([...registry].map(([id, registration]) => {
+    // A script-only function states its own rule for a script that ends first, and no direct call reaches it.
+    const found = new Map([...registry].filter(([, { scriptFunction }]) => scriptFunction === undefined).map(([id, registration]) => {
       const built = registration.create(deps);
       const tool = owned.get(id) ?? built.tool ?? built.unusable?.tool ?? built.deferred?.(new Map(), new Set()).tool;
       if (!tool) throw new Error(`Build '${id}' in this test, so that its script calls are judged.`);

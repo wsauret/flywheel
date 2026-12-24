@@ -1,4 +1,5 @@
-import type { AsyncEventStateReadSurface, StoredFact } from "../../../../infra/substrate/store/event-store-types.js"
+import type { AsyncEventStateReadSurface } from "../../../../infra/substrate/store/event-store-types.js"
+import type { ChildRunSelection } from "../../../module-contract/module-seams.js"
 import { recoverProjectionPages } from "../../../../infra/substrate/projection/projection-pages.js"
 import { heldProjection, pinHeldProjection } from "../../../../infra/substrate/projection/projection-registry.js"
 import { createSubagentParentRuns, type ChildSessionRuns, type SubagentParentRunsView } from "./parent-runs.js"
@@ -51,18 +52,17 @@ export async function readSubagentParentRuns(reader: AsyncEventStateReadSurface,
 }
 
 /** The runs of each named child of `parentSessionId`: every run of a child
- *  that maps to undefined, and for the others only the runs that their new
- *  facts name. One catch-up of the parent's held owner serves every child,
+ *  that maps to undefined, and for the others only the selected runs. One catch-up of the parent's held owner serves every child,
  *  and it reads the pages of the named children only. */
 export async function readSubagentParentReconciliationRuns(
   reader: AsyncEventStateReadSurface,
   parentSessionId: string,
-  children: ReadonlyMap<string, readonly StoredFact[] | undefined>,
+  children: ReadonlyMap<string, ChildRunSelection | undefined>,
 ): Promise<ReadonlyMap<string, ChildSessionRuns>> {
   const owner = heldSubagentParentRuns(reader, parentSessionId)
   return recoverProjectionPages(async () => {
     await owner.replay()
-    return new Map([...children].map(([childSessionId, changes]) => [childSessionId, owner.childRuns(childSessionId, changes)]))
+    return new Map([...children].map(([childSessionId, selection]) => [childSessionId, owner.childRuns(childSessionId, selection)]))
   })
 }
 

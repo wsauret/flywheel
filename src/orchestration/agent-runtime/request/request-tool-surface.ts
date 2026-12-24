@@ -344,8 +344,7 @@ function pin(
     providerRegistry: accessProviderRegistry(moduleSnapshot),
     ...(providerRuntime ? { providerRuntime } : {}),
     ...(plan.skillRegistry ? { skillRegistry: plan.skillRegistry } : {}),
-    executionAdmission(toolName) {
-      const registrationId = plan.registrationIds.get(toolName)
+    executionAdmission(toolName, registrationId = plan.registrationIds.get(toolName)) {
       const registration = registrationId ? requestRegistry.get(registrationId) : undefined
       if (!registration) return { ok: false, refusal: { content: `Tool '${toolName}' is not registered in this request capability snapshot`, outcome: "error" } }
       const missing = registration.capabilities.filter((capability) => !enabledModuleIds.has(capability))
