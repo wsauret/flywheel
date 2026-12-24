@@ -1,0 +1,46 @@
+docs/architecture.md
+  h_4b47e9e4a8b456 101-102
+src/infra/diagnostics/diagnostics-registry.ts
+  h_4b47e9e4a8b456 219-223
+src/orchestration/agent-runtime/runner/factory.ts
+  h_4b47e9e4a8b456 17,93-96,134
+src/orchestration/agent-runtime/runner/workflow-deps.ts
+  h_4b47e9e4a8b456 206-208,282
+src/orchestration/agent-runtime/tools/files/ripgrep.ts
+  h_4b47e9e4a8b456 231-243
+src/orchestration/agent-runtime/tools/read/image-resize.ts
+  h_4b47e9e4a8b456 111-118
+src/orchestration/app-service/background/runtime-background-worker.ts
+  h_4b47e9e4a8b456 160-164,178-189
+src/orchestration/app-service/background/worker-background-client.ts
+  h_4b47e9e4a8b456 47-53,66-69,128-132,134-135
+src/orchestration/app-service/executor/execution/project-execution-runtime.ts
+  h_4b47e9e4a8b456 72,168-174,264-267,441,728
+src/orchestration/app-service/executor/execution/project-executor-main.ts
+  h_4b47e9e4a8b456 3,243-251
+src/orchestration/session/persistence/storage/session-artifacts.ts
+  h_4b47e9e4a8b456 28,31,101-111,115-122,124,127,129-133,135,139-141,146-148,150,152,158-160,162-165,169,173-178,180-181,188,200-206,209-218,222-229
+src/protocol/rpc/runtime-protocol-schemas.ts
+  h_4b47e9e4a8b456 622-625
+tests/unit/orchestration/agent-runtime/runner/workflow-deps.test.ts
+  h_4b47e9e4a8b456 3,212-243
+tests/unit/orchestration/app-service/background/worker-background-client.test.ts
+  h_4b47e9e4a8b456 16-17,25-27,73-77,137-139,175-201
+tests/unit/orchestration/app-service/project-executor-fatal.test.ts
+  h_4b47e9e4a8b456 18,31-33,69,117-133
+tests/unit/orchestration/app-service/runtime-worker-imports.test.ts
+  h_4b47e9e4a8b456 17,19-20,22
+tests/unit/orchestration/session/session-tree-safety.test.ts
+  h_4b47e9e4a8b456 7,13,18,245-290
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "d43aab1c09ad5dc513810c50aeca3c68e8778e01",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
