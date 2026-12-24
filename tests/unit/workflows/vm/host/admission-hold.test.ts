@@ -36,17 +36,17 @@ function heldHost(hold = false, overrides: Partial<WorkflowVmHostDeps> = {}) {
         active.signal.addEventListener("abort", () => { stopped.reject(new Error("stopped")) }, { once: true })
         const answer = await Promise.race([answered.promise, stopped.promise])
         running.delete(input.definitionId)
-        const settled = { attemptId: input.attemptId, conversationId: active.conversationId }
+        const attempt = { attemptId: input.attemptId, conversationId: active.conversationId }
         return answer === "success"
-          ? { kind: "success", ...settled, handoff: { summary: input.definitionId }, reassessment: null }
-          : answer === "fatal" ? { kind: "fatal", ...settled, reason: "disk is full" }
-            : { kind: "handoff", ...settled, reason: "no summary" }
+          ? { kind: "success", ...attempt, handoff: { summary: input.definitionId }, reassessment: null }
+          : answer === "fatal" ? { kind: "fatal", ...attempt, reason: "disk is full" }
+            : { kind: "handoff", ...attempt, reason: "no summary" }
       },
     },
     ...overrides,
   })
   const control = () => replayWorkflowControl(store.events)
-  const ended = (id: string) => waitFor(() => control().attempts.some(({ definitionId, state }) => definitionId === id && (state._tag === "completed" || state._tag === "failed")))
+  const ended = (id: string) => waitFor(() => control().attempts.some((attempt) => attempt.definitionId === id && (attempt.state._tag === "completed" || attempt.state._tag === "failed")))
   const release = () => { state.hold = false; host.admissionChanged() }
   return { host, store, running, ran, state, control, ended, release, answer: (id: string, answer: Answer = "success") => running.get(id)?.(answer) }
 }

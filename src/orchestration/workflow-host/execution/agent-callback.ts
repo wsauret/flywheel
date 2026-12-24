@@ -584,7 +584,7 @@ export function createWorkerCallback(
       if (failures.length > 1) throw new AggregateError(failures, "worker tree finalization failed")
     }
 
-    const slot: WorkerSlot = { resources, foreground: foregroundBashHold, input: agentInput, conversationId, interruptions: createWorkflowTurnInterruptions(agentInput.interruptionToRecord, () => { emitAgent("agent.turn.interrupted", { sessionId, data: {}, timestamp: agentInput.cut?.timestamp }) }), background, recovery, runner: null, modules: undefined, continueHeldInput: privateInputs.continueHeld }
+    const slot: WorkerSlot = { resources, foreground: foregroundBashHold, input: agentInput, conversationId, interruptions: createWorkflowTurnInterruptions(agentInput.interruptionToRecord, () => { emitAgent("agent.turn.interrupted", { sessionId, data: {}, timestamp: agentInput.cut?.timestamp }) }, (saved) => { resources.eventWriter.openInterruptWindow(saved) }), background, recovery, runner: null, modules: undefined, continueHeldInput: privateInputs.continueHeld }
     try {
     // The brief renders for the check of the agent's first request, which its
     // run's own tool plan answers. A fresh brief commits before the live view

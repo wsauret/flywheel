@@ -159,7 +159,7 @@ describe("workflow interruption ownership", () => {
     }
   })
 
-  it("interrupts every step worker that runs at the same time without involving workflow control", async () => {
+  it.each([["person", 2], ["runtime", 0]] as const)("a %s interrupt cuts every step worker that runs at the same time without involving workflow control, and puts the saves of %i of them first", async (by, windows) => {
     const projectRoot = mkdtempSync(join(tmpdir(), "flywheel-worker-interrupt-"))
     const store = createSqliteEventStore(resolveEventStoreDbFile(projectRoot))
 
@@ -169,6 +169,7 @@ describe("workflow interruption ownership", () => {
       const { manager } = await publishWorkerAttempt({ projectRoot, reader: asAsyncEventReadSurface(store), writer, workflowId: "workflow-worker-interrupt", attemptId: "step-1", conversationId: "conversation-1", siblings: [{ attemptId: "step-2", conversationId: "conversation-2" }] })
       const runners: { readonly done: PromiseWithResolvers<AgentRunResult>; interrupts: number }[] = []
       const bothReady = Promise.withResolvers<void>()
+      const opened: string[] = []
 
       const controls = createWorkerCallback({
         ...makeWorkflowDeps(),
@@ -194,7 +195,7 @@ describe("workflow interruption ownership", () => {
         updateLifecycleState: (id, state) => manager.updateLifecycleState(id, state),
         sessionEventWriter: createSessionFactWriter({ sessionId: "workflow-worker-interrupt", writer }),
         eventStore: asAsyncEventReadSurface(store), projectionReader: asAsyncEventReadSurface(store),
-        eventWriter: asAsyncEventWriter(store),
+        eventWriter: { ...asAsyncEventWriter(store), openInterruptWindow: (sessionId) => { opened.push(sessionId) } },
         resolvedAgents: new Map([["test-step", { ...definition, stepId: "test-step", contentId: "test-step" }]]),
       })
       const step = (id: string): AttemptRow => ({ id, definitionId: "test-step", workflowDefinitionId: "test-workflow", name: "Test step", briefId: "test-step", status: "pending", writes: [], resumeRevertCount: 0 })
@@ -205,12 +206,15 @@ describe("workflow interruption ownership", () => {
 
       // The two workers start concurrently, so the order they register in is
       // not part of the contract.
-      expect(controls.interruptWorkers("person").toSorted()).toEqual(["step-1", "step-2"])
+      expect(controls.interruptWorkers(by).toSorted()).toEqual(["step-1", "step-2"])
       expect(runners.map(({ interrupts }) => interrupts)).toEqual([1, 1])
+      // Each agent is its own session, so each cut opens that session's window.
+      expect(new Set(opened).size).toBe(windows)
+      expect(opened).toHaveLength(windows)
 
       for (const runner of runners) runner.done.resolve({ servedRequests: 0, durationMs: 1, terminal: { kind: "completed" } })
       await expect(Promise.all([first, second])).resolves.toMatchObject([{ output: "completed" }, { output: "completed" }])
-      expect(controls.interruptWorkers("person")).toEqual([])
+      expect(controls.interruptWorkers(by)).toEqual([])
     } finally {
       store.close()
       rmSync(projectRoot, { recursive: true, force: true })
@@ -506,8 +510,10 @@ describe("workflow interruption ownership", () => {
   it("opens an agent interrupted when the person's interrupt lands as its start commits: it sends no request, records the person's turn end, and takes a Resume", async () => {
     const root = mkdtempSync(join(tmpdir(), "flywheel-worker-early-interrupt-"))
     let providerCalls = 0
+    const requested = Promise.withResolvers<void>()
     const { runtime, store, runner } = await fixtureWorkflowRun(root, async function* () {
       providerCalls += 1
+      requested.resolve()
       yield { kind: "text_delta", text: "working", blockKey: "text" }
       yield { kind: "done", stopReason: "end_turn" }
     })
@@ -525,7 +531,7 @@ describe("workflow interruption ownership", () => {
       expect(resumableAgentTurnEnd(await readWorkflowAgentTurnEnds(store, "session"))?.end).toEqual({ reason: "paused", pausedBy: "person" })
       expect(providerCalls).toBe(0)
       expect(await runner.handBack()).toEqual({ kind: "continued" })
-      while (providerCalls === 0) await Bun.sleep(1)
+      await requested.promise
       await runner.abort("runtime")
       await running.catch(() => undefined)
     } finally {

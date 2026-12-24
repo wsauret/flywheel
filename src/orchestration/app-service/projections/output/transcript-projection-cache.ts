@@ -477,7 +477,7 @@ export function createTranscriptProjectionCache(deps: TranscriptProjectionCacheD
   /** Resolves with the card once a cut of its workflow lands. The facts of
    *  its agents refresh a running workflow's card all the time, so a cut
    *  often lands while such a refresh waits for the store. */
-  function untilCut(shown: AgentGroupBlock): { readonly card: Promise<AgentGroupBlock>; readonly stop: () => void } {
+  function untilCut(shown: AgentGroupBlock) {
     const { promise, resolve } = Promise.withResolvers<AgentGroupBlock>()
     const stop = onLiveWorkChanged(deps.reader, () => {
       const card = cutCard(shown)

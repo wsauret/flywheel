@@ -58,7 +58,7 @@ export function createWorkflowRunner(opts: WorkflowRunnerFactoryOptions): Workfl
   let resources: SessionResources | null = null
   const runCut = createWorkflowRunCut({
     sessionId,
-    save: async (cut) => { await eventWriter.append(workflowRunOwner().cut(sessionId, cut)) },
+    save: async (next) => { await eventWriter.append(workflowRunOwner().cut(sessionId, next)) },
     onChange: () => { createdRuntime?.host.admissionChanged(); publishInterruption(); notifyLiveWorkChanged(opts.projectionReader, `workflow:${sessionId}`) },
     unstartedAgents: () => unstarted()?.filter(({ kind }) => kind === "agent").length ?? 0,
   })
@@ -136,8 +136,8 @@ export function createWorkflowRunner(opts: WorkflowRunnerFactoryOptions): Workfl
     })
     const result = workflowStepCut(merged, address)
     const pending = agentInputs.pendingCut(address)
-    const run = addressesWholeWorkflow(address) && interruptsRun(runCut.cut) ? { kind: "interrupt" as const, by: runCut.cut.by } : undefined
-    const strongest = strongestInterrupt([result?.kind === "interrupt" ? result : undefined, pending === undefined ? undefined : { kind: "interrupt" as const, by: interruptedTurnEnd(pending.by).pausedBy }, run])
+    const held = addressesWholeWorkflow(address) && interruptsRun(runCut.cut) ? { kind: "interrupt" as const, by: runCut.cut.by } : undefined
+    const strongest = strongestInterrupt([result?.kind === "interrupt" ? result : undefined, pending === undefined ? undefined : { kind: "interrupt" as const, by: interruptedTurnEnd(pending.by).pausedBy }, held])
     return strongest ?? result
   }
   let abortPromise: Promise<boolean> | null = null

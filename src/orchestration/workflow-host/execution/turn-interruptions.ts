@@ -1,6 +1,6 @@
 import type { TurnParkedContext } from "../../../infra/substrate/events/agent-loop-events.js"
 import type { ConversationMessage } from "../../../infra/providers/llm/conversation/conversation-message.js"
-import { interruptedTurnEnd, isVisibleTurnEnd, type TurnInterruption } from "../../session/conversation/turn-end-record.js"
+import { interruptedTurnEnd, isRuntimeInterruption, isVisibleTurnEnd, type TurnInterruption } from "../../session/conversation/turn-end-record.js"
 import type { WorkflowAgentInput } from "./agent-inputs.js"
 
 /** The interruptions of one workflow turn owner, an agent's worker. It knows
@@ -16,7 +16,8 @@ export interface WorkflowTurnInterruptions {
   record(): Promise<ConversationMessage>
   /** A new cut landed on the turn. A cut that surfaces show (an exit's is
    *  not one, PI-INTERACTION-102) shows at once, and its save is pending
-   *  until the loop parks on it. */
+   *  until the loop parks on it. Until then, the saves of a cut that the
+   *  runtime did not make pass those of other sessions (ARCH-SESSIONS-055). */
   cut(): void
   /** The save of a shown cut that the store does not hold yet. */
   readonly saving: Promise<void> | undefined
@@ -33,7 +34,7 @@ export interface WorkflowTurnInterruptions {
   ): Promise<void>
 }
 
-export function createWorkflowTurnInterruptions(currentInterruption: () => TurnInterruption, show: () => void): WorkflowTurnInterruptions {
+export function createWorkflowTurnInterruptions(currentInterruption: () => TurnInterruption, show: () => void, saveFirst: (saved: Promise<void>) => void): WorkflowTurnInterruptions {
   let parkedByInterrupt = false
   let pendingSave: PromiseWithResolvers<void> | undefined
   function saved(): void {
@@ -52,8 +53,12 @@ export function createWorkflowTurnInterruptions(currentInterruption: () => TurnI
     },
     record,
     cut() {
-      if (!isVisibleTurnEnd(interruptedTurnEnd(currentInterruption()))) return
-      if (!parkedByInterrupt) pendingSave ??= Promise.withResolvers()
+      const by = currentInterruption()
+      if (!isVisibleTurnEnd(interruptedTurnEnd(by))) return
+      if (!parkedByInterrupt) {
+        pendingSave ??= Promise.withResolvers()
+        if (!isRuntimeInterruption(by)) saveFirst(pendingSave.promise)
+      }
       show()
     },
     get saving() { return pendingSave?.promise },

@@ -165,7 +165,7 @@ describe("workflow card summaries", () => {
     expect((await summaries.replay()).summaries.get("workflow-tool")).toMatchObject({ status: "paused", pausedBy: "runtime" })
 
     // A cut that only holds the agents that have not started lets the others run.
-    const cut = (cut: { readonly by: string; readonly timestamp: number; readonly scope?: string } | null) => store.append({ ...childControl, type: "workflow.run.cut.updated", version: 1, timestamp: 1, payload: { cut } })
+    const cut = (recorded: { readonly by: string; readonly timestamp: number; readonly scope?: string } | null) => store.append({ ...childControl, type: "workflow.run.cut.updated", version: 1, timestamp: 1, payload: { cut: recorded } })
     cut({ by: "person", timestamp: 2, scope: "unstarted" })
     expect((await summaries.replay()).summaries.get("workflow-tool")).toMatchObject({ status: "active" })
     // An Interrupt that lands before any agent starts holds a run whose control waits.
