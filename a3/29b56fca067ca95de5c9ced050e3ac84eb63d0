@@ -1,0 +1,54 @@
+docs/architecture-intent/substrate.md
+  h_4b47e9e4a8b456 203
+docs/architecture.md
+  h_4b47e9e4a8b456 329
+scripts/aggregate-read-allowlist.ts
+  h_4b47e9e4a8b456 25-26
+src/infra/diagnostics/debug-log.ts
+  h_4b47e9e4a8b456 81
+src/infra/diagnostics/diagnostics-registry.ts
+  h_4b47e9e4a8b456 112-117
+src/infra/diagnostics/store-read-counter.ts
+  h_4b47e9e4a8b456 1-138
+src/infra/substrate/store/event-store-effect.ts
+  h_4b47e9e4a8b456 9,45-47,52
+src/infra/substrate/store/sqlite-event-read-surface.ts
+  h_4b47e9e4a8b456 7,12-14,86-88,196-201,203-206,215,294,297
+src/infra/substrate/store/sqlite-event-store.ts
+  h_4b47e9e4a8b456 27,57-60,115-117,126,137,146
+src/orchestration/app-service/account/account-service-runtime.ts
+  h_4b47e9e4a8b456 170
+src/orchestration/app-service/background/runtime-background-worker.ts
+  h_4b47e9e4a8b456 7-8,40-42,68-70,75,131,142
+src/orchestration/app-service/background/worker-background-client.ts
+  h_4b47e9e4a8b456 64-66,105
+src/orchestration/app-service/project-state/worker/project-state-worker.ts
+  h_4b47e9e4a8b456 11,18,492-493,526,554-555
+src/orchestration/modules/development/cli/reads.ts
+  h_4b47e9e4a8b456 1-159
+src/orchestration/modules/development/module.ts
+  h_4b47e9e4a8b456 14,153-154
+src/orchestration/session/persistence/storage/store-read-totals.ts
+  h_4b47e9e4a8b456 1-120
+tests/unit/infra/substrate/store/store-read-counter.test.ts
+  h_4b47e9e4a8b456 1-113
+tests/unit/orchestration/app-service/store-read-owners.test.ts
+  h_4b47e9e4a8b456 1-78
+tests/unit/orchestration/modules/development/cli/reads.test.ts
+  h_4b47e9e4a8b456 1-110
+tests/unit/orchestration/modules/development/module.test.ts
+  h_4b47e9e4a8b456 52
+tests/unit/orchestration/session/persistence/storage/store-read-totals.test.ts
+  h_4b47e9e4a8b456 1-232
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "a329b56fca067ca95de5c9ced050e3ac84eb63d0",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
