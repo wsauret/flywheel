@@ -1,0 +1,38 @@
+scripts/readiness-package-smoke.ts
+  h_4b47e9e4a8b456 5,35,165-168,234-235,284-291,335,345
+scripts/readiness-plan.ts
+  h_4b47e9e4a8b456 102
+src/cli/account-service/serve.ts
+  h_4b47e9e4a8b456 590-594
+src/orchestration/app-service/account/installation/account-service-installation.ts
+  h_4b47e9e4a8b456 1,9,15,124,209,243-256,258-259,265,268-277,279-284,289,294,310,312-314,424,426,609,624
+src/orchestration/app-service/account/installation/account-service-platform.ts
+  h_4b47e9e4a8b456 8-11,13-14,16-21,35,64,106-109
+src/orchestration/app-service/account/installation/account-service-systemd.ts
+  h_4b47e9e4a8b456 6,17-20,26,29-31,46-53,81-84,86,210,215
+src/orchestration/modules/remote/cli/index.ts
+  h_4b47e9e4a8b456 47-49
+tests/integration/local/_launchd-reload-job.ts
+  h_4b47e9e4a8b456 40
+tests/unit/cli/account-service/serve-operations.test.ts
+  h_4b47e9e4a8b456 43,48-55
+tests/unit/orchestration/app-service/_account-service-fixtures.ts
+  h_4b47e9e4a8b456 162,228,243
+tests/unit/orchestration/app-service/account/installation/account-service-installation.test.ts
+  h_4b47e9e4a8b456 7-10,241,243-244,246-265,447,453-461,467
+tests/unit/scripts/readiness-package-smoke.test.ts
+  h_4b47e9e4a8b456 31,118-126
+tests/unit/scripts/readiness.test.ts
+  h_4b47e9e4a8b456 137
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "8e63a190b969893f0b4c71bcee5084c0abea70e0",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
