@@ -1,0 +1,24 @@
+docs/product-intent/model-access.md
+  h_4b47e9e4a8b456 113-116
+src/orchestration/agent-runtime/llm/errors.ts
+  h_4b47e9e4a8b456 93-105
+src/orchestration/agent-runtime/llm/stream/provider-failure.ts
+  h_4b47e9e4a8b456 8,397-399
+src/orchestration/modules/provider-omp-pass/module.ts
+  h_4b47e9e4a8b456 2-4,6,11,24-67,94
+tests/unit/orchestration/agent-runtime/llm/routing/client-factory-omp-pass.test.ts
+  h_4b47e9e4a8b456 14,31-35,37,41,61,66,72,80,93,97-106
+tests/unit/orchestration/modules/provider-omp-pass/catalog.test.ts
+  h_4b47e9e4a8b456 14,34-39,54-59,119-129
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "3c50ceff3a3c7f74fcfc28abf57488c5512cbe92",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
