@@ -1,6 +1,6 @@
 import { createSqliteEventStore } from "../../../../../src/infra/substrate/store/sqlite-event-store.js";
 import { maintainLearning, maintainSkillLifecycleIfAdmitted } from "../../../../../src/orchestration/modules/learning/maintenance/maintenance.js";
-import { existsSync, mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, spyOn, test } from "bun:test";
@@ -165,6 +165,29 @@ describe("the idle reclaim job after a chat was deleted", () => {
     } finally {
       await project.close();
     }
+  }, WORKER_BOOT_TEST_TIMEOUT_MS);
+});
+
+describe("the reclaim job", () => {
+  test("a rebuild whose copy fails its check answers what failed and that the old store stays, and is recorded once", async () => {
+    const directories = workspace("[]");
+    prepareWorkspaceState(directories).generation.release();
+    const dbPath = resolveEventStoreDbFile(directories.projectRoot);
+    {
+      using db = new Database(dbPath);
+      db.exec("create table damaged (x integer); insert into damaged values (1), (2); create index damaged_idx on damaged(x) where x > 1");
+    }
+    // Damages the store: without its condition, the index lacks one row.
+    const bytes = readFileSync(dbPath);
+    bytes.fill(" ", bytes.indexOf(" where x > 1"), bytes.indexOf(" where x > 1") + " where x > 1".length);
+    writeFileSync(dbPath, bytes);
+
+    const maintenance = createMaintenanceQueue({ workerUrl: WORKER_URL, guardian: idleGuardian });
+    const records = await forwardedRecords(async () => {
+      expect(await maintenance.reclaim(directories)).toEqual({ outcome: { kind: "failed", message: "The check of the copy failed: wrong # of entries in index damaged_idx. The old store stays." } });
+      await maintenance.dispose();
+    });
+    expect(workFailures(records)).toHaveLength(1);
   }, WORKER_BOOT_TEST_TIMEOUT_MS);
 });
 

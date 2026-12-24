@@ -167,7 +167,7 @@ describe("the account's startup maintenance queue", () => {
     expect(FakeWorker.instances).toHaveLength(0)
   })
 
-  test("a reclaim runs in the queue's turn with no state channel and answers the Worker's outcome", async () => {
+  test("a reclaim runs in the queue's turn with no state channel and answers the Worker's result", async () => {
     const maintenance = queue()
     const alpha = job("/work/alpha")
     maintenance.project(alpha.spec).admit()
@@ -180,10 +180,10 @@ describe("the account's startup maintenance queue", () => {
     const reclaim = await nextWorker(2)
     expect(reclaim.init).toMatchObject({ job: "reclaim", directories: { projectRoot: "/work/beta" } })
     expect(reclaim.init && "state" in reclaim.init).toBe(false)
-    const outcome = { kind: "reclaimed", beforeBytes: 10, afterBytes: 4, rowsDeleted: 2 } as const
-    reclaim.dispatchEvent(new MessageEvent("message", { data: { flywheel: "maintenance.reclaimed", outcome } }))
+    const result = { outcome: { kind: "reclaimed", beforeBytes: 10, afterBytes: 4, rowsDeleted: 2 }, rebuild: { rebuiltBytes: 4, verifyMs: 1 } } as const
+    reclaim.dispatchEvent(new MessageEvent("message", { data: { flywheel: "maintenance.reclaimed", result } }))
     reclaim.exit()
-    expect(await answer).toEqual(outcome)
+    expect(await answer).toEqual(result)
     await maintenance.dispose()
   })
 })

@@ -4,17 +4,19 @@ import { existsSync } from "node:fs"
 import { errorMessage } from "../../infra/diagnostics/error-message.js"
 import { Log } from "../../infra/diagnostics/log.js"
 import { resolveEventStoreDbFile } from "../../infra/platform/files/paths.js"
+import { isSqliteBusyError } from "../../infra/platform/files/sqlite-durability.js"
 import {
   pruneRetiredFactFamilies,
   pruneSupersededFacts,
   readEventStoreMaintenanceStats,
+  readEventStoreSizeStats,
   shouldVacuum,
-  vacuumEventStore,
   type EventStoreMaintenanceStats,
   type RetiredFamilyPruneResult,
   type SupersededFactPruneResult,
-  type VacuumResult,
 } from "../../orchestration/session/persistence/storage/event-store-maintenance.js"
+import { storeHeldElsewhere, storeRebuildRefusal, storeRebuildSpace, vacuumEventStore, type VacuumResult } from "../../orchestration/session/persistence/storage/event-store-rebuild.js"
+import type { ContainedDirectory } from "../../infra/platform/files/descriptor-directory/descriptor-directory-contract.js"
 import { CliArgsError, type CliArgsResult, parseArgsResult } from "../../infra/parsing/cli-args.js"
 import { buildRequestIndex, type RequestIndexBuild } from "../../infra/substrate/store/sqlite-event-store-core.js"
 import { openExistingContainedDirectory } from "../../infra/platform/files/descriptor-directory.js"
@@ -48,8 +50,9 @@ interface DryRunReport {
 /** Maintains one project's event store. `projectRoot` is selected by the caller
  *  at its composition boundary; this command never resolves a project
  *  directory, so the log it opens and the SQLite store it maintains are always
- *  the same project. */
-export async function runMaintain(argv: readonly string[], projectRoot: string): Promise<void> {
+ *  the same project. `busyTimeoutMs` bounds each wait for a program that holds
+ *  the store without a lease, before a rebuild is refused. */
+export async function runMaintain(argv: readonly string[], projectRoot: string, { busyTimeoutMs }: { readonly busyTimeoutMs?: number } = {}): Promise<void> {
   const parsed = parseArgs([...argv])
   if (!parsed.ok) {
     console.error(parsed.error.message)
@@ -77,8 +80,7 @@ export async function runMaintain(argv: readonly string[], projectRoot: string):
     try {
       const writes = options.prune || options.pruneSuperseded || options.vacuum || options.buildRequestIndex || options.full
       if (writes && generation.otherOwnersLive) {
-        console.error("A Flywheel process has this project open. Close its sessions, or run `flywheel kill`, then run this command again.")
-        process.exitCode = 1
+        refuse(PROJECT_OPEN)
         return
       }
       requireCurrentGeneration(flywheel, dbPath, generation.otherOwnersLive)
@@ -86,7 +88,12 @@ export async function runMaintain(argv: readonly string[], projectRoot: string):
       // gate until it finishes, or a live index could outlast the rows it read.
       if (!writes) lease = generation.downgrade()
       await Log.init({ dir: projectRoot })
-      maintain(dbPath, readEventStoreMaintenanceStats(dbPath), options, { dbPath })
+      const refusal = mayRebuild(options) ? rebuildRefusal(dbPath, options, busyTimeoutMs) : undefined
+      if (refusal !== undefined) {
+        refuse(refusal)
+        return
+      }
+      maintain(flywheel, dbPath, options, { dbPath })
     } finally {
       lease.release()
     }
@@ -98,15 +105,57 @@ export async function runMaintain(argv: readonly string[], projectRoot: string):
   }
 }
 
-function maintain(dbPath: string, stats: EventStoreMaintenanceStats, options: MaintainOptions, output: MaintenanceOutput): void {
-  if (options.stats || options.full) {
-    output.stats = stats
-    if (!options.json) console.log(formatStats(stats))
+const PROJECT_OPEN = "A Flywheel process has this project open. Close its sessions, or run `flywheel kill`, then run this command again."
+/** A program that takes no lease, such as a database browser, holds the store: `flywheel kill` would not release it. */
+const STORE_HELD = "Another program has this project's store open. Close that program, then run this command again. Nothing was changed."
+
+function refuse(message: string): void {
+  console.error(message)
+  process.exitCode = 1
+}
+
+/** Whether these options can end in a rebuild of the store. Pruning always
+ *  offers it, so freed pages are reclaimed in the same run instead of needing
+ *  a second command. */
+function mayRebuild(options: MaintainOptions): boolean {
+  return options.vacuum || deletesRows(options)
+}
+
+function deletesRows(options: MaintainOptions): boolean {
+  return options.full || options.prune || options.pruneSuperseded
+}
+
+/** Why a rebuild cannot run now, asked before the first delete, so a refused
+ *  command changes nothing. Whether the freed pages reach the vacuum's
+ *  threshold is known only after the deletes, so a command that deletes asks
+ *  for the space even when the vacuum is then skipped. */
+function rebuildRefusal(dbPath: string, options: MaintainOptions, busyTimeoutMs: number | undefined): string | undefined {
+  try {
+    const size = readEventStoreSizeStats(dbPath, { busyTimeoutMs })
+    const skips = !deletesRows(options) && !options.force && !shouldVacuum(size)
+    if (skips) return undefined
+    const liveBytes = (size.pageCount - size.freelistCount) * size.pageSize
+    return storeRebuildRefusal(storeRebuildSpace(dbPath, { liveBytes }), "This command") ?? (storeHeldElsewhere(dbPath, busyTimeoutMs) ? STORE_HELD : undefined)
+  } catch (error) {
+    // An exclusive lock of another program refuses the first read already.
+    if (isSqliteBusyError(error)) return STORE_HELD
+    throw error
   }
-  if (options.dryRun) {
-    const dryRun = dryRunReport(stats)
-    output.dryRun = dryRun
-    if (!options.json) console.log(formatDryRun(dryRun))
+}
+
+function maintain(flywheel: ContainedDirectory, dbPath: string, options: MaintainOptions, output: MaintenanceOutput): void {
+  // These reports read every event row, so no other option waits for them.
+  if (options.stats || options.dryRun || options.full) {
+    const stats = readEventStoreMaintenanceStats(dbPath)
+    if (options.stats || options.full) {
+      output.stats = stats
+      if (!options.json) console.log(formatStats(stats))
+    }
+    if (options.dryRun) {
+      const dryRun = dryRunReport(stats)
+      output.dryRun = dryRun
+      if (!options.json) console.log(formatDryRun(dryRun))
+    }
   }
   if (options.prune || options.full) {
     const result = pruneRetiredFactFamilies(dbPath)
@@ -120,14 +169,13 @@ function maintain(dbPath: string, stats: EventStoreMaintenanceStats, options: Ma
   }
   // The vacuum is the CLI's to run and no other caller's: this command is the
   // one entry point that can be invoked with no session open, which a
-  // whole-file rebuild requires. Pruning always offers it, so freed pages are
-  // reclaimed in the same run instead of needing a second command.
-  if (options.vacuum || options.full || options.prune || options.pruneSuperseded) {
-    const result = vacuumEventStore(dbPath, { force: options.force })
+  // whole-file rebuild requires.
+  if (mayRebuild(options)) {
+    const result = vacuumEventStore(flywheel, dbPath, { force: options.force })
     output.vacuum = result
     if (!options.json) console.log(formatVacuum(result))
   }
-  // After the vacuum, which would otherwise copy the index it just built.
+  // After the rebuild, whose free space does not count the index.
   if (options.buildRequestIndex || options.full) {
     const result = buildRequestIndex(dbPath)
     output.buildRequestIndex = result
@@ -249,7 +297,6 @@ function formatSupersededPrune(result: SupersededFactPruneResult): string {
 }
 
 function formatVacuum(result: VacuumResult): string {
-  if (!result.storeFound) return `No Flywheel SQLite event store found at ${result.dbPath}`
   if (result.skippedReason) return `Vacuum skipped: ${result.skippedReason}; reclaimable ${formatBytes(result.before.reclaimableBytes)}`
   const beforeBytes = result.before.dbFileSize + result.before.walFileSize
   const afterBytes = result.after ? result.after.dbFileSize + result.after.walFileSize : beforeBytes
@@ -288,7 +335,7 @@ function usage(): string {
     "      --dry-run                     Report what pruning would change without writing.",
     "      --prune-retired               Delete all rows of retired fact families, then run thresholded vacuum.",
     "      --prune-superseded            Delete rows a newer row of the same live value replaced, as the retention registry declares, and the tool content no remaining fact references, then run thresholded vacuum.",
-    "      --vacuum                      Run thresholded WAL checkpoint + VACUUM + checkpoint.",
+    "      --vacuum                      Copy the store into a new file that takes its place, when enough of it is free pages.",
     "      --build-request-index         Build the request-id index that stores created before it lack. Safe to re-run.",
     "      --full                        Run stats, both prunes, thresholded vacuum, then the request-id index build.",
     "      --force                       Bypass vacuum thresholds when used with --vacuum or --full.",
@@ -297,5 +344,6 @@ function usage(): string {
     "",
     "Every option that writes refuses while a Flywheel process has the project open,",
     "and keeps the project from opening until it finishes.",
+    "Each prune, --full, and a --vacuum that copies the store also need free disk space for one copy of the store's live data.",
   ].join("\n")
 }

@@ -210,6 +210,24 @@ describe("prepareWorkspaceState", () => {
     }
   })
 
+  it("removes the unfinished copy that an interrupted Reclaim storage run left, and keeps the store", () => {
+    const directories = makeWorkspace()
+    const { dbFile, generation } = prepareWorkspaceState(directories)
+    generation.release()
+    const store = createSqliteEventStore(dbFile)
+    store.append({ aggregateId: "session:s", sessionId: "s", type: "test.fact", version: 1, actor: "flywheel", timestamp: 1, payload: {} })
+    store.close()
+    const { ino } = fs.statSync(dbFile)
+    for (const suffix of ["", "-journal"]) fs.writeFileSync(`${dbFile}.rebuild${suffix}`, "unfinished")
+
+    prepareWorkspaceState(directories).generation.release()
+
+    expect(stateEntries(directories.projectRoot).filter((name) => name.startsWith("flywheel.sqlite"))).toEqual(["flywheel.sqlite"])
+    expect(fs.statSync(dbFile).ino).toBe(ino)
+    const reopened = createSqliteEventStore(dbFile)
+    try { expect(reopened.read({ aggregateId: "session:s" })).toHaveLength(1) } finally { reopened.close() }
+  })
+
   it("refuses a workspace member that is a symlink and leaves what it points at alone", () => {
     const directories = makeWorkspace()
     const baseDir = directories.projectRoot

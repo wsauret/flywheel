@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, spyOn, test } from "bun:test"
 import { Database } from "bun:sqlite"
+import * as fs from "node:fs"
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -36,14 +37,17 @@ function closedStore(root: string, epoch = WORKSPACE_STATE_EPOCH): string {
   return dbPath
 }
 
-async function runCapturing(argv: string[], projectRoot: string): Promise<{ errors: string[]; exitCode: number }> {
+/** What the system answers for a volume with no free byte. */
+const FULL_DISK: fs.StatsFs = { type: 0, bsize: 1, frsize: 1, blocks: 0, bfree: 0, bavail: 0, files: 0, ffree: 0 }
+
+async function runCapturing(argv: string[], projectRoot: string, options?: Parameters<typeof runMaintain>[2]): Promise<{ errors: string[]; exitCode: number }> {
   const originalError = console.error
   const originalLog = console.log
   const errors: string[] = []
   console.error = (...values: unknown[]) => errors.push(values.map(String).join(" "))
   console.log = () => {}
   try {
-    await runMaintain(argv, projectRoot)
+    await runMaintain(argv, projectRoot, options)
     return { errors, exitCode: Number(process.exitCode ?? 0) }
   } finally {
     console.error = originalError
@@ -111,6 +115,38 @@ describe("flywheel maintain and a live runtime", () => {
       release()
     }
     expect(await runCapturing(["--vacuum", "--force"], root)).toEqual({ errors: [], exitCode: 0 })
+  })
+
+  test("refuses a rebuild while a program without a lease holds the store's exclusive lock", async () => {
+    const root = repository()
+    using other = new Database(closedStore(root))
+    other.exec("begin exclusive")
+
+    expect(await runCapturing(["--vacuum", "--force"], root, { busyTimeoutMs: 1 })).toEqual({ errors: [expect.stringContaining("Another program has this project's store open")], exitCode: 1 })
+  })
+
+  test("a vacuum below its threshold copies nothing, so it asks for no space", async () => {
+    const root = repository()
+    closedStore(root)
+    using _statfs = spyOn(fs, "statfsSync").mockReturnValue(FULL_DISK)
+
+    expect(await runCapturing(["--vacuum"], root)).toEqual({ errors: [], exitCode: 0 })
+  })
+
+  test.each([[["--prune-retired"]], [["--prune-superseded"]], [["--vacuum", "--force"]], [["--full"]]])("%j refuses a disk without room for one copy before it deletes a row", async (options) => {
+    const root = repository()
+    const dbPath = closedStore(root)
+    const store = createSqliteEventStore(dbPath)
+    store.append({ aggregateId: "session:s", sessionId: "s", type: "model.stream.started", version: 1, actor: "provider", timestamp: 1, payload: {} })
+    store.close()
+    const before = readFileSync(dbPath)
+    using _statfs = spyOn(fs, "statfsSync").mockReturnValue(FULL_DISK)
+
+    const { errors, exitCode } = await runCapturing(options, root)
+
+    expect(exitCode).toBe(1)
+    expect(errors).toEqual([expect.stringMatching(/^This command needs 256\.\d MiB free on the disk that holds .*, and 0 B is free\. Free 256\.\d MiB more, then run it again\. Nothing was changed\.$/)])
+    expect(readFileSync(dbPath).equals(before)).toBe(true)
   })
 
   test("full maintenance preserves unsupported and current queue history in the same workflow", async () => {

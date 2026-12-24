@@ -1,4 +1,4 @@
-import type { Database } from "bun:sqlite"
+import { constants, type Database } from "bun:sqlite"
 
 /**
  * Durability contract shared by every Flywheel SQLite store: WAL lets
@@ -47,6 +47,27 @@ function switchToWal(db: Database, busyTimeoutMs: number): void {
       if (!isSqliteBusyError(error) || performance.now() >= deadline) throw error
       Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, WAL_SWITCH_RETRY_MS)
     }
+  }
+}
+
+/** Folds the log into the main file and leaves the store in rollback mode, so
+ *  that a store at rest is one file. Two switches make the sidecars disappear:
+ *  Bun keeps SQLITE_FCNTL_PERSIST_WAL on by default, and only a database left
+ *  in rollback mode opens read-only with no -shm beside it.
+ *
+ *  Answers the error that kept the store in WAL mode, such as another
+ *  connection that has it open. The sidecars then stay after a close, because
+ *  a read-only open needs them, also when the other connection is gone by
+ *  then. */
+export function foldSqliteWal(db: Database): Error | undefined {
+  try {
+    db.exec("PRAGMA wal_checkpoint(TRUNCATE)")
+    db.fileControl(constants.SQLITE_FCNTL_PERSIST_WAL, 0)
+    db.exec("PRAGMA journal_mode = DELETE")
+    return undefined
+  } catch (error) {
+    db.fileControl(constants.SQLITE_FCNTL_PERSIST_WAL, 1)
+    return error instanceof Error ? error : new Error(String(error))
   }
 }
 

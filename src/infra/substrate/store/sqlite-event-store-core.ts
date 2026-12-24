@@ -3,7 +3,7 @@ import { existsSync } from "node:fs"
 
 import { InFlightSwapConflictError, storedFact, type AggregateSeqConflict, type GuardedEventStoreAppend, type InFlightWrite, type StoredFact } from "./event-store-types.js"
 import { assertNever } from "../../guards/assert-never.js"
-import { applySqliteBusyTimeout, applySqliteDurabilityPragmas } from "../../platform/files/sqlite-durability.js"
+import { applySqliteBusyTimeout, applySqliteDurabilityPragmas, foldSqliteWal } from "../../platform/files/sqlite-durability.js"
 import { admitPrivateDatabaseFiles } from "../../platform/files/private-path.js"
 import { assertChatEntriesToolContentReferences } from "../runtime-facts/tool-content.js"
 import { assertSessionContentNodeChildren, assertSessionContentReferenceSync, parseSessionContentNodeRow, readSessionContentTextSync, SESSION_CONTENT_STAGE_BYTES, type SessionContentNodeRow, type SessionContentReference } from "../session-content.js"
@@ -370,10 +370,19 @@ export function buildRequestIndex(dbFile: string): RequestIndexBuild {
     applySqliteBusyTimeout(db, 5000)
     if (db.query("select 1 from sqlite_schema where type = 'table' and name = 'event'").get() === null || hasRequestIndex(db)) return { built: false }
     const started = performance.now()
+    // In WAL mode a killed build leaves the main file as it was. In rollback
+    // mode it can leave a file that grew beside its journal, whose epoch the
+    // next open cannot read, so the project would never open again.
+    applySqliteDurabilityPragmas(db, 5000)
+    // The sort can spill to the temporary directory, which can be on another
+    // volume, and the caller's space check counts the store's volume only
+    // (ARCH-SUBSTRATE-057).
+    db.exec("PRAGMA temp_store = MEMORY")
     db.exec(CREATE_REQUEST_INDEX)
     const durationMs = Math.round(performance.now() - started)
     const rows = db.query<{ n: number }, []>("select count(*) as n from event").get()?.n ?? 0
     const indexedRows = db.query<{ n: number }, []>(`select count(*) as n from event where ${REQUEST_ID_EXPRESSION} is not null`).get()?.n ?? 0
+    foldSqliteWal(db)
     DebugLog.record({ type: "event_store.request_index.built", payload: { rows, indexedRows, durationMs } })
     return { built: true, rows, indexedRows, durationMs }
   } finally {

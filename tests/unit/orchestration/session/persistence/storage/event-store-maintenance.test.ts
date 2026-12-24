@@ -21,8 +21,9 @@ import {
   readEventStoreMaintenanceStats,
   readEventStoreSizeStats,
   shouldVacuum,
-  vacuumEventStore,
 } from "../../../../../../src/orchestration/session/persistence/storage/event-store-maintenance"
+import { vacuumEventStore } from "../../../../../../src/orchestration/session/persistence/storage/event-store-rebuild"
+import { openExistingContainedDirectory } from "../../../../../../src/infra/platform/files/descriptor-directory"
 
 interface EventPayload {
   [key: string]: unknown
@@ -258,8 +259,13 @@ describe("space reclaim", () => {
     // Without the mode, a step frees nothing: only the explicit command converts.
     expect(incrementalVacuumStep(dbPath, INCREMENTAL_VACUUM_STEP_PAGES)).toBe(0)
 
-    expect(vacuumEventStore(dbPath)).toMatchObject({ storeFound: true, skippedReason: "below-threshold" })
-    const vacuum = vacuumEventStore(dbPath, { force: true })
+    // A rebuild runs on a closed store.
+    store.close()
+    const flywheel = openExistingContainedDirectory(tmpDir, [".flywheel"])!
+    expect(vacuumEventStore(flywheel, dbPath)).toMatchObject({ storeFound: true, skippedReason: "below-threshold" })
+    const vacuum = vacuumEventStore(flywheel, dbPath, { force: true })
+    flywheel.close()
+    store = createSqliteEventStore(dbPath)
     expect(vacuum.skippedReason).toBeUndefined()
     expect(vacuum.after!.dbFileSize).toBeLessThan(sizeBefore / 2)
     const converted = readStoreUsage(dbPath, 0)!

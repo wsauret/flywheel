@@ -96,20 +96,15 @@ export interface RetiredFamilyPruneResult {
   payloadBytesDeleted: number
 }
 
-export interface VacuumResult {
-  storeFound: boolean
-  dbPath: string
-  skippedReason?: "below-threshold"
-  before: Pick<EventStoreMaintenanceStats, "dbFileSize" | "walFileSize" | "pageCount" | "pageSize" | "freelistCount" | "reclaimableBytes">
-  after?: Pick<EventStoreMaintenanceStats, "dbFileSize" | "walFileSize" | "pageCount" | "pageSize" | "freelistCount" | "reclaimableBytes">
-}
+/** The file and page accounting of one store. */
+export type EventStoreSizeStats = Pick<EventStoreMaintenanceStats, "dbFileSize" | "walFileSize" | "pageCount" | "pageSize" | "freelistCount" | "reclaimableBytes">
 
 /** The store's file and page accounting alone. It reads no event row: the
  *  per-type summaries in readEventStoreMaintenanceStats walk the whole table,
  *  which on a multi-gigabyte workspace is minutes of synchronous I/O in the
  *  maintenance Worker, and the shutdown barrier waits for that Worker's job. */
-export function readEventStoreSizeStats(dbPath: string): Pick<EventStoreMaintenanceStats, "storeFound" | "dbPath" | "dbFileSize" | "walFileSize" | "pageCount" | "pageSize" | "freelistCount" | "reclaimableBytes"> {
-  const db = openMaintenanceDb(dbPath, { readonly: true })
+export function readEventStoreSizeStats(dbPath: string, options: { busyTimeoutMs?: number } = {}): EventStoreSizeStats & Pick<EventStoreMaintenanceStats, "storeFound" | "dbPath"> {
+  const db = openMaintenanceDb(dbPath, { readonly: true, busyTimeoutMs: options.busyTimeoutMs })
   if (!db) return { storeFound: false, dbPath, dbFileSize: 0, walFileSize: 0, pageCount: 0, pageSize: 0, freelistCount: 0, reclaimableBytes: 0 }
   try {
     return { storeFound: true, dbPath, ...readSizeStats(db, dbPath) }
@@ -336,7 +331,7 @@ export const INCREMENTAL_VACUUM_STEP_PAGES = 256
 /** One bounded step of idle reclaim, run by the store's writer: moves at most
  *  `pages` free pages to the end of the file and truncates them, and answers
  *  how many pages it freed. A store that is not in incremental auto-vacuum
- *  mode frees nothing: only a full VACUUM changes the mode, and only the
+ *  mode frees nothing: only a rebuild changes the mode, and only the
  *  Reclaim storage run does one (ARCH-RUNTIME-091). The file shrinks on disk only
  *  when the WAL checkpoints, so the step that empties the free list
  *  checkpoints. */
@@ -360,13 +355,13 @@ export function incrementalVacuumStep(dbPath: string, pages: number): number {
 }
 
 /** The `auto_vacuum` pragma value of incremental mode. */
-const AUTO_VACUUM_INCREMENTAL = 2
+export const AUTO_VACUUM_INCREMENTAL = 2
 
 /** How large a store is and what the Reclaim storage command can give back.
  *  `reclaimableBytes` is the free pages, the payload of the retired families,
  *  and `supersededBytes`, the payload of the superseded rows the last plan
  *  counted and no prune has deleted yet. Deleted chats that are not erased yet
- *  count as live. `liveBytes` is what a full VACUUM copies. */
+ *  count as live. `liveBytes` is what a rebuild copies. */
 export interface StoreUsage {
   readonly storeBytes: number
   readonly reclaimableBytes: number
@@ -381,8 +376,8 @@ export interface StoreUsage {
  *  payload (51 s on a 42 GB store), so the caller passes the bytes that a
  *  superseded prune's plan counted, or 0 where a finished prune left them as
  *  free pages, which this read counts already. */
-export function readStoreUsage(dbPath: string, supersededBytes: number): StoreUsage | undefined {
-  const db = openMaintenanceDb(dbPath, { readonly: true })
+export function readStoreUsage(dbPath: string, supersededBytes: number, options: { busyTimeoutMs?: number } = {}): StoreUsage | undefined {
+  const db = openMaintenanceDb(dbPath, { readonly: true, busyTimeoutMs: options.busyTimeoutMs })
   if (!db) return undefined
   try {
     const size = readSizeStats(db, dbPath)
@@ -539,34 +534,22 @@ function emptyPrune(dbPath: string): RetiredFamilyPruneResult {
   return { storeFound: false, dbPath, deletedByType: [], rowsDeleted: 0, payloadBytesDeleted: 0 }
 }
 
-/** Rebuilds the whole file to reclaim freed pages, and moves the store to
- *  incremental auto-vacuum, so idle reclaim can give later freed pages back in
- *  small steps. `VACUUM` holds an exclusive lock for its full duration -
- *  minutes on a multi-gigabyte store - and cannot be chunked or yielded, so
- *  every other connection's write blocks for the whole run. Only a caller that
- *  owns the store alone may run it: the Reclaim storage command after the
- *  account service closed the project, and the explicit
- *  `flywheel events maintain` command. Never a path that runs beside a live
- *  runtime. */
-export function vacuumEventStore(dbPath: string, options: { force?: boolean; busyTimeoutMs?: number } = {}): VacuumResult {
-  const db = openMaintenanceDb(dbPath, { readonly: false, busyTimeoutMs: options.busyTimeoutMs })
-  if (!db) return { storeFound: false, dbPath, before: emptyStats(dbPath) }
+/** Drops the full-text tables of the conversation search that releases up to
+ *  v0.0.8 kept in the primary store. Nothing reads them: the search has a
+ *  database of its own, which rebuilds from the facts (ARCH-SUBSTRATE-020).
+ *  The drop holds the write lock for seconds on a large store, so only the
+ *  Reclaim storage run does it, whose rebuild then returns the pages. */
+export function dropOldSearchTables(dbPath: string): void {
+  const db = openMaintenanceDb(dbPath, { readonly: false })
   try {
-    const before = readSizeStats(db, dbPath)
-    if (!options.force && !shouldVacuum(before)) {
-      return { storeFound: true, dbPath, skippedReason: "below-threshold", before }
-    }
-    db.exec("PRAGMA wal_checkpoint(TRUNCATE)")
-    // Takes effect through this VACUUM; on its own the pragma changes nothing.
-    db.exec("PRAGMA auto_vacuum = INCREMENTAL")
-    db.exec("VACUUM")
-    db.exec("PRAGMA wal_checkpoint(TRUNCATE)")
-    return { storeFound: true, dbPath, before, after: readSizeStats(db, dbPath) }
+    // Drops the shadow tables with it.
+    db?.exec("drop table if exists conversation_recall_fts")
   } finally {
-    db.close()
+    db?.close()
   }
 }
 
+/** Whether enough of a store is free pages for a rebuild that nobody forced. */
 export function shouldVacuum(stats: Pick<EventStoreMaintenanceStats, "dbFileSize" | "reclaimableBytes">): boolean {
   if (stats.reclaimableBytes > VACUUM_ALWAYS_BYTES) return true
   return stats.reclaimableBytes > VACUUM_MIN_BYTES && stats.reclaimableBytes / Math.max(1, stats.dbFileSize) >= VACUUM_MIN_RATIO
@@ -576,10 +559,15 @@ export function openMaintenanceDb(dbPath: string, options: { readonly: boolean; 
   if (!fs.existsSync(dbPath)) return null
   const db = options.readonly ? new Database(dbPath, { readonly: true }) : new Database(dbPath)
   db.exec(`PRAGMA busy_timeout = ${options.busyTimeoutMs ?? 5000}`)
+  // A delete can spill its undo pages or its survivor set to the temporary
+  // directory, which can be on another volume, and the space check of a
+  // Reclaim storage run counts the store's volume only (ARCH-SUBSTRATE-057).
+  // The idle steps, which also write through here, are too short to hold much.
+  if (!options.readonly) db.exec("PRAGMA temp_store = MEMORY")
   return db
 }
 
-function readSizeStats(db: Database, dbPath: string): Pick<EventStoreMaintenanceStats, "dbFileSize" | "walFileSize" | "pageCount" | "pageSize" | "freelistCount" | "reclaimableBytes"> {
+export function readSizeStats(db: Database, dbPath: string): EventStoreSizeStats {
   const pageCount = pragmaNumber(db, "page_count")
   const pageSize = pragmaNumber(db, "page_size")
   const freelistCount = pragmaNumber(db, "freelist_count")
@@ -614,7 +602,7 @@ function retiredFamilySummaries(db: Database): EventTypeMaintenanceSummary[] {
   `).all()
 }
 
-function pragmaNumber(db: Database, name: "page_count" | "page_size" | "freelist_count" | "auto_vacuum"): number {
+export function pragmaNumber(db: Database, name: "page_count" | "page_size" | "freelist_count" | "auto_vacuum"): number {
   const row = db.query<StringMap<number>, []>(`PRAGMA ${name}`).get()
   return row?.[name] ?? 0
 }

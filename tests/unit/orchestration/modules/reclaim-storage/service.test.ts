@@ -5,7 +5,8 @@ import type { RuntimeUiPatchInput } from "../../../../../src/protocol/runtime/ru
 import type { AccountService } from "../../../../../src/orchestration/app-service/account/account-service.js"
 import { AUTOMATIC_CONVERSION_MAX_LIVE_BYTES, createProjectStorage, createStorageReclaims, type StorageReclaimHost } from "../../../../../src/orchestration/app-service/account/projects/project-storage.js"
 import type { NotificationEpisodeInput } from "../../../../../src/infra/substrate/events/notification-episode.js"
-import type { StorageReclaimOutcome } from "../../../../../src/protocol/store-reclaim.js"
+import type { StoreReclaimResult } from "../../../../../src/orchestration/workspace-state/store-reclaim.js"
+import { formatStorageBytes } from "../../../../../src/protocol/store-reclaim.js"
 import { createStorageService } from "../../../../../src/orchestration/modules/reclaim-storage/service.js"
 import { refusingEventWriter } from "../../../../helpers/event-writer-doubles.js"
 import { asAsyncEventReadSurface } from "../../../../../src/infra/substrate/store/event-store-types.js"
@@ -43,7 +44,7 @@ function service(storage: ReturnType<typeof createProjectStorage> | undefined) {
  *  and reopen the case settles. */
 function reclaims() {
   const closes: string[] = []
-  const ended = Promise.withResolvers<StorageReclaimOutcome>()
+  const ended = Promise.withResolvers<StoreReclaimResult>()
   const reopened = Promise.withResolvers<void>()
   const secondReopen = Promise.withResolvers<void>()
   // The hosts the run's reopens made, as an open makes its host while it opens.
@@ -104,7 +105,7 @@ describe("the storage module service", () => {
     for (let turn = 0; turn < 16; turn++) await Promise.resolve()
     expect(run.closes).toEqual([])
     expect(run.host.start("command")).toBe("running")
-    run.ended.resolve({ kind: "reclaimed", beforeBytes: 4 * 1024 ** 3, afterBytes: 1024 ** 3, rowsDeleted: 3 })
+    run.ended.resolve({ outcome: { kind: "reclaimed", beforeBytes: 4 * 1024 ** 3, afterBytes: 1024 ** 3, rowsDeleted: 3 } })
     await new Promise<void>((resolve) => setImmediate(resolve))
     expect(run.host.start("command")).toBe("running")
     expect(run.closes).toEqual(["/work/alpha"])
@@ -134,7 +135,7 @@ describe("the storage module service", () => {
     const { value: converted, records } = await capturedLog(async () => {
       const started = storage.convertOlderStore()
       expect(storage.convertOlderStore()).toBe(false)
-      run.ended.resolve({ kind: "reclaimed", beforeBytes: olderStore.storeBytes, afterBytes: 1024 ** 3, rowsDeleted: 0 })
+      run.ended.resolve({ outcome: { kind: "reclaimed", beforeBytes: olderStore.storeBytes, afterBytes: 1024 ** 3, rowsDeleted: 0 }, rebuild: { rebuiltBytes: 1024 ** 3, verifyMs: 7 } })
       run.reopened.resolve()
       await Bun.sleep(1)
       return started
@@ -143,7 +144,7 @@ describe("the storage module service", () => {
     expect(converted).toBe(true)
     expect(run.closes).toEqual(["/work/alpha"])
     expect(records.filter((record) => record.type === "log.info").map((record) => record.payload)).toEqual([
-      expect.objectContaining({ message: "storage reclaim done", trigger: "automatic", beforeBytes: olderStore.storeBytes, afterBytes: 1024 ** 3, durationMs: expect.any(Number) }),
+      expect.objectContaining({ message: "storage reclaim done", trigger: "automatic", beforeBytes: olderStore.storeBytes, afterBytes: 1024 ** 3, rebuiltBytes: 1024 ** 3, verifyMs: 7, durationMs: expect.any(Number) }),
     ])
     // The open the run's reopen made shows the run and announces nothing.
     const reopenHost = run.reopenHosts[0]
@@ -168,7 +169,7 @@ describe("the storage module service", () => {
   test.each([
     ["a store with 8 GiB of live data", { ...olderStore, liveBytes: AUTOMATIC_CONVERSION_MAX_LIVE_BYTES }, roomyVolume],
     ["a store already in incremental mode", { ...olderStore, incremental: true }, roomyVolume],
-    ["a disk short of the space a VACUUM needs", olderStore, volume(olderStore.liveBytes)],
+    ["a disk short of the space a rebuild needs", olderStore, volume(olderStore.liveBytes)],
   ])("no conversion starts for %s, and the open tries none again", (_case, declined, disk) => {
     using statfs = spyOn(fs, "statfsSync").mockReturnValue(disk)
     const run = reclaims()
@@ -181,15 +182,22 @@ describe("the storage module service", () => {
     expect(run.closes).toEqual([])
   })
 
-  test("the preview counts the superseded bytes the last idle plan reported, without planning them itself", () => {
+  test("the preview counts the superseded bytes the last idle plan reported, without planning them itself, and asks for one copy of the live data", () => {
     const projectRoot = canonicalTestDirectory(temporary("flywheel-storage-preview-"))
     prepareWorkspaceState(testDirectories(projectRoot)).generation.release()
     const storage = createProjectStorage(resolveEventStoreDbFile(projectRoot), undefined)
     // The store holds superseded rows that only the reported plan counts.
     storage.report({ ...usage, supersededBytes: 3 * 1024 ** 3 })
 
+    using _statfs = spyOn(fs, "statfsSync").mockReturnValue(volume(0))
     const preview = storage.preview()
 
+    const needed = (storage.usage()?.liveBytes ?? 0) + 256 * 1024 ** 2
+    expect(preview).toMatchObject({
+      freeBytes: 0,
+      neededBytes: needed,
+      refusal: `Free ${formatStorageBytes(needed)} more on the disk that holds ${join(projectRoot, ".flywheel")} to reclaim storage.`,
+    })
     // A fresh store has no free pages and no retired rows.
     expect(preview?.reclaimableBytes).toBe(3 * 1024 ** 3)
     expect(storage.usage()?.supersededBytes).toBe(3 * 1024 ** 3)

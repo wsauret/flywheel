@@ -145,7 +145,7 @@ function createStampedDatabase(flywheel: ContainedDirectory, dbFile: string): vo
     // Incremental auto-vacuum lets the service give freed pages back to the
     // file system in small idle steps. SQLite fixes the mode when the first
     // page is written, so it is set before the epoch stamp; an older store
-    // changes mode only through a full VACUUM.
+    // changes mode only through a rebuild.
     db.exec("PRAGMA auto_vacuum = INCREMENTAL")
     db.exec(`PRAGMA user_version = ${WORKSPACE_STATE_EPOCH}`)
   } finally {

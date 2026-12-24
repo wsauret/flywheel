@@ -5,16 +5,16 @@ import type { StoreUsage } from "../../../session/persistence/storage/event-stor
 import type { AccountService } from "../account-service.js"
 import type { MaintenanceQueue } from "../../background/runtime-maintenance-owner.js"
 import { readStoreUsage } from "../../../session/persistence/storage/event-store-maintenance.js"
-import { vacuumSpaceNeeds, vacuumSpaceShortfall } from "../../../workspace-state/store-reclaim.js"
-import type { StorageReclaimOutcome, StorageReclaimPreview } from "../../../../protocol/store-reclaim.js"
+import { storeRebuildSpace, type StoreRebuildSpace } from "../../../session/persistence/storage/event-store-rebuild.js"
+import type { StoreReclaimResult } from "../../../workspace-state/store-reclaim.js"
+import { formatStorageBytes, type StorageReclaimOutcome, type StorageReclaimPreview } from "../../../../protocol/store-reclaim.js"
 
 const log = Log.create({ service: "storage-reclaim" })
 
 /** The least live data that keeps the service from converting a store to
  *  incremental auto-vacuum by itself (ARCH-RUNTIME-091). A conversion is a
- *  full VACUUM with the project closed, and its time follows the data it
- *  copies: 3.8 GB live took 242 s on a heavily loaded Mac, and 1.5 GiB took
- *  22 s on a loaded one. A store with this much or more converts only when the
+ *  rebuild with the project closed, and its time follows the data it copies:
+ *  4.6 to 9.3 s per GB in four runs on a Mac, and 35.6 s per GB in a fifth. A store with this much or more converts only when the
  *  person runs Reclaim storage. */
 export const AUTOMATIC_CONVERSION_MAX_LIVE_BYTES = 8 * 1024 ** 3
 
@@ -83,7 +83,7 @@ export function createStorageReclaims(options: {
   const records = new Map<string, StoreReclaimRecord>()
   const unannounced = new Set<string>()
   // A root stays here from the start of its run until the reopen settles, so
-  // a second confirm never chains a second close and VACUUM.
+  // a second confirm never chains a second close and rebuild.
   const running = new Set<string>()
   // A root stays here from an automatic run's reopen until that open settles,
   // so the open the run made never tries the conversion again.
@@ -92,8 +92,8 @@ export function createStorageReclaims(options: {
     const started = performance.now()
     const projects = options.projects()
     void projects.closeFor(projectRoot, "storage reclaim", { step: "storage-reclaim" }, () => options.maintenance.reclaim(directories))
-      .catch((error: unknown): StorageReclaimOutcome => ({ kind: "failed", message: errorMessage(error) }))
-      .then((outcome) => {
+      .catch((error: unknown): StoreReclaimResult => ({ outcome: { kind: "failed", message: errorMessage(error) } }))
+      .then(({ outcome, rebuild }) => {
         records.set(projectRoot, { outcome, at: Date.now() })
         // The person did not ask for an automatic run, and nothing they ran
         // was cut, so only the Storage status row shows it.
@@ -102,6 +102,7 @@ export function createStorageReclaims(options: {
         log.info("storage reclaim done", {
           projectRoot, trigger, outcome: outcome.kind, durationMs: Math.round(performance.now() - started),
           ...(outcome.kind === "reclaimed" ? { beforeBytes: outcome.beforeBytes, afterBytes: outcome.afterBytes, rowsDeleted: outcome.rowsDeleted } : {}),
+          ...rebuild,
           ...(outcome.kind === "refused" ? { reason: outcome.reason } : {}),
         })
         return projects.open(projectRoot, "storage reclaim")
@@ -143,6 +144,14 @@ export function createStorageReclaims(options: {
   }
 }
 
+/** What the preview tells the person before a run when the volume is short,
+ *  or undefined when it has room. The preview rows already show the free and
+ *  needed sizes, so it names only what to free and where. */
+function spaceShortfall({ directory, neededBytes, freeBytes }: StoreRebuildSpace): string | undefined {
+  if (freeBytes >= neededBytes) return undefined
+  return `Free ${formatStorageBytes(neededBytes - freeBytes)} more on the disk that holds ${directory} to reclaim storage.`
+}
+
 const RUNNING = "Reclaim storage already runs for this project."
 
 export function createProjectStorage(dbPath: string, host: StorageReclaimHost | undefined): ProjectStorage {
@@ -167,14 +176,13 @@ export function createProjectStorage(dbPath: string, host: StorageReclaimHost | 
       const current = readStoreUsage(dbPath, usage?.supersededBytes ?? 0)
       if (!current) return null
       storage.report(current)
-      const needs = vacuumSpaceNeeds(dbPath, current)
-      const tightest = needs.reduce((least, need) => need.freeBytes - need.neededBytes < least.freeBytes - least.neededBytes ? need : least)
-      const refusal = vacuumSpaceShortfall(needs)
+      const space = storeRebuildSpace(dbPath, current)
+      const refusal = spaceShortfall(space)
       return {
         storeBytes: current.storeBytes,
         reclaimableBytes: current.reclaimableBytes,
-        freeBytes: tightest.freeBytes,
-        neededBytes: tightest.neededBytes,
+        freeBytes: space.freeBytes,
+        neededBytes: space.neededBytes,
         ...(refusal === undefined ? {} : { refusal }),
       }
     },
@@ -186,9 +194,9 @@ export function createProjectStorage(dbPath: string, host: StorageReclaimHost | 
       }
       // The usage the last job reported is enough here: the run reads the
       // store again and checks the space again before it deletes anything.
-      const needs = vacuumSpaceNeeds(dbPath, usage)
-      if (vacuumSpaceShortfall(needs) !== undefined) {
-        log.info("automatic store conversion skipped", { dbPath, reason: "disk-space", storeBytes: usage.storeBytes, volumes: needs.map((need) => ({ neededBytes: need.neededBytes, freeBytes: need.freeBytes })) })
+      const { neededBytes, freeBytes } = storeRebuildSpace(dbPath, usage)
+      if (freeBytes < neededBytes) {
+        log.info("automatic store conversion skipped", { dbPath, reason: "disk-space", storeBytes: usage.storeBytes, neededBytes, freeBytes })
         return false
       }
       // The close this starts makes an open that arrives meanwhile wait on

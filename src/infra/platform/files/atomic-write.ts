@@ -1,6 +1,9 @@
+import { FFIType } from "bun:ffi";
 import * as crypto from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
+import { bindLibc, libcError } from "../libc.js";
+import { errnoCode } from "./system-error.js";
 import { replaceFileOnWindows } from "./windows/windows-file-replacement.js";
 
 export function writeFileAtomic(
@@ -42,6 +45,38 @@ export function fsyncDirectory(directoryPath: string, platform: NodeJS.Platform 
   } finally {
     fs.closeSync(fd);
   }
+}
+
+/** Flushes one file, or the entries of one directory, through to the drive, so
+ *  that they survive a power loss. On macOS `fsync` leaves the bytes in the
+ *  drive's own cache, and only `F_FULLFSYNC` empties it. A volume that does
+ *  not support that call gets the plain `fsync`. Windows flushes a file through
+ *  a writable handle and has no flush for a directory, so a directory does
+ *  nothing there. Every other failure throws, because the bytes are then not
+ *  proven to be on the drive. */
+export function flushToDrive(targetPath: string, platform: NodeJS.Platform = process.platform): void {
+  if (platform === "win32" && fs.statSync(targetPath).isDirectory()) return;
+  const fd = fs.openSync(targetPath, platform === "win32" ? "r+" : "r");
+  try {
+    if (platform !== "darwin" || !fullFsync(fd)) fs.fsyncSync(fd);
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+
+/** `F_FULLFSYNC` of the macOS `fcntl.h`. */
+const F_FULLFSYNC = 51;
+
+/** Whether the volume did the full flush. False only for `ENOTSUP`, the code
+ *  that macOS answers where the call is not supported. A plain `fsync` can
+ *  succeed after any other failure, such as an I/O error, and would hide it. */
+function fullFsync(fd: number): boolean {
+  const libc = bindLibc({ fcntl: { args: [FFIType.i32, FFIType.i32], returns: FFIType.i32 } });
+  if (libc === undefined) throw new Error("The system library offers no fcntl, so the file cannot be flushed to the drive.");
+  if (libc.fcntl(fd, F_FULLFSYNC) === 0) return true;
+  const failure = libcError("fcntl(F_FULLFSYNC)");
+  if (errnoCode(failure) === "ENOTSUP") return false;
+  throw failure;
 }
 
 function unlinkIfPresent(filePath: string): void {

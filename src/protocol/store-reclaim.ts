@@ -7,7 +7,7 @@ export type StorageReclaimOutcome =
 
 /** What Reclaim storage shows before the person confirms: the store, what
  *  the run can give back, and the free space the rebuild needs on the
- *  tightest disk. `refusal` says why the run would refuse now. Null when the
+ *  store's disk. `refusal` says why the run would refuse now. Null when the
  *  project holds no store, or no account service serves it. */
 export type StorageReclaimPreview = {
   readonly storeBytes: number

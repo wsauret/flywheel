@@ -12,8 +12,7 @@ import type { LauncherScope } from "../../../infra/process-supervisor.js"
 import type { AsyncEventWriter } from "../../../infra/substrate/store/event-store-types.js"
 import { INCREMENTAL_VACUUM_STEP_PAGES, pruneSupersededFactsThrough, readEventStoreSizeStats, readStoreUsage, type StoreUsage, type SupersededPlanBounds } from "../../session/persistence/storage/event-store-maintenance.js"
 import { eraseDeletedSessions } from "../../session/persistence/storage/deleted-session-erase.js"
-import { reclaimStoreExclusively } from "../../workspace-state/store-reclaim.js"
-import type { StorageReclaimOutcome } from "../../../protocol/store-reclaim.js"
+import { reclaimStoreExclusively, type StoreReclaimResult } from "../../workspace-state/store-reclaim.js"
 import { sweepIdleScratch } from "../../session/persistence/storage/session-artifacts.js"
 import { mutationGitDirectoryName, mutationGitRuntimeExists } from "../../agent-runtime/tools/bash/git/bash-git-wrapper.js"
 import type { WorkerSelf } from "../../../infra/process/workers/bun-worker-rpc.js"
@@ -27,7 +26,7 @@ import { runHistoryCorrectionScan } from "../../session/conversation/tree/conver
  *  - `idle-reclaim`: the erase of deleted chats, the superseded prune, and
  *    the incremental vacuum while the project runs no work, in bounded steps
  *    that stop when work starts.
- *  - `reclaim`: the Reclaim storage command's erase, prune, and full VACUUM,
+ *  - `reclaim`: the Reclaim storage command's erase, prune, and rebuild,
  *    on a project the account has closed, so it has no state channel. */
 
 export type RuntimeMaintenanceWorkerInit = {
@@ -49,12 +48,12 @@ export type RuntimeMaintenanceWorkerInit = {
 
 /** The frames the maintenance Worker posts to its owner: its log records,
  *  the store usage a project job measured last, that a project job did all its
- *  work, and the reclaim's outcome. */
+ *  work, and the reclaim's result. */
 export type RuntimeMaintenanceWorkerFrame =
   | { readonly flywheel: "maintenance.log"; readonly record: DebugLogRecordInput }
   | { readonly flywheel: "maintenance.usage"; readonly usage: StoreUsage }
   | { readonly flywheel: "maintenance.finished" }
-  | { readonly flywheel: "maintenance.reclaimed"; readonly outcome: StorageReclaimOutcome }
+  | { readonly flywheel: "maintenance.reclaimed"; readonly result: StoreReclaimResult }
   | { readonly flywheel: "maintenance.planned"; readonly eventType: string; readonly through: number }
 
 const log = Log.create({ service: "runtime-maintenance" })
@@ -81,7 +80,13 @@ export async function runRuntimeMaintenanceWorker(worker: WorkerSelf, init: Runt
     lifetime: ownership.lifetime,
     work: async (signal) => {
       if (!state) {
-        post({ flywheel: "maintenance.reclaimed", outcome: await reclaimStoreExclusively(init.directories.projectRoot) })
+        try {
+          post({ flywheel: "maintenance.reclaimed", result: await reclaimStoreExclusively(init.directories.projectRoot) })
+        } catch (error) {
+          // The person reads the message, and the lifecycle records the error.
+          post({ flywheel: "maintenance.reclaimed", result: { outcome: { kind: "failed", message: errorMessage(error) } } })
+          throw error
+        }
         return
       }
       const dbPath = resolveEventStoreDbFile(init.directories.projectRoot)

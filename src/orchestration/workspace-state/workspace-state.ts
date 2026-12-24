@@ -8,6 +8,7 @@ import { resolveEventStoreDbFile } from "../../infra/platform/files/paths.js"
 import { requireCurrentGeneration, settleWorkspaceGeneration } from "./workspace-state-generation.js"
 import { deleteRetiredFormatChats, RETIRED_FORMAT_PASS_ID } from "./migrations/retired-format-chats.js"
 import { readFactPassSettlement, recordFactPassSettlement } from "./migrations/engine.js"
+import { removeUnfinishedRebuild } from "../session/persistence/storage/event-store-rebuild.js"
 import { excludeStateFromGit } from "./state-git-exclude.js"
 import type { StartupReached } from "../../protocol/runtime/startup-steps.js"
 
@@ -43,6 +44,9 @@ export function prepareWorkspaceState(directories: ProjectDirectories, onStartup
   try {
     const dbFile = resolveEventStoreDbFile(projectRoot)
     const settled = settleWorkspaceGeneration(flywheel, dbFile, generation.otherOwnersLive)
+    // A rebuild runs only in this exclusive window, so a copy found in it
+    // belongs to a run that was cut, and the store it was made from is whole.
+    removeUnfinishedRebuild(flywheel, dbFile)
     if (settled === "current") runMigrations(dbFile, directories, generation.otherOwnersLive, onStartupStep)
     for (const recovery of installedWorkspaceMigrations("startup-recovery", generation.otherOwnersLive)) {
       recovery.run({ dbFile, directories })

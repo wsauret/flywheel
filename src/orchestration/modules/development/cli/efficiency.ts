@@ -1,6 +1,6 @@
 import * as fs from "node:fs"
 import { CliArgsError, type CliArgsResult, parseArgsResult, parseTimeInput, requiredValue } from "../../../../infra/parsing/cli-args.js"
-import { createSqliteEventStore } from "../../../../infra/substrate/store/sqlite-event-store.js"
+import { readEventStoreFile } from "../../../../infra/substrate/store/event-store-snapshot.js"
 import { errorMessage } from "../../../../infra/diagnostics/error-message.js"
 import { formatDuration, formatTokens } from "../../../../protocol/client/format.js"
 import { resolveEventStoreDbFile } from "../../../../infra/platform/files/paths.js"
@@ -52,19 +52,14 @@ export const efficiencyVerb: CliVerb = {
         return
       }
 
-      const store = createSqliteEventStore(dbPath)
-      try {
-        const events = [
-          ...store.read({ aggregateId: `session:${options.sessionId}` }),
-          ...store.read({ aggregateId: `workflow:${options.sessionId}` }),
-        ].sort((left, right) => left.position - right.position)
-        const entries = loadStepEfficiencyFromEvents(events, options.interval).filter((entry) =>
-          options.mode === "steps" || hasStepActivity(entry)
-        )
-        printReport(options, dbPath, entries)
-      } finally {
-        store.close()
-      }
+      const events = readEventStoreFile(dbPath, (store) => [
+        ...store.read({ aggregateId: `session:${options.sessionId}` }),
+        ...store.read({ aggregateId: `workflow:${options.sessionId}` }),
+      ]).sort((left, right) => left.position - right.position)
+      const entries = loadStepEfficiencyFromEvents(events, options.interval).filter((entry) =>
+        options.mode === "steps" || hasStepActivity(entry)
+      )
+      printReport(options, dbPath, entries)
     } catch (err) {
       console.error(errorMessage(err))
       console.error("")

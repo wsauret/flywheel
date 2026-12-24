@@ -3,7 +3,7 @@ import { POSIX_FILE_MODES } from "../../../../helpers/posix-modes.js"
 import * as fs from "node:fs"
 import { join } from "node:path"
 import { tmpdir } from "node:os"
-import { appendFileEnsuringDir, fsyncDirectory, writeFileAtomic } from "../../../../../src/infra/platform/files/atomic-write.js"
+import { appendFileEnsuringDir, flushToDrive, fsyncDirectory, writeFileAtomic } from "../../../../../src/infra/platform/files/atomic-write.js"
 import { temporaryDirectories } from "../../../../helpers/directories.js"
 
 const temporary = temporaryDirectories()
@@ -25,6 +25,41 @@ describe("fsyncDirectory", () => {
     } finally {
       open.mockRestore()
     }
+  })
+})
+
+describe("flushToDrive", () => {
+  test("on Windows flushes a file through a writable handle, and opens no directory", () => {
+    const directory = temporary("atomic-write-flush-")
+    const file = join(directory, "store")
+    fs.writeFileSync(file, "bytes")
+    using open = spyOn(fs, "openSync")
+    using flush = spyOn(fs, "fsyncSync")
+    flushToDrive(directory, "win32")
+    expect(open).not.toHaveBeenCalled()
+    flushToDrive(file, "win32")
+    expect(open.mock.calls).toEqual([[file, "r+"]])
+    expect(flush).toHaveBeenCalledTimes(1)
+  })
+
+  test.skipIf(process.platform !== "darwin")("on macOS asks the drive to empty its cache, for a file and a directory, where a plain fsync does not", () => {
+    const directory = temporary("atomic-write-flush-")
+    const file = join(directory, "store")
+    fs.writeFileSync(file, "bytes")
+    using plain = spyOn(fs, "fsyncSync")
+    flushToDrive(file)
+    flushToDrive(directory)
+    expect(plain).not.toHaveBeenCalled()
+  })
+
+  test.skipIf(process.platform !== "darwin")("on macOS takes the plain fsync only where the full flush is not supported, and throws every other failure", () => {
+    using plain = spyOn(fs, "fsyncSync")
+    // The device file system answers ENOTSUP for its directory, as a volume without the full flush does.
+    flushToDrive("/dev")
+    expect(plain).toHaveBeenCalledTimes(1)
+    // The null device answers ENODEV, and a plain fsync of it would succeed.
+    expect(() => flushToDrive("/dev/null")).toThrow(expect.objectContaining({ code: "ENODEV" }))
+    expect(plain).toHaveBeenCalledTimes(1)
   })
 })
 

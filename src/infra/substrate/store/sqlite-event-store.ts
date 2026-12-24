@@ -25,7 +25,7 @@ import type { EventStoreWriterLane } from "./event-store-writer-lane-types.js"
 import { Log } from "../../diagnostics/log.js"
 import { createSqliteEventReadSurface } from "./sqlite-event-read-surface.js"
 import type { StoreReadCounter } from "../../diagnostics/store-read-counter.js"
-import { applySqliteBusyTimeout, isSqliteBusyError } from "../../platform/files/sqlite-durability.js"
+import { applySqliteBusyTimeout, foldSqliteWal, isSqliteBusyError } from "../../platform/files/sqlite-durability.js"
 import { configureSqliteEventStore, createSqliteEventInserter, factRowsChanged, SqliteAggregateSeqConflict, type SqliteEventInsert } from "./sqlite-event-store-core.js"
 import { admitPrivateDatabaseFiles, ensurePrivateDirectoryUnder, ensurePrivateFile } from "../../platform/files/private-path.js"
 import type { SessionContentNodeRow } from "../session-content.js"
@@ -425,26 +425,12 @@ function openSqliteEventStore(filePath: string, lockWait: "native" | "cooperativ
 
 
   function close(): void {
-    // Fold the WAL back into the main file on clean shutdown (the duty the
-    // writer subprocess used to perform) so a workspace at rest is one file.
-    // Two switches make the sidecars actually disappear: Bun keeps
-    // SQLITE_FCNTL_PERSIST_WAL on by default, and only a database left in
-    // rollback-journal mode is openable readonly with no -shm beside it, so
-    // the store re-enters WAL on every open. Best-effort: a concurrent
-    // connection holds the mode change back, and that must not fail disposal.
-    try {
-      db.exec("PRAGMA wal_checkpoint(TRUNCATE)")
-      db.fileControl(constants.SQLITE_FCNTL_PERSIST_WAL, 0)
-      db.exec("PRAGMA journal_mode = DELETE")
-    } catch (err) {
-      // The database stays in WAL mode, so this close leaves the sidecars that
-      // a readonly open needs, also when the other connection is gone by now.
-      db.fileControl(constants.SQLITE_FCNTL_PERSIST_WAL, 1)
-      // Another connection holding the database is the expected case, not a
-      // fault: two service lanes share the account store.
-      if (isSqliteBusyError(err)) log.debug("sqlite wal fold on close deferred to another connection", { filePath, error: errorMessage(err) })
-      else log.warn("sqlite wal fold on close failed", { filePath, error: errorMessage(err) })
-    }
+    // Best-effort: a concurrent connection holds the mode change back, and that
+    // must not fail disposal. It is the expected case, not a fault: two service
+    // lanes share the account store.
+    const held = foldSqliteWal(db)
+    if (held && isSqliteBusyError(held)) log.debug("sqlite wal fold on close deferred to another connection", { filePath, error: errorMessage(held) })
+    else if (held) log.warn("sqlite wal fold on close failed", { filePath, error: errorMessage(held) })
     db.close()
   }
 

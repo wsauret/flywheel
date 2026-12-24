@@ -9,7 +9,7 @@
 
 import * as fs from "node:fs"
 import { CliArgsError, type CliArgsResult, parseArgsResult, requiredValue } from "../../../../infra/parsing/cli-args.js"
-import { createSqliteEventStore } from "../../../../infra/substrate/store/sqlite-event-store.js"
+import { readEventStoreFile } from "../../../../infra/substrate/store/event-store-snapshot.js"
 import { errorMessage } from "../../../../infra/diagnostics/error-message.js"
 import { formatTokens } from "../../../../protocol/client/format.js"
 import { resolveEventStoreDbFile } from "../../../../infra/platform/files/paths.js"
@@ -54,15 +54,10 @@ export const cacheReportVerb: CliVerb = {
         return
       }
 
-      const store = createSqliteEventStore(dbPath)
-      try {
-        const events = store.read({ aggregateId: `session:${options.sessionId}` })
-        const entries = loadProviderRequestAuditFromEvents(events)
-        const turns = buildTurnReport(entries)
-        printReport(options, dbPath, turns)
-      } finally {
-        store.close()
-      }
+      const events = readEventStoreFile(dbPath, (store) => store.read({ aggregateId: `session:${options.sessionId}` }))
+      const entries = loadProviderRequestAuditFromEvents(events)
+      const turns = buildTurnReport(entries)
+      printReport(options, dbPath, turns)
     } catch (err) {
       console.error(errorMessage(err))
       console.error("")

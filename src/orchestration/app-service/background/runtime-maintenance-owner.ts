@@ -8,7 +8,7 @@ import { serveOwnedProcessBridge, type OwnedProcessBridge } from "../../../infra
 import type { GuardianControl } from "../../../infra/process-supervisor.js"
 import { terminateWorker } from "../../../infra/process/workers/worker-termination.js"
 import type { StoreUsage, SupersededPlanBounds } from "../../session/persistence/storage/event-store-maintenance.js"
-import type { StorageReclaimOutcome } from "../../../protocol/store-reclaim.js"
+import type { StoreReclaimResult } from "../../workspace-state/store-reclaim.js"
 import type { RuntimeMaintenanceWorkerFrame, RuntimeMaintenanceWorkerInit } from "./runtime-maintenance-worker.js"
 
 const log = Log.create({ service: "runtime-maintenance-owner" })
@@ -49,9 +49,9 @@ interface ProjectMaintenance {
 
 export interface MaintenanceQueue {
   project(job: ProjectMaintenanceJob): ProjectMaintenance
-  /** Runs the Reclaim storage command's erase, prune, and full VACUUM of a project
-   *  the account has closed, in the queue's turn, and answers its outcome. */
-  reclaim(directories: StartupDirectories): Promise<StorageReclaimOutcome>
+  /** Runs the Reclaim storage command's erase, prune, and rebuild of a project
+   *  the account has closed, in the queue's turn, and answers its result. */
+  reclaim(directories: StartupDirectories): Promise<StoreReclaimResult>
   /** Admits no job from now on and joins the job that runs. Each project
    *  withdraws its own job when it closes, so the account disposes this after
    *  its projects. */
@@ -105,17 +105,17 @@ export function createMaintenanceQueue(options: MaintenanceQueueOptions): Mainte
       }
     },
     reclaim(directories) {
-      if (closed) return Promise.resolve({ kind: "failed", message: "The account service is stopping." })
-      const outcome = Promise.withResolvers<StorageReclaimOutcome>()
+      if (closed) return Promise.resolve({ outcome: { kind: "failed", message: "The account service is stopping." } })
+      const ended = Promise.withResolvers<StoreReclaimResult>()
       lane.runInBackground("reclaim", async () => {
-        let answered: StorageReclaimOutcome = { kind: "failed", message: "The reclaim job ended without an outcome." }
+        let answered: StoreReclaimResult = { outcome: { kind: "failed", message: "The reclaim job ended without an outcome." } }
         try {
           await runMaintenanceWorkerJob(options, { kind: "reclaim", directories, onReclaimed: (result) => { answered = result } }, new AbortController().signal)
         } finally {
-          outcome.resolve(answered)
+          ended.resolve(answered)
         }
       })
-      return outcome.promise
+      return ended.promise
     },
     async dispose() {
       closed = true
@@ -131,7 +131,7 @@ export function createMaintenanceQueue(options: MaintenanceQueueOptions): Mainte
 type WorkerJob = ProjectMaintenanceJob | {
   readonly kind: "reclaim"
   readonly directories: StartupDirectories
-  readonly onReclaimed: (outcome: StorageReclaimOutcome) => void
+  readonly onReclaimed: (result: StoreReclaimResult) => void
 }
 
 async function runMaintenanceWorkerJob(options: MaintenanceQueueOptions, job: WorkerJob, signal: AbortSignal): Promise<void> {
@@ -153,7 +153,7 @@ async function runMaintenanceWorkerJob(options: MaintenanceQueueOptions, job: Wo
     const frame = workerResultFrame(event.data)
     if (frame?.flywheel === "maintenance.usage" && job.kind !== "reclaim") job.onUsage?.(frame.usage)
     if (frame?.flywheel === "maintenance.finished" && job.kind !== "reclaim") job.onFinished?.()
-    if (frame?.flywheel === "maintenance.reclaimed" && job.kind === "reclaim") job.onReclaimed(frame.outcome)
+    if (frame?.flywheel === "maintenance.reclaimed" && job.kind === "reclaim") job.onReclaimed(frame.result)
     if (frame?.flywheel === "maintenance.planned" && job.kind !== "reclaim") job.onPlanned?.(frame.eventType, frame.through)
   })
   // A Worker that fails outside its own crash handler, such as in its import,
@@ -210,7 +210,7 @@ function workerResultFrame(data: unknown): Extract<RuntimeMaintenanceWorkerFrame
     return { flywheel: "maintenance.planned", eventType: data.eventType, through: data.through }
   }
   if (data.flywheel === "maintenance.usage" && "usage" in data && isStoreUsage(data.usage)) return { flywheel: "maintenance.usage", usage: data.usage }
-  if (data.flywheel === "maintenance.reclaimed" && "outcome" in data && isReclaimOutcome(data.outcome)) return { flywheel: "maintenance.reclaimed", outcome: data.outcome }
+  if (data.flywheel === "maintenance.reclaimed" && "result" in data && isReclaimResult(data.result)) return { flywheel: "maintenance.reclaimed", result: data.result }
   return undefined
 }
 
@@ -222,8 +222,10 @@ function isStoreUsage(value: unknown): value is StoreUsage {
     && "incremental" in value && typeof value.incremental === "boolean"
 }
 
-function isReclaimOutcome(value: unknown): value is StorageReclaimOutcome {
-  return typeof value === "object" && value !== null && "kind" in value && (value.kind === "reclaimed" || value.kind === "refused" || value.kind === "failed")
+function isReclaimResult(value: unknown): value is StoreReclaimResult {
+  if (typeof value !== "object" || value === null || !("outcome" in value)) return false
+  const { outcome } = value
+  return typeof outcome === "object" && outcome !== null && "kind" in outcome && (outcome.kind === "reclaimed" || outcome.kind === "refused" || outcome.kind === "failed")
 }
 
 function workerLogRecord(data: unknown) {

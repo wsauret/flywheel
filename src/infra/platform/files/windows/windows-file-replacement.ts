@@ -13,7 +13,8 @@
  *  - `renameThroughSharing` never moves the target aside. It retries for a
  *    bounded time and then fails with the target unchanged. It is the rename
  *    of a pointer a launch reads, where a moment with no pointer is a launch
- *    that finds no build, and of an executable a process may hold. */
+ *    that finds no build, of an executable a process may hold, and of a
+ *    rebuilt project store. */
 
 import * as crypto from "node:crypto";
 import * as fs from "node:fs";
@@ -116,7 +117,7 @@ export interface SharingRetryOperations {
   readonly pause: (ms: number) => void;
 }
 
-const systemSharingRetry: SharingRetryOperations = {
+export const systemSharingRetry: SharingRetryOperations = {
   rename: (from, to) => { fs.renameSync(from, to); },
   nowMs: () => Date.now(),
   pause,
