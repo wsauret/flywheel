@@ -116,16 +116,6 @@ const patches: Patch[] = [{
     }`,
   expectedOccurrences: 1,
 }, {
-  // Miniflare starts temporary-directory removal without waiting for it, so
-  // dispose can leave entries behind when the test runner checks its temp root.
-  // Keep its existing ignored-error policy, but wait for removal to settle.
-  name: "wait for Miniflare temporary-directory removal during disposal",
-  glob: "node_modules/miniflare/dist/src/index.js",
-  find: `    removeDir(this.#tmpPath, { fireAndForget: true });`,
-  replace: `    await removeDir(this.#tmpPath).catch(() => {
-    });`,
-  expectedOccurrences: 1,
-}, {
   // psychoscript returns the console lines of a run only with its result.
   // Code Mode streams each line while the program runs, so a line comes before
   // the nested calls that follow it, and keeps its own whole-line retention

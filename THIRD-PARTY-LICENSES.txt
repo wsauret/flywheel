@@ -2,7 +2,7 @@ Flywheel third-party license bundle
 
 Generated from bun.lock, exact reviewed upstream legal sources, and committed native-crate ledgers. Do not edit by hand.
 
-Sharp distributes libvips 8.18.7 and its dependency set as separately replaceable shared libraries through sharp-libvips 1.3.4. Exact corresponding source: https://github.com/lovell/sharp-libvips/tree/v1.3.4
+Sharp distributes libvips 8.18.8 and its dependency set as separately replaceable shared libraries through sharp-libvips 1.3.5. Exact corresponding source: https://github.com/lovell/sharp-libvips/tree/v1.3.5
 
 OpenTUI 0.9.13 statically links FFmpeg 9.0.2 under LGPL-2.1-or-later into its native library, which ships as the separately replaceable libopentui shared library. Exact corresponding source: https://ffmpeg.org/releases/ffmpeg-9.0.2.tar.xz (SHA-256 8c3850283eb25fa026482078a04051e0be17347b09ef81a0849bec15a96e002e). The library also links zlib 1.4, https://github.com/madler/zlib/releases/download/v1.4/zlib-1.4.tar.gz (SHA-256 02dd159783677a749c04adbdd02b55b8a2bcc7e054f51b76b549199a916ad584); the FFMPEG-SOURCE.md that OpenTUI publishes still names zlib 1.3.2. OpenTUI source and relink instructions: https://github.com/anomalyco/opentui/tree/v0.9.13
 
@@ -57024,35 +57024,6 @@ OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION
 WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 ================================================================================
-@babel/generator@7.29.8
-License source: published package @babel/generator@7.29.8
-================================================================================
-
---- LICENSE ---
-MIT License
-
-Copyright (c) 2014-present Sebastian McKenzie and other contributors
-
-Permission is hereby granted, free of charge, to any person obtaining
-a copy of this software and associated documentation files (the
-"Software"), to deal in the Software without restriction, including
-without limitation the rights to use, copy, modify, merge, publish,
-distribute, sublicense, and/or sell copies of the Software, and to
-permit persons to whom the Software is furnished to do so, subject to
-the following conditions:
-
-The above copyright notice and this permission notice shall be
-included in all copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
-EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
-MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
-NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE
-LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
-OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION
-WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
-
-================================================================================
 @babel/helper-annotate-as-pure@7.27.3
 License source: published package @babel/helper-annotate-as-pure@7.27.3
 ================================================================================
@@ -57488,8 +57459,8 @@ OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION
 WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 ================================================================================
-@babel/helper-plugin-utils@7.29.7
-License source: published package @babel/helper-plugin-utils@7.29.7
+@babel/helper-plugin-utils@7.29.17
+License source: published package @babel/helper-plugin-utils@7.29.17
 ================================================================================
 
 --- LICENSE ---
@@ -57807,66 +57778,8 @@ OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION
 WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 ================================================================================
-@babel/helper-string-parser@7.29.11
-License source: published package @babel/helper-string-parser@7.29.11
-================================================================================
-
---- LICENSE ---
-MIT License
-
-Copyright (c) 2014-present Sebastian McKenzie and other contributors
-
-Permission is hereby granted, free of charge, to any person obtaining
-a copy of this software and associated documentation files (the
-"Software"), to deal in the Software without restriction, including
-without limitation the rights to use, copy, modify, merge, publish,
-distribute, sublicense, and/or sell copies of the Software, and to
-permit persons to whom the Software is furnished to do so, subject to
-the following conditions:
-
-The above copyright notice and this permission notice shall be
-included in all copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
-EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
-MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
-NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE
-LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
-OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION
-WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
-
-================================================================================
-@babel/helper-string-parser@7.29.7
-License source: published package @babel/helper-string-parser@7.29.7
-================================================================================
-
---- LICENSE ---
-MIT License
-
-Copyright (c) 2014-present Sebastian McKenzie and other contributors
-
-Permission is hereby granted, free of charge, to any person obtaining
-a copy of this software and associated documentation files (the
-"Software"), to deal in the Software without restriction, including
-without limitation the rights to use, copy, modify, merge, publish,
-distribute, sublicense, and/or sell copies of the Software, and to
-permit persons to whom the Software is furnished to do so, subject to
-the following conditions:
-
-The above copyright notice and this permission notice shall be
-included in all copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
-EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
-MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
-NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE
-LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
-OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION
-WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
-
-================================================================================
-@babel/helper-string-parser@7.29.7
-License source: published package @babel/helper-string-parser@7.29.7
+@babel/helper-string-parser@7.29.20
+License source: published package @babel/helper-string-parser@7.29.20
 ================================================================================
 
 --- LICENSE ---
@@ -58157,6 +58070,93 @@ WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 ================================================================================
 @babel/helper-validator-identifier@7.28.5
 License source: published package @babel/helper-validator-identifier@7.28.5
+================================================================================
+
+--- LICENSE ---
+MIT License
+
+Copyright (c) 2014-present Sebastian McKenzie and other contributors
+
+Permission is hereby granted, free of charge, to any person obtaining
+a copy of this software and associated documentation files (the
+"Software"), to deal in the Software without restriction, including
+without limitation the rights to use, copy, modify, merge, publish,
+distribute, sublicense, and/or sell copies of the Software, and to
+permit persons to whom the Software is furnished to do so, subject to
+the following conditions:
+
+The above copyright notice and this permission notice shall be
+included in all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
+EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
+NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE
+LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION
+WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+
+================================================================================
+@babel/helper-validator-identifier@7.29.20
+License source: published package @babel/helper-validator-identifier@7.29.20
+================================================================================
+
+--- LICENSE ---
+MIT License
+
+Copyright (c) 2014-present Sebastian McKenzie and other contributors
+
+Permission is hereby granted, free of charge, to any person obtaining
+a copy of this software and associated documentation files (the
+"Software"), to deal in the Software without restriction, including
+without limitation the rights to use, copy, modify, merge, publish,
+distribute, sublicense, and/or sell copies of the Software, and to
+permit persons to whom the Software is furnished to do so, subject to
+the following conditions:
+
+The above copyright notice and this permission notice shall be
+included in all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
+EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
+NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE
+LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION
+WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+
+================================================================================
+@babel/helper-validator-identifier@7.29.7
+License source: published package @babel/helper-validator-identifier@7.29.7
+================================================================================
+
+--- LICENSE ---
+MIT License
+
+Copyright (c) 2014-present Sebastian McKenzie and other contributors
+
+Permission is hereby granted, free of charge, to any person obtaining
+a copy of this software and associated documentation files (the
+"Software"), to deal in the Software without restriction, including
+without limitation the rights to use, copy, modify, merge, publish,
+distribute, sublicense, and/or sell copies of the Software, and to
+permit persons to whom the Software is furnished to do so, subject to
+the following conditions:
+
+The above copyright notice and this permission notice shall be
+included in all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
+EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
+NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE
+LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION
+WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+
+================================================================================
+@babel/helper-validator-identifier@7.29.7
+License source: published package @babel/helper-validator-identifier@7.29.7
 ================================================================================
 
 --- LICENSE ---
@@ -58405,58 +58405,6 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 
 ================================================================================
-@babel/parser@7.29.8
-License source: published package @babel/parser@7.29.8
-================================================================================
-
---- LICENSE ---
-Copyright (C) 2012-2014 by various contributors (see AUTHORS)
-
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in
-all copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
-THE SOFTWARE.
-
-================================================================================
-@babel/parser@7.29.8
-License source: published package @babel/parser@7.29.8
-================================================================================
-
---- LICENSE ---
-Copyright (C) 2012-2014 by various contributors (see AUTHORS)
-
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in
-all copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
-THE SOFTWARE.
-
-================================================================================
 @babel/plugin-syntax-jsx@7.28.6
 License source: published package @babel/plugin-syntax-jsx@7.28.6
 ================================================================================
@@ -58486,8 +58434,8 @@ OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION
 WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 ================================================================================
-@babel/plugin-syntax-jsx@7.29.7
-License source: published package @babel/plugin-syntax-jsx@7.29.7
+@babel/plugin-syntax-jsx@7.29.17
+License source: published package @babel/plugin-syntax-jsx@7.29.17
 ================================================================================
 
 --- LICENSE ---
@@ -58892,35 +58840,6 @@ OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION
 WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 ================================================================================
-@babel/traverse@7.29.8
-License source: published package @babel/traverse@7.29.8
-================================================================================
-
---- LICENSE ---
-MIT License
-
-Copyright (c) 2014-present Sebastian McKenzie and other contributors
-
-Permission is hereby granted, free of charge, to any person obtaining
-a copy of this software and associated documentation files (the
-"Software"), to deal in the Software without restriction, including
-without limitation the rights to use, copy, modify, merge, publish,
-distribute, sublicense, and/or sell copies of the Software, and to
-permit persons to whom the Software is furnished to do so, subject to
-the following conditions:
-
-The above copyright notice and this permission notice shall be
-included in all copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
-EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
-MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
-NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE
-LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
-OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION
-WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
-
-================================================================================
 @babel/types@7.29.0
 License source: published package @babel/types@7.29.0
 ================================================================================
@@ -59153,66 +59072,8 @@ OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION
 WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 ================================================================================
-@babel/types@7.29.11
-License source: published package @babel/types@7.29.11
-================================================================================
-
---- LICENSE ---
-MIT License
-
-Copyright (c) 2014-present Sebastian McKenzie and other contributors
-
-Permission is hereby granted, free of charge, to any person obtaining
-a copy of this software and associated documentation files (the
-"Software"), to deal in the Software without restriction, including
-without limitation the rights to use, copy, modify, merge, publish,
-distribute, sublicense, and/or sell copies of the Software, and to
-permit persons to whom the Software is furnished to do so, subject to
-the following conditions:
-
-The above copyright notice and this permission notice shall be
-included in all copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
-EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
-MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
-NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE
-LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
-OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION
-WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
-
-================================================================================
-@babel/types@7.29.8
-License source: published package @babel/types@7.29.8
-================================================================================
-
---- LICENSE ---
-MIT License
-
-Copyright (c) 2014-present Sebastian McKenzie and other contributors
-
-Permission is hereby granted, free of charge, to any person obtaining
-a copy of this software and associated documentation files (the
-"Software"), to deal in the Software without restriction, including
-without limitation the rights to use, copy, modify, merge, publish,
-distribute, sublicense, and/or sell copies of the Software, and to
-permit persons to whom the Software is furnished to do so, subject to
-the following conditions:
-
-The above copyright notice and this permission notice shall be
-included in all copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
-EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
-MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
-NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE
-LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
-OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION
-WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
-
-================================================================================
-@babel/types@7.29.8
-License source: published package @babel/types@7.29.8
+@babel/types@7.29.20
+License source: published package @babel/types@7.29.20
 ================================================================================
 
 --- LICENSE ---
@@ -59623,8 +59484,8 @@ The above copyright notice and this permission notice shall be included in all c
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 ================================================================================
-@img/sharp-darwin-arm64@0.35.5
-License source: https://github.com/lovell/sharp/tree/v0.35.5
+@img/sharp-darwin-arm64@0.35.6
+License source: https://github.com/lovell/sharp/tree/v0.35.6
 ================================================================================
 
 --- node_modules/sharp/LICENSE ---
@@ -59821,8 +59682,8 @@ third-party archives.
    limitations under the License.
 
 ================================================================================
-@img/sharp-darwin-x64@0.35.5
-License source: https://github.com/lovell/sharp/tree/v0.35.5
+@img/sharp-darwin-x64@0.35.6
+License source: https://github.com/lovell/sharp/tree/v0.35.6
 ================================================================================
 
 --- node_modules/sharp/LICENSE ---
@@ -60019,8 +59880,8 @@ third-party archives.
    limitations under the License.
 
 ================================================================================
-@img/sharp-freebsd-wasm32@0.35.5
-License source: https://github.com/lovell/sharp/tree/v0.35.5
+@img/sharp-freebsd-wasm32@0.35.6
+License source: https://github.com/lovell/sharp/tree/v0.35.6
 ================================================================================
 
 --- node_modules/sharp/LICENSE ---
@@ -60217,11 +60078,11 @@ third-party archives.
    limitations under the License.
 
 ================================================================================
-@img/sharp-libvips-darwin-arm64@1.3.4
-License source: https://github.com/lovell/sharp-libvips/tree/v1.3.4
+@img/sharp-libvips-darwin-arm64@1.3.5
+License source: https://github.com/lovell/sharp-libvips/tree/v1.3.5
 ================================================================================
 
---- third-party/reviewed/npm/sharp-libvips-1.3.4/LICENSING.md ---
+--- third-party/reviewed/npm/sharp-libvips-1.3.5/LICENSING.md ---
 # `@img/sharp-libvips-linux-x64`
 
 Prebuilt libvips and dependencies for use with sharp on Linux (glibc) x64.
@@ -61113,11 +60974,11 @@ permanent authorization for you to choose that version for the
 Library.
 
 ================================================================================
-@img/sharp-libvips-darwin-x64@1.3.4
-License source: https://github.com/lovell/sharp-libvips/tree/v1.3.4
+@img/sharp-libvips-darwin-x64@1.3.5
+License source: https://github.com/lovell/sharp-libvips/tree/v1.3.5
 ================================================================================
 
---- third-party/reviewed/npm/sharp-libvips-1.3.4/LICENSING.md ---
+--- third-party/reviewed/npm/sharp-libvips-1.3.5/LICENSING.md ---
 # `@img/sharp-libvips-linux-x64`
 
 Prebuilt libvips and dependencies for use with sharp on Linux (glibc) x64.
@@ -62009,11 +61870,11 @@ permanent authorization for you to choose that version for the
 Library.
 
 ================================================================================
-@img/sharp-libvips-linux-arm@1.3.4
-License source: https://github.com/lovell/sharp-libvips/tree/v1.3.4
+@img/sharp-libvips-linux-arm@1.3.5
+License source: https://github.com/lovell/sharp-libvips/tree/v1.3.5
 ================================================================================
 
---- third-party/reviewed/npm/sharp-libvips-1.3.4/LICENSING.md ---
+--- third-party/reviewed/npm/sharp-libvips-1.3.5/LICENSING.md ---
 # `@img/sharp-libvips-linux-x64`
 
 Prebuilt libvips and dependencies for use with sharp on Linux (glibc) x64.
@@ -62905,11 +62766,11 @@ permanent authorization for you to choose that version for the
 Library.
 
 ================================================================================
-@img/sharp-libvips-linux-arm64@1.3.4
-License source: https://github.com/lovell/sharp-libvips/tree/v1.3.4
+@img/sharp-libvips-linux-arm64@1.3.5
+License source: https://github.com/lovell/sharp-libvips/tree/v1.3.5
 ================================================================================
 
---- third-party/reviewed/npm/sharp-libvips-1.3.4/LICENSING.md ---
+--- third-party/reviewed/npm/sharp-libvips-1.3.5/LICENSING.md ---
 # `@img/sharp-libvips-linux-x64`
 
 Prebuilt libvips and dependencies for use with sharp on Linux (glibc) x64.
@@ -63801,11 +63662,11 @@ permanent authorization for you to choose that version for the
 Library.
 
 ================================================================================
-@img/sharp-libvips-linux-ppc64@1.3.4
-License source: https://github.com/lovell/sharp-libvips/tree/v1.3.4
+@img/sharp-libvips-linux-ppc64@1.3.5
+License source: https://github.com/lovell/sharp-libvips/tree/v1.3.5
 ================================================================================
 
---- third-party/reviewed/npm/sharp-libvips-1.3.4/LICENSING.md ---
+--- third-party/reviewed/npm/sharp-libvips-1.3.5/LICENSING.md ---
 # `@img/sharp-libvips-linux-x64`
 
 Prebuilt libvips and dependencies for use with sharp on Linux (glibc) x64.
@@ -64697,11 +64558,11 @@ permanent authorization for you to choose that version for the
 Library.
 
 ================================================================================
-@img/sharp-libvips-linux-riscv64@1.3.4
-License source: https://github.com/lovell/sharp-libvips/tree/v1.3.4
+@img/sharp-libvips-linux-riscv64@1.3.5
+License source: https://github.com/lovell/sharp-libvips/tree/v1.3.5
 ================================================================================
 
---- third-party/reviewed/npm/sharp-libvips-1.3.4/LICENSING.md ---
+--- third-party/reviewed/npm/sharp-libvips-1.3.5/LICENSING.md ---
 # `@img/sharp-libvips-linux-x64`
 
 Prebuilt libvips and dependencies for use with sharp on Linux (glibc) x64.
@@ -65593,11 +65454,11 @@ permanent authorization for you to choose that version for the
 Library.
 
 ================================================================================
-@img/sharp-libvips-linux-s390x@1.3.4
-License source: https://github.com/lovell/sharp-libvips/tree/v1.3.4
+@img/sharp-libvips-linux-s390x@1.3.5
+License source: https://github.com/lovell/sharp-libvips/tree/v1.3.5
 ================================================================================
 
---- third-party/reviewed/npm/sharp-libvips-1.3.4/LICENSING.md ---
+--- third-party/reviewed/npm/sharp-libvips-1.3.5/LICENSING.md ---
 # `@img/sharp-libvips-linux-x64`
 
 Prebuilt libvips and dependencies for use with sharp on Linux (glibc) x64.
@@ -66489,11 +66350,11 @@ permanent authorization for you to choose that version for the
 Library.
 
 ================================================================================
-@img/sharp-libvips-linux-x64@1.3.4
-License source: https://github.com/lovell/sharp-libvips/tree/v1.3.4
+@img/sharp-libvips-linux-x64@1.3.5
+License source: https://github.com/lovell/sharp-libvips/tree/v1.3.5
 ================================================================================
 
---- third-party/reviewed/npm/sharp-libvips-1.3.4/LICENSING.md ---
+--- third-party/reviewed/npm/sharp-libvips-1.3.5/LICENSING.md ---
 # `@img/sharp-libvips-linux-x64`
 
 Prebuilt libvips and dependencies for use with sharp on Linux (glibc) x64.
@@ -67385,11 +67246,11 @@ permanent authorization for you to choose that version for the
 Library.
 
 ================================================================================
-@img/sharp-libvips-linuxmusl-arm64@1.3.4
-License source: https://github.com/lovell/sharp-libvips/tree/v1.3.4
+@img/sharp-libvips-linuxmusl-arm64@1.3.5
+License source: https://github.com/lovell/sharp-libvips/tree/v1.3.5
 ================================================================================
 
---- third-party/reviewed/npm/sharp-libvips-1.3.4/LICENSING.md ---
+--- third-party/reviewed/npm/sharp-libvips-1.3.5/LICENSING.md ---
 # `@img/sharp-libvips-linux-x64`
 
 Prebuilt libvips and dependencies for use with sharp on Linux (glibc) x64.
@@ -68281,11 +68142,11 @@ permanent authorization for you to choose that version for the
 Library.
 
 ================================================================================
-@img/sharp-libvips-linuxmusl-x64@1.3.4
-License source: https://github.com/lovell/sharp-libvips/tree/v1.3.4
+@img/sharp-libvips-linuxmusl-x64@1.3.5
+License source: https://github.com/lovell/sharp-libvips/tree/v1.3.5
 ================================================================================
 
---- third-party/reviewed/npm/sharp-libvips-1.3.4/LICENSING.md ---
+--- third-party/reviewed/npm/sharp-libvips-1.3.5/LICENSING.md ---
 # `@img/sharp-libvips-linux-x64`
 
 Prebuilt libvips and dependencies for use with sharp on Linux (glibc) x64.
@@ -69177,8 +69038,8 @@ permanent authorization for you to choose that version for the
 Library.
 
 ================================================================================
-@img/sharp-linux-arm@0.35.5
-License source: https://github.com/lovell/sharp/tree/v0.35.5
+@img/sharp-linux-arm@0.35.6
+License source: https://github.com/lovell/sharp/tree/v0.35.6
 ================================================================================
 
 --- node_modules/sharp/LICENSE ---
@@ -69375,8 +69236,8 @@ third-party archives.
    limitations under the License.
 
 ================================================================================
-@img/sharp-linux-arm64@0.35.5
-License source: https://github.com/lovell/sharp/tree/v0.35.5
+@img/sharp-linux-arm64@0.35.6
+License source: https://github.com/lovell/sharp/tree/v0.35.6
 ================================================================================
 
 --- node_modules/sharp/LICENSE ---
@@ -69573,8 +69434,8 @@ third-party archives.
    limitations under the License.
 
 ================================================================================
-@img/sharp-linux-ppc64@0.35.5
-License source: https://github.com/lovell/sharp/tree/v0.35.5
+@img/sharp-linux-ppc64@0.35.6
+License source: https://github.com/lovell/sharp/tree/v0.35.6
 ================================================================================
 
 --- node_modules/sharp/LICENSE ---
@@ -69771,8 +69632,8 @@ third-party archives.
    limitations under the License.
 
 ================================================================================
-@img/sharp-linux-riscv64@0.35.5
-License source: https://github.com/lovell/sharp/tree/v0.35.5
+@img/sharp-linux-riscv64@0.35.6
+License source: https://github.com/lovell/sharp/tree/v0.35.6
 ================================================================================
 
 --- node_modules/sharp/LICENSE ---
@@ -69969,8 +69830,8 @@ third-party archives.
    limitations under the License.
 
 ================================================================================
-@img/sharp-linux-s390x@0.35.5
-License source: https://github.com/lovell/sharp/tree/v0.35.5
+@img/sharp-linux-s390x@0.35.6
+License source: https://github.com/lovell/sharp/tree/v0.35.6
 ================================================================================
 
 --- node_modules/sharp/LICENSE ---
@@ -70167,8 +70028,8 @@ third-party archives.
    limitations under the License.
 
 ================================================================================
-@img/sharp-linux-x64@0.35.5
-License source: https://github.com/lovell/sharp/tree/v0.35.5
+@img/sharp-linux-x64@0.35.6
+License source: https://github.com/lovell/sharp/tree/v0.35.6
 ================================================================================
 
 --- node_modules/sharp/LICENSE ---
@@ -70365,8 +70226,8 @@ third-party archives.
    limitations under the License.
 
 ================================================================================
-@img/sharp-linuxmusl-arm64@0.35.5
-License source: https://github.com/lovell/sharp/tree/v0.35.5
+@img/sharp-linuxmusl-arm64@0.35.6
+License source: https://github.com/lovell/sharp/tree/v0.35.6
 ================================================================================
 
 --- node_modules/sharp/LICENSE ---
@@ -70563,8 +70424,8 @@ third-party archives.
    limitations under the License.
 
 ================================================================================
-@img/sharp-linuxmusl-x64@0.35.5
-License source: https://github.com/lovell/sharp/tree/v0.35.5
+@img/sharp-linuxmusl-x64@0.35.6
+License source: https://github.com/lovell/sharp/tree/v0.35.6
 ================================================================================
 
 --- node_modules/sharp/LICENSE ---
@@ -70761,8 +70622,8 @@ third-party archives.
    limitations under the License.
 
 ================================================================================
-@img/sharp-wasm32@0.35.5
-License source: https://github.com/lovell/sharp/tree/v0.35.5
+@img/sharp-wasm32@0.35.6
+License source: https://github.com/lovell/sharp/tree/v0.35.6
 ================================================================================
 
 --- node_modules/sharp/LICENSE ---
@@ -70959,8 +70820,8 @@ third-party archives.
    limitations under the License.
 
 ================================================================================
-@img/sharp-webcontainers-wasm32@0.35.5
-License source: https://github.com/lovell/sharp/tree/v0.35.5
+@img/sharp-webcontainers-wasm32@0.35.6
+License source: https://github.com/lovell/sharp/tree/v0.35.6
 ================================================================================
 
 --- node_modules/sharp/LICENSE ---
@@ -71157,8 +71018,8 @@ third-party archives.
    limitations under the License.
 
 ================================================================================
-@img/sharp-win32-arm64@0.35.5
-License source: https://github.com/lovell/sharp/tree/v0.35.5
+@img/sharp-win32-arm64@0.35.6
+License source: https://github.com/lovell/sharp/tree/v0.35.6
 ================================================================================
 
 --- node_modules/sharp/LICENSE ---
@@ -71355,8 +71216,8 @@ third-party archives.
    limitations under the License.
 
 ================================================================================
-@img/sharp-win32-ia32@0.35.5
-License source: https://github.com/lovell/sharp/tree/v0.35.5
+@img/sharp-win32-ia32@0.35.6
+License source: https://github.com/lovell/sharp/tree/v0.35.6
 ================================================================================
 
 --- node_modules/sharp/LICENSE ---
@@ -71553,8 +71414,8 @@ third-party archives.
    limitations under the License.
 
 ================================================================================
-@img/sharp-win32-x64@0.35.5
-License source: https://github.com/lovell/sharp/tree/v0.35.5
+@img/sharp-win32-x64@0.35.6
+License source: https://github.com/lovell/sharp/tree/v0.35.6
 ================================================================================
 
 --- node_modules/sharp/LICENSE ---
@@ -71985,32 +71846,6 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ================================================================================
-@jridgewell/sourcemap-codec@1.5.5
-License source: published package @jridgewell/sourcemap-codec@1.5.5
-================================================================================
-
---- LICENSE ---
-Copyright 2024 Justin Ridgewell <justin@ridgewell.name>
-
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in
-all copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
-
-================================================================================
 @jridgewell/trace-mapping@0.3.31
 License source: published package @jridgewell/trace-mapping@0.3.31
 ================================================================================
@@ -72167,34 +72002,8 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ================================================================================
-@jridgewell/trace-mapping@0.3.31
-License source: published package @jridgewell/trace-mapping@0.3.31
-================================================================================
-
---- LICENSE ---
-Copyright 2024 Justin Ridgewell <justin@ridgewell.name>
-
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in
-all copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
-
-================================================================================
-@modelcontextprotocol/sdk@1.32.2
-License source: published package @modelcontextprotocol/sdk@1.32.2
+@modelcontextprotocol/sdk@1.32.3
+License source: published package @modelcontextprotocol/sdk@1.32.3
 ================================================================================
 
 --- LICENSE ---
@@ -84950,8 +84759,8 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ================================================================================
-@types/node@26.6.6
-License source: published package @types/node@26.6.6
+@types/node@26.6.12
+License source: published package @types/node@26.6.12
 ================================================================================
 
 --- LICENSE ---
@@ -88129,8 +87938,8 @@ THE SOFTWARE.
 
 
 ================================================================================
-fuzzysort@4.0.2
-License source: published package fuzzysort@4.0.2
+fuzzysort@4.1.0
+License source: published package fuzzysort@4.1.0
 ================================================================================
 
 --- LICENSE ---
@@ -89176,8 +88985,8 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ================================================================================
-highlight.js@11.12.0
-License source: published package highlight.js@11.12.0
+highlight.js@11.13.0
+License source: published package highlight.js@11.13.0
 ================================================================================
 
 --- LICENSE ---
@@ -89548,8 +89357,8 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 
 ================================================================================
-js-yaml@5.5.0
-License source: published package js-yaml@5.5.0
+js-yaml@5.6.1
+License source: published package js-yaml@5.6.1
 ================================================================================
 
 --- LICENSE ---
@@ -90312,8 +90121,8 @@ ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF OR
 IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 
 ================================================================================
-marked@18.1.3
-License source: published package marked@18.1.3
+marked@18.4.2
+License source: published package marked@18.4.2
 ================================================================================
 
 --- LICENSE ---
@@ -91723,8 +91532,8 @@ ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF OR
 IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 
 ================================================================================
-semver@7.8.5
-License source: published package semver@7.8.5
+semver@7.8.6
+License source: published package semver@7.8.6
 ================================================================================
 
 --- LICENSE ---
@@ -91876,8 +91685,8 @@ OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF OR IN
 CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 
 ================================================================================
-sharp@0.35.5
-License source: published package sharp@0.35.5
+sharp@0.35.6
+License source: published package sharp@0.35.6
 ================================================================================
 
 --- LICENSE ---

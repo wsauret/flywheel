@@ -21,6 +21,15 @@ updates:
   # @types/vscode is ignored because it must not exceed engines.vscode, which
   # vsce enforces; raising it raises the oldest supported editor.
   #
+  # @types/bun is ignored because it must match the Bun that packageManager
+  # pins; a newer one lets code call an API that the pinned Bun lacks. It moves
+  # by hand in the upgrade that raises the pin.
+  #
+  # @types/node is ignored because the extension runs on the Node of the oldest
+  # supported editor, so vscode/ stays on an older major than the root.
+  # Dependabot rewrites every workspace to one version, and it counts that jump
+  # as the root's minor bump, so a rule for major bumps does not stop it.
+  #
   # Major Babel bumps are ignored because babel-preset-solid, which the web
   # client compiles with, declares a peer of @babel/core 7. Remove the rule
   # once the preset accepts the new major.
@@ -64,6 +73,8 @@ updates:
     ignore:
       - dependency-name: "@anthropic-ai/claude-agent-sdk"
       - dependency-name: "@types/vscode"
+      - dependency-name: "@types/bun"
+      - dependency-name: "@types/node"
       - dependency-name: "web-tree-sitter"
       - dependency-name: "@babel/*"
         update-types: ["version-update:semver-major"]

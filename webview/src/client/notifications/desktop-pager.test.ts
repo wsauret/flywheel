@@ -204,6 +204,7 @@ describe("desktop notifier", () => {
         FakeNotification.permission = answer
         return answer
       }
+      readonly actions = []
       readonly body: string
       readonly data: unknown = undefined
       readonly dir: NotificationDirection = "auto"

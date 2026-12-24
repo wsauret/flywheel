@@ -32,6 +32,8 @@
       "ignoreDependencies": ["babel-preset-solid", "@babel/preset-typescript"]
     },
     "relay": {
+      // The Worker's own tsconfig names its runtime types; nothing imports them.
+      "typescript": { "config": ["worker/tsconfig.json"] },
       // The Worker entry wrangler deploys, the counting Worker the storage
       // tests serve by path, the bootstrap the hosted page bundles, and the
       // build and dev scripts that produce and serve it.

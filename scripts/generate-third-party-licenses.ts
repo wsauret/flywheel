@@ -221,21 +221,21 @@ function nativeFamilySource(root: string, pkg: LockedPackage): ReviewedSource | 
     if (!isRecord(manifest) || manifest["version"] !== pkg.version) throw new Error(`@anthropic-ai/claude-agent-sdk@${pkg.version} is required as the engine family legal authority`);
     return { source: `published package @anthropic-ai/claude-agent-sdk@${pkg.version}`, files: ["node_modules/@anthropic-ai/claude-agent-sdk/LICENSE.md"] };
   }
-  if (pkg.name.startsWith("@img/sharp-libvips-") && pkg.version === "1.3.4") {
+  if (pkg.name.startsWith("@img/sharp-libvips-") && pkg.version === "1.3.5") {
     return {
-      source: "https://github.com/lovell/sharp-libvips/tree/v1.3.4",
+      source: "https://github.com/lovell/sharp-libvips/tree/v1.3.5",
       files: [
-        "third-party/reviewed/npm/sharp-libvips-1.3.4/LICENSING.md",
+        "third-party/reviewed/npm/sharp-libvips-1.3.5/LICENSING.md",
         "third-party/licenses/GPL-3.0.txt",
         "third-party/licenses/LGPL-3.0.txt",
       ],
     };
   }
-  if (pkg.name.startsWith("@img/sharp-") && pkg.version === "0.35.5") {
+  if (pkg.name.startsWith("@img/sharp-") && pkg.version === "0.35.6") {
     const owner = join(root, "node_modules", "sharp");
     const manifest: unknown = JSON.parse(readFileSync(join(owner, "package.json"), "utf8"));
-    if (!isRecord(manifest) || manifest["version"] !== "0.35.5") throw new Error("sharp@0.35.5 is required as the native family legal authority");
-    return { source: "https://github.com/lovell/sharp/tree/v0.35.5", files: ["node_modules/sharp/LICENSE"] };
+    if (!isRecord(manifest) || manifest["version"] !== "0.35.6") throw new Error("sharp@0.35.6 is required as the native family legal authority");
+    return { source: "https://github.com/lovell/sharp/tree/v0.35.6", files: ["node_modules/sharp/LICENSE"] };
   }
   if (pkg.name.startsWith("@msgpackr-extract/") && pkg.version === "3.0.4") {
     return {
@@ -481,7 +481,7 @@ export async function generateThirdPartyLicenses(root: string): Promise<string> 
 
 Generated from bun.lock, exact reviewed upstream legal sources, and committed native-crate ledgers. Do not edit by hand.
 
-Sharp distributes libvips 8.18.7 and its dependency set as separately replaceable shared libraries through sharp-libvips 1.3.4. Exact corresponding source: https://github.com/lovell/sharp-libvips/tree/v1.3.4
+Sharp distributes libvips 8.18.8 and its dependency set as separately replaceable shared libraries through sharp-libvips 1.3.5. Exact corresponding source: https://github.com/lovell/sharp-libvips/tree/v1.3.5
 
 OpenTUI 0.9.13 statically links FFmpeg 9.0.2 under LGPL-2.1-or-later into its native library, which ships as the separately replaceable libopentui shared library. Exact corresponding source: https://ffmpeg.org/releases/ffmpeg-9.0.2.tar.xz (SHA-256 8c3850283eb25fa026482078a04051e0be17347b09ef81a0849bec15a96e002e). The library also links zlib 1.4, https://github.com/madler/zlib/releases/download/v1.4/zlib-1.4.tar.gz (SHA-256 02dd159783677a749c04adbdd02b55b8a2bcc7e054f51b76b549199a916ad584); the FFMPEG-SOURCE.md that OpenTUI publishes still names zlib 1.3.2. OpenTUI source and relink instructions: https://github.com/anomalyco/opentui/tree/v0.9.13
 

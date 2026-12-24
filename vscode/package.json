@@ -339,7 +339,7 @@
     "@types/bun": "^1.4.4",
     "@types/node": "^22.10.0",
     "@types/vscode": "^1.96.0",
-    "@vscode/vsce": "^4.1.0"
+    "@vscode/vsce": "^4.1.1"
   },
   "dependencies": {
     "effect": "4.1.7"

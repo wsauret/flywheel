@@ -9,13 +9,13 @@
 // aliases and the few context questions, then run the syntactic analysis
 // synchronously over the answers.
 import * as path from "node:path";
-import { API, SymbolFlags, type Checker, type Project, type Symbol as TsSymbol, type Type } from "typescript/unstable/async";
-import * as is from "typescript/unstable/ast/is";
+import { API, SymbolFlags, type Checker, type Project, type Symbol as TsSymbol, type Type } from "typescript/async";
+import * as is from "typescript/ast/is";
 import {
-  SyntaxKind as K, ModifierFlags, type ClassDeclaration, type ExpressionWithTypeArguments, type Node, type ObjectLiteralExpression, type SourceFile,
+  SyntaxKind as K, ModifierFlags, type ClassDeclaration, type HeritageClauseElement, type Node, type ObjectLiteralExpression, type SourceFile,
   type TypeLiteralNode,
-} from "typescript/unstable/ast";
-import { cast } from "typescript/unstable/ast/utils";
+} from "typescript/ast";
+import { cast } from "typescript/ast/utils";
 import { analyseFieldAccess } from "./field-access.ts";
 import { markTestOnly, type Layout } from "./layout.ts";
 import type { Item, ItemKind, Model, Reference } from "./model.ts";
@@ -51,8 +51,8 @@ export async function buildModel(root: string, laid: Layout, tsconfig: string): 
   const api = new API({ cwd: root });
   try {
     const config = path.resolve(tsconfig);
-    const snapshot = await api.updateSnapshot({ openProject: config });
-    const project = snapshot.getProject(config);
+    const snapshot = await api.createSnapshot({ openProjects: [config] });
+    const project = snapshot.getConfiguredProject(config);
     if (!project) throw new Error(`TypeScript opened no project for ${config}`);
     const decls = await declare(project, laid);
     const wrappers = await analyseFieldAccess(decls);
@@ -85,7 +85,7 @@ async function declare(project: Project, laid: Layout): Promise<Declarations> {
   const shorthands: MemberName[] = [];
   const literalNames: MemberName[] = [];
   const patternNames: MemberName[] = [];
-  const heritageTypes: ExpressionWithTypeArguments[] = [];
+  const heritageTypes: HeritageClauseElement[] = [];
   await inBatches([...sourceOf.values()], 32, async (sf) => {
     const ids: Node[] = [];
     const visit = (n: Node) => {
@@ -422,7 +422,7 @@ function usesThis(fn: Node): boolean {
 
 // The property names of each class's extends clauses, so a member that
 // overrides an inherited one counts as an implementation.
-async function heritageNames(checker: Checker, heritageTypes: ExpressionWithTypeArguments[]): Promise<Map<Node, Set<string>>> {
+async function heritageNames(checker: Checker, heritageTypes: HeritageClauseElement[]): Promise<Map<Node, Set<string>>> {
   const out = new Map<Node, Set<string>>();
   const types = heritageTypes.length ? await checker.getTypeAtLocation(heritageTypes) : [];
   const props = await inBatches(types, 64, async (t) => (t ? await checker.getPropertiesOfType(t).catch(() => []) : []));

@@ -152,7 +152,7 @@ describe("createStreamingSegments", () => {
     // No blank line ever arrives, so only line cuts can advance the prefix. A
     // heading directly above shifts the segment boundaries inside the run.
     const lines = Array.from({ length: TEXT_SEGMENT_LINES * 3 }, (_, i) => `Line ${i} has **bold ${i}**, \`code\`, and [a link](https://example.com/${i}).`)
-    assertIncrementalMatchesFull(`## Heading above\n${lines.join("\n")}`, 41)
+    assertIncrementalMatchesFull(`## Heading above\n${lines.join("\n")}`, 97)
   })
 
   it("refuses a line cut that an inline span crosses, and checks each refused cut once", () => {
