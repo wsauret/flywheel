@@ -13,6 +13,7 @@ const ExperimentRunStatusSchema = Schema.Union([
   Schema.Literal("checks_failed"),
 ])
 
+/** Only `turn_end` is written. A reset once resumed the loop and wrote `compaction`, which history still holds. */
 const ExperimentResumeReasonSchema = Schema.Union([
   Schema.Literal("turn_end"),
   Schema.Literal("compaction"),
@@ -52,6 +53,8 @@ const ExperimentInitializedFactSchema = defineFact({
   }),
 })
 
+/** A run without `theme` was recorded before runs named one. The key stays
+ *  optional, because a rewrite of that history would invent a theme. */
 const ExperimentRunRecordedFactSchema = defineFact({
   type: "experiment.run.recorded",
   version: 1,
@@ -63,6 +66,7 @@ const ExperimentRunRecordedFactSchema = defineFact({
     metric: Schema.Finite,
     metrics: FiniteNumberRecordSchema,
     status: ExperimentRunStatusSchema,
+    theme: Schema.optionalKey(Schema.String),
     description: Schema.String,
     asi: Schema.optionalKey(UnknownRecordSchema),
     confidence: Schema.NullOr(Schema.Finite),

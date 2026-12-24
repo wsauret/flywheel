@@ -147,7 +147,6 @@ interface AgentLoopLifecycle {
   readonly continuedWait?: RestoredAgentWait;
   /** Set for a maintenance runner (`AgentLoopMaintenance`). */
   readonly maintenance?: AgentLoopMaintenance;
-  onCompactionContinuation?: () => void | Promise<void>;
   onTurnEnded?: (ctx: TurnEndedContext) => void | Promise<void>;
   /** Fires after each tool batch settles, before the loop drains queued input:
    *  a runtime notice enqueued here reaches the next request with the batch's results.
@@ -294,6 +293,10 @@ export interface AgentLoopOptions {
   /** The recorded brief of an unattended agent, which every reset opening
    *  restates (PI-AGENT-089). Read once per reset; absent or undefined omits it. */
   standingBrief?: () => Promise<import("../session/conversation/tree/brief-entry.js").StandingBrief | undefined>;
+  /** The bounded text that the enabled modules add to every reset opening. It
+   *  only reads, because the loop also calls it to measure a fresh context
+   *  that it does not open. Absent or undefined omits it. */
+  resetContribution?: () => Promise<string | undefined>;
   /** Launch authority handed to the tool context. See AgentOptions. */
   launcher?: LauncherScope;
   /** The runtimes of this runner's enabled modules, handed to the tool context. See ToolContext. */

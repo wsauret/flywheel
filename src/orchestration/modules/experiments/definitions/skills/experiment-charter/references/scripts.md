@@ -27,7 +27,7 @@ The script runs the same code every iteration and is protected during the loop, 
 
 The `asi` parameter of `log_experiment` annotates each run with whatever would help the next iteration decide better: free-form key/value pairs. Do not repeat the description or raw output; capture what would be lost after a context reset.
 
-Annotate failures and crashes heavily. Discarded and crashed runs are reverted, so the code changes are gone. The only record that survives is the description and ASI in the recorded run facts. If you do not capture what you tried and why it failed, future iterations waste time rediscovering the same dead ends.
+Annotate failures and crashes heavily. Discarded and crashed runs are reverted, so the code changes are gone. What survives is the recorded run: after a context reset, the run record shows its theme, its result, and the start of its description, and recorded history keeps the full description and ASI. If you do not capture what you tried and why it failed, future iterations waste time rediscovering the same dead ends.
 
 ## `.experiment/checks.sh`
 

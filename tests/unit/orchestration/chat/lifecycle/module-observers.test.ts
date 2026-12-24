@@ -25,6 +25,25 @@ test("all declared chat observers receive hooks and independent failures are con
   expect(calls).toEqual(["first", "second", "first-disposed", "second-disposed"])
 })
 
+test("a reset contribution joins the texts of the enabled observers and leaves out one that fails", async () => {
+  const base = composeFirstPartyModules([])
+  let observersOn = true
+  const selection: FirstPartyModuleComposition = { ...base, get observers() {
+    return !observersOn ? [] : [
+      { seam: "chat" as const, observer: () => ({ resetContribution: async () => "First record." }) },
+      { seam: "chat" as const, observer: () => ({ resetContribution: async () => { throw new Error("read failed") } }) },
+      { seam: "chat" as const, observer: () => ({ resetContribution: async () => undefined }) },
+      { seam: "chat" as const, observer: () => ({}) },
+      { seam: "chat" as const, observer: () => ({ resetContribution: async () => "Second record." }) },
+    ]
+  } }
+  const observers = createModuleChatObservers(() => selection, context(), new EventBus())
+  expect(await observers.resetContribution()).toBe("First record.\n\nSecond record.")
+  observersOn = false
+  expect(await observers.resetContribution()).toBeUndefined()
+  await observers.dispose()
+})
+
 test("the selection is read at construction and turn boundaries, never per tool input", async () => {
   const base = composeFirstPartyModules([])
   let reads = 0
@@ -80,7 +99,7 @@ test("selection generations construct on demand and disposal joins admitted hook
   const turn = observers.onTurnComplete("turn_end")
   expect(generation).toBe(1)
   selection = base
-  await observers.onCompactionContinuation()
+  await observers.resetContribution()
   expect(calls).toEqual(["start"])
   const disposed = observers.dispose()
   gate.resolve()

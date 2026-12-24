@@ -61,11 +61,13 @@ const RECALL_HINT = "Use the read-only `recall` tool to recover missing details 
 const SKILL_RELOAD_HINT = "Reload the listed relevant skills that still apply with the `skill` tool.";
 
 /** The text that opens a fresh context: the checkpoint or its absence, the
- *  standing brief, and one recovery instruction chosen by the save state. It
- *  never points to a checkpoint that does not exist. */
+ *  standing brief, the modules' contribution, and one recovery instruction
+ *  chosen by the save state. It never points to a checkpoint that does not
+ *  exist. */
 function renderCompactionOpening(input: {
   readonly checkpoint: ConversationCheckpoint | undefined;
   readonly brief: string | undefined;
+  readonly contribution: string | undefined;
   readonly saved: boolean;
   readonly recallAvailable: boolean;
   /** The agent check of the request that opens the fresh context. */
@@ -85,6 +87,7 @@ function renderCompactionOpening(input: {
   return [
     input.checkpoint ? renderConversationCheckpoint(input.checkpoint, input.capabilities) : "No checkpoint has been saved.",
     ...(input.brief ? [`# Brief\n\n${input.brief}`] : []),
+    ...(input.contribution ? [input.contribution] : []),
     ["A fresh context window has started without summarizing the prior conversation.", ...recovery].join(" "),
   ].join("\n\n");
 }
@@ -124,8 +127,8 @@ export function createAgentLoopCompactionState(input: CompactionStateInput) {
   // `refused` holds the sections whose latest write in the round was refused; `wrote` says whether any write succeeded.
   let planned: { operation: PlannedCompactionOperation; requests: number; announced: boolean; unsavedNotice: boolean; wrote: boolean; refused: Set<CheckpointWrite> } | null = null;
   let idleCache: { key: string; observedAt: number; ttlMs: number } | undefined;
-  // The tokens that a reset reopens at: prefix, checkpoint, brief, and recovery
-  // text. Each installed reset records it; a run that opens above the trigger
+  // The tokens that a reset reopens at: prefix, checkpoint, brief, the modules'
+  // contribution, and recovery text. Each installed reset records it; a run that opens above the trigger
   // measures it once. It is the same for every request until the next reset.
   let freshContextTokens: number | undefined;
   let deferralReported = false;
@@ -150,9 +153,10 @@ export function createAgentLoopCompactionState(input: CompactionStateInput) {
   const prepareCompactedHistory = async ({ saved }: { saved: boolean }): Promise<CompactionInstallation> => {
     const checkpoint = await input.checkpoint?.read();
     const brief = await input.options.standingBrief?.();
+    const contribution = await input.options.resetContribution?.();
     const turnContext = input.turnContext();
     const additions = [
-      redactMessage({ kind: "user", content: openingContent(renderCompactionOpening({ checkpoint, brief: brief?.text, saved, recallAvailable: input.recallAvailable(), capabilities: input.surface.current().capabilities }), brief?.images ?? []) }, false),
+      redactMessage({ kind: "user", content: openingContent(renderCompactionOpening({ checkpoint, brief: brief?.text, contribution, saved, recallAvailable: input.recallAvailable(), capabilities: input.surface.current().capabilities }), brief?.images ?? []) }, false),
       ...turnContext === undefined ? [] : [redactMessage(turnContextEntry(turnContext), false)],
     ];
     const tokenPolicy = input.requestContext.tokenPolicy();

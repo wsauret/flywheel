@@ -37,6 +37,9 @@ export interface ExperimentSnapshot {
    *  included, consumes it. */
   readonly pendingDesign: ExperimentWorktree | null
   readonly configuration: ExperimentConfiguration | null
+  /** False from a start of experiment mode until init_experiment records the
+   *  segment of that start. The configuration is an earlier start's until then. */
+  readonly initializedSinceStart: boolean
   readonly segments: readonly ExperimentConfiguration[]
   readonly runs: readonly ExperimentRun[]
   /** The canonical segment identifier recorded by the current initialization. */
@@ -62,6 +65,7 @@ interface ExperimentProjectionState {
   mode: ExperimentMode
   worktrees: readonly ExperimentWorktree[]
   pendingDesign: ExperimentWorktree | null
+  initializedSinceStart: boolean
   configurations: readonly ExperimentConfiguration[]
   analysis: ExperimentState
   resumedTurns: number
@@ -99,6 +103,7 @@ function initialState(): ExperimentProjectionState {
     mode: { active: false, workDir: null },
     worktrees: [],
     pendingDesign: null,
+    initializedSinceStart: false,
     configurations: [],
     analysis: emptyExperimentState(),
     resumedTurns: 0,
@@ -126,6 +131,7 @@ function reduce(state: ExperimentProjectionState, event: StoredFact): Experiment
     case "experiment.mode.changed":
       state.mode = { ...fact.payload }
       state.pendingDesign = null
+      state.initializedSinceStart = false
       state.guardRevision += 1
       break
     case "experiment.initialized": {
@@ -135,6 +141,7 @@ function reduce(state: ExperimentProjectionState, event: StoredFact): Experiment
         sealedPaths: [...fact.payload.sealedPaths],
       }
       state.configurations = [...state.configurations, configuration]
+      state.initializedSinceStart = true
       startExperimentSegment(state.analysis, configuration.segment, configuration.direction)
       state.guardRevision += 1
       break
@@ -178,6 +185,7 @@ function snapshot(state: ExperimentProjectionState): ExperimentSnapshot | undefi
     worktrees: state.worktrees,
     pendingDesign: state.pendingDesign,
     configuration,
+    initializedSinceStart: state.initializedSinceStart,
     segments: state.configurations,
     runs: analysis.results,
     currentSegment: analysis.segment.segment,

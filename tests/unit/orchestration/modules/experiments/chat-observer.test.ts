@@ -1,5 +1,5 @@
 import { emptySegmentAnalysis } from "../../../../../src/orchestration/modules/experiments/state/result-analysis.js"
-import { describe, expect, it } from "bun:test"
+import { describe, expect, it, spyOn } from "bun:test"
 
 import { createEmit, EventBus } from "../../../../../src/infra/substrate/events/event-bus.ts"
 import type { ToolCallEventData } from "../../../../../src/infra/substrate/runtime-facts/runtime-event-payload-types.ts"
@@ -7,7 +7,11 @@ import { createModuleChatObservers } from "../../../../../src/orchestration/chat
 import type { ModuleChatObserverContext } from "../../../../../src/orchestration/module-contract/module-seams.ts"
 import { composeFirstPartyModules } from "../../../../../src/orchestration/module-contract/module-composition.js"
 import { SHIPPED_MODULES } from "../../../../../scripts/shipped-modules.js"
-import { createTestChatSessionDeps } from "../../chat/_chat-session-agent-runtime-fixtures.ts"
+import { createStoredChatSession, createTestChatSessionDeps } from "../../chat/_chat-session-agent-runtime-fixtures.ts"
+import { asAsyncEventReadSurface, asAsyncEventWriter } from "../../../../../src/infra/substrate/store/event-store-types.ts"
+import { createSqliteEventStore } from "../../../../../src/infra/substrate/store/sqlite-event-store.ts"
+import { resolveEventStoreDbFile } from "../../../../../src/infra/platform/files/paths.ts"
+import { temporaryDirectories } from "../../../../helpers/directories.ts"
 import { createExperimentChatObserver } from "../../../../../src/orchestration/modules/experiments/chat-observer.ts"
 import type { ExperimentSnapshot } from "../../../../../src/orchestration/modules/experiments/state/projection.js"
 import type { ExperimentFact } from "../../../../../src/orchestration/modules/experiments/state/facts.js"
@@ -38,25 +42,29 @@ function snapshot(overrides: Partial<ExperimentSnapshot> = {}): ExperimentSnapsh
     analysis: emptySegmentAnalysis(0, "lower"),
     protectedPaths: [],
     sealedPaths: [],
-    guardRevision: 2,
+    initializedSinceStart: true, guardRevision: 2,
     ...overrides,
   }
 }
 
 const runToolUse: ToolCallEventData["tool_use"] = { id: "run-1", name: "run_experiment", input: {} }
 
+/** `replay` answers the current value of `state.snapshot`, which a test replaces as a settlement would. */
 function harness(initial = snapshot()) {
+  const state = { snapshot: initial }
   const facts: ExperimentFact[] = []
   const silent: string[] = []
   const visible: string[] = []
   const observer = createExperimentChatObserver({
-    replay: async () => initial,
+    replay: async () => state.snapshot,
+    pendingResult: async () => undefined,
     record: async (fact) => { facts.push(fact) },
     enqueueSilentSystem: (message) => { silent.push(message) },
     showSystemMessage: (message) => { visible.push(message) },
   })
   return {
     observer,
+    state,
     facts,
     silent,
     visible,
@@ -101,7 +109,7 @@ describe("experiment chat observer", () => {
             durationMs: null,
           })),
         }),
-        reason: "Experiment auto-resume stopped: 21 consecutive discards/crashes",
+        reason: "Experiment loop stopped: 21 runs in a row without a kept change (21 measured, 0 with no result).",
       },
       {
         state: snapshot({
@@ -128,22 +136,31 @@ describe("experiment chat observer", () => {
     expect(inactive.facts).toEqual([])
   })
 
-  it("records compaction continuation before enqueueing the charter reminder", async () => {
-    const order: string[] = []
-    const observer = createExperimentChatObserver({
-      replay: async () => snapshot({ resumedTurns: 4 }),
-      record: async (fact) => {
-        order.push(`record:${fact.type}:${fact.type === "experiment.resumed" ? fact.payload.reason : ""}`)
-      },
-      enqueueSilentSystem: (message) => { order.push(`enqueue:${message}`) },
-      showSystemMessage: () => {},
-    })
+  it("shows once why log_experiment stopped the loop in this turn, and starts no work", async () => {
+    using clock = spyOn(Date, "now").mockReturnValue(1_000)
+    const h = harness()
+    h.observer.onToolInput(runToolUse)
+    const last = { run: 1, segment: 0, commit: "abc1234", metric: 9, metrics: {}, status: "discard" as const, theme: "cache", description: "slower", timestamp: 2_000, confidence: null, durationMs: null }
+    h.state.snapshot = snapshot({ mode: { active: false, workDir: null }, configuration: { ...snapshot().configuration!, maxIterations: 1 }, runs: [last] })
+    clock.mockReturnValue(last.timestamp)
+    await h.observer.onTurnComplete("turn_end")
+    expect(h.visible).toEqual(["Maximum experiments reached (1). The experiment loop is done."])
 
-    await observer.onCompactionContinuation()
+    // A later turn whose run_experiment the stopped loop refuses settled nothing.
+    h.observer.onToolInput(runToolUse)
+    await h.observer.onTurnComplete("turn_end")
+    expect(h.visible).toHaveLength(1)
+    expect(h.facts).toEqual([])
+    expect(h.silent).toEqual([])
+  })
 
-    expect(order[0]).toBe("record:experiment.resumed:compaction")
-    expect(order[1]).toContain("<experiment_resume>")
-    expect(order[1]).toContain("Re-read .experiment/charter.md after compaction")
+  it("contributes the run record to a reset only while the loop is active, and writes nothing", async () => {
+    const run = { run: 1, segment: 0, commit: "abc1234", metric: 9, metrics: {}, status: "keep" as const, theme: "cache", description: "faster", timestamp: 1, confidence: null, durationMs: null }
+    const h = harness(snapshot({ runs: [run] }))
+    expect(await h.observer.resetContribution()).toContain("| 1 | cache | keep | 9 |")
+    h.state.snapshot = snapshot({ runs: [run], mode: { active: false, workDir: "/repo" } })
+    expect(await h.observer.resetContribution()).toBeUndefined()
+    expect([h.facts, h.silent, h.visible]).toEqual([[], [], []])
   })
 })
 
@@ -178,6 +195,46 @@ function chatSeam(options: { readonly experiments: boolean }) {
 }
 
 describe("experiment chat observer seam", () => {
+  const temporary = temporaryDirectories()
+
+  it("A compaction of a waiting chat opens its fresh context with the run record and leaves the chat waiting", async () => {
+    const projectRoot = temporary("experiment-reset-")
+    const store = createSqliteEventStore(resolveEventStoreDbFile(projectRoot))
+    const sessionId = "experiment-reset"
+    const facts: ExperimentFact[] = [
+      { type: "experiment.mode.changed", version: 1, actor: "flywheel", payload: { active: true, workDir: "/repo" } },
+      { type: "experiment.initialized", version: 1, actor: "flywheel", payload: snapshot().configuration! },
+      { type: "experiment.run.recorded", version: 1, actor: "flywheel", payload: { run: 1, segment: 0, commit: "abc1234", metric: 9, metrics: {}, status: "keep", theme: "cache", description: "cache rows", confidence: null, durationMs: null } },
+    ]
+    for (const fact of facts) store.append({ aggregateId: `session:${sessionId}`, sessionId, timestamp: 1, ...fact })
+    // The hold that run_experiment leaves until log_experiment settles its result.
+    store.putInFlight(sessionId, "experiment.operation", "run", { state: "pending", result: { status: "measurement_failed", metrics: {}, durationMs: 5, measuredTree: "tree", resultTree: "tree" } })
+    const { chat, calls, parked } = await createStoredChatSession({
+      sessionId, conversationId: "experiment-reset-conversation", projectRoot,
+      reader: asAsyncEventReadSurface(store), writer: asAsyncEventWriter(store),
+      seed: async (tree) => {
+        await tree.appendMessage({ kind: "user", content: "optimize it", origin: "human" })
+        await tree.appendMessage({ kind: "assistant", content: "One run is done." })
+      },
+      overrides: { moduleSelection: () => composeFirstPartyModules(SHIPPED_MODULES.filter((module) => module.id === "experiments")) },
+    })
+    try {
+      expect(await chat.compact()).toBe(true)
+      await parked(1)
+      await Bun.sleep(20)
+      // Only the save round ran.
+      expect(calls).toHaveLength(1)
+
+      await chat.send("go on")
+      await parked(2)
+      expect(calls).toHaveLength(2)
+      expect(calls[1]?.[0]).toMatchObject({ kind: "user", origin: "system", content: expect.stringMatching(/The measurement failed, so log it with status crash\.[^]*\| 1 \| cache \| keep \| 9 \|/) })
+    } finally {
+      await chat.dispose()
+      store.close()
+    }
+  })
+
   it("A completed tool input reaches the experiments observer once; 500 text deltas in the same turn reach it zero times", async () => {
     const seam = chatSeam({ experiments: true })
     expect(seam.subscribed).toEqual(["tool.input.completed"])

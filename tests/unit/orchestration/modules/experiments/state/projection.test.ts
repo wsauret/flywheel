@@ -170,6 +170,20 @@ describe("createExperimentProjection", () => {
     expect(projection.snapshot()?.secondaryMetrics).toEqual([{ name: "memory_mb", unit: "mb" }])
   })
 
+  test("a start of experiment mode waits for its own initialization, also when an earlier start had one", async () => {
+    const store = openStore()
+    const initializedAfter = async (fact: ExperimentFact) => {
+      append(store, "s1", fact)
+      return (await createExperimentProjection(asAsyncEventReadSurface(store), "s1").replay())?.initializedSinceStart
+    }
+    expect(await initializedAfter(mode())).toBe(false)
+    expect(await initializedAfter(initialized(1))).toBe(true)
+    expect(await initializedAfter(run(1, 1, 10))).toBe(true)
+    expect(await initializedAfter(mode(false))).toBe(false)
+    expect(await initializedAfter(mode())).toBe(false)
+    expect(await initializedAfter(initialized(2))).toBe(true)
+  })
+
   test("the guard revision advances with the mode and the configuration only", async () => {
     const [reader, writer] = storePair()
     const projection = createExperimentProjection(asAsyncEventReadSurface(reader), "s1")

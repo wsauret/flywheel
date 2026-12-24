@@ -247,6 +247,7 @@ export function createChatRunnerLifecycle(lifecycleInput: ChatRunnerLifecycleInp
         onAssistantMessage: (message) => { moduleHosts.noteAssistantMessage(message.content) },
       }),
       ...(requestContext ? { requestContext } : {}),
+      resetContribution: () => moduleObserver.resetContribution(),
       ...busBridge,
       waitForEventCapacity: (signal) => lifecycleInput.eventBus.waitForCapacity(signal),
       onNotification: deps.onNotification,
@@ -298,7 +299,6 @@ export function createChatRunnerLifecycle(lifecycleInput: ChatRunnerLifecycleInp
           durability.begin()
           busBridge.lifecycle.onTurnResumed()
         },
-        onCompactionContinuation: () => moduleObserver.onCompactionContinuation(),
         onTurnEnded: ({ runtimeConfig, contentRefused }) => {
           if (isLiveTurn(turn)) {
             lastTurnEnding = turn.completion.turnEnded(contentRefused === true)
