@@ -1,5 +1,4 @@
-import { capacityWaitReasonText, type SessionNotice } from "../../../infra/substrate/events/session-notice.js"
-import { formatDateTime } from "../../../protocol/client/format.js"
+import type { SessionNotice } from "../../../infra/substrate/events/session-notice.js"
 import { composeSegments, type MetadataSegment, type SpinnerStatus } from "./spinner-status-model.js"
 
 export function noticeSpinnerStatus(notice: SessionNotice, width: number, nowMs = Date.now()): SpinnerStatus {
@@ -12,12 +11,8 @@ export function noticeSpinnerStatus(notice: SessionNotice, width: number, nowMs 
     : notice.severity === "error"
       ? "Disconnected"
       : "Waiting"
-  const segments: MetadataSegment[] = [{ text: notice.title, colored: notice.severity !== "info" }]
-  if (notice.wait) {
-    const { model, reason } = notice.wait
-    if (model !== undefined && reason !== undefined) segments.push({ text: `${model}: ${capacityWaitReasonText(reason)}`, colored: false })
-    segments.push({ text: `${notice.wait.agentName} continues at ${formatDateTime(notice.wait.continuesAt, nowMs)}`, colored: false })
-  }
+  // A capacity wait states its title and details in CapacityWaitNotice above the prompt.
+  const segments: MetadataSegment[] = notice.wait ? [] : [{ text: notice.title, colored: notice.severity !== "info" }]
   if (retry) {
     const attempt = retry.maxRetries ? `${retry.count}/${retry.maxRetries}` : `${retry.count}`
     segments.push({ text: `retry ${attempt}`, colored: false })
