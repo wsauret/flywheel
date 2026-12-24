@@ -1,0 +1,26 @@
+src/tui/child-viewer/child-session-body.tsx
+  h_4b47e9e4a8b456 23,123-124,175
+src/tui/components/activity/spinner-status-notice.ts
+  h_4b47e9e4a8b456 1,14-15
+src/tui/components/notices/capacity-wait-notice.tsx
+  h_4b47e9e4a8b456 1-27
+src/tui/shell/shell-composer.tsx
+  h_4b47e9e4a8b456 16,104-105,148
+tests/unit/tui/child-viewer/child-session-viewer.test.tsx
+  h_4b47e9e4a8b456 31,105-114
+tests/unit/tui/components/composer/frame/prompt-border-layout.test.ts
+  h_4b47e9e4a8b456 295,307-308,311
+tests/unit/tui/components/notices/capacity-wait-notice.test.tsx
+  h_4b47e9e4a8b456 1-35
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "b1371dcf5b1304a593890546724e9ae9913ca934",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
