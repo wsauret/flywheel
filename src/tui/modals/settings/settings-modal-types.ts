@@ -67,7 +67,7 @@ interface InteractiveRow {
   keywords?: string
   tokens?: readonly string[]
   /** What the row's value applies to, shown beside its name: a chat scope,
-   *  this project or the name of the profile the row edits. Undefined for a row that
+   *  or the name of the project or the profile the row edits. Undefined for a row that
    *  applies to every project (PI-INTERACTION-199). */
   scopeMark?: Accessor<string | undefined>
   /** Why the authored value could not be applied as written. The row is

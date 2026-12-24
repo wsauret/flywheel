@@ -2,7 +2,7 @@ import { headerReadingIds } from "./header-composition.js"
 import type { KernelHeaderReadingId } from "./session-readings.js"
 
 /** The readings that show until the person changes the choice (PI-INTERACTION-232). */
-export const DEFAULT_HEADER: readonly KernelHeaderReadingId[] = ["context", "money-spent", "subscription-value", "time", "token-speed"]
+export const DEFAULT_HEADER: readonly KernelHeaderReadingId[] = ["project", "context", "money-spent", "subscription-value", "time", "token-speed"]
 
 /** How many whole tabs the terminal header always shows until the person changes it (PI-INTERACTION-235). */
 export const DEFAULT_HEADER_TABS = 1

@@ -1,7 +1,8 @@
 import { createSignal, onCleanup } from "solid-js"
 import { mcpClientAction, mcpDescriptionLabel, mcpDescriptionProblem, mcpDomain, mcpEnabledAction, mcpProjectEnabledAction, mcpRemovable, mcpRepairAction, type McpStatusRow } from "../../../protocol/modules/mcp.js"
+import { projectNameOf } from "../../../protocol/client/format.js"
 import type { ListModalKeyEvent } from "../../components/modal/select/modal-list-keys.js"
-import type { TuiSurfaceHost } from "../../tui-module.js"
+import type { TuiControllerHost, TuiSurfaceHost } from "../../tui-module.js"
 import { createControlledTextEditor, SINGLE_LINE_TEXT_ENTRY_POLICY } from "../../terminal/keymap/text-entry.js"
 import { createKeyedListSelection } from "../../hooks/overlays/modals/create-keyed-list-selection.js"
 
@@ -37,7 +38,7 @@ export function createMcpOperations(host: Pick<TuiSurfaceHost, "client" | "showT
 }
 
 /** Each opening owns its cursor, review and description edit; protocol rows remain the authority. */
-export function createMcpList(host: Pick<TuiSurfaceHost, "read" | "client" | "showToast" | "close">, operations = createMcpOperations(host)) {
+export function createMcpList(host: Pick<TuiSurfaceHost, "read" | "client" | "showToast" | "close"> & Pick<TuiControllerHost, "projectRoot">, operations = createMcpOperations(host)) {
   const [review, setReview] = createSignal<McpRemovalState>()
   const [editing, setEditing] = createSignal<McpDescriptionEdit>()
   const editor = createControlledTextEditor({
@@ -65,10 +66,11 @@ export function createMcpList(host: Pick<TuiSurfaceHost, "read" | "client" | "sh
     if (action?.kind === "authenticate") operations.run(`Authenticating ${row.name}...`, { type: "mcp.authenticate", server: row.name }, `${row.name} authenticated`, () => active)
     else if (action?.kind === "reconnect") operations.run(`Reconnecting ${row.name}...`, { type: "mcp.reconnect", server: row.name }, `${row.name} connected`, () => active)
   }
-  const setEnabled = (project = false) => {
+  const project = () => projectNameOf(host.projectRoot())
+  const setEnabled = (projectOnly = false) => {
     const row = selected()
     if (!row || held()) return
-    const action = project ? mcpProjectEnabledAction(row) : mcpEnabledAction(row)
+    const action = projectOnly ? mcpProjectEnabledAction(row, project()) : mcpEnabledAction(row, project())
     if (action) operations.run(`${action.enabled ? "Enabling" : "Disabling"} ${row.name}...`, { type: "mcp.setEnabled", server: row.name, scope: action.scope, enabled: action.enabled, expected: row.expected }, `${row.name} ${action.enabled ? "enabled" : "disabled"}`, () => active)
   }
   const setClient = () => {
@@ -149,7 +151,7 @@ export function createMcpList(host: Pick<TuiSurfaceHost, "read" | "client" | "sh
     event.preventDefault?.()
     return true
   }
-  return { rows, claudeAiConnectors, cursor, selected, select, navigationRevision: selection.revision, pending, review, repair, setEnabled, setClient, describe, description, cancelDescription, saveDescription, paste, toggleClaudeAiConnectors, remove, cancel, confirm, close, key }
+  return { rows, project, claudeAiConnectors, cursor, selected, select, navigationRevision: selection.revision, pending, review, repair, setEnabled, setClient, describe, description, cancelDescription, saveDescription, paste, toggleClaudeAiConnectors, remove, cancel, confirm, close, key }
 }
 
 export type McpList = ReturnType<typeof createMcpList>

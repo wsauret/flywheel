@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test"
 
-import { chatScopeChoices, formatAutoDeleteSessionDays, formatClock, formatDateTime, parseAutoDeleteSessionDays, settingScopeMark } from "../../../../src/protocol/client/format.js"
+import { chatScopeChoices, formatAutoDeleteSessionDays, formatClock, formatDateTime, parseAutoDeleteSessionDays, projectNameOf, settingScopeMark } from "../../../../src/protocol/client/format.js"
 
 test("the active profile mark follows the selected chat scope, not the profile name", () => {
   expect(chatScopeChoices(undefined)).toEqual([{ scope: { kind: "defaults" }, label: "New chats" }])
@@ -9,10 +9,13 @@ test("the active profile mark follows the selected chat scope, not the profile n
     { scope: { kind: "defaults" }, label: "New chats" },
     { scope: { kind: "defaults-and-session", sessionId: "current" }, label: "Both" },
   ])
-  expect(settingScopeMark("chat", "Home")).toBe("New chats")
-  expect(settingScopeMark("chat", "Home", "session")).toBe("This chat")
-  expect(settingScopeMark("chat", "Home", "defaults-and-session")).toBe("Both")
-  expect(settingScopeMark("profile", "Home", "session")).toBe("Home")
+  const names = { profile: "Home", project: "flywheel" }
+  expect(settingScopeMark("chat", names)).toBe("New chats")
+  expect(settingScopeMark("chat", names, "session")).toBe("This chat")
+  expect(settingScopeMark("chat", names, "defaults-and-session")).toBe("Both")
+  expect(settingScopeMark("profile", names, "session")).toBe("Home")
+  expect(settingScopeMark("project", names, "session")).toBe("flywheel")
+  expect(settingScopeMark("account", names, "session")).toBeUndefined()
 })
 
 test("automatic deletion reads as Off, one day, or plural days", () => {
@@ -53,4 +56,13 @@ describe("formatDateTime", () => {
   test("names the year only when it is not this year", () => {
     expect(formatDateTime(new Date(2025, 8, 6, 17, 21).getTime(), now)).toBe("Sep 6, 2025, 17:21")
   })
+})
+
+test.each([
+  ["/Users/me/code/flywheel", "flywheel"],
+  ["/srv/app/", "app"],
+  ["C:\\work\\tool", "tool"],
+  ["/", "/"],
+])("the project at %s is named %s", (root, name) => {
+  expect(projectNameOf(root)).toBe(name)
 })

@@ -53,6 +53,10 @@ export function headerStatistics(source: {
 
 const nothing = (reason: string, placeholder: string): HeaderReadingValue => ({ parts: [], words: reason, placeholder })
 
+/** The web header names the project and the branch beside the chat's title
+ *  (PI-INTERACTION-084), so their readings never show there, not even as a placeholder. */
+const BESIDE_THE_TITLE: HeaderReadingValue = { parts: [], words: "beside the chat title, when there is room" }
+
 const plain = (text: string) => ({ parts: [{ text }], words: text })
 
 /** Marks a last known value while the runtime recalculates it (PI-INTERACTION-237). */
@@ -158,11 +162,16 @@ export const KERNEL_HEADER_READINGS = [
     },
   },
   {
+    id: "project", label: "Project",
+    select: ({ surface, project }) => {
+      if (surface === "webview") return BESIDE_THE_TITLE
+      return project === undefined ? nothing("not known yet", "project") : plain(project)
+    },
+  },
+  {
     id: "branch", label: "Branch",
     select: ({ surface, branch }) => {
-      // The web header names the branch beside the chat's title (PI-INTERACTION-084),
-      // so this reading never shows there, not even as a placeholder.
-      if (surface === "webview") return { parts: [], words: "beside the chat title, when there is room" }
+      if (surface === "webview") return BESIDE_THE_TITLE
       return branch === undefined ? nothing("not on a branch", "no branch") : plain(branch)
     },
   },

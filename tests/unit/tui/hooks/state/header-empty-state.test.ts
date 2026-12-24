@@ -16,7 +16,7 @@ test("a blank new chat shows statistics once a side question records usage witho
     const [foregroundSummary, setSummary] = createSignal<SessionRow>(newChat)
     try {
       const header = headerDisplay({ signals: { budgetView, foregroundSummary, outputView: () => ({ blocks: [], streamingToolText: {} }) } })
-      expect(readingsText(header.drawn())).toBe("")
+      expect(readingsText(header.drawn())).toBe("project")
       setSummary(chatRow({ title: "New Chat", totalCost: 0.008698, totalTokens: 4329 }))
       setBudget({ ...unused, tokens: 4329, cost: 0.008698 })
       expect(readingsText(header.drawn())).toContain("~$0.01")

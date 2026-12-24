@@ -7,7 +7,7 @@ import type { ModuleConfigNumberListControl, ModuleConfigSectionBooleanControl, 
 import { Log } from "../../../infra/diagnostics/log.js"
 import type { FlywheelConfig } from "../../config/schema/schema.js"
 import type { RuntimeUiPatchInput } from "../../../protocol/runtime/runtime-ui-protocol-types.js"
-import { runtimeConfigCursor, type RuntimeConfigDiagnostic, type RuntimeConfigExpected, type RuntimeConfigMutation, type RuntimeConfigMutationResult, type RuntimeConfigStatusView, type RuntimeConfigView, type RuntimeConfigValues } from "../../../protocol/settings/runtime-config-protocol-types.js"
+import { runtimeConfigCursor, type RuntimeConfigDiagnostic, type RuntimeConfigMutation, type RuntimeConfigMutationResult, type RuntimeConfigStatusView, type RuntimeConfigView, type RuntimeConfigValues } from "../../../protocol/settings/runtime-config-protocol-types.js"
 import type { NotificationEpisodeInput } from "../../../infra/substrate/events/notification-episode.js"
 
 const NORMALIZED_WARNING = { code: "config-normalized", message: "Some configuration values were ignored or normalized." } as const
@@ -101,7 +101,7 @@ function projectRuntimeConfig(snapshot: RuntimeConfigSnapshot, projectRoot: stri
     tabsHintDismissed: config.tabs_hint_dismissed,
     ...(config.acknowledged_release_version === undefined ? {} : { acknowledgedReleaseVersion: config.acknowledged_release_version }),
     proactiveCompactionThreshold: config.proactive_compaction_threshold,
-    showBuild: config.projects[projectRoot]?.show_build ?? projectSettingDefinition("showBuild").defaultValue,
+    showBuild: config.show_build,
     autoDeleteSessionDays: config.projects[projectRoot]?.auto_delete_session_days ?? projectSettingDefinition("autoDeleteSessionDays").defaultValue,
     moduleSections: modules.sections,
     autoInstall: config.updates.auto_install,
@@ -187,7 +187,9 @@ export function createRuntimeConfigProjection(options: {
       if (command.type === "config.reset") {
         result = await options.owner.resetSettings(command.profileId)
       } else if (isProjectMutation(command)) {
-        result = await mutateProjectSetting(options.owner, options.projectRoot, command.setting)
+        // The client never names the project: this one is the attached project's.
+        const { id, expected, desired } = command.setting
+        result = await options.owner.mutateProjectSetting(id, options.projectRoot, expected.kind === "absent" ? projectSettingDefinition(id).defaultValue : expected.value, desired)
       } else if (command.setting.id === "module") {
         const { section: sectionKey, key, expected, desired } = command.setting
         const declared = installedModuleConfigSettings().find(({ moduleId, setting }) => view.values.moduleSelection.includes(moduleId) && setting.section === sectionKey && setting.key === key)
@@ -234,15 +236,6 @@ type ProjectMutation = Extract<RuntimeConfigMutation, { readonly target: { reado
 
 function isProjectMutation(command: RuntimeConfigMutation): command is ProjectMutation {
   return command.type === "config.mutate" && command.target?.kind === "project"
-}
-
-/** Writes one setting of the attached project; the client never names the project. */
-function mutateProjectSetting(owner: RuntimeConfigOwner, projectRoot: string, setting: ProjectMutation["setting"]): Promise<ConfigMutationResult> {
-  const expected = <T,>(value: RuntimeConfigExpected<T>, defaultValue: T): T => value.kind === "absent" ? defaultValue : value.value
-  switch (setting.id) {
-    case "showBuild": return owner.mutateProjectSetting(setting.id, projectRoot, expected(setting.expected, projectSettingDefinition(setting.id).defaultValue), setting.desired)
-    case "autoDeleteSessionDays": return owner.mutateProjectSetting(setting.id, projectRoot, expected(setting.expected, projectSettingDefinition(setting.id).defaultValue), setting.desired)
-  }
 }
 
 function failedMutation(result: Extract<ConfigMutationResult, { readonly ok: false }>): RuntimeConfigMutationResult {

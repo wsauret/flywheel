@@ -12,7 +12,7 @@ export function scopeSaveToast(scope: ModelModalScope, label: string, mirrored =
 }
 
 export function scopeBreadcrumbRoot(scope: ModelModalScope): string {
-  return scope === "workflow" ? "This workflow" : `${settingScopeMark("chat", undefined, scope)}`
+  return scope === "workflow" ? "This workflow" : `${settingScopeMark("chat", { profile: undefined, project: undefined }, scope)}`
 }
 
 export function scopeContextLine(scope: ModelModalScope, _tabOpen = false): string {

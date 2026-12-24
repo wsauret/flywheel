@@ -499,6 +499,7 @@ export function createModalModals(deps: ModalsDeps) {
       activateModuleRow: deps.activateModuleRow,
       authProfileSelection,
       settings: deps.settings,
+      projectRoot: signals.projectRoot,
       operations: deps.settingsOperations,
       updateStatus: signals.updateStatus,
       auth: signals.auth,

@@ -10,7 +10,7 @@ type Commit = Extract<GithubReading, { readonly kind: "commit" }>
 function rows(status: GithubStatusView | undefined, views: Partial<HeaderViews> = {}, editing = false) {
   const { chosen: [pullRequest, ci] } = composeHeader({
     choice: ["pull-request", "ci"], enabled: ["github-status"], editing,
-    views: { surface: "terminal", statistics: undefined, directory: "/repo", branch: "feature", read: moduleDomainReader((domain) => domain.domain === "github_status" ? status : undefined), ...views },
+    views: { surface: "terminal", project: "repo", statistics: undefined, directory: "/repo", branch: "feature", read: moduleDomainReader((domain) => domain.domain === "github_status" ? status : undefined), ...views },
   })
   if (pullRequest === undefined || ci === undefined) throw new Error("The module contributes both readings")
   return { pullRequest, ci }

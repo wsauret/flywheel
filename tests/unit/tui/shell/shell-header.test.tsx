@@ -131,7 +131,7 @@ async function renderHeader(options: {
 describe("the terminal header", () => {
   it("draws the tabs and the default readings to the right edge", async () => {
     const view = await renderHeader({ width: 120 })
-    expect(view.text()).toMatch(/Chat 1 +Chat 2 +Chat 3 +‹ › {2}\+ +24% ctx · \$0\.74 · ~\$0\.23 · 3m 09s · 101 tok\/s {2}$/)
+    expect(view.text()).toMatch(/Chat 1 +Chat 2 +‹ › {2}\+ +project · 24% ctx · \$0\.74 · ~\$0\.23 · 3m 09s · 101 tok\/s {2}$/)
     expect(view.lines()[2]).toHaveLength(120)
   })
 
@@ -271,12 +271,12 @@ describe("dragging a reading", () => {
     const view = await renderHeader()
     const from = view.text().indexOf("101 tok/s")
     await view.drag(from, from - 10, from - 45)
-    expect(view.readings()).toStartWith("101 tok/s · 24% ctx · $0.74")
+    expect(view.readings()).toStartWith("101 tok/s · project · 24% ctx · $0.74")
     expect(view.colorOf("101 tok/s")?.equals(theme.primary)).toBe(true)
     expect(view.saved.writes).toEqual([])
     await view.drop(from - 45)
-    expect(view.saved.writes).toEqual([{ kind: "move", id: "token-speed", before: "context" }])
-    expect(view.readings()).toStartWith("101 tok/s · 24% ctx · $0.74")
+    expect(view.saved.writes).toEqual([{ kind: "move", id: "token-speed", before: "project" }])
+    expect(view.readings()).toStartWith("101 tok/s · project · 24% ctx · $0.74")
     expect(view.colorOf("101 tok/s")?.equals(theme.text)).toBe(true)
     expect(view.activated).toEqual([])
   })
@@ -286,7 +286,7 @@ describe("dragging a reading", () => {
     const from = view.text().indexOf("· 101 tok/s")
     await view.drag(from, from - 45, from - 47)
     await view.drop(from - 47)
-    expect(view.saved.writes).toEqual([{ kind: "move", id: "token-speed", before: "context" }])
+    expect(view.saved.writes).toEqual([{ kind: "move", id: "token-speed", before: "project" }])
   })
 
   it("saves nothing and runs nothing when it returns to its place", async () => {
@@ -305,7 +305,7 @@ describe("dragging a reading", () => {
     await view.drag(from, from - 45)
     view.setElapsed(190_000)
     await view.result.flush()
-    expect(view.readings()).toBe("101 tok/s · 24% ctx · $0.74 · ~$0.23 · 3m 10s")
+    expect(view.readings()).toBe("101 tok/s · project · 24% ctx · $0.74 · ~$0.23 · 3m 10s")
     await view.drop(from - 45)
     expect(view.saved.writes).toHaveLength(1)
   })
@@ -314,7 +314,7 @@ describe("dragging a reading", () => {
 describe("the switcher", () => {
   it("takes the tabs' place and moves to the next and the previous chat", async () => {
     const view = await renderHeader({ width: 70, tabs: 0 })
-    expect(view.text()).toMatch(/^ +‹ 1\/4 › {2}\+ +24% ctx/)
+    expect(view.text()).toMatch(/^ +‹ 1\/4 › {2}\+ +project · 24% ctx/)
     await view.click(view.text().indexOf("›"))
     expect(view.front()).toBe("chat-2")
     expect(view.text()).toContain("‹ 2/4 ›")
@@ -364,7 +364,7 @@ describe("the header editor", () => {
     await view.key("ARROW_RIGHT", "ARROW_RIGHT", "ARROW_LEFT")
     expect(view.saved.saved()?.tabs).toBe(2)
     await view.key("ARROW_DOWN", " ")
-    expect(view.saved.saved()).toEqual({ choice: ["context", "money-spent", "subscription-value", "time", "token-speed"], tabs: 1 })
+    expect(view.saved.saved()).toEqual({ choice: ["project", "context", "money-spent", "subscription-value", "time", "token-speed"], tabs: 1 })
     await view.key("ESCAPE")
     expect(view.lines()[3]?.trim()).toBe("")
   })
@@ -374,16 +374,16 @@ describe("the header editor", () => {
     const blank = view.text()
     expect(blank).not.toMatch(/ctx|\$|00s|tok\/s/)
     await view.openEditor()
-    expect(view.readings()).toBe("0% ctx · $0.00 · ~$0.00 · 00s · … tok/s")
+    expect(view.readings()).toBe("project · 0% ctx · $0.00 · ~$0.00 · 00s · … tok/s")
     for (const text of ["0% ctx", "$0.00", "… tok/s"]) expect(view.colorOf(text)?.equals(theme.textMuted)).toBe(true)
     expect(popup(view.lines()).find((row) => row.includes("Money spent"))).toContain("nothing spent yet")
     await view.key(" ")
-    expect(view.readings()).toBe("$0.00 · ~$0.00 · 00s · … tok/s")
+    expect(view.readings()).toBe("0% ctx · $0.00 · ~$0.00 · 00s · … tok/s")
     await view.key(" ")
-    expect(view.readings()).toBe("$0.00 · ~$0.00 · 00s · … tok/s · 0% ctx")
+    expect(view.readings()).toBe("0% ctx · $0.00 · ~$0.00 · 00s · … tok/s · project")
     // The header command while the editor is open puts a new editor in its place.
     await view.openEditor()
-    expect(view.text()).toContain("… tok/s · 0% ctx")
+    expect(view.text()).toContain("… tok/s · project")
     await view.key("ESCAPE")
     expect(view.text()).toBe(blank)
     // A press outside the popup closes it too.
@@ -429,14 +429,14 @@ describe("the header while its editor is open", () => {
     await view.drag(from, from - 10)
     // Down over a row of the popup, then to the left over the backdrop.
     for (const [x, y] of [[from - 10, row], [from - 45, row]] as const) { await view.result.mockMouse.moveTo(x, y); await view.result.flush() }
-    expect(view.readings()).toStartWith("101 tok/s · 24% ctx · $0.74")
-    expect(view.listed()).toEqual(["Token speed", "Context", "Money spent", "Subscription value", "Time"])
+    expect(view.readings()).toStartWith("101 tok/s · project · 24% ctx · $0.74")
+    expect(view.listed()).toEqual(["Token speed", "Project", "Context", "Money spent", "Subscription value", "Time"])
     expect(view.saved.writes).toEqual([])
     await view.result.mockMouse.moveTo(from - 10, row)
     await view.result.mockMouse.release(from - 10, row)
     await view.result.flush()
     expect(view.saved.writes).toEqual([{ kind: "move", id: "token-speed", before: "time" }])
-    expect(view.listed()).toEqual(["Context", "Money spent", "Subscription value", "Token speed", "Time"])
+    expect(view.listed()).toEqual(["Project", "Context", "Money spent", "Subscription value", "Token speed", "Time"])
 
     const time = view.text().indexOf("3m 09s")
     await view.drag(time, time - 45)
@@ -446,7 +446,7 @@ describe("the header while its editor is open", () => {
     expect(view.listed()[0]).toBe("Time")
     // The keys still go to the editor, whose selection stays with the reading that it was on.
     await view.key(" ")
-    expect(view.saved.writes.at(-1)).toEqual({ kind: "remove", id: "context" })
+    expect(view.saved.writes.at(-1)).toEqual({ kind: "remove", id: "project" })
     await view.key("ESCAPE")
     expect(view.popup()).toEqual([])
   })
@@ -457,8 +457,8 @@ describe("the header while its editor is open", () => {
     const from = view.text().indexOf("… tok/s")
     await view.drag(from, from - 45)
     await view.drop(from - 45)
-    expect(view.saved.writes).toEqual([{ kind: "move", id: "token-speed", before: "context" }])
-    expect(view.readings()).toBe("… tok/s · 0% ctx · $0.00 · ~$0.00 · 00s")
+    expect(view.saved.writes).toEqual([{ kind: "move", id: "token-speed", before: "project" }])
+    expect(view.readings()).toBe("… tok/s · project · 0% ctx · $0.00 · ~$0.00 · 00s")
     expect(view.listed()[0]).toBe("Token speed")
   })
 
@@ -493,7 +493,7 @@ describe("the header while its editor is open", () => {
     await view.click(view.text().indexOf("Chat 2"))
     expect(view.front()).toBe("chat-2")
     expect(context()).toEndWith("60%")
-    expect(view.readings()).toStartWith("60% ctx")
+    expect(view.readings()).toStartWith("project · 60% ctx")
     await view.click(view.text().indexOf("+"))
     expect(view.newChats()).toBe(1)
     const tab = view.text().indexOf("Chat 1")

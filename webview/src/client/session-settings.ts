@@ -71,7 +71,7 @@ export interface WorkspaceSettings {
   readonly shellWriteGuard: boolean
   readonly webSearchProvider: "chatgpt" | "exa"
   readonly showThinking: boolean
-  /** This project's Show build setting, as the connected runtime resolves it. */
+  /** Whether the welcome card shows the backend's build. */
   readonly showBuild: boolean
   readonly writeSyntaxTheme: WriteSyntaxThemeId
   readonly theme?: string

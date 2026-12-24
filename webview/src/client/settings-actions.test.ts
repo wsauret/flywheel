@@ -237,14 +237,16 @@ test("automatic deletion writes whole days with the published value as its expec
 /** The workspace switches that the browser writes directly, each through its own action and setting. */
 const WORKSPACE_SWITCHES = [
   { name: "Idle compaction", kind: "set-idle-compaction", id: "idleCompaction" },
+  { name: "Show build", kind: "set-show-build", id: "showBuild" },
   { name: "Restrict Bash writes", kind: "set-shell-write-guard", id: "shellWriteGuard" },
 ] as const
 
 for (const { name, kind, id } of WORKSPACE_SWITCHES) describe(`${name} settings action`, () => {
+  const on: PanelSettings = { ...nordSettings, [id]: true }
   const off: PanelSettings = { ...nordSettings, [id]: false }
 
-  test("writes the workspace opt-out once even when selected again", async () => {
-    const fixture = settingsActionsFixture({ kind: "committed", revision: 2 }, off)
+  test("writes off for the account once even when selected again", async () => {
+    const fixture = settingsActionsFixture({ kind: "committed", revision: 2 }, off, on)
 
     assert.deepEqual(await fixture.actions.applySetting({ kind, on: false }), { kind: "applied" })
     assert.deepEqual(fixture.mutations, [{
@@ -257,8 +259,8 @@ for (const { name, kind, id } of WORKSPACE_SWITCHES) describe(`${name} settings 
     assert.equal(fixture.mutations.length, 1)
   })
 
-  test("can turn the setting on again from the current opt-out", async () => {
-    const fixture = settingsActionsFixture({ kind: "committed", revision: 2 }, nordSettings, off)
+  test("can turn the setting on again", async () => {
+    const fixture = settingsActionsFixture({ kind: "committed", revision: 2 }, on, off)
 
     await fixture.actions.applySetting({ kind, on: true })
     assert.deepEqual(fixture.mutations, [{
@@ -266,22 +268,6 @@ for (const { name, kind, id } of WORKSPACE_SWITCHES) describe(`${name} settings 
       setting: { id, expected: { kind: "value", value: false }, desired: true },
     }])
     assert.equal(fixture.settings()[id], true)
-  })
-})
-
-describe("Show build settings action", () => {
-  test("writes to the connected project scope and refreshes the projection", async () => {
-    const fixture = settingsActionsFixture({ kind: "committed", revision: 2 }, { ...nordSettings, showBuild: true })
-
-    const outcome = await fixture.actions.applySetting({ kind: "set-show-build", on: true })
-
-    assert.deepEqual(outcome, { kind: "applied" })
-    assert.deepEqual(fixture.mutations, [{
-      type: "config.mutate",
-      target: { kind: "project" },
-      setting: { id: "showBuild", expected: { kind: "value", value: false }, desired: true },
-    }])
-    assert.equal(fixture.settings().showBuild, true)
   })
 })
 

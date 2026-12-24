@@ -28,7 +28,7 @@ export function McpModal(props: { list: McpList }) {
   const [viewport, setViewport] = createSignal<ScrollBoxRenderable>()
   const removal = createMemo(() => {
     const state = review()
-    return state ? mcpRemovalConfirmation({ ...state.row, name: truncateToWidth(state.row.name, modalWidth() - 18) }) : undefined
+    return state ? mcpRemovalConfirmation({ ...state.row, name: truncateToWidth(state.row.name, modalWidth() - 18) }, props.list.project()) : undefined
   })
   const menu = createMemo(() => {
     const row = props.list.selected()
@@ -120,14 +120,14 @@ interface McpMenuAction {
 }
 
 function menuActions(row: McpStatusRow, list: McpList): readonly McpMenuAction[] {
-  const project = mcpProjectEnabledAction(row)
+  const project = mcpProjectEnabledAction(row, list.project())
   const client = mcpClientAction(row)
   const description = mcpDescriptionLabel(row)
   const action = mcpRepairAction(row)
   const repair = action === undefined ? undefined : { key: action.kind === "reconnect" ? "enter/r" : "enter", label: action.label }
   return [
     ...(repair ? [{ ...repair, destructive: false, run: list.repair }] : []),
-    { key: "e", label: mcpEnabledAction(row).label, destructive: false, run: () => list.setEnabled() },
+    { key: "e", label: mcpEnabledAction(row, list.project()).label, destructive: false, run: () => list.setEnabled() },
     ...(project ? [{ key: "p", label: project.label, destructive: false, run: () => list.setEnabled(true) }] : []),
     ...(client ? [{ key: "c", label: client.label, destructive: false, run: list.setClient }] : []),
     ...(description ? [{ key: "t", label: description, destructive: false, run: list.describe }] : []),

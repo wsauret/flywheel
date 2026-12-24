@@ -87,12 +87,12 @@ describe("compare-and-swap model assignment and project binding writes", () => {
 
 describe("project setting writes", () => {
   test.each([
-    ["commented headers for both projects", '[projects."/scratch/a"] # mine\nshow_build = true\n\n[projects."/scratch/b"] # kept\nauto_delete_session_days = 90\n'],
-    ["an inline projects table", 'projects = { "/scratch/a" = { show_build = true }, "/scratch/b" = { auto_delete_session_days = 90 } }\n'],
-    ["dotted project keys", '[projects]\n"/scratch/a".show_build = true\n"/scratch/b".auto_delete_session_days = 90\n'],
+    ["commented headers for both projects", '[projects."/scratch/a"] # mine\nauto_delete_session_days = 30\n\n[projects."/scratch/b"] # kept\nauto_delete_session_days = 90\n'],
+    ["an inline projects table", 'projects = { "/scratch/a" = { auto_delete_session_days = 30 }, "/scratch/b" = { auto_delete_session_days = 90 } }\n'],
+    ["dotted project keys", '[projects]\n"/scratch/a".auto_delete_session_days = 30\n"/scratch/b".auto_delete_session_days = 90\n'],
   ])("writes into that project only, with %s", (_authoredAs, text) => {
     expect(Bun.TOML.parse(patchProjectSetting(text, "/scratch/a", "auto_delete_session_days", 1))).toEqual({
-      projects: { "/scratch/a": { show_build: true, auto_delete_session_days: 1 }, "/scratch/b": { auto_delete_session_days: 90 } },
+      projects: { "/scratch/a": { auto_delete_session_days: 1 }, "/scratch/b": { auto_delete_session_days: 90 } },
     });
   });
 });

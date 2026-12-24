@@ -31,14 +31,26 @@ export function modelScopeRestriction(workflowAgent: boolean, chatId: string | u
   return undefined
 }
 
+/** The name of the project at `root`, as every client shows it: the last segment of
+ *  the path in either separator, or the root itself when it has none. */
+export function projectNameOf(root: string): string {
+  return root.split(/[\\/]/).filter(Boolean).at(-1) ?? root
+}
+
+/** What a setting's scope mark names (PI-INTERACTION-199). Each is undefined until the client knows it. */
+interface SettingScopeNames {
+  readonly profile: string | undefined
+  readonly project: string | undefined
+}
+
 /** The displayed and searchable mark of a setting. Pass the selected write target
  *  for a chat row. Without an open chat, only the defaults can change. */
-export function settingScopeMark(scope: SettingScope, profileName: string | undefined, target: RuntimeAuthProfileWriteScope["kind"] = "defaults"): string | undefined {
+export function settingScopeMark(scope: SettingScope, names: SettingScopeNames, target: RuntimeAuthProfileWriteScope["kind"] = "defaults"): string | undefined {
   switch (scope) {
     case "account": return undefined
     case "chat": return CHAT_SCOPE_LABELS[target]
-    case "project": return "This project"
-    case "profile": return profileName
+    case "project": return names.project
+    case "profile": return names.profile
   }
 }
 

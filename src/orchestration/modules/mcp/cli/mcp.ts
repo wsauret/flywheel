@@ -2,6 +2,7 @@ import { createInterface } from "node:readline"
 import { isDeepStrictEqual } from "node:util"
 import { Redacted, Schema } from "effect"
 import { MCP_REGISTRATION_HINT, mcpClientReason, mcpRemovalConfirmation, type McpConnectionStatusRow } from "../../../../protocol/modules/mcp.js"
+import { projectNameOf } from "../../../../protocol/client/format.js"
 import type { AccountDirectories, StartupDirectories } from "../../../../infra/platform/files/directory-authorities.js"
 import { openExternalUrl, type ExternalUrlOpener } from "../../../../infra/substrate/output/notify/open-external-url.js"
 import type { LauncherScope } from "../../../../infra/process-supervisor.js"
@@ -444,7 +445,7 @@ async function removeConfiguredServer(owner: RuntimeConfigOwner, config: McpConf
   const override = isMcpEnabledOverride(selected)
   const confirmation = scope === "project" && override
     ? "Remove this project's enabled override? This restores the inherited global enabled state. Saved credentials are kept."
-    : mcpRemovalConfirmation({ name, definitionScope: scope, hasGlobalFallback: config.servers[name] !== undefined }).message
+    : mcpRemovalConfirmation({ name, definitionScope: scope, hasGlobalFallback: config.servers[name] !== undefined }, projectNameOf(projectRoot)).message
   const answer = await (options.prompt ?? promptFromTerminal)(`${confirmation} [y/N] `)
   if (!/^(?:y|yes)$/i.test(answer.trim())) { console.log("MCP removal canceled."); return }
   const result = await removeMcpServer(owner, { projectRoot, server: name, scope, expected })

@@ -300,13 +300,13 @@ foreground_bash_hold_seconds = 240
 
 - Type: `array`
 - Constraints: list of strings
-- Default: `["context","money-spent","subscription-value","time","token-speed"]`
+- Default: `["project","context","money-spent","subscription-value","time","token-speed"]`
 - Application: `live`. Applies to the running interface immediately.
 
 Choose what the header shows, and in what order.
 
 ```toml
-header = ["context", "money-spent", "subscription-value", "time", "token-speed"]
+header = ["project", "context", "money-spent", "subscription-value", "time", "token-speed"]
 ```
 
 ## `header_tabs`
@@ -2514,22 +2514,7 @@ Permanently delete this project's chats that no one has used for this many days.
 
 ```toml
 [projects."/workspace/project"]
-show_build = false
 auto_delete_session_days = 0
-```
-
-### `projects."*".show_build`
-
-- Type: `boolean`
-- Default: `false`
-- Application: `live`. Applies to the running interface immediately.
-
-Show the build on this project's cards.
-
-```toml
-[projects."/workspace/project"]
-auto_delete_session_days = 0
-show_build = true
 ```
 
 ## `remote`
@@ -2574,6 +2559,20 @@ Refuse Bash commands that write outside the project.
 
 ```toml
 shell_write_guard = true
+```
+
+## `show_build`
+
+### `show_build`
+
+- Type: `boolean`
+- Default: `false`
+- Application: `live`. Applies to the running interface immediately.
+
+Show the backend build id on the welcome card.
+
+```toml
+show_build = false
 ```
 
 ## `show_thinking`
