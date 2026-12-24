@@ -1,0 +1,14 @@
+tests/unit/orchestration/modules/code-mode/code-variables.test.ts
+  h_4b47e9e4a8b456 167-176,179-186,192
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "3f7c6608f767e81318a763d7227e33edf82f9198",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
