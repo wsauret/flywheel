@@ -1,8 +1,9 @@
 import { expect, test } from "bun:test"
+import { constants, getPriority, setPriority } from "node:os"
 
 import type { DebugLogRecordInput } from "../../../../../src/infra/diagnostics/debug-log.js"
 import { Log } from "../../../../../src/infra/diagnostics/log.js"
-import { prioritizeEventLoop } from "../../../../../src/infra/process/container/event-loop-priority.js"
+import { prioritizeEventLoop, raiseNormalProcess } from "../../../../../src/infra/process/container/event-loop-priority.js"
 
 const USER_INITIATED = 0x19
 
@@ -30,6 +31,35 @@ test.skipIf(process.platform !== "darwin")("the calling thread takes the user-in
   } finally {
     worker.terminate()
     URL.revokeObjectURL(url)
+  }
+})
+
+const { PRIORITY_LOW, PRIORITY_BELOW_NORMAL, PRIORITY_NORMAL, PRIORITY_ABOVE_NORMAL, PRIORITY_HIGH } = constants.priority
+
+test.each([
+  ["normal", PRIORITY_NORMAL, [PRIORITY_ABOVE_NORMAL]],
+  ["above normal", PRIORITY_ABOVE_NORMAL, []],
+  ["high", PRIORITY_HIGH, []],
+  ["below normal", PRIORITY_BELOW_NORMAL, []],
+  ["low", PRIORITY_LOW, []],
+])("only a process at the normal Windows class is raised: %s", (_name, current, expected) => {
+  const set: number[] = []
+  raiseNormalProcess({
+    getPriority: () => current,
+    setPriority: (...args: number[]) => { set.push(...args) },
+  })
+  expect(set).toEqual(expected)
+})
+
+// A run inside a lowered tool command is skipped, because the command's job
+// holds this process below normal.
+test.skipIf(process.platform !== "win32" || getPriority() !== PRIORITY_NORMAL)("the calling process takes the class above normal on Windows", () => {
+  const before = getPriority()
+  try {
+    prioritizeEventLoop()
+    expect(getPriority()).toBe(PRIORITY_ABOVE_NORMAL)
+  } finally {
+    setPriority(before)
   }
 })
 

@@ -143,7 +143,7 @@ Process exit, observed through owned-process supervision, is the only death sign
 
 ## ARCH-RUNTIME-021: Tool commands run at lower priority inside a normal service class
 
-Tool commands and their supervisors run at a lower OS scheduling priority established before their payload starts. The account process, the state Worker, and the executor are not lowered, and the event loops that carry an interrupt are scheduled ahead of tool commands. Every service registration runs the service tree at the normal interactive class, with no manager stop for elapsed time or battery state and no stop timeout shorter than the service's own drain.
+Tool commands and their supervisors run at a lower OS scheduling priority established before their payload starts. The account process, the state Worker, and the executor are not lowered, and the event loops that carry an interrupt are scheduled ahead of tool commands. On Windows, the account process and the executor run one priority class above normal, which no command that they start inherits. Every service registration runs the service tree at the normal interactive class, with no manager stop for elapsed time or battery state and no stop timeout shorter than the service's own drain.
 
 Not: A background-class service registration, which throttles every descendant with no way out.
 
