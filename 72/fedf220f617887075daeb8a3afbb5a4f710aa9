@@ -1,0 +1,34 @@
+docs/architecture-intent/providers.md
+  h_4b47e9e4a8b456 490-494
+src/infra/providers/llm/models/model-compat.ts
+  h_4b47e9e4a8b456 3,312-318
+src/orchestration/agent-runtime/llm/adapters/openai/openai-adapter-helpers.ts
+  h_4b47e9e4a8b456 15,71,79-81
+src/orchestration/agent-runtime/llm/adapters/openai/openai-responses.ts
+  h_4b47e9e4a8b456 4,25,41,44
+src/orchestration/agent-runtime/llm/adapters/openai/openai.ts
+  h_4b47e9e4a8b456 15,83
+src/orchestration/agent-runtime/llm/conversions/openai-responses.ts
+  h_4b47e9e4a8b456 13-14,202-204
+src/orchestration/agent-runtime/llm/provider-description.ts
+  h_4b47e9e4a8b456 4,29-33,68
+tests/unit/orchestration/agent-runtime/llm/adapters/openai/chatgpt-backend/websocket.test.ts
+  h_4b47e9e4a8b456 10,295
+tests/unit/orchestration/agent-runtime/llm/adapters/openai/openai-custom-tools.test.ts
+  h_4b47e9e4a8b456 3,6,43,71-141
+tests/unit/orchestration/agent-runtime/llm/provider-description.test.ts
+  h_4b47e9e4a8b456 2-3,21-34
+tests/unit/orchestration/agent-runtime/llm/routing/client-factory-supergrok.test.ts
+  h_4b47e9e4a8b456 4,9,15,36-37,41,73-74,78,90-91
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "72fedf220f617887075daeb8a3afbb5a4f710aa9",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
