@@ -75,8 +75,8 @@ describe("MCP modal", () => {
       await rendered.renderOnce()
       const narrow = rendered.captureCharFrame().split("\n")
       const menuTop = narrow.findIndex((line) => line.includes("enter  Authenticate"))
-      expect(narrow.slice(menuTop + 1, menuTop + 4).map((line) => line.match(/│\s+(\S+)\s/)?.[1])).toEqual(["e", "p", "d"])
-      expect(narrow[menuTop + 3]).toContain("Remove")
+      expect(narrow.slice(menuTop + 1, menuTop + 5).map((line) => line.match(/│\s+(\S+)\s/)?.[1])).toEqual(["e", "p", "t", "d"])
+      expect(narrow[menuTop + 4]).toContain("Remove")
       rendered.resize(80, 30)
       await rendered.renderOnce()
       await press("Disable in all projects")
@@ -211,6 +211,106 @@ describe("MCP modal", () => {
       const flywheel = rendered.captureCharFrame()
       expect(flywheel).not.toContain("Connects through")
       expect(flywheel).toContain("c  Use Claude as client")
+    } finally { rendered.renderer.destroy() }
+  })
+  test("shows a description on its row and edits it in a field under the list", async () => {
+    const commands: FrontendMutation[] = []
+    const row: McpStatusRow = { ...global, status: "ready", description: "Tickets" }
+    const read = moduleDomainReader((domain) => domain.domain === mcpDomain.domain ? { servers: [row, { ...row, name: "plain", description: undefined }], claudeAiConnectors: false } : undefined)
+    const dispatch = runtimeDispatch({ "mcp.setDescription": async (request: FrontendMutation) => { commands.push(request); return { ok: true } } })
+    let list: ReturnType<typeof createMcpList> | undefined
+    let colors: ReturnType<typeof useTheme>["theme"] | undefined
+    function Harness() {
+      colors = useTheme().theme
+      list = createMcpList({ read, client: { dispatch }, showToast: () => {}, close: () => {} })
+      return <McpModal list={list} />
+    }
+    const rendered = await testRender(() => <ThemeProvider mode="dark"><Harness /></ThemeProvider>, { width: 100, height: 40 })
+    try {
+      await rendered.renderOnce()
+      const lines = () => rendered.captureCharFrame().split("\n")
+      const press = async (label: string) => {
+        const y = lines().findIndex((line) => line.includes(label))
+        await rendered.mockMouse.pressDown(lines()[y]!.indexOf(label), y)
+        await rendered.mockMouse.release(lines()[y]!.indexOf(label), y)
+        await rendered.renderOnce()
+      }
+      expect(rendered.captureCharFrame()).not.toContain("Global server · Tickets")
+      const factLine = lines().findIndex((line) => line.includes("Global server"))
+      expect(lines()[factLine + 1]).toContain("Tickets")
+      expect(lines()[factLine + 1]!.indexOf("Tickets")).toBe(lines()[factLine]!.indexOf("Global server"))
+      expect(rendered.captureSpans().lines[factLine + 1]?.spans.some((span) => span.text.includes("Tickets") && span.fg.equals(colors!.textMuted))).toBe(true)
+      await press("Edit description")
+      const frame = rendered.captureCharFrame()
+      expect(frame).toContain("Server description: work")
+      expect(frame).toContain("One line that agents read when they choose tools.")
+      expect(frame).toContain("enter save · esc cancel")
+      expect(frame).not.toContain("d  Remove")
+      // The field is in the box that the other value fields use.
+      const field = lines().findIndex((line) => line.includes("│ Tickets"))
+      expect(lines()[field - 1]).toContain("╭──")
+      expect(lines()[field + 1]).toContain("╰──")
+      list?.paste("x".repeat(153))
+      await rendered.renderOnce()
+      const fits = lines()
+      expect(fits.join("\n")).toContain("> Save")
+      list?.paste("x".repeat(11))
+      await rendered.renderOnce()
+      expect(rendered.captureSpans().lines.flatMap((line) => line.spans).some((span) => span.text.includes("Use at most 160 characters; this text has 171.") && span.fg.equals(colors!.error))).toBe(true)
+      expect(lines()).toHaveLength(fits.length)
+      expect(lines().findIndex((line) => line.includes("Save"))).toBe(fits.findIndex((line) => line.includes("Save")))
+      expect(rendered.captureCharFrame()).not.toContain("> Save")
+      await press("Save")
+      expect(commands).toEqual([])
+      await press("Cancel")
+      expect(rendered.captureCharFrame()).not.toContain("Server description")
+      list?.select(1)
+      await rendered.renderOnce()
+      await press("Add description")
+      list?.paste("Notes")
+      await press("Save")
+      expect(commands).toEqual([{ type: "mcp.setDescription", server: "plain", description: "Notes", expected: "reviewed" }])
+    } finally { rendered.renderer.destroy() }
+  })
+  test.each([100, 44])("a 160-character description wraps in full on the selected row and is cut with a mark on the others, at %d columns", async (width) => {
+    const description = `${"Orders and refunds of the shop ".repeat(5)}today`
+    expect(description).toHaveLength(160)
+    const row: McpStatusRow = { ...global, status: "ready", description }
+    const read = moduleDomainReader((domain) => domain.domain === mcpDomain.domain ? { servers: [row, { ...row, name: "plain", description: undefined }], claudeAiConnectors: false } : undefined)
+    let list: ReturnType<typeof createMcpList> | undefined
+    function Harness() {
+      list = createMcpList({ read, client: { dispatch: runtimeDispatch({}) }, showToast: () => {}, close: () => {} })
+      return <McpModal list={list} />
+    }
+    const rendered = await testRender(() => <ThemeProvider mode="dark"><Harness /></ThemeProvider>, { width, height: 60 })
+    try {
+      await rendered.renderOnce()
+      const text = () => rendered.captureCharFrame().split("\n").map((line) => line.replace(/[│ ]+$/u, "").replace(/^[│ ]+/u, ""))
+      /** The lines of one row after its facts, up to its first action, the next row, or the end of the list. */
+      const shown = (name: string) => {
+        const lines = text()
+        const rest = lines.slice(lines.findIndex((line) => line.replace("> ", "").startsWith(`${name} `)) + 2)
+        return rest.slice(0, rest.findIndex((line) => line === "" || line.startsWith("e  Disable") || line.includes(" ready ")))
+      }
+      expect(shown("work").join(" ")).toBe(description)
+      list?.select(1)
+      await rendered.renderOnce()
+      const [cut = "", ...rest] = shown("work")
+      expect(rest).toEqual([])
+      expect(cut).toEndWith("...")
+      expect(description).toStartWith(cut.slice(0, -3))
+      list?.select(0)
+      await rendered.renderOnce()
+      expect(shown("work").join(" ")).toBe(description)
+      // The list counts every line of the description, so the last action stays in view.
+      expect(text().filter((line) => line.startsWith("d  Remove"))).toHaveLength(1)
+      list?.describe()
+      await rendered.renderOnce()
+      const buttons = text().findIndex((line) => line.includes("Cancel"))
+      list?.paste("x")
+      await rendered.renderOnce()
+      expect(text().join(" ")).toContain("Use at most 160 characters; this text has 161.")
+      expect(text().findIndex((line) => line.includes("Cancel"))).toBe(buttons)
     } finally { rendered.renderer.destroy() }
   })
   test("renders the claude.ai connectors switch above the list and a connector row whose repair is Reconnect, with no sign-in, Remove or client switch", async () => {

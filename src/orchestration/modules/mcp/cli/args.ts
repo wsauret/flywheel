@@ -1,3 +1,4 @@
+import { mcpDescriptionProblem } from "../../../../protocol/modules/mcp.js"
 import { BUILT_IN_CLAUDE_SERVER_NAMES } from "../clients.js"
 
 interface McpAddSpec {
@@ -26,6 +27,7 @@ export type McpCliAction = (
   | { readonly kind: "remove"; readonly name: string }
   | { readonly kind: "enabled"; readonly name: string; readonly enabled: boolean }
   | { readonly kind: "client"; readonly name: string; readonly client: "flywheel" | "claude" }
+  | { readonly kind: "describe"; readonly name: string; readonly description: string }
   | { readonly kind: "help" }
   | { readonly kind: "error"; readonly message: string }
 ) & { readonly local?: true }
@@ -41,14 +43,16 @@ Commands:
   enable <name>                       Turn on an MCP server
   disable <name>                      Turn off an MCP server
   client <name> claude|flywheel       Set the MCP client of an HTTP server
+  describe <name> <text>              Describe a server in one line that agents read when they
+                                      choose tools; "" removes the description
   import <path>                       Import servers from a .mcp.json or ~/.claude.json file
   remove <name>                       Remove a server after you confirm; keep saved credentials
 
 Scope:
   --local                 Use the private choices of the current project. You can put
                           it anywhere before --. Without it, every command uses the
-                          global configuration. With enable or disable, --local
-                          changes only this project, also for a global server.
+                          global configuration. With enable, disable or describe,
+                          --local changes only this project, also for a global server.
 
 Options for add:
   --header "Name: value"   Add an HTTP header (repeatable). Flywheel keeps the literal
@@ -132,6 +136,12 @@ function parseCommand(args: readonly string[]): McpCliAction {
   if (command === "login") return names.length === 1 && names[0] ? { kind: "login", name: names[0], askClientSecret: flags.length > 0 } : { kind: "error", message: "mcp login needs exactly one server name" }
   if (command === "import") return names.length === 1 && names[0] ? { kind: "import", path: names[0] } : { kind: "error", message: "mcp import needs exactly one path" }
   if (command === "enable" || command === "disable") return names.length === 1 && names[0] !== undefined ? { kind: "enabled", name: names[0], enabled: command === "enable" } : { kind: "error", message: `mcp ${command} needs exactly one server name` }
+  if (command === "describe") {
+    const [name, description] = names
+    if (name === undefined || description === undefined || names.length !== 2) return { kind: "error", message: "mcp describe needs a server name and one quoted text" }
+    const problem = mcpDescriptionProblem(description)
+    return problem === undefined ? { kind: "describe", name, description } : { kind: "error", message: problem }
+  }
   if (command === "client") {
     const [name, client] = names
     if (name === undefined || names.length !== 2) return { kind: "error", message: "mcp client needs a server name and claude or flywheel" }

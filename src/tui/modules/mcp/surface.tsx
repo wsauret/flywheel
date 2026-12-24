@@ -14,7 +14,7 @@ export function createMcpSurface(host: TuiControllerHost): () => void {
     handle?.close()
     createRoot((dispose) => {
       const list = createMcpList({ ...host, close: () => opening.close() }, operations)
-      const opening = host.modal.replace(() => <McpModal list={list} />, { onKey: list.key, onClose: dispose })
+      const opening = host.modal.replace(() => <McpModal list={list} />, { onKey: list.key, onPaste: list.paste, onClose: dispose })
       handle = opening
     })
   }

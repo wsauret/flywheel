@@ -108,7 +108,7 @@ export function scriptAgentHarnesses(codeModeService: (options: CodeModeServiceO
     const agent = scriptAgentWith(createScriptAgent(deps), () => true)
     const functions = new Map([["agent", { tool: agent, registrationId: "subagent.script", recordsWhenTaken: true as const }]])
     const direct = createSubagentTool(deps, () => true, false)
-    const code = codeModeRuntimeOver(service).createTool(undefined)(new Map([[direct.name, direct]]), new Set(), undefined, functions).tool
+    const code = codeModeRuntimeOver(service).createTool(undefined)(new Map([[direct.name, direct]]), [], undefined, functions).tool
     let scripts = 0
     return {
       harness, root, deps, requests, ownNotices, backgroundTasks, outputs,

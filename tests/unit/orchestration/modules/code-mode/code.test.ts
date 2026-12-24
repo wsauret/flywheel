@@ -433,7 +433,7 @@ describe("code tool", () => {
     const service = codeModeService({ openWorker: guests.openWorker });
     const { context } = fixture([], {}, service);
     const runtime = codeModeRuntimeOver(service);
-    const codeAt = (revision: string, tool: RuntimeTool) => runtime.createTool(revision)(new Map([[tool.name, tool]]), new Set()).tool;
+    const codeAt = (revision: string, tool: RuntimeTool) => runtime.createTool(revision)(new Map([[tool.name, tool]]), []).tool;
     const read = runtimeTool("read", async () => ({ content: "read result", outcome: "ok" }));
     const write = runtimeTool("write", async () => ({ content: "write result", outcome: "ok" }));
 

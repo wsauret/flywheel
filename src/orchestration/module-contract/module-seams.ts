@@ -665,13 +665,22 @@ type RefinedTool =
   | { readonly tool: RuntimeTool; readonly reason?: undefined }
   | { readonly tool?: undefined; readonly reason: string }
 
+/** One namespace of code-only tools, by the name that starts the names of its tools. */
+export interface CodeNamespace {
+  readonly name: string
+  /** One line for the system prompt, clean of line breaks and markup. */
+  readonly description: string
+  /** What the namespace says about the use of its tools, in full. Only a script that searches the namespace reads it. */
+  readonly instructions?: string
+}
+
 /** Builds a tool over the request's final eligible set, after every other
  *  registration and every module's code-only tools are planned, with the
  *  namespaces the modules declare before their tools arrive. `denied` names
  *  refusal wrappers to exclude from this agent's discovery, not from the
  *  shared advertisement. `functions` holds the script-only registrations by
  *  function name. It reports tools it cannot carry as named omissions. */
-export type DeferredToolFactory = (eligible: ReadonlyMap<string, RuntimeTool>, namespaces: ReadonlySet<string>, denied?: ReadonlySet<string>, functions?: ReadonlyMap<string, ScriptFunction>) => {
+export type DeferredToolFactory = (eligible: ReadonlyMap<string, RuntimeTool>, namespaces: readonly CodeNamespace[], denied?: ReadonlySet<string>, functions?: ReadonlyMap<string, ScriptFunction>) => {
   readonly tool: RuntimeTool
   readonly omissions: readonly { readonly name: string; readonly reason: string }[]
 }

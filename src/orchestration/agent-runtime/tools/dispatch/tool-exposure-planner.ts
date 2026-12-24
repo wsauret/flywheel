@@ -20,7 +20,7 @@ import type { SkillRegistryRevision } from "../../../../workflows/skills/skill-s
 import type { FirstPartyModuleComposition, ToolExposureGate } from "../../../module-contract/module-catalog.js";
 import type { KernelToolDeps } from "../kernel-tool-deps.js";
 import { exposedToolName, toolRegistryFromComposition, type ToolRegistry } from "./tool-registry.js";
-import type { DeferredToolFactory, RegisteredTool, ToolFactoryResult } from "../../../module-contract/module-seams.js";
+import type { CodeNamespace, DeferredToolFactory, RegisteredTool, ToolFactoryResult } from "../../../module-contract/module-seams.js";
 import type { AdvertisedTool, RuntimeTool, ScriptFunction, ToolProfile } from "../types.js";
 import { shortFormTool } from "./short-form.js";
 import { canonicalModuleIds, moduleDisabledReason, type ModuleId } from "../../../../protocol/runtime/module-ids.js";
@@ -381,7 +381,7 @@ function moduleAdmission(kernel: KernelToolDeps, liveRegistry: ToolRegistry | un
 }
 
 interface CodeOnlyTools {
-  readonly namespaces: ReadonlySet<string>;
+  readonly namespaces: readonly CodeNamespace[];
   /** Each tool with the module that the agent's live selection turned off, when its call is refused for that. */
   readonly entries: ReadonlyArray<{ readonly tool: RuntimeTool; readonly turnedOff?: string }>;
 }
@@ -389,12 +389,12 @@ interface CodeOnlyTools {
 /** The code-only tools and namespaces that the modules' `codeTools` contributions give the deferred tool. A tool of a
  *  module that the agent's own selection turned off (`ToolExposureInput.live`) stays advertised and refuses its calls. */
 function codeOnlyTools({ kernel, modules, live }: ToolExposureInput): CodeOnlyTools {
-  const namespaces = new Set<string>();
+  const namespaces: CodeNamespace[] = [];
   const entries: Array<CodeOnlyTools["entries"][number]> = [];
   const liveModuleIds = new Set(live?.enabledModuleIds);
   for (const contribution of kernel.moduleSnapshot.contributions) {
     if (contribution.domain !== "codeTools") continue;
-    for (const namespace of contribution.value.namespaces?.({ kernel, modules }) ?? []) namespaces.add(namespace);
+    namespaces.push(...contribution.value.namespaces({ kernel, modules }));
     const off = live && !liveModuleIds.has(contribution.module) ? moduleDisabledReason([contribution.module]) : undefined;
     for (const created of contribution.value.create({ kernel, modules })) {
       entries.push(off === undefined ? { tool: created } : { tool: unusableTool(created, off), turnedOff: contribution.module });

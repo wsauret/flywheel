@@ -1,15 +1,20 @@
 import { createOrderedLane } from "../../../../infra/async/ordered-lane.js";
-import { isMcpConnector, type McpServerRegistry } from "../config.js";
+import { isMcpConnector, type McpRegistryServer, type McpServerRegistry } from "../config.js";
 import type { McpManager, McpManagerOptions, McpManagerResource } from "../manager-types.js";
 
 type ResourceFactory = (options: McpManagerOptions) => McpManagerResource;
 
+/** Names the settings that a server's connection depends on. */
+export function connectionFingerprint(config: McpRegistryServer): string {
+  return JSON.stringify(isMcpConnector(config) ? { connector: config.connector.login, enabled: config.enabled } : "command" in config
+    ? { command: config.command, args: config.args, env: Object.entries(config.env ?? {}).toSorted(([left], [right]) => left.localeCompare(right)), enabled: config.enabled }
+    : { url: config.url, headers: Object.entries(config.headers).toSorted(([left], [right]) => left.localeCompare(right)), oauth: config.oauth, client: config.client, enabled: config.enabled });
+}
+
 function serverRegistryFingerprint(servers: McpServerRegistry): string {
   return JSON.stringify(Object.entries(servers)
     .toSorted(([left], [right]) => left.localeCompare(right))
-    .map(([name, config]) => [name, isMcpConnector(config) ? { connector: config.connector.login, enabled: config.enabled } : "command" in config
-      ? { command: config.command, args: config.args, env: Object.entries(config.env ?? {}).toSorted(([left], [right]) => left.localeCompare(right)), enabled: config.enabled }
-      : { url: config.url, headers: Object.entries(config.headers).toSorted(([left], [right]) => left.localeCompare(right)), oauth: config.oauth, client: config.client, enabled: config.enabled }]));
+    .map(([name, config]) => [name, connectionFingerprint(config)]));
 }
 
 /** Owns one published MCP registry. Candidate registries warm in isolation, but
@@ -39,13 +44,16 @@ export function createMcpRegistryOwner(options: McpManagerOptions, createResourc
   };
   let unsubscribe = active.subscribe(publish);
 
-  const replaceServers = (servers: McpServerRegistry): Promise<void> => {
+  const replaceServers = (servers: McpServerRegistry, adopted?: () => void): Promise<void> => {
     return replacements.run(async () => {
       const previousFailure = terminalFailure;
       if (previousFailure !== undefined) throw toError(previousFailure);
       if (disposed) throw new Error("MCP manager is disposed");
       const candidateFingerprint = serverRegistryFingerprint(servers);
-      if (candidateFingerprint === activeFingerprint) return;
+      if (candidateFingerprint === activeFingerprint) {
+        adopted?.();
+        return;
+      }
       const candidate = createResource({ ...options, servers });
       building = candidate;
       try {
@@ -88,6 +96,9 @@ export function createMcpRegistryOwner(options: McpManagerOptions, createResourc
         active = candidate;
         activeFingerprint = candidateFingerprint;
         unsubscribe = active.subscribe(publish);
+        // The handoff ends before observers hear of it, so they read the lists of the registry that is now active.
+        handoff = undefined;
+        adopted?.();
         publish();
         pending.resolve();
       } catch (cause) {

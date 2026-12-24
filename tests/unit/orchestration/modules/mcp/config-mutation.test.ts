@@ -3,7 +3,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { Schema, Redacted } from "effect";
 import { createRuntimeConfigOwner } from "../../../../../src/orchestration/config/runtime-config-owner.js";
-import { addMcpServers, mcpExpectedToken, mcpMutationMessage, removeMcpServer, setMcpClient, setMcpEnabled } from "../../../../../src/orchestration/modules/mcp/config-mutation.js";
+import { addMcpServers, mcpExpectedToken, mcpMutationMessage, removeMcpServer, setMcpClient, setMcpDescription, setMcpEnabled } from "../../../../../src/orchestration/modules/mcp/config-mutation.js";
 import { McpConfigSchema, mcpConfigSection, resolveMcpConfig } from "../../../../../src/orchestration/modules/mcp/config.js";
 import { configSection } from "../../../../../src/orchestration/config/schema/config-section.js";
 import { createMcpCredentialStore } from "../../../../../src/orchestration/modules/mcp/oauth/credentials.js";
@@ -75,6 +75,47 @@ describe("scoped MCP mutations", () => {
       expect((await set("claude")).ok).toBe(true);
       expect(currentMcpConfig(owner).servers.slack?.client).toBeUndefined();
       expect(readFileSync(file, "utf8")).not.toContain("client");
+    } finally { await owner.dispose(); }
+  });
+
+  test("describes a server outside its definition in either scope, removes an empty text, and refuses an unknown server", async () => {
+    const file = join(temporaryDirectory("mcp-mutation-"), "flywheel.toml");
+    writeFileSync(file, source);
+    const owner = await createRuntimeConfigOwner({ configPath: file, watch: false });
+    const describeIn = (projectRoot: string, scope: "global" | "project", description: string, server = "work") => setMcpDescription(owner, { projectRoot, server, scope, description, expected: mcpExpectedToken(currentMcpConfig(owner), projectRoot, server) });
+    const texts = () => ["/a", "/b", "/c"].map((root) => resolveMcpConfig(currentMcpConfig(owner), root).metadata.work?.description);
+    try {
+      const definitions = currentMcpConfig(owner).servers;
+      const stale = mcpExpectedToken(currentMcpConfig(owner), "/a", "work");
+      expect((await describeIn("/a", "global", 'Orders "and" refunds')).ok).toBe(true);
+      expect(await removeMcpServer(owner, { projectRoot: "/a", server: "work", scope: "global", expected: stale })).toMatchObject({ ok: false, kind: "stale" });
+      expect((await describeIn("/b", "project", "Orders here")).ok).toBe(true);
+      expect((await describeIn("/c", "project", "Local orders")).ok).toBe(true);
+      expect(texts()).toEqual(['Orders "and" refunds', "Orders here", "Local orders"]);
+      expect(currentMcpConfig(owner).servers).toEqual(definitions);
+      const reopened = await createRuntimeConfigOwner({ configPath: file, watch: false });
+      try { expect(currentMcpConfig(reopened)).toEqual(currentMcpConfig(owner)); } finally { await reopened.dispose(); }
+      expect((await describeIn("/a", "global", "Nothing", "missing")).ok).toBe(false);
+      expect((await describeIn("/a", "project", "Nothing", "missing")).ok).toBe(false);
+      expect((await describeIn("/a", "global", "  ")).ok).toBe(true);
+      expect((await describeIn("/b", "project", "")).ok).toBe(true);
+      expect((await describeIn("/c", "project", "")).ok).toBe(true);
+      expect(readFileSync(file, "utf8")).toBe(source);
+    } finally { await owner.dispose(); }
+  });
+
+  test("removing a server removes its text in that scope and in each project that only used the global definition", async () => {
+    const file = join(temporaryDirectory("mcp-mutation-"), "flywheel.toml");
+    writeFileSync(file, `${source}[mcp.descriptions]\nwork = "Global"\nother = "Kept"\n[mcp.projects."/b".descriptions]\nwork = "Override"\n[mcp.projects."/c".descriptions]\nwork = "Local"\n[mcp.projects."/d".descriptions]\nwork = "Here"\n`);
+    const owner = await createRuntimeConfigOwner({ configPath: file, watch: false });
+    const remove = (scope: "global" | "project") => removeMcpServer(owner, { projectRoot: "/c", server: "work", scope, expected: mcpExpectedToken(currentMcpConfig(owner), "/c", "work") });
+    const texts = () => [currentMcpConfig(owner).descriptions, ...["/b", "/c", "/d"].map((root) => currentMcpConfig(owner).projects[root]?.descriptions ?? {})];
+    try {
+      expect((await remove("global")).ok).toBe(true);
+      expect(texts()).toEqual([{ other: "Kept" }, {}, { work: "Local" }, {}]);
+      expect((await remove("project")).ok).toBe(true);
+      expect(texts()).toEqual([{ other: "Kept" }, {}, {}, {}]);
+      expect(owner.snapshot().warnings.filter((warning) => warning.includes("descriptions"))).toEqual([]);
     } finally { await owner.dispose(); }
   });
 

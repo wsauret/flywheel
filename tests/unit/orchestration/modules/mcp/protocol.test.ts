@@ -43,7 +43,7 @@ function protocolOver(manager: McpManager, options: { readonly enabled?: boolean
   const patches: RuntimeUiPatchInput[] = []
   const service: McpService = options.service ?? {
     manager,
-    ports: { servers: manager.servers, tools: manager.tools, call: manager.call, toolsGeneration: () => 0 },
+    ports: { namespaces: () => [], tools: manager.tools, call: manager.call, toolsGeneration: () => 0 },
     authentication: { authenticate: options.authenticate ?? (async () => {}) },
     status: () => manager.status().map((row) => ({ ...row, ...globalMetadata })),
     claudeAiConnectors: () => false,
@@ -52,6 +52,7 @@ function protocolOver(manager: McpManager, options: { readonly enabled?: boolean
     subscribe: manager.subscribe,
     setEnabled: async () => { throw new Error("status fixture does not mutate") },
     setClient: async () => { throw new Error("status fixture does not mutate") },
+    setDescription: async () => { throw new Error("status fixture does not mutate") },
     setClaudeAiConnectors: async () => { throw new Error("status fixture does not mutate") },
     remove: async () => { throw new Error("status fixture does not mutate") },
     dispose: () => manager.dispose(),
@@ -247,7 +248,10 @@ describe("MCP protocol runtime", () => {
       const switched = (await runtime.serve.mcpStatusSnapshot({ type: "mcpStatusSnapshot" })).servers.find((current) => current.name === "local")!
       expect(switched.client).toEqual({ kind: "claude", source: "chosen" })
       expect(Bun.TOML.parse(readFileSync(configPath, "utf8"))).toMatchObject({ mcp: { servers: { local: { command: "inherited-secret" } }, projects: { [projectRoot]: { servers: { local: { client: "claude", enabled: false } } } } } })
-      expect(await runtime.mutate["mcp.remove"]({ type: "mcp.remove", server: switched.name, scope: switched.definitionScope, expected: switched.expected })).toEqual({ ok: true })
+      expect(await runtime.mutate["mcp.setDescription"]({ type: "mcp.setDescription", server: switched.name, description: "Private notes", expected: switched.expected })).toEqual({ ok: true })
+      const described = (await runtime.serve.mcpStatusSnapshot({ type: "mcpStatusSnapshot" })).servers.find((current) => current.name === "local")!
+      expect(Schema.decodeUnknownSync(mcpDomain.patch)({ kind: "mcp.changed", servers: [described], claudeAiConnectors: false }).servers[0]?.description).toBe("Private notes")
+      expect(await runtime.mutate["mcp.remove"]({ type: "mcp.remove", server: described.name, scope: described.definitionScope, expected: described.expected })).toEqual({ ok: true })
       const fallback = await runtime.serve.mcpStatusSnapshot({ type: "mcpStatusSnapshot" })
       expect(fallback.servers.find((current) => current.name === "local")).toMatchObject({ definitionScope: "global", status: "failed", enabled: true })
       expect(mcpProtocol.rows.intro(readMcp(fallback.servers))[0]?.value).toBe("2 need attention")
@@ -317,7 +321,7 @@ describe("MCP protocol runtime", () => {
     const snapshot = await createRuntimeConfigOwner({ configPath: join(temporary("mcp-reply-"), "flywheel.toml"), watch: false })
     const service: McpService = {
       manager,
-      ports: { servers: manager.servers, tools: manager.tools, call: manager.call, toolsGeneration: () => 0 },
+      ports: { namespaces: () => [], tools: manager.tools, call: manager.call, toolsGeneration: () => 0 },
       authentication: { authenticate: async () => {} },
       status: () => [],
       claudeAiConnectors: () => false,
@@ -327,6 +331,7 @@ describe("MCP protocol runtime", () => {
       setClaudeAiConnectors: async () => ({ ok: false, kind: "write-outcome-unknown", error: new ConfigWriteError("raw-secret") }),
       setEnabled: async () => ({ ok: true, snapshot: snapshot.snapshot(), subscriberOutcome: { kind: "committed-but-degraded", errors: ["raw-secret"] } }),
       setClient: async () => ({ ok: true, snapshot: snapshot.snapshot(), subscriberOutcome: { kind: "committed-but-degraded", errors: ["raw-secret"] } }),
+      setDescription: async () => ({ ok: true, snapshot: snapshot.snapshot(), subscriberOutcome: { kind: "committed-but-degraded", errors: ["raw-secret"] } }),
       remove: async () => ({ ok: false, kind: "write-outcome-unknown", error: new ConfigWriteError("raw-secret") }),
       dispose: () => manager.dispose(),
     }

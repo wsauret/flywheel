@@ -1,7 +1,8 @@
 import { createSignal, onCleanup } from "solid-js"
-import { mcpClientAction, mcpDomain, mcpEnabledAction, mcpProjectEnabledAction, mcpRemovable, mcpRepairAction, type McpStatusRow } from "../../../protocol/modules/mcp.js"
+import { mcpClientAction, mcpDescriptionLabel, mcpDescriptionProblem, mcpDomain, mcpEnabledAction, mcpProjectEnabledAction, mcpRemovable, mcpRepairAction, type McpStatusRow } from "../../../protocol/modules/mcp.js"
 import type { ListModalKeyEvent } from "../../components/modal/select/modal-list-keys.js"
 import type { TuiSurfaceHost } from "../../tui-module.js"
+import { createControlledTextEditor, SINGLE_LINE_TEXT_ENTRY_POLICY } from "../../terminal/keymap/text-entry.js"
 import { createKeyedListSelection } from "../../hooks/overlays/modals/create-keyed-list-selection.js"
 
 export interface McpRemovalState {
@@ -9,7 +10,13 @@ export interface McpRemovalState {
   readonly focus: number
 }
 
-type McpRequest = Extract<Parameters<TuiSurfaceHost["client"]["dispatch"]>[0], { type: "mcp.authenticate" | "mcp.reconnect" | "mcp.setEnabled" | "mcp.setClient" | "mcp.setClaudeAiConnectors" | "mcp.remove" }>
+/** The description of one server while the person edits it. */
+interface McpDescriptionEdit {
+  readonly row: McpStatusRow
+  readonly value: string
+}
+
+type McpRequest = Extract<Parameters<TuiSurfaceHost["client"]["dispatch"]>[0], { type: "mcp.authenticate" | "mcp.reconnect" | "mcp.setEnabled" | "mcp.setClient" | "mcp.setDescription" | "mcp.setClaudeAiConnectors" | "mcp.remove" }>
 
 /** The cached surface owns unsettled operations across modal openings. */
 export function createMcpOperations(host: Pick<TuiSurfaceHost, "client" | "showToast">) {
@@ -29,9 +36,17 @@ export function createMcpOperations(host: Pick<TuiSurfaceHost, "client" | "showT
   return { pending, run }
 }
 
-/** Each opening owns its cursor and review; protocol rows remain the authority. */
+/** Each opening owns its cursor, review and description edit; protocol rows remain the authority. */
 export function createMcpList(host: Pick<TuiSurfaceHost, "read" | "client" | "showToast" | "close">, operations = createMcpOperations(host)) {
   const [review, setReview] = createSignal<McpRemovalState>()
+  const [editing, setEditing] = createSignal<McpDescriptionEdit>()
+  const editor = createControlledTextEditor({
+    value: () => editing()?.value ?? "",
+    setValue: (value) => setEditing((state) => state && { ...state, value }),
+    policy: SINGLE_LINE_TEXT_ENTRY_POLICY,
+  })
+  /** A question or an edit is open, which holds the list still. */
+  const held = () => review() !== undefined || editing() !== undefined
   const { pending } = operations
   const view = () => host.read(mcpDomain)
   const rows = () => view()?.servers
@@ -41,33 +56,53 @@ export function createMcpList(host: Pick<TuiSurfaceHost, "read" | "client" | "sh
   const selected = () => rows()?.[cursor()]
   let active = true
   onCleanup(() => { active = false })
-  const select = (index: number) => { if (!pending() && !review()) selection.select(Math.max(0, index)) }
+  const select = (index: number) => { if (!pending() && !held()) selection.select(Math.max(0, index)) }
   /** Runs the one action that repairs the selected row's connection, when its status has one. */
   const repair = () => {
     const row = selected()
-    if (!row || review()) return
+    if (!row || held()) return
     const action = mcpRepairAction(row)
     if (action?.kind === "authenticate") operations.run(`Authenticating ${row.name}...`, { type: "mcp.authenticate", server: row.name }, `${row.name} authenticated`, () => active)
     else if (action?.kind === "reconnect") operations.run(`Reconnecting ${row.name}...`, { type: "mcp.reconnect", server: row.name }, `${row.name} connected`, () => active)
   }
   const setEnabled = (project = false) => {
     const row = selected()
-    if (!row || review()) return
+    if (!row || held()) return
     const action = project ? mcpProjectEnabledAction(row) : mcpEnabledAction(row)
     if (action) operations.run(`${action.enabled ? "Enabling" : "Disabling"} ${row.name}...`, { type: "mcp.setEnabled", server: row.name, scope: action.scope, enabled: action.enabled, expected: row.expected }, `${row.name} ${action.enabled ? "enabled" : "disabled"}`, () => active)
   }
   const setClient = () => {
     const row = selected()
-    if (!row || review()) return
+    if (!row || held()) return
     const action = mcpClientAction(row)
     if (action) operations.run(`Switching ${row.name}...`, { type: "mcp.setClient", server: row.name, scope: row.definitionScope, client: action.client, expected: row.expected }, `${row.name} uses ${action.client === "claude" ? "Claude" : "Flywheel"} as client`, () => active)
   }
+  const describe = () => {
+    const row = selected()
+    if (!row || held() || pending() || mcpDescriptionLabel(row) === undefined) return
+    setEditing({ row, value: row.description ?? "" })
+    editor.resetEphemeralState()
+  }
+  const description = () => {
+    const state = editing()
+    return state && { name: state.row.name, presentation: editor.presentation(), problem: mcpDescriptionProblem(state.value) }
+  }
+  const cancelDescription = () => { setEditing(undefined) }
+  const saveDescription = () => {
+    const state = editing()
+    if (!state || mcpDescriptionProblem(state.value) !== undefined) return
+    setEditing(undefined)
+    const value = state.value.trim()
+    if (value === (state.row.description ?? "")) return
+    operations.run(`Saving the description of ${state.row.name}...`, { type: "mcp.setDescription", server: state.row.name, description: value, expected: state.row.expected }, `${state.row.name} ${value === "" ? "uses its own description" : "described"}`, () => active)
+  }
+  const paste = (text: string) => { if (editing()) editor.handlePaste(text) }
   const toggleClaudeAiConnectors = () => {
     const on = claudeAiConnectors()
-    if (on === undefined || review()) return
+    if (on === undefined || held()) return
     operations.run(`Turning ${on ? "off" : "on"} claude.ai connectors...`, { type: "mcp.setClaudeAiConnectors", enabled: !on }, `claude.ai connectors ${on ? "off" : "on"}`, () => active)
   }
-  const remove = () => { const row = selected(); if (active && row && mcpRemovable(row) && !pending() && !review()) setReview({ row, focus: 0 }) }
+  const remove = () => { const row = selected(); if (active && row && mcpRemovable(row) && !pending() && !held()) setReview({ row, focus: 0 }) }
   const cancel = () => { if (!pending()) setReview(undefined) }
   const confirm = () => {
     const state = review()
@@ -80,6 +115,13 @@ export function createMcpList(host: Pick<TuiSurfaceHost, "read" | "client" | "sh
     const name = event.name.toLowerCase()
     if (pending()) {
       if (name === "escape" || name === "q") close()
+      event.preventDefault?.()
+      return true
+    }
+    if (editing()) {
+      const outcome = editor.handleKey(event)
+      if (outcome === "submit") saveDescription()
+      else if (outcome === "cancel") cancelDescription()
       event.preventDefault?.()
       return true
     }
@@ -99,6 +141,7 @@ export function createMcpList(host: Pick<TuiSurfaceHost, "read" | "client" | "sh
     else if (name === "e") setEnabled()
     else if (name === "p") setEnabled(true)
     else if (name === "c") setClient()
+    else if (name === "t") describe()
     else if (name === "d") remove()
     else if (name === "u") toggleClaudeAiConnectors()
     else if (name === "escape" || name === "q") close()
@@ -106,7 +149,7 @@ export function createMcpList(host: Pick<TuiSurfaceHost, "read" | "client" | "sh
     event.preventDefault?.()
     return true
   }
-  return { rows, claudeAiConnectors, cursor, selected, select, navigationRevision: selection.revision, pending, review, repair, setEnabled, setClient, toggleClaudeAiConnectors, remove, cancel, confirm, close, key }
+  return { rows, claudeAiConnectors, cursor, selected, select, navigationRevision: selection.revision, pending, review, repair, setEnabled, setClient, describe, description, cancelDescription, saveDescription, paste, toggleClaudeAiConnectors, remove, cancel, confirm, close, key }
 }
 
 export type McpList = ReturnType<typeof createMcpList>

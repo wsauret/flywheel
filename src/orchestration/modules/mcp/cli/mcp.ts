@@ -10,9 +10,9 @@ import { canonicalPathWithMissingTail } from "../../../../infra/platform/files/c
 import { createRuntimeConfigOwner, type RuntimeConfigOwner } from "../../../config/runtime-config-owner.js"
 import { configSection } from "../../../config/schema/config-section.js"
 import type { ClaudeLoginHost } from "../../../../infra/providers/claude-engine.js"
-import { mcpConfigSection, McpServerConfigSchema, resolveMcpConfig, resolveMcpTemplate, isMcpConnector, isMcpEnabledOverride, withMcpConnectors, type McpServerConfig, type McpConfig, type McpConfiguredServers, type McpProjectServer, type McpRegistryServer, type McpScope, type McpServerRegistry, type McpServerSource } from "../config.js"
+import { mcpConfigSection, mcpDescriptionScope, McpServerConfigSchema, resolveMcpConfig, resolveMcpTemplate, isMcpConnector, isMcpEnabledOverride, withMcpConnectors, type McpServerConfig, type McpConfig, type McpConfiguredServers, type McpProjectServer, type McpRegistryServer, type McpScope, type McpServerRegistry, type McpServerSource } from "../config.js"
 import { createMcpConnectors } from "../claude-engine/connectors.js"
-import { addMcpServers, removeMcpServer, mcpExpectedToken, mcpMutationMessage, setMcpClient, setMcpEnabled } from "../config-mutation.js"
+import { addMcpServers, removeMcpServer, mcpExpectedToken, mcpMutationMessage, setMcpClient, setMcpDescription, setMcpEnabled } from "../config-mutation.js"
 import { addMissingMcpHeaders, createMcpCredentialStore, credentialKey, type McpCredential, type McpCredentialStore } from "../oauth/credentials.js"
 import { createMcpManager } from "../manager/manager.js"
 import { accountEngineSession, processClaudeEngine } from "../claude-engine/claude-engine.js"
@@ -130,6 +130,10 @@ export async function runMcp(
     }
     if (action.kind === "client") {
       await setServerClient(runtimeConfig, config, projectRoot, scope, action.name, action.client)
+      return
+    }
+    if (action.kind === "describe") {
+      await setServerDescription(runtimeConfig, config, projectRoot, scope, action.name, action.description)
       return
     }
     const effective = resolveMcpConfig(config, projectRoot)
@@ -279,6 +283,18 @@ async function setServerClient(owner: RuntimeConfigOwner, config: McpConfig, pro
   console.log(`MCP server '${name}' uses ${client === "claude" ? "Claude" : "Flywheel"} as its client.`)
   const reason = mcpClientReason({ client: clientOf({ ...selected, client }) })
   if (reason !== undefined) console.log(reason)
+  const warning = mcpMutationMessage(result)
+  if (warning) console.warn(warning)
+}
+
+/** `mcp describe`: the text of a server in all projects, or in this project, which can also describe a global server. */
+async function setServerDescription(owner: RuntimeConfigOwner, config: McpConfig, projectRoot: string, scope: McpScope, name: string, description: string): Promise<void> {
+  const project = scopeServers(config, "project", projectRoot)
+  if (ownServer(config.servers, name) === undefined && (scope === "global" || ownServer(project, name) === undefined)) throw notFoundInScope(config, scope, projectRoot, name)
+  const result = await setMcpDescription(owner, { projectRoot, server: name, scope, description, expected: mcpExpectedToken(config, projectRoot, name) })
+  if (!result.ok) throw new Error(mcpMutationMessage(result))
+  console.log(`${description.trim() === "" ? "Removed your description of" : "Described"} MCP server '${name}' in ${scope === "global" ? "all projects" : "this project"}.`)
+  if (scope === "global" && mcpDescriptionScope(config, projectRoot, name) === "project") console.log("This project keeps its own description. Add --local to change it.")
   const warning = mcpMutationMessage(result)
   if (warning) console.warn(warning)
 }

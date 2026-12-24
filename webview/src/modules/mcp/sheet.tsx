@@ -1,7 +1,7 @@
 import { createComputed, createEffect, on, onCleanup, Show } from "solid-js"
 import { Key } from "@solid-primitives/keyed"
 
-import { mcpClientAction, mcpClientDetail, mcpClientReason, mcpDomain, mcpEnabledAction, mcpProjectEnabledAction, mcpRemovable, mcpRepairAction, mcpScopeDetail, type McpStatusRow, MCP_CLAUDE_AI_CONNECTORS, MCP_COMMAND_NAME } from "../../../../src/protocol/modules/mcp.js"
+import { mcpClientAction, mcpClientDetail, mcpClientReason, mcpDescriptionLabel, mcpDomain, mcpEnabledAction, mcpProjectEnabledAction, mcpRemovable, mcpRepairAction, mcpScopeDetail, type McpStatusRow, MCP_CLAUDE_AI_CONNECTORS, MCP_COMMAND_NAME } from "../../../../src/protocol/modules/mcp.js"
 import { useClient } from "../../app/client-context.js"
 import { SettingRow, SheetSwitch } from "../../app/sheets/controls.js"
 import { Sheet, SheetEmpty, SheetLoading, SheetRow } from "../../app/sheets/sheet.js"
@@ -19,7 +19,7 @@ export function McpSheet() {
   client.signal.addEventListener("abort", cancel, { once: true })
   onCleanup(() => { cancel(); client.signal.removeEventListener("abort", cancel) })
   createComputed(() => { if (client.signal.aborted || !active()) cancel() })
-  const operation = createMcpMutation({ actions: client.actions, dispatch: (mutation) => client.connection.dispatch(mutation), confirm: client.confirm, report: client.report }, active, lifetime.signal)
+  const operation = createMcpMutation({ actions: client.actions, dispatch: (mutation) => client.connection.dispatch(mutation), confirm: client.confirm, prompt: client.prompt, report: client.report }, active, lifetime.signal)
   const controls = new Map<string, HTMLElement>()
   let sheet: HTMLDivElement | undefined
   let focused: string | undefined
@@ -62,16 +62,18 @@ export function McpSheet() {
               detail={<>
                 {`${server().status} · ${server().toolCount} tool${server().toolCount === 1 ? "" : "s"}`}<br />
                 {mcpScopeDetail(server())}<Show when={mcpClientDetail(server())}>{(detail) => <> · {detail()}</>}</Show><Show when={server().error}>{(error) => <> · {error()}</>}</Show>
+                <Show when={server().description}>{(description) => <><br />{description()}</>}</Show>
                 <Show when={mcpClientReason(server())}>{(reason) => <><br />{reason()}</>}</Show>
               </>}
             >
-              <div class="sheet-row-main" ref={(element) => register(server().name, element)} aria-busy={operation.working(server().name) || undefined}>
+              <div class="sheet-row-actions" ref={(element) => register(server().name, element)} aria-busy={operation.working(server().name) || undefined}>
                 <Show when={mcpRepairAction(server())}>{(action) => <button class="secondary" disabled={operation.working(server().name)} onClick={(event) => { void runAction(server().name, event.currentTarget, () => action().kind === "authenticate" ? operation.authenticate(server()) : operation.reconnect(server())) }}>{action().label}</button>}</Show>
                 <button class="secondary" disabled={operation.working(server().name)} onClick={(event) => { void runAction(server().name, event.currentTarget, () => operation.enabled(server(), mcpEnabledAction(server()))) }}>{mcpEnabledAction(server()).label}</button>
                 <Show when={mcpProjectEnabledAction(server())}>{(action) => <button class="secondary" disabled={operation.working(server().name)} onClick={(event) => { void runAction(server().name, event.currentTarget, () => operation.enabled(server(), action())) }}>{action().label}</button>}</Show>
                 <Show when={mcpClientAction(server())}>{(action) => <button class="secondary" disabled={operation.working(server().name)} onClick={(event) => { void runAction(server().name, event.currentTarget, () => operation.client(server(), action())) }}>{action().label}</button>}</Show>
-                <Show when={mcpRemovable(server())}><button class="ghost" disabled={operation.working(server().name)} onClick={(event) => { void runAction(server().name, event.currentTarget, () => operation.remove(server())) }}>Remove</button></Show>
-                <Show when={operation.working(server().name)}><span>Working…</span></Show>
+                <Show when={mcpDescriptionLabel(server())}>{(label) => <button class="secondary" disabled={operation.working(server().name)} onClick={(event) => { void runAction(server().name, event.currentTarget, () => operation.describe(server())) }}>{label()}</button>}</Show>
+                <Show when={mcpRemovable(server())}><button class="ghost-text" disabled={operation.working(server().name)} onClick={(event) => { void runAction(server().name, event.currentTarget, () => operation.remove(server())) }}>Remove</button></Show>
+                <Show when={operation.sending(server().name)}><span>Working…</span></Show>
               </div>
             </SheetRow>
           )}

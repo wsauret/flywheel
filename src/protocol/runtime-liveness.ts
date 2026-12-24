@@ -366,8 +366,11 @@
  *  offers Fast, and an option row's `fast` holds the provider's words and
  *  price. The `fast` command switches the transcript in view. An older peer
  *  drops the choice on a save or rejects the fields.
+ *  Version 108: an MCP server row carries `description`, the person's own
+ *  text, and `mcp.setDescription` writes it. An older service cannot decode
+ *  the mutation, and an older client rejects the field.
  */
-export const RUNTIME_PROTOCOL_VERSION = 107
+export const RUNTIME_PROTOCOL_VERSION = 108
 
 const RUNTIME_EVENT_HEARTBEAT_INTERVAL_MS = 5_000
 

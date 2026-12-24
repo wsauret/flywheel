@@ -46,6 +46,9 @@ export interface ModuleConfigSection<S extends Schema.Top = Schema.Top> {
   readonly requestCapture?: (value: unknown) => Schema.Json;
   // oxlint-disable-next-line anti-slop/no-unknown-parameters -- boundary: the module's table as the config file authors it, which the owner decodes
   readonly ownerIssues?: (raw: unknown) => readonly ConfigOwnerIssue[];
+  /** Entries of a table that decoded which the owner ignores. The loader warns about each one and keeps it in the file. */
+  // oxlint-disable-next-line anti-slop/no-unknown-parameters -- boundary: the module's table as the config file authors it, which the owner decodes
+  readonly ownerWarnings?: (raw: unknown) => readonly ConfigOwnerIssue[];
 }
 
 /** The decoded value of one module's config section. A config the loader

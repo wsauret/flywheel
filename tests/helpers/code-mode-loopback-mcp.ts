@@ -136,7 +136,7 @@ export function startLoopbackMcpServer(options: { readonly largeResultBytes?: nu
       });
       connections.push(connection);
       return {
-        servers: () => ["loop"],
+        namespaces: () => [{ name: "loop", description: "external tools" }],
         tools: () => connection.tools(),
         call: ({ server: _server, ...request }) => connection.callTool(request),
         toolsGeneration: () => 0,

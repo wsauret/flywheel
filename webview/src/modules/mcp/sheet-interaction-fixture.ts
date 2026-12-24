@@ -23,7 +23,7 @@ export function mountMcpSheet(servers: readonly McpStatusRow[], claudeAiConnecto
     insert(root, createComponent(McpSheet, {}))
     // The sheet renders one control group per server, in server order.
     const rowButtons = (name: string) => {
-      const row = nodes(root).filter((node) => node.tag === "div" && node.properties.class === "sheet-row-main")[servers.findIndex((server) => server.name === name)]
+      const row = nodes(root).filter((node) => node.tag === "div" && node.properties.class === "sheet-row-actions")[servers.findIndex((server) => server.name === name)]
       if (!row) throw new Error(`Missing row: ${name}`)
       return nodes(row).filter((node) => node.tag === "button")
     }

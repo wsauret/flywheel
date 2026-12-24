@@ -18,7 +18,7 @@ function harness(initial: readonly McpStatusRow[] = [needsAuth], answer: () => P
   let closed = 0
   const read = moduleDomainReader((domain) => domain.domain === mcpDomain.domain ? { servers: rows(), claudeAiConnectors: connectors() } : undefined)
   const answered = (command: FrontendMutation) => { commands.push(command); return answer() }
-  const dispatch = runtimeDispatch({ "mcp.authenticate": answered, "mcp.reconnect": answered, "mcp.setEnabled": answered, "mcp.setClient": answered, "mcp.setClaudeAiConnectors": answered, "mcp.remove": answered })
+  const dispatch = runtimeDispatch({ "mcp.authenticate": answered, "mcp.reconnect": answered, "mcp.setEnabled": answered, "mcp.setClient": answered, "mcp.setDescription": answered, "mcp.setClaudeAiConnectors": answered, "mcp.remove": answered })
   const list = createRoot((dispose) => { disposers.push(dispose); return createMcpList({ read, client: { dispatch }, showToast: (toast) => { toasts.push(toast) }, close: () => { closed++ } }) })
   return { list, commands, toasts, rows: setRows, connectors: setConnectors, closed: () => closed }
 }
@@ -203,5 +203,38 @@ describe("the MCP surface list", () => {
     await settle()
     expect(old.toasts).toEqual([])
     expect(fresh.list.pending()).toBeUndefined()
+  })
+  test("t edits the person's description in one field, which holds the list, refuses a long text and saves what changed", async () => {
+    const h = harness([{ ...needsAuth, description: "Tickets" }, { ...needsAuth, name: "other" }])
+    const type = (text: string) => { for (const letter of text) h.list.key({ name: letter, sequence: letter }) }
+    h.list.key({ name: "t" })
+    expect(h.list.description()).toMatchObject({ name: "work", presentation: { value: "Tickets", cursor: 7 } })
+    // The list's own keys type into the field.
+    type("deq")
+    h.list.select(1)
+    h.list.paste("\n more")
+    expect(h.list.description()?.presentation.value).toBe("Ticketsdeq more")
+    expect(h.list.cursor()).toBe(0)
+    h.list.paste("x".repeat(160))
+    expect(h.list.description()?.problem).toBe("Use at most 160 characters; this text has 175.")
+    h.list.key({ name: "return" })
+    expect(h.commands).toEqual([])
+    h.list.key({ name: "escape" })
+    expect([h.list.description(), h.closed()]).toEqual([undefined, 0])
+
+    h.list.key({ name: "t" })
+    h.list.key({ name: "return" })
+    expect(h.commands).toEqual([])
+    h.list.key({ name: "t" })
+    type("!")
+    h.list.key({ name: "return" })
+    expect(h.commands).toEqual([{ type: "mcp.setDescription", server: "work", description: "Tickets!", expected: "reviewed" }])
+    await settle()
+    expect(h.toasts).toEqual([{ message: "work described", variant: "success" }])
+  })
+  test("a claude.ai connector has no description to edit", () => {
+    const h = harness([{ ...needsAuth, source: { kind: "claude.ai", login: "work@example.com" } }])
+    h.list.key({ name: "t" })
+    expect(h.list.description()).toBeUndefined()
   })
 })

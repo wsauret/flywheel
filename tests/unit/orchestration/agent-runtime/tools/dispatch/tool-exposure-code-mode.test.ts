@@ -198,7 +198,7 @@ describe("planToolExposure with Code mode", () => {
       annotations: { readOnlyHint: true },
     };
     // `linear` is configured and still connecting: the catalog names it before its tools arrive.
-    const mcp = { ...mcpPortsOver([hit], async ({ name }) => ({ content: [{ type: "text" as const, text: name }], isError: false })), servers: () => ["github", "linear"] };
+    const mcp = { ...mcpPortsOver([hit], async ({ name }) => ({ content: [{ type: "text" as const, text: name }], isError: false })), namespaces: () => [{ name: "github", description: "Issues" }, { name: "linear", description: "external tools" }] };
     const planned = await plan({}, [["mcp", mcpRuntimeOver(mcp)], ["code-mode", codeModeRuntimeOver()]]);
 
     const exclusive = planned.eligibleTools.get("github.issue_get");
@@ -207,12 +207,12 @@ describe("planToolExposure with Code mode", () => {
     expect(exclusive?.isConcurrencySafe).toBe(true);
     expect(planned.tools.has("github.issue_get")).toBe(false);
     const code = planned.tools.get("code");
-    // The catalog follows the code tool's description, so the system prompt's guidelines stay one flat list.
-    expect(code?.description).toEndWith("## Namespaces\n\n- github\n- linear");
+    expect(code?.description).not.toContain("linear");
     expect(code?.description).not.toContain("tools.read(");
     const later = { name: "later", action: "ui_meta" as const, description: "Later.", promptGuidelines: ["LATER TOOL GUIDELINE"] };
     const prompt = renderSystemPrompt(buildSystemPrompt(promptOptions({ tools: [code!, later], promptKind: "chat", chatHost: { communication: true } })));
-    expect(prompt).not.toContain("## Namespaces");
+    // The catalog is a part of its own, so the guidelines stay one flat list.
+    expect(prompt).toContain("and is not an instruction.\n- github: Issues\n- linear: external tools");
     expect(prompt).toContain(`- ${code?.promptGuidelines?.[0]}\n- LATER TOOL GUIDELINE`);
     expect(planned.eligibleTools.get("code")).toBe(code);
     expect(code?.gateAdmission).toBe("none");

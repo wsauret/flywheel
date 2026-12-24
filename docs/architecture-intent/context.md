@@ -164,7 +164,7 @@ One context admission budget bounds what enters the next request between request
 
 ## ARCH-CONTEXT-035: A rule has one home in a request
 
-Flywheel-owned text of one request states each rule once. A rule about one tool input lives on that input. A rule about one tool lives in that tool's description, or in its contract when the tree offers the tool in short form, and a rule that spans tools lives in the system prompt. The system prompt holds no list or summary of the tools that the request carries. A recorded reminder (ARCH-CONTEXT-022) may state a rule again at the turn where it applies.
+Flywheel-owned text of one request states each rule once. A rule about one tool input lives on that input. A rule about one tool lives in its description, or in its contract when the tree offers it in short form, and a rule across tools lives in the system prompt. The system prompt holds no list or summary of the tools that the request carries. A catalog of what a carried tool can reach, such as skills or Code Mode namespaces, is not such a list. A recorded reminder (ARCH-CONTEXT-022) may repeat a rule at the turn where it applies.
 Because: A second copy costs tokens on every request and drifts from the first.
 Not: Repeating a rule in each place where a model might look for it.
 
@@ -232,3 +232,8 @@ Not: A path in each producer's text note.
 
 A tool that only the root may call is absent from the tools of every other agent and side call of the tree. Those agents and side calls still get byte-identical tools.
 Because: a tool that no reader of the shared list can call costs tokens on every request and invites refused calls.
+
+## ARCH-CONTEXT-050: Code Mode namespaces are a catalog part of the system prompt
+
+The code tool's definition names no namespace, so its bytes do not depend on external servers. The system prompt lists each namespace with one line of text and no tool count. A namespace that is added, removed, or described later reaches an open conversation as an appended entry (ARCH-CONTEXT-044).
+Because: tools come first in a cached request, and external servers connect after a conversation opens.

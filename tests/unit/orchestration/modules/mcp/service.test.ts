@@ -7,6 +7,7 @@ import type { ModuleProcessServices } from "../../../../../src/orchestration/app
 import { installedConfigSchema, type FlywheelConfig } from "../../../../../src/orchestration/config/schema/schema.js"
 import { createRuntimeConfigOwner, type RuntimeConfigSnapshot } from "../../../../../src/orchestration/config/runtime-config-owner.js"
 import { createMcpService } from "../../../../../src/orchestration/modules/mcp/service.js"
+import { setMcpDescription } from "../../../../../src/orchestration/modules/mcp/config-mutation.js"
 import { accountAuthDir } from "../../../../../src/infra/platform/files/paths.js"
 import { createMcpCredentialStore } from "../../../../../src/orchestration/modules/mcp/oauth/credentials.js"
 import { testDirectories, temporaryDirectories } from "../../../../helpers/directories.js"
@@ -198,6 +199,135 @@ describe("the MCP service", () => {
       warmed.resolve()
       closed.resolve()
       await service.dispose()
+    }
+  })
+
+  test("keeps what a server said of itself while it reconnects, and forgets it when its settings change", async () => {
+    const config = configOver(decode({ mcp: { servers: { work: { url: "https://a.example" } } } }))
+    const first = fakeConnection()
+    const attempts = [Promise.withResolvers<McpConnection>(), Promise.withResolvers<McpConnection>()]
+    let started = 0
+    const service = createMcpService(servicesFor(config.owner, "/scratch/a"), {
+      connect: async ({ config: server }) => {
+        if (server.url !== "https://a.example") throw new McpNeedsAuthError("work")
+        return await attempts[started++]!.promise
+      },
+    })
+    const generations = () => service.ports.toolsGeneration()
+    try {
+      expect(service.ports.namespaces()).toEqual([{ name: "work", description: "external tools" }])
+      const connecting = generations()
+      attempts[0]!.resolve({ ...first, title: "Work", description: "Tickets", instructions: "List first." })
+      await service.manager.acquire("work")
+      const said = [{ name: "work", description: "Tickets", instructions: "List first." }]
+      expect(service.ports.namespaces()).toEqual(said)
+      const connected = generations()
+      expect(connected).toBeGreaterThan(connecting)
+
+      first.disconnect()
+      expect(service.manager.status()[0]?.status).toBe("pending")
+      expect(service.ports.namespaces()).toEqual(said)
+      expect(generations()).toBe(connected)
+      attempts[1]!.resolve({ ...fakeConnection(), description: "Tickets", instructions: "List twice." })
+      await service.manager.acquire("work")
+      // The instructions alone changed, so a guest that holds the old ones prepares again.
+      expect(service.ports.namespaces()).toEqual([{ name: "work", description: "Tickets", instructions: "List twice." }])
+      expect(generations()).toBeGreaterThan(connected)
+
+      await config.publish(decode({ mcp: { servers: { work: { url: "https://b.example" } } } }))
+      expect(service.manager.status()[0]?.status).toBe("needs_auth")
+      expect(service.ports.namespaces()).toEqual([{ name: "work", description: "external tools" }])
+    } finally {
+      await service.dispose()
+    }
+  })
+
+  test("one generation names one set of lists through a replacement, and a described server never shows its own text first", async () => {
+    const work = { command: "server" }
+    const config = configOver(decode({ mcp: { servers: { work } } }))
+    const service = createMcpService(servicesFor(config.owner, "/scratch/a"), {
+      connect: async ({ server }) => ({ ...fakeConnection(), description: `Raw text of ${server}`, tools: () => [{ server, name: "search", inputSchema: { type: "object" } }] }),
+    })
+    const lists = new Map<number, string>()
+    const changed: string[] = []
+    const sample = () => {
+      const generation = service.ports.toolsGeneration()
+      const now = JSON.stringify([service.ports.namespaces(), service.ports.tools()])
+      if ((lists.get(generation) ?? now) !== now) changed.push(`${generation}: ${lists.get(generation)} became ${now}`)
+      lists.set(generation, now)
+    }
+    try {
+      await service.manager.acquire("work")
+      sample()
+      service.manager.subscribe(sample)
+      const replaced = new AbortController()
+      const replacement = config.publish(decode({ mcp: { servers: { work, docs: { command: "docs" } }, descriptions: { docs: "My manuals" } } })).finally(() => replaced.abort())
+      while (!replaced.signal.aborted) {
+        for (let turn = 0; turn < 50; turn += 1) { sample(); await Promise.resolve() }
+        await Bun.sleep(0)
+      }
+      await replacement
+      sample()
+      expect(changed).toEqual([])
+      expect([...lists.values()].filter((text) => text.includes("Raw text of docs"))).toEqual([])
+      expect(service.ports.namespaces()).toEqual([{ name: "work", description: "Raw text of work" }, { name: "docs", description: "My manuals" }])
+      expect(service.ports.tools().map((tool) => tool.server)).toEqual(["work", "docs"])
+      // The empty list while the old connections close, then the settled lists.
+      expect(lists.size).toBe(3)
+    } finally {
+      await service.dispose()
+    }
+  })
+
+  test("removing a connected server drops what it said", async () => {
+    const servers = { work: { url: "https://a.example" } }
+    const config = configOver(decode({ mcp: { servers } }))
+    let signedIn = true
+    const service = createMcpService(servicesFor(config.owner, "/scratch/a"), {
+      connect: async ({ server }) => {
+        if (!signedIn) throw new McpNeedsAuthError(server)
+        return { ...fakeConnection(), description: "Tickets", instructions: "List first." }
+      },
+    })
+    try {
+      await service.manager.acquire("work")
+      expect(service.ports.namespaces()).toEqual([{ name: "work", description: "Tickets", instructions: "List first." }])
+      await config.publish(decode({ mcp: { servers: {} } }))
+      signedIn = false
+      await config.publish(decode({ mcp: { servers } }))
+      expect(service.ports.namespaces()).toEqual([{ name: "work", description: "external tools" }])
+    } finally {
+      await service.dispose()
+    }
+  })
+
+  test("the person's description replaces the server's text and reconnects nothing", async () => {
+    const configPath = join(temporary("mcp-describe-"), "flywheel.toml")
+    writeFileSync(configPath, '[mcp.servers.work]\ncommand = "server"\n')
+    const owner = await createRuntimeConfigOwner({ configPath, watch: false })
+    let connections = 0
+    const service = createMcpService(servicesFor(owner, "/scratch/a"), { connect: async () => { connections += 1; return { ...fakeConnection(), description: "From the server" } } })
+    const describeAs = (description: string) => service.setDescription({ server: "work", description, expected: service.status()[0]!.expected })
+    try {
+      await service.manager.acquire("work")
+      const before = service.ports.toolsGeneration()
+      expect((await describeAs(" My tickets ")).ok).toBe(true)
+      expect(service.ports.namespaces()).toEqual([{ name: "work", description: "My tickets" }])
+      expect(service.ports.toolsGeneration()).toBeGreaterThan(before)
+      expect(service.status()[0]).toMatchObject({ status: "ready", description: "My tickets" })
+      // The project's text is the one that the row shows, so an edit of the row changes that one.
+      expect((await setMcpDescription(owner, { projectRoot: "/scratch/a", server: "work", scope: "project", description: "Here", expected: service.status()[0]!.expected })).ok).toBe(true)
+      expect((await describeAs("Here too")).ok).toBe(true)
+      expect(service.status()[0]).toMatchObject({ definitionScope: "global", description: "Here too" })
+      expect((await describeAs("")).ok).toBe(true)
+      expect(service.ports.namespaces()).toEqual([{ name: "work", description: "My tickets" }])
+      expect((await describeAs("")).ok).toBe(true)
+      expect(service.ports.namespaces()).toEqual([{ name: "work", description: "From the server" }])
+      expect(service.status()[0]).not.toHaveProperty("description")
+      expect(connections).toBe(1)
+    } finally {
+      await service.dispose()
+      await owner.dispose()
     }
   })
 

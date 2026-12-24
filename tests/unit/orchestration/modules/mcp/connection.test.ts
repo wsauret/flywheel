@@ -56,6 +56,40 @@ describe("MCP connection normalization", () => {
 });
 
 describe("MCP Streamable HTTP receive", () => {
+  it("gives what the server says of itself, with the connection's secrets redacted", async () => {
+    const server = Bun.serve({
+      port: 0,
+      hostname: "127.0.0.1",
+      async fetch(request) {
+        if (request.method !== "POST") return new Response(null, { status: 405 });
+        const message: { id?: number; method?: string } = await request.json();
+        if (message.id === undefined) return new Response(null, { status: 202 });
+        const token = request.headers.get("x-key");
+        const result = message.method === "initialize"
+          ? { protocolVersion: "2025-11-25", capabilities: { tools: {} }, serverInfo: { name: "work", version: "1", title: `Work ${token}`, description: ` Tickets of ${token} ` }, instructions: `Use ${token}.` }
+          : { tools: [] };
+        return Response.json({ jsonrpc: "2.0", id: message.id, result });
+      },
+    });
+    try {
+      const connection = await createMcpConnection({
+        server: "work",
+        config: { url: `http://127.0.0.1:${server.port}/mcp`, headers: { "X-Key": ["$", "{KEY}"].join("") }, enabled: true },
+        env: { KEY: "opaque-key" },
+        executionCwd: process.cwd(),
+        signal: new AbortController().signal,
+        startupDeadline: Date.now() + 5_000,
+      });
+      try {
+        expect([connection.title, connection.description, connection.instructions]).toEqual(["Work [REDACTED]", "Tickets of [REDACTED]", "Use [REDACTED]."]);
+      } finally {
+        await connection.close();
+      }
+    } finally {
+      await server.stop(true);
+    }
+  });
+
   it("parses each JSON response body as one named turn of the shared task slice", async () => {
     const turns = spyOn(taskScheduling, "runInTaskTurn");
     const server = startLoopbackMcpServer({ largeResultBytes: 64 * 1024 });

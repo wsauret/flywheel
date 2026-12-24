@@ -51,6 +51,8 @@ export interface McpStatusRow extends McpConnectionStatusRow {
   readonly client?: McpClientChoice
   /** Present for a claude.ai connector only. */
   readonly source?: McpConnectorSource
+  /** The person's own description of the server, absent when they wrote none. */
+  readonly description?: string
 }
 
 /** What every client reads of MCP: the server rows and whether the person turned claude.ai connectors on. */
@@ -82,6 +84,7 @@ const McpStatusRowSchema: Schema.Codec<McpStatusRow> = Schema.Struct({
     Schema.Struct({ kind: Schema.Literal("claude"), source: Schema.Literal("built-in"), service: Schema.String, reason: Schema.String }),
   ])),
   source: Schema.optionalKey(Schema.Struct({ kind: Schema.Literal("claude.ai"), login: Schema.String })),
+  description: Schema.optionalKey(Schema.String),
 })
 const RuntimeMcpStatusSnapshotResultSchema: Schema.Codec<RuntimeMcpStatusSnapshotResult> = Schema.Struct({ snapshotPosition: Schema.Number, servers: Schema.Array(McpStatusRowSchema), claudeAiConnectors: Schema.Boolean })
 const McpPatchPayloadSchema: Schema.Codec<McpPatchPayload> = Schema.Struct({ kind: Schema.Literal("mcp.changed"), servers: Schema.Array(McpStatusRowSchema), claudeAiConnectors: Schema.Boolean })
@@ -138,6 +141,13 @@ const mcpSetEnabled = defineProtocolMutation({
 const mcpSetClient = defineProtocolMutation({
   type: "mcp.setClient",
   fields: { ...selectedFields, client: Schema.Literals(["flywheel", "claude"]) },
+  result: McpManagementResultSchema,
+})
+/** Change the text that describes one server in this project: the project's own when it has one, else the text for all
+ *  projects. An empty description removes it. */
+const mcpSetDescription = defineProtocolMutation({
+  type: "mcp.setDescription",
+  fields: { server: Schema.String, expected: Schema.String, description: Schema.String },
   result: McpManagementResultSchema,
 })
 /** Turn the account's claude.ai connectors on or off for every project. */
@@ -211,6 +221,28 @@ export function mcpRepairAction(row: Pick<McpStatusRow, "status" | "client" | "s
   return { kind: "authenticate", label: row.client?.kind === "claude" ? "Sign in with Claude" : "Authenticate" }
 }
 
+/** The most characters of a server's description that agents read. */
+export const MCP_DESCRIPTION_LIMIT = 160
+
+/** The field that describes a server to agents, as every client labels it. */
+export const MCP_DESCRIPTION_FIELD = {
+  title: "Server description",
+  detail: "One line that agents read when they choose tools. Leave it empty to use the server's own description.",
+} as const
+
+/** What a client says about a description that does not fit, or nothing for one that does. */
+export function mcpDescriptionProblem(description: string): string | undefined {
+  const { length } = [...description.trim()]
+  return length > MCP_DESCRIPTION_LIMIT ? `Use at most ${MCP_DESCRIPTION_LIMIT} characters; this text has ${length}.` : undefined
+}
+
+/** The label of the row action that edits the person's description, or nothing for a claude.ai connector, which no
+ *  Flywheel configuration defines. */
+export function mcpDescriptionLabel(row: Pick<McpStatusRow, "source" | "description">): string | undefined {
+  if (row.source !== undefined) return undefined
+  return row.description === undefined ? "Add description" : "Edit description"
+}
+
 /** Whether a client offers Remove: a claude.ai connector is removed on claude.ai, not in Flywheel. */
 export function mcpRemovable(row: Pick<McpStatusRow, "source">): boolean {
   return row.source === undefined
@@ -265,7 +297,7 @@ function mcpServersNeedingAttention(servers: readonly McpStatusRow[]): readonly 
 export const mcpProtocol = defineProtocolModule({
   id: "mcp",
   domains: [mcpDomain],
-  mutations: [mcpAuthenticate, mcpReconnect, mcpSetEnabled, mcpSetClient, mcpSetClaudeAiConnectors, mcpRemove],
+  mutations: [mcpAuthenticate, mcpReconnect, mcpSetEnabled, mcpSetClient, mcpSetDescription, mcpSetClaudeAiConnectors, mcpRemove],
   rows: {
     // Healthy servers render nothing on the intro card; the row exists only to alert.
     intro: (read) => {

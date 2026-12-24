@@ -1,88 +1,58 @@
 import { Schema } from "effect"
+import type { CodeNamespace } from "../../../module-contract/module-seams.js"
 import { toolExpression } from "../../../agent-runtime/tools/dispatch/tool-expression.js"
 import { CodeToolResultSchema, type CodeModeToolDescriptor } from "../descriptors.js"
-import { inputProperties, inputTypeScript, jsonSchemaToTypeScript, outputTypeScript } from "./tool-schema.js"
-
-/** One callable tool as a script and the catalog prompt name it. */
-export interface ToolDescription {
-  /** The dotted tool name, such as `github.search`. */
-  readonly path: string
-  readonly description: string
-  readonly signature: string
-}
+import { buildWordIndex, compareText, rank, splitWords, type SearchEntry, type WordIndex } from "./tool-ranking.js"
+import { inputPropertyNames, inputTypeScript, jsonSchemaToTypeScript, outputTypeScript } from "./tool-schema.js"
 
 const PositiveInt = Schema.Int.check(Schema.isGreaterThan(0))
 const NonNegativeInt = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))
 
-// The provider catalog describes external tools only. Its signature stays
-// the same across agents, regardless of the native tools they can call.
-const ExternalSearchInput = Schema.Struct({
+/** The input of the `searchCatalog` global. A namespace scopes the search to external tools. */
+export const SearchInput = Schema.Struct({
   query: Schema.optionalKey(Schema.String),
   namespace: Schema.optionalKey(Schema.String),
   limit: Schema.optionalKey(PositiveInt),
   offset: Schema.optionalKey(NonNegativeInt),
-})
-
-/** The input of the `searchCatalog` global. A namespace scopes the search to external tools. */
-export const SearchInput = Schema.Struct({
-  ...ExternalSearchInput.fields,
-  includeNative: Schema.optionalKey(Schema.Boolean),
+  includeNative: Schema.optionalKey(Schema.Boolean.annotate({ description: "Also search the tools outside namespaces" })),
 })
 type SearchRequest = typeof SearchInput.Type
 
+const SearchItem = Schema.Struct({ path: Schema.String, description: Schema.String, signature: Schema.String })
 const SearchResultSchema = Schema.Struct({
-  items: Schema.Array(Schema.Struct({ path: Schema.String, description: Schema.String, signature: Schema.String })),
+  items: Schema.Array(SearchItem),
   remaining: NonNegativeInt,
   next: Schema.NullOr(Schema.Struct({ offset: NonNegativeInt })),
+  instructions: Schema.optionalKey(Schema.String.annotate({ description: "How the server says to use its tools, on the first page of its namespace" })),
 })
 type SearchResult = typeof SearchResultSchema.Type
 
-/** The external lookup signature for the catalog prompt. A string is a `query` over every tool the script can call. */
-export const searchSignature = `searchCatalog(input: string | ${inputTypeScript({ input: ExternalSearchInput }, true)}): ${outputTypeScript({ input: ExternalSearchInput, output: SearchResultSchema }, true)}`
+/** The signature of `searchCatalog` for the tool description. A string is a `query` over every tool the script can call. */
+export const searchSignature = `searchCatalog(input: string | ${inputTypeScript({ input: SearchInput }, true)}): ${outputTypeScript({ input: SearchInput, output: SearchResultSchema }, true)}`
 
 const DEFAULT_SEARCH_LIMIT = 10
 
 // Only encoders that replace the default envelope supply their own return type.
 const RESULT_TYPE = outputTypeScript({ input: {}, output: CodeToolResultSchema }, true)
 
-const compareText = (left: string, right: string) => (left < right ? -1 : left > right ? 1 : 0)
-
-const tokenize = (query: string): Array<string> =>
-  query
-    .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
-    .toLowerCase()
-    .split(/[^a-z0-9]+/)
-    .filter((term) => term.length > 0 && term !== "*")
-
-const termForms = (term: string): Array<string> => {
-  const forms = [term]
-  if (term.endsWith("es") && term.length > 3) forms.push(term.slice(0, -2))
-  if (term.endsWith("s") && term.length > 2) forms.push(term.slice(0, -1))
-  return forms
-}
-
-interface SearchEntry {
+interface CatalogEntry extends SearchEntry {
   readonly descriptor: CodeModeToolDescriptor
-  readonly description: ToolDescription
-  readonly path: string
-  readonly text: string
+  /** The tool as a result page shows it, whose `path` is the dotted tool name until then. */
+  readonly description: typeof SearchItem.Type
 }
 
-/** The provider catalog is tree-wide. The script searches only this agent's tools. */
+/** The search over the tools of one agent. */
 export interface ToolCatalog {
-  /** External tools ordered by dotted name, including those that refuse this agent's calls. */
-  readonly tools: ReadonlyArray<ToolDescription>
   readonly search: (request: SearchRequest) => SearchResult
 }
 
-// Browse and exact lookups need no field index, and only the result page
-// needs signatures. Keep both renderings with this revision, not the caller.
-function searchEntry(descriptor: CodeModeToolDescriptor): SearchEntry {
+// Browse and exact lookups need no word index, and only the result page needs signatures, so both are made on demand
+// and kept with this revision.
+function catalogEntry(descriptor: CodeModeToolDescriptor, position: number, namespaces: readonly CodeNamespace[]): CatalogEntry {
+  const name = descriptor.path.at(-1) ?? ""
   let signature: string | undefined
-  let text: string | undefined
   return {
     descriptor,
-    path: descriptor.name.toLowerCase(),
     description: {
       path: descriptor.name,
       description: descriptor.description,
@@ -91,58 +61,61 @@ function searchEntry(descriptor: CodeModeToolDescriptor): SearchEntry {
         return signature
       },
     },
-    get text() {
-      text ??= [
-        descriptor.name,
-        descriptor.description,
-        ...inputProperties({ input: descriptor.inputSchema }).flatMap(({ name, description }) => description === undefined ? [name] : [name, description]),
-      ].join("\n").toLowerCase()
-      return text
-    },
+    position,
+    text: () => ({
+      namespace: descriptor.path.slice(0, -1),
+      name: [name],
+      description: [descriptor.description],
+      parameters: inputPropertyNames({ input: descriptor.inputSchema }),
+      namespaceDescription: namespaces.flatMap(({ name: namespace, description }) => descriptor.namespace === namespace ? [description] : []),
+    }),
+    nameLength: splitWords(name).length,
   }
 }
 
-export function prepareToolCatalog(descriptors: readonly CodeModeToolDescriptor[]): ToolCatalog {
-  const entries = descriptors.map(searchEntry)
-    .toSorted((left, right) => compareText(left.description.path, right.description.path))
+/** The tools of one revision, ready to search, with what each external namespace says of itself. */
+export function prepareToolCatalog(descriptors: readonly CodeModeToolDescriptor[], namespaces: readonly CodeNamespace[] = []): ToolCatalog {
+  const entries = descriptors
+    .toSorted((left, right) => compareText(left.name, right.name))
+    .map((descriptor, position) => catalogEntry(descriptor, position, namespaces))
+  let index: WordIndex | undefined
+  const wordIndex = (): WordIndex => {
+    index ??= buildWordIndex(entries.map((entry) => entry.text()))
+    return index
+  }
+
+  /** The matches of a query, best first. A native tool that the query names comes first: an agent that names a tool
+   *  wants that tool, and external tools that repeat the word would otherwise outrank it. */
+  const matches = (scoped: readonly CatalogEntry[], query: string): readonly CatalogEntry[] => {
+    const words = new Set(query.toLowerCase().split(/[^a-z0-9_-]+/))
+    const named = Map.groupBy(rank(scoped, query, entries, wordIndex), ({ descriptor }) => descriptor.direct === true && words.has(descriptor.name.toLowerCase()))
+    return [...named.get(true) ?? [], ...named.get(false) ?? []]
+  }
 
   const search = (request: SearchRequest): SearchResult => {
-    const query = request.query ?? ""
+    const query = (request.query ?? "").trim()
     const offset = request.offset ?? 0
     const { namespace } = request
+    const declared = namespaces.find(({ name }) => name === namespace)
     const scoped = entries.filter(({ descriptor }) => {
       if (descriptor.refused) return false
       if (descriptor.direct) return namespace === undefined && request.includeNative === true
+      if (declared !== undefined) return descriptor.namespace === declared.name
       return namespace === undefined || descriptor.name === namespace || descriptor.name.startsWith(`${namespace}.`)
     })
-    const trimmed = query.trim()
-    const pathQuery = trimmed.startsWith("tools.") ? trimmed.slice("tools.".length) : trimmed
+    const pathQuery = query.startsWith("tools.") ? query.slice("tools.".length) : query
     const exact = pathQuery === ""
       ? undefined
-      : scoped.find(({ description }) => description.path === pathQuery || toolExpression(description.path) === trimmed)
-    const terms = tokenize(query).map(termForms)
-    const ranked = exact !== undefined
-      ? [exact]
-      : scoped
-        .map((entry) => {
-          const description = entry.description.description.toLowerCase()
-          const score = terms.reduce((total, forms) =>
-            total +
-            (forms.some((form) => entry.path === form || entry.path.endsWith(`.${form}`)) ? 20 : 0) +
-            (forms.some((form) => entry.path.includes(form)) ? 8 : 0) +
-            (forms.some((form) => description.includes(form)) ? 4 : 0) +
-            (forms.some((form) => entry.text.includes(form)) ? 2 : 0), 0)
-          return { entry, score }
-        })
-        .filter(({ score }) => terms.length === 0 || score > 0)
-        .toSorted((left, right) => right.score - left.score || compareText(left.entry.description.path, right.entry.description.path))
-        .map(({ entry }) => entry)
+      : scoped.find(({ description }) => description.path === pathQuery || toolExpression(description.path) === query)
+    const ranked = exact !== undefined ? [exact] : splitWords(pathQuery).length === 0 ? scoped : matches(scoped, pathQuery)
     const items = ranked
       .slice(offset, offset + (request.limit ?? DEFAULT_SEARCH_LIMIT))
       .map(({ description }) => ({ ...description, path: toolExpression(description.path) }))
     const remaining = Math.max(0, ranked.length - offset - items.length)
-    return { items, remaining, next: remaining > 0 ? { offset: offset + items.length } : null }
+    // A server whose tools this agent cannot call says nothing to it.
+    const instructions = offset === 0 && scoped.length > 0 ? declared?.instructions : undefined
+    return { items, remaining, next: remaining > 0 ? { offset: offset + items.length } : null, ...(instructions === undefined ? {} : { instructions }) }
   }
 
-  return { tools: entries.filter(({ descriptor }) => !descriptor.direct).map(({ description }) => description), search }
+  return { search }
 }

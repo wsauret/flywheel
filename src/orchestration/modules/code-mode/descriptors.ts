@@ -1,5 +1,6 @@
 import { Schema } from "effect"
 import type { RuntimeTool, ScriptFunction } from "../../agent-runtime/tools/types.js"
+import type { CodeNamespace } from "../../module-contract/module-seams.js"
 import type { JsonSchema } from "./script/tool-schema.js"
 
 /** What a script sees from a call with the default transport. */
@@ -20,6 +21,8 @@ export interface CodeModeToolDescriptor {
   readonly path: readonly string[]
   readonly description: string
   readonly inputSchema: JsonSchema
+  /** The external namespace that the tool belongs to, absent for a native tool. */
+  readonly namespace?: string
   /** A native registration, including a script variant of a direct tool. */
   readonly direct?: true
   /** Every call answers with a refusal, because the agent holds no grant or the tool works only directly. The path
@@ -45,6 +48,8 @@ export interface CodeModeToolSet {
    *  a generation for each source, nothing is held across requests. */
   readonly revision: string | undefined
   readonly descriptors: readonly CodeModeToolDescriptor[]
+  /** The external namespaces of the code-only tools. */
+  readonly namespaces: readonly CodeNamespace[]
   readonly callable: ReadonlyMap<string, RuntimeTool>
   /** The functions that only scripts call, by the name of the global that calls each one (ARCH-TOOLS-083). */
   readonly functions: ReadonlyMap<string, ScriptFunction>
@@ -78,6 +83,7 @@ function candidate(name: string, tool: RuntimeTool): Candidate {
     descriptor: {
       name, path: segments, inputSchema,
       description: scriptResult?.note ? `${description} ${scriptResult.note}` : description,
+      ...tool.codeNamespace === undefined ? {} : { namespace: tool.codeNamespace },
       ...tool.codeMode === "exclusive" ? {} : { direct: true as const, returns: scriptResult?.type ?? "string" },
       ...typeof tool.directOnly === "string" ? { refused: true as const } : {},
       ...tool.shortForm ? { compact: true as const } : {},
@@ -91,7 +97,7 @@ function candidate(name: string, tool: RuntimeTool): Candidate {
  *  script calls `tools.read(input)` and `tools.read.lookup(input)` alike.
  *  `denied` names the planner's refusal wrappers, not omitted tools.
  *  `functions` have no path under `tools`: a global calls each one. */
-export function describeCodeModeTools(eligible: ReadonlyMap<string, RuntimeTool>, revision: string | undefined, denied?: ReadonlySet<string>, functions: ReadonlyMap<string, ScriptFunction> = new Map()): CodeModeToolSet {
+export function describeCodeModeTools(eligible: ReadonlyMap<string, RuntimeTool>, revision: string | undefined, denied?: ReadonlySet<string>, namespaces: readonly CodeNamespace[] = [], functions: ReadonlyMap<string, ScriptFunction> = new Map()): CodeModeToolSet {
   const descriptors: CodeModeToolDescriptor[] = []
   const callable = new Map<string, RuntimeTool>()
   const omissions: CodeModeOmission[] = []
@@ -111,5 +117,5 @@ export function describeCodeModeTools(eligible: ReadonlyMap<string, RuntimeTool>
   const named = revision === undefined || (direct.length === 0 && hidden.length === 0)
     ? revision
     : `${revision} direct:${Bun.hash(JSON.stringify([direct, hidden])).toString(36)}`
-  return { revision: named, descriptors, callable, functions, omissions }
+  return { revision: named, descriptors, namespaces, callable, functions, omissions }
 }

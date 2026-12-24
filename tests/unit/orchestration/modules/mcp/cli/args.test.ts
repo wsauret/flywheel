@@ -2,6 +2,9 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test"
 import { readFile, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { parseMcpArgs } from "../../../../../../src/orchestration/modules/mcp/cli/args.js"
+import { loadConfig } from "../../../../../../src/orchestration/config/loader.js"
+import { configSection } from "../../../../../../src/orchestration/config/schema/config-section.js"
+import { mcpConfigSection, resolveMcpConfig } from "../../../../../../src/orchestration/modules/mcp/config.js"
 import { runMcp } from "../../../../../../src/orchestration/modules/mcp/cli/mcp.js"
 import { accountAuthDir } from "../../../../../../src/infra/platform/files/paths.js"
 import { canonicalTestDirectory, temporaryDirectories, testDirectories } from "../../../../../helpers/directories.js"
@@ -42,6 +45,35 @@ describe("MCP CLI arguments", () => {
       spec: { name: "local", server: { command: "cmd", args: ["--local", "--url", "--help"], env: {} }, askClientSecret: false },
     })
     expect(parseMcpArgs(["add", "local", "--"]).kind).toBe("error")
+  })
+
+  test("takes a description from describe, and refuses one that agents would read cut", () => {
+    expect(parseMcpArgs(["describe", "work", "Orders and refunds", "--local"])).toEqual({ kind: "describe", name: "work", description: "Orders and refunds", local: true })
+    expect(parseMcpArgs(["describe", "work", ""])).toEqual({ kind: "describe", name: "work", description: "" })
+    for (const args of [["describe", "work"], ["describe", "work", "two", "words"], ["describe", "work", "x".repeat(171)]]) expect(parseMcpArgs(args).kind, args.join(" ")).toBe("error")
+    expect(parseMcpArgs(["describe", "work", "x".repeat(171)])).toEqual({ kind: "error", message: "Use at most 160 characters; this text has 171." })
+  })
+
+  test("describes a server for all projects or for this project, and names a server that neither defines", async () => {
+    const dir = temporaryDirectory("flywheel-mcp-describe-")
+    const config = join(dir, "flywheel.toml")
+    await writeFile(config, "# keep\n")
+    const run = (...args: string[]) => runMcp(args, testDirectories(dir), { configPath: config })
+    const described = (root = testDirectories(dir).projectRoot) => resolveMcpConfig(configSection(loadConfig(config).config, mcpConfigSection), root).metadata.work?.description
+    await run("add", "work", "https://mcp.example")
+    await run("describe", "work", "Orders and refunds")
+    expect(described()).toBe("Orders and refunds")
+    await run("describe", "work", "Orders of this project", "--local")
+    expect([described(), described("/scratch/other")]).toEqual(["Orders of this project", "Orders and refunds"])
+    lines.length = 0
+    await run("describe", "work", "")
+    expect([described(), described("/scratch/other")]).toEqual(["Orders of this project", undefined])
+    expect(lines).toEqual(["Removed your description of MCP server 'work' in all projects.", "This project keeps its own description. Add --local to change it."])
+    await run("describe", "work", "", "--local")
+    expect(described()).toBeUndefined()
+    expect(process.exitCode).toBe(0)
+    await run("describe", "missing", "Orders", "--local")
+    expect(errorLines.at(-1)).toContain("MCP server not found")
   })
 
   test("accepts the vendor-published add shapes", () => {

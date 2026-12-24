@@ -152,6 +152,7 @@ Run `flywheel <subcommand> --help` for the details of one subcommand.
 | `flywheel mcp enable <name> [--local]` | Turn on an MCP server in all projects, or with --local in this project. |
 | `flywheel mcp disable <name> [--local]` | Turn off an MCP server in all projects, or with --local in this project. |
 | `flywheel mcp client <name> claude\|flywheel [--local]` | Set the MCP client of an HTTP server. |
+| `flywheel mcp describe <name> <text> [--local]` | Describe an MCP server in one line that agents read when they choose tools. |
 | `flywheel mcp import <path> [--local]` | Import servers into global or private project configuration. |
 
 ### `flywheel remote`

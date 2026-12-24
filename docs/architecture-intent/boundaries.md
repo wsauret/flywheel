@@ -69,3 +69,8 @@ Because: Durable presentation history must not become an arbitrary command, erro
 ## ARCH-BOUNDARIES-016: Script variables belong to one engine build
 
 Script variables are working state of one script engine build, not durable user state. A build that cannot read them says so, names them, and leaves the stored bytes unchanged. A variable that holds a recognized secret is never saved.
+
+## ARCH-BOUNDARIES-017: Text that an MCP server sends about itself is untrusted
+
+The MCP module cleans it to one bounded line before it enters a system prompt, and the person's own description of the server replaces it. A server's instructions reach the model only as the result of a script that searches that server's namespace.
+Not: Placing server instructions in the system prompt.

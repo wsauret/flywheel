@@ -294,7 +294,7 @@ describe("runtime tool exposure contract", () => {
     // A script-only function states its own rule for a script that ends first, and no direct call reaches it.
     const found = new Map([...registry].filter(([, { scriptFunction }]) => scriptFunction === undefined).map(([id, registration]) => {
       const built = registration.create(deps);
-      const tool = owned.get(id) ?? built.tool ?? built.unusable?.tool ?? built.deferred?.(new Map(), new Set()).tool;
+      const tool = owned.get(id) ?? built.tool ?? built.unusable?.tool ?? built.deferred?.(new Map(), []).tool;
       if (!tool) throw new Error(`Build '${id}' in this test, so that its script calls are judged.`);
       const refused = typeof tool.directOnly === "string" ? ["every call"] : sampleInputs(tool).filter(({ input }) => reasonOf(tool, input) !== undefined).map(({ label }) => label);
       for (const { label, input } of [{ label: "a plain call", input: {} }, ...sampleInputs(tool)]) {

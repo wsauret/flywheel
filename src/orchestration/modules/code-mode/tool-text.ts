@@ -18,11 +18,9 @@ import upstream from "./script/upstream-text.json" with { type: "json" }
 export const UPSTREAM = upstream.texts
 
 /** Which description a request sends. `custom`: the grammar-constrained form, whose call is the raw script.
- *  `function`: the JSON function form, whose `input` string holds the script. `catalog`: whether the request has a
- *  Code Mode catalog of code-only tools. */
+ *  `function`: the JSON function form, whose `input` string holds the script. */
 export interface DescriptionVariant {
   readonly form: "custom" | "function"
-  readonly catalog: boolean
 }
 
 interface TextReplacement {
@@ -62,17 +60,9 @@ export const TEXT_LEDGER: readonly TextReplacement[] = [
   },
   {
     text: "description",
-    find: "the `codemode` section",
-    replace: "the Code Mode catalog",
-    when: { catalog: true },
-    reason: "the catalog of code-only tools is the Code Mode catalog",
-  },
-  {
-    text: "description",
-    find: ", and the tools and namespaces in the `codemode` section",
-    replace: "",
-    when: { catalog: false },
-    reason: "a request without code-only tools has no catalog",
+    find: "and the tools and namespaces in the `codemode` section",
+    replace: "and the tools of any Code Mode namespaces that your system prompt lists",
+    reason: "the system prompt lists the namespaces, so the description is the same with and without external servers (ARCH-CONTEXT-050)",
   },
   {
     text: "description",
@@ -95,8 +85,8 @@ export const TEXT_LEDGER: readonly TextReplacement[] = [
   {
     text: "description",
     find: DISCOVERY_LINE,
-    replace: 'File and shell tools take the same input as a direct call, so call them without a lookup. For any other tool, `return searchCatalog({ includeNative: true, query: "name or keywords" })` shows its exact path, description and signature. Omit `query` to browse.\n',
-    reason: "the synchronous searchCatalog global can include native tools, even with no external catalog; a lookup before first use asked almost always for a tool that the model already had",
+    replace: 'File and shell tools take the same input as a direct call, so call them without a lookup. To find the tools of a namespace, `return searchCatalog({ namespace: "name", query: "keywords" })` shows their exact paths, descriptions and signatures.\n',
+    reason: "the synchronous searchCatalog global finds the tools of a namespace; a lookup before first use asked almost always for a tool that the model already had",
   },
   {
     text: "description",
@@ -137,7 +127,7 @@ export const TEXT_LEDGER: readonly TextReplacement[] = [
 ]
 
 function applies(entry: TextReplacement, variant: DescriptionVariant): boolean {
-  return (entry.when?.form ?? variant.form) === variant.form && (entry.when?.catalog ?? variant.catalog) === variant.catalog
+  return (entry.when?.form ?? variant.form) === variant.form
 }
 
 function ledgered(text: TextReplacement["text"], variant: DescriptionVariant): string {
@@ -150,9 +140,9 @@ export function codeToolDescription(variant: DescriptionVariant): string {
 }
 
 /** The prompt guideline, which the system prompt states with the other tool guidelines. */
-export const CODE_TOOL_GUIDELINE = ledgered("guideline", { form: "custom", catalog: false })
+export const CODE_TOOL_GUIDELINE = ledgered("guideline", { form: "custom" })
 
-const CODE_EDIT_GUIDANCE = ledgered("editGuidelines", { form: "custom", catalog: false })
+const CODE_EDIT_GUIDANCE = ledgered("editGuidelines", { form: "custom" })
 
 /** The tree shares this paragraph, so check the planned names, including refusal wrappers (ARCH-CONTEXT-018). */
 export function codeEditGuidance(callable: CodeModeToolSet["callable"]): string | undefined {

@@ -347,6 +347,8 @@ function createMcpManagerResource(options: McpManagerOptions): McpManagerResourc
 
   function httpConnection(name: string, connection: McpConnection, oauthCredentialKey?: string): McpConnection {
     const wrapped: McpConnection = {
+      title: connection.title,
+      description: connection.description,
       instructions: connection.instructions,
       tools: () => connection.tools(),
       callTool: async (input) => {

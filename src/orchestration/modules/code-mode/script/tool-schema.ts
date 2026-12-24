@@ -236,13 +236,8 @@ export const jsonSchemaToTypeScript = (schema: JsonSchema, pretty = false): stri
   }
 }
 
-export type InputProperty = {
-  readonly name: string
-  readonly description: string | undefined
-}
-
 /** The top-level input fields of a signature, which search matches against. */
-export const inputProperties = (signature: ToolSignature): Array<InputProperty> => {
+export const inputPropertyNames = (signature: ToolSignature): Array<string> => {
   try {
     const { input } = signature
     const document: JsonSchemaDocument = Schema.isSchema(input)
@@ -256,10 +251,7 @@ export const inputProperties = (signature: ToolSignature): Array<InputProperty> 
       if (resolved === undefined) return []
       schema = resolved
     }
-    return Object.entries(schema.properties ?? {}).map(([name, value]) => ({
-      name,
-      description: typeof value.description === "string" ? value.description : undefined,
-    }))
+    return Object.keys(schema.properties ?? {})
   } catch {
     return []
   }

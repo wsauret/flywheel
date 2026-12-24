@@ -155,5 +155,5 @@ export function codeModeRuntimeOver(service: CodeModeService = createCodeModeSer
 /** The `code` tool one request would plan over `eligible`, with no revision and the default foreground hold unless the
  *  caller names them. */
 export function codeToolOver(eligible: ReadonlyMap<string, RuntimeTool>, service?: CodeModeService, revision?: string, holdMs?: number): RuntimeTool {
-  return codeModeRuntimeOver(service).createTool(revision, holdMs)(eligible, new Set()).tool;
+  return codeModeRuntimeOver(service).createTool(revision, holdMs)(eligible, []).tool;
 }

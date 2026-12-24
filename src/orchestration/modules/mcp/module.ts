@@ -66,6 +66,7 @@ export const mcpModule = {
         enable: { syntax: "enable <name> [--local]", description: "Turn on an MCP server in all projects, or with --local in this project.", run: runMcpVerb("enable") },
         disable: { syntax: "disable <name> [--local]", description: "Turn off an MCP server in all projects, or with --local in this project.", run: runMcpVerb("disable") },
         client: { syntax: "client <name> claude|flywheel [--local]", description: "Set the MCP client of an HTTP server.", run: runMcpVerb("client") },
+        describe: { syntax: "describe <name> <text> [--local]", description: "Describe an MCP server in one line that agents read when they choose tools.", run: runMcpVerb("describe") },
         import: { syntax: "import <path> [--local]", description: "Import servers into global or private project configuration.", run: runMcpVerb("import") },
       },
     } },

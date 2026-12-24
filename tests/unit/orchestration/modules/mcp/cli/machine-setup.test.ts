@@ -143,6 +143,19 @@ url = "https://key.example/mcp"
   expect(Object.fromEntries(Object.entries(headers).map(([key, value]) => [key, Redacted.value(value)]))).toEqual({ Authorization: "existing", "X-Api-Key": "missing" })
 })
 
+test("repeated setup finishes a sign-in when only the description differs, and sends no description", async () => {
+  const local = account()
+  const { authorizeUri, address } = await browserLoginPage()
+  const remote = machine(authorizeUri, address)
+  const server = '[mcp.servers.notes]\nurl = "https://notes.example/mcp"\n'
+  await writeFile(globalConfigFile(local.userDataRoot), `${server}[mcp.descriptions]\nnotes = "Mine"\n`)
+  await writeFile(globalConfigFile(remote.target.userDataRoot), `${server}[mcp.descriptions]\nnotes = "Theirs"\n`)
+  await installedCliNouns().get("mcp")?.machineSetup?.(local, remote.host)
+  expect(remote.shown.some((line) => line.includes("notes") && line.includes("signed in"))).toBe(true)
+  expect(remote.inputs.join(" ")).not.toContain("Mine")
+  expect(await readFile(globalConfigFile(remote.target.userDataRoot), "utf8")).toContain('notes = "Theirs"')
+})
+
 test("an inline key cannot follow a URL template to a different host", async () => {
   const local = account()
   const remote = machine("unused", "unused")

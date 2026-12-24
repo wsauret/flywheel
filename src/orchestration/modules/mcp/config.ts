@@ -1,4 +1,5 @@
 import { Effect, Redacted, Schema } from "effect";
+import { MCP_DESCRIPTION_LIMIT } from "../../../protocol/modules/mcp.js";
 import { McpVariableUnsetError } from "./errors.js";
 import type { ConfigOwnerIssue, ModuleConfigSection } from "../../config/schema/config-section.js";
 
@@ -74,12 +75,19 @@ const McpConnectorChoicesSchema = Schema.Record(Schema.String, McpConnectorChoic
   Schema.withDecodingDefaultTypeKey(Effect.succeed({})),
   Schema.annotate({ exampleKey: "claude_ai_Claude_Docs" }),
 );
+/** The person's texts are a map beside the definitions, because a release that does not know them refuses the whole
+ *  file for an unknown key in a definition, but ignores an unknown map with a warning. */
+const mcpDescriptions = (exampleServer: string) => Schema.Record(Schema.String, Schema.String).pipe(
+  Schema.withDecodingDefaultTypeKey(Effect.succeed({})),
+  Schema.annotate({ exampleKey: exampleServer }),
+);
 const McpProjectSchema = Schema.Struct({
   servers: described(Schema.Record(Schema.String, McpProjectServerSchema).pipe(
     Schema.withDecodingDefaultTypeKey(Effect.succeed({})),
     Schema.annotate({ exampleKey: "local tool" }),
   ), "Private project MCP definitions and enabled-only global overrides."),
   connectors: Schema.optionalKey(described(McpConnectorChoicesSchema, "Enabled choices for claude.ai connectors in this project, keyed by connector server name.")),
+  descriptions: Schema.optionalKey(described(mcpDescriptions("local tool"), "What each server is for in this project, keyed by server name. A text here replaces the text for all projects.")),
 });
 
 export const McpConfigSchema = Schema.Struct({
@@ -96,7 +104,8 @@ export const McpConfigSchema = Schema.Struct({
     "Use claude.ai connectors: add the connectors of the Claude logins of the auth profile as MCP servers. Connector data goes to whichever model uses their tools.",
   ),
   connectors: described(McpConnectorChoicesSchema, "Enabled choices for claude.ai connectors in all projects, keyed by connector server name."),
-}).pipe(Schema.withDecodingDefaultType(Effect.succeed({ servers: {}, projects: {}, claude_ai_connectors: false, connectors: {} })));
+  descriptions: described(mcpDescriptions("local tool-3"), `What each server is for, keyed by server name, in one line of at most ${MCP_DESCRIPTION_LIMIT} characters. Agents read it when they choose tools. It replaces the description that the server sends.`),
+}).pipe(Schema.withDecodingDefaultType(Effect.succeed({ servers: {}, projects: {}, claude_ai_connectors: false, connectors: {}, descriptions: {} })));
 
 export type McpServerConfig = typeof McpServerConfigSchema.Type;
 export type McpConfig = typeof McpConfigSchema.Type;
@@ -107,6 +116,8 @@ export interface McpServerSource {
   readonly enabledScope: McpScope;
   readonly enabled: boolean;
   readonly hasGlobalFallback: boolean;
+  /** The person's own description of the server, absent when they wrote none. */
+  readonly description?: string;
 }
 interface McpSourceRegistry { [name: string]: McpServerSource }
 /** The servers that one manager connects, and the source of each. */
@@ -155,6 +166,14 @@ export function withMcpConnectors(resolved: McpResolvedConfig, config: McpConfig
   };
 }
 
+/** The scope whose text describes `name` in a project: the project when it has a text for the name, or its own
+ *  definition, which the text of the global one does not describe. */
+export function mcpDescriptionScope(config: McpConfig, projectRoot: string, name: string): McpScope {
+  const project = ownEntry(config.projects, projectRoot);
+  const definition = ownEntry(project?.servers, name);
+  return ownEntry(project?.descriptions, name) !== undefined || (definition !== undefined && !isMcpEnabledOverride(definition)) ? "project" : "global";
+}
+
 /** Resolve the owner-validated account section for the startup-canonical project root. Full project definitions replace globals; overrides retain connection details. */
 export function resolveMcpConfig(config: McpConfig, projectRoot: string): McpResolvedConfig {
   const servers = new Map(Object.entries(config.servers));
@@ -173,7 +192,11 @@ export function resolveMcpConfig(config: McpConfig, projectRoot: string): McpRes
       metadata.set(name, { definitionScope: "project", enabledScope: "project", enabled: value.enabled, hasGlobalFallback: Object.hasOwn(config.servers, name) });
     }
   }
-  return { servers: Object.fromEntries(servers), metadata: Object.fromEntries(metadata) };
+  const sources = [...metadata].map(([name, source]) => {
+    const description = ownEntry(mcpDescriptionScope(config, projectRoot, name) === "global" ? config.descriptions : project?.descriptions, name);
+    return [name, description === undefined ? source : { ...source, description }] as const;
+  });
+  return { servers: Object.fromEntries(servers), metadata: Object.fromEntries(sources) };
 }
 
 type Environment = { readonly [K in string]: string | undefined };
@@ -245,6 +268,7 @@ export const mcpConfigSection = {
   protocolExposure: "secret",
   portableKeys: ["claude_ai_connectors", "connectors"],
   ownerIssues: mcpOwnerIssues,
+  ownerWarnings: mcpOwnerWarnings,
 } as const satisfies ModuleConfigSection<typeof McpConfigSchema>;
 
 interface RawMcpServers { [name: string]: unknown }
@@ -276,6 +300,23 @@ function mcpOwnerIssues(raw: unknown): readonly ConfigOwnerIssue[] {
     }
   }
   return issues;
+}
+
+/** A text for a name without a definition is harmless: an older release that removes a server leaves its text. */
+function mcpOwnerWarnings(raw: unknown): readonly ConfigOwnerIssue[] {
+  const config = Schema.decodeUnknownSync(McpConfigSchema)(raw);
+  const orphans = (descriptions: { readonly [name: string]: string }, path: readonly string[], defined: (name: string) => boolean): ConfigOwnerIssue[] =>
+    Object.keys(descriptions).filter((name) => !defined(name)).map((name) => ({ path: [...path, name], message: "No MCP server has this name. The description is ignored." }));
+  return [
+    ...orphans(config.descriptions, ["mcp", "descriptions"], (name) => Object.hasOwn(config.servers, name)),
+    ...Object.entries(config.projects).flatMap(([root, project]) =>
+      orphans(project.descriptions ?? {}, ["mcp", "projects", root, "descriptions"], (name) => Object.hasOwn(project.servers, name) || Object.hasOwn(config.servers, name))),
+  ];
+}
+
+/** The entry named `key`, never an inherited object member. */
+export function ownEntry<T>(entries: { readonly [key: string]: T } | undefined, key: string): T | undefined {
+  return entries !== undefined && Object.hasOwn(entries, key) ? entries[key] : undefined;
 }
 
 function isRecord(value: unknown): value is { readonly [key: string]: unknown } {
