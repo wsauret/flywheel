@@ -35,7 +35,6 @@ CASES = {
     "helm-array-merge-strategies",
     "ink-grid-box-layout",
     "ipython-session-bundle-replay",
-    "katex-multicolumn-array-spans",
     "kea-atomic-signal-selectors",
     "kombu-virtual-queue-dead-lettering",
     "koota-deferred-mutation-buffer",
@@ -418,6 +417,11 @@ GO_LOG = (
             {"L12 a": False},
         ),
         ("textual-kitty-key-phases", _writes("check.json", '{"pass": false, "groups": {"L1": true, "L5": false}}', 1), {"L1": True, "L5": False}),
+        (
+            "sqlfmt-create-table-ddl-formatting",
+            _writes("check.json", '{"pass": false, "groups": {"R1": true, "R3": false, "disputed: README": false}}', 1),
+            {"R1": True, "R3": False},
+        ),
         ("scc-bounded-memory-spilling", _writes("check.json", '{"supplementary": "fail", "failed": ["L13 bounded: csv"], "passed": 22}', 1), {"L13 bounded: csv": False}),
         (
             "dasel-html-document-format",
@@ -426,7 +430,7 @@ GO_LOG = (
         ),
         *(
             (slug, _writes("check.log", GO_LOG, 1), {"TestA": True, "TestB": False, "TestB/listener=true": False})
-            for slug in ("pebble-durability-wait-apis", "termenv-preserve-ansi-resets")
+            for slug in ("helm-array-merge-strategies", "pebble-durability-wait-apis", "termenv-preserve-ansi-resets")
         ),
         (
             "anko-default-function-arguments",
@@ -435,7 +439,18 @@ GO_LOG = (
         ),
         *(
             (slug, _writes("check.json", '{"result": "fail", "cases": {"a": "ok", "b": "Error: x", "disputed c": "Error: y"}}', 0), {"a": True, "b": False})
-            for slug in ("kea-atomic-signal-selectors", "koota-deferred-mutation-buffer", "koota-query-predicates")
+            for slug in (
+                "ink-grid-box-layout",
+                "ipython-session-bundle-replay",
+                "kea-atomic-signal-selectors",
+                "koota-deferred-mutation-buffer",
+                "koota-query-predicates",
+                "meriyah-explicit-resource-declarations",
+            )
+        ),
+        *(
+            (slug, _writes("check.json", '{"result": "fail", "cases": {"L1 a": true, "L2 b": false}}', 1), {"L1 a": True, "L2 b": False})
+            for slug in ("dateutil-rfc5545-timezone-interop", "python-statemachine-state-data-scoping")
         ),
     ],
 )  # fmt: skip
@@ -477,6 +492,7 @@ DISK_FULL = "# example/pkg\n/usr/lib/go/pkg/tool/link: writing output: write /tm
             for slug in (
                 "anko-default-function-arguments",
                 "dasel-html-document-format",
+                "helm-array-merge-strategies",
                 "pebble-durability-wait-apis",
                 "termenv-preserve-ansi-resets",
             )
