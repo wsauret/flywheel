@@ -158,7 +158,7 @@
     "sharp": "^0.35.6",
     "solid-js": "1.9.21",
     "web-tree-sitter": "0.25.10",
-    "xstate": "6.0.0-beta.6",
+    "xstate": "6.0.0-beta.13",
     "zod": "4.6.7"
   },
   "devDependencies": {
