@@ -1,0 +1,20 @@
+bench/README.md
+  h_4b47e9e4a8b456 115-139,150
+bench/evals/coding_cases.json
+  h_4b47e9e4a8b456 603,832-833,837
+bench/evals/coding_checks/helm-array-merge-strategies/check_test.go
+  h_4b47e9e4a8b456 11-12,188-191
+bench/evals/coding_checks/ipython-session-bundle-replay/check.py
+  h_4b47e9e4a8b456 7-8,260-263
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "c3d106ff173e80daed7c6d97ba537e6e27ad3b28",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
