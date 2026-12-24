@@ -1,0 +1,56 @@
+src/infra/diagnostics/diagnostics-registry.ts
+  h_4b47e9e4a8b456 115-121
+src/infra/process/container/container-mark.ts
+  h_4b47e9e4a8b456 1-2
+src/infra/process/container/container-processor.ts
+  h_4b47e9e4a8b456 4,6,14-25,28-36,38-40,53,66,115,118-120,122,125-130,132,134,156-158,161,163-171,173,181-196,199-200,203-206,208-209,214-216,218,224,227,229,232
+src/infra/process/container/process-container.ts
+  h_4b47e9e4a8b456 5,343
+src/infra/process/container/windows-job-object.ts
+  h_4b47e9e4a8b456 58-61,96,118-126,253-259
+src/infra/process/kernel/darwin-process-api.ts
+  h_4b47e9e4a8b456 85-90,124,127-130,168-174,176-177,196-203,326-332,348,362,402-403,429
+src/infra/process/kernel/linux-procfs.ts
+  h_4b47e9e4a8b456 1-85
+src/infra/process/processor-admission.ts
+  h_4b47e9e4a8b456 12-16,30-36,38,40-43,46-63,66-82,85,87-88,94-117
+src/infra/supervision/launch/owned-subprocess-backend.ts
+  h_4b47e9e4a8b456 285
+src/orchestration/app-service/executor/processor-governor.ts
+  h_4b47e9e4a8b456 2,5,16-19,24,27,29-31,33,71-74,76-84,131-140,145,159,192-194,196-199,201-204,206,209,217,221,225-228,233-235,276,287,296-310
+tests/integration/local/bash-mutations-reuse.test.ts
+  h_4b47e9e4a8b456 182
+tests/integration/local/windows-job-object.test.ts
+  h_4b47e9e4a8b456 188-214
+tests/unit/infra/process/container/container-mark.test.ts
+  h_4b47e9e4a8b456 4-5,66
+tests/unit/infra/process/container/container-processor.test.ts
+  h_4b47e9e4a8b456 5,8-12,15,22,33-35,37-57,106,120,129
+tests/unit/infra/process/container/process-container.test.ts
+  h_4b47e9e4a8b456 25,151,273
+tests/unit/infra/process/kernel/darwin-process-api.test.ts
+  h_4b47e9e4a8b456 38-41,102-116,267-286
+tests/unit/infra/process/processor-admission.test.ts
+  h_4b47e9e4a8b456 3,5-6,8,13,19,24,26,31,37,39,44-76
+tests/unit/infra/supervision/launch/_owned-subprocess-platform-fixtures.ts
+  h_4b47e9e4a8b456 141,226
+tests/unit/orchestration/agent-runtime/tools/bash/private-copy/_bash-mutations-harness.ts
+  h_4b47e9e4a8b456 230
+tests/unit/orchestration/agent-runtime/tools/bash/private-copy/bash-private-copy-reuse.test.ts
+  h_4b47e9e4a8b456 47
+tests/unit/orchestration/app-service/executor/processor-governor.test.ts
+  h_4b47e9e4a8b456 1-2,9-11,13-14,16,24,26,43,57-60,62,64-65,76,97-200,313-314,316-328
+tests/unit/orchestration/app-service/project-executor-processor-admission.test.ts
+  h_4b47e9e4a8b456 10,14-15,17,29
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "7cb9f2d4aff36283e97ea4856e7a67aba5fa7f0b",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
