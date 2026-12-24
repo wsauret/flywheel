@@ -1,0 +1,20 @@
+THIRD-PARTY-NOTICES.md
+  h_4b47e9e4a8b456 48
+src/orchestration/modules/code-mode/invocation-runner.ts
+  h_4b47e9e4a8b456 15
+src/orchestration/modules/code-mode/script/script-calls.ts
+  h_4b47e9e4a8b456 6
+tests/unit/orchestration/modules/code-mode/code.test.ts
+  h_4b47e9e4a8b456 170,172
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "725fdadd6e5aeaf990e5b4dd6b490a6fc20eae87",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
