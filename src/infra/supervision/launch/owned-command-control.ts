@@ -216,13 +216,19 @@ export async function emptied(
   }
 }
 
-/** Ends a container from this side at once, for `end`'s reason: no grace,
- *  and no wait for its supervisor, which under load can wait a minute for the
- *  scheduler at background priority. A stop hold still delays it, as it
- *  delays every other end. The supervisor's own settlement still reports the
- *  exit. */
-export function endAtOnce(container: ManagedContainer, end: TerminationCause): void {
-  void emptyContainers([container], 0, Bun.sleep, end)
+/** Stops a container: raises it out of background priority, then sends its
+ *  supervisor the stop word through `sayStop`. The raise comes first because
+ *  under load a supervisor at background priority can wait a minute for the
+ *  processor before it reads the word (PI-INTERACTION-239).
+ *
+ *  With `end`, this side also ends the container at once, for `end`'s reason:
+ *  no grace, and no wait for its supervisor. A stop hold still delays it, as
+ *  it delays every other end. The supervisor's own settlement still reports
+ *  the exit. */
+export function stopContainer(container: ManagedContainer, sayStop: () => void, end?: TerminationCause): void {
+  container.raisePriority?.()
+  sayStop()
+  if (end !== undefined) void emptyContainers([container], 0, Bun.sleep, end)
 }
 
 /** A handed-over command's container as the backend that reaches it
@@ -266,10 +272,7 @@ export async function reachCommand(
     // The channel stays open: its end is how this side observes the
     // supervisor's exit. A stop from an adopting owner is therefore the
     // supervisor's end of its container, retried until the container is empty.
-    stop: (end) => {
-      connection.say(encodeSupervisorWord({ kind: "stop" }))
-      if (end !== undefined) endAtOnce(addressed.container(), end)
-    },
+    stop: (end) => { stopContainer(addressed.container(), () => { connection.say(encodeSupervisorWord({ kind: "stop" })) }, end) },
     letGo() {
       connection.close()
       addressed.forget()

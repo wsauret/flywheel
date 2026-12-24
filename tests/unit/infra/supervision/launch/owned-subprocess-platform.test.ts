@@ -429,6 +429,20 @@ describe("windows job object container", () => {
     expect(recorded.said).toEqual(["stop", "<closed>"])
   })
 
+  test("raises a running command's job before it asks the supervisor to stop, and not before", () => {
+    // The supervisor acts on the word only once it gets a processor, which
+    // under load it does not get at background priority.
+    const recorded = recordingHost({}, { supervisorRuns: true })
+    const launch = createOwnedProcessBackend(recorded.windows).launch(["node.exe", "server.js"], LAUNCH)
+    launch.admit()
+    const running = [`create ${windowsContainerName(TOKEN)}`, "admit 4242", "say go"]
+    expect(recorded.jobs.order).toEqual(running)
+
+    launch.stop()
+
+    expect(recorded.jobs.order).toEqual([...running, `raise ${windowsContainerName(TOKEN)}`, "say stop"])
+  })
+
   test("refuses a launch whose container could not be created", () => {
     const recorded = recordingHost({}, { refuseCreate: true })
 
