@@ -1,0 +1,70 @@
+docs/architecture-intent/runtime.md
+  h_4b47e9e4a8b456 83
+src/infra/diagnostics/event-loop-lag.ts
+  h_4b47e9e4a8b456 89,103-109,114,121,124,131-134,147,160-161,167-168,201,209
+src/infra/process/workers/worker-methods.ts
+  h_4b47e9e4a8b456 9,20,25,27-35,83,90-91,97-98,101,105,115-119,121-139,141-152
+src/infra/substrate/projection/event-projection.ts
+  h_4b47e9e4a8b456 268-272
+src/infra/substrate/projection/projection-fold-cache.ts
+  h_4b47e9e4a8b456 9,12,57-58,60-62,110-111,163-164,171-173,177-186,215-219,224-225,234-242,245-247,276,345-348,351-352,354,382-384,390-393
+src/infra/substrate/projection/projection-fold-file.ts
+  h_4b47e9e4a8b456 5,28,73-74,139-142,159,173-178,180,287-289,292
+src/infra/substrate/projection/projection-page-store.ts
+  h_4b47e9e4a8b456 60-63,74-75,93-94,98-107,111,113,117-118,128-131,166-169,171,173-180,182-185,188-195,198-201
+src/orchestration/app-service/project-state/worker/project-state-worker.ts
+  h_4b47e9e4a8b456 551
+src/orchestration/modules/workflows/history/final-cards.ts
+  h_4b47e9e4a8b456 129,134,136-138
+tests/helpers/damaged-fold-pages.ts
+  h_4b47e9e4a8b456 13,39,53
+tests/helpers/fold-cache-hosts.ts
+  h_4b47e9e4a8b456 1-90
+tests/helpers/methods-worker.ts
+  h_4b47e9e4a8b456 1-35
+tests/unit/infra/diagnostics/event-loop-lag.test.ts
+  h_4b47e9e4a8b456 14-15,51-52,58,91-92,97-98,107,112,120
+tests/unit/infra/process/workers/worker-methods.test.ts
+  h_4b47e9e4a8b456 1-93
+tests/unit/infra/substrate/projection/projection-fold-cache-families.test.ts
+  h_4b47e9e4a8b456 23-25
+tests/unit/infra/substrate/projection/projection-fold-cache-pages.test.ts
+  h_4b47e9e4a8b456 4-5,7,11,15,19-21,48,59,105,151,168,243,286,330,343,371-372,382-565
+tests/unit/infra/substrate/projection/projection-fold-cache.test.ts
+  h_4b47e9e4a8b456 4,7-8,11,17,20-22,68,75,77,83,277-278,515,524,563-679
+tests/unit/orchestration/modules/subagents/child-measures.test.ts
+  h_4b47e9e4a8b456 23-24
+tests/unit/orchestration/modules/subagents/subagent-resume-calls.test.ts
+  h_4b47e9e4a8b456 12-14
+tests/unit/orchestration/modules/subagents/tool-summary-reopen.test.ts
+  h_4b47e9e4a8b456 14-16,54,191
+tests/unit/orchestration/modules/workflows/final-cards.test.ts
+  h_4b47e9e4a8b456 23,104,124,141-142,146-161
+tests/unit/orchestration/session/conversation-tool-state.test.ts
+  h_4b47e9e4a8b456 71,94-95,114,129-130
+tests/unit/orchestration/session/conversation-tree-storage-pages.test.ts
+  h_4b47e9e4a8b456 72
+tests/unit/orchestration/session/conversation/tree/conversation-history-correction.test.ts
+  h_4b47e9e4a8b456 391
+tests/unit/orchestration/session/persistence/tool-execution-store.test.ts
+  h_4b47e9e4a8b456 370,387,413
+tests/unit/orchestration/session/runtime-facts/tool-execution-projection.test.ts
+  h_4b47e9e4a8b456 327
+tests/unit/orchestration/session/transcript-auxiliary-cursors.test.ts
+  h_4b47e9e4a8b456 238,277,303
+tests/unit/orchestration/session/transcript-projection-restore.test.ts
+  h_4b47e9e4a8b456 57,143,263,371
+tests/unit/orchestration/workflow-host/member-totals.test.ts
+  h_4b47e9e4a8b456 14-16
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "20d8340b5919a376df17085bf1ac5cdc530f946f",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
