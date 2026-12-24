@@ -92,6 +92,10 @@ The launch request seed never changes, and execution and indexed history read th
 
 One workflow host is the only production path that executes workflow commands, awaits atomic commits, starts attempt workers, and disposes owned resources in order, and it owns the transient runner lifetime outside the session store. Control schedules, starts, resumes, and continues attempts only through the run's host, never through subagent dispatch or subagent slot admission. It interrupts exactly the workers that committed control no longer runs, interrupts all of them only when the host itself fails, and awaits every worker settlement before a later finalizer runs.
 
+## ARCH-WORKFLOWS-038: A whole-run interrupt holds the start of attempts
+
+While a whole-run interrupt holds the run, the host starts no attempt that has not started.
+
 ## ARCH-WORKFLOWS-020: Each workflow member owns its own runtime inside the run's host
 
 No workflow member gets an independent runner, and each member owns its own event lane, conversation writer, budget, output, background work, and teardown. A workflow member publishes its assembled runtime and decides whether work remains only after its own nested children register, and those children continue after it. Continuation never crosses a person's interrupt or Cancel.
