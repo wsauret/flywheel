@@ -1,0 +1,24 @@
+docs/product-intent/model-access.md
+  h_4b47e9e4a8b456 35
+src/orchestration/modules/subscription-usage/notification-materializer.ts
+  h_4b47e9e4a8b456 5,41-42
+src/protocol/modules/subscription-usage.ts
+  h_4b47e9e4a8b456 536-553
+src/tui/modules/subscription-usage/modal.tsx
+  h_4b47e9e4a8b456 10,125
+tests/unit/orchestration/modules/subscription-usage/notification-materializer.test.ts
+  h_4b47e9e4a8b456 69,124-125,128,130-131,151-152,155,157-158
+webview/src/modules/subscription-usage/usage-format.ts
+  h_4b47e9e4a8b456 2,206
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "3270b107d31974f73010031856fe6ed169e8b76f",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
