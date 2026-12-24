@@ -33,6 +33,10 @@ const definition = {
     ...catalog,
     canonicalize: canonicalizeOmpPassCatalogRow,
     canonicalizeWireId: canonicalizeOmpPassWireId,
+    // Stencil Cloud does not state the snapshot. On 2026-12-23, its first-token probabilities over 60 prompts matched
+    // two hosts of 1214 as closely as those hosts match each other (distance 0.08 to 0.09), against 0.41 for 1017 and
+    // 0.52 for the original. Compare again when Stencil Cloud moves the id, and remove this once models.dev lists OMP Pass.
+    servedSnapshots: new Map([["deepseek/deepseek-v4.1-flash", "deepseek/deepseek-v4.1-flash-1214"]]),
     // models.dev has no OMP Pass provider. Its OpenRouter rows describe the same models under the same vendor
     // prefixes; `first-party` membership keeps every other OpenRouter model out of the catalog.
     modelsDevCatalogIds: ["openrouter"],

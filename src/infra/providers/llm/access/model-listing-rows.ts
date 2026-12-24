@@ -147,7 +147,7 @@ export function joinCatalogRows(
           modelId: row.modelId,
           dataUse: row.dataUse ?? canonicalCatalogModelId(row.modelId).dataUse,
         }
-      : contribution.canonicalizeWireId(row.wireModelId);
+      : contribution.canonicalizeWireId(contribution.servedSnapshots?.get(row.wireModelId) ?? row.wireModelId);
     if (identity === undefined) continue;
     const resolved = { ...row, ...identity };
     eligible.push(resolved);

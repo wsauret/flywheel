@@ -34,7 +34,9 @@ const routerModel = (id: string, output: number, efforts: readonly string[]) => 
 async function accountCatalog(answer: () => Response) {
   const document = modelsDevDocument();
   const models = [
-    routerModel("deepseek/deepseek-v4.1-flash", 384_000, ["none", "low", "high", "max"]),
+    // OpenRouter serves the original model under the undated id that OMP Pass gives to its December snapshot.
+    routerModel("deepseek/deepseek-v4.1-flash", 384_000, ["low", "high"]),
+    routerModel("deepseek/deepseek-v4.1-flash-1214", 262_144, ["none", "low", "high", "max"]),
     routerModel("anthropic/claude-opus-5.6", 128_000, ["low", "medium", "high", "xhigh", "max"]),
     routerModel("openai/gpt-6.3-astra", 100_000, ["none", "low", "medium", "high"]),
     routerModel("meta/muse-glimmer-1.5", 64_000, ["low", "high"]),
@@ -77,8 +79,8 @@ test("OMP Pass lists its usable models under their shared identity, with its own
   });
   const price = (model: string, rateCard: ModelCost): ModelPricing => ({ status: "available", rateCard, provenance: { source: "provider-api", provider: "omp-pass", model } });
   expect(Object.fromEntries(routes)).toEqual({
-    "deepseek-v4.1-flash": {
-      wireModelId: "deepseek/deepseek-v4.1-flash", transport: "chat-completions", family: "chat-completions", name: "DeepSeek V4.1 Flash", contextLimit: 1_048_576, outputLimit: 384_000,
+    "deepseek-v4.1-flash-1214": {
+      wireModelId: "deepseek/deepseek-v4.1-flash", transport: "chat-completions", family: "chat-completions", name: "DeepSeek V4.1 Flash", contextLimit: 1_048_576, outputLimit: 262_144,
       efforts: ["none", "low", "high", "max"], input: ["text", "image"], attachment: true, pricing: price("deepseek/deepseek-v4.1-flash", { input: 0.15, output: 0.6, cacheRead: 0.003, cacheWrite: 0 }),
     },
     "claude-opus-5.6": {
