@@ -292,7 +292,8 @@ const RETIRED_TERMS: readonly RetiredTerm[] = [
   { pattern: /"runtime-projection"/, replacement: '"runtime-owned"', slice: 12, active: true },
 
   // Slice 13: config, settings, CLI.
-  { pattern: /\bstoreKey\b/, replacement: "id (one id per setting)", slice: 13, active: true },
+  // The script engine names the stored bytes of a session binding storeKey.
+  { pattern: /\bstoreKey\b/, replacement: "id (one id per setting)", slice: 13, active: true, allowPaths: ["src/orchestration/modules/code-mode/script/variables.ts"] },
   // "preferences" is banned only as a config-drawer synonym; the word legitimately
   // names remembered user preferences (learning memory), so review polices the
   // config sense instead of this gate.

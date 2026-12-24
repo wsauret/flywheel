@@ -2,7 +2,6 @@ import { Host } from "psychoscript/effect"
 import type { Json } from "psychoscript/effect"
 import { containsSecret } from "../../../../infra/redact-secrets.js"
 import type { ToolStateChanges, ToolStateSnapshot } from "../../../../infra/substrate/session-content-schema.js"
-import { MAX_STORE_TOTAL_CHARS, size, storedSize } from "./storage-quota.js"
 import { toJson } from "./tool-argument.js"
 
 // Adapted from upstream codemode prelude-source.ts:42-43,373-435 at 8d3d0b452c1f4fabe4bdd277df1a5dc616523fc2
@@ -11,7 +10,19 @@ import { toJson } from "./tool-argument.js"
 // - Check decoded keys and strings for secrets. Errors show no input data and suggest no image helper.
 // - Bound the pending writes as well as the live values, including deletes of missing keys.
 const MAX_STORE_VALUE_CHARS = 256 * 1024
+/** The most characters that one branch keeps: the keys and JSON of store(), and the saved variables in what is left. */
+export const MAX_STORE_TOTAL_CHARS = 1024 * 1024
+/** The keys of the tool state that hold the saved variables, which store() and load() refuse. */
+export const VARIABLES_PREFIX = "flywheel:variables/"
 const STORE_HINT = "store() is for small state such as IDs or summaries. Keep large data in variables, or write it to a file with a tool."
+
+const size = (key: string, json: string | undefined): number => json === undefined ? 0 : key.length + json.length
+
+export function storedSize(stored: ReadonlyMap<string, string>): number {
+  let chars = 0
+  for (const [key, value] of stored) chars += size(key, value)
+  return chars
+}
 
 // The interpreter passes a program function as a marker, which toJson would leave out of the saved value.
 // oxlint-disable-next-line anti-slop/no-unknown-parameters -- boundary: the script supplies the value through the interpreter
@@ -27,10 +38,12 @@ function checkSecret(text: string): void {
 
 function checkKey(name: string, key: unknown): asserts key is string {
   if (typeof key !== "string") throw new TypeError(name + "() key must be a string")
+  if (key.startsWith(VARIABLES_PREFIX)) throw new TypeError(`${name}() keys that start with "${VARIABLES_PREFIX}" are reserved.`)
   checkSecret(key)
 }
 
-/** Make synchronous globals for one execution. The snapshot holds JSON text. Only collect writes after success.
+/** Make synchronous globals for one execution. The snapshot holds JSON text, without the saved variables, which give
+ *  way to store() data. Collect the writes only of a program that returned or threw.
  *  Bad keys, secrets or functions throw TypeError in the script. A quota violation throws RangeError without changing the store. */
 export function makeScriptStorage(snapshot: Iterable<ToolStateSnapshot[number]>) {
   const stored = new Map(snapshot)
@@ -42,7 +55,7 @@ export function makeScriptStorage(snapshot: Iterable<ToolStateSnapshot[number]>)
   function store(key: unknown, value: unknown): void {
     checkKey("store", key)
     const data = toJson(value)
-    if (holdsFunction(value)) throw new TypeError("store() cannot save a function. Save JSON data, and define the function again in each script that needs it.")
+    if (holdsFunction(value)) throw new TypeError("store() cannot save a function. Declare it at the top level of a script instead: later scripts can call it.")
     const json = data === undefined ? undefined : JSON.stringify(data, (name, item) => {
       checkSecret(name)
       if (typeof item === "string") checkSecret(item)
@@ -76,6 +89,8 @@ export function makeScriptStorage(snapshot: Iterable<ToolStateSnapshot[number]>)
   return {
     store,
     load,
+    /** The characters that the live values take. */
+    size: (): number => storedChars,
     writes(): ToolStateChanges {
       const entries: ToolStateChanges[number][] = []
       for (const [key, json] of writes) entries.push(json === undefined ? [key] : [key, json])

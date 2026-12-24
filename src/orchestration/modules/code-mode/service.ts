@@ -1,5 +1,5 @@
 import { Effect } from "effect"
-import { mergeAbortSignals } from "../../../infra/timing/abort.js"
+import { awaitWithAbortSignal, mergeAbortSignals } from "../../../infra/timing/abort.js"
 import { moduleServiceHandle } from "../../../infra/definitions/modules/module-service.js"
 import { createSessionFairAdmission } from "../../../infra/process/session-fair-admission.js"
 import type { ModuleServiceInstance } from "../../app-service/executor/execution/module-service-host.js"
@@ -39,7 +39,10 @@ export function createCodeModeService(options: CodeModeServiceOptions = {}): Cod
   const owner = { limits: { ...CODE_MODE_LIMITS, ...options.limits }, workers }
 
   const admitted = async (invocation: CodeModeInvocation, context: ToolContext): Promise<ToolResult> => {
-    const release = await admission.acquire(context.sessionId ?? context.artifactScopeId, mergeAbortSignals(context.signal, closed.signal))
+    const signal = mergeAbortSignals(context.signal, closed.signal)
+    // Each script of a request sees the values of the one before. A script that waits for it holds no slot.
+    if (context.earlierCallsEnded) await awaitWithAbortSignal(context.earlierCallsEnded(), signal)
+    const release = await admission.acquire(context.sessionId ?? context.artifactScopeId, signal)
     // Plain try/finally: the permit is released only after every scope
     // finalizer settled, including a failed terminal publication, and no
     // interruption can land between admission and this release. The

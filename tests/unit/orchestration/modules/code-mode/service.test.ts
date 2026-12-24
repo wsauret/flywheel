@@ -172,6 +172,30 @@ describe("Code Mode service", () => {
     expect(guests.opened[2]?.terminated).toBe(true);
   });
 
+  it("waits for the earlier scripts of a request without a slot, and an abort ends the wait", async () => {
+    const guests = heldGuests();
+    const service = createCodeModeService({ openWorker: guests.openWorker });
+    const batches = { opened: 0 };
+    const earlier = Promise.withResolvers<void>();
+    const controller = new AbortController();
+    const waiting = ["a", "b", "c", "d"].map((session) => service.run(invocation(batches), { ...context(session), earlierCallsEnded: () => earlier.promise }));
+    const aborted = service.run(invocation(batches), { ...context("e", controller.signal), earlierCallsEnded: () => new Promise(() => {}) });
+    const free = service.run(invocation(batches), context("f"));
+    await settle();
+    expect(guests.opened).toHaveLength(1);
+    controller.abort();
+    await expect(aborted).rejects.toBeDefined();
+    earlier.resolve();
+    await settle();
+    expect(guests.opened).toHaveLength(4);
+    for (const worker of guests.opened) answer(worker, "done");
+    await free;
+    await settle();
+    answer(guests.opened[0], "done");
+    await Promise.all(waiting);
+    await service.dispose();
+  });
+
   it("removes a call aborted while it waits before any batch or Worker exists", async () => {
     const guests = heldGuests();
     const service = createCodeModeService({ openWorker: guests.openWorker });

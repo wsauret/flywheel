@@ -54,7 +54,16 @@ The model receives one script result with selected output and diagnostics, not s
 
 ## ARCH-TOOLS-066: Script data follows committed results
 
-Code Mode owns script data semantics. The conversation records each accepted change with its successful tool result and derives the active values by branch ancestry in call order. The Worker receives only the invocation snapshot. Saved values never enter model context automatically.
+Code Mode owns script data semantics. The conversation records each accepted change with the tool result of a script that returned or failed on its own, and derives the active values by branch ancestry in call order. Each change states the final value of everything that the scripts of its request touched so far, so a later change never depends on whether an earlier one was accepted. The Worker receives only the invocation snapshot. Saved values never enter model context automatically, but an error can name them.
+
+## ARCH-TOOLS-077: No Worker keeps the variables of a chat
+
+Each script restores its variables from the saved values of its branch, runs, and saves them again. The Worker then drops them, so any Worker can serve any chat.
+Not: A live script session for each chat, because a restore and a save take only a few milliseconds.
+
+## ARCH-TOOLS-078: A failed result changes private tool state only when its tool says so
+
+A tool result that reports an error drops the private change that its call proposed, unless the tool marked that change as one that outlives the error. An interrupted or blocked result never carries a change.
 
 ## ARCH-TOOLS-075: A script passes its arguments as data
 

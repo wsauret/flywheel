@@ -1,5 +1,4 @@
 import { Schema } from "effect";
-import { toTextParts } from "../../../../infra/providers/llm/tool-output-part-schema.js";
 import { Log } from "../../../../infra/diagnostics/log.js";
 import { extractToolContentFact } from "../../../../infra/substrate/runtime-facts/tool-content-extraction.js";
 import { hydrateToolContentFact } from "../../../../infra/substrate/store/tool-content-hydration.js";
@@ -34,20 +33,33 @@ const decodeCheckpoint = Schema.decodeUnknownSync(FinalizedToolResultCheckpointS
 const decodeStoredImageCheckpoint = Schema.decodeUnknownSync(StoredImageFinalizedToolResultCheckpointSchema, { onExcessProperty: "error" });
 const log = Log.create({ service: "finalized-tool-result-checkpoint" });
 
-/** One snapshot and policy per logical tool per dispatcher. Do not give a tool
- *  the tree, the branch selector, or a way to read another tool's values. */
+/** One set of values per logical tool per dispatcher. Do not give a tool the
+ *  tree, the branch selector, or a way to read another tool's values. */
 export function createToolStateAccess(committedTree: AgentLoopPersistence["committedTree"], context: ToolContext) {
   if (!committedTree || !context.sessionEventWriter) return undefined;
   const batches = new Map<string, Promise<ToolStateBatch>>();
-  return (name: string): NonNullable<ToolContext["openToolState"]> => (initialize) => {
+  return (name: string): NonNullable<ToolContext["openToolState"]> => () => {
     const owner = context.toolNames?.logical(name) ?? name;
     const opened = batches.get(owner);
     if (opened) return opened;
-    // A snapshot that meets a failed page reads a fresh committed tree; the
-    // policy starts only from a snapshot that read through.
+    // A snapshot that meets a failed page reads a fresh committed tree.
     const batch = recoverProjectionPages(async () => currentToolState(await committedTree(), owner)).then((snapshot): ToolStateBatch => {
-      const reserve = initialize(snapshot);
-      return { snapshot, reserve: (changes) => reserve(changes) ? { owner, changes } : undefined };
+      const values = new Map(snapshot);
+      const changed = new Set<string>();
+      return {
+        values: () => [...values],
+        reserve(changes) {
+          for (const [key, value] of changes) {
+            changed.add(key);
+            if (value === undefined) values.delete(key);
+            else values.set(key, value);
+          }
+          return { owner, changes: Array.from(changed, (key) => {
+            const value = values.get(key);
+            return value === undefined ? [key] : [key, value];
+          }) };
+        },
+      };
     });
     batches.set(owner, batch);
     return batch;
@@ -57,17 +69,13 @@ export function createToolStateAccess(committedTree: AgentLoopPersistence["commi
 /** Reserve synchronously in completion order, before staging can yield to a
  *  sibling. Only the reference survives into the checkpoint and history. */
 export async function stageToolState(result: ToolResult, writer: SessionFactWriter | undefined): Promise<{ result: ToolResult; toolState?: ToolStateReference }> {
-  const { reserveToolState, ...output } = result;
-  if (!reserveToolState || output.outcome !== "ok" || output.deferCompletion) return { result: output };
-  const decision = reserveToolState();
-  if ("refusal" in decision) {
-    const notice = `${decision.refusal}\n\n`;
-    const content = typeof output.content === "string" ? notice + output.content : [...toTextParts(notice), ...output.content];
-    return { result: { ...output, outcome: "error", content, ...(output.fullContent === undefined ? {} : { fullContent: notice + output.fullContent }) } };
-  }
+  const { reserveToolState, toolStateOutlivesError, ...output } = result;
+  const accepted = output.outcome === "ok" || (output.outcome === "error" && toolStateOutlivesError === true);
+  if (!reserveToolState || !accepted || output.deferCompletion) return { result: output };
+  const { owner, changes } = reserveToolState();
   if (!writer) throw new Error("Tool state requires a session writer");
-  const content = await buildSessionContent(JSON.stringify(decision.changes), nodes => writer.stageSessionContentNodes(nodes));
-  return { result: output, toolState: { type: "tool_state_reference", owner: decision.owner, content } };
+  const content = await buildSessionContent(JSON.stringify(changes), nodes => writer.stageSessionContentNodes(nodes));
+  return { result: output, toolState: { type: "tool_state_reference", owner, content, ...(toolStateOutlivesError ? { outlivesError: true } : {}) } };
 }
 
 export interface FinalizedToolResultCheckpointToken {

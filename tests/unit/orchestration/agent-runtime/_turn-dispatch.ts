@@ -4,6 +4,7 @@ import { createTurnDispatcher } from "../../../../src/orchestration/agent-runtim
 import { settleTurn } from "../../../../src/orchestration/agent-runtime/loop/tool-calls/agent-turn-settlement.js"
 import type { BackgroundExecutionOwner } from "../../../../src/orchestration/agent-runtime/background-execution/background-execution-owner.js"
 import { fixedTurnOutputBound, type TurnOutputBound } from "../../../../src/orchestration/agent-runtime/compaction/compaction-policy.js"
+import type { AgentLoopPersistence } from "../../../../src/orchestration/agent-runtime/agent-loop-types.js"
 import type { StreamEvent, ToolCall } from "../../../../src/orchestration/agent-runtime/llm/types.js"
 import type { RuntimeTool, ToolContext } from "../../../../src/orchestration/agent-runtime/tools/types.js"
 import { temporaryDirectories } from "../../../helpers/directories.js"
@@ -35,6 +36,7 @@ export function turnDispatchHarnesses() {
     commitAssistant?: () => void
     toolContext?: ToolContext
     outputBound?: TurnOutputBound
+    committedTree?: AgentLoopPersistence["committedTree"]
   }) {
     const events: StreamEvent[] = []
     /** The not-run results that the settlement handed to the assistant append. */
@@ -47,6 +49,7 @@ export function turnDispatchHarnesses() {
         ? { ok: true }
         : { ok: false, refusal: { content: `Tool '${toolName}' is not registered`, outcome: "error" } },
       toolContext: input.toolContext ?? makeContext(),
+      ...(input.committedTree ? { committedTree: input.committedTree } : {}),
       signal: input.signal,
       background: input.background,
       turnScope,

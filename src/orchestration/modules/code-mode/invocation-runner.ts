@@ -8,9 +8,8 @@ import { redactSecretEntries, redactSecrets } from "../../../infra/redact-secret
 import type { NestedToolDispatchBatch } from "../../agent-runtime/tools/dispatch/nested-tool-dispatch.js"
 import { boundedStringCodeModeOutput, type CreateNestedToolDispatchBatch, type ToolContext, type ToolResult } from "../../agent-runtime/tools/types.js"
 import type { CodeModeToolSet } from "./descriptors.js"
-import { GuestMessageSchema, type CallReply, type GuestMessage, type HostMessage } from "./invocation-protocol.js"
+import { GuestMessageSchema, type CallReply, type GuestMessage, type HostMessage, type VariablesRecord } from "./invocation-protocol.js"
 import { parseCodemodeSource } from "./script/source.js"
-import { makeStorageReservation } from "./script/storage-quota.js"
 import type { CodeModeLimits } from "./limits.js"
 import { codeModeSections, diagnosticText, sectionsText, type CodeModeResult, type CodeModeSections } from "./result-format.js"
 import type { InvocationWorker, InvocationWorkerPool, RetireReason } from "./worker-pool.js"
@@ -88,7 +87,7 @@ function cutMiddle(text: string, maxChars: number): string {
  *  to run again, and it names every call still running, whose request may
  *  already have reached its server (ARCH-TOOLS-050). The program's selected
  *  output, its output items and logs, stays within its output budget, and the
- *  diagnostics (the error, the warnings, and those calls) within their own
+ *  diagnostics (the error, the warnings, the notes, and those calls) within their own
  *  bound, so a small budget never hides them. While both fit, the text reads
  *  output, error, warnings, logs, calls; otherwise the cut output comes first
  *  under the truncation header, and the whole text is the payload that the
@@ -313,6 +312,12 @@ function failure(kind: "ExecutionFailure" | "TimeoutExceeded", message: string, 
   return codeModeSections({ ok: false, error: { kind, message }, ...logs.snapshot() })
 }
 
+function logVariables({ restoreMs, saveMs, names, characters, lost, dropped }: VariablesRecord, toolUseId: string): void {
+  log.debug("script variables saved", { toolUseId, restoreMs, saveMs, names, characters })
+  if (lost > 0) log.info("script variables reset, because this script engine cannot read them", { toolUseId, names: lost })
+  for (const { reason, ...loss } of dropped) log.info("script variables dropped", { toolUseId, reason, ...loss })
+}
+
 /** Runs one admitted invocation on a leased pool Worker. The scope acquires
  *  the log mirror, the nested batch, the lease, and the bridge in that order
  *  and releases them in reverse on every exit: the bridge detaches; the lease
@@ -330,7 +335,8 @@ export function runInvocation(invocation: CodeModeInvocation, context: ToolConte
   }
   return Effect.scoped(Effect.gen(function* () {
     const { openToolState } = context
-    const state = openToolState ? yield* Effect.promise(() => openToolState(makeStorageReservation)) : undefined
+    const state = openToolState ? yield* Effect.promise(openToolState) : undefined
+    const snapshot = state?.values() ?? []
     const logs = yield* Effect.acquireRelease(Effect.sync(() => createLogMirror(context, limits)), (mirror) => Effect.sync(() => mirror.close()))
     const batch = yield* Effect.acquireRelease(Effect.sync(() => invocation.createBatch({
       tools: invocation.tools.callable,
@@ -365,7 +371,7 @@ export function runInvocation(invocation: CodeModeInvocation, context: ToolConte
     const start: HostMessage = {
       type: "start",
       source: options.code,
-      ...(state?.snapshot.length ? { snapshot: state.snapshot } : {}),
+      ...(snapshot.length ? { snapshot } : {}),
       ...(revision === undefined ? {} : { revision }),
       ...(held ? {} : { descriptors }),
       limits: { maxToolCalls, maxLogBytes, maxTextBytes, maxHeapDeltaBytes, heapSampleMs },
@@ -385,35 +391,29 @@ export function runInvocation(invocation: CodeModeInvocation, context: ToolConte
     }))
     const { ended } = finish
     verdict = verdictOf(ended)
+    const returned = ended.kind === "result" && ended.ending === "returned" ? ended : undefined
     const outcome = ended.kind === "result" ? ended.outcome : ended.kind === "interrupted" ? "interrupted" : "error"
     // A program that the heap watchdog stopped, or whose runtime crashed, has
     // no result of its own, so its output and logs are what the host retained.
-    const sections = ended.kind === "result"
-      ? ended.ending === "returned" ? ended.sections : failure("ExecutionFailure", ended.sections.failure ?? "", logs)
-      : ended.kind === "timeout"
-        ? failure("TimeoutExceeded", `Execution timed out after ${options.timeoutMs}ms.`, logs)
-        : failure("ExecutionFailure", ended.kind === "interrupted" ? "Execution was interrupted by the user." : ended.message, logs)
+    const sections = returned?.sections ?? {
+      ...ended.kind === "result"
+        ? failure("ExecutionFailure", ended.sections.failure ?? "", logs)
+        : ended.kind === "timeout"
+          ? failure("TimeoutExceeded", `Execution timed out after ${options.timeoutMs}ms.`, logs)
+          : failure("ExecutionFailure", ended.kind === "interrupted" ? "Execution was interrupted by the user." : ended.message, logs),
+      ...(state ? { notes: "The variables and store() changes of this script were not saved." } : {}),
+    }
     const { text, ...recovery } = resultText(sections, finish, outcome, { outputTokens: options.outputTokens, diagnosticTokens: limits.maxDiagnosticTokens })
     const images = bridge.images()
-    const writes = ended.kind === "result" && ended.ending === "returned" && ended.outcome === "ok" ? ended.writes : undefined
-    const reserveToolState = writes && (() => {
-      const accepted = state?.reserve(writes)
-      if (accepted) return accepted
-      const reason = state
-        ? "store() changes were not saved: parallel scripts would exceed the storage limit. Retry with less data."
-        : "store() changes were not saved: this call has no durable conversation."
-      const { text: refusal } = resultText({ failure: reason }, { running: [], settled: finish.settled }, "error", {
-        outputTokens: 0, diagnosticTokens: limits.maxDiagnosticTokens,
-      })
-      return { refusal }
-    })
+    const writes = returned?.writes
+    if (returned?.variables) logVariables(returned.variables, invocation.parentToolUseId)
     return {
       outcome,
       ...(images.length === 0 ? { content: text } : {
         content: [{ type: "text", text }, ...images.map(({ image }) => image)],
         imageCalls: images.map(({ toolUseId }) => toolUseId),
       }),
-      ...(reserveToolState ? { reserveToolState } : {}),
+      ...(state && writes ? { reserveToolState: () => state.reserve(writes), toolStateOutlivesError: true } : {}),
       ...recovery,
     } satisfies ToolResult
   }))

@@ -68,9 +68,9 @@ describe("code tool text drift", () => {
   test("a request without code-only tools reads the file and shell tool description", () => {
     const tool = codeTool(false)
     expect(tool.description).toBe([
-      "Run JavaScript in a confined interpreter: the input is the raw body of an async function (not JSON, no code fence). Tools are `await tools.<name>(args)`: your permitted file and shell tools. Calls resolve to JSON values, or text for tools without an output type, and reject on failure, unless a tool with an output type resolves with a value reporting it (check its fields). A promise in an argument is awaited. Only what you `return` or `text()` comes back, so filter, join and count inside the script.",
+      "Run JavaScript in a confined interpreter: the input is the raw body of an async function (not JSON, no code fence). Tools are `await tools.<name>(args)`: your permitted file and shell tools. Calls resolve to JSON values, or text for tools without an output type, and reject on failure, unless a tool with an output type resolves with a value reporting it (check its fields). A promise in an argument is awaited. Only what you `return` or `text()` comes back, so filter, join and count inside the script. Top-level variables, functions and classes persist across calls and can be declared again. Keep intermediate results in variables, reuse them instead of repeating work, and return only what the next decision needs.",
       'Before first use, `return searchCatalog({ includeNative: true, query: "name or keywords" })` shows exact paths, descriptions and signatures for all tools you can call. Omit `query` to browse.',
-      'Also: `console.log()`, `store(key, value)`/`load(key)` across calls, an optional first line `// @options: {"max_output_tokens": 10000, "timeout_ms": 60000}`. The most that `max_output_tokens` can ask for is 25000.',
+      'Also: `console.log()`, `store(key, value)`/`load(key)` for small JSON that also survives a Flywheel update, an optional first line `// @options: {"max_output_tokens": 10000, "timeout_ms": 60000}`. The most that `max_output_tokens` can ask for is 25000.',
     ].join("\n"))
     expect(tool.promptGuidelines).toEqual(["Use code to batch independent tool calls (Promise.allSettled), chain them, or filter large output, instead of many separate calls."])
   })
@@ -92,7 +92,7 @@ describe("code tool provider input", () => {
         expect(presentation.present(patchOnly).description).toBe(plain)
         expect(plain).not.toContain("tools.edit")
         expect(plain).toContain("searchCatalog({ includeNative: true")
-        expect(plain).toContain("`store(key, value)`/`load(key)` across calls")
+        expect(plain).toContain("`store(key, value)`/`load(key)` for small JSON")
         const guidance = expectedText("editGuidelines", { form, catalog })
         expect(description).toBe(catalog ? plain.replace(CATALOG_SUFFIX, `\n\n${guidance}${CATALOG_SUFFIX}`) : `${plain}\n\n${guidance}`)
         expect(description).toContain("`await tools.edit({path, edits: [{old_string, new_string}]})`")

@@ -65,3 +65,7 @@ A published config snapshot is secret-free. Its diagnostics carry only a closed 
 
 A notification fact holds only curated presentation fields: source, title, message, severity, an optional action from a closed variant set, optional source-session provenance, and timestamps. It never carries commands, raw UI payloads, errors, credentials, account subject data, runtime instance identity, or raw provider errors, and an account-targeted action carries only provider identity and opaque correlation identity.
 Because: Durable presentation history must not become an arbitrary command, error, or secret channel.
+
+## ARCH-BOUNDARIES-016: Script variables belong to one engine build
+
+Script variables are working state of one script engine build, not durable user state. A build that cannot read them says so, names them, and leaves the stored bytes unchanged. A variable that holds a recognized secret is never saved.

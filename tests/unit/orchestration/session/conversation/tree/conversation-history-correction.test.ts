@@ -136,6 +136,31 @@ describe("conversation history correction", () => {
     }
   })
 
+  test("a correction that turns an accepted result into an error keeps its saved change only when the change outlives an error", async () => {
+    const { reference, nodes } = planSessionContent('[["key","1"]]')
+    store.stageSessionContentNodes(SESSION_ID, nodes)
+    for (const outlives of [false, true]) {
+      const toolState = { type: "tool_state_reference" as const, owner: "sample", content: reference, ...(outlives ? { outlivesError: true as const } : {}) }
+      const id = `twice-${outlives}`
+      // Two results for one call: the correction keeps the first one's text in the entry of the saved change.
+      const storage = await damaged(id, [
+        entry(`${id}-ask`, null, { kind: "user", content: "run" }),
+        entry(`${id}-calls`, `${id}-ask`, calls(["one", "sample"])),
+        entry(`${id}-first`, `${id}-calls`, { ...result("one", "failed"), isError: true }),
+        entry(`${id}-second`, `${id}-first`, { ...result("one", "saved"), toolState }),
+        entry(`${id}-next`, `${id}-second`, { kind: "user", content: "go on" }),
+      ])
+      try {
+        expect((await storage.correctHistory()).kind).toBe("correct")
+        expect((await storage.getActiveBranch())[2]).toMatchObject({ id: `${id}-second`, message: { isError: true, content: [{ text: "failed" }] } })
+        const current = await storage.getState()
+        expect(await current.toolState.snapshot(current.leafId, "sample")).toEqual(outlives ? [["key", "1"]] : [])
+      } finally {
+        storage.dispose()
+      }
+    }
+  })
+
   test("restores the real results from a lowered gap only once", async () => {
     const conversationId = "tombstone"
     const storage = await damaged(conversationId, falseTombstoneThenLoweredGap())

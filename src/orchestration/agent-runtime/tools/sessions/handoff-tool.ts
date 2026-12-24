@@ -288,7 +288,7 @@ export function createHandoffToolCore<Context extends EngineHandoffContext>(
       // the accepted payload different from the recorded call. A crash
       // before the attempt settles must not execute the handoff again.
       const attemptId = schema?.attemptId;
-      const state = attemptId && context.openToolState ? await context.openToolState(() => () => true) : undefined;
+      const state = attemptId && context.openToolState ? await context.openToolState() : undefined;
       // A payload is captured only with an ok result: a captured handoff
       // under an error result would leave the run neither ended nor corrected.
       if (context.signal?.aborted) {
@@ -302,7 +302,7 @@ export function createHandoffToolCore<Context extends EngineHandoffContext>(
           content: [...notes, options.successMessage].join("\n"),
           outcome: "ok",
           ...(state && attemptId ? {
-            reserveToolState: () => state.reserve([[attemptId, JSON.stringify(payload)]]) ?? { refusal: "Could not reserve the handoff for this attempt." },
+            reserveToolState: () => state.reserve([[attemptId, JSON.stringify(payload)]]),
           } : {}),
           ...(options.terminateOnSuccess ? { terminate: true } : {}),
         };

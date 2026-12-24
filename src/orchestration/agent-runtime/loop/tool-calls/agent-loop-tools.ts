@@ -245,12 +245,21 @@ export function createTurnDispatcher(deps: TurnDispatcherDeps): TurnDispatcher {
   const closePublication = () => { for (const entry of entries) entry.closePublication?.(); };
   Effect.runSync(Scope.addFinalizer(deps.turnScope, Effect.sync(closePublication)));
 
+  /** A fiber exits only after its call settled, which reserves the call's
+   *  private change, or once the call can no longer run. */
+  async function earlierCallsEnded(entry: ToolEntry): Promise<void> {
+    const earlier = entries.slice(0, entry.registrationOrdinal).filter(({ tc }) => tc.name === entry.tc.name);
+    await Promise.all(earlier.flatMap(({ fiber }) => fiber ? [Effect.runPromise(Fiber.await(fiber))] : []));
+  }
+
   // A foreground call rides the turn signal; a background call rides its
   // owner's durable signal, so a turn end does not stop it.
-  function callContext(call: ToolCall, signal: AbortSignal | undefined, attributionIdentity?: ToolAttributionIdentity): ToolDispatchContext {
+  function callContext(entry: ToolEntry, signal: AbortSignal | undefined): ToolDispatchContext {
+    const { tc: call, attributionIdentity } = entry;
     const context: ToolDispatchContext = {
       ...deps.toolContext,
       openToolState: toolStateAccess?.(call.name),
+      earlierCallsEnded: () => earlierCallsEnded(entry),
       signal,
       ...(deps.toolResultWireBytes === undefined ? {} : { toolResultWireBytes: deps.toolResultWireBytes }),
       servedImages,
@@ -351,7 +360,7 @@ export function createTurnDispatcher(deps: TurnDispatcherDeps): TurnDispatcher {
         settle(entry, interruptedByInput(call));
         return;
       }
-      entry.context = callContext(call, deps.signal, entry.attributionIdentity);
+      entry.context = callContext(entry, deps.signal);
       yield* executeDispatchedTool({
         prepared,
         context: entry.context,
@@ -380,7 +389,7 @@ export function createTurnDispatcher(deps: TurnDispatcherDeps): TurnDispatcher {
         settle(entry, backgroundNotStarted(call));
         return;
       }
-      entry.context = callContext(call, signal, entry.attributionIdentity);
+      entry.context = callContext(entry, signal);
       yield* executeDispatchedTool({
         prepared,
         context: entry.context,

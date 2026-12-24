@@ -82,6 +82,18 @@ export const TEXT_LEDGER: readonly TextReplacement[] = [
   },
   {
     text: "description",
+    find: "so filter, join and count inside the script.",
+    replace: "so filter, join and count inside the script. Top-level variables, functions and classes persist across calls and can be declared again. Keep intermediate results in variables, reuse them instead of repeating work, and return only what the next decision needs.",
+    reason: "the variables of a script stay available to later scripts of the branch (PI-CAP-028); adapted from the description of opencode `packages/core/src/codemode/tool.ts`",
+  },
+  {
+    text: "description",
+    find: "`store(key, value)`/`load(key)` across calls",
+    replace: "`store(key, value)`/`load(key)` for small JSON that also survives a Flywheel update",
+    reason: "variables also persist across calls, but an update can reset them (PI-CAP-033)",
+  },
+  {
+    text: "description",
     find: DISCOVERY_LINE,
     replace: 'Before first use, `return searchCatalog({ includeNative: true, query: "name or keywords" })` shows exact paths, descriptions and signatures for all tools you can call. Omit `query` to browse.\n',
     reason: "the synchronous searchCatalog global can include native tools, even with no external catalog",

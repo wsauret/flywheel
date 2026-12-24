@@ -19,6 +19,9 @@ export const ToolStateReferenceSchema = Schema.Struct({
   type: Schema.Literal("tool_state_reference"),
   owner: Schema.NonEmptyString,
   content: SessionContentReferenceSchema,
+  /** The tool keeps this change also when its result reports an error (ARCH-TOOLS-078). Absent for every other
+   *  change, including all changes that an earlier build stored. */
+  outlivesError: Schema.optionalKey(Schema.Literal(true)),
 })
 export type ToolStateReference = typeof ToolStateReferenceSchema.Type
 export const SessionContentManifestReferenceSchema = Schema.Struct({

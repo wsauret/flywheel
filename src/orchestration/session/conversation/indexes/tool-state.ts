@@ -121,7 +121,7 @@ export class ConversationToolState {
       }
       pending.delete(id)
       const { toolState, toolUseId, ordinal } = change
-      if (entry.kind !== "message" || entry.message.kind !== "toolResult" || entry.message.toolUseId !== toolUseId || !canChangeToolState(entry)) {
+      if (entry.kind !== "message" || entry.message.kind !== "toolResult" || entry.message.toolUseId !== toolUseId || !canChangeToolState(entry, toolState)) {
         gap(ordinal)
         this.#inherit(entry)
         continue

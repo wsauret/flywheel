@@ -2,33 +2,29 @@
 import type { Diagnostic } from "psychoscript/effect"
 import type { ToolStateChanges } from "../../../infra/substrate/session-content-schema.js"
 import { redactSecrets } from "../../../infra/redact-secrets.js"
+import type { VariablesRecord } from "./invocation-protocol.js"
 
 /** The end of one Code Mode program: its value or the diagnostic it failed
  *  with, the `text()` items it wrote, and the console lines that the
  *  retention budgets kept. */
-export type CodeModeResult =
-  | {
-    readonly ok: true
-    readonly value: unknown
-    /** Private changes, never a result section. */
-    readonly writes?: ToolStateChanges
-    readonly texts?: ReadonlyArray<string>
-    readonly warnings?: ReadonlyArray<Diagnostic>
-    readonly logs?: ReadonlyArray<string>
-    readonly truncated?: boolean
-  }
-  | {
-    readonly ok: false
-    readonly error: Diagnostic
-    readonly texts?: ReadonlyArray<string>
-    readonly logs?: ReadonlyArray<string>
-    readonly truncated?: boolean
-  }
+export type CodeModeResult = {
+  readonly texts?: ReadonlyArray<string>
+  readonly logs?: ReadonlyArray<string>
+  readonly truncated?: boolean
+  /** Which variables a later script cannot use, and why. */
+  readonly notes?: ReadonlyArray<string>
+  /** Private changes, never a result section. */
+  readonly writes?: ToolStateChanges
+  readonly variables?: VariablesRecord
+} & (
+  | { readonly ok: true; readonly value: unknown; readonly warnings?: ReadonlyArray<Diagnostic> }
+  | { readonly ok: false; readonly error: Diagnostic }
+)
 
 /** The redacted model text of one result, by section, each present only when
  *  it is not empty. `output` and `logs` are what the program selected, which
- *  its output budget bounds; `failure` and `warnings` are diagnostics, which
- *  the host keeps whole beside the budgeted output. */
+ *  its output budget bounds; `failure`, `warnings` and `notes` are diagnostics,
+ *  which the host keeps whole beside the budgeted output. */
 export interface CodeModeSections {
   /** The `text()` items and the returned value. */
   readonly output?: string
@@ -36,6 +32,8 @@ export interface CodeModeSections {
   readonly failure?: string
   /** The `Warnings:` block. */
   readonly warnings?: string
+  /** What happened to the saved variables. */
+  readonly notes?: string
   /** The `Logs:` block. */
   readonly logs?: string
 }
@@ -83,17 +81,18 @@ export function codeModeSections(result: CodeModeResult): CodeModeSections {
     ...output === "" ? {} : { output: redactSecrets(output) },
     ...failure === undefined || failure === "" ? {} : { failure: redactSecrets(failure) },
     ...warnings === undefined ? {} : { warnings: redactSecrets(warnings) },
+    ...result.notes === undefined ? {} : { notes: redactSecrets(result.notes.join("\n")) },
     ...logs === undefined ? {} : { logs: redactSecrets(logs) },
   }
 }
 
-/** The diagnostic text of the sections: a failure after output is headed `Script error:`, then the warnings. */
-export function diagnosticText({ output, failure, warnings }: CodeModeSections): string {
+/** The diagnostic text of the sections: a failure after output is headed `Script error:`, then the warnings and notes. */
+export function diagnosticText({ output, failure, warnings, notes }: CodeModeSections): string {
   const error = failure !== undefined && output !== undefined ? `Script error:\n${failure}` : failure
-  return [error, warnings].filter((part) => part !== undefined).join("\n\n")
+  return [error, warnings, notes].filter((part) => part !== undefined).join("\n\n")
 }
 
-/** The whole model text of the sections, in their reading order: output, error, warnings, logs. */
+/** The whole model text of the sections, in their reading order: output, error, warnings, notes, logs. */
 export function sectionsText(sections: CodeModeSections): string {
   const diagnostics = diagnosticText(sections)
   return [sections.output, diagnostics === "" ? undefined : diagnostics, sections.logs].filter((part) => part !== undefined).join("\n\n")

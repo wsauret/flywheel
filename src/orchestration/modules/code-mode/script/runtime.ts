@@ -1,14 +1,16 @@
 import { Cause, Effect } from "effect"
 import { Host, HostFailure, Runtime } from "psychoscript/effect"
+import type { SnapshotError } from "psychoscript/effect"
 import type { CodeModeToolDescriptor } from "../descriptors.js"
 import type { ToolStateSnapshot } from "../../../../infra/substrate/session-content-schema.js"
 import type { CodeModeResult } from "../result-format.js"
 import { callAdmission } from "./globals/run-context.js"
 import { scriptGlobals } from "./globals/script-globals.js"
 import { toolTree } from "./globals/tools.js"
-import { makeScriptStorage } from "./storage.js"
+import { makeScriptStorage, MAX_STORE_TOTAL_CHARS, VARIABLES_PREFIX } from "./storage.js"
 import { toJson } from "./tool-argument.js"
 import { prepareToolCatalog, type ToolCatalog } from "./tool-catalog.js"
+import { runWithVariables } from "./variables.js"
 
 // The Flywheel layer over psychoscript: the globals of `globals/`, the
 // failure kinds a script sees, and console and `text()` retention. The
@@ -48,11 +50,13 @@ export interface ScriptRuntimeOptions {
 }
 
 /** Runs programs over one prepared tool surface. Each run starts from fresh
- *  globals, budgets, and console, so no run sees another's state. */
+ *  globals, budgets, and console, and sees the state of another run only
+ *  through its snapshot. */
 export interface ScriptRuntime {
-  /** Runs one program against the supplied snapshot. Only a success returns
-   *  private changes. A program failure is a result; only an interruption fails the Effect. */
-  readonly execute: (source: string, snapshot?: ToolStateSnapshot) => Effect.Effect<CodeModeResult>
+  /** Runs one program against the supplied snapshot, which holds the store() values and the saved variables. A
+   *  program that returned or threw returns its private changes; one that did not start changes nothing. A program
+   *  failure is a result. The Effect fails on an interruption, and when the engine cannot load or save the variables. */
+  readonly execute: (source: string, snapshot?: ToolStateSnapshot) => Effect.Effect<CodeModeResult, SnapshotError | Runtime.SuspendError>
 }
 
 /** The diagnostic for a name that resolves to no tool. It names no other
@@ -131,10 +135,11 @@ export function makeScriptRuntime(options: ScriptRuntimeOptions): ScriptRuntime 
   }
 
   return {
-    execute: (source, snapshot = []) => Effect.suspend(() => {
+    execute: (source, snapshot = []) => Effect.gen(function* () {
       const logs = new RetainedPrefix(options.maxLogBytes, "console lines")
       const texts = new RetainedPrefix(options.maxTextBytes, "text() items")
-      const storage = makeScriptStorage(snapshot)
+      const isVariable = ([key]: ToolStateSnapshot[number]) => key.startsWith(VARIABLES_PREFIX)
+      const storage = makeScriptStorage(snapshot.filter((entry) => !isVariable(entry)))
       const runtime = Runtime.make({
         typescript: true,
         // Each global decides what a function in its arguments means, so a function crosses as a marker.
@@ -153,18 +158,18 @@ export function makeScriptRuntime(options: ScriptRuntimeOptions): ScriptRuntime 
           },
         }),
       })
-      const written = (): Pick<CodeModeResult, "texts"> => texts.view.retainedLineCount > 0 || texts.truncated ? { texts: texts.entries() } : {}
+      const { result, saved } = yield* runWithVariables(runtime, source, new Map(snapshot.filter(isVariable)), () => MAX_STORE_TOTAL_CHARS - storage.size())
+      const writes = [...storage.writes(), ...saved?.changes ?? []]
       // The patched console holds no line, so the engine result carries no logs; the retention view supplies them.
-      return runtime.execute(source).pipe(Effect.map((result): CodeModeResult => {
-        const output = { ...written(), ...retainedConsole(logs) }
-        if (!result.ok) return { ok: false, error: result.error, ...output }
-        const writes = storage.writes()
-        return {
-          ok: true, value: toJson(result.value) ?? null, ...output,
-          ...(result.warnings === undefined ? {} : { warnings: result.warnings }),
-          ...(writes.length ? { writes } : {}),
-        }
-      }))
+      const output = {
+        ...(texts.view.retainedLineCount > 0 || texts.truncated ? { texts: texts.entries() } : {}),
+        ...retainedConsole(logs),
+        ...(saved?.notes.length ? { notes: saved.notes } : {}),
+        ...(writes.length ? { writes } : {}),
+        ...(saved ? { variables: saved.record } : {}),
+      }
+      if (!result.ok) return { ok: false, error: result.error, ...output }
+      return { ok: true, value: toJson(result.value) ?? null, ...output, ...(result.warnings === undefined ? {} : { warnings: result.warnings }) }
     }),
   }
 }

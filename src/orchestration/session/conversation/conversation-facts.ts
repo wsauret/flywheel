@@ -219,12 +219,14 @@ export type InlineConversationTreeFact = Exclude<ConversationTreeFact, { type: "
 
 type ConversationEntry = typeof ConversationEntrySchema.Type
 
-/** Only an accepted, successful result can carry an annotation, on write,
- *  replay or correction. A display-only result is historical evidence. */
-export function canChangeToolState(entry: ConversationEntry): boolean {
+/** Whether an entry can carry a private change, on write, replay or
+ *  correction: an accepted, successful result can, and a failed one only a
+ *  change that outlives the error (ARCH-TOOLS-078). A display-only result is
+ *  historical evidence. */
+export function canChangeToolState(entry: ConversationEntry, { outlivesError }: ToolStateReference): boolean {
   if (entry.kind !== "message" || entry.displayOnly || entry.message.kind !== "toolResult") return false
   const { isError, interrupted, blocked } = entry.message
-  return !isError && !interrupted && !blocked
+  return !interrupted && !blocked && (!isError || outlivesError === true)
 }
 
 /** The entry as a stored fact holds it: without the annotations that their own
@@ -300,7 +302,7 @@ function batchFacts(conversationId: string, batch: readonly StoredBatchEntry[]):
     if (entry.kind !== "message") continue
     const { message } = entry
     if (message.kind === "toolResult" && message.toolState) {
-      if (!canChangeToolState(entry)) throw new Error("Only a successful tool result may change tool state")
+      if (!canChangeToolState(entry, message.toolState)) throw new Error("This tool result may not change tool state")
       changes.push({ entryId: entry.id, toolUseId: message.toolUseId, toolState: message.toolState })
     }
     if (message.kind === "assistant" && message.reasoningTokens !== undefined) counts.push({ entryId: entry.id, reasoningTokens: message.reasoningTokens })

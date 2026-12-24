@@ -109,7 +109,8 @@ interface Invocation {
 /** Serves the invocations its host starts on `port`, one at a time, and
  *  posts one result for each. Every program runs in a new interpreter (the
  *  `execute` of a prepared script runtime), which owns the program's
- *  globals, promises, and console, so none of them outlives that execution.
+ *  globals, promises, and console, so none of them outlives that execution
+ *  except in the changes that its result carries.
  *  The guest holds the runtime of the last revision it prepared across
  *  invocations: it holds only the `tools` trie and the search index, whose
  *  calls and console lines reach the invocation that runs. Before the host
@@ -183,7 +184,8 @@ export function runGuest(port: GuestPort): () => void {
     current.ended = true
     port.postMessage({
       type: "result", outcome: result.ok ? "ok" : "error", sections: codeModeSections(result), ending,
-      ...(result.ok && result.writes ? { writes: result.writes } : {}),
+      ...(result.writes ? { writes: result.writes } : {}),
+      ...(result.variables ? { variables: result.variables } : {}),
     })
   }
 

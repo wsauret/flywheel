@@ -70,9 +70,17 @@ The Computer use setting explains that agents can control apps across projects a
 
 With Code mode on, an agent can use its permitted file and shell tools directly or from a script. An agent permitted to apply patches can also make structured replacements from scripts. Turning Code mode off leaves direct use unchanged.
 
-## PI-CAP-028: Code mode remembers small values on a branch
+## PI-CAP-028: Code mode remembers values on a branch
 
-Successful scripts can save, load and delete small JSON values on the current branch. Values survive compaction and resume. A chat fork inherits the values at its fork point and changes them independently. Other sessions start empty. Parallel scripts see the same starting values and their own changes. The last accepted call in call order wins for each key. A refused save reports the failure, and a save that holds a function is refused.
+Top-level variables, functions and classes of a script stay available to later scripts on the current branch, also after a script that fails with an error. Scripts can also save, load and delete small JSON values. Both survive compaction and resume. A chat fork inherits them at its fork point and changes them independently. Other sessions start empty. Scripts of one request run in call order, and each sees the values of the one before.
+
+## PI-CAP-032: A script result names the values that were not kept
+
+A script that is interrupted or times out saves nothing, and its result says so. A variable that holds a recognized secret is never kept. When the values of a branch exceed their limit, the variables that scripts used least recently are dropped. The result names each variable that was not kept and says why. A later script that uses such a variable is refused before it starts, with the same reason, until a script declares it again.
+
+## PI-CAP-033: An update can reset script variables
+
+An update that changes the script engine can reset script variables. The next script result names the variables that were lost. Small JSON values that a script saved are kept.
 
 ## PI-CAP-029: Scripts can inspect callable tools
 

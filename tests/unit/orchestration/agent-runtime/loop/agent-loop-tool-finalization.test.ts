@@ -146,7 +146,7 @@ describe("tool result finalization", () => {
     }
   })
 
-  it("shares one snapshot per batch and commits private changes only for successful calls, even with a budget cut", async () => {
+  it("gives each script of a batch the values of the one before, and commits private changes also of a failed one and with a budget cut", async () => {
     const ctx = await createSavePointContext()
     const writer = createSessionFactWriter({ sessionId: ctx.sessionId, writer: asAsyncEventWriter(ctx.store) })
     const history = createConversationTreeWriter({ tree: ctx.tree })
@@ -197,12 +197,12 @@ describe("tool result finalization", () => {
       const messages = capturedMessages.at(-1) ?? []
       const results = messages.filter(m => m.kind === "toolResult")
       const text = (id: string) => results.find(m => m.toolUseId === id)?.content.map(part => part.type === "text" ? part.text : "").join("")
-      expect(text("second")).toBe("1")
+      expect(text("second")).toBe("2")
       expect(text("seed")).toContain("<persisted-output>")
-      expect(JSON.parse(text("check") ?? "null")).toEqual([3, 250000, 1])
+      expect(JSON.parse(text("check") ?? "null")).toEqual([4, 250000, 1])
       const refused = results.filter(m => (m.toolUseId === "left" || m.toolUseId === "right") && m.isError)
       expect(refused).toHaveLength(1)
-      expect(JSON.stringify(refused)).toContain("not saved")
+      expect(JSON.stringify(refused)).toContain("store is full")
       expect(JSON.stringify(refused)).toContain("effect (ok)")
       expect(reads).toBe(3)
       expect(ctx.store.readInFlight(ctx.sessionId, "finalized-tool-result")).toEqual([])

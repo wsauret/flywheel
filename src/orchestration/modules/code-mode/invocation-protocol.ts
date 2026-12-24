@@ -71,10 +71,25 @@ export type HostMessage = typeof HostMessageSchema.Type
  *  heap watchdog stopped it, and `crashed` means the guest runtime failed. */
 const Ending = Schema.Literals(["returned", "heap-limit", "crashed"])
 
+/** What a script's save of its variables did, for the host's records: counts, sizes and times, never a name. */
+const VariablesRecordSchema = Schema.Struct({
+  restoreMs: Schema.Number,
+  saveMs: Schema.Number,
+  /** The variables kept, and the stored characters that they take. */
+  names: Schema.Number,
+  characters: Schema.Number,
+  /** The variables of earlier scripts that this build could not read. */
+  lost: Schema.Number,
+  /** One entry for each decision to drop variables. */
+  dropped: Schema.Array(Schema.Struct({ reason: Schema.Literals(["secret", "limit"]), names: Schema.Number, characters: Schema.Number })),
+})
+export type VariablesRecord = typeof VariablesRecordSchema.Type
+
 const Sections = Schema.Struct({
   output: Schema.optionalKey(Schema.String),
   failure: Schema.optionalKey(Schema.String),
   warnings: Schema.optionalKey(Schema.String),
+  notes: Schema.optionalKey(Schema.String),
   logs: Schema.optionalKey(Schema.String),
 })
 
@@ -92,7 +107,9 @@ export const GuestMessageSchema = Schema.Union([
   /** The program's redacted result sections, which the host assembles into the model text within the output budget. */
   Schema.Struct({
     type: Schema.Literal("result"), outcome: Schema.Literals(["ok", "error"]), sections: Sections, ending: Ending,
+    /** The private changes of a program that returned or threw. */
     writes: Schema.optionalKey(ToolStateChangesSchema),
+    variables: Schema.optionalKey(VariablesRecordSchema),
   }),
   /** The reset finished. `heapBytes` is the collected heap that is now the
    *  baseline of the Worker's next invocation. */

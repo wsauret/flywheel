@@ -412,7 +412,7 @@ function withFoldedAnnotations(corrected: ConversationEntry, folded: Conversatio
   if (corrected.message.kind === "toolResult" && folded.message.kind === "toolResult") {
     const { executionDirectory, toolState, toolUseId } = folded.message
     const message = corrected.message
-    const keepState = toolState && message.toolUseId === toolUseId && canChangeToolState(corrected)
+    const keepState = toolState && message.toolUseId === toolUseId && canChangeToolState(corrected, toolState)
     return { ...corrected, message: { ...message, ...(executionDirectory === undefined ? {} : { executionDirectory }), ...(keepState ? { toolState } : {}) } }
   }
   if (corrected.message.kind !== "assistant" || folded.message.kind !== "assistant") return corrected

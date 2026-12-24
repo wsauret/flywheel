@@ -136,6 +136,42 @@ describe("createTurnDispatcher", () => {
     }
   })
 
+  it("lets a call wait for the earlier calls of its own tool, also when it reaches its handler first or an earlier one never runs", async () => {
+    const order: string[] = []
+    const admitFirst = Promise.withResolvers<void>()
+    const lastWaits = Promise.withResolvers<void>()
+    const step: RuntimeTool = {
+      ...makeTool(async (input, context) => {
+        order.push(`enter ${input.id}`)
+        if (input.id === "last") lastWaits.resolve()
+        await context.earlierCallsEnded?.()
+        order.push(`run ${input.id}`)
+        return { content: "done", outcome: "ok" }
+      }, "step"),
+      isConcurrencySafe: true,
+      executionPolicy: async (input) => {
+        if (input.id === "first") await admitFirst.promise
+        return input.id === "refused" ? "not now" : undefined
+      },
+    }
+    const never = Promise.withResolvers<void>()
+    const other = { ...makeTool(async () => { await never.promise; return { content: "other", outcome: "ok" } }, "other"), isConcurrencySafe: true }
+    const turn = harness({ tools: new RequestToolMap([["step", step], ["other", other]]) })
+    const calls: ToolCall[] = [
+      { id: "other", name: "other", input: {} },
+      ...["first", "refused", "last"].map((id) => ({ id, name: "step", input: { id } })),
+    ]
+    for (const call of calls) turn.onToolUse(call)
+    await lastWaits.promise
+    expect(order).toEqual(["enter last"])
+    admitFirst.resolve()
+    const settled = turn.settle(calls)
+    while (order.length < 4) await Bun.sleep(1)
+    never.resolve()
+    expect((await settled).toolResults.map(({ outcome }) => outcome)).toEqual(["ok", "ok", "error", "ok"])
+    expect(order).toEqual(["enter last", "enter first", "run first", "run last"])
+  })
+
   it("An aborted turn aborts its running tool calls through the turn signal", async () => {
     const turnAbort = new AbortController()
     const toolStarted = Promise.withResolvers<AbortSignal>()

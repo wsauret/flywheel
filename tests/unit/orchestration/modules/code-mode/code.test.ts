@@ -105,12 +105,12 @@ describe("code tool", () => {
     const run = fixture([read, shell, external]);
     const result = await run.tool.execute({
       source: [
-        "const text = await tools.read({})",
+        "const first = await tools.read({})",
         // An encoding of the message would pass the result's own redaction, so the rejection is redacted before it.
         "const failed = await tools.read({ fail: true }).then(() => 'resolved', (error) => btoa(error.message))",
         "const command = await tools.bash({})",
         "const envelope = await tools.server.lookup({})",
-        "return { text, failed, exit: command.exit_code, envelope }",
+        "return { text: first, failed, exit: command.exit_code, envelope }",
       ].join("\n"),
     }, run.context);
     expect(result.outcome).toBe("ok");

@@ -41,7 +41,7 @@ describe("describeCodeModeTools", () => {
           Object.keys(tools.read), paths({ query: 'read' }), paths({ includeNative: true, namespace: 'read' }),
           paths({ includeNative: true, query: 'tools.read' })]
       `));
-      expect(result).toEqual({ ok: true, value: [
+      expect(result).toMatchObject({ ok: true, value: [
         { name: "read", input: { path: "a" } },
         { name: "read.lookup", input: { q: 1 } },
         { name: "read.lookup", input: { q: 2 } },

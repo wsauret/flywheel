@@ -317,11 +317,13 @@ interface ReservedToolState {
   readonly changes: ToolStateChanges;
 }
 
-/** One tool's shared starting values and reservation policy for a single batch. */
+/** One tool's private values within a single result batch. */
 export interface ToolStateBatch {
-  readonly snapshot: ToolStateSnapshot;
-  /** A refused change reserves nothing. */
-  reserve(changes: ToolStateChanges): ReservedToolState | undefined;
+  /** The branch's values with every change that this batch reserved so far. */
+  values(): ToolStateSnapshot;
+  /** Applies a change and returns the one that the result stores. It states the final value, or the delete, of every
+   *  key that the batch changed so far, so it holds also when an earlier result of the batch is not accepted. */
+  reserve(changes: ToolStateChanges): ReservedToolState;
 }
 
 export interface ToolResult {
@@ -359,9 +361,13 @@ export interface ToolResult {
   /** The canonical directory that this call moves its chat to (ARCH-DIRECTORIES-027). The conversation records it
    *  with the result, and the calls of the next message run there. */
   executionDirectory?: string;
-  /** Private change proposed by this call. Finalization asks once, only after
-   *  a successful result. A refusal precedes the output and fails the call. */
-  reserveToolState?: () => ReservedToolState | { readonly refusal: string };
+  /** Private change proposed by this call. Finalization asks once, and only
+   *  for a result that may carry one: a successful result, or a failed one
+   *  with `toolStateOutlivesError` (ARCH-TOOLS-078). */
+  reserveToolState?: () => ReservedToolState;
+  /** Keeps the private change when the result reports an error. An
+   *  interrupted or blocked result never carries one. */
+  toolStateOutlivesError?: true;
   /** Content inserted as one user message after this tool batch settles and before the next model request. */
   nextUserContent?: LlmToolOutputPart[];
   /** When true, the agent loop emits `tool_result_ack` instead of
@@ -497,9 +503,14 @@ export interface ToolContext {
   sessionId?: string;
   /** Durable conversation-tree identity. */
   conversationId?: string;
-  /** Open this tool's branch snapshot lazily. Parallel calls share the policy
-   *  initialized from it. Absent outside a durable result batch. */
-  openToolState?: (initialize: (snapshot: ToolStateSnapshot) => (changes: ToolStateChanges) => boolean) => Promise<ToolStateBatch>;
+  /** Opens this tool's private values, which the calls of one batch share.
+   *  Absent outside a durable result batch. */
+  openToolState?: () => Promise<ToolStateBatch>;
+  /** Settles once every earlier call of the same tool in the same model
+   *  message has ended in any way, with its private change reserved. Calls
+   *  can reach their handlers out of order, so a tool whose calls build on
+   *  each other waits here. Absent outside a turn dispatcher. */
+  earlierCallsEnded?: () => Promise<void>;
   /** Commits all canonical messages pushed so far to the conversation tree. */
   flushCanonicalMessages?: (protectedToolUseIds?: ReadonlySet<string>) => Promise<void>;
   /** Background-task registry for deferring tools such as subagent. The

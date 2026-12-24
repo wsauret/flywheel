@@ -1,0 +1,263 @@
+import { Effect, Option, Schema } from "effect"
+import { toBytes } from "psychoscript/effect"
+import type { Runtime } from "psychoscript/effect"
+import { containsSecret } from "../../../../infra/redact-secrets.js"
+import type { ToolStateChanges } from "../../../../infra/substrate/session-content-schema.js"
+import type { VariablesRecord } from "../invocation-protocol.js"
+import { MAX_STORE_TOTAL_CHARS, storedSize, VARIABLES_PREFIX } from "./storage.js"
+
+// The persistent variables of a chat (ARCH-TOOLS-077). Each script restores the engine session that the branch saved,
+// runs as one cell of it, and saves it again. Adapted from opencode `packages/core/src/codemode/repl.ts` and
+// `zstd.bun.ts` at 29036a10c1ef18dee729fa3b8f4ff54dedc5908e (MIT, THIRD-PARTY-NOTICES.md): the save after a throw but
+// not after a parse error, the value groups by content hash, the compression, and the reset after an engine change.
+//
+// The tool state holds compressed entries under VARIABLES_PREFIX: `root`, the session snapshot; one entry for each
+// group of variables that share objects, by the hash of its bytes; and `names`, which stays readable when another
+// engine build refuses the root.
+const ROOT = `${VARIABLES_PREFIX}root`
+const NAMES = `${VARIABLES_PREFIX}names`
+
+const REASONS = {
+  secret: "a variable that holds a recognized secret is never saved",
+  limit: `the saved variables of a chat share a limit of ${MAX_STORE_TOTAL_CHARS} stored characters with store()`,
+  update: "a Flywheel update changed the script engine, which reset the variables",
+}
+type DropReason = keyof typeof REASONS
+
+const NamesJson = Schema.fromJsonString(Schema.Struct({
+  kept: Schema.Array(Schema.String),
+  dropped: Schema.Array(Schema.Tuple([Schema.String, Schema.Literals(["secret", "limit", "update"])])),
+}))
+const decodeNames = Schema.decodeUnknownSync(NamesJson)
+const encodeNames = Schema.encodeSync(NamesJson)
+
+/** The most dropped names that a chat remembers. The engine cannot remove a name from a session, so a session that
+ *  holds more of them ends, and the next script starts a new one. */
+const MAX_DROPPED_NAMES = 500
+/** About what the entry of a dropped name still takes, so dropping a smaller value frees nothing. */
+const DROPPED_NAME_CHARS = 160
+const MAX_NAME_LIST_CHARS = 1_000
+
+const encode = (bytes: Uint8Array): string => Bun.zstdCompressSync(bytes, { level: 1 }).toString("base64")
+const decode = (text: string): Uint8Array => Bun.zstdDecompressSync(Buffer.from(text, "base64"))
+const text = (bytes: Uint8Array): string => new TextDecoder().decode(bytes)
+
+const namesEntry = (kept: readonly string[], dropped: readonly (readonly [string, DropReason])[]): string =>
+  encode(Buffer.from(encodeNames({ kept, dropped })))
+
+/** Checks the decoded strings of a snapshot, because JSON escapes can hide a credential. No secret pattern matches
+ *  across the separator, and a private key whose lines are separate strings is still found. */
+function holdsSecret(snapshot: Uint8Array): boolean {
+  const strings: string[] = []
+  JSON.parse(text(snapshot), (_key, value) => {
+    if (typeof value === "string") strings.push(value)
+    return value
+  })
+  return containsSecret(strings.join("\0"))
+}
+
+/** The variables that the saved functions of a group read. */
+const readsOf = (group: Uint8Array): string[] =>
+  Array.from(text(group).matchAll(/\["session\.cell","([^"]+)"\]/g), ([, name = ""]) => name)
+
+function nameList(names: readonly string[]): string {
+  let list = ""
+  for (const [index, name] of names.entries()) {
+    if (list.length + name.length > MAX_NAME_LIST_CHARS) return `${list}${list === "" ? "" : ", and "}${names.length - index} more`
+    list += list === "" ? name : `, ${name}`
+  }
+  return list
+}
+
+/** The compressed value groups of one session, as the engine's store for them. */
+class ValueGroups {
+  readonly #entries: Map<string, string>
+  readonly #secrets = new Set<string>()
+
+  constructor(entries: ReadonlyMap<string, string>) {
+    this.#entries = new Map(entries)
+  }
+
+  put(bytes: Uint8Array): string {
+    // 128 bits of the hash keep the root small, which names each group.
+    const key = VARIABLES_PREFIX + new Bun.CryptoHasher("sha256").update(bytes).digest("base64url").slice(0, 22)
+    if (!this.#entries.has(key)) {
+      this.#entries.set(key, encode(bytes))
+      if (holdsSecret(bytes)) this.#secrets.add(key)
+    }
+    return key
+  }
+
+  get(key: string): Uint8Array {
+    return decode(this.entry(key))
+  }
+
+  entry(key: string): string {
+    // SAFETY: a change saves the root together with every group that it names.
+    return this.#entries.get(key)!
+  }
+
+  isSecret(key: string): boolean {
+    return this.#secrets.has(key)
+  }
+}
+
+interface Group {
+  readonly key: string
+  readonly names: readonly string[]
+  readonly chars: number
+  readonly lastUsed: number
+}
+
+/** The groups to drop so that `over` characters go: first each group that can never fit, then the least recently used,
+ *  the larger one first. Undefined when that does not free enough. */
+function excess(groups: readonly Group[], over: number, limit: number): Group[] | undefined {
+  const victims: Group[] = []
+  let left = over
+  for (const group of groups.toSorted((a, b) => Number(b.chars > limit) - Number(a.chars > limit) || a.lastUsed - b.lastUsed || b.chars - a.chars)) {
+    if (left <= 0) break
+    const freed = group.chars - group.names.length * DROPPED_NAME_CHARS
+    if (freed <= 0) continue
+    victims.push(group)
+    left -= freed
+  }
+  return left > 0 ? undefined : victims
+}
+
+/** The first dropped name that a script needs from the session: one that it uses itself, or that a saved function reads.
+ *  A script that does not parse needs none, because it cannot start. */
+function droppedUse<R>(runtime: Runtime.Runtime<R>, source: string, dropped: ReadonlyMap<string, DropReason>, bindings: readonly Runtime.SessionBinding[], groups: ValueGroups): readonly [string, DropReason] | undefined {
+  // The compiler lists the names that a source uses and does not declare.
+  const undeclared = (code: string): readonly string[] => {
+    const compiled = runtime.compile(code)
+    return compiled.ok ? compiled.value.globals : []
+  }
+  const keys = new Map(bindings.map(({ name, storeKey }) => [name, storeKey]))
+  // The set grows while the loop reads it.
+  const used = new Set(undeclared(source))
+  for (const name of used) {
+    // A saved function reads the new value of a variable that this script declares. The added use comes first, because
+    // the compiler leaves out code after a `return`.
+    if ((!keys.has(name) && !dropped.has(name)) || !undeclared(`${name};\n${source}`).includes(name)) continue
+    const reason = dropped.get(name)
+    if (reason !== undefined) return [name, reason]
+    const key = keys.get(name)
+    if (key !== undefined) for (const read of readsOf(groups.get(key))) used.add(read)
+  }
+  return undefined
+}
+
+interface Loss {
+  readonly reason: "secret" | "limit"
+  readonly names: readonly string[]
+  readonly characters: number
+}
+
+/** Saves an idle session within `limit` characters. It drops every group that holds a secret, then the groups that
+ *  exceed the limit, and adds their names to `dropped`. When that is not enough, it keeps no variable. */
+const saveSession = Effect.fnUntraced(function* <R>(session: Runtime.Session<R>, groups: ValueGroups, dropped: Map<string, DropReason>, limit: number) {
+  const losses: Loss[] = []
+  const lose = (reason: Loss["reason"], names: readonly string[], characters: number): void => {
+    losses.push({ reason, names, characters })
+    for (const name of names) dropped.set(name, reason)
+  }
+  // Each round drops at least one more name, or is the last.
+  for (;;) {
+    yield* session.trim({ all: true })
+    const root = toBytes(yield* session.save())
+    const bindings = session.bindings()
+    const kept = bindings.flatMap(({ name }) => dropped.has(name) ? [] : [name])
+    if (kept.length === 0) break
+    // A binding without a key stays in the root, because a changed built-in shares its value.
+    const stored = [...Map.groupBy(bindings, ({ storeKey }) => storeKey)].flatMap(([key, members]): Group[] => key === undefined ? [] : [{
+      key, names: members.map(({ name }) => name), chars: groups.entry(key).length, lastUsed: Math.max(...members.map(({ lastUsedCell }) => lastUsedCell)),
+    }])
+    // The oldest names go first, but never one that the session holds: a script would read undefined from it, where the
+    // engine reports any other name as unknown.
+    const held = new Set(bindings.map(({ name }) => name))
+    const remembered = [...dropped].toSorted(([a], [b]) => Number(held.has(a)) - Number(held.has(b))).slice(-MAX_DROPPED_NAMES)
+    const entries = new Map([[ROOT, encode(root)], [NAMES, namesEntry(kept, remembered)], ...stored.map(({ key }) => [key, groups.entry(key)] as const)])
+    const characters = storedSize(entries)
+
+    const live = stored.filter(({ names }) => !names.some((name) => dropped.has(name)))
+    const secret = stored.some(({ key }) => groups.isSecret(key)) || holdsSecret(root)
+    const victims = secret
+      ? live.filter(({ key }) => groups.isSecret(key))
+      : held.size - kept.length > MAX_DROPPED_NAMES ? undefined : excess(live, characters - limit, limit)
+    if (!secret && victims?.length === 0) return { entries, kept, losses, characters }
+    if (victims === undefined || victims.length === 0) {
+      lose(secret ? "secret" : "limit", kept, characters)
+      break
+    }
+    const names = victims.flatMap((group) => group.names)
+    lose(secret ? "secret" : "limit", names, victims.reduce((sum, { chars }) => sum + chars, 0))
+    // A saved function finds a variable by its name, so the new declaration takes the value from it too.
+    yield* session.eval(`let ${names.map((name) => `${name} = undefined`).join(", ")}`)
+  }
+  const entries = new Map(dropped.size === 0 ? [] : [[NAMES, namesEntry([], [...dropped].slice(-MAX_DROPPED_NAMES))]])
+  if (storedSize(entries) > limit) entries.clear()
+  return { entries, kept: [], losses, characters: storedSize(entries) }
+})
+
+/** What one script leaves for later scripts. */
+interface SavedVariables {
+  /** The change from the entries that the script started from. */
+  readonly changes: ToolStateChanges[number][]
+  /** For the model: which variables were lost, and why. */
+  readonly notes: readonly string[]
+  readonly record: VariablesRecord
+}
+
+/** Runs one script over the variables that `entries` hold, and saves them again. `room` is read after the script ran,
+ *  and gives the characters that the variables may take. `saved` is absent when the script did not start, and when it
+ *  neither found nor left a variable. The Effect fails only when the engine cannot load or save its own state. */
+export const runWithVariables = Effect.fnUntraced(function* <R>(runtime: Runtime.Runtime<R>, source: string, entries: ReadonlyMap<string, string>, room: () => number) {
+  const restoring = performance.now()
+  const groups = new ValueGroups(entries)
+  const root = entries.get(ROOT)
+  const savedNames = entries.get(NAMES)
+  const names = savedNames === undefined ? { kept: [], dropped: [] } : decodeNames(text(decode(savedNames)))
+  const dropped = new Map<string, DropReason>(names.dropped)
+  // The engine refuses a snapshot of another engine build, so the first script after such an update finds none.
+  const restored = root === undefined ? Option.none() : yield* Effect.option(runtime.experimental.restore(decode(root), { store: groups }))
+  const lost = Option.isNone(restored) ? names.kept : []
+  for (const name of lost) dropped.set(name, "update")
+  const session = Option.getOrElse(restored, () => runtime.experimental.session({ store: groups }))
+  const before = session.bindings()
+  const restoreMs = performance.now() - restoring
+
+  const refusal = dropped.size === 0 ? undefined : droppedUse(runtime, source, dropped, before, groups)
+  if (refusal !== undefined) {
+    const [name, reason] = refusal
+    const message = `The script did not start, because it uses '${name}', which was not saved: ${REASONS[reason]}. Declare it again before you use it.`
+    return { result: { ok: false as const, error: { kind: "ExecutionFailure" as const, message } } }
+  }
+
+  const result = yield* session.eval(source)
+  // The engine reports this kind only for a script that it did not start, such as one that declares a host global.
+  if (!result.ok && result.error.kind === "ParseError") return { result }
+
+  const saving = performance.now()
+  const cells = new Map(before.map(({ name, cellId }) => [name, cellId]))
+  for (const { name, cellId } of session.bindings()) if (cellId !== cells.get(name)) dropped.delete(name)
+  const next = yield* saveSession(session, groups, dropped, room())
+  if (entries.size === 0 && next.entries.size === 0 && next.losses.length === 0) return { result }
+  const saved: SavedVariables = {
+    changes: [
+      ...[...entries.keys()].flatMap((key) => next.entries.has(key) ? [] : [[key] as const]),
+      ...[...next.entries].filter(([key, value]) => entries.get(key) !== value),
+    ],
+    notes: [
+      ...lost.length === 0 ? [] : [`Variables of earlier scripts are lost: ${nameList(lost)}. Reason: ${REASONS.update}. Values from store() are kept.`],
+      ...next.losses.map((loss) => `Variables not saved for later scripts: ${nameList(loss.names)}. Reason: ${REASONS[loss.reason]}.`),
+    ],
+    record: {
+      restoreMs, saveMs: performance.now() - saving, names: next.kept.length, characters: next.characters, lost: lost.length,
+      dropped: next.losses.map((loss) => ({ ...loss, names: loss.names.length })),
+    },
+  }
+  if (result.ok || next.kept.length === 0 || !result.error.message.includes("Unknown identifier '")) return { result, saved }
+  // The agent may not know the names after a compaction.
+  const suggestions = [...result.error.suggestions ?? [], `Saved variables: ${nameList(next.kept)}.`]
+  return { result: { ...result, error: { ...result.error, suggestions } }, saved }
+})

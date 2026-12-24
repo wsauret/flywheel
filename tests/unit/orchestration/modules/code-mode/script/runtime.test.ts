@@ -189,7 +189,7 @@ describe("Code Mode tool paths", () => {
   })
 })
 
-test("each execution reads its own snapshot and only a success returns private changes", async () => {
+test("each execution reads its own snapshot and returns private changes unless the program did not start", async () => {
   const script = runtime([])
   const execute = (source: string) => Effect.runPromise(script.execute(source, [["base", "3"]]))
   expect(await execute(`store("n", load("base") + 1); store("base", undefined); return load("n")`))
@@ -200,8 +200,8 @@ test("each execution reads its own snapshot and only a success returns private c
     return load("base")
   `)).toEqual({ ok: true, value: { list: [{ other: true }] }, writes: [["base", '{"list":[{"other":true}]}']] })
   const failed = await execute(`store("base", 7); text("before"); throw new Error("discard")`)
-  expect(failed).toMatchObject({ ok: false, texts: ["before"] })
-  expect(failed).not.toHaveProperty("writes")
+  expect(failed).toMatchObject({ ok: false, texts: ["before"], writes: [["base", "7"]] })
+  expect(await execute(`store("base", 7); const x = ;`)).not.toHaveProperty("writes")
 })
 
 describe("Code Mode tool-call budget and searchCatalog", () => {
@@ -213,13 +213,12 @@ describe("Code Mode tool-call budget and searchCatalog", () => {
       .toStrictEqual({ ok: true, value: "host.echo" })
   })
 
-  test("searchCatalog is a synchronous, shadowable global", async () => {
+  test("searchCatalog is a synchronous global", async () => {
     expect(await value(`return {
       type: typeof searchCatalog,
       matches: searchCatalog({ query: "echo" }).items.map((item) => item.path),
       all: searchCatalog({ query: undefined }).items.length
     }`, ["host.echo", "host.other"])).toEqual({ type: "function", matches: ["tools.host.echo"], all: 2 })
-    expect(await value(`const searchCatalog = () => "local"; return searchCatalog()`)).toBe("local")
   })
 
   test("searchCatalog takes a string as its query, also through tools unless a tool owns that path", async () => {
@@ -354,6 +353,11 @@ describe("Code Mode TypeScript input", () => {
   })
 })
 
+test.each(["tools", "searchCatalog", "store", "load", "text"])("a script that declares the host global %s at its top level does not start", async (name) => {
+  expect(await run(`text("ran"); const ${name} = 1`)).toEqual({ ok: false, error: { kind: "ParseError", message: `Cannot declare top-level '${name}' because it is a host global.` } })
+  expect(await value(`return [1].map((${name}) => ${name} + 1)`)).toEqual([2])
+})
+
 describe("Code Mode confinement", () => {
   test("exposes no host escape capability", async () => {
     expect((await run("globalCounter = 1; return globalCounter")).ok).toBe(false)
@@ -364,7 +368,7 @@ describe("Code Mode confinement", () => {
     }
   })
 
-  test("a change to a built-in prototype does not reach the next script", async () => {
+  test("a change to a built-in prototype does not reach a script with another snapshot", async () => {
     const script = runtime([])
     const execute = (source: string) => Effect.runPromise(script.execute(source))
     const probe = `return [[1].map((n) => n + 1), "leaked" in {}]`
