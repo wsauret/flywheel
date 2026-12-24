@@ -1,6 +1,7 @@
 import type { AccessProviderId } from "../../../infra/providers/llm/access/access-provider.js";
 import { computeUsagePrice, servedPricing, type ServedTier } from "../../../infra/providers/llm/models/llm-helpers.js";
 import type { ModelFamily } from "../../../infra/providers/llm/models/model-family.js";
+import { supportsGrammarTools } from "../../../infra/providers/llm/models/model-compat.js";
 import type { ModelInfo } from "../../../infra/providers/llm/models/models.js";
 import { FUNCTION_TOOL_PRESENTATION, type ServingAttempt, type ToolDef, type ToolPresentation } from "./types.js";
 
@@ -24,6 +25,11 @@ export const OPENAI_RESPONSES_TOOL_PRESENTATION: ToolPresentation = Object.freez
     ? Object.freeze({ kind: "custom" as const, description: tool.description, inputFormat: Object.freeze({ type: "grammar" as const, syntax: tool.wire.grammar.syntax, definition: tool.wire.grammar.definition }) })
     : FUNCTION_TOOL_PRESENTATION.present(tool),
 });
+
+/** The form in which a Responses route sends its tools to `model` (ARCH-PROVIDERS-098). */
+export function responsesToolPresentation(model: string): ToolPresentation {
+  return supportsGrammarTools(model) ? OPENAI_RESPONSES_TOOL_PRESENTATION : FUNCTION_TOOL_PRESENTATION;
+}
 
 type Protocol = "anthropic" | "openai-responses" | "chat-completions" | "google";
 
@@ -59,7 +65,7 @@ export async function describeProvider(model: string, options: ProviderDescripti
     accessProvider: options.accessProvider,
     modelFamily: PROTOCOL_FAMILIES[protocol].modelFamily,
     model,
-    toolPresentation: protocol === "openai-responses" ? OPENAI_RESPONSES_TOOL_PRESENTATION : FUNCTION_TOOL_PRESENTATION,
+    toolPresentation: protocol === "openai-responses" ? responsesToolPresentation(model) : FUNCTION_TOOL_PRESENTATION,
     // The Responses routes group their prompt cache by the request's prompt-cache
     // key: the OpenAI API reads the body `prompt_cache_key`, and the ChatGPT
     // backend reads the session-id header, which carries the same key (openai-helpers.ts).

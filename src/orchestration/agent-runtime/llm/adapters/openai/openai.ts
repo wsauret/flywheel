@@ -12,7 +12,7 @@ import { throwIfLivenessFailure, withStreamAttempt } from "../../stream/stream-a
 import { mapChatGptAdapterEvents } from "./chatgpt-adapter/sse.js";
 import { tryChatGptAdapterTransport } from "./chatgpt-adapter/transport.js";
 import { openAIResponsesTarget } from "./openai-adapter-helpers.js";
-import { OPENAI_CACHE_RATES, OPENAI_RESPONSES_TOOL_PRESENTATION } from "../../provider-description.js";
+import { OPENAI_CACHE_RATES, responsesToolPresentation } from "../../provider-description.js";
 import { createChatGPTClient } from "./chatgpt-client.js";
 import { createChatGPTTokenAccessor, logRejectedChatGptRequest, type ChatGPTTokenAccessor } from "./openai-chatgpt.js";
 import { classifyOpenAIStreamError, classifyResponseFailed, createOpenAIStream, handleOpenAICompleted, handleOpenAIUsage } from "./openai-helpers.js";
@@ -80,7 +80,7 @@ export async function createOpenAIAdapter(
       accessProvider,
       modelFamily: "openai",
       model: defaultModel,
-      toolPresentation: OPENAI_RESPONSES_TOOL_PRESENTATION,
+      toolPresentation: responsesToolPresentation(defaultModel),
       get availableModels() {
         return availableModels;
       },

@@ -1,16 +1,18 @@
 /**
  * SuperGrok client construction: an admitted grok plan builds the OpenAI
  * Responses adapter against the subscription proxy and authenticates every request with
- * the captured OAuth bearer. Requests are captured at a stubbed global fetch;
+ * the captured OAuth bearer, with every tool in the form that Grok takes. Requests are captured at a stubbed global fetch;
  * no network I/O occurs.
  */
 import { afterEach, expect, test } from "bun:test";
 import { Redacted } from "effect";
+import { z } from "zod";
 import { captureProviderConnection } from "../../../../../../src/infra/providers/auth/auth-context.js";
 import type { AuthContext } from "../../../../../../src/infra/providers/auth/auth-context.js";
 import { createModelsClient } from "../../../../../../src/infra/providers/llm/models/models.js";
 import { authDir, modelsSnapshotFile } from "../../../../../../src/infra/platform/files/paths.js";
 import { createAdmittedClient } from "../../../../../../src/orchestration/agent-runtime/llm/routing/client-factory.js";
+import { codeToolOver } from "../../../../../helpers/code-mode-worker.js";
 import { testDirectories } from "../../../../../helpers/directories.js";
 import { testCapabilityModules, testEligibility, testProviderSessionLifetime } from "../../../../../helpers/provider-authority.js";
 import { fakeAvailability, requestEvents } from "../_provider-chain-harness.js";
@@ -31,12 +33,12 @@ afterEach(() => {
   globalThis.fetch = realFetch;
 });
 
-test("an admitted grok plan requests subscription Responses with the captured bearer and required client headers", async () => {
-  const requests: { url: string; authorization: string | null; tokenAuth: string | null; clientVersion: string | null }[] = [];
+test("an admitted grok plan requests subscription Responses with the captured bearer, required client headers, and the code tool as a function", async () => {
+  const requests: { url: string; authorization: string | null; tokenAuth: string | null; clientVersion: string | null; body: string }[] = [];
   globalThis.fetch = Object.assign(async (input: string | URL | Request, init?: RequestInit) => {
     const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
     const headers = new Headers(init?.headers);
-    requests.push({ url, authorization: headers.get("authorization"), tokenAuth: headers.get("X-XAI-Token-Auth"), clientVersion: headers.get("x-grok-client-version") });
+    requests.push({ url, authorization: headers.get("authorization"), tokenAuth: headers.get("X-XAI-Token-Auth"), clientVersion: headers.get("x-grok-client-version"), body: typeof init?.body === "string" ? init.body : "" });
     return new Response('{"error":{"message":"stub"}}', { status: 400, headers: { "content-type": "application/json" } });
   }, { preconnect: realFetch.preconnect });
 
@@ -68,10 +70,12 @@ test("an admitted grok plan requests subscription Responses with the captured be
     connection,
     { notify: () => {}, providerSessionLifetime: testProviderSessionLifetime(), projectRoot: DIRECTORIES.projectRoot, providers, eligibility, allowTrainingRoutes: false, requestAdmission: async () => Object.freeze({ spendSources: () => undefined, subscriptionSpendAuthorizationFor: () => undefined }), availability: { forCandidates: () => availability } },
   );
+  const code = codeToolOver(new Map());
+  if (code.wire === undefined) throw new Error("the code tool declares its grammar form");
   try {
     await requestEvents(client, {
       messages: [{ kind: "user", content: "hi" }],
-      tools: [],
+      tools: [{ name: code.name, description: code.description, input_schema: code.inputSchema, wire: code.wire }],
       systemPrompt: stableSystemPrompt(""),
     });
   } catch {
@@ -83,5 +87,7 @@ test("an admitted grok plan requests subscription Responses with the captured be
   expect(responsesRequest?.tokenAuth).toBe("xai-grok-cli");
   expect(responsesRequest?.clientVersion).toBe("1.0.45");
   expect(responsesRequest?.authorization).toBe("Bearer xai-access-token");
+  const { tools } = z.object({ tools: z.array(z.unknown()) }).parse(JSON.parse(responsesRequest?.body ?? "{}"));
+  expect(tools).toEqual([{ type: "function", name: "code", description: code.wire.functionDescription, parameters: code.inputSchema, strict: false }]);
 });
 import { stableSystemPrompt } from "../../../../../../src/orchestration/agent-runtime/llm/system-prompt-tiers.js";

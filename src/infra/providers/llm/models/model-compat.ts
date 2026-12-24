@@ -1,6 +1,6 @@
 import type { ModelInfo, ProviderReasoningEffort, ReasoningEffort } from "./models.js";
 import { FIXED_EFFORTS } from "./reasoning-effort.js";
-import { canonicalModelId } from "../../model-id.js";
+import { canonicalModelId, parseCanonicalModelGeneration } from "../../model-id.js";
 
 /**
  * Per-model compat flags for wire-protocol quirks that models.dev's `ModelInfo`
@@ -307,6 +307,13 @@ export function supportsParallelToolCalls(model: string): boolean {
   if (entry?.parallelToolCalls !== undefined) return entry.parallelToolCalls;
   // Fallback: o-series by name.
   return !/^o\d/.test(model);
+}
+
+/** Models that take a grammar-constrained custom tool: OpenAI's GPT-5 and later (ARCH-PROVIDERS-098). An alias that
+ *  states no version, such as `chat-latest`, counts as taking none, because every model takes a JSON function. */
+export function supportsGrammarTools(model: string): boolean {
+  const generation = parseCanonicalModelGeneration(canonicalModelId(model), "gpt");
+  return generation !== undefined && generation.major >= 5;
 }
 
 /** Gemini thinking config shape: `level` enum or `budget` numeric. */

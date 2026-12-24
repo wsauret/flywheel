@@ -1,7 +1,7 @@
 import type { AccessProviderId } from "../../../../../infra/providers/llm/access/access-provider.js";
 import type { ModelInfo } from "../../../../../infra/providers/llm/models/models.js";
 import { buildOpenAIResponseInput, createOpenAITools, resolveOpenAISystemPrompt } from "./openai-adapter-helpers.js";
-import { OPENAI_RESPONSES_TOOL_PRESENTATION } from "../../provider-description.js";
+import { responsesToolPresentation } from "../../provider-description.js";
 import { buildOpenAIParams, openAIWireReasoningEffort } from "./openai-helpers.js";
 import { supportsAdaptiveEffort, supportsReasoningEffortUpdates } from "../../../../../infra/providers/llm/models/model-compat.js";
 import { immutablePreparedRequest, resolveCacheRetention, type PreparedProviderRequest, type StreamOptions } from "../../types.js";
@@ -22,6 +22,7 @@ export function prepareOpenAIResponsesRequest(input: {
   options: StreamOptions;
 }): PreparedOpenAIResponsesRequest {
   const { accessProvider, model, info, isChatGPT } = input;
+  const toolPresentation = responsesToolPresentation(model);
   const effort = input.options.reasoningEffort ?? "medium";
   const options = { ...input.options, reasoningEffort: effort, cacheRetention: resolveCacheRetention(accessProvider, input.options) };
   const systemPrompt = resolveOpenAISystemPrompt({ messages: options.messages, systemPrompt: options.systemPrompt });
@@ -37,9 +38,10 @@ export function prepareOpenAIResponsesRequest(input: {
     supportsImages: info.modalities.input.includes("image"),
     ...(options.labelImage === undefined ? {} : { labelImage: options.labelImage }),
     tools: options.tools,
+    toolPresentation,
     ...(takesEffortUpdates ? { effortUpdates: { current: effort, wireEffort: (requested) => openAIWireReasoningEffort(requested, info, supportsAdaptive) } } : {}),
   });
-  const tools = createOpenAITools(options.tools, OPENAI_RESPONSES_TOOL_PRESENTATION);
+  const tools = createOpenAITools(options.tools, toolPresentation);
   const params = buildOpenAIParams(
     input.wireModel ?? model,
     prepared.input,

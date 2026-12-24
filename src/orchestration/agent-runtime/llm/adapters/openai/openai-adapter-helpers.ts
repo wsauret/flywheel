@@ -12,7 +12,7 @@ import type { ProviderHistoryTarget } from "../../history/provider-history.js";
 
 export function createOpenAITools(
   tools: StreamOptions["tools"],
-  presentation: ToolPresentation = OPENAI_RESPONSES_TOOL_PRESENTATION,
+  presentation: ToolPresentation,
 ): ResponseCreateParamsStreaming["tools"] {
   return tools.map((tool) => {
     const descriptor = presentation.present(tool);
@@ -68,6 +68,7 @@ export function buildOpenAIResponseInput(options: {
   supportsImages: boolean;
   labelImage?: StreamOptions["labelImage"];
   tools: StreamOptions["tools"];
+  toolPresentation: ToolPresentation;
   effortUpdates?: ReasoningEffortUpdates;
 }): OpenAIResponseInput {
   const converted = toOpenAIResponsesRequestInput(
@@ -75,7 +76,9 @@ export function buildOpenAIResponseInput(options: {
       ...openAIResponsesTarget(options.accessProvider, options.model),
       supportsImages: options.supportsImages,
       ...(options.labelImage === undefined ? {} : { labelImage: options.labelImage }),
-      customToolNames: new Set(options.tools.filter((tool) => tool.wire?.kind === "custom").map((tool) => tool.name)),
+      ...(options.toolPresentation === OPENAI_RESPONSES_TOOL_PRESENTATION
+        ? { customToolNames: new Set(options.tools.filter((tool) => tool.wire?.kind === "custom").map((tool) => tool.name)) }
+        : {}),
     },
     options.messages,
     options.effortUpdates,

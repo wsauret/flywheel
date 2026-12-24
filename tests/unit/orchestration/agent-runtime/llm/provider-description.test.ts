@@ -1,5 +1,6 @@
 import { describe, expect, it } from "bun:test";
-import { describeProvider, requireModelMetadata } from "../../../../../src/orchestration/agent-runtime/llm/provider-description.js";
+import { describeProvider, OPENAI_RESPONSES_TOOL_PRESENTATION, requireModelMetadata } from "../../../../../src/orchestration/agent-runtime/llm/provider-description.js";
+import { FUNCTION_TOOL_PRESENTATION } from "../../../../../src/orchestration/agent-runtime/llm/types.js";
 import { modelInfo } from "../../../../helpers/model-tier-fixtures.js";
 import { providerModelInfo } from "../../../../../src/infra/providers/llm/catalog/provider-model-info.js";
 
@@ -15,6 +16,20 @@ describe("provider description", () => {
 
     expect(description.contextLimit).toBe(123_456);
     expect(description.outputLimit).toBe(12_345);
+  });
+
+  it("describes the tool form that the model takes on a Responses route", async () => {
+    const form = async (model: string, options: Partial<Parameters<typeof describeProvider>[1]> = {}) => (await describeProvider(model, {
+      accessProvider: "opencode_go",
+      protocol: "openai-responses",
+      providerHint: "opencode-go",
+      resolvedModelMetadata: modelInfo("openai", model, "shared", 1, 2, "2026-08-01"),
+      ...options,
+    })).toolPresentation;
+
+    expect(await form("gpt-6-luna")).toBe(OPENAI_RESPONSES_TOOL_PRESENTATION);
+    expect(await form("grok-4.7")).toBe(FUNCTION_TOOL_PRESENTATION);
+    expect(await form("gpt-6-luna", { protocol: "chat-completions" })).toBe(FUNCTION_TOOL_PRESENTATION);
   });
 
   it("prices a Chat Completions cache read and write at the input rate when the catalog states no cache price, and an OpenAI Responses read at half", async () => {

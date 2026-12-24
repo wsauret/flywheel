@@ -1,7 +1,9 @@
 import { beforeEach, describe, expect, it } from "bun:test";
 import { Redacted } from "effect";
+import { z } from "zod";
 import type { OpenAIAuth } from "../../../../../../../src/infra/providers/auth/openai/openai-auth-types.js";
 import { createOpenAITools } from "../../../../../../../src/orchestration/agent-runtime/llm/adapters/openai/openai-adapter-helpers.js";
+import { OPENAI_RESPONSES_TOOL_PRESENTATION } from "../../../../../../../src/orchestration/agent-runtime/llm/provider-description.js";
 import { FUNCTION_TOOL_PRESENTATION, type StreamEvent } from "../../../../../../../src/orchestration/agent-runtime/llm/types.js";
 import { collectStreamEvents, installChatGptAdapterModuleMocks, state, REASONING_INFO } from "./_openai-chatgpt-adapter-fixtures.js";
 
@@ -38,7 +40,7 @@ describe("OpenAI Responses custom tools", () => {
   });
 
   it("presents apply_patch as a grammar-constrained custom tool and leaves other tools as functions", () => {
-    const [applyPatch, echo] = createOpenAITools([APPLY_PATCH, ECHO]) ?? [];
+    const [applyPatch, echo] = createOpenAITools([APPLY_PATCH, ECHO], OPENAI_RESPONSES_TOOL_PRESENTATION) ?? [];
     if (!applyPatch || !echo) throw new Error("expected apply_patch and echo tools");
     expect(applyPatch).toMatchObject({
       type: "custom",
@@ -64,6 +66,77 @@ describe("OpenAI Responses custom tools", () => {
       parameters: APPLY_PATCH.input_schema,
       strict: false,
     }]);
+  });
+
+  // xAI refuses the whole request on a custom tool: 422 "unknown variant `custom`".
+  it.each([
+    ["gpt-5", "custom"], ["gpt-5.4-mini", "custom"], ["gpt-6.1-sol", "custom"],
+    ["grok-4.7", "function"], ["gpt-4.1", "function"], ["gpt-4o-2024-11-20", "function"], ["gpt-oss-120b", "function"], ["chat-latest", "function"],
+  ])("sends a grammar tool to %s as a %s tool", async (model, type) => {
+    state.streamEvents = [{ type: "response.completed", response: { id: "resp_form", status: "completed", output: [] } }];
+    const client = await createOpenAIAdapter(API_KEY_AUTH, model, REASONING_INFO);
+
+    await collectStreamEvents(client, { tools: [APPLY_PATCH] });
+
+    expect(String(client.toolPresentation.present(APPLY_PATCH).kind)).toBe(type);
+    expect(state.lastResponsesCreateParams?.tools).toEqual([expect.objectContaining({ type, name: "apply_patch" })]);
+  });
+
+  // An earlier release sent every model the custom form, so a chat can hold such a call of the model that now takes functions.
+  it("replays a custom call that the same model recorded earlier as a function call", async () => {
+    state.streamEvents = [{ type: "response.completed", response: { id: "resp_earlier", status: "completed", output: [] } }];
+    const client = await createOpenAIAdapter(API_KEY_AUTH, "grok-4.7", REASONING_INFO, { accessProvider: "opencode_go" });
+    const messages = [
+      { kind: "assistant" as const, provider: "openai" as const, api: "openai-responses" as const, model: "grok-4.7", accessProvider: "opencode_go" as const, content: [{ type: "tool_use" as const, id: "earlier", providerCallId: "call_earlier", providerItemId: "ctc_earlier", name: "apply_patch", input: { input: PATCH } }] },
+      { kind: "toolResult" as const, toolUseId: "earlier", content: [{ type: "text" as const, text: "Done" }] },
+    ];
+
+    await collectStreamEvents(client, { messages, tools: [APPLY_PATCH] });
+
+    // The same model replays item ids, and a function call takes no `ctc_` id.
+    expect(state.lastResponsesCreateParams?.input).toContainEqual({ type: "function_call", id: expect.stringMatching(/^fc_/), call_id: "call_earlier", name: "apply_patch", arguments: JSON.stringify({ input: PATCH }) });
+  });
+
+  it("replays a custom call of another model of the route as a function call on a model without grammar tools", async () => {
+    state.streamEvents = [{ type: "response.completed", response: { id: "resp_switch", status: "completed", output: [] } }];
+    const client = await createOpenAIAdapter(API_KEY_AUTH, "grok-4.7", REASONING_INFO, { accessProvider: "opencode_go" });
+    const messages = [
+      { kind: "assistant" as const, provider: "openai" as const, api: "openai-responses" as const, model: "gpt-6-luna", accessProvider: "opencode_go" as const, content: [{ type: "tool_use" as const, id: "earlier", providerCallId: "call_earlier", providerItemId: "ctc_earlier", name: "apply_patch", input: { input: PATCH } }] },
+      { kind: "toolResult" as const, toolUseId: "earlier", content: [{ type: "text" as const, text: "Done" }] },
+      { kind: "user" as const, content: "continue" },
+    ];
+
+    await collectStreamEvents(client, { messages, tools: [APPLY_PATCH] });
+
+    expect(state.lastResponsesCreateParams?.input).toContainEqual({ type: "function_call", call_id: "call_earlier", name: "apply_patch", arguments: JSON.stringify({ input: PATCH }) });
+    expect(state.lastResponsesCreateParams?.input).toContainEqual({ type: "function_call_output", call_id: "call_earlier", output: "Done" });
+  });
+
+  it("replays each call in a form that GPT takes when the person switches back to it", async () => {
+    state.streamEvents = [{ type: "response.completed", response: { id: "resp_back", status: "completed", output: [] } }];
+    const client = await createOpenAIAdapter(API_KEY_AUTH, "gpt-6-luna", REASONING_INFO, { accessProvider: "opencode_go" });
+    const turn = (model: string, accessProvider: "opencode_go" | "supergrok", id: string, providerItemId: string) => [
+      { kind: "assistant" as const, provider: "openai" as const, api: "openai-responses" as const, model, accessProvider, content: [{ type: "tool_use" as const, id, providerCallId: `call_${id}`, providerItemId, name: "apply_patch", input: { input: PATCH } }] },
+      { kind: "toolResult" as const, toolUseId: id, content: [{ type: "text" as const, text: `Done ${id}` }] },
+    ];
+    const messages = [
+      ...turn("gpt-6-luna", "opencode_go", "gpt", "ctc_gpt"),
+      ...turn("grok-4.7", "opencode_go", "grok", "fc_grok"),
+      ...turn("grok-4.7", "supergrok", "supergrok", "fc_supergrok"),
+      { kind: "user" as const, content: "continue" },
+    ];
+
+    await collectStreamEvents(client, { messages, tools: [APPLY_PATCH] });
+
+    const input = z.array(z.looseObject({ type: z.string().optional() })).parse(state.lastResponsesCreateParams?.input);
+    expect(input.filter((item) => item.type?.includes("call"))).toEqual([
+      { type: "custom_tool_call", id: "ctc_gpt", call_id: "call_gpt", name: "apply_patch", input: PATCH },
+      { type: "custom_tool_call_output", call_id: "call_gpt", output: "Done gpt" },
+      { type: "function_call", call_id: "call_grok", name: "apply_patch", arguments: JSON.stringify({ input: PATCH }) },
+      { type: "function_call_output", call_id: "call_grok", output: "Done grok" },
+      expect.objectContaining({ type: "custom_tool_call", name: "apply_patch", input: PATCH }),
+      expect.objectContaining({ type: "custom_tool_call_output", output: "Done supergrok" }),
+    ]);
   });
 
   it("keeps canonical input in function form when the current presentation is not custom", async () => {

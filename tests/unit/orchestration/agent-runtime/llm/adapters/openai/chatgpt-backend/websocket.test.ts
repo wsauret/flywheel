@@ -7,6 +7,7 @@ import type { RequestBody } from "../../../../../../../../src/orchestration/agen
 import { streamChatGptAdapterWebSocket } from "../../../../../../../../src/orchestration/agent-runtime/llm/adapters/openai/chatgpt-adapter/websocket.js";
 import { retainWebSocketSession } from "../../../../../../../../src/orchestration/agent-runtime/llm/adapters/openai/chatgpt-adapter/websocket-session.js";
 import { ChatGptAdapterTransportError } from "../../../../../../../../src/orchestration/agent-runtime/llm/adapters/openai/chatgpt-adapter/types.js";
+import { OPENAI_RESPONSES_TOOL_PRESENTATION } from "../../../../../../../../src/orchestration/agent-runtime/llm/provider-description.js";
 import { buildOpenAIResponseInput } from "../../../../../../../../src/orchestration/agent-runtime/llm/adapters/openai/openai-adapter-helpers.js";
 import type { ConversationMessage } from "../../../../../../../../src/infra/providers/llm/conversation/conversation-message.js";
 import type { ModelInfo } from "../../../../../../../../src/infra/providers/llm/models/models.js";
@@ -291,7 +292,7 @@ describe("the input of a continued WebSocket request", () => {
         kind: "assistant", api: "openai-responses", provider: "openai", accessProvider: "chatgpt", model: "gpt-5.5", timestamp: 1, stopReason: "end_turn",
         content: [{ type: "text", text: "answer", signature: JSON.stringify({ v: 1, id: response.id, ...(phase ? { phase } : {}) }) }],
       }],
-      accessProvider: "chatgpt", model: "gpt-5.5", supportsImages: false, tools: [],
+      accessProvider: "chatgpt", model: "gpt-5.5", supportsImages: false, toolPresentation: OPENAI_RESPONSES_TOOL_PRESENTATION, tools: [],
     });
     const continuation = answered([], [response]);
 		expect(await continuedInput(baseRequestBody(replay), continuation)).toEqual([]);

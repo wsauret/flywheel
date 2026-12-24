@@ -10,6 +10,8 @@ import { deterministicMessageId, ProviderIdConversionError, ProviderIdNormalizer
 
 interface OpenAIResponsesConversionOptions extends ProviderHistoryTarget {
   supportsImages?: boolean;
+  /** The tools that the request sends as custom tools. Absent when its tool form has none, so every earlier call
+   *  replays as a function call; empty when the form has them but this request offers none. */
   customToolNames?: ReadonlySet<string>;
   labelImage?: ImageLabeler;
 }
@@ -197,7 +199,9 @@ function collectWireCallIds(
       if (rawProviderCallIds.has(rawCallId)) throw new ProviderIdConversionError(`duplicate provider call ID: ${rawCallId}`);
       rawProviderCallIds.add(rawCallId);
       const presentedWireKind = options.customToolNames?.has(block.name) ? "custom" : "function";
-      wireIds.set(block.id, normalizer.normalize(rawCallId, block.providerItemId, native, presentedWireKind));
+      // A recorded `ctc_` id keeps its call in the custom form, which a request without custom tools cannot carry.
+      const itemId = options.customToolNames === undefined && block.providerItemId?.startsWith("ctc_") ? undefined : block.providerItemId;
+      wireIds.set(block.id, normalizer.normalize(rawCallId, itemId, native, presentedWireKind));
     }
   }
   return wireIds;
