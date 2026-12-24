@@ -1,0 +1,133 @@
+tests/unit/tui/terminal/keymap/text-entry-native-contract.test.tsx
+  h_4b47e9e4a8b456 9,22-24,26-34,41-45
+tests/unit/tui/modules/bug-reports/send-report.test.ts
+  h_4b47e9e4a8b456 4,11,31-35
+tests/unit/tui/transcript/output-blocks/messages/user-message-block.test.tsx
+  h_4b47e9e4a8b456 325
+tests/unit/tui/hooks/overlays/modals/use-status-modal.test.ts
+  h_4b47e9e4a8b456 6,33,44
+src/tui/transcript/output-window/create-find-bar.ts
+  h_4b47e9e4a8b456 6,97
+src/tui/shell/create-keyboard-handler.ts
+  h_4b47e9e4a8b456 140-148,163,183-184
+tests/unit/tui/shell/question-dock-images.test.tsx
+  h_4b47e9e4a8b456 62
+src/tui/components/composer/composer.tsx
+  h_4b47e9e4a8b456 423-425,430
+src/tui/modules/side-question/model.ts
+  h_4b47e9e4a8b456 6,101-102
+src/tui/terminal/keymap/text-entry.ts
+  h_4b47e9e4a8b456 73-76,120-126,306
+tests/unit/tui/modals/auth/auth-modal-keybindings.test.ts
+  h_4b47e9e4a8b456 44
+tests/unit/tui/modules/mcp/modal.test.tsx
+  h_4b47e9e4a8b456 393
+src/tui/modules/bug-reports/report.ts
+  h_4b47e9e4a8b456 9,136
+tests/unit/tui/modals/auth/auth-modal-local-server.test.ts
+  h_4b47e9e4a8b456 35
+tests/unit/tui/shell/keyboard-handler.test.ts
+  h_4b47e9e4a8b456 240-250
+tests/unit/tui/child-viewer/child-session-viewer-input.test.tsx
+  h_4b47e9e4a8b456 435
+tests/unit/tui/components/composer/prompt-area-fixture.ts
+  h_4b47e9e4a8b456 70
+src/tui/shell/app.tsx
+  h_4b47e9e4a8b456 181
+  h_4b47e9e4a8b456 31,98
+src/tui/components/use-copy-selection.ts
+  h_4b47e9e4a8b456 3,14
+tests/unit/tui/components/modal/help/modal-help.test.ts
+  h_4b47e9e4a8b456 21
+src/tui/components/modal/help/modal-help-shortcuts.ts
+  h_4b47e9e4a8b456 53,68-69
+tests/unit/tui/modals/auth/auth-modal-test-harness.ts
+  h_4b47e9e4a8b456 11,145
+src/tui/terminal/clipboard.ts
+  h_4b47e9e4a8b456 24-48,50-52,54,56,61,65-67,69-73,95,97-101,104-105,110-117,128-129,134
+  h_4b47e9e4a8b456 8,49,55,57-59,74-79,87-89,94,106-109,118-119,122,124-126,130-133,135,145-147,152,259,261-262
+src/tui/hooks/overlays/modals/model/use-model-modal.ts
+  h_4b47e9e4a8b456 658-660
+tests/unit/tui/hooks/overlays/modals/session/use-session-modal.test.ts
+  h_4b47e9e4a8b456 65
+src/workflows/docs/keys.md
+  h_4b47e9e4a8b456 12
+src/tui/modules/bug-reports/send-report.ts
+  h_4b47e9e4a8b456 3,22-23
+tests/unit/tui/modals/auth/_auth-modal-model-harness.ts
+  h_4b47e9e4a8b456 119
+tests/unit/tui/hooks/overlays/create-module-slots.test.tsx
+  h_4b47e9e4a8b456 48
+tests/unit/tui/transcript/output-window/create-find-bar.test.ts
+  h_4b47e9e4a8b456 61-62
+tests/unit/tui/hooks/prompt-attachments.test.ts
+  h_4b47e9e4a8b456 65,483,499
+src/tui/components/composer/frame/composer-frame.tsx
+  h_4b47e9e4a8b456 93-94
+tests/unit/tui/hooks/_session-modal-fixtures.ts
+  h_4b47e9e4a8b456 13,17
+tests/unit/tui/terminal/clipboard.test.ts
+  h_4b47e9e4a8b456 1,4-5,79-80,83-84,87,91,93-103,105-108,110-114,117,120-124,126-141,143-156,158-171,174-178,181
+  h_4b47e9e4a8b456 6,11-19,30-45,47,66,81-82,85-86,88-90,92,119,125,172-173,182-188,203,218,232,241
+tests/unit/tui/modals/session-picker/session-modal-delete.test.ts
+  h_4b47e9e4a8b456 93,140
+tests/unit/tui/components/composer/question-dock-form-keys.test.ts
+  h_4b47e9e4a8b456 72-89
+tests/unit/tui/modules/side-question/modal.test.tsx
+  h_4b47e9e4a8b456 8,40,52,54,101,159,245,270,286
+tests/unit/tui/child-viewer/_child-session-viewer-fixtures.ts
+  h_4b47e9e4a8b456 80
+tests/unit/tui/hooks/overlays/create-modals-startup-consent.test.ts
+  h_4b47e9e4a8b456 122
+src/tui/hooks/overlays/modals/use-status-modal.ts
+  h_4b47e9e4a8b456 11,94,125
+tests/unit/tui/transcript/output-blocks/use-body-toggle.test.ts
+  h_4b47e9e4a8b456 5,353-354,363,373,375,403,423-429,435-436
+tests/unit/tui/hooks/overlays/modals/model/use-model-modal-defaults.test.ts
+  h_4b47e9e4a8b456 78-79
+src/tui/hooks/overlays/modals/session/use-session-modal.ts
+  h_4b47e9e4a8b456 2,10,252
+docs/product-intent/interaction.md
+  h_4b47e9e4a8b456 21-24,387-390
+tests/unit/tui/components/modal/select/modal-list-keys.test.ts
+  h_4b47e9e4a8b456 63-72
+tests/unit/tui/components/modal/modal.test.tsx
+  h_4b47e9e4a8b456 5
+src/tui/hooks/overlays/modals/auth/login/auth-modal-device-code.ts
+  h_4b47e9e4a8b456 2,7,9,15
+tests/unit/tui/components/composer/frame/prompt-text-entry.test.tsx
+  h_4b47e9e4a8b456 1,7-23,26,36-88
+tests/unit/tui/modals/auth/auth-modal.test.ts
+  h_4b47e9e4a8b456 138-142
+tests/unit/tui/components/error-boundary.test.tsx
+  h_4b47e9e4a8b456 7,28,126-131
+tests/unit/tui/components/notices/runtime-notice.test.tsx
+  h_4b47e9e4a8b456 9,19,26,29,47,81,86
+tests/unit/tui/modules/subscription-usage/stats-surface.test.tsx
+  h_4b47e9e4a8b456 18
+src/tui/components/error-boundary.tsx
+  h_4b47e9e4a8b456 9,27,40,54-55
+src/tui/components/modal/select/modal-list-keys.ts
+  h_4b47e9e4a8b456 1,67
+tests/unit/tui/shell/shell-header.test.tsx
+  h_4b47e9e4a8b456 93
+src/infra/supervision/persistent/daemonizing-command.ts
+  h_4b47e9e4a8b456 3,5,11-17
+src/infra/supervision/persistent/persistent-subprocess.ts
+  h_4b47e9e4a8b456 41,131-133,261,275,285
+tests/fixtures/persistent-process-target.ts
+  h_4b47e9e4a8b456 33-35,44,53,63-64
+tests/integration/local/persistent-subprocess.test.ts
+  h_4b47e9e4a8b456 205,207-208,210-212
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "0dae8f7caf7a6ff98adb98b8fa24c57395dc1149",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
