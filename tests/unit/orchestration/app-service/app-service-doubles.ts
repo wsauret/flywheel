@@ -62,7 +62,7 @@ export function fakeProjections() {
       moduleSnapshot: async () => { throw new Error("Module background snapshots are not used in this fixture") },
       dispose: async () => {},
     },
-    moduleProtocol: { serve: async (query: { readonly type: string }) => { throw new Error(`Module query ${query.type} is not served in this fixture`) }, mutate: async (mutation: { readonly type: string }) => { throw new Error(`Module mutation ${mutation.type} is not handled in this fixture`) }, send: async (kind: string) => { throw new Error(`A message to a ${kind} is not handled in this fixture`) }, dispose() {} },
+    moduleProtocol: { serve: async (query: { readonly type: string }) => { throw new Error(`Module query ${query.type} is not served in this fixture`) }, mutate: async (mutation: { readonly type: string }) => { throw new Error(`Module mutation ${mutation.type} is not handled in this fixture`) }, send: async (kind: string) => { throw new Error(`A message to a ${kind} is not handled in this fixture`) }, resume: async (kind: string) => { throw new Error(`A Resume of a ${kind} is not handled in this fixture`) }, dispose() {} },
     mutationEvidence: async () => { throw new Error("Mutation evidence is not used in this fixture") },
     backgroundIndex: { snapshot: async () => { throw new Error("The background index is not used in this fixture") }, release: () => {} },
     statusProjection: { snapshot: async () => null, refresh() {}, dispose() {} },

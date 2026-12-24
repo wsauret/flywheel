@@ -11,7 +11,7 @@ import { attachedRunnerDelivery } from "../../../app-service/supervisor/session-
 import { recordBackgroundFailure } from "../../../../infra/diagnostics/operation-log.js"
 import { Log } from "../../../../infra/diagnostics/log.js"
 import { WHOLE_WORKFLOW } from "../../../session/conversation/addressed-workflow-messages.js"
-import { EARLIER_AGENT_SESSION_REFUSAL, resolveWorkflowDeliveryAddress } from "../../../session/control/messaging/workflow-addressing.js"
+import { EARLIER_AGENT_SESSION_REFUSAL, resolveWorkflowDeliveryAddress, type WorkflowTargets } from "../../../session/control/messaging/workflow-addressing.js"
 import { errorMessage } from "../../../../infra/diagnostics/error-message.js"
 import { composeWorkflowDetail, createWorkflowDetailPartsReader, createWorkflowDetailReader, WORKFLOW_DETAIL_INPUTS, type WorkflowDetailInput, type WorkflowDetailParts } from "./detail.js"
 import { createStartedAgentStates } from "../../../workflow-host/started-agent-states.js"
@@ -20,7 +20,7 @@ import { advanceWorkflowMemberTotals } from "../../../workflow-host/member-total
 import { BUDGET_FACT_TYPES } from "../../../session/runtime-facts/budget-projection.js"
 import { composeModuleServices, moduleServiceHandle } from "../../../../infra/definitions/modules/module-service.js"
 import type { ModuleWorkflowRuns } from "../../../module-contract/module-seams.js"
-import { resumeWithinDeadline } from "../../../session/control/resume-deadline.js"
+import { resumeWithinDeadline, type ResumeAnswer, type ResumeWindow } from "../../../session/control/resume-deadline.js"
 import { declaredAgentRecords } from "../../../../workflows/run/declared-agent-records.js"
 
 type WorkflowProtocolInputs = Parameters<ModuleWorkflowRuns["protocolServices"]>[0]
@@ -183,6 +183,24 @@ export function createWorkflowsProtocol(services: Pick<ModuleProtocolServices, "
     result.kind === "delivered" || result.kind === "retained"
       ? { ...ok, ...(result.confirmedSubmissionIds ? { confirmedSubmissionIds: result.confirmedSubmissionIds } : {}) }
       : { ok: false as const, error: "message" in result ? result.message : "The workflow did not accept this message." }
+  /** A person's Resume of the agents that `targets` names, or of the whole workflow. */
+  const resume = async (window: ResumeWindow, workflowId: string, targets?: WorkflowTargets): Promise<ResumeAnswer> => {
+    const address = targets ? await window.wait("the workflow's saved state", resolveWorkflowDeliveryAddress(services.projectionReader, workflowId, targets)) : { ok: true as const, address: WHOLE_WORKFLOW }
+    if (!address.ok) return { ok: false, error: address.refusal }
+    const result = await port.controller.resumeWorkflow(workflowId, address.address, { explicit: "person", window })
+    if (result.kind === "resumed") return ok
+    return result.kind === "already_running" ? { ok: true, nothingToResume: true } : { ok: false, error: result.message }
+  }
+  /** The workflow and the current attempt of an agent's session. A reopened
+   *  agent continues in the session of its failed attempt, so the session's
+   *  current attempt names its address. */
+  const readMember = async (sessionId: string) => {
+    const session = await services.manager.read(sessionId)
+    if (session?.kind !== "workflow-agent") return { ok: false as const, error: EARLIER_AGENT_SESSION_REFUSAL }
+    const { workflowId, attemptId } = session.workflowMembership
+    const attempt = await createWorkflowRunReader(services.projectionReader).readMemberAttempt(workflowId, { attemptId, conversationId: session.conversationId })
+    return { ok: true as const, workflowId, targets: { attemptId: attempt?.id ?? attemptId } }
+  }
   return {
     serve: {
       async workflowDetail(query) {
@@ -229,16 +247,8 @@ export function createWorkflowsProtocol(services: Pick<ModuleProtocolServices, "
         if (!address.ok) return { kind: "interrupt", interrupted: false, reason: address.refusal }
         return { kind: "interrupt", interrupted: await port.interrupt(command.workflowId, address.address) }
       },
-      async "workflow.resume"(command) {
-        const answer = await resumeWithinDeadline({ entry: "workflow.resume" }, async (window) => {
-          const address = command.targets?.length ? await window.wait("the workflow's saved state", resolveWorkflowDeliveryAddress(services.projectionReader, command.workflowId, command.targets)) : { ok: true as const, address: WHOLE_WORKFLOW }
-          if (!address.ok) return { ok: false, error: address.refusal }
-          const result = await port.controller.resumeWorkflow(command.workflowId, address.address, { explicit: "person", window })
-          if (result.kind === "resumed") return ok
-          return result.kind === "already_running" ? { ok: true, nothingToResume: true } : { ok: false, error: result.message }
-        })
-        return answer
-      },
+      "workflow.resume": ({ workflowId, targets }) =>
+        resumeWithinDeadline({ entry: "workflow.resume" }, (window) => resume(window, workflowId, targets?.length ? targets : undefined)),
       async "workflow.restart"(command) {
         const result = await port.controller.restartWorkflow(command.workflowId)
         return result.kind === "restarted" ? ok : { ok: false, error: result.message }
@@ -269,21 +279,21 @@ export function createWorkflowsProtocol(services: Pick<ModuleProtocolServices, "
         } catch (error) { return { ok: false, error: errorMessage(error) } }
       },
     },
-    // A person's message in an agent view addresses that agent's item or
-    // named agent through the workflow (PI-AGENT-027), so the item's agent
-    // in a later phase reads it too. The workflow resolves the address from
-    // the session's attempt, never from a key that an earlier list shares.
-    send: {
+    // A person's message or Resume in an agent view addresses that agent's
+    // item or named agent through the workflow (PI-AGENT-027,
+    // PI-INTERACTION-044), so the item's agent in a later phase reads the
+    // message too. The workflow resolves the address from the session's
+    // attempt, never from a key that an earlier list shares.
+    session: {
       kind: "workflow-agent",
       async send(sessionId, input) {
-        const session = await services.manager.read(sessionId)
-        if (session?.kind !== "workflow-agent") return { ok: false, error: EARLIER_AGENT_SESSION_REFUSAL }
-        const membership = session.workflowMembership
-        // A reopened agent continues in the session of its failed attempt,
-        // so the session's current attempt names its address.
-        const attempt = await createWorkflowRunReader(services.projectionReader).readMemberAttempt(membership.workflowId, { attemptId: membership.attemptId, conversationId: session.conversationId })
-        return sent(await port.controller.sendWorkflow(membership.workflowId, input, { attemptId: attempt?.id ?? membership.attemptId }))
+        const member = await readMember(sessionId)
+        return member.ok ? sent(await port.controller.sendWorkflow(member.workflowId, input, member.targets)) : member
       },
+      resume: (sessionId) => resumeWithinDeadline({ entry: "workflow.resume" }, async (window) => {
+        const member = await window.wait("the workflow's saved state", readMember(sessionId))
+        return member.ok ? resume(window, member.workflowId, member.targets) : member
+      }),
     },
     dispose() { disposed = true; offFacts(); offAgents(); offAuth(); offHosts(); held.clear(); heldByParent.clear(); viewProjection.dispose(); liveProjection.dispose(); agents.dispose() },
   }

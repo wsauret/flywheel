@@ -4,29 +4,46 @@ import { WHOLE_WORKFLOW, type WorkflowDeliveryAddress } from "../../../../../src
 import { flattenWorkflowView } from "../../../../../src/workflows/vm/view/view-flatten.js"
 import { queueFactsForState } from "../../../../../src/workflows/view/view-diff.js"
 import { buildWorkflowControlInitializedFact } from "../../../../../src/workflows/control-facts/family.js"
+import { buildContextInputSeededFact } from "../../../../../src/workflows/context-bundle/context-facts.js"
 import { createMemoryStore } from "../../../workflows/vm/host-test-support.js"
 import { fourLaneControl, wideBindings } from "../../../workflows/vm/_tree-fixtures.js"
 import { fakeManager, fakeSessionStore, runtimeSupervisor, workflowController, workflowProtocol } from "../../app-service/app-service-doubles.js"
 import { RESUME_DEADLINE_MS } from "../../../../../src/orchestration/session/control/resume-deadline.js"
 import { asAsyncEventReadSurface } from "../../../../../src/infra/substrate/store/event-store-types.js"
 import { registerLiveWorkflowControl } from "../../../../../src/orchestration/session/control/live-session-control.js"
+import { EARLIER_AGENT_SESSION_REFUSAL } from "../../../../../src/orchestration/session/control/messaging/workflow-addressing.js"
+import type { Session } from "../../../../../src/orchestration/session/metadata/schemas.js"
 
 type ControlOverrides = Partial<Pick<WorkflowController, "resumeWorkflow" | "restartWorkflow">>
 
 /** The workflows module protocol with a fake controller and supervisor. */
-function controls(options: { readonly controller?: ControlOverrides; readonly interrupt?: (sessionId: string, address?: WorkflowDeliveryAddress) => Promise<boolean>; readonly store?: ReturnType<typeof createMemoryStore> } = {}) {
+function controls(options: { readonly controller?: ControlOverrides; readonly interrupt?: (sessionId: string, address?: WorkflowDeliveryAddress) => Promise<boolean>; readonly store?: ReturnType<typeof createMemoryStore>; readonly sessions?: ReadonlyMap<string, Session> } = {}) {
   const fallback = workflowController(fakeSessionStore(new Map()), fakeManager())
   return workflowProtocol({
     controller: { ...fallback, resumeWorkflow: async (sessionId) => ({ kind: "resumed", sessionId }), restartWorkflow: async (sessionId) => ({ kind: "restarted", sessionId }), ...options.controller },
     supervisor: runtimeSupervisor({ interruptSession: async (sessionId, _by, address) => options.interrupt?.(sessionId, address) ?? true }),
     ...(options.store === undefined ? {} : { store: options.store }),
+    manager: fakeManager({ read: async (sessionId) => options.sessions?.get(sessionId) ?? null }),
   })
 }
 
 function queueStore(queue: ReturnType<typeof flattenWorkflowView>, control: ReturnType<typeof fourLaneControl>) {
-  return createMemoryStore([buildWorkflowControlInitializedFact(control), ...queueFactsForState(null, queue)].map((fact) => ({
+  const queueFacts = queueFactsForState(null, queue)
+  return createMemoryStore([
+    buildWorkflowControlInitializedFact({ ...control, aggregateSeq: queueFacts.length + 1 }),
+    buildContextInputSeededFact("wf-targets", "Survey every target."),
+    ...queueFacts,
+  ].map((fact) => ({
     ...fact, aggregateId: "workflow:wf-targets", sessionId: "wf-targets", timestamp: 1,
   })))
+}
+
+/** The session of one agent of the workflow `wf-targets`. */
+function memberSession(attemptId: string): Session {
+  return {
+    kind: "workflow-agent", command: "workflow-agent", conversationId: `conversation-${attemptId}`, label: "agent", lifecycleState: "active",
+    lastUpdated: "2026-12-24T00:00:00.000Z", launchedFrom: { parentSessionId: "chat", toolUseId: "launch" }, workflowMembership: { kind: "attempt", workflowId: "wf-targets", attemptId },
+  }
 }
 
 describe("workflows module protocol controls", () => {
@@ -76,6 +93,45 @@ describe("workflows module protocol controls", () => {
     }
     expect(resumed).toHaveLength(3)
     expect(interrupted).toHaveLength(3)
+  })
+
+  // PI-INTERACTION-044: Resume in an agent's own view continues that agent
+  // alone, so it is the Resume of the workflow with that agent as its target.
+  test("a Resume of an agent's session resumes the workflow for that agent alone", async () => {
+    const control = fourLaneControl()
+    const resumed: Parameters<WorkflowController["resumeWorkflow"]>[] = []
+    const protocol = controls({
+      store: queueStore(flattenWorkflowView(control, wideBindings), control),
+      sessions: new Map([["member", memberSession("input-mapped:node:1:item:2:phase:1:attempt:1")]]),
+      controller: { resumeWorkflow: async (...call) => { resumed.push(call); return { kind: "resumed", sessionId: call[0] } } },
+    })
+    expect(await protocol.resume("workflow-agent", "member")).toEqual({ ok: true })
+    expect(await protocol.mutate({ type: "workflow.resume", workflowId: "wf-targets", targets: ["t2"] })).toEqual({ ok: true })
+    const [own, targeted] = resumed
+    expect(resumed).toHaveLength(2)
+    expect(own?.[0]).toBe("wf-targets")
+    expect(own?.[1]).toEqual({ addressedTo: [{ _tag: "item", listNodeId: "input-mapped:node:1", itemNodeId: "input-mapped:node:1:item:2", key: "t2" }], label: "item t2" })
+    expect(own?.[1]).toEqual(targeted?.[1])
+    expect(own?.[2]).toMatchObject({ explicit: "person" })
+  })
+
+  test("a Resume of a session that is no current agent of its workflow is refused before the workflow resumes", async () => {
+    const control = fourLaneControl()
+    const queue = flattenWorkflowView(control, wideBindings)
+    const attemptId = "input-mapped:node:1:item:2:phase:1:attempt:1"
+    // A retry replaced the attempt, so the agent runs in another session.
+    const retried = { ...queue, tree: { ...queue.tree, nodes: queue.tree.nodes.map((node) => node.kind === "agent" && node.currentAttemptId === attemptId ? { ...node, currentAttemptId: "input-mapped:node:1:item:2:phase:1:attempt:2" } : node) } }
+    const protocol = controls({
+      store: queueStore(retried, control),
+      sessions: new Map<string, Session>([
+        ["earlier", memberSession(attemptId)],
+        ["chat", { kind: "chat", command: "chat", executionCwd: "/workspace", conversationId: "chat-conversation", label: "chat", lifecycleState: "active", lastUpdated: "2026-12-24T00:00:00.000Z" }],
+      ]),
+      controller: { resumeWorkflow: async () => { throw new Error("A refused session reached resume") } },
+    })
+    for (const sessionId of ["earlier", "chat", "gone"]) {
+      expect(await protocol.resume("workflow-agent", sessionId)).toEqual({ ok: false, error: EARLIER_AGENT_SESSION_REFUSAL })
+    }
   })
 
   test("an interrupt of named targets of a live run cuts them before any store read", async () => {
