@@ -90,7 +90,7 @@ describe("StructuredOutputBuilder — misc", () => {
       const index = new Map<string, number>();
       index.has = (id) => { asked.push(id); return true; };
       const rows = prune.mock.contexts.at(-1);
-      if (!(rows instanceof ScriptCallRows)) throw new Error("The cap never pruned the scripts");
+      if (!(rows instanceof ScriptCallRows)) throw new TypeError("The cap never pruned the scripts");
       rows.prune(index);
       expect(asked).toEqual(capped.getBlocks().flatMap((block) => block.kind === "tool" && block.name === "bash" ? [block.id] : []));
     });

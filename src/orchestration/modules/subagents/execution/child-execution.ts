@@ -265,8 +265,7 @@ export function createChildExecution(options: {
   const isPaused = (): boolean => runEnd.current.kind === "paused" && !isRuntimeInterruption(runEnd.current.by);
   const childBackground = createChildBackgroundExecution({
     conversation: childConversation, queue: injectionQueue, abort: () => runner?.abort(), onChildEvent: onEventWithStallBump,
-    awaitDurableFacts: () => published.awaitDurableFacts(),
-    records: { reader: published.projectionReader, sessionId: childSessionId },
+    awaitDurableFacts: () => published.awaitDurableFacts(), records: { reader: published.projectionReader, sessionId: childSessionId },
     onCommandsChanged: (commands) => published.projection?.updateBackgroundCommands(commands),
     isPaused,
     ...(commandHandover ? { handover: { authority: commandHandover, sessionId: childSessionId, conversationId: childConversationId } } : {}),
@@ -429,8 +428,8 @@ export function createChildExecution(options: {
       }
       await childBackground.adoptHandedOver();
       if (continuation) {
-        const notices = await readConversationBackgroundNotifications(published.projectionReader, childSessionId, childConversationId);
         // A notice that this run's own background work held is on its way through the child's queue, which commits it.
+        const notices = await readConversationBackgroundNotifications(published.projectionReader, childSessionId, childConversationId);
         await commitHeldMessages([], notices.filter(({ key }) => !childConversation.holdsBackgroundNotification(key)));
       }
       const selectedModel = resolveChildRole(agent, await published.resolveRoles(await deps.captureProviderConnection?.()), deps.briefScope);
