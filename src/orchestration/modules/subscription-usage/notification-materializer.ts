@@ -2,11 +2,11 @@ import { createHash } from "node:crypto";
 import type { SubscriptionUsageAlert } from "../../../infra/providers/llm/usage/subscription-usage-store-codec.js";
 import type { SubscriptionUsageAccountRef, UsageAuthority } from "../../../infra/providers/llm/usage/usage-authority.js";
 import type { NotificationEpisodeInput } from "../../../infra/substrate/events/notification-episode.js";
+import { usageResetSpan } from "../../../protocol/modules/subscription-usage.js";
 import { createBackgroundLane } from "../../../infra/diagnostics/operation-log.js";
 import type { OperationLogger } from "../../../infra/diagnostics/operation-log.js";
 
 const MATERIALIZATION_BATCH_SIZE = 32;
-const DAY_MS = 24 * 60 * 60_000;
 type NotificationMaterializerUsageStore = Pick<UsageAuthority, "profileId" | "pendingAlerts" | "claimAlert" | "completeAlert">;
 
 interface SubscriptionUsageNotificationMaterializerDeps {
@@ -38,8 +38,8 @@ function notificationSourceId(profileId: string, alertId: string): string {
 function notificationCopy(alert: SubscriptionUsageAlert, providerName: string, nowMs: number): string {
   const account = alert.accountLabel ? ` (${alert.accountLabel})` : "";
   const window = alert.distinctWindow === true && alert.metricLabel !== undefined ? ` for ${alert.metricLabel}` : "";
-  const days = alert.resetAtMs === undefined ? undefined : Math.max(0, Math.ceil((alert.resetAtMs - nowMs) / DAY_MS));
-  const reset = days === undefined ? "" : `, ${days} ${days === 1 ? "day" : "days"} until reset`;
+  const span = alert.resetAtMs === undefined ? undefined : usageResetSpan(alert.resetAtMs, nowMs);
+  const reset = alert.resetAtMs === undefined ? "" : span === undefined ? ", reset due" : `, ${span} until reset`;
   return `Your ${providerName} subscription${account} hit ${Math.round(alert.threshold)}% usage${window}${reset}.`;
 }
 

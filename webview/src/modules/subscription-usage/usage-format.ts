@@ -1,5 +1,5 @@
 import type { RuntimeAuthView } from "../../../../src/protocol/auth/auth-status-protocol-types.js"
-import { formatUsd, formatUsagePercent, isDetailWindow, prepaidBalances, sumUsageCoverage, sumUsageTokens, USAGE_CACHE_UNAVAILABLE_REASON, usageCountTotal, usageCoverageText, usageFraction, usageTokenBreakdown, usageWindowTone, type UsageAccountSource, type UsageCoverageCounts, type UsageHistorySource, type UsageSpendResult, type UsageTokens } from "../../../../src/protocol/modules/subscription-usage.js"
+import { formatUsd, formatUsagePercent, isDetailWindow, prepaidBalances, sumUsageCoverage, sumUsageTokens, USAGE_CACHE_UNAVAILABLE_REASON, usageCountTotal, usageCoverageText, usageFraction, usageTokenBreakdown, usageResetText, usageWindowTone, type UsageAccountSource, type UsageCoverageCounts, type UsageHistorySource, type UsageSpendResult, type UsageTokens } from "../../../../src/protocol/modules/subscription-usage.js"
 
 
 /** Usage, in words a sheet can show.
@@ -67,17 +67,6 @@ function metricReading(metric: UsageMetric, cap: number | undefined, fraction: n
     if (total !== undefined) return `${metric.used.value.toLocaleString()} of ${total.toLocaleString()}`
   }
   return describeMetric(metric).slice(metric.label.length).trim() || "No reading"
-}
-
-/** When a metric's window resets, as the person will read it. */
-function resetText(metric: UsageMetric, now: number): string | undefined {
-  const resetAtMs = metric.timing.kind === "exact" ? metric.timing.endMs : metric.timing.resetAtMs
-  if (resetAtMs === undefined) return metric.timing.kind === "unavailable" && metric.timing.resetId ? `Reset: ${metric.timing.resetId}` : undefined
-  if (resetAtMs <= now) return "Reset due"
-  const hours = Math.ceil((resetAtMs - now) / 3_600_000)
-  if (hours < 48) return `Resets in ${hours} hour${hours === 1 ? "" : "s"}`
-  const days = Math.ceil(hours / 24)
-  return `Resets in ${days} days`
 }
 
 export function shortDate(value: number): string {
@@ -214,7 +203,7 @@ type ProviderStatus = UsageHistorySource["providerStatus"]
 function barFor(metric: UsageMetric, cap: number | undefined, now: number, status: ProviderStatus): MetricBar {
   const fraction = usageFraction(metric, cap)
   const capNote = cap !== undefined && usageCountTotal(metric, undefined) === undefined && metric.used?.kind === "count" ? "Flywheel cap" : undefined
-  const note = joined([resetText(metric, now), capNote])
+  const note = joined([usageResetText(metric, now), capNote])
   const tone = usageWindowTone(metric, fraction, status)
   return {
     metricKey: metric.metricKey,

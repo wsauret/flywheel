@@ -32,7 +32,7 @@ When unsafe account storage blocks model access, Flywheel identifies the affecte
 
 ## PI-MODEL-005: Subscription usage threshold crossings
 
-Each auth profile has its own subscription usage alert thresholds. Flywheel notifies once on an observed crossing from below each configured threshold. A first observation already at or above the threshold is silent. A threshold becomes eligible again only after observed usage falls below it. Notifications identify the subscription and relevant usage window, use whole-number percentages, and include days until reset when known.
+Each auth profile has its own subscription usage alert thresholds. Flywheel notifies once on an observed crossing from below each configured threshold. A first observation already at or above the threshold is silent. A threshold becomes eligible again only after observed usage falls below it. Notifications identify the subscription and relevant usage window, use whole-number percentages, and include the time until reset when known, in the words that Usage shows.
 
 ## PI-MODEL-006: Banked subscription usage resets
 

@@ -533,6 +533,24 @@ export function usageFraction(metric: UsageMetric, cap: number | undefined): num
   return reportedUsageFraction(metric) ?? (cap !== undefined && cap > 0 && metric.used?.kind === "count" ? Math.min(1, metric.used.value / cap) : undefined)
 }
 
+/** The time until a usage window resets, as every usage surface words it:
+ *  whole hours below two days, then whole days, both rounded up. Undefined
+ *  once the reset time has come. */
+export function usageResetSpan(resetAtMs: number, now: number): string | undefined {
+  if (resetAtMs <= now) return undefined
+  const hours = Math.ceil((resetAtMs - now) / 3_600_000)
+  if (hours < 48) return `${hours} ${hours === 1 ? "hour" : "hours"}`
+  return `${Math.ceil(hours / 24)} days`
+}
+
+/** When a metric's window resets, as Usage shows it on every client. */
+export function usageResetText(metric: UsageMetric, now: number): string | undefined {
+  const resetAtMs = metric.timing.kind === "exact" ? metric.timing.endMs : metric.timing.resetAtMs
+  if (resetAtMs === undefined) return metric.timing.kind === "unavailable" && metric.timing.resetId ? `Reset: ${metric.timing.resetId}` : undefined
+  const span = usageResetSpan(resetAtMs, now)
+  return span === undefined ? "Reset due" : `Resets in ${span}`
+}
+
 /** Formats a bounded share as a whole percentage without rounding a partial reading to full. */
 export function formatUsagePercent(fraction: number): string {
   const rounded = Math.round(fraction * 100)

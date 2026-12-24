@@ -66,7 +66,7 @@ describe("subscription usage notification materializer", () => {
     const notification = raised[0]!;
     expect(notification).toMatchObject({
       title: "Copilot usage",
-      message: "Your Copilot subscription (Work) hit 70% usage, 1 day until reset.",
+      message: "Your Copilot subscription (Work) hit 70% usage, 24 hours until reset.",
       severity: "alert",
       action: { kind: "open-usage" },
     });
@@ -121,11 +121,14 @@ describe("subscription usage notification materializer", () => {
     expect(warnings).toEqual(["subscription-usage-notifications pending batch failed"]);
   });
 
-  test("uses ChatGPT naming, distinct window labels, integer thresholds, and optional reset clauses", async () => {
+  test("uses ChatGPT naming, distinct window labels, integer thresholds, and the reset time as Usage states it", async () => {
+    const hour = 3_600_000;
     const raised: NotificationOccurrence[] = [];
     const alerts = [
-      { ...alert, id: "primary", providerId: "chatgpt", metricName: "primary_window", metricLabel: "Primary window", distinctWindow: true, resetAtMs: alert.observedAtMs + 1, threshold: 70, value: 90, accountLabel: undefined },
+      { ...alert, id: "primary", providerId: "chatgpt", metricName: "primary_window", metricLabel: "Primary window", distinctWindow: true, resetAtMs: alert.observedAtMs + 2.5 * hour, threshold: 70, value: 90, accountLabel: undefined },
       { ...alert, id: "secondary", providerId: "chatgpt", metricName: "secondary_window", metricLabel: "Secondary window", distinctWindow: true, resetAtMs: undefined, threshold: 87, value: 90, accountLabel: undefined },
+      { ...alert, id: "weekly", providerId: "chatgpt", distinctWindow: false, resetAtMs: alert.observedAtMs + 73 * hour, threshold: 80, value: 90, accountLabel: undefined },
+      { ...alert, id: "passed", providerId: "chatgpt", distinctWindow: false, resetAtMs: alert.observedAtMs - 1, threshold: 95, value: 96, accountLabel: undefined },
     ];
     const usageStore = {
       profileId: "profile-authority-a",
@@ -145,10 +148,14 @@ describe("subscription usage notification materializer", () => {
 
     await materializer.materialize("primary");
     await materializer.materialize("secondary");
+    await materializer.materialize("weekly");
+    await materializer.materialize("passed");
 
     expect(raised.map(({ message }) => message)).toEqual([
-      "Your ChatGPT subscription hit 70% usage for Primary window, 1 day until reset.",
+      "Your ChatGPT subscription hit 70% usage for Primary window, 3 hours until reset.",
       "Your ChatGPT subscription hit 87% usage for Secondary window.",
+      "Your ChatGPT subscription hit 80% usage, 4 days until reset.",
+      "Your ChatGPT subscription hit 95% usage, reset due.",
     ]);
   });
 });
