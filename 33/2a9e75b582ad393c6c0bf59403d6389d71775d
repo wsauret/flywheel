@@ -1,0 +1,16 @@
+tests/e2e/seed-usage.ts
+  h_4b47e9e4a8b456 1,43,83
+tests/e2e/tui-usage.sh
+  h_4b47e9e4a8b456 58,60,78-81,91,94-95,99,101-104,117-121,139-147,157-158
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "332a9e75b582ad393c6c0bf59403d6389d71775d",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
