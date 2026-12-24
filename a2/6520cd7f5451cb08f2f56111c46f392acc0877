@@ -1,0 +1,22 @@
+scripts/website/still-scenes.ts
+  h_4b47e9e4a8b456 99
+src/tui/transcript/output-blocks/messages/user-message-block.tsx
+  h_4b47e9e4a8b456 28-29
+src/tui/transcript/output-blocks/tools/tool-row-wrap.ts
+  h_4b47e9e4a8b456 57-63,125,236
+tests/unit/tui/transcript/output-blocks/messages/user-message-block.test.tsx
+  h_4b47e9e4a8b456 68-82
+tests/unit/tui/transcript/output-blocks/tools/tool-row-wrap.test.ts
+  h_4b47e9e4a8b456 2,15-23
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "a26520cd7f5451cb08f2f56111c46f392acc0877",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
