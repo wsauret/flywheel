@@ -175,8 +175,10 @@ describe("classifyProviderFailure classification table", () => {
     });
   });
 
-  test("x-should-retry false below 500 is a terminal request defect", () => {
+  test("x-should-retry false below 500 is a terminal request defect, except a refused credential, which only a login clears", () => {
     expect(tagOf(statusError(422, { "x-should-retry": "false" }))).toBe("InvalidRequestFailure");
+    expect(tagOf(statusError(401, { "x-should-retry": "false" }))).toBe("AuthFailure");
+    expect(tagOf(statusError(403, { "x-should-retry": "false" }))).toBe("AuthFailure");
   });
 
   test("x-should-retry true keeps a terminal status out of the request-defect and authentication classes", () => {

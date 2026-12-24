@@ -301,6 +301,11 @@ function declaredWait(wire: unknown, parsedMs?: number): { readonly retryAfterMs
   return retryAfterMs === undefined ? {} : { retryAfterMs };
 }
 
+/** Whether the status refuses the credential itself, which only a new login or key clears. */
+function refusesCredential(status: number | undefined): boolean {
+  return status === 401 || status === 403;
+}
+
 function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
@@ -375,11 +380,13 @@ export function classifyProviderFailure(error: unknown): ProviderFailure {
 
   // The provider's explicit do-not-retry/do-retry header wins over status
   // heuristics: "false" below 500 is a terminal request defect; "true" forces
-  // an otherwise-terminal status back into the retryable lane.
+  // an otherwise-terminal status back into the retryable lane. "false" gives no
+  // reason, and Claude sends it with every refused login and key, so a refused
+  // credential keeps its own class.
   let forceRetryable = false;
   if (hasHeaders(error)) {
     const shouldRetry = error.headers.get("x-should-retry");
-    if (shouldRetry === "false" && status !== undefined && status < 500) {
+    if (shouldRetry === "false" && status !== undefined && status < 500 && !refusesCredential(status)) {
       return new InvalidRequestFailure(base);
     }
     if (shouldRetry === "true") forceRetryable = true;
@@ -401,7 +408,7 @@ export function classifyProviderFailure(error: unknown): ProviderFailure {
   if (refusal) return new ModelAccessFailure({ ...base, cause: refusal });
 
   if (!forceRetryable && status !== undefined) {
-    if (status === 401 || status === 403) return new AuthFailure(base);
+    if (refusesCredential(status)) return new AuthFailure(base);
     if (status === 400 || status === 404) return new InvalidRequestFailure(base);
     // 501 states a permanent condition (not implemented), unlike its 5xx siblings.
     if (status === 501) return new InvalidRequestFailure(base);
