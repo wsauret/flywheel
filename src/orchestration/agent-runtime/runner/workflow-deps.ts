@@ -203,6 +203,9 @@ export interface PrepareWorkflowDepsInput extends AccountDirectories {
   enforcedShellWriteGuard?: () => Promise<boolean>
   gitAiAttribution?: GitAiAttributionService
   streamingEditValidation?: StreamingEditValidationService
+  /** The project runtime's one breadcrumb sweep owner, which every runner these deps build asks when its run ends.
+   *  Absent outside a project runtime, where each set of deps owns one that sweeps on the calling thread. */
+  breadcrumbMaintenance?: import("../../session/persistence/storage/session-artifacts.js").BreadcrumbMaintenance
   overrides?: WorkflowDepsOverrides
   /** Global capability authority of this process (ARCH-RUNTIME-066). The boundary these
    *  deps carry is derived from it, so nothing about Learning or any other
@@ -276,6 +279,7 @@ export async function prepareWorkflowDeps(input: PrepareWorkflowDepsInput): Prom
     usageAuthority: input.usageAuthority,
     gitAiAttribution: input.gitAiAttribution,
     ...(input.streamingEditValidation ? { streamingEditValidation: input.streamingEditValidation } : {}),
+    ...(input.breadcrumbMaintenance ? { breadcrumbMaintenance: input.breadcrumbMaintenance } : {}),
     captureRuntimeConfig: input.captureRuntimeConfig,
     authConditions: input.authConditions,
     ...(input.recordModelRefusal === undefined ? {} : { recordModelRefusal: input.recordModelRefusal }),

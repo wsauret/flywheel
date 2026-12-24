@@ -14,9 +14,12 @@ test("background RPCs require a nonempty project root for every project request"
     ["RuntimeBackgroundSessionDetail", { sessionId: "session" }],
     ["RuntimeBackgroundModuleSnapshot", { domain: "workflow_view", sessionId: "workflow" }],
     ["RuntimeBackgroundReleaseProject", {}],
+    ["RuntimeBackgroundSweepBreadcrumbs", {}],
   ])
+  // The requests of the Worker's process, which name no project.
+  const processRequests = new Set(["RuntimeBackgroundShutdown", "RuntimeBackgroundPrepareToolLibraries"])
   for (const [name, rpc] of RuntimeBackgroundRpc.requests) {
-    if (name === "RuntimeBackgroundShutdown") continue
+    if (processRequests.has(name)) continue
     const fields = inputs.get(name)
     expect(fields, name).toBeDefined()
     const decode = Schema.decodeUnknownSync(rpc.payloadSchema)

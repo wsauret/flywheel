@@ -5,42 +5,31 @@ import { isAbortError } from "../../../../../src/infra/timing/abort.js"
 import { errorMessage } from "../../../../../src/infra/diagnostics/error-message.js"
 import { bunWorkerRunnerLayer } from "../../../../../src/infra/process/workers/bun-worker-rpc.js"
 import { createProcessBackgroundClient } from "../../../../../src/orchestration/app-service/background/worker-background-client.js"
+import { InThreadWorker } from "../../../../helpers/in-thread-worker.js"
 import { RuntimeBackgroundRpc, RuntimeProtocolError, type RuntimeBackgroundSummaryResult } from "../../../../../src/protocol/rpc/runtime-protocol-schemas.js"
 
 const originalWorker = globalThis.Worker
 
 /** A Worker whose other end runs the real background RPC server on this
- *  thread. Each message crosses as a structured clone on a later macrotask,
- *  as it does between threads. The server answers a summary read as the test
+ *  thread. The server answers a summary read as the test
  *  states, by default never, and answers a project release and a shutdown at
- *  once. */
-class InThreadServerWorker extends EventTarget {
+ *  once. It lists each breadcrumb sweep and each tool library preparation that
+ *  reaches it, and answers a preparation as the test states, by default done. */
+class InThreadServerWorker extends InThreadWorker {
   static instances: InThreadServerWorker[] = []
   static summaryRead: (released: Promise<void>) => Effect.Effect<RuntimeBackgroundSummaryResult, RuntimeProtocolError> = () => Effect.never
   static released = Promise.withResolvers<void>()
   static detailSessions: string[] = []
   static chatSearchStarted = Promise.withResolvers<void>()
   static chatSearchInterrupted = Promise.withResolvers<void>()
-  readonly #self = new EventTarget()
+  static sweptProjects: string[] = []
+  static toolLibraryPreparations = 0
+  static toolLibraryPreparation: () => Effect.Effect<void, RuntimeProtocolError> = () => Effect.void
   readonly server
 
   constructor() {
     super()
     InThreadServerWorker.instances.push(this)
-    const listeners = new Map<(event: MessageEvent) => void, (event: Event) => void>()
-    const self = {
-      addEventListener: (type: "message", listener: (event: MessageEvent) => void) => {
-        const adapted = (event: Event) => { if (event instanceof MessageEvent) listener(event) }
-        listeners.set(listener, adapted)
-        this.#self.addEventListener(type, adapted)
-      },
-      removeEventListener: (type: "message", listener: (event: MessageEvent) => void) => {
-        const adapted = listeners.get(listener)
-        if (adapted) this.#self.removeEventListener(type, adapted)
-      },
-      // oxlint-disable-next-line anti-slop/no-unknown-parameters -- boundary: a structured-clone message that a Worker posts
-      postMessage: (message: unknown) => { deliver(this, message) },
-    }
     const unused = () => Effect.die(new Error("not used in this fixture"))
     this.server = ManagedRuntime.make(RpcServer.layer(RuntimeBackgroundRpc).pipe(
       Layer.provide(RuntimeBackgroundRpc.toLayer(Effect.succeed(RuntimeBackgroundRpc.of({
@@ -66,28 +55,18 @@ class InThreadServerWorker extends EventTarget {
         RuntimeBackgroundQueueSnapshotBatch: unused,
         RuntimeBackgroundModuleSnapshot: unused,
         RuntimeBackgroundReleaseProject: () => Effect.sync(() => { InThreadServerWorker.released.resolve() }),
+        RuntimeBackgroundSweepBreadcrumbs: ({ projectRoot }) => Effect.sync(() => { InThreadServerWorker.sweptProjects.push(projectRoot) }),
+        RuntimeBackgroundPrepareToolLibraries: () => {
+          InThreadServerWorker.toolLibraryPreparations += 1
+          return InThreadServerWorker.toolLibraryPreparation()
+        },
         RuntimeBackgroundShutdown: () => Effect.void,
       })))),
       Layer.provide(RpcServer.layerProtocolWorkerRunner),
-      Layer.provide(bunWorkerRunnerLayer(self)),
+      Layer.provide(bunWorkerRunnerLayer(this.self)),
     ))
     void this.server.context()
   }
-
-  // oxlint-disable-next-line anti-slop/no-unknown-parameters -- boundary: a structured-clone message that a Worker posts
-  postMessage(message: unknown): void {
-    deliver(this.#self, message)
-  }
-
-  terminate(): void {
-    this.dispatchEvent(new Event("close"))
-  }
-}
-
-// oxlint-disable-next-line anti-slop/no-unknown-parameters -- boundary: a structured-clone message that a Worker posts
-function deliver(target: EventTarget, message: unknown): void {
-  const data: unknown = structuredClone(message)
-  setTimeout(() => { target.dispatchEvent(new MessageEvent("message", { data })) }, 0)
 }
 
 class InitFailingWorker extends EventTarget {
@@ -125,6 +104,9 @@ afterEach(async () => {
   InThreadServerWorker.detailSessions = []
   InThreadServerWorker.chatSearchStarted = Promise.withResolvers<void>()
   InThreadServerWorker.chatSearchInterrupted = Promise.withResolvers<void>()
+  InThreadServerWorker.sweptProjects = []
+  InThreadServerWorker.toolLibraryPreparations = 0
+  InThreadServerWorker.toolLibraryPreparation = () => Effect.void
 })
 
 describe("Worker background client", () => {
@@ -158,6 +140,33 @@ describe("Worker background client", () => {
       await client.close()
       await owner.dispose()
     }
+  })
+
+  test("a breadcrumb sweep and the tool library preparation run on the Worker, and neither holds a project open", async () => {
+    Object.defineProperty(globalThis, "Worker", { configurable: true, value: InThreadServerWorker })
+    const owner = createProcessBackgroundClient({ workerUrl: "worker.ts", logBase: "/scratch/flywheel-background-client", rebuildsSummaries: false })
+
+    await owner.sweepBreadcrumbs("/scratch/flywheel-background-client")
+    await owner.prepareToolLibraries()
+    await owner.dispose()
+
+    expect(InThreadServerWorker.sweptProjects).toEqual(["/scratch/flywheel-background-client"])
+    expect(InThreadServerWorker.toolLibraryPreparations).toBe(1)
+  })
+
+  test("a job that the Worker fails rejects with the failure, and a job after disposal rejects as an abort", async () => {
+    Object.defineProperty(globalThis, "Worker", { configurable: true, value: InThreadServerWorker })
+    InThreadServerWorker.toolLibraryPreparation = () => Effect.fail(new RuntimeProtocolError({ message: "the image decoder did not load", kind: "internal" }))
+    const owner = createProcessBackgroundClient({ workerUrl: "worker.ts", logBase: "/scratch/flywheel-background-client", rebuildsSummaries: false })
+
+    const failure: unknown = await owner.prepareToolLibraries().then(() => undefined, (error: unknown) => error)
+    await owner.dispose()
+    const late: unknown = await owner.sweepBreadcrumbs("/scratch/flywheel-background-client").then(() => undefined, (error: unknown) => error)
+
+    expect(failure).toBeInstanceOf(RuntimeProtocolError)
+    expect(errorMessage(failure)).toContain("the image decoder did not load")
+    expect(isAbortError(late)).toBe(true)
+    expect(InThreadServerWorker.sweptProjects).toEqual([])
   })
 
   test("an unused account owner has no Worker to warm or dispose", async () => {

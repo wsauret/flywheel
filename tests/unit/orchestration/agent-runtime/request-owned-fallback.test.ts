@@ -253,7 +253,7 @@ async function fixture(scenario: Scenario) {
       auditObserver: options.auditObserver,
       onEvent: (event) => { requested.onEvent(event); options.onEvent(event) },
       onNotice: options.onNotice, onSystemMessage: options.onSystemMessage,
-    }, async () => client, repoDefinitions(), { request: () => {} })
+    }, async () => client, repoDefinitions(), { request: () => {}, stop: () => {} })
   }
   return {
     async run() {

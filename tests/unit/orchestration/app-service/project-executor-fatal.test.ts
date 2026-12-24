@@ -15,7 +15,7 @@ import * as servingLane from "../../../../src/orchestration/app-service/runtime/
 const ENDPOINT_KINDS = ["control", "state", "output", "lifecycle"] as const
 const CREDENTIAL = Buffer.alloc(32, 7).toString("base64url")
 
-type StartedRuntime = Pick<RuntimeComposition, "flushDurableState" | "onBlockersChanged" | "dispose">
+type StartedRuntime = Pick<RuntimeComposition, "flushDurableState" | "onBlockersChanged" | "dispose" | "prepareToolLibraries">
   & { readonly client: Pick<RuntimeComposition["client"], "subscribe"> }
 
 const cleanup: (() => void)[] = []
@@ -27,9 +27,14 @@ afterEach(() => {
 /** Runs the executor's entry over in-memory channels with the account's side
  *  scripted. The process-wide boundaries it touches are replaced: its crash
  *  policy is captured rather than installed, its exit and the fatal record
- *  are written to `order` rather than taken, and a start composes a runtime
- *  whose durable flush is `flushDurableState`. */
-function executor(order: string[], flushDurableState: () => Promise<void>) {
+ *  are written to `order` rather than taken, as is the `ready` that it sends,
+ *  and a start composes a runtime whose durable flush is `flushDurableState`
+ *  and whose tool library preparation is `prepareToolLibraries`. The send of
+ *  `ready` resolves after `readySent`, although the account already has it. */
+function executor(order: string[], flushDurableState: () => Promise<void>, { prepareToolLibraries = async () => {}, readySent = Promise.resolve() }: {
+  readonly prepareToolLibraries?: () => Promise<void>
+  readonly readySent?: Promise<void>
+} = {}) {
   const peers = new Map<string, internalProcessChannel.InternalProcessEndpoint<unknown, unknown>>()
   const lifecycle = { heartbeat: Promise.withResolvers<void>(), ready: Promise.withResolvers<void>() }
   const exited = Promise.withResolvers<number>()
@@ -60,11 +65,21 @@ function executor(order: string[], flushDurableState: () => Promise<void>) {
       })
     }
     peers.set(input.path, peer)
-    return internalProcessChannel.createMessagePortProcessEndpoint({ port: pair.port1, decode: input.decode })
+    const endpoint = internalProcessChannel.createMessagePortProcessEndpoint({ port: pair.port1, decode: input.decode })
+    return {
+      ...endpoint,
+      async send(message) {
+        const ready = isEvent(message, "ready")
+        if (ready) order.push("ready")
+        await endpoint.send(message)
+        if (ready) await readySent
+      },
+    }
   })
   // The members that the executor's start, serving, and stop read.
   const runtime: StartedRuntime = {
     flushDurableState,
+    prepareToolLibraries,
     client: { subscribe: () => () => {} },
     onBlockersChanged: () => () => {},
     dispose: async () => ({ kind: "settled" }),
@@ -112,6 +127,44 @@ async function settle(): Promise<void> {
   for (let turn = 0; turn < 10; turn++) await Promise.resolve()
 }
 
+describe("a project executor's start", () => {
+  test("asks the runtime once to prepare its tool libraries after it is ready, and a failed preparation leaves the executor serving", async () => {
+    const order: string[] = []
+    const preparation = Promise.withResolvers<void>()
+    const run = executor(order, async () => { order.push("flush") }, {
+      prepareToolLibraries: () => {
+        order.push("prepare")
+        return preparation.promise
+      },
+    })
+
+    await run.start()
+    await settle()
+    expect(order).toEqual(["ready", "prepare"])
+
+    preparation.reject(new Error("the background Worker ended"))
+    await settle()
+    await run.stop()
+    expect(order).toEqual(["ready", "prepare"])
+  })
+
+  test("prepares no tool libraries when a stop begins before the send of ready ends", async () => {
+    const order: string[] = []
+    const readySent = Promise.withResolvers<void>()
+    const run = executor(order, async () => { order.push("flush") }, {
+      prepareToolLibraries: async () => { order.push("prepare") },
+      readySent: readySent.promise,
+    })
+
+    await run.start()
+    await run.stop()
+    readySent.resolve()
+    await settle()
+
+    expect(order).toEqual(["ready"])
+  })
+})
+
 describe("a project executor's fatal path", () => {
   test("records the failure, flushes the durable writers of the runtime composed by then, and only then exits 1", async () => {
     const order: string[] = []
@@ -124,11 +177,11 @@ describe("a project executor's fatal path", () => {
 
     await run.fail("unhandled rejection")
     await settle()
-    expect(order).toEqual(["record unhandled rejection", "flush"])
+    expect(order).toEqual(["ready", "record unhandled rejection", "flush"])
     flushed.resolve()
 
     expect(await run.exited).toBe(1)
-    expect(order).toEqual(["record unhandled rejection", "flush", "exit 1"])
+    expect(order).toEqual(["ready", "record unhandled rejection", "flush", "exit 1"])
     await run.stop()
   })
 
@@ -144,11 +197,11 @@ describe("a project executor's fatal path", () => {
       await run.fail("uncaught exception")
       jest.advanceTimersByTime(999)
       await settle()
-      expect(order).toEqual(["record uncaught exception", "flush"])
+      expect(order).toEqual(["ready", "record uncaught exception", "flush"])
       jest.advanceTimersByTime(1)
 
       expect(await run.exited).toBe(1)
-      expect(order).toEqual(["record uncaught exception", "flush", "exit 1"])
+      expect(order).toEqual(["ready", "record uncaught exception", "flush", "exit 1"])
     } finally {
       jest.useRealTimers()
     }

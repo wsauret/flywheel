@@ -44,6 +44,13 @@ const log = Log.create({ service: "runtime-background-client" })
 
 export interface WorkerBackgroundProcessClient {
   acquire(projectRoot: string): RuntimeBackgroundClient
+  /** Runs one pass of the breadcrumb sweep of `projectRoot` on the Worker thread and resolves when it is done.
+   *  Rejects with the pass's failure, or as an abort when this client's disposal withdrew the pass. */
+  sweepBreadcrumbs(projectRoot: string): Promise<void>
+  /** Loads the native libraries of the search and image tools on the Worker thread, so that the first load on the
+   *  calling process's own loop does not wait for the operating system to validate their files. Rejects when the
+   *  Worker did not run it, or as an abort when this client's disposal withdrew it. */
+  prepareToolLibraries(): Promise<void>
   dispose(): Promise<void>
 }
 
@@ -56,8 +63,10 @@ interface ProcessBackgroundClientOptions {
   readonly rebuildsSummaries: boolean
 }
 
-/** Owns one bounded Worker allocator for the account process and lends
- * project-bound readers. Zero open projects does not reset its generation budget. */
+/** Owns one bounded Worker allocator for its process and lends project-bound
+ * readers. Zero open projects does not reset its generation budget. An executor
+ * also runs two jobs on the Worker that would block its event loop: the
+ * breadcrumb sweep and the first load of its tool libraries. */
 export function createProcessBackgroundClient(options: ProcessBackgroundClientOptions): WorkerBackgroundProcessClient {
   let workerBudgetExhaustionReported = false
   let workerAllocated = false
@@ -116,7 +125,14 @@ export function createProcessBackgroundClient(options: ProcessBackgroundClientOp
     throw Cause.squash(exit.cause)
   }
 
+  /** A job that holds no project reader. A job that arrives after disposal is
+   *  withdrawn, as a job that disposal interrupts is. */
+  const job = <A, E>(run: (client: RuntimeBackgroundProtocolClient) => Effect.Effect<A, E>): Promise<A> =>
+    disposed ? Promise.reject(new DOMException("Runtime background process client is disposed", "AbortError")) : call(run)
+
   return {
+    sweepBreadcrumbs: (projectRoot) => job((client) => client.RuntimeBackgroundSweepBreadcrumbs({ projectRoot })),
+    prepareToolLibraries: () => job((client) => client.RuntimeBackgroundPrepareToolLibraries()),
     acquire(projectRoot) {
       if (disposed) throw new Error("Runtime background process client is disposed")
       references.set(projectRoot, (references.get(projectRoot) ?? 0) + 1)

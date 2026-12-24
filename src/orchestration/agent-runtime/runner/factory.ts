@@ -14,7 +14,7 @@ import type { CommandHandoverAuthority } from "../background-execution/command-h
 import type { PersistentProcessClient } from "../../../infra/supervision/persistent/persistent-process-manager.js";
 import type { BridgedPersistentProcessClient } from "../../../infra/supervision/persistent/persistent-process-bridge.js";
 import type { ProjectDefinitionRegistry } from "../../../workflows/definitions/definition-registry.js";
-import { createBreadcrumbMaintenance } from "../../session/persistence/storage/session-artifacts.js";
+import { createBreadcrumbMaintenance, type BreadcrumbMaintenance } from "../../session/persistence/storage/session-artifacts.js";
 import { createWebSearch, createWebSearchProviderResolver } from "../web-search/select.js";
 import type { WebSearchProviderId } from "../web-search/types.js";
 import type { FirstPartyModuleComposition, FirstPartyModuleSnapshot } from "../../module-contract/module-catalog.js";
@@ -90,6 +90,10 @@ export function createAgentRuntime(deps: {
   userDataRoot: string;
   modelsClient?: ModelsClient;
   moduleServices?: ModuleServices;
+  /** The breadcrumb sweep owner of the project runtime that this factory serves, which every runner it builds asks
+   *  when its run ends. Absent outside a project runtime, such as in a headless task: the factory then owns one that
+   *  sweeps on the calling thread. */
+  breadcrumbMaintenance?: BreadcrumbMaintenance;
   /** Launch authority of the runtime generation this factory serves. Every
    *  runner it builds hands it to its tools, so a tool's process ends with the
    *  generation rather than with the process. */
@@ -127,7 +131,7 @@ export function createAgentRuntime(deps: {
   awaitModelAccessSettled: (signal: AbortSignal) => Promise<void>;
 }) {
   const modelsClient = deps.modelsClient ?? getSharedModelsClient(deps.userDataRoot);
-  const breadcrumbMaintenance = createBreadcrumbMaintenance(deps.definitions.projectRoot);
+  const breadcrumbMaintenance = deps.breadcrumbMaintenance ?? createBreadcrumbMaintenance(deps.definitions.projectRoot);
   const moduleSelection: FirstPartyModuleSnapshot = typeof deps.moduleSelection === "function"
     ? deps.moduleSelection
     : (() => {
