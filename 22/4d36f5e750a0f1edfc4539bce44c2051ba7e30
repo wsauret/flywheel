@@ -1,0 +1,186 @@
+THIRD-PARTY-NOTICES.md
+  h_4b47e9e4a8b456 48
+docs/architecture-intent/context.md
+  h_4b47e9e4a8b456 21
+docs/architecture-intent/tools.md
+  h_4b47e9e4a8b456 55-58
+docs/product-intent/agent-methods.md
+  h_4b47e9e4a8b456 287,633-636
+docs/product-intent/model-access.md
+  h_4b47e9e4a8b456 197-200
+scripts/prompt-assembly.ts
+  h_4b47e9e4a8b456 36,208,212-213
+src/infra/substrate/output/projector/structured-event-tool-results.ts
+  h_4b47e9e4a8b456 238-239
+src/infra/substrate/output/tools/displays/llm.ts
+  h_4b47e9e4a8b456 1-18
+src/infra/substrate/output/tools/tool-display-registry.ts
+  h_4b47e9e4a8b456 33,61
+src/orchestration/agent-runtime/agent-loop-types.ts
+  h_4b47e9e4a8b456 17,33,199-201,276-279
+src/orchestration/agent-runtime/llm/adapters/anthropic/anthropic.ts
+  h_4b47e9e4a8b456 249-250,256,265-266,423,601
+src/orchestration/agent-runtime/llm/provider-request-audit.ts
+  h_4b47e9e4a8b456 118-119,143
+src/orchestration/agent-runtime/llm/routing/failover-client.ts
+  h_4b47e9e4a8b456 182-188,319,443,481,552
+src/orchestration/agent-runtime/llm/routing/runtime-errors.ts
+  h_4b47e9e4a8b456 55-56,72
+src/orchestration/agent-runtime/llm/types.ts
+  h_4b47e9e4a8b456 384-391,716-718
+src/orchestration/agent-runtime/loop/agent-loop-state.ts
+  h_4b47e9e4a8b456 82-101,106
+src/orchestration/agent-runtime/loop/agent-loop.ts
+  h_4b47e9e4a8b456 81-86,90-91,94,107-108,121,348,388-389,407,474,486,530,556,646-650,713,732
+src/orchestration/agent-runtime/loop/budget-exhaust.ts
+  h_4b47e9e4a8b456 28,356,358,362-363,366-369,371-373,375-379
+src/orchestration/agent-runtime/loop/nudges/budget-nudge.ts
+  h_4b47e9e4a8b456 23-24,26-29,57-58
+src/orchestration/agent-runtime/loop/provider-request-audit-reconstruction.ts
+  h_4b47e9e4a8b456 5-8,81-82,100,151-154,158-161,164,167-176,180
+src/orchestration/agent-runtime/loop/tool-calls/agent-loop-tool-context.ts
+  h_4b47e9e4a8b456 22,43,68
+src/orchestration/agent-runtime/loop/turn/assistant-turn-attempt.ts
+  h_4b47e9e4a8b456 16,18,63,282,365-370,372,378
+src/orchestration/agent-runtime/loop/turn/assistant-turn-stream.ts
+  h_4b47e9e4a8b456 178,189-191,194
+src/orchestration/agent-runtime/loop/turn/request-preparation.ts
+  h_4b47e9e4a8b456 97
+src/orchestration/agent-runtime/request/prompt/agent-purpose.ts
+  h_4b47e9e4a8b456 20,47
+src/orchestration/agent-runtime/request/request-inputs.ts
+  h_4b47e9e4a8b456 106,148,740-741
+src/orchestration/agent-runtime/request/request-kernel.ts
+  h_4b47e9e4a8b456 19,30,62
+src/orchestration/agent-runtime/request/runtime-conversation.ts
+  h_4b47e9e4a8b456 93,98,105
+src/orchestration/agent-runtime/request/usage/runtime-usage.ts
+  h_4b47e9e4a8b456 53
+src/orchestration/agent-runtime/runner/agent-resilience.ts
+  h_4b47e9e4a8b456 20-21,62
+src/orchestration/agent-runtime/runner/errors.ts
+  h_4b47e9e4a8b456 26
+src/orchestration/agent-runtime/runner/runner.ts
+  h_4b47e9e4a8b456 169,199-205,217-219
+src/orchestration/agent-runtime/runner/runtime-assembly.ts
+  h_4b47e9e4a8b456 148-149
+src/orchestration/agent-runtime/runner/turn-host/agent-turn-types.ts
+  h_4b47e9e4a8b456 5,15-16
+src/orchestration/agent-runtime/runner/turn-host/agent-turn.ts
+  h_4b47e9e4a8b456 8,16,27
+src/orchestration/agent-runtime/runner/turn-host/host.ts
+  h_4b47e9e4a8b456 36
+src/orchestration/agent-runtime/tools/dispatch/nested-tool-dispatch.ts
+  h_4b47e9e4a8b456 330-331
+src/orchestration/agent-runtime/tools/dispatch/tool-exposure-planner.ts
+  h_4b47e9e4a8b456 314
+src/orchestration/agent-runtime/tools/results/script-value.ts
+  h_4b47e9e4a8b456 1-8
+src/orchestration/agent-runtime/tools/types.ts
+  h_4b47e9e4a8b456 534-537,553-554
+src/orchestration/agent-runtime/types.ts
+  h_4b47e9e4a8b456 9,28,33,105-106,150-151,154-155,372-377
+src/orchestration/config/models/role-model-defaults.ts
+  h_4b47e9e4a8b456 77
+src/orchestration/config/roles.ts
+  h_4b47e9e4a8b456 14,88,97
+src/orchestration/module-contract/module-seams.ts
+  h_4b47e9e4a8b456 751-754
+src/orchestration/modules/code-mode/invocation/script-bridge.ts
+  h_4b47e9e4a8b456 4,9,44,46-47,95-96
+src/orchestration/modules/code-mode/invocation/script-run.ts
+  h_4b47e9e4a8b456 225
+src/orchestration/modules/code-mode/model-call.ts
+  h_4b47e9e4a8b456 1-185
+src/orchestration/modules/code-mode/module.ts
+  h_4b47e9e4a8b456 4-5,35-43,48,55-61
+src/orchestration/modules/code-mode/runtime.ts
+  h_4b47e9e4a8b456 3,6,9-10,12-14,16-17,22-28
+src/orchestration/modules/code-mode/script/globals/agent.ts
+  h_4b47e9e4a8b456 1,10
+src/orchestration/modules/code-mode/script/globals/llm.ts
+  h_4b47e9e4a8b456 1-10
+src/orchestration/modules/code-mode/script/globals/prompt-call.ts
+  h_4b47e9e4a8b456 1-46
+src/orchestration/modules/code-mode/script/globals/script-globals.ts
+  h_4b47e9e4a8b456 3,15
+src/orchestration/modules/provider-claude-agent-sdk/agent-host/agent-bridge.ts
+  h_4b47e9e4a8b456 415,420,455
+src/orchestration/modules/provider-claude-agent-sdk/bridge/bridge-requests.ts
+  h_4b47e9e4a8b456 30,34,44,50,64,66
+src/orchestration/modules/provider-claude-agent-sdk/bridge/bridge-reservation.ts
+  h_4b47e9e4a8b456 71
+src/orchestration/modules/provider-claude-agent-sdk/bridge/bridge-state.ts
+  h_4b47e9e4a8b456 42
+src/orchestration/modules/provider-claude-agent-sdk/bridge/bridge.ts
+  h_4b47e9e4a8b456 604
+src/orchestration/modules/provider-claude-agent-sdk/cli-view.ts
+  h_4b47e9e4a8b456 62,99-100,103,154
+src/orchestration/modules/provider-claude-agent-sdk/client.ts
+  h_4b47e9e4a8b456 106
+src/orchestration/modules/subagents/execution/child-execution.ts
+  h_4b47e9e4a8b456 1,3-4,36,541-553,577
+src/orchestration/modules/subagents/execution/result/stream-filter.ts
+  h_4b47e9e4a8b456 3,38-54
+src/orchestration/modules/subagents/script-agent.ts
+  h_4b47e9e4a8b456 9
+src/orchestration/session/diagnostics/provider-request-audit-projection.ts
+  h_4b47e9e4a8b456 6-11,26-29,36,40-43,71,100,122,132,141,239,241,284-286
+src/orchestration/session/diagnostics/provider-request-audit-recorder.ts
+  h_4b47e9e4a8b456 27-29
+src/orchestration/session/history/usage-settlement.ts
+  h_4b47e9e4a8b456 116
+src/orchestration/session/runtime-facts/provider-request-audit-types.ts
+  h_4b47e9e4a8b456 33-38
+tests/fixtures/modules/baseline.json
+  h_4b47e9e4a8b456 668-684,733-774
+tests/helpers/code-mode-worker.ts
+  h_4b47e9e4a8b456 7,146,149
+tests/unit/infra/substrate/output/tools/tool-contracts-registry.test.ts
+  h_4b47e9e4a8b456 181-187
+tests/unit/orchestration/agent-runtime/context/loop-safety.test.ts
+  h_4b47e9e4a8b456 12,43-129,213,234
+tests/unit/orchestration/agent-runtime/loop/nudges/budget-nudge.test.ts
+  h_4b47e9e4a8b456 41-42
+tests/unit/orchestration/agent-runtime/request/default-cache-retention.test.ts
+  h_4b47e9e4a8b456 20
+tests/unit/orchestration/agent-runtime/request/shared-tree.test.ts
+  h_4b47e9e4a8b456 39
+tests/unit/orchestration/agent-runtime/runner/turn-host/agent-turn.test.ts
+  h_4b47e9e4a8b456 151,153-154
+tests/unit/orchestration/agent-runtime/runtime-assembly-tree-host.test.ts
+  h_4b47e9e4a8b456 24
+tests/unit/orchestration/agent-runtime/tools/dispatch/tool-exposure-code-mode.test.ts
+  h_4b47e9e4a8b456 113-135
+tests/unit/orchestration/agent-runtime/tools/dispatch/tool-exposure-contract.test.ts
+  h_4b47e9e4a8b456 71
+tests/unit/orchestration/agent-runtime/tree-host-key.test.ts
+  h_4b47e9e4a8b456 171
+tests/unit/orchestration/config/models/role-model-defaults.test.ts
+  h_4b47e9e4a8b456 39
+tests/unit/orchestration/modules/code-mode/_model-call-fixtures.ts
+  h_4b47e9e4a8b456 1-170
+tests/unit/orchestration/modules/code-mode/model-call.test.ts
+  h_4b47e9e4a8b456 1-267
+tests/unit/orchestration/modules/development/diagnostics/step-efficiency-projection.test.ts
+  h_4b47e9e4a8b456 13,71-94
+tests/unit/orchestration/modules/subagents/_script-agent-fixtures.ts
+  h_4b47e9e4a8b456 1,63,65,69,81
+tests/unit/orchestration/modules/subagents/script-agent.test.ts
+  h_4b47e9e4a8b456 5,342-387
+tests/unit/orchestration/session/diagnostics/provider-request-audit-projection.test.ts
+  h_4b47e9e4a8b456 209-234
+tests/unit/orchestration/session/history/usage-settlement.test.ts
+  h_4b47e9e4a8b456 65-66,69-75,110-111,121-130
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "224d36f5e750a0f1edfc4539bce44c2051ba7e30",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
