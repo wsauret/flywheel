@@ -116,13 +116,21 @@ Reaching a skill: `action:"load"` returns one skill's instructions and names the
 
 **`bun run lint`, `bun run test`, every `bun run test:integration:*` mode, and `bun run test:perf` share one validation lane per user per machine.** One of them runs at a time, and a later arrival waits in order. Never bypass the lane by invoking the underlying runners or `bun test` over the whole suite directly.
 
+**Run the full unit suite once per unit of work, at the end.** A full run loads most of the machine's cores and holds the lane, so it slows or blocks every other session.
+
+1. While you work, run only the relevant tests. `bun run test --related` selects them from your changes since `origin/main`: each test file that you changed, and the test files closest to each other changed file in the import graph. It lists each changed file that no test imports, such as a file that a test reads from disk; name the tests of that file by path. `bun run test <paths>` runs only the files and directories that you name, and the two forms combine.
+2. Run `bun run test` without paths one time, after the implementation and the review fixes are done and your branch is on the freshly fetched destination tip. This run finds the regressions in tests that reach your change only indirectly.
+3. If that run fails in a test that you had not noticed, fix the cause, then run only the failed test files again, by path. If the fix changes product code, add `--related`. Do not run the full suite again.
+4. If the destination moves again before you push, rebase and run only `bun run test --related`. This rule takes precedence over a skill that tells you to run every gate again after a rebase.
+
 Validate ordinary changes with unit tests and a focused end-to-end script that exercises the changed behavior through its real boundary. Write temporary scripts in the session scratchpad and run them outside the shared validation lane. Do not wrap an integration suite in a script to bypass the lane. Run integration suites rarely, primarily for release readiness, not as routine proof that a change works. Outside release readiness, run one only when explicitly requested or when a named evidence gap cannot be closed by unit tests and a focused script. Explain that gap before occupying the lane.
 
 Launch a scratch script that imports `src/` with `bun --env-file=.env.test`, or call `Log.suppress()` in it, so its diagnostics stay out of the person's account log.
 
 | Command | When to run | What it does |
 |---|---|---|
-| `bun run test` | Before committing a unit | Fast unit suite |
+| `bun run test --related`, `bun run test <paths>` | While you work, and after each fix | The tests closest to your changes (`--related=<ref>` compares with another ref than `origin/main`), or only the test files and directories that you name |
+| `bun run test` | Once per unit of work, at the end | Full unit suite |
 | `bun run test:integration:no-api` | Release readiness; rarely for an explicit request or an evidence gap that focused checks cannot close | Every file under `tests/integration/` except `providers/`; needs no credentials and costs nothing |
 | `bun run lint` | Before committing a unit | TypeScript for `src` and separately for `tests` and `scripts`, oxlint including SolidJS reactivity, unused exports, and the repository's own gates, such as the lockfile, layer boundaries, file and naming limits, owned-process launches, and doc coherence |
 | `bun run check:boundaries` | For fast feedback after adding/moving files; `bun run lint` includes it | Source-layer and client-host dependency enforcement |
@@ -134,11 +142,11 @@ Quick and full release readiness run `bun run check:role-models` against the liv
 
 Run these commands bare. Do not pipe them through `head`, `tail`, `grep`, or any other output filter. They already pre-filter their output to failures, so read the complete output directly.
 
-These gates bind the session that owns the change. A delegated subagent runs only the verification its brief names, at most once before handoff; the dispatching session owns the suite-level gates above.
+These gates bind the session that owns the change. A delegated subagent or workflow agent runs only the verification its brief names, at most once before handoff, and a brief names test files or `--related`, never the full unit suite; the dispatching session owns the suite-level gates above.
 
 | Tier | Location | Speed |
 |---|---|---|
-| Unit | `tests/unit/` | Seconds |
+| Unit | `tests/unit/` | Seconds for the relevant files; the full suite takes much longer |
 | Integration | `tests/integration/` | Minutes |
 | Live UAT | `src/orchestration/modules/development/definitions/skills/flywheel-uat/SKILL.md` | Several minutes |
 

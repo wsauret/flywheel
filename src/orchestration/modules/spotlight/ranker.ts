@@ -1,5 +1,5 @@
 /**
- * The line ranker on Stencil Spotlight, which every omp pass includes. The request itself proves that the pass is
+ * The line ranker on Stencil Spotlight, which every OMP Pass includes. The request itself proves that the pass is
  * valid: no pass, a refusal, a bad reply, or a late one gives no scores, and the shell's own rule then cuts the output.
  */
 import { Redacted } from "effect";

@@ -15,10 +15,10 @@ Three host shells mount the same bundle:
 Run these from the repository root:
 
 ```bash
-bun run lint:webview   # the client's types, lint gates, and stylesheet rules
-bun run test           # the unit suite, which includes the client's tests
+bun run lint:webview     # the client's types, lint gates, and stylesheet rules
+bun run test --related   # the tests closest to your changes
 ```
 
-The client keeps its unit tests beside the code, in `webview/src/`, `webview/local/`, and `webview/phone/`. The stylesheet gate allows colours, font sizes, z-indexes, and container widths only from `webview/src/styles/tokens.css` and its container-width ladder.
+The client keeps its unit tests beside the code, in `webview/src/`, `webview/local/`, and `webview/phone/`. The full unit suite, `bun run test` without paths, includes them; run it one time, when the change is complete. The stylesheet gate allows colours, font sizes, z-indexes, and container widths only from `webview/src/styles/tokens.css` and its container-width ladder.
 
 Before you change a client surface, read [the `webview-rendering` development skill](../src/orchestration/modules/development/definitions/skills/webview-rendering/SKILL.md). It tells you how to write UI that never flickers and never moves the reader.

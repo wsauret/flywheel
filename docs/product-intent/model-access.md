@@ -42,6 +42,10 @@ Usage lists every available banked reset with its expiration, earliest first. It
 
 Equivalent provider spellings and stable route variants of one model appear and persist as one dotted model choice. Each provider receives the exact identifier of the selected eligible route. A dash between numbers becomes a dot only when a version follows it. For example, claude-opus-4-5 appears as claude-opus-4.5, but qwen3-8b stays unchanged. Dated snapshots appear under the model's undated identity. It routes to the provider's undated identifier if one exists, else the newest dated one. A moving provider alias is never a model identity. The model behind it takes the snapshot name that models.dev records, or else the alias.
 
+## PI-MODEL-108: Snapshot names for providers outside models.dev
+
+A moving provider alias takes the snapshot name that models.dev records (PI-MODEL-004). When models.dev has no entry for the provider, the provider's module can record the snapshot that a comparison with known hosts proved.
+
 ## PI-MODEL-047: Saved model choices survive identity changes
 
 A model pinned in Flywheel's configuration file, or chosen in an account's model preferences, keeps working when its version is spelled another way or carries a snapshot date. When a release gives a model a new identity, Flywheel rewrites the saved choice once the catalog names that model.

@@ -71,14 +71,17 @@ The repository has four workspaces next to the terminal application in `src/`:
 Use the `bun run` scripts. Do not call the underlying tools directly.
 
 ```bash
-bun run test               # the fast unit suite
+bun run test --related     # the tests closest to your changes, while you work
+bun run test               # the full unit suite, once at the end
 bun run lint               # types, oxlint, and the project gates
 bun run check:boundaries   # the source-layer dependency rules, which lint also runs
 ```
 
-All three must pass before you open a pull request. Read the complete output: the scripts already show only the failures. The one exception is a source-only change to a native crate that you cannot rebuild, which "Change the source of a crate" in [crates/README.md](crates/README.md#change-the-source-of-a-crate) describes.
+The full unit suite, lint, and the boundary check must pass before you open a pull request. Read the complete output: the scripts already show only the failures. The one exception is a source-only change to a native crate that you cannot rebuild, which "Change the source of a crate" in [crates/README.md](crates/README.md#change-the-source-of-a-crate) describes.
 
+- While you work, run only the tests that are relevant to your change. `bun run test --related` selects the test files closest to the files that you changed since `origin/main`, and lists the changed files that no test imports. If your fork keeps this repository under another remote, give its ref, such as `--related=upstream/main`.
 - To run one test file, give its path: `bun run test tests/unit/scripts/commit-contract.test.ts`. The script adds the Bun options that the suite needs, which a bare `bun test` does not.
+- Run the full unit suite one time, when the change is complete, because it loads most of the machine's cores. If it finds a failure, fix the cause and run only the failed test files again, by path. If the fix changes product code, add `--related`.
 - `bun run test`, `bun run lint`, `bun run test:perf`, and the integration suites share one validation lane per user on a machine. If another of these commands runs, your command waits and tells you which command holds the lane.
 - The unit suite has no runtime limit. A 180-second hang guard stops a run that never ends. If a healthy run on a slow machine reaches the guard, set `TEST_HANG_GUARD_SECONDS` to a larger value, such as `900`, which CI uses.
 - `bun run lint` starts all of its steps at the same time. If your machine runs out of memory during lint, set `LINT_CONCURRENCY` to a positive integer, and lint runs at most that many steps at a time. In PowerShell, run `$env:LINT_CONCURRENCY = "1"` first.

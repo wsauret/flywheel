@@ -1,6 +1,9 @@
 import { existsSync, readdirSync, statSync } from "node:fs";
 import { join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
+import { changedFiles } from "./changed-files.js";
+import { selectRelatedTests } from "./related-tests.js";
+import { scanSourceImports } from "./source-imports.js";
 import { bandWeight, finishedFileDurations, readDurationRecord, recordDurations, writeDurationRecord } from "./test-durations.js";
 import { createTestTempGuard, formatTempLeaks, type TempLeak } from "./test-temp-guard.js";
 import { enterValidationLane } from "./validation-lane.js";
@@ -80,14 +83,17 @@ export interface RequestedTests {
   passThrough: string[];
   /** Requested test paths, as written, that do not exist. */
   missing: string[];
+  /** The Git ref of `--related` or `--related=<ref>`: also run the tests
+   *  closest to the files that changed since the merge base with this ref. */
+  relatedBase?: string;
 }
 
 /**
  * Resolve command line arguments against `repoRoot` into the test files and
  * directories to run. A positional that names a test file or a path-like
  * request but does not exist is reported in `missing`; plain name filters pass
- * through to Bun. Empty `files` and `dirs` means the caller runs its full
- * default suite.
+ * through to Bun. Empty `files` and `dirs` without `relatedBase` means the
+ * caller runs its full default suite.
  */
 function isRequestedTestPath(arg: string): boolean {
   return testFileSuffixes.some((suffix) => arg.endsWith(suffix)) || arg.includes("/") || arg.startsWith(".");
@@ -97,7 +103,9 @@ export function planRequestedTests(args: readonly string[], repoRoot: string): R
   const plan: RequestedTests = { files: [], dirs: [], passThrough: [], missing: [] };
   for (const { arg, kind } of classifyBunTestArgs(args)) {
     if (kind === "option") {
-      plan.passThrough.push(arg);
+      if (arg === "--related") plan.relatedBase = "origin/main";
+      else if (arg.startsWith("--related=")) plan.relatedBase = arg.slice("--related=".length);
+      else plan.passThrough.push(arg);
       continue;
     }
     const fullPath = resolve(repoRoot, arg);
@@ -364,6 +372,37 @@ export function failureOutput(output: string): string {
   return kept.join("\n");
 }
 
+/** Directories of the default suite. The VS Code extension and the web client,
+ *  with its phone and local shells, keep their unit tests beside the code they
+ *  cover, under the same unit rules. The maintainer's private companion
+ *  checkout tests its own scripts here too; a checkout without private/ has
+ *  none. */
+const suiteDirectories = ["tests/unit", "vscode/src", "webview/src", "webview/phone", "webview/local", "private/scripts"] as const;
+
+/** The directories whose imports can lead from a changed file to a suite test. */
+const importRoots = ["src", "tests", "scripts", "bench", "vscode", "webview", "relay", "private/scripts"] as const;
+
+function collectSuiteFiles(repoRoot: string): string[] {
+  const files: string[] = [];
+  for (const directory of suiteDirectories) {
+    const path = join(repoRoot, directory);
+    if (existsSync(path)) collectTestFiles(path, files);
+  }
+  return files;
+}
+
+/** The absolute paths of the suite tests closest to the files that changed
+ *  since `base`. Prints what it selected, and each changed file that no test
+ *  reaches, so the caller can name the tests of that file by path. */
+function relatedTestFiles(repoRoot: string, base: string): string[] {
+  const { mergeBase, paths } = changedFiles(repoRoot, base);
+  const suite = new Set(collectSuiteFiles(repoRoot).map((file) => relative(repoRoot, file).split(sep).join("/")));
+  const { tests, unreached } = selectRelatedTests(paths, scanSourceImports(repoRoot, importRoots).imports, suite);
+  process.stdout.write(`${tests.length} of ${suite.size} test files are related to the ${paths.length} files changed since ${base} (${mergeBase.slice(0, 12)})\n`);
+  if (unreached.length > 0) process.stdout.write(`No test loads these changed files through an import. If a test covers one of them in another way, name that test by path:\n${unreached.map((path) => `  ${path}\n`).join("")}`);
+  return tests.map((test) => join(repoRoot, test));
+}
+
 async function main(): Promise<void> {
   // A URL keeps its own separators and its leading slash, so `pathname` reads
   // `/C:/repo` on Windows and every `join` below it builds the invalid
@@ -379,22 +418,16 @@ async function main(): Promise<void> {
   }
   const files: string[] = [...plan.files];
   for (const dir of plan.dirs) collectTestFiles(dir, files);
-  if (plan.files.length === 0 && plan.dirs.length === 0) {
-    collectTestFiles(join(repoRoot, "tests/unit"), files);
-    // The VS Code extension keeps its unit tests beside the code they cover;
-    // they run in the same suite under the same unit rules.
-    collectTestFiles(join(repoRoot, "vscode/src"), files);
-    // The web client keeps its unit tests beside the code too; they compile
-    // against the published client contract and run under the same rules.
-    // The phone and local shells are hosts of that client and keep their
-    // tests the same way.
-    collectTestFiles(join(repoRoot, "webview/src"), files);
-    collectTestFiles(join(repoRoot, "webview/phone"), files);
-    collectTestFiles(join(repoRoot, "webview/local"), files);
-    // The maintainer's private companion checkout tests its own scripts in the
-    // same suite; a checkout without private/ has none.
-    const privateScripts = join(repoRoot, "private/scripts");
-    if (existsSync(privateScripts)) collectTestFiles(privateScripts, files);
+  const fullSuite = plan.files.length === 0 && plan.dirs.length === 0 && plan.relatedBase === undefined;
+  if (fullSuite) files.push(...collectSuiteFiles(repoRoot));
+  if (plan.relatedBase !== undefined) {
+    try {
+      files.push(...relatedTestFiles(repoRoot, plan.relatedBase));
+    } catch (error) {
+      process.stderr.write(`test-parallel: could not find the related tests: ${error instanceof Error ? error.message : String(error)}\n`);
+      process.exit(1);
+    }
+    if (files.length === 0) return;
   }
   files.sort();
   const uniqueFiles = [...new Set(files)];
@@ -419,7 +452,7 @@ async function main(): Promise<void> {
   // times each file from the heading Bun prints as it starts it, and Bun
   // prints headings only without `--only-failures`.
   const coverageDir = process.env.FLYWHEEL_COVERAGE_DIR;
-  const measures = plan.files.length === 0 && plan.dirs.length === 0
+  const measures = fullSuite
     && coverageDir === undefined
     && !plan.passThrough.some((arg) => arg.startsWith("--reporter"));
   const traceTimings = process.env.TEST_SHARD_TIMINGS === "1";

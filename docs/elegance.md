@@ -194,7 +194,7 @@ JSDoc the public surface of deep/domain modules and boundary APIs - the symbols 
 
 Use project scripts:
 
-- `bun run test` after changes
+- `bun run test --related` after changes, and `bun run test` once at the end of the unit of work
 - `bun run lint` after changes
 - `bun run check:boundaries` after file additions or moves
 

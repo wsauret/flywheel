@@ -16,29 +16,29 @@ const WINDOWS = [
 const STATES = ["ok", "warning", "exhausted"] as const;
 
 function ompPassMetrics(raw: SubscriptionUsageJson) {
-  const payload = requiredRecord(raw, "omp pass", "response");
-  const windows = requiredRecord(payload.windows, "omp pass", "windows");
+  const payload = requiredRecord(raw, "OMP Pass", "response");
+  const windows = requiredRecord(payload.windows, "OMP Pass", "windows");
   const metrics: SubscriptionUsageMetric[] = [];
   let status: (typeof STATES)[number] = "ok";
   for (const [rank, { key, label, lengthMs }] of WINDOWS.entries()) {
     if (windows[key] === undefined) continue;
-    const window = requiredRecord(windows[key], "omp pass", `windows.${key}`);
+    const window = requiredRecord(windows[key], "OMP Pass", `windows.${key}`);
     const providerStatus = STATES.find((state) => state === window.state);
-    if (providerStatus === undefined) throw malformed("omp pass", `windows.${key}.state is invalid`);
+    if (providerStatus === undefined) throw malformed("OMP Pass", `windows.${key}.state is invalid`);
     if (STATES.indexOf(providerStatus) > STATES.indexOf(status)) status = providerStatus;
     // A window starts at the first request in it, so an unused window has no reset time.
-    const endMs = window.resetsAt === null ? undefined : requiredNumber(window, "resetsAt", "omp pass") * 1_000;
+    const endMs = window.resetsAt === null ? undefined : requiredNumber(window, "resetsAt", "OMP Pass") * 1_000;
     metrics.push({
       metricKey: key, label, scope: { kind: "account" }, rank, providerStatus,
-      usedFraction: Math.min(1, requiredNumber(window, "usedFraction", "omp pass")),
+      usedFraction: Math.min(1, requiredNumber(window, "usedFraction", "OMP Pass")),
       timing: endMs === undefined ? { kind: "unavailable" } : { kind: "exact", startMs: endMs - lengthMs, endMs },
     });
   }
   const planName = isRecord(payload.plan) && typeof payload.plan.name === "string" ? payload.plan.name : "";
-  return { metrics, status, plan: boundedProviderText(`omp pass ${planName}`) };
+  return { metrics, status, plan: boundedProviderText(`OMP Pass ${planName}`) };
 }
 
-/** Reads the usage windows that Stencil Cloud reports for an omp pass account. */
+/** Reads the usage windows that Stencil Cloud reports for an OMP Pass account. */
 export function createOmpPassUsageReader(fetchImpl: FetchLike = fetch): SubscriptionUsageReader {
   return async (context) => {
     if (readerIdentity(context) === undefined) return { kind: "identity-unavailable" };

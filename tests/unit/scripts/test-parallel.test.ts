@@ -47,6 +47,11 @@ describe("planRequestedTests", () => {
     });
   });
 
+  it("takes --related for the runner itself, with origin/main as the default base", () => {
+    expect(planRequestedTests(["--related", "--bail"], tmpdir())).toEqual({ files: [], dirs: [], passThrough: ["--bail"], missing: [], relatedBase: "origin/main" });
+    expect(planRequestedTests(["--related=HEAD~2"], tmpdir()).relatedBase).toBe("HEAD~2");
+  });
+
   it("requests the default suite with no arguments", () => {
     expect(planRequestedTests([], tmpdir())).toEqual({ files: [], dirs: [], passThrough: [], missing: [] });
   });

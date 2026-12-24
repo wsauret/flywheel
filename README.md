@@ -54,7 +54,7 @@ Your goals and constraints stay with the team through implementation and review.
 
 ## Use your included quota first
 
-Connect paid accounts for **Claude, ChatGPT, GitHub Copilot, SuperGrok, OpenCode Go, or omp pass**. Flywheel tries your other eligible accounts before it spends money on extra usage. For example, if two Claude accounts can serve the same model, Flywheel can keep the turn going on the second when the first hits its cap. You never retry by hand.
+Connect paid accounts for **Claude, ChatGPT, GitHub Copilot, SuperGrok, OpenCode Go, or OMP Pass**. Flywheel tries your other eligible accounts before it spends money on extra usage. For example, if two Claude accounts can serve the same model, Flywheel can keep the turn going on the second when the first hits its cap. You never retry by hand.
 
 - **Use quota before it expires.** When the provider reports reset times, Flywheel prefers the account whose included quota expires soonest.
 - **Decide what to pay for.** Subscription overage starts off. Approve prepaid or automatic billing per account and mode in Provider Settings. Authorized paid routes and configured API keys can serve when included quota cannot. On OpenRouter and OpenCode Go, you can also prefer eligible free routes where available.

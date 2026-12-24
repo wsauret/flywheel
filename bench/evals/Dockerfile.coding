@@ -38,10 +38,13 @@ COPY cases/ /opt/cases/
 
 # Both the subject and the verifier stage a fresh /app and toolchain. Editable installs keep pointing to /app.
 # The toolchain is what the task image downloaded into /root, which neither user can read.
+# Every task image inherits rustup from its base. Only a Rust task has fetched crates, so only it pays for the copies.
 RUN mv /app "/opt/cases/$CASE/app" \
     && mkdir "/opt/cases/$CASE/toolchain" \
     && if [ -d /root/go ]; then mv /root/go "/opt/cases/$CASE/toolchain/go"; fi \
     && if [ -d /root/.local/share/pnpm ]; then mv /root/.local/share/pnpm "/opt/cases/$CASE/toolchain/pnpm"; fi \
+    && if [ -d /root/.cargo/registry ]; then mv /root/.cargo "/opt/cases/$CASE/toolchain/cargo" \
+      && mv /root/.rustup "/opt/cases/$CASE/toolchain/rustup"; fi \
     && chmod 0700 /opt/cases /opt/controller /opt/treatments/* \
     && chmod 0711 /opt/treatments \
     && if [ -d /opt/controller/prompt-treatment ]; then chmod -R go-rwx /opt/controller/prompt-treatment; fi \

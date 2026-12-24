@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import re
 import runpy
 import shutil
 import subprocess
@@ -163,6 +164,25 @@ def test_coding_build_accepts_a_case_without_a_check(context_inputs: tuple[Path,
     tag, _ = runpy.run_path(str(builder))["_prepare"](slug, [baseline], task_dir, None)
 
     assert tag.startswith(f"flywheel-coding:{slug}-")
+
+
+@pytest.mark.parametrize("rust", [True, False])
+def test_image_stages_the_rust_toolchain_only_for_a_rust_task(tmp_path: Path, rust: bool) -> None:
+    """Run the recipe's own staging commands. The base image gives every task a rustup, but only Rust tasks crates."""
+    root, toolchain = tmp_path / "root", tmp_path / "cases/example/toolchain"
+    toolchain.mkdir(parents=True)
+    for name in ("go/pkg", ".cargo/bin", ".rustup/toolchains", *([".cargo/registry"] if rust else [])):
+        (root / name).mkdir(parents=True)
+    recipe = (EVALS / "Dockerfile.coding").read_text().replace("\\\n", "")
+    steps = re.findall(r"if \[ -d /root/.*?; fi", recipe)
+    script = "\n".join(steps).replace("/root/", f"{root}/").replace("/opt/cases/", f"{tmp_path}/cases/")
+
+    subprocess.run(["sh", "-ec", script], env={"PATH": "/usr/bin:/bin", "CASE": "example"}, check=True)
+
+    staged = {path.relative_to(toolchain).as_posix() for path in toolchain.glob("*/*")}
+    rust_homes = {"cargo/bin", "cargo/registry", "rustup/toolchains"}
+    assert staged == {"go/pkg"} | (rust_homes if rust else set())
+    assert (root / ".rustup").exists() is not rust
 
 
 @pytest.mark.parametrize("mutation", ["replace", "link", "check"])

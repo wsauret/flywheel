@@ -139,6 +139,11 @@ export interface ModelCatalogContribution {
   readonly canonicalize: (row: unknown) => CatalogSourceRow | undefined;
   /** When present, owns models.dev and discovered wire identity. Returning undefined rejects the row. */
   readonly canonicalizeWireId?: (wireModelId: string) => CatalogWireIdentity | undefined;
+  /** The snapshot that the provider serves under an undated wire id, as the dated wire id that `canonicalizeWireId`
+   *  then names. It is for a provider that models.dev does not list and whose own listing states no snapshot. It names
+   *  only the provider's own rows: the models.dev rows that describe them keep their own identity, because another
+   *  provider can serve another snapshot under the same undated id. Requests always send the undated wire. */
+  readonly servedSnapshots?: ReadonlyMap<string, string>;
   readonly modelsDevCatalogIds: readonly string[];
   /** Uses stated models.dev capacities instead of advertised provider capacities.
    * Missing catalog capacities leave provider metadata unchanged. */

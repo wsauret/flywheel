@@ -19,12 +19,12 @@ const catalog = { limits: DEFAULT_DYNAMIC_CATALOG_LIMITS, extractRows: extractDa
 
 const definition = {
   id: "omp_pass",
-  displayName: "omp pass Subscription",
-  shortName: "omp pass",
+  displayName: "OMP Pass Subscription",
+  shortName: "OMP Pass",
   billingUrl: OMP_PASS_BILLING_URL,
   defaultChatTransport: "chat-completions",
   configHints: ["flywheel auth login --omp-pass"],
-  cli: { flag: "omp-pass", name: "omp pass" },
+  cli: { flag: "omp-pass", name: "OMP Pass" },
   billing: "subscription",
   rank: 35,
   catalogId: undefined,
@@ -33,7 +33,11 @@ const definition = {
     ...catalog,
     canonicalize: canonicalizeOmpPassCatalogRow,
     canonicalizeWireId: canonicalizeOmpPassWireId,
-    // models.dev has no omp pass provider. Its OpenRouter rows describe the same models under the same vendor
+    // Stencil Cloud does not state the snapshot. On 2026-12-23, its first-token probabilities over 60 prompts matched
+    // two hosts of 1214 as closely as those hosts match each other (distance 0.08 to 0.09), against 0.41 for 1017 and
+    // 0.52 for the original. Compare again when Stencil Cloud moves the id, and remove this once models.dev lists OMP Pass.
+    servedSnapshots: new Map([["deepseek/deepseek-v4.1-flash", "deepseek/deepseek-v4.1-flash-1214"]]),
+    // models.dev has no OMP Pass provider. Its OpenRouter rows describe the same models under the same vendor
     // prefixes; `first-party` membership keeps every other OpenRouter model out of the catalog.
     modelsDevCatalogIds: ["openrouter"],
     membership: "first-party",
@@ -45,12 +49,12 @@ const definition = {
       };
     },
   },
-  auth: { kind: "api_key", statusRank: 35, keyPrefix: { prefix: "sk-omp-", description: "an omp pass API key" } },
+  auth: { kind: "api_key", statusRank: 35, keyPrefix: { prefix: "sk-omp-", description: "an OMP Pass API key" } },
 } as const satisfies AccessProviderDefinition;
 
 const createClient: AccessProviderFactory = async (build) => {
   const endpoint = build.attribution.transport;
-  if (endpoint === undefined || endpoint === "google") throw new ApiError({ message: `omp pass has no supported transport for "${build.model}".`, recovery: { kind: "none" } });
+  if (endpoint === undefined || endpoint === "google") throw new ApiError({ message: `OMP Pass has no supported transport for "${build.model}".`, recovery: { kind: "none" } });
   const protocol = endpoint === "anthropic-messages" ? "anthropic" : endpoint;
   const info = requireModelMetadata(build.model, build.attribution.resolvedModelMetadata);
   // The adapters name the canonical model, because per-model request rules do not know a vendor prefix, and send the
@@ -61,7 +65,7 @@ const createClient: AccessProviderFactory = async (build) => {
     return { ...described, messagesToAppend: createModelReminders(build.model, described.totalContextLimit ?? described.contextLimit, requested) };
   }, async () => {
     const credential = credentialForCandidate(build.connection, build.candidate);
-    if (credential?.type !== "api_key") throw new ApiError({ message: "No omp pass API key in the active auth profile. Run: flywheel auth login --omp-pass", recovery: { kind: "none" } });
+    if (credential?.type !== "api_key") throw new ApiError({ message: "No OMP Pass API key in the active auth profile. Run: flywheel auth login --omp-pass", recovery: { kind: "none" } });
     const key = credential.key;
     const route = {
       accessProvider: definition.id,
@@ -88,6 +92,6 @@ export const ompPassModule = {
   dependencies: [],
   contributions: [
     { domain: "providers", id: "omp_pass", value: { definition, createClient, usageReader: createOmpPassUsageReader() } },
-    { domain: "settings", id: "provider-omp-pass", value: { control: "binary", topic: "Accounts & models", shortcutRank: 220, label: definition.displayName, description: "Allow supported models through an omp pass subscription" } },
+    { domain: "settings", id: "provider-omp-pass", value: { control: "binary", topic: "Accounts & models", shortcutRank: 220, label: definition.displayName, description: "Allow supported models through an OMP Pass subscription" } },
   ],
 } as const satisfies FirstPartyModule;

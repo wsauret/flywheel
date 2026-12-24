@@ -201,7 +201,7 @@ function mapChatCompletionsStopReason(finishReason: string): CompletedStopReason
  *  explicit off because several mirrors (gemini, gpt) default reasoning on
  *  as the upstream adapter found; always-thinking models
  *  that reject off get the param omitted. Other endpoints take the flat
- *  OpenAI `reasoning_effort`, omitted when off. omp pass reasons when the param
+ *  OpenAI `reasoning_effort`, omitted when off. OMP Pass reasons when the param
  *  is omitted, so off needs an explicit `none` on each model that declares it;
  *  a model that does not declare it always reasons. Copilot's chat-completions
  *  models reject the param entirely. DeepSeek thinks by default, so off needs

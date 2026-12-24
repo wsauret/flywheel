@@ -188,6 +188,8 @@ A provider that can make pictures declares one image route beside its client fac
 
 A provider definition owns model serveability through settled catalog evidence and transport capability, not through static model-id validation. For agent models, shipped providers declare no membership predicates, static baselines, canonical-alias tables, or provider defaults; exact first-party extraction, limits, metadata namespaces, evidenced wire cleanup, and an optional first-party fetch stay inside the provider contribution.
 
+A provider that models.dev does not list can record the snapshot behind an undated wire id of its own listing, when a comparison with known hosts proved it. The record names a listed row and never adds one.
+
 Not: Hardcoded per-provider model lists or alias tables.
 
 ## ARCH-PROVIDERS-018: Saved catalog evidence is fenced by account lineage
