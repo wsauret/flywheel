@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { modelAssignmentText, modelLabelColumn, modelText, providerChainText } from "../../../../../src/tui/modals/model/model-modal-text.js";
+import { markerKeyText, modelAssignmentText, modelLabelColumn, modelText, providerChainText } from "../../../../../src/tui/modals/model/model-modal-text.js";
 import { contextLine } from "../../../../../src/tui/modals/model/model-modal-chrome.js";
 import { displayWidth } from "../../../../../src/tui/terminal/text.js";
 import { fakeRow, styledTextContent, theme } from "./_model-modal-fixtures";
@@ -200,7 +200,7 @@ test("the picker says it is loading, then opens with the current row in view", a
     expect(result.captureCharFrame()).not.toContain("model-159");
   } finally { result.renderer.destroy(); }
 });
-test.each([100, 60, 40])("the Fast switch shows only for a model that offers Fast and keeps the layout at %d columns", async (width) => {
+test.each([100, 60, 40])("the Fast line shows only for a model that offers Fast and keeps the layout at %d columns", async (width) => {
   const [{ testRender }, { createComponent }, { ThemeProvider }, { ModelModal }] = await Promise.all([
     import("../../../../helpers/tui-render.js"), import("solid-js/web"),
     import("../../../../../src/tui/context/theme.js"), import("../../../../../src/tui/modals/model/model-modal.js"),
@@ -225,6 +225,7 @@ test.each([100, 60, 40])("the Fast switch shows only for a model that offers Fas
     for (let i = 0; i < all.length; i++) all.push(...all[i]!.getChildren());
     return all.find((node): node is TextRenderable => node instanceof TextRenderable && node.plainText.includes(part))!;
   };
+  const stateColor = (part: string) => text(part).content.chunks[0]!.fg;
   const frame = async (change: Partial<ModelModalState>): Promise<string> => {
     setState((previous) => ({ ...previous, ...change }));
     await result.renderOnce();
@@ -236,38 +237,38 @@ test.each([100, 60, 40])("the Fast switch shows only for a model that offers Fas
   try {
     await result.renderOnce();
     const plain = await frame({ cursor: 0 });
-    expect(plain).not.toContain("Fast");
-    expect(plain).not.toContain("ctrl+f");
+    expect(plain).not.toContain("Fast o");
+    expect(plain).not.toContain("tab fast");
     expect(plain).toContain("$4 / 1M");
 
     const off = await frame({ cursor: 1 });
-    expect(off).toContain("[ ] Fast");
+    expect(off).toContain("› Fast off");
     expect(words(off)).toContain("2x speed, increased usage");
-    expect(off).toContain("ctrl+f fast");
+    expect(off).toContain("tab fast");
     expect(off).toContain("$4 / 1M");
-    expect(text("2x speed").fg).toEqual(text("esc close").fg);
-    expect(text("[ ] Fast").fg).not.toEqual(text("esc close").fg);
+    expect(stateColor("› Fast off")).toEqual(text("esc close").fg);
     expect(places(off)).toEqual(places(plain));
-    const line = off.split("\n").findIndex((row) => row.includes("[ ] Fast"));
+    const line = off.split("\n").findIndex((row) => row.includes("Fast off"));
     await result.mockMouse.click(off.split("\n")[line]!.indexOf("Fast"), line);
     expect(toggles).toBe(1);
 
     const on = await frame({ pendingSpeed: "fast" });
-    expect(on).toContain("[x] Fast");
+    expect(on).toContain("» Fast on");
+    expect(stateColor("» Fast on")).not.toEqual(text("esc close").fg);
     expect(text("$8 / 1M").plainText).toMatch(/^\$8 \/ 1M +\$0\.80 \/ 1M +\$50 \/ 1M/);
     expect(on).not.toContain("$4 / 1M");
     expect(places(on)).toEqual(places(plain));
 
-    // Without words from the provider, the switch states the fast price against the standard price.
+    // Without words from the provider, the line states the price at the other speed.
     const priced = await frame({ cursor: 2 });
-    expect(priced).toContain("[x] Fast");
-    expect(text("faster").plainText.replaceAll("\n", " ")).toBe("faster replies at $8 in and $50 out per million tokens, instead of $4 and $25");
+    expect(words(priced)).toContain("» Fast on · standard is $4 in, $25 out");
+    expect(words(await frame({ pendingSpeed: "standard" }))).toContain("› Fast off · faster at $8 in, $50 out");
     expect(places(priced)).toEqual(places(plain));
 
-    // The saved speed alone turns the switch on, and a model without Fast keeps its own price and no switch.
-    expect(await frame({ cursor: 1, pendingSpeed: undefined, modelOptions: options.map((row) => ({ ...row, speed: "fast" as const })) })).toContain("[x] Fast");
+    // The saved speed alone turns the switch on, and a model without Fast keeps its own price and no line.
+    expect(await frame({ cursor: 1, pendingSpeed: undefined, modelOptions: options.map((row) => ({ ...row, speed: "fast" as const })) })).toContain("» Fast on");
     const without = await frame({ cursor: 0 });
-    expect(without).not.toContain("Fast");
+    expect(without).not.toContain("Fast o");
     expect(without).toContain("$4 / 1M");
 
     // On a short terminal the list and the Fast text give up lines, never the heading, the scope, the prices, or a hint.
@@ -275,8 +276,8 @@ test.each([100, 60, 40])("the Fast switch shows only for a model that offers Fas
     const many = Array.from({ length: 20 }, (_, index) => ({ ...options[2]!, model: `priced-${index}`, label: `priced-${index}` }));
     await frame({ modelOptions: many, cursor: 0, scopeToggleAvailable: true });
     const short = await frame({});
-    for (const shown of ["Effort: build", "This chat only.", "> priced-0", "[ ] Fast", "$4 / 1M", "Providers:", "ctrl+f fast", "ctrl+g scope", "esc close", "╰──"]) expect(short).toContain(shown);
-    if (width === 100) expect(short).toContain("instead of $4 and $25");
+    for (const shown of ["Effort: build", "This chat only.", "> priced-0", "› Fast off", "$4 / 1M", "Providers:", "tab fast", "ctrl+g scope", "esc close", "╰──"]) expect(short).toContain(shown);
+    if (width === 100) expect(short).toContain("faster at $8 in, $50 out");
   } finally { result.renderer.destroy(); }
 });
 describe("model modal rendering structure", () => {
@@ -400,6 +401,32 @@ describe("model modal rendering structure", () => {
     expect(styledTextContent(compact)).toBe("> gpt-6.3-... Adaptive");
     const compactHigh = styledTextContent(modelText(fixed, false, theme, 22, column));
     expect(compactHigh.indexOf("High")).toBe(styledTextContent(compact).indexOf("Adaptive"));
+  });
+
+  test("a model that offers Fast has one mark after its effort, in one column, that shows whether Fast is on", () => {
+    const option = { slot: roleSlot("chat"), selectable: true, efforts: ["low", "high"], effort: "high", providers: [] } as const;
+    const quick: ModelOptionRow = { ...option, model: "quick", label: "quick", current: true, fast: {} };
+    const plain: ModelOptionRow = { ...option, model: "plain", label: "plain", current: true };
+    const effortless: ModelOptionRow = { ...option, model: "effortless", label: "effortless", efforts: [], fast: {} };
+    const column = modelLabelColumn([quick, plain, effortless]);
+    const row = (of: ModelOptionRow, speed?: "fast" | "standard", width = 52) => modelText(of, false, theme, width, column, undefined, speed);
+    const mark = (text: ReturnType<typeof row>) => text.chunks.find((chunk) => /[›»]/.test(chunk.text));
+
+    expect(styledTextContent(row(quick))).toEndWith("High   › ●");
+    expect(mark(row(quick))?.fg).toEqual(theme.textMuted);
+    expect(styledTextContent(row(quick, "fast"))).toEndWith("High   » ●");
+    expect(mark(row(quick, "fast"))?.fg).toEqual(theme.primary);
+    expect(styledTextContent(row({ ...quick, speed: "fast" }))).toContain("»");
+    expect(styledTextContent(row({ ...quick, speed: "fast" }, "standard"))).toContain("›");
+    // A model without Fast has no mark and keeps its column, and a model without an effort keeps its mark in it.
+    expect(mark(row(plain, "fast"))).toBeUndefined();
+    expect(styledTextContent(row(plain)).indexOf("●")).toBe(styledTextContent(row(quick)).indexOf("●"));
+    expect(styledTextContent(row(effortless)).indexOf("›")).toBe(styledTextContent(row(quick)).indexOf("›"));
+    for (const of of [quick, plain, effortless]) expect(displayWidth(styledTextContent(row(of, "fast", 26)))).toBeLessThanOrEqual(26);
+    expect(mark(row(quick, "fast", 26))).toBeUndefined();
+    // The key names Fast only for a list that offers it.
+    expect(styledTextContent(markerKeyText(theme, true))).toBe(" » fast  ★ default  ● current");
+    expect(styledTextContent(markerKeyText(theme, false))).toBe(" ★ default  ● current");
   });
 
   test("tagged and untagged rows keep one meter column when long labels must truncate", () => {

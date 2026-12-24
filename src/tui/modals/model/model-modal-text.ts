@@ -5,6 +5,10 @@ import type { ModelAssignmentRow, ModelOptionRow, ModelSelectionEffort } from ".
 import type { RuntimeAuthView } from "../../../protocol/auth/auth-status-protocol-types.js"
 import { isModelTierReference } from "../../../protocol/auth/model-tier-reference.js"
 import { SELECTABLE_EFFORTS } from "../../../infra/providers/llm/models/reasoning-effort.js"
+import { formatTokenPrice } from "../../../protocol/client/format.js"
+import { wrapHints } from "../../terminal/hint-lines.js"
+import { fastSwitchOn } from "./model-modal-cost.js"
+import type { ModelModalState } from "./model-modal-types.js"
 
 export function modelAssignmentText(row: ModelAssignmentRow, selected: boolean, theme: TuiTheme, labelWidth: number, width: number, labelStyle: "plain" | "heading" = "plain", auth?: RuntimeAuthView): StyledText {
   const headingLabel = labelStyle === "heading"
@@ -43,6 +47,8 @@ export interface ModelLabelColumn {
   readonly labelWidth: number
   readonly effortWidth: number
   readonly markersWidth: number
+  /** Whether any row of the list offers Fast, so every row keeps a column for its mark. */
+  readonly offersFast: boolean
 }
 
 export function modelLabelColumn(rows: readonly ModelOptionRow[]): ModelLabelColumn {
@@ -50,12 +56,20 @@ export function modelLabelColumn(rows: readonly ModelOptionRow[]): ModelLabelCol
     labelWidth: Math.max(MIN_LABEL_CELLS, ...rows.map((row) => displayWidth(modelOptionLabel(row)))),
     effortWidth: Math.max(MIN_EFFORT_WORD_CELLS, ...rows.flatMap((row) => row.efforts.map((effort) => effortDisplayLabel(effort).length))),
     markersWidth: Math.max(0, ...rows.map((row) => displayWidth(rowMarkers(row).map((marker) => marker.text).join("")))),
+    offersFast: rows.some((row) => row.fast !== undefined),
   }
 }
 
 function modelOptionLabel(row: ModelOptionRow): string {
   return row.inherit ? `${row.label}${inheritDetail(row)}` : row.label
 }
+
+/** The mark of a model that offers Fast, with the space before it: one chevron at standard speed, two while Fast is on. */
+const FAST_MARKS = {
+  on: { text: " »", tone: "primary" },
+  off: { text: " ›", tone: "textMuted" },
+} as const satisfies { readonly [state: string]: RowMarker }
+const FAST_MARK_CELLS = 2
 
 interface RowMarker {
   readonly text: string
@@ -73,9 +87,10 @@ function rowMarkers(row: ModelOptionRow): RowMarker[] {
   return markers
 }
 
-/** The key to the row markers, in the order that a row shows them. */
-export function markerKeyText(theme: TuiTheme): StyledText {
+/** The key to the row markers, in the order that a row shows them. It names Fast only for a list that offers it. */
+export function markerKeyText(theme: TuiTheme, offersFast: boolean): StyledText {
   return new StyledText([
+    ...(offersFast ? [stFg(theme[FAST_MARKS.on.tone])(FAST_MARKS.on.text), stFg(theme.textMuted)(" fast ")] : []),
     stFg(theme[DEFAULT_MARKER.tone])(DEFAULT_MARKER.text),
     stFg(theme.textMuted)(" default "),
     stFg(theme[CURRENT_MARKER.tone])(CURRENT_MARKER.text),
@@ -83,8 +98,8 @@ export function markerKeyText(theme: TuiTheme): StyledText {
   ])
 }
 
-/** A picker row: cursor, label column, effort meter and word, then markers.
- *  Narrow rows omit the meter and markers to retain the name and effort word.
+/** A picker row: cursor, label column, effort meter and word, Fast mark, then markers.
+ *  Narrow rows omit the meter, the mark, and the markers to retain the name and effort word.
  *  A row that cannot be selected shows its reason instead of effort.
  *  Picker rows name the model only: the access provider is resolved
  *  from the family chain at request time, so it is not part of the choice. */
@@ -95,21 +110,24 @@ export function modelText(
   width: number,
   column = modelLabelColumn([row]),
   pendingEffort?: ModelSelectionEffort,
+  pendingSpeed?: ModelModalState["pendingSpeed"],
 ): StyledText {
   const reason = !row.selectable && row.reason ? row.reason : undefined
   const showsEffort = reason === undefined && row.efforts.length > 0
   const effort = pendingEffort ?? row.effort
-  const effortColumnsWidth = 2 + METER_CELLS + 1 + column.effortWidth
+  const effortColumnsWidth = 2 + METER_CELLS + 1 + column.effortWidth + (column.offersFast ? FAST_MARK_CELLS : 0)
   const unreservedWidth = width - 2 /* cursor and leading space */ - column.markersWidth
   // Every row of a list turns compact at the same width, with or without an effort of its own.
   const compact = unreservedWidth - effortColumnsWidth < MIN_LABEL_CELLS
+  // A model can offer Fast without an effort to choose. Its mark stays in the column of the other marks.
+  const showsFast = !compact && reason === undefined && row.fast !== undefined
   const word = effortDisplayLabel(effort).padEnd(column.effortWidth)
   const markers = compact ? [] : rowMarkers(row).map((marker) => stFg(theme[marker.tone])(marker.text))
   // The refusal must keep space beside the name even when the badges yield.
   const reasonWidth = compact && reason ? Math.min(displayWidth(reason) + 1, Math.max(0, width - 2 - MIN_LABEL_CELLS)) : 0
   const labelCell = compact
     ? Math.max(0, Math.min(column.labelWidth, width - 2 - (showsEffort ? 1 + word.length : 0) - reasonWidth))
-    : Math.min(column.labelWidth, unreservedWidth - (showsEffort ? effortColumnsWidth : 0))
+    : Math.min(column.labelWidth, unreservedWidth - (showsEffort || showsFast ? effortColumnsWidth : 0))
   const label = labelChunks(row, labelCell, theme)
   const labelPad = labelCell - label.reduce((total, chunk) => total + displayWidth(chunk.text), 0)
   const chunks: TextChunk[] = [
@@ -125,6 +143,11 @@ export function modelText(
     if (!compact) chunks.push(stFg(theme.text)("  "), ...effortMeter(row, effort, emphasized, theme))
     chunks.push(stFg(emphasized ? theme.primary : theme.textMuted)(` ${word}`))
   }
+  if (showsFast) {
+    const mark = fastMark(fastSwitchOn(row, pendingSpeed))
+    if (!showsEffort) chunks.push(stFg(theme.text)(" ".repeat(effortColumnsWidth - FAST_MARK_CELLS)))
+    chunks.push(stFg(theme[mark.tone])(mark.text))
+  } else if (showsEffort && !compact && column.offersFast) chunks.push(stFg(theme.text)(" ".repeat(FAST_MARK_CELLS)))
   chunks.push(...markers)
   if (reason) {
     const usedWidth = chunks.reduce((total, chunk) => total + displayWidth(chunk.text), 0)
@@ -132,6 +155,39 @@ export function modelText(
     if (reasonText) chunks.push(stFg(theme.warning)(reasonText))
   }
   return new StyledText(chunks)
+}
+
+function fastMark(on: boolean): RowMarker {
+  return on ? FAST_MARKS.on : FAST_MARKS.off
+}
+
+function fastState(on: boolean): string {
+  return `${fastMark(on).text.trim()} Fast ${on ? "on" : "off"}`
+}
+
+function otherSpeedPrice(option: ModelOptionRow, on: boolean): string {
+  const cost = on ? option.cost : option.fast?.cost
+  if (cost === undefined) return on ? "faster replies" : "faster, price not stated"
+  return `${on ? "standard is" : "faster at"} ${formatTokenPrice(cost.input)} in, ${formatTokenPrice(cost.output)} out`
+}
+
+/** The state of Fast on a model that offers it, then the provider's own words, or the price at the other speed when
+ *  the provider gives none: the prices above the line are those of the speed in force. */
+function wrappedFastLine(option: ModelOptionRow, on: boolean, width: number): readonly string[] {
+  return wrapHints(`${fastState(on)} · ${option.fast?.description ?? otherSpeedPrice(option, on)}`.split(" "), width, " ")
+}
+
+/** The rows that the Fast line of a model takes in the taller of its two states. Zero for a model without Fast. */
+export function fastLineHeight(option: ModelOptionRow, width: number): number {
+  return option.fast === undefined ? 0 : Math.max(wrappedFastLine(option, true, width).length, wrappedFastLine(option, false, width).length)
+}
+
+/** The line under the prices that says whether Fast is on. Empty for a model that does not offer Fast. */
+export function fastLineText(option: ModelOptionRow | undefined, on: boolean, theme: TuiTheme, width: number): StyledText {
+  if (option?.fast === undefined) return new StyledText([])
+  const text = wrappedFastLine(option, on, width).join("\n")
+  const stateLength = fastState(on).length
+  return new StyledText([stFg(theme[fastMark(on).tone])(text.slice(0, stateLength)), stFg(theme.textMuted)(text.slice(stateLength))])
 }
 
 function labelChunks(row: ModelOptionRow, labelCell: number, theme: TuiTheme): TextChunk[] {
