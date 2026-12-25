@@ -130,7 +130,7 @@ export async function runManagedShell(options: ManagedShellExecutionOptions & Ex
     await releaseSpool(false);
     throw error;
   }
-  foregroundHold?.running();
+  const commandEnded = foregroundHold?.running();
   if (options.onExited) void owned.exited.then(options.onExited, options.onExited);
   const startedAtMs = Date.now();
   const toolUseId = context.toolUseId;
@@ -200,7 +200,7 @@ export async function runManagedShell(options: ManagedShellExecutionOptions & Ex
     // A command that exited stays held until its call returns, with nothing
     // left to move.
     if (first === "aborted") foregroundHold?.cleanup();
-    if (first === "exited") foregroundHold?.settled();
+    if (first === "exited") commandEnded?.();
     if (first === "aborted") {
       await managed.interrupt();
       await managed.done;

@@ -84,9 +84,9 @@ describe("foreground Bash hold controller", () => {
     const detached = controller.register("toolu_detached");
     const held = controller.register("toolu_held");
     const moving = controller.register("toolu_moving");
-    for (const hold of [detached, held, moving]) hold.running();
-    detached.settled();
-    held.settled();
+    const [detachedEnded, heldEnded, movingEnded] = [detached, held, moving].map(hold => hold.running());
+    detachedEnded?.();
+    heldEnded?.();
     expect(publications.at(-1)).toEqual(["toolu_detached", "toolu_held", "toolu_moving"]);
 
     expect(controller.release("toolu_detached")).toBe(true);
@@ -98,7 +98,7 @@ describe("foreground Bash hold controller", () => {
     const transfer = controller.transferForReplacement().then(() => { settled = true; });
     await Bun.sleep(1);
     expect(settled).toBe(false);
-    moving.settled();
+    movingEnded?.();
     await transfer;
     expect(publications.at(-1)).toEqual([]);
 

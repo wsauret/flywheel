@@ -11,11 +11,10 @@ export interface ForegroundBashHold {
   readonly released: Promise<ForegroundBashReleaseReason>;
   /** The held command's launch ran: a release from here on moves a running
    *  command, which reports through `cleanup()`. A launch that has not
-   *  started has nothing to move. */
-  running(): void;
-  /** The command ended in its tool call, which still prepares its result: a
-   *  release from here on has nothing to move, and nothing waits for it. */
-  settled(): void;
+   *  started has nothing to move. The returned function states that the
+   *  command ended in its tool call, which still prepares its result: a
+   *  release from then on has nothing to move, and nothing waits for it. */
+  running(): () => void;
   /** Ends the hold: the call ended, or, after a release, the session
    *  registry tracks its command. */
   cleanup(): void;
@@ -89,11 +88,11 @@ export function createForegroundBashHoldController(
         running() {
           isRunning = true;
           transferIfMoving();
-        },
-        settled() {
-          isRunning = false;
-          transferring.delete(transferred.promise);
-          transferred.resolve();
+          return () => {
+            isRunning = false;
+            transferring.delete(transferred.promise);
+            transferred.resolve();
+          };
         },
         cleanup() {
           if (cleaned) return;
