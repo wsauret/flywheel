@@ -1,0 +1,131 @@
+webview/src/app/transcript/render-ownership-fixture.ts
+  h_4b47e9e4a8b456 487,496
+webview/src/app/transcript/blocks/agents/agent-group-fixture.ts
+  h_4b47e9e4a8b456 11-12,23
+tests/unit/orchestration/modules/subagents/tool-summary-reopen.test.ts
+  h_4b47e9e4a8b456 67
+  h_4b47e9e4a8b456 66
+src/tui/transcript/output-blocks/agents/workflow-card.tsx
+  h_4b47e9e4a8b456 8,91-92,230,263
+tests/unit/orchestration/modules/workflows/final-cards.test.ts
+  h_4b47e9e4a8b456 128-129
+docs/architecture.md
+  h_4b47e9e4a8b456 346
+src/protocol/transcript/refused-launch.ts
+  h_4b47e9e4a8b456 5-6,10
+src/protocol/client/work/workflow/workflow-card.ts
+  h_4b47e9e4a8b456 117-118,525,582
+  h_4b47e9e4a8b456 548,555,581,587-593,606,608,618,635-636,641
+src/tui/modules/workflows/index.tsx
+  h_4b47e9e4a8b456 9,25-26,31-36,89-92,96-98,100,102-103,106,110-111,115-116,122,126,129,134-137,140-142,150,155,167,173-174
+src/orchestration/modules/workflows/history/final-cards.ts
+  h_4b47e9e4a8b456 105,134,160-162,165-166
+src/orchestration/app-service/projections/output/output-projection.ts
+  h_4b47e9e4a8b456 96-97,434-439,445,449-452,457,459
+src/orchestration/session/conversation/transcript/conversation-block-projection.ts
+  h_4b47e9e4a8b456 535
+src/tui/transcript/output-blocks/block-renderer.tsx
+  h_4b47e9e4a8b456 41
+tests/unit/tui/modals/session-picker/session-preview-pane.test.tsx
+  h_4b47e9e4a8b456 223,233,236-237,243,249
+src/protocol/runtime-liveness.ts
+  h_4b47e9e4a8b456 417-418,420
+src/infra/substrate/events/output-blocks.ts
+  h_4b47e9e4a8b456 358-360
+src/orchestration/session/publication/session-fork-cards.ts
+  h_4b47e9e4a8b456 1-89
+src/orchestration/session-store/duration.ts
+  h_4b47e9e4a8b456 3,30,59-64
+docs/architecture-intent/sessions.md
+  h_4b47e9e4a8b456 187-192
+src/protocol/client/work/session-controls.ts
+  h_4b47e9e4a8b456 81-84
+src/protocol/runtime/app-service-types.ts
+  h_4b47e9e4a8b456 369
+docs/product-intent/interaction.md
+  h_4b47e9e4a8b456 349,365,631
+src/orchestration/modules/subagents/history/tool-summary.ts
+  h_4b47e9e4a8b456 87
+src/tui/modules/workflows/cards.ts
+  h_4b47e9e4a8b456 34-37,40,64-65,97-98
+tests/unit/tui/transcript/output-blocks/agents/agent-group-read-runs.test.ts
+  h_4b47e9e4a8b456 233,241,303,307-322,450-451,457,461-462,471,473,500-501,507,509
+src/orchestration/modules/subagents/history/subagent-history.ts
+  h_4b47e9e4a8b456 5,30,39,41,72-74,82
+tests/unit/tui/child-viewer/_child-session-viewer-fixtures.ts
+  h_4b47e9e4a8b456 14
+src/infra/substrate/store/fact-retention-registry.ts
+  h_4b47e9e4a8b456 138-139,155-156
+tests/unit/orchestration/session/runtime-facts/copied-tool-cards.test.ts
+  h_4b47e9e4a8b456 1-28
+tests/unit/orchestration/session/session-fork-evidence.test.ts
+  h_4b47e9e4a8b456 1,3-4,11-13,19-22,26-37,48-49,79-80,83,96-101,104,107-109,230-234,245-251,254-259,262,276-277,287-288,290,314-361,366-367,369-370,374-498,500-548,550-551,554-567
+  h_4b47e9e4a8b456 568-573
+tests/unit/protocol/client/work/subagent-line.test.ts
+  h_4b47e9e4a8b456 73-76,79
+src/orchestration/session/manager.ts
+  h_4b47e9e4a8b456 372
+tests/unit/orchestration/session/_session-manager-fixtures.ts
+  h_4b47e9e4a8b456 33-34
+webview/src/app/transcript/blocks/agents/agent-group-controls.test.ts
+  h_4b47e9e4a8b456 66-68,71,75-80
+webview/src/modules/workflows/inspection.test.ts
+  h_4b47e9e4a8b456 9-10,252-310
+src/orchestration/session/conversation/transcript/subagent-card-ownership.ts
+  h_4b47e9e4a8b456 107-111,114
+src/orchestration/session/runtime-facts/module-tool-history.ts
+  h_4b47e9e4a8b456 3,6,245-255,258
+src/orchestration/session/publication/session-fork-evidence.ts
+  h_4b47e9e4a8b456 18,37-38,54-55,67,73-74,172-180,182-183,186,188-189,191,195-199
+webview/src/app/transcript/blocks/agents/agent-group.tsx
+  h_4b47e9e4a8b456 51,56,91-93,110
+src/orchestration/modules/subagents/history/parent-runs.ts
+  h_4b47e9e4a8b456 260,262-263,368,383,619
+  h_4b47e9e4a8b456 261
+src/tui/transcript/output-blocks/agents/agent-group-block.tsx
+  h_4b47e9e4a8b456 60,69
+tests/unit/orchestration/app-service/output-projection-child-cards.test.ts
+  h_4b47e9e4a8b456 166-205
+tests/unit/tui/modules/workflows.test.tsx
+  h_4b47e9e4a8b456 76-78,83-84,90-91,95,97-101,106-113,163-179
+tests/unit/tui/transcript/output-blocks/agents/_agent-group-render.ts
+  h_4b47e9e4a8b456 18-19,58
+src/tui/modules/workflows/activity-block.tsx
+  h_4b47e9e4a8b456 41,63,67-69,113
+  h_4b47e9e4a8b456 42,51-52,64,78,86,125,138-139,250
+src/orchestration/session/runtime-facts/copied-tool-cards.ts
+  h_4b47e9e4a8b456 1-110
+src/infra/substrate/projection/projection-fold-cache.ts
+  h_4b47e9e4a8b456 129-132,135
+src/protocol/transcript/transcript-protocol-schemas.ts
+  h_4b47e9e4a8b456 134,144,154
+webview/src/modules/workflows/card.tsx
+  h_4b47e9e4a8b456 7,83,198-199,211,226,269-270,278-279,287,296-297,299-300,303
+tests/unit/tui/transcript/output-blocks/agents/subagent-line.test.tsx
+  h_4b47e9e4a8b456 29,32,140,169-183
+src/orchestration/module-contract/module-seams.ts
+  h_4b47e9e4a8b456 333-336
+scripts/aggregate-read-allowlist.ts
+  h_4b47e9e4a8b456 59
+src/orchestration/modules/subagents/history/child-measures.ts
+  h_4b47e9e4a8b456 24,82-83,85
+src/orchestration/app-service/projections/output/transcript-projection-cache.ts
+  h_4b47e9e4a8b456 2-3,71,74,295,559,563-564,592-602
+src/orchestration/session/runtime-facts/session-duration-projection.ts
+  h_4b47e9e4a8b456 2,12-18,32,35,39,51-89
+tests/unit/protocol/client/work/workflow/workflow-card.test.ts
+  h_4b47e9e4a8b456 346-362
+webview/src/modules/workflows/activity.tsx
+  h_4b47e9e4a8b456 25-26,36,92,96,99-100
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "b12e430839ff8d6982f2f226f4a7ca0ca9c32f6b",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
