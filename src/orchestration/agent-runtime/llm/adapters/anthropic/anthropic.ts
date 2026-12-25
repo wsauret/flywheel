@@ -305,9 +305,9 @@ export async function createAnthropicAdapter(
     candidate?: AccessProviderCandidate;
     /** Exact catalog transport ID, when `defaultModel` is the canonical model instead of the wire. */ wireModelId?: string;
     /** The availability owner bound to the account this adapter spends from.
-     *  The Anthropic API's rate-limit headers fold into it, so a throttled
-     *  account holds back every request until its stated reset. An adapter
-     *  built outside the composition root records none. */
+     *  The Anthropic API's rate-limit headers fold into it, so every request
+     *  takes its other routes before a throttled account until its stated
+     *  reset. An adapter built outside the composition root records none. */
     availability?: ProviderAvailability;
     /** The clock of the stream deadline (default: monotonic time and real timers). A deadline test injects a
      *  controlled clock. */ livenessClock?: StreamLivenessOptions["clock"];

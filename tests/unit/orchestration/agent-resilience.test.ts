@@ -1,8 +1,9 @@
 import { describe, it, expect } from "bun:test"
-import { runWithResilience } from "../../../src/orchestration/agent-runtime/runner/agent-resilience.js"
+import { PROVIDER_NOTICE_SCOPE, runWithResilience } from "../../../src/orchestration/agent-runtime/runner/agent-resilience.js"
 import { workerOutcome } from "../../../src/orchestration/workflow-host/attempt/worker-outcome.js"
 import type { AgentRunResult } from "../../../src/orchestration/agent-runtime/types.js"
 import type { ConnectionState } from "../../../src/infra/substrate/events/output-blocks.js"
+import { applySessionNoticeOperation, type SessionNotice, type SessionNoticeOperation } from "../../../src/infra/substrate/events/session-notice.js"
 import { exhaustedProvidersCopy } from "../../../src/infra/providers/llm/errors/provider-error-copy.js"
 
 describe("workerOutcome", () => {
@@ -92,6 +93,20 @@ describe("runWithResilience", () => {
     expect(result.terminal).toMatchObject({ kind: "stream_stalled", message: "stalled 3" })
     expect(messages).toHaveLength(1)
     expect(states).toEqual(["connected"])
+  })
+
+  it("ends the reconnect notice of a failed run before the recovery states its own wait", async () => {
+    let notices: readonly SessionNotice[] = []
+    const onNotice = (operation: SessionNoticeOperation): void => { notices = applySessionNoticeOperation(notices, operation, 0) }
+    let runs = 0
+    let besideTheWait: readonly string[] | undefined
+    await runWithResilience(async () => {
+      runs += 1
+      if (runs > 1) return ok()
+      onNotice({ type: "upsert", notice: { id: "retry", scope: PROVIDER_NOTICE_SCOPE, presentation: "provider.reconnect_progress", severity: "warning", title: "Reconnecting to model provider", message: "busy" } })
+      return { servedRequests: 0, durationMs: 1, terminal: { kind: "api_overloaded", message: "busy" } }
+    }, { onNotice, recover: async () => { besideTheWait = notices.map(({ title }) => title); return {} } })
+    expect(besideTheWait).toEqual([])
   })
 
   it("returns the success of a recovered turn, and an abort during recovery ends the turn as aborted", async () => {

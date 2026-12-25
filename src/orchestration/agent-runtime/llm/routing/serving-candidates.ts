@@ -4,7 +4,7 @@ import { canonicalModelId } from "../../../../infra/providers/model-id.js"
 import { errorMessage } from "../../../../infra/diagnostics/error-message.js"
 import { Log } from "../../../../infra/diagnostics/log.js"
 import { candidateCredentialLineage, type EffectiveProviderConnection } from "./client-factory.js"
-import { candidateReadiness } from "./failover-client.js"
+import { candidateReadiness, type CandidateReadiness } from "./failover-client.js"
 import type { ProviderAvailabilityOwner, RequestAdmission } from "./provider-availability-types.js"
 import { getSharedProviderAvailability } from "./shared-provider-availability.js"
 
@@ -16,12 +16,20 @@ interface ServingCapture {
   readonly requestAdmission: (candidates: readonly AccessProviderCandidate[]) => Promise<RequestAdmission>
 }
 
-/** The candidate that would serve each plan's model now, by the readiness rule a request walk applies: the first
- *  ready candidate, else the first that waits on a recheck. The availability binding is new, so it reads the shared
- *  authority once, now, for every plan: the accounts' rows and each plan model's own rows on them. A model that no
- *  candidate can serve has no entry. `providerAvailability` overrides the process-wide owner in tests. */
-export async function servingCandidates(capture: ServingCapture, plans: readonly AdmittedFailoverPlan[], providerAvailability?: ProviderAvailabilityOwner): Promise<ReadonlyMap<string, AccessProviderCandidateAttribution>> {
-  const serving = new Map<string, AccessProviderCandidateAttribution>()
+/** The candidate that a request for a model would ask now. */
+interface ServingCandidate {
+  readonly attribution: AccessProviderCandidateAttribution
+  /** False while a rate limit or an outage stands on the candidate, or while no request rechecked its provider after
+   *  an outage. A request still asks it, but nothing yet says that it can serve again. */
+  readonly untroubled: boolean
+}
+
+/** The candidate that a request would ask for each plan's model now, by the readiness rule a request walk applies: the
+ *  first ready candidate, else the first troubled one, else the first that waits on a quota recheck. The availability
+ *  binding is new, so it reads the shared authority once, now, for every plan: the accounts' rows and each plan
+ *  model's own rows on them. A model that no candidate can serve has no entry. `providerAvailability` overrides the process-wide owner in tests. */
+export async function servingCandidates(capture: ServingCapture, plans: readonly AdmittedFailoverPlan[], providerAvailability?: ProviderAvailabilityOwner): Promise<ReadonlyMap<string, ServingCandidate>> {
+  const serving = new Map<string, ServingCandidate>()
   const candidates = [...new Map(plans.flatMap((plan) => plan.candidates).map((candidate) => [accessProviderCandidateKey(candidate), candidate])).values()]
   const modelsByCandidate = new Map<string, string[]>()
   for (const plan of plans) {
@@ -49,8 +57,11 @@ export async function servingCandidates(capture: ServingCapture, plans: readonly
         ...(requestAdmission.subscriptionAllowanceFor === undefined ? {} : { subscriptionAllowanceFor: requestAdmission.subscriptionAllowanceFor }),
       }
       const readiness = plan.candidateAttributions.map((attribution) => ({ attribution, readiness: candidateReadiness(attribution.candidate, inputs) }))
-      const chosen = readiness.find((entry) => entry.readiness.kind === "ready") ?? readiness.find((entry) => entry.readiness.kind === "pending")
-      if (chosen !== undefined) serving.set(plan.model, chosen.attribution)
+      const first = (kind: CandidateReadiness["kind"]) => readiness.find((entry) => entry.readiness.kind === kind)
+      const chosen = first("ready") ?? first("troubled") ?? first("pending")
+      if (chosen === undefined) continue
+      const { kind } = chosen.readiness
+      serving.set(plan.model, { attribution: chosen.attribution, untroubled: kind !== "troubled" && !(kind === "ready" && chosen.readiness.serviceProbeDue) })
     }
   } catch (error) {
     // A request on these accounts would refuse for the same reason; the reader still names the models and marks none.
@@ -73,6 +84,6 @@ export async function withRunsFast<Seat extends { readonly model: string; readon
   const plans = [...asked].map(capture.plan).filter((plan) => plan.kind === "admitted")
   const contested = plans.filter(({ candidateAttributions }) => candidateAttributions.some(offersFast) && !candidateAttributions.every(offersFast))
   const serving = await servingCandidates(capture, contested, providerAvailability)
-  const fast = new Set(plans.filter((plan) => offersFast(serving.get(plan.model) ?? plan.candidateAttributions[0])).map((plan) => plan.model))
+  const fast = new Set(plans.filter((plan) => offersFast(serving.get(plan.model)?.attribution ?? plan.candidateAttributions[0])).map((plan) => plan.model))
   return seats.map((seat) => seat.speed !== undefined && fast.has(canonicalModelId(seat.model)) ? { ...seat, runsFast: true } : seat)
 }

@@ -151,18 +151,16 @@ export interface ProviderAvailability {
    *  is below full, whatever the windows of one model state. A spent model's
    *  row, and a stop of the extra-usage guard, lift only when every window
    *  of the report is below full. A full or unreadable window that a row
-   *  answers to leaves its mark, and so does a mark that the rate-limit
-   *  headers wrote, which only a probe reopens. A lifted row that is still
-   *  spent refuses its next request, which closes it again (PI-MODEL-088).
+   *  answers to leaves its mark, and no report touches a rate limit. A
+   *  lifted row that is still spent refuses its next request, which closes
+   *  it again (PI-MODEL-088).
    *  Best effort - the publication already happened. */
   observeUsage(candidate: AccessProviderCandidate, metrics: readonly SubscriptionUsageMetric[], observedAtMs: number): void;
   observeChatGptQuotaExhausted(candidate: AccessProviderCandidate, resetsAtSeconds: number | undefined): QuotaExhaustionObservation;
   /** Folds the headers of an Anthropic API rate-limit 429 into the account's
-   *  one row: it suppresses the account until the latest moment its
-   *  `anthropic-ratelimit-*-reset` headers state every limit is full again,
-   *  and states nothing when it carries no future reset. Recovery is never
-   *  read from headers: only a fenced probe that settles successfully
-   *  reopens the account. Best effort, like the ChatGPT header fold. */
+   *  rate limit (`rateLimit`), until the latest moment its
+   *  `anthropic-ratelimit-*-reset` headers state every limit is full again.
+   *  Headers without a future reset state nothing. Best effort. */
   observeAnthropicRateLimit(candidate: AccessProviderCandidate, headers: Headers): void;
   /** The account's standing on ChatGPT, folded over both usage windows: any
    *  suppressed window holds the account, then any claimed recheck holds it,
@@ -189,26 +187,38 @@ export interface ProviderAvailability {
   /** The account's standing, and with `model` also that model's own row on the account: either one that is spent
    *  holds the request back. A binding reads the row of a model only when `forCandidates` named it. */
   genericQuotaStanding(candidate: AccessProviderCandidate, model?: string): QuotaStanding;
+  /** The rate limit that stands on this exact account and spend mode, or
+   *  undefined when none does. Like an outage it only puts the route behind
+   *  the others (PI-MODEL-111). It ends at its time and needs no recheck. */
+  rateLimit(candidate: AccessProviderCandidate): QuotaExhaustion | undefined;
+  /** Records a rate limit that ended a request's in-place retries: until
+   *  `untilMs`, or without it for a short hold that grows while the trouble
+   *  lasts. A standing rate limit stays as it is. Best effort, never throws. */
+  markRateLimited(candidate: AccessProviderCandidate, untilMs?: number): void;
+  /** Records that the account served a request. A rate limit whose time has
+   *  passed is then over, so the next one starts with a short hold, and a
+   *  standing one stays as it is. Best effort, never throws. */
+  markServed(candidate: AccessProviderCandidate): void;
   /** The provider's service health standing: whether its last terminal
    *  outage - a failure that said the service could not answer, not that the
-   *  account could not pay - still holds it back. Same algebra as quota, on
-   *  its own row, so an outage never rewrites what the account's quota
-   *  states. Read-only, like `genericQuotaStanding`. */
+   *  account could not pay - still stands. Same algebra as quota, on its own
+   *  row, so an outage never rewrites what the account's quota states, but an
+   *  outage only orders routes (PI-MODEL-111). Read-only, like
+   *  `genericQuotaStanding`. */
   serviceStanding(provider: AccessProviderId): QuotaStanding;
   /** Records a terminal outage: the provider could not answer a request that
-   *  had already spent its in-request retries. The suppression holds every
-   *  route of the provider back, in every process, until the bounded safe
-   *  recheck moment, also when the provider is a model's sole source: a
-   *  request with no other usable candidate ends with that moment as its
-   *  reset, and after it one request of the fleet rechecks the provider
-   *  (`claimServiceProbe`). Best effort, never throws: an outage record that
-   *  could not land must not block the fallback that unblocks the user's
-   *  work, and the worst case is other processes rediscovering the outage
-   *  themselves. */
+   *  had already ended its in-request retries. Until the hold ends, every
+   *  request in every process takes its other routes first, and one with no
+   *  other route still asks the provider. After the hold, one request of the
+   *  fleet rechecks the provider before its other routes
+   *  (`claimServiceProbe`). A standing outage stays as it is. Best effort,
+   *  never throws: an outage record that could not land must not block the
+   *  fallback that unblocks the user's work, and the worst case is other
+   *  processes rediscovering the outage themselves. */
   markUnreachable(provider: AccessProviderId): void;
   markReachable(provider: AccessProviderId): void;
-  /** Claims the fleet's one outage recheck of a provider whose suppression
-   *  bound has passed. Same contract as `claimQuotaProbe`, on the service
+  /** Claims the fleet's one outage recheck of a provider whose hold has
+   *  passed. Same contract as `claimQuotaProbe`, on the service
    *  row; the winning request concludes it through `markQuotaLive`,
    *  `markUnreachable`, or `releaseQuotaProbe`. */
   claimServiceProbe(provider: AccessProviderId): QuotaProbe | undefined;

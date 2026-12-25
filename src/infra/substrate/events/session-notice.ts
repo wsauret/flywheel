@@ -37,12 +37,14 @@ export function capacityWaitReasonText(reason: CapacityWaitReason): string {
 
 /** A wait that ends on its own at a stated time, such as a wait for model
  *  capacity: it is no retry, and it has no count. A capacity wait of a live
- *  run also names the model it waits for and why that model cannot serve. */
+ *  run also names the model it waits for and why that model cannot serve, and
+ *  for a rate limit or an outage it carries the providers' own `answer`. */
 interface SessionNoticeWait {
   agentName: string;
   continuesAt: number;
   model?: string;
   reason?: CapacityWaitReason;
+  answer?: string;
 }
 
 export interface SessionNotice {

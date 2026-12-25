@@ -58,18 +58,24 @@ const modelWindow = (model: string): string => `${MODEL_WINDOW_PREFIX}${model}`;
  *  can observe whether the service answers requests. */
 const SERVICE_WINDOW = "service";
 
+/** An account's rate limit is its own row beside its quota windows: it clears by itself at its time, so it needs no
+ *  recheck, and it never holds back a request that has no other route. */
+const RATE_LIMIT_WINDOW = "rate-limit";
+
 /** The two windows ChatGPT meters, which is the one provider that meters more
  *  than the account as a whole. */
 const CHATGPT_WINDOWS = ["primary", "secondary"] as const;
 
 /** The Anthropic API's rate limits. Every response states, in RFC 3339, when
  *  each one is fully replenished (`anthropic-ratelimit-<limit>-reset`). They
- *  all meter the one account, so they fold into its one row. */
+ *  all meter the one account, so they fold into its one rate-limit row. */
 const ANTHROPIC_RATE_LIMITS = ["requests", "tokens", "input-tokens", "output-tokens"] as const;
 
-/** The source of a row that the Anthropic rate-limit headers wrote. Every
- *  other exhausted account row is a spent usage limit, quota, or credit. */
+/** The sources of a rate limit: the Anthropic rate-limit headers, and a
+ *  request that a rate limit ended. Every other exhausted account row is a
+ *  spent usage limit, quota, or credit. */
 const ANTHROPIC_RATE_LIMIT_SOURCE = "anthropic-rate-headers";
+const RATE_LIMIT_SOURCE = "provider-rate-limit";
 
 /** The source of a spent mark that a provider's refusal or a spent report wrote. */
 const SPENT_LIMIT_SOURCE = "terminal-quota-error";
@@ -83,17 +89,18 @@ const EXTRA_USAGE_STOP_SOURCE = "extra-usage-stop";
  *  what the account can actually do, which is the only authority there is. */
 export const SAFE_RECHECK_MS = 5 * 60_000;
 
-/** How long a first outage mark holds. An outage mark holds back every
- *  session on this machine, and most provider trouble is over in a minute,
- *  so a mark starts short and only a recheck that fails again lengthens it,
- *  doubling up to `SAFE_RECHECK_MS`. */
-const OUTAGE_HOLD_MS = 60_000;
+/** How long a first mark of an outage or a rate limit holds. A mark puts the
+ *  route behind the others for every session on this machine, and most
+ *  provider trouble is over in a minute, so a mark starts short and only
+ *  trouble that a request meets again after it lengthens it, doubling up to
+ *  `SAFE_RECHECK_MS`. */
+const TROUBLE_HOLD_MS = 60_000;
 
-/** How long after an outage hold expires a new mark still continues that
- *  outage rather than starting a fresh short one. A failed recheck can land
- *  a probe lease's length after the bound passed, so the memory must outlast
- *  one probe. */
-const OUTAGE_MEMORY_MS = 15 * 60_000;
+/** How long after a hold expires a new mark still continues that trouble
+ *  rather than starting a fresh short one. A failed recheck can land a probe
+ *  lease's length after the bound passed, so the memory must outlast one
+ *  probe. */
+const TROUBLE_MEMORY_MS = 15 * 60_000;
 
 
 /** Initial lease for one generic quota recheck. A live request renews it at
@@ -197,9 +204,9 @@ export function createProviderAvailability(deps: ProviderAvailabilityDeps = {}):
     log.warn("the availability authority is unreachable; keeping the in-memory observation only", { at, error: errorMessage(error) });
   }
 
-  /** Until when the row holds the account back, or undefined when it holds it
-   *  no longer: `live` and `probe_due` never suppress, and an exhausted row
-   *  expires at its provider-reported reset or its safe recheck moment. */
+  /** Until when the row holds, or undefined when it holds no longer: `live`
+   *  and `probe_due` never do, and an exhausted row expires at its
+   *  provider-reported reset or its safe recheck moment. */
   function suppressedUntilMs(row: AvailabilityRow): number | undefined {
     if (row.state !== "exhausted") return undefined;
     const until = row.resetsAtMs ?? row.nextProbeAtMs;
@@ -207,27 +214,24 @@ export function createProviderAvailability(deps: ProviderAvailabilityDeps = {}):
   }
 
   /** The exhaustion that an exhausted row states until `untilMs`, and what holds it. A service row holds an outage
-   *  until its recheck. An account row holds a rate limit when the rate-limit headers wrote it, and otherwise a spent
-   *  limit, whose reset the provider stated or not. */
+   *  until its recheck. The source of an account row says whether it holds a rate limit or a spent limit, whose reset
+   *  the provider stated or not. */
   function exhaustionOf(row: AvailabilityRow, untilMs: number): QuotaExhaustion {
     const hold: CapacityHold = row.scope === "provider" ? { kind: "recheck" }
-      : row.source === ANTHROPIC_RATE_LIMIT_SOURCE ? { kind: "rate_limit" }
+      : row.source === ANTHROPIC_RATE_LIMIT_SOURCE || row.source === RATE_LIMIT_SOURCE ? { kind: "rate_limit" }
       : { kind: "usage_limit", stated: row.resetsAtMs !== undefined };
     return { exhaustedAtMs: row.observedAtMs, resetsAtMs: untilMs, hold };
   }
 
-  /** How long a new outage mark holds, given the service row it lands on. A
-   *  mark inside a standing hold restates the outage at the same length: two
-   *  sessions spending their retries at once is one outage, not a longer one.
-   *  A mark after the hold expired is a recheck that failed, so it doubles,
-   *  up to the safe bound, while a mark long after the last hold starts a new
-   *  short one. A row a recovery or anything else last wrote starts short. */
-  function outageHoldMs(row: AvailabilityRow | undefined, nowMs: number): number {
-    if (row?.state !== "exhausted" || row.source !== "provider-outage" || row.nextProbeAtMs === undefined) return OUTAGE_HOLD_MS;
-    const previousHoldMs = row.nextProbeAtMs - row.observedAtMs;
-    if (suppressedUntilMs(row) !== undefined) return previousHoldMs;
-    if (nowMs - row.nextProbeAtMs > OUTAGE_MEMORY_MS) return OUTAGE_HOLD_MS;
-    return Math.min(previousHoldMs * 2, SAFE_RECHECK_MS);
+  /** How long a new mark of an outage or a rate limit holds, given the
+   *  expired row it lands on. A mark soon after the last hold is the same
+   *  trouble, so it doubles, up to the safe bound, while a mark long after it
+   *  starts a new short one. A row that a recovery or a stated reset last
+   *  wrote starts short. */
+  function troubleHoldMs(row: AvailabilityRow | undefined, nowMs: number): number {
+    if (row?.state !== "exhausted" || row.nextProbeAtMs === undefined) return TROUBLE_HOLD_MS;
+    if (nowMs - row.nextProbeAtMs > TROUBLE_MEMORY_MS) return TROUBLE_HOLD_MS;
+    return Math.min((row.nextProbeAtMs - row.observedAtMs) * 2, SAFE_RECHECK_MS);
   }
 
   /** Whether the row already states this observation and still stands by it.
@@ -363,6 +367,27 @@ export function createProviderAvailability(deps: ProviderAvailabilityDeps = {}):
       current === undefined ? "the account states no row" : `the account states ${current.state}`,
     );
   }
+
+  /** Marks an outage or a rate limit until `statedMs`, or for a hold that grows while the trouble lasts. A failure
+   *  inside a standing hold is the same trouble and moves nothing, so the hold measures the trouble and never the
+   *  number of sessions that meet it. Best effort: a mark only orders routes, and another process that never reads it
+   *  meets the trouble itself. */
+  function markTrouble(key: AvailabilityKey, source: string, statedMs?: number): void {
+    const known = rows.get(rowKey(key));
+    if (known !== undefined && suppressedUntilMs(known) !== undefined) return;
+    const observedAtMs = now();
+    const { provider, window } = key;
+    try {
+      const { exhaustion, newlyExhausted } = suppress(provider, key, {
+        observedAtMs, source,
+        ...(statedMs === undefined ? { state: "exhausted", nextProbeAtMs: observedAtMs + troubleHoldMs(known, observedAtMs) } : terminalSuppression(observedAtMs, statedMs)),
+      });
+      if (newlyExhausted) log.info("provider trouble marked", { provider, window, source, untilMs: exhaustion.resetsAtMs, stated: statedMs !== undefined });
+    } catch (error) {
+      log.warn("a provider trouble mark did not reach the availability authority; other processes meet the trouble themselves", { provider, window, error: errorMessage(error) });
+    }
+  }
+
   async function sharedRevisionWait(pending: RecheckPending, signal: AbortSignal): Promise<void> {
     if (!authority) return;
     const key = `${pending.revision}\u0000${pending.untilMs}`;
@@ -424,6 +449,7 @@ export function createProviderAvailability(deps: ProviderAvailabilityDeps = {}):
     const boundKeys: readonly AvailabilityKey[] = [
       ...candidates.flatMap((candidate) => [
         ...windowKeysFor(candidate),
+        accountKey(candidate, RATE_LIMIT_WINDOW),
         ...modelsOf(candidate).map((model) => accountKey(candidate, modelWindow(model))),
       ]),
       ...[...new Set(candidates.map(candidateProviderId))].map(serviceKey),
@@ -604,7 +630,7 @@ export function createProviderAvailability(deps: ProviderAvailabilityDeps = {}):
           const resetsAtMs = Date.parse(headers.get(`anthropic-ratelimit-${limit}-reset`) ?? "");
           return Number.isFinite(resetsAtMs) && resetsAtMs > observedAtMs ? [resetsAtMs] : [];
         });
-        if (resets.length > 0) observeBestEffort(accountKey(candidate, GENERIC_QUOTA_WINDOW), { observedAtMs, source: ANTHROPIC_RATE_LIMIT_SOURCE, state: "exhausted", resetsAtMs: Math.max(...resets) });
+        if (resets.length > 0) markTrouble(accountKey(candidate, RATE_LIMIT_WINDOW), ANTHROPIC_RATE_LIMIT_SOURCE, Math.max(...resets));
       },
 
       chatGptStanding: standingFor,
@@ -627,19 +653,22 @@ export function createProviderAvailability(deps: ProviderAvailabilityDeps = {}):
         return standingOver([serviceKey(provider)]);
       },
 
+      rateLimit(candidate) {
+        return liveExhaustion(accountKey(candidate, RATE_LIMIT_WINDOW));
+      },
+
+      markRateLimited(candidate, untilMs) {
+        markTrouble(accountKey(candidate, RATE_LIMIT_WINDOW), RATE_LIMIT_SOURCE, untilMs);
+      },
+
+      markServed(candidate) {
+        const key = accountKey(candidate, RATE_LIMIT_WINDOW);
+        const row = rows.get(rowKey(key));
+        if (row?.state === "exhausted" && suppressedUntilMs(row) === undefined) observeBestEffort(key, { observedAtMs: now(), source: "account-served", state: "live" });
+      },
+
       markUnreachable(provider) {
-        const observedAtMs = now();
-        const key = serviceKey(provider);
-        try {
-          suppress(provider, key, {
-            observedAtMs,
-            source: "provider-outage",
-            state: "exhausted",
-            nextProbeAtMs: observedAtMs + outageHoldMs(rows.get(rowKey(key)), observedAtMs),
-          });
-        } catch (error) {
-          log.warn("a provider outage record did not reach the availability authority; other processes rediscover it themselves", { provider, error: errorMessage(error) });
-        }
+        markTrouble(serviceKey(provider), "provider-outage");
       },
 
       markReachable(provider) {

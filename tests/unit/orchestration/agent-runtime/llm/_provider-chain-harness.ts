@@ -3,7 +3,7 @@
  *  `failover-client-failover.test.ts`, and the outage failover and
  *  sole-source last resort in `failover-client-outage.test.ts`. */
 
-import { candidateProviderId, type AccessProviderCandidate, type AccessProviderCandidateAttribution, type AccessProviderId } from "../../../../../src/infra/providers/llm/access/access-provider.js";
+import { accessProviderCandidateKey, candidateProviderId, type AccessProviderCandidate, type AccessProviderCandidateAttribution, type AccessProviderId } from "../../../../../src/infra/providers/llm/access/access-provider.js";
 import { expect } from "bun:test";
 import { AllCandidatesExhaustedError, LlmStreamError } from "../../../../../src/orchestration/agent-runtime/llm/errors.js";
 import { createFailoverClient, type ProviderChainDeps } from "../../../../../src/orchestration/agent-runtime/llm/routing/failover-client.js";
@@ -37,6 +37,7 @@ export function fakeAvailability(script: AvailabilityScript, nowMs = Date.now())
   // its windows apart: an outage never rewrites what the account can pay.
   const serviceEntries = new Map<AccessProviderId, QuotaExhaustion>();
   const serviceLeases = new Map<AccessProviderId, { fence: number; untilMs: number }>();
+  const rateLimits = new Map<string, QuotaExhaustion>();
   const livePublishes: AccessProviderId[] = [];
   const probeReleases: AccessProviderId[] = [];
   let nextFence = 0;
@@ -76,7 +77,7 @@ export function fakeAvailability(script: AvailabilityScript, nowMs = Date.now())
     // Mirrors the owner: the latest future reset that the rate-limit headers state holds the account as a rate limit.
     observeAnthropicRateLimit: (candidate, headers) => {
       const resets = [...headers.entries()].flatMap(([name, value]) => /^anthropic-ratelimit-.+-reset$/.test(name) ? [Date.parse(value)] : []).filter((ms) => ms > state.nowMs);
-      if (resets.length > 0) entries.set(providerId(candidate), { exhaustedAtMs: state.nowMs, resetsAtMs: Math.max(...resets), hold: { kind: "rate_limit" } });
+      if (resets.length > 0) rateLimits.set(accessProviderCandidateKey(candidate), { exhaustedAtMs: state.nowMs, resetsAtMs: Math.max(...resets), hold: { kind: "rate_limit" } });
     },
     // Mirrors the real funnel closely enough for the single-write-path tests:
     // a terminal ChatGPT frame lands as the account's suppression directly,
@@ -110,6 +111,12 @@ export function fakeAvailability(script: AvailabilityScript, nowMs = Date.now())
       return entry.resetsAtMs <= state.nowMs ? undefined : entry;
     },
     genericQuotaStanding: (candidate) => standingFor(providerId(candidate)),
+    rateLimit: (candidate) => {
+      const held = rateLimits.get(accessProviderCandidateKey(candidate));
+      return held !== undefined && held.resetsAtMs > state.nowMs ? held : undefined;
+    },
+    markRateLimited: (candidate, untilMs) => { rateLimits.set(accessProviderCandidateKey(candidate), { exhaustedAtMs: state.nowMs, resetsAtMs: untilMs ?? state.nowMs + 60_000, hold: { kind: "rate_limit" } }) },
+    markServed: () => {},
     serviceStanding: (provider) => standingOver(serviceEntries.get(provider), serviceLeases.get(provider)),
     markUnreachable: (provider) => {
       serviceEntries.set(provider, { exhaustedAtMs: state.nowMs, resetsAtMs: state.nowMs + SAFE_RECHECK_MS, hold: { kind: "recheck" } });

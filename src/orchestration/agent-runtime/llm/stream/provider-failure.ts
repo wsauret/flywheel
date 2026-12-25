@@ -3,7 +3,8 @@ import { AuthStoreMutationError } from "../../../../infra/providers/auth/store/a
 import type { AuthStoreCondition } from "../../../../infra/providers/auth/store/auth-store.js";
 import { isAbortError } from "../../../../infra/timing/abort.js";
 import { summarizeProviderError } from "../../../../infra/providers/llm/errors/provider-error-diagnostic.js";
-import type { ProviderRecovery, ProviderUnavailableCause } from "../../../../infra/providers/llm/errors/provider-error-copy.js";
+import { extractProviderErrorDetail, type ProviderRecovery, type ProviderUnavailableCause } from "../../../../infra/providers/llm/errors/provider-error-copy.js";
+import { redactSecrets } from "../../../../infra/redact-secrets.js";
 import { ChatGptAdapterApiError } from "../chatgpt-adapter-error.js";
 import { classifyQuotaError, clientRestrictedRefusal, ContextLengthExceededError, LlmStreamError, ModelAccessRefusedError, OutputLengthExceededError, ProviderRequestValidationError, QuotaCoordinationError, QuotaExhaustedError, RouteUnavailableError, StreamIdleTimeoutError } from "../errors.js";
 import { DegenerateRepetitionError } from "./reasoning-repetition.js";
@@ -158,12 +159,33 @@ export function failureCopyCause(failure: FailoverFailure): ProviderUnavailableC
   if (failure._tag === "RouteUnavailableFailure") return "route_unavailable";
   if (failure._tag === "RateLimitFailure") return "rate_limit";
   if (failure.cause instanceof ThinkingStallError || (failure.cause instanceof StreamIdleTimeoutError && failure.cause.phase === "idle")) return "stall";
-  // Adapters can classify a 503 as overload while retaining the HTTP status
-  // only in the SDK cause. Read the existing diagnostic projection, not prose.
+  const status = statedStatus(failure);
+  if (status !== undefined && status >= 500 && status !== 529) return "server_error";
+  return failure._tag === "OverloadedFailure" ? "overload" : "connection";
+}
+
+/** The HTTP status that the provider stated. Adapters can classify a 503 as overload while retaining the status only in
+ *  the SDK cause, so this reads the existing diagnostic projection, not prose. */
+function statedStatus(failure: ProviderFailure): number | undefined {
   let diagnostic = summarizeProviderError(failure);
   while (diagnostic.status === undefined && diagnostic.cause !== undefined) diagnostic = diagnostic.cause;
-  if (diagnostic.status !== undefined && diagnostic.status >= 500 && diagnostic.status !== 529) return "server_error";
-  return failure._tag === "OverloadedFailure" ? "overload" : "connection";
+  return diagnostic.status;
+}
+
+/** The status with which the SDKs start an error message, and their words for a response without a body. Neither is
+ *  the server's own text. */
+const SDK_MESSAGE_FRAME = /^\d{3}\s+(?:status code \(no body\)$)?/;
+
+/** A rate limit or an outage as the provider itself answered it: the HTTP status when it stated one, and its own text
+ *  on one line, redacted. A person who waits on the provider reads it (PI-MODEL-063). Undefined for spent quota, and
+ *  for a failure that the provider did not state, such as a lost connection. */
+export function providerAnswer(failure: ProviderFailure): string | undefined {
+  if (!isProviderAttributedFailure(failure)) return undefined;
+  const status = statedStatus(failure);
+  const text = extractProviderErrorDetail(redactSecrets(failure.message)).replace(/\s+/g, " ").replace(SDK_MESSAGE_FRAME, "").trim();
+  const answer = [status === undefined ? "" : `HTTP ${status}`, text].filter((part) => part !== "").join(", ");
+  if (answer === "") return undefined;
+  return /[.!?]$/.test(answer) ? answer : `${answer}.`;
 }
 
 /** What a later run can do after a request failed with `failure`, which is the
@@ -182,9 +204,9 @@ export function providerRecovery(failure: ProviderFailure): ProviderRecovery {
 }
 
 /** Positive evidence that the provider's service itself failed. The default
- *  stance is that a failure is NOT an outage: a durable suppression holds
- *  back every session on this machine, so it must rest on something the
- *  provider actually stated. That evidence is an HTTP failure status, a
+ *  stance is that a failure is NOT an outage: a durable mark puts the route
+ *  behind the others for every session on this machine, so it must rest on
+ *  something the provider actually stated. That evidence is an HTTP failure status, a
  *  provider-declared backoff, or a backend error frame, read directly or
  *  through the stream error an adapter wrapped it in. A connection that went
  *  away states nothing: a reset, a timeout, an abnormal WebSocket close, an
@@ -267,8 +289,9 @@ export function isTransientNetworkError(error: unknown): boolean {
   return NETWORK_ERROR_PATTERN.test(error.message);
 }
 
-/** A provider-declared backoff is honored in place up to this bound. A provider adapter that knows its service
- *  states a spent window's reset as a longer wait reads such an answer as spent usage, not throttling. */
+/** A provider-declared wait up to this bound delays the retry in place. A longer one ends the candidate's retries, and
+ *  without another route it becomes the agent's own capacity wait (ARCH-PROVIDERS-028). A provider adapter that knows
+ *  its service states a spent window's reset as a longer wait reads such an answer as spent usage, not throttling. */
 export const RETRY_AFTER_MAX_MS = 60_000;
 
 /** `ms` when it is a time still to come, else undefined. */

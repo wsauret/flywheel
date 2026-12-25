@@ -17,7 +17,7 @@ const CapacityWaitCellSchema = Schema.Struct({
   continuesAt: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
   /** The model that the wait waits for and why it cannot serve, which the
    *  notice states after a restart (PI-MODEL-063). */
-  unserved: Schema.optionalKey(Schema.Struct({ model: Schema.NonEmptyString, reason: Schema.Literals(CAPACITY_WAIT_REASONS) })),
+  unserved: Schema.optionalKey(Schema.Struct({ model: Schema.NonEmptyString, reason: Schema.Literals(CAPACITY_WAIT_REASONS), answer: Schema.optionalKey(Schema.String) })),
 })
 
 export interface CapacityWait extends Omit<typeof CapacityWaitCellSchema.Type, "version"> {

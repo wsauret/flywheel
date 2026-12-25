@@ -552,10 +552,11 @@ describe("the selection linearization point", () => {
     expect(snapshots).toBe(2);
 
     // The unrelated account is another client's business: this binding neither
-    // queries nor decodes its row. Its own account reads both the quota
-    // window and the provider's service row.
+    // queries nor decodes its row. Its own account reads its quota
+    // window, its rate limit, and the provider's service row.
     expect(asked).toEqual([
       { scope: "account", profileId: "default", provider: "openai_api", candidateKey: accessProviderCandidateKey(OPENAI), window: "account" },
+      { scope: "account", profileId: "default", provider: "openai_api", candidateKey: accessProviderCandidateKey(OPENAI), window: "rate-limit" },
       { scope: "provider", provider: "openai_api", window: "service" },
     ]);
     expect(nextRequest.quotaExhaustion(OPENAI)?.resetsAtMs).toBe(NOW_MS + 3_600_000);

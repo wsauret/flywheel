@@ -5,7 +5,7 @@
  * availability. Account quota and terminal-auth rows use the canonical candidate
  * key, so subscription instances remain isolated and singleton providers retain
  * one account scope. Service-outage rows use provider identity alone, so one
- * outage suppresses every current and future account for that provider. These
+ * outage covers every current and future account for that provider. These
  * rows are the authority, not a cache: a suppression one process commits is the
  * suppression the next process reads. Neither scope stores credentials, account
  * claims, or request content. Copilot spend is deliberately absent because it is

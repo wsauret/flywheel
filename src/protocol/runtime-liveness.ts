@@ -390,8 +390,11 @@
  *  rejects the reading.
  *  Version 115: the `copy` command opens the `copy` surface. An older client
  *  cannot open it.
+ *  Version 116: the `wait` of a capacity notice can carry `answer`, the HTTP
+ *  status and the text with which the providers refused. An older client
+ *  rejects the field.
  */
-export const RUNTIME_PROTOCOL_VERSION = 115
+export const RUNTIME_PROTOCOL_VERSION = 116
 
 const RUNTIME_EVENT_HEARTBEAT_INTERVAL_MS = 5_000
 

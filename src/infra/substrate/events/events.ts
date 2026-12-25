@@ -57,6 +57,7 @@ const SessionNoticeOperationSchema = Schema.Union([
         continuesAt: Schema.Number,
         model: Schema.optionalKey(Schema.String),
         reason: Schema.optionalKey(Schema.Literals(CAPACITY_WAIT_REASONS)),
+        answer: Schema.optionalKey(Schema.String),
       })),
       action: Schema.optionalKey(Schema.Struct({
         label: Schema.String,

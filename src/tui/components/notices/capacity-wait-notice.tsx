@@ -15,8 +15,8 @@ export function CapacityWaitNotice(props: { readonly notices: readonly SessionNo
   const wait = () => props.notices.find((notice) => notice.wait !== undefined)
   const details = (notice: SessionNotice): string => {
     if (notice.wait === undefined) return ""
-    const { agentName, continuesAt, model, reason } = notice.wait
-    const cause = model !== undefined && reason !== undefined ? `${model}: ${capacityWaitReasonText(reason)}. ` : ""
+    const { agentName, continuesAt, model, reason, answer } = notice.wait
+    const cause = model !== undefined && reason !== undefined ? `${model}: ${capacityWaitReasonText(reason)}. ${answer === undefined ? "" : `${answer} `}` : ""
     return `${cause}${agentName} continues at ${formatDateTime(continuesAt)}.`
   }
   return <Show when={wait()}>

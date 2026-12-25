@@ -13,7 +13,7 @@ const SessionNoticeSchema = Schema.Struct({
   startedAt: Schema.Number,
   updatedAt: Schema.Number,
   retry: Schema.optionalKey(Schema.Struct({ count: Schema.Number, maxRetries: Schema.optionalKey(Schema.Number), delayMs: Schema.optionalKey(Schema.Number), nextAttemptAt: Schema.optionalKey(Schema.Number) })),
-  wait: Schema.optionalKey(Schema.Struct({ agentName: Schema.String, continuesAt: Schema.Number, model: Schema.optionalKey(Schema.String), reason: Schema.optionalKey(Schema.Literals(CAPACITY_WAIT_REASONS)) })),
+  wait: Schema.optionalKey(Schema.Struct({ agentName: Schema.String, continuesAt: Schema.Number, model: Schema.optionalKey(Schema.String), reason: Schema.optionalKey(Schema.Literals(CAPACITY_WAIT_REASONS)), answer: Schema.optionalKey(Schema.String) })),
   action: Schema.optionalKey(Schema.Struct({ label: Schema.String, command: Schema.optionalKey(Schema.String) })),
 })
 

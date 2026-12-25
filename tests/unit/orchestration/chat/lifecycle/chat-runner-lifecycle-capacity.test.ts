@@ -5,7 +5,7 @@ import { DebugLog } from "../../../../../src/infra/diagnostics/debug-log"
 import { asAsyncEventWriter } from "../../../../../src/infra/substrate/store/event-store-types"
 import type { AgentRunResult } from "../../../../../src/orchestration/agent-runtime/types"
 import { composeModuleRuntimes } from "../../../../../src/infra/definitions/modules/module-runtime"
-import { registerCapacityWaits } from "../../../../../src/orchestration/session/control/capacity-wait"
+import { registerCapacityWaits, type UnservedWait } from "../../../../../src/orchestration/session/control/capacity-wait"
 import { putCapacityWait, readCapacityWaits } from "../../../../../src/orchestration/session/control/capacity-wait-cell"
 import { exhaustedProvidersCopy, type CapacityHold } from "../../../../../src/infra/providers/llm/errors/provider-error-copy"
 import { createChatInvocationCompletion } from "../../../../../src/orchestration/chat/runner-completion"
@@ -35,7 +35,7 @@ function capacityLifecycle(prefix: string, options: { readonly unattended?: true
   const turnEnds: string[] = []
   made.deps.treeWriter.commitTurnEnd = async (by) => { turnEnds.push(String(by)); return { kind: "user", content: "interrupted", origin: "system" } }
   const rows = () => readCapacityWaits(made.deps.infra.eventStore)
-  const owe = (continuesAt: number) => putCapacityWait(asAsyncEventWriter(store), { sessionId: made.deps.sessionId, continuesAt })
+  const owe = (continuesAt: number, unserved?: UnservedWait) => putCapacityWait(asAsyncEventWriter(store), { sessionId: made.deps.sessionId, continuesAt, ...(unserved === undefined ? {} : { unserved }) })
   const dispose = async () => {
     made.state.end()
     made.resolvers.at(-1)?.({ servedRequests: 0, durationMs: 0, terminal: { kind: "completed" } })
@@ -119,6 +119,32 @@ describe("chat runner lifecycle capacity wait", () => {
       expect(chat.lifecycle.turnState).toBe("idle")
       expect(chat.resolvers.length).toBe(1)
       expect(chat.turnEnds).toEqual([])
+    } finally {
+      await chat.dispose()
+    }
+  })
+
+  // No shared state refuses a request that a rate limit or an outage held, so the recorded time must hold it.
+  it.each([
+    ["an outage holds its first request until the recorded time", "unavailable", false, true],
+    ["a rate limit holds its first request until the recorded time", "rate_limited", false, true],
+    ["a person's message sends its request at once", "unavailable", true, false],
+    ["a spent limit is left to the request's walk, which reads whether it still stands", "spent", false, false],
+  ] as const)("resumes on attach a turn that waited: %s", async (_name, reason, message, refuses) => {
+    const chat = capacityLifecycle("flywheel-owed-trouble-")
+    try {
+      const continuesAt = Date.now() + 60_000
+      const unserved = { model: "gpt-5.5", reason, ...(reason === "spent" ? {} : { answer: "OpenAI: HTTP 503, busy." }) }
+      await chat.owe(continuesAt, unserved)
+      expect(await chat.lifecycle.awaitOwedCapacity()).toBe(true)
+      while (chat.resolvers.length < 1) await flushMicrotasks()
+      if (message) chat.lifecycle.enqueueInput("try now")
+      const assembled = () => Promise.resolve(chat.runnerOptions[0]?.lifecycle.onRuntimeAssembled?.({ modules: composeModuleRuntimes([]) })).then(() => undefined, (error: unknown) => error)
+      const refusal = await assembled()
+      if (refuses) expect(refusal).toMatchObject({ _tag: "AllCandidatesExhausted", recovery: { kind: "at", atMs: continuesAt }, unserved })
+      else expect(refusal).toBeUndefined()
+      // The recorded wait holds one request only: the one after it, such as after a recheck, is sent.
+      expect(await assembled()).toBeUndefined()
     } finally {
       await chat.dispose()
     }

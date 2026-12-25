@@ -100,10 +100,10 @@ describe("in-place retry on the walk", () => {
   });
 
   test.each([
-    providerOutageError("502 bad gateway"),
-    Object.assign(new Error("Rate limit exceeded. Too many requests."), { code: "rate_limit_exceeded" }),
-    new Error("SDK operation failed", { cause: Object.assign(new Error("Overloaded"), { type: "overloaded_error" }) }),
-  ])("a failure the provider stated marks the outage once the retries are spent, not before (%s)", async (error) => {
+    [providerOutageError("502 bad gateway"), "outage"],
+    [Object.assign(new Error("Rate limit exceeded. Too many requests."), { code: "rate_limit_exceeded" }), "rate limit"],
+    [new Error("SDK operation failed", { cause: Object.assign(new Error("Overloaded"), { type: "overloaded_error" }) }), "outage"],
+  ] as const)("a failure the provider stated marks once the retries are spent, not before: %s as an %s", async (error, mark) => {
     const sleeps = sleepRecorder();
     const availability = fakeAvailability({});
     const marksSeen: number[] = [];
@@ -125,7 +125,52 @@ describe("in-place retry on the walk", () => {
     expect(attempts).toBe(4);
     expect(sleeps.delays).toHaveLength(3);
     expect(marksSeen).toEqual([0, 0, 0, 0]);
-    expect(availability.availability.serviceStanding("openai_api").kind).toBe("suppressed");
+    // A rate limit is the account's own: the provider's other accounts still serve.
+    expect(availability.availability.serviceStanding("openai_api").kind).toBe(mark === "outage" ? "suppressed" : "live");
+    expect(availability.availability.rateLimit(singletonCandidate("openai_api")) !== undefined).toBe(mark === "rate limit");
+  });
+
+  test("a declared wait longer than a minute ends the retries at once, and the request never sends before it ends", async () => {
+    const sleeps = sleepRecorder();
+    let attempts = 0;
+    const before = Date.now();
+    const error = await run(chain({
+      candidates: ["openai_api"], availability: fakeAvailability({}).availability, sleep: sleeps.sleep,
+      build: async (provider) => fakeClient(provider, async function* () {
+        attempts += 1;
+        throw new LlmStreamError("503 busy", "overload", undefined, { cause: Object.assign(new Error("503 busy"), { status: 503, headers: new Headers({ "retry-after": "600" }) }) });
+      }),
+    })).catch((thrown: unknown) => thrown);
+    if (!(error instanceof AllCandidatesExhaustedError)) throw new TypeError("expected aggregate exhaustion");
+    expect({ attempts, delays: sleeps.delays }).toEqual({ attempts: 1, delays: [] });
+    expect(error.recovery.kind === "at" && error.recovery.atMs >= before + 600_000).toBe(true);
+    expect(error.unserved).toEqual({ model: "gpt-5.5", reason: "unavailable", answer: "OpenAI: HTTP 503, busy." });
+  });
+
+  test("a longer declared wait hands the request to another route at once", async () => {
+    const asked: AccessProviderId[] = [];
+    const events = await run(chain({
+      candidates: ["openai_api", "openrouter"], availability: fakeAvailability({}).availability,
+      build: async (provider) => fakeClient(provider, async function* () {
+        asked.push(provider);
+        if (provider === "openai_api") throw new LlmStreamError("busy", "rate_limit", 150_000);
+        yield textDelta(provider);
+      }),
+    }));
+    expect({ events, asked }).toEqual({ events: [textDelta("openrouter")], asked: ["openai_api", "openrouter"] });
+  });
+
+  test("a short declared wait that the retries already waited out does not shorten the wait after them", async () => {
+    const sleeps = sleepRecorder();
+    const before = Date.now();
+    const error = await run(chain({
+      candidates: ["openai_api"], availability: fakeAvailability({}).availability, sleep: sleeps.sleep,
+      build: async (provider) => fakeClient(provider, throwingStream(new LlmStreamError("slow down", "rate_limit", 1_000))),
+    })).catch((thrown: unknown) => thrown);
+    if (!(error instanceof AllCandidatesExhaustedError)) throw new TypeError("expected aggregate exhaustion");
+    expect(sleeps.delays).toEqual([1_000, 1_000, 1_000]);
+    expect(error.recovery).toMatchObject({ kind: "at", hold: { kind: "rate_limit" } });
+    expect(error.recovery.kind === "at" && error.recovery.atMs >= before + 60_000).toBe(true);
   });
 
   test("a rate limit waits exactly as long as the provider asked", async () => {
@@ -144,7 +189,7 @@ describe("in-place retry on the walk", () => {
   test.each([
     { status: 429, kind: "rate_limit", declaredS: 12, waitedMs: 12_000 },
     { status: 503, kind: "overload", declaredS: 12, waitedMs: 12_000 },
-    { status: 503, kind: "overload", declaredS: 600, waitedMs: 60_000 },
+    { status: 503, kind: "overload", declaredS: 60, waitedMs: 60_000 },
   ] as const)("a $status that declares $declaredS s sends nothing for $waitedMs ms, and then retries", async ({ status, kind, declaredS, waitedMs }) => {
     jest.useFakeTimers();
     try {

@@ -494,6 +494,13 @@ test("each model row names the provider that would serve now, read afresh from t
   }
   try {
     expect(await serving()).toEqual([["ChatGPT Subscription"], ["ChatGPT Subscription"]])
+    // An outage puts a provider last: the model with another route moves to it, and a request for the other model still
+    // asks the provider. An agent that waits out the outage does not take that for a model that serves again.
+    other.markUnreachable("chatgpt")
+    expect(await serving()).toEqual([["OpenAI API Key"], ["ChatGPT Subscription"]])
+    expect([await service.servesNow("chat", model), await service.servesNow("chat", otherModel)]).toEqual([true, false])
+    other.markReachable("chatgpt")
+    reads.take()
     // A 429 that states its reset spent one model on both ChatGPT accounts; the other model still serves there.
     const spentModel = createProviderAvailability({ authority: authorities[1] }).forCandidates("default", accounts, () => [model])
     for (const account of accounts) spentModel.markQuotaExhausted(account, Date.now() + 3_600_000, model)

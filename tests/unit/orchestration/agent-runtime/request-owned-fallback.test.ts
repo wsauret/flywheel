@@ -373,7 +373,8 @@ describe("request-owned fallback through SDK adapters and runtime settlement", (
     assertReconnectingSuccess(f, 3)
     assertAccounting(f, false)
     expect(f.availability.genericEntryCount()).toBe(0)
-    expect(f.availability.serviceEntryCount()).toBe(1)
+    // The throttle is the account's own, never an outage of the provider.
+    expect(f.availability.serviceEntryCount()).toBe(0)
   })
 
   test("an authentication rejection ends the turn under its own name instead of spending the next account", async () => {

@@ -27,7 +27,7 @@ import type { EligibilityPreparation } from "./eligibility-preparation.js"
 import { captureAccountConnection } from "../../../agent-runtime/llm/routing/client-factory.js"
 import type { CaptureSubscriptionAdmission, ProviderConnectionCapture } from "../../../agent-runtime/request/model-runtime-capture.js"
 import type { AuthContext } from "../../../../infra/providers/auth/auth-context.js"
-import { candidateProviderId, type AccessProviderCandidate, type AccessProviderCandidateAttribution, type FailoverPlan } from "../../../../infra/providers/llm/access/access-provider.js"
+import { candidateProviderId, type AccessProviderCandidate, type FailoverPlan } from "../../../../infra/providers/llm/access/access-provider.js"
 import type { ProviderAvailabilityOwner, RequestAdmission } from "../../../agent-runtime/llm/routing/provider-availability-types.js"
 import { requestAdmissionFromCaptures } from "../../../agent-runtime/llm/routing/request-admission.js"
 import type { ModelSpeed } from "../../../../infra/providers/llm/models/model-speed.js"
@@ -195,7 +195,8 @@ export interface AdmittedModelAssignmentService extends RuntimeModelAssignmentSe
 /** The admitted service that the auth runtime holds, with the check that capacity waits recheck. */
 export interface ServingModelAssignmentService extends AdmittedModelAssignmentService {
   /** Whether `model` can serve the agent of `sessionId` now: a route of the session's current capture offers it and
-   *  one of its candidates is ready or waits on a recheck, by the readiness rule of a request's walk. */
+   *  one of its candidates is ready or waits on a quota recheck, by the readiness rule of a request's walk. A request
+   *  would also ask a rate-limited account or a provider in an outage, but that repeats what the agent waits out. */
   readonly servesNow: CapacityServingCheck
 }
 
@@ -297,7 +298,7 @@ export function createAdmittedModelAssignmentService(deps: ModelAssignmentAdmiss
     }
     const servingNow = serving
       ? await servingCandidates(capture, [...canonicalModels].map(planFor).filter((plan) => plan.kind === "admitted"), deps.providerAvailability)
-      : new Map<string, AccessProviderCandidateAttribution>()
+      : undefined
     const routes = new Map<string, SelectedModelRoute>()
     const selectedModelRoutes = {
       keys: () => canonicalModels.keys(),
@@ -309,7 +310,7 @@ export function createAdmittedModelAssignmentService(deps: ModelAssignmentAdmiss
         if (plan.kind === "admitted") {
           const selected = plan.candidateAttributions[0]
           if (selected !== undefined) {
-            const now = servingNow.get(plan.model)
+            const now = servingNow?.get(plan.model)?.attribution
             const { fast } = (now ?? selected).resolvedModelMetadata ?? {}
             const providerHint = capture.providers.selection.catalogId(selected.candidate.providerId) ?? plan.family
             routes.set(model, Object.freeze({
@@ -397,7 +398,7 @@ export function createAdmittedModelAssignmentService(deps: ModelAssignmentAdmiss
     async servesNow(sessionId, model) {
       const admission = await deps.readAdmission({ kind: "session", sessionId })
       const plan = planIn(admission.capture)(model)
-      return plan.kind !== "unavailable" && (await servingCandidates(admission.capture, [plan], deps.providerAvailability)).has(model)
+      return plan.kind !== "unavailable" && (await servingCandidates(admission.capture, [plan], deps.providerAvailability)).get(model)?.untroubled === true
     },
     globalDefaultRoles: () => withReadAdmission({ kind: "defaults" }, async (admission) => {
       const { chat } = await service.globalDefaultRoles()

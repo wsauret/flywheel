@@ -74,22 +74,22 @@ describe("provider outage coordination on the service row", () => {
     availability.markUnreachable("openai_api");
     expect(resetsAt()).toBe(NOW_MS + OUTAGE_HOLD_MS);
 
-    // A second mark inside the hold, from a session that spent its own
-    // retries at the same time, restates the outage without lengthening it.
+    // A second mark inside the hold, from a chat that met the same outage,
+    // moves nothing, so many failing chats never keep the hold from ending.
     advance(10_000);
     availability.markUnreachable("openai_api");
-    expect(resetsAt()).toBe(NOW_MS + 10_000 + OUTAGE_HOLD_MS);
+    expect(resetsAt()).toBe(NOW_MS + OUTAGE_HOLD_MS);
 
     // Each failed recheck doubles the hold, up to the safe recheck bound.
-    advance(OUTAGE_HOLD_MS + 1);
+    advance(OUTAGE_HOLD_MS - 10_000 + 1);
     availability.markUnreachable("openai_api");
-    expect(resetsAt()).toBe(NOW_MS + 10_000 + OUTAGE_HOLD_MS + 1 + 2 * OUTAGE_HOLD_MS);
+    expect(resetsAt()).toBe(NOW_MS + OUTAGE_HOLD_MS + 1 + 2 * OUTAGE_HOLD_MS);
     advance(2 * OUTAGE_HOLD_MS + 1);
     availability.markUnreachable("openai_api");
-    expect(resetsAt()).toBe(NOW_MS + 10_000 + 3 * OUTAGE_HOLD_MS + 2 + 4 * OUTAGE_HOLD_MS);
+    expect(resetsAt()).toBe(NOW_MS + 3 * OUTAGE_HOLD_MS + 2 + 4 * OUTAGE_HOLD_MS);
     advance(4 * OUTAGE_HOLD_MS + 1);
     availability.markUnreachable("openai_api");
-    expect(resetsAt()).toBe(NOW_MS + 10_000 + 7 * OUTAGE_HOLD_MS + 3 + SAFE_RECHECK_MS);
+    expect(resetsAt()).toBe(NOW_MS + 7 * OUTAGE_HOLD_MS + 3 + SAFE_RECHECK_MS);
 
     // A recovery ends the escalation: the next outage starts short again.
     availability.markReachable("openai_api");
@@ -102,11 +102,49 @@ describe("provider outage coordination on the service row", () => {
 
     advance(1_000);
     availability.markUnreachable("openai_api");
-    const nextReset = NOW_MS + 11_000 + 8 * OUTAGE_HOLD_MS + 3;
+    const nextReset = NOW_MS + 1_000 + 8 * OUTAGE_HOLD_MS + 3;
     expect(resetsAt()).toBe(nextReset);
 
     advance(OUTAGE_HOLD_MS + OUTAGE_MEMORY_MS + 1);
     availability.markUnreachable("openai_api");
     expect(resetsAt()).toBe(nextReset + OUTAGE_MEMORY_MS + 1 + OUTAGE_HOLD_MS);
+  });
+
+  test("a rate limit holds one account in every process, grows only while it lasts, and ends at a stated time", () => {
+    const OTHER = subscription("openai_api", "account-two");
+    const dbFile = tempDbFile();
+    const first = harness([], createAvailabilityAuthority({ dbFile }), [ACCOUNT, OTHER]);
+    const { availability, advance } = first;
+    availability.refreshProjection();
+    availability.markRateLimited(ACCOUNT);
+    expect(availability.rateLimit(ACCOUNT)).toEqual({ exhaustedAtMs: NOW_MS, resetsAtMs: NOW_MS + OUTAGE_HOLD_MS, hold: { kind: "rate_limit" } });
+    expect(availability.rateLimit(OTHER)).toBeUndefined();
+    expect(availability.serviceStanding("openai_api")).toEqual({ kind: "live" });
+    expect(availability.genericQuotaStanding(ACCOUNT)).toEqual({ kind: "live" });
+    const second = harness([], createAvailabilityAuthority({ dbFile }), [ACCOUNT]);
+    second.availability.refreshProjection();
+    expect(second.availability.rateLimit(ACCOUNT)?.resetsAtMs).toBe(NOW_MS + OUTAGE_HOLD_MS);
+
+    // Inside the hold, neither a further failure nor a served request moves it.
+    advance(10_000);
+    availability.markRateLimited(ACCOUNT, NOW_MS + 600_000);
+    availability.markServed(ACCOUNT);
+    expect(availability.rateLimit(ACCOUNT)?.resetsAtMs).toBe(NOW_MS + OUTAGE_HOLD_MS);
+
+    // The same limit met again after the hold doubles it.
+    advance(OUTAGE_HOLD_MS - 10_000);
+    expect(availability.rateLimit(ACCOUNT)).toBeUndefined();
+    availability.markRateLimited(ACCOUNT);
+    expect(availability.rateLimit(ACCOUNT)?.resetsAtMs).toBe(NOW_MS + 3 * OUTAGE_HOLD_MS);
+
+    // A request that the account served after the hold ends the growth.
+    advance(2 * OUTAGE_HOLD_MS);
+    availability.markServed(ACCOUNT);
+    availability.markRateLimited(ACCOUNT);
+    expect(availability.rateLimit(ACCOUNT)?.resetsAtMs).toBe(NOW_MS + 4 * OUTAGE_HOLD_MS);
+
+    advance(OUTAGE_HOLD_MS);
+    availability.markRateLimited(ACCOUNT, NOW_MS + 4 * OUTAGE_HOLD_MS + 150_000);
+    expect(availability.rateLimit(ACCOUNT)?.resetsAtMs).toBe(NOW_MS + 4 * OUTAGE_HOLD_MS + 150_000);
   });
 });

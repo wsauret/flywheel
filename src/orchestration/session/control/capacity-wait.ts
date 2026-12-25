@@ -37,6 +37,8 @@ const log = Log.create({ service: "capacity-wait" })
 export interface UnservedWait {
   readonly model: string
   readonly reason: CapacityWaitReason
+  /** The HTTP status and the text with which the providers refused, for a rate limit or an outage. */
+  readonly answer?: string
 }
 
 /** Why a capacity wait's authority changed: an agent armed it before it
@@ -63,7 +65,7 @@ export function capacityWaitNotice(input: { readonly sessionId: string; readonly
   const { unserved } = input
   const cause = unserved === undefined
     ? `No provider can run the model of agent "${input.agentName}" now.`
-    : `${unserved.model} cannot serve agent "${input.agentName}" now: ${capacityWaitReasonText(unserved.reason)}.`
+    : `${unserved.model} cannot serve agent "${input.agentName}" now: ${capacityWaitReasonText(unserved.reason)}.${unserved.answer === undefined ? "" : ` ${unserved.answer}`}`
   return {
     id,
     scope: id,
@@ -71,7 +73,7 @@ export function capacityWaitNotice(input: { readonly sessionId: string; readonly
     severity: "warning",
     title: "Waiting for model capacity",
     message: `${cause} The agent continues at ${new Date(input.atMs).toLocaleString()}.`,
-    wait: { agentName: input.agentName, continuesAt: input.atMs, ...(unserved === undefined ? {} : { model: unserved.model, reason: unserved.reason }) },
+    wait: { agentName: input.agentName, continuesAt: input.atMs, ...(unserved === undefined ? {} : unserved) },
     startedAt: input.now,
     updatedAt: input.now,
   }

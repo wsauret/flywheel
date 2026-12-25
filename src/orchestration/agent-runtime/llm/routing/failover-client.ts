@@ -5,7 +5,10 @@
  * Selection walks authorized candidates in canonical spend-class order.
  * A candidate is skipped or left behind only when it cannot serve the request
  * for its own reasons: spent quota, throttling, saturation, or an outage
- * (`FailoverFailure`). A failure the request or the account caused would
+ * (`FailoverFailure`). Trouble that another request met, a rate limit of the
+ * account or an outage of the provider, never skips a candidate: it only puts
+ * the candidate behind the others, so a request with no other route is still
+ * sent at once (PI-MODEL-111). A failure the request or the account caused would
  * repeat on every candidate, so it never reaches the walk; the attempt that
  * met it settles the request under that failure's own name.
  *
@@ -18,7 +21,9 @@
  * request until its suppression's bound passes; after that, recovery is one
  * probe per fleet: the request that claims the row's lease serves as the
  * recheck, its successful settlement commits the provider live for every
- * process, and every other request keeps holding back until then.
+ * process, and every other request keeps holding back until then. An outage
+ * is rechecked the same way, by a request that has other routes: the others
+ * keep taking their other routes first until then.
  *
  * A candidate is judged only on account state this process could actually
  * read. When the availability owner cannot coordinate - an authority it
@@ -30,7 +35,9 @@
  * in place with bounded backoff before the walk leaves it: a dropped socket
  * is seconds of waiting, not a lost turn. The walk reports each retry to the
  * request so the session can show the reconnect, and advances only when the
- * candidate's retries are spent.
+ * candidate's retries are spent, or when the provider states a wait that is
+ * too long to wait out in place. A request that meets an outage itself asks
+ * no other account of that provider.
  *
  * Provider selection and failover are silent. They are implementation details of
  * the request, while audit records retain the provider used by each attempt.
@@ -42,7 +49,8 @@
  *
  * Classification also decides durable availability evidence: a spent
  * candidate whose last failure the provider itself stated marks the
- * provider, a spent quota marks the account, and nothing else writes. A
+ * account for a rate limit and the provider for an outage, a spent quota
+ * marks the account, and nothing else writes. A
  * lost connection never marks. Local failures, aborts, and coordination
  * failures stop the request.
  */
@@ -51,14 +59,14 @@ import { abortableSleep } from "../../../../infra/timing/abort.js";
 import { accessProviderCandidateKey, candidateProviderId, type AccessProviderCandidate, type AccessProviderCandidateAttribution, type AccessProviderId, type LoginWaitAnswer } from "../../../../infra/providers/llm/access/access-provider.js";
 import type { ModelFamily } from "../../../../infra/providers/llm/models/model-family.js";
 import { errorMessage } from "../../../../infra/diagnostics/error-message.js";
-import { exhaustedProvidersCopy, exhaustedProvidersRecovery, exhaustedRequestFault, extractProviderErrorDetail, waitingClears, type CapacityHold, type CapacityReset, type ProviderUnavailableCause } from "../../../../infra/providers/llm/errors/provider-error-copy.js";
+import { extractProviderErrorDetail, type CapacityReset } from "../../../../infra/providers/llm/errors/provider-error-copy.js";
 import { providerOptionsUnservableReason, type ProviderRequestOptions } from "../../../../infra/providers/llm/access/provider-options.js";
-import { AllCandidatesExhaustedError, ModelAccessRefusedError, QuotaExhaustedError, SUBSCRIPTION_PAID_REVIEW_DETAIL } from "../errors.js";
+import { ModelAccessRefusedError, QuotaExhaustedError, SUBSCRIPTION_PAID_REVIEW_DETAIL } from "../errors.js";
 import type { ModelRefusal } from "../../../../infra/providers/auth/provider-models/provider-model-catalog-store.js";
 import type { AuthStoreCondition } from "../../../../infra/providers/auth/store/auth-store.js";
-import { failureCopyCause, isFailoverFailure, isProviderAttributedFailure, normalizeProviderAttemptFailure, RETRY_AFTER_MAX_MS, type FailoverFailure, type ProviderFailure } from "../stream/provider-failure.js";
-import { SAFE_RECHECK_MS } from "./provider-availability.js";
-import type { ProviderAvailability, QuotaExhaustion, QuotaProbe, RecheckPending, RequestAdmission, SubscriptionAllowanceResolver, SubscriptionBankedResetResolver, SubscriptionSpendAuthorizationResolver } from "./provider-availability-types.js";
+import { isFailoverFailure, isProviderAttributedFailure, normalizeProviderAttemptFailure, RETRY_AFTER_MAX_MS, type FailoverFailure, type ProviderFailure } from "../stream/provider-failure.js";
+import { exhaustedChainError, resetOf, type SkippedCandidate, type UnavailableState } from "./exhausted-chain.js";
+import type { ProviderAvailability, QuotaProbe, RecheckPending, RequestAdmission, SubscriptionAllowanceResolver, SubscriptionSpendAuthorizationResolver } from "./provider-availability-types.js";
 import type {
   ModelClient,
   ModelRequestKind,
@@ -126,8 +134,9 @@ export interface ProviderChainDeps<Kind extends RequestKind = ModelRequestKind> 
 
 /** In-place retries one candidate gets before the walk gives up on it. Four
  *  attempts in a row is the corroboration one request can offer: a dropped
- *  socket costs seconds, and only a failure that outlasts every retry can
- *  leave a mark that holds other sessions back. */
+ *  socket costs seconds, and only a failure that outlasts every retry, or
+ *  that states a wait too long for one, can leave a mark that reorders the
+ *  routes of other sessions. */
 const CANDIDATE_RETRY_LIMIT = 3;
 const RETRY_BACKOFF_BASE_MS = 1_000;
 const RETRY_BACKOFF_MAX_MS = 30_000;
@@ -140,11 +149,28 @@ function repetitionGuard(resamples: number): RepetitionGuard {
   return resamples < REPETITION_RESAMPLE_LIMIT ? "detect" : "reasoning_off";
 }
 
+/** The wait that the provider declared with a rate limit or an outage. */
+function declaredWaitMs(failure: FailoverFailure): number | undefined {
+  return "retryAfterMs" in failure && failure._tag !== "QuotaExhaustedFailure" ? failure.retryAfterMs : undefined;
+}
+
+/** Whether the provider declared a wait that is too long to wait out in place. */
+function outlastsRetries(failure: FailoverFailure): boolean {
+  return (declaredWaitMs(failure) ?? 0) > RETRY_AFTER_MAX_MS;
+}
+
+/** The declared wait as this request's own reset, which no shared gate repeats. */
+function declaredReset(failure: FailoverFailure): Pick<UnavailableState, "reset" | "ownReset"> | undefined {
+  const waitMs = declaredWaitMs(failure);
+  return waitMs === undefined ? undefined : { reset: { atMs: Date.now() + waitMs, hold: { kind: failure._tag === "RateLimitFailure" ? "rate_limit" : "recheck" } }, ownReset: true };
+}
+
 /** How long retry number `retry` waits: the provider's own backoff when it
  *  declared one, else exponential from one second with jitter so concurrent
  *  sessions do not retry in lockstep. */
 function retryDelayMs(retry: number, failure: FailoverFailure): number {
-  if ("retryAfterMs" in failure && typeof failure.retryAfterMs === "number") return Math.min(failure.retryAfterMs, RETRY_AFTER_MAX_MS);
+  const declaredMs = declaredWaitMs(failure);
+  if (declaredMs !== undefined) return declaredMs;
   const base = Math.min(RETRY_BACKOFF_BASE_MS * 2 ** (retry - 1), RETRY_BACKOFF_MAX_MS);
   return Math.round(base * (0.75 + Math.random() * 0.5));
 }
@@ -163,22 +189,6 @@ type QuotaState =
 
 const UNMETERED: QuotaState = { available: true };
 
-type UnavailableState = {
-  readonly available: false;
-  readonly kind: "terminal";
-  readonly reason: "quota" | "unavailable" | "ineligible" | FailoverFailure;
-  readonly detail: string;
-  readonly reset: CapacityReset | undefined;
-  /** Set when `reset` is this request's own evidence, such as the wait that a throttled candidate stated to it. No
-   *  shared gate repeats that time, so the terminal error reads it from here. */
-  readonly ownReset?: true;
-};
-
-/** The reset of an exhaustion that a shared gate holds. */
-function resetOf(exhaustion: QuotaExhaustion): CapacityReset {
-  return { atMs: exhaustion.resetsAtMs, hold: exhaustion.hold };
-}
-
 /** The passed candidates of a routing record. With `kindsOnly`, each reason is the kind of the failure without the
  *  provider's own words. */
 function passedCandidates(skipped: readonly SkippedCandidate[], kindsOnly: boolean): PassedCandidate[] {
@@ -186,12 +196,6 @@ function passedCandidates(skipped: readonly SkippedCandidate[], kindsOnly: boole
     provider: candidateProviderId(candidate),
     reason: !kindsOnly ? detail : typeof reason === "string" ? reason : reason._tag,
   }));
-}
-
-interface SkippedCandidate {
-  readonly candidate: AccessProviderCandidate;
-  readonly wireModelId?: string;
-  readonly state: UnavailableState;
 }
 
 type Selection<Kind extends RequestKind> = {
@@ -217,10 +221,13 @@ type WalkMode = "serves" | "prepares" | "plans";
 
 /** What live state says about one candidate serving a request now. `ready`
  *  can serve; its due flags name the fleet rechecks that a serving request
- *  must claim before it sends. `pending` waits on a recheck another request
- *  holds. `refused` cannot serve, with the reason. */
+ *  must claim before it sends. `troubled` can be asked, but a request asks
+ *  every other route first, because another request found the account rate
+ *  limited or the provider down. `pending` waits on a quota recheck another
+ *  request holds. `refused` cannot serve, with the reason. */
 export type CandidateReadiness =
   | { readonly kind: "ready"; readonly quotaProbeDue: boolean; readonly serviceProbeDue: boolean }
+  | { readonly kind: "troubled"; readonly quotaProbeDue: boolean; readonly state: UnavailableState }
   | { readonly kind: "pending"; readonly pending: RecheckPending }
   | { readonly kind: "refused"; readonly state: UnavailableState };
 
@@ -239,11 +246,11 @@ export interface CandidateReadinessInputs {
 }
 
 /** Decides from state alone whether `candidate` can serve now: storage
- *  conditions, request options, the provider's outage row, the spend mode's
- *  admission, and the account's quota rows, in that order. It claims no
- *  probe and builds no adapter, so the request walk and a read-only view
- *  such as the model picker reach the same answer. The caller refreshes
- *  `availability` first. */
+ *  conditions, request options, the spend mode's admission, the account's
+ *  quota rows, the provider's outage row, and the account's rate limit, in
+ *  that order. It claims no probe and builds no adapter, so the request walk
+ *  and a read-only view such as the model picker reach the same answer. The
+ *  caller refreshes `availability` first. */
 export function candidateReadiness(candidate: AccessProviderCandidate, inputs: CandidateReadinessInputs): CandidateReadiness {
   const provider = candidateProviderId(candidate);
   const refused = (reason: UnavailableState["reason"], detail: string, reset?: CapacityReset): CandidateReadiness =>
@@ -255,15 +262,18 @@ export function candidateReadiness(candidate: AccessProviderCandidate, inputs: C
   if (conditioned) return refused("ineligible", "authentication storage needs attention.");
   const unservable = providerOptionsUnservableReason(provider, inputs.family, inputs.providerOptions);
   if (unservable !== undefined) return refused("ineligible", unservable);
-  const service = inputs.availability.serviceStanding(provider);
-  if (service.kind === "suppressed") {
-    return refused("unavailable", `unreachable; one request will recheck it at ${new Date(service.exhaustion.resetsAtMs).toISOString()}.`, resetOf(service.exhaustion));
-  }
   const admission = spendModeState(candidate, inputs.subscriptionSpendAuthorizationFor, inputs.subscriptionAllowanceFor);
   const quota = admission.available ? standingQuotaState(candidate, inputs.availability, "plans", inputs.model) : admission;
   if (!quota.available) return quota.kind === "pending" ? { kind: "pending", pending: quota.pending } : { kind: "refused", state: quota };
-  if (service.kind === "recheck_pending") return { kind: "pending", pending: service };
-  return { kind: "ready", quotaProbeDue: quota.probeDue === true, serviceProbeDue: service.kind === "probe_due" };
+  const quotaProbeDue = quota.probeDue === true;
+  const troubled = (detail: string, reset: CapacityReset): CandidateReadiness =>
+    ({ kind: "troubled", quotaProbeDue, state: { available: false, kind: "terminal", reason: "unavailable", detail, reset } });
+  const service = inputs.availability.serviceStanding(provider);
+  if (service.kind === "suppressed") return troubled(`unreachable until a recheck at ${new Date(service.exhaustion.resetsAtMs).toISOString()}.`, resetOf(service.exhaustion));
+  if (service.kind === "recheck_pending") return troubled("unreachable; another request is rechecking it.", { atMs: service.untilMs, hold: { kind: "recheck" } });
+  const rateLimit = inputs.availability.rateLimit(candidate);
+  if (rateLimit !== undefined) return troubled(`rate limited until ${new Date(rateLimit.resetsAtMs).toISOString()}.`, resetOf(rateLimit));
+  return { kind: "ready", quotaProbeDue, serviceProbeDue: service.kind === "probe_due" };
 }
 
 
@@ -319,6 +329,8 @@ export function createFailoverClient<Kind extends RequestKind = ModelRequestKind
   function requestWalk(candidateAttributions: readonly AccessProviderCandidateAttribution[], mode: WalkMode, providerOptions?: ProviderRequestOptions, signal?: AbortSignal, prepare?: AdmittedModelRequestPreparation<Kind>["prepare"], omitsProviderWords = (): boolean => false) {
     const spent: SkippedCandidate[] = [];
     const attempted = new Set<string>();
+    /** The outage of each provider that this request met itself. It covers the provider's other accounts too. */
+    const down = new Map<AccessProviderId, UnavailableState>();
     const waitSignal = signal ?? new AbortController().signal;
     const conditions = [...deps.conditions ?? []];
     const routeKey = (attribution: AccessProviderCandidateAttribution): string =>
@@ -380,7 +392,11 @@ export function createFailoverClient<Kind extends RequestKind = ModelRequestKind
         if (mode !== "plans") waitSignal.throwIfAborted();
         availability.refreshProjection();
         const pending: { readonly attribution: AccessProviderCandidateAttribution; readonly recheck: RecheckPending }[] = [];
-        for (const attribution of candidateAttributions) {
+        // A troubled candidate goes to the end of the scan once, so it is asked only when no other route serves, and
+        // the troubled ones keep the fixed order among themselves.
+        const scan = [...candidateAttributions];
+        const deferred = new Map<AccessProviderCandidateAttribution, SkippedCandidate>();
+        for (const attribution of scan) {
           const candidate = attribution.candidate;
           const key = accessProviderCandidateKey(candidate);
           if (attempted.has(routeKey(attribution)) || spent.some((entry) =>
@@ -393,8 +409,22 @@ export function createFailoverClient<Kind extends RequestKind = ModelRequestKind
             recordSpent({ candidate, state: readiness.state });
             continue;
           }
+          const outage = down.get(provider);
+          if (outage !== undefined) {
+            recordSpent({ candidate, state: outage });
+            continue;
+          }
           if (readiness.kind === "pending") {
             pending.push({ attribution, recheck: readiness.pending });
+            continue;
+          }
+          const last = deferred.has(attribution);
+          const defer = (state: UnavailableState): void => {
+            deferred.set(attribution, { candidate, state });
+            scan.push(attribution);
+          };
+          if (readiness.kind === "troubled" && !last) {
+            defer(readiness.state);
             continue;
           }
           // A stop that landed while an earlier candidate awaited claims nothing more.
@@ -417,15 +447,13 @@ export function createFailoverClient<Kind extends RequestKind = ModelRequestKind
               }
               if (state.probe !== undefined) probes.push(state.probe);
             }
-            if (mode === "serves" && readiness.serviceProbeDue) {
+            if (mode === "serves" && readiness.kind === "ready" && readiness.serviceProbeDue) {
               const probe = availability.claimServiceProbe(provider);
-              if (probe === undefined) {
-                const current = availability.serviceStanding(provider);
-                if (current.kind === "recheck_pending") pending.push({ attribution, recheck: current });
-                else recordSpent({ candidate, state: { available: false, kind: "terminal", reason: "unavailable", detail: "the outage recheck could not be coordinated.", reset: undefined } });
+              if (probe !== undefined) probes.push(probe);
+              else if (!last) {
+                defer({ available: false, kind: "terminal", reason: "unavailable", detail: "unreachable; another request is rechecking it.", reset: undefined });
                 continue;
               }
-              probes.push(probe);
             }
             try {
               const staged = await deps.build(attribution);
@@ -440,7 +468,7 @@ export function createFailoverClient<Kind extends RequestKind = ModelRequestKind
               const client = await staged.connect();
               // A request stopped while its candidate connected is neither served nor prepared.
               waitSignal.throwIfAborted();
-              if (mode === "serves") deps.routing.record({ kind: "served", model: deps.model, chosen: provider, passed: passedCandidates(spent, omitsProviderWords()) });
+              if (mode === "serves") deps.routing.record({ kind: "served", model: deps.model, chosen: provider, passed: passedCandidates(last ? spent : [...spent, ...deferred.values()], omitsProviderWords()) });
               handedOff = true;
               return select(attribution, staged.attempt, client, prepared, probes);
             } catch (error) {
@@ -487,24 +515,31 @@ export function createFailoverClient<Kind extends RequestKind = ModelRequestKind
       start(): Promise<Selection<Kind>> {
         return selectNext();
       },
-      /** The candidate spent its attempts on one outage-shaped failure. The
-       *  durable mark rests on the last failure's evidence: a provider-stated
-       *  failure marks, a lost connection never does. */
-      publishOutageFailure(failed: Selection<Kind>, failure: FailoverFailure, attempts: number): void {
-        const provider = candidateProviderId(failed.candidate);
-        if (failed.attribution.routeKind !== "free" && isProviderAttributedFailure(failure)) availability.markUnreachable(provider);
-        const standing = availability.serviceStanding(provider);
-        recordSpent({
-          candidate: failed.candidate,
-          ...(failed.attribution.routeKind === "free" ? { wireModelId: failed.attribution.wireModelId } : {}),
-          state: {
-            available: false,
-            kind: "terminal",
-            reason: failure,
-            detail: `unreachable after ${attempts} attempts (${extractProviderErrorDetail(errorMessage(failure.cause)).replace(/\.\s*$/, "")}).`,
-            reset: standing.kind === "suppressed" ? resetOf(standing.exhaustion) : undefined,
-          },
-        });
+      /** The candidate's attempts ended on one rate limit, outage, or lost
+       *  connection. The durable mark rests on the last failure's evidence: a
+       *  provider-stated failure marks, the account for a rate limit and the
+       *  provider for an outage, and a lost connection never does. */
+      publishTrouble(failed: Selection<Kind>, failure: FailoverFailure, attempts: number): void {
+        const { candidate, attribution } = failed;
+        const provider = candidateProviderId(candidate);
+        const throttled = failure._tag === "RateLimitFailure";
+        const marks = attribution.routeKind !== "free" && isProviderAttributedFailure(failure);
+        // The retries already waited out a short declared wait in place, and the trouble outlasted it. So a short wait
+        // bounds no mark, and a route without a mark waits for the safe recheck.
+        const declared = marks || outlastsRetries(failure) ? declaredReset(failure) : undefined;
+        if (marks && throttled) availability.markRateLimited(candidate, outlastsRetries(failure) ? declared?.reset?.atMs : undefined);
+        else if (marks) availability.markUnreachable(provider);
+        const service = availability.serviceStanding(provider);
+        const standing = throttled ? availability.rateLimit(candidate) : service.kind === "suppressed" ? service.exhaustion : undefined;
+        const state: UnavailableState = {
+          available: false,
+          kind: "terminal",
+          reason: failure,
+          detail: `unreachable after ${attempts} ${attempts === 1 ? "attempt" : "attempts"} (${extractProviderErrorDetail(errorMessage(failure.cause)).replace(/\.\s*$/, "")}).`,
+          ...(declared ?? { reset: standing === undefined ? undefined : resetOf(standing) }),
+        };
+        if (marks && !throttled) down.set(provider, state);
+        recordSpent({ candidate, ...(attribution.routeKind === "free" ? { wireModelId: attribution.wireModelId } : {}), state });
       },
       selectNext,
       affordable,
@@ -530,9 +565,7 @@ export function createFailoverClient<Kind extends RequestKind = ModelRequestKind
             kind: "terminal",
             reason: failure,
             detail: extractProviderErrorDetail(errorMessage(failure.cause)).replace(/\.\s*$/, ""),
-            ...(failure._tag === "RateLimitFailure" && failure.retryAfterMs !== undefined
-              ? { reset: { atMs: Date.now() + failure.retryAfterMs, hold: { kind: "rate_limit" } }, ownReset: true }
-              : { reset: standing?.kind === "suppressed" ? resetOf(standing.exhaustion) : undefined }),
+            ...(declaredReset(failure) ?? { reset: standing?.kind === "suppressed" ? resetOf(standing.exhaustion) : undefined }),
           },
         });
       },
@@ -590,6 +623,7 @@ export function createFailoverClient<Kind extends RequestKind = ModelRequestKind
               continue;
             }
             if (result.kind === "success") {
+              if (attempt.attribution.routeKind !== "free") availability.markServed(attempt.candidate);
               if (!concluded) {
                 concluded = true;
                 admit(attempt);
@@ -646,7 +680,7 @@ export function createFailoverClient<Kind extends RequestKind = ModelRequestKind
               walk.recordProviderFailure(attempt, failure);
               break;
             }
-            if (retries < CANDIDATE_RETRY_LIMIT) {
+            if (retries < CANDIDATE_RETRY_LIMIT && !outlastsRetries(failure)) {
               retries += 1;
               const delayMs = retryDelayMs(retries, failure);
               request.onRetry?.({ attempt: retries, maxAttempts: CANDIDATE_RETRY_LIMIT, delayMs, failure });
@@ -656,7 +690,7 @@ export function createFailoverClient<Kind extends RequestKind = ModelRequestKind
               request.signal?.throwIfAborted();
               continue;
             }
-            walk.publishOutageFailure(attempt, failure, retries + 1);
+            walk.publishTrouble(attempt, failure, retries + 1);
             break;
           }
         } finally {
@@ -725,71 +759,4 @@ function spendModeState(
   })();
   if (!authorized) return { available: false, kind: "terminal", reason: "ineligible", detail: SUBSCRIPTION_PAID_REVIEW_DETAIL, reset: undefined };
   return UNMETERED;
-}
-
-function exhaustedChainError(model: string, skipped: readonly SkippedCandidate[], shortName: (provider: AccessProviderId) => string, availability: ProviderAvailability, bankedResetFor: SubscriptionBankedResetResolver | undefined): AllCandidatesExhaustedError {
-  // Workflow control parses this legacy message, whose contract is the last
-  // reason per candidate. Typed display retains every request-local route.
-  const legacy = [...new Map(skipped.map((entry) => [accessProviderCandidateKey(entry.candidate), entry])).values()];
-  // One account fills several spend modes, and one service row gates them
-  // all, so identical lines are one fact stated once.
-  const reasons = [...new Set(legacy
-    .map((entry) => `${shortName(candidateProviderId(entry.candidate))}: ${entry.state.detail}`))]
-    .join(" ");
-  const resets = legacy
-    .flatMap((candidate) => candidate.state.reset === undefined ? [] : [candidate.state.reset.atMs]);
-  const earliestResetsAtMs = resets.length === 0 ? undefined : Math.min(...resets);
-  // String-only consumers retain the legacy reset channel. Current terminal
-  // presentation uses the typed copy and never classifies this wrapper.
-  const reset = earliestResetsAtMs === undefined ? "" : ` Capacity returns at ${new Date(earliestResetsAtMs).toISOString()}.`;
-  const message = `No access provider can run "${model}" right now. ${reasons}${reset}`.trim();
-  const detail = legacy.some((entry) => entry.state.detail === SUBSCRIPTION_PAID_REVIEW_DETAIL)
-    ? SUBSCRIPTION_PAID_REVIEW_DETAIL
-    : undefined;
-  // A route that waiting can help but that no shared gate holds, such as one
-  // that lost its connection or whose recheck claim did not land, is checked
-  // again after the safe recheck interval, so a chain of spent routes always
-  // states when to try again (PI-MODEL-039). The bound lives on this
-  // request's recovery alone: it marks nothing that other sessions read.
-  const recheckAtMs = Date.now() + SAFE_RECHECK_MS;
-  // Both shared gates must reopen, including for an earlier free route. When no gate holds the candidate now, such as
-  // when its bound passed during the walk, what held it when the walk passed it still names its hold: a spent limit is
-  // still a spent limit and a rate limit still a rate limit, and a recheck must not stand in for either.
-  const sharedGateReset = (entry: SkippedCandidate, cause: ProviderUnavailableCause, holds: readonly QuotaExhaustion[]): CapacityReset => {
-    if (holds.length === 0) {
-      if (entry.state.ownReset === true && entry.state.reset !== undefined && entry.state.reset.atMs > Date.now()) return entry.state.reset;
-      const observed: CapacityHold = entry.state.reset?.hold ?? (cause === "quota" ? { kind: "usage_limit", stated: false } : { kind: "recheck" });
-      // The recheck moment is no reset that the provider stated.
-      return { atMs: recheckAtMs, hold: observed.kind === "usage_limit" ? { kind: "usage_limit", stated: false } : observed };
-    }
-    return resetOf(holds.reduce((held, exhaustion) => exhaustion.resetsAtMs > held.resetsAtMs ? exhaustion : held));
-  };
-  const candidates = skipped.map((entry) => {
-    const provider = candidateProviderId(entry.candidate);
-    const cause = typeof entry.state.reason === "string" ? entry.state.reason : failureCopyCause(entry.state.reason);
-    const quota = provider === "chatgpt" ? availability.chatGptStanding(entry.candidate, model) : availability.genericQuotaStanding(entry.candidate, model);
-    const holds = [availability.serviceStanding(provider), quota].flatMap((standing) => standing.kind === "suppressed" ? [standing.exhaustion] : []);
-    return {
-      provider: `${shortName(provider)}${entry.wireModelId === undefined ? "" : ` (free route ${entry.wireModelId})`}`,
-      cause,
-      detail: typeof entry.state.reason === "string" ? entry.state.detail : errorMessage(entry.state.reason.cause),
-      // A cause that only a person clears states no reset.
-      reset: waitingClears(cause) ? sharedGateReset(entry, cause, holds) : undefined,
-      bankedReset: bankedResetFor?.(entry.candidate) === true,
-      // A shared gate holds the candidate now, or held it when the walk passed it.
-      held: holds.length > 0 || entry.state.reset !== undefined,
-    };
-  });
-  const recovery = exhaustedProvidersRecovery(candidates);
-  const requestFault = exhaustedRequestFault(candidates);
-  return new AllCandidatesExhaustedError({
-    message,
-    copy: exhaustedProvidersCopy(candidates),
-    recovery,
-    unserved: { model, reason: recovery.kind !== "at" ? "unavailable" : recovery.hold.kind === "usage_limit" ? "spent" : recovery.hold.kind === "rate_limit" ? "rate_limited" : "unavailable" },
-    // A network fault beside held candidates leaves a run whose fresh attempts are spent waiting for capacity
-    // (PI-AGENT-118).
-    ...(requestFault === undefined ? {} : { requestFault, ...(candidates.some((candidate) => candidate.held) ? { heldRoutes: true as const } : {}) }),
-    ...(detail === undefined ? {} : { detail }),
-  });
 }

@@ -112,6 +112,15 @@ describe("classifyProviderFailure classification table", () => {
     expect(isProviderAttributedFailure(failure)).toBe(true);
   });
 
+  test("a declared wait reaches the retry for every retryable failure, also when an adapter wrapped the wire error without it", () => {
+    for (const status of [429, 503, 529]) {
+      const wire = statusError(status, { "retry-after": "12" });
+      expect(retryAfterMs(wire)).toBe(12_000);
+      for (const kind of ["rate_limit", "overload", "transient"] as const) expect(retryAfterMs(new LlmStreamError("busy", kind, undefined, { cause: wire }))).toBe(12_000);
+    }
+    expect(retryAfterMs(new LlmStreamError("busy", "rate_limit", 7_000, { cause: statusError(429, { "retry-after": "12" }) }))).toBe(7_000);
+  });
+
   test("429 carries retry-after headers, preferring millisecond resolution, and stays throttling however long its wait", () => {
     expect(retryAfterMs(statusError(429, { "retry-after": "3" }))).toBe(3_000);
     expect(retryAfterMs(statusError(429, { "retry-after-ms": "250", "retry-after": "3" }))).toBe(250);

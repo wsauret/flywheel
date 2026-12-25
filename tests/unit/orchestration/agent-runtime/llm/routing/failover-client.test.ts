@@ -275,10 +275,10 @@ describe("candidate readiness, which the request walk and the model picker share
   const readiness = (fake: ReturnType<typeof fakeAvailability>, conditions: Parameters<typeof candidateReadiness>[1]["conditions"] = []) =>
     candidateReadiness(apiKey, { availability: fake.availability, family: "openai", conditions });
 
-  test("an outage mark and an auth storage condition each refuse the candidate", () => {
+  test("an outage mark only ranks the candidate last, and an auth storage condition refuses it", () => {
     const outage = fakeAvailability({});
     outage.availability.markUnreachable("openai_api");
-    expect(readiness(outage)).toMatchObject({ kind: "refused", state: { reason: "unavailable" } });
+    expect(readiness(outage)).toMatchObject({ kind: "troubled", state: { reason: "unavailable" } });
     expect(readiness(fakeAvailability({}), [{ kind: "malformed", scope: "provider", providerId: "openai_api", authDirectory: "/scratch/auth", revision: "1" }]))
       .toMatchObject({ kind: "refused", state: { reason: "ineligible", detail: "authentication storage needs attention." } });
   });

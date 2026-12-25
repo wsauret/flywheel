@@ -37,10 +37,10 @@ export const NOW_MS = 1_000_000;
  *  provider-reported reset holds before one request may check again. */
 export const SAFE_RECHECK_MS = 5 * 60_000;
 
-/** Mirrors `OUTAGE_HOLD_MS` in the owner: how long a first outage mark holds. */
+/** Mirrors `TROUBLE_HOLD_MS` in the owner: how long a first outage mark holds. */
 export const OUTAGE_HOLD_MS = 60_000;
 
-/** Mirrors `OUTAGE_MEMORY_MS` in the owner: how long after an expired hold a
+/** Mirrors `TROUBLE_MEMORY_MS` in the owner: how long after an expired hold a
  *  new mark still counts as the same outage. */
 export const OUTAGE_MEMORY_MS = 15 * 60_000;
 

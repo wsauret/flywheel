@@ -168,7 +168,7 @@ describe("adapter provider boundaries", () => {
     expect(await failureOf(client, { signal: caller.signal })).toBe(reason);
   });
 
-  it("holds an Anthropic API account that the API throttles until its stated reset, and a recheck whose stream fails after HTTP 200 keeps it held", async () => {
+  it("holds an Anthropic API account that the API throttles until its stated reset", async () => {
     let nowMs = Date.now();
     const throttledAtMs = nowMs;
     const candidate = { kind: "singleton", providerId: "anthropic_api", spendMode: "direct_api" } as const;
@@ -176,29 +176,19 @@ describe("adapter provider boundaries", () => {
     const owner = createProviderAvailability({ now: () => nowMs, authority: createAvailabilityAuthority({ dbFile: fixtures.tempDbFile() }) });
     const availability = owner.forCandidates("default", [candidate]);
     const reset = (offsetMs: number) => new Date(nowMs + offsetMs).toISOString();
-    let throttled = true;
-    const sdk = new Anthropic({ apiKey: "test-key", maxRetries: 0, fetch: async () => throttled
-      ? Response.json({ type: "error", error: { type: "rate_limit_error", message: "Number of request tokens has exceeded your per-minute rate limit" } }, {
+    const sdk = new Anthropic({ apiKey: "test-key", maxRetries: 0, fetch: async () => Response.json({ type: "error", error: { type: "rate_limit_error", message: "Number of request tokens has exceeded your per-minute rate limit" } }, {
         status: 429,
         headers: { "retry-after": "20", "anthropic-ratelimit-requests-reset": reset(20_000), "anthropic-ratelimit-input-tokens-reset": reset(42_000) },
-      })
-      : wireResponse([{ type: "error", error: { type: "overloaded_error", message: "Overloaded" } }]) });
+      }) });
     const client = await createAnthropicAdapter(Redacted.make("test-key"), "claude-opus-4-8", OPUS, { operations: operationsFromAnthropicClient(sdk), candidate, availability });
     try {
       const failure = await failureOf(client);
       if (!(failure instanceof ProviderAttemptFailure)) throw new TypeError("Missing provider outcome");
       expect(failure.failure._tag).toBe("RateLimitFailure");
-      expect(availability.genericQuotaStanding(candidate)).toEqual({ kind: "suppressed", exhaustion: { exhaustedAtMs: throttledAtMs, resetsAtMs: throttledAtMs + 42_000, hold: { kind: "rate_limit" } } });
-
-      // Past the reset, this request holds the fleet's one recheck. Its response headers arrive, then the stream
-      // fails: only a successful settlement may reopen the account, so every other request stays held.
+      expect(availability.rateLimit(candidate)).toEqual({ exhaustedAtMs: throttledAtMs, resetsAtMs: throttledAtMs + 42_000, hold: { kind: "rate_limit" } });
+      // A rate limit ends at its time and needs no recheck.
       nowMs = throttledAtMs + 43_000;
-      throttled = false;
-      expect(availability.claimQuotaProbe(candidate)).toBeDefined();
-      const recheck = await failureOf(client);
-      if (!(recheck instanceof ProviderAttemptFailure)) throw new TypeError("Missing provider outcome");
-      expect(recheck.failure._tag).toBe("OverloadedFailure");
-      expect(availability.genericQuotaStanding(candidate).kind).toBe("recheck_pending");
+      expect(availability.rateLimit(candidate)).toBeUndefined();
     } finally {
       await owner.dispose();
     }

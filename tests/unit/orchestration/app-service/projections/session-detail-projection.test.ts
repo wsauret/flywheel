@@ -492,6 +492,14 @@ describe("controls of a session a successor owes its continuation", () => {
         message: `claude-opus-5.5 cannot serve agent "Chat" now: its usage limit is spent. The agent continues at ${new Date(continuesAt).toLocaleString()}.`,
         retry: undefined, wait: { agentName: "Chat", continuesAt, model: "claude-opus-5.5", reason: "spent" },
       }])
+      // A rate limit or an outage also names what the provider answered.
+      const answer = "OpenAI: HTTP 503, busy."
+      await putCapacityWait(writer, { sessionId: "chat-1", continuesAt, unserved: { model: "gpt-5.5", reason: "unavailable", answer } })
+      expect(await notices()).toEqual([{
+        title: "Waiting for model capacity",
+        message: `gpt-5.5 cannot serve agent "Chat" now: its providers cannot serve it. OpenAI: HTTP 503, busy. The agent continues at ${new Date(continuesAt).toLocaleString()}.`,
+        retry: undefined, wait: { agentName: "Chat", continuesAt, model: "gpt-5.5", reason: "unavailable", answer },
+      }])
 
       await dropCapacityWait(writer, "chat-1")
       expect(await notices()).toEqual([])

@@ -26,6 +26,11 @@ describe("CapacityWaitNotice", () => {
     expect(await rendered([wait], width)).toBe("Waiting for model capacity. claude-opus-5.5: its usage limit is spent. Chat continues at Oct 29, 02:00.")
   })
 
+  it.each([110, 80, 60])("adds the HTTP status and the text with which a provider refused, whole at %i columns", async (width) => {
+    const wait = capacityWaitNotice({ sessionId: "chat-1", agentName: "Chat", atMs, now, unserved: { model: "mock-model", reason: "unavailable", answer: "Mock: HTTP 500, The gateway cannot parse the tool schema." } })
+    expect(await rendered([wait], width)).toBe("Waiting for model capacity. mock-model: its providers cannot serve it. Mock: HTTP 500, The gateway cannot parse the tool schema. Chat continues at Oct 29, 02:00.")
+  })
+
   it("states the wait beside another notice, and without a model when none is known", async () => {
     const fault: SessionNotice = { id: "fault", scope: "fault", presentation: "provider.status_alert", severity: "error", title: "Provider status", message: "down", startedAt: now, updatedAt: now }
     const wait = capacityWaitNotice({ sessionId: "chat-1", agentName: "Chat", atMs, now })

@@ -44,8 +44,8 @@ export interface ChatPorts {
   resumeCommitted(options?: { readonly explicit?: boolean; readonly recovery?: true }): boolean
   /** Resumes the turn that an unexpected exit or a restart cut while it
    *  waited for model capacity, when the chat's row still owes that wait
-   *  at a time ahead: the resumed turn's request finds the routes still
-   *  spent, so the turn waits again under the host and continues at that
+   *  at a time ahead: the resumed turn's first request is refused until that
+   *  time, so the turn waits again under the host and continues at that
    *  time (PI-MODEL-039). False when nothing is owed ahead, a turn runs, or
    *  the runner has ended. */
   awaitOwedCapacity(): Promise<boolean>

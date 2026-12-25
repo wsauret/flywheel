@@ -274,12 +274,12 @@ describe("sole-source availability", () => {
       expect(copy.detail).toContain(`OpenRouter (free route vendor/model:free): ${freeTitle}. ${freeFailure.message}`);
       expect(copy.detail).toContain(`OpenRouter: ${ordinaryTitle}. ${ordinaryFailure.message}`);
       expect(copy.detail).not.toContain("paid route");
-      // Every spent route states when to try again, but only a held one keeps the next request from dispatching.
+      // Every spent route states when to try again, but only a spent limit keeps the next request from dispatching.
       expect(copy.guidance).toContain("Wait until then");
-      const held = ordinaryTitle !== "Connection lost";
+      const next = { "Out of credits": 0, "Connection lost": 5, "Provider server error": 8 }[ordinaryTitle];
       const firstDispatches = dispatches;
       await expect(requestEvents(client)).rejects.toBeInstanceOf(AllCandidatesExhaustedError);
-      expect(dispatches - firstDispatches).toBe(held ? 0 : 5);
+      expect(dispatches - firstDispatches).toBe(next);
     } finally {
       await owner.dispose();
     }
@@ -314,47 +314,39 @@ describe("sole-source availability", () => {
     expectSafeRecheck(error, before);
   });
 
-  test("a downed sole provider offers retry after its suppression bound, when a request can publish recovery", async () => {
-    const availability = fakeAvailability({});
-    availability.availability.markUnreachable("openai_api");
-    let calls = 0;
-    const client = chain({
-      candidates: ["openai_api"],
-      build: async (provider) => fakeClient(provider, async function* () {
-        calls += 1;
-        yield textDelta("recovered");
-      }),
-      availability: availability.availability,
-    });
+  test("another chat's outage or rate limit never holds back a chat with no other route", async () => {
+    const other = singletonCandidate("openai_api");
+    for (const mark of [
+      (owner: ReturnType<typeof fakeAvailability>) => { owner.availability.markUnreachable("openai_api"); },
+      (owner: ReturnType<typeof fakeAvailability>) => { owner.availability.markRateLimited(other, Date.now() + 600_000); },
+      // The other chat rechecks the provider now and holds its lease.
+      (owner: ReturnType<typeof fakeAvailability>) => { owner.availability.markUnreachable("openai_api"); owner.advance(SAFE_RECHECK_MS + 1); owner.availability.claimServiceProbe("openai_api"); },
+    ]) {
+      const owner = fakeAvailability({});
+      mark(owner);
+      const client = chain({ candidates: ["openai_api"], build: async (provider) => fakeClient(provider, textStream("served")), availability: { ...owner.availability, waitForChange: async () => { throw new Error("the chat waited for another chat") } } });
+      expect((await client.plannedAttempt()).accessProvider).toBe("openai_api");
+      expect(await requestEvents(client)).toEqual([textDelta("served")]);
+    }
+  });
 
-    await expect(client.plannedAttempt()).rejects.toBeInstanceOf(AllCandidatesExhaustedError);
-    expect(availability.livePublishes).toEqual([]);
-    const error = await requestEvents(client).catch((thrown: unknown) => thrown);
-    if (!(error instanceof AllCandidatesExhaustedError)) throw new TypeError("expected aggregate exhaustion");
-    expect(error.message).toContain("OpenAI: unreachable; one request will recheck it");
-    const standing = availability.availability.serviceStanding("openai_api");
-    expect(standing.kind).toBe("suppressed");
-    if (standing.kind !== "suppressed") throw new Error("expected provider suppression");
-    expect(calls).toBe(0);
-
-    const copy = describeAgentFailure(toFailureReason(error));
-    const recheckAt = new Date(standing.exhaustion.resetsAtMs);
-    expect(copy.title).toBe("Provider unavailable");
-    expect(copy.message).toContain("No configured provider can serve");
-    expect(copy.message).toContain(`A request after ${recheckAt.toLocaleString()} can recheck provider availability.`);
-    expect(copy.message).not.toMatch(/automatic|retry now/i);
-    expect(copy.detail).toBe(`OpenAI: Provider unavailable. unreachable; one request will recheck it at ${recheckAt.toISOString()}.`);
-    expect(copy.guidance).toBe("Wait until then and send a message to retry, or switch models with /model.");
-    expect(copy.action).toEqual({ label: "Switch models", command: "/model" });
-
-    availability.advance(SAFE_RECHECK_MS - 1);
-    await expect(requestEvents(client)).rejects.toBeInstanceOf(AllCandidatesExhaustedError);
-    expect(calls).toBe(0);
-    availability.advance(2);
-    expect(await requestEvents(client)).toEqual([textDelta("recovered")]);
-    expect(calls).toBe(1);
-    expect(availability.livePublishes).toEqual(["openai_api"]);
-    expect(availability.availability.serviceStanding("openai_api").kind).toBe("live");
+  test("a rate limit of one account moves the request, and the next one, to the provider's other account", async () => {
+    const accounts = [subscriptionCandidate("opencode_go", "one"), subscriptionCandidate("opencode_go", "two")];
+    const owner = createProviderAvailability({});
+    const asked: string[] = [];
+    try {
+      const client = chain({ candidates: accounts, availability: owner.forCandidates("accounts", accounts), build: async (provider, { candidate }) => fakeClient(provider, async function* () {
+        const account = candidate.kind === "subscription" ? candidate.instanceId : "";
+        asked.push(account);
+        if (account === "one") throw Object.assign(new Error("429 Too many requests"), { status: 429 });
+        yield textDelta(account);
+      }) });
+      expect(await requestEvents(client)).toEqual([textDelta("two")]);
+      expect(await requestEvents(client)).toEqual([textDelta("two")]);
+      expect(asked).toEqual(["one", "one", "one", "one", "two", "two"]);
+    } finally {
+      await owner.dispose();
+    }
   });
 
   test("a dead end with a quota-spent fallback names the failed provider and why the fallback cannot serve", async () => {
@@ -456,25 +448,52 @@ describe("sole-source availability", () => {
     expect(copy.action).toEqual({ label: "Switch models", command: "/model" });
   });
 
-  test("a quota-spent fallback does not bypass the preferred provider suppression", async () => {
+  test.each([
+    ["its mark stands", undefined],
+    ["its mark reached no authority", () => {}],
+  ] as const)("a request that meets an outage itself asks none of the provider's other accounts, when %s", async (_name, markUnreachable) => {
+    const accounts = [subscriptionCandidate("opencode_go", "one"), subscriptionCandidate("opencode_go", "two")];
+    const { availability } = fakeAvailability({});
+    let attempts = 0;
+    const client = chain({ candidates: accounts, availability: { ...availability, ...(markUnreachable === undefined ? {} : { markUnreachable }) }, build: async (provider) => fakeClient(provider, async function* () {
+      attempts += 1;
+      throw providerOutageError("503 down", "overload");
+    }) });
+    const error = await requestEvents(client).catch((thrown: unknown) => thrown);
+    if (!(error instanceof AllCandidatesExhaustedError)) throw new TypeError("expected aggregate exhaustion");
+    expect(attempts).toBe(4);
+    // Both accounts met the one outage, so the copy names it once.
+    expect(describeAgentFailure(toFailureReason(error))).toMatchObject({ title: "Provider server error", detail: "OpenCode Go: Provider server error. 503 down" });
+  });
+
+  test.each([
+    ["a rate limit", { status: 429 }, "429 Too many requests, key sk-proj-abcdefghijklmnopqrstuvwxyz0123456789", "OpenAI: HTTP 429, Too many requests, key [redacted secret]."],
+    ["an outage with a JSON body", { status: 500 }, '500 {"error":{"message":"The gateway cannot\\nparse the tool schema."}}', "OpenAI: HTTP 500, The gateway cannot parse the tool schema."],
+    ["an outage without a body", { status: 503 }, "503 status code (no body)", "OpenAI: HTTP 503."],
+    ["a lost connection", {}, "ECONNRESET", undefined],
+  ] as const)("the unserved model carries the provider's own answer to %s", async (_name, wire, text, answer) => {
+    const client = chain({ candidates: ["openai_api"], availability: fakeAvailability({}).availability, build: async (provider) => fakeClient(provider, throwingStream(Object.assign(new Error(text), wire))) });
+    const error = await requestEvents(client).catch((thrown: unknown) => thrown);
+    if (!(error instanceof AllCandidatesExhaustedError)) throw new TypeError("expected aggregate exhaustion");
+    expect(error.unserved?.answer).toBe(answer);
+  });
+
+  test("a model that waits for a spent limit names no trouble of another route", async () => {
+    const { availability } = fakeAvailability({});
+    const client = chain({ candidates: ["openai_api", "openrouter"], availability, build: async (provider) => fakeClient(provider, throwingStream(provider === "openai_api"
+      ? new LlmStreamError("busy", "overload", 600_000)
+      : new QuotaExhaustedError("You exceeded your current quota."))) });
+    const error = await requestEvents(client).catch((thrown: unknown) => thrown);
+    if (!(error instanceof AllCandidatesExhaustedError)) throw new TypeError("expected aggregate exhaustion");
+    expect(error.unserved).toEqual({ model: "gpt-5.5", reason: "spent" });
+  });
+
+  test("a provider in an outage is asked when the fallback's limit is spent", async () => {
     const availability = fakeAvailability({});
     availability.availability.markUnreachable("openai_api");
     availability.availability.markQuotaExhausted(singletonCandidate("openrouter"), Date.now() + 3_600_000);
-    const built: AccessProviderId[] = [];
-    const client = chain({
-      candidates: ["openai_api", "openrouter"],
-      build: async (provider) => {
-        built.push(provider);
-        return fakeClient(provider, textStream("served"));
-      },
-      availability: availability.availability,
-    });
-
-    await expect(requestEvents(client)).rejects.toBeInstanceOf(AllCandidatesExhaustedError);
-    expect(built).toEqual([]);
-    availability.advance(SAFE_RECHECK_MS + 1);
-    expect(await requestEvents(client)).toEqual([textDelta("served")]);
-    expect(built).toEqual(["openai_api"]);
+    const client = chain({ candidates: ["openai_api", "openrouter"], build: async (provider) => fakeClient(provider, textStream(provider)), availability: availability.availability });
+    expect(await requestEvents(client)).toEqual([textDelta("openai_api")]);
   });
 
   test("outage recovery with a fallback is one probe after the suppression bound", async () => {

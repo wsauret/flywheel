@@ -45,7 +45,7 @@ describe("Anthropic API rate limits", () => {
     const { availability } = harness([]);
 
     availability.observeAnthropicRateLimit(ANTHROPIC_API, new Headers({ "retry-after": "20" }));
-    expect(availability.genericQuotaStanding(ANTHROPIC_API)).toEqual({ kind: "live" });
+    expect(availability.rateLimit(ANTHROPIC_API)).toBeUndefined();
 
     availability.observeAnthropicRateLimit(ANTHROPIC_API, new Headers({
       "anthropic-ratelimit-requests-reset": resetAt(20_000),
@@ -54,10 +54,8 @@ describe("Anthropic API rate limits", () => {
       "retry-after": "20",
     }));
 
-    expect(availability.genericQuotaStanding(ANTHROPIC_API)).toEqual({
-      kind: "suppressed",
-      exhaustion: { exhaustedAtMs: 1_000_000, resetsAtMs: 1_000_000 + 45_000, hold: { kind: "rate_limit" } },
-    });
+    expect(availability.rateLimit(ANTHROPIC_API)).toEqual({ exhaustedAtMs: 1_000_000, resetsAtMs: 1_000_000 + 45_000, hold: { kind: "rate_limit" } });
+    expect(availability.genericQuotaStanding(ANTHROPIC_API)).toEqual({ kind: "live" });
   });
 });
 

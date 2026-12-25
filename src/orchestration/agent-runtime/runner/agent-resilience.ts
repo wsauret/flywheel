@@ -118,6 +118,8 @@ async function runRecovered(run: RunFn, deps: ResilienceDeps): Promise<AgentRunR
   // recorded, so a recovered run continues it.
   while (failure && failure.kind !== "aborted" && failure.kind !== "local_persistence_error" && deps.recover) {
     if (signal?.aborted) break
+    // The run that reconnected has ended, and the recovery states its own wait.
+    deps.onNotice?.(resolveProviderNotices())
     const next = await deps.recover(failure, result.servedRequests, signal ?? new AbortController().signal)
     if (signal?.aborted) {
       deps.onNotice?.(resolveProviderNotices())

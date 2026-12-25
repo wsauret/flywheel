@@ -379,21 +379,21 @@ describe("all candidates exhausted", () => {
     expect(both.recovery).toMatchObject({ kind: "at", hold: { kind: "usage_limit", stated: false } });
   });
 
-  test("a route passed on a rate limit whose reset passes before the request ends still holds a rate limit, not a spent limit", async () => {
+  test("a rate-limited route is asked last, once no other route serves", async () => {
     const anthropic = singletonCandidate("anthropic_api");
     const availability = fakeAvailability({});
     availability.availability.observeAnthropicRateLimit(anthropic, new Headers({ "anthropic-ratelimit-requests-reset": new Date(Date.now() + 30_000).toISOString() }));
-    const error = await requestEvents(chain({
+    const asked: string[] = [];
+    const events = await requestEvents(chain({
       availability: availability.availability,
       candidates: [anthropic, singletonCandidate("openai_api")],
-      // The next route takes long enough that the rate limit resets before the request ends.
-      build: async (provider) => fakeClient(provider, async function* () {
-        availability.advance(60_000);
-        yield* throwingStream(new ModelAccessRefusedError("model not granted", { kind: "model" }))();
-      }),
-    })).then(() => { throw new Error("expected the request to reject") }, (thrown) => thrown);
-    if (!(error instanceof AllCandidatesExhaustedError)) throw new TypeError("expected AllCandidatesExhaustedError");
-    expect(error.recovery).toMatchObject({ kind: "at", hold: { kind: "rate_limit" } });
+      build: async (provider) => {
+        asked.push(provider);
+        return fakeClient(provider, provider === "openai_api" ? throwingStream(new ModelAccessRefusedError("model not granted", { kind: "model" })) : textStream(provider));
+      },
+    }));
+    expect(events).toEqual([textDelta("anthropic_api")]);
+    expect(asked).toEqual(["openai_api", "anthropic_api"]);
   });
 
   test("a failed quota recheck claim reports unavailability without inventing quota exhaustion or a reset", async () => {

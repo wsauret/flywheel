@@ -316,6 +316,7 @@ export function createChatRunnerLifecycle(lifecycleInput: ChatRunnerLifecycleInp
             reader: deps.infra.eventStore, projectionReader: deps.infra.projectionReader,
             parentSessionId: sessionId, parentConversationId: deps.conversationId, tasks: background.tasks,
           })
+          capacity.refuseResumedWait()
         },
       },
       onBackgroundEvent,
@@ -709,12 +710,11 @@ export function createChatRunnerLifecycle(lifecycleInput: ChatRunnerLifecycleInp
     backgroundTasks: background.tasks,
     chatModuleHosts: moduleHosts,
     resumeCommitted,
-    // The Resume runs as any turn does, under the host: its walk finds the
-    // routes spent until the row's time, from the account's durable
-    // availability, and the turn waits as it waited before the exit.
-    async awaitOwedCapacity() {
-      return await capacity.owesWaitAhead() && !hasActiveTurn() && resumeCommitted({ explicit: true })
-    },
+    // The Resume runs as any turn does, under the host: its first request is
+    // refused until the row's time, by the account's durable availability
+    // for a spent limit and by the row itself for a rate limit or an outage,
+    // and the turn waits as it waited before the exit.
+    awaitOwedCapacity: () => capacity.resumeWaitAhead(() => !hasActiveTurn() && resumeCommitted({ explicit: true })),
     hold: () => new Promise<ModuleRuntimes>((resolve, reject) => {
       if (state.ended) { reject(new Error("The runner has ended")); return }
       if (moduleRuntimes !== NO_MODULE_RUNTIMES) { resolve(moduleRuntimes); return }

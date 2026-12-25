@@ -151,6 +151,9 @@ export const SUBSCRIPTION_PAID_REVIEW_DETAIL = "Subscription paid capacity requi
 export interface UnservedModel {
   readonly model: string;
   readonly reason: CapacityWaitReason;
+  /** How each provider that rate limited this request, or met it with an outage, answered: its HTTP status and its own
+   *  text, redacted and bounded. Absent when a spent limit is what the model waits for. */
+  readonly answer?: string;
 }
 
 /** The walk exhausted its candidates. Copy is request-local presentation;

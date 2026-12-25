@@ -168,7 +168,8 @@ export async function admitBenchmark(
         credentialLineage: (candidate: (typeof chain.candidates)[number]) => candidateCredentialLineage(capture.connection, candidate),
       };
       const readiness = chain.candidates.map((candidate) => candidateReadiness(candidate, inputs));
-      if (readiness.every((route) => route.kind === "refused")) {
+      // A request would still ask a troubled route, but a campaign must not start into an outage or a rate limit.
+      if (readiness.every((route) => route.kind === "refused" || route.kind === "troubled")) {
         throw new Error(`Benchmark ${role} setting ${roleId} "${settingName(selected.role)}" cannot serve: ${readiness.map((route) => route.state.detail).join("; ")}`);
       }
     }
