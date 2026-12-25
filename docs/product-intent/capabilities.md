@@ -80,7 +80,7 @@ With Code mode on, an agent can use its permitted tools directly or from a scrip
 
 ## PI-CAP-028: Code mode remembers values on a branch
 
-Top-level variables, functions and classes of a script stay available to later scripts on the current branch, also after a script that fails with an error. Scripts can also save, load and delete small JSON values. Both survive compaction and resume. A chat fork inherits them at its fork point and changes them independently. Other sessions start empty. Scripts of one request run in call order, and each sees the values of the one before.
+Top-level variables, functions and classes of a script stay available to later scripts on the current branch, also after a script that fails with an error. Values that a script puts on the global object stay available the same way, by their own names. Scripts can also save, load and delete small JSON values. Both survive compaction and resume. A chat fork inherits them at its fork point and changes them independently. Other sessions start empty. Scripts of one request run in call order, and each sees the values of the one before.
 
 ## PI-CAP-032: A script result names the values that were not kept
 

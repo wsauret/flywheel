@@ -357,9 +357,10 @@ test.each(["tools", "searchCatalog", "store", "load", "text"])("a script that de
 describe("Code Mode confinement", () => {
   test("exposes no host escape capability", async () => {
     expect((await run("globalCounter = 1; return globalCounter")).ok).toBe(false)
-    expect(await value(`return [typeof globalThis, typeof process, typeof eval]`)).toEqual(["undefined", "undefined", "undefined"])
+    expect(await value(`return [typeof process, typeof eval, typeof globalThis.process, typeof globalThis.eval, typeof globalThis.fetch, Object.getOwnPropertyNames(globalThis)]`))
+      .toEqual(["undefined", "undefined", "undefined", "undefined", "undefined", []])
     // An import reaches a host global by its string name, so the console sink has none.
-    for (const escape of [`require("fs")`, `Function("return process")()`, `require("flywheel.consoleLine")`]) {
+    for (const escape of [`require("fs")`, `Function("return process")()`, `globalThis.constructor.constructor("return process")()`, `require("flywheel.consoleLine")`]) {
       expect((await run(`return ${escape}`)).ok).toBe(false)
     }
   })

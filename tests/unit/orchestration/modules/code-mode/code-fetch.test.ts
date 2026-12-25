@@ -240,6 +240,18 @@ describe("fetch in a script", () => {
     expect((await scripts.run("const r = 'new'; return [r, statusOf()].length")).content).toBe("2")
   })
 
+  it("is not kept on the global object either, and the values beside it are", async () => {
+    const [scripts, server] = [await agent(), serve()]
+    expect((await scripts.run(`globalThis.r = await fetch("${server.url("/echo")}"); globalThis.all = [r]; globalThis.helper = () => "helps"; globalThis.method = (await r.json()).method`)).content).toBe("GET")
+    for (const use of ["r.status", "all.length"]) {
+      expect((await scripts.run(`return ${use}`)).content).toContain("which was not saved: a response from fetch() is never saved")
+    }
+    expect((await scripts.run("return helper() + method + Object.keys(globalThis)")).content).toBe("helpsGEThelper,method")
+    // A script can put a new response on it. An object that cannot change would keep that one, so nothing is saved.
+    expect((await scripts.run(`globalThis.r = await fetch("${server.url("/echo")}"); Object.freeze(globalThis); return r.status`)).content).toContain("Variables not saved for later scripts: helper, method, r.")
+    expect((await scripts.run("globalThis.helper = 'new'; return typeof globalThis.r")).content).toBe("undefined")
+  })
+
   it("is no running call once the script has all of it, however long its record takes", async () => {
     const [server, cut] = [serve(), serveCut()]
     const scripts = await agent({ publisher: (own) => ({ ...own, result: async (...end) => {

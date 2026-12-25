@@ -132,6 +132,110 @@ describe("saved script variables", () => {
     expect((await chat.run("return other")).text).toStartWith("The script did not start, because it uses 'other'")
   })
 
+  test("a value on the global object is a variable of later scripts, listed by its own name", async () => {
+    const chat = branch()
+    expect((await chat.run("globalThis.edit = async (path, pairs) => pairs.length + items.length; globalThis.items = [1, 2]; return items.length")).text).toBe("2")
+    expect((await chat.run("items.push(3); return [items.length, await edit('p', [1]), globalThis.items.length]")).text).toBe("[3,4,3]")
+    expect((await chat.run("const other = 1; return missing")).text).toEndWith("Saved variables: other, edit, items.")
+    // A declaration hides the property, and the global object keeps its own value.
+    expect((await chat.run("const items = 'mine'; return [items, globalThis.items.length]")).text).toBe('["mine",3]')
+    expect((await chat.run("return missing")).text).toEndWith("Saved variables: other, items, edit.")
+    expect((await chat.run("undeclared = 1")).text).toContain("Unknown identifier 'undeclared'")
+  })
+
+  test("a global object that no script fills is not a variable, and a host global keeps its name", async () => {
+    const chat = branch()
+    expect(await chat.run("return typeof globalThis")).toEqual({ ok: true, value: "object", text: '"object"', notes: [] })
+    await chat.run("globalThis.gone = 1; delete globalThis.gone")
+    expect(chat.entries.size).toBe(0)
+    await chat.run("const kept = 1; globalThis.fetch = () => 'mine'")
+    const next = await chat.run("return [globalThis.fetch(), fetch === globalThis.fetch, missing]")
+    expect(next.text).toEndWith("Saved variables: kept.")
+    expect((await chat.run("return [globalThis.fetch(), fetch === globalThis.fetch]"))).toMatchObject({ text: '["mine",false]', notes: [] })
+    expect((await chat.run("return 1")).logs).toBeUndefined()
+    expect((await chat.run("globalThis.fetch = 'Bearer ' + 'a'.repeat(30)")).notes).toEqual([expect.stringContaining("later scripts: fetch. Reason")])
+    expect(await chat.run("return [kept, typeof fetch]")).toEqual({ ok: true, value: [1, "function"], text: '[1,"function"]', notes: [], writes: expect.anything(), variables: expect.anything() })
+  })
+
+  test("a secret on the global object goes alone, by name, until a script assigns it again", async () => {
+    const chat = branch()
+    const first = await chat.run(`const shared = { v: 1 }; const lost = "Bearer " + "b".repeat(30)
+      globalThis.token = "Bearer " + "a".repeat(30); globalThis.nested = { deep: [token] }; globalThis.pair = shared
+      globalThis.helper = () => 'helps'; globalThis.reader = () => lost.length`)
+    expect(first.notes).toEqual(["Variables not saved for later scripts: lost, token, nested. Reason: a variable that holds a recognized secret is never saved."])
+    expect([...chat.entries.values()].map((value) => Buffer.from(Bun.zstdDecompressSync(Buffer.from(value, "base64"))).toString()).join("\n")).not.toMatch(/a{30}|b{30}/)
+    expect((await chat.run("return token")).text).toStartWith("The script did not start, because it uses 'token', which was not saved: a variable that holds a recognized secret")
+    // A function on the global object that reads a dropped variable is refused, and the values beside it are not.
+    expect((await chat.run("return reader()")).text).toStartWith("The script did not start, because it uses 'lost'")
+    expect((await chat.run("return [helper(), pair === shared, typeof globalThis.token, Object.keys(globalThis)]")).text).toBe('["helps",true,"undefined",["pair","helper","reader"]]')
+    // A variable that was dropped hides the property of its name, so only a declaration gives it a value.
+    expect((await chat.run("globalThis.lost = 'new'; return lost")).text).toStartWith("The script did not start, because it uses 'lost'")
+    expect((await chat.run("return globalThis.token == null && token")).text).toStartWith("The script did not start, because it uses 'token'")
+    expect(await chat.run("globalThis.token = 'fine'; return token")).toMatchObject({ value: "fine", notes: [] })
+    expect((await chat.run("return token")).text).toBe('"fine"')
+  })
+
+  test("a secret in the name of a property reaches no entry and no note", async () => {
+    const chat = branch()
+    const { notes } = await chat.run("globalThis['Bearer ' + 'a'.repeat(30)] = 1; globalThis.helper = () => 'helps'")
+    expect(notes).toEqual([expect.stringContaining("recognized secret")])
+    expect([...notes, ...[...chat.entries.values()].map((value) => Buffer.from(Bun.zstdDecompressSync(Buffer.from(value, "base64"))).toString())].join("\n")).not.toMatch(/a{30}/)
+    expect((await chat.run("return helper()")).text).toBe('"helps"')
+  })
+
+  test("over the limit, the values on the global object go one by one, and keep the order of use", async () => {
+    const chat = branch()
+    const put = (name: string, chars: number, seed: number) => `${noise(`make${name}`, 1, 1)}; globalThis.${name} = (() => { ${noise("made", chars, seed)}; return made })()`
+    const huge = await chat.run(`globalThis.helper = () => 'helps'; ${put("huge", 2_000_000, 1)}`)
+    expect(huge.notes).toEqual([expect.stringContaining("later scripts: huge. Reason: the saved variables of a chat share a limit")])
+    await chat.run(put("big", 300_000, 2))
+    await chat.run(noise("middle", 300_000, 3))
+    await chat.run(noise("newest", 300_000, 4))
+    // A script that only starts with the global object does not use it.
+    expect((await chat.run(noise("latest", 300_000, 5))).notes).toEqual([expect.stringContaining("later scripts: big. Reason")])
+    expect(chat.chars()).toBeLessThanOrEqual(LIMIT)
+    expect((await chat.run("return big")).text).toStartWith("The script did not start, because it uses 'big'")
+    expect((await chat.run("return [helper(), middle.length, newest.length, latest.length]")).text).toBe('["helps",300000,300000,300000]')
+  })
+
+  test("a global object that cannot change ends the session when a value must go, and stays otherwise", async () => {
+    for (const lock of ["Object.freeze(globalThis)", "Object.defineProperty(globalThis, 'token', { configurable: false })"]) {
+      const chat = branch()
+      const ended = await chat.run(`const plain = 1; globalThis.token = "Bearer " + "a".repeat(30); ${lock}; return plain`)
+      expect(ended).toMatchObject({ ok: true, value: 1, notes: [expect.stringContaining("later scripts: plain, token. Reason: a variable that holds a recognized secret is never saved")] })
+      expect(chat.entries.size).toBe(1)
+      expect((await chat.run("globalThis.token = 'fine'; return typeof globalThis")).text).toBe('"object"')
+      expect((await chat.run("return token")).text).toBe('"fine"')
+    }
+    const chat = branch()
+    await chat.run("globalThis.items = [1]; Object.freeze(globalThis)")
+    expect((await chat.run("items.push(2); return items.length")).text).toBe("2")
+    expect((await chat.run("return items.length")).text).toBe("2")
+  })
+
+  test("a changed built-in that holds the global object keeps its values listed", async () => {
+    const chat = branch()
+    await chat.run("globalThis.items = [1]; Array.prototype.pinned = globalThis")
+    expect((await chat.run("return missing")).text).toEndWith("Saved variables: items.")
+    expect((await chat.run("return [items.length, [].pinned === globalThis]")).text).toBe("[1,true]")
+  })
+
+  test("a chat of an older build gains the global object, and keeps its own variable of that name when it can be one", async () => {
+    const plain = branch()
+    await plain.runOlder("const kept = 1")
+    expect((await plain.run("globalThis.items = [kept]; return items")).text).toBe("[1]")
+    expect((await plain.run("return [kept, items]")).text).toBe("[1,[1]]")
+    const own = branch()
+    await own.runOlder("const globalThis = { items: [1] }; const kept = 1")
+    expect((await own.run("return missing")).text).toEndWith("Saved variables: kept, items.")
+    expect((await own.run("return [items, kept]")).text).toBe("[[1],1]")
+    // The engine takes no other value as its global object, so the session is lost once, by name.
+    const other = branch()
+    await other.runOlder("const globalThis = [1]; const kept = 1")
+    expect((await other.run("return typeof missing")).notes).toEqual([expect.stringContaining("Variables of earlier scripts are lost: kept.")])
+    expect((await other.run("globalThis.items = 1; return items")).text).toBe("1")
+  })
+
   test("remembers a bounded number of dropped names, and never lets a forgotten one read as undefined", async () => {
     const chat = branch()
     const secrets = (prefix: string, count: number) => Array.from({ length: count }, (_, index) => `const ${prefix}${index} = "Bearer " + "a".repeat(30)`).join("\n")

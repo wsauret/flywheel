@@ -9,6 +9,7 @@ import { CallError, type ScriptCalls } from "./globals/run-context.js"
 import { globalNames, MODULES, scriptGlobals } from "./globals/script-globals.js"
 import { toolTree } from "./globals/tools.js"
 import { explain, type Parsed } from "./input-blocks.js"
+import { GLOBAL_OBJECT } from "./session-records.js"
 import { makeScriptStorage, MAX_STORE_TOTAL_CHARS, VARIABLES_PREFIX } from "./storage.js"
 import { toJson } from "./tool-argument.js"
 import { prepareToolCatalog, type ToolCatalog } from "./tool-catalog.js"
@@ -224,6 +225,8 @@ export function makeScriptRuntime(options: ScriptRuntimeOptions): ScriptRuntime 
       const runtime = Runtime.make({
         typescript: true,
         modules: MODULES,
+        // Scripts of agents put values on it to keep them, and read them by their bare names (PI-CAP-028).
+        globalObject: { name: GLOBAL_OBJECT },
         // Each global decides what a function in its arguments means, so a function crosses as a marker.
         translate: { functions: "mark", promises: "await", arrayBuffers: "preserve" },
         globals: (run) => {

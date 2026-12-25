@@ -150,9 +150,9 @@ describe("script variables of a chat", () => {
     const chat = await store.open("a")
     await chat.request("let n = 1; const add = (by) => { n += by; return n }; let replaced = 'old'; store('n', 1)")
     expect(await chat.request(
-      "add(1); store('n', 2); const replaced = await tools.wait({}); class Made { v = n } const made = new Made(); return add(10)",
-      "return [n, add(1), replaced, made.v, made instanceof Made, load('n')]",
-    )).toEqual(["ok: 12", `ok: ${JSON.stringify([12, 13, "waited", 2, true, 2], null, 2)}`])
+      "add(1); store('n', 2); globalThis.early = 1; const replaced = await tools.wait({}); globalThis.late = early + 1; class Made { v = n } const made = new Made(); return add(10)",
+      "return [n, add(1), replaced, made.v, made instanceof Made, load('n'), early, late]",
+    )).toEqual(["ok: 12", `ok: ${JSON.stringify([12, 13, "waited", 2, true, 2, 1, 2], null, 2)}`])
     expect(workers.opened).toHaveLength(1)
     expect(await chat.request("return [n, replaced]")).toEqual([`ok: ${JSON.stringify([13, "waited"], null, 2)}`])
     // A throw saves the changes from both sides of the move too.

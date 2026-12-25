@@ -2,9 +2,11 @@ import { Effect, Option, Schema } from "effect"
 import { toBytes } from "psychoscript/effect"
 import type { Runtime, SnapshotError } from "psychoscript/effect"
 import { runToCompletion } from "../../../../infra/process/task-scheduling.js"
+import { redactSecrets } from "../../../../infra/redact-secrets.js"
 import type { ToolStateChanges } from "../../../../infra/substrate/session-content-schema.js"
 import type { VariablesRecord } from "../invocation/invocation-protocol.js"
 import { jsonHoldsSecretWork } from "./secret-check.js"
+import { globalObjectNames, globalValues, GLOBAL_OBJECT, hasGlobalObject, readsOf, responseNames, type SavedNames } from "./session-records.js"
 import { MAX_STORE_TOTAL_CHARS, storedSize, VARIABLES_PREFIX } from "./storage.js"
 
 // The persistent variables of a chat (ARCH-TOOLS-077). Each script restores the engine session that the branch saved,
@@ -15,6 +17,9 @@ import { MAX_STORE_TOTAL_CHARS, storedSize, VARIABLES_PREFIX } from "./storage.j
 // The tool state holds compressed entries under VARIABLES_PREFIX: `root`, the session snapshot; one entry for each
 // group of variables that share objects, by the hash of its bytes; and `names`, which stays readable when another
 // engine build refuses the root.
+//
+// The global object is one variable of the engine session. To an agent each of its properties is a variable, because a
+// script reads it by its bare name, so the names here are the names of its properties and never its own.
 const ROOT = `${VARIABLES_PREFIX}root`
 const NAMES = `${VARIABLES_PREFIX}names`
 
@@ -48,35 +53,6 @@ const namesEntry = (kept: readonly string[], dropped: readonly (readonly [string
   encode(Buffer.from(encodeNames({ kept, dropped })))
 
 const holdsSecret = (snapshot: Uint8Array): boolean => runToCompletion(jsonHoldsSecretWork(snapshot))
-
-/** The variables that the saved functions of a group read. */
-const readsOf = (group: Uint8Array): string[] =>
-  Array.from(text(group).matchAll(/\["session\.cell","([^"]+)"\]/g), ([, name = ""]) => name)
-
-const decodeRecords = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Struct({
-  records: Schema.Array(Schema.Record(Schema.String, Schema.Unknown)),
-  strings: Schema.optionalKey(Schema.Array(Schema.String)),
-})))
-
-/** The variables that hold a response or a function of one, or undefined when the snapshot holds none. The engine writes
- *  the functions of a response as lost, and no other global gives a script a function that it cannot save. */
-function responseNames(root: Uint8Array): string[] | undefined {
-  const snapshot = text(root)
-  if (!snapshot.includes('"t":"LostNative"')) return undefined
-  const { records, strings } = decodeRecords(snapshot)
-  const references = records.flatMap((record, holder) => Array.from(JSON.stringify(record).matchAll(/\["r",(\d+)\]/g), ([, held]) => ({ holder, held: Number(held) })))
-  const holders = Map.groupBy(references, ({ held }) => held)
-  // The set grows while the loop reads it.
-  const reaching = new Set(records.flatMap(({ t }, id) => t === "LostNative" ? [id] : []))
-  for (const id of reaching) for (const { holder } of holders.get(id) ?? []) reaching.add(holder)
-  // The map of the variables lists each name before the reference to its value. A long name can be a reference too.
-  const variables = records.find(({ a }) => a === "session.bindings")?.["e"]
-  return !Array.isArray(variables) ? [] : variables.flatMap((item, index) => {
-    if (index % 2 === 0 || !reaching.has(item[1])) return []
-    const name = variables[index - 1]
-    return [typeof name === "string" ? name : strings?.[name[1]] ?? ""]
-  })
-}
 
 function nameList(names: readonly string[]): string {
   let list = ""
@@ -129,9 +105,13 @@ class ValueGroups {
   }
 }
 
-interface Group {
+/** The key of the group that holds the global object, or undefined while the root holds it. */
+const globalGroupOf = (bindings: readonly Runtime.SessionBinding[]): string | undefined =>
+  bindings.find(({ name }) => name === GLOBAL_OBJECT)?.storeKey
+
+/** Values that are saved and dropped together. */
+interface Group extends SavedNames {
   readonly key: string
-  readonly names: readonly string[]
   readonly chars: number
   readonly lastUsed: number
 }
@@ -143,13 +123,28 @@ function excess(groups: readonly Group[], over: number, limit: number): Group[] 
   let left = over
   for (const group of groups.toSorted((a, b) => Number(b.chars > limit) - Number(a.chars > limit) || a.lastUsed - b.lastUsed || b.chars - a.chars)) {
     if (left <= 0) break
-    const freed = group.chars - group.names.length * DROPPED_NAME_CHARS
+    const freed = group.chars - group.variables.length * DROPPED_NAME_CHARS
     if (freed <= 0) continue
     victims.push(group)
     left -= freed
   }
   return left > 0 ? undefined : victims
 }
+
+/** Each value of the group that holds the global object as a group of its own, so that one goes without the others. The
+ *  values can share objects, so their sizes divide the size of the group. */
+function separate(group: Group, groups: ValueGroups): (Group & { readonly saved: Uint8Array })[] {
+  const parts = globalValues(groups.get(group.key)).map(({ name, isProperty, text: read }) => {
+    const saved = Buffer.from(read())
+    return { ...group, variables: isProperty ? [] : [name], properties: isProperty ? [name] : [], saved, chars: encode(saved).length }
+  })
+  const total = parts.reduce((sum, { chars }) => sum + chars, 0)
+  return parts.map((part) => ({ ...part, chars: Math.ceil(group.chars * part.chars / total) }))
+}
+
+/** An assignment to a property of the global object. Text that only looks like one costs a clear message: the script
+ *  starts, and the engine reports the name as unknown. */
+const ASSIGNED_PROPERTY = new RegExp(`\\b${GLOBAL_OBJECT}\\.([\\p{ID_Start}$_][\\p{ID_Continue}$]*)\\s*=(?!=)`, "gu")
 
 /** The first dropped name that a script needs from the session: one that it uses itself, or that a saved function reads.
  *  A script that does not parse needs none, because it cannot start. */
@@ -159,17 +154,26 @@ function droppedUse<R>(runtime: Runtime.Runtime<R>, source: string, dropped: Rea
     const compiled = runtime.compile(code)
     return compiled.ok ? compiled.value.globals : []
   }
-  const keys = new Map(bindings.map(({ name, storeKey }) => [name, storeKey]))
+  // Each saved value by its name. A variable hides a property of its name, so it comes later. The global object is no
+  // value here: a script that uses only the object needs none of its properties.
+  const globalKey = globalGroupOf(bindings)
+  const saved = new Map<string, () => string>([
+    ...globalKey === undefined ? [] : globalValues(groups.get(globalKey)).map((value) => [value.name, value.text] as const),
+    ...bindings.flatMap(({ name, storeKey }) => storeKey === undefined || storeKey === globalKey ? [] : [[name, () => text(groups.get(storeKey))] as const]),
+  ])
+  // A script that puts a new value on the global object needs no earlier one, unless a variable hides the property.
+  const assigned = new Set(Array.from(source.matchAll(ASSIGNED_PROPERTY), ([, name]) => name))
+  for (const { name } of bindings) assigned.delete(name)
   // The set grows while the loop reads it.
   const used = new Set(undeclared(source))
   for (const name of used) {
+    if (assigned.has(name)) continue
     // A saved function reads the new value of a variable that this script declares. The added use comes first, because
     // the compiler leaves out code after a `return`.
-    if ((!keys.has(name) && !dropped.has(name)) || !undeclared(`${name};\n${source}`).includes(name)) continue
+    if ((!saved.has(name) && !dropped.has(name)) || !undeclared(`${name};\n${source}`).includes(name)) continue
     const reason = dropped.get(name)
     if (reason !== undefined) return [name, reason]
-    const key = keys.get(name)
-    if (key !== undefined) for (const read of readsOf(groups.get(key))) used.add(read)
+    for (const read of readsOf(saved.get(name)?.() ?? "")) used.add(read)
   }
   return undefined
 }
@@ -190,64 +194,84 @@ interface Loss {
 }
 
 /** Saves an idle session within `limit` characters. It drops every group that holds a secret, then the groups that
- *  exceed the limit, and adds their names to `dropped`. When that is not enough, it keeps no variable. A variable that
- *  holds a response goes too, but is no loss to report, because every script that makes a request would report one. A
- *  variable named in `hostNames` stands for the host global. */
+ *  exceed the limit, and adds their names to `dropped`. From the group of the global object it drops only the values that
+ *  cause this. When that is not enough, or the global object cannot change, it keeps no variable. A value that holds a
+ *  response goes too, but is no loss to report, because every script that makes a request would report one. A variable
+ *  named in `hostNames` stands for the host global. */
 const saveSession = Effect.fnUntraced(function* <R>(session: Runtime.Session<R>, groups: ValueGroups, dropped: Map<string, DropReason>, hostNames: ReadonlySet<string>, limit: number) {
   const losses: Loss[] = []
-  const drop = (reason: DropReason, names: readonly string[]): void => {
-    for (const name of names) dropped.set(name, reason)
-  }
-  const lose = (reason: Loss["reason"], names: readonly string[], characters: number): void => {
-    losses.push({ reason, names, characters })
-    drop(reason, names)
-  }
   // A saved function finds a variable by its name, so the new declaration takes the value from it too.
-  const clear = (names: readonly string[]) => session.eval(`let ${names.map((name) => `${name} = undefined`).join(", ")}`)
+  const clear = ({ variables, properties }: SavedNames) => session.eval([
+    ...variables.length === 0 ? [] : [`let ${variables.map((name) => `${name} = undefined`).join(", ")}`],
+    ...properties.map((name) => `delete ${GLOBAL_OBJECT}[${JSON.stringify(name)}]`),
+  ].join("\n"))
   const isKept = (name: string): boolean => !dropped.has(name) && !hostNames.has(name)
-  // Each round drops at least one more name, or is the last.
+  // Each round drops at least one more value, or is the last.
   for (;;) {
     yield* session.trim({ all: true })
     const root = toBytes(yield* session.save())
     const bindings = session.bindings()
-    const kept = bindings.flatMap(({ name }) => isKept(name) ? [name] : [])
-    if (kept.length === 0) break
+    const held = new Set(bindings.map(({ name }) => name))
+    const globalKey = globalGroupOf(bindings)
+    const properties = globalObjectNames(root)
+    // A variable hides a property of its name, also when only the name of the variable is left.
+    for (const name of properties) if (!held.has(name)) dropped.delete(name)
+    const drop = (reason: DropReason, names: SavedNames): string[] => {
+      // Any text can name a property, also a secret.
+      const shown = names.properties.map((name) => redactSecrets(name))
+      for (const name of names.variables) dropped.set(name, reason)
+      for (const name of shown) if (!held.has(name) && !hostNames.has(name)) dropped.set(name, reason)
+      return [...new Set([...names.variables, ...shown])]
+    }
+    const lose = (reason: Loss["reason"], names: SavedNames, characters: number): void => {
+      losses.push({ reason, names: drop(reason, names), characters })
+    }
+    const variables = bindings.flatMap(({ name }) => name === GLOBAL_OBJECT ? [] : [name])
+    const all: SavedNames = { variables: variables.filter(isKept), properties }
+    if (all.variables.length + properties.length === 0) break
     const holding = responseNames(root)
-    const responses = holding?.filter(isKept) ?? []
-    if (responses.length > 0) {
+    const responses: SavedNames = { variables: holding?.variables.filter(isKept) ?? [], properties: holding?.properties ?? [] }
+    if (responses.variables.length + responses.properties.length > 0 && (yield* clear(responses)).ok) {
       drop("response", responses)
-      yield* clear(responses)
       continue
     }
     // A binding without a key stays in the root, because a changed built-in shares its value.
     const stored = [...Map.groupBy(bindings, ({ storeKey }) => storeKey)].flatMap(([key, members]): Group[] => key === undefined ? [] : [{
-      key, names: members.map(({ name }) => name), chars: groups.entry(key).length, lastUsed: Math.max(...members.map(({ lastUsedCell }) => lastUsedCell)),
+      key,
+      variables: members.flatMap(({ name }) => name === GLOBAL_OBJECT ? [] : [name]),
+      properties: key === globalKey ? properties : [],
+      chars: groups.entry(key).length,
+      lastUsed: Math.max(...members.map(({ lastUsedCell }) => lastUsedCell)),
     }])
+    const kept = [...all.variables, ...properties.filter((name) => !held.has(name) && isKept(name))]
     // The oldest names go first, but never one that the session holds: a script would read undefined from it, where the
     // engine reports any other name as unknown.
-    const held = new Set(bindings.map(({ name }) => name))
     const remembered = [...dropped].toSorted(([a], [b]) => Number(held.has(a)) - Number(held.has(b))).slice(-MAX_DROPPED_NAMES)
     const entries = new Map([[ROOT, encode(root)], [NAMES, namesEntry(kept, remembered)], ...stored.map(({ key }) => [key, groups.entry(key)] as const)])
     const characters = storedSize(entries)
 
-    // A changed built-in holds the response, and no variable to drop.
+    // A changed built-in holds the response, or the global object cannot change.
     if (holding) {
-      lose("response", kept, characters)
+      lose("response", all, characters)
       break
     }
-    const live = stored.filter(({ names }) => names.every(isKept))
+    const live = stored.filter((group) => group.variables.length + group.properties.length > 0 && group.variables.every(isKept))
     const secret = stored.some(({ key }) => groups.isSecret(key)) || holdsSecret(root)
+    const tooManyDropped = variables.length - all.variables.length > MAX_DROPPED_NAMES
+    if (!secret && !tooManyDropped && characters <= limit) return { entries, kept, losses, characters }
+    const reason = secret ? "secret" : "limit"
     const victims = secret
-      ? live.filter(({ key }) => groups.isSecret(key))
-      : held.size - kept.length > MAX_DROPPED_NAMES ? undefined : excess(live, characters - limit, limit)
-    if (!secret && victims?.length === 0) return { entries, kept, losses, characters }
-    if (victims === undefined || victims.length === 0) {
-      lose(secret ? "secret" : "limit", kept, characters)
+      ? live.filter(({ key }) => groups.isSecret(key)).flatMap((group) => {
+        const causes = group.key === globalKey ? separate(group, groups).filter(({ saved }) => holdsSecret(saved)) : []
+        return causes.length > 0 ? causes : [group]
+      })
+      : tooManyDropped ? [] : excess(live.flatMap((group) => group.key === globalKey ? separate(group, groups) : [group]), characters - limit, limit) ?? []
+    const names: SavedNames = { variables: victims.flatMap((group) => group.variables), properties: victims.flatMap((group) => group.properties) }
+    if (victims.length === 0 || !(yield* clear(names)).ok) {
+      lose(reason, all, characters)
       break
     }
-    const names = victims.flatMap((group) => group.names)
-    lose(secret ? "secret" : "limit", names, victims.reduce((sum, { chars }) => sum + chars, 0))
-    yield* clear(names)
+    lose(reason, names, victims.reduce((sum, { chars }) => sum + chars, 0))
   }
   const entries = new Map(dropped.size === 0 ? [] : [[NAMES, namesEntry([], [...dropped].slice(-MAX_DROPPED_NAMES))]])
   if (storedSize(entries) > limit) entries.clear()
@@ -286,8 +310,9 @@ export function makeScriptVariables(entries: ReadonlyMap<string, string>, global
   const groups = new ValueGroups(entries)
   const savedNames = entries.get(NAMES)
   const names = savedNames === undefined ? { kept: [], dropped: [] } : decodeNames(text(decode(savedNames)))
-  const keptNames = names.kept.filter((name) => !hostNames.has(name))
-  const dropped = new Map<string, DropReason>(names.dropped.filter(([name]) => !hostNames.has(name)))
+  const isOwn = (name: string): boolean => !hostNames.has(name) && name !== GLOBAL_OBJECT
+  const keptNames = names.kept.filter(isOwn)
+  const dropped = new Map<string, DropReason>(names.dropped.filter(([name]) => isOwn(name)))
   const discarded = [...names.kept, ...names.dropped.map(([name]) => name)].filter((name) => hostNames.has(name))
   let started: typeof VariablesStart.Type = { cells: [], lost: [], restoreMs: 0 }
   const restore = (start: typeof VariablesStart.Type): void => {
@@ -309,9 +334,15 @@ export function makeScriptVariables(entries: ReadonlyMap<string, string>, global
      *  that name. */
     start: Effect.fnUntraced(function* <R>(runtime: Runtime.Runtime<R>, { source, inputs }: { readonly source: string; readonly inputs?: readonly (readonly [string, string])[] | undefined }, onStart?: () => void) {
       const restoring = performance.now()
-      const root = entries.get(ROOT)
+      const savedRoot = entries.get(ROOT)
+      const root = savedRoot === undefined ? undefined : decode(savedRoot)
       // The engine refuses a snapshot of another engine build, so the first script after such an update finds none.
-      const readable = root === undefined ? Option.none() : yield* Effect.option(runtime.experimental.restore(decode(root), { store: groups }))
+      const readable = root === undefined ? Option.none() : yield* Effect.option(runtime.experimental.restore(root, { store: groups }).pipe(
+        // A session from before the global object can hold a variable of its name, which the engine takes as the object
+        // only when it is a plain one. It checks this as the value loads, so without this load each script that uses an
+        // unknown name would fail. No release saved such a session, only development builds.
+        Effect.tap((session) => hasGlobalObject(root) ? Effect.void : session.eval(GLOBAL_OBJECT)),
+      ))
       // The engine cannot remove a name from a session, so a variable with the name of a host global takes the value of
       // the global as its group loads. One without a group, which shares its value with a changed built-in, ends the session.
       const shadowingIn = (session: Runtime.Session<R>) => session.bindings().filter(({ name }) => hostNames.has(name))
