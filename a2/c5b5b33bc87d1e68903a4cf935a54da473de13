@@ -1,0 +1,44 @@
+tests/unit/orchestration/app-service/project-executor-fatal.test.ts
+  h_4b47e9e4a8b456 6,57,162-177
+tests/unit/cli/account-service/serve-client-hold.test.ts
+  h_4b47e9e4a8b456 95
+src/infra/process/workers/collector-raiser.ts
+  h_4b47e9e4a8b456 1-210
+src/cli/account-service/serve.ts
+  h_4b47e9e4a8b456 20,109-111,258,319,467-469,560-561
+tests/unit/cli/account-service/serve-admission.test.ts
+  h_4b47e9e4a8b456 109-133
+tests/unit/infra/process/workers/collector-raiser.test.ts
+  h_4b47e9e4a8b456 1-291
+docs/architecture.md
+  h_4b47e9e4a8b456 390
+scripts/check-worker-ownership.ts
+  h_4b47e9e4a8b456 56
+src/infra/process/container/event-loop-priority.ts
+  h_4b47e9e4a8b456 8,11
+src/orchestration/app-service/executor/execution/project-executor-main.ts
+  h_4b47e9e4a8b456 11,88,247,287-288
+tests/unit/cli/account-service/_serve-fixtures.ts
+  h_4b47e9e4a8b456 95
+src/infra/process/workers/bounded-worker-spawner.ts
+  h_4b47e9e4a8b456 19
+tests/unit/orchestration/app-service/project-state/project-state-reader.test.ts
+  h_4b47e9e4a8b456 17,366-388
+tests/unit/cli/account-service/serve.test.ts
+  h_4b47e9e4a8b456 214,321,361,402,444
+docs/architecture-intent/runtime.md
+  h_4b47e9e4a8b456 152,156-161
+src/orchestration/app-service/project-state/worker/project-state-read-worker.ts
+  h_4b47e9e4a8b456 1,10-12
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "a2c5b5b33bc87d1e68903a4cf935a54da473de13",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
