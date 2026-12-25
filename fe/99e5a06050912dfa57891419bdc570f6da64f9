@@ -1,0 +1,28 @@
+docs/architecture-intent/directories.md
+  h_4b47e9e4a8b456 5,7,20,24,26,28-29,81,85,165-176
+docs/architecture-intent/learning.md
+  h_4b47e9e4a8b456 28
+docs/architecture-intent/naming.md
+  h_4b47e9e4a8b456 63
+docs/architecture-intent/providers.md
+  h_4b47e9e4a8b456 135
+docs/architecture-intent/runtime.md
+  h_4b47e9e4a8b456 366
+docs/architecture-intent/sessions.md
+  h_4b47e9e4a8b456 34
+docs/product-intent/agent-methods.md
+  h_4b47e9e4a8b456 275,751-754
+docs/product-intent/interaction.md
+  h_4b47e9e4a8b456 863,984-1003
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "fe99e5a06050912dfa57891419bdc570f6da64f9",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
