@@ -5,6 +5,7 @@ import type { FrontendOutputBlock, FrontendToolEntry } from "../../../../src/pro
 import { createReadingPlaces } from "./reading-place.js"
 import { memoryStorage } from "../../test-support/browser-storage-fixture.js"
 import { mountToolGroup } from "../../app/transcript/render-ownership-loader-fixture.js"
+import { layOutRows } from "../../app/transcript/row-layout-fixture.js"
 
 const tool = (id: string): FrontendToolEntry => ({
   kind: "tool", id, name: "bash", action: "shell_exec", presentation: { name: "Bash", detail: id },
@@ -91,15 +92,23 @@ describe("a restored reading place", () => {
         assert.ok(part)
         return part
       }
+      /** Puts a part `top` below the screen's top edge while the reader is at 480. */
+      const put = (node: typeof group, top: number, rectHeight: number) => {
+        Object.defineProperty(node.properties, "rectTop", { configurable: true, enumerable: true, get: () => top + 480 - viewport.scrollTop })
+        node.properties.rectHeight = rectHeight
+      }
       const place = (tops: { readonly [id: string]: number }, rise = 0) => {
-        for (const [id, top] of Object.entries(tops)) Object.assign(partOf(id).properties, { offsetTop: top + 500, rectTop: top + rise, rectHeight: 30 })
+        for (const [id, top] of Object.entries(tops)) {
+          partOf(id).properties.offsetTop = top + 500
+          put(partOf(id), top + rise, 30)
+        }
       }
       const head = mounted.elements().find(node => String(node.properties.class).includes("tool-head"))
       assert.ok(head)
-      Object.assign(group.properties, { rectTop: -500, rectHeight: 1000 })
-      Object.assign(head.properties, { rectTop: -500, rectHeight: 30 })
+      put(group, -500, 1000)
+      put(head, -500, 30)
       place({ first: -40, second: -10, third: 20 })
-      viewport.scrollTop = 500
+      mounted.mutate()
       const scroll = viewport.properties.onScroll
       if (typeof scroll !== "function") throw new TypeError("Missing scroll handler")
       viewport.scrollTop = 480
@@ -154,64 +163,36 @@ describe("a restored reading place", () => {
 describe("a reading place across pages", () => {
   const text = (id: string): FrontendOutputBlock => ({ kind: "text", id, content: id, timestamp: 1000 })
   const settle = async () => { for (let turn = 0; turn < 20; turn += 1) await Promise.resolve() }
-  type Mounted = ReturnType<typeof mountToolGroup>
-  type RowNode = ReturnType<Mounted["rows"]>[number]["node"]
   const ROW = 100
   const SCREEN = 400
 
   /** The rows of blocks `start` to `start + count - 1`. */
   const blocksFrom = (start: number, count: number) => Array.from({ length: count }, (_, index) => text(`b${start + index}`))
 
-  /** Lays the page out as a browser does: rows stack, the content bounds the
-   *  scroll offset, and each move of the offset is reported once. */
-  function layOut(mounted: Mounted) {
-    const viewport = mounted.viewport()
-    assert.ok(viewport)
-    let top = 0
-    let measures = 0
-    let last = 0
-    let order = new Map<RowNode, number>()
-    const height = () => order.size * ROW
-    const bounded = (next: number) => Math.min(Math.max(next, 0), Math.max(0, height() - SCREEN))
-    Object.defineProperties(viewport, {
-      clientHeight: { configurable: true, value: SCREEN },
-      scrollHeight: { configurable: true, get: () => Math.max(height(), SCREEN) },
-      scrollTop: { configurable: true, get: () => (top = bounded(top)), set: (next: number) => { top = bounded(next) } },
-    })
-    const rectOf = (node: RowNode) => {
-      measures += 1
-      const rowTop = (order.get(node) ?? 0) * ROW - viewport.scrollTop
-      return { top: rowTop, bottom: rowTop + ROW, height: ROW, width: 100, left: 0, right: 100 }
-    }
-    /** Gives each row the rectangle it has in the stack. */
-    const place = () => {
-      order = new Map(mounted.rows().map(({ node }, index) => [node, index]))
-      for (const node of order.keys()) Object.assign(node, { getBoundingClientRect: () => rectOf(node) })
-    }
-    place()
+  /** Lays the page out as a browser does, which reports each move of the offset once. */
+  function layOut(mounted: ReturnType<typeof mountToolGroup>) {
+    const page = layOutRows(mounted, { row: ROW, screen: SCREEN })
+    let last = page.top()
     const reported = () => {
-      last = viewport.scrollTop
-      const onScroll = viewport.properties.onScroll
-      if (typeof onScroll !== "function") throw new TypeError("Missing scroll handler")
-      onScroll()
+      last = page.top()
+      page.reported()
     }
     return {
-      viewport,
-      measures: () => measures,
+      ...page,
       reported,
-      scroll(next: number) { viewport.scrollTop = next; reported() },
+      scroll(next: number) {
+        page.scroll(next)
+        last = page.top()
+      },
       /** Publishes a frame and tells the transcript that it rendered. */
-      async render(changes: Parameters<Mounted["publish"]>[0]) {
+      async render(changes: Parameters<typeof mounted.publish>[0]) {
         mounted.publish(changes)
-        mounted.frame()
-        place()
+        page.place()
         mounted.mutate()
         await settle()
-        if (viewport.scrollTop !== last) reported()
+        if (page.top() !== last) reported()
         await settle()
       },
-      /** The id of the row at the top of the screen, and how far it is above it. */
-      shows: () => { const row = mounted.rows()[Math.floor(viewport.scrollTop / ROW)]; return `${row?.id}-${viewport.scrollTop % ROW}` },
     }
   }
 
@@ -378,7 +359,7 @@ describe("a reading place across pages", () => {
       assert.deepEqual(mounted.reading(), saved, "a scroll that no input made is not the reader's")
       page.viewport.dispatch("wheel")
       await page.render({ ...detached, blocks: blocksFrom(100, 8) })
-      assert.equal(page.viewport.scrollTop, 400)
+      assert.equal(page.top(), 400)
       assert.deepEqual(mounted.reading(), saved, "a clamp is not the reader's scroll")
       await page.render({ ...detached, windowCurrent: false })
       await page.render(detached)
@@ -418,7 +399,7 @@ describe("a reading place across pages", () => {
       page.scroll(300)
       await page.render({ ...waiting, blocks: [text("inserted"), ...blocksFrom(26, 9), tool("call")] })
       mounted.resize()
-      assert.equal(page.viewport.scrollTop, 300, "no row is held before the place lands")
+      assert.equal(page.top(), 300, "no row is held before the place lands")
       const header = mounted.header()
       assert.ok(header)
       mounted.press(header)
@@ -466,15 +447,15 @@ describe("a reading place across pages", () => {
       assert.deepEqual(saved?.top, { index: 20, offset: 0 })
       // The rows below the reader go, so the browser clamps the offset.
       await page.render(window(0, 22))
-      assert.equal(page.viewport.scrollTop, 1800)
+      assert.equal(page.top(), 1800)
       assert.deepEqual(mounted.reading(), saved)
       assert.equal(mounted.awayFromTail(), true)
       await page.render(window(0, 30))
-      assert.equal(page.viewport.scrollTop, 2000)
+      assert.equal(page.top(), 2000)
       await page.render({ blocks: [], startBlockIndex: null })
       assert.deepEqual(mounted.reading(), saved)
       await page.render(window(0, 30))
-      assert.equal(page.viewport.scrollTop, 2000)
+      assert.equal(page.top(), 2000)
       assert.deepEqual(mounted.reading(), saved)
       // The window that comes back can hold only the live end.
       await page.render({ blocks: [], startBlockIndex: null })
@@ -482,7 +463,7 @@ describe("a reading place across pages", () => {
       assert.equal(mounted.pageRequests(), 1)
       assert.deepEqual(mounted.reading(), saved)
       await page.render(window(0, 30))
-      assert.equal(page.viewport.scrollTop, 2000)
+      assert.equal(page.top(), 2000)
     } finally { mounted.dispose() }
   })
 
@@ -497,7 +478,7 @@ describe("a reading place across pages", () => {
       const saved = mounted.reading()
       assert.deepEqual(saved?.top, { index: 25, offset: 0 })
       await page.render(window(20, 7))
-      assert.equal(page.viewport.scrollTop, 300)
+      assert.equal(page.top(), 300)
       mounted.settlePage(true)
       await page.render(window(10, 17))
       assert.deepEqual(mounted.reading(), saved)
@@ -512,7 +493,7 @@ describe("a reading place across pages", () => {
     try {
       const page = layOut(mounted)
       await page.render(window(0, 30))
-      assert.equal(page.viewport.scrollTop, 2580)
+      assert.equal(page.top(), 2580)
       assert.deepEqual(mounted.reading()?.top, { index: 25, offset: -80 })
       for (const top of [2579, 2565]) {
         page.scroll(top)

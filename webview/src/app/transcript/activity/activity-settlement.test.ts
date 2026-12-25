@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { describe, test } from "node:test"
-import { mountActivityStatus } from "./render-ownership-loader-fixture.js"
+import { mountActivityStatus } from "../render-ownership-loader-fixture.js"
 
 const settle = async () => { for (let i = 0; i < 10; i++) await Promise.resolve() }
 

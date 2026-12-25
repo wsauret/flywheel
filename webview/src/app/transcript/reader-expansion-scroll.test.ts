@@ -14,6 +14,7 @@ describe("reader expansion scroll ownership", () => {
     const writes: ScrollToOptions[] = []
     const viewport = {
       scrollTop: 6071,
+      scrollStart: 0,
       scrollHeight: 20000,
       clientHeight: 800,
       scrollTo: (options: ScrollToOptions) => { writes.push(options) },
@@ -46,6 +47,7 @@ describe("reader expansion scroll ownership", () => {
     const writes: ScrollToOptions[] = []
     const viewport = {
       scrollTop: 30400,
+      scrollStart: 0,
       scrollHeight: 32000,
       clientHeight: 800,
       scrollTo: (options: ScrollToOptions) => { writes.push(options) },
@@ -69,6 +71,7 @@ describe("reader expansion scroll ownership", () => {
     let scrollTop = 30400
     const viewport = {
       get scrollTop() { return scrollTop },
+      scrollStart: 0,
       get scrollHeight() { return height },
       clientHeight: 800,
       scrollTo(options: ScrollToOptions) { scrollTop = Math.min(options.top ?? 0, height - 800) },
@@ -187,6 +190,7 @@ describe("reader expansion scroll ownership", () => {
     let contentTop = scrollTop - 26
     const reader = captureReaderAnchor({
       get scrollTop() { return scrollTop },
+      scrollStart: 0,
       scrollHeight: 10000,
       clientHeight: 800,
       getBoundingClientRect: () => ({ top: 0 }),

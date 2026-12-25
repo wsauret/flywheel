@@ -43,36 +43,17 @@ describe("transcript scroll clearance", () => {
     }
     try {
       let following = true
-      let scrollHeight = 1200
-      const scrolls: ScrollToOptions[] = []
-      const scrolling: Pick<HTMLElement, "scrollHeight" | "scrollTo"> = {
-        get scrollHeight() { return scrollHeight },
-        scrollTo(options?: ScrollToOptions | number) {
-          assert.ok(typeof options === "object")
-          scrolls.push(options)
-        },
-      }
-      // oxlint-disable-next-line typescript/consistent-type-assertions -- boundary: followTranscriptLayout hands the viewport to ResizeObserver.observe, which requires a full Element, and bun test has no DOM.
-      const viewport = scrolling as HTMLElement
-      // oxlint-disable-next-line typescript/consistent-type-assertions -- boundary: followTranscriptLayout hands the content to ResizeObserver.observe, which requires a full Element; the fake observer records only its identity.
-      const content = {} as HTMLElement
+      // oxlint-disable-next-line typescript/consistent-type-assertions -- boundary: followTranscriptLayout hands both elements to ResizeObserver.observe, which requires a full Element, and bun test has no DOM; the fake observer records only their identity.
+      const [viewport, content] = [{}, {}] as [HTMLElement, HTMLElement]
+      let pins = 0
       let holds = 0
-      const dispose = followTranscriptLayout(viewport, content, () => following, () => { holds += 1 })
+      const dispose = followTranscriptLayout(viewport, content, () => following, () => { pins += 1 }, () => { holds += 1 })
       assert.deepEqual(observed, [viewport, content])
       resize()
-      assert.deepEqual(scrolls, [{ top: 1200, behavior: "instant" }])
-      scrollHeight = 1500
-      resize()
-      assert.deepEqual(scrolls.at(-1), { top: 1500, behavior: "instant" })
-      scrollHeight = 1350
-      resize()
-      assert.deepEqual(scrolls.at(-1), { top: 1350, behavior: "instant" })
-      assert.equal(holds, 0, "a pinned tail has no reader row to hold")
+      assert.deepEqual([pins, holds], [1, 0], "a pinned tail has no reader row to hold")
       following = false
-      scrollHeight = 1400
       resize()
-      assert.equal(scrolls.length, 3, "a reader away from the tail is not pinned to it")
-      assert.equal(holds, 1, "a reader away from the tail keeps their row through the resize")
+      assert.deepEqual([pins, holds], [1, 1], "a reader away from the tail keeps their row through the resize")
       dispose()
       assert.equal(disconnected, true)
     } finally {

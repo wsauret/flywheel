@@ -10,15 +10,16 @@ export interface ReaderExpansionState {
   readonly following: boolean
 }
 
-/** Keeps the live tail clear when the viewport or transcript content resizes,
- * and otherwise calls `holdReader` to keep the reader's row in place. A resize
+/** Calls `pinTail` when the viewport or transcript content resizes under a
+ * reader who follows the live tail, and otherwise `holdReader` to keep the
+ * reader's row in place. A resize
  * can reflow the rows above the reader with no DOM mutation, such as a pane
  * width change or a rotation, and the browser's own anchoring is off. The
  * caller owns following intent and the reader's anchor. Disposing stops all
  * layout observation. */
-export function followTranscriptLayout(viewport: HTMLElement, content: HTMLElement, following: () => boolean, holdReader: () => void, afterLayout?: () => void): () => void {
+export function followTranscriptLayout(viewport: HTMLElement, content: HTMLElement, following: () => boolean, pinTail: () => void, holdReader: () => void, afterLayout?: () => void): () => void {
   const observer = new ResizeObserver(() => {
-    if (following()) viewport.scrollTo({ top: viewport.scrollHeight, behavior: "instant" })
+    if (following()) pinTail()
     else holdReader()
     afterLayout?.()
   })
@@ -269,7 +270,8 @@ export function createOlderPageScroll(options: OlderPageScrollOptions): OlderPag
     readonly blockIds: readonly string[]
     readonly rows: readonly ReaderAnchorRect[]
     readonly scrollTop: number
-    anchor: Pick<ReaderAnchorRect, "id" | "top">
+    /** The row that the reader is on, with its top at the `scrollTop` of that measurement. */
+    anchor: Pick<ReaderAnchorRect, "id" | "top"> & { readonly scrollTop: number }
   } | undefined
 
   const load = () => {
@@ -283,7 +285,7 @@ export function createOlderPageScroll(options: OlderPageScrollOptions): OlderPag
       blockIds: options.blockIds(),
       rows,
       scrollTop: options.viewport.scrollTop,
-      anchor: { id: anchor.id, top: anchor.top },
+      anchor: { id: anchor.id, top: anchor.top, scrollTop: options.viewport.scrollTop },
     }
     pending = operation
     return options.loadOlder().then((loaded) => {
@@ -301,7 +303,7 @@ export function createOlderPageScroll(options: OlderPageScrollOptions): OlderPag
         return
       }
       const anchor = reader()
-      if (anchor !== undefined) pending.anchor = { id: anchor.id, top: anchor.top }
+      if (anchor !== undefined) pending.anchor = { id: anchor.id, top: anchor.top, scrollTop: options.viewport.scrollTop }
     },
     reconcile() {
       const operation = pending
@@ -315,11 +317,11 @@ export function createOlderPageScroll(options: OlderPageScrollOptions): OlderPag
       const currentIds = rows.map(row => row.id)
       const anchorId = survivingReaderAnchor(operation.rows.map(row => row.id), currentIds, operation.anchor.id)
       const currentAnchor = rows.find(row => row.id === anchorId)
-      const previousAnchor = operation.rows.find(row => row.id === anchorId)
-      const previousTop = anchorId === operation.anchor.id
-        ? operation.anchor.top
-        : previousAnchor === undefined ? undefined : previousAnchor.top + operation.scrollTop - options.viewport.scrollTop
-      if (currentAnchor !== undefined && previousTop !== undefined) {
+      const previousAnchor = anchorId === operation.anchor.id ? operation.anchor
+        : operation.rows.filter(row => row.id === anchorId).map(row => ({ top: row.top, scrollTop: operation.scrollTop }))[0]
+      if (currentAnchor !== undefined && previousAnchor !== undefined) {
+        // A momentum can have moved the rows since their last scroll event.
+        const previousTop = previousAnchor.top + previousAnchor.scrollTop - options.viewport.scrollTop
         options.viewport.scrollTo(preserveReaderAnchor(options.viewport.scrollTop, currentAnchor.top, previousTop))
       }
       pending = undefined
@@ -334,7 +336,7 @@ export function createOlderPageScroll(options: OlderPageScrollOptions): OlderPag
 const LEAD_SCREENS = 4
 
 interface HistoryLeadOptions {
-  readonly viewport: { readonly scrollTop: number; readonly scrollHeight: number; readonly clientHeight: number }
+  readonly viewport: { readonly scrollTop: number; readonly scrollStart: number; readonly scrollHeight: number; readonly clientHeight: number }
   /** The two absolute edges as drawn. An absent edge has nothing to load. */
   readonly window: () => { readonly older: number | undefined; readonly newer: number | undefined; readonly following: boolean }
   /** Pages older history in, or answers nothing while a page is on its way. */
@@ -343,6 +345,8 @@ interface HistoryLeadOptions {
 }
 
 interface HistoryLead {
+  /** The edge that the reader moves to. */
+  readonly toward: "older" | "newer"
   /** A clamped swipe can give the direction without a scroll event. */
   touch(event: TouchEvent): void
   /** The reader scrolled to `scrollTop`, which sets the direction they read in. */
@@ -388,27 +392,28 @@ export function createHistoryLead(options: HistoryLeadOptions): HistoryLead {
     })
   }
   const fill = () => {
-    const { scrollTop, scrollHeight, clientHeight } = options.viewport
+    const { scrollTop, scrollStart, scrollHeight, clientHeight } = options.viewport
     if (clientHeight <= 0) return
     const window = untrack(options.window)
     const lead = LEAD_SCREENS * clientHeight
-    const short = scrollHeight <= clientHeight + 1
+    const short = scrollHeight - scrollStart <= clientHeight + 1
     const forward = window.newer !== undefined && (direction === "newer" || (short && window.older === undefined))
     if (forward && window.newer !== undefined) {
       if (untrack(refusedNewer) !== window.newer && scrollHeight - scrollTop - clientHeight < lead) newer(window.newer)
     } else if (window.older !== undefined && (window.following || direction === "older" || short)
-      && scrollTop < lead && untrack(refusedOlder) !== window.older) {
+      && scrollTop - scrollStart < lead && untrack(refusedOlder) !== window.older) {
       void options.older()?.then((loaded) => { if (!disposed && !loaded) setRefusedOlder(window.older) })
     }
   }
   return {
+    get toward() { return direction },
     touch(event) {
       const point = event.touches.length === 1 ? event.touches[0] : undefined
       if (!finger || !point) { finger = point; return }
       const dy = point.clientY - finger.clientY
       if (!swipeAbandoned(point.clientX - finger.clientX, dy)) return
-      const { scrollTop, scrollHeight, clientHeight } = options.viewport
-      if (dy > 0 ? scrollTop <= 1 : scrollHeight - scrollTop - clientHeight <= 1) {
+      const { scrollTop, scrollStart, scrollHeight, clientHeight } = options.viewport
+      if (dy > 0 ? scrollTop - scrollStart <= 1 : scrollHeight - scrollTop - clientHeight <= 1) {
         direction = dy > 0 ? "older" : "newer"
         fill()
       }
@@ -597,10 +602,12 @@ interface ReaderAnchor {
  * is corrected from the reader's last known offset instead, and the reader
  * returns there as the content grows back.
  * `readerTop` is the offset the reader is at, which a restore can ask for
- * before the content is tall enough. */
+ * before the content is tall enough. A viewport measured from its end is
+ * clamped the same way at `scrollStart`, when rows below the reader leave. */
 export function captureReaderAnchor(
   viewport: {
     readonly scrollTop: number
+    readonly scrollStart: number
     readonly scrollHeight: number
     readonly clientHeight: number
     getBoundingClientRect(): Pick<DOMRect, "top">
@@ -611,10 +618,10 @@ export function captureReaderAnchor(
 ): ReaderAnchor {
   const contentTop = () => row.getBoundingClientRect().top - viewport.getBoundingClientRect().top + viewport.scrollTop
   let previousTop = contentTop()
-  const end = () => Math.max(0, viewport.scrollHeight - viewport.clientHeight)
-  // The bounce past the end of the content on iOS is no place of the reader,
+  const end = () => Math.max(viewport.scrollStart, viewport.scrollHeight - viewport.clientHeight)
+  // The bounce past an end of the content on iOS is no place of the reader,
   // so its return is no clamp.
-  const settledTop = () => Math.min(viewport.scrollTop, end())
+  const settledTop = () => Math.max(viewport.scrollStart, Math.min(viewport.scrollTop, end()))
   // The browser rounds an offset, so only a whole pixel less is a clamp.
   const short = (reader: number) => viewport.scrollTop < reader - 1
   let clampedAt = short(readerTop) ? viewport.scrollTop : undefined
@@ -626,7 +633,7 @@ export function captureReaderAnchor(
   // it moves. The reader who moves away from there has a new offset.
   const readerScrollTop = () => {
     const current = viewport.scrollTop
-    if (short(previousScrollTop) && current >= end() - 1) clampedAt = current
+    if (short(previousScrollTop) ? current >= end() - 1 : current > previousScrollTop + 1 && current <= viewport.scrollStart + 1) clampedAt = current
     if (current === clampedAt) return previousScrollTop
     clampedAt = undefined
     previousScrollTop = settledTop()

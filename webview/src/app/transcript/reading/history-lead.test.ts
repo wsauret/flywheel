@@ -3,6 +3,7 @@ import { describe, test } from "node:test"
 
 import type { FrontendOutputBlock } from "../../../../../src/protocol/runtime/app-service-types.js"
 import { mountToolGroup } from "../render-ownership-loader-fixture.js"
+import { layOutRows } from "../row-layout-fixture.js"
 
 describe("a phone chat that reads its history ahead", () => {
   const text = (id: string): FrontendOutputBlock => ({ kind: "text", id, content: id, timestamp: 1000 })
@@ -145,42 +146,37 @@ describe("a phone chat that reads its history ahead", () => {
     } finally { mounted.dispose() }
   })
 
-  test("pages only toward the edge the reader moves to, through a prepend's correction", async () => {
-    const mounted = mountToolGroup(tail)
+  test("pages only toward the edge the reader moves to, and a page moves no row under them", async () => {
+    const rowsFrom = (start: number, end: number) => Array.from({ length: end - start }, (_, index) => text(`b${start + index}`))
+    const mounted = mountToolGroup(rowsFrom(10, 30))
     try {
       mounted.readAhead(true)
       mounted.publish({ startBlockIndex: 10, hasBefore: false, hasNewer: true, atTail: false })
-      const viewport = paint(mounted, 2000)
+      const page = layOutRows(mounted, { row: 100, screen: 400 })
+      const paintRows = () => { page.place(); mounted.mutate() }
       // The open's own scroll to the live end lands first.
       await settle()
-      const scroll = viewport.properties.onScroll
-      if (typeof scroll !== "function") throw new TypeError("Missing scroll handler")
-      viewport.scrollTop = 500
-      scroll()
-      viewport.scrollTop = 300
-      scroll()
+      page.scroll(500)
+      page.scroll(300)
       assert.equal(mounted.awayFromTail(), true)
       assert.equal(mounted.newerRequests(), 0, "a reader moving up loads nothing below, though the bottom is within the lead")
       mounted.publish({ hasBefore: true })
-      mounted.mutate()
+      paintRows()
       assert.equal(mounted.pageRequests(), 1)
-      mounted.publish({ blocks: [text("a"), text("b"), ...tail], startBlockIndex: 8 })
-      mounted.frame()
+      mounted.publish({ blocks: rowsFrom(8, 30), startBlockIndex: 8 })
       mounted.settlePage(true)
       await settle()
-      paint(mounted, 2080)
-      // The page pushed the reader's row down; the correction scrolls down to it.
-      mounted.mutate()
-      assert.equal(viewport.scrollTop, 380)
-      scroll()
-      assert.equal(mounted.newerRequests(), 0, "the correction is not the reader moving down")
+      paintRows()
+      assert.equal(page.shows(), "text:b13-0")
+      page.reported()
+      assert.equal(mounted.newerRequests(), 0, "the page is not the reader moving down")
       assert.equal(mounted.pageRequests(), 2)
-      viewport.scrollTop = 1100
-      scroll()
+      page.scroll(1300)
       assert.equal(mounted.newerRequests(), 1, "a reader moving down loads the next page below")
       assert.equal(mounted.pageRequests(), 2)
-      mounted.publish({ blocks: [text("a"), text("b"), ...tail, text("e")] })
-      mounted.mutate()
+      mounted.publish({ blocks: rowsFrom(8, 31) })
+      paintRows()
+      assert.equal(page.shows(), "text:b21-0")
       mounted.settleNewer(true)
       await settle()
       assert.equal(mounted.newerRequests(), 2, "a folded page painted before its read settled did not fill the lead")

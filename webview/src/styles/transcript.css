@@ -25,6 +25,9 @@
      same layout change a second time. */
   overflow-anchor: none;
 }
+/* Measures the scroll offset from the last row, so rows that arrive above
+   the reader move nothing on screen (`held-viewport.ts`). */
+.transcript.from-end { flex-direction: column-reverse; }
 /* One measurable content box follows layout changes between DOM mutations,
    including status transitions. It fills short transcripts so the intro's
    auto margins still centre it above the composer. */

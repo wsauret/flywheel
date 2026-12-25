@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
 
-const css = await Bun.file(new URL("../../styles/transcript.css", import.meta.url)).text()
+const css = await Bun.file(new URL("../../../styles/transcript.css", import.meta.url)).text()
 
 test("reduced motion removes visual motion without changing the lifecycle gate", () => {
   const reduced = css.match(/@media \(prefers-reduced-motion:\s*reduce\)\s*\{([\s\S]*)\}\s*$/)?.[1]

@@ -1,9 +1,9 @@
 import { createEffect, createSignal, on, onCleanup, Show, useContext } from "solid-js"
 
-import { isActiveActivity, type FrontendActivity } from "../../../../src/protocol/runtime/app-service-types.js"
-import { formatActivity, formatElapsed } from "../../../../src/protocol/client/format.js"
-import type { ClientViewState } from "../../client/session/view-state.js"
-import { TranscriptClock } from "./reading/row-time.js"
+import { isActiveActivity, type FrontendActivity } from "../../../../../src/protocol/runtime/app-service-types.js"
+import { formatActivity, formatElapsed } from "../../../../../src/protocol/client/format.js"
+import type { ClientViewState } from "../../../client/session/view-state.js"
+import { TranscriptClock } from "../reading/row-time.js"
 
 /** The terminal's reassurance ramp for a long think, so a quiet minute reads as
  *  the machine still working rather than the connection having died. */

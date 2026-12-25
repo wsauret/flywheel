@@ -25,7 +25,7 @@ PI-INTERACTION-062, PI-INTERACTION-098 states the behavior a person observes, AR
    5. Patch rendered Markdown and HTML in place.
    6. Reserve layout for content that comes and goes.
    7. Keep the reader's row in place when older history is prepended.
-   8. On iOS, hold a prepended page until the scroll is still.
+   8. Write no scroll position while something scrolls.
    9. Remember disclosure state by stable identity.
    10. Connection state never decides whether a surface exists.
 3. Write one identity test for each UI that updates live, before you fix or add the component. Use the memory host in `webview/src/test-support/render-ownership-host-fixture.ts`. It runs the real Solid components through `solid-js/universal`, without a browser, and lets a test compare node identity.

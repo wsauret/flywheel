@@ -206,29 +206,36 @@ Rules for any scroll owner:
 
 Guards: "moves a prepended page above the reader instead of leaving the load trigger active", "holds one paging operation through tail output and restores after a regrouped prepend", and "reads a restore's older pages back only as each page renders" in `transcript/reader-expansion-scroll.test.ts`.
 
-## 8. On iOS, hold a prepended page until the scroll is still
+## 8. Write no scroll position while something scrolls
 
-On iOS, a scroll by a finger, by momentum, or by the bounce past the top owns the scroll position. It paints its next frame over a compensating `scrollTo`, so the reader sees the oldest rows for one frame. The correction in rule 7 cannot win against it.
+On iOS, a finger, its momentum, and the bounce past an edge own the scroll position. They paint their own next position over one that a script writes, so the reader sees other rows, and the wrong place is then saved. The correction in rule 7 cannot win against them, and the browser's own `overflow-anchor` cannot either: WebKit paints the old position again after it too.
 
-`Transcript` therefore admits a prepended page in two steps. `admit()` finds the held edge by block identity, not its previous coordinates. It shows the new frame without the prepended rows, so the rows already on screen keep updating live. This also applies when recovery rebases the window to disjoint coordinates. `landWhenStill()` waits for an animation frame that no scroll event and no touch preceded, and with `scrollTop` not below zero, and then shows the whole window. The coordinates, rows, and anchor correction paint together.
+A frame without a scroll event does not prove that the scroll is over. A busy frame during momentum has none, and a finger that catches a momentum can send no touch event. Only `scrollend` proves it.
+
+`createHeldViewport` in `webview/src/app/transcript/reading/held-viewport.ts` owns the scroll position of the transcript. Every write that holds a row goes through it; only a landing on a search result, which the reader asked for, scrolls the element itself. While a touch scrolls, it holds the reader's row without a write:
+
+- Rows that arrive on the far side from the scroll origin move nothing on screen. A phone reader with older history above is measured from the end (`.transcript.from-end`, `flex-direction: column-reverse`), so an older page lands at once, also in full momentum. The origin changes only when nothing scrolls, because the change itself writes the position.
+- A change on the near side, such as live output or a trim below that reader, goes into a margin beside the origin. `scrollend` turns the margin into scroll position in one step that the reader does not see.
+
+Incorrect. The momentum paints its own position over this one:
 
 ```ts
-const landWhenStill = () => {
-  scrolled = false
-  settling = requestAnimationFrame(() => {
-    settling = undefined
-    if (touching || scrolled || (scroller?.scrollTop ?? 0) < 0) landWhenStill()
-    else {
-      const frame = untrack(state)
-      presentFrame(frame, wholeWindow(frame))
-    }
-  })
-}
+scroller.scrollTo({ top: scroller.scrollTop + added, behavior: "instant" })
 ```
 
-Do not use a timer for this wait. A timer guesses how long the scroll lasts; the animation frame check observes it.
+Correct. The owner chooses between a write and the margin:
 
-Guards: "holds its rows for a still animation frame past the bounce, a finger, and scrolling, while the rows on screen stay live" and "a restore reads the rows on screen, not a page that waits for a still frame" in `transcript/transcript-window-ownership.test.ts`.
+```ts
+viewport.scrollTo({ top: viewport.scrollTop + added })
+```
+
+Use `viewport.land` only for a place that the reader or a restore asked for. Read positions from the same owner: `scrollTop` of the element is zero or less while the origin is the end.
+
+An iOS before 26.2 has no `scrollend`, and a tap sends none. One second without a scroll event ends the scroll there. A shorter time is not safe: a busy phone leaves up to half a second between two scroll events of one momentum.
+
+Check a change here in the iOS Simulator with quick flicks. Neither the memory DOM nor Chromium has a momentum that paints over a write.
+
+Guards: "keeps the reader's row and writes no position in a frame without a scroll event, until the scroll ends" and "a finger that rests after an ended scroll still owns the position" in `transcript/transcript-window-ownership.test.ts`.
 
 ## 9. Remember disclosure state by stable identity
 
