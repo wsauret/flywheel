@@ -1,0 +1,44 @@
+src/orchestration/agent-runtime/tools/bash/bash.ts
+  h_4b47e9e4a8b456 25,306,388,435-442
+src/orchestration/agent-runtime/tools/bash/execution/shell-execution.ts
+  h_4b47e9e4a8b456 114,200-203
+src/orchestration/agent-runtime/tools/bash/execution/shell-runtime-types.ts
+  h_4b47e9e4a8b456 4,38-41
+src/orchestration/session/control/background-work/foreground-bash-hold.ts
+  h_4b47e9e4a8b456 6-9,16-20,93-97
+src/protocol/client/chat/transcript/transcript-model.ts
+  h_4b47e9e4a8b456 77-81,88,115-116,183-184,239-248,263,276,298,307
+src/tui/transcript/output-blocks/stop-affordance.ts
+  h_4b47e9e4a8b456 64-83
+src/tui/transcript/output-blocks/tools/tool-row.tsx
+  h_4b47e9e4a8b456 29,51-52,296
+src/tui/transcript/output-blocks/tools/tool-run-block.tsx
+  h_4b47e9e4a8b456 47,143
+tests/unit/orchestration/agent-runtime/tools/bash/execution/shell-resource-admission.test.ts
+  h_4b47e9e4a8b456 56-58,78,104,138
+tests/unit/orchestration/agent-runtime/tools/bash/tools-bash-auto-yield.test.ts
+  h_4b47e9e4a8b456 102,104,108-110,112,115,117-118,126-148,171-174,177
+tests/unit/orchestration/agent-runtime/tools/shell-runtime.test.ts
+  h_4b47e9e4a8b456 40,221
+tests/unit/orchestration/session/control/background-work/foreground-bash-hold.test.ts
+  h_4b47e9e4a8b456 79-108
+tests/unit/protocol/client/chat/transcript/transcript-model.test.ts
+  h_4b47e9e4a8b456 292-322
+tests/unit/tui/transcript/output-blocks/tools/call-line.test.ts
+  h_4b47e9e4a8b456 141-178
+webview/src/app/transcript/blocks/tools/tool-group.tsx
+  h_4b47e9e4a8b456 35
+webview/src/app/transcript/blocks/tools/tool-stretch-ownership.test.ts
+  h_4b47e9e4a8b456 206-225
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "fde6e1868db5d8ededa27d8720490b25610a6de7",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
