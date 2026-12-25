@@ -150,6 +150,8 @@ function stateHarness() {
       eraseDeletedSessionsStep: async () => 0,
       pruneSupersededStep: async () => 0,
       incrementalVacuumStep: async () => 0,
+      liveContentStagers: async () => null,
+      removeStagedContentStep: async () => ({ nodes: 0, bytes: 0 }),
       correctHistory: async () => "clean",
     },
     onStored(listener) {

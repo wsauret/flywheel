@@ -292,7 +292,7 @@ function formatSupersededPrune(result: SupersededFactPruneResult): string {
     "Prune superseded facts:",
     ...result.deletedByType.map((family) => `  ${String(family.count).padStart(8)}  ${family.type} (${formatBytes(family.payloadBytes)})`),
     `  total rows deleted: ${result.rowsDeleted} (${formatBytes(result.payloadBytesDeleted)} payload)`,
-    `  unreferenced tool content deleted: ${result.contentRowsDeleted} row(s) (${formatBytes(result.contentBytesDeleted)})`,
+    `  unnamed content deleted: ${result.contentRowsDeleted} row(s) (${formatBytes(result.contentBytesDeleted)})`,
   ].join("\n")
 }
 
@@ -334,7 +334,7 @@ function usage(): string {
     "      --stats                       Report store size, free pages, top event types, and retired-family rows.",
     "      --dry-run                     Report what pruning would change without writing.",
     "      --prune-retired               Delete all rows of retired fact families, then run thresholded vacuum.",
-    "      --prune-superseded            Delete rows a newer row of the same live value replaced, as the retention registry declares, and the tool content no remaining fact references, then run thresholded vacuum.",
+    "      --prune-superseded            Delete rows a newer row of the same live value replaced, as the retention registry declares, and the stored content that nothing names, then run thresholded vacuum.",
     "      --vacuum                      Copy the store into a new file that takes its place, when enough of it is free pages.",
     "      --build-request-index         Build the request-id index that stores created before it lack. Safe to re-run.",
     "      --full                        Run stats, both prunes, thresholded vacuum, then the request-id index build.",

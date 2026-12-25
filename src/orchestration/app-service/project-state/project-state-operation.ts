@@ -1,6 +1,7 @@
 import type { EventStoreWriteItem, FactQuery, FoldEvidenceRequest } from "../../../infra/substrate/store/event-store-types.js"
 import type { SessionContentNodeRow, SessionContentReference } from "../../../infra/substrate/session-content.js"
 import type { ToolContentReference } from "../../../infra/substrate/runtime-facts/tool-content.js"
+import type { StaleHeldNode } from "../../session/persistence/storage/staged-content-sweep.js"
 import type { ProjectStateSessionCommand } from "./project-state-sessions.js"
 
 /** The operations a project state client asks of the state Worker, in their
@@ -48,6 +49,9 @@ export type ProjectStateControlOperation =
    *  nodes that fit `maxBytes`, and the index of the first node it does not
    *  hold, so a reader can fetch a whole tree a level at a time. */
   | { readonly kind: "content.node"; readonly sessionId: string; readonly sha256s: readonly string[]; readonly maxBytes: number }
+  /** Names those of the given nodes that the session stores and that no sweep
+   *  can remove, so a stager need not send them. */
+  | { readonly kind: "content.proven"; readonly sessionId: string; readonly sha256s: readonly string[] }
   | { readonly kind: "content.range"; readonly sessionId: string; readonly reference: SessionContentReference; readonly offset: number; readonly length: number; readonly maxBytes: number }
   | { readonly kind: "append"; readonly item: EventStoreWriteItem }
   | { readonly kind: "append.batch"; readonly items: readonly EventStoreWriteItem[] }
@@ -59,6 +63,10 @@ export type ProjectStateControlOperation =
   | { readonly kind: "maintenance.erase-deleted"; readonly sessionIds: readonly string[] }
   | { readonly kind: "maintenance.prune-superseded"; readonly eventType: string; readonly positions: readonly number[] }
   | { readonly kind: "maintenance.incremental-vacuum"; readonly pages: number }
+  /** Idle reclaim's sweep of staged content: who can still name what it
+   *  staged, and the removal of one page of planned nodes. */
+  | { readonly kind: "maintenance.live-stagers" }
+  | { readonly kind: "maintenance.remove-staged"; readonly nodes: readonly StaleHeldNode[] }
   | { readonly kind: "session.control"; readonly command: ProjectStateSessionCommand }
   /** Makes one conversation read corrected before its reader reads it
    *  (ARCH-SUBSTRATE-048); startup maintenance asks it of each candidate. */

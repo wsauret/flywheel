@@ -4,6 +4,7 @@ import { rowToStoredFact, rowToStoredFactTolerant, type EventRow } from "./event
 import type { CorruptEventRowError, EventStoreReadSurface, FactQuery, FoldAnchor, FoldScope, InFlightRecord, StoredFact } from "./event-store-types.js"
 import { factRetention } from "./fact-retention-registry.js"
 import { AGGREGATE_DELETED, ALL_AGGREGATES } from "./sqlite-event-store-core.js"
+import { CONTENT_HOLD_IN_FLIGHT_KIND } from "../content-lifetime/content-holds.js"
 import type { StoreReadCounter } from "../../diagnostics/store-read-counter.js"
 import { readSessionContentTextSync } from "../session-content.js"
 // The typed read surface is the single definition of how the event substrate is
@@ -232,6 +233,11 @@ export function createSqliteEventReadSurface(db: Database, counter?: StoreReadCo
     ).all(parameters)
     return rows.map((row) => ({ kind: row.kind, key: row.key, payload: asRecordOrEmpty(row.payload), raw: row.payload }))
   }
+  const selectProvenNodes = db.query<{ sha256: string }, { $sessionId: string; $sha256s: string }>(`
+    select sha256 from tool_content
+    where session_id = $sessionId and sha256 in (select value from json_each($sha256s)) and session_content_node = 1
+      and not exists (select 1 from in_flight where session_id = $sessionId and kind = '${CONTENT_HOLD_IN_FLIGHT_KIND}' and key = tool_content.sha256)
+  `)
   // One index seek per aggregate and type, so the evidence of a large scope
   // costs its aggregate and type counts, never its history.
   function anchorAt(scope: FoldScope, position: number): FoldAnchor | null {
@@ -285,6 +291,7 @@ export function createSqliteEventReadSurface(db: Database, counter?: StoreReadCo
 
   return {
     readSessionContentNode,
+    provenContentNodes: (sessionId, sha256s) => selectProvenNodes.all({ $sessionId: sessionId, $sha256s: JSON.stringify(sha256s) }).map((row) => row.sha256),
     read,
     readTolerant,
     toolContent: {

@@ -12,6 +12,7 @@ import type { LauncherScope } from "../../../infra/process-supervisor.js"
 import type { AsyncEventWriter } from "../../../infra/substrate/store/event-store-types.js"
 import { INCREMENTAL_VACUUM_STEP_PAGES, pruneSupersededFactsThrough, readEventStoreSizeStats, readStoreUsage, type StoreUsage, type SupersededPlanBounds } from "../../session/persistence/storage/event-store-maintenance.js"
 import { eraseDeletedSessions } from "../../session/persistence/storage/deleted-session-erase.js"
+import { sweepStagedContent } from "../../session/persistence/storage/staged-content-sweep.js"
 import { reclaimStoreExclusively, type StoreReclaimResult } from "../../workspace-state/store-reclaim.js"
 import { sweepIdleScratch } from "../../session/persistence/storage/session-artifacts.js"
 import { mutationGitDirectoryName, mutationGitRuntimeExists } from "../../agent-runtime/tools/bash/git/bash-git-wrapper.js"
@@ -23,9 +24,9 @@ import { runHistoryCorrectionScan } from "../../session/conversation/tree/conver
 
 /* The jobs one maintenance Worker runs:
  *  - `startup`: the upkeep a project's open defers until its foreground is ready.
- *  - `idle-reclaim`: the erase of deleted chats, the superseded prune, and
- *    the incremental vacuum while the project runs no work, in bounded steps
- *    that stop when work starts.
+ *  - `idle-reclaim`: the erase of deleted chats, the superseded prune, the
+ *    sweep of staged content, and the incremental vacuum while the project
+ *    runs no work, in bounded steps that stop when work starts.
  *  - `reclaim`: the Reclaim storage command's erase, prune, and rebuild,
  *    on a project the account has closed, so it has no state channel. */
 
@@ -187,7 +188,8 @@ async function runMaintenanceWork(steps: MaintenanceSteps, directories: StartupD
 }
 
 /** Gives space back while the project runs no work (ARCH-RUNTIME-083): the
- *  deleted chats first, then the superseded rows, then the free pages, each in
+ *  deleted chats first, then the superseded rows, then the staged content that
+ *  nothing names, then the free pages, each in
  *  bounded steps through the store's one writer. Each step is sent when the
  *  one before it finished, so the writer's queue never holds two: a write that
  *  arrives waits out one step at most, with no pause between steps. The owner
@@ -205,6 +207,8 @@ async function runIdleReclaim(
   const dbPath = resolveEventStoreDbFile(directories.projectRoot)
   const erased = await eraseDeletedSessions(directories.projectRoot, (sessionIds) => state.upkeep.eraseDeletedSessionsStep(sessionIds), signal)
   const pruned = await pruneSupersededFactsThrough(dbPath, (step) => state.upkeep.pruneSupersededStep(step.eventType, step.positions), { signal, plannedThrough, ...listeners })
+  // It writes its own record, because it is one unit of work with its own evidence.
+  await sweepStagedContent(dbPath, state.upkeep, signal)
   const { pageSize } = readEventStoreSizeStats(dbPath)
   let pagesFreed = 0
   for (;;) {

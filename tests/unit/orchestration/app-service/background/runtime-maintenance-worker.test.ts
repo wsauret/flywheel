@@ -11,6 +11,8 @@ import type { GuardianControl, LauncherScope } from "../../../../../src/infra/pr
 import { createMaintenanceQueue } from "../../../../../src/orchestration/app-service/background/runtime-maintenance-owner.js";
 import { serveProjectStateChannel } from "../../../../../src/orchestration/app-service/project-state/project-state-channel.js";
 import { servedProjectState } from "../_served-project-state-fixture.js";
+import { planSessionContent } from "../../../../../src/infra/substrate/session-content.js";
+import type { ProjectStateControlOperation } from "../../../../../src/orchestration/app-service/project-state/project-state-operation.js";
 import type { StoreUsage } from "../../../../../src/orchestration/session/persistence/storage/event-store-maintenance.js";
 import { prepareWorkspaceState } from "../../../../../src/orchestration/workspace-state/workspace-state.js";
 import { resolveEventStoreDbFile } from "../../../../../src/infra/platform/files/paths.js";
@@ -75,7 +77,7 @@ function maintainedProject(holdCorrection: Promise<void>, kind: "startup" | "idl
     },
   };
   return {
-    job, served, reported, planned, store: project.store, correctionEntered: correctionEntered.promise,
+    job, served, reported, planned, state: project.state, store: project.store, correctionEntered: correctionEntered.promise,
     get requests() { return project.requests.filter((request) => /^(maintenance|history)\./.test(request)); },
     close: project.close,
   };
@@ -126,6 +128,40 @@ describe("the idle reclaim job", () => {
       expect(project.reported[0]?.storeBytes).toBeGreaterThan(0);
       // The owner keeps where each family was planned through, so the next run plans only what landed since.
       expect(project.planned["tool.execution_output.recorded"]).toBe(Math.max(...project.store.read({}).map((fact) => fact.position)));
+    } finally {
+      await project.close();
+    }
+  }, WORKER_BOOT_TEST_TIMEOUT_MS);
+});
+
+describe("the idle reclaim job after staged content was left", () => {
+  test("removes what a closed executor generation staged before the vacuum, keeps what a served one staged, and records it once", async () => {
+    const project = maintainedProject(Promise.resolve(), "idle-reclaim");
+    const { state, store } = project;
+    const left = [planSessionContent("staged by a writer lane").nodes, planSessionContent("staged by a request").nodes].flat();
+    const live = planSessionContent("staged by the served generation").nodes;
+    const appended = (nodes: typeof left): ProjectStateControlOperation => ({ kind: "append", item: { sessionId: "s", events: [], sessionContentNodes: nodes } });
+    const run = (projectId: string, generation: number, operation: ProjectStateControlOperation) => state.execution({ kind: "execution.operation", projectId, generation, operation });
+    await state.execution({ kind: "generation.admit", projectId: "ended", generation: 1 });
+    await run("ended", 1, appended(left.slice(0, 1)));
+    await run("ended", 1, { kind: "content.stage", sessionId: "s", nodes: left.slice(1) });
+    await state.execution({ kind: "generation.close", projectId: "ended", generation: 1 });
+    await state.execution({ kind: "generation.admit", projectId: "served", generation: 2 });
+    await run("served", 2, appended(live));
+    const stored = () => [...left, ...live].filter(({ sha256 }) => store.readSessionContentNode?.("s", sha256) != null).map(({ sha256 }) => sha256);
+    expect(stored()).toHaveLength(3);
+    const maintenance = createMaintenanceQueue({ workerUrl: WORKER_URL, guardian: idleGuardian });
+    try {
+      const records = await forwardedRecords(async () => {
+        const handle = maintenance.project(project.job);
+        handle.admit();
+        await handle.settled;
+        await maintenance.dispose();
+      });
+      expect(stored()).toEqual(live.map(({ sha256 }) => sha256));
+      expect([...new Set(project.requests)]).toEqual(["maintenance.live-stagers", "maintenance.remove-staged", "maintenance.incremental-vacuum"]);
+      expect(records.filter(({ type }) => type === "event_store.staged_content.swept").map(payloadOf)).toEqual([expect.objectContaining({ nodes: 2, sessions: 1, complete: true })]);
+      expect(project.served.finished).toBe(1);
     } finally {
       await project.close();
     }

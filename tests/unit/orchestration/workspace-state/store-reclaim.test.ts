@@ -7,6 +7,7 @@ import type { DebugLogRecordInput } from "../../../../src/infra/diagnostics/debu
 import { Log } from "../../../../src/infra/diagnostics/log.js"
 import { resolveEventStoreDbFile } from "../../../../src/infra/platform/files/paths.js"
 import { formatStorageBytes } from "../../../../src/protocol/store-reclaim.js"
+import { planSessionContent } from "../../../../src/infra/substrate/session-content.js"
 import { hasRequestIndex } from "../../../../src/infra/substrate/store/sqlite-event-store-core.js"
 import { readStoreUsage } from "../../../../src/orchestration/session/persistence/storage/event-store-maintenance.js"
 import { openExistingContainedDirectory } from "../../../../src/infra/platform/files/descriptor-directory.js"
@@ -56,9 +57,11 @@ describe("Reclaim storage", () => {
   })
 })
 
+const UNNAMED_TEXT = "content that nothing names"
+
 /** A project whose closed store an older release wrote: not in incremental
- *  mode, without the request-id index, and with the old search table, four
- *  rows of a retired family, and the free pages of deleted rows. */
+ *  mode, without the request-id index, and with the old search table, a content
+ *  node that nothing names, four rows of a retired family, and the free pages of deleted rows. */
 function olderProject() {
   const projectRoot = canonicalTestDirectory(temporary("flywheel-store-reclaim-"))
   prepareWorkspaceState(testDirectories(projectRoot)).generation.release()
@@ -78,6 +81,9 @@ function olderProject() {
   `)
   insert.run({ $type: "model.stream.event_observed", $session: "old", $rows: 4, $payload: JSON.stringify({ blob: "x".repeat(1024 * 1024) }) })
   insert.run({ $type: "test.kept", $session: "kept", $rows: 300, $payload: JSON.stringify({ requestId: "r", text: "y".repeat(500) }) })
+  // Staged content whose fact was never written, from before holds.
+  const [lost] = planSessionContent(UNNAMED_TEXT).nodes
+  db.query("insert into tool_content (session_id, sha256, content, bytes, session_content_node) values ('kept', ?1, ?2, length(?2), 1)").run(lost!.sha256, JSON.stringify(lost!.node))
   // A hole in the positions, which the copy must keep.
   db.exec("delete from event where session_id = 'kept' and seq between 100 and 200")
   return { projectRoot, dbPath }
@@ -115,7 +121,7 @@ function dropOneIndexEntry(dbPath: string): void {
 }
 
 describe("the rebuild", () => {
-  test("gives an older store incremental mode, no old search table, equal remaining rows, and one file", async () => {
+  test("gives an older store incremental mode, no old search table, no unnamed content, equal remaining rows, and one file", async () => {
     const { projectRoot, dbPath } = olderProject()
     const before = keptRows(dbPath)
 
@@ -135,6 +141,7 @@ describe("the rebuild", () => {
     expect(keptRows(dbPath)).toEqual(before)
     using db = new Database(dbPath, { readonly: true })
     expect(db.query("select name from sqlite_master where name like 'conversation_recall_fts%'").all()).toEqual([])
+    expect(db.query("select sha256 from tool_content").all()).toEqual([])
     expect(hasRequestIndex(db)).toBe(true)
   })
 

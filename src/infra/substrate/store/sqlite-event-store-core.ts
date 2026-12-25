@@ -6,10 +6,11 @@ import { assertNever } from "../../guards/assert-never.js"
 import { applySqliteBusyTimeout, applySqliteDurabilityPragmas, foldSqliteWal } from "../../platform/files/sqlite-durability.js"
 import { admitPrivateDatabaseFiles } from "../../platform/files/private-path.js"
 import { assertChatEntriesToolContentReferences } from "../runtime-facts/tool-content.js"
-import { assertSessionContentNodeChildren, assertSessionContentReferenceSync, parseSessionContentNodeRow, readSessionContentTextSync, SESSION_CONTENT_STAGE_BYTES, type SessionContentNodeRow, type SessionContentReference } from "../session-content.js"
+import { assertSessionContentNodeChildren, assertSessionContentReferenceSync, parseSessionContentNodeRow, readSessionContentTextSync, SESSION_CONTENT_STAGE_BYTES, type ReadSessionContentNodeSync, type SessionContentNodeRow, type SessionContentReference } from "../session-content.js"
 import { sessionContentReferencesIn } from "../stored-images.js"
 import { assertMutationEvidence, assertMutationFileEvidence } from "../file-mutations/mutation-evidence.js"
 import { isRecord } from "../../guards/record.js"
+import { CONTENT_HOLD_IN_FLIGHT_KIND, contentHoldPayload, createInFlightKindIndex } from "../content-lifetime/content-holds.js"
 import { DebugLog } from "../../diagnostics/debug-log.js"
 
 export interface SqliteEventInsert extends GuardedEventStoreAppend {
@@ -26,9 +27,16 @@ export class SqliteAggregateSeqConflict extends Error {
 }
 
 interface SqliteEventInserter {
-  /** Admit a local transaction's sidecar, including a migration page. Channel requests use bounded staging instead. */
+  /** Admits nodes in the transaction of the fact that names them: the sidecar
+   *  of an append or of a migration page. They carry no hold, and a hold that a
+   *  node had is retired. Channel requests use bounded staging instead. */
   admitSessionContentNodes(sessionId: string, nodes: readonly SessionContentNodeRow[]): void
-  stageSessionContentNodes(sessionId: string, nodes: readonly SessionContentNodeRow[]): void
+  /** Admits nodes before a fact names them, each with a hold in the same
+   *  transaction (ARCH-SUBSTRATE-056), stamped with this inserter's open and
+   *  with the executor `generation` that stages them, if one does. A node that
+   *  is held already gets the new stamp. A stored node without a hold stays
+   *  without one. */
+  stageSessionContentNodes(sessionId: string, nodes: readonly SessionContentNodeRow[], generation?: number): void
   insertEventRows(events: readonly SqliteEventInsert[]): StoredFact[]
   /** In-flight recovery state written with no fact beside it, for the moment
    *  an operation begins. Retirement rides the append that records the
@@ -49,7 +57,9 @@ export function configureSqliteEventStore(db: Database): void {
   initializeSqliteEventStore(db)
 }
 
-export function createSqliteEventInserter(db: Database): SqliteEventInserter {
+/** The one writer of facts, cells, and content over `db`. `openId` names the
+ *  open of the store that the inserter writes through. */
+export function createSqliteEventInserter(db: Database, openId: string = crypto.randomUUID()): SqliteEventInserter {
   // A writer guarantees the schema it writes to. Migration passes build
   // inserters over raw connections before the store is configured, and a store
   // written by an older release lacks companion tables (in_flight,
@@ -72,8 +82,8 @@ export function createSqliteEventInserter(db: Database): SqliteEventInserter {
     values ($sessionId, $sha256, $content, $bytes)
     on conflict (session_id, sha256) do nothing
   `)
-  const selectContent = db.query<{ content: string } | null, { $sessionId: string; $sha256: string }>(
-    "select content from tool_content where session_id = $sessionId and sha256 = $sha256",
+  const selectContent = db.query<{ content: string; node: number } | null, { $sessionId: string; $sha256: string }>(
+    "select content, session_content_node as node from tool_content where session_id = $sessionId and sha256 = $sha256",
   )
   const selectNode = db.query<{ content: string } | null, { $sessionId: string; $sha256: string }>(
     "select content from tool_content where session_id = $sessionId and sha256 = $sha256 and session_content_node = 1",
@@ -89,14 +99,36 @@ export function createSqliteEventInserter(db: Database): SqliteEventInserter {
     const row = selectNode.get({ $sessionId: sessionId, $sha256: sha256 })
     return row ? JSON.parse(row.content) : null
   }
-  function stageSessionContentNodes(sessionId: string, nodes: readonly SessionContentNodeRow[]): void {
-    if (Buffer.byteLength(JSON.stringify(nodes)) > SESSION_CONTENT_STAGE_BYTES) throw new Error("Session content staging set exceeds its encoded limit")
-    admitSessionContentNodes(sessionId, nodes)
+  const renewHold = db.query<unknown, { $sessionId: string; $sha256: string; $stamp: string }>(
+    `update in_flight set payload = $stamp where session_id = $sessionId and kind = '${CONTENT_HOLD_IN_FLIGHT_KIND}' and key = $sha256`,
+  )
+  const retireHold = db.query<unknown, { $sessionId: string; $sha256: string }>(
+    `delete from in_flight where session_id = $sessionId and kind = '${CONTENT_HOLD_IN_FLIGHT_KIND}' and key = $sha256`,
+  )
+  /** `readNode` for the proof of a fact: each node it reads is proven from this
+   *  commit on, so its hold goes. The proof of an in-flight cell keeps holds. */
+  // oxlint-disable-next-line anti-slop/no-unknown-returns -- boundary: closure proof must validate stored node bytes against their referenced hash and length.
+  function readProvenNode(sessionId: string, sha256: string): unknown | null {
+    retireHold.run({ $sessionId: sessionId, $sha256: sha256 })
+    return readNode(sessionId, sha256)
   }
-  /** Admits nodes in order, each index only after its measured children.
+  function stageSessionContentNodes(sessionId: string, nodes: readonly SessionContentNodeRow[], generation?: number): void {
+    if (Buffer.byteLength(JSON.stringify(nodes)) > SESSION_CONTENT_STAGE_BYTES) throw new Error("Session content staging set exceeds its encoded limit")
+    const stamp = contentHoldPayload({ open: openId, ...(generation === undefined ? {} : { generation }) })
+    admitNodes(sessionId, nodes, (sha256, isNew) => {
+      if (isNew) putInFlight.run({ $sessionId: sessionId, $kind: CONTENT_HOLD_IN_FLIGHT_KIND, $key: sha256, $payload: stamp })
+      // A stored node without a hold can be named by a fact already.
+      else renewHold.run({ $sessionId: sessionId, $sha256: sha256, $stamp: stamp })
+    })
+  }
+  function admitSessionContentNodes(sessionId: string, nodes: readonly SessionContentNodeRow[]): void {
+    admitNodes(sessionId, nodes, (sha256) => { retireHold.run({ $sessionId: sessionId, $sha256: sha256 }) })
+  }
+  /** Admits nodes in order, each index only after its measured children, and
+   *  tells `settleHold` each one and whether the session lacked it.
    *  Unbounded in size: the staging request bounds what crosses a channel,
    *  and an append's own sidecar is bounded by its commit. */
-  function admitSessionContentNodes(sessionId: string, nodes: readonly SessionContentNodeRow[]): void {
+  function admitNodes(sessionId: string, nodes: readonly SessionContentNodeRow[], settleHold: (sha256: string, isNew: boolean) => void): void {
     if (nodes.length > 0 && db.query("select 1 from event where aggregate_id = ?1 and type = 'session.deleted' limit 1").get(`session:${sessionId}`)) {
       throw new Error("Cannot stage content for a deleted session")
     }
@@ -108,38 +140,37 @@ export function createSqliteEventInserter(db: Database): SqliteEventInserter {
       if (existing && existing.content !== content) throw new Error("Session content hash has different stored bytes")
       insertNode.run({ $sessionId: sessionId, $sha256: row.sha256, $content: content, $bytes: Buffer.byteLength(content) })
       if (readNode(sessionId, row.sha256) === null) throw new Error("Session content role promotion refused")
+      settleHold(row.sha256, existing === null)
     }
   }
 
-  function proveMutation(value: unknown, sessionId: string): void {
-    if (isRecord(value) && value.version === 2) assertMutationEvidence(value, sha256 => readNode(sessionId, sha256))
+  function proveMutation(value: unknown, read: ReadSessionContentNodeSync): void {
+    if (isRecord(value) && value.version === 2) assertMutationEvidence(value, read)
   }
 
-  function proveDetails(details: unknown, sessionId: string): void {
-    if (isRecord(details)) proveMutation(details.mutationEvidence, sessionId)
+  function proveDetails(details: unknown, read: ReadSessionContentNodeSync): void {
+    if (isRecord(details)) proveMutation(details.mutationEvidence, read)
   }
 
   /** Proves every stored image or attachment reference of a payload against
-   *  the nodes this session holds. Only a payload whose text names a `root`
+   *  the nodes that `read` serves. Only a payload whose text names a `root`
    *  can hold one, so any other payload is not parsed. */
-  function proveSessionContent(payloadJson: string, sessionId: string): void {
+  function proveSessionContent(payloadJson: string, read: ReadSessionContentNodeSync): void {
     if (!payloadJson.includes('"root"')) return
-    for (const reference of sessionContentReferencesIn(JSON.parse(payloadJson))) {
-      assertSessionContentReferenceSync(reference, sha256 => readNode(sessionId, sha256))
-    }
+    for (const reference of sessionContentReferencesIn(JSON.parse(payloadJson))) assertSessionContentReferenceSync(reference, read)
   }
 
-  function proveFact(type: string, payload: unknown, sessionId: string): void {
+  function proveFact(type: string, payload: unknown, read: ReadSessionContentNodeSync): void {
     if (!isRecord(payload)) return
-    if (type === "tool.result.recorded") proveDetails(payload.details, sessionId)
-    if (type === "tool.execution_output.recorded") proveMutation(payload.mutationEvidence, sessionId)
+    if (type === "tool.result.recorded") proveDetails(payload.details, read)
+    if (type === "tool.execution_output.recorded") proveMutation(payload.mutationEvidence, read)
     if (type === "file.artifact.recorded" && payload.artifactKind === "mutation_diff" && payload.evidence !== undefined) {
-      assertMutationFileEvidence(payload.evidence, sha256 => readNode(sessionId, sha256))
+      assertMutationFileEvidence(payload.evidence, read)
     }
     if (type === "chat.entries.appended" && Array.isArray(payload.entries)) {
       for (const entry of payload.entries) {
         if (!isRecord(entry) || entry.kind !== "message" || !isRecord(entry.message) || entry.message.kind !== "system") continue
-        proveMutation(entry.message.mutationEvidence, sessionId)
+        proveMutation(entry.message.mutationEvidence, read)
       }
     }
   }
@@ -184,9 +215,10 @@ export function createSqliteEventInserter(db: Database): SqliteEventInserter {
       const payloadJson = write.payloadJson ?? JSON.stringify(write.payload)
       if (write.kind === "finalized-tool-result") {
         const payload: unknown = JSON.parse(payloadJson)
-        if (isRecord(payload)) proveDetails(payload.details, sessionId)
+        if (isRecord(payload)) proveDetails(payload.details, sha256 => readNode(sessionId, sha256))
       }
-      proveSessionContent(payloadJson, write.op === "swap" ? (write.sessionId ?? sessionId) : sessionId)
+      const holder = write.op === "swap" ? (write.sessionId ?? sessionId) : sessionId
+      proveSessionContent(payloadJson, sha256 => readNode(holder, sha256))
     }
     switch (write.op) {
       case "put":
@@ -277,7 +309,9 @@ export function createSqliteEventInserter(db: Database): SqliteEventInserter {
     for (const event of events) {
       admitSessionContentNodes(event.sessionId, event.sessionContentNodes ?? [])
       for (const row of event.contentRows ?? []) {
-        insertContent.run({ $sessionId: event.sessionId, $sha256: row.sha256, $content: row.content, $bytes: row.bytes })
+        const { changes } = insertContent.run({ $sessionId: event.sessionId, $sha256: row.sha256, $content: row.content, $bytes: row.bytes })
+        // The stored row can be a staged node with the same bytes, which this fact names from now on.
+        if (changes === 0) retireHold.run({ $sessionId: event.sessionId, $sha256: row.sha256 })
       }
       // In the same unit as the fact that makes them true, so a fact saying an
       // operation finished can never survive without the state it retires
@@ -288,16 +322,20 @@ export function createSqliteEventInserter(db: Database): SqliteEventInserter {
     }
 
     const toolContent = {
-      resolve: (sessionId: string, sha256: string) =>
-        selectContent.get({ $sessionId: sessionId, $sha256: sha256 })?.content ?? null,
+      resolve: (sessionId: string, sha256: string) => {
+        const row = selectContent.get({ $sessionId: sessionId, $sha256: sha256 })
+        if (row?.node === 1) retireHold.run({ $sessionId: sessionId, $sha256: sha256 })
+        return row?.content ?? null
+      },
       resolveSessionContent: (sessionId: string, reference: SessionContentReference) =>
-        readSessionContentTextSync(reference, sha256 => readNode(sessionId, sha256)),
+        readSessionContentTextSync(reference, sha256 => readProvenNode(sessionId, sha256)),
     }
     for (const { event, payload } of assigned) {
-      proveSessionContent(payload, event.sessionId)
+      const read = (sha256: string) => readProvenNode(event.sessionId, sha256)
+      proveSessionContent(payload, read)
       if (event.type === "tool.result.recorded" || event.type === "tool.execution_output.recorded"
         || event.type === "file.artifact.recorded" || event.type === "chat.entries.appended") {
-        proveFact(event.type, JSON.parse(payload), event.sessionId)
+        proveFact(event.type, JSON.parse(payload), read)
       }
       if (event.type !== "chat.entries.appended") continue
       assertChatEntriesToolContentReferences(event.payload, toolContent, event.sessionId, {
@@ -521,7 +559,7 @@ function createInFlightTable(db: Database): void {
       primary key (session_id, kind, key)
     )
   `)
-  db.exec(`create index if not exists in_flight_entry_profile_idx on in_flight(kind, json_extract(case when json_valid(payload) then payload else '{}' end, '$.entry.profileId'))`)
+  createInFlightKindIndex(db)
 }
 
 

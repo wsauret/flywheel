@@ -13,7 +13,7 @@ import { CorruptEventRowError, type EventStoreAppend, type StoredFact } from "..
 import { contentEvidence } from "../../../../../src/infra/substrate/runtime-facts/content-evidence.js"
 import type { SessionMetadataChange } from "../../../../../src/orchestration/session/manager.js"
 import { pack, unpack } from "msgpackr"
-import { buildSessionContent, SESSION_CONTENT_STAGE_BYTES, type SessionContentNodeRow } from "../../../../../src/infra/substrate/session-content.js"
+import { buildSessionContent, planSessionContent, SESSION_CONTENT_STAGE_BYTES, type SessionContentNodeRow } from "../../../../../src/infra/substrate/session-content.js"
 import { Database } from "bun:sqlite"
 import { extractTreeFactStorage } from "../../../../../src/orchestration/session/conversation/tree/conversation-tree-content-extraction.js"
 
@@ -40,6 +40,24 @@ function transportHarness() {
 }
 
 describe("project state client", () => {
+  test("content that no fact proved is staged again, and proven content is not", async () => {
+    const { client, sentFrames, store } = await fixture()
+    const { reference, nodes } = planSessionContent("staged before its fact")
+    const event = { aggregateId: "session:s", type: "test.fact", version: 1, actor: "flywheel", sessionId: "s", timestamp: 1, sessionContentNodes: nodes,
+      payload: { part: { type: "image_reference", mediaType: "image/png", content: reference } } }
+    const stages = async (write: () => Promise<object>) => {
+      sentFrames.length = 0
+      await write()
+      return sentFrames.filter(({ kind }) => kind === "content.stage").length
+    }
+    const hoist = () => client.hoistSessionContent({ sessionId: "s", events: [event] })
+    // A cut writer staged the content, and a sweep can remove it until the next writer renews its hold.
+    expect(await stages(hoist)).toBe(1)
+    expect(await stages(() => client.writer.append(event))).toBe(1)
+    expect(store.readInFlight("s", "session.content.staged")).toEqual([])
+    expect(await stages(hoist)).toBe(0)
+  })
+
   test("an append of 15 images of 0.9 MB stages them in requests of at most 1 MiB and appends one small fact, and the same images again stage nothing", async () => {
     const { client, sentFrames, path } = await fixture()
     const images = Array.from({ length: 15 }, (_, index) => ({ type: "image" as const, mediaType: "image/png", data: `${index}`.padStart(8, "0") + Buffer.alloc(674_994, index).toString("base64") }))

@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, test } from "bun:test"
+import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test"
 import { Database } from "bun:sqlite"
 import { mkdtempSync, rmSync, statSync } from "node:fs"
 import { tmpdir } from "node:os"
@@ -7,7 +7,8 @@ import { createSqliteEventStore } from "../../../../../../src/infra/substrate/st
 import type { LocalSqliteEventStore } from "../../../../../../src/infra/substrate/store/event-store-types"
 import type { ToolContentRow } from "../../../../../../src/infra/substrate/runtime-facts/tool-content"
 import { resolveEventStoreDbFile } from "../../../../../../src/infra/platform/files/paths"
-import { buildSessionContent, type SessionContentNodeRow } from "../../../../../../src/infra/substrate/session-content"
+import { DebugLog } from "../../../../../../src/infra/diagnostics/debug-log"
+import { buildSessionContent, buildSessionContentManifest, planSessionContent, type SessionContentNodeRow } from "../../../../../../src/infra/substrate/session-content"
 import {
   INCREMENTAL_VACUUM_STEP_PAGES,
   RETIRED_FACT_TYPES,
@@ -89,6 +90,9 @@ describe("retired-family prune", () => {
     expect(shouldVacuum({ dbFileSize: 100_000 * MiB, reclaimableBytes: 513 * MiB })).toBe(true)
   })
 })
+
+/** Text without repeats, so its tree has several distinct pieces. */
+const numbered = (label: string) => Array.from({ length: 8_000 }, (_, index) => `${label} ${index}`).join(" ")
 
 // The store's insert seam indexes committed chat entries for recall and throws
 // on a malformed shape, so the durable seed must carry the real contract.
@@ -175,22 +179,70 @@ describe("superseded-fact prune", () => {
     ].sort())
   })
 
-  test("keeps staged session content and indirect children while pruning ordinary unreferenced text", async () => {
-    const nodes: SessionContentNodeRow[] = []
-    const retained = await buildSessionContent("retained patch".repeat(10_000), async rows => { nodes.push(...rows) })
-    const staged = await buildSessionContent("not yet settled", async rows => { nodes.push(...rows) })
-    store.stageSessionContentNodes("session-a", nodes)
-    append("session-a", "tool.result.recorded", 3, "flywheel", 1_000, { evidence: retained })
+  test.each(["with the holds of its staged content", "that predates holds"])("deletes the content nodes that nothing names, in a store %s", async (age) => {
+    const kept: SessionContentNodeRow[] = []
+    const keep = async (rows: readonly SessionContentNodeRow[]) => { kept.push(...rows) }
+    // A fact names a manifest, whose record names the root of a tree of several pieces.
+    const patch = await buildSessionContent(numbered("retained patch"), keep)
+    const manifest = await buildSessionContentManifest([JSON.stringify(patch)], keep)
+    // A cell names a text tree whose text names another node across the boundary of its two pieces.
+    const mentioned = await buildSessionContent("named across two pieces", keep)
+    const [piece] = planSessionContent("-".repeat(200_000)).nodes
+    if (piece?.node.kind !== "text") throw new Error("expected a text piece")
+    const across = await buildSessionContent(`${numbered("filler").slice(0, piece.node.text.length - 20)}${mentioned.root}-${numbered("tail")}`, keep)
+    expect(kept.some(({ node }) => node.kind === "text" && node.text.includes(mentioned.root))).toBe(false)
+    const unnamed: SessionContentNodeRow[] = []
+    await buildSessionContent(numbered("lost its fact"), async rows => { unnamed.push(...rows) })
+    store.stageSessionContentNodes("session-a", [...kept, ...unnamed])
+    // The same nodes in a session where no fact and no node leads to the pieces of the tree.
+    store.stageSessionContentNodes("session-b", unnamed)
+    append("session-a", "tool.result.recorded", 3, "flywheel", 1_000, { evidence: manifest })
+    store.putInFlight("session-a", "file.mutation", "operation", { plan: across })
     const tail = contentRow("obsolete ordinary output")
     appendOutput("session-a", "call-1", reference(tail), [tail])
     appendOutput("session-a", "call-1", "settled")
+    if (age === "that predates holds") {
+      using db = new Database(dbPath)
+      db.exec("delete from in_flight where kind = 'session.content.staged'")
+    }
+    const recorded: unknown[] = []
+    using _record = collectionRecords(recorded)
 
     const result = pruneSupersededFacts(dbPath)
 
-    expect(result.contentRowsDeleted).toBe(1)
-    expect(result.contentBytesDeleted).toBe(tail.bytes)
-    expect(storedContent()).toEqual(nodes.map(row => `session-a:${row.sha256}`).sort())
-    expect(store.readSessionContentNode?.("session-a", staged.root)).not.toBeNull()
+    const nodeBytes = 2 * unnamed.reduce((sum, { node }) => sum + Buffer.byteLength(JSON.stringify(node)), 0)
+    expect(result).toMatchObject({ contentRowsDeleted: 1 + 2 * unnamed.length, contentBytesDeleted: tail.bytes + nodeBytes })
+    expect(storedContent()).toEqual(kept.map(row => `session-a:${row.sha256}`).sort())
+    expect(store.readInFlight("session-a", "session.content.staged").filter(({ key }) => unnamed.some(({ sha256 }) => sha256 === key))).toEqual([])
+    expect(recorded).toEqual([expect.objectContaining({ textRows: 1, textBytes: tail.bytes, nodes: 2 * unnamed.length, nodeBytes, complete: true })])
+    expect(pruneSupersededFacts(dbPath).contentRowsDeleted).toBe(0)
+    expect(recorded).toHaveLength(1)
+  })
+
+  test("a collection that fails after some commits leaves each stored index with its children and records what it deleted", () => {
+    const trees = Array.from({ length: 10 }, (_, index) => planSessionContent(numbered(`abandoned image ${index}`)).nodes)
+    const texts = Array.from({ length: 1_500 }, (_, index) => planSessionContent(`abandoned text ${index}`).nodes).flat()
+    for (const nodes of [...trees, texts]) store.stageSessionContentNodes("session-a", nodes)
+    store.stageSessionContentNodes("session-b", trees[0]!)
+    // The text node that is last in key order goes in the last transaction of its session, which this rolls back.
+    const last = [...trees.flat(), ...texts].filter(({ node }) => node.kind === "text").map(({ sha256 }) => sha256).sort().at(-1)!
+    using db = new Database(dbPath)
+    db.exec(`create trigger cut before delete on tool_content when old.session_id = 'session-a' and old.sha256 = '${last}' begin select raise(abort, 'the disk is full'); end`)
+    const recorded: unknown[] = []
+    using _record = collectionRecords(recorded)
+    const before = storedContent()
+
+    expect(() => pruneSupersededFacts(dbPath)).toThrow("the disk is full")
+
+    const stored = new Set(storedContent())
+    expect(stored.has(`session-a:${last}`)).toBe(true)
+    expect(indexesWithoutAChild(["session-a", "session-b"], trees.flat(), stored)).toEqual([])
+    expect(recorded).toEqual([expect.objectContaining({ textRows: 0, nodes: before.length - stored.size, complete: false })])
+    expect(stored.size).toBeLessThan(before.length)
+
+    db.exec("drop trigger cut")
+    expect(pruneSupersededFacts(dbPath).contentRowsDeleted).toBe(stored.size)
+    expect(storedContent()).toEqual([])
   })
 
   test("the step-wise prune beside a live writer keeps the newest row of each live value", async () => {
@@ -369,6 +421,18 @@ function payloads(type: string): unknown[] {
   } finally {
     db.close()
   }
+}
+
+function collectionRecords(into: unknown[]) {
+  return spyOn(DebugLog, "record").mockImplementation((input) => { if (input.type === "event_store.unnamed_content.collected") into.push(input.payload) })
+}
+
+/** The stored index nodes, as `session:hash`, that lack a stored child. */
+function indexesWithoutAChild(sessionIds: readonly string[], rows: readonly SessionContentNodeRow[], stored: ReadonlySet<string>): string[] {
+  return sessionIds.flatMap((sessionId) => rows.flatMap(({ sha256, node }) => {
+    const key = `${sessionId}:${sha256}`
+    return node.kind === "index" && stored.has(key) && node.children.some((child) => !stored.has(`${sessionId}:${child.sha256}`)) ? [key] : []
+  }))
 }
 
 function storedContent(): string[] {

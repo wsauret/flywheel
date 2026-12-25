@@ -15,7 +15,9 @@ import {
 import { ToolContentReferenceSchema } from "../../../infra/substrate/runtime-facts/tool-content.js"
 import { InvariantViolation } from "../../../infra/guards/invariant.js"
 import type { ProjectDirectories } from "../../../infra/platform/files/directory-authorities.js"
+import type { LiveContentStagers } from "../../../infra/substrate/content-lifetime/content-holds.js"
 import type { SessionMetadataChange } from "../../session/manager.js"
+import type { RemovedContent } from "../../session/persistence/storage/staged-content-sweep.js"
 import type { HistoryCorrectionOutcome } from "../../session/conversation/tree/conversation-history-correction-pass.js"
 import { CorruptRowSchema, fromCorruptRow, fromStateError, invariantFields, InvariantSchema, StateErrorSchema, toStateError } from "./project-state-errors.js"
 import {
@@ -83,9 +85,12 @@ export type ProjectStateResult =
   | { readonly kind: "facts"; readonly facts: readonly (StoredFact | CorruptEventRowError)[]; readonly contentRows: readonly ProjectStateContentRow[]; readonly upperPosition: number; readonly continuationPosition: number | null; readonly encodedBytes: number; readonly foldEvidence?: FoldEvidence }
   | { readonly kind: "content"; readonly rows: readonly ProjectStateContentRow[]; readonly continuationOffset: number | null; readonly encodedBytes: number }
   | { readonly kind: "content.node"; readonly sessionId: string; readonly nodes: readonly ProjectStateContentNode[]; readonly continuation: number | null }
+  | { readonly kind: "content.proven"; readonly sha256s: readonly string[] }
   | { readonly kind: "content.range"; readonly sessionId: string; readonly reference: SessionContentReference; readonly requestedOffset: number; readonly requestedLength: number; readonly range: SessionContentRange }
   | { readonly kind: "stored"; readonly settlements: readonly ProjectStateSettlement[] }
   | { readonly kind: "maintenance"; readonly affected: number }
+  | { readonly kind: "live-stagers"; readonly live: LiveContentStagers | null }
+  | { readonly kind: "content-removed"; readonly removed: RemovedContent }
   | { readonly kind: "session-result"; readonly result: ProjectStateSessionResult }
   | { readonly kind: "history-correction"; readonly outcome: HistoryCorrectionOutcome }
   | { readonly kind: "refused"; readonly reason: "oversize" | "pressure" | "stale-generation" | "closed-generation" | "unsafe-recovery" | "invalid"; readonly message?: string }
@@ -488,6 +493,7 @@ const WireControlOperationSchema = Schema.Union([
   Schema.Struct({ kind: Schema.Literal("content.page"), references: Schema.Array(ReferenceSchema), offset: Schema.optional(Natural), ...PageFields }),
   Schema.Struct({ kind: Schema.Literal("content.stage"), sessionId: Schema.String, nodes: Schema.Array(SessionContentNodeRowSchema) }),
   Schema.Struct({ kind: Schema.Literal("content.node"), sessionId: Schema.String, sha256s: Schema.Array(ContentHash).check(Schema.isMaxLength(PROJECT_STATE_MAX_CONTENT_NODES)), maxBytes: ContentBudget }),
+  Schema.Struct({ kind: Schema.Literal("content.proven"), sessionId: Schema.String, sha256s: Schema.Array(ContentHash).check(Schema.isMaxLength(PROJECT_STATE_MAX_CONTENT_NODES)) }),
   Schema.Struct({ kind: Schema.Literal("content.range"), sessionId: Schema.String, reference: SessionContentReferenceSchema, offset: Natural, length: Natural.check(Schema.isLessThanOrEqualTo(SESSION_CONTENT_WINDOW_BYTES)), maxBytes: ContentBudget }),
   Schema.Struct({ kind: Schema.Literal("append"), item: WireWriteItem }),
   Schema.Struct({ kind: Schema.Literal("append.batch"), items: Schema.Array(WireWriteItem) }),
@@ -496,6 +502,8 @@ const WireControlOperationSchema = Schema.Union([
   Schema.Struct({ kind: Schema.Literal("maintenance.erase-deleted"), sessionIds: Schema.Array(Schema.NonEmptyString).check(Schema.isMaxLength(1_000)) }),
   Schema.Struct({ kind: Schema.Literal("maintenance.prune-superseded"), eventType: Schema.NonEmptyString, positions: Schema.Array(Positive).check(Schema.isMaxLength(1_000)) }),
   Schema.Struct({ kind: Schema.Literal("maintenance.incremental-vacuum"), pages: Positive.check(Schema.isLessThanOrEqualTo(65_536)) }),
+  Schema.Struct({ kind: Schema.Literal("maintenance.live-stagers") }),
+  Schema.Struct({ kind: Schema.Literal("maintenance.remove-staged"), nodes: Schema.Array(Schema.Struct({ sessionId: Schema.String, sha256: Schema.String, hold: Schema.String })).check(Schema.isMaxLength(1_000)) }),
   Schema.Struct({ kind: Schema.Literal("session.control"), command: WireSessionCommand }),
   Schema.Struct({ kind: Schema.Literal("history.correct"), conversationId: Schema.NonEmptyString, sessionId: Schema.NonEmptyString }),
 ])
@@ -534,6 +542,7 @@ const ResponseSchema = Schema.Struct({
     Schema.Struct({ kind: Schema.Literal("content.node"), sessionId: Schema.String, nodes: Schema.Array(Schema.Struct({ sha256: ContentHash, value: Schema.Union([
       ContentUnavailableSchema, Schema.Struct({ kind: Schema.Literal("available"), node: SessionContentNodeSchema }),
     ]) })), continuation: Schema.NullOr(Natural) }),
+    Schema.Struct({ kind: Schema.Literal("content.proven"), sha256s: Schema.Array(ContentHash) }),
     Schema.Struct({ kind: Schema.Literal("content.range"), sessionId: Schema.String, reference: SessionContentReferenceSchema, requestedOffset: Natural, requestedLength: Natural, range: Schema.Union([
       ContentUnavailableSchema, Schema.Struct({ kind: Schema.Literal("available"), offset: Natural, base64: Schema.String, nextOffset: Schema.NullOr(Natural) }),
     ]) }),
@@ -543,6 +552,8 @@ const ResponseSchema = Schema.Struct({
       Schema.Struct({ kind: Schema.Literal("rejected"), error: StateErrorSchema }),
     ])) }),
     Schema.Struct({ kind: Schema.Literal("maintenance"), affected: Natural }),
+    Schema.Struct({ kind: Schema.Literal("live-stagers"), live: Schema.NullOr(Schema.Struct({ open: Schema.String, generations: Schema.Array(Positive) })) }),
+    Schema.Struct({ kind: Schema.Literal("content-removed"), removed: Schema.Struct({ nodes: Natural, bytes: Natural }) }),
     Schema.Struct({ kind: Schema.Literal("session-result"), result: ProjectStateSessionResultSchema }),
     Schema.Struct({ kind: Schema.Literal("history-correction"), outcome: Schema.Literals(["clean", "corrected", "unclassified", "failed"]) }),
     Schema.Struct({ kind: Schema.Literal("refused"), reason: Schema.Literals(["oversize", "pressure", "stale-generation", "closed-generation", "unsafe-recovery", "invalid"]), message: Schema.optional(Schema.String) }),
@@ -557,9 +568,10 @@ function operationBelongsToLane(kind: string, lane: ProjectStateLane): boolean {
   return kind === "position.capture" || kind === "facts.latest-position" || kind === "facts.latest-payload"
     || kind === "facts.latest-by-types" || kind === "facts.slice" || kind === "in-flight.read"
     || kind === "in-flight.sessions" || kind === "in-flight.profile" || kind === "aggregate.count" || kind === "aggregate.sequence"
-    || kind === "facts.page" || kind === "content.page" || kind === "content.stage" || kind === "content.node" || kind === "content.range"
+    || kind === "facts.page" || kind === "content.page" || kind === "content.stage" || kind === "content.node" || kind === "content.proven" || kind === "content.range"
     || kind === "append" || kind === "append.batch"
     || kind === "maintenance.prune" || kind === "maintenance.prune-keyed"
     || kind === "maintenance.erase-deleted" || kind === "maintenance.prune-superseded" || kind === "maintenance.incremental-vacuum"
+    || kind === "maintenance.live-stagers" || kind === "maintenance.remove-staged"
     || kind === "session.control" || kind === "history.correct"
 }

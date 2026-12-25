@@ -138,7 +138,12 @@ export interface EventStoreWriteItem {
   readonly sessionId: string
   readonly events: readonly GuardedEventStoreAppend[]
   readonly inFlight?: readonly InFlightWrite[]
+  /** Nodes that the item stages before a fact names them, each under a hold
+   *  that the store writes in the same commit (ARCH-SUBSTRATE-056). */
   readonly sessionContentNodes?: readonly SessionContentNodeRow[]
+  /** The executor generation that stages `sessionContentNodes`. Absent when
+   *  the process that owns the store connection stages them itself. */
+  readonly stagingGeneration?: number
 }
 
 /** A guarded append lost its compare-and-swap race. This is a normal domain
@@ -286,6 +291,10 @@ export interface EventStoreReadSurface extends EventReader {
   readonly toolContent: ContentResolver
   // oxlint-disable-next-line anti-slop/no-unknown-returns -- boundary: shared content readers validate raw immutable storage against referenced hashes and lengths.
   readSessionContentNode?(sessionId: string, sha256: string): unknown | null
+  /** The named nodes of the session that the store holds without a hold. A
+   *  writer can name such a node without staging it again, because no sweep
+   *  removes it (ARCH-SUBSTRATE-056). */
+  provenContentNodes(sessionId: string, sha256s: readonly string[]): string[]
   /** What a persisted fold of `scope` must match to be current
    *  (ARCH-SUBSTRATE-046). Reads only the scope's aggregates and types. */
   foldEvidence(scope: FoldScope, anchorAt: number): FoldEvidence

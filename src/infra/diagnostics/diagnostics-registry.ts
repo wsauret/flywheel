@@ -115,6 +115,11 @@ const DIAGNOSTICS: ReadonlyMap<string, DiagnosticDeclaration> = new Map([
   // (`READ_WINDOW_SESSION_LIMIT`), and the close of the project. The project's
   // folder, and counts and bytes by session kind, fact family, and row age.
   ["event_store.reads.counted", { tier: "info" }],
+  // One record per idle sweep that removed staged content no fact proved, and
+  // one per whole-store scan that removed content nothing names: the nodes or
+  // rows, their bytes, and the duration. A run that removed nothing writes none.
+  ["event_store.staged_content.swept", { tier: "info" }],
+  ["event_store.unnamed_content.collected", { tier: "info" }],
   ["runtime.account_project.lifecycle", { tier: "debug" }],
   // The processor admission of the account's governor. A container writes one
   // `held` record at its first hold of an overload and one `released` record,

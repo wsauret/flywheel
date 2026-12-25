@@ -15,6 +15,7 @@ import { attachProjectionFoldCache, openProjectionFoldCache, type ProjectionFold
 import { runningFoldCodeIdentity } from "../../../../infra/update/distribution/running-build.js"
 import { prepareWorkspaceState, type WorkspaceStatePreparation } from "../../../workspace-state/workspace-state.js"
 import type { SessionMetadataChange } from "../../../session/manager.js"
+import type { RemovedContent, StaleHeldNode } from "../../../session/persistence/storage/staged-content-sweep.js"
 import { reportStoreReads } from "../../../session/persistence/storage/store-read-totals.js"
 import type { ProjectStateSessionsService } from "../project-state-sessions.js"
 import { projectStateComposition } from "./project-state-recovery.js"
@@ -199,6 +200,11 @@ export interface ProjectStateServicePorts {
   pruneSupersededStep(eventType: string, positions: readonly number[]): number | Promise<number>
   /** One incremental-vacuum step; answers the pages freed. */
   incrementalVacuumStep(pages: number): number | Promise<number>
+  /** The open of the store that stamps the holds of its staged content, or
+   *  null when no staged content may be swept now. */
+  sweepableContentOpen(): string | null | Promise<string | null>
+  /** One planned page of staged content; answers what was removed. */
+  removeStagedContentStep(nodes: readonly StaleHeldNode[]): RemovedContent | Promise<RemovedContent>
   readonly sessions: ProjectStateSessionsService
   /** The one owner of this store's conversation corrections (ARCH-SUBSTRATE-048). */
   readonly historyCorrection: HistoryCorrection
@@ -289,6 +295,9 @@ export function createProjectStateService(ports: ProjectStateServicePorts) {
         if (refusal) return refusal
         operation = operation.operation
       }
+      /** The item, with the executor generation that stages its content. */
+      const staged = (item: EventStoreWriteItem): EventStoreWriteItem =>
+        requestedOperation.kind === "execution.operation" && item.sessionContentNodes ? { ...item, stagingGeneration: requestedOperation.generation } : item
       if (isUpkeepStep(operation)) return { kind: "maintenance", affected: await upkeepStep(ports, operation) }
       switch (operation.kind) {
         case "position.capture":
@@ -345,16 +354,24 @@ export function createProjectStateService(ports: ProjectStateServicePorts) {
           return { kind: "facts", facts: page, contentRows, upperPosition, continuationPosition, encodedBytes, ...evidence }
         }
         case "content.stage": {
-          const result = await ports.appendWriteItem({ sessionId: operation.sessionId, events: [], sessionContentNodes: operation.nodes })
+          const result = await ports.appendWriteItem(staged({ sessionId: operation.sessionId, events: [], sessionContentNodes: operation.nodes }))
           if (result.kind !== "stored") throw new Error("session content staging returned a sequence conflict")
           return { kind: "ok" }
         }
+        case "content.proven":
+          return { kind: "content.proven", sha256s: reader.provenContentNodes(operation.sessionId, operation.sha256s) }
+        case "maintenance.live-stagers": {
+          const open = await ports.sweepableContentOpen()
+          return { kind: "live-stagers", live: open === null ? null : { open, generations: [...generations.values()] } }
+        }
+        case "maintenance.remove-staged":
+          return { kind: "content-removed", removed: await ports.removeStagedContentStep(operation.nodes) }
         case "content.page":
         case "content.node":
         case "content.range":
           return readProjectStateContent(reader, operation)
         case "append":
-          return { kind: "stored", settlements: await settleItems([operation.item], appendAndPublishAdmission) }
+          return { kind: "stored", settlements: await settleItems([staged(operation.item)], appendAndPublishAdmission) }
         case "session.control":
           await ports.settleRecovery(sessionsWrittenBy(operation.command))
           return { kind: "session-result", result: await ports.sessions.request(operation.command) }
@@ -362,7 +379,7 @@ export function createProjectStateService(ports: ProjectStateServicePorts) {
           await ports.settleRecovery([operation.sessionId])
           return { kind: "history-correction", outcome: await ports.historyCorrection.corrected(operation.conversationId, operation.sessionId) }
         case "append.batch":
-          return { kind: "stored", settlements: await settleItems(operation.items, appendAndPublishAdmission) }
+          return { kind: "stored", settlements: await settleItems(operation.items.map(staged), appendAndPublishAdmission) }
         case "maintenance.prune":
           return { kind: "maintenance", affected: await ports.pruneSupersededEvents(operation.aggregateId, operation.eventType) }
         case "maintenance.prune-keyed":
@@ -539,6 +556,9 @@ async function createWorkerProjectStateService(init: ProjectStateWorkerInit) {
       eraseDeletedSessionsStep: async (sessionIds) => (await import("../../../session/persistence/storage/deleted-session-erase.js")).eraseDeletedSessionsStep(ownedPreparation.dbFile, sessionIds),
       pruneSupersededStep: async (eventType, positions) => (await import("../../../session/persistence/storage/event-store-maintenance.js")).deleteSupersededStep(ownedPreparation.dbFile, { eventType, positions }),
       incrementalVacuumStep: async (pages) => (await import("../../../session/persistence/storage/event-store-maintenance.js")).incrementalVacuumStep(ownedPreparation.dbFile, pages),
+      sweepableContentOpen: async () => (await import("../../../session/persistence/storage/staged-content-sweep.js"))
+        .admitStagedContentSweep(ownedPreparation.dbFile, ownedPreparation.generation.ifSoleOwner) ? store.openId : null,
+      removeStagedContentStep: async (nodes) => (await import("../../../session/persistence/storage/staged-content-sweep.js")).removeStagedContentStep(ownedPreparation.dbFile, nodes),
       sessions: owners.sessions,
       historyCorrection,
       onStored: store.onStored,

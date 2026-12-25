@@ -8,6 +8,7 @@ import { createProjectStateSessionsService } from "../../../../src/orchestration
 import { createProjectStateService } from "../../../../src/orchestration/app-service/project-state/worker/project-state-worker.js"
 import { deleteSupersededStep, incrementalVacuumStep } from "../../../../src/orchestration/session/persistence/storage/event-store-maintenance.js"
 import { eraseDeletedSessionsStep } from "../../../../src/orchestration/session/persistence/storage/deleted-session-erase.js"
+import { admitStagedContentSweep, removeStagedContentStep } from "../../../../src/orchestration/session/persistence/storage/staged-content-sweep.js"
 import { createSessionManager, type SessionMetadataChange } from "../../../../src/orchestration/session/manager.js"
 import { prepareWorkspaceState } from "../../../../src/orchestration/workspace-state/workspace-state.js"
 
@@ -47,6 +48,8 @@ export function servedProjectState(directories: ProjectDirectories, options: Ser
     eraseDeletedSessionsStep: maintenance ? (sessionIds) => eraseDeletedSessionsStep(dbFile, sessionIds) : unexpected("erase of deleted sessions"),
     pruneSupersededStep: maintenance ? (eventType, positions) => deleteSupersededStep(dbFile, { eventType, positions }) : unexpected("superseded prune"),
     incrementalVacuumStep: maintenance ? (pages) => incrementalVacuumStep(dbFile, pages) : unexpected("incremental vacuum"),
+    sweepableContentOpen: maintenance ? () => admitStagedContentSweep(dbFile, prepared.generation.ifSoleOwner) ? store.openId : null : unexpected("sweep of staged content"),
+    removeStagedContentStep: maintenance ? (nodes) => removeStagedContentStep(dbFile, nodes) : unexpected("sweep of staged content"),
     sessions: createProjectStateSessionsService(createSessionManager({ projectRoot: directories.projectRoot, executionCwd: directories.projectRoot, store, writer: store })),
     notifySessionChange: (change) => changed?.(change),
     onStored: store.onStored,

@@ -44,6 +44,9 @@ export interface RuntimeEventStore extends EventStoreReadSurface, AsyncEventWrit
   /** The single writer lane over this connection: lease creation for
    *  session-scoped streaming writers, plus flush/drain control. */
   readonly writerLane: EventStoreWriterLane
+  /** The identity of this open, which stamps the hold of each node that it
+   *  stages (ARCH-SUBSTRATE-056). */
+  readonly openId: string
   /** Post-commit broadcast of every fact stored through this connection.
    *  Fires synchronously after the owning flush commit (never for a
    *  rolled-back fact). Returns the unsubscribe. */
@@ -77,6 +80,7 @@ export function createRuntimeEventStore(filePath: string, counter?: StoreReadCou
     swapInFlightBatch: (sessionId, swaps) => lane.swapInFlightBatch(sessionId, swaps),
     openInterruptWindow: (sessionId, saved) => lane.openInterruptWindow(sessionId, saved),
     writerLane: lane,
+    openId: store.openId,
     onStored: store.onStored,
     close: async () => {
       await lane.dispose()
@@ -100,6 +104,7 @@ function readSurfaceOf(store: EventStoreReadSurface): EventStoreReadSurface {
     foldEvidence: store.foldEvidence.bind(store),
     examinedThrough: store.examinedThrough.bind(store),
     toolContent: store.toolContent,
+    provenContentNodes: store.provenContentNodes.bind(store),
     ...(store.readSessionContentNode ? { readSessionContentNode: store.readSessionContentNode.bind(store) } : {}),
   }
 }
@@ -135,6 +140,7 @@ export function createSqliteEventStore(filePath: string): LocalSqliteEventStore 
 }
 
 function openSqliteEventStore(filePath: string, lockWait: "native" | "cooperative", counter?: StoreReadCounter) {
+  const openId = crypto.randomUUID()
   // SQLite's in-memory name owns no file. Preparing it as a path would leave
   // an empty file named `:memory:` in the working directory, a name that
   // Windows cannot check out.
@@ -142,7 +148,7 @@ function openSqliteEventStore(filePath: string, lockWait: "native" | "cooperativ
   const db = new Database(filePath, { create: true })
   configureSqliteEventStore(db)
 
-  const inserter = createSqliteEventInserter(db)
+  const inserter = createSqliteEventInserter(db, openId)
   const readSurface = createSqliteEventReadSurface(db, counter)
 
   // Cached (db.query) rather than raw-prepared: Bun finalizes cached
@@ -303,7 +309,7 @@ function openSqliteEventStore(filePath: string, lockWait: "native" | "cooperativ
         for (const request of items) {
           beginItem.run()
           try {
-            inserter.stageSessionContentNodes(request.sessionId, request.sessionContentNodes ?? [])
+            inserter.stageSessionContentNodes(request.sessionId, request.sessionContentNodes ?? [], request.stagingGeneration)
             for (const write of request.inFlight ?? []) inserter.writeInFlight(request.sessionId, write)
             const events = inserter.insertEventRows(prepareLocalEvents(request.events))
             releaseItem.run()
@@ -436,6 +442,7 @@ function openSqliteEventStore(filePath: string, lockWait: "native" | "cooperativ
 
   return {
     ...readSurface,
+    openId,
     append,
     appendBatch,
     appendGuarded,

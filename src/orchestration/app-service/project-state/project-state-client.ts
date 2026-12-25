@@ -21,6 +21,7 @@ import { errorMessage } from "../../../infra/diagnostics/error-message.js"
 import type { ContentResolver } from "../../../infra/substrate/runtime-facts/tool-content.js"
 import { storedToolContentReferences } from "../../../infra/substrate/store/tool-content-hydration.js"
 import type { SessionMetadataChange } from "../../session/manager.js"
+import type { StagedContentWriter } from "../../session/persistence/storage/staged-content-sweep.js"
 import { registerHistoryCorrection, type HistoryCorrectionOutcome } from "../../session/conversation/tree/conversation-history-correction-pass.js"
 import { createProjectStateSessionManager, type ProjectStateSessionManager } from "./project-state-sessions.js"
 import { createProjectStateCommitWindow } from "./project-state-commit-window.js"
@@ -48,7 +49,6 @@ import type { ProjectStateContentReference, ProjectStateControlOperation, Projec
 import { carriesSessionContent, hoistSessionContent, readSessionContentTrees, sessionContentTextIn, stageMissingSessionContent, type SessionContentStagingPort } from "./project-state-content-staging.js"
 import { sessionContentReferencesIn } from "../../../infra/substrate/stored-images.js"
 import type { SessionContentReference } from "../../../infra/substrate/session-content.js"
-import { isRecord } from "../../../infra/guards/record.js"
 
 /** The state Worker is gone or broke its protocol, so no request reaches it.
  *  `cause` is the Worker's own failure when it reported one. */
@@ -77,7 +77,7 @@ export interface ProjectStateClientTransport {
 
 /** The store upkeep idle reclaim and startup maintenance ask of the sole
  *  writer (ARCH-SUBSTRATE-018), one bounded step per call. */
-interface ProjectStateUpkeep {
+interface ProjectStateUpkeep extends StagedContentWriter {
   /** Erases rows of the named deleted sessions for one step; answers the
    *  rows deleted, 0 when they hold nothing more to erase. */
   eraseDeletedSessionsStep(sessionIds: readonly string[]): Promise<number>
@@ -163,12 +163,14 @@ export function createProjectStateClient(
     if (available) for (const listener of sessionListeners) listener(change)
   })
   const contentStaging: SessionContentStagingPort = {
-    async presentNodes(sessionId, sha256s) {
-      const values = await readContentNodes(sessionId, sha256s)
-      return new Set(sha256s.filter((sha256) => {
-        const value = values.get(sha256)
-        return isRecord(value) && value.kind !== "unavailable"
-      }))
+    async provenNodes(sessionId, sha256s) {
+      const proven = new Set<string>()
+      for (let offset = 0; offset < sha256s.length; offset += PROJECT_STATE_MAX_CONTENT_NODES) {
+        const result = await request("control", { kind: "content.proven", sessionId, sha256s: sha256s.slice(offset, offset + PROJECT_STATE_MAX_CONTENT_NODES) })
+        if (result.kind !== "content.proven") throw stateReadError(result)
+        for (const sha256 of result.sha256s) proven.add(sha256)
+      }
+      return proven
     },
     stage: (sessionId, nodes) => writer.stageSessionContentNodes(sessionId, nodes),
   }
@@ -283,7 +285,7 @@ export function createProjectStateClient(
     return result.outcome
   }
 
-  async function maintenance(operation: Extract<ProjectStateControlOperation, { kind: `maintenance.${string}` }>): Promise<number> {
+  async function maintenance(operation: Exclude<Extract<ProjectStateControlOperation, { kind: `maintenance.${string}` }>, { kind: "maintenance.live-stagers" | "maintenance.remove-staged" }>): Promise<number> {
     const result = await request("control", operation)
     if (result.kind !== "maintenance") throw stateWriteError(result, "maintenance")
     return result.affected
@@ -524,6 +526,16 @@ export function createProjectStateClient(
       eraseDeletedSessionsStep: (sessionIds) => maintenance({ kind: "maintenance.erase-deleted", sessionIds }),
       pruneSupersededStep: (eventType, positions) => maintenance({ kind: "maintenance.prune-superseded", eventType, positions }),
       incrementalVacuumStep: (pages) => maintenance({ kind: "maintenance.incremental-vacuum", pages }),
+      async liveContentStagers() {
+        const result = await request("control", { kind: "maintenance.live-stagers" })
+        if (result.kind !== "live-stagers") throw stateWriteError(result, "live-stagers")
+        return result.live
+      },
+      async removeStagedContentStep(nodes) {
+        const result = await request("control", { kind: "maintenance.remove-staged", nodes })
+        if (result.kind !== "content-removed") throw stateWriteError(result, "content-removed")
+        return result.removed
+      },
       correctHistory,
     },
     onStored(listener) {
@@ -651,7 +663,7 @@ function stateReadError(result: ProjectStateResult): Error {
   return new ProjectStateUnavailableError(`unexpected read response: ${result.kind}`)
 }
 
-function stateWriteError(result: ProjectStateResult, expected: "stored" | "maintenance"): Error {
+function stateWriteError(result: ProjectStateResult, expected: "stored" | "maintenance" | "live-stagers" | "content-removed"): Error {
   if (result.kind === "failed") return result.error
   if (result.kind === "refused") return new ProjectStateRefusedError(result.reason, result.message)
   return new ProjectStateUnavailableError(`unexpected write response: expected ${expected}, received ${result.kind}`)

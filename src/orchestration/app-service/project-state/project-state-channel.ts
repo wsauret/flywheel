@@ -150,7 +150,7 @@ export function connectProjectStateChannel(
       if (peer.kind !== "executor" || request.lane !== "control"
         || kind === "position.capture" || kind.startsWith("facts.") || kind.startsWith("in-flight.read")
         || kind === "in-flight.sessions" || kind.startsWith("aggregate.") || kind === "content.page"
-        || kind === "content.node" || kind === "content.range") return request
+        || kind === "content.node" || kind === "content.proven" || kind === "content.range") return request
       if (operation.kind === "generation.admit" || operation.kind === "generation.close"
         || operation.kind === "generation.recover" || operation.kind === "execution.operation") return request
       return { ...request, lane: "execution", operation: {
@@ -233,6 +233,7 @@ async function serveRequest(
       case "facts.page":
       case "content.page":
       case "content.node":
+      case "content.proven":
       case "content.range":
         response = await state.relay("control", operation, request.id)
         break

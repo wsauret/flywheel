@@ -3,7 +3,7 @@ import { installedWorkspaceMigrations } from "../module-contract/module-catalog.
 import * as fs from "node:fs"
 import { openContainedDirectory, openExistingContainedDirectory } from "../../infra/platform/files/descriptor-directory.js"
 import { FLYWHEEL_DIR_NAME, type ProjectDirectories } from "../../infra/platform/files/directory-authorities.js"
-import { acquireProjectStateGeneration, type ProjectStateLease } from "./project-state-lease.js"
+import { acquireProjectStateGeneration, type SharedProjectStateLease } from "./project-state-lease.js"
 import { resolveEventStoreDbFile } from "../../infra/platform/files/paths.js"
 import { requireCurrentGeneration, settleWorkspaceGeneration } from "./workspace-state-generation.js"
 import { deleteRetiredFormatChats, RETIRED_FORMAT_PASS_ID } from "./migrations/retired-format-chats.js"
@@ -19,7 +19,7 @@ export interface WorkspaceStatePreparation {
   /** Shared ownership of the generation this preparation settled on. The caller
    *  releases it when it closes the store; while it is held, no exclusive
    *  owner may rewrite the generation underneath it. */
-  readonly generation: ProjectStateLease
+  readonly generation: SharedProjectStateLease
 }
 
 /** Open this project's state generation, or create one when the project has
@@ -40,7 +40,7 @@ export function prepareWorkspaceState(directories: ProjectDirectories, onStartup
   fs.mkdirSync(projectRoot, { recursive: true })
   const flywheel = openContainedDirectory(projectRoot, [FLYWHEEL_DIR_NAME])
   const generation = acquireProjectStateGeneration(flywheel)
-  let downgraded: ProjectStateLease | undefined
+  let downgraded: SharedProjectStateLease | undefined
   try {
     const dbFile = resolveEventStoreDbFile(projectRoot)
     const settled = settleWorkspaceGeneration(flywheel, dbFile, generation.otherOwnersLive)

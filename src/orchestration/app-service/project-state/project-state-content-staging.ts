@@ -5,8 +5,9 @@ import { isRecord } from "../../../infra/guards/record.js"
 /** What staging asks of the state Worker: which of a session's nodes it
  *  stores, and staging of the rest. */
 export interface SessionContentStagingPort {
-  /** The named nodes of the session that the store holds. */
-  presentNodes(sessionId: string, sha256s: readonly string[]): Promise<ReadonlySet<string>>
+  /** The named nodes of the session that the store holds for good. A held node
+   *  is not one of them: staging it again renews its hold (ARCH-SUBSTRATE-056). */
+  provenNodes(sessionId: string, sha256s: readonly string[]): Promise<ReadonlySet<string>>
   stage(sessionId: string, nodes: readonly SessionContentNodeRow[]): Promise<void>
 }
 
@@ -16,15 +17,15 @@ export function carriesSessionContent(item: EventStoreWriteItem): boolean {
 }
 
 /** Stores the trees of `nodes` in the session in bounded staging requests,
- *  in order. A tree whose root the session already stores is complete,
- *  because the writer admits an index only after its children, so it costs
- *  one batched probe and no transfer. */
+ *  in order. A tree whose root is proven is complete, because the writer
+ *  admits an index only after its children, so it costs one batched probe and
+ *  no transfer. */
 export async function stageMissingSessionContent(sessionId: string, nodes: readonly SessionContentNodeRow[], port: SessionContentStagingPort): Promise<void> {
   if (nodes.length === 0) return
   const rows = new Map(nodes.map((row) => [row.sha256, row]))
   const children = new Set([...rows.values()].flatMap((row) => row.node.kind === "index" ? row.node.children.map((child) => child.sha256) : []))
   const roots = [...rows.keys()].filter((sha256) => !children.has(sha256))
-  const present = await port.presentNodes(sessionId, roots)
+  const proven = await port.provenNodes(sessionId, roots)
   const stored = new Set<string>()
   const markStored = (sha256: string): void => {
     if (stored.has(sha256)) return
@@ -32,7 +33,7 @@ export async function stageMissingSessionContent(sessionId: string, nodes: reado
     const row = rows.get(sha256)
     if (row?.node.kind === "index") for (const child of row.node.children) markStored(child.sha256)
   }
-  for (const root of roots) if (present.has(root)) markStored(root)
+  for (const root of roots) if (proven.has(root)) markStored(root)
   await stageSessionContentBatches([...rows.values()].filter((row) => !stored.has(row.sha256)), (batch) => port.stage(sessionId, batch))
 }
 

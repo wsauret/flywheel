@@ -54,6 +54,7 @@ export function fixture(initial: StoredFact[]) {
     readInFlight: mock(() => []), sessionsWithInFlight: () => [], inFlightProfileKeys: () => [], countByAggregate: () => rows.length, aggregateSeq: () => rows.length - 1,
     foldEvidence: () => ({ head: rows.at(-1)?.position ?? 0, generation: 0, anchor: null }),
     examinedThrough: () => undefined,
+    provenContentNodes: () => [],
     toolContent: { resolveSessionContent: () => null, resolve: mock(() => null) },
   }
   const nodes = new Map<string, unknown>()

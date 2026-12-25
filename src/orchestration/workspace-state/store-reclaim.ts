@@ -27,7 +27,8 @@ const HELD: StoreReclaimResult = { outcome: { kind: "refused", reason: "busy", m
 
 /** Runs the whole reclaim on a store no runtime has open: takes the project's
  *  state generation exclusively, checks the space, erases the deleted chats,
- *  deletes the retired and the superseded rows and the old search tables,
+ *  deletes the retired and the superseded rows, the content that nothing
+ *  names, and the old search tables,
  *  and rebuilds the file, which also moves it to incremental auto-vacuum. It
  *  then builds the request-id index the store lacks, after the rebuild, whose
  *  free space does not count the index. Every refusal comes before the first
@@ -67,8 +68,8 @@ export async function reclaimStoreExclusively(projectRoot: string, options: { re
 }
 
 /** Deletes in place everything that the rebuild need not copy, and answers how
- *  many rows went. The old search tables are no rows of the store's history,
- *  so they do not count. */
+ *  many rows went. The unnamed content and the old search tables are no rows
+ *  of the store's history, so they do not count. */
 async function deleteUnusedRows(projectRoot: string, dbPath: string): Promise<number> {
   const erased = await eraseDeletedSessions(projectRoot, (sessionIds) => eraseDeletedSessionsStep(dbPath, sessionIds, EXCLUSIVE_ERASE_STEP_MS))
   const retired = pruneRetiredFactFamilies(dbPath)

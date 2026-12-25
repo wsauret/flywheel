@@ -64,6 +64,7 @@ interface PendingItem {
   readonly events: readonly GuardedEventStoreAppend[]
   readonly inFlight?: readonly InFlightWrite[]
   readonly sessionContentNodes?: readonly SessionContentNodeRow[]
+  readonly stagingGeneration?: number
   readonly units: number
   readonly commit: DeferredCommit
   readonly owner?: Set<PendingItem>
@@ -72,6 +73,9 @@ interface PendingItem {
   awaited: boolean
   state: PendingEventState
 }
+
+/** One write item whose facts name its session when it does not. */
+type LaneWrite = Omit<EventStoreWriteItem, "sessionId"> & Partial<Pick<EventStoreWriteItem, "sessionId">>
 
 /** One session whose interrupt is not saved yet, so its items go first. */
 interface InterruptWindow {
@@ -192,7 +196,7 @@ export function createEventStoreWriterLane(
   }
 
   function enqueueEvent(event: EventStoreAppend, owner?: Set<PendingItem>): EventStoreEnqueueResult {
-    const result = enqueueItem([event], owner)
+    const result = enqueueItem({ events: [event] }, owner)
     if (result.kind !== "item") return result
     const item = result.item
     const commit = item.commit.promise.then((settlement) => {
@@ -210,11 +214,8 @@ export function createEventStoreWriterLane(
   type ItemEnqueueResult = { kind: "item"; item: PendingItem } | Exclude<EventStoreEnqueueResult, { kind: "accepted" }>
 
   function enqueueItem(
-    events: readonly GuardedEventStoreAppend[],
+    { events, inFlight, sessionId: operationSessionId, sessionContentNodes, stagingGeneration }: LaneWrite,
     owner?: Set<PendingItem>,
-    inFlight?: readonly InFlightWrite[],
-    operationSessionId?: string,
-    sessionContentNodes?: readonly SessionContentNodeRow[],
   ): ItemEnqueueResult {
     if (laneState === "draining" || laneState === "disposed") {
       return closed(laneState, "lane", `event writer lane is ${laneState}`)
@@ -240,6 +241,7 @@ export function createEventStoreWriterLane(
       events: serialized,
       ...(serializedInFlight && serializedInFlight.length > 0 ? { inFlight: serializedInFlight } : {}),
       ...(nodes ? { sessionContentNodes: nodes } : {}),
+      ...(stagingGeneration === undefined ? {} : { stagingGeneration }),
       units,
       commit: deferredCommit(),
       ...(owner ? { owner } : {}),
@@ -324,7 +326,7 @@ export function createEventStoreWriterLane(
 
   async function appendBatch(events: readonly EventStoreAppend[]): Promise<StoredFact[]> {
     if (events.length === 0) return []
-    const result = await appendItem(events)
+    const result = await appendItem({ events })
     if (result.kind === "conflict") throw new Error("unguarded append produced an aggregate sequence conflict")
     return [...result.events]
   }
@@ -338,34 +340,29 @@ export function createEventStoreWriterLane(
       throw new Error("guarded append batch requires expectedSeq")
     }
     if (events.length === 0) return Promise.resolve({ kind: "stored", events: [] })
-    return appendItem(events)
+    return appendItem({ events })
   }
 
   function appendWriteItem(item: EventStoreWriteItem): Promise<GuardedAppendResult> {
-    return appendItem(item.events, item.inFlight, item.sessionId, item.sessionContentNodes)
+    return appendItem(item)
   }
 
   async function stageSessionContentNodes(sessionId: string, nodes: readonly SessionContentNodeRow[]): Promise<void> {
     await appendWriteItem({ sessionId, events: [], sessionContentNodes: nodes })
   }
 
-  async function appendItem(
-    events: readonly GuardedEventStoreAppend[],
-    inFlight?: readonly InFlightWrite[],
-    sessionId?: string,
-    sessionContentNodes?: readonly SessionContentNodeRow[],
-  ): Promise<GuardedAppendResult> {
+  async function appendItem(write: LaneWrite): Promise<GuardedAppendResult> {
     // Content staging alone lands no fact and no cell: it adds immutable
     // content that a later fact references, and that fact waits here. A read
     // stages content too, when it normalizes historical facts, and a held
     // projection's catch-up is one read that several recoveries join. Holding
     // the catch-up of one recovery for the session another recovery is
     // repairing, while that recovery waits for the same catch-up, never ends.
-    const landsState = events.length > 0 || (inFlight?.length ?? 0) > 0
-    const held = landsState ? admission?.(writtenSessionIds(events, sessionId)) : null
+    const landsState = write.events.length > 0 || (write.inFlight?.length ?? 0) > 0
+    const held = landsState ? admission?.(writtenSessionIds(write.events, write.sessionId)) : null
     if (held) await held
     for (let attempt = 1; attempt <= MAX_APPEND_ATTEMPTS; attempt += 1) {
-      const result = enqueueItem(events, undefined, inFlight, sessionId, sessionContentNodes)
+      const result = enqueueItem(write)
       if (result.kind === "item") return result.item.commit.promise
       if (result.kind !== "pressure") {
         throw new Error(`event writer lane refused the append: ${result.kind}${"reason" in result ? ` (${result.reason})` : ""}${"message" in result ? ` ${result.message}` : ""}`)
@@ -380,12 +377,12 @@ export function createEventStoreWriterLane(
   }
 
   async function putInFlight(sessionId: string, kind: string, key: string, payload: InFlightPayload): Promise<void> {
-    const result = await appendItem([], [{ op: "put", kind, key, payload }], sessionId)
+    const result = await appendItem({ sessionId, events: [], inFlight: [{ op: "put", kind, key, payload }] })
     if (result.kind === "conflict") throw new Error("unguarded in-flight write produced an aggregate sequence conflict")
   }
 
   async function dropInFlight(sessionId: string, kind: string, key: string): Promise<void> {
-    const result = await appendItem([], [{ op: "drop", kind, key }], sessionId)
+    const result = await appendItem({ sessionId, events: [], inFlight: [{ op: "drop", kind, key }] })
     if (result.kind === "conflict") throw new Error("unguarded in-flight write produced an aggregate sequence conflict")
   }
 
@@ -408,7 +405,7 @@ export function createEventStoreWriterLane(
       throw new Error("swapInFlight cannot expect absence and write absence")
     }
     try {
-      const result = await appendItem([], swaps, sessionId)
+      const result = await appendItem({ sessionId, events: [], inFlight: swaps })
       if (result.kind === "conflict") throw new Error("in-flight swap produced an aggregate sequence conflict")
       return true
     } catch (error) {
@@ -506,6 +503,7 @@ export function createEventStoreWriterLane(
         events: item.events,
         ...(item.inFlight ? { inFlight: item.inFlight } : {}),
         ...(item.sessionContentNodes ? { sessionContentNodes: item.sessionContentNodes } : {}),
+        ...(item.stagingGeneration === undefined ? {} : { stagingGeneration: item.stagingGeneration }),
       }))
       const settlements = await commitThroughLockContention(items, batch, settle)
       const conflicts = settlements.filter((settlement) => settlement.kind === "conflict").length

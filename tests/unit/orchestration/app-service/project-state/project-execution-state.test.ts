@@ -44,6 +44,8 @@ function fixture() {
     eraseDeletedSessionsStep: () => { throw new Error("unexpected erase of deleted sessions") },
     pruneSupersededStep: () => { throw new Error("unexpected superseded prune") },
     incrementalVacuumStep: () => { throw new Error("unexpected incremental vacuum") },
+    sweepableContentOpen: () => { throw new Error("unexpected sweep of staged content") },
+    removeStagedContentStep: () => { throw new Error("unexpected sweep of staged content") },
     sessions,
     notifySessionChange: (change) => receiveChange?.(change),
     onStored: store.onStored,

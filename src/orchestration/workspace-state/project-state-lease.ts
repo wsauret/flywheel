@@ -1,5 +1,5 @@
 import type { ContainedDirectory } from "../../infra/platform/files/descriptor-directory/descriptor-directory-contract.js"
-import { acquireLockSyncIn, liveSharedHoldersIn, registerSharedHolderIn, releaseLockIn, releaseSharedHolderIn, type LockHold, type SharedHold } from "../../infra/process/locks/ownership-file-lock.js"
+import { acquireLockSyncIn, liveSharedHoldersIn, registerSharedHolderIn, releaseLockIn, releaseSharedHolderIn, tryAcquireLockSyncIn, type LockHold, type SharedHold } from "../../infra/process/locks/ownership-file-lock.js"
 
 /** One project's state generation is the workspace members that belong to one
  *  epoch: the event store, its sidecars, and the session tree. Every process
@@ -22,13 +22,23 @@ export interface ProjectStateLease {
   release(): void
 }
 
+/** Shared ownership, held while the store is open. */
+export interface SharedProjectStateLease extends ProjectStateLease {
+  /** Runs the synchronous `work` while this lease is the only owner of the
+   *  generation, and answers its result. No other process can become an owner
+   *  until `work` returns, so keep it short: a start waits for it. Answers
+   *  null without running `work` when another process owns the generation or
+   *  holds its exclusive window, and never waits for one. */
+  ifSoleOwner<T>(work: () => T): T | null
+}
+
 export interface ProjectStateGeneration extends ProjectStateLease {
   /** Whether another process still owns this generation. While one does, no
    *  row it may have read is deleted or rewritten under it. */
   readonly otherOwnersLive: boolean
   /** Trade the exclusive window for shared ownership of the same generation,
    *  which the caller holds for as long as it keeps the store open. */
-  downgrade(): ProjectStateLease
+  downgrade(): SharedProjectStateLease
 }
 
 /** Open the exclusive window over the state generation of the held `.flywheel`
@@ -49,7 +59,7 @@ export function acquireProjectStateGeneration(flywheel: ContainedDirectory): Pro
   let handedOver = false
   return {
     otherOwnersLive: liveSharedHoldersIn(flywheel, GENERATION_GATE) > 0,
-    downgrade(): ProjectStateLease {
+    downgrade(): SharedProjectStateLease {
       // Registered before the gate is released, so a start that acquires the
       // gate next already observes this process as an owner.
       const hold = registerSharedHolderIn(flywheel, GENERATION_GATE)
@@ -65,9 +75,19 @@ export function acquireProjectStateGeneration(flywheel: ContainedDirectory): Pro
   }
 }
 
-function sharedLease(flywheel: ContainedDirectory, hold: SharedHold): ProjectStateLease {
+function sharedLease(flywheel: ContainedDirectory, hold: SharedHold): SharedProjectStateLease {
   let released = false
   return {
+    ifSoleOwner<T>(work: () => T): T | null {
+      const gate = tryAcquireLockSyncIn(flywheel, GENERATION_GATE)
+      if (!gate) return null
+      try {
+        // This lease is one of the live holders.
+        return liveSharedHoldersIn(flywheel, GENERATION_GATE) > 1 ? null : work()
+      } finally {
+        releaseLockIn(flywheel, gate)
+      }
+    },
     release(): void {
       if (released) return
       released = true

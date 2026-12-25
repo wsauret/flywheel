@@ -16,7 +16,8 @@ import { createSessionManager } from "../../../../src/orchestration/session/mana
 import { prepareWorkspaceState } from "../../../../src/orchestration/workspace-state/workspace-state.js"
 import { WORKSPACE_STATE_EPOCH } from "../../../../src/orchestration/workspace-state/workspace-state-generation.js"
 import { ServeStartupFailure, startRefusalOf } from "../../../../src/protocol/runtime/serve-handshake.js"
-import { LockRefusal } from "../../../../src/infra/process/locks/ownership-file-lock.js"
+import { openContainedDirectory } from "../../../../src/infra/platform/files/descriptor-directory.js"
+import { LockRefusal, releaseLockIn, tryAcquireLockSyncIn } from "../../../../src/infra/process/locks/ownership-file-lock.js"
 import { testDirectories } from "../../../helpers/directories.js"
 import type { ProjectDirectories } from "../../../../src/infra/platform/files/directory-authorities.js"
 import { startupPhase, type StartupReached } from "../../../../src/protocol/runtime/startup-steps.js"
@@ -226,6 +227,30 @@ describe("prepareWorkspaceState", () => {
     expect(fs.statSync(dbFile).ino).toBe(ino)
     const reopened = createSqliteEventStore(dbFile)
     try { expect(reopened.read({ aggregateId: "session:s" })).toHaveLength(1) } finally { reopened.close() }
+  })
+
+  it("runs work as the sole owner of the generation only while no other process can become an owner", () => {
+    const directories = makeWorkspace()
+    const { generation } = prepareWorkspaceState(directories)
+    const flywheel = openContainedDirectory(directories.projectRoot, [".flywheel"])
+    const takeGate = () => tryAcquireLockSyncIn(flywheel, "project-generation.lock")
+    try {
+      expect(generation.ifSoleOwner(() => ({ startAdmitted: takeGate() !== undefined }))).toEqual({ startAdmitted: false })
+      expect(() => generation.ifSoleOwner(() => { throw new Error("work failed") })).toThrow("work failed")
+
+      const gate = takeGate()
+      if (!gate) throw new Error("the gate is still held after the work")
+      expect(generation.ifSoleOwner(() => "ran")).toBeNull()
+      releaseLockIn(flywheel, gate)
+
+      const peer = prepareWorkspaceState(directories).generation
+      expect(generation.ifSoleOwner(() => "ran")).toBeNull()
+      peer.release()
+      expect(generation.ifSoleOwner(() => "ran")).toBe("ran")
+    } finally {
+      flywheel.close()
+      generation.release()
+    }
   })
 
   it("refuses a workspace member that is a symlink and leaves what it points at alone", () => {

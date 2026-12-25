@@ -11,6 +11,7 @@ import { asAsyncEventReadSurface, asAsyncEventWriter, type EventStoreReadSurface
 import type { SessionMetadataChange } from "../../../../src/orchestration/session/manager.js"
 import { deleteSupersededStep, incrementalVacuumStep } from "../../../../src/orchestration/session/persistence/storage/event-store-maintenance.js"
 import { eraseDeletedSessionsStep } from "../../../../src/orchestration/session/persistence/storage/deleted-session-erase.js"
+import { removeStagedContentStep } from "../../../../src/orchestration/session/persistence/storage/staged-content-sweep.js"
 import { testDirectories } from "../../../helpers/directories.js"
 import { openProjectState, recoverOpenedProject, recoverOwedSessions } from "../../../helpers/project-recovery.js"
 
@@ -93,6 +94,8 @@ export async function fixture(
     eraseDeletedSessionsStep: (sessionIds) => eraseDeletedSessionsStep(path, sessionIds),
     pruneSupersededStep: (eventType, positions) => deleteSupersededStep(path, { eventType, positions }),
     incrementalVacuumStep: (pages) => incrementalVacuumStep(path, pages),
+    sweepableContentOpen: () => "fixture-open",
+    removeStagedContentStep: (nodes) => removeStagedContentStep(path, nodes),
     sessions,
     notifySessionChange: (change) => { for (const listener of sessionListeners) listener(change) },
     onStored: store.onStored,

@@ -1,10 +1,8 @@
 import { Database } from "bun:sqlite"
 import * as fs from "node:fs"
-import { Schema } from "effect"
 import { declaredFactRetentionTypes, factRetention } from "../../../../infra/substrate/store/fact-retention-registry.js"
-import { isRecord } from "../../../../infra/guards/record.js"
-import { ToolContentReferenceSchema } from "../../../../infra/substrate/runtime-facts/tool-content.js"
 import { factRowsChanged } from "../../../../infra/substrate/store/sqlite-event-store-core.js"
+import { deleteUnnamedContent } from "./unnamed-content-collector.js"
 
 const VACUUM_MIN_BYTES = 64 * 1024 * 1024
 const VACUUM_MIN_RATIO = 0.2
@@ -170,7 +168,7 @@ export interface SupersededFactPruneResult {
   deletedByType: EventTypeMaintenanceSummary[]
   rowsDeleted: number
   payloadBytesDeleted: number
-  /** Tool content rows no remaining fact names, and their text bytes. */
+  /** Tool texts and content nodes that nothing names any more, and their bytes. */
   contentRowsDeleted: number
   contentBytesDeleted: number
 }
@@ -227,9 +225,8 @@ export interface SupersededPlanBounds { readonly [eventType: string]: number }
  *  planned rows are every superseded row of the store. `onPending` hears the
  *  payload bytes of the planned rows not deleted yet: once the plan is read,
  *  and again as each family finishes. `onPlanned` hears each family's new bound once all its rows are deleted;
- *  a withdrawn run keeps the bound of a family it did not finish. Tool content
- *  collection is not part of it: its scan and delete must share one
- *  transaction, which only a caller that owns the store alone may hold. */
+ *  a withdrawn run keeps the bound of a family it did not finish. Content that
+ *  loses its last fact here stays until an exclusive owner scans for it. */
 export async function pruneSupersededFactsThrough(
   dbPath: string,
   deleteStep: (step: SupersededPruneStep) => Promise<number>,
@@ -395,18 +392,18 @@ export function readStoreUsage(dbPath: string, supersededBytes: number, options:
 }
 
 /** Deletes every row a newer row of the same live value supersedes, as the
- *  retention registry declares it, then deletes the tool content rows that no
- *  remaining fact references. Idempotent: a clean store deletes nothing.
+ *  retention registry declares it, then deletes the content that nothing names
+ *  any more. Idempotent: a clean store deletes nothing.
  *
  *  Runtime owners prune their own families as they write, so on a current
  *  store this finds little. It exists for history written before a family's
  *  owner pruned it, such as the running execution-output tails that earlier
  *  builds recorded once per output tick.
  *
- *  Lock posture: each family deletes in one transaction and each session's
- *  content in one more, with no chunking, so only a caller that owns the store
- *  alone may run it. That is the `flywheel events maintain` command, which
- *  holds the project state generation exclusively. */
+ *  Lock posture: each family deletes in one transaction, and the content scan
+ *  spans several, so only a caller that owns the store alone may run it: the
+ *  Reclaim storage run and the `flywheel events maintain` command, which hold
+ *  the project state generation exclusively. */
 export function pruneSupersededFacts(dbPath: string, options: { busyTimeoutMs?: number } = {}): SupersededFactPruneResult {
   const db = openMaintenanceDb(dbPath, { readonly: false, busyTimeoutMs: options.busyTimeoutMs })
   if (!db) return emptySupersededPrune(dbPath)
@@ -417,7 +414,7 @@ export function pruneSupersededFacts(dbPath: string, options: { busyTimeoutMs?: 
       const deleted = db.transaction(() => deleteSuperseded(db, family))()
       if (deleted.count > 0) deletedByType.push(deleted)
     }
-    const content: ContentCollection = tableExists(db, "tool_content") ? deleteUnreferencedToolContent(db) : { rows: 0, bytes: 0 }
+    const content = tableExists(db, "tool_content") ? deleteUnnamedContent(db) : { rows: 0, bytes: 0 }
     return {
       storeFound: true,
       dbPath,
@@ -463,64 +460,6 @@ function familyBindings(family: SupersededFamily): SqlBindings {
 }
 
 interface SqlBindings { [name: string]: string }
-
-interface ContentCollection {
-  rows: number
-  bytes: number
-}
-
-const isToolContentReference = Schema.is(ToolContentReferenceSchema)
-
-/** Ordinary tool text is live exactly when a fact of its session names its
- *  sha256. Staged session-content nodes, including indirect children and nodes
- *  not yet named by a settlement, stay until the session is deleted.
- *  References sit at different paths in different families (a tool fact's
- *  `output`, a chat entry's `text_reference` part), so the scan walks each
- *  payload for the reference shape instead of naming paths. Every payload is
- *  serialized JSON, so a payload that holds a reference contains the literal
- *  `"sha256"` key, and the scan parses only those. */
-function deleteUnreferencedToolContent(db: Database): ContentCollection {
-  const sessions = db.query<{ sessionId: string }, []>("select distinct session_id as sessionId from tool_content").all()
-  const referencing = db.query<{ payload: string }, { $sessionId: string }>(
-    `select payload from event where session_id = $sessionId and instr(payload, '"sha256"') > 0`,
-  )
-  const stored = db.query<{ sha256: string; bytes: number }, { $sessionId: string }>(
-    "select sha256, bytes from tool_content where session_id = $sessionId and session_content_node = 0",
-  )
-  const deleteRow = db.query<unknown, { $sessionId: string; $sha256: string }>(
-    "delete from tool_content where session_id = $sessionId and sha256 = $sha256",
-  )
-  // The scan and the delete share one transaction, so a reference the scan
-  // did not see cannot commit before its content row is gone.
-  const collectSession = db.transaction((sessionId: string): number[] => {
-    const referenced = new Set<string>()
-    for (const { payload } of referencing.iterate({ $sessionId: sessionId })) collectReferences(JSON.parse(payload), referenced)
-    const deletedBytes: number[] = []
-    for (const row of stored.all({ $sessionId: sessionId })) {
-      if (referenced.has(row.sha256)) continue
-      deleteRow.run({ $sessionId: sessionId, $sha256: row.sha256 })
-      deletedBytes.push(row.bytes)
-    }
-    return deletedBytes
-  })
-  const collected: ContentCollection = { rows: 0, bytes: 0 }
-  for (const { sessionId } of sessions) {
-    const deletedBytes = collectSession(sessionId)
-    collected.rows += deletedBytes.length
-    collected.bytes += sum(deletedBytes, (bytes) => bytes)
-  }
-  return collected
-}
-
-function collectReferences(value: unknown, into: Set<string>): void {
-  if (Array.isArray(value)) {
-    for (const item of value) collectReferences(item, into)
-    return
-  }
-  if (!isRecord(value)) return
-  if (isToolContentReference(value)) into.add(value.sha256)
-  for (const child of Object.values(value)) collectReferences(child, into)
-}
 
 function emptySupersededPrune(dbPath: string): SupersededFactPruneResult {
   return { storeFound: false, dbPath, deletedByType: [], rowsDeleted: 0, payloadBytesDeleted: 0, contentRowsDeleted: 0, contentBytesDeleted: 0 }
