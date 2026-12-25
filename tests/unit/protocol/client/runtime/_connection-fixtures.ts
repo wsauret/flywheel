@@ -285,9 +285,9 @@ export async function withHeldDeadlines(deadlineMs: number, body: (expire: () =>
 }
 
 export async function waitFor(condition: () => boolean, ms = 2_000): Promise<void> {
-  const deadline = Date.now() + ms
+  const deadline = performance.now() + ms
   while (!condition()) {
-    if (Date.now() > deadline) throw new Error("condition did not settle in time")
+    if (performance.now() > deadline) throw new Error("condition did not settle in time")
     await new Promise((resolve) => setTimeout(resolve, 5))
   }
 }
