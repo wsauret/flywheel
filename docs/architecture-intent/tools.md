@@ -54,7 +54,7 @@ A module registers a function that only scripts can call as a script-only regist
 
 ## ARCH-TOOLS-085: Data crosses beside the record
 
-File bytes, request bodies and header values cross between a script and its nested call in memory, beside the recorded input and result. The record holds the path or address, the method, header names, sizes, a content hash and how the transfer ended. Content enters the conversation only when the script returns or logs it.
+File bytes, request bodies and header values cross between a script and its nested call beside the recorded input and result, in memory or over the connection of a cloud machine. The record holds the path or address, the method, header names, sizes, a content hash and how the transfer ended. Content enters the conversation only when the script returns or logs it.
 
 ## ARCH-TOOLS-086: A script's model call is one nested call
 
@@ -62,7 +62,7 @@ llm() is a script-only registration that Code Mode owns. Each attempt of a call 
 
 ## ARCH-TOOLS-087: A script's network request is one nested call
 
-A script's network request is one nested call. The call lasts from its admission until its response body ends. The host performs the request, answers the script when the headers arrive, and settles the call with its status and size. Ending the script ends the request. A script can make network requests exactly when its agent may run shell commands.
+A script's network request is one nested call. The call lasts from its admission until its response body ends. The computer that runs the agent's commands performs the request. The host answers the script when the headers arrive, and settles the call with its status and size. Ending the script ends the request. A script can make network requests exactly when its agent may run shell commands.
 
 ## ARCH-TOOLS-065: A script returns one result to the model
 
@@ -110,7 +110,7 @@ An agent is read-only exactly when its own persona grants neither the edit tool 
 
 ## ARCH-TOOLS-012: One publication path owns every file mutation
 
-Edit presentations, the write and image tools, script file writes, and declared mutating shell commands publish file mutations through one shared path. It admits current state, prepares the durable operation, publishes under compare-and-swap, verifies readback, and settles facts. Parsing and planning take text and caller-owned snapshots, enforce bounds, and return plans, but never take a filesystem path or hold write authority. Publication refuses a final symbolic link or reparse point. It keys on each target's physical identity, while tool output and mutation history keep the logical path. Git attribution keys on that identity and rejects results outside the selected repository.
+Edit presentations, the write and image tools, script file writes, declared mutating shell commands, and cloud machine landings publish to the project through one path. It admits current state, prepares the durable operation, publishes under compare-and-swap, verifies readback, and settles facts. Parsing and planning turn text and caller-owned snapshots into bounded plans, but never take a filesystem path or hold write authority. File content never publishes through a final symbolic link or reparse point. Publication and Git attribution key on each target's physical identity, while tool output and history keep the logical path. Attribution rejects results outside the selected repository.
 Because: One owner of filesystem authority is what lets two edit grammars and shell landings share one race guard, one record of changes, and one recovery.
 
 ## ARCH-TOOLS-013: Only Flywheel's own state is created owner-only
@@ -129,12 +129,12 @@ After a crash, at most one item of a multi-file mutation can be in doubt. Recove
 
 ## ARCH-TOOLS-016: Stale-read warnings never block an edit
 
-Each agent loop keeps one in-memory ledger of what its reads and searches showed. A publication attaches a warning when its target was never read, changed since the read, or was read only in a part that misses the replaced lines. The warning never blocks, and a verified publication refreshes the ledger. Whole-file replacement by write is the one exception: write replaces an existing file only at its ledger-verified version, because it discards every line the agent did not supply. Read and search output carries ordinary line numbers and creates no editing protocol; its only authority is that version check.
+Each agent loop keeps, where its tools run, one in-memory ledger of what its reads and searches showed. A publication warns when its target was never read, changed since the read, or was read only in a part that misses the replaced lines. The warning never blocks, and a verified publication refreshes the ledger. The one exception is write: it replaces an existing file only at its ledger-verified version, because it discards every line the agent did not supply. Read and search output carries ordinary line numbers and creates no editing protocol; its only authority is that version check.
 Because: Flywheel has no approval gates, and compare-and-swap already refuses the one race that corrupts silently.
 
 ## ARCH-TOOLS-018: Streamed-edit validation is advisory
 
-One lazily started, runtime-owned validation worker serves every runner of a runtime generation, with globally bounded input and per-input scopes that retire with their tool input or attempt. It captures read-only snapshots and never retains path authority, publishes bytes, acquires a mutation permit, or contributes a precondition. Unavailable, failed, late, or retired advice never refuses, delays, or changes a call, and final planning, compare-and-swap publication, readback, and settlement remain the only authority. Runtime disposal awaits the worker's creation and termination, so no worker outlives its generation.
+One lazily started, runtime-owned validation worker serves every runner of a runtime generation whose files are on the project's computer, with globally bounded input and per-input scopes that retire with their tool input or attempt. It captures read-only snapshots and never retains path authority, publishes bytes, acquires a mutation permit, or contributes a precondition. Unavailable, failed, late, or retired advice never refuses, delays, or changes a call, and final planning, compare-and-swap publication, readback, and settlement remain the only authority. Runtime disposal awaits the worker's creation and termination, so no worker outlives its generation.
 Not: One validation worker per runner, turn, or tool call.
 
 ## ARCH-TOOLS-019: Attribution observes settled publications and owns no outcome
@@ -143,7 +143,7 @@ Attribution receives only mutations whose durable publication settled, as one im
 
 ## ARCH-TOOLS-020: Only a declared mutating shell command lands its file changes
 
-A command declared as mutating runs in a private copy of the project as it was when it started. An interrupt or Stop discards what has not landed yet. The command lands only its accepted file-content changes, with the real project root wherever it wrote the copy's root, and removes each directory it removed once empty. Its evidence names each removed directory once and records, within budget, its writes to the session's own folder, which it shares and never publishes. Plain shell commands, and every command of a headless runtime, write in place and enter no file-change record or attribution.
+A declared mutating command runs in a private copy of the project as it was when it started. An interrupt or Stop discards what has not landed. The command lands only its accepted file-content changes, with the real project root wherever it wrote the copy's root, and removes each directory it removed once empty. Its evidence names each removed directory once and records, within budget, its writes to the session folder, which it shares and never publishes. Plain shell commands, and every command of a headless runtime, write in place and enter no file-change record or attribution of their own.
 Because: Agents of one chat can share a worktree, and a private copy is the only way that another agent's concurrent writes never appear in the command or get attributed to it.
 Not: Diffing the worktree after a command, which attributes concurrent work to it.
 
@@ -185,11 +185,11 @@ Because: Releasing before publication means a caller that reuses a process id or
 
 ## ARCH-TOOLS-025: A guardian outside the host owns containers across host death
 
-A process guardian outside the host holds every ordinary container's lease, so a killed host leaves no ordinary work running. On macOS and Linux it records each lease durably before it answers. The next guardian ends what a hard kill of every owner left behind. Only the kernel's report that the guardian exited proves its death and ends that guardian's work. A failed control channel to a live guardian ends no lease. The host ends that guardian instead. One guardian runs at a time. The next launch starts a new one, so tools launch again with no service restart.
+A process guardian outside the host holds every ordinary container's lease, so a killed host leaves no ordinary work on its computer. On macOS and Linux it records each lease durably before it answers. The next guardian ends what a hard kill of every owner left. Only the kernel's report that the guardian exited proves its death and ends that guardian's work. A failed control channel to a live guardian ends no lease. The host ends that guardian instead. One guardian runs at a time. The next launch starts a new one, so tools launch again with no service restart.
 
 ## ARCH-TOOLS-026: Process ownership decisions read only kernel facts
 
-Every liveness, identity, and membership fact that an ownership decision rests on comes from the kernel, and no such decision starts a program. A fact is proven absent, proven present with a matching or different identity, or unanswered. Only an absence or a different identity changes ownership. An unanswered check never ends or releases work and never reads as absence. An admission that must decide at once refuses with the true reason. Each streak of unanswered checks is recorded once with a count of its repeats.
+Every liveness, identity, and membership fact that an ownership decision rests on comes from the kernel of the computer that runs the process, and no such decision starts a program. A fact is proven absent, proven present with a matching or different identity, or unanswered. Only an absence or a different identity changes ownership. An unanswered check never ends or releases work and never reads as absence. An admission that must decide at once refuses with the true reason. Each streak of unanswered checks is recorded once with a count of its repeats.
 
 ## ARCH-TOOLS-027: The container mark reaches descendants that leave the group
 
@@ -205,7 +205,7 @@ A launcher scope closes with the owner that opened it, ends every container it s
 
 ## ARCH-TOOLS-030: Foreground command ownership transfers only explicitly
 
-A foreground shell command stays in its tool call until it settles, the person detaches that exact call, a planned replacement moves it, it reaches the foreground hold cap, or the turn aborts. Registration with the session registry is the ownership linearization point: before it, a turn abort ends the container, and after it, the session owns the process, its readers, and its result. A process that settles first completes as a foreground call and never becomes background work, and the transcript's controls follow the current owner. A planned replacement stops a script before it releases the script's held commands.
+A foreground shell command stays in its tool call until it settles or the turn aborts. It leaves earlier only when the person detaches that exact call, it reaches the foreground hold cap, a planned replacement moves it, or the next runtime adopts it on a cloud machine (ARCH-TOOLS-095). Registration with the session registry is the ownership linearization point: before it, a turn abort ends the container, and after it, the session owns the process, readers, and result. A process that settles first completes as a foreground call and never becomes background work, and transcript controls follow the current owner.
 Not: Implicit detachment as a consequence of a tool returning.
 
 ## ARCH-TOOLS-080: A script moves to the background like a foreground command
@@ -254,11 +254,11 @@ Not: A refusal for a missing summary, a summary derived from the command, or a p
 
 ## ARCH-TOOLS-033: An explicit timeout is a hard deadline across every transfer
 
-A command's explicit timeout is bounded and starts at launch. It counts only the time that its container is not held for processor time (ARCH-TOOLS-051). It stays the hard deadline after a registry transfer and across a build handover. At expiry it ends the container and publishes only after settlement. Without an explicit timeout, a transfer adds no deadline.
+A command's explicit timeout is bounded and starts at launch. It counts only the time that its container is not held for processor time (ARCH-TOOLS-051) and its cloud machine is not suspended. It stays the hard deadline after a registry transfer and across a build handover. At expiry it ends the container and publishes only after settlement. Without an explicit timeout, a transfer adds no deadline.
 
 ## ARCH-TOOLS-034: Persistence is admitted only by explicit authorization
 
-No background request, foreground cap, detach, replacement handover, or close implicitly admits persistence; only the authorization that PI-AGENT-047 states does. Disabled policy omits the persistence opt-in from the tool schema and rejects a stale request, and a platform without a persistent contract refuses before any launch. The command-line host owns the persistent-process manager, while the runtime composition, every runtime generation, and headless runs hold ephemeral clients, and closing a client never releases persistent work.
+No background request, foreground cap, detach, replacement handover, or close implicitly admits persistence; only the authorization that PI-AGENT-047 states does. Disabled policy omits the persistence opt-in from the tool schema and rejects a stale request, and a platform without a persistent contract, such as a cloud machine, refuses before any launch. The command-line host owns the persistent-process manager, while the runtime composition, every runtime generation, and headless runs hold ephemeral clients, and closing a client never releases persistent work.
 Not: Treating detachment, session leaders, double forks, or service-manager registration as managed persistence.
 
 ## ARCH-TOOLS-035: A spool is removed only when every holder is proven gone
@@ -311,7 +311,7 @@ Not: Modeling attribution as a tool-execution gate or a module, or sending Git A
 
 ## ARCH-TOOLS-089: A Git command waits for the reports of earlier changes
 
-A Git command that changes the repository starts only after the attribution reports of the agent's earlier changes were sent and Git AI's service runs, or after a short bound. Every other command starts without a wait.
+On the project's computer, a Git command that changes the repository starts only after the attribution reports of the agent's earlier changes were sent and Git AI's service runs, or after a short bound. Every other command starts without a wait.
 Because: Git AI loses the credit of a change that it learns of after the commit, and of a commit that its service does not see.
 
 ## ARCH-TOOLS-044: A tool states its policy once, and the serving model selects its registration
@@ -350,7 +350,7 @@ A remote call that ends without an answer has an unknown outcome. Its result say
 
 ## ARCH-TOOLS-051: Processor admission is measured, never declared
 
-Independent of agent and workflow caps, one governor in the account service measures the processor demand of each owned command container, its ready threads, against a budget of the machine's logical core count. While Flywheel's processor-heavy containers exceed that budget, it holds those that wait their turn (ARCH-TOOLS-092) by stopping their payload processes, never their supervisor. A held or blocked container has no ready threads and frees budget, so a hold never deadlocks running work. A container that a chat's own turn starts is never held and counts toward the budget.
+Independent of agent and workflow caps, one governor in the account service measures the processor demand of each owned command container on its computer, its ready threads, against a budget of the logical core count. While Flywheel's processor-heavy containers exceed that budget, it holds those that wait their turn (ARCH-TOOLS-092) by stopping their payload processes, never their supervisor. A held or blocked container has no ready threads and frees budget, so a hold never deadlocks running work. A container that a chat's own turn starts is never held and counts toward the budget.
 Because: On a saturated machine every command slows and none finishes, and processor time then measures only each container's share of the machine, not its demand.
 Not: Launch-time command slots or a cost that the agent declares, because a command's cost is unknown before it runs.
 
@@ -379,7 +379,7 @@ Not: a first call that always returns the contract.
 
 ## ARCH-TOOLS-060: The runtime reminds an agent of each worktree it left
 
-The command analyzer records each Git worktree that a session's commands create. When that session ends its turn or hands off while such a worktree still exists, the runtime names it once. It names the worktree once more when it becomes published: clean, with every commit on a remote branch. A worktree that contains the session's execution directory is named only once it is published, and that reminder directs the agent to move out first. The agent then removes it or records why it stays: in its handoff, or, for a chat, in its checkpoint.
+The command analyzer records each Git worktree that a session's commands create on the project's computer. When that session ends its turn or hands off while such a worktree still exists, the runtime names it once. It names the worktree once more when it becomes published: clean, with every commit on a remote branch. A worktree that contains the session's execution directory is named only once it is published, and that reminder directs the agent to move out first. The agent then removes it or records why it stays: in its handoff, or, for a chat, in its checkpoint.
 
 ## ARCH-TOOLS-062: The runtime reminds an agent of large scratch it left
 
@@ -418,3 +418,46 @@ Not: A judge model, a monitor process, a limit for each kind of command, or an e
 ## ARCH-TOOLS-084: Script tool search ranks by weighted words
 
 The script catalog ranks tools with one field-weighted word index over tool names, namespaces, descriptions, and parameter names. A native tool that the query names comes first. The index belongs to the prepared catalog of one revision.
+
+## ARCH-TOOLS-093: The tool host runs Flywheel's own tools
+
+The tool host of a cloud machine runs the same tool definitions, command rules, and process ownership as the project's computer. One bundle for each release serves every target. The project's computer replaces a tool host of another build only before the machine's first call. Afterwards both sides speak the version that the tool host states (ARCH-RUNTIME-034).
+Because: Replacing a tool host ends the commands that it runs.
+Not: A second set of tools for cloud machines.
+
+## ARCH-TOOLS-094: One connection carries every request once
+
+The project's computer opens one authenticated connection to each cloud machine. Every request has one identity and one answer, and a request that is sent again joins the first run. A lost connection ends no call and no command. No command of an agent receives the connection's credential.
+Not: Sending a call as a new one after a lost connection.
+
+## ARCH-TOOLS-095: One registry owns the commands of a cloud machine
+
+The tool host owns a command's process, output file, and deadline. The session registry on the project's computer holds one entry for it and alone owns its notices, waits, and client rows. The command continues through a lost connection, a replacement, and a crash of Flywheel, and the next runtime takes it over before the agent's next model request. The tool host keeps each end and watch event until its notice is held durably.
+Not: A second process registry for cloud machines.
+
+## ARCH-TOOLS-096: One owner lands the changes of a cloud machine
+
+One owner on the project's computer lands the changes of each cloud machine in the agent's work tree. It merges them with the current files against the state that the agent last received. It publishes through the shared path (ARCH-TOOLS-012) in its order (ARCH-TOOLS-014), and merges again when a file changed meanwhile. Landings that wait for one directory share one reading of its files, and each keeps its own verdict. A landing runs before a handoff is accepted, before a child starts elsewhere, and at every other end or pause.
+
+## ARCH-TOOLS-097: A landing never changes repository state
+
+A landing captures and merges through a private Git directory that Flywheel owns. The project's index, HEAD, refs, stash, and objects never change. Only file content, links, and the executable mark come back. A file that the project ignores never does.
+
+## ARCH-TOOLS-098: A landing conflict returns to the agent
+
+A landing never writes conflict markers into the project. It sends the current files to the cloud machine, marks the conflict there, and refuses the handoff with the file names. The agent keeps its tools, also at its turn budget, resolves the conflict, and hands off again. A bounded number of new conflicts ends the attempt as work that did not land (ARCH-SESSIONS-059).
+
+## ARCH-TOOLS-099: The runtime names repository work that would not come back
+
+Before a handoff from a cloud machine is admitted, the runtime names once each worktree, branch, commit, and stash there whose content a landing leaves behind. The agent then brings the content into its execution directory or states in its handoff why not.
+
+## ARCH-TOOLS-100: Flywheel's own files reach a cloud machine when a call names them
+
+Before a call runs on a cloud machine, the runtime sends the current version of each session, agent output, or skill file that the call names. A read of any other file outside the agent's work tree runs on the project's computer, and its bytes never reach the machine. For a tool that runs on the project's computer, the runtime fetches the machine files that it names and returns the files that it writes.
+Because: A copied file is readable by every command of the machine, so credentials and private files must not travel.
+
+## ARCH-TOOLS-101: A change on a cloud machine is recorded as on the project's computer
+
+Each edit on a cloud machine passes the same admission, compare-and-swap, and readback there, and its result commits the same file-change record. The landing adds one record of its own, which names the files that it published. Git attribution runs at the landing.
+Because: Evidence about a test depends on whether a file changed before or after it ran.
+Not: Recording every change at the landing, which would date each change after every test.

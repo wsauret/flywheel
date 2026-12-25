@@ -48,7 +48,7 @@ Not: The key in a cookie or in the opened address.
 
 ## ARCH-PROTOCOL-008: A relay control channel carries only announcements and its own client files
 
-Each relay control channel announces one placement and the identity of the web client that its process serves, and carries nothing else except, on request, that client's phone files for the same identity. It never answers for another identity or file, and nothing on the machine listens for remote access.
+Each relay control channel announces one placement and the identity of the web client that its process serves, and carries nothing else except, on request, that client's phone files for the same identity. It never answers for another identity or file, and nothing on the project's computer listens for remote access.
 
 ## ARCH-PROTOCOL-079: The relay finishes a requested client file for later phones
 

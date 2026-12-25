@@ -37,7 +37,7 @@ Not: Vendoring or translating external package bodies into local skills.
 
 ## ARCH-BOUNDARIES-009: Secrets stay redacted outside one crossing
 
-API keys, OAuth tokens, credentials, the runtime identity key, the push signing key, and live pairing secrets are held redacted in memory from their earliest resolution point. They are unwrapped only at the adapter that makes the provider call, at the signing step, or at one explicit serialization boundary that converts through a plain typed record, so every crossing is intentional. No secret appears in errors, traces, logs, or snapshots. Log scrubbing is defense in depth, not the primary guard.
+API keys, OAuth tokens, credentials, connection tokens of cloud machines, the runtime identity key, the push signing key, and live pairing secrets are held redacted in memory from their earliest resolution point. They are unwrapped only at the adapter that makes the provider or cloud call, at the signing step, or at one explicit serialization boundary that converts through a plain typed record. The headers of a script's request cross to a cloud machine only through such a boundary. No secret appears in errors, traces, logs, or snapshots. Log scrubbing is defense in depth, not the primary guard.
 
 ## ARCH-BOUNDARIES-010: Secrets are redacted at egress before the conversation tree
 
@@ -50,7 +50,7 @@ Each output channel of a tool is redacted as one whole stream before it is combi
 
 ## ARCH-BOUNDARIES-012: External logins keep their secrets outside Flywheel
 
-A program that owns an external login runs the sign-in and stores and refreshes its token. Flywheel never reads, stores, copies, logs, or sends that token or its credential store, reads only the program's token-free account record, and passes a pasted code straight to the program without keeping it. The one exception is a setup token that the person gives it. Flywheel keeps it only in that login's owner-only folder or a headless run's one-use auth snapshot, and gives it only to that program. The runtime credential of an external login is its location, which is not a secret.
+A program that owns the login of a model provider or MCP server runs the sign-in and stores and refreshes its token. Flywheel never reads, stores, copies, logs, or sends that token or its credential store. It reads only the program's token-free account record and passes a pasted code to the program without keeping it. The one exception is a setup token that the person gives it. Flywheel keeps it only in that login's owner-only folder or a headless run's one-use auth snapshot, and gives it only to that program. The runtime credential of such a login is its location.
 
 ## ARCH-BOUNDARIES-013: Request evidence holds only declared nonsensitive config
 
@@ -74,3 +74,23 @@ Script variables are working state of one script engine build, not durable user 
 
 The MCP module cleans it to one bounded line before it enters a system prompt, and the person's own description of the server replaces it. A server's instructions reach the model only as the result of a script that searches that server's namespace.
 Not: Placing server instructions in the system prompt.
+
+## ARCH-BOUNDARIES-018: A cloud machine is an untrusted boundary
+
+Everything that a cloud machine returns is external input, because an agent's commands run beside the tool host. One adapter on the project's computer decodes each message with a versioned schema. It accepts files only for the agent's work tree and session scratch folders. It refuses Git metadata, Flywheel state, and a path that leaves these folders through a link.
+Not: Trusting the tool host because it runs Flywheel's own code.
+
+## ARCH-BOUNDARIES-019: Cloud credentials are borrowed from the program that owns the sign-in
+
+The cloud provider's own command-line program owns the person's sign-in and its stored tokens. Flywheel asks it for short-lived credentials when a call needs them, holds them redacted, never writes them, and never sends them to a cloud machine. It never reads the program's credential files.
+Not: A second cloud sign-in or a stored cloud key in Flywheel.
+
+## ARCH-BOUNDARIES-020: A cloud machine holds no authority of the person
+
+A cloud machine holds no model login, cloud role, cloud credential, Git credential, or project store. It reaches bulk data only through addresses that expire. In each cloud account and region Flywheel makes one private store whose content expires and one role that only image builds use. Each upload has an address that cannot be guessed and is deleted after its use.
+Because: An agent's commands and a project's setup script can read everything that a machine holds.
+
+## ARCH-BOUNDARIES-021: A cloud machine makes no trusted identity
+
+An identity that must be unique outside one cloud machine comes from the project's computer or from the provider's identity of the machine. A random value that the tool host makes is never one.
+Because: Machines start from one memory image, so their random sources can return equal values.

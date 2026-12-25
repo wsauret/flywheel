@@ -334,7 +334,7 @@ The Anthropic Subscription provider keeps Flywheel's tool capabilities, tool exe
 
 ## PI-MODEL-080: Claude routes give the model the same environment facts
 
-At the start of each conversation context, the Anthropic Subscription and API-key providers give the model reminders of the working directory, git state, platform, shell, operating-system version, model, knowledge cutoff, and local date. Later reminders state each change of working directory, git state, model, or local date. Each engine request states the environment once, also after rotation and at each hosted agent dispatch.
+At the start of each conversation context, the Anthropic Subscription and API-key providers give the model reminders of the working directory, git state, platform, shell, operating-system version, model, knowledge cutoff, and local date. The platform, shell, and operating-system version are those of the computer or cloud machine that runs the agent's commands. Later reminders state each change of working directory, git state, model, or local date. Each engine request states the environment once, also after rotation and at each hosted agent dispatch.
 
 ## PI-MODEL-093: Every route states the date on which the context opened
 
@@ -350,7 +350,7 @@ Reminders stay in model history and out of the transcript, and the view of what 
 
 ## PI-MODEL-081: Context text from the Claude engine stays out of the transcript
 
-On a Claude login the engine gives the model the account's email address, which Flywheel does not record and the API-key provider never sends. A shared Claude engine also gives each agent the engine's identity line, agent instructions, environment, and resume lines. Flywheel records these in that agent's history, out of the transcript, and the view of what a chat sends shows them. On Windows with Git for Windows, the engine names the shell bash, but Flywheel's shell tool description, which says PowerShell, is the authority.
+On a Claude login the engine gives the model the account's email address, which Flywheel does not record and the API-key provider never sends. A shared Claude engine also gives each agent the engine's identity line, agent instructions, environment, and resume lines. Flywheel records these in that agent's history, out of the transcript, and the view of what a chat sends shows them. The engine can name another shell than the one that runs the agent's commands, such as bash on Windows with Git for Windows. What Flywheel states about the shell is the authority.
 
 ## PI-MODEL-028: A workflow file can set each agent's default model
 

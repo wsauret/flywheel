@@ -116,7 +116,7 @@ Flywheel gives each supported model a file-editing contract and working instruct
 
 ## PI-AGENT-006: Filesystem tools follow ordinary directory links
 
-Flywheel's filesystem tools follow directory links to inspect and change user-selected files, including installed skills and Flywheel runtime state, while broad traversal does not enter credential-bearing storage.
+Flywheel's filesystem tools follow directory links to inspect and change user-selected files, including installed skills and Flywheel runtime state, while broad traversal does not enter credential-bearing storage. From a cloud machine, only changes in the agent's directory and in session scratch folders reach the project's computer.
 
 ## PI-AGENT-007: Agents preserve protected memory
 
@@ -136,7 +136,7 @@ An agent that another agent started leaves its changes uncommitted and lists the
 
 ## PI-AGENT-178: Agents change repositories in worktrees that the person never deals with
 
-An interactive chat, its agents, and its workflows use a worktree for every edit to a file that Git tracks. The agents choose how to divide work among worktrees, so one chat can run and publish several pieces in parallel. The agent that creates a worktree removes it. Agents do not mention worktrees to the person or ask about them. Work happens in the project's checkout only without Git history, on files that Git ignores, when the person asks for uncommitted changes there, or while Worktrees or Commit and push is off (PI-CAP-036). An unattended run works in place.
+An interactive chat, its agents, and its workflows use a worktree for every edit to a tracked file. The agents choose how to divide work among worktrees, so one chat can publish several pieces in parallel. The agent that creates a worktree removes it. Agents do not mention worktrees to the person or ask about them. Work happens in the project's checkout only without Git history, on ignored files, when the person asks for uncommitted changes there, or while Worktrees or Commit and push is off (PI-CAP-036). An unattended run and an agent on a cloud machine work in place.
 
 ## PI-AGENT-179: Published work arrives in the project's checkout
 
@@ -462,9 +462,9 @@ A workflow file can state an attempt limit of at most 4096, and without one its 
 
 A chat agent writes each agent's brief, its instructions and declared output, inline in the workflow file, and another agent of the same file can reuse it. A brief can compose installed skills but cannot run a skill as its task, and Flywheel ships no briefs. An agent whose brief declares no output hands its summary to the next phase.
 
-## PI-AGENT-106: Workflow agents differ only by brief and persona
+## PI-AGENT-106: Workflow agents differ only by brief, persona, and place
 
-Every agent gets the same tools and instructions about how to work, so an agent that must not change files says so in its brief. A workflow can run an agent as a persona, such as a reviewer, and that agent gets everything that a subagent of that persona gets, including its model and limits. Its brief still states its task and its output. An agent can run as, or dispatch, only the personas that the chat can dispatch.
+Every agent gets the same tools and instructions about how to work, so an agent that must not change files says so in its brief. A workflow can run an agent as a persona, such as a reviewer, and that agent gets everything that a subagent of that persona gets, including its model and limits. Its brief still states its task and its output. An agent can run as, or dispatch, only the personas that the chat can dispatch. A workflow can state that an agent needs the project's computer.
 
 ## PI-AGENT-107: A handoff records the commands that it cites
 
@@ -668,15 +668,15 @@ The only tool call or command that Flywheel asks the person to approve is a work
 
 ## PI-AGENT-047: Processes that outlive Flywheel need explicit permission
 
-Agent commands that keep running after Flywheel exits are off by default. A person turns them on in the configuration or for one launch with a command-line flag, and an agent must then ask for survival on each background command that it starts. The agent can list such a process, read its output, and stop it only while Flywheel runs. A command that is declared to change files cannot also keep running after Flywheel exits.
+Agent commands on the project's computer that keep running after Flywheel exits are off by default. A person turns them on in the configuration or for one launch with a command-line flag, and an agent must then ask for survival on each background command that it starts. The agent can list such a process, read its output, and stop it only while Flywheel runs. A command that is declared to change files, or that runs on a cloud machine, cannot ask for survival.
 
 ## PI-AGENT-048: Agent commands find the person's own programs
 
-On macOS and Linux, an agent's shell commands find the same programs as the person's login shell, including the search programs that Flywheel bounds, whether Flywheel started from a terminal or as a background service. Until Flywheel knows the login shell's PATH, or when it cannot read it, commands use Flywheel's own PATH. On Windows, commands use Flywheel's own PATH.
+On macOS and Linux, an agent's shell commands on the project's computer find the same programs as the person's login shell, including the search programs that Flywheel bounds. This holds whether Flywheel started from a terminal or as a background service. Until Flywheel knows the login shell's PATH, or when it cannot read it, commands use Flywheel's own PATH. On Windows, commands on the project's computer use Flywheel's own PATH.
 
 ## PI-AGENT-160: Agents have a browser automation command
 
-Flywheel includes agent-browser and its matching guides on every supported platform. An agent's shell uses the bundled command when the person has not installed one. Driving a web page requires a compatible browser on the host.
+Flywheel includes agent-browser and its matching guides on every supported platform. An agent's shell on the project's computer uses the bundled command when the person has not installed one. On a cloud machine, the project's setup script installs the command. Driving a web page requires a compatible browser where the command runs.
 
 ## PI-AGENT-053: Agent searches stop when they grow too broad
 
@@ -702,9 +702,9 @@ Installed skills keep their own descriptions. A skill that a person installs fro
 
 A command that takes turns for processor time shows that it waits for processor time until its turns end, and keeps its output. The time that it is held counts neither against its timeout nor toward how long it has run. When it reaches the foreground limit, or a wait on it ends, the agent learns that it takes turns and with how many commands.
 
-## PI-AGENT-063: Commands that need more processor time than the machine has take turns
+## PI-AGENT-063: Commands that need more processor time than the computer has take turns
 
-When agent commands need more processor time than the machine has, Flywheel runs as many as its processor budget serves and holds the rest. Each second, the commands that ran give way to those that waited longest, and none stays held for more than three seconds. The budget is the machine's logical core count of ready-to-run threads from Flywheel's own commands, and other programs on the machine do not reduce it. A command that rarely has work ready to run never waits. A command that a chat's own turn starts is never held, and its demand counts toward the budget.
+When agent commands on the project's computer need more processor time than it has, Flywheel runs as many as its processor budget serves and holds the rest. Each second, the commands that ran give way to those that waited longest, and none stays held for more than three seconds. The budget is the computer's logical core count of ready-to-run threads from Flywheel's own commands, and other programs do not reduce it. A command that rarely has work ready to run never waits. A command that a chat's own turn starts is never held, and its demand counts toward the budget.
 
 ## PI-AGENT-131: Rarely used tools show their full instructions on first use
 
@@ -759,4 +759,4 @@ Every image in a tool result reaches the model next to a label with its id. When
 
 ## PI-AGENT-170: A command that leaves processes running says so
 
-When an agent's shell command exits and Flywheel stops processes that the command left running, the command's result names each one by program name and process ID. When persistent processes are on, the result tells the agent how to keep a server running after Flywheel exits. Otherwise the result does not mention persistent processes.
+When an agent's shell command exits and Flywheel stops processes that the command left running, the command's result names each one by program name and process ID. When persistent processes are on, the result tells an agent on the project's computer how to keep a server running after Flywheel exits. Otherwise the result does not mention persistent processes.

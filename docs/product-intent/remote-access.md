@@ -200,7 +200,7 @@ The machine gets the project at the same place under its home: uncommitted and i
 
 ## PI-REMOTE-049: Cloned work waits for the person
 
-Every chat, agent, and workflow that works or waits when the clone is made goes on here. In the clone it rests as interrupted, and nothing continues until the person resumes it. Commands that run here do not appear there.
+Every chat, agent, and workflow that works or waits when the clone is made goes on here. In the clone it rests as interrupted, and nothing continues until the person resumes it. Commands that run here do not appear there. Cloud machines of agents here stay with those agents, and the clone never uses or ends them.
 
 ## PI-REMOTE-050: An upload shows its progress and survives a stop
 

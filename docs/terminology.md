@@ -140,6 +140,17 @@ Each entry: the canonical term, its definition, and the synonyms it retires. Ret
 - **learning**: the umbrella for durable memory and skills, including the background review (role id `learning-review`, label `Learning Review`) and the user verb `/learn`. Retires: learning, reflect, skill-review (as the role id).
 - **scope**: where learning lands, `project | global`. Retires: reach, target. The stored fact payload keys (`reach` on skill facts, `target` on memory facts) keep their historical spellings; types and prose say scope.
 
+### Cloud machines
+
+- **execution environment**: what one agent works in (ARCH-RUNTIME-097). It answers the agent's environment facts, workspace tool calls, processes, path checks, capture, and landing. The project's computer is the local one. TypeScript stem `ExecutionEnvironment`; contribution domain `executionEnvironments`. Do not confuse it with the execution directory, which is a path in it, or with the workspace, which is durable state of the project.
+- **project's computer**: the computer whose runtime serves the project, as opposed to a cloud machine.
+- **cloud machine**: one virtual machine in the person's cloud account that is the execution environment of one agent and of the children that share its directory. Module id `cloud-machines`, label Cloud machines, TypeScript stem `CloudMachine`. The bare word machine keeps its remote-access sense, a computer that runs a runtime.
+- **tool host**: the process on a cloud machine that runs Flywheel's own tools for the project's computer. TypeScript stem `ToolHost`.
+- **machine image**: the prepared disk and memory from which the cloud machines of a project start. The unqualified word image keeps its picture sense.
+- **setup script**: the tracked, repeatable script of a project, `.agents/setup`, that prepares a machine image.
+- **capture**: the file content of a cloud machine at one time, as a difference from its base. **base**: the captured files from which a cloud machine started or with which it was last merged.
+- **landing**: the publication into the real directory of file changes that were made in a separate copy, which is the private copy of a mutating shell command or a cloud machine.
+
 ### Remote access
 
 - **web client**: the one out-of-tree client, the SolidJS bundle in `webview/` that every host mounts. Retires: webview client, phone app (as a separate implementation).

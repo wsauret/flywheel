@@ -136,7 +136,7 @@ The doctor command reports, in its own section, the health of each enabled modul
 
 ## PI-CAP-010: Agent file changes carry Git AI attribution
 
-Git AI attribution is a setting, not a module. With it on, Git AI attributes each file change an agent makes through its file or shell tools to that agent, and changes the person made before it stay attributed to the person. The attribution comes from the request that made the change, as captured when that request started, so a later settings or profile change does not relabel it.
+Git AI attribution is a setting, not a module. With it on, Git AI attributes each file change an agent makes through its file or shell tools to that agent, and changes the person made before it stay attributed to the person. The attribution comes from the request that made the change, as captured when that request started, so a later settings or profile change does not relabel it. Changes from a cloud machine are attributed when they land, to the agent's latest request before the landing.
 
 ## PI-CAP-013: A project opens in either a source run or the installed Flywheel, not both
 

@@ -11,7 +11,7 @@ Not: Using the starting directory or the Git root as an unconditional project id
 
 ## ARCH-DIRECTORIES-002: One owner resolves the account home
 
-One owner resolves the account home from the process environment, else from the operating-system account record, and the account data root is the state directory in that home. Every account-global path derives from that one account home, including paths outside the account data root such as the shared agent-skills directory and the directory where the account service clones projects. Workers and subprocesses inherit the account home through the process environment, and no other module reads the home directory itself.
+One owner resolves the account home from the process environment, else from the operating-system account record, and the account data root is the state directory in that home. Every account-global path derives from that one account home, including paths outside the account data root such as the shared agent-skills directory and the directory where the account service clones projects. Workers and subprocesses on the project's computer inherit the account home through the process environment, and no other module reads the home directory itself. A command on a cloud machine runs with that machine's own home.
 
 Because: A redirected home must move every account-global path together, and a second lookup splits account state.
 
@@ -47,7 +47,7 @@ Not: Letting resume adopt the current process directory.
 
 ## ARCH-DIRECTORIES-008: A child's directory derives from its immediate parent
 
-A workflow or subagent launch inherits the launching agent's effective execution directory unless it names one. A relative selection resolves from that parent directory and an absolute one is accepted; either must name an existing directory and is canonicalized. An invalid selection is refused before the child is published or started.
+A workflow or subagent launch inherits the launching agent's effective execution directory unless it names one. A relative selection resolves from that parent directory and an absolute one is accepted. Either must name a directory that exists at the parent's execution environment, where it is canonicalized. An invalid selection is refused before the child is published or started.
 
 ## ARCH-DIRECTORIES-009: Clients display the directories the runtime resolved
 
@@ -86,7 +86,7 @@ A benchmark trial maps both the project root and the execution directory to the 
 
 ## ARCH-DIRECTORIES-016: The agent that makes a worktree owns its lifecycle
 
-A Git worktree changes only execution placement, never directory authorities. The agent that creates or adopts a worktree owns its verification, durable publication, integration proof, and cleanup, and a child given the worktree owns only its assigned edits and verification. The owner removes the worktree before it hands off or reports, and never passes it to a parent or the person. Only a worktree with unpublished work stays, and the owner records why: an uncommitted or untracked change, or a commit on no remote branch. A worktree whose every change matches a published commit or the shared checkout is integrated.
+A Git worktree changes only execution placement, never directory authorities. The agent that creates or adopts a worktree owns its verification, publication, integration proof, and cleanup, and a child given the worktree owns only its assigned edits and verification. The owner removes it before it hands off or reports, and never passes it on. Only a worktree with unpublished work stays, and the owner records why. A cloud machine keeps no worktree, so the owner there first brings unpublished work into its execution directory. A worktree whose every change matches a published commit or the shared checkout is integrated.
 
 Because: No lost diffs is stronger than unconditional removal.
 
@@ -162,3 +162,17 @@ An implementer cell also carries a judged quality score, from typed findings tha
 
 Because: Hidden tests cannot see needless code, wrong abstractions, or broken conventions, and an uncalibrated judge ranks on its own bias.
 Not: A holistic score without stated findings.
+
+## ARCH-DIRECTORIES-029: An agent's directory has one path on both computers
+
+An agent's execution directory and the session folders have the same absolute path on its cloud machine as on the project's computer. For a project on Windows, one owner maps each path to one Linux form and back. Recorded facts, handoffs, and messages hold only the path of the project's computer.
+Because: Briefs, results, and history name absolute paths that another agent or a later run reads somewhere else.
+
+## ARCH-DIRECTORIES-030: Unfinished work reaches no remote of the project
+
+Flywheel never pushes a commit, branch, or ref that it made to move an agent's work to a remote of the project. That work travels only over the connection of its cloud machine or through Flywheel's private store in the person's cloud account.
+
+## ARCH-DIRECTORIES-031: The choice of a cloud account is account authority
+
+The cloud account, its region, and the place where a project's agents run live in the person's account configuration, keyed by the project root. Project content never sets them, and a copied project does not carry them.
+Because: A cloned repository must not choose the account that pays for its agents or receives its files.

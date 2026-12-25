@@ -169,7 +169,7 @@ Each complete durable request is measured before admission, and each durable pay
 
 ## ARCH-SUBSTRATE-022: Session content has one content-addressed byte owner
 
-One content-addressed store, keyed by session and content hash, owns every byte of large content that belongs to one session, such as recorded tool output. Facts and conversation entries carry bounded typed references. Content commits with the first fact that references it, or earlier under a hold, so a reference never exists without its bytes. Writers prove each reference at append and readers verify exact content when they restore it. Proven content belongs to its session and leaves the store with it, so no reference counting exists.
+One content-addressed store, keyed by session and content hash, owns every byte of large content that the history of one session references, such as recorded tool output. Facts and conversation entries carry bounded typed references. Content commits with the first fact that references it, or earlier under a hold, so a reference never exists without its bytes. Writers prove each reference at append and readers verify exact content when they restore it. Proven content belongs to its session and leaves the store with it, so no reference counting exists.
 
 Not: A second byte owner for session content, or a separate lifecycle store.
 
@@ -203,7 +203,7 @@ Because: Whole-patch rows are indivisible and unbounded, and a copy in a result 
 
 ## ARCH-SUBSTRATE-024: In-flight state is a hold, not history
 
-A value that exists only so that an interrupted operation can finish is an in-flight hold: it has one live version and is never a fact source. If only the writing process reads it back, it lives in memory. If another process must finish the operation, it lives in a companion hold store beside the log, guarded against concurrent writers. A hold is written before its protected action. It is retired in the same commit as the fact that records the outcome, even when that fact lands in another session. Deleting a session clears its holds.
+A value that exists only so that an interrupted operation can finish is an in-flight hold: one live version, never a fact source. If only the writing process reads it back, it lives in memory. If another process must finish the operation, it lives in a companion hold store beside the log, guarded against concurrent writers. A hold names each file kept outside that store. A hold is written before its protected action. It is retired in the same commit as the fact that records the outcome, even in another session. Deleting a session clears its holds and their files.
 Because: Recording one live value as append-only facts accumulates unreachable revisions and then needs a second mechanism to delete them.
 Not: Storing in-flight progress as fact revisions with a later terminal fact that only makes earlier rows unreachable.
 
@@ -286,7 +286,7 @@ The event-sourced conversation is the ledger of what already ran. A retried atte
 
 Because: A parallel record is a second source of truth for what already ran.
 
-Not: A separate idempotency key, dedup record, or attempt resumed marker.
+Not: A separate idempotency key, dedup record, or attempt resumed marker for work that the conversation records.
 
 ## ARCH-SUBSTRATE-040: Durable process records name a process by kernel identity
 

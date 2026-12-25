@@ -104,7 +104,7 @@ Write calls use language syntax highlighting, and edit and patch calls use diff 
 
 ## PI-INTERACTION-147: Tool paths read against the session's directory
 
-Tool calls display typed filesystem paths relative to the execution directory and keep canonical paths for navigation and file identity. Paths in a session's tool rows, links, and diffs resolve against the session's working directory in effect when the call ran, never the client's launch directory. Its history therefore reads and opens the same after a restart or from another directory. Read, Edit and Write headings show only file names. Expanded reads show any line ranges, and expanded changes keep their relative paths.
+Tool calls display typed filesystem paths relative to the execution directory and keep canonical paths for navigation and file identity. Paths in a session's tool rows, links, and diffs resolve against the session's working directory on the project's computer in effect when the call ran, never the client's launch directory. This also holds for an agent on a cloud machine. History therefore reads and opens the same after a restart or from another directory. Read, Edit and Write headings show only file names. Expanded reads show any line ranges, and expanded changes keep their relative paths.
 
 ## PI-INTERACTION-148: Failures read as plain explanations
 
@@ -350,7 +350,7 @@ Deleting a parent chat stops and deletes its workflows, their agent sessions, an
 
 ## PI-INTERACTION-228: A deleted chat is erased from the disk
 
-Flywheel permanently erases the recorded conversation and work of a deleted chat, its subagents, and its workflows from the project's database, and nothing can read them again. This starts by itself the next time the project runs no work, and it covers chats deleted in earlier releases. A subagent or workflow deleted on its own is erased with its chat, so the chat's totals stay right. Reported papercuts and the history of memories and skills stay.
+Flywheel permanently erases the recorded conversation and work of a deleted chat, its subagents, and its workflows from the project's database, and nothing can read them again. The copies that Flywheel kept of their work on cloud machines are erased too. This starts by itself the next time the project runs no work, and it covers chats deleted in earlier releases. A subagent or workflow deleted on its own is erased with its chat, so the chat's totals stay right. Reported papercuts and the history of memories and skills stay.
 
 ## PI-INTERACTION-229: A Flywheel source checkout keeps deleted chats
 
@@ -712,7 +712,7 @@ When the parent or the runtime interrupts a child, every reply wait on that chil
 
 ## PI-INTERACTION-138: A child reads no input after its handoff starts
 
-A subagent or workflow agent ends its session when an admitted handoff starts. After that it reads no input and makes no tool call or model request, except to rewrite an invalid handoff. Its unread words stay in the parent transcript. They return only to the sending window's open parent composer, after any draft and a blank line. The finished subagent viewer hides its composer and says where those words are kept. A refused send keeps its draft. An unsent draft moves to the parent composer once its pending send settles.
+A subagent or workflow agent ends its session once its handoff is admitted and its changes are in its directory. After that it reads no input and makes no tool call or model request, except to rewrite an invalid handoff. Its unread words stay in the parent transcript. They return only to the sending window's open parent composer, after any draft and a blank line. The finished subagent viewer hides its composer and says where those words are kept. A refused send keeps its draft. An unsent draft moves to the parent composer once its pending send settles.
 
 ## PI-INTERACTION-052: Desktop notifications page the person when a session asks or stops
 

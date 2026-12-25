@@ -30,7 +30,7 @@ Not: Treating orchestration scaffolding such as subagents or handoffs as a perma
 
 ## ARCH-AGENCY-006: Agent-facing features use existing observable primitives
 
-A new agent-facing feature is first expressed as a typed event, an attempt row, a handoff, a file artifact, a documented command-line tool, or a projection over existing state. A capability that no existing primitive can express adds a typed event, projection, or workflow phase before any bespoke subsystem. No feature hides work, injects context invisibly, or keeps private state outside the durable substrate. A child run's parent-visible result is folded into the parent's completion notification and recorded as facts, with no side file or second hidden history.
+A new agent-facing feature is first expressed as a typed event, an attempt row, a handoff, a file artifact, a documented command-line tool, or a projection over existing state. A capability that no existing primitive can express adds a typed event, projection, or workflow phase before any bespoke subsystem. No feature hides work, injects context invisibly, or keeps state outside the durable substrate that no recorded fact names. A child run's parent-visible result is folded into the parent's completion notification and recorded as facts, with no side file or second hidden history.
 Because: Fewer built-ins mean less hidden prompt surface, fewer state machines, cleaner replay, and visible lineage.
 Not: A subagent handoff file or a separate result store beside the event history.
 

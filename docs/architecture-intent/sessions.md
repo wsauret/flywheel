@@ -97,7 +97,7 @@ One admission predicate decides both whether a parent may resume its child and w
 
 ## ARCH-SESSIONS-020: A child runs only under its direct parent's live runtime
 
-Every subagent run, including a Resume, a parent's message, and recovery after an exit, runs in the shared runner host through its direct parent's live host. It borrows the parent's execution environment, child slots, and foreground command control but keeps its session identity, role, and profile. Without a matching live parent host, Resume refuses, and a child ends when its parent's host closes. An unsettled run that does not continue becomes crash-interrupted and inactive. Resume reads its binding, saved task, capabilities, limits, conversation, and queued input.
+Every subagent run, including a Resume, a parent's message, and recovery after an exit, runs in the shared runner host through its direct parent's live host. It borrows the parent's child slots and foreground command control but keeps its session identity, role, and profile. It also borrows the parent's execution environment, unless its launch gave it another (ARCH-SESSIONS-058). Without a matching live parent host, Resume refuses, and a child ends when its parent's host closes. An unsettled run that does not continue becomes crash-interrupted and inactive. Resume reads its binding, saved task, capabilities, limits, conversation, and queued input.
 Because: The session actor, runner host, and durable run binding already own continuation and recovery.
 Not: A private host, adoption path, child-specific coordinator, or child process for a subagent.
 
@@ -120,7 +120,7 @@ A session's background registry holds the agent's work and owed results as one s
 
 ## ARCH-SESSIONS-024: Handoff admission is one verdict at stream start
 
-A subagent or workflow agent decides handoff admission once, when the handoff call starts streaming. With no outstanding work, admission closes every kind of input and new background work, and the recorded verdict governs execution without a second readiness check. Once the handoff result is durable, the agent loop ends without ordinary turn-end policy.
+A subagent or workflow agent decides handoff admission once for each handoff call, when the call starts streaming. The recorded verdict governs execution without a second readiness check. With no outstanding work, admission closes new background work, holds input, and lands the agent's changes (ARCH-TOOLS-096). When nothing is left to land, every kind of input and every other tool closes. A landing that is refused opens them again and delivers the held input. Once the handoff result is durable, the agent loop ends without ordinary turn-end policy.
 
 ## ARCH-SESSIONS-027: One kernel boundary delivers session input
 
@@ -250,3 +250,12 @@ Not: Storing a damaged batch as a gap entry that hides the damage.
 
 Only the live turn owner writes results into its conversation's open tool exchange. Activation, reattach, Resume, and recovery write there only when no turn owns it: no live turn runs in this process, and the owning process is proven gone. A result that says a call did not finish needs that evidence.
 Because: The committed branch does not show results that a live turn still holds.
+
+## ARCH-SESSIONS-058: A child in its parent's directory shares its parent's machine
+
+A child whose execution directory lies inside its parent's work tree works on its parent's cloud machine, and only the parent's landing brings that work back. The parent's changes land before a child starts anywhere else, and a conflict refuses that launch.
+Because: A child on another computer otherwise works, or publishes, without the files that its parent just wrote.
+
+## ARCH-SESSIONS-059: Work that did not land fails its attempt
+
+An attempt whose changes cannot land ends as failed, for a subagent and a workflow agent alike. Its typed result names the files and the kept copy, so no parent or later phase reads it as completed. A Resume or a later attempt continues from the kept copy, which stays until its work lands or its session is deleted.

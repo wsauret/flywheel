@@ -50,20 +50,20 @@ Not: A runtime inside the terminal process, which gives a project one runtime pe
 
 ## ARCH-RUNTIME-006: Interactive production runs in three placements
 
-Each open project runs in three placements. The account process owns the public protocol, control, the public UI sequence, passive history reads, and startup maintenance. One state Worker owns the primary store, session lifecycle, ordered writes, generation fencing, and recovery. One executor process owns the runner host, providers, tools, transcripts, model resolution, and conversation search. Placement and transport change without creating another logical runtime. A focused test may host a composition in-process, substituting only placement or transport. Production has no backend selector, and tests get no alternative runtime semantics. An in-process test proves neither process isolation nor socket lifetime.
+Each open project runs in three placements. The account process owns the public protocol, control, the public UI sequence, passive history reads, and startup maintenance. One state Worker owns the primary store, session lifecycle, ordered writes, generation fencing, and recovery. One executor process owns the runner host, providers, tool dispatch, transcripts, model resolution, and conversation search. Placement and transport change without creating another logical runtime. A focused test may host a composition in-process, substituting only placement or transport. Production has no backend selector, and tests get no alternative runtime semantics. An in-process test proves neither process isolation nor socket lifetime.
 Because: Provider and store bursts must not starve public control and rendering, and a turn must outlive the client that started it.
 Not: Running the runtime on the terminal's render event loop.
 
 ## ARCH-RUNTIME-007: A project's composition moves as a whole
 
-A project's control composition, state Worker, primary store, executor generations, and working tree are always on one machine. A project runs on another machine only when that machine's runtime opens the whole composition.
+A project's control composition, state Worker, primary store, executor generations, and working tree are always on one computer. A project runs on another computer only when that computer's runtime opens the whole composition. A cloud machine holds no part of the composition, only a copy of one agent's execution directory and the tools that work on it (ARCH-RUNTIME-098).
 
-Because: Write acknowledgement is one round trip per item, recovery reads the working tree and the process table, and process exit is observable only on the same machine.
-Not: Running the executor on a different machine from its state Worker and primary store.
+Because: Write acknowledgement is one round trip per item, recovery reads the working tree and the process table, and process exit is observable only on the same computer.
+Not: Running the executor on a different computer from its state Worker and primary store.
 
 ## ARCH-RUNTIME-008: Installed and dev lanes never share account state
 
-A compiled build serves the installed lane and a checkout run the dev lane. The running executable alone decides the lane, once at startup. Lane-scoped account resources derive from the account data root and the lane. These include discovery, the attach credential, the identity record, the start lock, the hub port, relay identity, remote pairings, and the service-manager registration. A client dials and starts only its own lane's service. Resources serving one device across both lanes, such as paired-device records and push subscriptions, are machine-wide and independent of lane pairings.
+A compiled build serves the installed lane and a checkout run the dev lane. The running executable alone decides the lane, once at startup. Lane-scoped account resources derive from the account data root and the lane. These include discovery, the attach credential, the identity record, the start lock, the hub port, relay identity, remote pairings, cloud machine images, and the service-manager registration. A client dials and starts only its own lane's service. Resources serving one device across both lanes, such as paired-device records and push subscriptions, are machine-wide and independent of lane pairings.
 
 ## ARCH-RUNTIME-081: A dev-lane service is resident only under its registered job
 
@@ -152,7 +152,7 @@ Not: Closing a channel or ending a generation on backpressure, a lost socket, or
 
 ## ARCH-RUNTIME-020: Process exit is the only death signal
 
-Process exit, observed through owned-process supervision, is the only death signal; a socket close never implies death. Executor responsiveness is judged by account-side heartbeat periods in which a host sleep or an account stall adds no silence, and a wedge proof ends a generation only while something waits for it to answer. A start has no deadline while heartbeats continue, and the account records the cause of every generation end.
+Process exit, observed through owned-process supervision, is the only death signal of a process on the project's computer, and only the provider states that a cloud machine ended (ARCH-RUNTIME-099). A socket close never implies death. Executor responsiveness is judged by account-side heartbeat periods in which a host sleep or an account stall adds no silence, and a wedge proof ends a generation only while something waits for it to answer. A start has no deadline while heartbeats continue, and the account records the cause of every generation end.
 
 ## ARCH-RUNTIME-021: Tool commands run at lower priority inside a normal service class
 
@@ -216,13 +216,13 @@ A project that a service leaves with work continues at the next open. A service 
 
 ## ARCH-RUNTIME-033: Running commands cross a replacement and are never rerun
 
-A planned replacement never waits for, ends, or reruns a running shell command, including a child session's. It first stops each script, and then moves held foreground commands to the background. Each host saves its scripts as it closes (ARCH-TOOLS-090). It hands each running command, through its supervisor, to the successor's owner, which adopts it before it resumes any session. The command's output is a log file. Its supervisor owns its exit status and deadline and keeps its build declared live until the end. An adopting owner first proves the supervisor alive, so a reused process id is never adopted.
+A planned replacement never waits for, ends, or reruns a running shell command, including a child session's. It stops each script, then moves held foreground commands to the background. Each host saves its scripts as it closes (ARCH-TOOLS-090). It hands each command on the project's computer, through its supervisor, to the successor's owner, which adopts it before it resumes any session. The command's output is a log file. Its supervisor owns its exit status and deadline and keeps its build declared live until the end. An adopter first proves the supervisor alive, so a reused process id is never adopted.
 Because: Waiting would keep every project and client of the account on the previous build for as long as one command runs.
 Not: Waiting for running commands before a replacement.
 
 ## ARCH-RUNTIME-034: Cross-build handover state carries versions
 
-Every record and channel word that two builds read across a replacement carries a version from its first release. A supervisor answers a word of a version it does not speak by naming the versions it does. A reader that meets an unknown version reports it, leaves it unchanged, and offers no control that nothing could answer.
+Every record and channel word that two builds read across a replacement carries a version from its first release. A supervisor or a tool host answers a word of a version it does not speak by naming the versions it does. A reader that meets an unknown version reports it, leaves it unchanged, and offers no control that nothing could answer.
 Because: Two builds read the same in-flight state across a replacement.
 
 ## ARCH-RUNTIME-035: A Windows executor container releases its members' children
@@ -287,7 +287,7 @@ Because: A service manager gives only a minimal PATH, and tools add their direct
 
 ## ARCH-RUNTIME-046: Shell load is admitted by processor use, not by container count
 
-No project runtime bounds how many shell containers run. Each project executor registers every shell container it launches or adopts with the account's processor admission (ARCH-TOOLS-051). Registration lasts until the owned exit observes an empty container or the executor hands the command to the next build. The account releases every container of a closed executor generation. Stop, Detach, and owner shutdown never wait for admission. Admission changes no ownership, persistence, or containment.
+No project runtime bounds how many shell containers run. Each project executor registers every shell container it launches or adopts on its own computer with the account's processor admission (ARCH-TOOLS-051). Registration lasts until the owned exit observes an empty container or the executor hands the command to the next build. The account releases every container of a closed executor generation. Stop, Detach, and owner shutdown never wait for admission. Admission changes no ownership, persistence, or containment.
 Not: A per-project count of shell containers, which bounds no processor use and queues cheap commands behind idle services.
 
 ## ARCH-RUNTIME-047: Engine child-completion notices never reach the parent
@@ -479,3 +479,45 @@ Not: The configuration lock on the Worker, because a blocking window on that loc
 A headless channel settles only when the root's work is no longer busy and the root's totals state every usage that the work recorded. After a cancel, it waits only until the root's own turn has stopped, which the same runtime query states, and the work that the turn launched keeps running. A budget read after settlement therefore states the whole turn. A totals read that fails ends the turn with an error.
 Because: A client that sums usage would otherwise miss the last model request of every turn.
 Not: A channel that reports stale totals as settled.
+
+## ARCH-RUNTIME-097: Each agent works in one execution environment
+
+An execution environment answers an agent's environment facts, workspace tool calls, processes, path checks, file capture, and landing. The project's computer is one implementation, where landing has nothing to do. A cloud machine is the other. The agent loop, the prompts, and the handoff checks ask the environment and never the local disk. Instruction files always come from the project's computer.
+Because: Code that assumes an agent's files are on the local disk is wrong for a cloud machine.
+Not: A check for cloud machines at each caller.
+
+## ARCH-RUNTIME-098: A cloud machine runs only workspace tools
+
+The runner host, model requests, logins, store, and session control of every agent stay on the project's computer. A cloud machine runs only workspace tools and their processes, for one agent and the children that share its directory (ARCH-SESSIONS-058).
+Because: Builds, tests, and searches saturate a computer, while an agent loop mostly waits for its model.
+Not: A whole Flywheel on each machine, which puts a login beside the agent's commands and needs a second writer of history.
+
+## ARCH-RUNTIME-099: Only the provider states that a cloud machine ended
+
+Silence, a closed connection, and an unanswered question never prove that a cloud machine ended. The runtime counts silence only while its own event loop runs, then connects again and asks the provider. A machine that runs but stays silent past a bound is ended through the provider. It counts as lost only after the provider confirms the end.
+Not: Starting a second machine while the first can still run.
+
+## ARCH-RUNTIME-100: Captures bound what a lost cloud machine costs
+
+A cloud machine captures its agent's execution directory after each call that can write, and at a bounded interval while a command runs. The project's computer keeps the newest capture and unpacks it only for a landing or a loss. A new machine starts from that capture. Repeated losses without progress between them end the attempt.
+
+## ARCH-RUNTIME-101: One hold names each cloud machine
+
+A cloud machine is requested once its agent has a session and a slot, so that its start overlaps the first model request. A hold (ARCH-SUBSTRATE-024) that names the request is written first, so a repeated request returns the same machine. The machine ends when its agent settles, after its landing. A planned replacement keeps it.
+
+## ARCH-RUNTIME-102: A runtime ends only unclaimed machines of its own
+
+The identity of a machine image names the Flywheel installation, lane, and project that made it. When a project opens, its runtime ends each machine of its own image that no hold claims. It never judges a machine of another image. A copied project carries no hold.
+Because: Several computers and lanes can use one cloud account and one project path.
+
+## ARCH-RUNTIME-103: One image prepares the machines of a project
+
+Each project has one machine image for each lane and installation, built from files that the project's computer sends. One tracked, repeatable setup script installs its dependencies, and it runs again on a machine whose script or dependency files differ from the image. The account service refreshes the image in the background, one build at a time. The active image serves until the new one is ready.
+
+## ARCH-RUNTIME-104: An agent's placement is decided once
+
+One launch owner decides from the project's setting and the launch whether an agent works on a cloud machine or on the project's computer. It records the decision with the agent's session, and restarts and Resume keep it. A machine that cannot start never moves the agent.
+
+## ARCH-RUNTIME-105: Agents that start together share one capture
+
+The files of an execution directory are captured once for all agents that one step launches there. That capture is the first state against which their landings merge (ARCH-TOOLS-096).

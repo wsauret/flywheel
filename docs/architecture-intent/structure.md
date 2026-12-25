@@ -18,9 +18,9 @@ Because: A search over every order of these subsystems found that this order rev
 
 Not: A shared kernel directory that every subsystem imports, which hides the circle instead of removing it.
 
-## ARCH-STRUCTURE-043: The source tree holds the binary, and other hosts are workspace members
+## ARCH-STRUCTURE-043: The source tree holds the build, and other hosts are workspace members
 
-The source tree holds the runtime and the terminal client, which compile into the Flywheel binary. A host that runs on another platform is its own workspace member beside the source tree, with its own runtime types, dependencies, and deploy. These hosts are the web client in a browser, the editor extension in the editor, the desktop app in its native window, and the relay service with its hosted phone page.
+The source tree holds the runtime and the terminal client, which compile into the Flywheel binary, and the tool host for cloud machines, which runs the same tool code on the same runtime. A host that needs other runtime types or its own deploy is its own workspace member beside the source tree. These hosts are the web client in a browser, the editor extension in the editor, the desktop app in its native window, and the relay service with its hosted phone page.
 Because: The source layers, their type checks, and the release archive assume one runtime, and a host for another platform or another deploy schedule would bring foreign types and dependencies into all three.
 Not: A source layer or a module for the relay or another separately deployed host.
 
@@ -58,7 +58,7 @@ Not: Producers that filter events in advance for particular consumers.
 
 ## ARCH-STRUCTURE-008: A capability is a module unless it is kernel
 
-The kernel is the event store, session manager, conversation and its recovery, and runner. It also includes provider admission and the failover walk, protocol core, transcript, composer, session catalog, config, and auth store. Every other capability is a module with one id, one home in each layer it reaches, and one entry in each registry it reaches.
+The kernel is the event store, session manager, conversation and its recovery, runner, and the execution environment of an agent with its local implementation. It also includes provider admission and the failover walk, protocol core, transcript, composer, session catalog, config, and auth store. Every other capability is a module with one id, one home in each layer it reaches, and one entry in each registry it reaches.
 Not: Adding a non-kernel capability directly into kernel code.
 
 ## ARCH-STRUCTURE-009: The module system is internal and static
@@ -237,3 +237,8 @@ Handoff exposure derives only from handoff capture, and process exposure derives
 ## ARCH-STRUCTURE-042: Hooks are typed callbacks on their owning boundary
 
 A runtime or workflow hook is a typed callback that its owning boundary declares and calls. Tool dispatch adds a post-call hook only where a concrete consumer reads it. A hook that affects model-visible context or durable state follows ARCH-CONTEXT-003.
+
+## ARCH-STRUCTURE-048: One module supplies cloud machines
+
+The kernel owns the contract of an execution environment and its local implementation. At most one enabled module contributes another implementation, and a second contribution is a composition error. The kernel names no cloud provider. The contribution loads nothing until a project uses it. An agent keeps the environment of its launch when the module turns off.
+Not: A module gate that replaces tool execution, because a gate only allows or refuses.

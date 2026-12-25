@@ -4,7 +4,7 @@ This file states how Flywheel builds and publishes releases, installs builds, an
 
 ## ARCH-DISTRIBUTION-001: One build moves as one unit
 
-A build is one inseparable unit of the executable, its native payload, the universal tokenizer asset, the platform's Claude engine, fonts, the complete built web client, and the desktop app where its target supports one. Each target's archive carries all of it. Nothing replaces part of a build, and nothing replaces a build's directory in place.
+A build is one inseparable unit. It holds the executable, its native payload, the universal tokenizer asset, the platform's Claude engine, fonts, and the complete built web client. It also holds the tool host for cloud machines, and the desktop app where its target supports one. Each target's archive carries all of it. Nothing replaces part of an installed build, and nothing replaces a build's directory in place.
 
 Because: A running process loads native, tokenizer, and browser assets lazily, so a partial or in-place replacement makes it read another build's files.
 Not: Replacing the executable, or a version directory, in place.
@@ -145,7 +145,7 @@ On every platform, an installer leaves an unrecognized entry at a name that it p
 
 ## ARCH-DISTRIBUTION-030: A dev service runs one source snapshot under the build proof rule
 
-Every command of the dev entry runs from one snapshot of its checkout's source, fixed when the command starts. Every process of a dev service, including its Workers, guardian, executors, supervisors, and bundled engine programs, loads that same snapshot and its web client. Each snapshot is a build of the dev lane under the same proof and refusal rules as an installed build, and an unreadable proof record lets no sweep remove a snapshot.
+Every command of the dev entry runs from one snapshot of its checkout's source, fixed when the command starts. Every process of a dev service, including its Workers, guardian, executors, supervisors, and bundled engine programs, loads that same snapshot and its web client. The tool host that it sends to a cloud machine is built from that snapshot. Each snapshot is a build of the dev lane under the same proof and refusal rules as an installed build, and an unreadable proof record lets no sweep remove a snapshot.
 Because: Agents edit the checkout, so a running service must never restart onto a half-written tree.
 
 ## ARCH-DISTRIBUTION-031: A terminal's launch state crosses a re-execution once

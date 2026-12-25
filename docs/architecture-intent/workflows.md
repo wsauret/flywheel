@@ -106,7 +106,7 @@ A worker receives one bounded request and returns one typed outcome. The attempt
 
 ## ARCH-WORKFLOWS-022: An attempt commits before its worker exists
 
-An attempt's start, with the member session that ARCH-SESSIONS-009 describes, commits before any worker is acquired or provider work begins, and its outcome with every companion commits before anything is published. Preflight and drift checks complete before worker acquisition, and a failed or conflicting commit starts no worker.
+An attempt's start, with the member session that ARCH-SESSIONS-009 describes, commits before any worker or cloud machine is acquired or provider work begins, and its outcome with every companion commits before anything is published. Preflight and drift checks complete before worker acquisition, and a failed or conflicting commit starts no worker.
 
 ## ARCH-WORKFLOWS-023: A worker conversation begins with its brief
 
