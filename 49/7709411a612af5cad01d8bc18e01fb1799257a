@@ -1,0 +1,40 @@
+docs/architecture-intent/tools.md
+  h_4b47e9e4a8b456 146
+src/infra/substrate/file-mutations/not-applied-files.ts
+  h_4b47e9e4a8b456 4-5,25,27-28,72,74
+src/orchestration/agent-runtime/tools/bash/execution/managed-command.ts
+  h_4b47e9e4a8b456 17,111-113,194-196,206-207,279-281,283-285,439,453-454,616,628,655-656
+src/orchestration/agent-runtime/tools/bash/execution/shell-execution.ts
+  h_4b47e9e4a8b456 92-100,171-173,181-185,226
+src/orchestration/agent-runtime/tools/bash/execution/shell-runtime-types.ts
+  h_4b47e9e4a8b456 95-97
+src/orchestration/agent-runtime/tools/bash/private-copy/bash-copy-rebase.ts
+  h_4b47e9e4a8b456 67,72,86
+src/orchestration/agent-runtime/tools/bash/private-copy/bash-project-mutation.ts
+  h_4b47e9e4a8b456 98-99,264-268,270,290,382-385,396,398,406-407,413,420-421,426,431,433,441-446,465,471-476,484,489,565,567
+tests/integration/local/_bash-mutation-repository.ts
+  h_4b47e9e4a8b456 129
+tests/unit/infra/substrate/session-content.test.ts
+  h_4b47e9e4a8b456 165,167
+tests/unit/orchestration/agent-runtime/tools/bash/private-copy/_bash-mutations-harness.ts
+  h_4b47e9e4a8b456 15,57,63
+tests/unit/orchestration/agent-runtime/tools/bash/private-copy/tools-bash-mutation-evidence.test.ts
+  h_4b47e9e4a8b456 1,7,15,297,311-332,335,337,340,344,347-348,351-444
+tests/unit/orchestration/agent-runtime/tools/bash/private-copy/tools-bash-mutations.test.ts
+  h_4b47e9e4a8b456 178,487,570
+tests/unit/protocol/client/chat/transcript/file-change-body.test.ts
+  h_4b47e9e4a8b456 87,125,127
+tests/unit/tui/transcript/output-blocks/tools/tool-entry-shell-mutations.test.ts
+  h_4b47e9e4a8b456 171
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "497709411a612af5cad01d8bc18e01fb1799257a",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
