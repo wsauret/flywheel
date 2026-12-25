@@ -1,0 +1,30 @@
+tests/helpers/code-mode-worker.ts
+  h_4b47e9e4a8b456 1,4,53-69,93
+tests/unit/bench/guidance-capacity.test.ts
+  h_4b47e9e4a8b456 11-12,53,86-87,90-91
+tests/unit/infra/providers/auth/store/auth-profile-store.test.ts
+  h_4b47e9e4a8b456 3-4,15-54,255,286,341,344,346,380-388,404-405,409-410,434-436,440-443,448-450,452-453,467
+tests/unit/orchestration/app-service/executor/project-executor-client.test.ts
+  h_4b47e9e4a8b456 209-210,235-236,240-242
+tests/unit/orchestration/chat/_chat-session-agent-runtime-fixtures.ts
+  h_4b47e9e4a8b456 382-383,385
+tests/unit/orchestration/chat/chat-session-restored-wait.test.ts
+  h_4b47e9e4a8b456 412-413,532-536
+tests/unit/orchestration/modules/code-mode/code-interruption.test.ts
+  h_4b47e9e4a8b456 1,79,101,279-290,298,302
+tests/unit/orchestration/modules/code-mode/service.test.ts
+  h_4b47e9e4a8b456 7,15-20,43-45,62,97,164,185,209,229,231-238,246-248,252
+tests/unit/tui/transcript/output-window/output-window-measurement-work.test.tsx
+  h_4b47e9e4a8b456 10,50-52
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "8223b1a351c82b5b903c6d2b957c20e14eacd0be",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
