@@ -1,31 +1,30 @@
 import { resolve } from "node:path"
 import { getSystemErrorMap } from "node:util"
-import { canonicalMutationPath } from "../../../../infra/process/locks/file-mutation-queue.js"
 import { errorMessage } from "../../../../infra/diagnostics/error-message.js"
 import { errnoCode } from "../../../../infra/platform/files/system-error.js"
 import type { DispatchedToolContext, RuntimeTool, RuntimeToolInput, ToolResult } from "../types.js"
-import { sessionPathInput } from "./tool-paths.js"
+import { prepareSessionPathInput } from "./tool-paths.js"
 
 // What the forms of the file tools that only scripts call share. A program cannot notice a repaired path, so these
 // calls take a path as it is written, except the session paths and the home directory that the native tools also know.
 
 interface ScriptFileTool extends Omit<RuntimeTool, "prepareAdmission" | "execute"> {
   /** What the path of a call must be. */
-  readonly target: Parameters<typeof sessionPathInput>[2]
+  readonly target: Parameters<typeof prepareSessionPathInput>[2]
   /** Runs a call on `target`, the one path that its admission also named. A call without a path means the execution
    *  directory. */
   readonly execute: (input: RuntimeToolInput, context: DispatchedToolContext, target: string) => Promise<ToolResult>
 }
 
-/** A tool as a script reaches it: its admission names the physical target of its `path` for the gates that judge a path,
+/** A tool as a script reaches it: its admission names the target of its `path` for the gates that judge a path,
  *  and a file system error becomes its result (`fileFailure`). */
 export function scriptFileTool({ target, execute, ...tool }: ScriptFileTool): RuntimeTool {
   return {
     ...tool,
     prepareAdmission: async (input, context) => {
-      const prepared = sessionPathInput(input, context, target, undefined, resolve)
+      const prepared = await prepareSessionPathInput(input, context, target, { literal: true })
       const { path } = prepared.repair?.input ?? input
-      return typeof path === "string" ? { ...prepared, reservedPaths: [canonicalMutationPath(resolve(context.executionCwd, path))] } : prepared
+      return typeof path === "string" ? { ...prepared, reservedPaths: [resolve(context.executionCwd, path)] } : prepared
     },
     execute: async (input, context) => {
       const path = resolve(context.executionCwd, typeof input.path === "string" ? input.path : ".")

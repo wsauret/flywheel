@@ -10,7 +10,7 @@ import { OMISSION_REASON_TEXT } from "../../../../protocol/client/chat/transcrip
 import { FileEditRefusal, publishFileEdits, type FileEditContext, type FileEditOperationOptions, type FileEditPublication, type FileEditPublicationOutcome, type PlannedFileEdit } from "../file-edits/file-edit-operation.js"
 import { settleFileMutationArtifact } from "./file-mutation-artifact.js"
 import type { FileReadStaleness, LineRange } from "../files/file-read-ledger.js"
-import { resolveToolPath } from "../files/tool-paths.js"
+import { toolPathOf } from "../files/tool-paths.js"
 import type { ToolContext, ToolResult } from "../types.js"
 
 interface ToolFileEditPlan extends PlannedFileEdit {
@@ -29,14 +29,13 @@ const MODEL_DIFF_LINE_LIMIT = 120
 const utf8Decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true })
 
 /** What publishing as a tool call reads of the call's context. */
-type ToolPublicationContext = Pick<ToolContext, "executionCwd" | "signal" | "sessionEventWriter" | "toolUseId" | "modelRequestId" | "parentToolUseId" | "readLedger" | "projectionReader" | "attributionIdentity"> & Pick<FileEditContext, "diffBudget">
+type ToolPublicationContext = Pick<ToolContext, "executionCwd" | "signal" | "sessionEventWriter" | "toolUseId" | "modelRequestId" | "parentToolUseId" | "readLedger" | "projectionReader" | "attributionIdentity" | "readToolPath"> & Pick<FileEditContext, "diffBudget">
 
 /** Publishes through the shared publisher as this tool call: every item carries the call's origin, and each
  * settled item feeds Git AI attribution and the read ledger. Paths resolve against `context.executionCwd`
  * and stay the display paths. `resolvePath` replaces the native tools' path repair. Throws what the publisher throws. */
 export async function publishToolFileEditOutcome<Plan extends PlannedFileEdit>(context: ToolPublicationContext, options:Pick<FileEditOperationOptions<Plan>, "paths" | "admit" | "plan" | "withQueues" | "onPrepared" | "expected" | "resolvePath">): Promise<FileEditPublicationOutcome<Plan>> {
-  const resolvePath = options.resolvePath ?? resolveToolPath
-  const resolvedPaths = new Map(options.paths.map(path => [path, resolvePath(context.executionCwd, path)]))
+  const resolvedPaths = new Map(await Promise.all(options.paths.map(async path => [path, options.resolvePath ? options.resolvePath(context.executionCwd, path) : await toolPathOf(context, path)] as const)))
   return publishFileEdits({
     executionCwd: context.executionCwd,
     signal: context.signal,
@@ -175,7 +174,7 @@ export async function publishToolFileEdits(context: ToolContext, { script, ...op
     if (failure) return { ...failure, outcome: context.signal?.aborted ? "interrupted" : "error" }
     let message = errorMessage(error)
     if (context.sessionEventWriter && !context.toolUseId && message === "File mutation publication requires an origin") message = "file-mutating tool dispatched without toolUseId"
-    for (const path of options.paths) message = message.replaceAll(resolveToolPath(context.executionCwd, path), path)
+    for (const path of options.paths) message = message.replaceAll(await toolPathOf(context, path), path)
     return { content: boundedMutationReport(`${options.label} failed: ${message}`), outcome: context.signal?.aborted ? "interrupted" : "error" }
   }
 }

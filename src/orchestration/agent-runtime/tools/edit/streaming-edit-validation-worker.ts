@@ -26,22 +26,14 @@ function key(identity: StreamingEditValidationWorkerIdentity): string {
 }
 
 function captureSnapshot(retention: SnapshotRetention, executionCwd: string, path: string): FileSnapshot {
-  const authority = RetainedFileEditAuthority.admitWritable(resolve(executionCwd, path))
-  try {
-    const snapshot = {
-      path,
-      ...(authority.admittedFile ? { content: authority.strictText() } : {}),
-    }
-    const bytes = Buffer.byteLength(snapshot.path) + Buffer.byteLength(snapshot.content ?? "")
-    if (retainedSnapshotBytes + bytes > FILE_EDIT_LIMITS.maxOutputBytes) {
-      throw new Error("streaming validation snapshot budget unavailable")
-    }
-    retention.snapshotBytes += bytes
-    retainedSnapshotBytes += bytes
-    return snapshot
-  } finally {
-    authority.close()
+  const content = RetainedFileEditAuthority.readDetachedText(resolve(executionCwd, path))
+  const bytes = Buffer.byteLength(path) + Buffer.byteLength(content ?? "")
+  if (retainedSnapshotBytes + bytes > FILE_EDIT_LIMITS.maxOutputBytes) {
+    throw new Error("streaming validation snapshot budget unavailable")
   }
+  retention.snapshotBytes += bytes
+  retainedSnapshotBytes += bytes
+  return { path, ...(content === undefined ? {} : { content }) }
 }
 
 function release(validatorKey: string): void {

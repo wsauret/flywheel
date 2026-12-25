@@ -2,12 +2,11 @@ import type { ContainedFileMetadata } from "../../../../infra/platform/files/des
 import type { LineRange } from "../files/file-read-ledger.js";
 import { type PatchPlan, planPreparedPatch } from "../../../../infra/substrate/file-mutations/file-edit/patch-plan.js";
 import { type PreparedOperation, type PreparedPatch, preparePatch } from "../../../../infra/substrate/file-mutations/file-edit/patch-parser.js";
-import { canonicalMutationPath } from "../../../../infra/process/locks/file-mutation-queue.js";
 import type { AdmittedFileEdit, PlannedFileEdit } from "../file-edits/file-edit-operation.js";
 import { boundedMutationReport, publishToolFileEdits } from "./file-edit-tool-adapter.js";
 import { lineRangeOfByteSpans } from "../files/file-read-ledger.js";
 import { MAX_FILE_EDIT_BYTES, RetainedFileEditAuthority } from "../file-edits/retained-file-edit-host.js";
-import { resolveToolPath, sessionPathInput } from "../files/tool-paths.js";
+import { prepareSessionPathInput, toolPathOf } from "../files/tool-paths.js";
 import type { RuntimeTool, RuntimeToolInput, ToolContext, ToolResult } from "../types.js";
 
 /** The Codex V4A envelope, in the Lark form OpenAI custom tools constrain generation with. */
@@ -91,7 +90,6 @@ export const applyPatchDefinition: RuntimeTool = {
   validatesOwnInput: true,
   isConcurrencySafe: false,
   prepareAdmission: async (input, context) => {
-    const { executionCwd } = context;
     const patch = patchText(input);
     if (patch === undefined) throw new Error("apply_patch expects a patch string");
     const preparedPatch = preparePatch(patch);
@@ -100,13 +98,13 @@ export const applyPatchDefinition: RuntimeTool = {
     if (preparedPatch.ignoredEmptyUpdates?.length) notices.push(`Note: ignored empty update sections: ${preparedPatch.ignoredEmptyUpdates.join(", ")}.`);
     for (const path of preparedPatch.paths) {
       if (!path.startsWith("~")) continue;
-      const expanded = sessionPathInput({ path }, context, "new-file");
+      const expanded = await prepareSessionPathInput({ path }, context, "new-file");
       if (expanded.repair) notices.push(expanded.repair.notice);
     }
     const normalized = notices.length === 0 ? input : { ...input };
     preparedPatches.set(normalized, preparedPatch);
     return {
-      reservedPaths: preparedPatch.paths.map(path => canonicalMutationPath(resolveToolPath(executionCwd, path))),
+      reservedPaths: await Promise.all(preparedPatch.paths.map(path => toolPathOf(context, path))),
       ...(notices.length === 0 ? {} : { repair: { input: normalized, notice: notices.join("\n") } }),
     };
   },
@@ -119,8 +117,8 @@ export const applyPatchDefinition: RuntimeTool = {
     const result = await publishToolFileEdits(context, {
       label: "Patch",
       paths: preparedPatch.paths,
-      admit: resolvedPath => {
-        const authority = RetainedFileEditAuthority.admitWritable(resolvedPath);
+      admit: async resolvedPath => {
+        const authority = await RetainedFileEditAuthority.admitWritable(resolvedPath);
         if (authority.admittedFile && authority.text === undefined) {
           authority.close();
           throw new Error(`${resolvedPath} is not valid UTF-8`);

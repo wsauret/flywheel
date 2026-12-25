@@ -1,6 +1,6 @@
 import { release, type, version } from "node:os";
 import type { CapabilityCheck } from "../../../../infra/definitions/capability-text.js";
-import { detectShell, isGitRepo, isGitWorktree, localDate } from "../../../../infra/environment/env-detection.js";
+import { detectShell, heldGitStatus, localDate } from "../../../../infra/environment/env-detection.js";
 import { canonicalModelId } from "../../../../infra/providers/model-id.js";
 import type { ModelInfo } from "../../../../infra/providers/llm/models/models.js";
 import { redactSecrets } from "../../../../infra/redact-secrets.js";
@@ -100,16 +100,17 @@ export function claudeKnowledgeCutoff(modelId: string): string | undefined {
 }
 
 /**
- * The facts of the environment reminder that opens a conversation in `cwd`, read now from this process: the working
- * directory, its git state, and the platform, shell, and OS version, by the engine's own rules for a
- * macOS or Linux host. Every opening environment reminder that Flywheel writes states these facts, and the Claude
+ * The facts of the environment reminder that opens a conversation in `cwd`: the working directory, its git state as
+ * the model step refreshed it (`heldGitStatus`), and the platform, shell, and OS version, by the engine's own rules
+ * for a macOS or Linux host. Every opening environment reminder that Flywheel writes states these facts, and the Claude
  * Agent SDK bridge compares them with a conversation's opening reminder before the engine states the reminder again.
  * On Windows the engine can name another shell than these facts; the bridge writes the engine's rows with the engine's
  * shell, so the comparison of these facts still decides what the engine states.
  */
 export function environmentFacts(cwd: string): HostEnvironment {
+  const git = heldGitStatus(cwd);
   return {
-    kind: "environment", workingDirectory: cwd, isWorktree: isGitWorktree(cwd), isGitRepo: isGitRepo(cwd), platform: process.platform,
+    kind: "environment", workingDirectory: cwd, isWorktree: git.worktree, isGitRepo: git.repository, platform: process.platform,
     shell: canonicalShell(), osVersion: `${process.platform === "win32" ? version() : type()} ${release()}`,
   };
 }

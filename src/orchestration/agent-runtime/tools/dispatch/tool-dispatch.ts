@@ -24,10 +24,12 @@ import type { GateAdmission } from "./tool-concurrency-gate.js";
 import { coerceToolCallInput, describeInputRepair, type CoercedToolCallInput } from "../input/coerce-input.js";
 import { formatToolInputProblems, validateToolInput } from "../input/validate-input.js";
 import { toolNamesForActions } from "./tool-exposure-planner.js";
-import type { DispatchedToolContext, RuntimeTool, RuntimeToolInput, ShellCommand, ToolAdmissionContext, ToolContext, ToolDispatchContext, ToolResult } from "../types.js";
+import type { DispatchedToolContext, RuntimeTool, RuntimeToolInput, ShellCommand, ToolAdmissionContext, ToolContext, ToolDispatchContext, ToolPathReader, ToolResult } from "../types.js";
 import { createToolRegistry, shellCommandOf } from "./tool-catalog.js";
 import { TOOL_RESULT_MAX_BYTES } from "../results/truncation.js";
 import { publishFileMutationAttribution } from "../edit/file-mutation-artifact.js";
+import { createToolPathReader } from "../files/tool-paths.js";
+import { resolveCanonicalMutationPath } from "../../../../infra/process/locks/file-mutation-queue.js";
 
 const log = Log.create({ service: "tool-dispatch" });
 
@@ -63,7 +65,12 @@ export interface PreparedToolCall {
   /** The request's capability admission of the resolved name (ARCH-RUNTIME-068). */
   readonly capabilityAdmission: PreparedCallCapabilityAdmission;
   admissionPreparation?: Promise<void>;
+  /** The paths that the call reserves, as its admission preparation read them (`RuntimeTool.prepareAdmission`). */
+  reservedPaths?: readonly string[];
+  /** Their canonical identities when the call was prepared, which its concurrency permit holds. */
   preparedReservedPaths?: readonly string[];
+  /** The call's one reading of each path that it names, for its admission, its module gate, and its handler alike. */
+  readonly readToolPath: ToolPathReader;
   /** Leads the result when argument coercion or admission preparation repaired the model's input, one line per repair. */
   repairNotice?: string;
   /** The coercion of the input and its validation verdict, until the final validation keeps or discards them. */
@@ -80,6 +87,9 @@ export interface ToolExecutionGateInput {
   readonly sessionId?: string;
   readonly executionCwd: string;
   readonly preparedReservedPaths: readonly string[];
+  /** The call's own path readings, so a gate that reads a path of the input judges the file that the handler opens
+   *  (`toolPathOf`). Absent for a person's shell command, which names no path input. */
+  readonly readToolPath?: ToolPathReader;
   /** A chat action can run before an agent has assembled its module runtimes. */
   readonly projectionReader?: AsyncEventReadSurface;
   /** The runtimes of this runner's enabled modules; a gate reads its own through its handle. */
@@ -110,11 +120,12 @@ function immutable<Value>(value: Value): Readonly<Value> {
   return value;
 }
 
-function descriptorPaths(prepared: PreparedToolCall, executionCwd: string): readonly string[] {
-  return prepared.preparedReservedPaths ?? prepared.tool?.reservedPaths?.(prepared.input, executionCwd) ?? [];
+/** Where the reserved paths lead now. */
+function canonicalTargets(reservedPaths: readonly string[] = []): Promise<readonly string[]> {
+  return Promise.all(reservedPaths.map(resolveCanonicalMutationPath));
 }
 
-function immutableGateInput(prepared: PreparedToolCall, context: ToolContext): ToolExecutionGateInput {
+function immutableGateInput(prepared: PreparedToolCall, context: ToolContext, preparedReservedPaths: readonly string[]): ToolExecutionGateInput {
   const { call, input } = prepared;
   const immutableInput = immutable(structuredClone(input));
   const shell = prepared.tool && shellCommandOf(prepared.tool.name, immutableInput, context.executionCwd);
@@ -125,7 +136,8 @@ function immutableGateInput(prepared: PreparedToolCall, context: ToolContext): T
     ...(shell ? { shell } : {}),
     ...(context.sessionId ? { sessionId: context.sessionId } : {}),
     executionCwd: context.executionCwd,
-    preparedReservedPaths: [...descriptorPaths(prepared, context.executionCwd)],
+    preparedReservedPaths,
+    readToolPath: prepared.readToolPath,
     modules: context.moduleRuntimes ?? NO_MODULE_RUNTIMES,
   });
 }
@@ -241,6 +253,7 @@ export function prepareToolCall(rawCall: ToolCall, tools: ReadonlyMap<string, Ru
   const call = repairToolCall(rawCall, tools);
   const tool = tools.get(call.name);
   const capabilityAdmission = admission(call.name, call.registrationId);
+  const readToolPath = createToolPathReader();
   if (!tool) {
     const available = [...tools.keys()].join(", ");
     return {
@@ -248,6 +261,7 @@ export function prepareToolCall(rawCall: ToolCall, tools: ReadonlyMap<string, Ru
       tool,
       input: call.input,
       capabilityAdmission,
+      readToolPath,
       validationResult: {
         content: `Unknown tool '${call.name}'; this tool is not registered in the current session. Available tools: ${available}. Either you misspelled the tool name or the tool is not loaded for this run; pick one from the available set.`,
         outcome: "error",
@@ -260,6 +274,7 @@ export function prepareToolCall(rawCall: ToolCall, tools: ReadonlyMap<string, Ru
       tool,
       input: call.input,
       capabilityAdmission,
+      readToolPath,
       validationResult: {
         content: `Tool '${call.name}' was not executed: failed to parse tool arguments: ${call.inputParseError}. Re-send the call with well-formed JSON arguments.`,
         outcome: "error",
@@ -270,7 +285,7 @@ export function prepareToolCall(rawCall: ToolCall, tools: ReadonlyMap<string, Ru
   // here, before a tool's admission preparation can act on the empty input. `details.contractRead` tells the
   // transcript what the call did (PI-AGENT-131), since the same empty input runs a full-form tool.
   if (tool.contract && Object.keys(call.input).length === 0) {
-    return { call, tool, input: call.input, capabilityAdmission, validationResult: { content: tool.contract(), outcome: "ok", details: { contractRead: true } } };
+    return { call, tool, input: call.input, capabilityAdmission, readToolPath, validationResult: { content: tool.contract(), outcome: "ok", details: { contractRead: true } } };
   }
   const repairs: ToolInputRepair[] = [];
   // A custom-grammar tool takes raw text, so its arguments stay as written.
@@ -278,7 +293,7 @@ export function prepareToolCall(rawCall: ToolCall, tools: ReadonlyMap<string, Ru
     verbatimText: tool.wire?.kind === "custom",
     ...(tool.inputKeySynonyms ? { keySynonyms: tool.inputKeySynonyms } : {}),
   });
-  const prepared: PreparedToolCall = { call, tool, input: coerced.input, capabilityAdmission, pendingCoercion: { ...coerced, repairs } };
+  const prepared: PreparedToolCall = { call, tool, input: coerced.input, capabilityAdmission, readToolPath, pendingCoercion: { ...coerced, repairs } };
   if (!tool.prepareAdmission) validatePreparedInput(prepared);
   return prepared;
 }
@@ -299,6 +314,7 @@ function validatePreparedInput(prepared: PreparedToolCall): void {
   if (problems.length > 0) {
     prepared.input = call.input;
     prepared.repairNotice = undefined;
+    prepared.reservedPaths = undefined;
     prepared.preparedReservedPaths = undefined;
     const problemsText = formatToolInputProblems(call.name, pendingCoercion.originalProblems);
     prepared.validationResult = { content: tool.contract ? `${problemsText}\n\n${tool.contract()}` : problemsText, outcome: "error" };
@@ -315,14 +331,17 @@ function validatePreparedInput(prepared: PreparedToolCall): void {
 export async function ensureAdmissionPrepared(prepared: PreparedToolCall, context: ToolAdmissionContext, signal?: AbortSignal): Promise<void> {
   if (!prepared.tool?.prepareAdmission || prepared.validationResult) return;
   const earlierNotice = prepared.repairNotice;
-  prepared.admissionPreparation ??= prepared.tool.prepareAdmission(prepared.input, context, signal).then((result) => {
+  prepared.admissionPreparation ??= prepared.tool.prepareAdmission(prepared.input, { ...context, readToolPath: prepared.readToolPath }, signal).then(async (result) => {
     if (result.repair) {
       // Per call, so DEBUG: the notice leads the durable tool result.
       log.debug("tool input repaired", { tool: prepared.call.name, toolUseId: prepared.call.id });
       prepared.input = result.repair.input;
       prepared.repairNotice = prepared.repairNotice === undefined ? result.repair.notice : `${prepared.repairNotice}\n${result.repair.notice}`;
     }
-    if (result.reservedPaths) prepared.preparedReservedPaths = result.reservedPaths;
+    if (result.reservedPaths) {
+      prepared.reservedPaths = result.reservedPaths;
+      prepared.preparedReservedPaths = await canonicalTargets(result.reservedPaths);
+    }
     validatePreparedInput(prepared);
     // Name and JSON-envelope repairs that a caller noted earlier remain true
     // when final validation discards this preparation's own repairs.
@@ -334,6 +353,22 @@ export async function ensureAdmissionPrepared(prepared: PreparedToolCall, contex
     };
   });
   await prepared.admissionPreparation;
+}
+
+/** Prepares the calls of one batch at the same time, but ends the preparation of each only after that of every call
+ *  that arrived before it. A path takes the file system some time to resolve, so without this a call that names none
+ *  would reach the concurrency gate first, and calls are served in arrival order (ARCH-TOOLS-004). */
+export function createOrderedPreparation(): typeof ensureAdmissionPrepared {
+  /** The last preparation that has not ended, which every later call waits for. */
+  let earlier: Promise<void> | undefined;
+  return (...call) => {
+    const own = ensureAdmissionPrepared(...call);
+    // A call that waits for nothing and prepares nothing starts as if it were alone, and holds up no later call.
+    if (!earlier && !call[0].tool?.prepareAdmission) return own;
+    const inOrder = earlier ? Promise.all([earlier, own]).then(() => {}) : own;
+    earlier = inOrder;
+    return inOrder.then(() => { if (earlier === inOrder) earlier = undefined; });
+  };
 }
 
 /** Leads a result with a notice; image parts keep their order after it. */
@@ -357,7 +392,7 @@ export async function preparedToolAdmission(prepared: PreparedToolCall, context:
   const safety = prepared.tool.isConcurrencySafe;
   const safe = typeof safety === "function" ? safety(prepared.input) : safety;
   if (safe) return { kind: "safe" };
-  const paths = prepared.preparedReservedPaths ?? prepared.tool.reservedPaths?.(prepared.input, context.executionCwd);
+  const paths = prepared.preparedReservedPaths;
   if (paths && paths.length > 0) return { kind: "paths", paths };
   return { kind: "exclusive" };
 }
@@ -400,6 +435,7 @@ export async function executePreparedTool(
     ...baseContext,
     signal: watchdog ? mergeAbortSignals(context.signal, watchdog.signal) : context.signal,
     toolUseId: call.id,
+    readToolPath: prepared.readToolPath,
     outputByteBudget: Math.min(TOOL_RESULT_MAX_BYTES, context.toolResultWireBytes ?? TOOL_RESULT_MAX_BYTES) - (prepared.repairNotice === undefined ? 0 : Buffer.byteLength(`${prepared.repairNotice}\n`, "utf-8")),
     ...(call.modelRequestId ? { modelRequestId: call.modelRequestId } : {}),
     ...(onExecutionOutput ? { onExecutionOutput: (text: string) => { resetWatchdog(); onExecutionOutput(text); } } : {}),
@@ -412,7 +448,9 @@ export async function executePreparedTool(
   // moved to the done record rather than being lost with it.
   log.debug("tool execution start", { tool: call.name, toolUseId: call.id, sessionId: context.sessionId, artifactScopeId: context.artifactScopeId, modelRequestId: call.modelRequestId });
   try {
-    const decision = options.gate ? await gateDecision(options.gate, immutableGateInput(prepared, context)) : undefined;
+    // The call can have waited for its permit while an earlier call moved a link on its path, so the gate judges where
+    // the path leads now.
+    const decision = options.gate ? await gateDecision(options.gate, immutableGateInput(prepared, context, await canonicalTargets(prepared.reservedPaths))) : undefined;
     if (decision?.kind === "veto") {
       log.info("tool vetoed by capability gate", { tool: call.name, toolUseId: call.id });
       return withInputRepairNotice(prepared, { content: decision.reason, outcome: "error" });

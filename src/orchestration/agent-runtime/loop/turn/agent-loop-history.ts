@@ -1,4 +1,5 @@
 import type { CapabilityCheck } from "../../../../infra/definitions/capability-text.js";
+import { refreshGitStatus } from "../../../../infra/environment/env-detection.js";
 import { stripProviderReasoningBlocks } from "../../../../infra/providers/llm/provider-reasoning-blocks.js";
 import type { ServingAttempt } from "../../llm/types.js";
 import type { ContentBlock, ConversationMessage } from "../../../../infra/providers/llm/conversation/conversation-message.js";
@@ -98,6 +99,14 @@ interface EntryWriter {
   flush?: () => Promise<void>;
 }
 
+/** The messages that the route of `attempt` adds before a request. They can state the Git status of the execution
+ *  directory, which is read again first. */
+export async function routeMessages(attempt: ServingAttempt, messages: readonly ConversationMessage[], executionCwd: string, capabilities: CapabilityCheck): Promise<readonly ConversationMessage[]> {
+  if (!attempt.messagesToAppend) return [];
+  await refreshGitStatus(executionCwd);
+  return attempt.messagesToAppend(messages, executionCwd, capabilities);
+}
+
 /** Appends adapter-produced messages and the modules' turn reminders through the canonical writer, echoes its
  *  redacted result, and flushes before request accounting. Both read the history before either is appended. */
 export async function appendProviderHistory(input: EntryWriter & {
@@ -109,7 +118,7 @@ export async function appendProviderHistory(input: EntryWriter & {
   capabilities: CapabilityCheck;
 }): Promise<void> {
   await appendEntries(input, [
-    ...input.attempt.messagesToAppend?.(input.messages, input.executionCwd, input.capabilities) ?? [],
+    ...await routeMessages(input.attempt, input.messages, input.executionCwd, input.capabilities),
     ...await input.turnReminders?.(input.messages) ?? [],
   ]);
 }

@@ -6,9 +6,9 @@ import { experimentGuard, experimentsRuntime } from "../runtime.js"
 import { createExperimentProjection } from "../state/projection.js"
 import { EXPERIMENT_CHARTER_PATH } from "../charter.js"
 import { charterPathConflict, isCharterPathMatch, physicalCharter } from "./protected-paths.js"
-import { hasKind, resolveToolPath } from "../../../agent-runtime/tools/files/tool-paths.js"
+import { hasKind, toolPathOf } from "../../../agent-runtime/tools/files/tool-paths.js"
 import { isImageId } from "../../../agent-runtime/llm/image-ids.js"
-import { canonicalMutationPath } from "../../../../infra/process/locks/file-mutation-queue.js"
+import { resolveCanonicalMutationPath } from "../../../../infra/process/locks/file-mutation-queue.js"
 
 type Decision = { readonly kind: "allow" } | { readonly kind: "veto"; readonly reason: string }
 
@@ -46,7 +46,7 @@ export const experimentToolExecutionGate: ToolExecutionGate = async (input): Pro
     const sealed = physicalCharter(guard.sealedPaths, guard.workDir)
     for (const reference of input.input.references) {
       if (typeof reference !== "string" || isImageId(reference.trim())) continue
-      const path = canonicalMutationPath(resolveToolPath(input.executionCwd, reference.trim()))
+      const path = await resolveCanonicalMutationPath(await toolPathOf(input, reference.trim()))
       if (isCharterPathMatch(path, sealed.patterns, sealed.workDir)) return veto(path, sealed.workDir)
     }
   }
@@ -56,7 +56,7 @@ export const experimentToolExecutionGate: ToolExecutionGate = async (input): Pro
   if (input.tool === "read") {
     for (const path of input.preparedReservedPaths) {
       if (isCharterPathMatch(path, guard.sealedPaths, guard.workDir)) return veto(path, guard.workDir)
-      if (typeof input.input.pattern === "string" || hasKind(path, "directory")) {
+      if (typeof input.input.pattern === "string" || await hasKind(path, "directory")) {
         const conflict = charterPathConflict(path, guard.sealedPaths, guard.workDir)
         if (conflict) return veto(conflict, guard.workDir)
       }

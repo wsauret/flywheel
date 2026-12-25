@@ -6,7 +6,7 @@
  * correct order. Every chat opens with the chat body (model-chat-body.ts);
  * every other agent opens with the core prompt.
  *
- * Env primitives (detectShell, isGitRepo, etc.) live in env-detection.ts.
+ * Env primitives (detectShell, heldGitStatus, etc.) live in env-detection.ts.
  */
 
 import { SYSTEM_PROMPT_SEPARATOR, type SystemPromptTiers } from "../../llm/system-prompt-tiers.js";

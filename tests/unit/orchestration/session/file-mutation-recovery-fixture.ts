@@ -38,7 +38,7 @@ export function context(writer: ReturnType<typeof createSessionFactWriter>, tool
 
 export async function prepare(writer: ReturnType<typeof createSessionFactWriter>, path: string, beforeContent: string, afterContent: string) {
   const change = { path, displayPath: path, changeKind: "modified" as const, beforeContent, afterContent }
-  const authority = RetainedFileEditAuthority.admit(path)
+  const authority = await RetainedFileEditAuthority.admit(path)
   try {
     const [prepared] = await prepareFileMutationOperation(context(writer), [{
       change,
@@ -54,8 +54,8 @@ export async function prepare(writer: ReturnType<typeof createSessionFactWriter>
   }
 }
 
-export function readBackProof(path: string) {
-  const authority = RetainedFileEditAuthority.admit(path)
+export async function readBackProof(path: string) {
+  const authority = await RetainedFileEditAuthority.admit(path)
   try {
     return snapshotToFileObjectProof(authority.existingSnapshot())
   } finally {
@@ -67,7 +67,7 @@ export async function prepareBatch(
   writer: ReturnType<typeof createSessionFactWriter>,
   changes: readonly { path: string; beforeContent: string; afterContent: string }[],
 ) {
-  const authorities = changes.map(({ path }) => RetainedFileEditAuthority.admit(path))
+  const authorities = await Promise.all(changes.map(({ path }) => RetainedFileEditAuthority.admit(path)))
   try {
     return await prepareFileMutationOperation(context(writer), changes.map(({ path, beforeContent, afterContent }, index) => {
       const authority = authorities[index]
@@ -93,7 +93,7 @@ export async function prepareAdd(writer: ReturnType<typeof createSessionFactWrit
 }
 
 export async function prepareDelete(writer: ReturnType<typeof createSessionFactWriter>, path: string, beforeContent: string) {
-  const authority = RetainedFileEditAuthority.admit(path)
+  const authority = await RetainedFileEditAuthority.admit(path)
   try {
     const [prepared] = await prepareFileMutationOperation(context(writer), [{
       change: { path, displayPath: path, changeKind: "deleted", beforeContent, afterContent: null },
@@ -113,8 +113,8 @@ export async function prepareMove(root: string, writer: ReturnType<typeof create
   chmodSync(sourcePath, 0o754)
   writeFileSync(destinationPath, "destination")
   chmodSync(destinationPath, 0o600)
-  const source = RetainedFileEditAuthority.admit(sourcePath)
-  const destination = RetainedFileEditAuthority.admit(destinationPath)
+  const source = await RetainedFileEditAuthority.admit(sourcePath)
+  const destination = await RetainedFileEditAuthority.admit(destinationPath)
   const sourceSnapshot = source.existingSnapshot()
   const destinationSnapshot = destination.existingSnapshot()
   const [destinationMutation, sourceMutation] = await prepareFileMutationOperation(context(writer), [{

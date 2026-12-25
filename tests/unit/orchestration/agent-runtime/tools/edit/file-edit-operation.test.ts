@@ -1,7 +1,8 @@
-import { describe, expect, it } from "bun:test"
+import { describe, expect, it, spyOn } from "bun:test"
 import { createHash } from "node:crypto"
 import { existsSync, readFileSync, symlinkSync, writeFileSync } from "node:fs"
 import { join, resolve } from "node:path"
+import * as containedDirectories from "../../../../../../src/infra/platform/files/descriptor-directory.js"
 import type { ContainedFileMetadata, ContainedFileSnapshot, FileMutationAttemptResult } from "../../../../../../src/infra/platform/files/descriptor-directory/descriptor-directory-contract.js"
 import { type FileEditAuthority, FileEditRefusal, publishFileEdits as publishSharedFileEdits } from "../../../../../../src/orchestration/agent-runtime/tools/file-edits/file-edit-operation.js"
 import { type ExpectedFileState, observeFileState } from "../../../../../../src/orchestration/agent-runtime/tools/file-edits/file-state.js"
@@ -67,24 +68,32 @@ describe("shared file edit publication", () => {
     expect(recorder.facts).toEqual([])
     expect(recorder.prepared).toEqual([])
   })
-  it("lets pending client reads run between a large operation's admissions", async () => {
-    const events: string[] = []
-    let admitted = 0
-    const tick = new Promise<number>(done => setImmediate(() => done(admitted)))
-    const outcome = await publishSharedFileEdits({ executionCwd: ROOT }, {
-      paths: ["a", "b", "c"],
-      admit(path) {
-        const started = performance.now()
-        while (performance.now() - started < 10) { /* One native admission can spend a task slice. */ }
-        admitted++
-        return fakeAuthority(path, events)
-      },
-      plan: entries => entries.map(entry => ({ admitted: entry, after: "after" })),
+  it("lets pending client reads run between the slow target opens of concurrent admissions", async () => {
+    const root = createDirectory("concurrent-admissions-")
+    const names = ["a", "b", "c", "d"]
+    for (const name of names) writeFileSync(join(root, name), "before")
+    let opens = 0
+    let opensSinceRead = 0
+    let mostOpensBetweenReads = 0
+    const open = containedDirectories.openExistingContainedDirectory
+    using _slowOpen = spyOn(containedDirectories, "openExistingContainedDirectory").mockImplementation((...args) => {
+      const started = performance.now()
+      while (performance.now() - started < 10) { /* One native open can spend a task slice. */ }
+      opens++
+      mostOpensBetweenReads = Math.max(mostOpensBetweenReads, ++opensSinceRead)
+      return open(...args)
     })
-    expect(outcome.status).toBe("completed")
-    const beforeTick = await tick
-    expect(beforeTick).toBeLessThan(3)
-    expect(admitted).toBe(3)
+    const clientReads = setInterval(() => { opensSinceRead = 0 }, 0)
+    try {
+      const outcomes = await Promise.all(names.map(name => publishSharedFileEdits({ executionCwd: root }, {
+        paths: [name],
+        admit: path => RetainedFileEditAuthority.admitWritable(path, root),
+        plan: () => [],
+      })))
+      expect(outcomes.map(outcome => outcome.status)).toEqual(names.map(() => "completed"))
+    } finally { clearInterval(clientReads) }
+    expect(opens).toBe(names.length)
+    expect(mostOpensBetweenReads).toBe(1)
   })
 
   it("bounds a long single-line model preview and retains all patch bytes beside SQLite before returning its reference", async () => {

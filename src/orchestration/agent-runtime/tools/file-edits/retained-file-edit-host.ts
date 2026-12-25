@@ -1,8 +1,9 @@
 import { createHash, randomBytes } from "node:crypto"
-import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path"
+import { dirname, isAbsolute, relative, resolve, sep } from "node:path"
 import { sameFileMetadata, type ContainedDirectory, type ContainedFileMetadata, type ContainedFileSnapshot, type FileMutationAttemptResult } from "../../../../infra/platform/files/descriptor-directory/descriptor-directory-contract.js"
 import { openExistingContainedDirectory } from "../../../../infra/platform/files/descriptor-directory.js"
-import { canonicalMutationPath } from "../../../../infra/process/locks/file-mutation-queue.js"
+import { resolveCanonicalMutationPath } from "../../../../infra/process/locks/file-mutation-queue.js"
+import { runInTaskTurn } from "../../../../infra/process/task-scheduling.js"
 
 /** The identity and size of an admitted target file. */
 export interface AdmittedFileSummary {
@@ -34,13 +35,13 @@ export class RetainedFileEditAuthority {
   #sha256: string | undefined
   #closed = false
 
-  private constructor(path: string, directory: ContainedDirectory, missingDirectories: readonly string[], name: string, snapshot: ContainedFileSnapshot | undefined, text: string | undefined, maxBytes: number) {
+  private constructor(path: string, canonicalPath: string, { directory, missingDirectories, name, snapshot, text }: OpenedTarget, maxBytes: number) {
     this.path = path
     this.#maxBytes = maxBytes
     this.#directory = directory
     this.#missingDirectories = missingDirectories
     this.name = name
-    this.canonicalPath = canonicalMutationPath(join(directory.canonicalPath(), ...missingDirectories, name))
+    this.canonicalPath = canonicalPath
     this.#snapshot = snapshot
     this.admittedFile = snapshot ? Object.freeze({ identity: snapshot.identity, byteLength: snapshot.content.byteLength }) : undefined
     this.text = text
@@ -48,8 +49,8 @@ export class RetainedFileEditAuthority {
   }
 
   /** Admits an existing strict UTF-8 regular file within the caller's byte bound. */
-  static admit(path: string, maxBytes = MAX_FILE_EDIT_BYTES): RetainedFileEditAuthority {
-    const authority = RetainedFileEditAuthority.admitWritable(path, dirname(path), maxBytes)
+  static async admit(path: string, maxBytes = MAX_FILE_EDIT_BYTES): Promise<RetainedFileEditAuthority> {
+    const authority = await RetainedFileEditAuthority.admitWritable(path, dirname(path), maxBytes)
     if (!authority.#snapshot) {
       authority.close()
       throw new Error(`${path} does not exist`)
@@ -63,49 +64,39 @@ export class RetainedFileEditAuthority {
 
   /** Retains the nearest existing directory below a selected ancestor without creating missing descendants.
    * The selected ancestor may be reached through a symlink; no directory below it is, so a symlink or
-   * non-directory that holds part of the path below it refuses admission with a `ContainedPathError`. */
-  static admitWritable(path: string, selectedAncestor?: string, maxBytes = MAX_FILE_EDIT_BYTES): RetainedFileEditAuthority {
-    const target = resolve(path)
-    const ancestor = selectedAncestor ?? deepestExistingParent(target)
-    const selected = resolve(ancestor)
-    const suffix = relative(selected, target)
-    if (suffix === "" || isAbsolute(suffix) || suffix === ".." || suffix.startsWith(`..${sep}`)) {
-      throw new Error(`${path} is not a file below the selected ancestor ${ancestor}`)
-    }
-    const components = suffix.split(sep)
-    const name = components.pop()
-    if (!name) throw new Error(`${path} has no file name`)
-    const opened = openExistingContainedDirectory(selected, [], { noFollowBase: false })
-    if (!opened) throw new Error(`${ancestor} does not exist`)
-    let directory: ContainedDirectory = opened
-    let existingCount = 0
-    try {
-      for (const component of components) {
-        const child = directory.openExistingChild(component)
-        if (!child) break
-        directory.close()
-        directory = child
-        existingCount += 1
-      }
-      const missingDirectories = components.slice(existingCount)
-      const snapshot = missingDirectories.length === 0 ? directory.readFileSnapshot(name, maxBytes) : undefined
-      const text = snapshot && snapshot.content.byteLength <= MAX_FILE_EDIT_BYTES ? decodeOptionalUtf8(snapshot.content) : undefined
-      return new RetainedFileEditAuthority(path, directory, missingDirectories, name, snapshot, text, maxBytes)
-    } catch (error) {
-      directory.close()
-      throw error
+   * non-directory that holds part of the path below it refuses admission with a `ContainedPathError`.
+   * The mutation queue orders writers by `canonicalPath`, so it must name the directory that the authority holds. A
+   * link on the path can move while the path is resolved, so the target counts as opened only when the path led to
+   * the same file before and after.
+   * Opening and reading the target blocks the calling thread, so each try takes a turn of the shared task slice. */
+  static async admitWritable(path: string, selectedAncestor?: string, maxBytes = MAX_FILE_EDIT_BYTES): Promise<RetainedFileEditAuthority> {
+    let canonicalPath = await resolveCanonicalMutationPath(path)
+    for (;;) {
+      const target = await runInTaskTurn("file-edit-admission", () => openTarget(path, selectedAncestor, maxBytes))
+      const settledPath = await resolveCanonicalMutationPath(path)
+      if (settledPath === canonicalPath) return new RetainedFileEditAuthority(path, canonicalPath, target, maxBytes)
+      target.directory.close()
+      canonicalPath = settledPath
     }
   }
 
-
   /** Reads a file's bytes through the same no-follow walk below a selected ancestor that `admitWritable` uses, at any
-   *  size, or undefined when no file is there. The bytes are detached: the authority that read them is closed before
-   *  they return, so no retained snapshot shares them. Throws `ContainedPathError` when a link or a non-directory holds
-   *  part of the path, or a non-regular file holds the path itself. */
+   *  size, or undefined when no file is there. The bytes are detached: the directory that they were read through is
+   *  closed before they return, so no retained snapshot shares them. Throws `ContainedPathError` when a link or a
+   *  non-directory holds part of the path, or a non-regular file holds the path itself. */
   static readDetachedBytes(path: string, selectedAncestor: string): Buffer | undefined {
-    const authority = RetainedFileEditAuthority.admitWritable(path, selectedAncestor, Number.POSITIVE_INFINITY)
-    authority.close()
-    return authority.#snapshot?.content
+    const { directory, snapshot } = openTarget(path, selectedAncestor, Number.POSITIVE_INFINITY)
+    directory.close()
+    return snapshot?.content
+  }
+
+  /** The strict UTF-8 text that a text edit of `path` would admit, or undefined when no file is there. It reads on the
+   *  calling thread and retains nothing. */
+  static readDetachedText(path: string): string | undefined {
+    const { directory, snapshot, text } = openTarget(path, undefined, MAX_FILE_EDIT_BYTES)
+    directory.close()
+    if (snapshot && text === undefined) throw new Error(`${path} is not valid UTF-8`)
+    return text
   }
 
   /** A detached copy of the admitted target state, or undefined when no file was there. Changing the copy never
@@ -218,6 +209,47 @@ export class RetainedFileEditAuthority {
   }
 }
 
+/** One opened target: its nearest existing directory, held open, and what that directory holds under its name. */
+interface OpenedTarget {
+  readonly directory: ContainedDirectory
+  readonly missingDirectories: readonly string[]
+  readonly name: string
+  readonly snapshot: ContainedFileSnapshot | undefined
+  readonly text: string | undefined
+}
+
+function openTarget(path: string, selectedAncestor: string | undefined, maxBytes: number): OpenedTarget {
+  const target = resolve(path)
+  const ancestor = selectedAncestor ?? deepestExistingParent(target)
+  const selected = resolve(ancestor)
+  const suffix = relative(selected, target)
+  if (suffix === "" || isAbsolute(suffix) || suffix === ".." || suffix.startsWith(`..${sep}`)) {
+    throw new Error(`${path} is not a file below the selected ancestor ${ancestor}`)
+  }
+  const components = suffix.split(sep)
+  const name = components.pop()
+  if (!name) throw new Error(`${path} has no file name`)
+  const opened = openExistingContainedDirectory(selected, [], { noFollowBase: false })
+  if (!opened) throw new Error(`${ancestor} does not exist`)
+  let directory: ContainedDirectory = opened
+  let existingCount = 0
+  try {
+    for (const component of components) {
+      const child = directory.openExistingChild(component)
+      if (!child) break
+      directory.close()
+      directory = child
+      existingCount += 1
+    }
+    const missingDirectories = components.slice(existingCount)
+    const snapshot = missingDirectories.length === 0 ? directory.readFileSnapshot(name, maxBytes) : undefined
+    const text = snapshot && snapshot.content.byteLength <= MAX_FILE_EDIT_BYTES ? decodeOptionalUtf8(snapshot.content) : undefined
+    return { directory, missingDirectories, name, snapshot, text }
+  } catch (error) {
+    directory.close()
+    throw error
+  }
+}
 
 function deepestExistingParent(target: string): string {
   let candidate = dirname(target)

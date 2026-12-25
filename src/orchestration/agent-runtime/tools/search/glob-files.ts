@@ -112,7 +112,7 @@ export const globFilesDefinition = scriptFileTool({
     // The file system names a directory that does not exist.
     await (await opendir(cwd)).close()
     const plan = planGlob(pattern, cwd)
-    if (plan === undefined || !hasKind(plan.root, "directory")) return { content: "0 paths match.", outcome: "ok", scriptValue: { paths: [] } }
+    if (plan === undefined || !await hasKind(plan.root, "directory")) return { content: "0 paths match.", outcome: "ok", scriptValue: { paths: [] } }
     const { root, within, prefix, segments, directories } = plan
     const levels = within === "" ? 0 : within.split("/").length
     try {

@@ -5,13 +5,14 @@
  */
 
 import { displayRelativePath } from "../../../../infra/substrate/output/tools/detail-helpers.js"
-import { existsSync, statSync } from "node:fs";
+import { statSync } from "node:fs";
+import { exists } from "node:fs/promises";
 import { isAbsolute, resolve } from "node:path";
 import { isAbortError } from "../../../../infra/timing/abort.js";
 import { errorDetail, errorMessage } from "../../../../infra/diagnostics/error-message.js";
 import { Log } from "../../../../infra/diagnostics/log.js";
-import { canonicalMutationPath, resolveCanonicalMutationPath } from "../../../../infra/process/locks/file-mutation-queue.js";
-import { missingPathHint, resolveToolPath } from "../files/tool-paths.js";
+import { resolveCanonicalMutationPath } from "../../../../infra/process/locks/file-mutation-queue.js";
+import { missingPathHint, toolPathOf } from "../files/tool-paths.js";
 import { PRUNED_DIR_GLOBS, prepareSearchPathInput, prunedDirectoriesNote } from "./search-paths.js";
 import { PRUNED_DIR_NAMES, SEARCH_CPU_LIMIT_SECONDS, SEARCH_WALL_BACKSTOP_SECONDS, searchStoppedMessage } from "./search-rules.js";
 import { formatMatchLine } from "./match-line-format.js";
@@ -168,12 +169,13 @@ export const searchDefinition: RuntimeTool = {
       } else if (outputMode === "count") {
         formatted = formatCountOutput(result.matches, result, context, effectiveLimit);
       } else if (outputMode === "content") {
-        // A tail shows every match that the engine kept.
-        const content = tail
-          ? { output: formatTailOutput(result.matches, result, context), shown: result.matches }
-          : contentOutput(result.matches, result, context, effectiveLimit, skip, rank);
-        formatted = content.output;
-        await recordMatchesSeen(content.shown, context, observationPosition);
+        if (tail) {
+          formatted = formatTailOutput(result.matches, result, context);
+          // A tail shows every match that the engine kept.
+          await recordMatchesSeen(result.matches, context, observationPosition);
+        } else {
+          formatted = await formatContentOutput(result.matches, result, context, effectiveLimit, skip, rank, observationPosition);
+        }
       } else {
         formatted = formatMatchingFilesOutput(result.matches, result, context, effectiveLimit, rank.preferTests);
       }
@@ -394,7 +396,7 @@ function remainingMatchesNote(groups: FileGroups, selected: readonly GrepMatch[]
 
 /** The content output of `matches`. The lines that it shows are in the context's read ledger, as seen at
  *  `observationPosition`, when it returns. */
-export function formatContentOutput(
+export async function formatContentOutput(
   matches: GrepMatch[],
   result: GrepResult,
   context: ToolContext,
@@ -402,16 +404,7 @@ export function formatContentOutput(
   skip: number,
   rank: RankOptions,
   observationPosition = 0,
-): ToolResult {
-  const { output, shown } = contentOutput(matches, result, context, limit, skip, rank);
-  if (context.readLedger !== undefined) {
-    for (const [file, lines] of shownLinesByFile(shown, context.executionCwd)) context.readLedger.recordSeen(canonicalMutationPath(file), lines, observationPosition);
-  }
-  return output;
-}
-
-/** The content output, with the matches that it shows. */
-function contentOutput(matches: GrepMatch[], result: GrepResult, context: ToolContext, limit: number, skip: number, rank: RankOptions) {
+): Promise<ToolResult> {
   const executionCwd = context.executionCwd;
 
   // Pure selection pipeline: group -> rank files -> window -> rank matches -> distribute -> trim.
@@ -450,7 +443,8 @@ function contentOutput(matches: GrepMatch[], result: GrepResult, context: ToolCo
     const fullRendered = renderMatchLines(matches, executionCwd);
     toolResult.fullContent = `${result.totalMatches} match(es) in ${result.filesWithMatches} file(s)\n\n${fullRendered.modelLines.join("\n")}\n`;
   }
-  return { output: toolResult, shown: selectedMatches };
+  await recordMatchesSeen(selectedMatches, context, observationPosition);
+  return toolResult;
 }
 
 /** The line ranges that `matches` and their context cover, by absolute file path. */
@@ -546,12 +540,12 @@ async function validateSearchInput(input: RuntimeToolInput, context: ToolAdmissi
   }
 
   const rawSearchPath = typeof input.path === "string" ? input.path : undefined;
-  const searchPath = rawSearchPath ? resolveToolPath(executionCwd, rawSearchPath) : executionCwd;
+  const searchPath = rawSearchPath ? await toolPathOf(context, rawSearchPath) : executionCwd;
 
-  if (!existsSync(searchPath)) {
+  if (!await exists(searchPath)) {
     if (rawSearchPath) {
       const pathParts = rawSearchPath.trim().split(/\s+/);
-      if (pathParts.length > 1 && pathParts.every((part) => existsSync(resolveToolPath(executionCwd, part)))) {
+      if (pathParts.length > 1 && (await Promise.all(pathParts.map(async (part) => exists(await toolPathOf(context, part))))).every(Boolean)) {
         const listedPaths = pathParts.map((part) => `'${part}'`).join(", ");
         return searchInputError(`search path '${rawSearchPath}' looks like multiple paths that one search cannot cover, because a path is outside the execution directory, protected, or inside an artifact or ignored directory. Issue separate independent search tool calls in the same response for ${listedPaths}.`);
       }

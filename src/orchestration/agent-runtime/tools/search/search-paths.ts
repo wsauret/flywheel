@@ -5,10 +5,9 @@
  * search root that exists.
  */
 
-import { existsSync } from "node:fs";
+import { exists } from "node:fs/promises";
 import { dirname, relative, sep } from "node:path";
 
-import { canonicalMutationPath } from "../../../../infra/process/locks/file-mutation-queue.js";
 import {
   existingParentInScope,
   existingPathList,
@@ -16,8 +15,8 @@ import {
   healMissingPathInput,
   inputPath,
   type PathInputRepair,
-  resolveToolPath,
-  sessionPathInput,
+  prepareSessionPathInput,
+  toolPathOf,
   widenToExistingParent,
   within,
 } from "../files/tool-paths.js";
@@ -72,12 +71,12 @@ function commonDirectory(paths: readonly string[]): string {
  * the ignore rules exclude): a named part is searched or the call is refused,
  * never skipped.
  */
-function severalPathsInput(input: Readonly<RuntimeToolInput>, context: ToolAdmissionContext, rawPath: string): PathInputRepair | undefined {
+async function severalPathsInput(input: Readonly<RuntimeToolInput>, context: ToolAdmissionContext, rawPath: string): Promise<PathInputRepair | undefined> {
   if (input.glob !== undefined && typeof input.glob !== "string") return undefined;
-  const parts = existingPathList(rawPath, context, "any");
+  const parts = await existingPathList(rawPath, context, "any");
   if (parts === undefined) return undefined;
   if (parts.some((part) => GLOB_SYNTAX.test(part))) return {};
-  const resolved = parts.map((part) => resolveToolPath(context.executionCwd, part));
+  const resolved = await Promise.all(parts.map((part) => toolPathOf(context, part)));
   const roots = [...new Set(resolved)].filter((path, _, all) => !all.some((other) => other !== path && within(path, other)));
   const shown = roots.map((path) => `'${inputPath(context.executionCwd, path)}'`).join(", ");
   const notice = `[Path '${rawPath}' names several paths; searched ${shown}.]`;
@@ -88,11 +87,11 @@ function severalPathsInput(input: Readonly<RuntimeToolInput>, context: ToolAdmis
   if (roots.some((path) => prunedDirectoryOnPath({ root, path, excludeGlobs: PRUNED_DIR_GLOBS }) !== undefined)) return {};
   const relativeRoots = roots.map((path) => relative(root, path).split(sep));
   const userGlob = typeof input.glob === "string" ? input.glob : undefined;
-  const selectors = roots.map((path, index) => {
+  const selectors = await Promise.all(roots.map(async (path, index) => {
     // Literal commas must not become separators of the enclosing brace glob.
     const rel = (relativeRoots[index]?.join("/") ?? "").replaceAll(",", "[,]");
-    return hasKind(path, "directory") ? globBelow(rel, userGlob) : rel;
-  });
+    return await hasKind(path, "directory") ? globBelow(rel, userGlob) : rel;
+  }));
   return { repair: { input: { ...input, path: inputPath(context.executionCwd, root), glob: `{${selectors.join(",")}}` }, notice } };
 }
 
@@ -103,16 +102,16 @@ function severalPathsInput(input: Readonly<RuntimeToolInput>, context: ToolAdmis
  * segments moved into the glob. An additional glob must have an exact
  * intersection; a conflict refuses instead of widening the search.
  */
-function globInPathInput(input: Readonly<RuntimeToolInput>, context: ToolAdmissionContext, rawPath: string): PathInputRepair | undefined {
+async function globInPathInput(input: Readonly<RuntimeToolInput>, context: ToolAdmissionContext, rawPath: string): Promise<PathInputRepair | undefined> {
   const segments = rawPath.split(PATH_SEPARATOR);
   const first = segments.findIndex((segment) => GLOB_SEGMENT.test(segment));
   if (first === -1) return undefined;
-  const base = resolveToolPath(context.executionCwd, segments.slice(0, first).join("/") || ".");
+  const base = await toolPathOf(context, segments.slice(0, first).join("/") || ".");
   let root = base;
   let glob = segments.slice(first).join("/");
-  if (!hasKind(base, "directory")) {
-    if (existsSync(base)) throw new Error(`Search path '${rawPath}' contains a glob below a file. Supply a directory path and a glob filter.`);
-    const parent = existingParentInScope(context, base);
+  if (!await hasKind(base, "directory")) {
+    if (await exists(base)) throw new Error(`Search path '${rawPath}' contains a glob below a file. Supply a directory path and a glob filter.`);
+    const parent = await existingParentInScope(context, base);
     if (parent === undefined) throw new Error(`Search path '${rawPath}' contains a glob but has no admissible existing directory. Supply an existing directory path and a glob filter.`);
     root = parent;
     glob = `${relative(parent, base).split(sep).join("/")}/${glob}`;
@@ -139,34 +138,34 @@ function globInPathInput(input: Readonly<RuntimeToolInput>, context: ToolAdmissi
  * then healed when exactly one candidate exists, and last widened
  * to its nearest existing parent. Every repair leads the result with a notice,
  * so the model knows which root the search covered. The result declares the
- * canonical search root as the call's reserved path, the execution directory
+ * search root as the call's reserved path, the execution directory
  * when the call names no path.
  */
 export async function prepareSearchPathInput(input: Readonly<RuntimeToolInput>, context: ToolAdmissionContext): Promise<PathInputRepair> {
   const prepared = await searchPathRepair(input, context);
   const path = (prepared.repair?.input ?? input).path;
   if (path !== undefined && typeof path !== "string") return prepared;
-  return { ...prepared, reservedPaths: [canonicalMutationPath(path === undefined ? context.executionCwd : resolveToolPath(context.executionCwd, path))] };
+  return { ...prepared, reservedPaths: [path === undefined ? context.executionCwd : await toolPathOf(context, path)] };
 }
 
 async function searchPathRepair(input: Readonly<RuntimeToolInput>, context: ToolAdmissionContext): Promise<PathInputRepair> {
   const rawPath = input.path;
   if (typeof rawPath !== "string") return {};
   if (rawPath.startsWith("~")) {
-    const home = sessionPathInput(input, context, "any");
+    const home = await prepareSessionPathInput(input, context, "any");
     const expanded = home.repair?.input.path;
-    if (typeof expanded !== "string" || existsSync(resolveToolPath(context.executionCwd, expanded))) return home;
-    const glob = globInPathInput(home.repair?.input ?? input, context, expanded);
+    if (typeof expanded !== "string" || await exists(await toolPathOf(context, expanded))) return home;
+    const glob = await globInPathInput(home.repair?.input ?? input, context, expanded);
     return glob?.repair ? { ...glob, repair: {
       input: glob.repair.input,
       notice: [home.repair?.notice, glob.repair.notice].filter(Boolean).join("\n"),
     } } : home;
   }
-  if (existsSync(resolveToolPath(context.executionCwd, rawPath))) return {};
+  if (await exists(await toolPathOf(context, rawPath))) return {};
   // A list ending in a filename must not heal to that basename alone.
-  const several = severalPathsInput(input, context, rawPath);
+  const several = await severalPathsInput(input, context, rawPath);
   if (several) return several;
-  const glob = globInPathInput(input, context, rawPath);
+  const glob = await globInPathInput(input, context, rawPath);
   if (glob) return glob;
   const healed = await healMissingPathInput(input, context, "any");
   if (healed.repair || healed.ambiguous) return healed;

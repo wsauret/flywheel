@@ -4,7 +4,7 @@ import { PersistenceWriteRefused } from "../../../../infra/substrate/store/event
 import { ContainedPathError, type ContainedFileMetadata, type ContainedFileSnapshot, type FileMutationAttemptResult } from "../../../../infra/platform/files/descriptor-directory/descriptor-directory-contract.js"
 import { sha256Of } from "../../../../infra/substrate/runtime-facts/content-evidence.js"
 import { withMutationQueueKeys } from "../../../../infra/process/locks/file-mutation-queue.js"
-import { runInTaskSlices } from "../../../../infra/process/task-scheduling.js"
+import { runInTaskTurn } from "../../../../infra/process/task-scheduling.js"
 import { prepareFileMutationOperation, retireFileMutationNotApplied, settleFileMutation, type FileMutationFactWriter, type FileMutationPlan, type PreparedFileMutation } from "../../../session/file-mutations/file-mutation-fact-writers.js"
 import type { FileMutationOrigin } from "../../../session/file-mutations/file-mutation-facts.js"
 import { snapshotToFileObjectProof, type FilePreconditionProof } from "../../../session/file-mutations/file-mutation-operation.js"
@@ -82,7 +82,9 @@ export interface FileEditPublication<Plan extends PlannedFileEdit = PlannedFileE
 
 export interface FileEditOperationOptions<Plan extends PlannedFileEdit = PlannedFileEdit> {
   readonly paths: readonly string[]
-  readonly admit: (resolvedPath: string) => FileEditAuthority
+  /** Takes its own task turn for the work that blocks the calling thread: a turn around the whole admission would end
+   * at its first await. */
+  readonly admit: (resolvedPath: string) => FileEditAuthority | Promise<FileEditAuthority>
   readonly plan: (admitted: readonly AdmittedFileEdit[]) => readonly Plan[] | Promise<readonly Plan[]>
   readonly resolvePath?: (cwd: string, path: string) => string
   /** Per path in `paths`: the state the caller requires the target to hold. A path whose state differs before or
@@ -126,33 +128,31 @@ export async function publishFileEdits<Plan extends PlannedFileEdit>(context: Fi
   const conflicted = new Set<string>()
   const outcome = (attempt: PublicationAttempt<Plan>): FileEditPublicationOutcome<Plan> => ({ ...attempt, conflicts: options.paths.filter(path => conflicted.has(path)) })
   try {
-    await runInTaskSlices("file-edit-admission", (function* () {
-      for (const path of options.paths) {
-        yield
-        const resolvedPath = (options.resolvePath ?? resolve)(context.executionCwd, path)
-        const expected = options.expected?.get(path)
+    for (const path of options.paths) {
+      const resolvedPath = (options.resolvePath ?? resolve)(context.executionCwd, path)
+      const expected = options.expected?.get(path)
+      let authority: FileEditAuthority | undefined
+      try {
         // The check before admission keeps a target that no longer has the expected shape, such as a new symlink, from failing admission for every path.
-        if (expected && !sameObservedState(observeFileState(resolvedPath), expected)) {
-          conflicted.add(path)
-          continue
-        }
-        let authority: FileEditAuthority
-        try {
-          authority = options.admit(resolvedPath)
-        } catch (error) {
-          // A symlink or non-directory that now holds part of the path is a changed target, not a failed operation.
-          if (!expected || !(error instanceof ContainedPathError)) throw error
-          conflicted.add(path)
-          continue
-        }
-        if (expected && !admittedAsExpected(authority, expected)) {
-          authority.close()
-          conflicted.add(path)
-          continue
-        }
-        admitted.push({ path, resolvedPath, authority })
+        const admissible = !expected || await runInTaskTurn("file-edit-admission", () => sameObservedState(observeFileState(resolvedPath), expected))
+        if (admissible) authority = await options.admit(resolvedPath)
+      } catch (error) {
+        // A symlink or non-directory that now holds part of the path, or a target that left its state while admission
+        // resolved it, is a changed target, not a failed operation.
+        if (!expected || !(error instanceof ContainedPathError) && sameObservedState(observeFileState(resolvedPath), expected)) throw error
       }
-    })())
+      if (authority === undefined) {
+        conflicted.add(path)
+        continue
+      }
+      const entry = { path, resolvedPath, authority }
+      if (expected && !await runInTaskTurn("file-edit-admission", () => admittedAsExpected(entry.authority, expected))) {
+        authority.close()
+        conflicted.add(path)
+        continue
+      }
+      admitted.push(entry)
+    }
     if (admitted.length === 0 && conflicted.size > 0) return outcome({ status: "completed", committedPrefix: [], untouchedSuffix: [] })
     return outcome(await publishAdmitted(context, options, admitted, conflicted))
   } finally {

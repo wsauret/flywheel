@@ -1,10 +1,10 @@
-import { existsSync } from "node:fs";
+import { exists } from "node:fs/promises";
 import { join } from "node:path";
 
 import { errorMessage } from "../../../../infra/diagnostics/error-message.js";
 import { displayRelativePath } from "../../../../infra/substrate/output/tools/detail-helpers.js";
 import { Log } from "../../../../infra/diagnostics/log.js";
-import { executePathBatch, missingPathHint, prepareReadOnlyPathInput, resolveToolPath, widenToExistingParent } from "../files/tool-paths.js";
+import { executePathBatch, missingPathHint, prepareReadOnlyPathInput, toolPathOf, widenToExistingParent } from "../files/tool-paths.js";
 import { checkNumericRange } from "../input/numeric-input.js";
 import { type ListFilesResult, listFiles, SearchStoppedError } from "../files/ripgrep.js";
 import { PRUNED_DIR_GLOBS, prunedDirectoriesNote } from "./search-paths.js";
@@ -83,7 +83,7 @@ export const listDefinition: RuntimeTool = {
     const includeAll = kinds.includes("files") && kinds.includes("directories") && kinds.every(kind => kind === "files" || kind === "directories");
     const normalized = includeAll ? { ...input, include: "all" } : input;
     const healed = await prepareReadOnlyPathInput(normalized, context, "directory", "listed", undefined, signal);
-    const prepared = healed.repair || healed.ambiguous ? healed : widenToExistingParent(normalized, context, "listed");
+    const prepared = healed.repair || healed.ambiguous ? healed : await widenToExistingParent(normalized, context, "listed");
     return includeAll ? { ...prepared, repair: {
       input: prepared.repair?.input ?? normalized,
       notice: [`Note: include '${input.include}' was read as 'all'.`, prepared.repair?.notice].filter(Boolean).join("\n"),
@@ -110,9 +110,9 @@ export const listDefinition: RuntimeTool = {
     if ("error" in offsetCheck) return { content: offsetCheck.error, outcome: "error" };
 
     const resolvedPath = typeof input.path === "string"
-      ? resolveToolPath(context.executionCwd, input.path)
+      ? await toolPathOf(context, input.path)
       : context.executionCwd;
-    if (!existsSync(resolvedPath)) {
+    if (!await exists(resolvedPath)) {
       return { content: `list failed: path '${String(input.path)}' does not exist.${await missingPathHint(context, resolvedPath, "directory")}`, outcome: "error" };
     }
 

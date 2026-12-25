@@ -1,6 +1,7 @@
-import { beforeAll, describe, expect, it } from "bun:test";
+import { beforeAll, describe, expect, it, spyOn } from "bun:test";
 import { Effect } from "effect";
 import * as fs from "node:fs";
+import * as fsPromises from "node:fs/promises";
 import { temporaryDirectories } from "../../../../../helpers/directories.js";
 import * as path from "node:path";
 
@@ -11,7 +12,7 @@ import { handoffToolSchemaFromOutput } from "../../../../../../src/orchestration
 import { compileOutput } from "../../../../../../src/workflows/output-contract/compile.js";
 import type { OutputObject } from "../../../../../../src/workflows/output-contract/grammar.js";
 import { executePreparedTool, prepareToolCall, preparedToolAdmission, selectedToolNames, type ToolExecutionGate } from "../../../../../../src/orchestration/agent-runtime/tools/dispatch/tool-dispatch.js";
-import type { RuntimeTool, RuntimeToolInput } from "../../../../../../src/orchestration/agent-runtime/tools/types.js";
+import type { RuntimeTool, RuntimeToolInput, ToolAdmissionContext } from "../../../../../../src/orchestration/agent-runtime/tools/types.js";
 import type { AgentOptions } from "../../../../../../src/orchestration/agent-runtime/types.js";
 import { createSkillTool } from "../../../../../../src/orchestration/agent-runtime/tools/definitions/skill.js";
 import { testSkill, testSkillRevision } from "../../../../../helpers/skill-fixtures.js";
@@ -24,6 +25,9 @@ import { executeDispatchedTool } from "../../../../../../src/orchestration/agent
 import { shortFormTool } from "../../../../../../src/orchestration/agent-runtime/tools/dispatch/short-form.js";
 import { validateToolInput } from "../../../../../../src/orchestration/agent-runtime/tools/input/validate-input.js";
 import type { ToolConcurrencyGate } from "../../../../../../src/orchestration/agent-runtime/tools/dispatch/tool-concurrency-gate.js";
+import { withMutationQueueKey } from "../../../../../../src/infra/process/locks/file-mutation-queue.js";
+import { FileReadLedger } from "../../../../../../src/orchestration/agent-runtime/tools/files/file-read-ledger.js";
+import { applyPatchDefinition } from "../../../../../../src/orchestration/agent-runtime/tools/edit/apply-patch.js";
 
 const bashDefinition = createBashDefinition(bashExecution());
 
@@ -321,14 +325,14 @@ describe("tool dispatch", () => {
       description: "descriptor probe",
       inputSchema: { type: "object", properties: { path: { type: "string" } }, required: ["path"] },
       isConcurrencySafe: false,
-      reservedPaths: (_input: RuntimeToolInput, cwd: string) => [`${cwd}/target.txt`],
+      prepareAdmission: async (_input: RuntimeToolInput, { executionCwd }: ToolAdmissionContext) => ({ reservedPaths: [path.join(executionCwd, "target.txt")] }),
       execute: async () => { executions++; return { content: "core", outcome: "ok" as const }; },
     } satisfies RuntimeTool;
-    const ctx = makeContext({ sessionId: "test-session" });
+    const ctx = makeContext({ sessionId: "test-session", executionCwd: fs.realpathSync.native(temporaryDirectory("agent-tools-dispatch-")) });
     const gate: ToolExecutionGate = (gateInput) => {
       expect(gateInput.sessionId).toBe("test-session");
       expect(gateInput.executionCwd).toBe(ctx.executionCwd);
-      expect(gateInput.preparedReservedPaths).toEqual([`${ctx.executionCwd}/target.txt`]);
+      expect(gateInput.preparedReservedPaths).toEqual([path.join(ctx.executionCwd, "target.txt")]);
       expect(Object.isFrozen(gateInput)).toBe(true);
       return { kind: "allow" };
     };
@@ -411,7 +415,7 @@ describe("tool dispatch", () => {
     };
     const executionGate: ToolExecutionGate = (gateInput) => {
       events.push("module-gate");
-      expect(Object.keys(gateInput).sort()).toEqual(["call", "executionCwd", "input", "modules", "preparedReservedPaths", "tool"]);
+      expect(Object.keys(gateInput).sort()).toEqual(["call", "executionCwd", "input", "modules", "preparedReservedPaths", "readToolPath", "tool"]);
       expect(gateInput.tool).toBe("ordered");
       expect(Object.isFrozen(gateInput)).toBe(true);
       expect(Object.isFrozen(gateInput.call)).toBe(true);
@@ -571,4 +575,128 @@ describe("dispatch of built-in tools", () => {
     expect(selected?.has("ask_user")).toBe(true);
   });
 
+});
+
+describe("the paths of a tool call", () => {
+  const tools = new Map([...testBaseTools(), [applyPatchDefinition.name, applyPatchDefinition]]);
+
+  function project(): string {
+    const root = fs.realpathSync.native(temporaryDirectory("tool-call-paths-"));
+    fs.mkdirSync(path.join(root, "src", "deep"), { recursive: true });
+    fs.writeFileSync(path.join(root, "src", "deep", "a.txt"), "alpha\nbeta\n");
+    fs.writeFileSync(path.join(root, "src", "deep", "taken\u00A0at noon.txt"), "gamma\n");
+    fs.mkdirSync(path.join(root, "src", "deep", "old\u00A0notes"));
+    return root;
+  }
+
+  // A call that changes a file is checked only until its handler runs: the handler opens the directory that it holds
+  // for the edit, and that open is synchronous on Windows by design.
+  it.each([
+    ["read", { path: "src/deep/a.txt" }, "result"],
+    ["read", { path: "src/deep/taken at noon.txt" }, "result"],
+    ["read", { path: "deep/a.txt" }, "result"],
+    ["read", { path: "src/deep/a.txt src/deep/a.txt" }, "result"],
+    ["list", { path: "src/deep" }, "result"],
+    ["search", { pattern: "alpha", path: "src", output_mode: "content" }, "result"],
+    ["search", { pattern: "alpha", path: "src/**/*.txt" }, "result"],
+    ["write", { path: "src/deep/new.txt", content: "one\n" }, "admission"],
+    ["write", { path: "src/fresh folder/new\\ file.txt", content: "one\n" }, "admission"],
+    ["edit", { path: "src/deep/a.txt", edits: [{ old_string: "alpha", new_string: "ALPHA" }] }, "admission"],
+    ["apply_patch", { input: "*** Begin Patch\n*** Add File: src/deep/patched.txt\n+one\n*** End Patch" }, "admission"],
+  ])("resolves the path of %s %j without a blocking file call up to its %s", async (name, input, end) => {
+    const context = makeContext({ executionCwd: project(), readLedger: new FileReadLedger() });
+    // The first call loads what a tool loads once, such as the native search addon.
+    await runTool(toolCall("search", { pattern: "alpha", path: "src" }), context, tools);
+    await using cleanup = new AsyncDisposableStack();
+    // Spied on the real function first: the spy that replaces `realpathSync` has no `native` of its own.
+    const native = cleanup.use(spyOn(fs.realpathSync, "native"));
+    const blocking = (["existsSync", "statSync", "lstatSync", "readdirSync", "realpathSync"] as const).map((call) => cleanup.use(spyOn(fs, call)));
+    Object.assign(fs.realpathSync, { native });
+    const blockingCalls = () => [...blocking, native].flatMap((spy) => spy.mock.calls.map(([target]) => String(target)));
+    let beforeHandler: string[] | undefined;
+
+    // The gate is the dispatcher's last step before the handler, after the admission and the second canonicalization.
+    const result = await runTool(toolCall(name, input), context, tools, { gate: () => { beforeHandler = blockingCalls(); return { kind: "allow" }; } });
+
+    expect(result.outcome, String(result.content)).toBe("ok");
+    expect(beforeHandler).toEqual([]);
+    if (end === "result") expect(blockingCalls()).toEqual([]);
+  });
+
+  // Only a reading of a path that has a second spelling lists the folder, so the listings count the readings.
+  it.each([
+    ["read", { path: "src/deep/taken at noon.txt" }],
+    ["list", { path: "src/deep/old notes" }],
+    ["search", { pattern: "gamma", path: "src/deep/taken at noon.txt" }],
+    ["write", { path: "src/deep/new file.txt", content: "one\n" }],
+    ["edit", { path: "src/deep/taken at noon.txt", edits: [{ old_string: "gamma", new_string: "GAMMA" }] }],
+  ])("reads the path of %s %j once, from its preparation to its result", async (name, input) => {
+    const root = project();
+    const context = makeContext({ executionCwd: root, readLedger: new FileReadLedger() });
+    using listing = spyOn(fsPromises, "readdir");
+    const prepared = prepareToolCall(toolCall(name, input), tools, admitEveryTool);
+    await preparedToolAdmission(prepared, context);
+
+    const result = await executePreparedTool(prepared, context);
+
+    expect(result.outcome, String(result.content)).toBe("ok");
+    const folder = path.join(root, "src", "deep");
+    expect(listing.mock.calls.filter(([target]) => String(target) === folder)).toHaveLength(1);
+  });
+
+  // On Windows a name that ends in a space means different files to the runtime and to Win32 programs, so the case
+  // runs on POSIX only.
+  it.skipIf(process.platform === "win32").each([
+    ["write", { path: " ", content: "one" }],
+    ["edit", { path: " ", edits: [{ old_string: "a", new_string: "b" }] }],
+  ])("shows the gate the target of %s %j, a file whose name is one space", async (name, input) => {
+    const root = project();
+    const target = path.join(root, " ");
+    fs.writeFileSync(target, "a");
+    const judged: string[] = [];
+
+    await runTool(toolCall(name, input), makeContext({ executionCwd: root }), tools, { gate: ({ preparedReservedPaths }) => { judged.push(...preparedReservedPaths); return { kind: "veto", reason: "sealed" }; } });
+
+    expect(judged).toEqual([target]);
+  });
+
+  it.each(["write", "edit"])("shows the gate where the path of %s leads when the call runs, not where it led before the call waited", async (name) => {
+    const root = project();
+    const alias = path.join(root, "alias");
+    const linkTo = (folder: string) => {
+      fs.rmSync(alias, { force: true });
+      fs.symlinkSync(folder, alias, process.platform === "win32" ? "junction" : "dir");
+    };
+    fs.mkdirSync(path.join(root, "sealed"));
+    linkTo(path.join(root, "src", "deep"));
+    const context = makeContext({ executionCwd: root });
+    const input = name === "write" ? { path: "alias/new.txt", content: "one" } : { path: "alias/new.txt", edits: [{ old_string: "a", new_string: "b" }] };
+    const prepared = prepareToolCall(toolCall(name, input), tools, admitEveryTool);
+    expect(await preparedToolAdmission(prepared, context)).toEqual({ kind: "paths", paths: [path.join(root, "src", "deep", "new.txt")] });
+
+    // An earlier call of the same message, such as a shell command, runs while this call waits for its permit.
+    linkTo(path.join(root, "sealed"));
+    const judged: string[] = [];
+    await executePreparedTool(prepared, context, { gate: ({ preparedReservedPaths }) => { judged.push(...preparedReservedPaths); return { kind: "veto", reason: "sealed" }; } });
+
+    expect(judged).toEqual([path.join(root, "sealed", "new.txt")]);
+  });
+
+  it("waits in the file-mutation queue under the path that it reserved, for a new file behind a linked folder", async () => {
+    const root = project();
+    fs.symlinkSync(path.join(root, "src"), path.join(root, "alias"), process.platform === "win32" ? "junction" : "dir");
+    const context = makeContext({ executionCwd: root });
+    const prepared = prepareToolCall(toolCall("write", { path: "alias/fresh/new.txt", content: "one" }), tools, admitEveryTool);
+    const target = path.join(root, "src", "fresh", "new.txt");
+    expect(await preparedToolAdmission(prepared, context)).toEqual({ kind: "paths", paths: [target] });
+
+    let written: Promise<unknown> | undefined;
+    await withMutationQueueKey(target, async () => {
+      written = executePreparedTool(prepared, context);
+      await wait(20);
+      expect(fs.existsSync(target)).toBe(false);
+    });
+    expect(await written).toMatchObject({ outcome: "ok" });
+    expect(fs.readFileSync(target, "utf8")).toBe("one");
+  });
 });

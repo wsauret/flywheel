@@ -195,8 +195,8 @@ describe("bash tool: mutation commands", () => {
     const root = project([["kept.txt", "kept\n"]]);
     const original = RetainedFileEditAuthority.admitWritable.bind(RetainedFileEditAuthority);
     const held = { open: 0, peak: 0 };
-    const admit = spyOn(RetainedFileEditAuthority, "admitWritable").mockImplementation((...args) => {
-      const authority = original(...args);
+    const admit = spyOn(RetainedFileEditAuthority, "admitWritable").mockImplementation(async (...args) => {
+      const authority = await original(...args);
       const close = authority.close.bind(authority);
       held.peak = Math.max(held.peak, ++held.open);
       authority.close = () => { held.open -= 1; close(); };

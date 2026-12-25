@@ -98,7 +98,7 @@ async function runQuery(q: BenchQuery, rank: RankOptions): Promise<{ rank: numbe
   // grep returns absolute match paths; executionCwd = searchBase shows them
   // relative to the search base, the form the target file is compared in.
   const context: ToolContext = { executionCwd: searchBase, userDataRoot: "/scratch/search-account", projectRoot: searchBase, artifactScopeId: "search-benchmark", retrievalSessionId: "search-benchmark", sessionId: "search-benchmark" };
-  const out = formatContentOutput(result.matches, result, context, 200, 0, rank);
+  const out = await formatContentOutput(result.matches, result, context, 200, 0, rank);
   const content = typeof out.content === "string" ? out.content : "";
   // targetFile is repo-relative; strip the search-base prefix to match display.
   const prefix = `${q.path.replace(/\/$/, "")}/`;
