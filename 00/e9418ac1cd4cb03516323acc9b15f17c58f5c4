@@ -1,0 +1,20 @@
+webview/src/app/transcript/activity-settlement.test.ts
+  h_4b47e9e4a8b456 5-6,45-91
+webview/src/app/transcript/activity-status.tsx
+  h_4b47e9e4a8b456 30-31,37,60-65,104
+webview/src/app/transcript/render-ownership-fixture.ts
+  h_4b47e9e4a8b456 435,437-447
+webview/src/test-support/render-ownership-host-fixture.ts
+  h_4b47e9e4a8b456 63-64,281
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "00e9418ac1cd4cb03516323acc9b15f17c58f5c4",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
