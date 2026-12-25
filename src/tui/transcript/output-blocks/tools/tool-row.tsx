@@ -311,21 +311,31 @@ export function ToolRow(props: ToolRowProps) {
     return shown === undefined || !outputExpanded() ? [] : wrapBodyLines(splitLines(toolDetailChunks({ ...props.tool, presentation: { name: "", detail: shown } }, theme, undefined, undefined)))
   })
   const wrapOutput = (lines: readonly string[]) => wrapBodyLines(lines.map(line => line ? [stFg(theme.textMuted)(line)] : []))
-  const outputPreview = createMemo(() => {
-    const lines = outputLines().before
+  const wrapAuthored = (lines: readonly string[]) => wrapBodyLines(splitLines(syntaxBodyStyledText({ content: lines.join("\n"), filetype: props.tool.invocationBody?.filetype, theme }).chunks))
+  const previewLines = (lines: readonly string[], wrap: (lines: readonly string[]) => TextChunk[][]) => {
     if (!lines.length) return { lines: [], truncated: false }
     const live = () => liveOutput() !== undefined && !props.readSection
     const bounded = !contentExpanded() && !props.tool.watchCommand && (!live() || props.tool.personShell)
-    const preview = <T,>(items: T[]) => live() || props.tool.personShell ? items.slice(-TOOL_PREVIEW_LINE_LIMIT) : items.slice(0, TOOL_PREVIEW_LINE_LIMIT)
+    const preview = <T,>(items: readonly T[]) => live() || props.tool.personShell ? items.slice(-TOOL_PREVIEW_LINE_LIMIT) : items.slice(0, TOOL_PREVIEW_LINE_LIMIT)
     // The wire can carry a person's tail alone and count the lines before it.
     const remote = props.tool.personShell !== undefined && (props.tool.contentOmittedLines ?? 0) > 0
     const visible = bounded ? preview(lines) : lines
-    const wrapped = authored()
-      ? wrapBodyLines(splitLines(syntaxBodyStyledText({ content: visible.join("\n"), filetype: props.tool.invocationBody?.filetype, theme }).chunks))
-      : wrapOutput(visible)
+    const wrapped = wrap(visible)
     if (!bounded) return { lines: wrapped, truncated: false }
     const rows = wrapped.flatMap(splitLines)
     return { lines: preview(rows), truncated: remote || lines.length > visible.length || rows.length > TOOL_PREVIEW_LINE_LIMIT }
+  }
+  // A script stands above its result, and each has its own preview, so a long script never hides its error.
+  const resultLines = createMemo(() => {
+    const content = authored() && outputExpanded() && props.tool.name !== "message_session" ? props.tool.content : undefined
+    return content ? content.replace(/\n$/, "").split("\n", contentExpanded() ? undefined : TOOL_PREVIEW_LINE_LIMIT + 1) : []
+  })
+  const outputPreview = createMemo(() => {
+    const { before } = outputLines()
+    const result = previewLines(resultLines(), wrapOutput)
+    const body = previewLines(before, authored() ? wrapAuthored : wrapOutput)
+    const gap = body.lines.length > 0 && result.lines.length > 0 ? wrapOutput([""]) : []
+    return { lines: [...body.lines, ...gap, ...result.lines], truncated: body.truncated || result.truncated }
   })
   const styledLines = (lines: TextChunk[][]) => {
     const chunks: TextChunk[] = []

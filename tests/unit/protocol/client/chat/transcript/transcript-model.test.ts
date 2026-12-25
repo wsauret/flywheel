@@ -122,7 +122,7 @@ describe("foldTranscript: stretches of tool work", () => {
       expect(closesToolStretch(notice)).toBe(false)
     }
     expect(listing(foldTranscript([text("t0", 1), review, read("r1", 3)], false))).toEqual(["text:t0", `system:${review.id}`, "stretch[r1]"])
-    const script = tool("s", "code", "shell_exec", 1)
+    const script = { ...tool("s", "code", "shell_exec", 1), showsCalls: true as const }
     expect(listing(foldTranscript([script, review, text("done", 3)], false))).toEqual([`system:${review.id}`, "text:done"])
     const cut = foldTranscript([{ ...script, status: "interrupted" }, review, text("done", 3)], false)
     expect(cut.rows).toMatchObject([{ kind: "toolStretch", members: [], status: "interrupted" }, review, { kind: "text" }])
@@ -249,7 +249,7 @@ describe("foldTranscript: stretches of tool work", () => {
   })
 
   it("keys a group by its script and keeps a code contract lookup visible", () => {
-    const script = tool("s", "code", "shell_exec", 1)
+    const script = { ...tool("s", "code", "shell_exec", 1), showsCalls: true as const }
     const lookup = tool("lookup", "code", "search", 3)
     const blocks = [script, { ...bash("nested", 2), runCategoryOverride: "execute" as const }, lookup]
     const model = foldTranscript(blocks, false, { startBlockIndex: 20 })
@@ -260,13 +260,33 @@ describe("foldTranscript: stretches of tool work", () => {
   })
 
   it("gives a script a row once it continues in the background, in the group that held its calls already", () => {
-    const script = tool("s", "code", "shell_exec", 1)
+    const script = { ...tool("s", "code", "shell_exec", 1), showsCalls: true as const }
     const background = { ...script, background: true }
     const held = foldTranscript([script, bash("nested", 2), text("done", 3)], false)
     const moved = foldTranscript([background, bash("nested", 2), text("done", 3)], false)
     expect([listing(held), listing(moved)]).toEqual([["stretch[nested]", "text:done"], ["stretch[s,nested]", "text:done"]])
     expect([held, moved].map((model) => model.rows[0]?.kind === "toolStretch" ? model.rows[0].id : undefined)).toEqual(["tool:s", "tool:s"])
     expect(toolActivity(background, { held: false, managed: true })).toEqual({ active: true, control: "stop" })
+  })
+
+  it("gives a script that ended in its call a row only when it failed or shows no call, wherever its calls stand", () => {
+    const calls: readonly FrontendOutputBlock[] = [{ ...bash("nested", 2), runCategoryOverride: "execute" }, { ...agent("child", "Explorer"), timestamp: 2 }]
+    const script = (status: "completed" | "interrupted" | "error" | "pending" | "streaming", showsCalls: boolean) => ({ ...tool("s", "code", "shell_exec", 1, status), ...(showsCalls ? { showsCalls: true as const } : {}) })
+    const rows = (blocks: readonly FrontendOutputBlock[]) => listing(foldTranscript(blocks, false))
+    const done = text("done", 3)
+    for (const status of ["completed", "interrupted", "error"] as const) expect(rows([script(status, false), done])).toEqual(["stretch[s]", "text:done"])
+    expect(foldTranscript([script("interrupted", false), done], false).rows[0]).toMatchObject({ status: "interrupted" })
+    for (const status of ["pending", "streaming"] as const) expect(rows([script(status, false), done])).toEqual(["text:done"])
+    // An agent card names no script, and a window can end between a script and its first call.
+    for (const after of [...calls.map(call => [call]), []]) {
+      const others = rows([...after, done])
+      expect(rows([script("completed", true), ...after, done])).toEqual(others)
+      expect(rows([script("error", true), ...after, done])[0]).toStartWith("stretch[s")
+    }
+    const failed = foldTranscript([script("error", true), calls[0]!, done], false)
+    expect(listing(failed)).toEqual(["stretch[s,nested]", "text:done"])
+    // The group that the running script opened keeps its key when the row joins.
+    for (const model of [failed, foldTranscript([script("pending", true), calls[0]!, done], false)]) expect(model.rows[0]).toMatchObject({ id: "tool:s" })
   })
 
   it("shows a shell call once its command text or summary arrives, also when it continues a run of shell calls", () => {

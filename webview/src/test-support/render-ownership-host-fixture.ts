@@ -46,6 +46,8 @@ interface Node {
   readonly scrollWidth: number
   classList: { toggle(name: string, enabled: boolean): void; remove(name: string): void }
   offsetHeight: number
+  /** The layout offset that a test states, which no animation moves. */
+  readonly offsetTop: number
   style: { height: string; setProperty(name: string, value: string): void; removeProperty(name: string): string }
   /** Moves focus here and calls `onFocus` when focus was elsewhere, as a browser fires `focus` once; records the options under `properties.focusOptions`. */
   focus(options?: FocusOptions): void
@@ -243,6 +245,7 @@ function createNode(tag: string | undefined, text?: string): Node {
         created.properties.class = [...classes].join(" ")
       },
     },
+    get offsetTop() { return typeof created.properties.offsetTop === "number" ? created.properties.offsetTop : 0 },
     get offsetHeight() { return created.getBoundingClientRect().height },
     set offsetHeight(height) { created.properties.rectHeight = height },
     style: {
@@ -298,6 +301,10 @@ function createNode(tag: string | undefined, text?: string): Node {
         !node.properties.disabled && (node.tag === "button" || node.tag === "input" || node.tag === "textarea" || node.properties.tabIndex === 0))
       if (selector === '[role="menuitem"]') return nodes(created).filter(node => node.properties.role === "menuitem")
       if (selector === "[data-watch-tool]") return nodes(created).filter(node => typeof node.properties["data-watch-tool"] === "string")
+      if (selector === ".tool-group > .tool-head, .tool-group > .group-body > *") return nodes(created).filter(node => {
+        const has = (owner: Node | undefined, name: string) => String(owner?.properties.class ?? "").split(" ").includes(name)
+        return node.tag !== undefined && (has(node, "tool-head") && has(node.parent, "tool-group") || (has(node.parent, "group-body") && has(node.parent?.parent, "tool-group")))
+      })
       if (selector !== ".row[data-block]") throw new Error(`Unsupported selector: ${selector}`)
       return nodes(created).filter((node) => node !== created && typeof node.properties["data-block"] === "string"
         && typeof node.properties.class === "string" && node.properties.class.split(" ").includes("row"))

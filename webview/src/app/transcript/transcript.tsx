@@ -19,7 +19,7 @@ import { IntroCard } from "./intro-card.js"
 import { OpeningStage } from "../screens/stages.js"
 import { ReturnToLatest } from "./reading/return-to-latest.js"
 import { createBlockDisclosure } from "./blocks/block-disclosure.js"
-import { captureReaderAnchor, createHistoryLead, createOlderPageScroll, createReadingRestore, createWatchVisibility, firstVisibleReaderAnchor, followTranscriptLayout, nextReaderMode, settleReaderExpansionMutation, transcriptReader, type PendingRestore, type ReaderAnchorRect, type ReaderDisclosureIntent, type ReaderEvent, type ReaderMode } from "./transcript-scroll.js"
+import { captureReaderAnchor, createHistoryLead, createOlderPageScroll, createReadingRestore, createWatchVisibility, firstVisibleReaderAnchor, followTranscriptLayout, nextReaderMode, readerGroupPart, settleReaderExpansionMutation, transcriptReader, type PendingRestore, type ReaderAnchorRect, type ReaderDisclosureIntent, type ReaderEvent, type ReaderMode } from "./transcript-scroll.js"
 import { bindSelectionGrips } from "./reading/selection-grips.js"
 import "../../styles/transcript.css"
 import "../../styles/selection-grips.css"
@@ -367,10 +367,18 @@ export function Transcript(props: { readonly phoneSelection?: boolean; readonly 
       const id = rowHolding(untrack(rows), blockId)
       return id === undefined ? undefined : scroller?.querySelector<HTMLElement>(`.row[data-block="${CSS.escape(id)}"]`)
     }
-    readerAnchor = captureReaderAnchor(scroller, {
+    const row = {
       get isConnected() { return holder()?.isConnected ?? false },
       getBoundingClientRect: () => holder()?.getBoundingClientRect() ?? control,
-    }, paging() === "manual" ? undefined : index)
+    }
+    // A group that closes takes its rows away, and its heading then holds the
+    // reader's position. The group and its rows rise as they enter the page, so
+    // the part's place is its layout offset, which carries no animation.
+    const part = readerGroupPart(control.element, scroller.getBoundingClientRect().top)
+    readerAnchor = captureReaderAnchor(scroller, {
+      get isConnected() { return row.isConnected },
+      getBoundingClientRect: () => ({ top: row.getBoundingClientRect().top + (part?.isConnected ? part.offsetTop : 0) }),
+    }, paging() === "manual" || index === undefined ? undefined : { index, row })
   }
   const olderPageScroll = createOlderPageScroll({
     viewport: {

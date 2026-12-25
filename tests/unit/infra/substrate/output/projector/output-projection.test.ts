@@ -532,8 +532,7 @@ describe("code tool projection", () => {
     const rows = () => projector.getBlocks().map((block) => block.kind === "tool" ? `${block.id} ${block.status}` : block.kind);
 
     projector.apply({ type: "tool-use", toolUseId: "code-1", name: "code", input: { input: '// @options: {"background": true}\n\nconst rows = 1' }, timestamp: 1 });
-    // A script without a row carries none of its code.
-    expect(projector.getBlocks()[0]).toMatchObject({ presentation: { name: "Code", detail: "" } });
+    expect(projector.getBlocks()[0]).toMatchObject({ presentation: { name: "Code", detail: "const rows = 1" } });
     nested("code-1#1", 2);
     runtime.dispatch({ type: "tool.background_command.recorded", data: { ...record, state: "running" } });
     projector.apply({ type: "tool-result", toolUseId: "code-1", outcome: "ok", content: [{ type: "text", text: "receipt" }], details: { background: true, targetName: "const rows = 1" }, source: "render", timestamp: 3 });
@@ -543,6 +542,8 @@ describe("code tool projection", () => {
     projector.apply({ type: "end-turn", timestamp: 5, finalStatus: "completed" });
     expect(rows()).toEqual(["code-1 completed", "code-1#1 pending", "text"]);
     expect(projector.getBlocks()[0]).toMatchObject({ background: true, presentation: { name: "Code", detail: "const rows = 1" } });
+    // Its row opens to its log, as it does while the script runs.
+    expect(projector.getBlocks()[0]).not.toHaveProperty("invocationBody");
 
     runtime.dispatch({ type: "tool.execution_output.delta", data: { tool_use_id: "code-1", output: "a log line" } });
     expect(projector.snapshot().streamingToolText["code-1"]).toEqual({ content: "a log line" });

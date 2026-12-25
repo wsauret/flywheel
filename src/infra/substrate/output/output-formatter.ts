@@ -2,6 +2,7 @@ import { sanitizeExternalText } from "./control-characters.js";
 import { boundProviderDetail, classifyApiError } from "../../providers/llm/errors/provider-error-copy.js";
 import type { LlmToolOutputPart } from "../../providers/llm/tool-output-part-schema.js";
 import type { AgentFailureDisplay } from "../events/output-blocks.js";
+import { SCRIPT_ERROR_HEADING } from "./tools/displays/code.js";
 
 /** The lines that lead a result to tell the agent how Flywheel read its call: `describeInputRepair` and each tool's own
  *  repairs write a `Note: ` line, and the path repairs write a bracketed one. */
@@ -83,6 +84,9 @@ function capitalize(text: string): string {
 // sensitive path) keep their own framing; everything else is distilled to the bare cause.
 export function launderToolError(text: string): string {
   let rawError = withoutInputNotes(text);
+  // A failed script's result leads with what it wrote before it failed, which can be anything.
+  const scriptError = rawError.lastIndexOf(`\n\n${SCRIPT_ERROR_HEADING}`);
+  if (scriptError >= 0) rawError = rawError.slice(scriptError + 2 + SCRIPT_ERROR_HEADING.length);
   if (rawError.trimStart().startsWith("{")) {
     try {
       const envelope: unknown = JSON.parse(rawError);

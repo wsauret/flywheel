@@ -11,7 +11,7 @@ import { mutationEvidenceFixture } from "../../../../../tests/fixtures/mutation-
 type Status = FrontendToolEntry["status"]
 
 function script(id: string, timestamp: number, status: Status = "completed"): FrontendOutputBlock {
-  return tool(id, "code", "shell_exec", "Code", timestamp, status)
+  return { ...tool(id, "code", "shell_exec", "Code", timestamp, status), showsCalls: true }
 }
 
 function call(id: string, timestamp: number, status: Status = "completed"): FrontendOutputBlock {
@@ -137,8 +137,11 @@ describe("web presentation: one group per stretch", () => {
     }
   })
 
-  test("a settled script with no calls leaves nothing behind", () => {
+  test("a settled script that shows no call is one group, also with nothing after it in the window", () => {
+    const alone = tool("s1", "code", "shell_exec", "Code", 100, "completed")
+    assert.deepEqual(present([alone, text("t1", 200)]).rows.map((row) => row.kind), ["toolGroup", "text"])
     assert.deepEqual(present([script("s1", 100), text("t1", 200)]).rows.map((row) => row.kind), ["text"])
+    assert.deepEqual(present([script("s1", 100)]).rows, [])
   })
 })
 

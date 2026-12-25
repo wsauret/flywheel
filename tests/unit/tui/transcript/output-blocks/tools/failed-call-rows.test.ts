@@ -1,9 +1,11 @@
 import { expect, it } from "bun:test"
 import type { CapturedFrame } from "@opentui/core"
-import { captureToolRun } from "./_tool-entry-render.js"
+import { captureToolRun, renderToolRun } from "./_tool-entry-render.js"
 import { getToolDisplay, resolveToolRowPresentation } from "../../../../../../src/infra/substrate/output/tools/tool-display-registry.js"
 import type { FrontendOutputBlock, FrontendToolEntry } from "../../../../../../src/protocol/runtime/app-service-types.js"
-import { terminalTranscript } from "../../../../../../src/tui/transcript/output-blocks/visible-output-blocks.js"
+import { createBlockDisclosureChannel } from "../../../../../../src/tui/context/transcript/block-disclosure.js"
+import { toolRowBody } from "../../../../../../src/tui/transcript/output-blocks/tools/tool-row-body.js"
+import { terminalTranscript, toolRunDisclosureKey } from "../../../../../../src/tui/transcript/output-blocks/visible-output-blocks.js"
 import flywheelThemeJson from "../../../../../../src/protocol/settings/themes/flywheel.json" with { type: "json" }
 import { resolveTheme } from "../../../../../../src/tui/context/theme/resolve.js"
 
@@ -60,4 +62,39 @@ it("names only the file on the row of a failed edit or write, with or without a 
     { ...call("write", { path: `${CWD}/src/loader.ts` }), ...failed, fileChangeKind: "create", linkUri: `file://${CWD}/src/loader.ts` },
   ]))
   expect(lines(frame)).toEqual(["• Used 3 tools (3 failed) ▾", "├ Edit tasks.ts Not found", "├ Edit one.ts Not found", "└ Write loader.ts Not found"])
+})
+
+// PI-INTERACTION-149
+it("gives an interrupted script that shows no call its own row", async () => {
+  const script: FrontendToolEntry = { ...call("code", { input: "return 1" }), status: "interrupted" }
+  expect(lines(await captureToolRun(runOf([script])))).toEqual(["• Ran a command (1 interrupted) ▾", "└ Code return 1 Interrupted"])
+})
+
+// PI-INTERACTION-149
+it("opens a failed script to its code above its error, each with its own preview", async () => {
+  const source = Array.from({ length: 40 }, (_, index) => `const line${index} = ${index}`).join("\n")
+  const failed: FrontendToolEntry = {
+    ...call("code", { input: source }), status: "error", errorMessage: "Boom", showsCalls: true,
+    content: "Error: boom\n    at <program>:3:1", invocationBody: { content: source, filetype: "javascript", presentation: "disclosure" },
+  }
+  const run = runOf([failed, { ...exec("ls"), runCategoryOverride: "execute" }])
+  const shown = async (...opened: readonly string[]) => {
+    const disclosure = createBlockDisclosureChannel()
+    disclosure.setDisclosure(toolRunDisclosureKey(run), false)
+    for (const key of opened) disclosure.setDisclosure(key, true)
+    const result = await renderToolRun(run, { width: 100, height: 60, disclosure })
+    try {
+      await result.renderOnce()
+      await result.renderOnce()
+      return lines(result.captureCharFrame())
+    } finally { result.renderer.destroy() }
+  }
+  expect(await shown()).toEqual(["• Ran 2 commands (1 failed) ▸"])
+  const group = toolRunDisclosureKey(run)
+  expect(await shown(group)).toEqual(["• Ran 2 commands (1 failed) ▾", "├ Code const line0 = 0 Boom ▸", "└ Bash ls"])
+  const open = await shown(group, toolRowBody(failed, {}).key)
+  expect(open[2]).toBe("│ const line0 = 0")
+  expect(open.findIndex((line) => line.includes("Error: boom"))).toBeGreaterThan(open.findLastIndex((line) => line.includes("const line")))
+  expect(open.join("\n")).not.toContain("line39")
+  expect(open.join("\n")).toContain("more content")
 })

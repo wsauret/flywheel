@@ -637,8 +637,8 @@ describe("ToolRunBlock", () => {
     expect(spanContaining(spans!, "(1 failed, 1 interrupted)")?.fg.equals(theme.textMuted)).toBe(true)
   })
 
-  it("shows a script interruption without a phantom command or a script body", async () => {
-    const script = row("code", { script: "return 1" }, "interrupted", { invocationBody: { content: "return 1", filetype: "javascript" } })
+  it("shows the interruption of a script whose calls show without a phantom command or a script body", async () => {
+    const script = row("code", { input: "return 1" }, "interrupted", { showsCalls: true, invocationBody: { content: "return 1", filetype: "javascript" } })
     expect((await renderToolRun(toolRunOf([script]))).trim()).toBe("• Interrupted")
     const frame = await renderToolRun(toolRunOf([script, read("a.ts"), search("value", "src")]))
     expect(frame).toContain("Used 2 tools Interrupted")

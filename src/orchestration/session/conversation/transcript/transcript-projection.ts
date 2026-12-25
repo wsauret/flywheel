@@ -67,8 +67,9 @@ export interface SessionTranscriptProjectionOptions {
  *  source holds its subagent card fields, and the calls that name each
  *  session are indexed. 7: a result with images is collapsed and states
  *  what names each. 8: settled completion notices render as system rows.
- *  9: a user message renders without a recovery notice row. */
-const DISPLAY_PAGES_VERSION = 9
+ *  9: a user message renders without a recovery notice row. 10: the error
+ *  line of a failed script states its error, not its first output. */
+const DISPLAY_PAGES_VERSION = 10
 
 /** The inputs a display index has folded. A later read continues the index
  *  only from inputs that extend these. */
@@ -438,9 +439,10 @@ export class SessionTranscriptProjection {
    *  A `collapsed` tool row states each text over the live cap as its line
    *  count and reads none of them. */
   private materialize(projection: TreeBlockProjection, scope: RenderScope, slot: number, meta: ToolResultDisplayMetaCatchUp, toolSummaries: SessionToolSummarySnapshot, collapsed: boolean): AnyBlock | Promise<AnyBlock> {
-    const base = projection.render(scope, slot, collapsed)
-    if (base.kind !== "tool" && base.kind !== "agentGroup") return base
+    const rendered = projection.render(scope, slot, collapsed)
+    if (rendered.kind !== "tool" && rendered.kind !== "agentGroup") return rendered
     const call = callOf(scope.view.slot(slot))
+    const base = rendered.kind === "tool" && call?.inline && inlineChildren(meta, call).blockCount > 0 ? { ...rendered, showsCalls: true as const } : rendered
     const source = meta.sources.get(rawToolUseId(base.id))
     return collapsed && base.kind === "tool"
       ? settleRead(projection.toolRowReader(base, scope, call), source && this.readRowMeta(meta, source), toolSummaries)

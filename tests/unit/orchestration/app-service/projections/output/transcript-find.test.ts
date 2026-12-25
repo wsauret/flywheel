@@ -71,13 +71,14 @@ describe("findInTranscript", () => {
   })
 
   // PI-INTERACTION-149
-  it("finds nothing of a script without a row, and a background script by its title", async () => {
-    const script = (background: boolean, endedAt?: number): AnyBlock => ({
+  it("finds nothing of a script without a row, and a script with one by its title, code and result", async () => {
+    const script = (background: boolean, endedAt?: number, showsCalls = true): AnyBlock => ({
       kind: "tool", id: "code-1", name: "code", action: "shell_exec", presentation: { name: "Code", detail: "const rows = 1" }, status: "completed", timestamp: 1,
-      invocationBody: { content: "const rows = 1\nsecond line", filetype: "typescript" }, content: "a logged result", ...(background ? { background } : {}), ...(endedAt === undefined ? {} : { endedAt }),
+      invocationBody: { content: "const rows = 1\nsecond line", filetype: "typescript" }, content: "a logged result", ...(background ? { background } : {}), ...(showsCalls ? { showsCalls } : {}), ...(endedAt === undefined ? {} : { endedAt }),
     })
     const hits = async (block: AnyBlock, pattern: string) => (await find([block], { pattern })).matches.length
     expect(await Promise.all(["Code", "const rows", "second line", "logged result"].map((pattern) => hits(script(false), pattern)))).toEqual([0, 0, 0, 0])
+    expect(await Promise.all(["Code", "second line", "logged result"].map((pattern) => hits(script(false, undefined, false), pattern)))).toEqual([1, 1, 1])
     expect((await find([script(true, 2)], { pattern: "const rows = 1" })).matches[0]).toEqual({ blockId: "tool:code-1", blockIndex: 0, occurrence: 0 })
     // Each new row of a running script moves the later matches, so a client asks again from the script on.
     const after = [text("a1", "needle"), text("a2", "end")]

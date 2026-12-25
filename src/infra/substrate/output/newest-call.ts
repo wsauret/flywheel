@@ -23,8 +23,8 @@ function toolHeader(call: ToolEntry): ToolPresentation {
   return { name, detail: call.runCategoryOverride === "execute" ? detail.replace(/\s+/g, " ") : detail }
 }
 
-/** Keep the previous call while input streams. Code is a hidden carrier:
- *  its visible calls have their own rows in the transcript. */
+/** Keep the previous call while input streams. A script is its calls
+ *  here, which have their own rows in the transcript. */
 export function newestCall(blocks: readonly AnyBlock[]): ToolPresentation | undefined {
   const call = blocks.findLast((block): block is Extract<AnyBlock, { kind: "tool" | "agentGroup" | "question" }> =>
     block.kind === "tool" ? block.name !== "code" && block.status !== "streaming" : block.kind === "agentGroup" || block.kind === "question")

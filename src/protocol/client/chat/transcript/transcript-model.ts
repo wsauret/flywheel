@@ -104,14 +104,14 @@ export interface ToolStretch {
   /** The identity of the call, script, or session message that opened the stretch. */
   readonly id: string
   readonly members: readonly StretchMember[]
-  /** The identities of the scripts whose calls the stretch holds. A script
-   *  renders nowhere, yet it belongs to the stretch: a viewer that keyed a
+  /** The identities of the scripts without a row whose calls the stretch
+   *  holds. Such a script still belongs to the stretch: a viewer that keyed a
    *  row on one finds it here after an older call opens the stretch. */
   readonly scriptIds: readonly string[]
   /** Absolute block index of each member, parallel to `members`. */
   readonly memberBlockIndices: readonly number[]
   readonly status: "active" | "interrupted" | "completed"
-  /** The first displayed member, or the interrupted script if it made no calls. */
+  /** The first displayed member, or the interrupted script whose calls stand outside the group. */
   readonly firstBlock: StretchMember
   readonly endTimestamp?: number
 }
@@ -168,10 +168,12 @@ export function isCommandMessage(block: FrontendOutputBlock): block is CommandMe
   return block.kind === "userMessage" && block.from !== undefined && block.from.relation !== "parent"
 }
 
-/** A script that has no row of its own, because it runs or ran in its call. One that continues in the background is
- *  a row like a command's (PI-INTERACTION-149). A contract lookup has the same name but is an ordinary search. */
-export function isScriptCarrier(member: Pick<FrontendToolEntry, "name" | "action" | "background">): boolean {
-  return member.name === "code" && member.action !== "search" && member.background !== true
+/** A script that has no row of its own (PI-INTERACTION-149): it runs in its call, or it ended without a failure and the
+ *  rows of its calls show that it ran. One that failed, that ended without a call to show, or that continues in the
+ *  background is a row like a command's. A contract lookup has the same name but is an ordinary search. */
+export function isScriptCarrier(member: Pick<FrontendToolEntry, "name" | "action" | "background" | "status" | "showsCalls">): boolean {
+  if (member.name !== "code" || member.action === "search" || member.background === true) return false
+  return member.status === "pending" || member.status === "streaming" || (member.status !== "error" && member.showsCalls === true)
 }
 
 function stretchStatus(members: readonly StretchMember[], scriptInterrupted: boolean): ToolStretch["status"] {
@@ -235,7 +237,7 @@ export function foldTranscript(blocks: readonly FrontendOutputBlock[], showThink
     open = null
     const firstBlock = members[0] ?? interruption?.block
     const firstIndex = indices[0] ?? interruption?.index
-    // A settled script that made no calls opened a stretch and left nothing in it.
+    // A running script that shows no call yet opened a stretch and has nothing in it.
     if (firstBlock === undefined || firstIndex === undefined) return
     if (interruption && members.length > 0) zeroHeightBlockIndices.push(interruption.index)
     pushRow({

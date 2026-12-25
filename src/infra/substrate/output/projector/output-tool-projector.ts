@@ -195,6 +195,8 @@ export class OutputToolProjector {
       return;
     }
 
+    if (event.parentToolUseId) this.builder.noteScriptCall(event.parentToolUseId);
+
     const isStreamingStart = input !== undefined && Object.keys(input).length === 0;
     const rendersAsAgentBlock = typeof contract.rendersAsAgentBlock === "function"
       ? contract.rendersAsAgentBlock(input ?? {})
