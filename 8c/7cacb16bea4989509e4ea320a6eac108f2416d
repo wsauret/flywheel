@@ -1,0 +1,28 @@
+docs/architecture.md
+  h_4b47e9e4a8b456 340
+scripts/aggregate-read-allowlist.ts
+  h_4b47e9e4a8b456 58
+src/orchestration/modules/workflows/history/tool-summary.ts
+  h_4b47e9e4a8b456 1-2,9,26,42,81,84,88,120-127,131,134,161,181,257,266,269,274,276,299,303,321,342,344,347,349,351-352,373-377,391,426
+src/orchestration/modules/workflows/runs/run-record.ts
+  h_4b47e9e4a8b456 1,29-30,36,67-69,74-81,106,119,129,160,168-169,175
+src/orchestration/session/metadata/catalog/session-fork-summary.ts
+  h_4b47e9e4a8b456 65,79
+src/workflows/vm/host/attempt-conversations.ts
+  h_4b47e9e4a8b456 1,38
+src/workflows/vm/recovery/workflow-view.ts
+  h_4b47e9e4a8b456 21,24,27-28
+src/workflows/vm/view/view-flatten.ts
+  h_4b47e9e4a8b456 7
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "8c7cacb16bea4989509e4ea320a6eac108f2416d",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
