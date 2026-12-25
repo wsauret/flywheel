@@ -8,7 +8,7 @@ import { errorDetail, errorMessage } from "../../infra/diagnostics/error-message
 import type { LaunchState } from "../../infra/update/distribution/launch-state.js"
 import { Log } from "../../infra/diagnostics/log.js"
 import { armProcessWatchdog } from "../../infra/supervision/process-watchdog.js"
-import { blankScreenForSuccessor, holdDisplay, releaseDisplay } from "./handoff-screen.js"
+import { blankScreenForSuccessor, holdDisplay, releaseDisplay, releaseHandoffScreen } from "./handoff-screen.js"
 
 const log = Log.create({ service: "tui-exit" })
 
@@ -100,8 +100,10 @@ export interface LeftTerminal {
  *  first, while the shell still runs, then suspends the renderer so the
  *  successor's first frame is the next one drawn. With `blank`, the screen
  *  goes blank the moment the renderer gives it back, so the shell history
- *  never shows while the successor starts. Until `resume`, an exit ends this
- *  process without touching the terminal, which is no longer its. */
+ *  never shows while the successor starts, and an exit or a shutdown signal
+ *  before `cede` gives the normal screen back. Without `blank`, an exit before
+ *  `resume` ends this process without touching the terminal, which is no
+ *  longer its. */
 export async function leaveTerminal(options: { readonly blank: boolean }): Promise<LeftTerminal> {
   const state = launchStateCapture?.()
   const renderer = rendererHandoff
@@ -124,6 +126,9 @@ export async function leaveTerminal(options: { readonly blank: boolean }): Promi
     destroy: async () => { await renderer?.destroy() },
     cede: () => {
       renderer?.discard()
+      // The exec path emits the exit event just before the exec. A hold still
+      // in place would then show the shell history on every handoff.
+      releaseHandoffScreen()
       return restoreScreen
     },
   }
