@@ -4,6 +4,8 @@ import { createMemo, createRoot } from "solid-js"
 
 import type { FrontendMutation } from "../../../src/protocol/runtime/app-service-types.js"
 import type { RuntimeConnection } from "../../../src/protocol/client/runtime/connection.js"
+import { RuntimeLaneLost } from "../../../src/protocol/client/runtime/connection-failures.js"
+import { RuntimeProtocolError } from "../../../src/protocol/rpc/runtime-protocol-schemas.js"
 import { actionKey, controlActionKey } from "./action-key.js"
 import { createClientActions } from "./actions.js"
 import { createCommandRoster } from "./commands/command-choices.js"
@@ -145,6 +147,35 @@ describe("action owner", () => {
     assert.equal(ok, false)
     assert.deepEqual(said, ["Error: token lapsed"])
     assert.deepEqual(reports, [])
+  })
+
+  test("a shell command whose dispatch rejects is reported as unconfirmed and is sent once", async () => {
+    const lost = [
+      new RuntimeLaneLost(new Error("the lane the call ran on ended")),
+      new RuntimeProtocolError({ kind: "internal", message: "project execution channel detached" }),
+    ]
+    for (const cause of lost) {
+      const sent: FrontendMutation[] = []
+      const { actions, reports } = actionsFixture({}, fakeRuntimeConnection({
+        onDispatch: (mutation) => { sent.push(mutation) },
+        mutations: { "bash.run": () => Promise.reject(cause) },
+      }))
+      try {
+        assert.equal(await actions.runShell("chat-1", "pwd"), undefined)
+        assert.deepEqual(sent, [{ type: "bash.run", sessionId: "chat-1", command: "pwd" }])
+        assert.deepEqual(reports, ["Could not confirm the command. Check the transcript before running it again."])
+      } finally { actions.dispose() }
+    }
+  })
+
+  test("a shell command that the host refuses reports only the host's words", async () => {
+    const { actions, reports } = actionsFixture({}, fakeRuntimeConnection({
+      mutations: { "bash.run": async () => ({ ok: false, error: "Shell unavailable" }) },
+    }))
+    try {
+      assert.equal(await actions.runShell("chat-1", "pwd"), undefined)
+      assert.deepEqual(reports, ["Shell unavailable"])
+    } finally { actions.dispose() }
   })
 
   test("Stop joins calls for the same session without waking unrelated working readers", async () => {

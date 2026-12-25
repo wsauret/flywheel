@@ -8,6 +8,7 @@ import type { CommandRoute } from "./commands/command-choices.js"
 import type { CaptureSurfaceOpener } from "../../../src/protocol/client/commands/surface-presentation.js"
 import type { FrontendMutation, ProtocolChatAttachment, SessionTitlePatch } from "../../../src/protocol/runtime/app-service-types.js"
 import type { LocalRecall, QueuedRecall } from "../../../src/protocol/client/chat/chat-submissions.js"
+import { UNCONFIRMED_SHELL_COMMAND } from "../../../src/protocol/client/chat/person-shell.js"
 import { routeSlashToken, UNKNOWN_COMMAND_NOTICE, type SlashRoute } from "../../../src/protocol/client/commands/slash-route.js"
 import { offCommandRefusal } from "../../../src/protocol/client/commands/off-command.js"
 import type { HostCapabilities } from "../host.js"
@@ -336,7 +337,10 @@ export function createClientActions(deps: ClientActionDeps): ClientActions {
           if (disconnected) throw new Error("The connection changed. Run the command again.")
           if (sessionId !== session.sessionId) throw new Error("The selected chat changed. Try again.")
         }
-        const result = await connection.dispatch({ type: "bash.run", sessionId, command })
+        // The catch below states that the action failed, which holds only
+        // before the send. After it, the host can have started the command.
+        const result = await connection.dispatch({ type: "bash.run", sessionId, command }).catch(() => undefined)
+        if (result === undefined) { deps.report("warning", UNCONFIRMED_SHELL_COMMAND); return }
         if (!result.ok) { deps.report("warning", result.error); return }
         return sessionId
       } catch (cause) { reportFailure(cause); return }
