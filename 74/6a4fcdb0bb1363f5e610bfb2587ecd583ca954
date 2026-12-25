@@ -1,0 +1,194 @@
+docs/architecture-intent/runtime.md
+  h_4b47e9e4a8b456 77-83
+docs/product-intent/interaction.md
+  h_4b47e9e4a8b456 885-888
+src/cli/account-service/attached-acp-chat.ts
+  h_4b47e9e4a8b456 7,50,61
+src/cli/account-service/runtime-attach.ts
+  h_4b47e9e4a8b456 9,86-90,204,208-218,231-239,256-258,264
+src/cli/account-service/runtime-launch.ts
+  h_4b47e9e4a8b456 49-55,63,77-80
+src/cli/account-service/serve.ts
+  h_4b47e9e4a8b456 41
+src/cli/commands/sessions.ts
+  h_4b47e9e4a8b456 10,107
+src/cli/commands/web.ts
+  h_4b47e9e4a8b456 3,44
+src/cli/events/event-evidence.ts
+  h_4b47e9e4a8b456 3,25-26
+src/cli/main.ts
+  h_4b47e9e4a8b456 223,225-226
+src/infra/platform/files/descriptor-directory/descriptor-directory-contract.ts
+  h_4b47e9e4a8b456 5-6,80-81
+src/infra/platform/files/descriptor-directory/descriptor-directory-posix.ts
+  h_4b47e9e4a8b456 9,202-205
+src/infra/platform/files/descriptor-directory/entry-locks.ts
+  h_4b47e9e4a8b456 1-100
+src/infra/platform/files/descriptor-directory/open-at.ts
+  h_4b47e9e4a8b456 6,25,28,33,38,40
+src/infra/process/kernel/system-identity.ts
+  h_4b47e9e4a8b456 1-78
+src/infra/process/locks/ownership-file-lock.ts
+  h_4b47e9e4a8b456 28-47,56,58,63,85-91,98-102,128-131,155-161,164,190-194,230-232,239-246,286,294,306,310,330-332,334-335,357,361,370,372,392-399,403-407,436,443-449,451-455,463-466,476-531,535,549-554,562,571,580-581,584-587,589-590,592-593,598-608,627,631,634,636,658,661,680,685-695,697-701,715-722,728,731,736-742,778,784,799-868,884-888
+src/infra/process/process-holder.ts
+  h_4b47e9e4a8b456 24-25,77-83,146-151
+src/orchestration/app-service/account/account-service-runtime.ts
+  h_4b47e9e4a8b456 31,582-588
+src/orchestration/app-service/account/account-service.ts
+  h_4b47e9e4a8b456 8-9,13-16,102-111,193,197-202,324
+src/orchestration/app-service/account/connections/account-socket-router.ts
+  h_4b47e9e4a8b456 49-51,81-84,162-175
+src/orchestration/app-service/account/connections/socket-runtime-client.ts
+  h_4b47e9e4a8b456 7,27-31,44,98-106,108,150
+src/orchestration/app-service/account/projects/project-control-runtime.ts
+  h_4b47e9e4a8b456 388
+src/orchestration/app-service/headless/acp-chat.ts
+  h_4b47e9e4a8b456 20,230
+src/orchestration/app-service/project-state/project-state-client.ts
+  h_4b47e9e4a8b456 146-149,175,337-338,362,436,534,641,643
+src/orchestration/app-service/runtime/project-serving-lane.ts
+  h_4b47e9e4a8b456 10,49-52,105-106,150-154,200,211-213,253-254
+src/orchestration/modules/development/cli/cache-report.ts
+  h_4b47e9e4a8b456 23,58
+src/orchestration/modules/development/cli/efficiency.ts
+  h_4b47e9e4a8b456 15,56,59
+src/orchestration/modules/development/cli/reads.ts
+  h_4b47e9e4a8b456 9,41,132-133
+src/orchestration/modules/learning/cli/skills.ts
+  h_4b47e9e4a8b456 240
+src/orchestration/modules/remote/cli/clone/clone-source.ts
+  h_4b47e9e4a8b456 10,15-18,26,31
+src/orchestration/modules/remote/cli/clone/machine-clone.ts
+  h_4b47e9e4a8b456 14,142
+src/orchestration/modules/remote/cli/index.ts
+  h_4b47e9e4a8b456 10
+src/orchestration/modules/remote/cli/machine-pairing.ts
+  h_4b47e9e4a8b456 2
+src/orchestration/modules/workflows/cli/verify.ts
+  h_4b47e9e4a8b456 29,295,297-304
+src/orchestration/update/build-fallback.ts
+  h_4b47e9e4a8b456 13-14,47,69-70,201-202
+src/orchestration/workspace-state/project-state-lease.ts
+  h_4b47e9e4a8b456 2-14,33-35,64-71,74,76-77,79-85,87-93,98,101,118-213,218,222
+src/orchestration/workspace-state/store-files.ts
+  h_4b47e9e4a8b456 1-65
+src/orchestration/workspace-state/workspace-state-generation.ts
+  h_4b47e9e4a8b456 18
+src/protocol/client/copy/git-ai-attribution-copy.ts
+  h_4b47e9e4a8b456 1
+src/protocol/client/copy/start-failure-copy.ts
+  h_4b47e9e4a8b456 1-22
+src/protocol/client/runtime/connection.ts
+  h_4b47e9e4a8b456 32,311,388-393,859,911
+src/protocol/client/runtime/copy/runtime-fault-copy.ts
+  h_4b47e9e4a8b456 13-15,126-135,167-172,256
+src/protocol/client/runtime/runtime-health.ts
+  h_4b47e9e4a8b456 2,18-23
+src/protocol/runtime-liveness.ts
+  h_4b47e9e4a8b456 410-412
+src/protocol/runtime/account-attach.ts
+  h_4b47e9e4a8b456 33-38,61,78-79,96,179-181,207-208,278-281,394-396
+src/protocol/runtime/serve-handshake.ts
+  h_4b47e9e4a8b456 26-32,41,211
+src/tui/components/notices/runtime-notice.tsx
+  h_4b47e9e4a8b456 6,13-14,17,23-28
+src/tui/components/startup/startup-viewport.tsx
+  h_4b47e9e4a8b456 5,16
+src/tui/hooks/overlays/modals/settings/settings-git-ai-attribution-row.ts
+  h_4b47e9e4a8b456 3
+src/tui/hooks/sessions/create-session-creator.ts
+  h_4b47e9e4a8b456 4,66,70,96-98
+src/tui/hooks/state/create-confirm-ended.ts
+  h_4b47e9e4a8b456 1-46
+src/tui/hooks/state/runtime/create-fault-notice.ts
+  h_4b47e9e4a8b456 1-37
+src/tui/modules/bug-reports/report.ts
+  h_4b47e9e4a8b456 129
+src/tui/modules/remote/modal.tsx
+  h_4b47e9e4a8b456 17
+src/tui/shell/create-keyboard-handler.ts
+  h_4b47e9e4a8b456 14,54-55,178-179,181-186
+src/tui/shell/shell-composer.tsx
+  h_4b47e9e4a8b456 12,38,90
+src/tui/shell/shell.tsx
+  h_4b47e9e4a8b456 2,17,45-46,180-181,203
+src/tui/terminal-attach.ts
+  h_4b47e9e4a8b456 6-8,13
+src/tui/tui-module.ts
+  h_4b47e9e4a8b456 138-148,151
+tests/helpers/lock-directory.ts
+  h_4b47e9e4a8b456 1-36
+tests/helpers/process-holders.ts
+  h_4b47e9e4a8b456 42
+tests/unit/cli/commands/sessions.test.ts
+  h_4b47e9e4a8b456 7-8,120-129
+tests/unit/cli/commands/web.test.ts
+  h_4b47e9e4a8b456 5,22,45-50
+tests/unit/cli/events/event-search-command.test.ts
+  h_4b47e9e4a8b456 5-6,66-87
+tests/unit/cli/startup/startup.test.ts
+  h_4b47e9e4a8b456 36
+tests/unit/infra/platform/files/descriptor-directory/entry-locks.test.ts
+  h_4b47e9e4a8b456 1-62
+tests/unit/infra/process/locks/ownership-file-lock-other-systems.test.ts
+  h_4b47e9e4a8b456 1-337
+tests/unit/infra/providers/auth/auth-lock.test.ts
+  h_4b47e9e4a8b456 3,25,27,60-62,64-67,70,83,106,112,323,347
+tests/unit/orchestration/app-service/account-service-lifecycle.test.ts
+  h_4b47e9e4a8b456 236
+tests/unit/orchestration/app-service/account/account-service.test.ts
+  h_4b47e9e4a8b456 1,5,8,240-283
+tests/unit/orchestration/app-service/account/connections/account-socket-router.test.ts
+  h_4b47e9e4a8b456 12,42,77,139,164,194,225,255,283,315,328-357,368,401,426,467,492,521
+tests/unit/orchestration/app-service/account/connections/bun-socket-rpc.test.ts
+  h_4b47e9e4a8b456 146
+tests/unit/orchestration/app-service/account/projects/project-serving-lane.test.ts
+  h_4b47e9e4a8b456 3,8,12,195-210,212-222
+tests/unit/orchestration/app-service/project-state/project-state-worker-spawner.test.ts
+  h_4b47e9e4a8b456 113-114
+tests/unit/orchestration/modules/remote/machine-setup.test.ts
+  h_4b47e9e4a8b456 9
+tests/unit/orchestration/update/build-fallback.test.ts
+  h_4b47e9e4a8b456 20,106-118
+tests/unit/orchestration/workspace-state/store-files.test.ts
+  h_4b47e9e4a8b456 1-93
+tests/unit/orchestration/workspace-state/workspace-state.test.ts
+  h_4b47e9e4a8b456 5,16,19,21-23,315-454,649-653,670-675
+tests/unit/protocol/client/runtime/connection-reattach.test.ts
+  h_4b47e9e4a8b456 459-485
+tests/unit/protocol/client/runtime/copy/runtime-fault-copy.test.ts
+  h_4b47e9e4a8b456 72-86
+tests/unit/protocol/runtime/serve-handshake.test.ts
+  h_4b47e9e4a8b456 27
+tests/unit/tui/commands/command-registration.test.ts
+  h_4b47e9e4a8b456 110
+tests/unit/tui/components/notices/runtime-notice.test.tsx
+  h_4b47e9e4a8b456 1,100-142
+tests/unit/tui/components/startup/startup-viewport.test.tsx
+  h_4b47e9e4a8b456 3,8-9,22,80-114
+tests/unit/tui/hooks/sessions/create-session-creator.test.ts
+  h_4b47e9e4a8b456 3-4,194-201
+tests/unit/tui/hooks/state/create-confirm-ended.test.ts
+  h_4b47e9e4a8b456 1-63
+tests/unit/tui/shell/app.test.ts
+  h_4b47e9e4a8b456 33
+tests/unit/tui/shell/keyboard-handler.test.ts
+  h_4b47e9e4a8b456 50,263-275
+webview/src/app/sheets/settings/setting-rows.tsx
+  h_4b47e9e4a8b456 7
+webview/src/modules/remote/runtimes.tsx
+  h_4b47e9e4a8b456 4
+webview/src/modules/remote/sheet.tsx
+  h_4b47e9e4a8b456 5
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "746a4fcdb0bb1363f5e610bfb2587ecd583ca954",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
