@@ -110,11 +110,14 @@ def test_resume_launches_only_the_failed_worker(
     assert len(aws.operations("RunTask")) == 3
     assert (project.run_dir / "setup.log").read_text() == "a a,b 1 True\n"
     [refusal] = [key for key in aws.objects if key.endswith("/refusal.json")]
-    assert json.loads(aws.objects[refusal]) == {"kind": "throttled", "retry_after_s": 0}
+    refused = json.loads(aws.objects[refusal])
+    [artifact] = refused.pop("artifacts")
+    assert refused == {"kind": "throttled", "retry_after_s": 0} and artifact["path"] == "diagnostic.txt"
+    assert (project.run_dir / "trials/a/baseline/1/attempt-1/diagnostic.txt").is_file()
     assert refusal.replace("refusal.json", "result.json") not in aws.objects
     samples = read_eval_log(str(project.logs()[0])).samples or []
     [baseline] = [sample for sample in samples if sample.metadata["arm"] == "baseline"]
-    assert baseline.store["paired_evals.refusals"] == [json.loads(aws.objects[refusal])]
+    assert baseline.store["paired_evals.refusals"] == [{"kind": "throttled", "retry_after_s": 0}]
     assert list(compare_run(project.run_dir)["coverage"]["failed"]) == ["a:candidate:1"]
     project.configure(cloud=False)
     assert main(["resume", directory]) == 1

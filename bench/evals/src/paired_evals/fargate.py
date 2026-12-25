@@ -15,8 +15,9 @@ Each trial has numbered attempts. S3 layout under `s3://{bucket}/{prefix}/{run_i
   an attempt executes at most once.
 - `artifacts/{path}`: the files that `execute` left in its directory.
 - `result.json`: `{"result": {...}, "artifacts": [{"path", "size", "sha256"}]}`. The worker writes it last.
-- `refusal.json`: instead of a result, a provider refusal with only `kind` and `retry_after_s`. Only a confirmed
-  zero exit with no result can signal a throttle. The next attempt gets its own claim and launch token.
+- `refusal.json`: instead of a result, why the attempt was not measured, with the same `artifacts` list. A provider
+  refusal holds `kind` and `retry_after_s`; a known failure holds `kind` and `stage`. The worker writes it last. Only a
+  confirmed zero exit with no result can signal a throttle. The next attempt gets its own claim and launch token.
 
 The RunTask client token derives from the attempt location, so every RunTask call for an attempt, also from a later
 controller that lost the launch record, names the same task. A result counts only after ECS confirmed a zero exit
@@ -368,7 +369,8 @@ class Fargate:
             run_id: The identifier of the run, unique per run and the same on resume.
             trial_id: The hashed identifier of the trial within the run.
             request: The JSON request for the worker. It must hold no secret or label.
-            directory: The local folder that receives the artifact files of the trial.
+            directory: The local folder that receives the artifact files of the trial, also when the worker reported
+                a refusal or an unmeasured stage.
             auth: Export the planned snapshot only on a new attempt when the config enables SSM auth.
             after_attempt: Skip through a completed result that the controller already found unmeasurable.
             selected_attempt: Receive the exact namespace number after its result and artifacts are fetched.
@@ -654,24 +656,29 @@ class Fargate:
                 if document is None:
                     refusal = _read(self._s3, trial.bucket, trial.refusal)
                     if refusal is not None:
-                        raise _parse_refusal(refusal)
+                        failure, artifacts = _parse_refusal(refusal)
+                        self._collect(trial, artifacts, directory)
+                        raise failure
                     raise CloudTrialError("result", "the trial stopped without writing result.json")
-                result, artifacts = _parse_manifest(document)
-                directory.mkdir(parents=True, exist_ok=True)
-                # Files appear in the directory only after every artifact downloaded and matched its manifest entry.
-                staging = Path(tempfile.mkdtemp(prefix=".incoming-", dir=directory))
-                try:
-                    for artifact in artifacts:
-                        self._download(trial, artifact, staging)
-                    for artifact in artifacts:
-                        target = directory.joinpath(*artifact.path.split("/"))
-                        target.parent.mkdir(parents=True, exist_ok=True)
-                        staging.joinpath(*artifact.path.split("/")).replace(target)
-                finally:
-                    shutil.rmtree(staging)
+                result, artifacts = _parse_result(document)
+                self._collect(trial, artifacts, directory)
             except (ValueError, OSError) as error:
                 raise CloudTrialError("result", str(error)) from error
         return result
+
+    def _collect(self, trial: _Trial, artifacts: list[_Artifact], directory: Path) -> None:
+        directory.mkdir(parents=True, exist_ok=True)
+        # Files appear in the directory only after every artifact downloaded and matched its manifest entry.
+        staging = Path(tempfile.mkdtemp(prefix=".incoming-", dir=directory))
+        try:
+            for artifact in artifacts:
+                self._download(trial, artifact, staging)
+            for artifact in artifacts:
+                target = directory.joinpath(*artifact.path.split("/"))
+                target.parent.mkdir(parents=True, exist_ok=True)
+                staging.joinpath(*artifact.path.split("/")).replace(target)
+        finally:
+            shutil.rmtree(staging)
 
     def _download(self, trial: _Trial, artifact: _Artifact, staging: Path) -> None:
         target = staging.joinpath(*artifact.path.split("/"))
@@ -696,7 +703,8 @@ def work(bucket: str, key: str, execute: Execute) -> None:
 
     The worker reads and checks the request, then claims the attempt before it executes, so a second task for the
     same attempt exits without executing.
-    It writes `result.json` only after every artifact upload, so a failure leaves no result.
+    It writes `result.json` only after every artifact upload, so a failure leaves no result. A `Throttled` or
+    `TrialFailure` from `execute` uploads the files that exist by then and writes `refusal.json` instead.
 
     Args:
         bucket: The bucket from the container command.
@@ -730,31 +738,34 @@ def work(bucket: str, key: str, execute: Execute) -> None:
             raise CloudTrialError("claimed", "another worker already claimed this attempt")
         with cloud_auth.claimed_snapshot(parameter), tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
+            outcome: dict[str, object]
             try:
                 result = execute(request, root)
+                if not isinstance(result, dict):
+                    raise ValueError("execute must return a dict")
+                name = trial.result
+                outcome = {"result": result}
             except Throttled as error:
-                s3.put_object(Bucket=bucket, Key=trial.refusal, Body=_encode(error.refusal()))
-                return
+                name = trial.refusal
+                outcome = error.refusal()
             except TrialFailure as error:
-                s3.put_object(
-                    Bucket=bucket, Key=trial.refusal, Body=_encode({"kind": "worker_failure", "stage": error.kind})
-                )
-                return
-            if not isinstance(result, dict):
-                raise ValueError("execute must return a dict")
-            _encode({"result": result})
+                name = trial.refusal
+                outcome = {"kind": "worker_failure", "stage": error.kind}
+            _encode(outcome)
             artifacts = [_upload(s3, trial, root, path) for path in _artifact_files(root)]
-        s3.put_object(Bucket=bucket, Key=trial.result, Body=_encode({"result": result, "artifacts": artifacts}))
+        s3.put_object(Bucket=bucket, Key=name, Body=_encode(outcome | {"artifacts": artifacts}))
 
 
-def _parse_refusal(document: bytes) -> Throttled | TrialFailure:
+def _parse_refusal(document: bytes) -> tuple[Throttled | TrialFailure, list[_Artifact]]:
     try:
         data = json.loads(document)
-        if isinstance(data, dict) and set(data) == {"kind", "retry_after_s"} and data["kind"] in ("quota", "throttled"):
-            return Throttled(data["retry_after_s"], quota=data["kind"] == "quota")
-        if isinstance(data, dict) and set(data) == {"kind", "stage"} and data["kind"] == "worker_failure":
-            if isinstance(data["stage"], str):
-                return TrialFailure(data["stage"], "worker reported an unmeasured stage")
+        if isinstance(data, dict):
+            # A worker image built before 2026-12-24 kept no files of a refused attempt and lists none.
+            artifacts = _parse_artifacts(data.pop("artifacts", []))
+            if set(data) == {"kind", "retry_after_s"} and data["kind"] in ("quota", "throttled"):
+                return Throttled(data["retry_after_s"], quota=data["kind"] == "quota"), artifacts
+            if set(data) == {"kind", "stage"} and data["kind"] == "worker_failure" and isinstance(data["stage"], str):
+                return TrialFailure(data["stage"], "worker reported an unmeasured stage"), artifacts
     except (ValueError, OverflowError):
         pass
     raise CloudTrialError("result", "refusal.json is invalid")
@@ -795,13 +806,16 @@ def _upload(s3: BaseClient, trial: _Trial, root: Path, path: Path) -> dict[str, 
     return {"path": relative, "size": size, "sha256": digest}
 
 
-def _parse_manifest(document: bytes) -> tuple[dict[str, object], list[_Artifact]]:
+def _parse_result(document: bytes) -> tuple[dict[str, object], list[_Artifact]]:
     manifest = json.loads(document)
     if not isinstance(manifest, dict) or not isinstance(manifest.get("result"), dict):
         raise ValueError("result.json must hold a result object")
-    entries = manifest.get("artifacts")
+    return manifest["result"], _parse_artifacts(manifest.get("artifacts"))
+
+
+def _parse_artifacts(entries: object) -> list[_Artifact]:
     if not isinstance(entries, list) or len(entries) > MAX_ARTIFACT_FILES:
-        raise ValueError(f"result.json must list at most {MAX_ARTIFACT_FILES} artifacts")
+        raise ValueError(f"a manifest must list at most {MAX_ARTIFACT_FILES} artifacts")
     artifacts: list[_Artifact] = []
     for entry in entries:
         if not isinstance(entry, dict):
@@ -813,10 +827,10 @@ def _parse_manifest(document: bytes) -> tuple[dict[str, object], list[_Artifact]
             raise ValueError(f"artifact {path} has an invalid sha256")
         artifacts.append(_Artifact(path, size, digest))
     if len({artifact.path for artifact in artifacts}) != len(artifacts):
-        raise ValueError("result.json lists an artifact twice")
+        raise ValueError("a manifest lists an artifact twice")
     if sum(artifact.size for artifact in artifacts) > MAX_ARTIFACT_BYTES:
         raise ValueError(f"artifacts exceed {MAX_ARTIFACT_BYTES} bytes")
-    return manifest["result"], artifacts
+    return artifacts
 
 
 def _relative(value: object) -> str:

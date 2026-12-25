@@ -24,7 +24,7 @@ import boto3
 import pytest
 from botocore.awsrequest import AWSPreparedRequest, AWSResponse
 
-from paired_evals import Throttled
+from paired_evals import Throttled, TrialFailure
 from paired_evals.fargate import CloudConfig, CloudTrialError, Fargate, work
 
 BUCKET = "evals-private"
@@ -614,6 +614,35 @@ def test_quota_refusal_requires_confirmed_exit_and_preserves_attempt_claim(aws: 
         asyncio.run(Fargate(CONFIG).run("run-1", "a1b2", {"case": "changed"}, tmp_path))
     assert len([key for key in aws.objects if key.endswith("/claim.json")]) == 2
     assert not any(key.endswith("/result.json") for key in aws.objects)
+
+
+@pytest.mark.parametrize("failure", [Throttled(1), TrialFailure("subject", "private detail")])
+def test_unmeasured_attempt_returns_its_files_without_a_result(
+    aws: FakeAws, tmp_path: Path, failure: Throttled | TrialFailure
+) -> None:
+    """The files that explain an unmeasured attempt, such as its accounting, reach the controller with the reason."""
+
+    def fail(request: dict[str, object], directory: Path) -> dict[str, object]:
+        _writes_artifacts(request, directory)
+        raise failure
+
+    aws.execute = fail
+    with pytest.raises(type(failure)) as caught:
+        asyncio.run(Fargate(CONFIG).run("run-1", "a1b2", {"case": "c1"}, tmp_path / "trial"))
+
+    assert repr(caught.value) == repr(failure)
+    assert _files(tmp_path / "trial") == {"logs/trace.txt": b"case c1", "answer.json": b"{}"}
+    assert f"{ATTEMPT}result.json" not in aws.objects
+    assert b"private detail" not in aws.objects[f"{ATTEMPT}refusal.json"]
+
+
+def test_refusal_of_an_older_worker_image_keeps_its_reason(aws: FakeAws, tmp_path: Path) -> None:
+    """Deployed images that list no files still report the stage that failed."""
+    aws.objects[f"{ATTEMPT}refusal.json"] = b'{"kind": "worker_failure", "stage": "subject"}'
+    aws.container = lambda _: 0
+    with pytest.raises(TrialFailure) as caught:
+        asyncio.run(Fargate(CONFIG).run("run-1", "a1b2", {"case": "c1"}, tmp_path))
+    assert caught.value.kind == "subject"
 
 
 @pytest.mark.parametrize("delay", [-1, True, "invalid", float("inf")])

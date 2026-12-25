@@ -787,7 +787,11 @@ def coding_cloud(
             trial_path.write_text(json.dumps(trial))
         if failure in ("timeout-no-verifier", "no-check-verdict"):
             failures[request["arm"], request["repeat"]] = failure
-        return 68 if failure == "runner" else 0
+        if failure == "runner":
+            # A subject that failed records its accounting, but no completed trial.
+            (output / "trial.json").rename(output / "native.json")
+            return 68
+        return 0
 
     async def verify(request: dict, output: Path, *, network_filter: bool) -> None:
         assert network_filter
@@ -1086,6 +1090,9 @@ def test_coding_resume_retries_only_measurement_gaps(
     relevant = next(slot for slot in detail["trials"] if slot["key"] == f"{case}:candidate:1")
     assert relevant["causes"] == ["subject"]
     assert [item["cause"] for item in relevant["log_failures"]] == ["subject"]
+    [retained] = relevant["retained_attempts"]
+    assert retained["accounting"]["equivalent_usd"] == 0.5
+    assert (run / retained["accounting_ref"]).with_name("lookup-events.jsonl").is_file()
     assert main(["resume", directory]) == 0
     assert f"1 of 4 trials would run: {case}:candidate:1" in capsys.readouterr().out
     assert main(["resume", directory, "--execute"]) == 0
