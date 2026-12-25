@@ -1,0 +1,20 @@
+bench/evals/tests/test_guidance.py
+  h_4b47e9e4a8b456 8,852-854
+bench/evals/tests/test_prompt_treatment.py
+  h_4b47e9e4a8b456 83
+package.json
+  h_4b47e9e4a8b456 125-126
+src/orchestration/modules/development/definitions/skills/compute-offload/SKILL.md
+  h_4b47e9e4a8b456 14
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "37723d450721835633763fb0bc991841e46ca0c5",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
