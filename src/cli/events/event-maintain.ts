@@ -294,12 +294,13 @@ function formatSupersededPrune(result: SupersededFactPruneResult): string {
   ].join("\n")
 }
 
+/** The sizes close a run that skips the rebuild as they close one that rebuilds:
+ *  a skipped rebuild leaves the file as it was, with its free pages inside. */
 function formatVacuum(result: VacuumResult): string {
-  if (result.skippedReason) return `Vacuum skipped: ${result.skippedReason}; reclaimable ${formatBytes(result.before.reclaimableBytes)}`
   const beforeBytes = result.before.dbFileSize + result.before.walFileSize
   const afterBytes = result.after ? result.after.dbFileSize + result.after.walFileSize : beforeBytes
   return [
-    "Vacuum:",
+    result.skippedReason ? `Vacuum skipped: ${result.skippedReason}; no rebuild needed` : "Vacuum:",
     `  before: ${formatBytes(beforeBytes)} (${formatBytes(result.before.reclaimableBytes)} reclaimable)`,
     `  after: ${formatBytes(afterBytes)}`,
     `  reclaimed: ${formatBytes(Math.max(0, beforeBytes - afterBytes))}`,

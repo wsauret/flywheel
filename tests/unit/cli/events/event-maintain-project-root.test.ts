@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, spyOn, test } from "bun:test"
 import { Database } from "bun:sqlite"
 import * as fs from "node:fs"
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync } from "node:fs"
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { selectStartupDirectories } from "../../../../src/infra/platform/files/directory-authorities.js"
@@ -42,14 +42,21 @@ function closedStore(root: string, epoch = WORKSPACE_STATE_EPOCH): string {
 const FULL_DISK: fs.StatsFs = { type: 0, bsize: 1, frsize: 1, blocks: 0, bfree: 0, bavail: 0, files: 0, ffree: 0 }
 
 async function runCapturing(argv: string[], projectRoot: string, options?: Parameters<typeof runMaintain>[2]): Promise<{ errors: string[]; exitCode: number }> {
+  const { errors, exitCode } = await runPrinting(argv, projectRoot, options)
+  return { errors, exitCode }
+}
+
+/** A run with the lines that it printed for the person. */
+async function runPrinting(argv: string[], projectRoot: string, options?: Parameters<typeof runMaintain>[2]): Promise<{ errors: string[]; printed: string[]; exitCode: number }> {
   const originalError = console.error
   const originalLog = console.log
   const errors: string[] = []
+  const printed: string[] = []
   console.error = (...values: unknown[]) => errors.push(values.map(String).join(" "))
-  console.log = () => {}
+  console.log = (...values: unknown[]) => printed.push(...values.map(String).join(" ").split("\n"))
   try {
     await runMaintain(argv, projectRoot, options)
-    return { errors, exitCode: Number(process.exitCode ?? 0) }
+    return { errors, printed, exitCode: Number(process.exitCode ?? 0) }
   } finally {
     console.error = originalError
     console.log = originalLog
@@ -149,6 +156,19 @@ describe("flywheel maintain and a live runtime", () => {
     using _statfs = spyOn(fs, "statfsSync").mockReturnValue(FULL_DISK)
 
     expect(await runCapturing(["--vacuum"], root)).toEqual({ errors: [], exitCode: 0 })
+  })
+
+  test("a run that skips the rebuild ends with the store's size, as a run that rebuilds does", async () => {
+    const root = repository()
+    const dbPath = closedStore(root)
+    const size = () => `${(statSync(dbPath).size / 1024).toFixed(1)} KiB`
+    const initial = size()
+    const unchanged = [`  before: ${initial} (0 B reclaimable)`, `  after: ${initial}`, "  reclaimed: 0 B"]
+
+    // A new store has no free page, so only the forced run rebuilds it.
+    expect((await runPrinting(["--full"], root)).printed.slice(-5)).toEqual(["Vacuum skipped: below-threshold; no rebuild needed", ...unchanged, "Request-id index: already present"])
+    expect((await runPrinting(["--vacuum"], root)).printed).toEqual(["Vacuum skipped: below-threshold; no rebuild needed", ...unchanged])
+    expect((await runPrinting(["--vacuum", "--force"], root)).printed).toEqual(["Vacuum:", `  before: ${initial} (0 B reclaimable)`, `  after: ${size()}`, "  reclaimed: 0 B"])
   })
 
   test.each([[["--prune-retired"]], [["--prune-superseded"]], [["--vacuum", "--force"]], [["--full"]]])("%j refuses a disk without room for one copy before it deletes a row", async (options) => {
