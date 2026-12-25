@@ -27,11 +27,13 @@ type BuiltInCommandId = string
  *  - `resume`: the chat in front, continued from where it stopped.
  *  - `attach-files`: this computer's file chooser, which attaches to the prompt.
  *  - `find`: Find in transcripts; the argument is the query.
+ *  - `copy`: the last answer of the transcript in view, to the clipboard; the
+ *    argument numbers one of its code blocks (PI-INTERACTION-250).
  *  - `close-chat`: Close chat on the chat in front, which ends its work now
  *    (PI-INTERACTION-082, PI-INTERACTION-119); refused in an agent's view. */
 export type KernelSurface =
   | "background" | "models" | "provider-models" | "settings" | "auth-profiles" | "status" | "keyboard-shortcuts" | "commands"
-  | "new-chat" | "sessions" | "resume" | "attach-files" | "find" | "close-chat"
+  | "new-chat" | "sessions" | "resume" | "attach-files" | "find" | "copy" | "close-chat"
   | "theme" | "header" | "font" | "clear" | "restart" | "exit"
 
 /** A place inside a surface that a command opens at. */

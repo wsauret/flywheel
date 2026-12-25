@@ -1539,6 +1539,13 @@
         "keybinding": "stable-chord"
       },
       {
+        "id": "copy",
+        "title": "Copy answer",
+        "description": "Copy the last answer, or one of its code blocks by number",
+        "aliases": [],
+        "keybinding": null
+      },
+      {
         "id": "close",
         "title": "Close chat",
         "description": "End this chat's work now and close it; Resume can continue its turn",
@@ -1780,6 +1787,13 @@
           "search"
         ],
         "keybinding": "stable-chord"
+      },
+      {
+        "id": "copy",
+        "title": "Copy answer",
+        "description": "Copy the last answer, or one of its code blocks by number",
+        "aliases": [],
+        "keybinding": null
       },
       {
         "id": "close",

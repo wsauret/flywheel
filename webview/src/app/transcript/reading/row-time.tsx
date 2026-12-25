@@ -3,7 +3,7 @@ import { createStore, reconcile } from "solid-js/store"
 
 import { formatElapsed } from "../../../../../src/protocol/client/format.js"
 import { formatClockParts } from "../../../client/format/format-time.js"
-import { copyFrom } from "../../controls/copy.js"
+import { copyFrom } from "./copy.js"
 import type { FrontendOutputBlock } from "../../../../../src/protocol/runtime/app-service-types.js"
 import type { StatusView } from "../../../../../src/protocol/session/status-protocol-types.js"
 import { toolActivity, toolProcess } from "../../../../../src/protocol/client/chat/transcript/transcript-model.js"
