@@ -1,4 +1,4 @@
-import type { AnyBlock } from "../../events/output-blocks.js";
+import type { AnyBlock, ToolEntry } from "../../events/output-blocks.js";
 
 // Index of the first block in the pinned tail. New timeline content inserts at
 // this index, landing above queued user messages.
@@ -87,7 +87,22 @@ export function rebuildBlockIndexes(
  *  of many calls finds the place of its next row without a walk over the earlier ones. */
 export class ScriptCallRows {
   private readonly last = new Map<string, { readonly id: string; readonly calls: number }>();
-  clear(): void { this.last.clear(); }
+  /** Scripts with a shown call whose own row has not arrived. */
+  private readonly early = new Set<string>();
+  clear(): void {
+    this.last.clear();
+    this.early.clear();
+  }
+  /** Answers whether the row of `script` must now state that a call of it shows. A script whose row has not arrived is
+   *  remembered for `arrive`. */
+  showCall(script: string, blocks: readonly AnyBlock[], toolIndexById: ReadonlyMap<string, number>): boolean {
+    const at = toolIndexById.get(script);
+    if (at === undefined) this.early.add(script);
+    const row = at === undefined ? undefined : blocks[at];
+    return row?.kind === "tool" && row.showsCalls !== true;
+  }
+  /** The row that enters the transcript, which states a call that showed before it. */
+  arrive(row: ToolEntry): ToolEntry { return this.early.delete(row.id) ? { ...row, showsCalls: true } : row; }
   /** Forgets each script whose last row left the transcript. */
   prune(toolIndexById: ReadonlyMap<string, number>): void {
     for (const [script, { id }] of this.last) if (!toolIndexById.has(id)) this.last.delete(script);

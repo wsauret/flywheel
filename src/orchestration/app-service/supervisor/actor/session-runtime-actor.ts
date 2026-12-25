@@ -44,11 +44,6 @@ class StaleStartupError extends Error {
  *  Well under the client's control deadline. */
 const CLOSE_STARTUP_GRACE_MS = 1_000
 
-interface PendingDelivery {
-  readonly entryId: string
-  readonly input: ChatInputLike
-}
-
 export function createSessionRuntimeActor(sessionId: string, ctx: SessionRuntimeActorContext): SessionRuntimeActor {
   let lifecycle: ActorLifecycle = { kind: "open" }
   let startup: RunnerStartup = { kind: "none" }
@@ -65,8 +60,7 @@ export function createSessionRuntimeActor(sessionId: string, ctx: SessionRuntime
   // commands, and its agent work, pending input and a parked turn, waits
   // until the directory exists again (ARCH-DIRECTORIES-007).
   let agentWorkDeferredFor: string | undefined
-  let pending: PendingDelivery[] = []
-  const deliveredEntryIds = new Set<string>()
+  let pending: ChatInputLike[] = []
   // Every ordered phase runs here, one after another. A failed phase
   // surfaces to its caller and never stops the phases queued after it.
   const { mailbox, ownAcceptedWork, awaitAcceptedWork, hasAcceptedWork, waitForStartup } =
@@ -98,19 +92,17 @@ export function createSessionRuntimeActor(sessionId: string, ctx: SessionRuntime
     if (startup.kind === "failed") startup = { kind: "none" }
   }
 
+  /** Starts the turn for the messages that the conversation took before the
+   *  runner attached. One delivery serves all of them: the turn reads the
+   *  conversation when it starts, and every message is in it by then. A second
+   *  delivery would join the queue of that turn, which records its input, and
+   *  the model would read the message twice. */
   function drainPending(runner: ChatRunner): void {
-    if (pending.length === 0) return
-    const before = pending.length
-    const remaining: PendingDelivery[] = []
-    for (const delivery of pending) {
-      if (deliveredEntryIds.has(delivery.entryId)) continue
-      if (runner.deliverCommitted(delivery.input)) {
-        deliveredEntryIds.add(delivery.entryId)
-        titlePending = false
-      } else remaining.push(delivery)
-    }
-    pending = remaining
-    log.debug("pending deliveries drained", { sessionId, before, remaining: pending.length, delivered: before - pending.length })
+    const [first] = pending
+    if (first === undefined || !runner.deliverCommitted(first)) return
+    log.debug("pending deliveries drained", { sessionId, delivered: pending.length })
+    pending = []
+    titlePending = false
   }
 
   async function attachReadyRunner(runner: ChatRunner, conversationId: string, children: RuntimeRunnerCapabilities["childSessions"]): Promise<void> {
@@ -421,7 +413,7 @@ export function createSessionRuntimeActor(sessionId: string, ctx: SessionRuntime
     log.debug("pre-readiness turn commit start", { sessionId, conversationId, inputParts: chatInputParts(input) })
     await ensureDurableChatSession(durability, conversationId)
     const entryId = await writePreReadinessTurn(durability, conversationId, input)
-    pending.push({ entryId, input })
+    pending.push(input)
     log.debug("pre-readiness turn commit done", { sessionId, conversationId, entryId, pending: pending.length, durationMs: durationMs(start) })
   }
 

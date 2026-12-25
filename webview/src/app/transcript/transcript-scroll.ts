@@ -137,6 +137,13 @@ export function firstVisibleReaderAnchor<Row extends ReaderAnchorRect>(rows: Ite
   return undefined
 }
 
+/** The part of an open tool group that the reader is on, its heading or one of
+ *  its rows, because a row that joins the group above it moves it. The group is
+ *  the part's offset parent. Nothing for a row that is no group. */
+export function readerGroupPart(row: HTMLElement, viewportTop: number): HTMLElement | undefined {
+  return [...row.querySelectorAll<HTMLElement>(".tool-group > .tool-head, .tool-group > .group-body > *")].find(part => part.getBoundingClientRect().bottom > viewportTop)
+}
+
 /** Distinguishes history inserted before the resident rows from live output appended after them. */
 function hasPrependedReaderRows(previousIds: readonly string[], currentIds: readonly string[]): boolean {
   const previousFirst = previousIds[0]
@@ -474,7 +481,9 @@ interface ReaderAnchor {
  * Each correction is consumed once. A detached row no longer owns a reading position.
  * Content that shrinks under the viewport makes the browser clamp the scroll
  * offset to its new maximum before the correction runs, so a clamped offset
- * is corrected from the reader's last known offset instead. */
+ * is corrected from the reader's last known offset instead.
+ * `saved` is the transcript row that a saved reading place names, which holds
+ * `row` when the reader is inside an open group. */
 export function captureReaderAnchor(
   viewport: {
     readonly scrollTop: number
@@ -484,10 +493,11 @@ export function captureReaderAnchor(
     scrollTo(options: ScrollToOptions): void
   },
   row: { readonly isConnected: boolean; getBoundingClientRect(): Pick<DOMRect, "top"> },
-  index?: number,
+  saved?: { readonly index: number; readonly row: { getBoundingClientRect(): Pick<DOMRect, "top"> } },
 ): ReaderAnchor {
-  const contentTop = () => row.getBoundingClientRect().top - viewport.getBoundingClientRect().top + viewport.scrollTop
+  const contentTop = (element: { getBoundingClientRect(): Pick<DOMRect, "top"> } = row) => element.getBoundingClientRect().top - viewport.getBoundingClientRect().top + viewport.scrollTop
   let previousTop = contentTop()
+  let savedTop = saved && contentTop(saved.row)
   let previousScrollTop = viewport.scrollTop
   // Below the maximum the offset was not clamped and still carries the
   // reader's own scrolling since capture, which a correction must keep. At
@@ -501,18 +511,20 @@ export function captureReaderAnchor(
   return {
     // A browser can change the page's input and layout metrics on unload.
     // Save the position that held through the last visible layout instead.
-    get place() { return index === undefined ? undefined : { index, offset: previousTop - previousScrollTop } },
+    get place() { return saved === undefined || savedTop === undefined ? undefined : { index: saved.index, offset: savedTop - previousScrollTop } },
     reconcile() {
       if (!row.isConnected) return
       const top = contentTop()
       const delta = top - previousTop
       previousTop = top
+      savedTop = saved && contentTop(saved.row)
       if (delta === 0) return
       previousScrollTop = readerScrollTop() + delta
       viewport.scrollTo({ top: previousScrollTop, behavior: "instant" })
     },
     rebase() {
       previousTop = contentTop()
+      savedTop = saved && contentTop(saved.row)
       previousScrollTop = viewport.scrollTop
     },
   }

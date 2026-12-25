@@ -2,6 +2,7 @@
 import type { Diagnostic } from "psychoscript/effect"
 import type { ToolStateChanges } from "../../../infra/substrate/session-content-schema.js"
 import { redactSecrets } from "../../../infra/redact-secrets.js"
+import { SCRIPT_ERROR_HEADING } from "../../../infra/substrate/output/tools/displays/code.js"
 import type { VariablesRecord } from "./invocation/invocation-protocol.js"
 
 /** What a program wrote: its `text()` items and its console lines, as far as
@@ -103,7 +104,7 @@ export function codeModeSections(program: ProgramSections, { texts = [], logs = 
 
 /** The diagnostic text of the sections: a failure after output is headed `Script error:`, then the warnings and notes. */
 export function diagnosticText({ output, failure, warnings, notes }: CodeModeSections): string {
-  const error = failure !== undefined && output !== undefined ? `Script error:\n${failure}` : failure
+  const error = failure !== undefined && output !== undefined ? `${SCRIPT_ERROR_HEADING}${failure}` : failure
   return [error, warnings, notes].filter((part) => part !== undefined).join("\n\n")
 }
 

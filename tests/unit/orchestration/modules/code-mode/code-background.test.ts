@@ -91,6 +91,7 @@ const processIdOf = (result: ToolResult): string => PROCESS.exec(String(result.c
 const resultOf = (notice: string): string => /<result>\n([\s\S]*)\n<\/result>/.exec(notice)?.[1] ?? "";
 
 const WAITING = "// one slow call\nconsole.log('waiting'); await tools.read({}); return await tools.slow({})";
+const WAITING_TITLE = WAITING.split("\n")[1]!;
 
 describe("background scripts", () => {
   it("leave their call when the hold ends, and report once", async () => {
@@ -107,11 +108,11 @@ describe("background scripts", () => {
       "Its result arrives by itself in a code_script_notification when it ends. Do not poll, sleep, or run it again.",
       "It saves no variables and no store() values.",
       `It keeps this session working until it ends or you stop it with process action stop and process_id ${id}.`,
-      "<running_script>", `<process_id>${id}</process_id>`, "<title>// one slow call</title>",
+      "<running_script>", `<process_id>${id}</process_id>`, `<title>${WAITING_TITLE}</title>`,
     ].join("\n"));
     expect(receipt.content).toContain("<latest_output>\nwaiting\n</latest_output>\n</running_script>");
     expect(receipt.content).toEndWith("</running_script>");
-    expect(scripts.registry.processRecord(id)).toMatchObject({ kind: "code_script", status: "running", description: "// one slow call" });
+    expect(scripts.registry.processRecord(id)).toMatchObject({ kind: "code_script", status: "running", description: WAITING_TITLE });
     expect(scripts.records).toMatchObject([{ toolUseId: "outer", processId: id, state: "running" }]);
 
     // The turn that launched the script is over, and the script goes on.
@@ -139,7 +140,7 @@ describe("background scripts", () => {
       "It saves no variables and no store() values.",
       `It keeps this session working until it ends or you stop it with process action stop and process_id ${id}.`,
     ].join("\n"));
-    expect(scripts.registry.processRecord(id)?.description).toBe("// one slow call");
+    expect(scripts.registry.processRecord(id)?.description).toBe(WAITING_TITLE);
     scripts.finishSlow();
     await scripts.settled();
 

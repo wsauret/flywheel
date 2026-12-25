@@ -3,6 +3,7 @@
 import { describe, expect, test } from "bun:test"
 import { explain, parse } from "../../../../../../src/orchestration/modules/code-mode/script/input-blocks.js"
 import { inputBlockGuide } from "../../../../../../src/orchestration/modules/code-mode/tool-text.js"
+import { INPUT_BLOCK_OPENER } from "../../../../../../src/infra/substrate/output/tools/displays/code.js"
 import { codeToolFixtures } from "../_code-tool-fixtures.js"
 
 const { fixture } = codeToolFixtures()
@@ -88,10 +89,11 @@ describe("explain", () => {
 
 /** Each edit of the copy that its header lists. */
 const EDITS: readonly (readonly [upstream: string, copy: string])[] = [
-  ['export * as CodeModeInputBlocks from "./input-blocks.js"\n\nimport { CodeMode } from "@opencode/codemode"\n', 'import type { Diagnostic } from "psychoscript/effect"\nimport { CODEMODE_OPTIONS_PREFIX } from "./source.js"\n'],
+  ['export * as CodeModeInputBlocks from "./input-blocks.js"\n\nimport { CodeMode } from "@opencode/codemode"\n', 'import type { Diagnostic } from "psychoscript/effect"\nimport { INPUT_BLOCK_OPENER } from "../../../../infra/substrate/output/tools/displays/code.js"\nimport { CODEMODE_OPTIONS_PREFIX } from "./source.js"\n'],
+  [`// Lenient about spacing and the tag's quotes, as shell heredocs are: a near miss would otherwise run its text as code.\nconst OPENER = ${String(INPUT_BLOCK_OPENER)}\n\n`, ""],
   ["inputs: Record<string, string> | undefined", "inputs: ReadonlyArray<readonly [name: string, text: string]> | undefined"],
   ["readonly error: CodeMode.Diagnostic }", "readonly error: Diagnostic }"],
-  ["    const match = OPENER.exec(stripCR(lines[index]))\n", '    const current = lines[index] ?? ""\n    const match = OPENER.exec(stripCR(current))\n'],
+  ["    const match = OPENER.exec(stripCR(lines[index]))\n", '    const current = lines[index] ?? ""\n    const match = INPUT_BLOCK_OPENER.exec(stripCR(current))\n'],
   ['      if (lines[index].trim() !== "") started = true\n      program.push(lines[index])\n', '      if (current.trim() !== "" && !current.trimStart().startsWith(CODEMODE_OPTIONS_PREFIX)) started = true\n      program.push(current)\n'],
   ["    const name = match[1]\n    const tag = match[3]\n", '    const [, name = "", , tag = ""] = match\n'],
   ["Object.fromEntries(inputs)", "[...inputs]"],

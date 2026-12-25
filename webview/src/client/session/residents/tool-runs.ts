@@ -55,7 +55,7 @@ export interface ToolGroup {
   readonly id: string
   /** The identity of the block that opened the stretch. */
   readonly opening: string
-  /** The scripts whose calls the stretch holds, which render nowhere. */
+  /** The scripts whose calls the stretch holds and that have no row. */
   readonly scriptIds: readonly string[]
   /** Active while any call is still running; interrupted when the script or
    *  one of its calls was cut short; completed otherwise. */

@@ -443,7 +443,8 @@ export class StructuredOutputBuilder implements StandaloneToolSink {
   }
   /** Adds one tool row. `script` is the call of the script that made this call: the row stands with the script's
    *  earlier calls, also when other rows follow them already. */
-  pushStandaloneToolEntry(tool: ToolEntry, script?: string): number {
+  pushStandaloneToolEntry(entry: ToolEntry, script?: string): number {
+    const tool = this.scriptRows.arrive(entry);
     const place = script === undefined ? undefined : this.scriptRows.place(script, this.blocks, this.toolIndexById);
     // A row that lands inside an earlier script says nothing about the thought that streams now.
     if (!tool.personShell && place === undefined) this.completeThinking(tool.timestamp);
@@ -457,6 +458,10 @@ export class StructuredOutputBuilder implements StandaloneToolSink {
     this.enforceBlocksCap();
     this.notifyChange();
     return idx - moved;
+  }
+  /** States on the row of `script` that a call it made has a row, a tool row or an agent card. */
+  noteScriptCall(script: string): void {
+    if (this.scriptRows.showCall(script, this.blocks, this.toolIndexById)) this.patchCommand(script, { showsCalls: true });
   }
   startAgent(id: string, identity: AgentBlockIdentity, timestamp: number, toolUseId: string): void {
     this.completeThinking(timestamp);

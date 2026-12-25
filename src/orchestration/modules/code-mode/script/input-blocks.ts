@@ -2,12 +2,11 @@
 // (MIT, THIRD-PARTY-NOTICES.md). The whole source file is in the script tests. Edits: the imports, which keep the
 // interpreter out of this file, because the host parses the blocks; the location text for that reason; the blocks as
 // entries, because they cross to the guest; an options line does not start the program, so an unclosed block after it is
-// still reported; `explain` takes only the collision; and three reads that the compiler cannot prove.
+// still reported; `explain` takes only the collision; the pattern of an opener, which the display of a script holds,
+// because the name of a script skips its blocks; and three reads that the compiler cannot prove.
 import type { Diagnostic } from "psychoscript/effect"
+import { INPUT_BLOCK_OPENER } from "../../../../infra/substrate/output/tools/displays/code.js"
 import { CODEMODE_OPTIONS_PREFIX } from "./source.js"
-
-// Lenient about spacing and the tag's quotes, as shell heredocs are: a near miss would otherwise run its text as code.
-const OPENER = /^\s*\/\/\s*@input:\s*([A-Za-z_$][\w$]*)\s*<<\s*(['"]?)([A-Za-z_$][\w$]*)\2\s*$/
 
 export type Parsed =
   | {
@@ -34,7 +33,7 @@ export function parse(source: string): Parsed {
   let started = false
   for (let index = 0; index < lines.length; index++) {
     const current = lines[index] ?? ""
-    const match = OPENER.exec(stripCR(current))
+    const match = INPUT_BLOCK_OPENER.exec(stripCR(current))
     const close = match ? lines.findIndex((line, at) => at > index && stripCR(line) === match[3]) : -1
     if (!match || (close === -1 && started)) {
       if (current.trim() !== "" && !current.trimStart().startsWith(CODEMODE_OPTIONS_PREFIX)) started = true

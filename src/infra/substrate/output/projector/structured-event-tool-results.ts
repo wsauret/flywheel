@@ -191,7 +191,9 @@ export function resultTextDigest(text: string): ResultTextDigest {
 
 /** Live, reopened and nested rows share one outcome. A successful write
  *  discloses its text instead of a receipt. A failed write discloses only
- *  the error. Messages keep their text beside the delivery status. A digest
+ *  the error. Messages keep their text beside the delivery status, and a
+ *  script beside its result, because its output is no receipt. The log of a
+ *  script in the background stands alone, as it did while it ran. A digest
  *  stands for a text over `LIVE_TOOL_BODY_BYTES` as its contract formats it:
  *  the row states its line count instead of its content. */
 export function selectToolResultBody(
@@ -203,10 +205,11 @@ export function selectToolResultBody(
   meta: Pick<ToolResultDisplayFields, "background" | "mutationEvidence"> | undefined,
 ): Pick<ToolEntry, "invocationBody" | "content" | "contentOmittedLines"> {
   if (invocationBody && meta?.mutationEvidence) return {};
-  if (invocationBody && ok) return { invocationBody };
+  const execution = contract.resultContentFromExecutionOutput === true;
+  if (invocationBody && ok && !execution) return { invocationBody };
   const content = selectToolResultContent(contract, resultContent, executionOutput, meta?.background);
   return {
-    ...(invocationBody && contract.targetSession ? { invocationBody } : {}),
+    ...(invocationBody && (contract.targetSession || (execution && meta?.background !== true)) ? { invocationBody } : {}),
     ...(content === undefined ? {} : typeof content === "string" ? { content } : { contentOmittedLines: content.lines }),
   };
 }

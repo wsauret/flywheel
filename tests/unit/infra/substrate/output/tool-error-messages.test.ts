@@ -28,6 +28,7 @@ describe("launderToolError", () => {
   test("generic tool_use_error is surfaced as the bare cause", () => {
     const raw = "<tool_use_error>File not found: /tmp/foo.ts</tool_use_error>";
     expect(launderToolError(raw)).toBe("File not found: /tmp/foo.ts");
+    expect(launderToolError("12 rows failed: see below\n\nScript error:\nTypeError: rows is not a function\n    at <program>:3:1")).toBe("TypeError: rows is not a function");
   });
 
   test("no-such-tool error extracts the tool name", () => {

@@ -71,6 +71,7 @@ const ToolEntryBaseSchema = Schema.Struct({
   action: ToolActionSchema,
   timestamp: Schema.Number,
   runCategoryOverride: Schema.optionalKey(Schema.Literal("execute")),
+  showsCalls: Schema.optionalKey(Schema.Literal(true)),
   invocationBody: Schema.optionalKey(Schema.Struct({ content: Schema.String, filetype: Schema.String, presentation: Schema.optionalKey(Schema.Literal("disclosure")) })),
   executionCwd: Schema.optionalKey(Schema.String),
   linkUri: Schema.optionalKey(Schema.String),

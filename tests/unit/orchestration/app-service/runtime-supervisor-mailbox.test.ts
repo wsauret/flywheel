@@ -69,7 +69,7 @@ describe("RuntimeSupervisor actor mailbox", () => {
     expect(await durableUserTexts(sessionId, chatConversationId(sessionId))).toEqual(["recovers"])
   })
 
-  test("two cold sends commit, seed the display and drain once in order on one runner", async () => {
+  test("two cold sends commit and seed the display in order, and start one turn that reads both on one runner", async () => {
     const deferred = createDeferred<ChatRunner>()
     const delivered = createDeferred<void>()
     let createCalls = 0
@@ -88,7 +88,7 @@ describe("RuntimeSupervisor actor mailbox", () => {
       seedDisplayBlocks: (blocks) => { seeded = messages(blocks) },
       deliverCommitted: (input) => {
         deliveries.push(input)
-        if (deliveries.length === 2) delivered.resolve()
+        delivered.resolve()
         return true
       },
     }))
@@ -96,7 +96,7 @@ describe("RuntimeSupervisor actor mailbox", () => {
     await delivered.promise
     await supervisor.ensureChatRunner(sessionId)
     expect(createCalls).toBe(1)
-    expect(deliveries).toEqual(["first", "second"])
+    expect(deliveries).toEqual(["first"])
     expect(seeded).toEqual(["first", "second"])
     expect(messages(chatEntry(sessionId).outputBlocks())).toEqual(["first", "second"])
   })

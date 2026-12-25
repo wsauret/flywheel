@@ -537,6 +537,49 @@ describe("a restored reading place", () => {
     } finally { mounted.dispose() }
   })
 
+  // PI-INTERACTION-149, PI-INTERACTION-098
+  test("keeps the call that the reader looks at in place when a failed script's row joins the open group above it", async () => {
+    const script = { ...tool("script"), name: "code", presentation: { name: "Code", detail: "const a = 1" }, showsCalls: true as const }
+    const calls = ["first", "second", "third"].map(tool)
+    const mounted = mountToolGroup([{ ...script, status: "pending" }, ...calls], { sessionId: "render-ownership", following: false, top: { index: 1, offset: 0 }, open: ["toolGroup:tool:script"] })
+    try {
+      for (let turn = 0; turn < 20; turn += 1) await Promise.resolve()
+      const viewport = mounted.viewport()
+      const group = mounted.rows()[0]?.node
+      assert.ok(viewport && group)
+      viewport.scrollHeight = 5000
+      viewport.clientHeight = 400
+      const partOf = (id: string) => {
+        const part = mounted.elements().find(node => node.properties["data-find-block"] === `tool:${id}`)
+        assert.ok(part)
+        return part
+      }
+      const place = (tops: { readonly [id: string]: number }, rise = 0) => {
+        for (const [id, top] of Object.entries(tops)) Object.assign(partOf(id).properties, { offsetTop: top + 500, rectTop: top + rise, rectHeight: 30 })
+      }
+      const head = mounted.elements().find(node => String(node.properties.class).includes("tool-head"))
+      assert.ok(head)
+      Object.assign(group.properties, { rectTop: -500, rectHeight: 1000 })
+      Object.assign(head.properties, { rectTop: -500, rectHeight: 30 })
+      place({ first: -40, second: -10, third: 20 })
+      viewport.scrollTop = 500
+      const scroll = viewport.properties.onScroll
+      if (typeof scroll !== "function") throw new TypeError("Missing scroll handler")
+      viewport.scrollTop = 480
+      scroll()
+      assert.deepEqual(mounted.reading()?.top, { index: 1, offset: -500 }, "a saved place names the group by its own position")
+      const second = partOf("second")
+      assert.equal(mounted.elements().some(node => node.properties["data-find-block"] === "tool:script"), false)
+
+      mounted.publish({ blocks: [{ ...script, status: "error", errorMessage: "Boom" }, ...calls] })
+      assert.ok(partOf("script"))
+      assert.equal(partOf("second"), second, "the calls stay mounted")
+      place({ script: -470, first: 10, second: 40, third: 70 }, 4)
+      mounted.mutate()
+      assert.equal(viewport.scrollTop, 530, "the call that the reader looks at keeps its place on screen")
+    } finally { mounted.dispose() }
+  })
+
   test("keeps the restored row when a scroll near the tail arrives before the older page lands", async () => {
     const settle = async () => { for (let turn = 0; turn < 20; turn += 1) await Promise.resolve() }
     const tail = [text("c"), text("d")]

@@ -393,8 +393,11 @@
  *  Version 116: the `wait` of a capacity notice can carry `answer`, the HTTP
  *  status and the text with which the providers refused. An older client
  *  rejects the field.
+ *  Version 117: the row of a script carries `showsCalls` once a call that it
+ *  made has a row. An older client rejects the field, and a newer one would
+ *  show a row for every script of an older service.
  */
-export const RUNTIME_PROTOCOL_VERSION = 116
+export const RUNTIME_PROTOCOL_VERSION = 117
 
 const RUNTIME_EVENT_HEARTBEAT_INTERVAL_MS = 5_000
 

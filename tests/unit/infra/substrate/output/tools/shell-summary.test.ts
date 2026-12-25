@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test"
 import { newestCall } from "../../../../../../src/infra/substrate/output/newest-call.js"
 import { StreamingToolInputs } from "../../../../../../src/infra/substrate/output/streaming/streaming-tool-inputs.js"
 import { resolveToolRowPresentation } from "../../../../../../src/infra/substrate/output/tools/tool-display-registry.js"
+import { scriptTitle } from "../../../../../../src/infra/substrate/output/tools/displays/code.js"
 import { normalizeShellSummary } from "../../../../../../src/infra/substrate/output/tools/shell-summary.js"
 
 const TOKEN = `ghp_${"a1B2".repeat(9)}`
@@ -21,6 +22,16 @@ function streamRows(input: { [key: string]: unknown } | string, deltaLength = 1)
   }
   return rows
 }
+
+// PI-INTERACTION-149
+test.each([
+  ["the first line", "\n  const a = 1; // why\nreturn a", "const a = 1; // why"],
+  ["code after an options line, comments and an input block", "// @options: {}\r\n//@input:text<<END\r\nconst no = 1\r\nEND\r\n/* why\n   it runs */ // more\r\nconst a = inputs.text\r\n", "const a = inputs.text"],
+  ["code before an input block", "const a = inputs.text\n// @input: text <<'END'\nno\nEND", "const a = inputs.text"],
+  ["nothing without code", "// only a comment", ""],
+])("names a script by %s", (_name, source, title) => {
+  expect(scriptTitle(source)).toBe(title)
+})
 
 // PI-INTERACTION-198, ARCH-TOOLS-063: the summary leads the input, so a row shows it while the command streams, and
 // the streamed row ends equal to the row that replay resolves from the recorded input.

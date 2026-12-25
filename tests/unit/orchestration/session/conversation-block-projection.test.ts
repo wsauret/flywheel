@@ -316,16 +316,14 @@ describe("tree -> output blocks re-projection", () => {
     expect(tools.map((tool) => tool.content)).toEqual(["durable tail", "durable tail"])
   })
 
-  it("reconstructs Code as a display-only tool without source for every outcome", () => {
+  it("reconstructs a script with its name, its source and its result for every outcome", () => {
     const cases = [
       { id: "code-ok", result: entry({ kind: "toolResult", toolUseId: "code-ok", content: [{ type: "text", text: "value  \n" }] }), status: "completed" },
       { id: "code-failed", result: entry({ kind: "toolResult", toolUseId: "code-failed", content: [{ type: "text", text: "failed  \n" }], isError: true }), status: "error" },
       { id: "code-cut", result: entry({ kind: "toolResult", toolUseId: "code-cut", content: [{ type: "text", text: "partial  \n" }], interrupted: true }), status: "interrupted" },
     ] as const
     for (const testCase of cases) {
-      // The Executed rail hides script source: the code display contract no
-      // longer produces an invocation body, so reconstruction carries none.
-      const source = `\nreturn ${testCase.id}\n`
+      const source = `// @options: {"timeout_ms": 5}\n\n// Why it runs\nreturn "${testCase.id}"\n`
       const use = entry({ kind: "assistant", content: [{ type: "tool_use", id: testCase.id, name: "code", input: { source } }] })
       const block = project([use, testCase.result])[0]
       const content = testCase.result.message.content
@@ -335,7 +333,7 @@ describe("tree -> output blocks re-projection", () => {
         status: testCase.status,
         content: typeof content !== "string" && content[0]?.type === "text" ? content[0].text : "",
       })
-      expect(block && "invocationBody" in block ? block.invocationBody : undefined).toBeUndefined()
+      expect(block).toMatchObject({ presentation: { name: "Code", detail: `return "${testCase.id}"` }, invocationBody: { content: source, presentation: "disclosure" } })
     }
   })
 

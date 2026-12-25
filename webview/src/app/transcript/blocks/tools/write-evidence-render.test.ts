@@ -137,7 +137,7 @@ test("a standalone file change keeps its file choice through settlement and subs
     }] }] },
   }
   const alias = "tool:write-one"
-  const script = tool({ id: "script", name: "code", action: "shell_exec", fileChangeKind: undefined, presentation: { name: "Code", detail: "" } })
+  const script = tool({ id: "script", name: "code", action: "shell_exec", showsCalls: true, fileChangeKind: undefined, presentation: { name: "Code", detail: "" } })
   const boundary = { kind: "text" as const, id: "boundary", timestamp: 2000, content: "Next step" }
   const mounted = mountToolGroup([script, running], { sessionId: "render-ownership", following: true, open: [alias] }, false, true, stored.reader)
   try {
