@@ -330,10 +330,10 @@ interface ToolHistorySummaryBase {
    *  launching call gave, such as the file name of a launched file. */
   readonly label?: string
   readonly ownsSettlement: boolean
-  /** The fork point of a chat that copied this call. The run belongs to the
-   *  chat it was copied from, so whatever a reader adds from the child's own
-   *  session it reads through this position. */
-  readonly through?: number
+  /** A forked chat's copy, as its own record states it (ARCH-SESSIONS-057).
+   *  The run belongs to the chat that the call was copied from, so nothing
+   *  adds the run's present state, time, or work to it. */
+  readonly copied?: true
   /** Ordered attempts of this parent call, derived from the child's run facts.
    * Accepted Resume calls identify the attempt admitted before their acknowledgement. */
   readonly attempts?: readonly {

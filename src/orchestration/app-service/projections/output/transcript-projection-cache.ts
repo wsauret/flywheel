@@ -1,5 +1,6 @@
 import type { AsyncEventStateReadSurface } from "../../../../infra/substrate/store/event-store-types.js"
-import { createSessionToolSummaryReader } from "../../../session/runtime-facts/module-tool-history.js"
+import { workflowRunOwner } from "../../../module-contract/module-catalog.js"
+import { createSessionToolSummaryReader, settledCardDuration } from "../../../session/runtime-facts/module-tool-history.js"
 import type { SessionToolHistoryReader, SessionToolHistorySnapshot, ToolHistorySummary } from "../../../module-contract/module-seams.js"
 import {
   SessionTranscriptProjection,
@@ -20,7 +21,6 @@ import { projectToolUse, runFigures } from "../../../session/conversation/transc
 import { newestCall } from "../../../../infra/substrate/output/newest-call.js"
 import { readSessionDurationsFromReader, type SessionDurationProjectionState } from "../../../session/runtime-facts/session-duration-projection.js"
 import { createMicrotaskBatch, type MicrotaskBatch } from "../../../../infra/async/microtask-batch.js"
-import { readActiveMsAt } from "../../../session-store/duration.js"
 import { releaseConversationTreeProjection } from "../../../session/conversation/conversation-projection.js"
 import { errorMessage } from "../../../../infra/diagnostics/error-message.js"
 import { Log } from "../../../../infra/diagnostics/log.js"
@@ -68,10 +68,10 @@ interface SessionNames {
 /** What one unit of projection work reads once for all its blocks: the
  *  snapshot its cards read, taken when the first card needs it, the names
  *  of its rows, and the recorded active time of its cards' children in one
- *  read for the cards that ask together, one more for each fork point. */
+ *  read for the cards that ask together. */
 interface ProjectionUnit extends SessionNames {
   snapshot(): Promise<CardSnapshot>
-  durations(childSessionId: string, through?: number): Promise<SessionDurationProjectionState>
+  readonly durations: MicrotaskBatch<string, SessionDurationProjectionState>
 }
 
 interface NamedSession {
@@ -289,15 +289,10 @@ export function createTranscriptProjectionCache(deps: TranscriptProjectionCacheD
       taken ??= snapshot()
       return taken
     }
-    const durations = new Map<number | undefined, MicrotaskBatch<string, SessionDurationProjectionState>>()
     const unit: ProjectionUnit = {
       ...sessionNames({ sessionId, snapshot: unitSnapshot }),
       snapshot: unitSnapshot,
-      durations: (childSessionId, through) => {
-        let batch = durations.get(through)
-        if (!batch) durations.set(through, batch = createMicrotaskBatch((childSessionIds) => readSessionDurationsFromReader(projectionReader, childSessionIds, through)))
-        return batch(childSessionId)
-      },
+      durations: createMicrotaskBatch((childSessionIds) => readSessionDurationsFromReader(projectionReader, childSessionIds)),
     }
     return (block) => projectBlock(sessionId, block, unit)
   }
@@ -561,15 +556,12 @@ export function createTranscriptProjectionCache(deps: TranscriptProjectionCacheD
       group = stateWorkflowCard(block, measured, live)
       atInterrupt = measured.atInterrupt
     }
+    if (group.kind === "agentGroup" && group.copied) return { block: await copiedCard(group) }
     if (group.kind !== "agentGroup" || !group.linkUri?.startsWith("flywheel://session/")) return { block: await nameSessions(unit, group), ...(atInterrupt === undefined ? {} : { atInterrupt }) }
     const childSessionId = group.linkUri.slice("flywheel://session/".length)
     if (!isAgentInFlight(group.status)) {
-      const linkUri = group.linkUri
-      if (summaries.linking(linkUri).latest !== run) return { block: await nameSessions(unit, group) }
-      const duration = run?.through !== undefined && group.status === "interrupted"
-        ? await readActiveMsAt(projectionReader, childSessionId, run.through)
-        : (await unit.durations(childSessionId, run?.through)).accumulatedActiveMs
-      return { block: await nameSessions(unit, duration > 0 ? { ...group, duration } : group) }
+      const duration = run && await settledCardDuration(run, summaries, async (id) => (await unit.durations(id)).accumulatedActiveMs)
+      return { block: await nameSessions(unit, duration ? { ...group, duration } : group) }
     }
     const child = deps.sessionStore.get(childSessionId)
     resident.children.add(childSessionId)
@@ -595,6 +587,17 @@ export function createTranscriptProjectionCache(deps: TranscriptProjectionCacheD
       ...(activity === undefined ? {} : { activity }),
       ...live,
     } }
+  }
+
+  /** A forked chat's copy of a card states its record, and adds nothing of the
+   *  run as it is now but whether the link still opens it (ARCH-SESSIONS-057). */
+  async function copiedCard(card: AgentGroupBlock): Promise<AgentGroupBlock> {
+    const { linkUri, ...unlinked } = card
+    const childSessionId = parseSessionLink(linkUri)?.sessionId
+    const workflowId = parseWorkflowLink(linkUri)?.workflowId
+    const exists = childSessionId !== undefined ? await readSessionMetadata(projectionReader, childSessionId) !== null
+      : workflowId !== undefined && !await workflowRunOwner().deleted(projectionReader, workflowId)
+    return exists ? card : unlinked
   }
 
   /** A running card's time, from the child's own clock: the settled active

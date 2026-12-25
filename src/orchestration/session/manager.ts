@@ -369,7 +369,7 @@ export function createSessionManager(deps: SessionManagerDeps): SessionManager &
       writer,
       now: () => now,
     })
-    await copyForkEvidence({ reader: projectionReader, writer, sourceSessionId, sessionId: targetSessionId, conversationId: targetConversationId, entries: capture.entries.slice(0, copied.entryCount) })
+    await copyForkEvidence({ reader: projectionReader, writer, sourceSessionId, sessionId: targetSessionId, conversationId: targetConversationId, entries: capture.entries.slice(0, copied.entryCount), at: timestamp })
 
     const forkFact = buildSessionForkedFact({
       sourceSessionId,

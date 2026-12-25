@@ -346,7 +346,7 @@ A workflow's launching call stays pending while the workflow runs or has interru
 
 ## PI-INTERACTION-088: Deleting a chat deletes the work it owns
 
-Deleting a parent chat stops and deletes its workflows, their agent sessions, and its other owned child sessions, including nested descendants and workflows whose agents have not started. Independent forks remain intact, and their subagent cards keep the figures and the result that they showed at the fork. Deleting a session removes it and its owned work from every client.
+Deleting a parent chat stops and deletes its workflows, their agent sessions, and its other owned child sessions, including nested descendants and workflows whose agents have not started. Independent forks remain intact, and their subagent and workflow cards lose only the link to the deleted run. Deleting a session removes it and its owned work from every client.
 
 ## PI-INTERACTION-228: A deleted chat is erased from the disk
 
@@ -362,7 +362,7 @@ Flywheel deletes a chat, with its subagents and workflows, when its saved format
 
 ## PI-INTERACTION-023: A chat can fork without changing its source
 
-Running the fork command in a chat copies its committed active conversation branch, as the chat reads it, and its current checkpoint into an independent paused chat. A tool call still running at the end of the branch stays out of the copy, so it never blocks the fork. The source stays unchanged. The copy gets a distinct derived title and opens as the current chat. In the terminal, the copy opens in a new tab.
+Running the fork command in a chat copies its committed active conversation branch, as the chat reads it, and its current checkpoint into an independent paused chat. A tool call still running at the branch's end stays out of the copy, so it never blocks the fork. The source stays unchanged. The copy gets a distinct derived title and opens as the current chat, in a new tab in the terminal. Its subagent and workflow cards keep what they showed at the fork, and unfinished work reads as interrupted. They control nothing, and open their run only while it exists.
 
 ## PI-INTERACTION-024: Submitted messages appear immediately
 
@@ -628,7 +628,7 @@ The header names the run by its launch title, or else by the workflow's name, an
 
 ## PI-INTERACTION-191: A workflow card states its run's current state
 
-On every client, a workflow card states its run's current state, wherever the card sits in the transcript. No failed or interrupted display outlives a Resume.
+On every client, a workflow card in the chat that launched the run states the run's current state, wherever the card sits in the transcript. No failed or interrupted display outlives a Resume there.
 
 ## PI-INTERACTION-236: A running workflow card stays current while its chat is out of view
 

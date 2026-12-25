@@ -5,7 +5,6 @@ import { childCardFinal, workflowCardControls } from "../../../protocol/client/w
 import type { AgentGroupBlock as AgentGroupBlockModel } from "../../../infra/substrate/events/output-blocks.js"
 import { StyledText, bg as stBg, bold as stBold, fg as stFg, type MouseEvent, type TextChunk, type TextRenderable } from "@opentui/core"
 import { useRenderer } from "@opentui/solid"
-import { useNavigateUri } from "@tui/context/navigation.js"
 import { parseWorkflowLink } from "../../../protocol/client/session/session-links.js"
 import { workflowCard, workflowCardChoice, workflowCardCut, workflowCardHeaderParts, workflowCardNotice, workflowCardSettled, workflowPlanAbsence, workflowRunConfigurable, type WorkflowCardChoices, type WorkflowCardHeaderPart } from "../../../protocol/client/work/workflow/workflow-card.js"
 import { workflowOutline } from "../../../protocol/client/work/workflow/workflow-outline.js"
@@ -39,16 +38,18 @@ interface HeaderControl {
 interface AgentGroupBlockProps {
   block: AgentGroupBlockModel
   processControls?: RowProcessControls
+  /** The session whose transcript holds the card. */
+  sessionId?: string | undefined
 }
 
 export function WorkflowActivityBlock(props: AgentGroupBlockProps) {
   const { theme } = useTheme()
-  const navigateUri = useNavigateUri()
   const renderer = useRenderer()
   // Historical derived folds settle unresulted agent runs before they reach the
   // durable view, so an in-flight status here always means a live runner.
   const isActive = () => agentGroupInFlight(props.block)
-  const isInterrupted = () => props.block.status === "interrupted"
+  // A copy names a run that worked, so its name is not struck.
+  const isInterrupted = () => props.block.status === "interrupted" && !props.block.copied
   // The row ticks only while the child's clock runs; otherwise it states the
   // settled active time the block carries.
   // A running workflow card also ticks its entries' and agents' times.
@@ -59,10 +60,13 @@ export function WorkflowActivityBlock(props: AgentGroupBlockProps) {
 
   // A workflow card draws its first frame from its block. While its run goes
   // on, or once a person made a choice on it, it folds the workflow's view
-  // and live state itself, as the block's summary reader does.
+  // and live state itself, as the block's summary reader does. A forked
+  // chat's copy follows no run (ARCH-SESSIONS-057): its block is all it draws.
   const cards = useWorkflowCards()
   const workflowId = () => parseWorkflowLink(props.block.linkUri)?.workflowId
-  const choices = (): WorkflowCardChoices | undefined => cards?.choices(props.block.id)
+  const ownRun = () => props.block.copied ? undefined : workflowId()
+  // The copy has the block id of the card that it copies.
+  const choices = (): WorkflowCardChoices | undefined => props.block.copied ? undefined : cards?.choices(props.block.id)
   // While its run can still start an agent, the card holds the run's view
   // for the model and the record of each agent that has not started; it
   // folds the view only while it follows the run.
@@ -71,7 +75,7 @@ export function WorkflowActivityBlock(props: AgentGroupBlockProps) {
   // The card reads only what it holds: a kept reading that nothing holds can
   // leave, or miss what changed after a lost connection. Each hold is keyed
   // on the workflow it reads, not on the block, so no block update renews it.
-  const followedWorkflow = createMemo(() => reads().view ? workflowId() : undefined)
+  const followedWorkflow = createMemo(() => reads().view ? ownRun() : undefined)
   createEffect(on(followedWorkflow, (id) => {
     if (id === undefined || cards === undefined) return
     const hold = cards.follow(id)
@@ -79,7 +83,7 @@ export function WorkflowActivityBlock(props: AgentGroupBlockProps) {
   }))
   // The held detail admits the header's Interrupt or Resume and names a
   // changed definition, so a card holds it while its run can still act.
-  const heldWorkflow = createMemo(() => reads().detail ? workflowId() : undefined)
+  const heldWorkflow = createMemo(() => reads().detail ? ownRun() : undefined)
   createEffect(on(heldWorkflow, (id) => {
     if (id === undefined || cards === undefined) return
     const held = cards.hold(id)
@@ -93,7 +97,6 @@ export function WorkflowActivityBlock(props: AgentGroupBlockProps) {
     return view?.attemptsStatus === "loaded" ? workflowOutline(view, workflowCardCut(props.block.status), workflowLive(), workflowRow() ?? undefined) : undefined
   })
   const workflowCardModel = createMemo(() => {
-    if (workflowId() === undefined) return undefined
     const folded = outline()
     if (folded === undefined || !folds()) return props.block.card
     const chosen = choices()
@@ -107,7 +110,7 @@ export function WorkflowActivityBlock(props: AgentGroupBlockProps) {
     // An agent opens over this chat, so its Back returns here.
     if (action.kind === "agent") {
       const id = workflowId()
-      if (id !== undefined) cards?.openAgent(id, action)
+      if (id !== undefined) cards?.openAgent(id, action, props.sessionId)
       return
     }
     if (action.kind === "configure") {
@@ -119,7 +122,7 @@ export function WorkflowActivityBlock(props: AgentGroupBlockProps) {
   }
   const planAbsence = () => workflowId() !== undefined ? workflowPlanAbsence(workflowRow(), { ...props.block, card: workflowCardModel() }) : undefined
   const openUri = () => workflowId() === undefined ? undefined : props.block.linkUri
-  const canOpen = () => openUri() !== undefined && navigateUri !== undefined
+  const canOpen = () => openUri() !== undefined && cards !== undefined
 
   const makeLabelChunks = (): TextChunk[] => {
     let text = stBold(stFg(groupAction.hovered() ? theme.textBright : theme.text)(props.block.label))
@@ -132,8 +135,8 @@ export function WorkflowActivityBlock(props: AgentGroupBlockProps) {
 
   // Cancel remains a separate target, and text selection wins over clicks.
   const groupAction = useUnifiedToggle(canOpen, () => {
-    const uri = openUri()
-    if (uri && navigateUri) navigateUri(uri)
+    const id = workflowId()
+    if (id !== undefined) cards?.openRun(id, props.sessionId)
   }, () => workflowCardModel() !== undefined, (event) => controlAt(event) !== undefined || hitsDrawnContent(event))
   const accentChunk = (text: string): TextChunk =>
     groupAction.hovered() ? stBold(stFg(theme.primaryBright)(text)) : stFg(theme.primary)(text)
@@ -244,7 +247,7 @@ export function WorkflowActivityBlock(props: AgentGroupBlockProps) {
         <Show when={workflowCardModel()}>
           {(card) => (
             <box flexShrink={0}>
-              <WorkflowCardBox card={card()} status={props.block.status} live={workflowLive()} choices={choices()} notice={workflowNotice()} width={headerMeasured.width()} now={() => { clock(); return Date.now() }} hovered={groupAction.hovered()} theme={theme}
+              <WorkflowCardBox card={card()} status={props.block.status} live={workflowLive()} choices={choices()} notice={workflowNotice()} copy={props.block.copied ? { linked: workflowId() !== undefined } : undefined} width={headerMeasured.width()} now={() => { clock(); return Date.now() }} hovered={groupAction.hovered()} theme={theme}
                 modelLabel={modelLabel} onAction={onCardAction} />
             </box>
           )}

@@ -1,7 +1,9 @@
 import { createOrderedLane } from "../../../infra/async/ordered-lane.js"
 import { isAgentInFlight } from "../../../infra/substrate/events/output-blocks.js"
+import { parseSessionLink } from "../../../protocol/client/session/session-links.js"
 import { installedModules, type FirstPartyModule } from "../../module-contract/module-catalog.js"
 import type { ModuleSessionHistory, SessionToolHistoryReader, SessionToolHistorySnapshot, SessionToolSummaryReader, SessionToolSummarySnapshot, ToolHistoryLinks, ToolHistorySummaries, ToolHistorySummary } from "../../module-contract/module-seams.js"
+import { createCopiedCardReader } from "./copied-tool-cards.js"
 
 interface PendingHistoryUpdate {
   position: number
@@ -240,8 +242,18 @@ export function createModuleToolHistoryReader(readers: readonly SessionToolSumma
   }
 }
 
-/** One tool summary reader over every installed module's session history. */
+/** The active time that the settled card of `run` states. The newest call that links a subagent states the time of the
+ *  subagent's whole session, which `recordedMs` reads. An earlier call, a workflow, and a copied card state the time of
+ *  the run itself. Undefined when no time is known. */
+export async function settledCardDuration(run: ToolHistorySummary, summaries: ToolHistorySummaries, recordedMs: (childSessionId: string) => Promise<number>): Promise<number | undefined> {
+  const { linkUri, copied, duration } = run
+  const childSessionId = copied ? undefined : parseSessionLink(linkUri)?.sessionId
+  if (linkUri === undefined || childSessionId === undefined || summaries.linking(linkUri).latest !== run) return duration
+  return await recordedMs(childSessionId) || duration
+}
+
+/** One tool summary reader over the cards that the session copied and every installed module's session history. */
 export function createSessionToolSummaryReader(reader: Parameters<NonNullable<ModuleSessionHistory["createToolSummaryReader"]>>[0], sessionId: string, modules: readonly FirstPartyModule[] = installedModules()): SessionToolHistoryReader {
   const readers = modules.flatMap((module) => module.sessionHistory?.createToolSummaryReader?.(reader, sessionId) ?? [])
-  return createModuleToolHistoryReader(readers)
+  return createModuleToolHistoryReader([createCopiedCardReader(reader, sessionId), ...readers])
 }

@@ -6,6 +6,8 @@ import { fakeLanes, LANE_BREAK } from "../../../../tests/helpers/fake-lanes.js"
 import { plainAgentTree } from "../../../../tests/helpers/workflow-view.js"
 import { createWorkflowInspections, type WorkflowReading } from "./inspection.js"
 import { workflowCardControls } from "../../../../src/protocol/client/work/session-controls.js"
+import { workflowCard as foldWorkflowCard } from "../../../../src/protocol/client/work/workflow/workflow-card.js"
+import { workflowOutline } from "../../../../src/protocol/client/work/workflow/workflow-outline.js"
 import { workflowLiveCursor, workflowViewCursor, type WorkflowDetail } from "../../../../src/protocol/modules/workflows.js"
 import assert from "node:assert/strict"
 import { rendered } from "../../app/transcript/blocks/blocks-render-loader-fixture.js"
@@ -245,6 +247,65 @@ test("an inline workflow card says in place that an interrupt holds agents, and 
     assert.deepEqual([notices(), resumeTitles()], [[], ["Run the failed agents again, with no new message. Every finished agent that does not read a failed agent's output keeps its result."]])
     assert.ok(mounted.elements().includes(card), "the hold must not replace the card")
   } finally { mounted.dispose() }
+})
+
+test("a forked chat's copy of a workflow card draws from its block alone, and opens the workflow only while it exists", async () => {
+  const { mountWorkflowActivity } = await loadActivityFixture()
+  const agent = (id: string, status: LoadedWorkflowView["attempts"][number]["status"]) => ({ id, definitionId: id, briefId: id, name: id, status })
+  const attempts = [agent("draft", "completed"), agent("review", "failed"), agent("report", "pending")]
+  const plan: LoadedWorkflowView = { attemptsStatus: "loaded", state: "failed", attempts, tree: plainAgentTree(attempts) }
+  const block = {
+    kind: "agentGroup" as const, id: "copied-card", toolUseId: "workflow-call", containerKind: "workflow" as const, label: "Review", description: "Review files",
+    children: [], totalToolCount: 1, timestamp: 0, linkUri: "flywheel://workflow/run", card: foldWorkflowCard(workflowOutline(plan), { settled: true }),
+  }
+  const failed = { ...block, status: "error" as const, failure: { title: "Failed", message: "The run failed.", guidance: "" } }
+  const mount = (initial: Parameters<typeof mountWorkflowActivity>[0]) => mountWorkflowActivity(initial, {
+    subscribe: (_id, notify) => {
+      if (initial.copied) throw new Error("The copy read its run")
+      notify({ detail, view: plan, live: [] })
+      return Object.assign(() => {}, { update() {} })
+    },
+  })
+  /** The Resume controls, and the plan lines that act: an agent that started opens, and one that has not opens the run's model settings. */
+  const offers = (mounted: ReturnType<typeof mount>) => ({
+    resume: mounted.elements().filter(({ properties }) => properties["aria-label"] === "Resume").length,
+    lines: mounted.elements().filter(({ properties }) => String(properties.class).startsWith("workflow-card-phase") && properties["aria-disabled"] !== true).length,
+  })
+  const own = mount(failed)
+  try { expect(offers(own)).toEqual({ resume: 1, lines: 3 }) } finally { own.dispose() }
+  /** Presses `node` as a browser does: the handler of each ancestor runs until one stops the event. */
+  const press = (node: ReturnType<ReturnType<typeof mount>["elements"]>[number]): void => {
+    const event = { stopped: false, stopPropagation() { event.stopped = true } }
+    const handler = node.properties.onClick
+    if (typeof handler === "function") handler(event)
+    if (!event.stopped && node.parentNode !== null) press(node.parentNode)
+  }
+  const hunt = {
+    key: "hunt", phaseId: "hunt", name: "Hunt", form: "list" as const, state: "parked" as const, done: 0, total: 4, failed: 0, agentCount: 4, units: { done: 0, failed: 0, running: 4, parked: 0 },
+    agents: [{ agentNodeId: "hunt:a", label: "a", state: "parked" as const }], agentsMore: { count: 3, done: 0, running: 0, parked: 3, failed: 0, waiting: 0, skipped: 0 },
+  }
+  const long = { ...block, copied: true as const, card: { ...block.card, phases: [...block.card.phases, hunt] } }
+  for (const copy of [{ ...failed, ...long }, { ...long, status: "interrupted" as const }]) {
+    const mounted = mount(copy)
+    try {
+      expect(offers(mounted)).toEqual({ resume: 0, lines: 2 })
+      expect(mounted.text()).toContain("1/3 done")
+      mounted.open()
+      expect(mounted.openedWorkflows()).toEqual(["run"])
+      // The counted line lists nothing here, so its press reaches the card.
+      const pressCounted = () => press(mounted.elements().find(({ properties }) => String(properties.class).includes("workflow-card-counted"))!)
+      pressCounted()
+      expect(mounted.openedWorkflows()).toEqual(["run", "run"])
+      const { linkUri: _linkUri, ...gone } = copy
+      mounted.setBlock(gone)
+      expect(offers(mounted)).toEqual({ resume: 0, lines: 0 })
+      expect(mounted.text()).toContain("1/3 done")
+      expect(mounted.text()).not.toMatch(/Open|unavailable/)
+      pressCounted()
+      mounted.open()
+      expect(mounted.openedWorkflows()).toEqual(["run", "run"])
+    } finally { mounted.dispose() }
+  }
 })
 
 test("a resident transcript card keeps its values across demand changes and new lanes, and reads only the domains it demands", async () => {

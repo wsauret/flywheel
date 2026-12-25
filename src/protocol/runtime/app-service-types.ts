@@ -366,7 +366,7 @@ type FrontendContainerStatus =
   | { readonly status: "paused"; readonly pausedBy: PausedBy }
   | { readonly status: "error"; readonly failure: AgentFailureDisplay }
 
-type FrontendContainerBlock = FrontendContainerBase & FrontendContainerStatus & { readonly containerKind: ContainerKind; readonly agentType?: string; readonly totalTokens?: number; readonly model?: string; readonly linkUri?: string; readonly card?: WorkflowCard }
+type FrontendContainerBlock = FrontendContainerBase & FrontendContainerStatus & { readonly containerKind: ContainerKind; readonly agentType?: string; readonly totalTokens?: number; readonly model?: string; readonly linkUri?: string; /** A forked chat's copy of the card, which states the fork and never changes. */ readonly copied?: true; readonly card?: WorkflowCard }
 
 export type FrontendOutputBlock =
   | DegradedBlock

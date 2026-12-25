@@ -162,9 +162,6 @@ export interface SubagentRunEntry {
   /** The status a run ended with before a later Cancel made it final. The
    *  run keeps that attempt's result, tokens, and completion time. */
   canceledAfter?: Extract<SubagentRunStatus, "failed" | "partial">
-  /** The fork point through which a forked chat reads this run of its
-   *  source. Absent for a run that the reading chat owns. */
-  through?: number
 }
 
 export interface SubagentRunState {

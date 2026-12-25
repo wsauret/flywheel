@@ -78,12 +78,10 @@ export function offeredSessionControls(row: Pick<SessionRow, "kind" | "admittedA
 /** A subagent header takes Interrupt or Resume from its child's admitted
  *  row. Cancel ends the parent's call: offered while the child runs, and
  *  after that while its row admits it, as for an interrupted, partial, or
- *  failed child. A card holds no row once its child is final. A forked chat
- *  shows the cards of its source's children, and a parent controls only its
- *  own (ARCH-SESSIONS-015), so a card offers nothing while the session that
- *  shows it, `sessionId`, is not the child's parent. */
-export function subagentCardControls(row: Parameters<typeof offeredSessionControls>[0], inFlight: boolean, sessionId: string | undefined): OfferedSessionControls {
-  if (row && row.parentSessionId !== sessionId) return { primary: null, stop: false }
+ *  failed child. A card holds no row once its child is final, and none for a
+ *  forked chat's copy, because a parent controls only its own children
+ *  (ARCH-SESSIONS-015). */
+export function subagentCardControls(row: Parameters<typeof offeredSessionControls>[0], inFlight: boolean): OfferedSessionControls {
   const offered = offeredSessionControls(row, inFlight)
   return { primary: offered.primary, stop: inFlight || offered.stop }
 }

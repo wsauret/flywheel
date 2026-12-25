@@ -48,12 +48,12 @@ export function AgentGroup(props: {
   const initializing = () => card().initializing
   const line = () => card().line
   const parts = () => card().header
-  const heldSession = createMemo(() => childCardFinal(props.block.status) ? undefined : linkedSession())
+  const heldSession = createMemo(() => props.block.copied || childCardFinal(props.block.status) ? undefined : linkedSession())
   const row = createSessionReading(heldSession, {
     get: id => client?.sessionDetails?.get(id),
     subscribe: (id, listener) => client?.sessionDetails?.subscribe(id, listener) ?? (() => {}),
   })
-  const controls = () => subagentCardControls(row(), active(), props.sessionId)
+  const controls = () => subagentCardControls(row(), active())
   const control = (kind: "interrupt" | "resume") => {
     const target = row()
     if (client === undefined || target === undefined) return
@@ -88,7 +88,9 @@ export function AgentGroup(props: {
       } })
     return result
   }
-  const expandable = () => !initializing() && (linkedSession() !== undefined || (!active() && count() > 0))
+  // The operations of a copied card stay in its run's own session.
+  const discloses = () => !props.block.copied && count() > 0
+  const expandable = () => !initializing() && (linkedSession() !== undefined || (!active() && discloses()))
   const select = () => { const id = linkedSession(); if (id !== undefined) props.onSelectSession(id, props.block.label) }
   const ends = createMemo(() => blockEndTimes(loaded()?.children ?? []))
   return <div class="block agent-group-block chain">
@@ -105,7 +107,7 @@ export function AgentGroup(props: {
           setOpen(value => !value)
           if (open() && loaded() === undefined) props.onHydrateGroup(props.block.id)
         }}>
-        <span class="chevron">{active() ? <span class="marker-dot live" /> : linkedSession() !== undefined || (!open() && count() === 0) ? <span class="marker-dot" /> : open() ? "▾" : "▸"}</span>
+        <span class="chevron">{active() ? <span class="marker-dot live" /> : linkedSession() !== undefined || (!open() && !discloses()) ? <span class="marker-dot" /> : open() ? "▾" : "▸"}</span>
         <SubagentHeader parts={parts()} />
         <Show when={!initializing() && linkedSession() !== undefined}><span class="agent-open">{"\u2197 Open"}</span></Show>
       </button>

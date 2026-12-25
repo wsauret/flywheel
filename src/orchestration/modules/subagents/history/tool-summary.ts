@@ -84,7 +84,7 @@ export function createSubagentToolSummaryReader(reader: AsyncEventStateReadSurfa
   async function measure(summary: ToolHistorySummary): Promise<ToolHistorySummary> {
     const run = summarizedRuns.get(summary)
     if (!run) return summary
-    return memoizeSuccess(measurements, summary, async () => measureRun(summary, run, await histories.read(run.childSessionId, run.completionEventId, run.through), warnedUnreadableRuns))
+    return memoizeSuccess(measurements, summary, async () => measureRun(summary, run, await histories.read(run.childSessionId, run.completionEventId), warnedUnreadableRuns))
   }
 
   function snapshotOf(current: SummaryGeneration, changedToolUseIds: ReadonlySet<string>): SessionToolSummarySnapshot {
@@ -389,7 +389,6 @@ function summarizeRun(
     ...(totalTokens !== undefined ? { totalTokens } : {}),
     ...(model ? { model } : {}),
     linkUri: `flywheel://session/${run.childSessionId}`,
-    ...(run.through === undefined ? {} : { through: run.through }),
   }
   switch (run.status) {
     case "completed":

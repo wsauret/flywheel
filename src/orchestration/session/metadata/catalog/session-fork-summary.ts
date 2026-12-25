@@ -2,7 +2,6 @@ import { HashMap, Option } from "effect"
 import type { AsyncEventReadSurface, StoredFact } from "../../../../infra/substrate/store/event-store-types.js"
 import { createEventProjection } from "../../../../infra/substrate/projection/event-projection.js"
 import { heldProjection } from "../../../../infra/substrate/projection/projection-registry.js"
-import { createSingleSessionMetadataProjection } from "../session-metadata-projection.js"
 import { SESSION_FORK_FACT_TYPES, reduceSessionForkEvent, type SessionForkRecord } from "../session-fork-projection.js"
 
 interface SessionForks {
@@ -59,29 +58,5 @@ export async function readForks(sessionIds: readonly string[], store: AsyncEvent
     for (const reason of recorded.errors) errors.push({ sessionId, scope: "fork", reason })
   }
   return { forks, errors }
-}
-
-/** A chat that made calls which a fork copied. */
-interface ForkSource {
-  readonly sessionId: string
-  /** The store position of the fork: later facts of the source are not part of the copy. */
-  readonly through: number
-}
-
-/** The chats that made the calls which `sessionId` copied: the source of its
- *  fork first, then the source of that chat's own fork, and so on. A session
- *  that is no fork has none, and the list ends before a deleted chat. Store
- *  failures propagate. */
-export async function readForkSources(sessionId: string, store: AsyncEventReadSurface): Promise<readonly ForkSource[]> {
-  const { bySession } = await workspaceForks(store).replay()
-  const forkOf = (id: string) => Option.getOrUndefined(HashMap.get(bySession, id))?.forks[id]
-  const sources: ForkSource[] = []
-  for (let fork = forkOf(sessionId); fork; fork = forkOf(fork.sourceSessionId)) sources.push({ sessionId: fork.sourceSessionId, through: fork.eventPosition })
-  const kept = await Promise.all(sources.map(async ({ sessionId: id }) => {
-    const { sessions, errors } = await createSingleSessionMetadataProjection(store, id).replay()
-    return id in sessions || id in errors
-  }))
-  const deleted = kept.indexOf(false)
-  return deleted === -1 ? sources : sources.slice(0, deleted)
 }
 interface StringMap<T> { [key: string]: T }

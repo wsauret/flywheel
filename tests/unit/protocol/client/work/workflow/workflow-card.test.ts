@@ -343,3 +343,20 @@ describe("workflowPlanAbsence", () => {
     expect(workflowPlanAbsence(restart, { status: "error", failure: { message: "Unknown source" } })).toBeUndefined()
   })
 })
+
+describe("a forked chat's copy of a card", () => {
+  it("opens the agents of a run that still exists, and does nothing else", () => {
+    const acts = (copy?: { readonly linked: boolean }) => {
+      const drawn = workflowCardLines(fanout(FANOUT.reviews), { status: "interrupted", live: [], copy })
+      return {
+        opens: drawn.some((line) => (line.kind === "phase" || line.kind === "agent") && line.opens),
+        other: drawn.some((line) => line.kind === "counted" ? line.expands : line.kind === "phase" ? line.toggles || line.configures : line.kind === "agent" && line.configures),
+      }
+    }
+    expect(acts()).toEqual({ opens: true, other: true })
+    expect(acts({ linked: true })).toEqual({ opens: true, other: false })
+    expect(acts({ linked: false })).toEqual({ opens: false, other: false })
+    // An agent that the interrupt holds reads as it does on the source's card.
+    expect(lines(fanout(FANOUT.reviews), "interrupted")).toEqual(lines(fanout(FANOUT.reviews), "paused"))
+  })
+})

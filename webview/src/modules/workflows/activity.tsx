@@ -22,6 +22,8 @@ export function WorkflowActivity(props: BlockProps) {
   const client = useWorkflows()
   const block = () => props.block.kind === "agentGroup" ? props.block : undefined
   const workflowId = createMemo(() => parseWorkflowLink(block()?.linkUri)?.workflowId)
+  // A forked chat's copy follows no run (ARCH-SESSIONS-057): its block is all it draws.
+  const ownRun = createMemo(() => block()?.copied ? undefined : workflowId())
   const [reading, setReading] = createSignal<WorkflowReading>({ detail: undefined, view: undefined, live: [] })
   const key = () => JSON.stringify([props.sessionId, block()?.id])
   const choices = () => client.choices(key())
@@ -31,7 +33,7 @@ export function WorkflowActivity(props: BlockProps) {
       const b = workflowSurfaceReads(after)
       return a.view === b.view && a.detail === b.detail && a.live === b.live
     } })
-  createEffect(on(workflowId, id => {
+  createEffect(on(ownRun, id => {
     if (id === undefined) return
     const subscription = client.subscribe(id, setReading, untrack(surface))
     onCleanup(subscription)
@@ -87,15 +89,15 @@ export function WorkflowActivity(props: BlockProps) {
   return <Show when={block()}>{current => <div class="block agent-group-block chain">
     <RowTime timestamp={current().timestamp} />
     <CardActionHeader class="workflow-head" actions={actions()} working={props.working}>
-      <button class="disclosure" title="Open this workflow" onClick={open}>
+      <button class="disclosure" classList={{ static: workflowId() === undefined }} title={workflowId() === undefined ? undefined : "Open this workflow"} onClick={open}>
         <span class="chevron"><span class="marker-dot" classList={{ live: active() }} /></span>
         <span class="agent-group-summary workflow-summary"><span class="tool-title"><span class="workflow-glyph">{WORKFLOW_TEXT_GLYPH} </span>{current().label}</span>
           <span class="tool-detail workflow-header-parts"><Index each={parts()}>{(part, index) => <span classList={{ [`tone-${part().tone}`]: part().tone !== "muted" }}>{index > 0 ? " · " : ""}{part().text}</span>}</Index></span>
-        </span><span class="agent-open">{"\u2197"}<span class="control-word"> Open</span></span>
+        </span><Show when={workflowId() !== undefined}><span class="agent-open">{"\u2197"}<span class="control-word"> Open</span></span></Show>
       </button>
     </CardActionHeader>
-    <Show when={card()}>{shown => <WorkflowCard card={shown()} status={current().status} live={reading().live} choices={choices()} now={now} sessions={sessions()} roles={roles} pendingModel={pendingModel}
-      notice={workflowCardNotice(reading().detail, current(), shown())} onOpen={open} onAction={action => {
+    <Show when={card()}>{shown => <WorkflowCard card={shown()} status={current().status} live={reading().live} choices={choices()} copy={current().copied ? { linked: workflowId() !== undefined } : undefined} now={now} sessions={sessions()} roles={roles} pendingModel={pendingModel}
+      notice={workflowCardNotice(reading().detail, current(), shown())} onOpen={workflowId() === undefined ? undefined : open} onAction={action => {
         const id = workflowId()
         if (id === undefined) return
         if (action.kind === "agent") client.open(id, workflowAgentOpenTarget(action))

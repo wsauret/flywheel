@@ -163,6 +163,46 @@ describe("output projection child cards", () => {
     }
   })
 
+  // A deletion of the source ends the run that a forked chat's copy links.
+  // The copy then drops its link in place, also below the runtime view, where
+  // an opened chat holds every card that it copied.
+  test.each(["view", "history"] as const)("an open copied subagent card in the %s drops its link once the subagent is deleted", async (placement) => {
+    const store = createSessionStore(runtime, runtime.runSync(EventReaderService))
+    const s = sink()
+    let exists = true
+    let stored: (events: readonly StoredFact[]) => void = () => {}
+    const copy: AgentGroupBlock = { kind: "agentGroup", containerKind: "subagent", id: "dispatch", toolUseId: "dispatch", label: "Explorer", description: "Trace it", children: [], totalToolCount: 3, status: "completed", copied: true, timestamp: 1 }
+    const projection = createOutputProjection({ ...quietOutputCollaborators(),
+      sessionStore: store,
+      shipped: s.shipped,
+      onStored: (listener) => { stored = listener; return () => {} },
+      projector: () => async (block) => block.kind !== "agentGroup" ? block : exists ? { ...copy, linkUri: "flywheel://session/child" } : copy,
+    })
+    try {
+      const start = placement === "view" ? 0 : 10
+      store.openSessionRuntime({ sessionId: "fork", conversationId: "conv-fork", outputSequenceStart: start })
+      const tail = placement === "view" ? copy : textBlock("after")
+      store.updateChatEntry("fork", { outputBlocks: [tail], visibleMessageCountSuffix: placement === "view" ? 0 : 1, outputChanges: batch([upsertChange(start, tail)]) })
+      await projection.flush("fork")
+      if (placement === "history") {
+        await s.shipped.serve("fork", async () => ({
+          kind: "ok" as const, consistencyToken: "read", anchor: { kind: "tail" as const }, blocks: [projectFrontendOutputBlock({ ...copy, linkUri: "flywheel://session/child" })], streamingToolText: {}, streamingOutputChars: 0,
+          window: { startBlockIndex: 0, endBlockIndex: 1, hasBefore: false, hasAfter: true, contentBytes: 1 },
+        }), (range) => range)
+        await projection.flush("fork")
+      }
+      s.patches.length = 0
+      const childFact = (type: string, position: number): StoredFact => ({ id: `event-${position}`, position, seq: position, aggregateId: "session:child", sessionId: "child", actor: "flywheel", type, version: 1, timestamp: 1, payload: {} })
+      stored([childFact("tool.input.completed", 1)])
+      await projection.flush("fork")
+      expect(deltas(s.patches, "fork")).toEqual([])
+      exists = false
+      stored([childFact("session.deleted", 2)])
+      await projection.flush("fork")
+      expect(deltas(s.patches, "fork").map(({ blocks }) => blocks)).toEqual([[{ kind: "upsert", index: 0, blockId: "tool:dispatch", block: projectFrontendOutputBlock(copy) }]])
+    } finally { projection.dispose() }
+  })
+
   // A read projects a card before the card is linked, so a change of its
   // workflow can commit in between and reach no link. The card then states
   // its workflow again at once, and only a card that changed ships.

@@ -102,7 +102,7 @@ export function createFinalCards(reader: AsyncEventStateReadSurface, watch: Aggr
       if (looked.has(childId)) return { kind: "none" }
       looked.add(childId)
       const scope = await readWorkflowTotalsAggregates(reader, childId)
-      const slot = foldCacheSlot(reader, entryKey(childId, scope), FINAL_CARD_FORMAT)
+      const slot = cardSlot(reader, childId, scope)
       const fold = slot?.load()
       if (slot === undefined || fold === undefined) return { kind: "none" }
       const evidence = await evidenceOf(scope, head)
@@ -131,7 +131,7 @@ export function createFinalCards(reader: AsyncEventStateReadSurface, watch: Aggr
         const state: FinalCardState = { summary, stop: stop ?? null }
         pending.set(childId, { state, scope, position: at, anchor: before.anchor, generation: before.generation })
         // A save records its own failures, and a failed save is a miss of a later process.
-        saving = foldCacheSlot(reader, entryKey(childId, scope), FINAL_CARD_FORMAT)?.save({ state, position: at, readPosition: at, generation: before.generation, evidence: after, contended: () => false })
+        saving = cardSlot(reader, childId, scope)?.save({ state, position: at, readPosition: at, generation: before.generation, evidence: after, contended: () => false })
       }
       const built = { workflowId: childId, aggregates: scope.length, recorded, durationMs: durationMs(start) }
       // The card is drawn now, and only this record waits for the file.
@@ -157,9 +157,11 @@ function sameScope(left: readonly string[], right: readonly string[]): boolean {
   return left.length === right.length && right.every((aggregate) => known.has(aggregate))
 }
 
-/** The fold cache key of a child's entry. It names the aggregates that the
+/** The stored entry of a child, which every placement shares: it states only
+ *  what the store holds, so the state Worker that forks a chat finds the
+ *  cards that the executor computed. Its key names the aggregates that the
  *  entry's evidence covers, so a card whose members or descendants changed
  *  finds no entry rather than one proven over other aggregates. */
-function entryKey(childId: string, scope: readonly string[]): string {
-  return `workflow-final-card:${childId}:${Bun.hash([...scope].sort().join("\n")).toString(36)}`
+function cardSlot(reader: AsyncEventStateReadSurface, childId: string, scope: readonly string[]) {
+  return foldCacheSlot(reader, `workflow-final-card:${childId}:${Bun.hash([...scope].sort().join("\n")).toString(36)}`, FINAL_CARD_FORMAT, "canonical")
 }

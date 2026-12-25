@@ -532,6 +532,7 @@ export function projectToolUse(
       toolUseId: part.id,
       ...(model ? { model } : {}),
       ...(run?.linkUri ? { linkUri: run.linkUri } : {}),
+      ...(run?.copied ? { copied: true as const } : {}),
     };
     // A run with no history summary has no owner and no result: it was
     // interrupted. A summary states the run's own settled state.

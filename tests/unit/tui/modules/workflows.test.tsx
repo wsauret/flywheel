@@ -73,30 +73,44 @@ function runtime(initial: LoadedWorkflowView) {
   }
 }
 
-/** Mounts the module's real client over real caches, with one chat that
- *  holds the card and one that does not. */
-async function mountChats(fake: ReturnType<typeof runtime>, front: "card" | "other") {
+/** Mounts the module's real client over real caches, with one chat, `sessionId`,
+ *  that holds the card and one that does not. An open viewer covers both. */
+async function mountChats(fake: ReturnType<typeof runtime>, front: "card" | "other", { block = card, sessionId = "chat" }: { readonly block?: AgentGroupBlock; readonly sessionId?: string } = {}) {
   const observers = new Set<(sessionId: string, change: TranscriptChange) => void>()
   return createRoot(async (dispose) => {
     const roles = createRoleCache({ appService: fake.client })
     const refuse = (): never => { throw new Error("The card opened a place") }
+    const layers = createOverlayLayers()
+    const navigated: string[] = []
     const client = workflowsTui.createClient({
       domains: createModuleDomainIntakes({ appService: fake.client, hydration: fake.client }),
       client: { query: fake.client.query, dispatch: runtimeDispatch({}) }, hydration: fake.client,
       onTranscriptChange: (listener) => { observers.add(listener); return () => { observers.delete(listener) } },
       roleView: roles.view, ensureRoleViews: roles.ensureMany,
-      viewerLayer: createOverlayLayers().viewer, viewer: () => openerViewerProps(), openChild: refuse, title: () => undefined,
-      navigateUri: refuse, navigateSession: refuse, showToast: refuse, confirmCancel: refuse, dispatchCommand: refuse,
+      viewerLayer: layers.viewer, viewer: () => openerViewerProps(), openChild: refuse, title: (id) => `Title of ${id}`,
+      navigateUri: refuse, navigateSession: async (id) => { navigated.push(id) }, showToast: refuse, confirmCancel: refuse, dispatchCommand: refuse,
       composer: viewerComposer(), openWorkflowModels: refuse,
     })
     const [tab, setTab] = createSignal(front)
+    const viewer = () => { const element = layers.viewer.stack.at(-1)?.element; return typeof element === "function" ? element() : element }
     const render = await testRender(() => <TickPoolProvider><ThemeProvider mode="dark"><RowWidthProvider value={{ width: () => 100, report: () => {} }}>
-      {client.provide(() => <Show when={tab() === "card"} fallback={<text>other chat</text>}>{client.activity!.render({ block: card })}</Show>)}
-    </RowWidthProvider></ThemeProvider></TickPoolProvider>, { width: 102, height: 12 })
+      <Show when={layers.viewer.stack.length === 0} fallback={viewer()}>
+        {client.provide(() => <Show when={tab() === "card"} fallback={<text>other chat</text>}>{client.activity!.render({ block, sessionId })}</Show>)}
+      </Show>
+    </RowWidthProvider></ThemeProvider></TickPoolProvider>, { width: 102, height: 30 })
+    const frame = async () => { await Bun.sleep(0); await render.renderOnce(); return render.captureCharFrame() }
     return {
       deliver(change: TranscriptChange) { for (const observe of observers) observe("chat", change) },
       /** Shows a chat and answers its first frame. */
       async show(next: "card" | "other") { setTab(next); await render.renderOnce(); return render.captureCharFrame() },
+      navigated,
+      async press(text: string) {
+        const rows = (await frame()).split("\n")
+        const y = rows.findIndex((line) => line.includes(text))
+        await render.mockMouse.click(rows[y]!.indexOf(text), y)
+        return await frame()
+      },
+      async key(name: string) { layers.input({ name }); return await frame() },
       dispose() { render.renderer.destroy(); dispose() },
     }
   })
@@ -143,6 +157,23 @@ it("a workflow and an agent that start while their chat is hidden are complete i
     await Bun.sleep(0)
     expect(await chats.show("card")).toBe(first)
     expect(fake.reads).toEqual([])
+  } finally { chats.dispose() }
+})
+
+it.each(["completed", "interrupted"] as const)("opens the run and an agent of a forked chat's %s card over the fork, which Escape returns to", async (status) => {
+  const chats = await mountChats(runtime(plan(agent("scout", "scout-session"), agent("report"))), "card", { sessionId: "fork", block: {
+    ...card, status, copied: true, card: { done: 1, total: 2, failed: 0, finishedFailed: 0, running: 0, parked: 1, before: 0, after: 0, phases: [
+      { key: "scout", phaseId: "scout", name: "Scout", form: "single", state: "done", done: 1, total: 1, failed: 0, agents: [{ agentNodeId: "scout", attemptId: "scout", label: "scout", state: "done", startedAt: 1_000 }] },
+    ] },
+  } })
+  try {
+    for (const place of ["↗ Open", "✓ scout"]) {
+      const opened = await chats.press(place)
+      expect(chats.navigated).toEqual(["fork"])
+      expect(opened).toContain("Title of fork")
+      expect(opened).not.toContain("↗ Open")
+      expect(await chats.key("escape")).toContain("↗ Open")
+    }
   } finally { chats.dispose() }
 })
 

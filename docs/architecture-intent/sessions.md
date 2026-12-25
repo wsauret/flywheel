@@ -184,6 +184,12 @@ Session close stops new admission and aborts foreground and queued shell operati
 A fork begins at a coherent committed boundary. It inherits every durable state slice that can affect later context, including the conversation checkpoint, or it invalidates and rebuilds that slice. Resume verifies a complete durable prefix. A fork writes the selected branch, its recorded corrections applied, into a new conversation and validates it before it publishes the destination session and fork relationship. A failure leaves no half-listed session. A tool exchange open at the fork point stays out of the copy and never refuses the fork. A non-final workflow's agent conversations resume but are not chat forks.
 Not: Forking only the conversation messages while keeping incompatible workflow, handoff, file, or tool state.
 
+## ARCH-SESSIONS-057: A fork records what its copied cards state
+
+Before it is published, a fork records in its own session what the card of each copied subagent and workflow call states at the fork. A run that had not ended is recorded as interrupted, with its progress and its active time until then. The fork's transcript reads only these records. Only the link asks whether the run still exists. The records hold what a card shows and never a whole result. A card that cannot be read at the fork gets no record.
+Because: The source's later work, the cleanup of its progress, and its erase must not change the copy.
+Not: A card that reads the source through the fork point, or an erase that keeps a run for its forks.
+
 ## ARCH-SESSIONS-043: A side conversation never writes into the main conversation
 
 A side question runs on a copy of the chat's live context and appends nothing to the main conversation. Its bounded history is the one runtime-only conversation, owned by a session-scoped module host and ended by that host's disposal, while its request usage and inspection stay durable. Only an explicit keep action publishes it as an independent chat, before any navigation can show it.

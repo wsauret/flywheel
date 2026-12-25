@@ -251,22 +251,16 @@ function collections(pages: ProjectionPages | undefined) {
 
 type Collections = ReturnType<typeof collections>
 
-/** The key of the run owner of `sessionId`, or of its runs through the position `through`. */
-export const parentRunsKey = (sessionId: string, through?: number): string => `subagent-parent-runs:${sessionId}${through === undefined ? "" : `@${through}`}`
-
 const appended = <T>(list: readonly T[] | undefined, value: T): readonly T[] => list ? [...list, value] : [value]
 
 /** Folds the run facts of one parent and of every child it links into
  *  indexed collections, and then advances only over new facts. With `paged`
  *  and a fold cache on the reader, it opens the pages that the store's
  *  evidence proves current, so a reopen reads no run it is not asked about,
- *  and it saves its pages off the append path after each catch-up.
- *
- *  With `through`, it states the runs as a chat forked at that position shows
- *  them (ARCH-SESSIONS-013). It reads no later fact, so it folds once and
- *  never advances, and no run of it is live: one that had not settled reads
- *  as interrupted, because its child works on for the source alone. */
-export function createSubagentParentRuns(reader: AsyncEventStateReadSurface, sessionId: string, paged: boolean, through?: number) {
+ *  and it saves its pages off the append path after each catch-up. The pages
+ *  state only what the store holds, so every placement shares them: the state
+ *  Worker that forks a chat opens the pages that the executor saved. */
+export function createSubagentParentRuns(reader: AsyncEventStateReadSurface, sessionId: string, paged: boolean) {
   let pages: ProjectionPages | undefined
   let state: Collections | undefined
   let generation: RunsGeneration | undefined
@@ -371,7 +365,7 @@ export function createSubagentParentRuns(reader: AsyncEventStateReadSurface, ses
   }
 
   async function open(): Promise<Collections> {
-    pages = paged ? await openProjectionPages(reader, parentRunsKey(sessionId, through), PARENT_RUNS_PAGES_VERSION, PARENT_RUNS_SCOPE) : undefined
+    pages = paged ? await openProjectionPages(reader, `subagent-parent-runs:${sessionId}`, PARENT_RUNS_PAGES_VERSION, PARENT_RUNS_SCOPE, "canonical") : undefined
     const manifest = pages?.manifest<ParentRunsManifest>()
     if (pages && manifest) {
       position = manifest.position
@@ -386,7 +380,7 @@ export function createSubagentParentRuns(reader: AsyncEventStateReadSurface, ses
     if (pages?.failed) discard()
     state ??= await open()
     const current = state
-    const upperPosition = through ?? await reader.capturePosition()
+    const upperPosition = await reader.capturePosition()
     if (upperPosition === readThrough) {
       advanceGeneration(current)
       return
@@ -622,9 +616,7 @@ export function createSubagentParentRuns(reader: AsyncEventStateReadSurface, ses
    *  fold is left out of the cards, and its child is unreadable. */
   function loadRun(current: Collections, runEvents: readonly StoredFact[]): SubagentRunEntry | undefined {
     try {
-      const run = loadSubagentRunsFromEvents(runEvents)[0]
-      if (!run || through === undefined) return run
-      return { ...run, through, ...(run.status === "created" || run.status === "paused" ? { status: "interrupted" as const } : {}) }
+      return loadSubagentRunsFromEvents(runEvents)[0]
     } catch {
       const childSessionId = runEvents[0]?.sessionId
       if (childSessionId !== undefined) markUnreadable(current, childSessionId, "fold")

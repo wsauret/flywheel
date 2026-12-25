@@ -131,7 +131,7 @@ export const FrontendOutputBlockSchema = Schema.Union([
     // client then reads a stopped clock and shows the settled active time.
     duration: Schema.optionalKey(Schema.Number), activeStartedAt: Schema.optionalKey(Schema.Number), totalTokens: Schema.optionalKey(Schema.Number),
     timestamp: Schema.Number, model: Schema.optionalKey(Schema.String),
-    linkUri: Schema.optionalKey(Schema.String), toolUseId: Schema.String, card: Schema.optionalKey(WorkflowCardSchema),
+    linkUri: Schema.optionalKey(Schema.String), copied: Schema.optionalKey(Schema.Literal(true)), toolUseId: Schema.String, card: Schema.optionalKey(WorkflowCardSchema),
   }),
   Schema.Struct({
     kind: Schema.Literal("agentGroup"), containerKind: ContainerKindSchema, id: Schema.String,
@@ -141,7 +141,7 @@ export const FrontendOutputBlockSchema = Schema.Union([
     children: Schema.mutable(Schema.Array(ToolEntrySchema)), totalToolCount: NonNegativeInt,
     duration: Schema.optionalKey(Schema.Number), totalTokens: Schema.optionalKey(Schema.Number),
     timestamp: Schema.Number, model: Schema.optionalKey(Schema.String),
-    linkUri: Schema.optionalKey(Schema.String), toolUseId: Schema.String, card: Schema.optionalKey(WorkflowCardSchema),
+    linkUri: Schema.optionalKey(Schema.String), copied: Schema.optionalKey(Schema.Literal(true)), toolUseId: Schema.String, card: Schema.optionalKey(WorkflowCardSchema),
   }),
   Schema.Struct({
     kind: Schema.Literal("agentGroup"), containerKind: ContainerKindSchema, id: Schema.String,
@@ -151,7 +151,7 @@ export const FrontendOutputBlockSchema = Schema.Union([
     children: Schema.mutable(Schema.Array(ToolEntrySchema)), totalToolCount: NonNegativeInt,
     duration: Schema.optionalKey(Schema.Number), totalTokens: Schema.optionalKey(Schema.Number),
     timestamp: Schema.Number, model: Schema.optionalKey(Schema.String),
-    linkUri: Schema.optionalKey(Schema.String), toolUseId: Schema.String, card: Schema.optionalKey(WorkflowCardSchema),
+    linkUri: Schema.optionalKey(Schema.String), copied: Schema.optionalKey(Schema.Literal(true)), toolUseId: Schema.String, card: Schema.optionalKey(WorkflowCardSchema),
   }),
   Schema.Struct({
     kind: Schema.Literal("system"),

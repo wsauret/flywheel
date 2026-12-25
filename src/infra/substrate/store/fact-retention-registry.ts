@@ -135,6 +135,8 @@ const FACT_FAMILY_GROUPS: readonly FactFamilyGroup[] = [
     "workflow.tool_result.resumed": HISTORY,
     "tool.result.acknowledged": HISTORY,
     "tool.validation.failed": HISTORY,
+    // What a forked chat's copy of a card states, written once at the fork (ARCH-SESSIONS-057).
+    "tool.card.copied": HISTORY,
     // One settled output per tool call. Builds before 2026-09-22 also recorded
     // each running tail; readers fold only the newest row per call, so those
     // rows are dead weight `flywheel events maintain --prune-superseded` drops.
@@ -149,9 +151,9 @@ const FACT_FAMILY_GROUPS: readonly FactFamilyGroup[] = [
     "budget.process.started": HISTORY,
     "agent.error.observed": HISTORY,
     "agent.rate_limit.observed": HISTORY,
-    // One row for each ended episode: a forked chat reads the time that a copied card's child had at the fork point.
-    "session.duration.recorded": HISTORY,
 
+    // Replace-only cells in the log: one live value, superseded rows pruned.
+    "session.duration.recorded": REPLACE_LATEST,
     // Disposable prefix cache retired by the shared background summary index.
     "session.stats.snapshotted": RETIRED,
     // Historical families removed from current schemas remain explicitly

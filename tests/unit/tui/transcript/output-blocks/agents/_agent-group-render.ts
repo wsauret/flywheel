@@ -15,6 +15,8 @@ interface RenderToolGroupOptions {
   /** The shell's workflow cards beyond `openAgent`, such as the held row. */
   cards?: Partial<WorkflowCards>
   processControls?: RowProcessControls
+  /** The session whose transcript holds the block. */
+  sessionId?: string
   roleView?: () => RoleAssignmentView | undefined
   childStatus?: () => ChildCardStatus
   updateAfterFirstRender?: (frame: string) => void
@@ -53,6 +55,7 @@ export async function renderToolGroup(block: AgentGroupBlockType, options: Rende
                     get children() {
                       const group = () => createComponent(block.containerKind === "workflow" ? WorkflowActivityBlock : AgentGroupBlock, {
                         get block() { return options.block?.() ?? block },
+                        sessionId: options.sessionId,
                         roleView: options.roleView === undefined ? undefined : () => options.roleView?.(),
                         ...(options.childStatus === undefined ? {} : { childStatus: options.childStatus }),
                         ...(options.processControls === undefined ? {} : { processControls: options.processControls }),

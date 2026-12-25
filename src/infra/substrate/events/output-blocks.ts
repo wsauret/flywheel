@@ -355,6 +355,9 @@ const SubagentContainerBaseSchema = ContainerBaseSchema.pipe(Schema.fieldsAssign
   totalTokens: Schema.optionalKey(Schema.Number),
   model: Schema.optionalKey(Schema.String),
   linkUri: Schema.optionalKey(Schema.String),
+  /** A forked chat's copy of the card, which states the fork and never changes.
+   *  It links its run only while the run exists. */
+  copied: Schema.optionalKey(Schema.Literal(true)),
   /** Server-selected newest call. Child tool rows stay in the child's transcript. */
   activity: Schema.optionalKey(ToolPresentationSchema),
   /** First sentence of the completed or partial run's handoff summary. */
