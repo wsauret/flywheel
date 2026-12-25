@@ -16,7 +16,7 @@ import { readTranscriptGroupChildren } from "./paging/group-children.js"
 import { createEmptyRenderEpisodes } from "./transcript-empty-render.js"
 import { createMutationEvidenceReader, type MutationEvidenceReader } from "./mutation-evidence.js"
 import { retainTranscriptEvidence } from "./transcript-evidence-lifetime.js"
-import { readTranscriptWindow, type TranscriptRejoin } from "./transcript-window-read.js"
+import { readBlockBody, readTranscriptWindow, type BlockBodyRead, type TranscriptRejoin } from "./transcript-reads.js"
 import { createTranscriptSettlementRecovery } from "./transcript-settlement-recovery.js"
 
 /** One session's rendered transcript: a resident window over an absolute block
@@ -88,8 +88,11 @@ export interface TranscriptStore {
   /** Why the transcript is unavailable or could not be recovered, while
    *  `status` says which. */
   readonly unavailable: TranscriptUnavailable | undefined
-  /** Fetch one block's full body without delaying window reads. Overlapping
-   *  reads of the same owner share one promise; held bodies are not re-read. */
+  /** Fetch one block's full body without delaying window reads. A failed read
+   *  reads again by itself (PI-INTERACTION-063), so the promise resolves when
+   *  the body arrives, or when its block changes, leaves the window, or the
+   *  store is disposed. Overlapping reads of the same owner share one promise,
+   *  and asking again ends a backoff; held bodies are not re-read. */
   hydrateBody(blockId: string): Promise<void>
   /** Drops every fetched body, for a client that bounds what its hidden
    *  sessions keep. A row the person opened reads its body again when shown. */
@@ -229,13 +232,15 @@ export function createTranscriptStore(options: TranscriptStoreOptions): Resumabl
   // read ends without a seed, unless live output stopped applying meanwhile.
   let parked: { readonly held: RuntimePosition; readonly applied: RuntimePosition | null } | undefined
   const cursorId = cursorKey(cursor)
-  const pendingBodies = new Map<string, { owner: FrontendOutputBlock; promise: Promise<void> }>()
+  const pendingBodies = new Map<string, { owner: FrontendOutputBlock; read: BlockBodyRead; promise: Promise<void> }>()
 
   const emit = (change: TranscriptChange): void => {
     if (change.kind === "deltas" && seedingAdopted !== undefined) {
       for (const { next } of change.replaced) seedingAdopted.push(next)
       return
     }
+    // A body read in its backoff ends with its owner, not when its timer fires.
+    for (const { owner, read } of pendingBodies.values()) if (!unchangedOwner(view, blockIndex, owner)) read.expedite()
     for (const listener of listeners) listener(change)
     // A live change can drop held history, so the walk refills it unasked.
     if (change.kind === "window" || change.kind === "status" || change.kind === "deltas") history.pump()
@@ -261,9 +266,12 @@ export function createTranscriptStore(options: TranscriptStoreOptions): Resumabl
   }
 
   const rangeRequest = (anchor: OutputRangeAnchor) => transcriptRangeRequest(anchor, pageBlocks, pageBytes, options.includeThinkingContent)
+  const lanes = {
+    lane: () => lane,
+    waitForLane: async (readLane: number) => { if (lane === readLane) await laneOpened.promise },
+  }
   const retried = <T>(read: () => Promise<T>) => readTranscriptWindow({
-    read, disposed: () => disposed, lane: () => lane,
-    waitForLane: async (readLane) => { if (lane === readLane) await laneOpened.promise },
+    read, disposed: () => disposed, ...lanes,
     backoff: recoveryBackoff, maxAttempts: recoveryMaxAttempts, onDiagnostic: options.onDiagnostic,
   })
   const queryRange = async (anchor: OutputRangeAnchor, readingAhead: boolean, signal: AbortSignal) => {
@@ -704,31 +712,32 @@ export function createTranscriptStore(options: TranscriptStoreOptions): Resumabl
     hydrateBody(blockId) {
       if (disposed || view.bodies[blockId] !== undefined) return Promise.resolve()
       const pending = pendingBodies.get(blockId)
-      if (pending !== undefined && unchangedOwner(view, blockIndex, pending.owner)) return pending.promise
+      if (pending !== undefined && unchangedOwner(view, blockIndex, pending.owner)) {
+        pending.read.expedite()
+        return pending.promise
+      }
+      pending?.read.dispose()
       const block = view.blocks.find((candidate) => bodyId(candidate) === blockId)
       if (!block) return Promise.resolve()
-      const request = (async () => {
+      const read = readBlockBody({
+        connection: options.connection, ...lanes,
         // The runtime resolves this through `blockIdentity` and throws when it
         // does not match, so the raw id has to be turned back into the
         // kind-prefixed form the block carries. The same mistake made paging a
         // silent no-op; here it made every hydration throw.
-        try {
-          const body = await options.connection.query({ type: "outputBlockBody", sessionId: options.sessionId, request: { blockId: blockIdentity(block) } })
-          // Live deltas can evict or replace the owner while the RPC is pending.
-          if (disposed || !unchangedOwner(view, blockIndex, block)) return
-          if (body.missing) {
-            await rejoin("attach")
-            return
-          }
+        query: () => options.connection.query({ type: "outputBlockBody", sessionId: options.sessionId, request: { blockId: blockIdentity(block) } }),
+        // Live deltas can evict or replace the owner while the read is pending.
+        owned: () => unchangedOwner(view, blockIndex, block),
+        adopt: (body) => {
+          if (body.missing) return rejoin("attach")
           view = { ...view, bodies: { ...view.bodies, [blockId]: body } }
           emit({ kind: "body", blockId })
-        } catch (cause) {
-          if (disposed || !unchangedOwner(view, blockIndex, block)) return
-          options.onDiagnostic?.("block body read failed", cause)
-        }
-      })().finally(() => { if (pendingBodies.get(blockId)?.promise === request) pendingBodies.delete(blockId) })
-      pendingBodies.set(blockId, { owner: block, promise: request })
-      return request
+        },
+        failed: (cause) => options.onDiagnostic?.("block body read failed", cause),
+      })
+      const promise = read.settled.finally(() => { if (pendingBodies.get(blockId)?.read === read) pendingBodies.delete(blockId) })
+      pendingBodies.set(blockId, { owner: block, read, promise })
+      return promise
     },
     releaseBodies() {
       mutationEvidence.release()
@@ -833,6 +842,7 @@ export function createTranscriptStore(options: TranscriptStoreOptions): Resumabl
       disposed = true
       mutationEvidence.dispose()
       settlement.dispose()
+      for (const { read } of pendingBodies.values()) read.dispose()
       history.reset()
       stopLanes()
       releaseWatch()

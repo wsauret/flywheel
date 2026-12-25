@@ -9,7 +9,7 @@ import type { AttachedRuntimeClient, FrontendOutputBlock } from "../../../protoc
 import type { OutputView } from "../../../protocol/transcript/output-protocol-types.js"
 import { createTranscriptStore, type TranscriptChange, type TranscriptStore } from "../../../protocol/client/chat/transcript/transcript-store.js"
 import { createUnreadWatches, type UnreadWatch, type WatchReading } from "../../../protocol/client/chat/transcript/transcript-store-paging.js"
-import { isNotableRejoin } from "../../../protocol/client/chat/transcript/transcript-window-read.js"
+import { isNotableRejoin } from "../../../protocol/client/chat/transcript/transcript-reads.js"
 import type { BlockReplacement, TranscriptView } from "../../../protocol/client/chat/transcript/transcript-view.js"
 import type { HydratedOutputBlockBody } from "../../../protocol/transcript/transcript-protocol-types.js"
 import { estimateAppendedBlockRows, estimateFrontendOutputBlockRows, heightEstimatesFromBlocks } from "./output-height-estimates.js"
