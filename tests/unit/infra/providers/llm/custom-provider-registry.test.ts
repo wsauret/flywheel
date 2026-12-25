@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "bun:test";
-import { buildCustomProviderSlice, customProviderById, customProviderIds, customProviderModelUnavailableReason, isCustomProviderModel, publishCustomProviderSlice, subscribeCustomProviderRetirement } from "../../../../../src/infra/providers/llm/custom-provider-registry.js";
+import { buildCustomProviderSlice, customProviderById, customProviderIds, customProviderModelUnavailableReason, customProviderDeclaring, publishCustomProviderSlice, subscribeCustomProviderRetirement } from "../../../../../src/infra/providers/llm/custom-provider-registry.js";
 import { installCustomProviders } from "../../../../helpers/custom-providers.js";
 import { detectModelFamily } from "../../../../../src/infra/providers/llm/models/model-family.js";
 
@@ -14,7 +14,9 @@ const LOCAL_LLAMA = {
   baseUrl: "http://localhost:8080/v1",
   modelIds: new Set(["llama-3.3-70b", "gpt-4o"]),
   catalogId: undefined,
-  contextLimit: 128_000,
+  api: "chat-completions" as const,
+  sharedFacts: { contextLimit: 128_000 },
+  modelFacts: new Map(),
 };
 
 afterEach(() => {
@@ -49,8 +51,8 @@ describe("custom provider registry", () => {
 
   it("uses declared membership for availability and as a fallback for unknown model families", () => {
     installCustomProviders([LOCAL_LLAMA]);
-    expect(isCustomProviderModel("llama-3.3-70b")).toBe(true);
-    expect(isCustomProviderModel("claude-opus-4")).toBe(false);
+    expect(customProviderDeclaring("llama-3.3-70b")?.id).toBe("local_llama");
+    expect(customProviderDeclaring("claude-opus-4")).toBeUndefined();
     expect(customProviderModelUnavailableReason("local_llama", "llama-3.3-70b")).toBeUndefined();
     expect(customProviderModelUnavailableReason("local_llama", "claude-opus-4")).toContain("[custom_providers.local_llama]");
     expect(detectModelFamily("llama-3.3-70b")).toBe("chat-completions");

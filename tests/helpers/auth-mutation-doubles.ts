@@ -5,7 +5,7 @@ import type { AuthLoginService } from "../../src/orchestration/app-service/auth/
  *  ones. An auth refresh settles and a profile change cancels any login, so
  *  those answer quietly; every other call throws. A test spreads this first
  *  and states the services it asserts on after it. */
-export function authMutationDoubles(): Pick<FlywheelAppServiceDeps, "authLogin" | "authProfileSelection" | "scheduleCatalogRefresh" | "localProviders"> {
+export function authMutationDoubles(): Pick<FlywheelAppServiceDeps, "authLogin" | "authProfileSelection" | "scheduleCatalogRefresh" | "servers"> {
   return {
     authProfileSelection: {
       mutate: async () => { throw new Error("Auth profile selection is not used in this test") },
@@ -24,7 +24,7 @@ export function authMutationDoubles(): Pick<FlywheelAppServiceDeps, "authLogin" 
       dispose: () => {},
     } satisfies AuthLoginService,
     scheduleCatalogRefresh: async () => { throw new Error("Catalog discovery is not used in this test") },
-    localProviders: {
+    servers: {
       add: async () => { throw new Error("Local providers are not used in this test") },
       remove: async () => { throw new Error("Local providers are not used in this test") },
       suggest: async () => { throw new Error("Local providers are not used in this test") },

@@ -1,10 +1,12 @@
 import { Schema } from "effect"
 import type { RuntimeAuthStatusScope, RuntimeAuthStatusSnapshotResult } from "./auth-status-protocol-types.js"
 import type { RuntimeAuthProfileScope, RuntimeAuthProfileWriteScope } from "./auth-profile-selection-protocol-types.js"
+import type { ConfigProviderSection } from "../../infra/providers/llm/custom-provider-registry.js"
 import { SubscriptionUsageSpendSourceSchema } from "../../infra/providers/llm/usage/subscription-usage.js"
 import { SUBSCRIPTION_SPEND_DETECTION_FAILURE_MESSAGE } from "./subscription-spend-consent-protocol-types.js"
 
 const RuntimePositionSchema = Schema.Number
+export const ServerSectionSchema: Schema.Codec<ConfigProviderSection> = Schema.Literals(["custom_providers", "local_providers"])
 // Boundary: the credential vocabulary is no longer a compile-time literal
 // union. [custom_providers] config entries install provider ids at runtime,
 // and this schema is built at module load, before any config is read. The
@@ -54,7 +56,12 @@ const AuthProviderStatusSchema = Schema.Struct({
   displayName: Schema.String,
   accounts: Schema.Array(AuthProviderAccountStatusSchema),
   detail: Schema.optionalKey(Schema.String),
-  localProviderId: Schema.optionalKey(Schema.String),
+  server: Schema.optionalKey(Schema.Struct({
+    id: Schema.String,
+    section: ServerSectionSchema,
+    api: Schema.optionalKey(Schema.Literals(["chat-completions", "responses"])),
+    removable: Schema.Boolean,
+  })),
   keyHint: Schema.optionalKey(Schema.String),
   keyPrefix: Schema.optionalKey(Schema.String),
   attention: Schema.optionalKey(Schema.Struct({

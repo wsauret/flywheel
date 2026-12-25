@@ -1,4 +1,5 @@
 import type { Redacted } from "effect"
+import type { ConfigProviderSection } from "../../infra/providers/llm/custom-provider-registry.js"
 
 /** Connecting a provider, over the protocol.
  *
@@ -73,32 +74,42 @@ export type RuntimeAuthLoginResult =
   | { readonly kind: "unsupported"; readonly providerId: string; readonly detail: string }
   | { readonly kind: "failed"; readonly providerId: string; readonly operationId?: string; readonly message: string }
 
-/** Adds a self-hosted OpenAI-compatible server as a [local_providers] entry. The runtime normalizes `address`, asks
- *  the server for its model list, and writes the entry only when the server answers with one. `id` names the entry;
- *  without it the runtime picks one from the server's port. */
-export interface LocalProviderAddMutation {
-  readonly type: "auth.local.add"
+/** Adds an OpenAI-compatible server to flywheel.toml. The runtime normalizes `address`, asks the server for its model
+ *  list, finds out which API it serves, and writes the entry only when the server answers with its models. `id` names
+ *  the entry; without it the runtime picks one from the server's port or host name. */
+export interface ServerAddMutation {
+  readonly type: "auth.server.add"
   readonly address: string
   readonly id?: string
+  /** The key of a server that asks for one, wrapped as in `RuntimeAuthLoginMutation`. With it the entry goes under
+   *  [custom_providers] and the key into the auth profile; without it the entry goes under [local_providers]. */
+  readonly apiKey?: Redacted.Redacted<string>
+  /** The profile the client shows, which receives the key. Absent, the runtime's active profile receives it. */
+  readonly profileId?: string
 }
 
-/** Removes one [local_providers] entry from flywheel.toml. */
-export interface LocalProviderRemoveMutation {
-  readonly type: "auth.local.remove"
+/** Removes one server's entry from flywheel.toml. The runtime refuses it, and names the profile, while any auth profile
+ *  of the account holds the server's key: a Disconnect there removes the key and keeps the entry. */
+export interface ServerRemoveMutation {
+  readonly type: "auth.server.remove"
   readonly id: string
+  /** The table of the entry, as the row's `server` states it. Absent, the one table that holds the id. */
+  readonly section?: ConfigProviderSection
 }
 
-/** The entry that an add wrote, with the model ids that the server listed, or why nothing was written. */
-export type LocalProviderAddResult =
+/** The entry that an add wrote, with the model ids that the server listed, or why nothing was saved. `needsKey` states
+ *  that the server asks for an API key, or refused the one that the add carried: the client asks for a key, keeps the
+ *  address, and adds again with both. */
+export type ServerAddResult =
   | { readonly ok: true; readonly id: string; readonly baseUrl: string; readonly models: readonly string[] }
-  | { readonly ok: false; readonly error: string }
+  | { readonly ok: false; readonly error: string; readonly needsKey?: true }
 
 /** Asks the runtime for the address of a local server that answers on a usual engine port of its machine. */
-export interface LocalProviderSuggestionQuery {
-  readonly type: "localProviderSuggestion"
+export interface ServerSuggestionQuery {
+  readonly type: "serverSuggestion"
 }
 
 /** The first usual address that answered with a model list, or null when none did. */
-export interface LocalProviderSuggestion {
+export interface ServerSuggestion {
   readonly address: string | null
 }

@@ -96,3 +96,16 @@
   border-radius: var(--fw-radius);
   user-select: all;
 }
+/* The models of an added server. A hosted endpoint can list hundreds, so they scroll above the action that ends the step. */
+.server-models {
+  margin: 0;
+  padding: var(--fw-s2) var(--fw-s3);
+  max-height: 16rem;
+  overflow-y: auto;
+  border: 1px solid var(--fw-hairline);
+  border-radius: var(--fw-radius);
+  background: var(--fw-input-bg);
+  font-size: var(--fw-text-sm);
+  list-style: none;
+  overflow-wrap: anywhere;
+}

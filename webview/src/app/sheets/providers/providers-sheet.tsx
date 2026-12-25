@@ -3,7 +3,7 @@ import { Key } from "@solid-primitives/keyed"
 import { createEffect, createMemo, createSignal, For, on, onCleanup, Show, untrack, type Accessor } from "solid-js"
 
 import type { RuntimeAuthLoginResult } from "../../../../../src/protocol/auth/auth-login-protocol-types.js"
-import type { AuthProviderAccountStatus, AuthProviderStatus, RuntimeAuthLoginQuestion, RuntimeAuthProfileView } from "../../../../../src/protocol/auth/auth-status-protocol-types.js"
+import type { AuthProviderAccountStatus, AuthProviderStatus, AuthServerEntry, RuntimeAuthLoginQuestion, RuntimeAuthProfileView } from "../../../../../src/protocol/auth/auth-status-protocol-types.js"
 import { awaitsSettlement, initialLoginStep, keptFreePlanMessage, loginConfirmation, loginOutcome, loginSettlement, REPLACING_FREE_PLAN, type LoginStep, type LoginTarget } from "../../../../../src/protocol/client/auth-login.js"
 import { actionKey } from "../../../client/action-key.js"
 import { describeFailure } from "../../../client/format/failure-message.js"
@@ -12,8 +12,8 @@ import { API_KEY_VARIABLE_NOTE, BROWSER_LOGIN_COPY, LOGIN_QUESTION_COPY, PAID_US
 import { useClient, type WebSheetFocus } from "../../client-context.js"
 import { Sheet, SheetEmpty, SheetLoading, SheetRow } from "../sheet.js"
 import { SheetField } from "../controls.js"
-import { LocalServerPanel } from "./local-server-panel.js"
-import { LOCAL_SERVER_COPY } from "../../../../../src/protocol/client/auth/local-server-copy.js"
+import { ServerPanel, type ServerPanelPhase } from "./server-panel.js"
+import { SERVER_COPY } from "../../../../../src/protocol/client/auth/server-copy.js"
 import "../../../styles/providers.css"
 import { KERNEL_COMMAND_NAMES } from "../../../../../src/protocol/commands/command-names.js"
 
@@ -94,10 +94,10 @@ export function ProvidersSheet() {
     const owner = flow()?.owner
     return owner && "profile" in owner ? owner : undefined
   }
-  // Add local server is a step of its own: it shows in place of the list, as a login step does.
-  const [addingLocal, setAddingLocal] = createSignal(false)
-  // The panel reports while the runtime checks a server: that add cannot be stopped, so Cancel waits for it.
-  const [checkingLocal, setCheckingLocal] = createSignal(false)
+  // Add server is a step of its own: it shows in place of the list, as a login step does.
+  const [addingServer, setAddingServer] = createSignal(false)
+  // An add that the runtime checks cannot be stopped, so Cancel waits for it. An added server has nothing to cancel.
+  const [serverPhase, setServerPhase] = createSignal<ServerPanelPhase>("form")
   // The latest login this sheet started. A later one replaces it, so an older answer that arrives late changes nothing.
   let attempts = 0
   let disposed = false
@@ -115,7 +115,7 @@ export function ProvidersSheet() {
   const consentKey = (envelopeId: string) => actionKey("provider-consent", envelopeId)
   const disconnectKey = (providerId: string, instanceId?: string) => actionKey("provider-disconnect", `${providerId}:${instanceId ?? ""}`)
   const renameKey = (providerId: string, instanceId: string) => actionKey("provider-rename", `${providerId}:${instanceId}`)
-  const removeLocalKey = (providerId: string) => actionKey("provider-remove-local", providerId)
+  const removeServerKey = (providerId: string) => actionKey("provider-remove-server", providerId)
   const providerElements = new Map<string, HTMLElement>()
   const paidUseElements = new Map<string, HTMLInputElement>()
 
@@ -349,12 +349,12 @@ export function ProvidersSheet() {
     void run().catch((cause: unknown) => client.report("warning", `Flywheel could not disconnect ${label}: ${describeFailure(cause)}`))
   }
 
-  const removeLocal = (localId: string, label: string) => {
+  const removeServer = (providerId: string, { id, section }: AuthServerEntry, label: string) => {
     const run = async () => {
-      const confirmed = await client.confirm({ title: LOCAL_SERVER_COPY.removeTitle(label), detail: LOCAL_SERVER_COPY.removeDetail(localId), confirmLabel: LOCAL_SERVER_COPY.removeConfirm, destructive: true })
+      const confirmed = await client.confirm({ title: SERVER_COPY.removeTitle(label), detail: SERVER_COPY.removeDetail({ id, section }), confirmLabel: SERVER_COPY.removeConfirm, destructive: true })
       if (!confirmed) return
-      await client.actions.run(removeLocalKey(localId), async () => {
-        const result = await client.connection.dispatch({ type: "auth.local.remove", id: localId })
+      await client.actions.run(removeServerKey(providerId), async () => {
+        const result = await client.connection.dispatch({ type: "auth.server.remove", id, section })
         if (result.ok) client.report("info", `Removed ${label}.`)
         else client.report("warning", `Flywheel could not remove ${label}: ${result.error}`)
       }, (cause) => client.report("warning", `Flywheel could not remove ${label}: ${describeFailure(cause)}`))
@@ -382,24 +382,29 @@ export function ProvidersSheet() {
 
   return (
     <Sheet
-      title={step() !== undefined ? `Connect ${step()!.provider.displayName}` : addingLocal() ? LOCAL_SERVER_COPY.action : KERNEL_COMMAND_NAMES.auth}
+      title={step() !== undefined ? `Connect ${step()!.provider.displayName}` : addingServer() ? SERVER_COPY.action : KERNEL_COMMAND_NAMES.auth}
       onClose={() => { cancel(); client.closeSheet() }}
       tools={
-        <Show when={step() === undefined && !addingLocal()} fallback={<button class="ghost-text" disabled={addingLocal() && checkingLocal()} onClick={() => { setAddingLocal(false); cancel() }}>Cancel</button>}>
+        <Show when={step() === undefined && !addingServer()} fallback={<Show when={serverPhase() !== "added"}><button class="ghost-text" disabled={serverPhase() === "checking"} onClick={() => { setAddingServer(false); cancel() }}>Cancel</button></Show>}>
           <button class="ghost-text" aria-busy={client.actions.working(refreshKey()) || undefined} onClick={refresh}>Refresh</button>
         </Show>
       }
     >
-      <Show when={explain && !step() && !addingLocal()}>
+      <Show when={explain && !step() && !addingServer()}>
         <div class="login-panel"><p class="login-lead">Flywheel needs a model provider to answer your messages. Sign in with a subscription or paste an API key.</p></div>
       </Show>
       <Show when={view()} fallback={<Show when={source().changed} fallback={<SheetLoading />}><SheetEmpty>The profile changed. Reopen Authentication.</SheetEmpty></Show>}>
         {(state) => (
-          <Show when={step()} fallback={<Show when={!addingLocal()} fallback={<LocalServerPanel onChecking={setCheckingLocal} onDone={() => setAddingLocal(false)} />}>
+          <Show when={step()} fallback={<Show when={!addingServer()} fallback={
+            <ServerPanel profile={state().profile} onPhase={setServerPhase} onDone={(id) => {
+              setAddingServer(false)
+              focusElement(providerElements.get(id))
+            }} />
+          }>
             <>
-              <SheetRow label={KERNEL_COMMAND_NAMES.profile} mark={source().scope.kind === "session" ? "This chat" : "New chats"} value={state().profileName} onClick={() => client.openSheet("profiles", { kind: "pick-profile" })} />
+              <SheetRow label={KERNEL_COMMAND_NAMES.profile} mark={source().scope.kind === "session" ? "This chat" : "New chats"} value={state().profile.displayName} onClick={() => client.openSheet("profiles", { kind: "pick-profile" })} />
               <SheetRow label="Manage profiles" detail="Create, rename or delete an auth profile" onClick={() => client.openSheet("profiles")} />
-              <div class="sheet-section">Accounts and paid use · {state().profileName}</div>
+              <div class="sheet-section">Accounts and paid use · {state().profile.displayName}</div>
               <Show when={state().pendingCount > 0}>
                 <div class="sheet-problem">
                   <strong>{state().pendingCount} paid {state().pendingCount === 1 ? "mode needs" : "modes need"} review.</strong>
@@ -421,24 +426,24 @@ export function ProvidersSheet() {
                           <span class="provider-card-name">{provider().name}</span>
                           <span class="provider-card-status">{provider().status}</span>
                         </div>
-                        {/* A misconfigured entry cannot connect, and a provider that takes no key has nothing to connect. */}
-                        <Show when={provider().source !== "misconfigured" && provider().source !== "keyless"}>
-                          <span class="provider-card-actions">
-                            <Show when={provider().accounts.length === 0 && (provider().source === "stored_key" || provider().source === "oauth" || provider().source === "invalid")}>
-                              <button class="ghost-text" disabled={busy()} aria-busy={client.actions.working(disconnectKey(provider().id)) || undefined} onClick={() => disconnect(provider().id, provider().name, provider().disconnectDetail)}>Disconnect</button>
-                            </Show>
+                        <span class="provider-card-actions">
+                          {/* One button, so the focus stays on it when a Disconnect leaves a server that Remove can take. */}
+                          <Show when={provider().withdrawal}>
+                            {(withdrawal) => (
+                              <button class="ghost-text" disabled={busy()} aria-busy={client.actions.working(withdrawal() === "Remove" ? removeServerKey(provider().id) : disconnectKey(provider().id)) || undefined} onClick={() => {
+                                const { id, name, server, disconnectDetail } = provider()
+                                if (withdrawal() === "Disconnect") disconnect(id, name, disconnectDetail)
+                                else if (server) removeServer(id, server, name)
+                              }}>{withdrawal()}</button>
+                            )}
+                          </Show>
+                          {/* A misconfigured entry cannot connect, and a provider that takes no key has nothing to connect. */}
+                          <Show when={provider().source !== "misconfigured" && provider().source !== "keyless"}>
                             <button class="ghost-text" disabled={busy()} onClick={() => { const found = providerOf(provider().id); if (found) void begin(found) }}>
                               {provider().accounts.length === 0 ? "Connect" : "Add or reconnect"}
                             </button>
-                          </span>
-                        </Show>
-                        <Show when={provider().localProviderId}>
-                          {(localId) => (
-                            <span class="provider-card-actions">
-                              <button class="ghost-text" disabled={busy()} aria-busy={client.actions.working(removeLocalKey(localId())) || undefined} onClick={() => removeLocal(localId(), provider().name)}>Remove</button>
-                            </span>
-                          )}
-                        </Show>
+                          </Show>
+                        </span>
                       </div>
                       {modelsButton(provider().id)}
                       <Show when={provider().source === "misconfigured" && provider().detail}>{(detail) => <p class="account-note">{detail()}</p>}</Show>
@@ -507,7 +512,7 @@ export function ProvidersSheet() {
                   )}
                 </Key>
               </Show>
-              <SheetRow label={LOCAL_SERVER_COPY.action} detail="Ollama, LM Studio, llama.cpp, vLLM, or another OpenAI-compatible server. No API key." onClick={() => setAddingLocal(true)} />
+              <SheetRow label={SERVER_COPY.action} detail="Ollama, LM Studio, llama.cpp, vLLM, or another OpenAI-compatible server, with or without an API key" onClick={() => setAddingServer(true)} />
             </>
           </Show>}>
             {(current) => <>

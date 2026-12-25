@@ -185,9 +185,16 @@ function fields(path: readonly string[], value: unknown): readonly (readonly [re
   return isRecord(value) ? Object.entries(value).flatMap(([key, member]) => fields([...path, key], member)) : [[path, value]]
 }
 
+/** One line of TOML for a value that was read from TOML, such as a list that holds inline tables. */
+function tomlLiteral(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map(tomlLiteral).join(", ")}]`
+  if (isRecord(value)) return `{ ${Object.entries(value).map(([key, member]) => `${quoteTomlKey(key)} = ${tomlLiteral(member)}`).join(", ")} }`
+  return JSON.stringify(value)
+}
+
 /** `source` with `value` at `path`, under a header of its own when no table there can hold it. */
 function withValue(source: string, path: readonly string[], value: unknown): string {
-  const literal = JSON.stringify(value)
+  const literal = tomlLiteral(value)
   const table = path.slice(0, -1)
   const key = path.at(-1) ?? ""
   const tableExists = valueAt(parsedSettings(source, UNWRITABLE).config, table) !== undefined

@@ -111,9 +111,11 @@ function accountTitle(account: Pick<AuthProviderAccountStatus, "displayLabel" | 
 /** What a disconnect does, as its confirmation states it. A login that a program owns ends through that program's
  *  own logout, but the login belongs to this profile alone: the program's own login on the computer, and every other
  *  app's login, stay. `account` names the one account, and without it the disconnect logs out every account of the
- *  provider in this profile. A credential that Flywheel stores only leaves the profile. */
-export function disconnectConsequence(provider: Pick<AuthProviderStatus, "loginProgram">, account?: Pick<AuthProviderAccountStatus, "identity">): string {
-  const program = provider.loginProgram
+ *  provider in this profile. A credential that Flywheel stores only leaves the profile, and a server keeps its entry
+ *  (PI-MODEL-098). */
+export function disconnectConsequence(provider: Pick<AuthProviderStatus, "loginProgram" | "server">, account?: Pick<AuthProviderAccountStatus, "identity">): string {
+  const { loginProgram: program, server } = provider
+  if (server !== undefined) return `Its API key is removed from this profile. [${server.section}.${server.id}] stays in flywheel.toml.`
   if (program === undefined) return "Its stored credential is removed from this profile. Sign in again to reconnect."
   return `This logs ${account?.identity ?? "every account"} out of this Flywheel profile. ${program} and other apps keep their own logins. Log in again to reconnect.`
 }

@@ -3,6 +3,8 @@ import { parseReleaseVersion } from "../../../infra/update/version-order.js";
 import { isAuthProfileName } from "../../../infra/platform/files/paths.js";
 import { TierConfigSchema } from "../../../infra/definitions/workflow/workflow-types.js";
 import { CacheRetentionPolicySchema } from "../../../infra/providers/llm/access/provider-options.js";
+import { CONFIG_PROVIDER_APIS } from "../../../infra/providers/llm/custom-provider-registry.js";
+import { FIXED_EFFORTS } from "../../../infra/providers/llm/models/reasoning-effort.js";
 import { DEFAULT_BUDGET } from "../../../workflows/run/budget.js";
 import { DEFAULT_MODULE_IDS } from "../../../protocol/runtime/module-ids.js";
 import { changeHeaderChoice, DEFAULT_HEADER, DEFAULT_HEADER_TABS } from "../../../protocol/client/session/header/header-choice.js";
@@ -200,12 +202,18 @@ export function profileBooleanSettingDefinition(id: ProfileBooleanSettingId): Pr
 }
 /** One [custom_providers] or [local_providers] entry. Both tables share the shape; only a custom provider takes a key. */
 function configProviderEntrySchema(noun: string) {
+  const facts = (which: string) => ({
+    context_limit: Schema.optionalKey(described(Schema.Int.check(Schema.isGreaterThanOrEqualTo(1)), `Context window in tokens of ${which}.`)),
+    output_limit: Schema.optionalKey(described(Schema.Int.check(Schema.isGreaterThanOrEqualTo(1)), `Most output tokens of ${which}. When no source states a limit, a request carries no output cap.`)),
+    efforts: Schema.optionalKey(described(Schema.Array(Schema.Literals(FIXED_EFFORTS)), `Reasoning efforts that ${which} takes. An empty list states that it takes none.`)),
+  });
   return Schema.Struct({
     base_url: described(Schema.NonEmptyString, `Base URL of the ${noun}.`),
-    models: Schema.optionalKey(described(Schema.Array(Schema.NonEmptyString), `Model ids served by the ${noun}. Omit it to use the models that the endpoint lists.`)),
+    api: Schema.optionalKey(described(Schema.Literals(CONFIG_PROVIDER_APIS), `API that the ${noun} speaks. Omit it for chat-completions.`)),
+    models: Schema.optionalKey(described(Schema.Array(Schema.Union([Schema.NonEmptyString, Schema.Struct({ id: Schema.NonEmptyString, ...facts("this model") })])), `Models served by the ${noun}: each a model id, or a table with an id and what this model takes, which wins over models.dev. Omit it to use the models that the endpoint lists.`)),
     display_name: Schema.optionalKey(described(Schema.NonEmptyString, `Display name of the ${noun}.`)),
     catalog_id: Schema.optionalKey(described(Schema.NonEmptyString, "Catalog id used for model metadata.")),
-    context_limit: Schema.optionalKey(described(Schema.Int.check(Schema.isGreaterThanOrEqualTo(1)), "Context token limit for this provider.")),
+    ...facts("each model that models.dev does not know"),
   });
 }
 // Keyed by section name so adding or removing a section never re-indexes the

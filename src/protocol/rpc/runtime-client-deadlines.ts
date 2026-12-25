@@ -42,7 +42,7 @@ export const runtimeCallPolicies = {
   roleSnapshot: controlRead,
   authStatusSnapshot: controlRead,
   authProfileDeletionPreview: controlRead,
-  localProviderSuggestion: controlRead,
+  serverSuggestion: controlRead,
   updateSnapshot: controlRead,
   restartReadiness: controlRead,
   fontStatus: controlRead,

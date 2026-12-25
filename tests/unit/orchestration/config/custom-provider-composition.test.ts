@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "bun:test";
-import { mkdirSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { installCustomProviders } from "../../../helpers/custom-providers.js";
 import { captureProviderConnection, type AuthContext } from "../../../../src/infra/providers/auth/auth-context.js";
@@ -16,7 +16,11 @@ import { authProviders } from "../../../helpers/auth-context.js";
 import { temporaryDirectories } from "../../../helpers/directories.js";
 import { testEligibility, testProviderSessionLifetime } from "../../../helpers/provider-authority.js";
 import { fakeModelsClient } from "../../../helpers/model-tier-fixtures.js";
-import { fakeAvailability, requestEvents } from "../agent-runtime/llm/_provider-chain-harness.js";
+import type { CustomProviderDefinition } from "../../../../src/infra/providers/llm/custom-provider-registry.js";
+import { FUNCTION_TOOL_PRESENTATION, type ServingAttempt, type StreamOptions } from "../../../../src/orchestration/agent-runtime/llm/types.js";
+import { ApiError } from "../../../../src/orchestration/agent-runtime/llm/routing/runtime-errors.js";
+import { ProviderAttemptFailure } from "../../../../src/orchestration/agent-runtime/llm/stream/provider-failure.js";
+import { fakeAvailability, preparedRequest } from "../agent-runtime/llm/_provider-chain-harness.js";
 // End-to-end over the provider seams: a [custom_providers] entry becomes a
 // composed provider contribution, joins the credential vocabulary, and the
 // chain plan admits exactly the right provider for its declared models.
@@ -28,7 +32,9 @@ const LOCAL_LLAMA = {
   baseUrl: "http://localhost:8080/v1",
   modelIds: new Set(["llama-3.3-70b", "gpt-4o"]),
   catalogId: undefined,
-  contextLimit: 128_000,
+  api: "chat-completions" as const,
+  sharedFacts: { contextLimit: 128_000 },
+  modelFacts: new Map(),
 };
 
 function authWith(overrides: Partial<AuthContext>): AuthContext {
@@ -46,7 +52,9 @@ const OLLAMA = {
   baseUrl: "http://localhost:11434/v1",
   modelIds: undefined,
   catalogId: undefined,
-  contextLimit: 32_768,
+  api: "chat-completions" as const,
+  sharedFacts: { contextLimit: 32_768 },
+  modelFacts: new Map(),
 };
 
 const eligibility = testEligibility({
@@ -120,31 +128,81 @@ describe("custom provider composition", () => {
     expect(candidateCredentialLineage(captureAccountConnection(authWith({ subscriptionCredentials: new Map() }), "/scratch/unused", moved, "default"), { kind: "singleton", providerId: "ollama", spendMode: "direct_api" })).not.toBe(lineage);
   });
 
-  it("sends a role's OpenAI options to a declared endpoint", async () => {
-    installCustomProviders([OLLAMA]);
+  /** Sends one request for `model` to the installed entry `ollama`, whose endpoint refuses it, and returns the admitted
+   *  attempt, what the endpoint received, and the failure. */
+  async function refusedRequest(entry: CustomProviderDefinition, model: string, options: Partial<StreamOptions>, refusal: { readonly status: number; readonly message: string }) {
+    installCustomProviders([entry]);
+    const transport = entry.api === "responses" ? "openai-responses" as const : "chat-completions" as const;
     const providers = accessProviderRegistry(composeFirstPartyModules());
-    const served = testEligibility({ candidateOfferings: (candidate, model) => candidate.providerId === "ollama" ? [{ candidate, wireModelId: model, dataUse: "standard", transport: "chat-completions", resolvedModelMetadata: providerModelInfo({ provider: "ollama", family: "chat-completions", id: model }) }] : [] });
+    const served = testEligibility({ candidateOfferings: (candidate, id) => candidate.providerId === "ollama" ? [{ candidate, wireModelId: id, dataUse: "standard", transport, resolvedModelMetadata: providerModelInfo({ provider: "ollama", family: "chat-completions", id }) }] : [] });
     const connection = captureProviderConnection({ profileId: "default", authDir: "/scratch/unused", auth: authWith({}) });
     const original = globalThis.fetch;
-    const bodies: unknown[] = [];
-    globalThis.fetch = Object.assign(async (_input: string | URL | Request, init?: RequestInit) => {
-      bodies.push(JSON.parse(String(init?.body)));
-      return Response.json({ error: { message: "stub" } }, { status: 400 });
+    const sent: { readonly url: string; readonly authorization: string | null; readonly body: unknown }[] = [];
+    globalThis.fetch = Object.assign(async (input: string | URL | Request, init?: RequestInit) => {
+      sent.push({ url: input instanceof Request ? input.url : String(input), authorization: new Headers(init?.headers).get("authorization"), body: JSON.parse(String(init?.body)) });
+      return Response.json({ error: { message: refusal.message } }, { status: refusal.status });
     }, { preconnect: original.preconnect });
     try {
       const { availability } = fakeAvailability({});
-      const client = await createAdmittedClient(providers.selection.plan("inkling-2-mini", connection, served, false), fakeModelsClient, connection, {
+      const client = await createAdmittedClient(providers.selection.plan(model, connection, served, false), fakeModelsClient, connection, {
         notify: () => {}, providerSessionLifetime: testProviderSessionLifetime(), projectRoot: "/scratch", providers, eligibility: served, allowTrainingRoutes: false,
         requestAdmission: async () => ({ subscriptionSpendAuthorizationFor: () => undefined }), availability: { forCandidates: () => availability },
       });
-      await expect(requestEvents(client, {
-        messages: [{ kind: "user", content: "hi" }], tools: [], systemPrompt: stableSystemPrompt(""),
-        providerOptions: { openai: { text_verbosity: "low", extra_body: { user: "team-7" } } },
-      })).rejects.toThrow("stub");
-      expect(bodies).toEqual([expect.objectContaining({ model: "inkling-2-mini", verbosity: "low", user: "team-7" })]);
+      const { attempt, failure } = await (await client.admitRequest()).run<{ readonly attempt: ServingAttempt; readonly failure: unknown }>({
+        prepare: preparedRequest,
+        execute: async ({ client: adapter, attempt: serving }) => {
+          const stream = adapter.streamWithTools({ messages: [{ kind: "user", content: "hi" }], tools: [], systemPrompt: stableSystemPrompt(""), ...options });
+          const error = await Array.fromAsync(stream).then(() => undefined, (cause: unknown) => cause);
+          return { kind: "success", value: { attempt: serving, failure: error } };
+        },
+      });
+      return { sent, failure, attempt };
     } finally {
       globalThis.fetch = original;
     }
+  }
+
+  it("sends a role's OpenAI options to a declared endpoint", async () => {
+    const { sent, failure } = await refusedRequest(OLLAMA, "inkling-2-mini", { providerOptions: { openai: { text_verbosity: "low", extra_body: { user: "team-7" } } } }, { status: 400, message: "stub" });
+    expect(String(failure)).toContain("stub");
+    expect(sent).toEqual([{ url: "http://localhost:11434/v1/chat/completions", authorization: null, body: expect.objectContaining({ model: "inkling-2-mini", verbosity: "low", user: "team-7" }) }]);
+  });
+
+  it("sends an entry on the Responses API every tool and every earlier call as a JSON function, also for a GPT model name", async () => {
+    const applyPatch = { name: "apply_patch", description: "Apply a patch", input_schema: { type: "object", properties: { input: { type: "string" } } }, wire: { kind: "custom" as const, grammar: { syntax: "lark" as const, definition: "start: x" }, functionDescription: "Put the patch in the input string" } };
+    const { sent, attempt } = await refusedRequest({ ...OLLAMA, api: "responses" }, "gpt-5.5", {
+      tools: [applyPatch],
+      messages: [
+        { kind: "user", content: "edit" },
+        { kind: "assistant", provider: "openai", api: "openai-responses", model: "gpt-6-luna", accessProvider: "chatgpt", content: [{ type: "tool_use", id: "earlier", providerCallId: "call_earlier", providerItemId: "ctc_earlier", name: "apply_patch", input: { input: "patch" } }] },
+        { kind: "toolResult", toolUseId: "earlier", content: [{ type: "text", text: "Done" }] },
+        { kind: "user", content: "continue" },
+      ],
+    }, { status: 400, message: "stub" });
+    expect(sent).toMatchObject([{ url: "http://localhost:11434/v1/responses", authorization: null, body: { model: "gpt-5.5", tools: [{ type: "function", name: "apply_patch", description: "Put the patch in the input string" }] } }]);
+    const body = JSON.stringify(sent[0]?.body);
+    expect(body).toContain('"type":"function_call"');
+    expect(body).not.toContain("custom");
+    // The request record and the replay read the tool form from the attempt.
+    expect(attempt.toolPresentation).toBe(FUNCTION_TOOL_PRESENTATION);
+  });
+
+  it.each([
+    ["chat-completions", 404, "Not Found", "responses"],
+    ["chat-completions", 400, "Use /v1/responses for this deployment", "responses"],
+    ["responses", 404, "Not Found", "chat-completions"],
+  ] as const)("names the api field when an entry on %s answers HTTP %i with %p", async (api, status, message, other) => {
+    const { failure } = await refusedRequest({ ...OLLAMA, api }, "corp-alias", {}, { status, message });
+    const cause = failure instanceof ProviderAttemptFailure ? failure.cause : failure;
+    if (!(cause instanceof ApiError)) throw new TypeError(`Expected an ApiError, got ${String(cause)}`);
+    expect(cause.message).toContain(`set api = "${other}" under [local_providers.ollama] in flywheel.toml.`);
+    expect(cause.message).toContain(message);
+    expect(cause.copy?.message).toBe(cause.message);
+  });
+
+  it("leaves a refusal that names no route as it is", async () => {
+    const { failure } = await refusedRequest(OLLAMA, "corp-alias", {}, { status: 400, message: "messages is too long" });
+    expect(String(failure)).not.toContain("api =");
   });
 
   it("distinguishes unconfigured, keyless and rejected providers from both tables in auth status", () => {
@@ -158,7 +216,7 @@ describe("custom provider composition", () => {
     ]);
     const status = getAuthStatusWithDiagnostics(authDir).providers;
     expect(status.find((row) => row.providerId === "local_llama")?.source).toBe("unconfigured");
-    expect(status.find((row) => row.providerId === "ollama")).toEqual({ providerId: "ollama", source: "keyless", accounts: [], localProviderId: "ollama" });
+    expect(status.find((row) => row.providerId === "ollama")).toEqual({ providerId: "ollama", source: "keyless", accounts: [], server: { id: "ollama", section: "local_providers", api: "chat-completions", removable: true } });
     const rejected = status.filter((row) => row.source === "misconfigured");
     expect(rejected).toHaveLength(2);
     expect(rejected.map((row) => row.providerId)).not.toContain("lmstudio");
@@ -169,15 +227,26 @@ describe("custom provider composition", () => {
       subscriptionSpendConsent: () => ({ kind: "unavailable", profileId: profile.id, message: SUBSCRIPTION_SPEND_DETECTION_FAILURE_MESSAGE }),
     });
     const rows = projection.view(profile).providers;
-    expect(rows.find((row) => row.providerId === "ollama")).toMatchObject({ source: "keyless", configured: true, loginMethod: "none", displayName: "Ollama", localProviderId: "ollama" });
+    expect(rows.find((row) => row.providerId === "ollama")).toMatchObject({ source: "keyless", configured: true, loginMethod: "none", displayName: "Ollama", server: { id: "ollama", section: "local_providers" } });
     for (const { providerId } of rejected) {
       expect(rows.find((row) => row.providerId === providerId)).toMatchObject({ source: "misconfigured", configured: false });
     }
-    // Only a [local_providers] row names the entry that removing it deletes.
-    expect(rows.filter((row) => row.source === "misconfigured").map(({ loginMethod, displayName, detail, localProviderId }) => ({ loginMethod, displayName, detail, localProviderId }))).toEqual([
-      { loginMethod: "api-key", displayName: "[custom_providers.lmstudio] (rejected)", detail: "base_url must be an http(s) URL.", localProviderId: undefined },
-      { loginMethod: "none", displayName: "[local_providers.lmstudio] (rejected)", detail: "base_url must be an http(s) URL.", localProviderId: "lmstudio" },
+    // Each row names its own entry, and a row without a key can lose it.
+    expect(rows.filter((row) => row.source === "misconfigured").map(({ loginMethod, displayName, detail, server }) => ({ loginMethod, displayName, detail, server }))).toEqual([
+      { loginMethod: "api-key", displayName: "[custom_providers.lmstudio] (rejected)", detail: "base_url must be an http(s) URL.", server: { id: "lmstudio", section: "custom_providers", removable: true } },
+      { loginMethod: "none", displayName: "[local_providers.lmstudio] (rejected)", detail: "base_url must be an http(s) URL.", server: { id: "lmstudio", section: "local_providers", removable: true } },
     ]);
+  });
+
+  it("keeps the entry of a server that still holds its key, also while the entry is rejected", () => {
+    const authDir = join(temporaryDirectory("flywheel-test-server-key-"), "auth");
+    mkdirSync(authDir, { recursive: true, mode: 0o700 });
+    writeFileSync(join(authDir, "auth.json"), JSON.stringify({ local_llama: { type: "api_key", key: "gateway-key-1234" } }), { mode: 0o600 });
+    const row = () => getAuthStatusWithDiagnostics(authDir).providers.find(({ server }) => server?.id === "local_llama");
+    installCustomProviders([LOCAL_LLAMA]);
+    expect(row()).toMatchObject({ source: "stored_key", server: { section: "custom_providers", api: "chat-completions", removable: false } });
+    installCustomProviders([], [{ id: "local_llama", section: "custom_providers", reason: "base_url must be an http(s) URL." }]);
+    expect(row()).toMatchObject({ source: "misconfigured", server: { removable: false } });
   });
 
   it("refuses a custom model when its key is absent", () => {

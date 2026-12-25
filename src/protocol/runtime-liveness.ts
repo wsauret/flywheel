@@ -396,8 +396,13 @@
  *  Version 117: the row of a script carries `showsCalls` once a call that it
  *  made has a row. An older client rejects the field, and a newer one would
  *  show a row for every script of an older service.
+ *  Version 118: `auth.server.add` and `auth.server.remove` replace the local
+ *  forms, and the query is `serverSuggestion`. The add takes `apiKey` and
+ *  `profileId` and can answer `needsKey`. An auth row carries `server`, its
+ *  entry, in place of `localProviderId`. An older peer rejects the names and
+ *  the fields.
  */
-export const RUNTIME_PROTOCOL_VERSION = 117
+export const RUNTIME_PROTOCOL_VERSION = 118
 
 const RUNTIME_EVENT_HEARTBEAT_INTERVAL_MS = 5_000
 

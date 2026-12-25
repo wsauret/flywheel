@@ -1,5 +1,5 @@
 import { canonicalize } from "../../canonical-name.js";
-import { isCustomProviderModel } from "../custom-provider-registry.js";
+import { customProviderDeclaring } from "../custom-provider-registry.js";
 import { canonicalModelId } from "../../model-id.js";
 import type { OfferingTransport } from "../../catalog-model-offering.js";
 
@@ -50,10 +50,10 @@ export function detectModelFamily(modelId: string): ModelFamily | null { // prov
   // behind the slash. Mirrored slash ids never occur internally because the
   // aggregator's listing folds them to first-party ids.
   if (isVendorScopedModelId(normalized)) return "chat-completions";
-  // Config-declared custom providers speak one Chat Completions wire, so
-  // every model they declare is `chat-completions` shaped regardless of which
-  // vendor trained it.
-  if (isCustomProviderModel(normalized)) return "chat-completions";
+  // The API that a config entry states decides the wire of every model it
+  // declares, regardless of which vendor trained it.
+  const declaring = customProviderDeclaring(normalized);
+  if (declaring !== undefined) return declaring.api === "responses" ? "openai" : "chat-completions";
   return null;
 }
 

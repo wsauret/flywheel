@@ -24,7 +24,7 @@ afterEach(() => {
 
 /** An endpoint entry that declares no models, so its listing comes from `GET <base_url>/models`. */
 function endpointEntry(section: CustomProviderDefinition["section"]): CustomProviderDefinition {
-  return { id: "ollama", section, displayName: "Ollama", baseUrl: "http://localhost:11434/v1", modelIds: undefined, catalogId: undefined, contextLimit: 32_768 };
+  return { id: "ollama", section, displayName: "Ollama", baseUrl: "http://localhost:11434/v1", modelIds: undefined, catalogId: undefined, api: "chat-completions", sharedFacts: { contextLimit: 32_768 }, modelFacts: new Map() };
 }
 
 interface FetchStub {
@@ -68,7 +68,7 @@ test("a local provider lists its endpoint's models with no credential, and keeps
       expect(failed.candidates.get(accessProviderAccountKey(OLLAMA_CANDIDATE))?.outcome).toMatchObject({ kind: "catalog", provenance: "first-party-cached" });
     }
 
-    installCustomProviders([{ ...endpointEntry("local_providers"), contextLimit: 8_192 }]);
+    installCustomProviders([{ ...endpointEntry("local_providers"), sharedFacts: { contextLimit: 8_192 } }]);
     const saved = await client().getModelCatalogs(AUTH_NONE);
     expect(saved.providers.get("ollama")).toEqual(new Set(["inkling-2-mini:latest"]));
     const route = saved.candidates.get(accessProviderAccountKey(OLLAMA_CANDIDATE))?.models?.get("inkling-2-mini:latest")?.[0];
@@ -111,6 +111,29 @@ test("an endpoint's listing is its lineup: each reported id is its wire, every r
     fetch.set(() => Response.json({ object: "list", data: [] }));
     expect((await client().getModelCatalogs(AUTH_NONE, { mode: "refresh" })).providers.has("ollama")).toBe(false);
     expect((await client().getModelCatalogs(AUTH_NONE)).providers.has("ollama")).toBe(false);
+  } finally {
+    fetch.restore();
+  }
+});
+
+test("a listed or declared model of an entry on the Responses API travels on that API with the facts of its entry", async () => {
+  const facts = { api: "responses", sharedFacts: { outputLimit: 16_000, efforts: ["low", "high"] } } as const;
+  const access = await new AuthProfileStore(temporaryDirectory("fw-responses-listing-")).create("default");
+  const authDir = access.authDirectory;
+  access.close();
+  const fetch = stubFetch(SERVED);
+  const offerings = async (entry: CustomProviderDefinition) => {
+    installCustomProviders([entry]);
+    const listed = await createModelListingClient({ classifySlot, authDir, providers: testProviderSelection(), captureSubscriptions: () => new Map() }).getModelCatalogs(AUTH_NONE, { mode: "refresh" });
+    return [...listed.candidates.get(accessProviderAccountKey(OLLAMA_CANDIDATE))?.models?.values() ?? []].flat();
+  };
+  try {
+    const described = { transport: "openai-responses", resolvedMetadata: { family: "openai", contextLimit: 128_000, outputLimit: 16_000, reasoning: true, reasoningEfforts: ["low", "high"] } };
+    expect(await offerings({ ...endpointEntry("local_providers"), ...facts, sharedFacts: facts.sharedFacts })).toMatchObject([{ wireModelId: "inkling-2-mini:latest", ...described }]);
+    expect(await offerings({ ...endpointEntry("local_providers"), ...facts, modelIds: new Set(["Corp-Alias", "other"]), modelFacts: new Map([["corp-alias", { outputLimit: 4_000, efforts: [] }]]) })).toMatchObject([
+      { wireModelId: "Corp-Alias", transport: "openai-responses", resolvedMetadata: { outputLimit: 4_000, reasoning: false } },
+      { wireModelId: "other", ...described },
+    ]);
   } finally {
     fetch.restore();
   }
@@ -169,11 +192,13 @@ test("configured custom providers publish static singleton candidate catalogs de
     baseUrl: "http://localhost:8080/v1",
     modelIds: new Set(["llama-3.3-70b", "gpt-4o", "local-contributor", "gpt-4o-contributor", "Vendor/Hosted-1.5"]),
     catalogId: "hosting",
-    contextLimit: 128_000,
+    api: "chat-completions" as const,
+    sharedFacts: { contextLimit: 128_000 },
+    modelFacts: new Map(),
   }]);
   const hosted = modelInfo("openai", "vendor/Hosted-1.5", "hosted", 0.3, 1.2, "2026-08-01", { reasoning: true, reasoningEfforts: ["low", "high"], outputLimit: 64_000 });
   // Of a model that models.dev does not describe, only the entry's context window is known: no effort and no output limit.
-  const undescribed = (id: string) => expect.objectContaining({ provider: "local_llama", family: "chat-completions", id, reasoning: false, contextLimit: 128_000, providerFields: ["family", "contextLimit"] });
+  const undescribed = (id: string) => expect.objectContaining({ provider: "local_llama", family: "chat-completions", id, reasoning: false, contextLimit: 128_000, providerFields: ["family"] });
   const catalogRequests: (readonly string[])[] = [];
   const modelsClient = {
     async refresh() {},

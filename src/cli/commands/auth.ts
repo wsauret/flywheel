@@ -1,4 +1,6 @@
+import { Redacted } from "effect"
 import type { ProjectDirectories } from "../../infra/platform/files/directory-authorities.js"
+import { authDir } from "../../infra/platform/files/paths.js"
 import type { AuthProfileAccess } from "../../infra/providers/auth/store/auth-profile-store.js"
 import type { KeyResolver } from "../../infra/providers/auth/resolve-key.js"
 import type { ExternalUrlOpener } from "../../infra/substrate/output/notify/open-external-url.js"
@@ -21,9 +23,9 @@ import { AuthProfileManager, type AuthProfileResolution } from "../../orchestrat
 import { accessProviderRegistry } from "../../orchestration/config/models/access-provider-registry.js"
 import { webAuthProviderDefinitions } from "../../orchestration/module-contract/module-composition.js"
 import type { FirstPartyModuleComposition } from "../../orchestration/module-contract/module-catalog.js"
-import { createRuntimeConfigOwner, type RuntimeConfigOwner } from "../../orchestration/config/runtime-config-owner.js"
-import type { LocalProviderSetup } from "../../orchestration/app-service/auth/login/local-provider-setup.js"
-import { LOCAL_SERVER_COPY } from "../../protocol/client/auth/local-server-copy.js"
+import { createRuntimeConfigOwner } from "../../orchestration/config/runtime-config-owner.js"
+import type { ServerSetup, ServerSetupDeps } from "../../orchestration/app-service/auth/login/server-setup.js"
+import { SERVER_COPY } from "../../protocol/client/auth/server-copy.js"
 import { publishCustomProvidersFromConfig } from "../../orchestration/config/custom-providers.js"
 import { customProviderById } from "../../infra/providers/llm/custom-provider-registry.js"
 import { PromptCancelled, promptCancelledExitCode, type ReadlinePrompt } from "../readline-prompt.js"
@@ -51,8 +53,8 @@ export interface AuthCommandDependencies {
   readonly error: (...values: unknown[]) => void
   readonly exit: (code: number) => never
   readonly settleCatalog: AuthCatalogSettlement
-  /** The one add and remove of [local_providers] entries, writing through this invocation's config owner. */
-  readonly localProviderSetup: (config: RuntimeConfigOwner) => LocalProviderSetup
+  /** The one add and remove of servers, writing through this invocation's config owner and auth profiles. */
+  readonly serverSetup: (ports: Pick<ServerSetupDeps, "config" | "resolveKey" | "saveKey" | "profiles">) => ServerSetup
 }
 
 export const AUTH_OPERATIONS: AuthOperations = {
@@ -122,8 +124,8 @@ function usage(providers: readonly CredentialProvider[]): string {
     line("logout", "Select a provider to remove credentials"),
     ...flagged.map((provider) => line(`logout --${provider.cli.flag}`, `Remove ${provider.label} credentials`)),
     line("logout --provider <id>", "Remove a [custom_providers] entry's credentials"),
-    line("add-local <address>", "Add a self-hosted OpenAI-compatible server (no key); --id <id> names it"),
-    line("remove-local <id>", "Remove a [local_providers] entry"),
+    line("add-server <address>", "Add an OpenAI-compatible server, and its API key when it asks for one; --id <id> names it"),
+    line("remove-server <id>", "Remove a server from flywheel.toml"),
   ].join("\n")
 }
 
@@ -172,14 +174,35 @@ export async function runAuth(args: string[], directories: ProjectDirectories, d
     const turnedOff = turnedOffFlags(composition)
     if (!command) { deps.log(usage(providers)); return }
     if (command === "help" || args.some((arg) => arg === "--help" || arg === "-h")) {
-      deps.log(command === "add-local" ? ADD_LOCAL_USAGE : command === "remove-local" ? REMOVE_LOCAL_USAGE : usage(providers))
+      deps.log(command === "add-server" || command === "add-local" ? ADD_SERVER_USAGE : command === "remove-server" || command === "remove-local" ? REMOVE_SERVER_USAGE : usage(providers))
       return
     }
-    if (command === "add-local" || command === "remove-local") { await localProviderCommand(command, args.slice(1), deps.localProviderSetup(runtimeConfig), deps); return }
     const manager = new AuthProfileManager({ ...directories, config: () => config })
     const profile = await manager.resolve()
-    if (profile.source === "environment" && !profile.availableProfiles.some(({ id }) => id === profile.id)) {
-      deps.error(`FLYWHEEL_AUTH_PROFILE names the auth profile "${profile.displayName}", which does not exist. Available profiles: ${profile.availableProfiles.map(({ displayName }) => displayName).join(", ") || "none"}.`)
+    const missingProfile = profile.source === "environment" && !profile.availableProfiles.some(({ id }) => id === profile.id)
+      ? `FLYWHEEL_AUTH_PROFILE names the auth profile "${profile.displayName}", which does not exist. Available profiles: ${profile.availableProfiles.map(({ displayName }) => displayName).join(", ") || "none"}.`
+      : undefined
+    // `add-local` and `remove-local` are the names of earlier releases.
+    const adds = command === "add-server" || command === "add-local"
+    if (adds || command === "remove-server" || command === "remove-local") {
+      const setup = deps.serverSetup({
+        config: runtimeConfig,
+        resolveKey: deps.resolveKey,
+        saveKey: async (providerId, { apiKey }) => {
+          // The login knows the new entry only after its table joins the installed providers.
+          publishCustomProvidersFromConfig(runtimeConfig.snapshot().config)
+          const access = await manager.acquireAccess({ createDefault: true })
+          try { await deps.actions.loginWithApiKey(providerId, Redacted.value(apiKey), profile.directory, deps.resolveKey, access, deps.settleCatalog) } finally { access.close() }
+          return undefined
+        },
+        profiles: () => profile.availableProfiles.map(({ id, displayName }) => ({ displayName, directory: authDir(directories.userDataRoot, id) })),
+      })
+      if (adds) await addServer(args.slice(1), setup, missingProfile, deps)
+      else await removeServer(args.slice(1), setup, deps)
+      return
+    }
+    if (missingProfile !== undefined) {
+      deps.error(missingProfile)
       deps.exit(1)
     }
     switch (command) {
@@ -224,22 +247,24 @@ export async function runAuth(args: string[], directories: ProjectDirectories, d
   }
 }
 
-const ADD_LOCAL_USAGE = "Usage: flywheel auth add-local <address> [--id <id>]"
-const REMOVE_LOCAL_USAGE = "Usage: flywheel auth remove-local <id>"
+const ADD_SERVER_USAGE = "Usage: flywheel auth add-server <address> [--id <id>]"
+const REMOVE_SERVER_USAGE = "Usage: flywheel auth remove-server <id>"
 
-/** Adds or removes a [local_providers] entry and prints what changed. A refusal prints its reason and exits 1. */
-async function localProviderCommand(command: "add-local" | "remove-local", args: readonly string[], setup: LocalProviderSetup, deps: AuthCommandDependencies): Promise<void> {
+/** Removes a server's entry. A refusal prints its reason and exits 1. */
+async function removeServer(args: readonly string[], setup: ServerSetup, deps: AuthCommandDependencies): Promise<void> {
+  const [id, ...rest] = args
+  const removed = id === undefined || id.startsWith("--") || rest.length > 0 ? { ok: false as const, error: REMOVE_SERVER_USAGE } : await setup.remove(id)
+  if (removed.ok) { deps.log(`Removed ${id} from flywheel.toml.`); return }
+  deps.error(removed.error)
+  deps.exit(1)
+}
+
+/** Adds a server and prints its models. It asks for the API key only when the server wants one. A refusal, also of the
+ *  key, saves nothing, prints its reason, and exits 1. */
+async function addServer(args: readonly string[], setup: ServerSetup, missingProfile: string | undefined, deps: AuthCommandDependencies): Promise<void> {
   const refuse = (message: string): never => {
     deps.error(message)
     return deps.exit(1)
-  }
-  if (command === "remove-local") {
-    const [id, ...rest] = args
-    if (id === undefined || id.startsWith("--") || rest.length > 0) return refuse(REMOVE_LOCAL_USAGE)
-    const removed = await setup.remove(id)
-    if (!removed.ok) return refuse(removed.error)
-    deps.log(`Removed [local_providers.${id}] from flywheel.toml.`)
-    return
   }
   let address: string | undefined
   let id: string | undefined
@@ -249,13 +274,18 @@ async function localProviderCommand(command: "add-local" | "remove-local", args:
       id = args[index + 1]
       index += 1
       if (id === undefined) return refuse("--id requires a provider id.")
-    } else if (arg.startsWith("--") || address !== undefined) return refuse(ADD_LOCAL_USAGE)
+    } else if (arg.startsWith("--") || address !== undefined) return refuse(ADD_SERVER_USAGE)
     else address = arg
   }
-  if (address === undefined) return refuse(ADD_LOCAL_USAGE)
-  const added = await setup.add(address, id)
+  if (address === undefined) return refuse(ADD_SERVER_USAGE)
+  let added = await setup.add(address, id)
+  if (!added.ok && added.needsKey === true) {
+    if (missingProfile !== undefined) return refuse(missingProfile)
+    deps.log(added.error)
+    added = await setup.add(address, id, { apiKey: await enterSecret("Enter the API key of the server: ", "API key must not be empty.", deps) })
+  }
   if (!added.ok) return refuse(added.error)
-  deps.log(`${LOCAL_SERVER_COPY.added(added.id, added.models.length)} at ${added.baseUrl}.`)
+  deps.log(`${SERVER_COPY.added(added.id, added.models.length)} at ${added.baseUrl}.`)
   for (const model of added.models) deps.log(`  ${model}`)
 }
 
@@ -295,13 +325,19 @@ async function login(selectedId: CredentialProviderId, providers: readonly Crede
   }
 }
 
-async function loginApiKey(provider: CredentialProvider, credentials: string, access: AuthProfileAccess, deps: AuthCommandDependencies): Promise<void> {
-  const key = await deps.prompt(`Enter the ${provider.cli.name} API key: `, { secret: true })
-  if (!key) {
-    deps.error("API key must not be empty.")
+/** Asks for a secret that the terminal never shows, and exits 1 on an empty answer. */
+async function enterSecret(question: string, emptyReason: string, deps: AuthCommandDependencies): Promise<Redacted.Redacted<string>> {
+  const secret = await deps.prompt(question, { secret: true })
+  if (!secret) {
+    deps.error(emptyReason)
     deps.exit(1)
   }
-  await deps.actions.loginWithApiKey(provider.id, key, credentials, deps.resolveKey, access, deps.settleCatalog)
+  return Redacted.make(secret)
+}
+
+async function loginApiKey(provider: CredentialProvider, credentials: string, access: AuthProfileAccess, deps: AuthCommandDependencies): Promise<void> {
+  const key = await enterSecret(`Enter the ${provider.cli.name} API key: `, "API key must not be empty.", deps)
+  await deps.actions.loginWithApiKey(provider.id, Redacted.value(key), credentials, deps.resolveKey, access, deps.settleCatalog)
   deps.log(`${provider.cli.name} API key stored.`)
 }
 

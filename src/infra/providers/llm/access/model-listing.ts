@@ -10,14 +10,15 @@ import { createSavedListingEvidence } from "./model-listing-evidence.js";
 import { accessCandidateRows, assembleAuditedCatalog, readSavedAudit, runAccessAudit, type AccessAuditProgressListener } from "./model-access-audit.js";
 import { BoundedJsonError, readBoundedJson, readBoundedJsonWithByteLength } from "../../auth/bounded-json.js";
 import { accessProviderAccountIdentity, compareAutomaticSelection, type AccessProviderCandidate, type AccessProviderCatalogFetchResult, type AccessProviderDefinition, type AccessProviderId, type AccessProviderSelection } from "./access-provider.js";
-import { customProviderById } from "../custom-provider-registry.js";
+import { customProviderById, type CustomProviderDefinition } from "../custom-provider-registry.js";
 import { recordCatalogDiscoveryDiagnostics, recordProviderCatalogFailure } from "../catalog/model-catalog-diagnostics.js";
 import { membershipFallback, resolveModelCatalog, type CatalogDiscovery, type ModelCatalogContribution, type ResolvedModelCatalog } from "../catalog/model-catalog-resolution.js";
 import { DEFAULT_DYNAMIC_CATALOG_LIMITS, type CatalogCanonicalRow, type CatalogLimits } from "../../model-catalog-rows.js";
 import type { CatalogJsonValue, CatalogModelOffering } from "../../catalog-model-offering.js";
 import { catalogRowsToModelMap, decodeDiscoveryRows, joinCatalogRows, modelsDevBaseline, preferredCatalog, reconcileSavedCatalogRows, staticOfferingMap, withModelRefusals, type AccessProviderCandidateModels, type JoinedCatalogRows, type SharedModelsDevBaseline } from "./model-listing-rows.js";
 import { settleTasks } from "./model-listing-settlement.js";
-import type { ModelsClient } from "../models/models.js";
+import type { ModelInfo, ModelsClient } from "../models/models.js";
+import { canonicalCatalogModelId } from "../../model-id.js";
 import { providerRequestHeaders } from "../provider-request-identity.js";
 import type { LauncherScope } from "../../../process-supervisor.js";
 import { fillCatalogRouteModelInfos, sharedModelInfos } from "../catalog/provider-model-info.js";
@@ -32,6 +33,20 @@ export const LISTING_SETTLEMENT_MS = 15_000;
 const MAX_FETCH_CONCURRENCY = 4;
 
 export interface RequestHeaders { [name: string]: string }
+
+/** The offerings of the models that a config entry lists, each on the API that the entry states. */
+function declaredOfferings(modelIds: ReadonlySet<string>, definition: Pick<AccessProviderDefinition, "catalogId" | "defaultChatTransport"> | undefined, modelsClient: ModelsClient | undefined): ReadonlyMap<string, readonly CatalogModelOffering[]> {
+  const catalog = definition?.catalogId === undefined || modelsClient === undefined ? [] : modelsClient.getProviderCatalog([definition.catalogId], DEFAULT_DYNAMIC_CATALOG_LIMITS.canonicalRows);
+  return staticOfferingMap(modelIds, definition?.defaultChatTransport ?? "chat-completions", catalog);
+}
+
+/** What is known of a model that the config entry of `definition` lists, from the entry and its models.dev provider
+ *  alone. A listing holds only the models of configured accounts, so this describes a model whose key is not stored. */
+export function declaredModelInfo(modelId: string, entry: CustomProviderDefinition, definition: AccessProviderDefinition, modelsClient: ModelsClient): ModelInfo | undefined {
+  const canonical = canonicalCatalogModelId(modelId).modelId;
+  const offering = declaredOfferings(entry.modelIds ?? new Set(), definition, modelsClient).get(canonical)?.[0];
+  return offering === undefined ? undefined : definition.routeModelInfo?.(canonical, offering);
+}
 
 export function classifyFetchFailure(error: unknown): CatalogDiscovery {
   if (error instanceof DOMException && (error.name === "TimeoutError" || error.name === "AbortError")) return { kind: "failed", reason: "timeout" };
@@ -602,9 +617,7 @@ export function createModelListingClient(options: ModelListingClientOptions): Mo
       // An entry with no declared models lists its endpoint like any provider with a dynamic catalog.
       if (custom?.modelIds !== undefined) {
         const candidate: AccessProviderCandidate = { kind: "singleton", providerId, spendMode: options.providers.spendMode(providerId) };
-        const catalogId = options.providers.catalogId(providerId);
-        const catalog = catalogId === undefined || options.modelsClient === undefined ? [] : options.modelsClient.getProviderCatalog([catalogId], DEFAULT_DYNAMIC_CATALOG_LIMITS.canonicalRows);
-        const models = staticOfferingMap(custom.modelIds, "chat-completions", catalog);
+        const models = declaredOfferings(custom.modelIds, definitions.get(providerId), options.modelsClient);
         tasks.push(async () => ({ providerId, candidate, result: { models } }));
         continue;
       }

@@ -54,8 +54,8 @@ describe("eligibility preparation of config-declared providers", () => {
         return resolveProviderModelCatalog(deps)
       },
     })
-    const ollama = { id: "ollama", section, displayName: "Ollama", baseUrl: "http://localhost:11434/v1", modelIds: undefined, catalogId: undefined, contextLimit: 32_768 }
-    const declared = { id: "declared", section, displayName: "Declared", baseUrl: "http://localhost:8080/v1", modelIds: new Set(["model-a"]), catalogId: undefined, contextLimit: 32_768 }
+    const ollama = { id: "ollama", section, displayName: "Ollama", baseUrl: "http://localhost:11434/v1", modelIds: undefined, catalogId: undefined, api: "chat-completions" as const, sharedFacts: { contextLimit: 32_768 }, modelFacts: new Map() }
+    const declared = { id: "declared", section, displayName: "Declared", baseUrl: "http://localhost:8080/v1", modelIds: new Set(["model-a"]), catalogId: undefined, api: "chat-completions" as const, sharedFacts: { contextLimit: 32_768 }, modelFacts: new Map() }
     const account = accessProviderAccountKey({ kind: "singleton", providerId: "ollama", spendMode: "direct_api" })
     const settled = async (read: "saved-only" | "ordinary" = "ordinary") => {
       if (read === "saved-only") await prepare.capture(profile, (state) => state, undefined, "saved-only")
@@ -153,7 +153,7 @@ describe("eligibility preparation of config-declared providers", () => {
     try {
       await prepare(PROFILE)
       while (!calls.includes("audit")) await Bun.sleep(1)
-      installCustomProviders([{ id: "ollama", section: "local_providers", displayName: "Ollama", baseUrl: "http://localhost:11434/v1", modelIds: undefined, catalogId: undefined, contextLimit: 32_768 }])
+      installCustomProviders([{ id: "ollama", section: "local_providers", displayName: "Ollama", baseUrl: "http://localhost:11434/v1", modelIds: undefined, catalogId: undefined, api: "chat-completions" as const, sharedFacts: { contextLimit: 32_768 }, modelFacts: new Map() }])
       await prepare(PROFILE)
       // The audit still runs, and the new entry's listing has already published its models.
       await prepare.awaitDiscovery(PROFILE, AbortSignal.timeout(1_000))

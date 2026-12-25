@@ -144,6 +144,21 @@ compatible_rendering = "auto"
 
 ## `custom_providers`
 
+### `custom_providers."*".api`
+
+- Type: `string`
+- Allowed values: `"chat-completions"`, `"responses"`
+- Default: unset
+- Application: `replace-resource`. Applies after the replacement resource is ready.
+
+API that the custom provider speaks. Omit it for chat-completions.
+
+```toml
+[custom_providers.acme]
+base_url = "example"
+api = "chat-completions"
+```
+
 ### `custom_providers."*".base_url`
 
 - Type: `string`
@@ -180,7 +195,7 @@ catalog_id = "example"
 - Default: unset
 - Application: `replace-resource`. Applies after the replacement resource is ready.
 
-Context token limit for this provider.
+Context window in tokens of each model that models.dev does not know.
 
 ```toml
 [custom_providers.acme]
@@ -203,19 +218,49 @@ base_url = "example"
 display_name = "example"
 ```
 
-### `custom_providers."*".models`
+### `custom_providers."*".efforts`
 
 - Type: `array`
-- Constraints: list of non-empty strings
+- Constraints: list of "low" or "medium" or "high" or "xhigh" or "max" or "ultra" values
 - Default: unset
 - Application: `replace-resource`. Applies after the replacement resource is ready.
 
-Model ids served by the custom provider. Omit it to use the models that the endpoint lists.
+Reasoning efforts that each model that models.dev does not know takes. An empty list states that it takes none.
+
+```toml
+[custom_providers.acme]
+base_url = "example"
+efforts = []
+```
+
+### `custom_providers."*".models`
+
+- Type: `array`
+- Constraints: list of non-empty string or table with keys: context_limit, efforts, id, output_limit values
+- Default: unset
+- Application: `replace-resource`. Applies after the replacement resource is ready.
+
+Models served by the custom provider: each a model id, or a table with an id and what this model takes, which wins over models.dev. Omit it to use the models that the endpoint lists.
 
 ```toml
 [custom_providers.acme]
 base_url = "example"
 models = []
+```
+
+### `custom_providers."*".output_limit`
+
+- Type: `number`
+- Constraints: integer, at least 1
+- Default: unset
+- Application: `replace-resource`. Applies after the replacement resource is ready.
+
+Most output tokens of each model that models.dev does not know. When no source states a limit, a request carries no output cap.
+
+```toml
+[custom_providers.acme]
+base_url = "example"
+output_limit = 1
 ```
 
 ## `diff_colors`
@@ -356,6 +401,21 @@ help = "ctrl+g"
 
 ## `local_providers`
 
+### `local_providers."*".api`
+
+- Type: `string`
+- Allowed values: `"chat-completions"`, `"responses"`
+- Default: unset
+- Application: `replace-resource`. Applies after the replacement resource is ready.
+
+API that the local provider speaks. Omit it for chat-completions.
+
+```toml
+[local_providers.ollama]
+base_url = "example"
+api = "chat-completions"
+```
+
 ### `local_providers."*".base_url`
 
 - Type: `string`
@@ -392,7 +452,7 @@ catalog_id = "example"
 - Default: unset
 - Application: `replace-resource`. Applies after the replacement resource is ready.
 
-Context token limit for this provider.
+Context window in tokens of each model that models.dev does not know.
 
 ```toml
 [local_providers.ollama]
@@ -415,19 +475,49 @@ base_url = "example"
 display_name = "example"
 ```
 
-### `local_providers."*".models`
+### `local_providers."*".efforts`
 
 - Type: `array`
-- Constraints: list of non-empty strings
+- Constraints: list of "low" or "medium" or "high" or "xhigh" or "max" or "ultra" values
 - Default: unset
 - Application: `replace-resource`. Applies after the replacement resource is ready.
 
-Model ids served by the local provider. Omit it to use the models that the endpoint lists.
+Reasoning efforts that each model that models.dev does not know takes. An empty list states that it takes none.
+
+```toml
+[local_providers.ollama]
+base_url = "example"
+efforts = []
+```
+
+### `local_providers."*".models`
+
+- Type: `array`
+- Constraints: list of non-empty string or table with keys: context_limit, efforts, id, output_limit values
+- Default: unset
+- Application: `replace-resource`. Applies after the replacement resource is ready.
+
+Models served by the local provider: each a model id, or a table with an id and what this model takes, which wins over models.dev. Omit it to use the models that the endpoint lists.
 
 ```toml
 [local_providers.ollama]
 base_url = "example"
 models = []
+```
+
+### `local_providers."*".output_limit`
+
+- Type: `number`
+- Constraints: integer, at least 1
+- Default: unset
+- Application: `replace-resource`. Applies after the replacement resource is ready.
+
+Most output tokens of each model that models.dev does not know. When no source states a limit, a request carries no output cap.
+
+```toml
+[local_providers.ollama]
+base_url = "example"
+output_limit = 1
 ```
 
 ## `mcp`

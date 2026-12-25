@@ -1,7 +1,8 @@
 import { canonicalize } from "../../infra/providers/canonical-name.js";
-import { buildCustomProviderSlice, publishCustomProviderSlice, type ConfigProviderSection, type CustomProviderDefinition, type CustomProviderRejection, type CustomProviderSlice } from "../../infra/providers/llm/custom-provider-registry.js";
+import { buildCustomProviderSlice, publishCustomProviderSlice, type ConfiguredModelFacts, type ConfigProviderSection, type CustomProviderDefinition, type CustomProviderRejection, type CustomProviderSlice } from "../../infra/providers/llm/custom-provider-registry.js";
 import { catalogCredentialProviderIds } from "../module-contract/module-composition.js";
 import { modelIdHasTerminalControl } from "../../infra/providers/model-catalog-rows.js";
+import { authoredCatalogModelId } from "../../infra/providers/model-id.js";
 import { Log } from "../../infra/diagnostics/log.js";
 import type { FlywheelConfig } from "./schema/schema.js";
 
@@ -9,8 +10,6 @@ import type { FlywheelConfig } from "./schema/schema.js";
  *  access-provider identity and the auth.json credential key. */
 const CUSTOM_PROVIDER_ID_RE = /^[a-z][a-z0-9_-]{1,31}$/;
 const log = Log.create({ service: "custom-providers" });
-
-const DEFAULT_CONTEXT_LIMIT = 128_000;
 
 /** Why an id cannot name a [custom_providers] or [local_providers] entry. */
 export const PROVIDER_ID_RULE = "provider ids must be lowercase, start with a letter, and use only a-z, 0-9, _ or - (max 32 chars).";
@@ -62,8 +61,10 @@ export function buildCustomProvidersFromConfig(sections: ConfigProviderSections)
       continue;
     }
     const modelIds = entry.models === undefined ? undefined : new Set<string>();
+    const modelFacts = new Map<string, ConfiguredModelFacts>();
     let invalidModelId = false;
-    for (const model of entry.models ?? []) {
+    for (const item of entry.models ?? []) {
+      const model = typeof item === "string" ? item : item.id;
       if (modelIdHasTerminalControl(model)) {
         reject("model ids must not contain terminal control characters.");
         invalidModelId = true;
@@ -78,6 +79,7 @@ export function buildCustomProvidersFromConfig(sections: ConfigProviderSections)
       claimedModels.set(canonical, `${section}.${id}`);
       // The declared spelling is the wire id the endpoint expects; readers match it by canonical identity.
       modelIds?.add(model.trim());
+      if (typeof item !== "string") modelFacts.set(authoredCatalogModelId(model).modelId, statedFacts(item));
     }
     if (invalidModelId) continue;
     if (modelIds?.size === 0) {
@@ -91,10 +93,20 @@ export function buildCustomProvidersFromConfig(sections: ConfigProviderSections)
       baseUrl: entry.base_url.replace(/\/+$/, ""),
       modelIds,
       catalogId: entry.catalog_id,
-      contextLimit: entry.context_limit ?? DEFAULT_CONTEXT_LIMIT,
+      api: entry.api ?? "chat-completions",
+      sharedFacts: statedFacts(entry),
+      modelFacts,
     });
   }
   return { slice: buildCustomProviderSlice(definitions, rejections), warnings };
+}
+
+function statedFacts(stated: { readonly context_limit?: number; readonly output_limit?: number; readonly efforts?: ConfiguredModelFacts["efforts"] }): ConfiguredModelFacts {
+  return {
+    ...(stated.context_limit === undefined ? {} : { contextLimit: stated.context_limit }),
+    ...(stated.output_limit === undefined ? {} : { outputLimit: stated.output_limit }),
+    ...(stated.efforts === undefined ? {} : { efforts: stated.efforts }),
+  };
 }
 
 /** Emit only aggregate, fixed-code diagnostics for authored provider config. */

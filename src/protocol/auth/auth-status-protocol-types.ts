@@ -1,5 +1,6 @@
 import type { CredentialProviderId } from "../../infra/providers/auth/store/auth-store-types.js"
 import type { AccessProviderCandidate } from "../../infra/providers/llm/access/access-provider.js"
+import type { ConfigProviderApi, ConfigProviderSection } from "../../infra/providers/llm/custom-provider-registry.js"
 import type { ProviderCatalogDiscovery } from "./provider-model-preference-protocol-types.js"
 import type { RuntimeCursorIdentity, RuntimePosition } from "../runtime/runtime-ui-protocol-types.js"
 import type { SubscriptionSpendConsentView } from "./subscription-spend-consent-protocol-types.js"
@@ -78,15 +79,25 @@ export interface AuthProviderStatus {
   readonly displayName: string
   /** For a misconfigured [custom_providers] or [local_providers] entry: the loader's rejection reason. */
   readonly detail?: string
-  /** The id of the [local_providers] entry that this row shows, healthy or rejected. A client offers Remove only for
-   *  such a row, and removes the entry by this id. */
-  readonly localProviderId?: string
+  /** The flywheel.toml entry that this row shows, healthy or rejected. Absent for a built-in provider. */
+  readonly server?: AuthServerEntry
   /** What a person recognizes a stored API key by, never the key: its masked tail, "!command", or the name of the
    *  variable that holds it. */
   readonly keyHint?: string
   /** The prefix the provider's API keys carry, for the key entry placeholder. */
   readonly keyPrefix?: string
   readonly attention?: AuthProviderAttention
+}
+
+/** The flywheel.toml entry of one server. */
+export interface AuthServerEntry {
+  readonly id: string
+  readonly section: ConfigProviderSection
+  /** The API that the entry states. Absent for a rejected entry. */
+  readonly api?: ConfigProviderApi
+  /** Whether the row offers Remove, because the shown profile holds no key for the entry. Otherwise it offers
+   *  Disconnect, which removes the key and keeps the entry. `auth.server.remove` also looks at every other profile. */
+  readonly removable: boolean
 }
 
 interface RuntimeAuthProfileDescriptor {
