@@ -16,18 +16,24 @@ import { useAttachmentImages, useQuestionImages } from "@tui/context/attachment-
 /** A clickable preview of retained image bytes. `rows` caps its height below
  *  the default, a third of the viewport up to ten rows. With the image's
  *  pixel size in `pixels`, the preview takes its final size before `image`
- *  arrives and opens only once it has. `note` replaces the View line. */
+ *  arrives and opens only once it has. An image that the terminal cannot
+ *  decode says so in place of the View line, also without a viewer action, and
+ *  does not open, because the viewer uses the same decoder. `note` replaces
+ *  either line. */
 function ImagePreview(props: { image: UserMessageImage | undefined; pixels?: QuestionImage; width: number; label: string; rows?: number; note?: string }) {
   const viewportHeight = useTranscriptViewportHeight()
   const presentation = useAttachmentImages()
   const { theme } = useTheme()
-  const click = useBodyToggle(() => presentation.open !== undefined && props.image !== undefined, () => { if (props.image) presentation.open?.(props.image, props.label) })
+  const [undrawable, setUndrawable] = createSignal<string>()
+  const failed = () => props.image !== undefined && undrawable() === props.image.data
+  const line = () => props.note ?? (failed() ? `${props.label}: the terminal cannot show this image` : presentation.open ? `View ${props.label}` : undefined)
+  const click = useBodyToggle(() => presentation.open !== undefined && props.image !== undefined && !failed(), () => { if (props.image) presentation.open?.(props.image, props.label) })
   return <ImageClip selectable={false} border={false} flexDirection="column"
     {...click.handlers}>
     <AttachmentImage image={props.image} pixels={props.pixels} width={Math.min(60, props.width)}
-      height={Math.min(props.rows ?? 10, Math.floor(viewportHeight() / 3))} />
-    <Show when={props.note ?? (presentation.open ? `View ${props.label}` : undefined)}>
-      {(line) => <text selectable={false} fg={click.hovered() ? theme.primary : theme.textMuted}>{line()}</text>}
+      height={Math.min(props.rows ?? 10, Math.floor(viewportHeight() / 3))} onError={() => setUndrawable(props.image?.data)} />
+    <Show when={line()}>
+      {(text) => <text selectable={false} fg={click.hovered() ? theme.primary : theme.textMuted}>{text()}</text>}
     </Show>
   </ImageClip>
 }

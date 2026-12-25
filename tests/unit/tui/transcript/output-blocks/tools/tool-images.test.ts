@@ -1,16 +1,22 @@
 import { describe, expect, it } from "bun:test"
 import { ImageRenderable, type BaseRenderable } from "@opentui/core"
 import { createSignal } from "solid-js"
+import { createComponent } from "solid-js/web"
 import { mutationEvidenceFixture } from "../../../../../fixtures/mutation-evidence-fixture.js"
 import type { ToolRenderEntry } from "../../../../../../src/tui/transcript/output-blocks/tool-entry-helpers.js"
+import { AttachmentImagesProvider } from "../../../../../../src/tui/context/attachment-images.js"
+import { ThemeProvider } from "../../../../../../src/tui/context/theme.js"
 import { createBlockDisclosureChannel } from "../../../../../../src/tui/context/transcript/block-disclosure.js"
+import { RowWidthProvider } from "../../../../../../src/tui/context/transcript/row-width.js"
+import { MessageImages } from "../../../../../../src/tui/transcript/output-blocks/message-images.js"
 import { twoColorPng } from "../../../../../helpers/image.js"
+import { testRender } from "../../../../../helpers/tui-render.js"
 import { renderToolEntries, renderToolEntry, renderToolRun, type RenderToolEntryOptions } from "./_tool-entry-render.js"
 
 const imagesUnder = (node: BaseRenderable): ImageRenderable[] => [...(node instanceof ImageRenderable ? [node] : []), ...node.getChildren().flatMap(imagesUnder)]
 
 /** The images of the frame, once their bytes decode and lay out. */
-async function loadedImages(result: Awaited<ReturnType<typeof renderToolEntry>>): Promise<ImageRenderable[]> {
+async function loadedImages(result: Awaited<ReturnType<typeof testRender>>): Promise<ImageRenderable[]> {
   await new Promise<void>((resolve) => setTimeout(resolve, 0))
   const images = imagesUnder(result.renderer.root)
   await Promise.all(images.map((image) => image.loadPromise))
@@ -113,5 +119,26 @@ describe("images of a tool result", () => {
         expect(requested).toEqual(["tool:made"])
       } finally { result.renderer.destroy() }
     }
+  })
+
+  it("say that the terminal cannot show a picture that it cannot decode, and open no viewer for it", async () => {
+    // An 8x8 animated WebP: a valid picture that the terminal's decoder refuses.
+    const animated = "UklGRpQAAABXRUJQVlA4WAoAAAACAAAABwAABwAAQU5JTQYAAAD/////AABBTk1GMAAAAAAAAAAAAAcAAAcAAGQAAAJWUDggGAAAADABAJ0BKggACAABQCYlpAADcAD+90IAAEFOTUYwAAAAAAAAAAAABwAABwAAZAAAAFZQOCAYAAAANAEAnQEqCAAIAAAAJiWkAANwAP78KBAA"
+    const opened: string[] = []
+    const result = await testRender(() => createComponent(ThemeProvider, { mode: "dark", get children() {
+      return createComponent(RowWidthProvider, { value: { width: () => 80, report: () => {} }, get children() {
+        return createComponent(AttachmentImagesProvider, { value: { visible: () => true, open: (_image, label) => opened.push(label) }, get children() {
+          return createComponent(MessageImages, { images: [{ mediaType: "image/webp", data: animated }] })
+        } })
+      } })
+    } }), { width: 80, height: 32 })
+    try {
+      await result.renderOnce()
+      await loadedImages(result)
+      const frame = result.captureCharFrame()
+      const line = frame.split("\n").findIndex((text) => text.includes("Image #1"))
+      await result.mockMouse.click(2, line)
+      expect({ line: frame.split("\n")[line]?.trim(), opened }).toEqual({ line: "Image #1: the terminal cannot show this image", opened: [] })
+    } finally { result.renderer.destroy() }
   })
 })
