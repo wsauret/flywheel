@@ -1,0 +1,18 @@
+src/infra/process/container/event-loop-priority.ts
+  h_4b47e9e4a8b456 11
+src/orchestration/app-service/project-state/worker/project-state-read-worker.ts
+  h_4b47e9e4a8b456 1,10-12
+tests/unit/orchestration/app-service/project-state/project-state-reader.test.ts
+  h_4b47e9e4a8b456 17,366-388
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "cd4d3415934e758aee829e4cb31dc71104e9cda8",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
