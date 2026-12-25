@@ -140,7 +140,7 @@ describe("project execution state", () => {
     const work: { sentBefore: number; requests: number }[] = []
     try {
       for (const others of [20, 200]) {
-        for (let n = 0; n < others; n += 1) f.store.append(numbered(n, `stored-${n}`))
+        for (let n = 0; n < others; n += 1) await f.store.append(numbered(n, `stored-${n}`))
         const counter = countStateRequests(f.client)
         const held = heldAppends(counter.reader)
         const execution = await createProjectExecutionState(held.client)

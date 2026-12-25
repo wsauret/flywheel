@@ -123,7 +123,7 @@ describe("automatic session deletion", () => {
       await ctx.manager.createChat({ id: "parent", initialState: "inactive" })
       await publishTestSubagent(ctx.manager, ctx.baseDir, "child", "parent")
       await ctx.manager.updateLifecycleState("child", "inactive")
-      ctx.store.append({ aggregateId: "session:parent", sessionId: "parent", type: "session.lifecycle.changed", version: 1, actor: "flywheel", timestamp: 1, payload: { lifecycleState: "inactive", lastUpdated: "2000-01-01T00:00:00.000Z" } })
+      await ctx.store.append({ aggregateId: "session:parent", sessionId: "parent", type: "session.lifecycle.changed", version: 1, actor: "flywheel", timestamp: 1, payload: { lifecycleState: "inactive", lastUpdated: "2000-01-01T00:00:00.000Z" } })
       expect((await config.mutateProjectSetting("autoDeleteSessionDays", ctx.baseDir, 0, 1)).ok).toBe(true)
       const ports = projectPorts(ctx.baseDir, { config, sessions: ctx.manager, deleteSession: supervisor.deleteSession })
       expect((await sweepOnce(ports)).deleted).toBe(0)
@@ -251,7 +251,7 @@ describe("automatic session deletion", () => {
       await supervisorConversationFixture(() => ctx).commitUserTurn("reopened")
       await publishTestSubagent(ctx.manager, ctx.baseDir, "child", "reopened")
       await ctx.manager.updateLifecycleState("child", "inactive")
-      ctx.store.append({ aggregateId: "session:reopened", sessionId: "reopened", type: "session.lifecycle.changed", version: 1, actor: "flywheel", timestamp: 1, payload: { lifecycleState: "inactive", lastUpdated: "2000-01-01T00:00:00.000Z" } })
+      await ctx.store.append({ aggregateId: "session:reopened", sessionId: "reopened", type: "session.lifecycle.changed", version: 1, actor: "flywheel", timestamp: 1, payload: { lifecycleState: "inactive", lastUpdated: "2000-01-01T00:00:00.000Z" } })
       const deletion = supervisor.deleteSession("reopened", Date.now() - 86_400_000)
       await entered.promise
       const activation = supervisor.activateSession("reopened")
