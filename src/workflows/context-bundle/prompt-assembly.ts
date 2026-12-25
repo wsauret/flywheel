@@ -30,8 +30,8 @@ interface AgentPrompt {
   userPrompt: string;
 }
 
-/** Assemble the task message: the agent's dependency closure, the brief, and the
- *  postamble compiled from the agent's output contract. */
+/** Assemble the task message: the agent's dependency closure, the brief under its
+ *  own heading, and the postamble compiled from the agent's output contract. */
 function buildTask(
   agent: ResolvedAgent,
   skills: SkillRegistryRevision,
@@ -40,7 +40,7 @@ function buildTask(
   const parts: string[] = [];
 
   parts.push(...renderSkillClosure(agent.dependencies, skills, `Agent "${agent.definitionId}"`, capabilities));
-  if (agent.body) parts.push(agent.body);
+  if (agent.body) parts.push(`## Your Brief\n\n${agent.body}`);
   parts.push(agent.output.instructions(capabilities("bash")));
 
   return parts.join("\n\n");
@@ -68,12 +68,13 @@ function renderEarlierAttempt({ checkpoint, fileEvidence }: NonNullable<Assemble
   ].join("\n\n");
 }
 
-/** Build the user prompt from the brief's description and the canonical context bundle. */
+/** Build the user prompt from what a retry must know of its earlier try, the agent's item, and the canonical context
+ *  bundle. */
 function buildUserPrompt(
   { attempt, contextBundle, vote, earlierAttempt }: Omit<AssembleWorkerPromptInput, "skills" | "capabilities">,
 ): string {
   const parts: string[] = [];
-  if (attempt.description) parts.push(`## Brief\n\n${attempt.description}`);
+  if (attempt.description) parts.push(`## This Attempt\n\n${attempt.description}`);
   if (attempt.item !== undefined) parts.push(renderItem(attempt.item));
   if (vote !== undefined) parts.push(renderVote(vote));
   if (contextBundle) parts.push(contextBundle);

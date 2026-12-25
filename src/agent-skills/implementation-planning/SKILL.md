@@ -6,6 +6,12 @@ description: Use when decomposing an approved design into dependency-ordered mil
 
 Turn one approved design into milestones, each with its own proof, ordered so that independent milestones run at the same time. This package owns the decomposition method only; it does not write code, run tests, or own any artifact format.
 
+## What a plan holds
+
+A plan is the set of decisions the builder cannot make alone. A plan longer than the code it describes has written the code instead. Lines that decide nothing ("TBD", "handle edge cases", "add appropriate validation", "write tests for the above", a type or function no milestone defines) are the opposite failure.
+
+Assume that the builders write idiomatic code in the project's language once they know the exact interface and the exact test, and that they will make a reasonable choice wherever the plan leaves one open. What they cannot know is what you decided: which files, which names and signatures, which values from the design, which tests prove each milestone. Document those. The builder writes the body. A body appears only for an algorithm the signature and tests do not determine, or for exact copy the design fixes.
+
 ## Milestones
 
 - Before splitting a large set of equivalent changes, plan one rerunnable tool for the common operation. Name a representative case and require a match with its manual result before the bulk run. Plan independent exceptions that need judgment in parallel.
@@ -18,7 +24,7 @@ Turn one approved design into milestones, each with its own proof, ordered so th
 - Give each milestone its prerequisites: the milestones whose output it consumes, or `None.` Then group the milestones into waves. A wave holds every milestone whose prerequisites are in earlier waves and whose files do not overlap the files of another milestone in the same wave. Two milestones that change the same file go in different waves.
 {{end}}
 - Keep tests with the feature-bearing milestone they prove. Do not defer all testing to a final milestone.
-- Name concrete repository-relative production and test files, relevant symbols, exact changes, callers, wiring, migration or compatibility effects, and dependencies. A path that an earlier milestone creates is that milestone's output, not an existing path to verify.
+- Name concrete repository-relative production and test files, relevant symbols, callers, wiring, migration or compatibility effects, and dependencies. A path that an earlier milestone creates is that milestone's output, not an existing path to verify.
 - Treat milestone file lists as grounded expected-touch evidence, not a permission boundary, unless an explicit settled constraint makes them a hard boundary. Include transitive callers for API, schema, route, event, export, or configuration changes.
 - If one change requires scattered edits across four or more components, reconsider the ownership or shared abstraction before accepting the scatter.
 
@@ -31,3 +37,7 @@ Turn one approved design into milestones, each with its own proof, ordered so th
   Bound a slow command with the bash tool's timeout parameter.
 {{end}}
 - Keep global acceptance separate: full suites, lint, boundary checks after file moves or additions, live entrypoint checks, cross-milestone behavior, and qualitative criteria. Every global criterion proves a settled requirement or an integration property that milestone-local checks cannot prove; do not restate milestone verification as global acceptance. Include at least one elegance criterion anchored to the rejected shape, `No instance of <rejected-shape> in <scope>.`, or a universal such as "No new helper added without first searching for an existing one." or "No line whose removal would not change behavior."
+
+## Length
+
+Compare the plan's length to the design's. A plan several times longer than the design it implements is a transcript of the program, not a plan. If code blocks are most of the document, replace bodies with signatures, test names and assertions, and check that each milestone is still unambiguous. Cut words, never a requested part.

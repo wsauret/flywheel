@@ -27,8 +27,8 @@ describe("assembleAgentPrompt", () => {
     const contextBundle = "## Launch Description\n\nAdd user login\n\n## Inherited Artifacts\n\nreviewed plan";
     const result = assembleAgentPrompt({ capabilities: () => true, attempt: step, agent: resolvedStep, contextBundle, skills });
     expect(result.task).not.toContain("Add user login");
-    expect(result.userPrompt).toBe(`## Brief\n\nImplement safely.\n\n${contextBundle}`);
-    expect(result.task.startsWith("You are an implementation agent.")).toBe(true);
+    expect(result.userPrompt).toBe(`## This Attempt\n\nImplement safely.\n\n${contextBundle}`);
+    expect(result.task.startsWith("## Your Brief\n\nYou are an implementation agent.")).toBe(true);
     expect(result.task).not.toContain("blocks merge");
     expect(result.task.endsWith(resolvedStep.output.instructions(true))).toBe(true);
     expect(result.task).toContain("**decisions** (REQUIRED, list of string)");

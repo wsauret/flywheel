@@ -1,4 +1,4 @@
-import { assignmentPersonWords } from "../../../../infra/definitions/agent-assets/person-words.js";
+import { assignmentFrame } from "../../../../infra/definitions/agent-assets/person-words.js";
 import { isProgressUpdate } from "../../../../infra/providers/llm/anthropic-narration.js";
 import type { AccessProviderId } from "../../../../infra/providers/llm/access/access-provider.js";
 import type { SessionInputProducer, SessionMessageEnvelope } from "../../../../infra/substrate/events/chat-input.js";
@@ -63,13 +63,16 @@ function sessionMessageText(producer: SessionInputProducer, text: string): strin
 }
 
 /** A user message as the provider reads it. A message from another session
- *  reads wrapped, the assignment of a launch reads with the words of the
- *  person after it, and every other message reads as stored. */
+ *  reads wrapped, the assignment of a launch that carries the words of the
+ *  person reads between its heading and those words, and every other message
+ *  reads as stored. */
 export function lowerUserMessage(message: Extract<ConversationMessage, { kind: "user" }>): Extract<ConversationMessage, { kind: "user" }> {
   const producer = message.producer;
   if (producer?.kind === "launch" && producer.personWords !== undefined) {
-    const words = assignmentPersonWords(producer.personWords);
-    return { ...message, content: typeof message.content === "string" ? `${message.content}\n\n${words}` : [...message.content, { type: "text", text: words }] };
+    const { heading, personWords } = assignmentFrame(producer.personWords);
+    return { ...message, content: typeof message.content === "string"
+      ? [heading, message.content, personWords].join("\n\n")
+      : [{ type: "text", text: heading }, ...message.content, { type: "text", text: personWords }] };
   }
   if (producer?.kind !== "session") return message;
   if (typeof message.content === "string") return { ...message, content: sessionMessageText(producer, message.content) };

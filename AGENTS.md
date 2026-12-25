@@ -142,7 +142,7 @@ Quick and full release readiness run `bun run check:role-models` against the liv
 
 Run these commands bare. Do not pipe them through `head`, `tail`, `grep`, or any other output filter. They already pre-filter their output to failures, so read the complete output directly.
 
-These gates bind the session that owns the change. A delegated subagent or workflow agent runs only the verification its brief names, at most once before handoff, and a brief names test files or `--related`, never the full unit suite; the dispatching session owns the suite-level gates above.
+These gates bind the session that owns the change. A delegated subagent or workflow agent runs only the verification its brief names, when its work is complete, and runs a check again after it fixed what that check showed. A brief names test files or `--related`, never the full unit suite; the dispatching session owns the suite-level gates above.
 
 | Tier | Location | Speed |
 |---|---|---|

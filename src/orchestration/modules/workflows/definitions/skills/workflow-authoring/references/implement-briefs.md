@@ -29,7 +29,7 @@ The brief wires the phase. It does not teach the method. The `implementation` sk
 {{end}}
 - **Units.** Before splitting a migration, give one builder the common operation across equivalent sites. Have it prove one rerunnable tool against a manual example before the bulk run. Use the Migrate shape with a check per site only for independent sites that need individual judgment (SKILL.md section 3).
 {{if:type:implementer}}
-- **Shape.** Default to one implementer for one bounded unit. For several units with disjoint files, stream the build over the units and end with one verify loop (Skeleton). A build that sizes its own work runs as `persona: implementer`; any other agent that coordinates implementers takes `dependencies: [implementation]`. The `implementation` skill decides between inline work and implementers, and owns unit packets and the verification of each unit.
+- **Shape.** Default to one implementer for one bounded unit. For several units with disjoint files, stream the build over the units and end with one verify loop (Skeleton). A build that sizes its own work runs as `persona: implementer`; any other agent that coordinates implementers takes `dependencies: [implementation]`. The `implementation` skill decides between inline work and implementers, and owns the prompt and the verification of each unit.
 {{else}}
 - **Shape.** Default to one agent for one bounded unit. For several units with disjoint files, stream the build over the units and end with one verify loop (Skeleton). The `implementation` skill owns the verification of each unit.
 {{end}}

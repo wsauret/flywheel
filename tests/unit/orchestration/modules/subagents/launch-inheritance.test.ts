@@ -85,8 +85,8 @@ describe("the person's words at launch", () => {
     expect(JSON.stringify((await chat.buildContext()).messages)).not.toContain("Do not touch the tests.")
 
     const { options } = await launch(root, { kind: "interactive-chat" }, chat.getState)
-    expect(assignmentText(options)).toBe(`Inspect the login form.\n\n${section(CHAT_WORDS)}`)
-    expect((await options.standingBrief?.())?.text).toStartWith(`Inspect the login form.\n\n${section(CHAT_WORDS)}\n\n`)
+    expect(assignmentText(options)).toBe(`## Your Assignment\n\nInspect the login form.\n\n${section(CHAT_WORDS)}`)
+    expect((await options.standingBrief?.())?.text).toStartWith(`## Your Assignment\n\nInspect the login form.\n\n${section(CHAT_WORDS)}\n\n`)
   })
 
   test("a child of a child reads the words that its parent received, what the parent's parent relayed, then what the person typed to its parent", async () => {
@@ -116,7 +116,7 @@ describe("the person's words at launch", () => {
     expect(assignmentText(fork.options)).toEndWith(section(CHAT_WORDS))
 
     const grandchild = await launch(fork.child, fork.options.purpose, fork.options.conversation.committedTree)
-    expect(assignmentText(grandchild.options)).toBe(`Inspect the login form.\n\n${section(CHAT_WORDS)}`)
+    expect(assignmentText(grandchild.options)).toBe(`## Your Assignment\n\nInspect the login form.\n\n${section(CHAT_WORDS)}`)
   })
 
   test("a command counts as what the person typed, not as the method that it expanded to", async () => {
@@ -167,7 +167,7 @@ describe("the launch of a workflow agent's child", () => {
 
     expect(await readRecordedInheritedIntent(harness.reader, child.sessionId)).toBe("Preserve the workflow intent.")
     expect(options.purpose).toMatchObject({ kind: "subagent", inheritedIntent: "Preserve the workflow intent." })
-    expect(assignmentText(options)).toBe(`Inspect the login form.\n\n${section("Fix the login bug.\n\nSkip the docs.")}`)
+    expect(assignmentText(options)).toBe(`## Your Assignment\n\nInspect the login form.\n\n${section("Fix the login bug.\n\nSkip the docs.")}`)
   })
 })
 

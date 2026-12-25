@@ -270,7 +270,7 @@ describe("subagent tool — execute runner construction", () => {
     it("states the shell rules of closure and turn economy only to a child that has bash", () => {
       const shelled = buildSubagentTask("You are a worker.", holding(["read", "bash", "handoff"]), 30);
       const unshelled = buildSubagentTask("You are a worker.", holding(["read", "handoff"]), 30);
-      for (const rule of ["run the narrowest check that proves each change", "Run a suite-level or project-wide gate at most once"]) {
+      for (const rule of ["run the narrowest check that proves each change", "Run a suite-level or project-wide gate only when your assignment names it, and only when your work is complete. When one fails because of your change, fix the cause, run that gate again, and repeat the narrow check of each file that the fix changed."]) {
         expect(shelled).toContain(rule);
         expect(unshelled).not.toContain(rule);
       }

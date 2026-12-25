@@ -7,6 +7,7 @@
  *  that describe Flywheel's runtime in prose are rewritten through an exact-phrase ledger. */
 
 import { longSessionRule, refusedCallRule, type ChatHost } from "../src/orchestration/agent-runtime/request/prompt/model-chat-body.js";
+import { ASSIGNMENT_POINTS } from "../src/orchestration/modules/subagents/execution/prompts.js";
 
 interface NativeTool {
   /** How exported text names the tool, with its backticks. */
@@ -45,6 +46,8 @@ export const HOST_REWRITES: ReadonlyMap<string, string> = new Map([
     "- Design intent (fixed): use the approved intent and decisions that the runtime carries from the parent's checkpoint.",
     "- Design intent (fixed): [the approved Design intent and the user's dated decisions, verbatim]",
   ],
+  // Flywheel's dispatch tool states what a prompt contains; the host's own tool does not.
+  ["Write each unit's prompt from the five points that the `subagent` tool states.", `Each unit's prompt should contain: ${ASSIGNMENT_POINTS}.`],
   // The host's dispatched agents are agents. Workflow-file passages need no rewrite: the host check drops them,
   // because the host runs no workflow files.
   ["   - a subagent;", "   - an agent dispatched with `Agent`;"],

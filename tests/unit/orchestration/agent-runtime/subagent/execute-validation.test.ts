@@ -2,11 +2,10 @@ import { afterEach, describe, expect, it } from "bun:test";
 
 import { createSubagentDispatch } from "../../../../../src/orchestration/modules/subagents/execution/tool.js";
 import { createSubagentTool } from "../../../../../src/orchestration/modules/subagents/tool.js";
+import { ASSIGNMENT_POINTS } from "../../../../../src/orchestration/modules/subagents/execution/prompts.js";
 import { grantOf, makeCapabilityAccess, makeContext, makeDeps, settleDispatchedWork, refusedAdmission, TEST_RATIONALE } from "./_fixtures.js";
 import type { AgentOptions } from "../../../../../src/orchestration/agent-runtime/types.js";
 import { validateToolInput } from "../../../../../src/orchestration/agent-runtime/tools/input/validate-input.js";
-import { fixedAvailability, repoDefinitions } from "../../../../helpers/project-definitions.js";
-import { agentCapabilityCheck } from "../../../../../src/orchestration/agent-runtime/request/prompt/capability-checks.js";
 
 describe("subagent tool — execute validation", () => {
     afterEach(settleDispatchedWork);
@@ -43,18 +42,10 @@ describe("subagent tool — execute validation", () => {
       ]);
     });
 
-    it("refuses a dispatch without a prompt, and names forking only while the general type is offered", async () => {
-      const personas = repoDefinitions().personas();
-      const refusal = async (off: readonly string[]) => {
-        const definitionAvailability = fixedAvailability({ personas }, undefined, off);
-        const capabilities = agentCapabilityCheck(new Set(["subagent"]), definitionAvailability, undefined);
-        return (await createSubagentDispatch(makeDeps({ agentRegistry: personas, definitionAvailability }))
-          .execute({ persona: "explorer", rationale: TEST_RATIONALE, prompt: "" }, makeContext({ capabilities }))).content;
-      };
-      expect(await refusal([])).toContain("subagent was called without a 'prompt' string. Unless you fork, the subagent has no access to your conversation; the 'prompt' must be");
-      const generalOff = await refusal(["general"]);
-      expect(generalOff).toContain("subagent was called without a 'prompt' string. The 'prompt' must be");
-      expect(generalOff).not.toContain("fork");
+    it("refuses a dispatch without a prompt, and states what a prompt contains", async () => {
+      const refusal = await createSubagentDispatch(makeDeps()).execute({ persona: "explorer", rationale: TEST_RATIONALE, prompt: "" }, makeContext());
+      expect(refusal.outcome).toBe("error");
+      expect(refusal.content).toContain(`subagent was called without a 'prompt' string. Your prompt should contain: ${ASSIGNMENT_POINTS}.`);
     });
 
     it("rejects a rationale just below the trimmed minimum", async () => {

@@ -41,7 +41,7 @@ import "../src/orchestration/credential-provider-modules.js";
 import { SHIPPED_OTHER_MODULES } from "../src/orchestration/modules.js";
 import { SHIPPED_MODULES } from "./shipped-modules.js";
 import { installedPersonaToolEntries } from "../src/orchestration/agent-runtime/tools/dispatch/tool-catalog.js";
-import { UNATTENDED_CHAT_TERM } from "../src/orchestration/agent-runtime/request/prompt/system-prompt.js";
+import { LAUNCHED_AGENT_TERM, UNATTENDED_CHAT_TERM } from "../src/orchestration/agent-runtime/request/prompt/system-prompt.js";
 import { agentTypeOf } from "../src/orchestration/config/policy/definition-availability.js";
 import { parentRoleId } from "../src/orchestration/config/roles.js";
 
@@ -100,14 +100,13 @@ export function knownCapabilityTerm(registry: ProjectDefinitionRegistry): (term:
   };
 }
 
-const AGENT_ASSETS: readonly AgentAssetName[] = ["system-prompt.md", "engineering-doctrine.md"];
+/** Each bundled agent asset, with the purpose term that only its own render answers. */
+const AGENT_ASSETS: readonly (readonly [AgentAssetName, string])[] = [["system-prompt.md", UNATTENDED_CHAT_TERM], ["engineering-doctrine.md", LAUNCHED_AGENT_TERM]];
 
 /** The marker findings of each bundled agent asset, whose text `asset` supplies. The system prompt renders each
- *  asset for its reader's check, so a misspelled term drops its passage and an unbalanced block fails assembly. The
- *  core prompt's check also answers the unattended-chat term. */
+ *  asset for its reader's check, so a misspelled term drops its passage and an unbalanced block fails assembly. */
 export function agentAssetMarkerFindings(known: (term: string) => boolean, asset: (name: AgentAssetName) => string = bundledAgentAsset): readonly string[] {
-  const coreKnown = (term: string): boolean => term === UNATTENDED_CHAT_TERM || known(term);
-  return AGENT_ASSETS.flatMap((name) => markerFindings(`bundled-agent-asset: ${name}`, asset(name), name === "system-prompt.md" ? coreKnown : known));
+  return AGENT_ASSETS.flatMap(([name, purposeTerm]) => markerFindings(`bundled-agent-asset: ${name}`, asset(name), (term) => term === purposeTerm || known(term)));
 }
 
 function capabilityMarkerFindings(registry: ProjectDefinitionRegistry, roots: readonly string[]): readonly string[] {

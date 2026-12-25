@@ -1,4 +1,4 @@
-import { assignmentPersonWords } from "../../../../infra/definitions/agent-assets/person-words.js"
+import { assignmentFrame } from "../../../../infra/definitions/agent-assets/person-words.js"
 import type { ConversationEntry } from "../conversation-entry-types.js"
 import type { CommittedTree } from "../conversation-projection.js"
 import type { ContentBlock } from "../../../../infra/providers/llm/conversation/conversation-message.js"
@@ -49,7 +49,9 @@ export function launchAssignmentBrief(tree: CommittedTree, parentSessionId: stri
     const producer = entry.kind === "message" && entry.message.kind === "user" ? entry.message.producer : undefined
     if (producer?.kind !== "launch" || producer.sessionId !== parentSessionId) continue
     const brief = userBrief(entry)
-    return brief && producer.personWords !== undefined ? { ...brief, text: `${brief.text}\n\n${assignmentPersonWords(producer.personWords)}` } : brief
+    if (!brief || producer.personWords === undefined) return brief
+    const { heading, personWords } = assignmentFrame(producer.personWords)
+    return { ...brief, text: [heading, brief.text, personWords].join("\n\n") }
   }
   return undefined
 }

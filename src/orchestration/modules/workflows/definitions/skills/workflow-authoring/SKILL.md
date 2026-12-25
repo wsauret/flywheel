@@ -115,7 +115,11 @@ A phase of one agent, a named agent in its long form, and a phase over a list ar
 |---|---|
 | `name` | The display name. Absent, the brief's `name`, then the record id. |
 | `runs` | The phase or agent name that states the inline brief in this file. Absent, the record id. |
-| `brief` | The inline brief instead of `runs`: text with each `{{ref:<name>}}` expanded from a bundled reference. It is the whole task of the agent, which reads the request that started the workflow only as background and keeps to its scope. Another record runs it with `runs: <id>`. |
+{{if:subagent}}
+| `brief` | The inline brief instead of `runs`: text with each `{{ref:<name>}}` expanded from a bundled reference. It is the agent's whole task: the request that started the workflow is only background. It covers the five points that the `subagent` tool states. Another record runs it with `runs: <id>`. |
+{{else}}
+| `brief` | The inline brief instead of `runs`: text with each `{{ref:<name>}}` expanded from a bundled reference. It is the agent's whole task: the request that started the workflow is only background. Another record runs it with `runs: <id>`. |
+{{end}}
 | `output` | Beside `brief`: one object of `summary` (what the summary holds), `fields`, and optional `commands: { min }`. Without it the agent hands its summary on. |
 | `output.submit` | `file`: the agent writes its output as one JSON object in session scratch and hands off only `{ "path": "<absolute path>" }`, with no `commands`. |
 | `dependencies` | Beside `brief`: the skills that the brief composes. |

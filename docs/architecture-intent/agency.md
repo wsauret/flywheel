@@ -60,7 +60,7 @@ Not: A Flywheel-owned requirements system that copies and then owns external req
 
 ## ARCH-AGENCY-015: Design intent and implementation design are two tiers of authority
 
-The approved design is design intent: purpose, feature set, dated user decisions, non-goals, constraints with rejected alternatives, verification expectations, and recorded product intent. The user's approval fixes it, and nobody inside an implementation route changes it. Everything beneath it, such as milestones and their order, file lists, decomposition, contract directives, local shapes, and the planned approach, is implementation design, which the implementer owns and corrects against repository reality.
+The approved design is design intent: purpose, feature set, expected behavior in implied situations, dated user decisions, non-goals, constraints with rejected alternatives, verification expectations with the agent that runs each, and recorded product intent. The user's approval fixes it, and nobody inside an implementation route changes it. Everything beneath it, such as milestones and their order, file lists, decomposition, contract directives, local shapes, and the planned approach, is implementation design, which the implementer owns and corrects against repository reality.
 Because: A specification written before the code is touched never survives contact with the code, and an implementer free to redefine the goal reports completion against a target the user never approved.
 Not: Literal obedience to an upfront specification treated as complete, or implementer autonomy that extends to requested behavior, prohibitions, or required checks.
 

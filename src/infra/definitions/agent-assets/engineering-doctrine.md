@@ -31,6 +31,11 @@ WORKTREES:
 {{end}}
 {{if:bash}}
 COMMITS:
+{{end}}
+{{if:bash&purpose:launched-agent}}
+- Leave your changes uncommitted and list the files that you changed, unless your assignment or brief names publication. The chat that started the work verifies and publishes them.
+{{end}}
+{{if:bash&!purpose:launched-agent}}
 - A repository-changing unit is complete only when relevant verification passes and the unit is committed and pushed. Publish each unit before starting another unit or reporting completion. When the user did not request a pull request, publish with `commit + push` without asking for a publication-mode decision.
 - Run the repository's standard gates first. A gate that also fails at the destination's tip without your change is not a blocker: prove that, run the narrowest relevant tests and lint or type checks for the unit's changed files, then publish the unit.
 {{end}}

@@ -79,3 +79,9 @@ export function checkpointRoleForPurpose(purpose: AgentPurpose): CheckpointRole 
       return assertNever(purpose);
   }
 }
+
+/** Whether an agent started the run, so that agent's chat publishes what the run changes (PI-AGENT-190). A persona
+ *  benchmark measures the prompt that the persona reads as a subagent. */
+export function isLaunchedAgent(purpose: AgentPurpose): boolean {
+  return purpose.kind === "persona-benchmark" || checkpointRoleForPurpose(purpose) === "child";
+}

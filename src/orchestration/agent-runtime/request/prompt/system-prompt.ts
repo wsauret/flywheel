@@ -22,7 +22,7 @@ import { FLYWHEEL_CHAT_HOST, orchestrationRule, renderAgentGuidance, renderChatB
 import { MESSAGE_SESSION_TOOL_NAME } from "../../../session/conversation/reply-wait-cells.js";
 import { LIST_SESSIONS_TOOL_NAME } from "../../tools/sessions/list-sessions.js";
 import type { AgentPurpose } from "../../types.js";
-import { checkpointRoleForPurpose } from "./agent-purpose.js";
+import { checkpointRoleForPurpose, isLaunchedAgent } from "./agent-purpose.js";
 
 type ToolPromptFields = Pick<RuntimeTool, "name" | "action" | "description" | "promptGuidelines" | "livePromptGuidelines" | "promptCatalog" | "promptExamples">;
 
@@ -112,29 +112,39 @@ const UNATTENDED_CHAT_GUIDANCE = `WORKING UNATTENDED:
 You complete one request without a person available to answer questions. Your final reply is the result: never end it with an offer of more work.`;
 
 /** The core prompt's term for an unattended chat, whose completion check replaces the verification scope limits
- *  that serve a person who reviews the work. A run's purpose is no capability of its tree, so only the core prompt's
- *  check answers the term, and every other agent renders the prompt's other branch. */
+ *  that serve a person who reviews the work. */
 export const UNATTENDED_CHAT_TERM = "purpose:unattended-chat";
-const unattendedChatChecks = new WeakMap<CapabilityCheck, CapabilityCheck>();
+/** The doctrine's term for an agent that another agent started, which leaves publication to the chat that started
+ *  the work (PI-AGENT-190). */
+export const LAUNCHED_AGENT_TERM = "purpose:launched-agent";
 
-/** `has` with the unattended-chat term held, memoized so the core prompt renders once per tree check. */
-function unattendedChatCheck(has: CapabilityCheck): CapabilityCheck {
-  let check = unattendedChatChecks.get(has);
-  if (!check) {
-    check = (term) => term === UNATTENDED_CHAT_TERM || has(term);
-    unattendedChatChecks.set(has, check);
-  }
-  return check;
+/** Holds the purpose term `held` beside a tree check. A run's purpose is no capability of its tree, so only the render
+ *  of the asset that reads the term answers it, and every other reader gets the asset's other branch. Memoized, so the
+ *  asset renders once per tree check. */
+function purposeCheck(held: string): (has: CapabilityCheck) => CapabilityCheck {
+  const checks = new WeakMap<CapabilityCheck, CapabilityCheck>();
+  return (has) => {
+    let check = checks.get(has);
+    if (!check) {
+      check = (term) => term === held || has(term);
+      checks.set(has, check);
+    }
+    return check;
+  };
 }
+const unattendedChatCheck = purposeCheck(UNATTENDED_CHAT_TERM);
+const launchedAgentCheck = purposeCheck(LAUNCHED_AGENT_TERM);
 
 /** The doctrine that `opts` renders. An unattended chat leaves out the bundled doctrine, as a headless task does
- *  (PI-AGENT-121): its elegance and publication guidance serves a person who reviews the work. A doctrine that a
- *  person wrote, which differs from the bundled bytes, still goes out byte for byte. */
+ *  (PI-AGENT-121): its elegance and publication guidance serves a person who reviews the work. An agent that another
+ *  agent started reads who publishes its changes in place of the publication procedure (PI-AGENT-190). A doctrine that
+ *  a person wrote, which differs from the bundled bytes, still goes out byte for byte. */
 function renderedDoctrine(opts: BuildSystemPromptOptions): string | undefined {
   const doctrine = opts.engineeringDoctrine;
   if (!doctrine) return undefined;
   if (opts.purpose?.kind === "unattended-chat" && doctrine === bundledAgentAsset("engineering-doctrine.md")) return undefined;
-  return renderAgentAsset(doctrine, "engineering-doctrine.md", opts.capabilities);
+  const launched = opts.purpose !== undefined && isLaunchedAgent(opts.purpose);
+  return renderAgentAsset(doctrine, "engineering-doctrine.md", launched ? launchedAgentCheck(opts.capabilities) : opts.capabilities);
 }
 
 // ── Top-level builder ─────────────────────────────────────────────

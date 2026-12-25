@@ -1,6 +1,5 @@
 import type { ConversationMessage } from "../../../../../infra/providers/llm/conversation/conversation-message.js"
 import type { CapabilityAccess, ToolContext } from "../../../../agent-runtime/tools/types.js"
-import type { CapabilityCheck } from "../../../../../infra/definitions/capability-text.js"
 import type { ContextAdmission } from "../../../../agent-runtime/compaction/compaction-policy.js"
 import type { ToolOutcome } from "../../../../../infra/substrate/runtime-facts/tool-outcome.js"
 import { errorMessage } from "../../../../../infra/diagnostics/error-message.js"
@@ -58,8 +57,6 @@ export interface SubagentContext {
   committedTree?: ToolContext["committedTree"]
   contextAdmission?: ContextAdmission
   capabilityAccess?: CapabilityAccess
-  /** The dispatcher's agent check, for the text of a refusal that only it reads. */
-  capabilities?: CapabilityCheck
   /** The deadline window of a Resume (PI-AGENT-140). It bounds only the
    *  waits before the child's publication, which is its commit point, and
    *  never the run: `signal` is the run's lifetime. */

@@ -6,8 +6,9 @@
  * `skill:<id>`, `persona:<name>`, or `type:<id>`: an agent type that some
  * available persona has, `general`, a role, or a parent role such as
  * `reviewer`. Kernel tools are never terms. The core
- * system prompt also reads `purpose:unattended-chat`, which only its own
- * render answers.
+ * system prompt also reads `purpose:unattended-chat`, and the engineering
+ * doctrine reads `purpose:launched-agent`; only the render of each answers
+ * its term.
  *
  * Bundled Flywheel text marks a capability-specific passage with whole-line
  * markers, `{{if:a|b&!c}}`, an optional `{{else}}`, and `{{end}}`. `|` separates

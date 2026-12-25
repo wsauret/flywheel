@@ -57,7 +57,7 @@ describe("attempt runner prompt parity", () => {
     expect(seenPrompt?.userPrompt).toContain('"id": "phase-2"');
     expect(seenPrompt?.userPrompt).toContain("Implement secure login.");
     expect(seenPrompt?.userPrompt).not.toContain("## Your Earlier Attempt");
-    expect(seenPrompt?.task).toEqual(`Perform the work.\n\n${binding.output.instructions(true)}`);
+    expect(seenPrompt?.task).toEqual(`## Your Brief\n\nPerform the work.\n\n${binding.output.instructions(true)}`);
     expect(contextReads).toBe(1);
     expect(inheritedIntent).toBe("Preserve exact approved intent.");
     expect(seenPrompt?.userPrompt).not.toContain("Preserve exact approved intent.");

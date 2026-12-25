@@ -56,7 +56,11 @@ Flywheel agents do what the request asks and do not expand its scope. Without th
 
 ## PI-AGENT-095: Designs are spiked before the user sees them
 
-Before Flywheel shows a design, it tests its diagnosis and design as hypotheses with throwaway probes of feasibility and mechanism against real code and systems. When inspection cannot tell viable approaches apart, it prototypes and compares them, with each probe's summary stating what it tests. The design backs each claim about what code does with a code citation and every other claim with a spike observation, and labels an unsupported claim as untested theory. A disproving spike changes the approach before the user sees a design. A spike showing the request is infeasible returns that finding with its evidence.
+Before Flywheel shows a design, it tests its diagnosis and design as hypotheses with throwaway probes of feasibility and mechanism against real code and systems. When inspection cannot tell viable approaches apart, it prototypes and compares them, with each probe's summary stating what it tests. The design backs each claim about code with a line that the agent read itself and every other claim with a spike observation, and labels an unsupported claim as untested theory. A disproving spike changes the approach before the user sees it. A spike showing the request is infeasible returns that finding with evidence.
+
+## PI-AGENT-188: A design states what its builder cannot find out
+
+A design states what a person gets in the likeliest situations that the request implies but does not name. It states the names, types, and formats that separately built parts share. For each check it states what the check shows on the unchanged code and which agent runs it. It states decisions, and leaves code and step-by-step instructions to the builder, except text or an algorithm that must be exact.
 
 ## PI-AGENT-096: Uncovered work gets a complete design to approve
 
@@ -120,11 +124,15 @@ Flywheel agents preserve durable memory that users mark as protected. Each memor
 
 ## PI-AGENT-008: Completed repository work is published
 
-With Commit and push on, the default, Flywheel agents verify, commit, and push each repository-changing unit before starting another unit or reporting completion. Chat owns publication until the destination contains the verified change, the person cancels, or no permitted recovery remains. When a standard gate also fails at the destination without the change, agents prove that, use unit-scoped verification, and publish. When remote commits change a selected file, the agent verifies again on the remote tip before publishing. With the switch off (PI-CAP-036), edits stay uncommitted in the project's checkout until the person or the repository's instructions ask for publication.
+With Commit and push on, the default, a Flywheel chat verifies, commits, and pushes each repository-changing unit before starting another unit or reporting completion. It owns publication until the destination contains the verified change, the person cancels, or no permitted recovery remains. When a standard gate also fails at the destination without the change, it proves that, uses unit-scoped verification, and publishes. When remote commits change a selected file, it verifies again on the remote tip before publishing. With the switch off (PI-CAP-036), edits stay uncommitted in the project's checkout until the person or the repository's instructions ask for publication.
 
 ## PI-AGENT-071: Ship publishes delegated changes
 
 After verification and review, the working agent sends Ship its changed files and a short summary of intent and implementation. It does no Git analysis and writes no commit message. Ship publishes whole selected files. Flywheel verifies the destination and reports an unsuccessful publication separately from agent completion. Ship inspects changes, writes the commit message, commits and pushes. It does not repeat verification, select hunks, or create worktrees.
+
+## PI-AGENT-190: A launched agent leaves publication to the chat
+
+An agent that another agent started leaves its changes uncommitted and lists the files that it changed, unless its assignment names publication. The chat verifies and publishes them (PI-AGENT-008).
 
 ## PI-AGENT-178: Agents change repositories in worktrees that the person never deals with
 
@@ -193,6 +201,10 @@ A subagent, reviewer, or workflow agent that starts while its parent's design in
 ## PI-AGENT-187: Launched agents receive the person's own words
 
 A subagent or workflow agent receives every message that the person sent in the chat that started it, and each answer to a question, word for word and in order. Flywheel attaches them, also after the chat's context was reset, so the launching agent does not retype them. An agent that one of those agents starts receives the same words. The words are labeled as the person's and stand apart from the agent's own assignment, which says which part of the work it does. The transcript shows them with the assignment.
+
+## PI-AGENT-189: Every message that starts an agent covers the same points
+
+The message that starts a subagent says which part of the work is its own, what to read first, what the design leaves out or leaves unclear, and which check proves the work. It repeats neither the design nor the user's words. Every model writes it from the same list, and a scoped task needs only a few sentences.
 
 ## PI-AGENT-011: Memory preserves selective cross-session understanding
 

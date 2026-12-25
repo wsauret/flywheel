@@ -162,7 +162,7 @@ describe("worker prompt composition", () => {
       skills: owner().skills(),
     });
 
-    expect(task.startsWith("Do the solo work.")).toBe(true);
+    expect(task.startsWith("## Your Brief\n\nDo the solo work.")).toBe(true);
   });
 });
 

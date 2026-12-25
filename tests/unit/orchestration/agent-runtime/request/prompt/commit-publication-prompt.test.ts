@@ -3,8 +3,9 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { loadEngineeringDoctrine } from "../../../../../../src/infra/definitions/agent-assets/system-prompt.js";
-import { buildSystemPrompt } from "../../../../../../src/orchestration/agent-runtime/request/prompt/system-prompt.js";
+import { buildSystemPrompt, buildSystemPromptParts } from "../../../../../../src/orchestration/agent-runtime/request/prompt/system-prompt.js";
 import { renderSystemPrompt } from "../../../../../../src/orchestration/agent-runtime/llm/system-prompt-tiers.js";
+import type { AgentPurpose } from "../../../../../../src/orchestration/agent-runtime/types.js";
 import { testDirectories } from "../../../../../helpers/directories.js";
 import { promptCapabilities, promptOptions } from "../../../../../helpers/prompt-capabilities.js";
 
@@ -33,6 +34,31 @@ describe("commit publication prompt contract", () => {
     })));
     expect(prompt).toContain("COMMITS:");
     for (const marker of COMMIT_MARKERS) expect(prompt).toContain(marker);
+  });
+
+  it("leaves publication to the chat in the prompt that every agent it started shares", () => {
+    const launched: readonly AgentPurpose[] = [
+      { kind: "subagent", renderAs: "subagent", parentToolUseId: "call-1" },
+      { kind: "subagent", renderAs: "chat", parentToolUseId: "call-2" },
+      { kind: "workflow-agent", briefScope: { briefId: "implement" }, workflowAttemptId: "implement:attempt:1" },
+      { kind: "workflow-follow-up" },
+      // A persona benchmark measures the prompt that a subagent reads.
+      { kind: "persona-benchmark" },
+    ];
+    const has = promptCapabilities([{ name: "bash" }]);
+    const doctrine = (options: { readonly purpose?: AgentPurpose }) => buildSystemPromptParts(promptOptions({
+      corePrompt: "core", engineeringDoctrine, promptKind: "chat", tools: [], capabilities: has, ...options,
+    })).find((part) => part.label === "engineering doctrine")?.text;
+    const rule = "- Leave your changes uncommitted and list the files that you changed, unless your assignment or brief names publication. The chat that started the work verifies and publishes them.";
+    const texts = launched.map((purpose) => doctrine({ purpose }));
+    expect(new Set(texts).size).toBe(1);
+    expect(texts[0]).toContain(`COMMITS:\n${rule}\n`);
+    for (const marker of COMMIT_MARKERS) expect(texts[0]).not.toContain(marker);
+    // An agent that its assignment tells to publish still writes the commit messages of the repository.
+    for (const commitRule of COMMIT_MESSAGE_RULES) expect(texts[0]).toContain(commitRule);
+    const chat = doctrine({ purpose: { kind: "interactive-chat" } });
+    for (const marker of COMMIT_MARKERS) expect(chat).toContain(marker);
+    expect(chat).not.toContain(rule);
   });
 
   // Only a shell commits, so an agent without one reads nothing about commits (PI-CAP-021).

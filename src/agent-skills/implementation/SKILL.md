@@ -48,8 +48,8 @@ When you can dispatch implementer subagents, size the work before you edit. With
 
 Dispatch only when it saves more work than it adds. When you dispatch, you own the whole change:
 
-- Send each unit a packet: its id, goal, expected-touch files, tasks, and verification command. Add the files that you verified with a one-line reason each, constraints labeled as revisable design, and only the earlier outputs that the unit consumes. Do not send the whole plan. For a group of review findings, send the verbatim findings, the write set, the rationale, and a narrow verification hint; the child reads the whole group, not the whole review, and reports structural changes outside the write set.
-- Fix a defect that you diagnosed yourself inline. A large follow-up packet names the failing command, the root cause, and the exact files, not a discovery task.
+- Write each unit's prompt from the five points that the `subagent` tool states. Label your own constraints as revisable design, and pass on only the earlier outputs that the unit consumes, not the whole plan. For a group of review findings, send the verbatim findings, the write set, and the rationale; the child reads the whole group, not the whole review, and reports structural changes outside the write set.
+- Fix a defect that you diagnosed yourself inline. A large follow-up names the failing command, the root cause, and the exact files, not a discovery task.
 - Each child returns local proof and deviations. Verify each unit again on the current tree, own integrated acceptance, and run the checks that judge the whole tree once, on the integrated tree, after every unit is done. Sizing changes who does the work, never whether evidence is fresh or whether a required check runs.
 - Your result accounts for the whole change, including each child's work and deviations.
 {{else}}

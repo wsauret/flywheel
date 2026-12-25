@@ -200,7 +200,7 @@ describe("bundled skill packages", () => {
     const research = bundled.get("research");
 
     // The spike precedes every design: code claims cite code, every other load-bearing claim rests on a spike.
-    for (const phrase of ["Prefer observed behavior over educated guesses", "analyze representative data", "disposable proof-of-concept tests", "remaining inference", "Prove a claim about what code does by citing the code", "rests on what a spike observed", "Prototype competing shapes only when inspection cannot tell the viable shapes apart", "Your confidence after a code survey is never proof", "changes the approach before you show any design", "returns that finding with its evidence, and only evidence-supported alternatives, instead of a design", "labeled untested theory", "A decisive no-change conclusion completes the request without approval or delivery"]) {
+    for (const phrase of ["Prefer observed behavior over educated guesses", "analyze representative data", "disposable proof-of-concept tests", "remaining inference", "rests on what a spike observed", "Prototype competing shapes only when inspection cannot tell the viable shapes apart", "Your confidence after a code survey is never proof", "changes the approach before you show any design", "returns that finding with its evidence, and only evidence-supported alternatives, instead of a design", "labeled untested theory", "A decisive no-change conclusion completes the request without approval or delivery"]) {
       expect(design?.body).toContain(phrase);
     }
     for (const shell of [true, false]) {

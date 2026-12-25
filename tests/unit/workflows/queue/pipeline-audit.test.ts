@@ -103,7 +103,7 @@ function assertAttempt(
   if (!bodyHeading || !bundledPromptContent) throw new Error(`Brief ${binding.briefId} has no prompt content`);
   expect(task).toContain(bodyHeading);
   expect(task).toContain(bundledPromptContent);
-  expect(userPrompt).not.toContain("## Brief");
+  expect(userPrompt).not.toContain("## This Attempt");
   expect(count(userPrompt, "## Launch Description")).toBe(1);
   expect(userPrompt).not.toContain("## Output of the Phase Before");
   expect(count(userPrompt, "## Inherited Artifacts")).toBe(expected.artifacts.length === 0 ? 0 : 1);

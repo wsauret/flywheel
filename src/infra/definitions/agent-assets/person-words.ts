@@ -20,8 +20,9 @@ export function personWordsSection(words: string, reader: PersonWordsReader) {
   };
 }
 
-/** The same section as one text, for the opening turn of a subagent. */
-export function assignmentPersonWords(words: string): string {
+/** What stands before and after the assignment in the opening turn of a subagent that also reads the words of the
+ *  person: a heading that sets its own work apart, and the section of the words. */
+export function assignmentFrame(words: string) {
   const { heading, lead, body } = personWordsSection(words, "assignment");
-  return [heading, ...lead, body].join("\n\n");
+  return { heading: "## Your Assignment", personWords: [heading, ...lead, body].join("\n\n") };
 }

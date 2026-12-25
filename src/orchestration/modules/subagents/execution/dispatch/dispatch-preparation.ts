@@ -143,7 +143,7 @@ export async function prepareSubagentDispatch(
   deps: SubagentDispatchDeps,
   continuation?: ContinuationTarget,
 ): Promise<DispatchPreparation> {
-  const validation = validateDispatchInput(input, deps.agentRegistry, [...dispatchableAgents(deps.agentRegistry, deps.definitionAvailability.availablePersonas).keys()], context.capabilities)
+  const validation = validateDispatchInput(input, deps.agentRegistry, [...dispatchableAgents(deps.agentRegistry, deps.definitionAvailability.availablePersonas).keys()])
   if (!validation.ok) return { ok: false, error: validation.error }
   let executionCwd = context.executionCwd
   // The child's cwd is a per-agent value that never joins the tree's shared

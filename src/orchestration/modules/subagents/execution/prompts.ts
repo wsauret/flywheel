@@ -51,6 +51,11 @@ function routing(agent: AgentDefinition, has: CapabilityCheck): string {
  *  dispatcher's central validator checks only structure. */
 export const MIN_DISPATCH_RATIONALE_LENGTH = 30;
 
+/** What the prompt of a dispatch contains, for every model that writes one (PI-AGENT-189). The dispatch tool states it,
+ *  and other text points there. Adapted from a tested list (THIRD-PARTY-NOTICES.md): it stays one positive list with no
+ *  ban and no exception inside, because a ban made senders repeat more of the design and an exception weakened it. */
+export const ASSIGNMENT_POINTS = `(1) which part of the work is the child's, with one line on where it fits; (2) what to read first: the files, or the path of a design file, introduced as "read this first"; (3) interfaces, decisions, and findings that the child cannot find in the design or the code; (4) your resolution of any ambiguity you noticed; (5) what to report, and for a change the narrowest check that proves it and what that check shows on the unchanged code`;
+
 /** The dispatch tool's description for the tree check `has`, so every agent of a tree reads the same bytes. The
  *  catalog it names renders in the session tier (`renderSubagentRoster`). A fork, which copies the dispatcher as the
  *  general agent does, is named only while `has` offers the general agent. An unattended chat has no person who
@@ -61,11 +66,11 @@ Each dispatch returns at once; the result comes to you, not to the user, in a la
 
 Steer a running child with message_session; it replies only to a question. Check, interrupt, or resume it with process by its session_id. A child that you or the runtime interrupted never blocks your handoff: continue it, or do its work yourself and cancel it so that it settles.
 
-Writing the prompt: ${has("type:general") ? "unless you fork, " : ""}the child has not seen your conversation. Give it the goal, file paths, constraints, and the output you want; a scoped task needs only a few sentences. Set a report length only when your context budget needs one.
+Writing the prompt: ${has("type:general") ? "unless you fork, " : ""}the child has not seen your conversation. The runtime gives it your approved checkpoint Design intent and Decisions, read-only, and the user's messages and answers, word for word, so keep the checkpoint current before dispatch. Your prompt should contain: ${ASSIGNMENT_POINTS}.
 
-The runtime records your approved checkpoint Design intent and Decisions in the child's conversation, read-only. Keep them current before dispatch; do not copy them into the brief. It also gives the child the user's messages and answers, word for word, so do not copy those either. Everything else in an implementation brief is implementation design the subagent may revise and must report.
+A scoped task needs only a few sentences. Set a report length only when your context budget needs one. Only the Design intent is fixed: everything else in an implementation brief is implementation design the subagent may revise and must report.
 
-Give one dispatch one phase, fix, or question; run multi-phase work as sequential dispatches. To have the child prove its work, name the narrowest check; suite-level or project-wide gates are yours to run after you collect the result.
+Give one dispatch one phase, fix, or question; run multi-phase work as sequential dispatches. After you collect the result, suite-level or project-wide gates are yours to run${has("bash") ? ", and so is publication: a child leaves its changes uncommitted unless its prompt names publication" : ""}.
 
 When you have already diagnosed a fix, name the files, lines, and change.${unattendedChat ? "" : `
 
@@ -80,9 +85,9 @@ function subagentClosure(maxTurns: TurnBudget, shell: boolean): string {
 
 ## Closure
 
-No planning, no TODO tracking, no progress updates, no meta-commentary.
+No TODO tracking, no progress updates, no meta-commentary.
 
-Your parent verifies your work after collecting your result.${shell ? " While working, run the narrowest check that proves each change: one test file, not a suite. Run a suite-level or project-wide gate at most once, immediately before handoff, and only when your assignment names that gate; otherwise leave final verification to your parent." : ""}
+Your parent verifies your work after collecting your result.${shell ? " While working, run the narrowest check that proves each change: one test file, not a suite. Run a suite-level or project-wide gate only when your assignment names it, and only when your work is complete. When one fails because of your change, fix the cause, run that gate again, and repeat the narrow check of each file that the fix changed. Otherwise leave final verification to your parent." : ""}
 
 Before submitting: verify all requested deliverables are present, every claim is grounded in tool output, and no material lookup was skipped.
 
@@ -234,23 +239,18 @@ function invalidDispatch(problem: string): DispatchValidation {
  *  registered persona, its fork policy, and a turn budget of at least one call. Subagent grants alone decide which
  *  personas the registry holds (PI-AGENT-044). A name the registry does not
  *  hold is refused with `dispatchable`, the names the caller can dispatch, so
- *  the refusal offers no agent that cannot run. A refusal is a tool result, so
- *  it renders from `has`, the dispatcher's agent check (ARCH-CONTEXT-033),
- *  which holds every term where the call has no request surface. */
+ *  the refusal offers no agent that cannot run. */
 export function validateDispatchInput(
   input: DispatchInput,
   agentRegistry: ReadonlyMap<string, AgentDefinition>,
   dispatchable: readonly string[],
-  has: CapabilityCheck = () => true,
 ): DispatchValidation {
   const { persona: agentType, rationale, prompt } = input;
   if (typeof rationale !== "string" || rationale.trim().length < MIN_DISPATCH_RATIONALE_LENGTH) {
     return invalidDispatch(`subagent was called without a substantive 'rationale' string (minimum ${MIN_DISPATCH_RATIONALE_LENGTH} characters). Briefly explain why this dispatch is worth doing in a subagent rather than inline: what specific question it answers, why the result wouldn't fit cleanly in your context, and what alternatives you considered. Terse rationales ('investigate', 'do the work') are rejected; the rationale is part of the dispatch decision, not a label.`);
   }
   if (typeof prompt !== "string" || !prompt) {
-    return invalidDispatch(has("type:general")
-      ? "subagent was called without a 'prompt' string. Unless you fork, the subagent has no access to your conversation; the 'prompt' must be a self-contained task description with the file paths, constraints, and task-specific context the subagent needs (global and project instructions are provided automatically)."
-      : "subagent was called without a 'prompt' string. The 'prompt' must be a self-contained task description with the file paths, constraints, and task-specific context the subagent needs (global and project instructions are provided automatically).");
+    return invalidDispatch(`subagent was called without a 'prompt' string. Your prompt should contain: ${ASSIGNMENT_POINTS}.`);
   }
 
   const agent = typeof agentType === "string" ? agentRegistry.get(agentType) : undefined;

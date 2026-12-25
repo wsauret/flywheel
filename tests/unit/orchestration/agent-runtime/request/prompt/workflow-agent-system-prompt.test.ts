@@ -52,7 +52,7 @@ describe("buildSystemPrompt -- agent of a workflow", () => {
     for (const section of sections) expect(stable.split(section)).toHaveLength(2);
     const indices = sections.map((section) => stable.indexOf(section));
     expect(indices).toEqual(indices.toSorted((a, b) => a - b));
-    expect(stable).toContain("A repository-changing unit is complete only when");
+    expect(stable).toContain("COMMITS:\n- Leave your changes uncommitted and list the files that you changed");
     expect(stable).toContain("- Always quote paths");
     expect(stable).not.toContain("# Working in Flywheel");
     expect(stable).not.toContain("PROPORTIONALITY:");
