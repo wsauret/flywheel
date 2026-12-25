@@ -1,4 +1,5 @@
 import assert from "node:assert/strict"
+import { spyOn } from "bun:test"
 import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -217,6 +218,10 @@ describe("runtime connection health", () => {
     let dials = 0
     const seen: string[] = []
     const ended: unknown[] = []
+    // The deadline reads the time here, so it passes only when the test moves
+    // the clock, and a busy host cannot end the attempt between two reports.
+    let clock = Date.now()
+    using _time = spyOn(Date, "now").mockImplementation(() => clock)
     const connection = createRuntimeConnection({
       socket: Layer.unwrap(Effect.sync(() => {
         dials += 1
@@ -240,9 +245,11 @@ describe("runtime connection health", () => {
       for (let period = 0; period < 65; period += 1) {
         connection.opening()
         await new Promise((resolve) => setTimeout(resolve, 20))
+        clock += 20
       }
       assert.equal(ended.length, 1)
       assert.deepEqual(seen, [])
+      clock += 120
       await waitFor(() => connection.health.kind === "faulted", 2_000)
       assert.deepEqual(ended.slice(1), [{ kind: "silent" }])
     } finally {
