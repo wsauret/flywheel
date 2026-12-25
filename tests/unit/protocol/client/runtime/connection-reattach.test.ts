@@ -456,6 +456,33 @@ describe("runtime connection health", () => {
     }
   })
 
+  test("a refusal that waits for a person's word stays through each attach the connection makes, and ends when the person asks again", async () => {
+    const backoff = heldBackoff()
+    const refused = Layer.effect(Socket.Socket)(Socket.fromTransformStream(Effect.fail(new Socket.SocketError({
+      reason: new Socket.SocketOpenError({ kind: "Unknown", cause: new AccountAttachFailedError("open elsewhere", { kind: "open-on-another-system", since: 1, running: false }) }),
+    }))))
+    const connection = createRuntimeConnection({ socket: refused, random: () => 0, waitForBackoff: backoff.waitForBackoff, faultAfterMs: 60_000 })
+    const seen: string[] = []
+    connection.onHealthChange((health) => seen.push(health.kind))
+    try {
+      connection.subscribe(() => {})
+      await waitFor(() => backoff.waiting() === 1)
+      // The service reports the steps of the next open before it refuses again.
+      connection.opening()
+      assert.deepEqual(seen, ["faulted"])
+      connection.reconnect()
+      assert.deepEqual(seen, ["faulted", "healthy"])
+      await waitFor(() => seen.length === 3)
+      assert.deepEqual(seen, ["faulted", "healthy", "faulted"])
+      // Any other refusal gives way to the steps of an open, which can be a long upgrade.
+      connection.fault("saved by a newer release", { kind: "state-from-newer-release", stateEpoch: 9, readableEpoch: 2 })
+      connection.opening()
+      assert.equal(connection.health.kind, "healthy")
+    } finally {
+      await connection.close()
+    }
+  })
+
   test("a reported cause faults at once and is not replaced by the window", async () => {
     const dir = mkdtempSync(join(tmpdir(), "flywheel-client-health-"))
     const connection = createRuntimeConnection({ socket: unixSocketLayer(join(dir, "absent.sock")), random: () => 0, faultAfterMs: 30 })

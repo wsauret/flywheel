@@ -20,6 +20,7 @@ import {
   PREFIX_READBACK_THRESHOLD,
   type TurnCacheReport,
 } from "../../../session/diagnostics/cache-report-analysis.js"
+import { withStoreHeld } from "../../../workspace-state/project-state-lease.js"
 import type { CliVerb } from "../../../module-contract/cli-contribution.js"
 
 interface CliOptions {
@@ -54,7 +55,7 @@ export const cacheReportVerb: CliVerb = {
         return
       }
 
-      const events = readEventStoreFile(dbPath, (store) => store.read({ aggregateId: `session:${options.sessionId}` }))
+      const events = withStoreHeld(directories.projectRoot, () => readEventStoreFile(dbPath, (store) => store.read({ aggregateId: `session:${options.sessionId}` })))
       const entries = loadProviderRequestAuditFromEvents(events)
       const turns = buildTurnReport(entries)
       printReport(options, dbPath, turns)

@@ -4,7 +4,7 @@ import { createMemo, createSignal, Show, untrack, type Accessor, type JSX } from
 import type { AuthProviderStatus } from "../../../../../src/protocol/auth/auth-status-protocol-types.js"
 import { formatModuleNumberList, parseModuleNumberList } from "../../../../../src/protocol/client/modules/module-number-list.js"
 import { formatAutoDeleteSessionDays, parseAutoDeleteSessionDays, settingScopeMark } from "../../../../../src/protocol/client/format.js"
-import { gitAiAttributionReading } from "../../../../../src/protocol/client/git-ai-attribution-copy.js"
+import { gitAiAttributionReading } from "../../../../../src/protocol/client/copy/git-ai-attribution-copy.js"
 import { moduleUnavailableReason, workflowModeUnavailableReason } from "../../../../../src/protocol/client/capabilities.js"
 import { autoInstallCopy, persistentProcessesCopy } from "../../../../../src/protocol/client/runtime/copy/runtime-policy-copy.js"
 import { PROMPT_SECTION_RESULTS, promptSectionsSummary, promptSectionState } from "../../../../../src/protocol/settings/prompt-section-copy.js"

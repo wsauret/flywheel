@@ -7,6 +7,7 @@ import { selectNeedsYou } from "../../protocol/client/session/needs-you.js"
 import { groupSessionList } from "../../protocol/client/session/session-list-groups.js"
 import type { RuntimeClient } from "../../protocol/runtime/app-service-types.js"
 import { isWorkingStatus } from "../../protocol/session/status-protocol-types.js"
+import { projectFailureText } from "../../protocol/client/copy/start-failure-copy.js"
 import { createAccountRuntimeAttach, type ProjectRuntimeOptions } from "../account-service/runtime-attach.js"
 import { launchRuntimeClient } from "../account-service/runtime-launch.js"
 
@@ -103,7 +104,7 @@ export async function runSessionsList(
     for (const error of errors) io.error(sanitizePresentationText(error))
     return errors.length ? 1 : 0
   } catch (error) {
-    io.error(`Could not list chats: ${sanitizePresentationText(errorMessage(error))}`)
+    io.error(`Could not list chats: ${sanitizePresentationText(projectFailureText(error))}`)
     return 1
   }
 }

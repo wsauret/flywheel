@@ -15,14 +15,9 @@ import { SESSION_ARTIFACT_ROOTS } from "../../infra/platform/files/paths.js"
 import { errorMessage } from "../../infra/diagnostics/error-message.js"
 import { ServeStartupFailure, type ServeStartRefusal } from "../../protocol/runtime/serve-handshake.js"
 import { redactSecrets } from "../../infra/redact-secrets.js"
+import { DATABASE_MEMBERS, EVENT_STORE_MEMBER } from "./store-files.js"
 
 export const WORKSPACE_STATE_EPOCH = 2
-
-const EVENT_STORE_MEMBER = "flywheel.sqlite"
-
-/** Primary state and every rebuildable database belong to one source generation. */
-const DATABASE_MEMBERS = [EVENT_STORE_MEMBER, "session-summary.sqlite", "conversation-search.sqlite", "projection-folds.sqlite"]
-  .flatMap((name) => [name, `${name}-wal`, `${name}-shm`])
 
 /** A refusal reason is an operator-facing string. It is redacted and bounded
  *  because it can carry a filesystem error. */

@@ -1,7 +1,7 @@
 import { createSignal, onCleanup, Show } from "solid-js"
 import { Key } from "@solid-primitives/keyed"
 
-import { lingerNotice } from "../../../../src/protocol/client/process-initiation-copy.js"
+import { lingerNotice } from "../../../../src/protocol/client/copy/process-initiation-copy.js"
 import { canCreateProject, creationDetail, creationOn, machineStatus, projectPlacements, projectStatus, type RemoteRuntimeSummary } from "../../../../src/protocol/modules/remote/machine-picker.js"
 import type { Placement } from "../../../../src/protocol/modules/remote/relay-protocol.js"
 import type { RemoteHostCapability, RemoteHostSnapshot } from "../../host.js"

@@ -2,7 +2,7 @@
 
 import { createMemo, Match, Show, Switch } from "solid-js"
 import type { RuntimeStartupStatus } from "../../../protocol/runtime/app-service-types.js"
-import type { RuntimeFaultCopy } from "../../../protocol/client/runtime/copy/runtime-fault-copy.js"
+import type { TuiFaultNotice } from "../../tui-module.js"
 import { useTheme } from "../../context/theme.js"
 import { BOLD } from "../../terminal/text-attributes.js"
 import { RuntimeNotice } from "../notices/runtime-notice.js"
@@ -13,7 +13,7 @@ import { StartupProgress } from "./startup-progress.js"
 export function StartupViewport(props: {
   readonly foregroundKind: "pending" | "session" | undefined
   readonly status: RuntimeStartupStatus | null
-  readonly fault: RuntimeFaultCopy | null
+  readonly fault: TuiFaultNotice | null
 }) {
   const { theme } = useTheme()
   const available = () => props.foregroundKind !== "session"

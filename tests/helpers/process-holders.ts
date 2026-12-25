@@ -39,5 +39,5 @@ export async function processHoldersOver(kernel: ScriptedKernel): Promise<typeof
       boot.mockRestore()
     }
   }
-  return { own: () => over(() => fresh.own()), state: (holder) => over(() => fresh.state(holder)) }
+  return { own: () => over(() => fresh.own()), state: (holder) => over(() => fresh.state(holder)), recordedBoot: (holder) => over(() => fresh.recordedBoot(holder)) }
 }

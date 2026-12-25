@@ -1,14 +1,15 @@
 import { describe, expect, spyOn, test } from "bun:test"
 import { randomUUID } from "node:crypto"
-import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 
 import { processHolders } from "../../../../../../src/infra/process/process-holder.js"
 import { openContainedDirectory } from "../../../../../../src/infra/platform/files/descriptor-directory.js"
+import * as locks from "../../../../../../src/infra/process/locks/ownership-file-lock.js"
 import { acquireLockSyncIn, releaseLockIn } from "../../../../../../src/infra/process/locks/ownership-file-lock.js"
 import { createPersistentProcessManager } from "../../../../../../src/infra/supervision/persistent/persistent-process-manager.js"
 import { createAccountService } from "../../../../../../src/orchestration/app-service/account/account-service.js"
-import { claimHeadlessProjectExecution, claimProjectServing, leftOpen } from "../../../../../../src/orchestration/app-service/runtime/project-serving-lane.js"
+import { claimHeadlessProjectExecution, claimProjectServing, leftOpen, registerProjectExecutor } from "../../../../../../src/orchestration/app-service/runtime/project-serving-lane.js"
 import { temporaryDirectories } from "../../../../../helpers/directories.js"
 
 const temporaryRoot = temporaryDirectories()
@@ -191,7 +192,34 @@ describe("one lane per open project", () => {
   })
 })
 
+// The claim is the first step of an open, and a refused open leaves the project as it was.
+test.each([
+  { claimant: "a service", claim: (root: string) => claimProjectServing(root, "installed") },
+  { claimant: "a headless run", claim: (root: string) => claimHeadlessProjectExecution(root) },
+])("$claimant claims nothing of a project that another system may have open", async ({ claim }) => {
+  const projectRoot = project()
+  const flywheel = join(projectRoot, ".flywheel")
+  mkdirSync(flywheel, { mode: 0o700 })
+  writeFileSync(join(flywheel, "project-serving.open"), '{ "lane": "dev", "awakeForPhone": true }\n')
+  writeFileSync(join(flywheel, `project-generation.lock.shared.${randomUUID()}`), JSON.stringify({ pid: 1, owner: "other", system: "another-system" }))
+  const state = () => ({ writtenAt: statSync(flywheel).mtimeMs, files: readdirSync(flywheel).sort().map((name) => [name, readFileSync(join(flywheel, name), "utf8")]) })
+  const before = state()
+  await expect(claim(projectRoot)).rejects.toThrow("Flywheel on another system, such as a container, may have it open")
+  expect(state()).toEqual(before)
+})
+
 describe("exclusive headless project execution", () => {
+  // Two containers number their processes apart, so the service of the other one can have this process's own pid.
+  test("a service in another pid namespace refuses this one, also when its pid there is this process's pid", async () => {
+    const projectRoot = project()
+    using _holders = spyOn(locks, "sharedHoldersIn").mockImplementation((_directory, gate) => gate === "project-serving.dev.lock"
+      ? { pids: [], unreadable: 0, otherNamespacePids: [process.pid] } : { pids: [], unreadable: 0 })
+    await expect(claimProjectServing(projectRoot, "dev", 0)).rejects.toThrow(`has not released ${projectRoot} (pid ${process.pid})`)
+    await expect(claimProjectServing(projectRoot, "installed", 0)).rejects.toThrow(`is open in the dev lane (pid ${process.pid})`)
+    await expect(claimHeadlessProjectExecution(projectRoot)).rejects.toThrow(`is open in the dev lane (pid ${process.pid})`)
+    await expect(registerProjectExecutor(projectRoot, "dev", process.pid)).rejects.toThrow("another Flywheel service holds the project")
+  })
+
   test("a second host in this process is refused until the first releases", async () => {
     const projectRoot = project()
     const first = await claimHeadlessProjectExecution(projectRoot)

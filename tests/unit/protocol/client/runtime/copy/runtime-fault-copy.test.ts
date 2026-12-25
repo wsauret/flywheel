@@ -69,6 +69,21 @@ describe("runtime notice copy", () => {
     })
   })
 
+  test.each([
+    { passed: 30_000, words: "less than a minute ago" },
+    { passed: 12.5 * 60_000, words: "12 minutes ago" },
+    { passed: 90 * 60_000, words: "1 hour ago" },
+    { passed: 50 * 60 * 60_000, words: "2 days ago" },
+  ])("a project that another system may have open names that system, when it opened it ($words), and the remedy, not the lane reset", ({ passed, words }) => {
+    const copy = runtimeFaultCopy({ kind: "faulted", since: 1, cause: "project state is unavailable", refusal: { kind: "open-on-another-system", since: Date.now() - passed, running: false } }, "installed")
+    // No log explains it, and no turn of this project was running here.
+    expect(copy).toEqual({
+      tone: "fault",
+      title: "Flywheel cannot open this project: Flywheel on another system, such as a container, may have it open.",
+      remedy: `It opened the project ${words}. Close it there, then open the project again.`,
+    })
+  })
+
   // The protocol versions say which side is older, and only an older
   // client has something for the person to do.
   test("a runtime that refuses this client's protocol names its release, and asks for an update only when this client is the older one", () => {

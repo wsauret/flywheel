@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it } from "bun:test"
 import { batch, createComputed, createMemo, createRoot, createSignal } from "solid-js"
-import type { FrontendMutation, MutationResult, SessionCatalogRow } from "../../../../../src/protocol/runtime/app-service-types.js"
+import { AccountAttachFailedError, type FrontendMutation, type MutationResult, type SessionCatalogRow } from "../../../../../src/protocol/runtime/app-service-types.js"
+import { RuntimeLaneLost } from "../../../../../src/protocol/client/runtime/connection-failures.js"
 import { createSessionCreator } from "../../../../../src/tui/hooks/sessions/create-session-creator.js"
 import { createDraftCache, UNBOUND_COMPOSER_DRAFT } from "../../../../../src/tui/components/composer/create-draft-cache.js"
 import { createTabState } from "../../../../../src/tui/hooks/create-tabs.js"
@@ -188,6 +189,14 @@ describe("createSessionCreator", () => {
     expect(h.tabState.hasPendingTab(key)).toBe(false)
     expect(h.draftCache.hasDraft(key)).toBe(false)
     expect(h.toasts).toEqual([{ message: "transport failed", variant: "error" }])
+  })
+
+  it("leaves a refused project to the connection's notice, unless a message was lost with it", async () => {
+    const h = harness(() => Promise.reject(new RuntimeLaneLost(new AccountAttachFailedError("the project is refused", { kind: "open-on-another-system", since: 1, running: false }))))
+    expect(await h.startChat()).toEqual({ kind: "failed" })
+    expect(h.toasts).toEqual([])
+    await h.startChat("keep me")
+    expect(h.toasts).toHaveLength(1)
   })
 
   it("leaves a newer pending target intact when an older request fails", async () => {

@@ -1,6 +1,6 @@
 import type { Accessor } from "solid-js"
 import type { GitAiAttributionStatus } from "../../../../../protocol/git/git-ai-attribution-protocol-types.js"
-import { gitAiAttributionReading, gitAiAttributionUnavailableReason } from "../../../../../protocol/client/git-ai-attribution-copy.js"
+import { gitAiAttributionReading, gitAiAttributionUnavailableReason } from "../../../../../protocol/client/copy/git-ai-attribution-copy.js"
 import type { SettingCatalogRow } from "../../../../../protocol/settings/setting-catalog.js"
 import { cycleRowActions, type SettingsRow } from "../../../../modals/settings/settings-modal-types.js"
 

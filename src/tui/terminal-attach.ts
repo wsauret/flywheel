@@ -3,12 +3,14 @@ import type { FaultReach, ReleaseInstall } from "../protocol/client/runtime/copy
 
 /** How this terminal reaches the runtime that serves its project (ARCH-RUNTIME-005).
  *  A terminal on the runtime's own machine attaches through the local account
- *  socket of its lane, and can restart that lane's service in place. A
+ *  socket of its lane, and can restart that lane's service in place. It also
+ *  takes the person's word (`confirmEnded`) that a Flywheel on another system
+ *  that had the project open has ended (PI-INTERACTION-259). A
  *  terminal on another machine attaches through the relay as a paired device
  *  (PI-REMOTE-016): it never stops, replaces, or retires the remote machine's
  *  runtime, and the person sits at the terminal, not at the machine. */
 export type TerminalAttach =
-  | { readonly kind: "local"; readonly lane: ServeLane; readonly restart: () => Promise<never> }
+  | { readonly kind: "local"; readonly lane: ServeLane; readonly restart: () => Promise<never>; readonly confirmEnded: (since: number) => Promise<void> }
   | { readonly kind: "relay"; readonly machine: string; readonly install: ReleaseInstallState; readonly log: string }
 
 /** The release a relay terminal installs because the machine refused it as

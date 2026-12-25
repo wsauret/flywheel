@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, spyOn, test } from "bun:test";
 import { createHash, randomUUID } from "node:crypto";
-import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, statSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { openContainedDirectory } from "../../../../../src/infra/platform/files/descriptor-directory.js";
 import {
@@ -22,7 +22,9 @@ import {
 } from "../../../../../src/infra/process/locks/ownership-file-lock.js";
 import { Log } from "../../../../../src/infra/diagnostics/log.js";
 import { processHolders } from "../../../../../src/infra/process/process-holder.js";
+import { systemIdentity } from "../../../../../src/infra/process/kernel/system-identity.js";
 import { temporaryDirectories } from "../../../../helpers/directories.js";
+import { contentOf, memoryLockDirectory } from "../../../../helpers/lock-directory.js";
 import { hostKernel, processHoldersOver } from "../../../../helpers/process-holders.js";
 
 const temporaryDirectory = temporaryDirectories();
@@ -55,38 +57,17 @@ function reclaimEntries(lockPath: string): string[] {
   return readdirSync(dirname(lockPath)).filter((name) => name.includes(".reclaim."));
 }
 
+/** The fields that name the pid namespace and the container of a record's
+ *  holder. Only Linux has them. */
+const NAMESPACES = process.platform === "linux" ? { pidns: statSync("/proc/self/ns/pid").ino, container: `${statSync("/proc/self/ns/uts").ino}-${statSync("/proc/self/ns/cgroup").ino}` } : {};
+
+/** The fields of a record on disk that only Linux has: where its holder runs,
+ *  and that its file is locked. */
+function kernelLock(lockPath: string): object {
+  return process.platform === "linux" ? { ...NAMESPACES, flock: statSync(lockPath).dev } : {};
+}
+
 const LOCK = "auth.json.lock";
-
-/** A lock directory held in memory, for a case about the protocol rather than
- *  the file system, which walks the whole retry ladder to its refusal. Every
- *  attempt of the path adapter writes and fsyncs an owner file, and under the
- *  I/O of a full parallel suite those nine fsyncs stretch one case from about
- *  90 ms to more than the 5 s test deadline. */
-function memoryLockDirectory(initial: ReadonlyArray<readonly [string, string]>): LockDirectory {
-  const entries = new Map<string, string>();
-  const create = (name: string, content: string): boolean => {
-    if (entries.has(name)) return false;
-    entries.set(name, content);
-    return true;
-  };
-  for (const [name, content] of initial) create(name, content);
-  return {
-    readFile: (name) => {
-      const found = entries.get(name);
-      return found === undefined ? undefined : Buffer.from(found);
-    },
-    createExclusive: create,
-    linkFile: (existing, name) => create(name, entries.get(existing) ?? expect.unreachable(`no entry '${existing}'`)),
-    removeFile: (name) => {
-      entries.delete(name);
-    },
-    entryNames: () => [...entries.keys()],
-  };
-}
-
-function contentOf(directory: LockDirectory, name: string): string | undefined {
-  return directory.readFile(name, 4096)?.toString("utf-8");
-}
 
 describe("ownership file lock", () => {
   let ownership: LockOwnership | undefined;
@@ -99,7 +80,7 @@ describe("ownership file lock", () => {
   test("publishes only the complete lock record and releases it only for its owner", async () => {
     const lockPath = makeTmpLockPath();
     ownership = await acquireLock(lockPath);
-    expect(JSON.parse(await Bun.file(lockPath).text())).toEqual({ pid: process.pid, owner: ownership.owner, ...processHolders.own() });
+    expect(JSON.parse(await Bun.file(lockPath).text())).toEqual({ pid: process.pid, owner: ownership.owner, system: systemIdentity(), ...processHolders.own(), ...kernelLock(lockPath) });
     expect(readdirSync(dirname(lockPath))).toEqual([basename(lockPath)]);
     releaseLock({ path: lockPath, owner: "other-owner" });
     expect(JSON.parse(readFileSync(lockPath, "utf-8")).owner).toBe(ownership.owner);
@@ -122,13 +103,13 @@ describe("ownership file lock", () => {
     const warn = spyOn(Log.create({ service: "process-holder" }), "warn").mockImplementation(() => {});
     try {
       const first = await acquireLock(lockPath, 1);
-      expect(JSON.parse(await Bun.file(lockPath).text())).toEqual({ pid: process.pid, owner: first.owner });
+      expect(JSON.parse(await Bun.file(lockPath).text())).toEqual({ pid: process.pid, owner: first.owner, system: systemIdentity(), ...kernelLock(lockPath) });
       releaseLock(first);
       expect(warn).toHaveBeenCalledTimes(1);
 
       failing = false;
       ownership = await acquireLock(lockPath, 1);
-      expect(JSON.parse(await Bun.file(lockPath).text())).toEqual({ pid: process.pid, owner: ownership.owner, ...processHolders.own() });
+      expect(JSON.parse(await Bun.file(lockPath).text())).toEqual({ pid: process.pid, owner: ownership.owner, system: systemIdentity(), ...processHolders.own(), ...kernelLock(lockPath) });
       expect(warn).toHaveBeenCalledTimes(1);
     } finally {
       own.mockRestore();
@@ -339,6 +320,7 @@ describe("ownership file lock", () => {
       },
       removeFile: (name) => contained.removeFile(name),
       entryNames: () => contained.entryNames(),
+      regularFileModifiedAt: (name) => contained.regularFileModifiedAt(name),
     };
     try {
       const hold = await acquireLockIn(spy, LOCK, 1);
@@ -362,7 +344,7 @@ describe("ownership file lock", () => {
     expect(created.filter((name) => !name.includes(".owner."))).toEqual([]);
     expect(linked.filter(({ name }) => name.includes(".reclaim.")).length).toBe(2);
     expect(linked.filter(({ name }) => name.includes(".shared.")).length).toBe(1);
-    for (const { record } of linked) expect(record).toEqual({ pid: process.pid, owner: expect.any(String), ...processHolders.own() });
+    for (const { record } of linked) expect(record).toEqual({ pid: process.pid, owner: expect.any(String), system: systemIdentity(), ...NAMESPACES, ...processHolders.own() });
     expect(readdirSync(dir)).toEqual([]);
   });
 

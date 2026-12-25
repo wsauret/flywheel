@@ -33,6 +33,7 @@ function recordingBoundaries(order: string[], env: { [name: string]: string | un
     socketPath: "/scratch/flywheel-startup-test/serve.sock",
     connectionPreface: () => new Uint8Array(),
     restart: () => Promise.reject(new Error("a startup never restarts")),
+    confirmEnded: () => Promise.reject(new Error("a startup takes no person's word")),
     requestModule: () => Promise.reject(new Error("a startup sends no module request")),
     ensure: () => {
       order.push("account service launch")

@@ -110,6 +110,8 @@ test("a start the state Worker reports as failed reaches requests in its own wor
     expect(error).toMatchObject({ message: "project state is unavailable: project state workspace preparation failed: a newer release wrote workspace state epoch 99" })
     expect(startRefusalOf(error)).toEqual(refusal)
     expect(client.available).toBe(false)
+    const late = await client.control({ kind: "position.capture" }).then(() => undefined, (cause: unknown) => cause)
+    expect(startRefusalOf(late)).toEqual(refusal)
   } finally {
     restore()
   }

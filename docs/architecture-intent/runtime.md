@@ -74,6 +74,13 @@ Because: A dev service that a client started runs one fixed snapshot, so it must
 
 A project is open in at most one process of a lane and in at most one lane at a time. Same-lane replacement is exclusive: the outgoing service skips recovery only by releasing its sole serving holder atomically after a durable flush, and otherwise the successor runs full recovery. Discovery records are discovery only; each open project's state generation lease is the sole guard over durable state.
 
+## ARCH-RUNTIME-094: A holder on another system counts until it is known to be gone
+
+A holder record names the system that wrote it, and a record of another system counts as a live holder. Nobody opens, moves, joins, or rebuilds a store with such a holder, and a command that only reads a store is a holder while it reads. Its own system removes the record when the holder closes. Where two systems share one kernel, as two containers do, the kernel says whether the holder runs, and nobody is asked. For any other holder that was killed, the person's answer removes the records that they were asked about, never a later one.
+
+Because: Neither a lock of the store nor a question to the kernel crosses the border of a virtual machine, and two systems that write one store destroy it.
+Not: Reading a record of another boot as one that an earlier start of this system left.
+
 ## ARCH-RUNTIME-010: The account placement does no heavy work on its event loop
 
 The account placement constructs and invokes no runners, providers, tools, or primary store connection. Its heavy account-wide work, such as update file work and startup maintenance, runs on owned Workers off the account event loop, and no project executor composes either. Imports on the account path perform no eager expensive initialization.

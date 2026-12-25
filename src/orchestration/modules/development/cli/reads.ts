@@ -6,6 +6,7 @@ import { parseProjectionFact } from "../../../../infra/substrate/projection/even
 import { CorruptEventRowError } from "../../../../infra/substrate/store/event-store-types.js"
 import { openReadonlyEventReader } from "../../../../infra/substrate/store/sqlite-event-store.js"
 import { READ_AGE_LIMITS_MS } from "../../../../infra/diagnostics/store-read-counter.js"
+import { withStoreHeld } from "../../../workspace-state/project-state-lease.js"
 import type { CliVerb } from "../../../module-contract/cli-contribution.js"
 import { decodeSessionMetadataFactForReplay } from "../../../session/metadata/session-metadata-facts.js"
 import { addKindReads, StoreReadTotalsSchema, type KindTotals } from "../../../session/persistence/storage/store-read-totals.js"
@@ -37,7 +38,7 @@ export function reportReads(directories: Pick<StartupDirectories, "projectRoot" 
     console.log("(sessions) counts a session once per record, by the age of its newest row read.")
     printTable([["day (UTC)", "rows", "MB", ...ages], ...[...days].sort(([a], [b]) => a.localeCompare(b)).map(([day, { rows, bytes }]) => [day, ...cells(rows, total(bytes))])], 1)
   }
-  console.log(`\n${reopenedChats(resolveEventStoreDbFile(directories.projectRoot))}`)
+  console.log(`\n${withStoreHeld(directories.projectRoot, () => reopenedChats(directories.projectRoot))}`)
 }
 
 interface RolePeriod {
@@ -128,8 +129,8 @@ function printTable(rows: readonly (readonly string[])[], names: number): void {
 
 /** How often a chat became active again, by the time since its newest earlier fact, since the first chat whose creation
  *  fact reads. */
-function reopenedChats(storeFile: string): string {
-  const store = openReadonlyEventReader(storeFile)
+function reopenedChats(projectRoot: string): string {
+  const store = openReadonlyEventReader(resolveEventStoreDbFile(projectRoot))
   try {
     const chats = new Set<string>()
     const counts = REPORTED_AGES_MS.map(() => 0)

@@ -2,6 +2,8 @@ import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from
 import { join } from "node:path"
 import { afterEach, describe, expect, spyOn, test } from "bun:test"
 import { Database } from "bun:sqlite"
+import { runEventEvidence } from "../../../../src/cli/events/event-evidence"
+import { runMaintain } from "../../../../src/cli/events/event-maintain"
 import { runEventSearch } from "../../../../src/cli/events/event-search"
 import { MAX_TIMEOUT_SECONDS } from "../../../../src/cli/events/event-search-args"
 import * as hardExitClock from "../../../../src/infra/process/workers/hard-exit-clock"
@@ -58,6 +60,28 @@ describe("events search timeout guidance", () => {
     )
     expect((await runCommand(["--reconstruct", "r", "--session", "s", "--timeout", String(MAX_TIMEOUT_SECONDS)])).timeoutMessage)
       .toBe(`events search timed out after ${MAX_TIMEOUT_SECONDS}s.\n`)
+  })
+})
+
+describe("events beside a Flywheel on another system", () => {
+  const REASON = "Flywheel cannot open this project: Flywheel on another system, such as a container, may have it open. It opened the project less than a minute ago. Close it there, then open the project again. If it was killed, open the project in a terminal, which can confirm that it ended."
+
+  test.each(["search", "evidence", "maintain"])("events %s says why it reads nothing, and leaves the holder's record", async (command) => {
+    const directories = testDirectories(temporaryDirectory("event-other-system-"))
+    const { projectRoot } = directories
+    prepareWorkspaceState(directories).generation.release()
+    const holder = join(projectRoot, ".flywheel", "project-generation.lock.shared.other")
+    writeFileSync(holder, JSON.stringify({ pid: 1, owner: "other", system: "another-system" }))
+    const err: string[] = []
+    using _error = spyOn(console, "error").mockImplementation((...parts: unknown[]) => { err.push(parts.map(String).join(" ")) })
+
+    if (command === "search") err.push((await runCommand(["--list-types"], projectRoot)).err)
+    else if (command === "evidence") await runEventEvidence(["--session", "s"], projectRoot)
+    else await runMaintain(["--stats"], projectRoot)
+
+    expect(err).toEqual([REASON])
+    expect(process.exitCode).toBe(1)
+    expect(existsSync(holder)).toBe(true)
   })
 })
 

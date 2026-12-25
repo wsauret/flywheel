@@ -11,6 +11,7 @@ import { formatStorageBytes } from "../../../../../protocol/store-reclaim.js"
 import type { AuthProfileResolution } from "../../../../auth/auth-profile-manager.js"
 import type { KnownProject } from "../../../../app-service/account/known-projects.js"
 import { settleClonedProjectState } from "../../../../app-service/project-state/worker/cloned-project-state.js"
+import { withStoreHeld } from "../../../../workspace-state/project-state-lease.js"
 import { chatProfiles, cloneRoot, cloneTree, isLocalState, privateFilesOf, stageTree } from "./clone-source.js"
 import type { MachineAccount, SentAccountProfile } from "../account/machine-account.js"
 import { removeExpired, removeExport, sealExport, stagedUnit, startExport, type SealedExport, type TransferUnit } from "./machine-export.js"
@@ -138,7 +139,7 @@ export async function buildClone(plan: ClonePlan, directory: string, { directori
       const store = resolveEventStoreDbFile(project.root)
       const snapshot = join(directory, "store.sqlite")
       // The store comes first, so every file that a chat names is copied too.
-      if (existsSync(store)) await snapshotEventStore(store, snapshot)
+      if (existsSync(store)) await withStoreHeld(project.root, () => snapshotEventStore(store, snapshot))
       const entries = await cloneTree(root, project.root, runCommand, error)
       const privateFiles = await environmentFiles(directories, root, target, await privateFilesOf(entries, root, runCommand))
       const held = new Set(privateFiles.map(({ path }) => path))

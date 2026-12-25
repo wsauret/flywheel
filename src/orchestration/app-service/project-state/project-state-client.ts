@@ -143,7 +143,10 @@ export function createProjectStateClient(
   const pending = new Map<number, PendingRequest>()
   const totals = { control: { items: 0, bytes: 0 }, execution: { items: 0, bytes: 0 } }
   let nextId = 1
-  let available = true
+  /** Why no request reaches the state Worker any more. Every later request
+   *  fails with it, so a caller that comes after a refused start still learns
+   *  the refusal. */
+  let ended: ProjectStateUnavailableError | undefined
   let closing: Promise<void> | undefined
   let idle: (() => void) | undefined
   const itself: ProjectStateSender = { kind: "client" }
@@ -169,7 +172,7 @@ export function createProjectStateClient(
     }
   })
   const stopSessionChanges = transport.onSessionChange((change) => {
-    if (available) for (const listener of sessionListeners) listener(change)
+    if (!ended) for (const listener of sessionListeners) listener(change)
   })
   const contentStaging: SessionContentStagingPort = {
     async provenNodes(sessionId, sha256s) {
@@ -331,10 +334,10 @@ export function createProjectStateClient(
     }
   }
   transport.onClose((reason, cause) => {
-    available = false
+    const error = new ProjectStateUnavailableError(reason, cause)
+    ended ??= error
     // A closed transport never comes back, so the window answers nothing more.
     commitWindow?.close()
-    const error = new ProjectStateUnavailableError(reason, cause)
     for (const pendingRequest of pending.values()) pendingRequest.reject(error)
     pending.clear()
     freshness?.end(error)
@@ -356,7 +359,7 @@ export function createProjectStateClient(
     answer: (served: ProjectStateServed) => T,
     unread?: (frame: ProjectStateResponseFrame) => T,
   ): Promise<T> {
-    if (!available) return Promise.reject(new ProjectStateUnavailableError("worker closed"))
+    if (ended) return Promise.reject(ended)
     const outbound = transport.prepare?.({ id: nextId, lane, operation }) ?? { id: nextId, lane, operation }
     try {
       validateProjectStateRequest(outbound)
@@ -430,7 +433,7 @@ export function createProjectStateClient(
   }
 
   const capturePosition = freshness
-    ? () => available ? freshness.barrier() : Promise.reject(new ProjectStateUnavailableError("worker closed"))
+    ? () => ended ? Promise.reject(ended) : freshness.barrier()
     : requestCapture
 
   const readPage: ProjectStateClient["readPage"] = async (query, upperPosition, afterPosition, tolerant, requestedContent, evidence) => {
@@ -528,7 +531,7 @@ export function createProjectStateClient(
 
   const client: ProjectStateClient = {
     get available() {
-      return available
+      return ended === undefined
     },
     sessions,
     writer,
@@ -635,9 +638,9 @@ export function createProjectStateClient(
     readPage,
     close() {
       if (closing) return closing
-      available = false
+      ended ??= new ProjectStateUnavailableError("worker closed")
       commitWindow?.close()
-      freshness?.end(new ProjectStateUnavailableError("worker closed"))
+      freshness?.end(ended)
       stopSessionChanges()
       sessionListeners.clear()
       const drained = pending.size === 0 ? Promise.resolve() : new Promise<void>((resolve) => { idle = resolve })

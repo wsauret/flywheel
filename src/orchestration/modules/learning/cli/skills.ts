@@ -237,7 +237,7 @@ export async function runSkillsCleanup(args: readonly string[], directories: Sta
   }
 
   const { runSkillCorpusCleanupForProject } = await import("../maintenance/skill-corpus-cleanup-host.js")
-  const result = await withEventStore(directories.projectRoot, (store) => runSkillCorpusCleanupForProject({ directories, launcher, reader: asAsyncEventReadSurface(store), writer: asAsyncEventWriter(store), force: true }))
+  const result = await withProjectState(directories, () => withEventStore(directories.projectRoot, (store) => runSkillCorpusCleanupForProject({ directories, launcher, reader: asAsyncEventReadSurface(store), writer: asAsyncEventWriter(store), force: true })))
   const report = result.kind === "completed"
     ? { outcome: result.kind, corePackages: result.corePackages, candidates: result.candidates, archived: result.archived.length }
     : result.kind === "refused" || result.kind === "campaign-deferred"

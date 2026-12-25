@@ -46,6 +46,9 @@ interface ConnectionAdmission {
  * runtime's is checked where every host attaches, at the protocol's event
  * attach, not here.
  *
+ * A `confirm-ended` attach takes the person's word about a project's holder on
+ * another system. It opens no project: its client attaches again.
+ *
  * A `module` attach sends one request to a module's account-lifetime service
  * and opens no project. Its answers stream on the connection until the
  * service ends the request, and a close before then withdraws it. */
@@ -75,6 +78,10 @@ export function createAccountSocketRouter<Connection extends object | string | n
   readonly client: () => Promise<SettledControlUiAssetState>
   /** The link that answers a `browser` attach once its project serves its page. */
   readonly browserLink: () => Promise<string>
+  /** Serves a `confirm-ended` attach: settles once no owner on another system
+   *  that came until `since` is recorded. A rejection is the failure the client
+   *  reads. */
+  readonly confirmEnded: (canonicalProjectRoot: string, since: number) => Promise<void>
   /** How often an attach whose project is still opening repeats the step the
    *  open has reached. A step can run for minutes without another report, and
    *  a client takes a longer quiet for a dead service. */
@@ -149,6 +156,20 @@ export function createAccountSocketRouter<Connection extends object | string | n
         await send(connection, client.kind === "resolved"
           ? { kind: "client", bundle: { dir: join(client.root, result.host), identity: client.identity } }
           : { kind: "failed", error: client.error })
+        connections.delete(connection)
+        return "accepted"
+      }
+      if (result.intent === "confirm-ended") {
+        if (result.remainder.length > 0) {
+          connections.delete(connection)
+          return "rejected"
+        }
+        try {
+          await options.confirmEnded(result.projectRoot, result.since)
+          await send(connection, { kind: "confirmed" })
+        } catch (cause) {
+          await send(connection, { kind: "failed", error: errorMessage(cause) })
+        }
         connections.delete(connection)
         return "accepted"
       }

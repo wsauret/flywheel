@@ -12,6 +12,7 @@ import {
   type StepEfficiencySummary,
   summarizeStepEfficiency,
 } from "../diagnostics/step-efficiency-projection.js"
+import { withStoreHeld } from "../../../workspace-state/project-state-lease.js"
 import type { CliVerb } from "../../../module-contract/cli-contribution.js"
 
 type Mode = "steps" | "interval"
@@ -52,10 +53,10 @@ export const efficiencyVerb: CliVerb = {
         return
       }
 
-      const events = readEventStoreFile(dbPath, (store) => [
+      const events = withStoreHeld(directories.projectRoot, () => readEventStoreFile(dbPath, (store) => [
         ...store.read({ aggregateId: `session:${options.sessionId}` }),
         ...store.read({ aggregateId: `workflow:${options.sessionId}` }),
-      ]).sort((left, right) => left.position - right.position)
+      ])).sort((left, right) => left.position - right.position)
       const entries = loadStepEfficiencyFromEvents(events, options.interval).filter((entry) =>
         options.mode === "steps" || hasStepActivity(entry)
       )

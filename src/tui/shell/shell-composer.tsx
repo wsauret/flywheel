@@ -9,7 +9,7 @@ import { startupTrace } from "../../infra/diagnostics/startup-trace.js"
 import type { AttachedRuntimeClient } from "../../protocol/runtime/app-service-types.js"
 import type { ProviderSetup } from "../../protocol/client/providers/provider-setup.js"
 import type { Clipboard } from "../terminal/clipboard.js"
-import type { TuiFaultNotice } from "../tui-module.js"
+import type { TuiFaultAction, TuiFaultNotice } from "../tui-module.js"
 import { createCommandDispatch, createCommandUsageRecorder } from "../commands/command-dispatch.js"
 import { exitTUI } from "../terminal/exit.js"
 import { Composer } from "../components/composer/composer.js"
@@ -35,6 +35,7 @@ interface ShellCommandsDeps {
   readonly providerSetup: Accessor<ProviderSetup>
   readonly dispatchOutputCommand: (type: OutputWindowCommandType) => void
   readonly findBar: FindBar
+  readonly faultAction: Accessor<TuiFaultAction | undefined>
 }
 
 /** The composer's command line and the shell's keys: slash command dispatch,
@@ -86,6 +87,7 @@ export function createShellCommands(deps: ShellCommandsDeps) {
     chat: composer.chat,
     openSessionsModal: modals.openSessionsModal,
     sessionControls: composer.sessionControls,
+    faultAction: deps.faultAction,
     overlay,
     questionInput,
     promptPopup: composer.popupKeySlot,

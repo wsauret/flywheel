@@ -1,5 +1,5 @@
 import { errorMessage } from "../../../../infra/diagnostics/error-message.js"
-import { LINGER_NOTICE_PREFIX, lingerNotice } from "../../../../protocol/client/process-initiation-copy.js"
+import { LINGER_NOTICE_PREFIX, lingerNotice } from "../../../../protocol/client/copy/process-initiation-copy.js"
 import { bootstrapInstallerUrl } from "../../../../protocol/installation.js"
 import type { MachinePicker, RemoteRuntimeSummary } from "../../../../protocol/modules/remote/machine-picker.js"
 import { pairingRuntimeId, parsePairingCodeUrl } from "../../../../protocol/modules/remote/relay-protocol.js"

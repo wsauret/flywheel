@@ -4,6 +4,8 @@ import { dirname } from "node:path"
 import { runSessionsList } from "../../../../src/cli/commands/sessions.js"
 import { rootCliAction } from "../../../../src/cli/root-args.js"
 import { resolveEventStoreDbFile } from "../../../../src/infra/platform/files/paths.js"
+import { RuntimeLaneLost } from "../../../../src/protocol/client/runtime/connection-failures.js"
+import { AccountAttachFailedError } from "../../../../src/protocol/runtime/app-service-types.js"
 import { temporaryDirectories, testDirectories } from "../../../helpers/directories.js"
 import { runtimeQuery, type QueryAnswers } from "../../../helpers/runtime-dispatch.js"
 import { statusView } from "../../../helpers/runtime-views.js"
@@ -113,6 +115,16 @@ test("prints a safe single line with the full ID first", async () => {
   expect(lines).toContainEqual(expect.stringMatching(/^abcdef123456 +Recent +\d{4}-\d\d-\d\d \d\d:\d\d:\d\d +Test colors$/))
   expect(lines).toContainEqual(expect.stringMatching(/^0123456789ab +Recent +unknown +Older chat$/))
   expect(JSON.parse((await run("--json")).stdout)).toContainEqual(expect.objectContaining({ id: undated.id, lastActiveAt: null }))
+})
+
+test.each([
+  { refusal: { kind: "open-on-another-system", since: Date.now() - 12.5 * 60_000, running: false }, words: "Flywheel cannot open this project: Flywheel on another system, such as a container, may have it open. It opened the project 12 minutes ago. Close it there, then open the project again. If it was killed, open the project in a terminal, which can confirm that it ended." },
+  { refusal: { kind: "open-on-another-system", since: Date.now() - 12.5 * 60_000, running: true }, words: "Flywheel cannot open this project: Flywheel on another system, such as a container, may have it open. It opened the project 12 minutes ago. Close it there, then open the project again." },
+  { refusal: { kind: "state-from-newer-release", stateEpoch: 99, readableEpoch: 2 }, words: "Flywheel cannot open this project: a newer Flywheel release saved its state (state version 99; this release reads version 2). Update Flywheel with `flywheel update`, then open the project again." },
+] as const)("says why the project was refused ($refusal)", async ({ refusal, words }) => {
+  // The transport wraps the refusal in its own error, which says only that an open failed.
+  const { run } = listing({ snapshot: () => { throw new RuntimeLaneLost(new Error("An error occurred during Open", { cause: new AccountAttachFailedError("refused", refusal) })) } })
+  expect(await run()).toEqual({ code: 1, stdout: "", stderr: `Could not list chats: ${words}` })
 })
 
 test("reports a failed read only on stderr and releases the client", async () => {

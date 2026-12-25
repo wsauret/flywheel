@@ -137,8 +137,20 @@ export interface TuiErrorReport {
   readonly copyText: () => string
 }
 
+/** The one act by which the person ends a fault, which its notice offers as a
+ *  button and on the Resume chord: a faulted project has nothing to resume. */
+export interface TuiFaultAction {
+  readonly label: string
+  /** What the act can cost when the person is wrong. */
+  readonly risk: string
+  /** The act runs, so another press does nothing. */
+  readonly busy: () => boolean
+  readonly run: () => void
+}
+
 export interface TuiFaultNotice extends RuntimeFaultCopy {
   readonly copyReport?: () => void
+  readonly action?: TuiFaultAction
 }
 export interface TuiFaultNoticeHost {
   readonly client: Pick<RuntimeClient, "query">

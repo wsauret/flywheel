@@ -10,7 +10,8 @@
  *  own exit or crash or a wedge the account proved before it reported ready.
  *  A stop the account asks for, an external
  *  signal, a lost guardian or channel, and an error on the account's side
- *  are never a failed open.
+ *  are never a failed open. Neither is a project that another system, such as
+ *  a container, may have open: every build refuses it the same way.
  *
  *  The first ready generation in this process records the proof: the start
  *  record names the installed build, and the dev lane's proof record names
@@ -43,6 +44,7 @@ import { errorMessage } from "../../infra/diagnostics/error-message.js";
 import { Log } from "../../infra/diagnostics/log.js";
 import type { BuildRef } from "../../infra/update/build-identity.js";
 import { ownBuild } from "../../infra/update/live-builds.js";
+import { startRefusalOf } from "../../protocol/runtime/serve-handshake.js";
 import { provedBuild, recordBuildProved } from "../../infra/update/service-start-record.js";
 import type { RollbackKeptCause } from "./install-engine.js";
 import { refusedBuild } from "./refused-build.js";
@@ -64,8 +66,8 @@ export interface BuildProof {
   executorReady(): void;
   /** A project of this build failed to open by a failure of its own: its
    *  state Worker ended before it served, or an executor ended before it
-   *  reported ready. */
-  failedToOpen(): void;
+   *  reported ready. `cause` is why, when the caller has it. */
+  failedToOpen(cause?: unknown): void;
 }
 
 /** What asked for the replacement that returns a lane to its proved build,
@@ -196,8 +198,8 @@ export function createBuildFallback(options: {
       }
       prove();
     },
-    failedToOpen() {
-      if (proved || returned || stays) return;
+    failedToOpen(cause) {
+      if (proved || returned || stays || startRefusalOf(cause)?.kind === "open-on-another-system") return;
       failedOpens += 1;
       if (failedOpens < FAILED_OPENS_BEFORE_RETURN || returning) return;
       returning = true;

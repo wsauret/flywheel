@@ -2,7 +2,7 @@ import { createMemo, createSignal, onCleanup, Show } from "solid-js"
 import { Key } from "@solid-primitives/keyed"
 import QRCode from "qrcode"
 
-import { lingerNotice } from "../../../../src/protocol/client/process-initiation-copy.js"
+import { lingerNotice } from "../../../../src/protocol/client/copy/process-initiation-copy.js"
 import { PAIR_FROM_INSTALLED_APP, remoteDomain, REMOTE_COMMAND_NAME } from "../../../../src/protocol/modules/remote.js"
 import { useClient } from "../../app/client-context.js"
 import { pageDomainReader } from "../../client/domains/module-domain-views.js"

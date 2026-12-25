@@ -24,6 +24,7 @@ describe("serve handshake", () => {
     { kind: "port-in-use", port: 41000 },
     { kind: "state-from-newer-release", stateEpoch: 99, readableEpoch: 2 },
     { kind: "state-from-older-release", stateEpoch: 1 },
+    { kind: "open-on-another-system", since: 1_750_000_000_000.25, running: true },
     { kind: "user-manager-unanswered" },
   ];
   const lines = (text: string) => text.split("\n").filter((line) => line.length > 0);

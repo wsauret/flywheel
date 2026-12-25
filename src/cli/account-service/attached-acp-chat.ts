@@ -1,10 +1,10 @@
 import type { StartupDirectories } from "../../infra/platform/files/directory-authorities.js"
-import { errorMessage } from "../../infra/diagnostics/error-message.js"
 import type { RuntimeStartupStatus } from "../../protocol/runtime/app-service-types.js"
 import type { ChatSettlementOutcome } from "../../protocol/session/chat-settlement-protocol-types.js"
 import { AuthProfileManager } from "../../orchestration/auth/auth-profile-manager.js"
 import { acpFraming } from "../../orchestration/app-service/headless/acp-chat.js"
 import { runHeadlessChatChannel, type ChatTransport } from "../../orchestration/app-service/headless/headless-chat-channel.js"
+import { projectFailureText } from "../../protocol/client/copy/start-failure-copy.js"
 import { createAccountRuntimeAttach } from "./runtime-attach.js"
 import { launchRuntimeClient } from "./runtime-launch.js"
 
@@ -47,7 +47,7 @@ export async function runAttachedAcpChat(options: AttachedAcpChatOptions): Promi
     await attach.ensure(report)
   } catch (error) {
     attach.close()
-    progressWriter(`Headless chat failed: ${errorMessage(error)}`)
+    progressWriter(`Headless chat failed: ${projectFailureText(error)}`)
     return 1
   }
   const runtime = await launchRuntimeClient({ ...directories, attach })
@@ -58,7 +58,7 @@ export async function runAttachedAcpChat(options: AttachedAcpChatOptions): Promi
       input: options.input, write: options.write, progressWriter, framing, ...(authProfile === undefined ? {} : { authProfile }),
     })
   } catch (error) {
-    progressWriter(`Headless chat failed: ${errorMessage(error)}`)
+    progressWriter(`Headless chat failed: ${projectFailureText(error)}`)
   } finally {
     await runtime.dispose()
     framing.close()

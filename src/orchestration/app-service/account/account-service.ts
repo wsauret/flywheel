@@ -5,8 +5,14 @@ import { DebugLog } from "../../../infra/diagnostics/debug-log.js"
 import { errorDetail, errorMessage } from "../../../infra/diagnostics/error-message.js"
 import { Log } from "../../../infra/diagnostics/log.js"
 import { durationMs } from "../../../infra/diagnostics/operation-log.js"
+import { coalesceRepeats } from "../../../infra/diagnostics/repeat-coalescer.js"
+import { startRefusalOf } from "../../../protocol/runtime/serve-handshake.js"
 
 const log = Log.create({ service: "account-service" })
+
+/** How long the refusals of one project count before their number is recorded,
+ *  when nothing ends them sooner. */
+const REFUSALS_WINDOW_MS = 24 * 60 * 60_000
 
 /** The claim of a composition that shares its projects with no other process. */
 const UNCLAIMED: ProjectServingClaim = { release() {}, continues: false, leave() {} }
@@ -93,6 +99,16 @@ export function createAccountService<Runtime extends AccountProjectRuntime>(opti
   const projects = new Map<string, OwnedProjectSlot<Runtime>>()
   const claims = new Map<string, ProjectServingClaim>()
   const listeners = new Set<(projectRoot: string, project: ProjectSlot<Runtime> | undefined) => void>()
+  const recordFailure = (root: string, failure: { readonly requester: ProjectOpenRequester | undefined; readonly durationMs: number; readonly error: unknown }): void => {
+    log.error("project open failed", { projectRoot: root, ...failure, error: errorMessage(failure.error), errorDetail: errorDetail(failure.error) })
+  }
+  // Another system can keep a project open for days, and every terminal and
+  // every saved wake asks for it again within a minute.
+  const openElsewhere = coalesceRepeats<Parameters<typeof recordFailure>[1]>({
+    windowMs: REFUSALS_WINDOW_MS,
+    first: recordFailure,
+    repeated: (root, { count, windowMs }) => { log.info("project open was refused again while another system may have the project open", { projectRoot: root, refusals: count, windowMs }) },
+  })
   let admission: "starting" | "open" | "closed" = "starting"
   // Settles when admission leaves `starting`, either way; each open that
   // waits for it then asks again.
@@ -174,10 +190,16 @@ export function createAccountService<Runtime extends AccountProjectRuntime>(opti
           transition(root, { state: "open", runtime })
           DebugLog.record({ type: "account.project.open.ready", payload: { projectRoot: root } })
         }
+        openElsewhere.end(root)
         log.info("project opened", { projectRoot: root, requester, durationMs: durationMs(started) })
         openingCompletion.resolve(runtime)
       } catch (error) {
-        log.error("project open failed", { projectRoot: root, requester, durationMs: durationMs(started), error: errorMessage(error), errorDetail: errorDetail(error) })
+        const failure = { requester, durationMs: durationMs(started), error }
+        if (startRefusalOf(error)?.kind === "open-on-another-system") openElsewhere.observe(root, failure)
+        else {
+          openElsewhere.end(root)
+          recordFailure(root, failure)
+        }
         const releaseErrors: unknown[] = []
         if (slot.runtime) {
           try {
@@ -299,6 +321,7 @@ export function createAccountService<Runtime extends AccountProjectRuntime>(opti
           projectBarriers: [...projects.keys()].map((root) => () => closeCanonical(root, "account service stopping")),
           closeSharedResources: options.closeSharedResources ?? (() => Promise.resolve()),
         })
+        openElsewhere.end()
         if (result.kind === "blocked") throw result.error
       })()
       return disposal

@@ -6,7 +6,7 @@ import type { StartupDirectories } from "../../infra/platform/files/directory-au
 import { accountServeErrorLogPath, accountServeRecordPath, accountServeSocketPath } from "../../infra/platform/files/paths.js"
 import { launchPersistentSubprocess, type PersistentSubprocess } from "../../infra/supervision/persistent/persistent-subprocess.js"
 import { startupTrace } from "../../infra/diagnostics/startup-trace.js"
-import type { RuntimeStartupStatus } from "../../protocol/runtime/app-service-types.js"
+import { AccountAttachFailedError, type RuntimeStartupStatus } from "../../protocol/runtime/app-service-types.js"
 import { createAccountAttachResponseReader, encodeAccountAttach, type AccountModuleAnswerHandler, type AccountModuleRequest } from "../../protocol/runtime/account-attach.js"
 import { requestAccountModule } from "./account-module-request.js"
 import { RUNTIME_PROTOCOL_VERSION } from "../../protocol/runtime-liveness.js"
@@ -83,6 +83,11 @@ export interface AccountRuntimeAttach {
    *  project list that lets one browser in once, within minutes. Rejects with
    *  the reason when the project cannot serve its page. */
   openProject(): Promise<string>
+  /** States the person's word that the Flywheel on another system that had
+   *  the project open has ended, so the next attach can open the project.
+   *  `since` is the time that the refusal of the project named.
+   *  Rejects with the reason when the service could not act on it. */
+  confirmEnded(since: number): Promise<void>
   /** Sends `request` to the account-lifetime service of `module` on a
    *  connection that opens no project, and calls `onAnswer` with each answer
    *  until the service ends the request. Rejects with the service's failure,
@@ -196,11 +201,21 @@ export function createAccountRuntimeAttach(options: AccountRuntimeAttachOptions,
       return restartInFlight
     },
     openProject() {
-      return openAccountProject(socketPath, new TextEncoder().encode(encodeAccountAttach({
+      return askAboutProject(socketPath, new TextEncoder().encode(encodeAccountAttach({
         intent: "browser",
         projectRoot: options.projectRoot,
         credential: Redacted.value(credential),
-      })))
+      })), (answer) => answer.kind === "browser" ? { value: answer.link } : undefined)
+    },
+    async confirmEnded(since) {
+      // The service can have slept since it refused the project.
+      await ensure(() => {})
+      await askAboutProject(socketPath, new TextEncoder().encode(encodeAccountAttach({
+        intent: "confirm-ended",
+        projectRoot: options.projectRoot,
+        since,
+        credential: Redacted.value(credential),
+      })), (answer) => answer.kind === "confirmed" ? { value: undefined } : undefined)
     },
     requestModule(module, request, onAnswer) {
       return requestAccountModule(socketPath, new TextEncoder().encode(encodeAccountAttach({ intent: "module", module, request, credential: Redacted.value(credential) })), onAnswer)
@@ -213,11 +228,15 @@ export function createAccountRuntimeAttach(options: AccountRuntimeAttachOptions,
   }
 }
 
-/** Authenticates one short-lived account connection and waits until its
- * canonical project serves its page, which the link in the answer states.
- * Closing it leaves registration durable while the normal idle owner decides
- * when the runtime can sleep. */
-function openAccountProject(socketPath: string, preface: Uint8Array): Promise<string> {
+/** Sends one request about a project on a short-lived account connection, and
+ * waits for the answer that `accept` takes. Closing the connection leaves
+ * registration durable while the normal idle owner decides when the runtime
+ * can sleep. */
+function askAboutProject<A>(
+  socketPath: string,
+  preface: Uint8Array,
+  accept: (answer: ReturnType<ReturnType<typeof createAccountAttachResponseReader>["push"]>) => { readonly value: A } | undefined,
+): Promise<A> {
   const reader = createAccountAttachResponseReader()
   return new Promise((resolve, reject) => {
     let settled = false
@@ -234,14 +253,15 @@ function openAccountProject(socketPath: string, preface: Uint8Array): Promise<st
         data(socket, chunk) {
           try {
             const result = reader.push(chunk)
-            if (result.kind === "browser") finish(socket, () => { resolve(result.link) })
-            else if (result.kind === "failed") finish(socket, () => { reject(new Error(result.error)) })
+            const accepted = accept(result)
+            if (accepted !== undefined) finish(socket, () => { resolve(accepted.value) })
+            else if (result.kind === "failed") finish(socket, () => { reject(new AccountAttachFailedError(result.error, result.refusal)) })
           } catch (error) {
             finish(socket, () => { reject(error) })
           }
         },
         error(socket, error) { finish(socket, () => { reject(error) }) },
-        close() { finish(undefined, () => { reject(new Error("The account service closed before the project was ready")) }) },
+        close() { finish(undefined, () => { reject(new Error("The account service closed before it answered for the project")) }) },
       },
     }).catch((error: unknown) => { finish(undefined, () => { reject(error) }) })
   })

@@ -21,6 +21,8 @@ import { bootIdentity, processStart, type BootIdentity, type ProcessStart } from
  *
  *  - JSON: the fields sit flat beside the record's own `pid` and `owner`.
  *    Earlier builds read a record by `pid` and `owner` and ignore the rest.
+ *    A lock record also names its system and its kernel lock there
+ *    (`ownership-file-lock.ts`).
  *  - Text (the session owner record): `<pid>[ <v> <start>[ <boot>]]`. A bare
  *    decimal is the case without identity. With the largest Linux pid
  *    (4194304), a 20-digit start, and a boot, the text is 63 bytes, below the
@@ -72,6 +74,13 @@ interface ProcessHolders {
    *  reason. */
   own(): HolderIdentity | undefined
   state(holder: ProcessHolder): HolderState
+  /** Which boot the record names. A record of `this` boot comes from the
+   *  kernel that this system runs on, also when a container or the host of
+   *  one wrote it. An earlier start of this system wrote a record of
+   *  `another` boot, or another system did, also when this system names no
+   *  boot. A record that names no boot, or a boot that this system cannot
+   *  compare now, is `unproven`. */
+  recordedBoot(holder: ProcessHolder): "this" | "another" | "unproven"
 }
 
 const log = Log.create({ service: "process-holder" })
@@ -134,6 +143,12 @@ function createProcessHolders(kernel: HolderKernel): ProcessHolders {
   }
 
   return {
+    recordedBoot(holder) {
+      if (holder.kind !== "identified" || holder.identity.boot === undefined) return "unproven"
+      const host = readHostBoot()
+      if (host.kind === "unproven") return "unproven"
+      return host.kind === "boot" && host.id === holder.identity.boot ? "this" : "another"
+    },
     own() {
       if (own !== undefined) return own
       const read = readOwn()

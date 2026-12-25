@@ -17,6 +17,7 @@ import { activeBuildDir } from "../../../../src/infra/update/active-build.js";
 import { provedBuild, recordBuildProved } from "../../../../src/infra/update/service-start-record.js";
 import { createUpdateAuthority, UPDATE_PROTOCOL_VERSION } from "../../../../src/infra/update/update-authority.js";
 import { type BuildFallbackTrigger, type BuildProof, createBuildFallback, type FallbackBuild } from "../../../../src/orchestration/update/build-fallback.js";
+import { ServeStartupFailure } from "../../../../src/protocol/runtime/serve-handshake.js";
 // The fallback loads the install engine lazily on its first return. Its cold
 // load takes seconds on a loaded runner, so it happens here, with the file,
 // and not inside the timeout of the first test that returns.
@@ -100,6 +101,19 @@ describe("the installed lane", () => {
     await Bun.sleep(5);
     expect(requests).toHaveLength(1);
     expect(provedBuild(userDataRoot)).toEqual(PROVED);
+  });
+
+  test("a project that another system may have open says nothing about the build, so it never counts toward the return", async () => {
+    const fallback = installedFallback();
+    const refused = new Error("project state is unavailable", { cause: new ServeStartupFailure("open elsewhere", { kind: "open-on-another-system", since: 1, running: false }) });
+    for (let open = 0; open < 5; open += 1) fallback.failedToOpen(refused);
+    failOpens(fallback, 2);
+    await Bun.sleep(5);
+    expect(requests).toEqual([]);
+    expect(currentBuild()).toBe(`versions/${FAILED.version}/${FAILED.buildId}`);
+    fallback.failedToOpen(new Error("the store could not be recovered"));
+    await eventually(() => requests.length === 1);
+    expect(requests).toMatchObject([{ failedOpens: 3 }]);
   });
 
   test("a ready executor proves the build once, says so once, and no failed open after it counts", async () => {

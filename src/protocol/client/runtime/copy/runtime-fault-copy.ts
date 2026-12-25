@@ -10,8 +10,9 @@ export interface RuntimeFaultCopy {
   readonly title: string
   /** What to do about it, or what Flywheel does about it. */
   readonly remedy: string
-  /** Where the details are, and what happened to work in flight. */
-  readonly detail: string
+  /** Where the details are, and what happened to work in flight. Absent when
+   *  no log explains the fault and it interrupted no work. */
+  readonly detail?: string
 }
 
 /** A cause can carry a stack or a process's last output; the notice shows its first line. */
@@ -122,6 +123,16 @@ function projectCopy(project: NonNullable<RemoteReach["project"]>, machine: stri
   }
 }
 
+/** A time that has passed, as words. A clock time would mislead here, because a
+ *  container often runs in another time zone than its host. */
+function timeAgo(time: number): string {
+  const minutes = Math.floor((Date.now() - time) / 60_000)
+  if (minutes < 1) return "less than a minute ago"
+  const words = new Intl.RelativeTimeFormat("en")
+  if (minutes < 60) return words.format(-minutes, "minute")
+  return minutes < 24 * 60 ? words.format(-Math.floor(minutes / 60), "hour") : words.format(-Math.floor(minutes / (24 * 60)), "day")
+}
+
 /** The notice for a start that the service refused with a named cause,
  *  whose remedy is not the lane reset alone. A held hub port names the reset
  *  for the case that the program on it is an earlier Flywheel, and the
@@ -152,6 +163,12 @@ export function startRefusalCopy(refusal: ServeStartRefusal, reach?: FaultReach)
         tone: "fault",
         title: `Flywheel cannot open this project: an earlier Flywheel release saved its state (state version ${refusal.stateEpoch}), and this release no longer reads it.`,
         remedy: "Move the `.flywheel` folder of the project aside, then open the project again. The folder that you moved keeps the earlier chats.",
+      }
+    case "open-on-another-system":
+      return {
+        tone: "fault",
+        title: "Flywheel cannot open this project: Flywheel on another system, such as a container, may have it open.",
+        remedy: `It opened the project ${timeAgo(refusal.since)}. Close it there, then open the project again.`,
       }
     case "user-manager-unanswered":
       return {
@@ -236,6 +253,7 @@ export function runtimeFaultCopy(health: Exclude<RuntimeHealth, { kind: "healthy
     }
     case "faulted": {
       if (health.refusal?.kind === "protocol-mismatch") return protocolRefusalCopy(health.refusal, reach)
+      if (health.refusal?.kind === "open-on-another-system") return startRefusalCopy(health.refusal, reach)
       if (health.refusal !== undefined) return { ...startRefusalCopy(health.refusal, reach), detail: faultDetail(reach) }
       return { ...unansweredCopy(firstLine(health.cause), reach), detail: faultDetail(reach) }
     }

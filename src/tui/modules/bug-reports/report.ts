@@ -126,7 +126,7 @@ export function reportFaultNotice(notice: TuiFaultNotice, health: RuntimeHealth,
   if (report === undefined) return notice
   const status = faultReportStatus(report)
   return {
-    ...notice, detail: `${notice.detail}\n${status}`,
+    ...notice, detail: notice.detail === undefined ? status : `${notice.detail}\n${status}`,
     ...(report.kind !== "sent" ? {
       copyReport: () => {
         void (async () => {

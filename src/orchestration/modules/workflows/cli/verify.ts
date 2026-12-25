@@ -26,6 +26,7 @@ import type { FieldMap } from "../../../../workflows/output-contract/grammar.js"
 import type { CommittedWorkflowControl } from "../../../../workflows/control-facts/committed-control.js"
 import { coverageText, selectionText, roundTarget } from "../../../../protocol/client/work/workflow/workflow-progress.js"
 import { createInstalledDefinitionRegistry } from "../../../app-service/definitions/definition-catalog.js"
+import { withStoreHeld } from "../../../workspace-state/project-state-lease.js"
 
 interface WorkflowVerifyDependencies {
   /** Revision the verified identity is composed from, so a report describes the
@@ -291,15 +292,16 @@ function contextExclusionLines(facts: readonly StoredFact[], toolContent: Conten
 }
 
 /** Read one workflow aggregate from the project's store through a
- *  read-only connection. It opens no workspace state and runs no migration,
- *  because either one can write. */
+ *  read-only connection. It runs no migration, because one can write. */
 function verifyStoredWorkflowRun(workflowId: string, directories: ProjectDirectories): WorkflowRunVerification {
-  const reader = openReadonlyEventReader(resolveEventStoreDbFile(directories.projectRoot))
-  try {
-    return verifyWorkflowRun(workflowId, reader.readTolerant({ aggregateId: workflowAggregateId(workflowId) }), reader.toolContent)
-  } finally {
-    reader.close()
-  }
+  return withStoreHeld(directories.projectRoot, () => {
+    const reader = openReadonlyEventReader(resolveEventStoreDbFile(directories.projectRoot))
+    try {
+      return verifyWorkflowRun(workflowId, reader.readTolerant({ aggregateId: workflowAggregateId(workflowId) }), reader.toolContent)
+    } finally {
+      reader.close()
+    }
+  })
 }
 
 export async function runWorkflowVerify(args: readonly string[], directories: ProjectDirectories): Promise<0 | 1 | 2> {

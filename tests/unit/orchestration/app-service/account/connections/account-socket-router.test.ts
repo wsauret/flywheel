@@ -9,6 +9,7 @@ const encoder = new TextEncoder();
 const remainBusy = async (): Promise<"busy"> => "busy";
 // No module service serves these routers; a test that sends a module request supplies its own.
 const noModules = async (): Promise<void> => { throw new Error("no module service in this test"); };
+const noWord = async (): Promise<void> => { throw new Error("no person's word in this test"); };
 const browserLink = async (): Promise<string> => "http://127.0.0.1:41000/#code=one";
 const identity = "b".repeat(64);
 const clientRoot = "/opt/flywheel/webview";
@@ -38,6 +39,7 @@ describe("account socket router", () => {
       answerCutover: answer("cutover", ["busy", "retiring"]),
       answerRestart: answer("restart", ["busy", "retiring"]),
       browserLink,
+      confirmEnded: noWord,
       moduleRequest: noModules,
       openProject: async () => {
         projectOpens += 1;
@@ -72,6 +74,7 @@ describe("account socket router", () => {
       answerCutover: remainBusy,
       answerRestart: remainBusy,
       browserLink,
+      confirmEnded: noWord,
       moduleRequest: noModules,
       client,
       canonicalizeProjectRoot: (root) => `/real${root}`,
@@ -133,6 +136,7 @@ describe("account socket router", () => {
       answerCutover: remainBusy,
       answerRestart: remainBusy,
       browserLink,
+      confirmEnded: noWord,
       moduleRequest: noModules,
       client,
       canonicalizeProjectRoot: (root) => root,
@@ -157,6 +161,7 @@ describe("account socket router", () => {
       answerCutover: remainBusy,
       answerRestart: remainBusy,
       browserLink,
+      confirmEnded: noWord,
       moduleRequest: noModules,
       client,
       canonicalizeProjectRoot: (root) => root,
@@ -186,6 +191,7 @@ describe("account socket router", () => {
       answerCutover: remainBusy,
       answerRestart: remainBusy,
       browserLink,
+      confirmEnded: noWord,
       moduleRequest: noModules,
       client,
       canonicalizeProjectRoot: (root) => root,
@@ -216,6 +222,7 @@ describe("account socket router", () => {
       answerCutover: remainBusy,
       answerRestart: remainBusy,
       browserLink,
+      confirmEnded: noWord,
       moduleRequest: noModules,
       client,
       canonicalizeProjectRoot: (root) => root,
@@ -245,6 +252,7 @@ describe("account socket router", () => {
       answerCutover: remainBusy,
       answerRestart: remainBusy,
       browserLink,
+      confirmEnded: noWord,
       moduleRequest: noModules,
       client,
       canonicalizeProjectRoot: (root) => root,
@@ -272,6 +280,7 @@ describe("account socket router", () => {
       answerCutover: remainBusy,
       answerRestart: remainBusy,
       browserLink,
+      confirmEnded: noWord,
       moduleRequest: noModules,
       client,
       canonicalizeProjectRoot: (root) => root,
@@ -303,6 +312,7 @@ describe("account socket router", () => {
       answerCutover: remainBusy,
       answerRestart: remainBusy,
       browserLink,
+      confirmEnded: noWord,
       moduleRequest: noModules,
       client,
       canonicalizeProjectRoot: (root) => root,
@@ -315,6 +325,36 @@ describe("account socket router", () => {
     expect(failure).toEqual({ kind: "failed", error: "project state is unavailable: newer state", refusal });
   });
 
+  it("takes the person's word that another system ended, opens nothing, and says why it could not act", async () => {
+    const credential = newAccountAttachCredential();
+    const responses: string[] = [];
+    const confirmed: (readonly [string, number])[] = [];
+    const router = createAccountSocketRouter({
+      credential: Redacted.make(credential),
+      answerCutover: remainBusy,
+      answerRestart: remainBusy,
+      browserLink,
+      confirmEnded: async (root, since) => {
+        confirmed.push([root, since]);
+        if (root === "/real/busy") throw new Error("the project's gate is held");
+      },
+      moduleRequest: noModules,
+      client,
+      canonicalizeProjectRoot: (root) => `/real${root}`,
+      send: (_connection, bytes) => { responses.push(new TextDecoder().decode(bytes)); },
+      openProject: async () => expect.unreachable("a confirmation opened the project"),
+    });
+    const ask = (projectRoot: string) => router.receive(projectRoot, encoder.encode(encodeAccountAttach({ intent: "confirm-ended", projectRoot, since: 5.5, credential })));
+
+    expect(await ask("/project")).toBe("accepted");
+    expect(await ask("/busy")).toBe("accepted");
+    expect(confirmed).toEqual([["/real/project", 5.5], ["/real/busy", 5.5]]);
+    expect(responses.map((line) => createAccountAttachResponseReader().push(encoder.encode(line)))).toEqual([
+      { kind: "confirmed" },
+      { kind: "failed", error: "the project's gate is held" },
+    ]);
+  });
+
   it("answers a browser demand with a link in place of ready, without routing protocol bytes", async () => {
     const credential = newAccountAttachCredential();
     const demands: string[] = [];
@@ -325,6 +365,7 @@ describe("account socket router", () => {
       answerCutover: remainBusy,
       answerRestart: remainBusy,
       browserLink,
+      confirmEnded: noWord,
       moduleRequest: noModules,
       client,
       canonicalizeProjectRoot: (root) => `/real${root}`,
@@ -357,6 +398,7 @@ describe("account socket router", () => {
       answerCutover: remainBusy,
       answerRestart: remainBusy,
       browserLink: async () => { throw new Error("the key cannot be kept"); },
+      confirmEnded: noWord,
       moduleRequest: noModules,
       client,
       canonicalizeProjectRoot: (root) => root,
@@ -381,6 +423,7 @@ describe("account socket router", () => {
       answerCutover: remainBusy,
       answerRestart: remainBusy,
       browserLink,
+      confirmEnded: noWord,
       moduleRequest: noModules,
       client: async () => {
         await build.promise;
@@ -421,6 +464,7 @@ describe("account socket router", () => {
       answerCutover: remainBusy,
       answerRestart: remainBusy,
       browserLink,
+      confirmEnded: noWord,
       moduleRequest: noModules,
       client,
       canonicalizeProjectRoot: (root) => root,
@@ -445,6 +489,7 @@ describe("account socket router", () => {
       answerCutover: remainBusy,
       answerRestart: remainBusy,
       browserLink,
+      confirmEnded: noWord,
       moduleRequest: noModules,
       client: async () => ({ kind: "failed", error: "the web client is not at /opt/webview" }),
       canonicalizeProjectRoot: (root) => root,
@@ -473,6 +518,7 @@ describe("account socket router", () => {
       answerCutover: remainBusy,
       answerRestart: remainBusy,
       browserLink,
+      confirmEnded: noWord,
       moduleRequest: async (module, request, answer, signal) => {
         requests.push({ module, request });
         if (request.type === "fail") throw new Error("the remote module is off for this account");

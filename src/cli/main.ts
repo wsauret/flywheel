@@ -220,9 +220,10 @@ async function runTUI(directories: StartupDirectories, launcher: CliLauncher, te
   } else {
     const [{ launchRuntimeClient }, { displayedRuntimeIdentity }] = launchers.modules
     const local = launchers.terminal
+    const { confirmEnded, ...launched } = await launchRuntimeClient({ ...directories, attach: local.attach })
     launchedRuntime = {
-      ...await launchRuntimeClient({ ...directories, attach: local.attach }),
-      attach: { kind: "local", lane: local.attach.lane, restart: local.attach.restart },
+      ...launched,
+      attach: { kind: "local", lane: local.attach.lane, restart: local.attach.restart, confirmEnded },
       projectRoot,
       // An attach that fails shows its failure on the load screen; the card
       // then waits for the first snapshot of the attach that succeeds.

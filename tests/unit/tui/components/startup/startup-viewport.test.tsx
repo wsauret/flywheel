@@ -1,11 +1,12 @@
 /** @jsxImportSource @opentui/solid */
 
-import { expect, it } from "bun:test"
+import { expect, it, mock } from "bun:test"
 import { testRender } from "@opentui/solid"
 import { createSignal } from "solid-js"
 import { createComponent } from "solid-js/web"
 import type { RuntimeStartupStatus } from "../../../../../src/protocol/runtime/app-service-types.js"
-import type { RuntimeFaultCopy } from "../../../../../src/protocol/client/runtime/copy/runtime-fault-copy.js"
+import { runtimeFaultCopy } from "../../../../../src/protocol/client/runtime/copy/runtime-fault-copy.js"
+import type { TuiFaultNotice } from "../../../../../src/tui/tui-module.js"
 import { StartupViewport } from "../../../../../src/tui/components/startup/startup-viewport.js"
 import { ThemeProvider } from "../../../../../src/tui/context/theme.js"
 import flywheelTheme from "../../../../../src/protocol/settings/themes/flywheel.json" with { type: "json" }
@@ -18,7 +19,7 @@ it("shows each startup step on one bar and keeps it visible until a pending chat
     kind: "phase", ...startupPhase({ step: "stored-facts", pass: { label: "memory facts", step: 2, total: 24 } }),
   })
   const [foregroundKind, setForegroundKind] = createSignal<"pending" | "session" | undefined>("pending")
-  const [fault, setFault] = createSignal<RuntimeFaultCopy | null>(null)
+  const [fault, setFault] = createSignal<TuiFaultNotice | null>(null)
   const result = await testRender(() => createComponent(ThemeProvider, {
     mode: "dark",
     get children() {
@@ -72,6 +73,41 @@ it("shows each startup step on one bar and keeps it visible until a pending chat
     await result.renderOnce()
     expect(result.captureCharFrame().trim()).toBe("")
 
+  } finally {
+    result.renderer.destroy()
+  }
+})
+
+it("offers the act that ends a fault with its risk and its key, on a screen of 80 columns", async () => {
+  const run = mock(() => {})
+  const [busy, setBusy] = createSignal(false)
+  const fault: TuiFaultNotice = {
+    ...runtimeFaultCopy({ kind: "faulted", since: 1, cause: "refused", refusal: { kind: "open-on-another-system", since: Date.now() - 12.5 * 60_000, running: false } }, "installed"),
+    action: { label: "It has ended. Open the project", risk: "If it still runs, both can destroy the chats of this project.", busy, run },
+  }
+  const result = await testRender(() => createComponent(ThemeProvider, {
+    mode: "dark",
+    get children() { return createComponent(StartupViewport, { foregroundKind: undefined, status: null, fault }) },
+  }), { width: 80, height: 20 })
+  try {
+    await result.renderOnce()
+    const lines = result.captureCharFrame().split("\n")
+    const text = lines.map((line) => line.trim()).join(" ").replace(/\s+/g, " ")
+    expect(text).toContain("Flywheel cannot open this project: Flywheel on another system, such as a container, may have it open.")
+    expect(text).toContain("It opened the project 12 minutes ago. Close it there, then open the project again.")
+    expect(text).toContain("If it still runs, both can destroy the chats of this project.")
+    expect(text).toContain("It has ended. Open the project ctrl+r")
+    const theme = resolveTheme(flywheelTheme, "dark")
+    const span = (part: string) => result.captureSpans().lines.flatMap((line) => line.spans).find((candidate) => candidate.text.includes(part))
+    expect(span("If it still runs")?.fg.equals(theme.warning)).toBe(true)
+    const y = lines.findIndex((line) => line.includes("It has ended"))
+    const x = lines[y]!.indexOf("It has ended")
+    await result.mockMouse.click(x + 1, y)
+    expect(run).toHaveBeenCalledTimes(1)
+    setBusy(true)
+    await result.renderOnce()
+    await result.mockMouse.click(x + 1, y)
+    expect(run).toHaveBeenCalledTimes(1)
   } finally {
     result.renderer.destroy()
   }

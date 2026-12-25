@@ -1,4 +1,5 @@
 import type { RuntimeExecutorState, RuntimeHealth, RuntimeServiceState, RuntimeTransportHealth } from "../../runtime/app-service-types.js"
+import type { ServeStartRefusal } from "../../runtime/serve-handshake.js"
 
 /** The one runtime condition a surface renders, from the connection's own
  *  health and the `service` and `executor` states the runtime last published,
@@ -13,4 +14,10 @@ export function runtimeHealth(transport: RuntimeTransportHealth, service: Runtim
   if (service.kind !== "serving") return service
   if (executor.kind !== "serving") return executor
   return transport
+}
+
+/** The refusal of a project that a Flywheel on another system may have open
+ *  (PI-INTERACTION-259), and undefined for every other health. */
+export function openedElsewhere(health: RuntimeHealth): Extract<ServeStartRefusal, { readonly kind: "open-on-another-system" }> | undefined {
+  return health.kind === "faulted" && health.refusal?.kind === "open-on-another-system" ? health.refusal : undefined
 }

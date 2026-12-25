@@ -47,6 +47,7 @@ function createDeps(overrides: KeyboardDepsOverrides = {}): KeyboardDeps {
     chat: { ...chat, ...overrides.chat },
     openSessionsModal: overrides.openSessionsModal ?? mock(() => {}),
     sessionControls: { ...sessionControls, ...overrides.sessionControls },
+    faultAction: overrides.faultAction ?? (() => undefined),
     overlay: overrides.overlay ?? createOverlayLayers(),
     questionInput: overrides.questionInput ?? createQuestionInputRegistry(),
     promptPopup: overrides.promptPopup ?? { input: () => false },
@@ -257,6 +258,19 @@ describe("createKeyboardHandler", () => {
 
     expect(resume).toHaveBeenCalledTimes(1)
     expect(preventDefault).toHaveBeenCalledTimes(1)
+  })
+
+  it("runs the act of a fault notice with Ctrl+R, in place of a Resume", () => {
+    const resume = mock(() => {})
+    const run = mock(() => {})
+    const preventDefault = mock(() => {})
+    const deps = createDeps({ sessionControls: { offered: () => ({ primary: "resume", stop: false }), resume }, faultAction: () => ({ label: "Act", risk: "Risk", busy: () => false, run }) })
+
+    createKeyboardHandler(deps).handleKey({ name: "r", ctrl: true, preventDefault })
+
+    expect(run).toHaveBeenCalledTimes(1)
+    expect(preventDefault).toHaveBeenCalledTimes(1)
+    expect(resume).not.toHaveBeenCalled()
   })
 
   it("leaves Ctrl+R to the textarea while the session offers no Resume or a question is pending", () => {

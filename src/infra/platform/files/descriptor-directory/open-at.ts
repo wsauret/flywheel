@@ -3,7 +3,7 @@ import { bindLibc, libcError, NO_LIBC_REASON } from "../../libc.js";
 
 /** The bound `openat`, or null when this platform has none. Bound once: a
  *  platform that cannot bind it never can. */
-let openat: ((dirFd: number, name: Buffer, flags: number) => number) | null | undefined;
+let openat: ((dirFd: number, name: Buffer, flags: number, mode: number) => number) | null | undefined;
 
 /** Open one path component relative to an already open directory.
  *
@@ -22,22 +22,22 @@ let openat: ((dirFd: number, name: Buffer, flags: number) => number) | null | un
  *  `name` is one component: `""`, `"."`, `".."`, a separator, or a NUL is
  *  refused, because each of those would make the open mean something other than
  *  "this entry of that directory". Returns a file descriptor the caller owns and
- *  must close. Throws an `Error` carrying the libc `code` (`ENOENT`, `ELOOP`,
+ *  must close. `mode` is the mode of an entry that `flags` create. Throws an `Error` carrying the libc `code` (`ENOENT`, `ELOOP`,
  *  ...), and never the resolved path: the caller decides what identity is safe
  *  to name. */
-export function openAt(dirFd: number, name: string, flags: number): number {
+export function openAt(dirFd: number, name: string, flags: number, mode = 0): number {
   if (name === "" || name === "." || name === ".." || name.includes("/") || name.includes("\0")) {
     throw new Error(`openAt takes one path component, not ${JSON.stringify(name)}`);
   }
 
-  const fd = bindOpenAt()(dirFd, Buffer.from(`${name}\0`, "utf8"), flags);
+  const fd = bindOpenAt()(dirFd, Buffer.from(`${name}\0`, "utf8"), flags, mode);
   if (fd >= 0) return fd;
   throw Object.assign(libcError("openat"), { flags });
 }
 
-function bindOpenAt(): (dirFd: number, name: Buffer, flags: number) => number {
+function bindOpenAt(): (dirFd: number, name: Buffer, flags: number, mode: number) => number {
   if (openat === undefined) {
-    const bound = bindLibc({ openat: { args: [FFIType.i32, FFIType.cstring, FFIType.i32], returns: FFIType.i32 } });
+    const bound = bindLibc({ openat: { args: [FFIType.i32, FFIType.cstring, FFIType.i32, FFIType.u32], returns: FFIType.i32 } });
     openat = bound?.openat ?? null;
   }
   if (openat === null) throw new Error(NO_LIBC_REASON);

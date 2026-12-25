@@ -1,7 +1,6 @@
 /** @jsxImportSource @opentui/solid */
-import { faultReach, type TerminalAttach } from "../terminal-attach.js"
+import type { TerminalAttach } from "../terminal-attach.js"
 import { cardProfileName } from "../../protocol/client/chat/new-chat-card.js"
-import { runtimeFaultCopy, type ReleaseInstall } from "../../protocol/client/runtime/copy/runtime-fault-copy.js"
 import { providerSetup } from "../../protocol/client/providers/provider-setup.js"
 import { usePaste, useRenderer } from "@opentui/solid"
 import { useTerminalSize } from "@tui/context/terminal-size.js"
@@ -15,7 +14,7 @@ import { questionImageReads } from "../../protocol/client/chat/questions/questio
 import { useTheme } from "@tui/context/theme"
 import { useTickPool } from "@tui/context/tick-pool-context"
 import { useToast } from "@tui/context/toast"
-import { createMemo, createSignal, from, onCleanup, onMount, Show } from "solid-js"
+import { createMemo, createSignal, onCleanup, onMount, Show } from "solid-js"
 import { startupTrace, traceShellMount } from "../../infra/diagnostics/startup-trace.js"
 import { errorMessage } from "../../infra/diagnostics/error-message.js"
 import type { LaunchState } from "../../infra/update/distribution/launch-state.js"
@@ -44,6 +43,8 @@ import { createHeaderDisplay } from "../hooks/state/create-header-display.js"
 import { startWhenReady } from "../hooks/state/start-when-ready.js"
 import type { SettingsOperations } from "../hooks/state/create-settings-store.js"
 import { createLateBinding } from "../hooks/wiring/late-binding.js"
+import { createConfirmEnded } from "../hooks/state/runtime/create-confirm-ended.js"
+import { createFaultNotice } from "../hooks/state/runtime/create-fault-notice.js"
 import { createShellState, ShellStateProvider, useShellState } from "../hooks/state/shell-state.js"
 import type { RuntimeConfigCache } from "../hooks/state/runtime/create-runtime-config-cache.js"
 import { useCopySelection } from "../components/use-copy-selection.js"
@@ -177,7 +178,8 @@ function ShellLayout(props: FlywheelShellProps) {
     tabsHintDismissed: tabsHint.dismissed,
     onDismissTabsHint: () => { void tabsHint.dismiss() },
   }
-  const commands = createShellCommands({ appService, composer, places, overlays, providerSetup: setup, dispatchOutputCommand, findBar })
+  const confirmEnded = createConfirmEnded({ attach, health: signals.runtimeHealth, showToast: services.showToast })
+  const commands = createShellCommands({ appService, composer, places, overlays, providerSetup: setup, dispatchOutputCommand, findBar, faultAction: confirmEnded })
   dispatchCommand.bind(commands.dispatch.dispatch)
   const navigation = createShellNavigation({ appService, stateRoot, launchState, composer, places, header, overlays, processControls, transcriptLayout, sessionIntro, clipboard,
     dispatchCommand: commands.dispatch.dispatch, dispatchableNames: commands.dispatch.dispatchableNames })
@@ -199,14 +201,8 @@ function ShellLayout(props: FlywheelShellProps) {
     report: (message: string, variant: "info" | "warning" | "error") => services.showToast({ message, variant }),
   }
   const showPrompt = createMemo(() => !overlay.isOpen())
-  // The one notice a runtime that is not healthy gets: never a recovery in
-  // progress, only a fault, with the runtime's own cause when it reported one
-  // and the remedy for this lane or remote machine, or a process for this
-  // project that Flywheel starts again, with how it last stopped. A relay
-  // terminal that installs the machine's release says so in the same notice,
-  // and says why when it could not (PI-REMOTE-016).
-  const releaseInstall = attach.kind === "relay" ? from<ReleaseInstall | undefined>((set) => attach.install.subscribe((install) => set(install))) : () => undefined
-  const runtimeFault = createMemo(() => { const health = signals.runtimeHealth(); return health.kind === "healthy" ? null : tuiFaultNotice(runtimeFaultCopy(health, faultReach(attach, releaseInstall())), health, { client: appService, clipboard, showToast: toast.show }) })
+  const runtimeFault = createFaultNotice({ attach, health: signals.runtimeHealth, action: confirmEnded,
+    compose: (copy, health) => tuiFaultNotice(copy, health, { client: appService, clipboard, showToast: toast.show }) })
 
   const questionImages = questionImageReads(appService)
 

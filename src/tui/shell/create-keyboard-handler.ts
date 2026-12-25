@@ -11,6 +11,7 @@ import type { ShellServices, ShellSignals } from "../hooks/state/shell-state.js"
 import type { ChatModeHook } from "../hooks/use-chat-mode.js"
 import type { SessionControlsHook } from "../hooks/sessions/use-session-controls.js"
 import type { FindBar } from "../transcript/output-window/create-find-bar.js"
+import type { TuiFaultAction } from "../tui-module.js"
 
 type KeyboardEventLike = { name: string; ctrl?: boolean; meta?: boolean; shift?: boolean; sequence?: string; raw?: string; preventDefault?: () => void }
 
@@ -50,6 +51,8 @@ interface KeyboardHandlerDeps {
   chat: Pick<ChatModeHook, "interruptChat">
   openSessionsModal: () => void
   sessionControls: Pick<SessionControlsHook, "offered" | "resume">
+  /** The act that the fault notice offers now, if any. */
+  faultAction: Accessor<TuiFaultAction | undefined>
   overlay: OverlayLayers
   questionInput: QuestionInputContext
   promptPopup: Pick<ComposerPopupKeySlot, "input">
@@ -172,8 +175,15 @@ export function createKeyboardHandler(deps: KeyboardHandlerDeps) {
     // Ctrl+r acts only while its prompt hint shows, by the same two rules the
     // border layout reads; otherwise the key passes to the focused textarea.
     // An open modal gets the key first (the model modal binds its own Ctrl+r
-    // reset), because overlay input routes before the keymap.
+    // reset), because overlay input routes before the keymap. A fault notice
+    // that offers an act shows the chord on it, and nothing resumes meanwhile.
     resume: (evt) => {
+      const faultAction = deps.faultAction()
+      if (faultAction) {
+        evt.preventDefault?.()
+        faultAction.run()
+        return
+      }
       const hintShown = deps.sessionControls.offered().primary === "resume"
         && shouldShowGlobalHints({ hasPendingQuestion: signals.pendingQuestion() !== undefined })
       if (!hintShown) return

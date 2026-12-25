@@ -29,6 +29,7 @@ import { LaneAttachTiming, laneBurst, laneCallOf, type LaneCall, type LaneWait }
 import type { ServeStartRefusal } from "../../runtime/serve-handshake.js"
 import { attachRefusal, foundNothingListening, isClientMismatch, LaneSilence, laneEndCause, lostToCleanClose, lostWithLane, protocolRefusal, RuntimeLaneLost, RuntimeSilent } from "./connection-failures.js"
 import { createLaneSilenceDeadline } from "./lane-silence.js"
+import { openedElsewhere } from "./runtime-health.js"
 import { makeWake, waitOrWake, type Wake } from "./wake.js"
 
 /** A runtime client over any `Socket` transport.
@@ -307,7 +308,7 @@ export function createRuntimeConnection(options: RuntimeConnectionOptions): Runt
 
   function setHealth(next: RuntimeTransportHealth): void {
     if (closing) return
-    if (health.kind === next.kind && (health.kind === "healthy" || (next.kind === "faulted" && health.cause === next.cause))) return
+    if (health.kind === next.kind && (health.kind === "healthy" || (next.kind === "faulted" && health.cause === next.cause && openedElsewhere(health)?.since === openedElsewhere(next)?.since && openedElsewhere(health)?.running === openedElsewhere(next)?.running))) return
     health = next
     for (const listener of healthListeners) listener(next)
     const event: FrontendEvent = { type: "runtime.health", health: next }
@@ -383,6 +384,12 @@ export function createRuntimeConnection(options: RuntimeConnectionOptions): Runt
     if (closing) return
     setHealth({ kind: "faulted", since: beginRecovery(now()).brokeAt, cause, ...(refusal === undefined ? {} : { refusal }) })
   }
+
+  /** Whether the fault waits for a Flywheel on another system to end. The
+   *  attaches that this connection makes meanwhile meet the same refusal, so
+   *  the notice stays through them: a press of its act that lands during one
+   *  is then never lost. */
+  const awaitsOtherSystem = (): boolean => openedElsewhere(health) !== undefined
 
   /** The synthetic patch that voids every receiver's resident state. It carries
    *  no real position because it belongs to no cursor's chain: it is the
@@ -849,6 +856,7 @@ export function createRuntimeConnection(options: RuntimeConnectionOptions): Runt
     },
     reconnect() {
       if (closing) return
+      if (awaitsOtherSystem()) restartRecovery()
       // Waking whatever the loop is racing is the whole mechanism: mid-lane it
       // breaks the attach and forces a fresh runtime, mid-backoff it skips the
       // remaining wait. Both are what "reconnect now" means from where the user
@@ -900,7 +908,7 @@ export function createRuntimeConnection(options: RuntimeConnectionOptions): Runt
       if (closing || state === "connected") return
       lastFrameAt = now()
       silence.reportOpening()
-      if (recovery !== undefined) restartRecovery()
+      if (recovery !== undefined && !awaitsOtherSystem()) restartRecovery()
     },
     onStateChange(listener) {
       stateListeners.add(listener)

@@ -30,7 +30,7 @@ test("releases the unattached native session and rejects startup when renderer c
     userDataRoot: "/scratch/account/.flywheel",
     accountHome: "/scratch/account",
     appVersion: "0.0.0",
-    attach: { kind: "local", lane: "installed", restart: async () => refuse("restart")() },
+    attach: { kind: "local", lane: "installed", restart: async () => refuse("restart")(), confirmEnded: async () => refuse("confirmEnded")() },
     appService: unreachedRuntime,
     launcher: refusingLauncher,
     attachedIdentity: Promise.resolve(undefined),

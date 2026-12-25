@@ -107,7 +107,7 @@ describe("built-in command definitions", () => {
     const showToast = mock((_toast: { readonly message: string; readonly variant: string; readonly duration?: number }) => {})
     const restartHost = mock(async (): Promise<never> => { throw new Error("the account service refused the restart") })
 
-    createAsyncReporter(showToast)(() => restartTerminal({ kind: "local", lane: "installed", restart: restartHost }, showToast))
+    createAsyncReporter(showToast)(() => restartTerminal({ kind: "local", lane: "installed", restart: restartHost, confirmEnded: async () => {} }, showToast))
     await flush()
 
     expect(restartHost).toHaveBeenCalledTimes(1)

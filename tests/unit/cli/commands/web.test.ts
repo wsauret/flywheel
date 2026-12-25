@@ -2,6 +2,7 @@ import { afterEach, describe, expect, test } from "bun:test"
 
 import type { AccountRuntimeAttach } from "../../../../src/cli/account-service/runtime-attach.js"
 import { runWeb } from "../../../../src/cli/commands/web.js"
+import { AccountAttachFailedError } from "../../../../src/protocol/runtime/app-service-types.js"
 
 const directories = { executionCwd: "/project", projectRoot: "/project", accountHome: "/home/test", userDataRoot: "/home/test/.flywheel" }
 const LINK = "http://127.0.0.1:40999/#code=one-time"
@@ -18,6 +19,7 @@ async function run(args: readonly string[], { openProject = async () => LINK, op
     ensure: async () => { events.push("ensure"); return undefined },
     openProject: () => { events.push("open"); return openProject() },
     restart: () => Promise.reject(new Error("a web command never restarts")),
+    confirmEnded: () => Promise.reject(new Error("a web command takes no person's word")),
     requestModule: () => Promise.reject(new Error("a web command sends no module request")),
     close: () => {},
   }
@@ -38,6 +40,12 @@ describe("flywheel web", () => {
   test("says why the project cannot open in the browser instead of claiming it opened", async () => {
     const events = await run([], { openProject: async () => { throw new Error("The web client is unavailable: the web client is not at /build/webview") } })
     expect(events).toEqual(["ensure", "open", "err flywheel web: The web client is unavailable: the web client is not at /build/webview"])
+    expect(process.exitCode).toBe(1)
+  })
+  test("says in the words of every client why the project refuses to open", async () => {
+    const refused = new AccountAttachFailedError("the raw reason", { kind: "open-on-another-system", since: Date.now() - 12.5 * 60_000, running: false })
+    const events = await run([], { openProject: async () => { throw refused } })
+    expect(events.at(-1)).toBe("err flywheel web: Flywheel cannot open this project: Flywheel on another system, such as a container, may have it open. It opened the project 12 minutes ago. Close it there, then open the project again. If it was killed, open the project in a terminal, which can confirm that it ended.")
     expect(process.exitCode).toBe(1)
   })
   test("rejects unknown arguments before attachment", async () => {

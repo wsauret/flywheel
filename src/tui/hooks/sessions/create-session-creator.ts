@@ -1,6 +1,7 @@
 import type { ChatInput, ChatInputLike } from "../../../infra/substrate/events/chat-input.js"
 import { batch, onCleanup } from "solid-js"
 import { errorMessage } from "../../../infra/diagnostics/error-message.js"
+import { attachRefusal } from "../../../protocol/client/runtime/connection-failures.js"
 import { startupTrace } from "../../../infra/diagnostics/startup-trace.js"
 import type { FrontendMutation, MutationResult, SessionCatalogRow } from "../../../protocol/runtime/app-service-types.js"
 import type { ShellServices, ShellSignals } from "../state/shell-state.js"
@@ -62,9 +63,11 @@ export function createSessionCreator(deps: SessionCreatorDeps): SessionCreator {
       deps.signals.setForegroundTarget({ kind: "pending", key })
     })
     let result: MutationResult<SessionCreationMutation>
+    let projectRefused = false
     try {
       result = await deps.appService.dispatch(command)
     } catch (error) {
+      projectRefused = attachRefusal(error) !== undefined
       result = { ok: false, error: errorMessage(error) }
     }
     if (disposed) return result.ok && result.sessionId ? { kind: "stale", sessionId: result.sessionId } : { kind: "failed" }
@@ -90,7 +93,9 @@ export function createSessionCreator(deps: SessionCreatorDeps): SessionCreator {
       })
       deps.draftCache.clear(key)
       const message = result.ok ? missingSessionMessage : result.error
-      deps.showToast({ message: command.initialMessage === undefined ? message : `${message}. Press Up in an empty prompt to restore your message.`, variant: "error" })
+      if (command.initialMessage !== undefined) deps.showToast({ message: `${message}. Press Up in an empty prompt to restore your message.`, variant: "error" })
+      // The notice of the connection shows why the project is refused, and a toast would cover it.
+      else if (!projectRefused) deps.showToast({ message, variant: "error" })
       return { kind: "failed" }
     }
 

@@ -1,6 +1,6 @@
 import type { StartupDirectories } from "../../infra/platform/files/directory-authorities.js"
-import { errorMessage } from "../../infra/diagnostics/error-message.js"
 import type { ExternalUrlOpener } from "../../infra/substrate/output/notify/open-external-url.js"
+import { projectFailureText } from "../../protocol/client/copy/start-failure-copy.js"
 import type { AccountRuntimeAttach } from "../account-service/runtime-attach.js"
 
 export const WEB_USAGE = `Usage: flywheel web
@@ -41,7 +41,7 @@ export async function runWeb(
   try {
     link = await attach.openProject()
   } catch (error) {
-    dependencies.error(`flywheel web: ${errorMessage(error)}`)
+    dependencies.error(`flywheel web: ${projectFailureText(error)}`)
     process.exitCode = 1
     return
   }

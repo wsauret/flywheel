@@ -1,4 +1,4 @@
-import { describe, expect, it } from "bun:test"
+import { describe, expect, it, jest } from "bun:test"
 import { testRender } from "@opentui/solid"
 import { createComponent } from "solid-js/web"
 import type { RuntimeClient, RuntimeHealth, RuntimeQuery } from "../../../../../src/protocol/runtime/app-service-types.js"
@@ -96,5 +96,48 @@ describe("RuntimeNotice", () => {
     expect(frame).toContain(status)
     expect(frame).not.toContain("Could not send")
     expect(copied).toEqual(["account-assembled report"])
+  })
+
+  it.each([false, true])("moves the age of another system's hold on while the refusal stays the same, and offers no act while that one is known to run (%s)", async (running) => {
+    const [{ RuntimeNotice }, { ThemeProvider }, { TickPoolProvider }, { createFaultNotice }, { createConfirmEnded }] = await Promise.all([
+      import("../../../../../src/tui/components/notices/runtime-notice.js"),
+      import("../../../../../src/tui/context/theme.js"),
+      import("../../../../../src/tui/context/tick-pool-context.js"),
+      import("../../../../../src/tui/hooks/state/runtime/create-fault-notice.js"),
+      import("../../../../../src/tui/hooks/state/runtime/create-confirm-ended.js"),
+    ])
+    const start = Date.now()
+    const health: RuntimeHealth = { kind: "faulted", since: 1, cause: "refused", refusal: { kind: "open-on-another-system", since: start - 12.5 * 60_000, running } }
+    const Notice = () => {
+      const attach = { kind: "local" as const, lane: "installed" as const, restart: () => Promise.reject(new Error("unused")), confirmEnded: async () => {} }
+      const notice = createFaultNotice({
+        attach,
+        health: () => health,
+        action: createConfirmEnded({ attach, health: () => health, showToast: () => {} }),
+        compose: (copy, faulted) => tuiFaultNotice(copy, faulted, { client: { query: runtimeQuery({}) }, clipboard: { copy: async () => "requested" }, showToast: () => {} }),
+      })
+      return createComponent(RuntimeNotice, { get notice() { return notice() ?? expect.unreachable("a fault has a notice") }, placement: "composer" })
+    }
+    jest.useFakeTimers({ now: start })
+    try {
+      const result = await testRender(() => createComponent(ThemeProvider, {
+        mode: "dark",
+        get children() { return createComponent(TickPoolProvider, { get children() { return createComponent(Notice, {}) } }) },
+      }), { width: 200, height: 8 })
+      try {
+        await result.renderOnce()
+        expect(result.captureCharFrame()).toContain("It opened the project 12 minutes ago.")
+        jest.advanceTimersByTime(5 * 60_000)
+        await result.renderOnce()
+        const frame = result.captureCharFrame()
+        expect(frame).toContain("It opened the project 17 minutes ago. Close it there, then open the project again.")
+        expect(frame.includes("It has ended. Open the project")).toBe(!running)
+        expect(frame.includes("If it still runs")).toBe(!running)
+      } finally {
+        result.renderer.destroy()
+      }
+    } finally {
+      jest.useRealTimers()
+    }
   })
 })

@@ -1,5 +1,6 @@
 import { errorMessage } from "../../infra/diagnostics/error-message.js";
 import { readExecutionEvidence } from "../../orchestration/session/diagnostics/execution-evidence.js";
+import { withStoreHeld } from "../../orchestration/workspace-state/project-state-lease.js";
 
 const USAGE = "Usage: flywheel events evidence --session <id> [--project-root <dir>]\n\nPrint read-only durable execution evidence as JSON v1.\nPrices are estimates; provider-invoiced cost is unavailable.";
 
@@ -21,7 +22,8 @@ export async function runEventEvidence(args: readonly string[], projectRoot: str
       sessionId = value;
     }
     if (sessionId === undefined) throw new Error("--session is required");
-    console.log(JSON.stringify(await readExecutionEvidence(projectRoot, sessionId)));
+    const root = sessionId;
+    console.log(JSON.stringify(await withStoreHeld(projectRoot, () => readExecutionEvidence(projectRoot, root))));
   } catch (error) {
     console.error(errorMessage(error));
     process.exitCode = 1;

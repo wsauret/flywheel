@@ -30,6 +30,12 @@ export type AccountAttach =
   /** Opens the project, for `runtime` to attach its protocol on the
    *  connection, and for `browser` to get a link for the person's browser. */
   | { readonly intent: "runtime" | "browser"; readonly projectRoot: string; readonly credential: string }
+  /** States the person's word that the Flywheel on another system that had
+   *  the project open has ended, after an open was refused with
+   *  `open-on-another-system`. `since` is the time that the refusal named, so
+   *  the word covers no owner that came later. The request itself opens
+   *  nothing: the client attaches again after the answer. */
+  | { readonly intent: "confirm-ended"; readonly projectRoot: string; readonly since: number; readonly credential: string }
   /** Asks the service to make way for a successor: `cutover` when the
    *  service may be superseded by the current build or source, `restart`
    *  when a person restarts Flywheel in place (PI-INTERACTION-048). */
@@ -52,6 +58,7 @@ type AccountAttachReadResult =
   | { readonly kind: "pending" }
   | { readonly kind: "rejected" }
   | { readonly kind: "accepted"; readonly intent: "runtime" | "browser"; readonly projectRoot: string; readonly remainder: Uint8Array }
+  | { readonly kind: "accepted"; readonly intent: "confirm-ended"; readonly projectRoot: string; readonly since: number; readonly remainder: Uint8Array }
   | { readonly kind: "accepted"; readonly intent: "cutover"; readonly remainder: Uint8Array }
   | { readonly kind: "accepted"; readonly intent: "restart"; readonly remainder: Uint8Array }
   | { readonly kind: "accepted"; readonly intent: "client"; readonly host: ClientHost; readonly remainder: Uint8Array }
@@ -68,6 +75,8 @@ export type AccountAttachResponse =
   | { readonly kind: "ready" }
   /** The answer to a `browser` attach: a link that lets one browser in once. */
   | { readonly kind: "browser"; readonly link: string }
+  /** The answer to a `confirm-ended` attach: no owner that the person was asked about is recorded any more. */
+  | { readonly kind: "confirmed" }
   /** `refusal` names a cause whose remedy is not the lane reset. */
   | { readonly kind: "failed"; readonly error: string; readonly refusal?: ServeStartRefusal }
   | { readonly kind: "busy" }
@@ -84,6 +93,7 @@ type AccountAttachResponseReadResult =
   | { readonly kind: "starting" }
   | { readonly kind: "ready"; readonly remainder: Uint8Array }
   | { readonly kind: "browser"; readonly link: string }
+  | { readonly kind: "confirmed" }
   | { readonly kind: "failed"; readonly error: string; readonly refusal?: ServeStartRefusal }
   | { readonly kind: "busy" }
   | { readonly kind: "retiring" }
@@ -166,7 +176,9 @@ export function createAccountAttachReader(options: {
       try {
         const projectRoot = options.canonicalizeProjectRoot(parsed.projectRoot)
         settled = "accepted"
-        return { kind: "accepted", intent: parsed.intent, projectRoot, remainder }
+        return parsed.intent === "confirm-ended"
+          ? { kind: "accepted", intent: parsed.intent, projectRoot, since: parsed.since, remainder }
+          : { kind: "accepted", intent: parsed.intent, projectRoot, remainder }
       } catch {
         settled = "rejected"
         return { kind: "rejected" }
@@ -192,6 +204,8 @@ export function encodeAccountAttachResponse(response: AccountAttachResponse): st
       return `${JSON.stringify({ flywheel: "account.client", dir: response.bundle.dir, identity: response.bundle.identity })}\n`
     case "browser":
       return `${JSON.stringify({ flywheel: "account.browser", link: response.link })}\n`
+    case "confirmed":
+      return `${JSON.stringify({ flywheel: "account.ended.confirmed" })}\n`
     case "answer":
       return `${JSON.stringify({ flywheel: "account.module.answer", payload: response.payload })}\n`
     case "end":
@@ -260,6 +274,10 @@ export function createAccountAttachResponseReader(onStartupPhase?: (phase: Runti
     if (value.flywheel === "account.browser" && Object.keys(value).length === 2 && typeof value.link === "string") {
       settled = true
       return { kind: "browser", link: value.link }
+    }
+    if (value.flywheel === "account.ended.confirmed" && Object.keys(value).length === 1) {
+      settled = true
+      return { kind: "confirmed" }
     }
     if (value.flywheel === "account.cutover.busy" && Object.keys(value).length === 1) {
       settled = true
@@ -372,6 +390,9 @@ function decodeAttach(bytes: Uint8Array): AccountAttach | undefined {
   }
   if (value.intent === "module" && keys === 5 && typeof value.module === "string" && value.module.length > 0 && isRecord(value.request)) {
     return { intent: "module", module: value.module, request: value.request, credential: value.credential }
+  }
+  if (value.intent === "confirm-ended" && keys === 5 && typeof value.projectRoot === "string" && typeof value.since === "number") {
+    return { intent: "confirm-ended", projectRoot: value.projectRoot, since: value.since, credential: value.credential }
   }
   if (
     keys === 4

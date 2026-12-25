@@ -17,6 +17,7 @@ import { createTranscriptStore, type TranscriptStore } from "../../../protocol/c
 import type { ModelSelectionEffort, ModelSelectionSlot } from "../../../protocol/auth/model-assignment-protocol-types.js"
 import type { PendingQuestionView } from "../../../protocol/session/question-protocol-types.js"
 import { isRolePayload } from "../../../protocol/auth/role-protocol-types.js"
+import { projectFailureText } from "../../../protocol/client/copy/start-failure-copy.js"
 import type { HeadlessChatChannel, HeadlessChatFraming } from "./headless-chat-channel.js"
 
 /** One read of the output a recovered window skipped over. */
@@ -226,7 +227,7 @@ function openAcpConnection(channel: HeadlessChatChannel, version: string, execut
           return refuse(id, JSON_RPC_ERROR.methodNotFound, `Method not found: ${method}`)
       }
     } catch (error) {
-      return refuse(id, JSON_RPC_ERROR.internal, errorMessage(error))
+      return refuse(id, JSON_RPC_ERROR.internal, projectFailureText(error))
     }
   }
 

@@ -7,12 +7,15 @@ import { resolveEventStoreDbFile, SAVED_WORK_DIR } from "../../../../../infra/pl
 import { errnoCode } from "../../../../../infra/platform/files/system-error.js"
 import { isRecord } from "../../../../../infra/guards/record.js"
 import { readEventStoreFile } from "../../../../../infra/substrate/store/event-store-snapshot.js"
+import { withStoreHeld } from "../../../../workspace-state/project-state-lease.js"
 import { WORKFLOW_RUN_FACT_TYPES } from "../../../../../workflows/run/run-facts.js"
 import { PRUNED_DIR_NAMES } from "../../../../agent-runtime/tools/search/search-rules.js"
 import type { ProjectFiles } from "../machine-files.js"
 
-/** What a clone reads of this computer. It never writes, migrates or locks a
- *  project's own state, which another release can serve at the same moment. */
+/** What a clone reads of this computer. It never writes or migrates a
+ *  project's own state, which another release on this computer can serve at the
+ *  same moment. While it reads the store it owns it as a reader, which keeps
+ *  out only a Flywheel on another system. */
 
 /** The ids of the auth profiles that the project's chats and workflow runs
  *  use, as far as they name one. */
@@ -20,12 +23,12 @@ export function chatProfiles(projectRoot: string): ReadonlySet<string> {
   const profiles = new Set<string>()
   const store = resolveEventStoreDbFile(projectRoot)
   if (!existsSync(store)) return profiles
-  readEventStoreFile(store, (reader) => {
+  withStoreHeld(projectRoot, () => readEventStoreFile(store, (reader) => {
     for (const { payload } of reader.read({ types: ["session.created", "session.auth.profile.selected", ...WORKFLOW_RUN_FACT_TYPES] })) {
       const id = isRecord(payload.settings) ? payload.settings.authProfileId : payload.authProfileId
       if (typeof id === "string") profiles.add(id.toLowerCase())
     }
-  })
+  }))
   return profiles
 }
 

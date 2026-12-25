@@ -414,8 +414,12 @@
  *  also takes a login token, and the auth view carries `inputRefusal` when the
  *  runtime refused one and the login still waits. An older client would wait
  *  for an end that does not come.
+ *  Version 122: a refused project open can name `open-on-another-system`, and
+ *  a `confirm-ended` attach states the person's word that the owners which
+ *  that refusal named have ended. An older service rejects the attach, and an
+ *  older client shows the refusal without its remedy.
  */
-export const RUNTIME_PROTOCOL_VERSION = 121
+export const RUNTIME_PROTOCOL_VERSION = 122
 
 const RUNTIME_EVENT_HEARTBEAT_INTERVAL_MS = 5_000
 

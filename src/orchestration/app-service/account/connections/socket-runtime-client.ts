@@ -4,6 +4,7 @@ import { DebugLog } from "../../../../infra/diagnostics/debug-log.js"
 import { startupTrace } from "../../../../infra/diagnostics/startup-trace.js"
 import type { AttachedRuntimeClient, FrontendEvent, FrontendMutation, MutationResult, RuntimeClient, RuntimeQuery, RuntimeQueryResult, RuntimeStartupStatus, Unsubscribe } from "../../../../protocol/runtime/app-service-types.js"
 import { createRuntimeConnection } from "../../../../protocol/client/runtime/connection.js"
+import { RuntimeLaneLost } from "../../../../protocol/client/runtime/connection-failures.js"
 import { ServeStartupFailure } from "../../../../protocol/runtime/serve-handshake.js"
 import { withLoggedRuntimeClient } from "../../runtime/app-service-logging.js"
 import { bunSocketClientLayer } from "./bun-socket-rpc.js"
@@ -23,6 +24,11 @@ export interface SocketRuntimeClientOptions {
   readonly connectionPreface?: () => Uint8Array | Promise<Uint8Array>
 }
 
+export interface SocketRuntimeClient extends AttachedRuntimeClient {
+  /** Attaches again at once, in place of the rest of a wait between attaches. */
+  reconnect(): void
+}
+
 /** The terminal's runtime client: the shared reconnecting connection over a
  *  Bun unix socket to the runtime that serves this project (ARCH-RUNTIME-005). The
  *  runtime is a separate process the terminal attaches to, the same one an
@@ -35,7 +41,7 @@ export interface SocketRuntimeClientOptions {
  *  and project startup reaches it through the socket's pre-RPC handshake.
  *  Both publish the transport-local `runtime.startup` event, and a lane
  *  that opens supersedes it. */
-export function createSocketRuntimeClient(options: SocketRuntimeClientOptions): AttachedRuntimeClient {
+export function createSocketRuntimeClient(options: SocketRuntimeClientOptions): SocketRuntimeClient {
   const listeners = new Set<(event: FrontendEvent) => void>()
   let closed = false
   let closing: Promise<void> | undefined
@@ -89,8 +95,17 @@ export function createSocketRuntimeClient(options: SocketRuntimeClientOptions): 
   // that timed out behind it would read as a dead runtime.
   let attaching: Promise<void> | undefined
   let attached = false
+  const attach = async (): Promise<void> => {
+    await ensure()
+    try {
+      await connection.ready()
+    } catch (cause) {
+      // The socket's own error only says that an open failed. The lane's says why.
+      throw new RuntimeLaneLost(cause)
+    }
+  }
   const ready = (): Promise<void> => {
-    attaching ??= ensure().then(() => connection.ready()).then(() => {
+    attaching ??= attach().then(() => {
       attached = true
       startupTrace("socket runtime client attached")
     }, (cause: unknown) => {
@@ -132,5 +147,5 @@ export function createSocketRuntimeClient(options: SocketRuntimeClientOptions): 
       return closing
     },
   }
-  return { ...withLoggedRuntimeClient(client, log, "socket-runtime-client", "client"), onLane: connection.onLane, watchOutput: connection.watchOutput }
+  return { ...withLoggedRuntimeClient(client, log, "socket-runtime-client", "client"), onLane: connection.onLane, watchOutput: connection.watchOutput, reconnect: connection.reconnect }
 }

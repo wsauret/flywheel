@@ -1,9 +1,11 @@
-import { describe, expect, test } from "bun:test"
+import { describe, expect, spyOn, test } from "bun:test"
 import { mkdirSync, rmdirSync, unlinkSync } from "node:fs"
 import { join } from "node:path"
 
+import { Log } from "../../../../../src/infra/diagnostics/log.js"
 import { createAccountService } from "../../../../../src/orchestration/app-service/account/account-service.js"
 import { claimProjectServing, projectServingPids } from "../../../../../src/orchestration/app-service/runtime/project-serving-lane.js"
+import { ServeStartupFailure } from "../../../../../src/protocol/runtime/serve-handshake.js"
 import type { StartupReached } from "../../../../../src/protocol/runtime/startup-steps.js"
 import { temporaryDirectories } from "../../../../helpers/directories.js"
 
@@ -234,5 +236,49 @@ describe("AccountService", () => {
     await service.close("/project")
     expect(disposals).toBe(2)
     expect(service.state("/project")).toBeUndefined()
+  })
+
+  test("a project that another system keeps open is one error record, then one count when it opens or the service ends", async () => {
+    const logger = Log.create({ service: "account-service" })
+    using error = spyOn(logger, "error").mockImplementation(() => {})
+    using info = spyOn(logger, "info").mockImplementation(() => {})
+    const counts = () => info.mock.calls.flatMap(([message, fields]) => String(message).startsWith("project open was refused again") ? [fields] : [])
+    let failure: Error | undefined = new Error("refused", { cause: new ServeStartupFailure("open elsewhere", { kind: "open-on-another-system", since: 1, running: false }) })
+    const service = createAccountService<Runtime>({
+      canonicalizeProjectRoot: (root) => root,
+      claimProject: async () => {
+        if (failure) throw failure
+        return { continues: false, release() {}, leave() {} }
+      },
+      openProject: async (root) => ({ root, dispose: async () => {} }),
+      recordTrustedAttach: async () => {},
+    })
+    service.openAdmission()
+    const refuse = async (root: string, times: number) => { for (let open = 0; open < times; open += 1) await expect(service.open(root)).rejects.toThrow() }
+
+    await refuse("/project", 4)
+    await refuse("/other", 3)
+    expect(error).toHaveBeenCalledTimes(2)
+    expect(counts()).toEqual([])
+    const refused = failure
+    failure = undefined
+    await service.open("/project")
+    expect(counts()).toEqual([expect.objectContaining({ projectRoot: "/project", refusals: 3 })])
+    failure = refused
+    await service.dispose()
+    expect(counts().slice(1)).toEqual([expect.objectContaining({ projectRoot: "/other", refusals: 2 })])
+  })
+
+  test("every other failed open is recorded each time", async () => {
+    using error = spyOn(Log.create({ service: "account-service" }), "error").mockImplementation(() => {})
+    const service = createAccountService<Runtime>({
+      canonicalizeProjectRoot: (root) => root,
+      openProject: async () => { throw new Error("no memory") },
+      recordTrustedAttach: async () => {},
+    })
+    service.openAdmission()
+    for (const _open of [1, 2, 3]) await expect(service.open("/project")).rejects.toThrow("no memory")
+    expect(error).toHaveBeenCalledTimes(3)
+    await service.dispose()
   })
 })

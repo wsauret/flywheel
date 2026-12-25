@@ -23,6 +23,13 @@ interface UnknownObject {
  *  - `state-from-older-release`: an earlier release wrote the project's state,
  *    in a form this release no longer reads. The project opens again once the
  *    person moves that state aside.
+ *  - `open-on-another-system`: a Flywheel on another system that has the
+ *    project's folder too, such as a container, may have its store open, or
+ *    was killed and left its record. `since` is when the newest such owner
+ *    opened it, in Unix milliseconds. The project opens once the other one
+ *    closes it, or once a person says that it ended (the `confirm-ended`
+ *    request of the account socket). `running` says that the kernel proves the
+ *    owner to run, as it can for another container, so no person is asked.
  *  - `user-manager-unanswered`: on Linux, the service's systemd unit is
  *    enabled, so only the systemd user manager starts it, and that manager
  *    does not answer. The person restarts the manager. */
@@ -31,6 +38,7 @@ export type ServeStartRefusal =
   | { readonly kind: "port-in-use"; readonly port: number }
   | { readonly kind: "state-from-newer-release"; readonly stateEpoch: number; readonly readableEpoch: number }
   | { readonly kind: "state-from-older-release"; readonly stateEpoch: number }
+  | { readonly kind: "open-on-another-system"; readonly since: number; readonly running: boolean }
   | { readonly kind: "user-manager-unanswered" }
 
 /** A start that the serve command or the service manager reported as failed,
@@ -200,6 +208,7 @@ export function decodeServeStartRefusal(value: unknown): ServeStartRefusal | und
     return { kind: value.kind, stateEpoch: value.stateEpoch, readableEpoch: value.readableEpoch }
   }
   if (value.kind === "state-from-older-release" && hasOnly(value, ["kind", "stateEpoch"]) && isSafeInteger(value.stateEpoch)) return { kind: value.kind, stateEpoch: value.stateEpoch }
+  if (value.kind === "open-on-another-system" && hasOnly(value, ["kind", "since", "running"]) && typeof value.since === "number" && typeof value.running === "boolean") return { kind: value.kind, since: value.since, running: value.running }
   if (value.kind === "user-manager-unanswered" && hasOnly(value, ["kind"])) return { kind: value.kind }
   return undefined
 }

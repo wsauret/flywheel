@@ -2,6 +2,8 @@
  * operation window. Platform backends own descriptors and native calls; callers
  * depend only on these validated entry operations. */
 
+import type { EntryLocks } from "./entry-locks.js";
+
 export interface ContainedDirectoryOptions {
   /** Tighten every directory this walk creates or opens to owner-only. */
   readonly privateDirectories?: boolean;
@@ -75,6 +77,8 @@ export interface ContainedDirectory {
    *  nothing. */
   openLinkedChild(name: string): ContainedDirectory | undefined;
   createExclusive(name: string, content: string): boolean;
+  /** The kernel locks of this directory's entries, absent on a platform that has none. */
+  readonly entryLocks?: EntryLocks | undefined;
   writeStreamExclusive(
     name: string,
     source: AsyncIterable<Uint8Array> | Iterable<Uint8Array>,

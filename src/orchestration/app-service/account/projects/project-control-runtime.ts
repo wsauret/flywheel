@@ -385,7 +385,7 @@ export async function createProjectControlRuntime(options: ProjectControlRuntime
       // open the project, as an executor that ends before ready is: the
       // fallback counts it, so a source that cannot recover the store
       // returns the lane to its proved build (PI-UPDATES-008, PI-UPDATES-009).
-      if (!state.available) options.buildProof?.failedToOpen()
+      if (!state.available) options.buildProof?.failedToOpen(error)
       throw error
     }
     endStage()

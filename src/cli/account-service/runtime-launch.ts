@@ -46,6 +46,13 @@ export interface LaunchedRuntimeClient {
   readonly dispose: () => Promise<void>
 }
 
+/** A client of this machine's own account service. */
+export interface LocalRuntimeClient extends LaunchedRuntimeClient {
+  /** Takes the person's word that the Flywheel on another system that had the
+   *  project open since `since` has ended, and attaches again. */
+  readonly confirmEnded: (since: number) => Promise<void>
+}
+
 export function runtimeWorkerUrl(): string {
   return runsThroughBun(process.execPath)
     ? new URL("../composition/worker-entry.ts", import.meta.url).href
@@ -53,7 +60,7 @@ export function runtimeWorkerUrl(): string {
 }
 
 /** Connects the terminal to its selected project through the account service. */
-export async function launchRuntimeClient(options: RuntimeLaunchOptions): Promise<LaunchedRuntimeClient> {
+export async function launchRuntimeClient(options: RuntimeLaunchOptions): Promise<LocalRuntimeClient> {
   startupTrace("socket runtime client start")
   log.info("socket runtime client start", { projectRoot: options.projectRoot })
   const { createSocketRuntimeClient } = await import("../../orchestration/app-service/account/connections/socket-runtime-client.js")
@@ -67,6 +74,10 @@ export async function launchRuntimeClient(options: RuntimeLaunchOptions): Promis
   startupTrace("socket runtime client created")
   return {
     client,
+    confirmEnded: async (since) => {
+      await options.attach.confirmEnded(since)
+      client.reconnect()
+    },
     dispose: () => {
       options.attach.close()
       return client.close()

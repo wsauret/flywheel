@@ -28,6 +28,7 @@ import type { AccountProjectRegistry, CapacityWakeStore, ReleasedHandoffStore } 
 import { createAccountProjectClone } from "./account-project-clone.js"
 import { createAccountService } from "./account-service.js"
 import { claimProjectServing } from "../runtime/project-serving-lane.js"
+import { endOwnersOnOtherSystems } from "../../workspace-state/project-state-lease.js"
 import { findLeftProjects } from "./projects/left-projects.js"
 import { createProjectWakes } from "./projects/project-wakes.js"
 import type { ServeHolds } from "./serve-lifetime.js"
@@ -578,6 +579,13 @@ export async function createAccountServiceRuntime(options: AccountServiceRuntime
       answerRestart: (beforeRetire) => replacement.request({ kind: "restart requested" }, beforeRetire),
       client: assets.settle,
       browserLink: () => webAddresses.hubLink(),
+      confirmEnded: async (projectRoot, since) => {
+        // An open in progress is refused on the records that go now. The client
+        // that attaches after the answer must not join it.
+        const slot = projects.project(projectRoot)
+        if (slot?.state === "opening") await slot.opening.catch(() => {})
+        await endOwnersOnOtherSystems(projectRoot, since)
+      },
       moduleRequest: async (module, request, answer, signal) => {
         await accountModulesStarted.promise
         await accountModuleOwner.serveRequest(module, request, answer, signal)

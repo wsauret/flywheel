@@ -6,6 +6,7 @@ import { randomBytes } from "node:crypto";
 import { closeSync, constants, fchmodSync, fstatSync, fsyncSync, lstatSync, openSync, readSync, realpathSync, statSync, writeFileSync, writeSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { bindLibc, libcError, NO_LIBC_REASON } from "../../libc.js";
+import { entryLocksOver } from "./entry-locks.js";
 import { openAt } from "./open-at.js";
 import { readDirAt, type DirectoryEntry } from "./read-dir-at.js";
 import { ContainedFileTooLargeError, ContainedPathError, sameFileSnapshot, validateComponent, type ContainedDirectory, type ContainedDirectoryBackend, type ContainedDirectoryOptions, type ContainedFileMetadata, type ContainedFileSnapshot, type ContainedOwnedFile, type ContainedRegularFileEntry, type ContainedStreamOptions, type FileMutationAttemptResult } from "./descriptor-directory-contract.js";
@@ -198,6 +199,10 @@ class PosixContainedDirectory implements ContainedDirectory {
   readonly #fd: number;
   readonly #path: string;
   #canonicalPath: string | undefined;
+  readonly entryLocks = entryLocksOver({
+    open: (name, flags, mode) => openAt(this.#fd, name, flags, mode),
+    remove: (name) => { this.removeFile(name); },
+  });
 
   private constructor(fd: number, path: string, canonicalPath?: string) {
     this.#fd = fd;

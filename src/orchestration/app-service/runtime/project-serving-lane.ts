@@ -7,6 +7,7 @@ import { openContainedDirectory, openExistingContainedDirectory } from "../../..
 import { FLYWHEEL_DIR_NAME } from "../../../infra/platform/files/directory-authorities.js"
 import { Log } from "../../../infra/diagnostics/log.js"
 import { registerSharedHolderIn, releaseSharedHolderIn, sharedHoldersIn, withLockIn, type SharedHold } from "../../../infra/process/locks/ownership-file-lock.js"
+import { refuseOwnersOnOtherSystems } from "../../workspace-state/project-state-lease.js"
 import { ACCOUNT_DRAIN_HARD_EXIT_MS } from "./runtime-shutdown.js"
 
 const log = Log.create({ service: "project-serving-lane" })
@@ -45,9 +46,10 @@ function openFlywheelDirectory(projectRoot: string): ContainedDirectory {
 }
 
 /** The live processes of `lane` that serve the project now, its executor
- *  included. A read only: a project whose directory or state directory is
- *  absent has no server, and the read creates neither, so asking about a
- *  project the person deleted never brings it back. */
+ *  included, by the pids that name them on this system. A read only: a
+ *  project whose directory or state directory is absent has no server, and the
+ *  read creates neither, so asking about a project the person deleted never
+ *  brings it back. */
 export function projectServingPids(projectRoot: string, lane: ServeLane): readonly number[] {
   return readFlywheelDirectory(projectRoot, (flywheel) => sharedHoldersIn(flywheel, servingGate(lane)).pids) ?? []
 }
@@ -100,7 +102,8 @@ export async function restoreReleasedProjectMarker(projectRoot: string, lane: Se
 }
 
 function refuseExecutionHolder(flywheel: ContainedDirectory, projectRoot: string, gate: string, owner: string): void {
-  const { pids, unreadable } = sharedHoldersIn(flywheel, gate)
+  const { pids: here, unreadable, otherNamespacePids = [] } = sharedHoldersIn(flywheel, gate)
+  const pids = [...here, ...otherNamespacePids]
   if (pids.length === 0 && unreadable === 0) return
   const holders = [
     ...(pids.length > 0 ? [`pid ${pids.join(", ")}`] : []),
@@ -144,9 +147,11 @@ async function claimProjectExecution(projectRoot: string, acquire: (flywheel: Co
  * attended chat is a client of the account service, as a terminal is, and
  * claims nothing. Refuses every live or
  * unreadable served or headless holder, including this process's other
- * hosts. The marker of a service stays, because the next service continues
- * what that one left. The caller releases only after runtime settlement. */
-export function claimHeadlessProjectExecution(projectRoot: string): Promise<() => void> {
+ * hosts, and first of all a project that another system may have open. The
+ * marker of a service stays, because the next service continues what that one
+ * left. The caller releases only after runtime settlement. */
+export async function claimHeadlessProjectExecution(projectRoot: string): Promise<() => void> {
+  refuseOwnersOnOtherSystems(projectRoot)
   return claimProjectExecution(projectRoot, async (flywheel, register) => {
     await withLockIn(flywheel, executionGate, () => {
       refuseExecutionHolder(flywheel, projectRoot, headlessGate, "headless execution")
@@ -192,6 +197,7 @@ export interface ProjectServingClaim {
  *  always refuses the claim. Checks and registration share a short mutex with
  *  headless claimers; predecessor waits never hold that mutex. */
 export async function claimProjectServing(projectRoot: string, lane: ServeLane, waitMs = ACCOUNT_DRAIN_HARD_EXIT_MS): Promise<ProjectServingClaim> {
+  refuseOwnersOnOtherSystems(projectRoot)
   let previous: string | undefined
   let awakeForPhone: true | undefined
   let during: string
@@ -202,8 +208,9 @@ export async function claimProjectServing(projectRoot: string, lane: ServeLane, 
     const claimIfReady = (): boolean => {
       refuseExecutionHolder(flywheel, projectRoot, servingGate(other), `the ${other} lane`)
       refuseExecutionHolder(flywheel, projectRoot, headlessGate, "headless execution")
-      const { pids, unreadable } = sharedHoldersIn(flywheel, servingGate(lane))
-      const predecessors = pids.filter((pid) => pid !== process.pid)
+      const { pids, unreadable, otherNamespacePids = [] } = sharedHoldersIn(flywheel, servingGate(lane))
+      // A service in another pid namespace can have this process's own pid there.
+      const predecessors = [...pids.filter((pid) => pid !== process.pid), ...otherNamespacePids]
       if (predecessors.length > 0 || unreadable > 0) {
         if (Date.now() < deadline) return false
         throw new Error(`The previous Flywheel service has not released ${projectRoot} (${predecessors.length > 0 ? `pid ${predecessors.join(", ")}` : "its record cannot be read"})`)
@@ -243,8 +250,8 @@ export async function claimProjectServing(projectRoot: string, lane: ServeLane, 
 export function registerProjectExecutor(projectRoot: string, lane: ServeLane, accountPid: number): Promise<() => void> {
   return claimProjectExecution(projectRoot, async (flywheel, register) => {
     await withLockIn(flywheel, executionGate, () => {
-      const { pids } = sharedHoldersIn(flywheel, servingGate(lane))
-      if (pids.length > 0 && !pids.includes(accountPid)) throw new Error("another Flywheel service holds the project")
+      const { pids, otherNamespacePids = [] } = sharedHoldersIn(flywheel, servingGate(lane))
+      if (otherNamespacePids.length > 0 || (pids.length > 0 && !pids.includes(accountPid))) throw new Error("another Flywheel service holds the project")
       register(servingGate(lane))
     })
   })

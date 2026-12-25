@@ -882,6 +882,10 @@ One terminal lists the chats of every project that this machine has opened, and 
 
 The terminal lists the chats of a project that is asleep as they are now, also after another Flywheel process changed them. Showing them starts nothing. Opening a chat there, or another action on its row, starts the project. When a project cannot open, its group says why, such as another Flywheel that has it open, and its chats stay listed. A project that is asleep can be removed from the list until this machine opens it again.
 
+## PI-INTERACTION-259: Two systems never use the same chats at once
+
+While a Flywheel on another system, such as a container, may still use a project's data, no other Flywheel opens or moves that data. It says so instead. A Flywheel that was killed cannot report its end, so the terminal lets the person say that it ended.
+
 ## PI-INTERACTION-070: Status names the working directory apart from the project
 
 When a session's working directory differs from its project root, status and session details show both, each with its own label. No surface labels the working directory as the project.
