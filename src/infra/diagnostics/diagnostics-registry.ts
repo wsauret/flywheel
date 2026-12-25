@@ -104,7 +104,15 @@ const DIAGNOSTICS: ReadonlyMap<string, DiagnosticDeclaration> = new Map([
   ["transcript.rejoined", { tier: "notable" }],
   ["runtime.worker.allocated", { tier: "debug" }],
   ["runtime.worker.retired", { tier: "notable" }],
-  ["runtime.state.operation", { tier: "debug" }],
+  // One record per request that a project's state Worker or read Worker served:
+  // the Worker's role, the operation kind, the lane, the queue wait, the
+  // service and encode times, the response bytes, and the outcome. It reaches
+  // the default level when the service took 250 ms or more. The first request
+  // of a lane that waited that long also reaches it, and the later ones become
+  // one count per lane and minute, with the longest wait. The first failure of
+  // an operation on a lane reaches it, and the later ones become one count per
+  // minute. A refusal is an answer, not a failure. No content.
+  ["runtime.state.operation", { tier: "notable" }],
   ["runtime.persistence_write.refused", { tier: "info" }],
   ["runtime.maintenance.queued", { tier: "debug" }],
   ["runtime.maintenance.withdrawn", { tier: "debug" }],

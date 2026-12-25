@@ -1,7 +1,14 @@
-import { describe, expect, test, spyOn } from "bun:test"
-import { createProjectStateScheduler, serveProjectStatePort } from "../../../../src/orchestration/app-service/project-state/worker/project-state-port.js"
-import { decodeProjectStateResponse, encodeProjectStateRequest, type ProjectStateRequest, type ProjectStateResult } from "../../../../src/orchestration/app-service/project-state/project-state-protocol.js"
+import { describe, expect, jest, test, spyOn } from "bun:test"
+import { DebugLog, type DebugLogRecord } from "../../../../src/infra/diagnostics/debug-log.js"
+import { Log } from "../../../../src/infra/diagnostics/log.js"
+import type { ProjectStateOperation } from "../../../../src/orchestration/app-service/project-state/project-state-operation.js"
+import { createProjectStateScheduler, runProjectStatePort, serveProjectStatePort } from "../../../../src/orchestration/app-service/project-state/worker/project-state-port.js"
+import { decodeProjectStateResponse, encodeProjectStateRequest, type ProjectStateLane, type ProjectStateRequest, type ProjectStateResult } from "../../../../src/orchestration/app-service/project-state/project-state-protocol.js"
+import { temporaryDirectories } from "../../../helpers/directories.js"
+import { InThreadWorker } from "../../../helpers/in-thread-worker.js"
 import { enqueue, served } from "./_project-state-worker-fixture.js"
+
+const temporary = temporaryDirectories()
 
 describe("project state scheduler queueing", () => {
   test("finishes each item before switching lanes and alternates while both have work", async () => {
@@ -107,7 +114,7 @@ describe("project state scheduler queueing", () => {
         admitted.push(`${lane} ${operation.kind === "execution.operation" ? operation.operation.kind : operation.kind}`)
         return scheduler.enqueue(lane, operation, admission, onServed)
       },
-    })
+    }, () => {})
     const answered = new Map<number, string>()
     const allAnswered = Promise.withResolvers<void>()
     channel.port1.addEventListener("message", (event) => {
@@ -138,5 +145,132 @@ describe("project state scheduler queueing", () => {
     expect(answered.has(1)).toBe(false)
     expect(answered.get(5)).toBe("ok")
     await scheduler.close()
+  })
+})
+
+/** What the service of `recordedPort` answers to its next request. */
+interface NextAnswer {
+  readonly timing: { readonly queueWaitMs: number; readonly serviceMs: number }
+  readonly result: ProjectStateResult
+}
+
+/** A request port whose service answers with the timing and result that each
+ *  request of the test names. `written` holds the lines that reach the log at
+ *  the default level, and `recorded` every record that the port made. */
+async function recordedPort() {
+  await using setup = new AsyncDisposableStack()
+  const written: DebugLogRecord[] = []
+  const logBase = temporary("state-port-records-")
+  setup.defer(() => DebugLog.close())
+  setup.use(spyOn(Log, "init").mockImplementation(async () => {
+    DebugLog.openDirectory({ dir: logBase, openSink: () => ({ write: (line) => { written.push(JSON.parse(line)) }, drain() {}, close() {} }) })
+  }))
+  // A record that comes after the close of the log is lost, as in the Worker.
+  setup.use(spyOn(Log, "closeGlobal").mockImplementation(() => DebugLog.close()))
+  const record = setup.use(spyOn(DebugLog, "record"))
+  const worker = new InThreadWorker()
+  const channel = new MessageChannel()
+  setup.defer(() => { channel.port1.close() })
+  let next: NextAnswer
+  await runProjectStatePort(worker.self, { port: channel.port2, logBase, role: "read" }, async () => ({
+    enqueue(_lane, _operation, _admission, onServed) {
+      onServed?.(next.timing)
+      return Promise.resolve({ result: next.result })
+    },
+    close: async () => {},
+  }))
+  let answered = () => {}
+  channel.port1.addEventListener("message", () => { answered() })
+  channel.port1.start()
+  const cleanup = setup.move()
+  return {
+    written,
+    recorded: () => record.mock.calls.map(([input]) => input),
+    async request(lane: ProjectStateLane, queueWaitMs: number, serviceMs: number, result: ProjectStateResult = { kind: "ok" }) {
+      next = { timing: { queueWaitMs, serviceMs }, result }
+      const answer = Promise.withResolvers<void>()
+      answered = answer.resolve
+      const operation: ProjectStateOperation = lane === "control" ? { kind: "position.capture" } : { kind: "generation.admit", projectId: "p", generation: 1 }
+      const encoded = encodeProjectStateRequest({ id: 1, lane, operation })
+      channel.port1.postMessage(encoded, [encoded.buffer])
+      await answer.promise
+    },
+    async close() {
+      const closed = Promise.withResolvers<void>()
+      worker.addEventListener("message", () => { closed.resolve() }, { once: true })
+      // oxlint-disable-next-line unicorn/require-post-message-target-origin -- boundary: Bun Worker.postMessage has no target origin
+      worker.postMessage({ flywheel: "state.close" })
+      await closed.promise
+    },
+    [Symbol.asyncDispose]: () => cleanup.disposeAsync(),
+  }
+}
+
+describe("project state request records", () => {
+  test("only a slow or failed request reaches the default level, and every request records its fields", async () => {
+    await using port = await recordedPort()
+    await port.request("control", 249.9, 249.9)
+    await port.request("control", 0, 3, { kind: "refused", reason: "pressure" })
+    expect(port.written).toEqual([])
+
+    await port.request("control", 2, 250)
+    await port.request("execution", 300, 1, { kind: "failed", error: new Error("disk I/O error") })
+    const slow = { role: "read", operation: "position.capture", lane: "control", queueWaitMs: 2, serviceMs: 250, encodeMs: expect.any(Number), responseBytes: expect.any(Number), outcome: "ok" }
+    const failed = { ...slow, operation: "generation.admit", lane: "execution", queueWaitMs: 300, serviceMs: 1, outcome: "failed" }
+    expect(port.written.map(({ payload }) => payload)).toEqual([slow, failed])
+    expect(port.recorded().map(({ payload }) => payload)).toEqual([
+      { ...slow, queueWaitMs: 249.9, serviceMs: 249.9 },
+      { ...slow, queueWaitMs: 0, serviceMs: 3, outcome: "refused" },
+      slow,
+      failed,
+    ])
+
+    // Neither one opened an episode of long waits.
+    await port.close()
+    expect(port.written).toHaveLength(2)
+  })
+
+  test("the long waits of one lane in a minute are one full record and one count with the longest wait", async () => {
+    jest.useFakeTimers()
+    try {
+      await using port = await recordedPort()
+      await port.request("control", 900, 1)
+      await port.request("control", 700, 1)
+      await port.request("execution", 400, 1)
+      await port.request("control", 250, 1)
+      expect(port.written).toMatchObject([
+        { payload: { lane: "control", operation: "position.capture", queueWaitMs: 900 } },
+        { payload: { lane: "execution", operation: "generation.admit", queueWaitMs: 400 } },
+      ])
+      // A counted wait keeps its own record below the default level.
+      expect(port.recorded()).toHaveLength(4)
+      jest.advanceTimersByTime(60_000)
+      expect(port.written.slice(2).map(({ payload }) => payload)).toEqual([{ role: "read", lane: "control", count: 2, longestWaitMs: 700, windowMs: 60_000 }])
+
+      // The next window counts its own waits only.
+      await port.request("control", 300, 1)
+      jest.advanceTimersByTime(60_000)
+      expect(port.written.slice(3).map(({ payload }) => payload)).toEqual([{ role: "read", lane: "control", count: 1, longestWaitMs: 300, windowMs: 60_000 }])
+    } finally {
+      jest.useRealTimers()
+    }
+  })
+
+  test("the close of the Worker reports each pending count of long waits and of repeated failures before the log closes", async () => {
+    await using port = await recordedPort()
+    // More waits than the coalescer keeps as a sample, with the longest last.
+    for (let wait = 0; wait <= 300; wait += 1) await port.request("control", 300 + wait, 1)
+    await port.request("execution", 500, 1)
+    await port.request("execution", 400, 1)
+    expect(port.written).toHaveLength(2)
+    // One store fault fails every request that meets it: the first records in full.
+    for (let failure = 0; failure < 3; failure += 1) await port.request("control", 1, 1, { kind: "failed", error: new Error("disk I/O error") })
+    expect(port.written.slice(2)).toMatchObject([{ payload: { lane: "control", operation: "position.capture", outcome: "failed", serviceMs: 1 } }])
+    await port.close()
+    expect(port.written.slice(3).map(({ payload }) => payload)).toEqual([
+      { role: "read", lane: "control", count: 300, longestWaitMs: 600, windowMs: expect.any(Number) },
+      { role: "read", lane: "execution", count: 1, longestWaitMs: 400, windowMs: expect.any(Number) },
+      { role: "read", lane: "control", operation: "position.capture", outcome: "failed", count: 2, windowMs: expect.any(Number) },
+    ])
   })
 })

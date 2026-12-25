@@ -2,6 +2,7 @@ import { DebugLog } from "../../../../infra/diagnostics/debug-log.js"
 import { errorMessage } from "../../../../infra/diagnostics/error-message.js"
 import { Log } from "../../../../infra/diagnostics/log.js"
 import { durationMs } from "../../../../infra/diagnostics/operation-log.js"
+import { coalesceRepeats, type RepeatCoalescer } from "../../../../infra/diagnostics/repeat-coalescer.js"
 import type { WorkerSelf } from "../../../../infra/process/workers/bun-worker-rpc.js"
 import type { ProjectStateOperation } from "../project-state-operation.js"
 import {
@@ -147,11 +148,96 @@ export function createProjectStateScheduler(
   }
 }
 
+/** The time in the service, or in the queue, from which a request is slow. */
+const SLOW_MS = 250
+/** The first long wait of a lane, and the first failure of an operation on a
+ *  lane, record in full; the ones after it in this window report once, as a
+ *  count. A slow request makes every request behind it wait, and a store fault
+ *  fails every request that meets it, so a record for each would repeat one
+ *  condition (ARCH-RUNTIME-077). */
+const REPEAT_WINDOW_MS = 60_000
+
+/** One served request, as its `runtime.state.operation` record states it. */
+interface ServedRequest {
+  readonly operation: string
+  readonly lane: ProjectStateLane
+  readonly queueWaitMs: number
+  readonly serviceMs: number
+  readonly encodeMs: number
+  readonly responseBytes: number
+  readonly outcome: ProjectStateServed["result"]["kind"]
+}
+
+/** One occurrence of a condition that repeats. The coalescer marks the one
+ *  that records in full. */
+interface Occurrence {
+  readonly request: ServedRequest
+  recordsInFull: boolean
+}
+
+/** Whether this request opens the episode of `key`, and so records in full. */
+function opens(repeats: RepeatCoalescer<Occurrence>, key: string, request: ServedRequest): boolean {
+  const occurrence = { request, recordsInFull: false }
+  repeats.observe(key, occurrence)
+  return occurrence.recordsInFull
+}
+
+/** Records each request that the Worker of `role` serves. A slow request
+ *  reaches the default level, and so do the first long wait of a lane and the
+ *  first failure of an operation on a lane. The owner calls `end` when the
+ *  service has closed, so that no count of the later ones is lost. */
+function createRequestRecords(role: "state" | "read") {
+  const counted = (payload: { readonly [field: string]: unknown }): void => {
+    DebugLog.record({ type: "runtime.state.operation", notable: true, payload: { role, ...payload } })
+  }
+  /** By lane, the longest of the waits that its next count reports. The
+   *  coalescer keeps only a sample of them. */
+  const longestWaitMs = new Map<string, number>()
+  const longWaits = coalesceRepeats<Occurrence>({
+    windowMs: REPEAT_WINDOW_MS,
+    first: (_lane, wait) => { wait.recordsInFull = true },
+    repeated: (lane, { count, windowMs }) => {
+      counted({ lane, count, longestWaitMs: longestWaitMs.get(lane), windowMs })
+      longestWaitMs.delete(lane)
+    },
+  })
+  const failures = coalesceRepeats<Occurrence>({
+    windowMs: REPEAT_WINDOW_MS,
+    first: (_key, failure) => { failure.recordsInFull = true },
+    repeated: (_key, { count, events, windowMs }) => {
+      // SAFETY: a count above zero holds its first occurrence.
+      const { lane, operation } = events[0]!.request
+      counted({ lane, operation, outcome: "failed", count, windowMs })
+    },
+  })
+
+  function opensLongWaits(request: ServedRequest): boolean {
+    const { lane, queueWaitMs } = request
+    if (opens(longWaits, lane, request)) return true
+    longestWaitMs.set(lane, Math.max(longestWaitMs.get(lane) ?? 0, queueWaitMs))
+    return false
+  }
+
+  return {
+    record(request: ServedRequest): void {
+      const { lane, operation, queueWaitMs, serviceMs, outcome } = request
+      const notable = outcome === "failed"
+        ? opens(failures, `${lane} ${operation}`, request)
+        : serviceMs >= SLOW_MS || (queueWaitMs >= SLOW_MS && opensLongWaits(request))
+      DebugLog.record({ type: "runtime.state.operation", notable, payload: { role, ...request } })
+    },
+    end(): void {
+      longWaits.end()
+      failures.end()
+    },
+  }
+}
+
 /** Queues each request that arrives on `port` on the lane it names, in the
- *  order the port delivers them, and answers each on the same port. A frame
- *  that does not decode, or whose operation does not belong to its lane, is
- *  dropped unanswered. */
-export function serveProjectStatePort(port: MessagePort, service: Pick<ProjectStatePortService, "enqueue">): void {
+ *  order the port delivers them, answers each on the same port, and gives its
+ *  timing and outcome to `record`. A frame that does not decode, or whose
+ *  operation does not belong to its lane, is dropped unanswered. */
+export function serveProjectStatePort(port: MessagePort, service: Pick<ProjectStatePortService, "enqueue">, record: (request: ServedRequest) => void): void {
   port.addEventListener("message", (event) => {
     const request = decodeProjectStateRequest(event.data)
     if (!request) return
@@ -164,10 +250,10 @@ export function serveProjectStatePort(port: MessagePort, service: Pick<ProjectSt
         const encodeStartedAt = performance.now()
         const encoded = encodeProjectStateResponse(response)
         const encodeMs = durationMs(encodeStartedAt)
-        DebugLog.record({ type: "runtime.state.operation", payload: {
+        record({
           operation: request.operation.kind === "execution.operation" ? request.operation.operation.kind : request.operation.kind,
           lane, ...timing, encodeMs, responseBytes: encoded.byteLength, outcome: served.result.kind,
-        } })
+        })
         // oxlint-disable-next-line unicorn/require-post-message-target-origin -- boundary: MessagePort.postMessage has no target origin
         port.postMessage(encoded, [encoded.buffer])
       } catch (error) {
@@ -190,8 +276,10 @@ interface ProjectStatePortService {
  *  Worker's close, with its error. Bun gives the parent of an uncaught Worker
  *  exception only a formatted source excerpt, so a failure left to throw
  *  reaches the person as a code frame instead of its cause. An owner can ask
- *  for the close while the service still opens. */
-export async function runProjectStatePort(worker: WorkerSelf, init: { readonly port: MessagePort; readonly logBase: string }, open: () => Promise<ProjectStatePortService>): Promise<void> {
+ *  for the close while the service still opens. `role` names the Worker in
+ *  its request records. */
+export async function runProjectStatePort(worker: WorkerSelf, init: { readonly port: MessagePort; readonly logBase: string; readonly role: "state" | "read" }, open: () => Promise<ProjectStatePortService>): Promise<void> {
+  const records = createRequestRecords(init.role)
   const opening = Log.init({ dir: init.logBase }).then(open)
   worker.addEventListener("message", (event) => {
     if (typeof event.data === "object" && event.data !== null && "flywheel" in event.data && event.data.flywheel === "state.close") {
@@ -199,6 +287,7 @@ export async function runProjectStatePort(worker: WorkerSelf, init: { readonly p
         () => encodeProjectStateClosed(null),
         (error: unknown) => encodeProjectStateClosed(error),
       ).then(async (closed) => {
+        records.end()
         await Log.closeGlobal()
         init.port.close()
         // oxlint-disable-next-line unicorn/require-post-message-target-origin -- boundary: Bun Worker.postMessage has no target origin
@@ -215,5 +304,5 @@ export async function runProjectStatePort(worker: WorkerSelf, init: { readonly p
     worker.postMessage(encodeProjectStateClosed(error))
     return
   }
-  serveProjectStatePort(init.port, service)
+  serveProjectStatePort(init.port, service, records.record)
 }

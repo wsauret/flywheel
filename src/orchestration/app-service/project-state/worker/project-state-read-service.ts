@@ -13,7 +13,7 @@ import { createProjectStateReads } from "./project-state-reads.js"
  *  one at a time and each from one snapshot. An answer carries no head: a
  *  commit that the snapshot holds can still be on its way to the client. */
 export function runProjectStateReadWorker(worker: WorkerSelf, init: ProjectStateReadWorkerInit): Promise<void> {
-  return runProjectStatePort(worker, { port: init.port, logBase: init.projectRoot }, async () => {
+  return runProjectStatePort(worker, { port: init.port, logBase: init.projectRoot, role: "read" }, async () => {
     const counter = createStoreReadCounter()
     const reader = openReadonlyEventReader(init.dbFile, { counter })
     const read = createProjectStateReads(reader)

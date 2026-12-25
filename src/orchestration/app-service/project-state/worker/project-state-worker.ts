@@ -237,7 +237,7 @@ export function createProjectStateService(ports: ProjectStateServicePorts) {
 }
 
 export function runProjectStateWorker(worker: WorkerSelf, init: ProjectStateWorkerInit): Promise<void> {
-  return runProjectStatePort(worker, { port: init.port, logBase: init.directories.projectRoot }, () => createWorkerProjectStateService(init))
+  return runProjectStatePort(worker, { port: init.port, logBase: init.directories.projectRoot, role: "state" }, () => createWorkerProjectStateService(init))
 }
 
 async function createWorkerProjectStateService(init: ProjectStateWorkerInit) {
