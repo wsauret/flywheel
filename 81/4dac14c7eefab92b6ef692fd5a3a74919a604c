@@ -1,0 +1,18 @@
+package.json
+  h_4b47e9e4a8b456 123-124
+scripts/offload.ts
+  h_4b47e9e4a8b456 12-13,161-162,166,168,170-173
+src/orchestration/modules/development/definitions/skills/compute-offload/SKILL.md
+  h_4b47e9e4a8b456 14
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "814dac14c7eefab92b6ef692fd5a3a74919a604c",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
