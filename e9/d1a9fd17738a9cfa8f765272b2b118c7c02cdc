@@ -1,0 +1,42 @@
+src/orchestration/agent-runtime/tools/bash/bash.ts
+  h_4b47e9e4a8b456 23,414,435-438,443-445
+src/tui/context/transcript/scroll-preserve.ts
+  h_4b47e9e4a8b456 1,15-26
+src/tui/transcript/output-blocks/tools/tool-run-block.tsx
+  h_4b47e9e4a8b456 6,12,14,43-59,64,115-158,184,187-217,219,242
+src/tui/transcript/output-window/create-output-scroll-controller.ts
+  h_4b47e9e4a8b456 1,11-12,87-90,158,477-480,891
+src/tui/transcript/output-window/output-window-scroll.ts
+  h_4b47e9e4a8b456 350-352,359-364,391,433-450,488-495,512-542
+src/tui/transcript/output-window/output-window.tsx
+  h_4b47e9e4a8b456 10,375,524
+tests/unit/orchestration/agent-runtime/tools/bash/tools-bash-auto-yield.test.ts
+  h_4b47e9e4a8b456 149-171
+tests/unit/tui/transcript/output-blocks/tools/call-line.test.ts
+  h_4b47e9e4a8b456 94-110
+tests/unit/tui/transcript/output-window/output-window-call-line-fold.test.tsx
+  h_4b47e9e4a8b456 1-94
+webview/src/app/transcript/blocks/blocks.tsx
+  h_4b47e9e4a8b456 379-381,383-385,404-405
+webview/src/app/transcript/blocks/tools/call-line-ownership.test.ts
+  h_4b47e9e4a8b456 116-198
+webview/src/app/transcript/blocks/tools/tool-group.tsx
+  h_4b47e9e4a8b456 24-25,118
+webview/src/app/transcript/transcript-scroll.ts
+  h_4b47e9e4a8b456 147-165
+webview/src/app/transcript/transcript.tsx
+  h_4b47e9e4a8b456 22,383-392,665
+webview/src/test-support/render-ownership-host-fixture.ts
+  h_4b47e9e4a8b456 319
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "e9d1a9fd17738a9cfa8f765272b2b118c7c02cdc",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
