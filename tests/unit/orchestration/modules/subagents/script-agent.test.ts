@@ -499,11 +499,15 @@ return parts.map(({ summary }) => summary).join(" ")`
   it("sends no request without a slot, also when a child that lent its slot has spent its budget", async () => {
     const running: number[] = []
     let now = 0
+    // The first request stays open until a second one runs beside it, so the overlap never depends on the clock.
+    const overlapped = Promise.withResolvers<void>()
     const asked = new Map<string, number>()
     const fixture = await open({
       slots: 2,
       answer: async (request) => {
         running.push(++now)
+        if (now === 2) overlapped.resolve()
+        await overlapped.promise
         await Bun.sleep(1)
         now -= 1
         const lead = leadOf(request)

@@ -220,7 +220,8 @@ describe("shell runtime host generation", () => {
       foreground: true,
       hold: undefined,
       rawOutput: false,
-      timeoutSec: 0.005,
+      // Expires at the launch: one timer tick of Windows is as long as the cap, so two timers have no sure order.
+      timeoutSec: 0,
       totalYieldMs: 15,
       onForegroundSettled: () => { settledForeground = true; },
       context: {

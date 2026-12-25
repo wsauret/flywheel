@@ -317,8 +317,7 @@ describe("background scripts", () => {
     const scripts = backgroundScripts({ tools: [image] });
     await scripts.run('// @options: {"background": true, "max_output_tokens": 10}\nawait tools.shot({}); return "x".repeat(4000)');
     const result = resultOf(await scripts.settled());
-    const [saved] = /\/\S+\.png/.exec(result) ?? [];
-    expect(result).toContain(`[Image saved to ${saved}]`);
+    const [, saved] = /\[Image saved to (.+\.png)\]/.exec(result) ?? [];
     expect(await Bun.file(saved ?? "").text()).toBe("hi");
     const [, output] = /\[Full output saved to (\S+\.txt)\]/.exec(result) ?? [];
     expect(await Bun.file(join(scripts.root, output ?? "")).text()).toBe("x".repeat(4000));

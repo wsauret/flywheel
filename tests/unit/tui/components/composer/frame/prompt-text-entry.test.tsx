@@ -12,9 +12,9 @@ async function openPrompt(kittyKeyboard = true) {
     onSubmit: (input) => { sent.push(typeof input === "string" ? input : input.text); return true },
   })
   await prompt.renderOnce()
-  /** The draft, once a held paste burst has settled. */
-  const draft = async () => {
-    await Bun.sleep(20)
+  /** The draft, once it is `wanted` or a held paste burst had ample time to settle. Windows holds a burst for longer. */
+  const draft = async (wanted: string) => {
+    for (let attempt = 0; attempt < 200 && draftCache.get("chat").text !== wanted; attempt++) await Bun.sleep(1)
     await prompt.renderOnce()
     return draftCache.get("chat").text
   }
@@ -51,7 +51,8 @@ describe("editing over a Shift+arrow selection", () => {
         for (let step = 0; step < left; step++) prompt.mockInput.pressArrow("left")
         for (let step = 0; step < count; step++) prompt.mockInput.pressArrow(direction, { shift: true })
         prompt.mockInput.pressKey(key)
-        expect(await prompt.draft(), key).toBe(`ab${inserted}${rest}`)
+        const wanted = `ab${inserted}${rest}`
+        expect(await prompt.draft(wanted), key).toBe(wanted)
       } finally { prompt.renderer.destroy() }
     }
   })
@@ -65,7 +66,7 @@ describe("Ctrl+J in the prompt (PI-INTERACTION-245)", () => {
       if (kittyKeyboard) prompt.mockInput.pressKey("j", { ctrl: true })
       else prompt.renderer.stdin.emit("data", Buffer.from("\n"))
       await prompt.mockInput.pasteBracketedText("beta")
-      expect(await prompt.draft()).toBe("alpha\nbeta")
+      expect(await prompt.draft("alpha\nbeta")).toBe("alpha\nbeta")
       expect(prompt.sent).toEqual([])
       prompt.mockInput.pressEnter()
       expect(prompt.sent).toEqual(["alpha\nbeta"])
@@ -81,7 +82,7 @@ describe("Ctrl+J in the prompt (PI-INTERACTION-245)", () => {
     const prompt = await openPrompt(false)
     try {
       prompt.renderer.stdin.emit("data", Buffer.from(text))
-      expect(await prompt.draft()).toBe(text)
+      expect(await prompt.draft(text)).toBe(text)
       expect(prompt.sent).toEqual([])
     } finally { prompt.renderer.destroy() }
   })

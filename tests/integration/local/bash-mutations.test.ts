@@ -446,7 +446,7 @@ for (const format of ["--ref-format=reftable", "--object-format=sha256"]) {
   }, 60_000)
 }
 
-test.skipIf(process.platform === "win32")("handover lands only files, never private objects, and retains literal legacy Git-backed copies even when interrupted", async () => {
+test.skipIf(process.platform === "win32")("handover lands only files, never private objects, and retains a copy whose record it cannot read, also when interrupted", async () => {
   await inRepository(async ({ copyCommand, gitState, run, root, realGit }) => {
     const executable = JSON.stringify(realGit)
     const before = await gitState()
@@ -467,7 +467,7 @@ test.skipIf(process.platform === "win32")("handover lands only files, never priv
     for (const legacy of [2, 3] as const) {
       for (const interrupted of [false, true]) {
         const retained = await copyCommand(`printf 'legacy-${legacy}\\n' > a.txt && ${executable} add a.txt && ${executable} commit -qm legacy && ${executable} gc --prune=now`, { legacy, interrupted })
-        expect(retained).toContain("a build that still landed Git changes took it")
+        expect(retained).toContain(`has version ${legacy}, which this build cannot read`)
         expect(retained).toContain("None of the command's changes were applied")
         expect(readFileSync(join(root, "a.txt"), "utf8")).toBe("handover\n")
         expect(await gitState()).toEqual(before)
